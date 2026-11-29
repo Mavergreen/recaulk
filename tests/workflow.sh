@@ -71,6 +71,9 @@ ver_publish refs/heads/main push false >/dev/null
 if grep -q 'dist/' "$w"; then
   grep -Eq '^dist/' .mavericks-intree || { echo "release.yml writes dist/, so .mavericks-intree must list it"; exit 1; }
 fi
+# spec: shipyard 2026-11-29: the family's release trigger is push to main plus pull_request; a branch push would build a PR twice.
+rel_push="$(sed -n '/^  push:$/,/^  [a-z_]*:$/p' "$w" | sed '1d;$d')"
+[ "$rel_push" = '    branches: [main]' ] || { echo "release.yml must trigger on push to main only (pull_request covers branches)"; exit 1; }
 rc=.github/workflows/reconcile.yml
 grep -q 'actions: write' "$rc" || { echo "reconcile.yml needs actions: write"; exit 1; }
 rp=.github/workflows/repackage-on-ingredient-bump.yml
