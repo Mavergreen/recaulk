@@ -1085,7 +1085,9 @@ Makefile.
 The release is this same `make`, run by `build/build-lib.sh` with clang22, the pinned SDK and the release's
 flags. What stays release-only is around it: fetching clang22 and the SDK, validating the staged SDK
 metadata, `build-tools.txt` and the Objective-C source receipt. The kexts, the updater and the pkg are built
-apart from it, by the release alone.
+apart from it, by the release alone. On 10.9, `tests/plain-build-parity.sh` builds a clone with `make` and holds
+it to the release's stage: the same archive members, the same exported symbols per member and per dylib, the same
+symbol lists, notices and forwarded set, and the same Objective-C manifest but for the fields that name the build.
 
 10.9's clang ignores `#pragma STDC FENV_ACCESS` (it warns that it does), which `fma`, `fmal` and the exact
 libm helpers (`libm_exact.c`) rely on to keep the rounding mode and the exception flags. Built with it, they

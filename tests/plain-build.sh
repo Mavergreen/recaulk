@@ -17,16 +17,8 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/plain build.XXXXXX")"
 D="$(cd "$D" && pwd -P)"
 trap 'rm -rf "${D:?}"' EXIT
 C="$D/re caulk"
-# platform: --no-hardlinks, since TMPDIR may be on another volume than the checkout, where git's hard links fail
-git clone -q --local --no-hardlinks . "$C"
-# spec: build/build-tree.sh header -- the clone is what a commit would hold: the checkout's uncommitted changes to
-#       tracked files go with it; an untracked new file does not, so it is tested only once it is added
-# platform: a contributor's diff.noprefix, diff.external or color.diff=always would change what git diff prints, so the
-#           prefixes are named and colour is off
-git diff --binary --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ HEAD > "$D/uncommitted.diff"
-if [ -s "$D/uncommitted.diff" ]; then
-  (cd "$C" && git apply "$D/uncommitted.diff") || { echo "FAIL: the uncommitted changes do not apply to the clone"; exit 1; }
-fi
+. tests/helpers/plain-clone.sh
+plain_clone "$C" "$D/uncommitted.diff" || exit 1
 mkdir "$D/tmp"
 # spec: build/build-tree.sh header -- nothing but the system's tools: the environment is emptied, PATH is the
 #       system's alone, and TMPDIR is an empty directory checked afterwards

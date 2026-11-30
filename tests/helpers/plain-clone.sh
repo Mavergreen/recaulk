@@ -1,0 +1,15 @@
+#!/bin/sh
+# platform: host-agnostic -- git
+# spec: build/build-tree.sh header -- plain_clone CLONE DIFF: clones this checkout into CLONE as a commit would hold
+#       it: the checkout's uncommitted changes to tracked files go with it (written to DIFF on the way); an untracked
+#       new file does not, so it is tested only once it is added
+plain_clone() {
+  # platform: --no-hardlinks, since TMPDIR may be on another volume than the checkout, where git's hard links fail
+  git clone -q --local --no-hardlinks . "$1" || return 1
+  # platform: a contributor's diff.noprefix, diff.external or color.diff=always would change what git diff prints, so
+  #           the prefixes are named and colour is off
+  git diff --binary --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ HEAD > "$2" || return 1
+  if [ -s "$2" ]; then
+    (cd "$1" && git apply "$2") || { echo "FAIL: the uncommitted changes do not apply to the clone"; return 1; }
+  fi
+}
