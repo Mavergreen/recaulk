@@ -17,7 +17,7 @@
 #import "accessibility-map.h"
 
 #if !__has_feature(objc_arc)
-#error "build/build-standins.sh compiles the stand-ins with ARC"
+#error "build/build-tree.sh compiles the stand-ins with ARC"
 #endif
 
 @interface RecaulkAccessibilityElement : NSObject

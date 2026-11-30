@@ -31,6 +31,6 @@ all:
 	$(TREE_ENV) sh build/build-tree.sh
 
 clean:
-	OUT=$(call shq,$(OUT)) WORK=$(call shq,$(WORK)); rm -rf "$${OUT:?}" "$${WORK:?}"
+	OUT=$(call shq,$(OUT)) WORK=$(call shq,$(WORK)) sh build/build-tree.sh --clean
 
 .PHONY: all clean

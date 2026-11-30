@@ -39,6 +39,32 @@ refused() {
 refused SDK=/nonexistent 'SDK=/nonexistent is not an SDK (no SDKSettings.plist)' SDK=/nonexistent
 refused 'ARCHS="x86_64 i386"' 'ARCHS: only x86_64 is built so far (issue #36)' ARCHS="x86_64 i386"
 
+# spec: build/build-tree.sh -- an OUT or WORK holding the checkout is refused before anything is removed. / is checked on
+#       the guard alone, which removes nothing; make and make clean are checked in a copy of the Makefile and the two
+#       scripts they run, so a guard that let one through would remove only this test's directory
+. build/tree-lib.sh
+ln -s / "$D/root link"
+for d in / "$D/root link" "$MAVERICKS_ROOT" "$MAVERICKS_ROOT/" "$MAVERICKS_ROOT/.."; do
+  recaulk_holds_checkout "$d" || bad "recaulk_holds_checkout does not see that $d holds the checkout"
+done
+for d in "$D" "$MAVERICKS_ROOT/build" "$D/nonexistent"; do
+  ! recaulk_holds_checkout "$d" || bad "recaulk_holds_checkout says $d holds the checkout"
+done
+C="$D/outer dir/clone"
+mkdir -p "$C/build"
+cp Makefile "$C/"
+cp build/build-tree.sh build/tree-lib.sh "$C/build/"
+for target in all clean; do
+  for v in "WORK=$D/outer dir" "OUT=$D/outer dir" OUT=. WORK=..; do
+    _h_rc=0
+    (unset MAVERICKS_ROOT; "$MAKE" -C "$C" "$v" "$target") > "$D/holder.out" 2>&1 || _h_rc=$?
+    [ "$_h_rc" -ne 0 ] || bad "make $target $v succeeded"
+    grep -q 'holds the checkout, which emptying it would delete$' "$D/holder.out" \
+      || bad "make $target $v does not refuse an OUT or WORK holding the checkout: $(cat "$D/holder.out")"
+    [ -f "$C/Makefile" ] && [ -f "$C/build/build-tree.sh" ] || bad "make $target $v removed the checkout"
+  done
+done
+
 # spec: build/build-tree.sh -- the release's toolchain, as build/build-lib.sh passes it, into an OUT and a WORK holding a space
 set -- SDK="$SDK" AR="$AR" ARFLAGS="--format=darwin rcs" NM="$NM" LIPO="$LIPO" TARGET_FLAGS="$TARGET_FLAGS" \
   LINK_FLAGS="-fuse-ld=lld --ld-path=$(recaulk_shq "$CL/bin/ld64.lld")" \

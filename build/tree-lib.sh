@@ -16,6 +16,17 @@ macports_version() {
   printf '%s\n' "${_mp_ref#v}"
 }
 
+# spec: tests/makefile-inputs.sh -- recaulk_holds_checkout DIR: DIR is the checkout or a directory holding it (/
+#       holds everything), so emptying or removing it would delete the checkout; a DIR that is not a directory holds
+#       nothing, and one this cannot resolve counts as holding it
+recaulk_holds_checkout() {
+  [ -d "$1" ] || return 1
+  _hc_d="$(cd "$1" && pwd -P)" || return 0
+  _hc_r="$(cd "$MAVERICKS_ROOT" && pwd -P)" || return 0
+  case "$_hc_r/" in "${_hc_d%/}"/*) return 0 ;; esac
+  return 1
+}
+
 # platform: the SDK path may hold a space, so it goes to clang as one argument, never through a flags string;
 #           an empty SDK is the system's own headers and libraries, so no -isysroot
 recaulk_cc() {

@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: host-agnostic
-# spec: build/build-objc.sh -- librecaulk-objc.a is the same bytes from any checkout and work directory. -g line
+# spec: build/lib.sh recaulk_repro_flags -- librecaulk-objc.a is the same bytes from any checkout and work directory. -g line
 #       tables and the compilation directory name sources by the relative labels source-inputs.txt (and so the
 #       receipt) records, never by the absolute path a build happened to use.
 set -eu
@@ -11,7 +11,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 D=$(mktemp -d "${TMPDIR:-/tmp}/objc-archive-reproducible.XXXXXX")
 D=$(cd "$D" && pwd -P)
 trap 'rm -rf "$D"' EXIT
-# spec: build/build-objc.sh prefix maps -- two checkouts at different paths and path lengths, each with its own
+# spec: build/lib.sh recaulk_repro_flags -- two checkouts at different paths and path lengths, each with its own
 #       work directory, must build the same bytes
 for c in a checkout-at-a-longer-path; do
   mkdir -p "$D/$c"

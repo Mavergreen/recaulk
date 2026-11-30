@@ -1,6 +1,7 @@
 #!/bin/sh
 # platform: host-agnostic
 #   usage: make [VARIABLE=value...]   The Makefile runs this with its variables in the environment.
+#          make clean                 runs it with --clean, OUT and WORK in the environment: removes both
 #          Builds Recaulk's library tree into OUT, its intermediate files in WORK/<arch>, with CC, SDK (empty: the
 #          system's), AR and ARFLAGS, NM, LIPO, TARGET_FLAGS, LINK_FLAGS, MP_MAKEFLAGS, REPRO_FLAGS,
 #          OBJC_BRIDGE_FLAGS and INSTALL_NAME. Needs no shipyard; build/build-lib.sh runs it through make, for the
@@ -8,6 +9,18 @@
 set -eu
 SELF="$(cd "$(dirname "$0")" && pwd)"
 . "$SELF/tree-lib.sh"
+# spec: tests/makefile-inputs.sh -- refuse_holder DIR...: stops, before anything is removed, if a DIR holds the checkout
+refuse_holder() {
+  for _rh_d in "$@"; do
+    ! recaulk_holds_checkout "$_rh_d" || { echo "build-tree: $_rh_d holds the checkout, which emptying it would delete" >&2; exit 1; }
+  done
+}
+if [ "${1:-}" = --clean ]; then
+  : "${OUT:?}" "${WORK:?}"
+  refuse_holder "$OUT" "$WORK"
+  rm -rf "${OUT:?}" "${WORK:?}"
+  exit 0
+fi
 : "${CC:?}" "${AR:?}" "${ARFLAGS:?}" "${NM:?}" "${LIPO:?}" "${MAKE:?}" "${OUT:?}" "${WORK:?}" "${INSTALL_NAME:?}"
 : "${ARCHS?}" "${SDK?}" "${TARGET_FLAGS?}" "${LINK_FLAGS?}" "${MP_MAKEFLAGS?}" "${REPRO_FLAGS?}" "${OBJC_BRIDGE_FLAGS?}"
 
@@ -20,10 +33,7 @@ SELF="$(cd "$(dirname "$0")" && pwd)"
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 case "$WORK" in /*) ;; *) WORK="$PWD/$WORK" ;; esac
 mkdir -p "$OUT" "$WORK"
-for d in "$OUT" "$WORK"; do
-  c="$(cd "$d" && pwd -P)"; r="$(cd "$MAVERICKS_ROOT" && pwd -P)"
-  case "$r/" in "$c"/*|"$c") echo "build-tree: $d holds the checkout, which emptying it would delete" >&2; exit 1 ;; esac
-done
+refuse_holder "$OUT" "$WORK"
 
 # platform: make passes its command-line variables to a sub-make through MAKEFLAGS, which would hand MacPorts'
 #           Makefile this build's OUT, ARFLAGS and the rest; and a contributor's include paths or deployment target
