@@ -1,0 +1,1 @@
+Recaulk now builds and tests from a clone with make on Mavericks using only the system's command-line tools.
