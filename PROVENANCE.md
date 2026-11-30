@@ -352,8 +352,9 @@ MacPorts' paths, so his copies do not ship. Recaulk's own `src/include/stdlib.h`
 
 ## Forwarding layer
 
-The forwarding layer is generated at build time and changes none of his sources. `build/build-lib.sh`
-renames, in each built object, the forwarded functions that object defines (`___recaulk_impl_<name>`):
+The forwarding layer is generated at build time and changes none of his sources. `build/build-tree.sh`,
+which `make` runs (the release's `build/build-lib.sh` runs that same `make`), renames, in each built
+object, the forwarded functions that object defines (`___recaulk_impl_<name>`):
 a first pass compiles every member as it is, `build/rename-maps.sh` reads their symbols into a rename map
 per member, and a second pass compiles each member through `build/cc-rename.sh`, which renames the
 symbols in the compiler's assembly before assembling it. It generates one assembly trampoline per name that owns the original
@@ -431,7 +432,7 @@ passes the same flag.
 `libcxxabi/src/private_typeinfo.cpp` (Apache-2.0 WITH LLVM-exception). It defines the
 `__pointer_type_info` and `__pointer_to_member_type_info` vtables, which 10.9's libc++abi exports
 too. In `librecaulk.a` they are hidden, so they bind only inside the linking image:
-`build/image-local-shadows.txt` declares them, as README's "Fixes to functions 10.9 has" requires. `build/build-lib.sh` builds
+`build/image-local-shadows.txt` declares them, as README's "Fixes to functions 10.9 has" requires. `build/build-tree.sh` (run by `make`) builds
 the same source again with `RECAULK_CXXABI_EXPORTS`, public, into `librecaulk-cxxabi-exports.a`,
 the one archive that deliberately exports system-named symbols. Its single intended consumer is
 libcxx22's `libc++abi.1.dylib`. `tests/cxxabi-exports.sh` checks that `librecaulk.a` defines both
