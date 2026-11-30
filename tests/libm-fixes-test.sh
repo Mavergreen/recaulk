@@ -30,7 +30,7 @@ if compiling; then
   ! printf '%s\n' "$hw" | grep -Eq '(jmp|call)q?[[:space:]]+_fma$' \
     || { echo "FAIL: __recaulk_fma_hardware calls _fma, which is Recaulk's fma itself:"; printf '%s\n' "$hw"; exit 1; }
   cc -DRECAULK_FMA_PATHS tests/c/libm_fixes.c "$T/lib/librecaulk.a" -o "$(tbin static)"
-  cc tests/c/libm_fixes.c -L"$T/lib" -lRecaulkSystem -o "$(tbin dylib)"
+  cc tests/c/libm_fixes.c -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH -o "$(tbin dylib)"
   check_loads "$(tbin static)" "$(tbin dylib)"
   for s in _fma _fmal _truncl; do
     "$NM" -u "$(tbin static)" | grep -qxF "$s" \

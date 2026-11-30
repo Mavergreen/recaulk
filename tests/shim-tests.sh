@@ -16,7 +16,7 @@ if compiling; then
   $xcc -isystem "$T/include/recaulk" -o "$(tbin test_polyfills)" tests/c/test_polyfills.c "$T/lib/librecaulk.a" $STATIC_LIBS \
     || { echo "FAIL: test_polyfills does not link plainly with librecaulk.a"; exit 1; }
   adapted() {
-    $xcc -isystem "$T/include/recaulk" -o "$(tbin "$1")" "tests/c/$1.c" -L"$T/lib" -lRecaulkSystem \
+    $xcc -isystem "$T/include/recaulk" -o "$(tbin "$1")" "tests/c/$1.c" -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH \
       || { echo "FAIL: $1 does not link against libRecaulkSystem.dylib"; exit 1; }
     "$NM" -m "$(tbin "$1")" | grep "external $2 (from libRecaulkSystem)" >/dev/null \
       || bad "$1: an adapted binary must bind the override, not the re-exported libSystem's ($2)"

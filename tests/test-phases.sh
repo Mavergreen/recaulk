@@ -164,7 +164,7 @@ case "$out" in *"/some/prog"*"/opt/homebrew/lib/libx.dylib"*) ;; *) bad "foreign
 
 cat > "$D/otool" <<'EOF'
 #!/bin/sh
-printf '%s:\n\t/usr/lib/libSystem.B.dylib (x)\n\t/System/Library/Frameworks/Security.framework/Versions/A/Security (x)\n\t/usr/local/mavergreen/recaulk/lib/libRecaulkSystem.dylib (x)\n\t@executable_path/libfwd.dylib (x)\n' "$2"
+printf '%s:\n\t/usr/lib/libSystem.B.dylib (x)\n\t/System/Library/Frameworks/Security.framework/Versions/A/Security (x)\n\t@rpath/libRecaulkSystem.dylib (x)\n\t@executable_path/libfwd.dylib (x)\n' "$2"
 EOF
 out="$(cd "$F" && env MAVERICKS_ROOT="$F" RECAULK_BUILD="$BT" RECAULK_FAKE_UNAME_R=25.0.0 SDK=/nonexistent OTOOL="$D/otool" \
   sh -c '. tests/helpers/built.sh; check_loads /some/prog' 2>&1)" \

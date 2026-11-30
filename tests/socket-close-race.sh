@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 cc() { "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror "$@"; }
 if compiling; then
   cc tests/c/socket_close_race.c "$T/lib/librecaulk.a" -o "$(tbin static)"
-  cc tests/c/socket_close_race.c -L"$T/lib" -lRecaulkSystem -o "$(tbin dylib)"
+  cc tests/c/socket_close_race.c -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH -o "$(tbin dylib)"
   check_loads "$(tbin static)" "$(tbin dylib)"
   for s in _close '_close$NOCANCEL' _dup2; do
     "$NM" -u "$(tbin static)" | grep -qxF "$s" \

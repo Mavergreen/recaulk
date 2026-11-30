@@ -34,7 +34,7 @@ if compiling; then
   [ -n "$slot" ] || { echo "FAIL: $dylib has no ___recaulk_slot_clock_gettime in its symbol table"; exit 1; }
   echo "$slot" > "$(tbin slot)"
   "$CC" $FLAGS -arch x86_64 -isystem "$T/include/recaulk" -o "$(tbin fwd-dylib)" tests/c/forward_runtime_dylib.c \
-    -L"$T/lib" -lRecaulkSystem \
+    -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH \
     || { echo "FAIL: a program calling clock_gettime does not link against libRecaulkSystem.dylib"; exit 1; }
   check_loads "$(tbin fwd)" "$(tbin fwd-dylib)"
 fi

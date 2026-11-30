@@ -1083,7 +1083,7 @@ The variables, each settable on the command line (`make CC=/path/to/clang SDK=/p
 | `OBJC_BRIDGE_FLAGS` | empty | the release's flags for the accessibility bridge |
 | `OUT` | `out` | where the tree goes |
 | `WORK` | `obj` | intermediate files, one directory per arch |
-| `INSTALL_NAME` | `/usr/local/mavergreen/recaulk/lib/libRecaulkSystem.dylib` | `libRecaulkSystem.dylib`'s install name |
+| `INSTALL_NAME` | `@rpath/libRecaulkSystem.dylib` | `libRecaulkSystem.dylib`'s install name |
 
 Any of them, the clone's path included, may hold a space. `tests/plain-tests-list.sh` holds this table to the
 Makefile.

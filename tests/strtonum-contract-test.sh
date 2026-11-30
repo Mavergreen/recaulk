@@ -9,7 +9,7 @@ if compiling; then
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$T/include/recaulk" \
     tests/c/strtonum_contract.c "$T/lib/librecaulk.a" -o "$(tbin static)"
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$T/include/recaulk" \
-    tests/c/strtonum_contract.c -L"$T/lib" -lRecaulkSystem -o "$(tbin dylib)"
+    tests/c/strtonum_contract.c -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH -o "$(tbin dylib)"
   check_loads "$(tbin static)" "$(tbin dylib)"
   printf '#include <stdlib.h>\nlong long (*parse)(const char *, long long, long long, const char **) = strtonum;\n' |
     "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$T/include/recaulk" -x c -c -o "$work/header.o" -

@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 cc() { "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror "$@"; }
 if compiling; then
   cc tests/c/pselect_signal.c "$T/lib/librecaulk.a" -o "$(tbin static)"
-  cc tests/c/pselect_signal.c -L"$T/lib" -lRecaulkSystem -o "$(tbin dylib)"
+  cc tests/c/pselect_signal.c -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH -o "$(tbin dylib)"
   check_loads "$(tbin static)" "$(tbin dylib)"
   for s in _pselect '_pselect$1050' '_pselect$DARWIN_EXTSN' '_pselect$DARWIN_EXTSN$NOCANCEL' '_pselect$NOCANCEL'; do
     "$NM" -u "$(tbin static)" | grep -qxF "$s" \

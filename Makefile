@@ -19,7 +19,7 @@ REPRO_FLAGS =
 OBJC_BRIDGE_FLAGS =
 OUT = out
 WORK = obj
-INSTALL_NAME = /usr/local/mavergreen/recaulk/lib/libRecaulkSystem.dylib
+INSTALL_NAME = @rpath/libRecaulkSystem.dylib
 
 # platform: each value reaches build-tree.sh's environment single-quoted, so a path holding a space stays whole;
 #           naming MAKE through this variable, not in the recipe itself, keeps `make -n` from running the recipe

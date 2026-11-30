@@ -11,7 +11,7 @@ py="$(command -v python3 || command -v python)" || { echo "FAIL: no python to wr
 if compiling; then
   for v in static dylib; do
     # platform: the library's path may hold a space, so it goes to clang as one argument
-    if [ $v = static ]; then set -- "$T/lib/librecaulk.a"; else set -- -L"$T/lib" -lRecaulkSystem; fi
+    if [ $v = static ]; then set -- "$T/lib/librecaulk.a"; else set -- -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH; fi
     "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror -I"$T/include/recaulk" tests/c/pthread_main_stacksize.c "$@" -o "$(tbin $v)"
     # platform: lld has no -stack_size, so the 32 MiB + 1 byte LC_MAIN stacksize is written into a copy
     cp "$(tbin $v)" "$(tbin $v-stack)"
