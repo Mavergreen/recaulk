@@ -94,6 +94,23 @@ else
   # shellcheck disable=SC2086
   RECAULK_RENAME_MAPS="$tmp/maps" sh build/cc-rename.sh "$cc" $arch $flags -c "$tmp/s p/k.s" -o "$tmp/o u t/k.o" 2> "$tmp/err" || rc=$?
   [ "$rc" != 0 ] || bad "a mapped .s source was compiled unrenamed"
+  # spec: build/cc-rename.sh -- a cold function keeps its cold flag (n_desc 0x400, which ld64 uses to place it
+  #       last) under its new name; a compiler that sets no such flag (Apple clang 6) has nothing to keep
+  printf '%s\n' '__attribute__((cold, noinline)) int chill(int a) { return a * 7; }' 'int warm(int a) { return chill(a) + 1; }' > "$tmp/s p/cold.c"
+  printf '_chill ___recaulk_impl_chill\n' > "$tmp/maps/cold.map"
+  # shellcheck disable=SC2086
+  "$cc" $arch $flags -Os -c "$tmp/s p/cold.c" -o "$tmp/o u t/cold-direct.o" || bad "a direct compile of cold.c failed"
+  # platform: nm -x prints n_desc as its fourth field in cctools' nm and llvm-nm alike; 10.9's nm -m shows no cold flag
+  if "$nm" -x "$tmp/o u t/cold-direct.o" | awk '$NF == "_chill" && substr($4, 2, 1) ~ /[4567cdefCDEF]/ { f = 1 } END { exit !f }'; then
+    # shellcheck disable=SC2086
+    RECAULK_RENAME_MAPS="$tmp/maps" sh build/cc-rename.sh "$cc" $arch $flags -Os -c "$tmp/s p/cold.c" -o "$tmp/o u t/cold.o" \
+      || bad "cc-rename.sh failed on a cold function"
+    "$nm" -x "$tmp/o u t/cold.o" | awk '$NF == "___recaulk_impl_chill" && substr($4, 2, 1) ~ /[4567cdefCDEF]/ { f = 1 } END { exit !f }' \
+      || bad "___recaulk_impl_chill lost the cold flag _chill has in a direct compile: $("$nm" -x "$tmp/o u t/cold.o" 2>&1 | tr '\n' ' ')"
+    ls "$tmp/o u t" | grep -q 'rename' && bad "a temporary was left beside the object: $(ls "$tmp/o u t" | tr '\n' ' ')"
+  else
+    echo "note: $cc sets no cold flag on a cold function, so the cold-flag check did not run"
+  fi
   # spec: build/cc-rename.sh -- a call with no object name passes through
   # shellcheck disable=SC2086
   RECAULK_RENAME_MAPS="$tmp/maps" sh build/cc-rename.sh "$cc" --version > /dev/null || bad "a call with no -o did not pass through"

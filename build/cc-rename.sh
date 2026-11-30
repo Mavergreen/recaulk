@@ -56,7 +56,38 @@ fi
 [ -n "$map" ] || exec "$real" "$@"
 
 tmp="$out.rename.$$"
-trap 'rm -f "$tmp.s" "$tmp.s.renamed"' EXIT
+trap 'rm -f "$tmp.s" "$tmp.s.renamed" "$tmp.direct.o" "$tmp.direct.nm" "$tmp.cold"' EXIT
+
+# platform: clang22 writes no directive for a function's cold flag (n_desc N_COLD_FUNC, 0x400, which ld64 uses to
+#           place it last), so assembly loses it; a direct compile of the same arguments, less the dependency
+#           options, says which defined symbols carry it. nm -x prints n_desc as its fourth field in cctools' nm
+#           and llvm-nm alike (10.9's nm -m shows no cold flag); Apple clang 6 sets none
+direct=""; skip=""
+for a in "$@"; do
+  if [ -n "$skip" ]; then
+    [ "$skip" != o ] || direct="$direct -o $(shq "$tmp.direct.o")"
+    skip=""
+    continue
+  fi
+  case "$a" in
+    -o) skip=o ;;
+    -o?*) direct="$direct -o $(shq "$tmp.direct.o")" ;;
+    -MT|-MQ|-MF) skip=drop ;;
+    -MD|-MMD|-MP|-MG) ;;
+    *) direct="$direct $(shq "$a")" ;;
+  esac
+done
+eval "\"\$real\" $direct"
+nm="${NM:-}"
+if [ -z "$nm" ]; then nm=nm; [ -x "$(dirname "$real")/llvm-nm" ] && nm="$(dirname "$real")/llvm-nm"; fi
+"$nm" -x "$tmp.direct.o" > "$tmp.direct.nm" || { rm -f "$tmp.direct.nm"; echo "cc-rename: $nm -x could not read $tmp.direct.o, so its cold flags are unknown" >&2; exit 1; }
+CR_MAP="$map" awk '
+  BEGIN {
+    m = ENVIRON["CR_MAP"]
+    while ((getline l < m) > 0) { n = split(l, f, /[ \t]+/); if (f[1] == "") { f[1] = f[2]; f[2] = f[3]; n-- } if (n >= 2 && f[1] !~ /^#/) to[f[1]] = f[2] }
+  }
+  NF >= 6 && $3 != "00" && substr($4, 2, 1) ~ /[4567cdefCDEF]/ { s = $NF; if (s in to) s = to[s]; print s }' "$tmp.direct.nm" > "$tmp.cold"
+rm -f "$tmp.direct.nm" "$tmp.direct.o"
 
 # platform: the source half: -c becomes -S and the output is the temporary assembly; a dependency file, which the
 #           temporary would otherwise name, keeps the object's own name and target
@@ -78,6 +109,8 @@ if [ -n "$depout" ]; then
 fi
 "$real" "$@"
 sh "$SELF/asm-rename.sh" "$map" "$tmp.s" "$tmp.s.renamed"
+while IFS= read -r c; do printf '\t.desc\t"%s", 0x400\n' "$c"; done < "$tmp.cold" >> "$tmp.s.renamed"
+rm -f "$tmp.cold"
 
 # platform: the assembling half: the same flags less the source, the object, -x, -g and the dependency options (the assembly carries the .file and .loc a -g needs, and Apple clang 6 refuses -g on it)
 eval "set -- $p2"
