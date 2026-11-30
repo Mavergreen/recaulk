@@ -37,7 +37,7 @@ jobs:
       - name: Install mavericks-shipyard
         uses: Mavergreen/shipyard/.github/actions/install@v1
 
-      - name: The tarball pin, if the MacPorts commit moved and the pin is stale
+      - name: The tarball pin and vendor/, if the MacPorts commit moved
         id: pin
         run: |
           set -eu
@@ -81,11 +81,15 @@ jobs:
         run: |
           set -eu
           if [ -n "$PINS" ]; then
-            applied="$(sh build/pins-bot.sh apply $PINS)"
-            if [ "$applied" = changed ]; then
+            # platform: the pins job's checkout is gone, so the vendored tree is refilled here from the written pins
+            sh build/pins-bot.sh apply $PINS
+            sh build/update-macports.sh
+            sh tests/macports-vendored.sh
+            git add -A vendor components/macports-legacy-support/version
+            if ! git diff --cached --quiet; then
               git -c user.name='mavergreen-pins-bot[bot]' -c user.email='342268518+mavergreen-pins-bot[bot]@users.noreply.github.com' \
-                commit -q -m "chore(pins): the MacPorts tarball's SHA-256" \
-                -m 'Written by .github/workflows/pins-bot.yml: its pins job checked, with git, that the tarball is the commit'"'"'s tree.' components/macports-legacy-support/version
+                commit -q -m "chore(pins): the MacPorts tarball's SHA-256, vendor/ and its tree hash" \
+                -m 'Written by .github/workflows/pins-bot.yml: its pins job checked, with git, that the tarball is the commit'"'"'s tree; build/update-macports.sh refilled vendor/macports-legacy-support from it.'
             fi
           fi
           if [ -n "$LINUX_PIN" ]; then

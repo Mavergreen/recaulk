@@ -22,7 +22,7 @@ assert c.get("gitIgnoredAuthors") == ["342268518+mavergreen-pins-bot[bot]@users.
 r = [x for x in c.get("packageRules", []) if "macports/macports-legacy-support" in x.get("matchDepNames", [])]
 assert r, "no packageRule for macports/macports-legacy-support"
 notes = " ".join(r[0].get("prBodyNotes", []))
-assert "pins-bot.yml" in notes and "sh build/pin-source-tarball.sh" in notes, "prBodyNotes must name pins-bot.yml and sh build/pin-source-tarball.sh"
+assert "pins-bot.yml" in notes and "sh build/pin-source-tarball.sh" in notes and "sh build/update-macports.sh" in notes, "prBodyNotes must name pins-bot.yml, sh build/pin-source-tarball.sh and sh build/update-macports.sh"
 assert "automerge" not in r[0], "the rule must not override automerge"
 d = [x for x in cm if x.get("managerFilePatterns") == ["/^components/drydock/version$/"]]
 assert len(d) == 1, "no single customManager for components/drydock/version"

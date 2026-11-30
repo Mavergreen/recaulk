@@ -16,7 +16,7 @@ Recaulk is **its own upstream**: it is versioned `YYYYMMDD.N` and nothing extern
 | Sparkle, via shipyard | shipyard's `fetch_sparkle_framework.sh`, pinned by hash there | ❌ untrackable here: shipyard owns that pin | follows shipyard |
 | `tests/fixtures/libSystemWrapper-exports.txt` | committed | ❌ untrackable: a frozen record of what Wowfunhappy shipped | never bumped by a bot |
 
-The MacPorts build fetches GitHub's tarball of `DIGEST`, verified by `TARBALL_SHA256`, so a native 10.9 build needs no git. Renovate moves `REF`+`DIGEST`, and `.github/workflows/pins-bot.yml` writes the hash on Renovate's branch after checking that the tarball is the commit's tree.
+MacPorts' source is vendored as plain files in `vendor/macports-legacy-support`, so a native 10.9 build needs no git and no network. `TREE_SHA256` pins the files; `sh build/update-macports.sh` (the only networked step) refills them from GitHub's tarball of `DIGEST`, verified by `TARBALL_SHA256`, leaving out the tarball's five test symlinks. Renovate moves `REF`+`DIGEST`, and `.github/workflows/pins-bot.yml` writes the hashes and `vendor/` on Renovate's branch after checking that the tarball is the commit's tree.
 
 drydock 0.3.0 or later is required: it is the first release with a Linux archive, and 0.2.1 first accepted the archive padding left after a member's string table. Its pkg's binary is universal, so it runs natively on the 10.9 box and on a modern Mac.
 

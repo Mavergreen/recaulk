@@ -14,6 +14,7 @@ git -C "$R" init -q; git -C "$R" config user.email t@t; git -C "$R" config user.
 git -C "$R" add -A; git -C "$R" commit -qm main; git -C "$R" branch -m main
 bot() { ( cd "$R" && sh build/pins-bot.sh "$@" ); }
 Z=0000000000000000000000000000000000000000000000000000000000000000
+E=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 edit() { sed "s|^$1=.*|$1=$2|" "$V" > "$T/p" && cat "$T/p" > "$V"; }
 
 echo "-- moved: an unrelated line is not a pin; a moved DIGEST is, even after main moved on"
@@ -24,11 +25,15 @@ git -C "$R" checkout -q -b renovate/macports HEAD~1; edit DIGEST 111111111111111
 bot moved main > "$T/out" || fail "a moved DIGEST was not seen"
 [ "$(grep -c '^[-+]DIGEST=' "$T/out")" = 2 ] && [ "$(wc -l < "$T/out" | tr -d ' ')" = 2 ] || fail "moved printed: $(cat "$T/out")"
 
-echo "-- values: the pin on one line; a bad one refused"
-[ "$(bot values)" = "TARBALL_SHA256=$(sed -n 's/^TARBALL_SHA256=//p' "$ROOT/$REL")" ] || fail "values: $(bot values)"
+echo "-- values: both hashes on one line; a bad one refused"
+[ "$(bot values)" = "TARBALL_SHA256=$(sed -n 's/^TARBALL_SHA256=//p' "$ROOT/$REL") TREE_SHA256=$(sed -n 's/^TREE_SHA256=//p' "$ROOT/$REL")" ] || fail "values: $(bot values)"
 edit TARBALL_SHA256 abc
 if bot values > /dev/null 2> "$T/err"; then fail "handed on TARBALL_SHA256=abc"; fi
 grep -q "TARBALL_SHA256 is 'abc'" "$T/err" || fail "values: $(cat "$T/err")"
+cp "$ROOT/$REL" "$V"
+edit TREE_SHA256 abc
+if bot values > /dev/null 2> "$T/err"; then fail "handed on TREE_SHA256=abc"; fi
+grep -q "TREE_SHA256 is 'abc'" "$T/err" || fail "values: $(cat "$T/err")"
 cp "$ROOT/$REL" "$V"
 
 echo "-- apply: the one line, nothing else; unchanged when it holds the value; refusals write nothing"
@@ -38,7 +43,11 @@ cp "$V" "$T/before"
 grep -qx "TARBALL_SHA256=$Z" "$V" || fail "TARBALL_SHA256 not written"
 [ "$(bot apply TARBALL_SHA256=$Z)" = unchanged ] || fail "a second apply of the same value changed the file"
 cp "$V" "$T/now"
-for bad in "DIGEST=$Z" "REF=v9" "TARBALL_SHA256=${Z%0}" "TARBALL_SHA256=$Z TARBALL_SHA256=$Z" "TARBALL_SHA256=\$(touch $T/pwned)"; do
+cp "$V" "$T/before2"
+[ "$(bot apply TARBALL_SHA256=$E TREE_SHA256=$E)" = changed ] || fail "apply of both did not say changed"
+[ "$(diff "$T/before2" "$V" | grep -c '^>')" = 2 ] && grep -qx "TREE_SHA256=$E" "$V" || fail "apply of both wrote: $(diff "$T/before2" "$V")"
+cp "$T/now" "$V"
+for bad in "DIGEST=$Z" "TREE_SHA256=${Z%0}" "REF=v9" "TARBALL_SHA256=${Z%0}" "TARBALL_SHA256=$Z TARBALL_SHA256=$Z" "TARBALL_SHA256=\$(touch $T/pwned)"; do
   # shellcheck disable=SC2086
   if bot apply $bad > /dev/null 2>&1; then fail "applied [$bad]"; fi
   cmp -s "$T/now" "$V" || fail "a refused [$bad] wrote the pin file"
@@ -52,7 +61,6 @@ cp "$T/now" "$V"
 
 echo "-- fill: --check 0 nothing to do; 3 the write, then the values; anything else fails, writing nothing"
 git -C "$R" checkout -q -- "$REL"
-E=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 cat > "$R/build/pin-source-tarball.sh" <<'STUB'
 #!/bin/sh
 echo "${1:-write}" >> "$STUB_LOG"
@@ -61,20 +69,36 @@ case "${1:-}" in --check) exit "$STUB_CHECK" ;; esac
 p="$(dirname "$0")/../components/macports-legacy-support/version"
 sed "s|^TARBALL_SHA256=.*|TARBALL_SHA256=$STUB_SHA|" "$p" > "$p.new" && mv "$p.new" "$p"
 STUB
+cat > "$R/build/update-macports.sh" <<'STUB'
+#!/bin/sh
+echo update >> "$STUB_LOG"
+[ "$STUB_UPDATE" = 0 ] || exit "$STUB_UPDATE"
+p="$(dirname "$0")/../components/macports-legacy-support/version"
+if [ -n "$STUB_TREE" ]; then
+  mkdir -p "$(dirname "$0")/../vendor/macports-legacy-support"; echo "$STUB_TREE" > "$(dirname "$0")/../vendor/macports-legacy-support/f"
+  sed "s|^TREE_SHA256=.*|TREE_SHA256=$STUB_TREE|" "$p" > "$p.new" && mv "$p.new" "$p"
+fi
+STUB
 fill() {
   : > "$T/calls"
-  ( cd "$R" && env STUB_LOG="$T/calls" STUB_CHECK="$2" STUB_WRITE="$3" STUB_SHA="$E" sh build/pins-bot.sh fill "$1" ) > "$T/out" 2> "$T/err"
+  ( cd "$R" && env STUB_LOG="$T/calls" STUB_CHECK="$2" STUB_WRITE="$3" STUB_SHA="$E" STUB_UPDATE="${4:-0}" STUB_TREE="${5:-}" sh build/pins-bot.sh fill "$1" ) > "$T/out" 2> "$T/err"
 }
 calls() { tr '\n' ' ' < "$T/calls" | sed 's/ $//'; }
 git -C "$R" checkout -q renovate/macports
 cp "$V" "$T/now"
 fill main 0 0 || fail "fill, --check current: exit $? ($(cat "$T/err"))"
-[ ! -s "$T/out" ] && [ "$(calls)" = --check ] || fail "fill, --check current: handed on [$(cat "$T/out")], calls [$(calls)]"
+[ ! -s "$T/out" ] && [ "$(calls)" = "--check update" ] || fail "fill, --check current: handed on [$(cat "$T/out")], calls [$(calls)]"
 cmp -s "$T/now" "$V" || fail "fill, --check current: the pin file changed"
 fill main 3 0 || fail "fill, --check stale: exit $? ($(cat "$T/err"))"
-[ "$(calls)" = "--check write" ] || fail "fill, --check stale: calls [$(calls)]"
-[ "$(cat "$T/out")" = "TARBALL_SHA256=$E" ] || fail "fill, --check stale: handed on [$(cat "$T/out")]"
+[ "$(calls)" = "--check write update" ] || fail "fill, --check stale: calls [$(calls)]"
+[ "$(cat "$T/out")" = "TARBALL_SHA256=$E TREE_SHA256=$(sed -n 's/^TREE_SHA256=//p' "$T/now")" ] || fail "fill, --check stale: handed on [$(cat "$T/out")]"
 cp "$T/now" "$V"
+fill main 0 0 0 "$Z" || fail "fill, vendor/ refilled: exit $? ($(cat "$T/err"))"
+[ "$(cat "$T/out")" = "TARBALL_SHA256=$(sed -n 's/^TARBALL_SHA256=//p' "$T/now") TREE_SHA256=$Z" ] || fail "fill, vendor/ refilled: handed on [$(cat "$T/out")]"
+[ "$(calls)" = "--check update" ] || fail "fill, vendor/ refilled: calls [$(calls)]"
+rm -rf "$R/vendor"; cp "$T/now" "$V"
+if fill main 0 0 1; then fail "fill, a failed update: exit 0"; fi
+[ ! -s "$T/out" ] && [ "$(calls)" = "--check update" ] || fail "fill, a failed update: handed on [$(cat "$T/out")], calls [$(calls)]"
 for rc in 1 2 130 143 7; do
   if fill main "$rc" 0; then fail "fill, --check exit $rc: exit 0, handed on [$(cat "$T/out")]"; fi
   [ ! -s "$T/out" ] && [ "$(calls)" = --check ] || fail "fill, --check exit $rc: handed on [$(cat "$T/out")], calls [$(calls)]"

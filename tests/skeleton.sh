@@ -5,15 +5,15 @@ cd "$(dirname "$0")/.."
 fail=0
 grep -Eq '^[0-9]{8}$' UPSTREAM_VERSION || { echo "FAIL: UPSTREAM_VERSION not a bare YYYYMMDD"; fail=1; }
 pin=components/macports-legacy-support/version
-if [ -f "$pin" ] && [ "$(wc -l < "$pin" | tr -d ' ')" = 4 ]; then
+if [ -f "$pin" ] && [ "$(wc -l < "$pin" | tr -d ' ')" = 5 ]; then
   n=0
   for pat in '^REPO=https://github\.com/macports/macports-legacy-support\.git$' '^REF=v[0-9]+\.[0-9]+\.[0-9]+$' \
-             '^DIGEST=[0-9a-f]{40}$' '^TARBALL_SHA256=[0-9a-f]{64}$'; do
+             '^DIGEST=[0-9a-f]{40}$' '^TARBALL_SHA256=[0-9a-f]{64}$' '^TREE_SHA256=[0-9a-f]{64}$'; do
     n=$((n + 1))
     sed -n "${n}p" "$pin" | grep -Eq "$pat" || { echo "FAIL: $pin line $n does not match $pat"; fail=1; }
   done
 else
-  echo "FAIL: $pin must exist and be exactly four lines"; fail=1
+  echo "FAIL: $pin must exist and be exactly five lines"; fail=1
 fi
 for pat in '^/VERSION$' '^/dist/$' '^/\.superpowers/$' '^/\.idea/$'; do
   grep -Eq "$pat" .gitignore || { echo "FAIL: .gitignore missing $pat"; fail=1; }

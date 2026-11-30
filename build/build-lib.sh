@@ -19,7 +19,11 @@ if [ "$(uname -s)" = Darwin ]; then MAKE=/usr/bin/make; else MAKE=make; fi
 rm -rf "$B/stage"
 mkdir -p "$T/lib" "$T/include/recaulk" "$W"
 sh "$SELF/stage-sdk-metadata.sh" "$MAVERICKS_ROOT/sdk-metadata" "$T/share/sdk-metadata"
-src="$(sh "$SELF/fetch-macports.sh" "$W")"
+# spec: vendor/macports-legacy-support is the build's only MacPorts input; MacPorts' Makefile writes bin/ and lib/
+#       into a fresh copy, never into vendor/
+src="$W/macports-legacy-support-$(macports_version)"
+rm -rf "${src:?}"
+cp -R "$MAVERICKS_ROOT/vendor/macports-legacy-support" "$src"
 
 mp_slib() {
   # platform: MacPorts' Makefile compiles and runs a probe program to choose TESTARCHS unless it is given
