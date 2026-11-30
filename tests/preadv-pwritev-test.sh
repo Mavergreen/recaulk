@@ -7,7 +7,7 @@ if compiling; then
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$T/include/recaulk" \
     tests/c/preadv_pwritev.c "$T/lib/librecaulk.a" -o "$(tbin static)"
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$T/include/recaulk" \
-    tests/c/preadv_pwritev.c -L"$T/lib" -lRecaulkSystem -o "$(tbin dylib)"
+    tests/c/preadv_pwritev.c -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH -o "$(tbin dylib)"
   check_loads "$(tbin static)" "$(tbin dylib)"
 fi
 runtime_half

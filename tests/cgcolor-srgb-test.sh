@@ -7,7 +7,7 @@ if compiling; then
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$T/include/recaulk" \
     tests/c/cgcolor_srgb.c "$T/lib/librecaulk.a" -framework CoreGraphics -framework CoreFoundation -o "$(tbin static)"
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$T/include/recaulk" \
-    tests/c/cgcolor_srgb.c -L"$T/lib" -lRecaulkSystem -framework CoreGraphics -framework CoreFoundation -o "$(tbin dylib)"
+    tests/c/cgcolor_srgb.c -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH -framework CoreGraphics -framework CoreFoundation -o "$(tbin dylib)"
   check_loads "$(tbin static)" "$(tbin dylib)"
 fi
 runtime_half

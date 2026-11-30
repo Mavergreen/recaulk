@@ -52,7 +52,7 @@ done
 # spec: build/header-entries.txt -- the same program links against libRecaulkSystem.dylib, which exports
 #       what Recaulk's headers name.
 # shellcheck disable=SC2086 # FLAGS is a word list
-"$CC" $FLAGS -arch x86_64 -isystem "$T/include/recaulk" "$d/calls.c" -L"$T/lib" -lRecaulkSystem -o "$d/calls-dylib" \
+"$CC" $FLAGS -arch x86_64 -isystem "$T/include/recaulk" "$d/calls.c" -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH -o "$d/calls-dylib" \
   || bad "a program taking each fixed function's address does not link against libRecaulkSystem.dylib"
 [ "$fail" = 0 ] && echo "PASS: a program built against Recaulk's headers calls Recaulk's fix of each of $(wc -l < "$d/fixed" | tr -d ' ') functions, whatever its link order"
 exit "$fail"

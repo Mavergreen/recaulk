@@ -21,7 +21,7 @@ line="$(grep 'sh build/build-tree.sh' "$D/n.out" || :)"
 [ -n "$line" ] || bad "make -n prints no build-tree.sh run: $(cat "$D/n.out")"
 for kv in "CC='clang'" "SDK=''" "AR='ar'" "ARFLAGS='rcs'" "NM='nm'" "ARCHS='x86_64'" \
     "TARGET_FLAGS='-mmacosx-version-min=10.9'" "LIPO='lipo'" "LINK_FLAGS=''" "MP_MAKEFLAGS=''" "REPRO_FLAGS=''" \
-    "OBJC_BRIDGE_FLAGS=''" "OUT='out'" "WORK='obj'" "INSTALL_NAME='/usr/local/mavergreen/recaulk/lib/libRecaulkSystem.dylib'"; do
+    "OBJC_BRIDGE_FLAGS=''" "OUT='out'" "WORK='obj'" "INSTALL_NAME='@rpath/libRecaulkSystem.dylib'"; do
   case " $line " in *" $kv "*) ;; *) bad "make -n's build-tree.sh run does not carry $kv: $line" ;; esac
 done
 # spec: README.md "Building from a clone" -- make test runs the plain list with make's tree and tools, and leaves the phase

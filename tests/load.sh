@@ -6,9 +6,11 @@ cd "$(dirname "$0")/.."
 [ -f "$T/lib/libRecaulkSystem.dylib" ] || { echo "FAIL: libRecaulkSystem.dylib missing: the link failed"; exit 1; }
 if compiling; then
   "$CC" $FLAGS -arch x86_64 -isystem "$T/include/recaulk" \
-    -o "$(tbin load)" tests/c/load.c -L"$T/lib" -lRecaulkSystem
-  "$OTOOL" -L "$(tbin load)" | grep -q '/usr/local/mavergreen/recaulk/lib/libRecaulkSystem.dylib' \
-    || { echo "FAIL: the program does not name the absolute install name"; exit 1; }
+    -o "$(tbin load)" tests/c/load.c -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH
+  [ "$("$OTOOL" -D "$T/lib/libRecaulkSystem.dylib" | sed -n 2p)" = @rpath/libRecaulkSystem.dylib ] \
+    || { echo "FAIL: the dylib's install name is $("$OTOOL" -D "$T/lib/libRecaulkSystem.dylib" | sed -n 2p)"; exit 1; }
+  "$OTOOL" -L "$(tbin load)" | grep -qF '@rpath/libRecaulkSystem.dylib' \
+    || { echo "FAIL: the program does not name the @rpath install name"; exit 1; }
   check_loads "$(tbin load)"
 fi
 runtime_half

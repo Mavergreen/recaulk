@@ -9,7 +9,7 @@ if compiling; then
   # spec: README.md "Child processes" -- librecaulk.a at the very end of the link, after libSystem,
   #       as a toolchain that appends it may place it, must still honour the chdir actions.
   cc tests/c/posix_spawn_chdir.c -lSystem "$T/lib/librecaulk.a" -o "$(tbin tail)"
-  cc tests/c/posix_spawn_chdir.c -L"$T/lib" -lRecaulkSystem -o "$(tbin dylib)"
+  cc tests/c/posix_spawn_chdir.c -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH -o "$(tbin dylib)"
   check_loads "$(tbin static)" "$(tbin tail)" "$(tbin dylib)"
 fi
 runtime_half

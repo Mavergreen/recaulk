@@ -7,7 +7,7 @@ set -eu
 cd "$(dirname "$0")/.."
 . tests/helpers/built.sh
 if compiling; then
-  "$CC" $FLAGS -arch x86_64 -fno-objc-arc -Wall -Werror tests/c/empty_collections.m -L"$T/lib" -lRecaulkSystem \
+  "$CC" $FLAGS -arch x86_64 -fno-objc-arc -Wall -Werror tests/c/empty_collections.m -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH \
     -framework Foundation -o "$(tbin dylib)"
   check_loads "$(tbin dylib)"
 fi

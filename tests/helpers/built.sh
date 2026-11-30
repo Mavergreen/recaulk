@@ -27,7 +27,7 @@ if [ -n "${RECAULK_TREE:-}" ]; then
   # spec: https://github.com/Mavergreen/recaulk/issues/36 -- build-tree.sh builds each arch in WORK/<arch>
   W="$B/x86_64"
   FLAGS="${TARGET_FLAGS:-}"
-  OTOOL="${OTOOL:-otool}"; STRINGS="${STRINGS:-strings}"
+  OTOOL="${OTOOL:-otool}"; STRINGS="${STRINGS:-strings}"; INSTALL_NAME_TOOL="${INSTALL_NAME_TOOL:-install_name_tool}"
   : "${MAKE:=make}"
   # platform: 10.9's ld64-241 ignores the LC_LINKER_OPTION of an archive member it loads to resolve a symbol (it honours
   #           a force-loaded member's), so a program linking librecaulk.a with it names what the dispatch members need;
@@ -60,6 +60,8 @@ if [ "$RECAULK_TEST_PHASE" != run ]; then
     SDK="$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")"
   fi
   recaulk_tools
+  # platform: clang22's own, beside the llvm-otool recaulk_tools names; Linux has no Apple install_name_tool
+  INSTALL_NAME_TOOL="${INSTALL_NAME_TOOL:-$CL/bin/llvm-install-name-tool}"
   FLAGS="$TARGET_FLAGS"
   # platform: make, on a Mac's PATH, may be a wrapper (pkgsrc's bmake); MacPorts' Makefile needs GNU make
   if [ "$(uname -s)" = Darwin ]; then MAKE=/usr/bin/make; else MAKE=make; fi
@@ -85,6 +87,11 @@ compiling() {
   [ "$RECAULK_TEST_PHASE" != run ]
 }
 
+# spec: README.md "How to use" -- libRecaulkSystem.dylib is @rpath/libRecaulkSystem.dylib, so a test program linking
+#       -lRecaulkSystem adds DYLIB_RPATH, the pkg's lib, where the guest runs it; DYLD_LIBRARY_PATH="$T/lib" finds the
+#       staged dylib first wherever the program runs against the stage
+DYLIB_RPATH=-Wl,-rpath,/usr/local/mavergreen/recaulk/lib
+
 # spec: README.md "Tests" -- tbin NAME: where this test's program NAME is built, in test-bin/
 tbin() {
   _tb_dir="$B/test-bin/$(basename "$0" .sh)"
@@ -94,12 +101,13 @@ tbin() {
 
 # platform: a library stock 10.9 lacks would fail only on the guest, as a dyld abort, so check_loads
 #           PROG... fails the build half unless each library is the system's, Recaulk's staged one
-#           (reached through DYLD_LIBRARY_PATH) or beside the program
+#           (reached through DYLD_LIBRARY_PATH or DYLIB_RPATH, by its @rpath install name) or beside the program
 check_loads() {
   _cl_rc=0
   for _cl_p in "$@"; do
     _cl_bad="$("${OTOOL:-otool}" -L "$_cl_p" | sed 1d | awk '{ print $1 }' | grep -v \
       -e '^/usr/lib/' -e '^/System/Library/' -e '^/usr/local/mavergreen/recaulk/lib/' \
+      -e '^@rpath/libRecaulkSystem\.dylib$' \
       -e '^@executable_path/' -e '^@loader_path/')" || :
     if [ -n "$_cl_bad" ]; then
       echo "FAIL: $_cl_p loads what stock 10.9 does not have: $(printf '%s ' $_cl_bad)"

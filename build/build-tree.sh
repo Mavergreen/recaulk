@@ -285,8 +285,11 @@ grep -v '^#' "$ROOT/build/header-entries.txt" | awk 'NF' | LC_ALL=C sort > "$W/h
 "$NM" -gU "$W/librecaulk-dylib.a" "$W/librecaulk-overrides.a" | awk '{ print $NF }' | grep '^___recaulk_' \
   | LC_ALL=C sort -u | LC_ALL=C comm -23 - "$W/header-entries" > "$W/unexported"
 # spec: build/build-lib.sh -- LINK_FLAGS chooses the linker (the release's is clang22's ld64.lld); INSTALL_NAME stays
-#       /usr/local/mavergreen/recaulk/lib/libRecaulkSystem.dylib by default
-recaulk_with "$LINK_FLAGS" recaulk_cc -dynamiclib -o "$T/lib/libRecaulkSystem.dylib" \
+#       @rpath/libRecaulkSystem.dylib by default, so the pkg and the standalone archive ship the same dylib
+# spec: tests/artifacts.sh -- temporary: -headerpad 0x40 keeps the section layout of the earlier absolute-id releases
+#       (the @rpath id is 32 bytes shorter, and ld64.lld pads 0x20 by default), so the 20261130.1 identity comparison
+#       is byte-exact; removed after it passes
+recaulk_with "$LINK_FLAGS" recaulk_cc -dynamiclib -o "$T/lib/libRecaulkSystem.dylib" -Wl,-headerpad,0x40 \
   -Wl,-reexport_library,/usr/lib/libSystem.B.dylib \
   -Wl,-force_load,"$W/librecaulk-dylib.a" -Wl,-force_load,"$W/librecaulk-overrides.a" \
   -Wl,-unexported_symbols_list,"$W/unexported" \

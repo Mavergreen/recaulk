@@ -20,6 +20,7 @@ tests/dispatch-assert-queue-test.sh
 tests/dispatch-block-wait-test.sh
 tests/dispatch-inactive-imports.sh
 tests/dispatch-modern-test.sh
+tests/dylib-absolute-load.sh
 tests/empty-collections-test.sh
 tests/fdopendir-permissions-test.sh
 tests/force-load-link.sh

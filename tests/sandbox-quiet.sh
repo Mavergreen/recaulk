@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 cc() { "$CC" $FLAGS -arch x86_64 -isystem "$T/include/recaulk" -Wall -Wextra -Werror "$@"; }
 if compiling; then
   cc tests/c/sandbox_quiet.c "$T/lib/librecaulk.a" -o "$(tbin sbxq-static)"
-  cc tests/c/sandbox_quiet.c -L"$T/lib" -lRecaulkSystem -o "$(tbin sbxq-dylib)"
+  cc tests/c/sandbox_quiet.c -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH -o "$(tbin sbxq-dylib)"
   check_loads "$(tbin sbxq-static)" "$(tbin sbxq-dylib)"
 fi
 runtime_half
