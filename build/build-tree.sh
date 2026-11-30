@@ -1,13 +1,21 @@
 #!/bin/sh
 # platform: host-agnostic
 #   usage: make [VARIABLE=value...]   The Makefile runs this with its variables in the environment.
-#          make clean                 runs it with --clean, OUT and WORK in the environment: removes both
+#          make clean                 runs it with --clean, OUT and WORK in the environment: removes WORK, and from
+#                                     OUT only what a build writes there (out_paths)
 #          Builds Recaulk's library tree into OUT, its intermediate files in WORK/<arch>, with CC, SDK (empty: the
 #          system's), AR and ARFLAGS, NM, LIPO, TARGET_FLAGS, LINK_FLAGS, MP_MAKEFLAGS, REPRO_FLAGS,
 #          OBJC_BRIDGE_FLAGS and INSTALL_NAME. Needs no shipyard; build/build-lib.sh runs it through make, for the
 #          release, with clang22 and the pinned SDK.
 set -eu
 SELF="$(cd "$(dirname "$0")" && pwd)"
+# platform: a make other than GNU make (pkgsrc's bmake, first on a PATH) cannot expand the Makefile's $(call ...), so
+#           every variable arrives empty; say which make to run rather than which variable is unset
+if [ "${1:-}" = --clean ]; then _bt_need="OUT WORK"; else _bt_need="CC AR ARFLAGS NM LIPO MAKE OUT WORK INSTALL_NAME"; fi
+for _bt_v in $_bt_need; do
+  eval "_bt_val=\${$_bt_v:-}"
+  [ -n "$_bt_val" ] || { echo 'build-tree: make handed over empty variables: run GNU make (on 10.9, /usr/bin/make)' >&2; exit 1; }
+done
 . "$SELF/tree-lib.sh"
 # spec: tests/makefile-inputs.sh -- refuse_holder DIR...: stops, before anything is removed, if a DIR holds the checkout
 refuse_holder() {
@@ -15,13 +23,43 @@ refuse_holder() {
     ! recaulk_holds_checkout "$_rh_d" || { echo "build-tree: $_rh_d holds the checkout, which emptying it would delete" >&2; exit 1; }
   done
 }
+# spec: tests/makefile-inputs.sh -- MARK is the file make writes into OUT and WORK. refuse_unmarked DIR...: stops, before
+#       anything is removed, if a DIR is not empty and lacks MARK, since make did not make it (OUT=/opt/pkg,
+#       WORK=~/Desktop); an absent or empty DIR is make's to fill
+MARK=.recaulk-tree
+refuse_unmarked() {
+  for _ru_d in "$@"; do
+    [ -d "$_ru_d" ] && [ ! -f "$_ru_d/$MARK" ] && [ -n "$(ls -A "$_ru_d")" ] || continue
+    echo "build-tree: $_ru_d is not empty and has no $MARK, so make did not make it: refusing to remove anything in it" >&2
+    exit 1
+  done
+}
+# spec: README.md "Building from a clone" -- out_paths: the paths a build writes in OUT, relative to it, which the
+#       next build and make clean remove; nothing else in OUT is make's. The copy into OUT below holds to this list.
+out_paths() {
+  echo lib/librecaulk.a lib/librecaulk-objc.a lib/librecaulk-cxxabi-exports.a lib/libRecaulkSystem.dylib lib/stand-in \
+    include/recaulk share/recaulk share/sdk-metadata
+}
+# platform: rm_out_paths removes out_paths from OUT, then each directory they leave empty
+rm_out_paths() {
+  for _ro_p in $(out_paths); do
+    rm -rf "${OUT:?}/$_ro_p"
+  done
+  for _ro_d in lib include share; do
+    [ ! -d "$OUT/$_ro_d" ] || rmdir "$OUT/$_ro_d" 2>/dev/null || :
+  done
+}
 if [ "${1:-}" = --clean ]; then
-  : "${OUT:?}" "${WORK:?}"
   refuse_holder "$OUT" "$WORK"
-  rm -rf "${OUT:?}" "${WORK:?}"
+  refuse_unmarked "$OUT" "$WORK"
+  rm -rf "${WORK:?}"
+  if [ -d "$OUT" ]; then
+    rm_out_paths
+    rm -f "${OUT:?}/$MARK"
+    rmdir "$OUT" 2>/dev/null || :
+  fi
   exit 0
 fi
-: "${CC:?}" "${AR:?}" "${ARFLAGS:?}" "${NM:?}" "${LIPO:?}" "${MAKE:?}" "${OUT:?}" "${WORK:?}" "${INSTALL_NAME:?}"
 : "${ARCHS?}" "${SDK?}" "${TARGET_FLAGS?}" "${LINK_FLAGS?}" "${MP_MAKEFLAGS?}" "${REPRO_FLAGS?}" "${OBJC_BRIDGE_FLAGS?}"
 
 # spec: https://github.com/Mavergreen/recaulk/issues/36 -- the pipeline is per arch, but only x86_64 is built so far
@@ -32,8 +70,8 @@ fi
 #           the release's REPRO_FLAGS name paths under it as written
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 case "$WORK" in /*) ;; *) WORK="$PWD/$WORK" ;; esac
-mkdir -p "$OUT" "$WORK"
 refuse_holder "$OUT" "$WORK"
+refuse_unmarked "$OUT" "$WORK"
 
 # platform: make passes its command-line variables to a sub-make through MAKEFLAGS, which would hand MacPorts'
 #           Makefile this build's OUT, ARFLAGS and the rest; and a contributor's include paths or deployment target
@@ -44,10 +82,13 @@ RECAULK_TREE_BUILD=1
 export CC SDK AR ARFLAGS NM LIPO REPRO_FLAGS OBJC_BRIDGE_FLAGS RECAULK_TREE_BUILD
 
 # spec: tests/makefile-inputs.sh -- every build starts from an empty WORK, so no object of an earlier build (another CC, another
-#       SDK) reaches an archive; OUT loses only what this build writes there
+#       SDK) reaches an archive; OUT loses only what this build writes there. Each gets MARK, so the next build and
+#       make clean know them as make's.
 rm -rf "${WORK:?}"
-mkdir -p "$WORK"
-rm -rf "${OUT:?}/lib" "${OUT:?}/include/recaulk" "${OUT:?}/share/recaulk" "${OUT:?}/share/sdk-metadata"
+mkdir -p "$WORK" "$OUT"
+: > "$WORK/$MARK"
+rm_out_paths
+: > "$OUT/$MARK"
 ROOT="$MAVERICKS_ROOT"
 BASE_TARGET_FLAGS="$TARGET_FLAGS"
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
@@ -322,6 +363,9 @@ mkdir -p "$OUT/include" "$OUT/share"
 cp -R "$first/include/recaulk" "$OUT/include/"
 cp -R "$first/share/recaulk" "$first/share/sdk-metadata" "$OUT/share/"
 (cd "$first" && find lib -type f) | while IFS= read -r f; do
+  case " $(out_paths) " in *" $f "*|*" $(dirname "$f") "*) ;;
+    *) echo "build-tree: the build wrote $f, which out_paths does not list, so make clean would leave it" >&2; exit 1 ;;
+  esac
   mkdir -p "$OUT/$(dirname "$f")"
   if [ $# = 1 ]; then
     # platform: lipo -create wraps even one slice in a fat header, which would change the release's bytes and the

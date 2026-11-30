@@ -1039,13 +1039,19 @@ On 10.9 with the Command Line Tools, and nothing else installed:
 make          # builds the library tree into out/
 make test     # builds, then runs the tests tests/plain-tests.txt lists against out/
 make check    # make test, then the static gates under that list's "# check" heading
-make clean    # removes out/ and obj/
+make clean    # removes obj/ and what make wrote in out/
 ```
+
+Run GNU make: on 10.9 that is `/usr/bin/make`. Another make first on your `PATH` (pkgsrc's `bmake`) cannot read the
+Makefile, and the build stops saying so.
 
 `make` writes `out/lib` (`librecaulk.a`, `librecaulk-objc.a`, `librecaulk-cxxabi-exports.a`,
 `libRecaulkSystem.dylib` and the stand-in `libRecaulkAppKit.dylib`), `out/include/recaulk` and `out/share`, laid out as the installed tree is, and its
-intermediate files in `obj/`. It writes nothing outside the clone. It refuses an `OUT` or `WORK` that holds the
-clone, since every build empties them.
+intermediate files in `obj/`. It writes nothing outside the clone. It marks each with a `.recaulk-tree` file, and
+refuses an `OUT` or `WORK` that holds the clone, or that is not empty and lacks the mark, since every build and
+`make clean` empty `WORK` and remove from `OUT` what a build writes there; anything else in `OUT` stays.
+
+`make test` and `make check` rebuild from scratch each time: every `make` builds again (`all` is phony) and empties `WORK` first.
 
 `make test` runs each listed test with the tree and the tools `make` used, and prints `PASS`, `SKIP` (the test
 does not apply here) or `FAIL` for each; it fails if any test fails. On 10.9 each test builds its programs into

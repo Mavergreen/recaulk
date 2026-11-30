@@ -16,7 +16,9 @@ recaulk_tools
 # platform: the make on a Mac's PATH may be a wrapper (pkgsrc's bmake); the Makefile and MacPorts' need GNU make
 if [ "$(uname -s)" = Darwin ]; then MAKE=/usr/bin/make; else MAKE=make; fi
 
-rm -rf "$B/stage"
+# spec: build/build-tree.sh -- make refuses a non-empty OUT or WORK without its .recaulk-tree marker, and a build tree
+#       from before the marker has neither; this build owns $B, so it empties both itself
+rm -rf "${B:?}/stage" "${W:?}"
 # spec: build/build-tree.sh header -- each value is one make argument; LINK_FLAGS, MP_MAKEFLAGS and REPRO_FLAGS
 #       are sh words, so a path in one is single-quoted (ARX twice: MacPorts' Makefile hands it to sh again);
 #       build-tree.sh builds x86_64 in $W/x86_64, whose objc and stand-in work directories the prefix maps name
@@ -25,6 +27,8 @@ rm -rf "$B/stage"
   MP_MAKEFLAGS="ARX=$(recaulk_shq "$(recaulk_shq "$AR")") BUILDSLIBFLAGS=--format=darwin\\ -qs" \
   REPRO_FLAGS="$(recaulk_repro_flags "$W/x86_64/objc-companion" "$W/x86_64/standins")" \
   OBJC_BRIDGE_FLAGS="-mllvm -enable-tail-merge=false -mllvm -sink-common-insts=false" 1>&2
+# spec: build/build-tree.sh -- the marker is make's bookkeeping, not part of the installed tree, so the stage drops it
+rm -f "$T/.recaulk-tree"
 
 # spec: README.md "Profiles" -- the staged recipes, and profiles.json, pass shipyard-cmake's validation before they ship
 rm -rf "$W/sdk-metadata-validated"

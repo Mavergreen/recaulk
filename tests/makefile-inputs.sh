@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: host-agnostic -- runs the top-level Makefile with clang22 and the release's SDK (tests/helpers/built.sh)
 # spec: build/build-tree.sh -- make hands build-tree.sh its variables with their defaults, refuses a bad SDK or ARCHS at once,
-#       rebuilds from an empty WORK, builds each arch in WORK/<arch> (issue #36), and make clean removes OUT and WORK
+#       rebuilds from an empty WORK, builds each arch in WORK/<arch> (issue #36), and make clean removes what make wrote
 set -eu
 cd "$(dirname "$0")/.."
 . tests/helpers/built.sh
@@ -87,6 +87,38 @@ MAVERICKS_ROOT="$PWD" "$MAKE" -C "$C" "WORK=$D/outer dir" clean > "$D/holder.out
   || bad "with another checkout's MAVERICKS_ROOT, make clean does not refuse a WORK holding its own: $(cat "$D/holder.out")"
 [ -f "$C/Makefile" ] || bad "with another checkout's MAVERICKS_ROOT, make clean removed its own checkout"
 
+# spec: build/build-tree.sh -- a non-empty OUT or WORK without make's .recaulk-tree marker (OUT=/opt/pkg, WORK=~/Desktop)
+#       is not one make made: make and make clean refuse it, naming it and the marker, and remove nothing in it
+U="$D/user dir"
+for target in all clean; do
+  for which in OUT WORK; do
+    rm -rf "$U"
+    mkdir -p "$U/lib" "$U/include/recaulk" "$U/share/recaulk"
+    for f in lib/librecaulk.a lib/libRecaulkSystem.dylib include/recaulk/mine.h share/recaulk/mine.txt keep.txt; do
+      echo mine > "$U/$f"
+    done
+    if [ "$which" = OUT ]; then set -- OUT="$U" WORK="$D/unused work"; else set -- OUT="$D/unused out" WORK="$U"; fi
+    _u_rc=0
+    (unset MAVERICKS_ROOT; "$MAKE" -C "$C" "$@" "$target") > "$D/unmarked.out" 2>&1 || _u_rc=$?
+    [ "$_u_rc" -ne 0 ] || bad "make $target with an unmarked, non-empty $which succeeded"
+    grep -qxF -- "build-tree: $U is not empty and has no .recaulk-tree, so make did not make it: refusing to remove anything in it" \
+      "$D/unmarked.out" || bad "make $target does not refuse an unmarked, non-empty $which: $(cat "$D/unmarked.out")"
+    for f in lib/librecaulk.a lib/libRecaulkSystem.dylib include/recaulk/mine.h share/recaulk/mine.txt keep.txt; do
+      [ -f "$U/$f" ] || bad "make $target with an unmarked, non-empty $which removed its $f"
+    done
+    [ ! -e "$D/unused work" ] && [ ! -e "$D/unused out" ] || bad "make $target made OUT or WORK before refusing an unmarked $which"
+  done
+done
+
+# spec: build/build-tree.sh -- a make other than GNU make (pkgsrc's bmake) hands build-tree.sh empty variables; it says
+#       to run GNU make rather than which variable is unset
+for args in "" --clean; do
+  _e_rc=0
+  env CC= AR= ARFLAGS= NM= LIPO= MAKE= OUT= WORK= INSTALL_NAME= sh "$C/build/build-tree.sh" $args > "$D/empty.out" 2>&1 || _e_rc=$?
+  [ "$_e_rc" -ne 0 ] && grep -qxF 'build-tree: make handed over empty variables: run GNU make (on 10.9, /usr/bin/make)' "$D/empty.out" \
+    || bad "build-tree.sh $args with empty variables does not say to run GNU make: $(cat "$D/empty.out")"
+done
+
 # spec: build/build-tree.sh -- the release's toolchain, as build/build-lib.sh passes it, into an OUT and a WORK holding a space
 set -- SDK="$SDK" AR="$AR" ARFLAGS="--format=darwin rcs" NM="$NM" LIPO="$LIPO" TARGET_FLAGS="$TARGET_FLAGS" \
   LINK_FLAGS="-fuse-ld=lld --ld-path=$(recaulk_shq "$CL/bin/ld64.lld")" \
@@ -117,6 +149,10 @@ mkdir -p "$D/wrap dir"
   printf 'exec %s "$@"\n' "$(recaulk_shq "$CC")"
 } > "$D/wrap dir/cc"
 chmod +x "$D/wrap dir/cc"
+# spec: build/build-tree.sh -- in an OUT make marked, a file of the user's beside the build's paths outlives make and make clean
+[ -f "$O/.recaulk-tree" ] && [ -f "$W1/.recaulk-tree" ] || bad "make marked neither OUT nor WORK with .recaulk-tree"
+echo mine > "$O/lib/user.a"
+echo mine > "$O/share/user.txt"
 touch "$D/second-start"
 # platform: HFS+ keeps whole seconds, so an object written in the start's second would look as old as the start
 sleep 1
@@ -125,10 +161,21 @@ grep -q -- ' -c ' "$D/cc.log" 2>/dev/null || bad "the second make did not compil
 stale="$(find "$W1" -name '*.o' ! -newer "$D/second-start" | head -5)"
 [ -z "$stale" ] || bad "the second make left objects from the first: $stale"
 
-# spec: build/build-tree.sh -- make clean removes OUT and WORK
+for f in lib/user.a share/user.txt; do
+  [ -f "$O/$f" ] || bad "the second make removed the user's $f from OUT"
+done
+
+# spec: build/build-tree.sh -- make clean removes WORK and, from OUT, only what make wrote there and the marker
 "$MAKE" OUT="$O" WORK="$W1" clean > "$D/clean.log" 2>&1 || bad "make clean failed: $(cat "$D/clean.log")"
-[ ! -e "$O" ] || bad "make clean left OUT"
+left="$(cd "$O" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
+[ "$left" = "./lib/user.a ./share/user.txt " ] || bad "make clean left in OUT '$left', not the user's two files alone"
 [ ! -e "$W1" ] || bad "make clean left WORK"
+M2="$D/marked out"
+mkdir -p "$M2/lib/stand-in" "$M2/include/recaulk" "$M2/share/recaulk" "$M2/share/sdk-metadata"
+: > "$M2/.recaulk-tree"
+: > "$M2/lib/librecaulk.a"
+"$MAKE" OUT="$M2" WORK="$D/never built" clean > "$D/clean.log" 2>&1 || bad "make clean of a marked OUT failed: $(cat "$D/clean.log")"
+[ ! -e "$M2" ] || bad "make clean left an OUT that held only what make writes: $(cd "$M2" && find . | tr '\n' ' ')"
 
 # spec: https://github.com/Mavergreen/recaulk/issues/36 -- the x86_64 trampoline is a template beside gen-trampolines.sh, which holds none inline
 [ -f build/trampoline-x86_64.s.in ] || bad "no build/trampoline-x86_64.s.in"
