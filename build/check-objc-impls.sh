@@ -22,7 +22,8 @@ esac
 [ -n "${RECAULK_TREE_BUILD:-}" ] || recaulk_tools
 symbols=$(sed -n 's/^[[:space:]]*"implementation_symbol"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$decl")
 [ -n "$symbols" ] || { echo "check-objc-impls: $decl declares no implementation_symbol" >&2; exit 1; }
-defined=$("$NM" -g --defined-only "$archive" 2>/dev/null | awk 'NF >= 3 { print $NF }')
+# platform: 10.9's cctools nm has no --defined-only; -U, defined only, means the same to it and to llvm-nm
+defined=$("$NM" -gU "$archive" 2>/dev/null | awk 'NF >= 3 { print $NF }')
 bad=0
 for s in $symbols; do
   printf '%s\n' "$defined" | grep -Fx "_$s" > /dev/null && continue

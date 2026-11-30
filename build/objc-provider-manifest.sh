@@ -625,7 +625,10 @@ case "$mode:$#" in
     : "${LIPO:?}"
     case "$arch:$role" in x86_64:shipping|x86_64:native-test-only|arm64:native-test-only) ;;
       *) die "CannotMeasure: arch $arch and role $role are not a combination Recaulk builds" ;; esac
-    actual=$("$LIPO" -archs "$archive" 2>/dev/null) || die "CannotMeasure: cannot read $archive's architectures"
+    # platform: 10.9's lipo has no -archs; its -info, like llvm-lipo's, ends with the architectures after the last ": "
+    actual=$("$LIPO" -archs "$archive" 2>/dev/null) \
+      || actual=$("$LIPO" -info "$archive" 2>/dev/null | sed -n 's/^.*: //p' | sed 's/ *$//')
+    [ -n "$actual" ] || die "CannotMeasure: cannot read $archive's architectures"
     [ "$actual" = "$arch" ] || die "CannotMeasure: $archive is '$actual', not $arch"
     [ -s "$compiler" ] && [ -s "$sources" ] && [ -f "$settings" ] || die "CannotMeasure: build evidence missing"
     case "$arch" in arm64) minimum=11.0 ;; *) minimum=10.9 ;; esac
