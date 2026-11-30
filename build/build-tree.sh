@@ -38,14 +38,14 @@ refuse_unmarked() {
 #       next build and make clean remove; nothing else in OUT is make's. The copy into OUT below holds to this list.
 out_paths() {
   echo lib/librecaulk.a lib/librecaulk-objc.a lib/librecaulk-cxxabi-exports.a lib/libRecaulkSystem.dylib lib/stand-in \
-    include/recaulk share/recaulk share/sdk-metadata
+    include/recaulk share/recaulk share/sdk-metadata bin/recaulk-config
 }
 # platform: rm_out_paths removes out_paths from OUT, then each directory they leave empty
 rm_out_paths() {
   for _ro_p in $(out_paths); do
     rm -rf "${OUT:?}/$_ro_p"
   done
-  for _ro_d in lib include share; do
+  for _ro_d in lib include share bin; do
     [ ! -d "$OUT/$_ro_d" ] || rmdir "$OUT/$_ro_d" 2>/dev/null || :
   done
 }
@@ -380,3 +380,14 @@ cp -R "$first/share/recaulk" "$first/share/sdk-metadata" "$OUT/share/"
     eval "\"\$LIPO\" -create $_li -output \"\$OUT/\$f\""
   fi
 done
+
+# spec: README.md "How to use" -- bin/recaulk-config prints the flags for the tree it sits in, and share/recaulk/version
+#       is its --version: the checkout's VERSION, which the release writes before it builds, else unknown (a clone or
+#       a tarball of one has none)
+mkdir -p "$OUT/bin"
+cp "$SELF/recaulk-config.sh" "$OUT/bin/recaulk-config"
+chmod 755 "$OUT/bin/recaulk-config"
+_bt_ver=
+[ ! -f "$ROOT/VERSION" ] || _bt_ver="$(tr -d ' \t\n' < "$ROOT/VERSION")"
+printf '%s\n' "${_bt_ver:-unknown}" > "$OUT/share/recaulk/version"
+chmod 644 "$OUT/share/recaulk/version"

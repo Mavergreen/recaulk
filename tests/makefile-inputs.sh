@@ -128,7 +128,7 @@ O="$D/out dir"; W1="$D/work dir"
 "$MAKE" "$@" CC="$CC" > "$D/first.log" 2>&1 || { tail -30 "$D/first.log"; echo "FAIL: the first make failed"; exit 1; }
 for f in lib/librecaulk.a lib/librecaulk-cxxabi-exports.a lib/librecaulk-objc.a lib/libRecaulkSystem.dylib \
     lib/stand-in/libRecaulkAppKit.dylib include/recaulk/sys/cdefs.h share/recaulk/unexported-symbols.txt \
-    share/recaulk/objc-providers.json share/sdk-metadata/recipes.json; do
+    share/recaulk/objc-providers.json share/sdk-metadata/recipes.json bin/recaulk-config share/recaulk/version; do
   [ -f "$O/$f" ] || bad "make left no $f in OUT"
 done
 # spec: https://github.com/Mavergreen/recaulk/issues/36 -- the arch's tree is in WORK/x86_64, and OUT's archive is x86_64 alone

@@ -14,14 +14,46 @@ When running on newer macOS and a system-provided version of a Recaulk function 
 
 ## How to use
 
+`bin/recaulk-config` prints the flags for the tree it sits in: the pkg's `/usr/local/mavergreen/recaulk`, or a copy
+of that tree unpacked anywhere else. It follows symbolic links to itself (the `mavergreen` helper links it into
+`/usr/local/mavergreen/bin`), so it always answers for the tree it came with. Each call takes one option and prints
+one line; for the pkg's tree:
+
+| Option | Prints |
+|---|---|
+| `--prefix` | `/usr/local/mavergreen/recaulk`, the tree's absolute path, symbolic links resolved |
+| `--cflags` | `-isystem /usr/local/mavergreen/recaulk/include/recaulk` |
+| `--libs` | `/usr/local/mavergreen/recaulk/lib/librecaulk.a -framework CoreFoundation -lobjc -lc++abi` |
+| `--dylib-libs` | `-L/usr/local/mavergreen/recaulk/lib -lRecaulkSystem -Wl,-rpath,/usr/local/mavergreen/recaulk/lib` |
+| `--version` | the Recaulk release the tree is (`unknown` for a `make` in a clone) |
+
 Given source code:
 
 ```sh
-cc -isystem /usr/local/mavergreen/recaulk/include/recaulk \
-   myprogram.c /usr/local/mavergreen/recaulk/lib/librecaulk.a
+cc $(recaulk-config --cflags) myprogram.c $(recaulk-config --libs)
 ```
 
-With 10.9's own compiler and linker (`/usr/bin/clang`, which runs ld64-241):
+The flag options print shell words. Where the tree's path holds a space, or another character the shell would split
+or expand, that word is single-quoted, so pass the flags through `eval`:
+
+```sh
+eval "cc $(recaulk-config --cflags) myprogram.c $(recaulk-config --libs)"
+```
+
+(`--prefix` prints the path as it is, unquoted.)
+
+These flags are for a compiler that does not already carry Recaulk: 10.9's `/usr/bin/clang`, another compiler, or
+Mavergreen's clang22 with `--no-default-config`. clang22 as it comes compiles and links against the Recaulk pinned
+with it (its `clang.cfg`), so give it none of these flags: a second copy of Recaulk's headers on its command line
+collides with its own. To build against this tree with clang22 instead, drop its configuration and give back the
+deployment target, SDK and linker it set:
+
+```sh
+clang --no-default-config -mmacosx-version-min=10.9 -isysroot /usr/local/mavergreen/clang22/SDKs/MacOSX10.9.sdk \
+   -fuse-ld=lld $(recaulk-config --cflags) myprogram.c $(recaulk-config --libs)
+```
+
+Spelled out for the pkg's tree, with 10.9's own compiler and linker (`/usr/bin/clang`, which runs ld64-241):
 
 ```sh
 /usr/bin/clang -isystem /usr/local/mavergreen/recaulk/include/recaulk \
@@ -60,6 +92,27 @@ names unrenamed, as libSystemWrapper.dylib did.
 (Recaulk fills in the C++ runtime entry points 10.9's libc++abi lacks; those members call the rest of it, and bring
 `-lc++abi` with them to clang22's linker. With 10.9's, pass `-lc++abi`, or link with `clang++`, whose `-lc++` re-exports
 it.)
+
+To link `libRecaulkSystem.dylib` instead, use `--dylib-libs`. The dylib's install name is
+`@rpath/libRecaulkSystem.dylib`, the same dylib wherever the tree is, so a program linking it needs an rpath naming
+the `lib/` it loads the dylib from; with none, it does not launch (dyld: `Library not loaded:
+@rpath/libRecaulkSystem.dylib`). `--dylib-libs` carries the tree's own `lib/`; for the pkg's tree that is
+
+```sh
+cc $(recaulk-config --cflags) myprogram.c -L/usr/local/mavergreen/recaulk/lib -lRecaulkSystem \
+   -Wl,-rpath,/usr/local/mavergreen/recaulk/lib
+```
+
+An app can carry the dylib instead: link with `-Wl,-rpath,@executable_path/../Frameworks` in place of the tree's rpath
+and copy `libRecaulkSystem.dylib` into its `Contents/Frameworks`, as with the stand-in dylib below. A binary whose load
+command names the absolute `/usr/local/mavergreen/recaulk/lib/libRecaulkSystem.dylib`, as Drydock's `replace` below
+writes it, loads it from there with no rpath.
+
+A program that links only `librecaulk.a`, and ships no `libRecaulkSystem.dylib`, gets every back-fill but what only the
+dylib carries. It loses the dylib-only back-fills `build/dylib-only-backfills.txt` lists (the empty collection literals'
+`___NSDictionary0__struct` and `___NSArray0__struct`, which need a constructor at load, which a member of `librecaulk.a`
+may not have; see Empty collection literals), and the import redirects, which point a compiled binary's imports at
+the dylib (Drydock's `import redirect`, as in Empty collection literals).
 
 ### Objective-C methods
 
@@ -1046,7 +1099,8 @@ Run GNU make: on 10.9 that is `/usr/bin/make`. Another make first on your `PATH`
 Makefile, and the build stops saying so.
 
 `make` writes `out/lib` (`librecaulk.a`, `librecaulk-objc.a`, `librecaulk-cxxabi-exports.a`,
-`libRecaulkSystem.dylib` and the stand-in `libRecaulkAppKit.dylib`), `out/include/recaulk` and `out/share`, laid out as the installed tree is, and its
+`libRecaulkSystem.dylib` and the stand-in `libRecaulkAppKit.dylib`), `out/include/recaulk`, `out/share` and
+`out/bin/recaulk-config`, laid out as the installed tree is, and its
 intermediate files in `obj/`. It writes nothing outside the clone. It marks each with a `.recaulk-tree` file, and
 refuses an `OUT` or `WORK` that holds the clone, or that is not empty and lacks the mark, since every build and
 `make clean` empty `WORK` and remove from `OUT` what a build writes there; anything else in `OUT` stays.
