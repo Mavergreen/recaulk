@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: host-agnostic -- builds x86_64 Mach-O with drydock and the forwarding generator; runs it on 10.9 (RECAULK_TEST_PHASE)
+# platform: host-agnostic -- builds x86_64 Mach-O with the assembly renamer and the forwarding generator; runs it on 10.9 (RECAULK_TEST_PHASE)
 set -eu
 cd "$(dirname "$0")/.."
 . tests/helpers/built.sh
@@ -7,24 +7,27 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/fwd-floor.XXXXXX")"
 trap 'rm -rf "$D"' EXIT
 
 if compiling; then
-  DRYDOCK="$B/drydock/drydock-macho-rewrite"
-  [ -x "$DRYDOCK" ] || { echo "FAIL: $DRYDOCK is not executable: sh build/build-lib.sh fetches it"; exit 1; }
   xcc() { "$CC" $FLAGS -arch x86_64 -Os "$@"; }
-  xcc -c tests/c/forward_floor_impl.c -o "$D/impl.o"
   xcc -dynamiclib -install_name @executable_path/libmgsys.dylib -o "$(tbin libmgsys.dylib)" tests/c/forward_floor_sys.c
   printf '%s\n' _mgfl_value > "$D/symbols"
-  sh build/rename-impls.sh "$DRYDOCK" "$D/symbols" "$D/impl.o"
+  # spec: build/build-lib.sh -- impl.o is renamed as a member is: rename-maps.sh reads it, cc-rename.sh compiles it again
+  xcc -c tests/c/forward_floor_impl.c -o "$D/impl.o"
+  sh build/rename-maps.sh "$D/symbols" "$D/maps" "$D/impl.o"
+  RECAULK_RENAME_MAPS="$D/maps/dylib" sh build/cc-rename.sh "$CC" $FLAGS -arch x86_64 -Os -c tests/c/forward_floor_impl.c -o "$D/impl.o"
   SDK="$SDK" sh build/gen-trampolines.sh "$D/symbols" "$D/fwd"
-  {
-    printf 'symbol rename _dlsym _mgfl_counting_dlsym\n'
-    printf 'symbol rename _NSVersionOfRunTimeLibrary _mgfl_nsversion\n'
-  } | "$DRYDOCK" "$D/fwd/fwd-resolve.o" "$D/fwd/fwd-resolve.stand-ins.o" >/dev/null 2>&1 \
+  # spec: build/gen-trampolines.sh -- fwd-resolve.o compiled again as it compiles it, its dlsym and
+  #       NSVersionOfRunTimeLibrary renamed to the stand-ins
+  mkdir "$D/stand-ins"
+  printf '_dlsym _mgfl_counting_dlsym\n_NSVersionOfRunTimeLibrary _mgfl_nsversion\n' > "$D/stand-ins/fwd-resolve.map"
+  RECAULK_RENAME_MAPS="$D/stand-ins" sh build/cc-rename.sh "$CC" $FLAGS -arch x86_64 -Os -fPIC -Wall \
+    -c src/forward/resolve.c -o "$D/fwd/fwd-resolve.o" \
     || { echo "FAIL: could not point fwd-resolve.o's dlsym and NSVersionOfRunTimeLibrary at the stand-ins"; exit 1; }
+  "$NM" -u "$D/fwd/fwd-resolve.o" | grep -qx _mgfl_counting_dlsym \
+    || { echo "FAIL: fwd-resolve.o does not call the dlsym stand-in _mgfl_counting_dlsym"; exit 1; }
   # spec: src/xnu_version.h -- a sysctl here would be a request a (deny default) sandbox denies
   if "$NM" -u "$D/fwd/fwd-resolve.o" | grep -qx -e _sysctl -e _sysctlbyname; then
     echo "FAIL: fwd-resolve.o asks the kernel its version with a sysctl"; exit 1
   fi
-  mv -f "$D/fwd/fwd-resolve.stand-ins.o" "$D/fwd/fwd-resolve.o"
   recaulk_archive "$D/libfl.a" "$D/impl.o" "$D"/fwd/fwd-*.o
   xcc -o "$(tbin impl-path)" tests/c/forward_floor.c "$D/libfl.a"
   xcc -o "$(tbin forward-path)" tests/c/forward_floor.c "$D/libfl.a" "$(tbin libmgsys.dylib)"

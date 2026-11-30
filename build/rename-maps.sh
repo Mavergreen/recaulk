@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: host-agnostic -- reads symbols with nm (cctools on 10.9, llvm-nm in the release build), writes text
-# spec: build/rename-impls.sh and build/rename-private.sh, whose renames these maps carry: impl renames first,
-#       then private renames computed as if the impl renames were already applied
+# spec: README.md "How to use" -- impl renames first, then private renames computed as if the impl renames
+#       were already applied, as the drydock rewrites these maps replace did
 set -eu
 SELF="$(cd "$(dirname "$0")" && pwd)"
 [ $# -ge 3 ] || { echo "usage: sh build/rename-maps.sh SYMLIST OUTDIR OBJ... -- writes OUTDIR/dylib/<stem>.map (each SYMLIST name OBJ defines as T becomes ___recaulk_impl_<name>) and OUTDIR/static/<stem>.map (those, plus ___recaulk_<name> for every name build/forward-exclude.txt classes private and every private external any OBJ defines that build/image-local-shadows.txt does not list for its definer); an empty map is no file" >&2; exit 2; }
@@ -14,7 +14,7 @@ awk '$3 == "private" { print $1, $2 }' "$SELF/forward-exclude.txt" > "$tmp/priva
 awk '!/^#/ && NF >= 2 { print $1, $2 }' "$SELF/image-local-shadows.txt" > "$tmp/shadows"
 mkdir -p "$outdir/dylib" "$outdir/static"
 
-# an object's map is looked up by its stem, so two objects may not share one
+# spec: tests/rename-maps.sh -- an object's map is looked up by its stem, so two objects may not share one
 i=0
 for obj in "$@"; do
   i=$((i + 1))
@@ -27,7 +27,7 @@ for obj in "$@"; do
   LC_ALL=C comm -12 "$tmp/T" "$tmp/F" > "$tmp/impl.$i"
 done
 
-# the hidden set, over every object as rename-impls would leave it: a name an object impl-renames is gone from it
+# spec: tests/rename-maps.sh -- the hidden set, over every object as rename-impls would leave it: a name an object impl-renames is gone from it
 i=0
 for obj in "$@"; do
   i=$((i + 1))
@@ -44,12 +44,12 @@ i=0
 for obj in "$@"; do
   i=$((i + 1))
   stem="$(basename "$obj" .o)"
-  # impl lines, one OLD NEW pair per name and per name.eh
+  # spec: tests/rename-maps.sh -- impl lines, one OLD NEW pair per name and per name.eh
   while IFS= read -r sym; do
     n="${sym#_}"
     printf '_%s ___recaulk_impl_%s\n_%s.eh ___recaulk_impl_%s.eh\n' "$n" "$n" "$n" "$n"
   done < "$tmp/impl.$i" > "$tmp/impl.map"
-  # every name nm lists for the object once the impl renames are applied: the old ones gone, the new present
+  # spec: tests/rename-maps.sh -- every name nm lists for the object once the impl renames are applied: the old ones gone, the new present
   awk -v I="$tmp/impl.$i" '
     BEGIN { while ((getline l < I) > 0) { impl[l] = 1; impl[l ".eh"] = 1 } }
     { n = $NF; if (!(n in impl)) print n }' "$tmp/nm.$i" > "$tmp/after"
@@ -76,7 +76,7 @@ for obj in "$@"; do
     printf '%s %s\n%s.eh %s.eh\n' "$n" "$new" "$n" "$new" >> "$tmp/private.map"
   done < "$tmp/names"
   cat "$tmp/impl.map" "$tmp/private.map" > "$tmp/static.map"
-  # an impl name is skipped above, so the two sets cannot meet; a name twice would mean they did
+  # spec: tests/rename-maps.sh -- an impl name is skipped above, so the two sets cannot meet; a name twice would mean they did
   dup="$(awk '{ print $1 }' "$tmp/static.map" | LC_ALL=C sort | uniq -d)"
   [ -z "$dup" ] || { echo "rename-maps: $obj would rename $dup twice" >&2; exit 1; }
   [ ! -s "$tmp/impl.map" ] || cp "$tmp/impl.map" "$outdir/dylib/$stem.map"

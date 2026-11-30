@@ -10,7 +10,8 @@ bad() { echo "FAIL: $*"; fail=1; }
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/fwd-derive.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
-mp="$W/macports-legacy-support-$(macports_version)/lib/libMacportsLegacySupport.a"
+# spec: build/build-lib.sh -- pass 1 builds MacPorts' members unrenamed, the archive the forwarded set is read from
+mp="$W/mp/pass1/lib/libMacportsLegacySupport.a"
 [ -f "$mp" ] || { echo "FAIL: no MacPorts archive at $mp: run sh build/build-lib.sh"; exit 1; }
 bf="$W/librecaulk-backfills.a"
 lib="$T/lib/librecaulk.a"

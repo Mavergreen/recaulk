@@ -25,20 +25,23 @@ src="$W/macports-legacy-support-$(macports_version)"
 rm -rf "${src:?}"
 cp -R "$MAVERICKS_ROOT/vendor/macports-legacy-support" "$src"
 
+# platform: MacPorts' Makefile names its make targets after BUILDDIR and BUILDLIBDIR, which no quoting keeps
+#           whole, so each pass's objects and archive go to $W/mp/<pass> through a path relative to $src, free of
+#           the space $W may hold
+#           (mp_slib PASS CC-WORDS RENAME-MAPS [MAKE-ARGS...]; an empty RENAME-MAPS renames nothing)
 mp_slib() {
+  _mp_pass="$1"; _mp_cc="$2"; _mp_maps="$3"; shift 3
+  rm -rf "${W:?}/mp/$_mp_pass"
   # platform: MacPorts' Makefile compiles and runs a probe program to choose TESTARCHS unless it is given
-  "$MAKE" -C "$src" "$@" CC="$(recaulk_shq "$CC")" ARCHS=x86_64 TESTARCHS=x86_64 CFLAGS="$flags" LDFLAGS="$flags" \
-    ARX="$(recaulk_shq "$AR")" BUILDSLIBFLAGS="--format=darwin -qs" slib 1>&2
+  RECAULK_RENAME_MAPS="$_mp_maps" "$MAKE" -C "$src" "$@" CC="$_mp_cc" ARCHS=x86_64 TESTARCHS=x86_64 \
+    CFLAGS="$flags" LDFLAGS="$flags" ARX="$(recaulk_shq "$AR")" BUILDSLIBFLAGS="--format=darwin -qs" \
+    BUILDDIR="../mp/$_mp_pass/bin" BUILDLIBDIR="../mp/$_mp_pass/lib" slib 1>&2
 }
-mp_slib
-# spec: README.md "Licences" -- the second pass recompiles only the Apple-derived members MacPorts kept
-apsl="$(AR="$AR" CC="$CC" MP_CFLAGS="$flags" sh "$SELF/apsl-notices.sh" "$src" "$W/apsl")"
-for stem in $apsl; do rm -f "$src/bin/$stem.o"; done
-mp_slib -f Makefile -f "$W/apsl/notices.mk"
-for stem in $apsl; do
-  "$NM" "$src/bin/$stem.o" | grep -q ' s _recaulk_apsl_notice$' \
-    || { echo "build-lib: MacPorts' $stem.o was rebuilt without its APSL notice; did its Makefile's object path change?" >&2; exit 1; }
-done
+# spec: README.md "Licences" -- pass 1 builds MacPorts' members as they are, to read their symbols; pass 2 builds
+#       them again, renamed, with their notices
+mp_slib pass1 "$(recaulk_shq "$CC")" ""
+mp1="$W/mp/pass1/lib/libMacportsLegacySupport.a"
+apsl="$(AR="$AR" CC="$CC" MP_CFLAGS="$flags" MP_ARCHIVE="$mp1" sh "$SELF/apsl-notices.sh" "$src" "$W/apsl")"
 
 rm -rf "$W/mp-headers" "$src/_recaulk_mp_headers"
 # platform: MacPorts' Makefile names make targets after DESTDIR, which no quoting keeps whole, so the headers
@@ -59,21 +62,32 @@ done
 cp -R "$MAVERICKS_ROOT/src/include/." "$T/include/recaulk/"
 
 NM="$NM" sh "$SELF/member-link-options.sh" map "$SDK" > "$W/link-options.map"
+rm -rf "${W:?}/link-options"
 mkdir -p "$W/link-options"
+# spec: README.md "How to use" -- own_cc SOURCE OBJECT RENAME-MAPS compiles one of Recaulk's own members; a
+#       back-fill with link options (its $W/link-options header) includes them
+own_cc() {
+  _oc_h="$W/link-options/$(basename "$1" .c).h"
+  [ "$(basename "$(dirname "$1")")" = backfills ] || _oc_h=/nonexistent
+  set -- "$1" "$2" "$3" -arch x86_64 -Os -fPIC -Wall -Wno-deprecated-declarations -D__RECAULK_SOURCE__ \
+    -I"$W/own-include" -I"$MAVERICKS_ROOT/src" -I"$src/include" -c "$1" -o "$2"
+  _oc_maps="$3"; shift 3
+  [ ! -s "$_oc_h" ] || set -- "$@" -include "$_oc_h"
+  RECAULK_RENAME_MAPS="$_oc_maps" sh "$SELF/cc-rename.sh" "$CC" $TARGET_FLAGS -isysroot "$SDK" "$@"
+}
 for dir in backfills overrides; do
+  rm -rf "${W:?}/$dir"
   mkdir -p "$W/$dir"
-  rm -f "$W/$dir"/*.o "$W/librecaulk-$dir.a"
+  rm -f "$W/librecaulk-$dir.a"
   for c in "$MAVERICKS_ROOT/src/$dir"/*.c; do
     o="$W/$dir/recaulk-$(basename "$c" .c).o"
-    set -- -arch x86_64 -Os -fPIC -Wall -Wno-deprecated-declarations -D__RECAULK_SOURCE__ \
-      -I"$W/own-include" -I"$MAVERICKS_ROOT/src" -I"$src/include" -c "$c" -o "$o"
-    recaulk_cc "$@"
+    own_cc "$c" "$o" ""
     # spec: README.md "How to use" -- a member carries the frameworks and libraries it needs; measured from the
     #       compiled object, then compiled again with them
     [ "$dir" = backfills ] || continue
     h="$W/link-options/$(basename "$c" .c).h"
     NM="$NM" sh "$SELF/member-link-options.sh" header "$W/link-options.map" "$o" > "$h"
-    [ -s "$h" ] && recaulk_cc "$@" -include "$h"
+    [ ! -s "$h" ] || own_cc "$c" "$o" ""
   done
   recaulk_archive "$W/librecaulk-$dir.a" "$W/$dir"/recaulk-*.o
 done
@@ -84,30 +98,56 @@ recaulk_cc -arch x86_64 -Os -fPIC -Wall -DRECAULK_CXXABI_EXPORTS \
   -c "$MAVERICKS_ROOT/src/backfills/cxxabi_pointer_catch.c" -o "$W/cxxabi-exports/recaulk-cxxabi_pointer_catch.o"
 recaulk_archive "$T/lib/librecaulk-cxxabi-exports.a" "$W/cxxabi-exports/recaulk-cxxabi_pointer_catch.o"
 
-mkdir -p "$B/drydock"
-DRYDOCK="$(sh "$SELF/fetch-drydock.sh" "$(cat "$MAVERICKS_ROOT/components/drydock/version")" "$B/drydock")"
 F="$W/forward"
 rm -rf "$F"
-mkdir -p "$F/mp" "$F/bf"
-sh "$SELF/forward-set.sh" "$SDK" "$src/lib/libMacportsLegacySupport.a" "$W/librecaulk-backfills.a" > "$F/symbols.txt"
-dups="$("$AR" -t "$src/lib/libMacportsLegacySupport.a" | grep -v '^__\.SYMDEF' | LC_ALL=C sort | uniq -d | tr '\n' ' ')"
-[ -z "$dups" ] || { echo "build-lib: libMacportsLegacySupport.a has members sharing a name, which ar -x would overwrite: $dups" >&2; exit 1; }
-(cd "$F/mp" && "$AR" -x "$src/lib/libMacportsLegacySupport.a")
-rm -f "$F/mp"/__.SYMDEF*
-# spec: build/macports-superseded.txt -- members of Recaulk's own replace these; a name not in the archive is an error
-for m in $(grep -v '^#' "$SELF/macports-superseded.txt" | awk 'NF { print $1 }'); do
-  [ -f "$F/mp/$m" ] || { echo "build-lib: build/macports-superseded.txt names $m, which MacPorts' archive lacks" >&2; exit 1; }
-  rm -f "$F/mp/$m"
+mkdir -p "$F"
+sh "$SELF/forward-set.sh" "$SDK" "$mp1" "$W/librecaulk-backfills.a" > "$F/symbols.txt"
+# spec: build/macports-superseded.txt -- mp_members ARCHIVE DIR extracts MacPorts' ARCHIVE to DIR as mp-<member>,
+#       less the members Recaulk's own replace
+mp_members() {
+  dups="$("$AR" -t "$1" | grep -v '^__\.SYMDEF' | LC_ALL=C sort | uniq -d | tr '\n' ' ')"
+  [ -z "$dups" ] || { echo "build-lib: $1 has members sharing a name, which ar -x would overwrite: $dups" >&2; exit 1; }
+  mkdir -p "$2"
+  (cd "$2" && "$AR" -x "$1")
+  rm -f "$2"/__.SYMDEF*
+  # spec: build/macports-superseded.txt -- members of Recaulk's own replace these; a name not in the archive is an error
+  for m in $(grep -v '^#' "$SELF/macports-superseded.txt" | awk 'NF { print $1 }'); do
+    [ -f "$2/$m" ] || { echo "build-lib: build/macports-superseded.txt names $m, which MacPorts' archive lacks" >&2; exit 1; }
+    rm -f "$2/$m"
+  done
+  for m in "$2"/*.o; do
+    mv "$m" "$2/mp-$(basename "$m")"
+  done
+}
+mp_members "$mp1" "$F/mp"
+# spec: build/rename-maps.sh -- the renames read from pass 1's members, named as the archives name them, so
+#       build/image-local-shadows.txt's member names match; each pass-2 compile applies its object's map
+M="$W/maps"
+rm -rf "${M:?}"
+sh "$SELF/rename-maps.sh" "$F/symbols.txt" "$M" "$F/mp"/mp-*.o "$W/backfills"/recaulk-*.o
+for v in dylib static; do
+  # platform: MacPorts' Makefile names its objects <member>.o, so its maps drop the mp- prefix
+  mkdir -p "$M/mp-$v"
+  for m in "$M/$v"/mp-*.map; do
+    [ -f "$m" ] || continue
+    b="$(basename "$m")"
+    cp "$m" "$M/mp-$v/${b#mp-}"
+  done
+  mp_slib "$v" "$(recaulk_shq sh) $(recaulk_shq "$SELF/cc-rename.sh") $(recaulk_shq "$CC")" "$M/mp-$v" \
+    -f Makefile -f "$W/apsl/notices.mk"
+  for stem in $apsl; do
+    "$NM" "$W/mp/$v/bin/$stem.o" | grep -q ' s _recaulk_apsl_notice$' \
+      || { echo "build-lib: MacPorts' $stem.o ($v) was built without its APSL notice; did its Makefile's object path change?" >&2; exit 1; }
+  done
+  mp_members "$W/mp/$v/lib/libMacportsLegacySupport.a" "$F/mp-$v"
+  mkdir -p "$F/bf-$v"
+  for c in "$MAVERICKS_ROOT/src/backfills"/*.c; do
+    own_cc "$c" "$F/bf-$v/recaulk-$(basename "$c" .c).o" "$M/$v"
+  done
 done
-for m in "$F/mp"/*.o; do
-  mv "$m" "$F/mp/mp-$(basename "$m")"
-done
-cp "$W/backfills"/recaulk-*.o "$F/bf/"
-sh "$SELF/rename-impls.sh" "$DRYDOCK" "$F/symbols.txt" "$F/mp"/mp-*.o "$F/bf"/recaulk-*.o
 SDK="$SDK" sh "$SELF/gen-trampolines.sh" "$F/symbols.txt" "$F"
 # spec: tests/parity.sh -- libRecaulkSystem.dylib keeps exporting MacPorts' private names, as libSystemWrapper.dylib does
-recaulk_archive "$W/librecaulk-dylib.a" "$F/mp"/mp-*.o "$F/bf"/recaulk-*.o "$F"/fwd-*.o
-sh "$SELF/rename-private.sh" "$DRYDOCK" "$F/mp"/mp-*.o "$F/bf"/recaulk-*.o
+recaulk_archive "$W/librecaulk-dylib.a" "$F/mp-dylib"/mp-*.o "$F/bf-dylib"/recaulk-*.o "$F"/fwd-*.o
 # spec: build/image-local-backfills.txt -- in librecaulk.a those back-fills' trampolines are hidden, as the fixes they
 #       need are; gen-trampolines.sh numbered fwd-<i> by the non-empty lines of symbols.txt
 grep -v '^#' "$SELF/image-local-backfills.txt" | awk 'NF { print $1 }' > "$W/image-local-backfills"
@@ -132,7 +172,7 @@ while IFS= read -r sym; do
   grep -qxF -- "$sym" "$F/symbols.txt" \
     || { echo "build-lib: build/image-local-backfills.txt lists $sym, which the forwarding layer does not carry" >&2; exit 1; }
 done < "$W/image-local-backfills"
-recaulk_archive "$T/lib/librecaulk.a" "$F/mp"/mp-*.o "$F/bf"/recaulk-*.o "$F/static"/fwd-*.o
+recaulk_archive "$T/lib/librecaulk.a" "$F/mp-static"/mp-*.o "$F/bf-static"/recaulk-*.o "$F/static"/fwd-*.o
 
 . "$SELF/duplicates.sh"
 dups="$(duplicate_report "$W/librecaulk-dylib.a" "$W/librecaulk-overrides.a")"

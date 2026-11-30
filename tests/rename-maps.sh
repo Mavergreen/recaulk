@@ -49,12 +49,12 @@ for k in dylib static; do
   for o in def pad noeh; do
     [ "$(cat "$D/m1/$k/$o.map" 2>&1)" = "$want_impl" ] || bad "$k/$o.map is not the f and g renames: $(cat "$D/m1/$k/$o.map" 2>&1)"
   done
-  # the reference only references _g, which another object defines, so it stays _g and reaches the trampoline
+  # spec: build/rename-maps.sh -- the reference only references _g, which another object defines, so it stays _g and reaches the trampoline
   [ ! -e "$D/m1/$k/ref.map" ] || bad "$k/ref.map exists for an object that only references _g: $(cat "$D/m1/$k/ref.map")"
   [ ! -e "$D/m1/$k/none.map" ] || bad "$k/none.map exists for an object defining none of the symbols"
 done
 
-# a stale map from an earlier run is removed when the object now has nothing
+# spec: build/rename-maps.sh -- a stale map from an earlier run is removed when the object now has nothing
 mkdir -p "$D/m1/dylib" && printf 'x y\n' > "$D/m1/dylib/none.map"
 sh build/rename-maps.sh "$D/symbols" "$D/m1" "$D/none.o" || bad "rename-maps failed on an object defining none"
 [ ! -e "$D/m1/dylib/none.map" ] || bad "a stale map was kept"
@@ -63,7 +63,7 @@ sh build/rename-maps.sh "$D/symbols" "$D/m1" "$D/none.o" || bad "rename-maps fai
 rc=0; sh build/rename-maps.sh "$D/empty" "$D/m2" "$D/def.o" > /dev/null 2>&1 || rc=$?
 [ "$rc" = 1 ] || bad "an empty symbol list exited $rc, want 1"
 
-# a hidden name and a MacPorts-private name become ___recaulk_<name> where an object defines or references it
+# spec: build/rename-maps.sh -- a hidden name and a MacPorts-private name become ___recaulk_<name> where an object defines or references it
 printf '%s\n' '__attribute__((visibility("hidden"), noinline)) int helper(int x) { return x * 3; }' \
   'int __mpls_shared(int x) { return x + 2; }' 'int api_def(int x) { return helper(x) + __mpls_shared(x); }' > "$D/pdef.c"
 printf '%s\n' 'int helper(int);' 'int __mpls_shared(int);' 'int api_ref(int x) { return helper(x) - __mpls_shared(x); }' > "$D/pref.c"
@@ -79,9 +79,9 @@ for o in pdef pref; do
   [ ! -e "$D/m3/dylib/$o.map" ] || bad "dylib/$o.map holds private renames: $(cat "$D/m3/dylib/$o.map")"
 done
 
-# a name both forwarded and hidden: impl renames it in the object that defines it, and the private rename
-# must not also name it there (the old order made it ___recaulk_impl_ before private ran), and since the
-# renamed definer no longer holds it hidden, an object that only references it keeps _helper
+# spec: build/rename-maps.sh -- a name both forwarded and hidden: impl renames it in the object that defines it, and the private rename
+#       must not also name it there (the old order made it ___recaulk_impl_ before private ran), and since the
+#       renamed definer no longer holds it hidden, an object that only references it keeps _helper
 printf '%s\n' _api_def _helper > "$D/both"
 sh build/rename-maps.sh "$D/both" "$D/m5" "$D/pdef.o" "$D/pref.o" || bad "rename-maps failed on a name both forwarded and hidden"
 want_both='_api_def ___recaulk_impl_api_def
@@ -97,19 +97,33 @@ ___mpls_shared.eh ___recaulk_mpls_shared.eh"
   || bad "static/pref.map: $(cat "$D/m5/static/pref.map" 2>&1)"
 [ ! -e "$D/m5/dylib/pref.map" ] || bad "dylib/pref.map exists for an object defining no forwarded name"
 
-# a collision with the private name is refused at map time
+# spec: build/image-local-shadows.txt -- a hidden name the list gives its definer stays as it is there, and
+#       only there: the same hidden name defined by a member of another name is renamed
+printf '%s\n' '__attribute__((visibility("hidden"))) int pselect(int x) { return x + 4; }' > "$D/shadow.c"
+mkdir "$D/listed" "$D/unlisted"
+cc1 -c "$D/shadow.c" -o "$D/listed/recaulk-pselect.o"
+cc1 -c "$D/shadow.c" -o "$D/unlisted/recaulk-other.o"
+sh build/rename-maps.sh "$D/nothing" "$D/m8" "$D/listed/recaulk-pselect.o" || bad "rename-maps failed on a listed shadow"
+if grep -q '^_pselect ' "$D/m8/static/recaulk-pselect.map" 2>/dev/null; then
+  bad "static/recaulk-pselect.map renames _pselect, which build/image-local-shadows.txt lists for that member"
+fi
+sh build/rename-maps.sh "$D/nothing" "$D/m9" "$D/unlisted/recaulk-other.o" || bad "rename-maps failed on an unlisted shadow"
+grep -qx '_pselect ___recaulk_pselect' "$D/m9/static/recaulk-other.map" 2>/dev/null \
+  || bad "static/recaulk-other.map does not rename the hidden _pselect, which only recaulk-pselect.o may keep: $(cat "$D/m9/static/recaulk-other.map" 2>&1)"
+
+# spec: build/rename-maps.sh -- a collision with the private name is refused at map time
 printf '%s\n' 'int __mpls_x(int x) { return x; }' 'int __recaulk_mpls_x(int x) { return x + 1; }' > "$D/coll.c"
 cc1 -c "$D/coll.c" -o "$D/coll.o"
 rc=0; sh build/rename-maps.sh "$D/nothing" "$D/m6" "$D/coll.o" > "$D/err" 2>&1 || rc=$?
 [ "$rc" = 1 ] || bad "a private-name collision exited $rc, want 1"
 grep -q '___recaulk_mpls_x' "$D/err" || bad "the collision message does not name the private name: $(cat "$D/err")"
 
-# two objects with one name would share a map
+# spec: build/rename-maps.sh -- two objects with one name would share a map
 mkdir "$D/sub"; cp "$D/def.o" "$D/sub/def.o"
 rc=0; sh build/rename-maps.sh "$D/symbols" "$D/m7" "$D/def.o" "$D/sub/def.o" > "$D/err" 2>&1 || rc=$?
 [ "$rc" = 1 ] || bad "two objects named def.o exited $rc, want 1"
 
-# paths with spaces
+# spec: build/rename-maps.sh -- paths with spaces
 mkdir "$D/s p" && cp "$D/def.o" "$D/s p/def.o" && cp "$D/symbols" "$D/s p/symbols"
 sh build/rename-maps.sh "$D/s p/symbols" "$D/o u t" "$D/s p/def.o" || bad "paths with spaces failed"
 [ "$(cat "$D/o u t/dylib/def.map" 2>&1)" = "$want_impl" ] || bad "paths with spaces gave a different map"

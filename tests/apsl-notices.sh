@@ -107,7 +107,7 @@ for c in fdopendir statxx; do
   grep -q '^#include "atcalls.h"' "$fx/src/$c.c" || bad "the fixture expects MacPorts' $c.c to include atcalls.h directly"
   sed 's/^#include "atcalls.h"/#include "apsl_between.h"/' "$mp/$c.c" > "$fx/src/$c.c"
 done
-rc=0; AR="$AR" CC="$CC" MP_CFLAGS="$FLAGS" sh build/apsl-notices.sh "$fx" "$tmp/fx-out" > "$tmp/fx.log" 2>&1 || rc=$?
+rc=0; AR="$AR" CC="$CC" MP_CFLAGS="$FLAGS" MP_ARCHIVE="$W/mp/pass1/lib/libMacportsLegacySupport.a" sh build/apsl-notices.sh "$fx" "$tmp/fx-out" > "$tmp/fx.log" 2>&1 || rc=$?
 got="$(tr '\n' ' ' < "$tmp/fx.log")"
 [ "$rc" = 0 ] || bad "build/apsl-notices.sh failed (rc $rc) on a tree whose atcalls.h arrives through another header: $got"
 for c in atcalls fdopendir statxx utimensat; do
@@ -119,7 +119,7 @@ done
   printf ' * @APPLE_LICENSE_HEADER_END@\n */\n/* Not Version 2.0 of anything. */\n'
 } > "$fx/src/apsl_one.h"
 printf '#include "apsl_one.h"\n' >> "$fx/src/apsl_between.h"
-rc=0; AR="$AR" CC="$CC" MP_CFLAGS="$FLAGS" sh build/apsl-notices.sh "$fx" "$tmp/fx-out" > "$tmp/fx.log" 2>&1 || rc=$?
+rc=0; AR="$AR" CC="$CC" MP_CFLAGS="$FLAGS" MP_ARCHIVE="$W/mp/pass1/lib/libMacportsLegacySupport.a" sh build/apsl-notices.sh "$fx" "$tmp/fx-out" > "$tmp/fx.log" 2>&1 || rc=$?
 [ "$rc" = 1 ] && grep -q 'not APSL 2.0' "$tmp/fx.log" \
   || bad "an APSL 1.1 header that mentions Version 2.0 passed as APSL 2.0 (rc $rc): $(cat "$tmp/fx.log")"
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: host-agnostic
-#   usage: AR=<llvm-ar> CC=<clang> MP_CFLAGS=<the build's CFLAGS, as sh words> sh build/apsl-notices.sh MPSRC OUT
-#          For each member of MPSRC/lib/libMacportsLegacySupport.a for which anything clang -M says its
+#   usage: AR=<llvm-ar> CC=<clang> MP_CFLAGS=<the build's CFLAGS, as sh words> [MP_ARCHIVE=<archive>] sh build/apsl-notices.sh MPSRC OUT
+#          For each member of MP_ARCHIVE (MPSRC/lib/libMacportsLegacySupport.a unless given) for which anything clang -M says its
 #          source reads, but the SDK and the compiler's own headers, carries Apple's licence mark (a header
 #          in build/apsl-declaration-only.txt is exempt at its listed sha256 only): writes OUT/<stem>.h (the
 #          member's notice, as a local no-dead-strip string), OUT/notices.mk (a makefile that compiles each
@@ -45,7 +45,7 @@ while IFS= read -r f; do
 done < "$out/own"
 
 : > "$out/notices.mk"; : > "$out/rows.tsv"
-"${AR:?apsl-notices: AR (llvm-ar) required}" t "$mp/lib/libMacportsLegacySupport.a" | sed -n 's/\.o$//p' | LC_ALL=C sort > "$out/members"
+"${AR:?apsl-notices: AR (llvm-ar) required}" t "${MP_ARCHIVE:-$mp/lib/libMacportsLegacySupport.a}" | sed -n 's/\.o$//p' | LC_ALL=C sort > "$out/members"
 while IFS= read -r stem; do
   c="src/$stem.c"
   [ -f "$mp/$c" ] || { echo "apsl-notices: MacPorts member $stem.o has no $c, so whether it is Apple-derived cannot be read" >&2; exit 1; }

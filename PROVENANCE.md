@@ -353,12 +353,13 @@ MacPorts' paths, so his copies do not ship. Recaulk's own `src/include/stdlib.h`
 ## Forwarding layer
 
 The forwarding layer is generated at build time and changes none of his sources. `build/build-lib.sh`
-renames, in each built object, the forwarded functions that object defines (`___recaulk_impl_<name>`,
-with drydock-macho-rewrite), and generates one assembly trampoline per name that owns the original
+renames, in each built object, the forwarded functions that object defines (`___recaulk_impl_<name>`):
+a first pass compiles every member as it is, `build/rename-maps.sh` reads their symbols into a rename map
+per member, and a second pass compiles each member through `build/cc-rename.sh`, which renames the
+symbols in the compiler's assembly before assembling it. It generates one assembly trampoline per name that owns the original
 name. A reference from one object to a function another object defines keeps the original name, so the
 linker binds it to the trampoline and every caller in a process reaches the same implementation: the
-system's where it has one, ours where it does not. Members extracted with `ar -x` keep their archive padding after the string table; drydock 0.2.1 and
-later accept that padding in a standalone object, so the members are renamed as extracted.
+system's where it has one, ours where it does not.
 
 The trampoline preserves every integer and xmm register on its way to the implementation it jumps to
 (the upper halves of the ymm registers are not saved; no forwarded function takes a 256-bit vector):
@@ -419,8 +420,8 @@ linked from the members that define `os_system_version_get_current_version` and 
 with those names passed to `-Wl,-unexported_symbol` and without, loaded before libSystem, after it
 and by `dlopen`. There `RTLD_NEXT` must never find the dylib itself.
 
-The renamed `___recaulk_impl_` functions stay global in `librecaulk.a`, since drydock renames symbols
-but cannot make them private. `libRecaulkSystem.dylib` is linked with
+The renamed `___recaulk_impl_` functions stay global in `librecaulk.a`, since the rename changes a
+symbol's name and never its visibility. `libRecaulkSystem.dylib` is linked with
 `-Wl,-unexported_symbol,___recaulk_*`, and a product that links `librecaulk.a` into a dylib of its own
 passes the same flag.
 

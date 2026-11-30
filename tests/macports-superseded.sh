@@ -8,9 +8,9 @@ cd "$(dirname "$0")/.."
 . build/lib.sh
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
-mp="$(ls -d "$B"/macports-legacy-support-*/lib/libMacportsLegacySupport.a 2>/dev/null | head -1)"
-[ -f "$mp" ] || mp="$(find "$B" -name libMacportsLegacySupport.a 2>/dev/null | head -1)"
-[ -f "$mp" ] || { echo "FAIL: no built libMacportsLegacySupport.a under $B to compare with"; exit 1; }
+# spec: build/build-lib.sh -- pass 1's archive holds MacPorts' members unrenamed; pass 2's rename them
+mp="$W/mp/pass1/lib/libMacportsLegacySupport.a"
+[ -f "$mp" ] || { echo "FAIL: no built libMacportsLegacySupport.a at $mp to compare with"; exit 1; }
 grep -v '^#' build/macports-superseded.txt | awk 'NF' > "$B/superseded.list"
 [ -s "$B/superseded.list" ] || { echo "macports-superseded OK (none)"; exit 0; }
 while read -r m reason; do
