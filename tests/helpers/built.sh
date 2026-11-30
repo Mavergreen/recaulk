@@ -23,7 +23,8 @@ else
   . build/lib.sh
   B="$(recaulk_build_dir)"
 fi
-W="$B/work"
+# spec: https://github.com/Mavergreen/recaulk/issues/36 -- build-tree.sh builds each arch in WORK/<arch>
+W="$B/work/x86_64"
 if [ "$RECAULK_TEST_PHASE" = run ] && [ -n "${RECAULK_INSTALLED:-}" ]; then
   T="$RECAULK_INSTALLED"
 else

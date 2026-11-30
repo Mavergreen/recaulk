@@ -21,7 +21,7 @@ if compiling; then
     || fail "the shim's class exports are not exactly its own class and metaclass"
   "$NM" -a "$REAL" | grep -q NSAccessibilityElement && fail "the shim names NSAccessibilityElement in a symbol"
   "$NM" -m "$REAL" | grep -qF '[RecaulkAccessibilityElement ' && fail "the shim has a compiled method"
-  # spec: build/build-standins.sh "Drydock names each stand-in method" -- the stand-in's IMPs keep theirs
+  # spec: build/build-tree.sh "Drydock names each stand-in method" -- the stand-in's IMPs keep theirs
   #       (no strip -x; tests/package-pkg.sh holds the packaged copy byte-identical to this one)
   for m in _sa_element _sa_role _sa_attributeValue; do
     "$NM" -m "$REAL" | grep -q "non-external $m\$" || fail "the shim lacks the local symbol $m"

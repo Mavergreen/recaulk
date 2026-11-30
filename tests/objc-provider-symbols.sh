@@ -49,10 +49,10 @@ echo 'objc-provider-symbols: a hidden-visibility implementation passes'
 
 # spec: build/check-objc-impls.sh header -- the build checks its own outputs before staging them, so a refusal leaves
 #       no bad archive in the stage
-check=$(grep -n 'check-objc-impls.sh' "$ROOT/build/build-objc.sh" | grep -v '^[0-9]*:#' | cut -d: -f1)
-first_cp=$(grep -n '^cp "\$W/librecaulk-objc.a"' "$ROOT/build/build-objc.sh" | cut -d: -f1)
+check=$(grep -n 'check-objc-impls.sh' "$ROOT/build/build-objc-tree.sh" | grep -v '^[0-9]*:#' | cut -d: -f1)
+first_cp=$(grep -n '^cp "\$W/librecaulk-objc.a"' "$ROOT/build/build-objc-tree.sh" | cut -d: -f1)
 [ -n "$check" ] && [ -n "$first_cp" ] && [ "$check" -lt "$first_cp" ] ||
-  fail "build-objc.sh must check the work outputs (line ${check:-none}) before it copies them to the stage (line ${first_cp:-none})"
-grep -E '^sh "\$SELF/check-objc-impls.sh" "\$W/objc-providers.json" "\$W/librecaulk-objc.a"$' "$ROOT/build/build-objc.sh" > /dev/null ||
-  fail 'build-objc.sh must check the work directory manifest and archive, not the stage'
-echo 'objc-provider-symbols: build-objc.sh checks its outputs before staging them'
+  fail "build-objc-tree.sh must check the work outputs (line ${check:-none}) before it copies them to the stage (line ${first_cp:-none})"
+grep -E '^sh "\$SELF/check-objc-impls.sh" "\$W/objc-providers.json" "\$W/librecaulk-objc.a"$' "$ROOT/build/build-objc-tree.sh" > /dev/null ||
+  fail 'build-objc-tree.sh must check the work directory manifest and archive, not the stage'
+echo 'objc-provider-symbols: build-objc-tree.sh checks its outputs before staging them'

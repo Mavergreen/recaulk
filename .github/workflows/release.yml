@@ -124,7 +124,7 @@ jobs:
         run: |
           set -eu
           B="$MAVERICKS_BUILD_ROOT/$(basename "$PWD")"
-          (cd "$B" && tar -czf "$RUNNER_TEMP/recaulk-tests.tgz" stage test-bin work/macports-legacy-support-*)
+          (cd "$B" && tar -czf "$RUNNER_TEMP/recaulk-tests.tgz" stage test-bin work/x86_64/macports-legacy-support-*)
 
       - uses: actions/upload-artifact@v7
         with:

@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: host-agnostic
-#   usage: AR=<llvm-ar> CC=<clang> MP_CFLAGS=<the build's CFLAGS, as sh words> [MP_ARCHIVE=<archive>] sh build/apsl-notices.sh MPSRC OUT
+#   usage: AR=<llvm-ar> CC=<clang> MP_CFLAGS=<the build's CFLAGS, as sh words> [MP_ARCHIVE=<archive>] [MP_ARCH=<arch>] sh build/apsl-notices.sh MPSRC OUT
 #          For each member of MP_ARCHIVE (MPSRC/lib/libMacportsLegacySupport.a unless given) for which anything clang -M says its
 #          source reads, but the SDK and the compiler's own headers, carries Apple's licence mark (a header
 #          in build/apsl-declaration-only.txt is exempt at its listed sha256 only): writes OUT/<stem>.h (the
@@ -11,7 +11,7 @@
 #          own sources that carries an Apple mark.
 set -eu
 SELF="$(cd "$(dirname "$0")" && pwd)"
-. "$SELF/lib.sh"
+. "$SELF/tree-lib.sh"
 [ $# -eq 2 ] || { sed -n 's/^#   usage: //p' "$0" >&2; exit 2; }
 mp="$(cd "$1" && pwd)"; out="$2"
 : "${AR:?apsl-notices: AR (llvm-ar) required}" "${CC:?apsl-notices: CC (clang22) required}"
@@ -50,7 +50,7 @@ while IFS= read -r stem; do
   c="src/$stem.c"
   [ -f "$mp/$c" ] || { echo "apsl-notices: MacPorts member $stem.o has no $c, so whether it is Apple-derived cannot be read" >&2; exit 1; }
   # platform: MP_CFLAGS is shell words, as make gives it to sh, so a quoted path in it stays one argument
-  deps="$(cd "$mp" && eval "\"\$CC\" -Iinclude -arch x86_64 -Os $MP_CFLAGS -M -MT x \"\$c\"")" \
+  deps="$(cd "$mp" && eval "\"\$CC\" -Iinclude -arch \"\${MP_ARCH:-x86_64}\" -Os $MP_CFLAGS -M -MT x \"\$c\"")" \
     || { echo "apsl-notices: clang -M could not list what $c includes" >&2; exit 1; }
   covered=""
   # platform: clang -M writes a space in a path as "\ " and ends a continued line with "\"; each path goes on

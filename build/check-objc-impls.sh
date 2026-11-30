@@ -7,14 +7,19 @@
 #          visibility is fine and `static` is not. shipyard's analyzer resolves provider implementations only among those.
 set -eu
 SELF=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
-. "$SELF/lib.sh"
+# spec: build/build-tree.sh -- build-tree.sh hands over NM; run alone, as tests do, this uses clang22's
+if [ -n "${RECAULK_TREE_BUILD:-}" ]; then
+  : "${NM:?check-objc-impls: build-tree.sh gives NM}"
+else
+  . "$SELF/lib.sh"
+fi
 case $# in
   1) decl=$1/share/recaulk/objc-providers.json archive=$1/lib/librecaulk-objc.a ;;
   2) decl=$1 archive=$2 ;;
   *) sed -n 3,4p "$0" >&2; exit 2 ;;
 esac
 [ -f "$decl" ] && [ -f "$archive" ] || { echo "check-objc-impls: no declaration at $decl or no archive at $archive" >&2; exit 1; }
-recaulk_tools
+[ -n "${RECAULK_TREE_BUILD:-}" ] || recaulk_tools
 symbols=$(sed -n 's/^[[:space:]]*"implementation_symbol"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$decl")
 [ -n "$symbols" ] || { echo "check-objc-impls: $decl declares no implementation_symbol" >&2; exit 1; }
 defined=$("$NM" -g --defined-only "$archive" 2>/dev/null | awk 'NF >= 3 { print $NF }')

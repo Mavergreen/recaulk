@@ -9,7 +9,11 @@ set -eu
 die() { echo "objc-provider-manifest: $*" >&2; exit 1; }
 [ "$#" -ge 3 ] || { sed -n 3,7p "$0" >&2; exit 2; }
 mode=$1 decl=$2
-: "${CC:?}" "${TARGET_FLAGS:?}" "${SDK:?}"
+: "${CC:?}" "${TARGET_FLAGS:?}" "${SDK?}"
+# platform: an empty SDK is the system's own headers (the plain build on 10.9), so no -isysroot
+probe_cc() {
+  if [ -n "$SDK" ]; then "$CC" $TARGET_FLAGS -isysroot "$SDK" "$@"; else "$CC" $TARGET_FLAGS "$@"; fi
+}
 
 # spec: README.md "Objective-C methods" -- each provider Recaulk ships, one per line, tab-separated:
 #       macro id class kind selector encoding implementation root frameworks(comma-separated)
@@ -561,7 +565,7 @@ n=0
 while IFS='	' read -r macro id class kind selector encoding impl root frameworks; do
   n=$((n + 1)) key=$id
   probe_source "$key" > "$probe/$n.m"
-  "$CC" $TARGET_FLAGS -isysroot "$SDK" -fno-objc-arc -fblocks -S -o "$probe/$n.s" "$probe/$n.m" \
+  probe_cc -fno-objc-arc -fblocks -S -o "$probe/$n.s" "$probe/$n.m" \
     || die "CannotMeasure: clang22 could not compile the encoding probe for $key"
   compiled=$(awk '/^[ \t]*\.section[ \t]/ { m = ($0 ~ /__objc_methtype/) } m && /\.asciz/ { sub(/^[^"]*"/, ""); sub(/"[^"]*$/, ""); print }' "$probe/$n.s")
   [ "$compiled" = "$encoding" ] \
@@ -570,7 +574,7 @@ done < "$probe/providers.tsv"
 while IFS='	' read -r macro id class kind selector encoding impl root frameworks; do
   n=$((n + 1))
   probe_source "$id:$selector" > "$probe/$n.m"
-  "$CC" $TARGET_FLAGS -isysroot "$SDK" -fno-objc-arc -fblocks -S -o "$probe/$n.s" "$probe/$n.m" \
+  probe_cc -fno-objc-arc -fblocks -S -o "$probe/$n.s" "$probe/$n.m" \
     || die "CannotMeasure: clang22 could not compile the encoding probe for $id:$selector"
   compiled=$(awk '/^[ \t]*\.section[ \t]/ { m = ($0 ~ /__objc_methtype/) } m && /\.asciz/ { sub(/^[^"]*"/, ""); sub(/"[^"]*$/, ""); print }' "$probe/$n.s")
   [ "$compiled" = "$encoding" ] \
@@ -581,7 +585,7 @@ while IFS='	' read -r id root table frameworks selector encoding impl declaratio
   n=$((n + 1))
   printf '#import <AppKit/AppKit.h>\n@interface RecaulkProviderEncoding : NSObject\n%s;\n@end\n@implementation RecaulkProviderEncoding\n%s { __builtin_trap(); }\n@end\n' \
     "$declaration" "$declaration" > "$probe/$n.m"
-  "$CC" $TARGET_FLAGS -isysroot "$SDK" -fno-objc-arc -fblocks -S -o "$probe/$n.s" "$probe/$n.m" \
+  probe_cc -fno-objc-arc -fblocks -S -o "$probe/$n.s" "$probe/$n.m" \
     || die "CannotMeasure: clang22 could not compile the encoding probe for $id:$selector"
   compiled=$(awk '/^[ \t]*\.section[ \t]/ { m = ($0 ~ /__objc_methtype/) } m && /\.asciz/ { sub(/^[^"]*"/, ""); sub(/"[^"]*$/, ""); print }' "$probe/$n.s")
   [ "$compiled" = "$encoding" ] \
