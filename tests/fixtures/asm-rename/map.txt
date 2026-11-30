@@ -1,0 +1,3 @@
+_foo ___recaulk_impl_foo
+_foo.eh ___recaulk_impl_foo.eh
+_fdopendir$INODE64 ___recaulk_impl_fdopendir$INODE64
