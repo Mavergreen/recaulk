@@ -1,15 +1,14 @@
 name: repackage-on-ingredient-bump
 
 # spec: claude-plugins/mavergreen/skills/mavergreen-conventions/SKILL.md "Consuming a Mavergreen toolchain": MacPorts
-#       legacy-support and drydock are the ingredients baked in; this product is its own upstream, so no
-#       own-upstream-paths
+#       legacy-support is the ingredient baked in (drydock only checks Recaulk in tests: INGREDIENTS.md, release-input);
+#       this product is its own upstream, so no own-upstream-paths
 
 on:
   push:
     branches: [main]
     paths:
       - components/macports-legacy-support/version
-      - components/drydock/version
 
 permissions: {}
 

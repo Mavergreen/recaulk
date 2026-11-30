@@ -13,7 +13,7 @@
     },
     {
       "customType": "regex",
-      "description": "Track the drydock release that tests/strict-guard-consumer.sh and tests/objc-provider-groups.sh check Recaulk against.",
+      "description": "The drydock release that tests/strict-guard-consumer.sh, tests/objc-provider-groups.sh and tests/locale-collation.sh check Recaulk against: a Mavergreen/drydock release tag. Not a release input (INGREDIENTS.md, release-input).",
       "managerFilePatterns": ["/^components/drydock/version$/"],
       "matchStrings": ["^(?<currentValue>.+?)\\s*$"],
       "depNameTemplate": "Mavergreen/drydock",

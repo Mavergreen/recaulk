@@ -77,9 +77,11 @@ rel_push="$(sed -n '/^  push:$/,/^  [a-z_]*:$/p' "$w" | sed '1d;$d')"
 rc=.github/workflows/reconcile.yml
 grep -q 'actions: write' "$rc" || { echo "reconcile.yml needs actions: write"; exit 1; }
 rp=.github/workflows/repackage-on-ingredient-bump.yml
-for s in components/macports-legacy-support/version components/drydock/version repackage=true; do
+for s in components/macports-legacy-support/version repackage=true; do
   grep -q "$s" "$rp" || { echo "repackage-on-ingredient-bump.yml must name $s"; exit 1; }
 done
+# spec: INGREDIENTS.md "drydock" -- a drydock bump changes no shipped byte, so it repackages nothing
+! grep -q components/drydock "$rp" || { echo "repackage-on-ingredient-bump.yml must not name components/drydock (release-input)"; exit 1; }
 pb=.github/workflows/pins-bot.yml
 on_block="$(sed -n '/^on:/,/^permissions:/p' "$pb" | sed '1d;$d' | grep -v '^[[:space:]]*$')"
 [ "$(printf '%s\n' "$on_block" | grep -Ec '^  [a-z_]+:')" -eq 1 ] && printf '%s\n' "$on_block" | grep -Eq '^  push:$' \

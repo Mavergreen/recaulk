@@ -42,5 +42,5 @@ print("renovate OK")
 PY
 wf=.github/workflows/repackage-on-ingredient-bump.yml
 if [ -f "$wf" ]; then
-  grep -q 'components/drydock/version' "$wf" || { echo "FAIL: $wf does not repackage on a components/drydock/version bump"; exit 1; }
+  grep -q 'components/macports-legacy-support/version' "$wf" || { echo "FAIL: $wf does not repackage on a components/macports-legacy-support/version bump"; exit 1; }
 fi

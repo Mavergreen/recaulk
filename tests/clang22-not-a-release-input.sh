@@ -3,6 +3,7 @@
 # spec: INGREDIENTS.md "clang22" -- clang-22 repackages on every Recaulk release, so a clang22 pin that cut a Recaulk
 #       release would make the two repos release each other forever; a clang22 bump reaches Recaulk's bytes at its
 #       next release for another reason. cctools takes Recaulk through clang22, so its pin is held the same way.
+# spec: INGREDIENTS.md "drydock" -- drydock only checks Recaulk in tests, so its pin is no release input either
 set -eu
 cd "$(dirname "$0")/.."
 fail=0
@@ -22,7 +23,7 @@ done
 set +f
 
 paths="$(sed -n '/^ *paths:/,/^[^ ]/p' .github/workflows/repackage-on-ingredient-bump.yml | sed -n 's/^ *- *//p' | tr -d "\"'")"
-printf '%s\n' "$paths" | grep -q 'components/drydock/version' || bad "repackage-on-ingredient-bump.yml's paths lost drydock, so this test is not reading them: $paths"
+printf '%s\n' "$paths" | grep -q 'components/macports-legacy-support/version' || bad "repackage-on-ingredient-bump.yml's paths lost MacPorts, so this test is not reading them: $paths"
 set -f
 for p in $paths; do
   for pin in $pins; do
@@ -30,6 +31,15 @@ for p in $paths; do
   done
 done
 set +f
+
+# spec: INGREDIENTS.md "drydock" -- no Recaulk byte comes from drydock, so its bump cuts no release and repackages nothing
+set -f
+for d in $declared $paths; do
+  case components/drydock/version in ${d%%:*}) bad "the declared state or repackage-on-ingredient-bump.yml's paths name $d, which holds components/drydock/version: a drydock bump would cut a Recaulk release that changes no shipped byte" ;; esac
+done
+set +f
+grep -q -- '^- release-input:components/drydock/\*: [^ ]' INGREDIENTS.md \
+  || bad "INGREDIENTS.md does not declare components/drydock/* a release-input deviation"
 
 grep -qx -- '- self-upstream-exclude:components/clang22/linux-sha256: [^ ].*' INGREDIENTS.md \
   || bad "INGREDIENTS.md does not exclude components/clang22/linux-sha256 from own code, so the pins bot's digest commit would date a new Recaulk version"
