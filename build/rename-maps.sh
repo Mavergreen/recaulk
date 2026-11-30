@@ -27,7 +27,7 @@ for obj in "$@"; do
   LC_ALL=C comm -12 "$tmp/T" "$tmp/F" > "$tmp/impl.$i"
 done
 
-# spec: tests/rename-maps.sh -- the hidden set, over every object as rename-impls would leave it: a name an object impl-renames is gone from it
+# spec: tests/rename-maps.sh -- the hidden set, over every object as the impl renames leave it: a name an object impl-renames is gone from it
 i=0
 for obj in "$@"; do
   i=$((i + 1))

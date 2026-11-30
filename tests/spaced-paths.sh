@@ -28,7 +28,7 @@ sp="$d/build dir/$rel"
 pl="$d/plain/$rel"
 [ -d "$sp" ] || { echo "FAIL: no stage at $sp"; exit 1; }
 
-# every member name is a bare mp-/recaulk- name, never a path
+# spec: tests/spaced-paths.sh header -- every member name is a bare mp-/recaulk- name, never a path
 while read -r m s; do
   case "$m" in \#*|'') continue ;; esac
   case "$m" in
@@ -46,6 +46,12 @@ cmp -s "$d/spaced.members" "$d/plain.members" \
   || { bad "librecaulk.a members differ between a spaced and a space-free build"; diff "$d/plain.members" "$d/spaced.members" | head -20; }
 cmp -s "$sp/share/recaulk/system-overrides.txt" "$pl/share/recaulk/system-overrides.txt" \
   || bad "system-overrides.txt differs between a spaced and a space-free build"
+
+# spec: README.md "Tests" -- a CC or RECAULK_RENAME_MAPS value split at a space would leave every object unrenamed:
+#       the spaced build's librecaulk.a must still define impl-renamed text symbols (the forwarding members only reference them)
+"$NM" -g "$sp/lib/librecaulk.a" 2>/dev/null \
+  | awk '$2 == "T" && $3 ~ /^___recaulk_impl_/ && $3 !~ /\.eh$/ { f = 1 } END { exit !f }' \
+  || bad "the spaced build's librecaulk.a defines no ___recaulk_impl_ text symbol, so its objects were not renamed"
 
 [ "$fail" = 0 ] && echo "PASS: spaced-paths"
 exit "$fail"
