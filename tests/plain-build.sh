@@ -41,6 +41,10 @@ name="$(sed -n 's/^INSTALL_NAME = //p' "$C/Makefile")"
 [ -n "$name" ] || bad "the Makefile sets no INSTALL_NAME"
 got="$(otool -L "$O/lib/libRecaulkSystem.dylib" | sed -n 2p | awk '{ print $1 }')"
 [ "$got" = "$name" ] || bad "libRecaulkSystem.dylib is named '$got', not INSTALL_NAME ($name)"
+# spec: README.md "How to use" -- unexported-symbols.txt names symbols only. platform: 10.9's nm heads each member's
+#       symbols with the archive's path, which here holds two spaces, enough to pass for a symbol line
+odd="$(grep -E '[(/:]' "$O/share/recaulk/unexported-symbols.txt" | head -3 | tr '\n' ' ')" || :
+[ -z "$odd" ] || bad "out/share/recaulk/unexported-symbols.txt lists nm's member headers: $odd"
 left="$(ls -A "$D/tmp")"
 [ -z "$left" ] || bad "make wrote to TMPDIR: $left"
 # spec: tests/libm-fixes-test.sh -- its programs, built against out/ with the tools make test hands a test (the

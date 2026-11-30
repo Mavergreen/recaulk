@@ -3,7 +3,8 @@
 #       and SDK and nothing installed; the release build (build/build-lib.sh) runs this same make with clang22,
 #       the pinned SDK and the variables below, then adds its release-only steps
 CC = clang
-# platform: make test's C++ compiler: clang's C++ driver, beside CC
+# platform: make test's C++ compiler: clang's C++ driver, beside CC; a CC that is not clang or a path to one (gcc, cc)
+#           gives gcc++ or cc++, so set CXX with it
 CXX = $(CC)++
 SDK =
 AR = ar

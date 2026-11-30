@@ -122,13 +122,15 @@ n="$(decls "$d/strict.c" -std=c99 -D_POSIX_C_SOURCE=200809L)"
 # spec: README.md "Building from a clone" -- the 11.3 SDK cases need shipyard's 11.3 SDK and clang22's --target; a plain
 #       build has neither, so make check says it leaves them to the release, which runs them
 if [ -n "${RECAULK_TREE:-}" ]; then
-  SDK113=
+  run113=no SDK113=
   echo "headers: the 11.3 SDK cases need shipyard's SDK and clang22, so the release runs them, not this plain build's check"
 else
+  run113=yes
   SDK113="$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch arm64)"
+  if [ -z "$SDK113" ] || [ ! -d "$SDK113" ]; then echo "FAIL: shipyard's fetch_sdk.sh gave no 11.3 SDK ('$SDK113')"; exit 1; fi
 fi
 cc113() { "$CC" --no-default-config --target=x86_64-apple-macos10.15 -isysroot "$SDK113" -mmacosx-version-min=10.15 -arch x86_64 "$@"; }
-if [ -n "$SDK113" ]; then
+if [ "$run113" = yes ]; then
   probe sdk113 c '#include <stdlib.h>'
   n="$(cc113 -isystem "$inc" -E "$d/sdk113.c" | grep -c '\baligned_alloc[[:space:]]*(' || true)"
   [ "$n" = 1 ] || bad "with the 11.3 SDK, which declares aligned_alloc itself, it is declared $n times, not once"
@@ -150,7 +152,7 @@ for c in security.c security_signature.c; do
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -Wno-deprecated-declarations -isystem "$inc" -c "src/backfills/$c" -o "$d/$c.o" \
     || bad "src/backfills/$c does not agree with the staged Security declarations"
 done
-if [ -n "$SDK113" ]; then
+if [ "$run113" = yes ]; then
   cc113 -isystem "$inc" -E "$d/sec.c" > "$d/sec113.i" 2>"$d/sec113.err" \
     || bad "with the 11.3 SDK, <Security/Security.h> through include/recaulk does not preprocess: $(head -3 "$d/sec113.err")"
   for decl in 'typedef CFStringRef SecKeyAlgorithm' 'SecKeyCreateSignature[[:space:]]*(' 'SecTrustEvaluateWithError[[:space:]]*(' 'SecTrustCopyCertificateChain[[:space:]]*('; do
@@ -170,7 +172,7 @@ printf '.text\n.globl _recaulk_probe\n_recaulk_probe:\n  ret\n' > "$d/plain.s"
 probe noownercopy c '#include <sys/clonefile.h>' '_Static_assert(CLONE_NOOWNERCOPY == 0x0002, "the 10.13 SDK value");'
 "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -c "$d/noownercopy.c" -o "$d/noownercopy.o" \
   || bad "<sys/clonefile.h> through include/recaulk does not define CLONE_NOOWNERCOPY as 0x0002"
-[ -z "$SDK113" ] || cc113 \
+[ "$run113" = no ] || cc113 \
   -Wall -Werror -isystem "$inc" -c "$d/noownercopy.c" -o "$d/noownercopy113.o" \
   || bad "with the 11.3 SDK, which defines CLONE_NOOWNERCOPY itself, <sys/clonefile.h> through include/recaulk does not compile"
 
@@ -183,13 +185,13 @@ probe dispatchsdk m '#import <Foundation/Foundation.h>' '#include <dispatch/disp
   '  dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, q); dispatch_cancel(s); (void)dispatch_testcancel(s); }'
 "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -fsyntax-only "$d/dispatchsdk.m" \
   || bad "<dispatch/dispatch.h> through include/recaulk does not declare the dispatch back-fills"
-[ -z "$SDK113" ] || cc113 \
+[ "$run113" = no ] || cc113 \
   -Wall -Werror -isystem "$inc" -fsyntax-only "$d/dispatchsdk.m" \
   || bad "with the 11.3 SDK, which declares the dispatch back-fills itself, <dispatch/dispatch.h> through include/recaulk does not compile"
 
 # spec: README.md "Declarations" -- every header Recaulk itself writes (src/include) compiles with the 11.3 SDK
 for h in $(cd src/include && find . -name '*.h' | sed 's|^\./||' | LC_ALL=C sort); do
-  [ -n "$SDK113" ] || break
+  [ "$run113" = yes ] || break
   printf '#import <Foundation/Foundation.h>\n#include <%s>\n' "$h" > "$d/newsdk.m"
   cc113 \
     -Wall -Werror -isystem "$inc" -fsyntax-only "$d/newsdk.m" > "$d/newsdk.out" 2>&1 \
@@ -203,7 +205,7 @@ for h in arpa/inet.h netinet/in.h machine/endian.h; do
     'uint64_t recaulk_probe(uint64_t x) { uint64_t y = x; HTONLL(y); return ntohll(htonll(x)) + y; }'
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -c "$d/endian.c" -o "$d/endian.o" \
     || bad "<$h> through include/recaulk does not define ntohll, htonll and HTONLL"
-  [ -z "$SDK113" ] || cc113 \
+  [ "$run113" = no ] || cc113 \
     -Wall -Werror -isystem "$inc" -c "$d/endian.c" -o "$d/endian113.o" \
     || bad "with the 11.3 SDK, which defines ntohll itself, <$h> through include/recaulk does not compile"
 done
@@ -213,14 +215,14 @@ probe appkitdata m '#import <AppKit/AppKit.h>' \
   'NSEdgeInsets recaulk_zero(void) { return NSEdgeInsetsZero; }'
 "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -fsyntax-only "$d/appkitdata.m" \
   || bad "<AppKit/AppKit.h> through include/recaulk does not declare the appearance names and NSEdgeInsetsZero"
-[ -z "$SDK113" ] || cc113 \
+[ "$run113" = no ] || cc113 \
   -Wall -Werror -isystem "$inc" -fsyntax-only "$d/appkitdata.m" \
   || bad "with the 11.3 SDK, which declares the appearance names and NSEdgeInsetsZero itself, <AppKit/AppKit.h> through include/recaulk does not compile"
 
 probe pbfileurl m '#import <AppKit/AppKit.h>' 'NSString *recaulk_probe(void) { return NSPasteboardTypeFileURL; }'
 "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -fsyntax-only "$d/pbfileurl.m" \
   || bad "<AppKit/NSPasteboard.h> through include/recaulk does not declare NSPasteboardTypeFileURL"
-[ -z "$SDK113" ] || cc113 \
+[ "$run113" = no ] || cc113 \
   -Wall -Werror -isystem "$inc" -fsyntax-only "$d/pbfileurl.m" \
   || bad "with the 11.3 SDK, which declares NSPasteboardTypeFileURL itself, <AppKit/AppKit.h> through include/recaulk does not compile"
 

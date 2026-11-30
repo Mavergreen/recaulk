@@ -3,7 +3,8 @@
 #   usage: sh build/run-plain-tests.sh LIST [test|check]
 #          Runs each test LIST names, from the current directory, one after another: the tests above LIST's
 #          "# check" line (test, the default) or those below it (check). Prints PASS, SKIP (exit 77) or FAIL per
-#          test, a failing test's output after its FAIL line, and exits 1 if any test failed.
+#          test, a failing test's output after its FAIL line, and exits 1 if any test failed or the section
+#          names no test.
 # spec: README.md "Building from a clone" -- make test and make check run this; the release's CI runs the whole
 #       suite through shipyard's run-repo-tests.sh instead
 set -eu
@@ -21,6 +22,11 @@ log="$D/log"
 pass=0; skip=0; failed=0
 if [ "$section" = check ]; then sed -n '/^# check$/,$p' "$list"; else sed '/^# check$/,$d' "$list"; fi \
   | grep -v '^[[:space:]]*#' | awk 'NF { print $1 }' > "$D/tests" || :
+if [ ! -s "$D/tests" ]; then
+  echo "FAIL: $list names no test in its $section section"
+  echo "run-plain-tests ($section): 0 passed, 0 skipped, 1 failed"
+  exit 1
+fi
 while read -r t; do
   if [ ! -f "$t" ]; then
     echo "FAIL: $t (no such test)"; failed=$((failed + 1)); continue

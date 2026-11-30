@@ -21,10 +21,22 @@ cc -isystem /usr/local/mavergreen/recaulk/include/recaulk \
    myprogram.c /usr/local/mavergreen/recaulk/lib/librecaulk.a
 ```
 
+With 10.9's own compiler and linker (`/usr/bin/clang`, which runs ld64-241):
+
+```sh
+/usr/bin/clang -isystem /usr/local/mavergreen/recaulk/include/recaulk \
+   myprogram.c /usr/local/mavergreen/recaulk/lib/librecaulk.a -framework CoreFoundation -lobjc -lc++abi
+```
+
 Each member of `librecaulk.a` names the frameworks and libraries it needs (CoreFoundation, Security,
-CoreServices, CoreGraphics, `-lobjc`, `-lc++abi`) in its own object file, and the linker adds them when it uses
-that member. So the link needs no flags for Recaulk's sake: a program gains only what the members it uses need,
-and one that force-loads the whole archive (`-Wl,-force_load`) gets everything any member needs.
+CoreServices, CoreGraphics, `-lobjc`, `-lc++abi`) in its own object file. Mavergreen's clang22 linker (`ld64.lld`)
+adds them when it uses that member, so with it the link needs no flags for Recaulk's sake: a program gains only
+what the members it uses need. 10.9's ld64-241 adds them only from a member it force-loads, not from one it loads
+to resolve a name, so with it name them yourself: `-framework CoreFoundation -lobjc -lc++abi` covers every member
+but those that back-fill a CoreGraphics, Security or CoreServices function, which need that framework too, as a
+program calling the function links it anyway. The flag-free way with either linker is to force-load the whole
+archive (`-Wl,-force_load,/usr/local/mavergreen/recaulk/lib/librecaulk.a`), which gets everything any member needs.
+`tests/system-linker.sh` links and runs both ways with 10.9's linker.
 
 (When you're building a dylib, also pass
 `-Wl,-unexported_symbols_list,/usr/local/mavergreen/recaulk/share/recaulk/unexported-symbols.txt`. It names
@@ -45,7 +57,9 @@ starts `___recaulk_`, so a consumer can pick members by the names it asks for. M
 helpers are renamed `___recaulk_<name>` in the archive. `libRecaulkSystem.dylib` still exports MacPorts'
 names unrenamed, as libSystemWrapper.dylib did.
 
-(Recaulk fills in the C++ runtime entry points 10.9's libc++abi lacks; those members bring `-lc++abi` with them, since they call the rest of it.)
+(Recaulk fills in the C++ runtime entry points 10.9's libc++abi lacks; those members call the rest of it, and bring
+`-lc++abi` with them to clang22's linker. With 10.9's, pass `-lc++abi`, or link with `clang++`, whose `-lc++` re-exports
+it.)
 
 ### Objective-C methods
 
@@ -65,6 +79,8 @@ activation root, and AppKit and Carbon strong-linked:
 cc myprogram.m /usr/local/mavergreen/recaulk/lib/librecaulk-objc.a \
    -Wl,-u,___recaulk_objc_activate -framework AppKit -framework Carbon
 ```
+
+This link, and the ones below, need nothing more with 10.9's linker either.
 
 Foundation's methods have a root of their own, which needs Foundation alone:
 `NSLocale`'s `languageCode` and `countryCode` (10.12), the answers
@@ -331,7 +347,8 @@ but not declared, like the ALPN stubs. Newer macOS uses its own implementations.
 ## AppKit data
 
 `librecaulk.a` defines `NSPasteboardTypeFileURL` (AppKit, 10.13) as `"public.file-url"`, the string
-`kUTTypeFileURL` names on 10.9, using CoreFoundation only: linking it never loads AppKit. It is a data
+`kUTTypeFileURL` names on 10.9, using CoreFoundation only (which 10.9's linker needs named, as in "How to use"):
+linking it never loads AppKit. It is a data
 symbol, so it is not forwarded: on 10.13 and later a program still gets Recaulk's copy, an equal string at
 a different address from AppKit's. Compare it with `isEqual:` (or `CFEqual`), never `==`. Through
 `include/recaulk`, `<AppKit/NSPasteboard.h>` declares it where the SDK does not.
@@ -1032,17 +1049,21 @@ clone, since every build empties them.
 
 `make test` runs each listed test with the tree and the tools `make` used, and prints `PASS`, `SKIP` (the test
 does not apply here) or `FAIL` for each; it fails if any test fails. On 10.9 each test builds its programs into
-`obj/test-bin` and runs them; elsewhere it only builds them. The list's comments name the tests it leaves out
+`obj/test-bin` and runs them; elsewhere it only builds them, and the tests that compare with 10.9's exports
+read them from a 10.9 SDK, so pass `SDK=<a 10.9 SDK>` there (without one they say SKIP). The list's comments name the tests it leaves out
 and why: the kext tests, the ones that need root, a guest, clang22, shipyard or a newer toolchain than 10.9's,
 and the ones that read the release's stage, receipts or pkg. Against a plain build, `tests/headers.sh` also
 leaves its 11.3 SDK and `-fmodules` cases to the release, and says so.
+
+`CC` is whichever `clang` comes first on your `PATH`. If that is not the system's (Mavergreen's clang22, say, whose
+`clang.cfg` puts the installed Recaulk ahead of yours), run make with the system `PATH` or pass `CC=/usr/bin/clang`.
 
 The variables, each settable on the command line (`make CC=/path/to/clang SDK=/path/to/MacOSX10.9.sdk`):
 
 | Variable | Default | What it is |
 |---|---|---|
 | `CC` | `clang` | the C compiler |
-| `CXX` | `$(CC)++` | the C++ compiler `make test` uses |
+| `CXX` | `$(CC)++` | the C++ compiler `make test` uses; set it too when `CC` is not clang or a path to one, since `cc` would give `cc++` |
 | `SDK` | empty | the SDK; empty is the system's own headers and libraries |
 | `AR` | `ar` | the archiver |
 | `ARFLAGS` | `rcs` | its flags |

@@ -92,6 +92,18 @@ rc=0
 (cd "$F" && sh "$R/build/run-plain-tests.sh" missing.txt) > "$D/missing.out" 2>&1 || rc=$?
 [ "$rc" = 1 ] && grep -q '^FAIL: tests/missing.sh' "$D/missing.out" \
   || bad "a listed test that does not exist is not a FAIL (rc $rc): $(cat "$D/missing.out")"
+# spec: build/run-plain-tests.sh header -- a section that names no test fails, so a lost "# check" line, or one
+#       with nothing under it, is not a check that passed
+printf 'tests/good.sh\n' > "$F/nocheck.txt"
+printf 'tests/good.sh\n# check\n# only a comment\n' > "$F/emptycheck.txt"
+printf '# check\ntests/static.sh\n' > "$F/emptytest.txt"
+for c in "nocheck.txt check" "emptycheck.txt check" "emptytest.txt test"; do
+  rc=0
+  # shellcheck disable=SC2086
+  (cd "$F" && sh "$R/build/run-plain-tests.sh" $c) > "$D/empty.out" 2>&1 || rc=$?
+  [ "$rc" = 1 ] && grep -q '^FAIL: ' "$D/empty.out" \
+    || bad "run-plain-tests.sh $c, a section naming no test, is not a FAIL (rc $rc): $(cat "$D/empty.out")"
+done
 
 [ "$fail" = 0 ] && echo "PASS: plain-tests-list"
 exit "$fail"

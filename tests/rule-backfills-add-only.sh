@@ -4,6 +4,11 @@ set -eu
 cd "$(dirname "$0")/.."
 . tests/helpers/built.sh
 . build/sdk-exports.sh
+# platform: with no SDK the 10.9 exports are read from this system's /usr/lib and /System/Library, which are 10.9's only on
+#           10.9 (Darwin 13); a newer macOS exports more, and 11 and later keep those libraries only in the dyld cache
+if [ -z "${SDK:-}" ] && { [ "$(uname -s)" != Darwin ] || [ "$(uname -r | cut -d. -f1)" != 13 ]; }; then
+  echo "rule-backfills-add-only: reads 10.9's exports, which only 10.9 or a 10.9 SDK has: pass SDK=<a 10.9 SDK>"; exit 77
+fi
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 
