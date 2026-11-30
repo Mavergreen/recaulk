@@ -15,7 +15,15 @@ case "$RECAULK_TEST_PHASE" in
   *) echo "RECAULK_TEST_PHASE is '$RECAULK_TEST_PHASE': want build, run or both"; exit 1 ;;
 esac
 
-if [ "$RECAULK_TEST_PHASE" = run ]; then
+if [ -n "${RECAULK_PLAIN_OUT:-}" ]; then
+  # spec: tests/plain-build.sh -- RECAULK_PLAIN_OUT, the OUT of a plain `make`, is tested with the tools that make
+  #       used: 10.9's clang, nm, ar and otool, and its own SDK; the programs go beside OUT, in the clone
+  T="$(cd "$RECAULK_PLAIN_OUT" && pwd -P)"
+  B="$(dirname "$T")"
+  W="$B/obj/x86_64"
+  [ -f "$T/lib/librecaulk.a" ] || { echo "not built: run make first"; exit 77; }
+  CC=clang AR=ar NM=nm OTOOL=otool FLAGS=-mmacosx-version-min=10.9 MAKE=/usr/bin/make
+elif [ "$RECAULK_TEST_PHASE" = run ]; then
   : "${RECAULK_BUILD:?the run phase needs RECAULK_BUILD, the build tree the build phase made}"
   # platform: canonical, so a path dyld reports for a program in it matches the one a test expects
   B="$(cd "$RECAULK_BUILD" && pwd -P)"
@@ -23,6 +31,7 @@ else
   . build/lib.sh
   B="$(recaulk_build_dir)"
 fi
+if [ -z "${RECAULK_PLAIN_OUT:-}" ]; then
 # spec: https://github.com/Mavergreen/recaulk/issues/36 -- build-tree.sh builds each arch in WORK/<arch>
 W="$B/work/x86_64"
 if [ "$RECAULK_TEST_PHASE" = run ] && [ -n "${RECAULK_INSTALLED:-}" ]; then
@@ -39,6 +48,7 @@ if [ "$RECAULK_TEST_PHASE" != run ]; then
   FLAGS="$TARGET_FLAGS -isysroot $SDK"
   # platform: the make on a Mac's PATH may be a wrapper (pkgsrc's bmake); MacPorts' Makefile needs GNU make
   if [ "$(uname -s)" = Darwin ]; then MAKE=/usr/bin/make; else MAKE=make; fi
+fi
 fi
 
 compiling() {

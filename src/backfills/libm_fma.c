@@ -33,8 +33,15 @@ double __recaulk_fma_software(double a, double b, double c) {
     return (double)v.v;
 }
 
-__attribute__((target("fma"))) double __recaulk_fma_hardware(double a, double b, double c) {
-    return __builtin_fma(a, b, c);
+#if defined(__x86_64__)
+/* platform: the hardware path is the instruction itself, not __builtin_fma under target("fma"): a compiler that
+ * ignores that attribute (10.9's clang 6) lowers the builtin to a tail call to _fma, which here is
+ * recaulk_shadow_fma, so fma would call itself. AT&T vfmadd213sd c, b, a: a = b * a + c, rounded once. Out of
+ * line, as target("fma") kept it, so __recaulk_fma tail-calls it and no FMA instruction runs on a CPU without
+ * FMA. */
+__attribute__((noinline)) double __recaulk_fma_hardware(double a, double b, double c) {
+    __asm__("vfmadd213sd %2, %1, %0" : "+x"(a) : "x"(b), "x"(c));
+    return a;
 }
 
 enum {
@@ -61,6 +68,11 @@ int __recaulk_fma_has_hardware(void) {
     }
     return k;
 }
+#else
+/* spec: https://github.com/Mavergreen/recaulk/issues/36 -- another arch has no hardware path yet, only the software one */
+double __recaulk_fma_hardware(double a, double b, double c) { return __recaulk_fma_software(a, b, c); }
+int __recaulk_fma_has_hardware(void) { return 0; }
+#endif
 
 double __recaulk_fma(double a, double b, double c) {
     return __recaulk_fma_has_hardware() ? __recaulk_fma_hardware(a, b, c) : __recaulk_fma_software(a, b, c);
