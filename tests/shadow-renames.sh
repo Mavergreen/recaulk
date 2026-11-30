@@ -40,7 +40,7 @@ header_of() {
 } > "$d/calls.c"
 for libs in "-lm -ldl -lpthread -lc" ""; do
   # shellcheck disable=SC2086 # FLAGS and libs are word lists
-  "$CC" $FLAGS -arch x86_64 -isystem "$T/include/recaulk" "$d/calls.c" $libs "$T/lib/librecaulk.a" -o "$d/calls" \
+  "$CC" $FLAGS -arch x86_64 -isystem "$T/include/recaulk" "$d/calls.c" $libs "$T/lib/librecaulk.a" $ARCHIVE_LIBS -o "$d/calls" \
     || { bad "a program taking each fixed function's address does not build (libraries first: ${libs:-none})"; continue; }
   "$NM" -u "$d/calls" > "$d/imports" || { bad "$NM cannot read the program"; continue; }
   for f in $(cat "$d/fixed"); do

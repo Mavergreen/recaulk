@@ -55,8 +55,8 @@ unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH SDKROOT MACOSX_D
 printf 'arch=%s\nsdk=%s\nsource_head=%s\n' "$arch" "$SDK" "$(git rev-parse HEAD)" > "$D/build-identity.txt"
 "$CC" --version >> "$D/build-identity.txt"
 shasum -a 256 tests/objc-workspace-options.sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" tests/c/objc_workspace_options_reference.m tests/c/objc_workspace_reference.m tests/c/objc_workspace_probe_app.m tests/fixtures/workspace-probe-Info.plist.in > "$D/source-sha256.txt"
-"$CC" $OFLAGS -Wno-deprecated-declarations tests/c/objc_workspace_options_reference.m -o "$D/options-reference" -framework AppKit -framework Carbon
-"$CC" $OFLAGS tests/c/objc_workspace_probe_app.m -o "$D/probe" -framework AppKit -framework Carbon
+oracle_cc -Wno-deprecated-declarations tests/c/objc_workspace_options_reference.m -o "$D/options-reference" -framework AppKit -framework Carbon
+oracle_cc tests/c/objc_workspace_probe_app.m -o "$D/probe" -framework AppKit -framework Carbon
 fixture() {
   R="$D/$1"
   mkdir -p "$R/Probe.app/Contents/MacOS" "$R/events"

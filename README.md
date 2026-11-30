@@ -1014,6 +1014,63 @@ It exits 0 when `--out` is complete, 1 with one line on stderr naming the header
 fault, and 2 on a usage error. The output for the same inputs and `--out` is byte-identical; a change to any output
 byte bumps the format (`tests/materialize-publish.sh` holds a golden tree).
 
+## Building from a clone
+
+On 10.9 with the Command Line Tools, and nothing else installed:
+
+```sh
+make          # builds the library tree into out/
+make test     # builds, then runs the tests tests/plain-tests.txt lists against out/
+make check    # make test, then the static gates under that list's "# check" heading
+make clean    # removes out/ and obj/
+```
+
+`make` writes `out/lib` (`librecaulk.a`, `librecaulk-objc.a`, `librecaulk-cxxabi-exports.a`,
+`libRecaulkSystem.dylib` and the stand-in `libRecaulkAppKit.dylib`), `out/include/recaulk` and `out/share`, laid out as the installed tree is, and its
+intermediate files in `obj/`. It writes nothing outside the clone. It refuses an `OUT` or `WORK` that holds the
+clone, since every build empties them.
+
+`make test` runs each listed test with the tree and the tools `make` used, and prints `PASS`, `SKIP` (the test
+does not apply here) or `FAIL` for each; it fails if any test fails. On 10.9 each test builds its programs into
+`obj/test-bin` and runs them; elsewhere it only builds them. The list's comments name the tests it leaves out
+and why: the kext tests, the ones that need root, a guest, clang22, shipyard or a newer toolchain than 10.9's,
+and the ones that read the release's stage, receipts or pkg. Against a plain build, `tests/headers.sh` also
+leaves its 11.3 SDK and `-fmodules` cases to the release, and says so.
+
+The variables, each settable on the command line (`make CC=/path/to/clang SDK=/path/to/MacOSX10.9.sdk`):
+
+| Variable | Default | What it is |
+|---|---|---|
+| `CC` | `clang` | the C compiler |
+| `CXX` | `$(CC)++` | the C++ compiler `make test` uses |
+| `SDK` | empty | the SDK; empty is the system's own headers and libraries |
+| `AR` | `ar` | the archiver |
+| `ARFLAGS` | `rcs` | its flags |
+| `NM` | `nm` | the symbol lister |
+| `ARCHS` | `x86_64` | the architectures; only x86_64 is built so far ([#36](https://github.com/Mavergreen/recaulk/issues/36)) |
+| `TARGET_FLAGS` | `-mmacosx-version-min=10.9` | target selection; each arch adds its `-arch` |
+| `LIPO` | `lipo` | joins the arches |
+| `LINK_FLAGS` | empty | linker selection |
+| `MP_MAKEFLAGS` | empty | more variables for MacPorts' Makefile |
+| `REPRO_FLAGS` | empty | the release's reproducibility flags |
+| `OBJC_BRIDGE_FLAGS` | empty | the release's flags for the accessibility bridge |
+| `OUT` | `out` | where the tree goes |
+| `WORK` | `obj` | intermediate files, one directory per arch |
+| `INSTALL_NAME` | `/usr/local/mavergreen/recaulk/lib/libRecaulkSystem.dylib` | `libRecaulkSystem.dylib`'s install name |
+
+Any of them, the clone's path included, may hold a space. `tests/plain-tests-list.sh` holds this table to the
+Makefile.
+
+The release is this same `make`, run by `build/build-lib.sh` with clang22, the pinned SDK and the release's
+flags. What stays release-only is around it: fetching clang22 and the SDK, validating the staged SDK
+metadata, `build-tools.txt` and the Objective-C source receipt. The kexts, the updater and the pkg are built
+apart from it, by the release alone.
+
+10.9's clang ignores `#pragma STDC FENV_ACCESS` (it warns that it does), which `fma`, `fmal` and the exact
+libm helpers (`libm_exact.c`) rely on to keep the rounding mode and the exception flags. Built with it, they
+are right only because it does not fold their run-time arguments; `tests/libm-fixes-test.sh` checks every
+case and passes today. The release's clang22 honours the pragma.
+
 ## Tests
 
 `sh build/build-lib.sh` builds Recaulk with clang22 (`components/clang22/version`, fetched by

@@ -1,0 +1,103 @@
+# spec: README.md "Building from a clone" -- the tests make test (above "# check") and make check (below it) run
+#       against a plain build's out/, with the tools make used and nothing installed. One path per line; "#" starts a
+#       comment. Every other test is named in an "# excluded (REASON): PATH..." line (tests/plain-tests-list.sh).
+#
+# excluded (they load kernel extensions, as root, on the disposable 10.9 guest only): tests/kfix-runtime-test.sh tests/kext-runtime-test.sh
+# excluded (they build the kexts, which make does not: build/build-kext.sh takes clang22, cctools' ld64 and shipyard's SDK): tests/kext-exports.sh tests/kext-imports.sh tests/kext-link.sh tests/kext-plist.sh tests/kext-reproducible.sh tests/kfix-build-test.sh tests/kfix-wait-result-kit.sh
+# excluded (they need clang22, shipyard or Drydock, which a plain build has none of): tests/apsl-notices.sh tests/dispatch-swift-classes.sh tests/fetch-drydock-linux.sh tests/fetch-drydock.sh tests/forward-abi.sh tests/forward-floor.sh tests/macports-superseded.sh tests/makefile-inputs.sh tests/materialize-apply.sh tests/materialize-cli.sh tests/materialize-parity.sh tests/materialize-publish.sh tests/materialize-signal.sh tests/materialize-units.sh tests/objc-accessibility-bridge.sh tests/objc-provider-groups.sh tests/spaced-paths.sh tests/strict-guard-consumer.sh tests/swift-appkit-availability.sh tests/swift-appkit-facts.sh tests/swift-appkit-recipes.sh tests/swift-foundation-facts.sh tests/swift-foundation-recipes.sh tests/sdk-metadata-compile.sh tests/sdk-metadata.sh
+# excluded (they read the release's stage, receipts, pkg, pins or CI, which make does not write): tests/artifacts.sh tests/clang22-not-a-release-input.sh tests/linux-pin-test.sh tests/linux-tarball.sh tests/locale-collation.sh tests/objc-archive-reproducible.sh tests/objc-provider-symbols.sh tests/objc-source-receipt.sh tests/package-pkg.sh tests/pin-source-tarball.sh tests/renovate.sh tests/updater-build.sh tests/workflow.sh
+# excluded (10.9's own toolchain lacks what they use: __builtin_available in clang 6, -needed_library in ld64-241): tests/sandbox-quiet.sh tests/objc-accessibility-standin.sh
+# excluded (modern-Mac oracles of the native launch method, which 10.9 lacks, or a 10.14+ setup step): tests/objc-workspace-context-prepare.sh tests/objc-workspace-harness-errors.sh tests/objc-workspace-interruption.sh tests/objc-workspace-options.sh tests/objc-workspace-recent-controls.sh tests/objc-workspace-reference-root.sh tests/objc-workspace-reference.sh tests/objc-workspace-report-safety.sh
+# excluded (it is make itself, in a fresh clone; the release suite runs it on 10.9): tests/plain-build.sh
+
+tests/aligned-alloc-contract-test.sh
+tests/appkit-data-test.sh
+tests/archive-globals.sh
+tests/cgcolor-srgb-test.sh
+tests/cxxabi-exports.sh
+tests/cxxabi.sh
+tests/dispatch-assert-queue-test.sh
+tests/dispatch-block-wait-test.sh
+tests/dispatch-inactive-imports.sh
+tests/dispatch-modern-test.sh
+tests/empty-collections-test.sh
+tests/fdopendir-permissions-test.sh
+tests/force-load-link.sh
+tests/forward-derivation.sh
+tests/forward-dylib.sh
+tests/forward-runtime.sh
+tests/foundation-os-version-test.sh
+tests/getaddrinfo-numeric-zero-test.sh
+tests/half-float-own-builtins.sh
+tests/kext-core-test.sh
+tests/kfix-engine-test.sh
+tests/ksec-values.sh
+tests/launchservices-bundle-urls-test.sh
+tests/libm-fixes-test.sh
+tests/load.sh
+tests/macports-own.sh
+tests/mman-anonymous-test.sh
+tests/objc-accessibility-providers.sh
+tests/objc-class-providers.sh
+tests/objc-control-single-line.sh
+tests/objc-foundation-providers.sh
+tests/objc-read-class-pair.sh
+tests/objc-tablecolumn-title.sh
+tests/objc-window-titlebar.sh
+tests/objc-workspace-activation.sh
+tests/objc-workspace-backfill-unit.sh
+tests/objc-workspace-backfill.sh
+tests/objc-workspace-context-test.sh
+tests/objc-workspace-controller-safety.sh
+tests/objc-workspace-file-url.sh
+tests/objc-workspace-observation.sh
+tests/objc-workspace-options-observation.sh
+tests/objc-workspace-options-safety.sh
+tests/objc-workspace-prerequisites.sh
+tests/objc-workspace-recent-decisions.sh
+tests/objc-workspace-records.sh
+tests/objc-workspace-reduce-motion.sh
+tests/objc-workspace-sentinels.sh
+tests/objc-workspace-voiceover.sh
+tests/os-system-version.sh
+tests/parity.sh
+tests/pasteboard-file-url-test.sh
+tests/posix-spawn-chdir-test.sh
+tests/preadv-pwritev-test.sh
+tests/pselect-choice-race-test.sh
+tests/pselect-signal-test.sh
+tests/pthread-main-stacksize-test.sh
+tests/security-signatures.sh
+tests/security-trust.sh
+tests/security-weak-imports.sh
+tests/shadow-renames.sh
+tests/shim-tests.sh
+tests/shipped-overrides.sh
+tests/shipped-shadows.sh
+tests/socket-close-race.sh
+tests/spawn-chdir-pairs.sh
+tests/ssl-session-tickets-test.sh
+tests/strtonum-contract-test.sh
+tests/udp-wait-test.sh
+tests/unexported-symbols.sh
+
+# check
+tests/rule-backfills-add-only.sh
+tests/rule-no-duplicates.sh
+tests/one-backfill-per-member.sh
+tests/headers.sh
+tests/declarations.sh
+tests/asm-rename.sh
+tests/rename-maps.sh
+tests/kext-libraries.sh
+tests/macports-own-verdict.sh
+tests/macports-vendored.sh
+tests/objc-literal-selectors.sh
+tests/objc-workspace-reference-discovery.sh
+tests/pins-bot.sh
+tests/plain-tests-list.sh
+tests/polyfills-verdict.sh
+tests/postinstall-hook.sh
+tests/runtime-tests-split.sh
+tests/skeleton.sh
+tests/test-phases.sh

@@ -5,6 +5,8 @@ set -eu
 cd "$(dirname "$0")/.."
 # spec: README.md "Tests" -- the cases set the phase themselves; the build job's own must not leak in
 unset RECAULK_TEST_PHASE
+# spec: README.md "Building from a clone" -- nor make test's plain tree, which would put the fakes in plain mode
+unset RECAULK_TREE RECAULK_WORK
 R="$PWD"
 D="$(mktemp -d "${TMPDIR:-/tmp}/test-phases.XXXXXX")"
 trap 'rm -rf "$D"' EXIT

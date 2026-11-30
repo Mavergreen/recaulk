@@ -12,9 +12,9 @@ cases='wait-after-async wait-finished wait-timeout notify-after-async notify-fin
 if compiling; then
   D="$(dirname "$(tbin x)")"
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -I"$T/include/recaulk" -dynamiclib tests/c/dispatch_block_other.c \
-    "$T/lib/librecaulk.a" -install_name @executable_path/libother.dylib -o "$D/libother.dylib"
+    "$T/lib/librecaulk.a" $ARCHIVE_LIBS -install_name @executable_path/libother.dylib -o "$D/libother.dylib"
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -I"$T/include/recaulk" tests/c/dispatch_block_wait.c "$T/lib/librecaulk.a" \
-    "$D/libother.dylib" -o "$(tbin blocks)"
+    $ARCHIVE_LIBS "$D/libother.dylib" -o "$(tbin blocks)"
   check_loads "$(tbin blocks)" "$D/libother.dylib"
 fi
 runtime_half

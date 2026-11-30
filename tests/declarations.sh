@@ -16,8 +16,10 @@ list=build/declarations.txt
 # spec: README.md "How to use" and "Fixes to functions 10.9 has" -- public is an external (not private
 #       external) text symbol: not Recaulk's internal ___recaulk_ name, not a $-variant of a function 10.9
 #       has, and not C++.
-"$NM" -m --defined-only "$T/lib/librecaulk.a" > "$d/nm" || { echo "FAIL: $NM cannot read librecaulk.a"; exit 1; }
-grep ' external ' "$d/nm" | grep -v 'private external' | grep '(__TEXT,__text)' | awk '{ print $NF }' \
+# platform: -U is defined-only to llvm-nm and cctools' nm (10.9's) alike, which has no --defined-only
+"$NM" -m -U "$T/lib/librecaulk.a" > "$d/nm" || { echo "FAIL: $NM cannot read librecaulk.a"; exit 1; }
+# platform: 10.9's clang puts a weak definition's code in __textcoal_nt, clang22 in __text
+grep ' external ' "$d/nm" | grep -v 'private external' | grep -e '(__TEXT,__text)' -e '(__TEXT,__textcoal_nt)' | awk '{ print $NF }' \
   | sed 's/^_//' | grep -v -e '^__recaulk_' -e '\$' -e '^_Z' > "$d/defined.public"
 # spec: build/image-local-backfills.txt -- hidden in the archive, but a program built against it calls them all the same
 grep -v '^#' build/image-local-backfills.txt | awk 'NF { print $1 }' | sed 's/^_//' | cat "$d/defined.public" - \

@@ -437,6 +437,9 @@ int main(void) {
     for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++)
         for (size_t i = 0; i < sizeof variants / sizeof variants[0]; i++)
             cases[c](&variants[i]);
-    printf(failures ? "pselect_signal: %d failed\n" : "pselect_signal: all passed\n", failures);
+    if (failures)
+        printf("pselect_signal: %d failed\n", failures);
+    else
+        printf("pselect_signal: all passed\n");
     return failures != 0;
 }

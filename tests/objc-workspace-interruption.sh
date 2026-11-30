@@ -21,8 +21,8 @@ MAVERICKS_ROOT=$ROOT
 . "$ROOT/build/lib.sh"
 recaulk_tools
 . "$ROOT/tests/helpers/native-arch.sh"
-"$CC" $OFLAGS -Wno-deprecated-declarations "$ROOT/tests/c/objc_workspace_reference.m" -o "$T/reference" -framework AppKit -framework Carbon
-"$CC" $OFLAGS "$ROOT/tests/c/objc_workspace_probe_app.m" -o "$T/probe" -framework AppKit -framework Carbon
+oracle_cc -Wno-deprecated-declarations "$ROOT/tests/c/objc_workspace_reference.m" -o "$T/reference" -framework AppKit -framework Carbon
+oracle_cc "$ROOT/tests/c/objc_workspace_probe_app.m" -o "$T/probe" -framework AppKit -framework Carbon
 printf '#define main unused_oracle_main\n#include "%s/tests/c/objc_workspace_reference.m"\n#undef main\n' "$ROOT" > "$T/cleanup.m"
 cat >> "$T/cleanup.m" <<'SOURCE'
 int main(int argc, char **argv) {
@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
  [pool drain]; return found ? 1 : 0;
 }
 SOURCE
-"$CC" $OFLAGS -Wno-deprecated-declarations "$T/cleanup.m" -o "$T/cleanup" -framework AppKit -framework Carbon
+oracle_cc -Wno-deprecated-declarations "$T/cleanup.m" -o "$T/cleanup" -framework AppKit -framework Carbon
 for mode in controller shell; do
  for sig in INT TERM HUP; do
   R="$T/$mode-$sig"

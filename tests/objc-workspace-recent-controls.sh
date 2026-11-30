@@ -25,7 +25,6 @@ case "$(/usr/bin/sw_vers -productVersion)" in 10.9.*) ;; *) echo 'FAIL: this exp
 . build/lib.sh
 recaulk_tools
 [ -n "${SDK:-}" ] || SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")
-FLAGS="$TARGET_FLAGS -isysroot $SDK"
 mkdir -m 700 "$D"
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH SDKROOT MACOSX_DEPLOYMENT_TARGET CCC_OVERRIDE_OPTIONS
 "$CC" --version > "$D/build-identity.txt"
@@ -35,8 +34,8 @@ for f in objc_workspace_recent_controls.m objc_workspace_recent_list.h objc_work
   shasum -a 256 "$ROOT/tests/c/$f" >> "$D/source-sha256.txt"
 done
 cp "$0" "$D/entry-point.sh"
-"$CC" $FLAGS -fno-objc-arc -Wno-deprecated-declarations "$D/objc_workspace_recent_controls.m" -o "$D/floor-control" -framework AppKit -framework Carbon
-"$CC" $FLAGS -fno-objc-arc "$D/objc_workspace_probe_app.m" -o "$D/probe" -framework AppKit -framework Carbon
+"$CC" $TARGET_FLAGS -isysroot "$SDK" -fno-objc-arc -Wno-deprecated-declarations "$D/objc_workspace_recent_controls.m" -o "$D/floor-control" -framework AppKit -framework Carbon
+"$CC" $TARGET_FLAGS -isysroot "$SDK" -fno-objc-arc "$D/objc_workspace_probe_app.m" -o "$D/probe" -framework AppKit -framework Carbon
 status=0
 child=
 stop() {

@@ -29,7 +29,16 @@ objc_only='AppKit/NSAppearance.h AppKit/NSLayoutConstraint.h AppKit/NSPasteboard
 # platform: the 10.9 SDK names its module maps module.map, which clang22 calls deprecated
 # platform: one header per file: together, MacPorts' dirent.h reaches a module and the file both, and its static
 #           inline functions are then defined twice (an upstream MacPorts matter, not a wrapper's)
+# platform: 10.9's clang 6 builds MacPorts' time.h into each module that reaches it (Darwin, CoreFoundation) and refuses
+#           the second copy's enumerators, where clang22, like swiftc's importer, merges the identical definitions; so
+#           against a plain build (make check) these cases are the release's, as the 11.3 SDK's are below
+modules=1
+if [ -n "${RECAULK_TREE:-}" ]; then
+  modules=
+  echo "headers: the -fmodules cases need clang22's merging of identical definitions, so the release runs them, not this plain build's check"
+fi
 for h in $( (cd src/include && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | grep -vx "$cxx_only"); do
+  [ -n "$modules" ] || break
   printf '#include <%s>\nint main(void) { return 0; }\n' "$h" > "$d/mod.m"
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -Wno-deprecated-module-dot-map -fmodules -fmodules-cache-path="$d/mc" -I"$inc" \
     -fsyntax-only "$d/mod.m" > "$d/modules.log" 2>&1 \
@@ -110,10 +119,20 @@ probe strict c '#include <stdlib.h>'
 n="$(decls "$d/strict.c" -std=c99 -D_POSIX_C_SOURCE=200809L)"
 [ "$n" = 0 ] || bad "strict C99 POSIX sees $n aligned_alloc declarations; the SDK that declares it hides it there"
 
-SDK113="$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch arm64)"
-probe sdk113 c '#include <stdlib.h>'
-n="$("$CC" --no-default-config --target=x86_64-apple-macos10.15 -isysroot "$SDK113" -mmacosx-version-min=10.15 -arch x86_64 -isystem "$inc" -E "$d/sdk113.c" | grep -c '\baligned_alloc[[:space:]]*(' || true)"
-[ "$n" = 1 ] || bad "with the 11.3 SDK, which declares aligned_alloc itself, it is declared $n times, not once"
+# spec: README.md "Building from a clone" -- the 11.3 SDK cases need shipyard's 11.3 SDK and clang22's --target; a plain
+#       build has neither, so make check says it leaves them to the release, which runs them
+if [ -n "${RECAULK_TREE:-}" ]; then
+  SDK113=
+  echo "headers: the 11.3 SDK cases need shipyard's SDK and clang22, so the release runs them, not this plain build's check"
+else
+  SDK113="$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch arm64)"
+fi
+cc113() { "$CC" --no-default-config --target=x86_64-apple-macos10.15 -isysroot "$SDK113" -mmacosx-version-min=10.15 -arch x86_64 "$@"; }
+if [ -n "$SDK113" ]; then
+  probe sdk113 c '#include <stdlib.h>'
+  n="$(cc113 -isystem "$inc" -E "$d/sdk113.c" | grep -c '\baligned_alloc[[:space:]]*(' || true)"
+  [ "$n" = 1 ] || bad "with the 11.3 SDK, which declares aligned_alloc itself, it is declared $n times, not once"
+fi
 
 sec_use='CFDataRef (*recaulk_sign)(SecKeyRef, SecKeyAlgorithm, CFDataRef, CFErrorRef *) = SecKeyCreateSignature;
 bool (*recaulk_eval)(SecTrustRef, CFErrorRef *) = SecTrustEvaluateWithError;
@@ -131,12 +150,14 @@ for c in security.c security_signature.c; do
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -Wno-deprecated-declarations -isystem "$inc" -c "src/backfills/$c" -o "$d/$c.o" \
     || bad "src/backfills/$c does not agree with the staged Security declarations"
 done
-"$CC" --no-default-config --target=x86_64-apple-macos10.15 -isysroot "$SDK113" -mmacosx-version-min=10.15 -arch x86_64 -isystem "$inc" -E "$d/sec.c" > "$d/sec113.i" 2>"$d/sec113.err" \
-  || bad "with the 11.3 SDK, <Security/Security.h> through include/recaulk does not preprocess: $(head -3 "$d/sec113.err")"
-for decl in 'typedef CFStringRef SecKeyAlgorithm' 'SecKeyCreateSignature[[:space:]]*(' 'SecTrustEvaluateWithError[[:space:]]*(' 'SecTrustCopyCertificateChain[[:space:]]*('; do
-  n="$(grep -c "$decl" "$d/sec113.i" || true)"
-  [ "$n" = 1 ] || bad "with the 11.3 SDK, which declares the 10.12 and 10.14 Security API itself, '$decl' appears $n times, not once"
-done
+if [ -n "$SDK113" ]; then
+  cc113 -isystem "$inc" -E "$d/sec.c" > "$d/sec113.i" 2>"$d/sec113.err" \
+    || bad "with the 11.3 SDK, <Security/Security.h> through include/recaulk does not preprocess: $(head -3 "$d/sec113.err")"
+  for decl in 'typedef CFStringRef SecKeyAlgorithm' 'SecKeyCreateSignature[[:space:]]*(' 'SecTrustEvaluateWithError[[:space:]]*(' 'SecTrustCopyCertificateChain[[:space:]]*('; do
+    n="$(grep -c "$decl" "$d/sec113.i" || true)"
+    [ "$n" = 1 ] || bad "with the 11.3 SDK, which declares the 10.12 and 10.14 Security API itself, '$decl' appears $n times, not once"
+  done
+fi
 
 printf '#include <stdlib.h>\n.text\n' > "$d/asm.S"
 "$CC" $FLAGS -arch x86_64 -isystem "$inc" -E -x assembler-with-cpp "$d/asm.S" > "$d/asm.i" \
@@ -149,7 +170,7 @@ printf '.text\n.globl _recaulk_probe\n_recaulk_probe:\n  ret\n' > "$d/plain.s"
 probe noownercopy c '#include <sys/clonefile.h>' '_Static_assert(CLONE_NOOWNERCOPY == 0x0002, "the 10.13 SDK value");'
 "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -c "$d/noownercopy.c" -o "$d/noownercopy.o" \
   || bad "<sys/clonefile.h> through include/recaulk does not define CLONE_NOOWNERCOPY as 0x0002"
-"$CC" --no-default-config --target=x86_64-apple-macos10.15 -isysroot "$SDK113" -mmacosx-version-min=10.15 -arch x86_64 \
+[ -z "$SDK113" ] || cc113 \
   -Wall -Werror -isystem "$inc" -c "$d/noownercopy.c" -o "$d/noownercopy113.o" \
   || bad "with the 11.3 SDK, which defines CLONE_NOOWNERCOPY itself, <sys/clonefile.h> through include/recaulk does not compile"
 
@@ -162,14 +183,15 @@ probe dispatchsdk m '#import <Foundation/Foundation.h>' '#include <dispatch/disp
   '  dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, q); dispatch_cancel(s); (void)dispatch_testcancel(s); }'
 "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -fsyntax-only "$d/dispatchsdk.m" \
   || bad "<dispatch/dispatch.h> through include/recaulk does not declare the dispatch back-fills"
-"$CC" --no-default-config --target=x86_64-apple-macos10.15 -isysroot "$SDK113" -mmacosx-version-min=10.15 -arch x86_64 \
+[ -z "$SDK113" ] || cc113 \
   -Wall -Werror -isystem "$inc" -fsyntax-only "$d/dispatchsdk.m" \
   || bad "with the 11.3 SDK, which declares the dispatch back-fills itself, <dispatch/dispatch.h> through include/recaulk does not compile"
 
 # spec: README.md "Declarations" -- every header Recaulk itself writes (src/include) compiles with the 11.3 SDK
 for h in $(cd src/include && find . -name '*.h' | sed 's|^\./||' | LC_ALL=C sort); do
+  [ -n "$SDK113" ] || break
   printf '#import <Foundation/Foundation.h>\n#include <%s>\n' "$h" > "$d/newsdk.m"
-  "$CC" --no-default-config --target=x86_64-apple-macos10.15 -isysroot "$SDK113" -mmacosx-version-min=10.15 -arch x86_64 \
+  cc113 \
     -Wall -Werror -isystem "$inc" -fsyntax-only "$d/newsdk.m" > "$d/newsdk.out" 2>&1 \
     || { bad "with the 11.3 SDK, <$h> through include/recaulk does not compile:"; grep 'error:' "$d/newsdk.out" | head -3 | sed 's/^/    /'; }
 done
@@ -181,7 +203,7 @@ for h in arpa/inet.h netinet/in.h machine/endian.h; do
     'uint64_t recaulk_probe(uint64_t x) { uint64_t y = x; HTONLL(y); return ntohll(htonll(x)) + y; }'
   "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -c "$d/endian.c" -o "$d/endian.o" \
     || bad "<$h> through include/recaulk does not define ntohll, htonll and HTONLL"
-  "$CC" --no-default-config --target=x86_64-apple-macos10.15 -isysroot "$SDK113" -mmacosx-version-min=10.15 -arch x86_64 \
+  [ -z "$SDK113" ] || cc113 \
     -Wall -Werror -isystem "$inc" -c "$d/endian.c" -o "$d/endian113.o" \
     || bad "with the 11.3 SDK, which defines ntohll itself, <$h> through include/recaulk does not compile"
 done
@@ -191,14 +213,14 @@ probe appkitdata m '#import <AppKit/AppKit.h>' \
   'NSEdgeInsets recaulk_zero(void) { return NSEdgeInsetsZero; }'
 "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -fsyntax-only "$d/appkitdata.m" \
   || bad "<AppKit/AppKit.h> through include/recaulk does not declare the appearance names and NSEdgeInsetsZero"
-"$CC" --no-default-config --target=x86_64-apple-macos10.15 -isysroot "$SDK113" -mmacosx-version-min=10.15 -arch x86_64 \
+[ -z "$SDK113" ] || cc113 \
   -Wall -Werror -isystem "$inc" -fsyntax-only "$d/appkitdata.m" \
   || bad "with the 11.3 SDK, which declares the appearance names and NSEdgeInsetsZero itself, <AppKit/AppKit.h> through include/recaulk does not compile"
 
 probe pbfileurl m '#import <AppKit/AppKit.h>' 'NSString *recaulk_probe(void) { return NSPasteboardTypeFileURL; }'
 "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -fsyntax-only "$d/pbfileurl.m" \
   || bad "<AppKit/NSPasteboard.h> through include/recaulk does not declare NSPasteboardTypeFileURL"
-"$CC" --no-default-config --target=x86_64-apple-macos10.15 -isysroot "$SDK113" -mmacosx-version-min=10.15 -arch x86_64 \
+[ -z "$SDK113" ] || cc113 \
   -Wall -Werror -isystem "$inc" -fsyntax-only "$d/pbfileurl.m" \
   || bad "with the 11.3 SDK, which declares NSPasteboardTypeFileURL itself, <AppKit/AppKit.h> through include/recaulk does not compile"
 

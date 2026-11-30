@@ -7,7 +7,7 @@ set -eu
 cd "$(dirname "$0")/.."
 . tests/helpers/built.sh
 if compiling; then
-  "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror -I"$T/include/recaulk" tests/c/dispatch_modern.c "$T/lib/librecaulk.a" -lobjc -o "$(tbin static)"
+  "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror -I"$T/include/recaulk" tests/c/dispatch_modern.c "$T/lib/librecaulk.a" $ARCHIVE_LIBS -lobjc -o "$(tbin static)"
   "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror -I"$T/include/recaulk" tests/c/dispatch_modern.c -L"$T/lib" -lRecaulkSystem -lobjc -o "$(tbin dylib)"
   check_loads "$(tbin static)" "$(tbin dylib)"
 fi

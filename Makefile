@@ -3,6 +3,8 @@
 #       and SDK and nothing installed; the release build (build/build-lib.sh) runs this same make with clang22,
 #       the pinned SDK and the variables below, then adds its release-only steps
 CC = clang
+# platform: make test's C++ compiler: clang's C++ driver, beside CC
+CXX = $(CC)++
 SDK =
 AR = ar
 ARFLAGS = rcs
@@ -27,10 +29,22 @@ TREE_ENV = CC=$(call shq,$(CC)) SDK=$(call shq,$(SDK)) AR=$(call shq,$(AR)) ARFL
   REPRO_FLAGS=$(call shq,$(REPRO_FLAGS)) OBJC_BRIDGE_FLAGS=$(call shq,$(OBJC_BRIDGE_FLAGS)) \
   OUT=$(call shq,$(OUT)) WORK=$(call shq,$(WORK)) INSTALL_NAME=$(call shq,$(INSTALL_NAME)) MAKE=$(call shq,$(MAKE))
 
+# spec: README.md "Building from a clone" -- make test hands a test the tree it reads (RECAULK_TREE, RECAULK_WORK)
+#       and the tools make built it with; built.sh picks the phase, so RECAULK_TEST_PHASE is left unset
+TEST_ENV = $(TREE_ENV) CXX=$(call shq,$(CXX)) RECAULK_TREE=$(call shq,$(OUT)) RECAULK_WORK=$(call shq,$(WORK))
+
+# platform: build/lib.sh exports MAVERICKS_ROOT, and one from another checkout would make tree-lib.sh build, guard
+#           and test that checkout instead of this one, so every recipe unsets it
 all:
-	$(TREE_ENV) sh build/build-tree.sh
+	unset MAVERICKS_ROOT; $(TREE_ENV) sh build/build-tree.sh
 
 clean:
-	OUT=$(call shq,$(OUT)) WORK=$(call shq,$(WORK)) sh build/build-tree.sh --clean
+	unset MAVERICKS_ROOT; OUT=$(call shq,$(OUT)) WORK=$(call shq,$(WORK)) sh build/build-tree.sh --clean
 
-.PHONY: all clean
+test: all
+	unset MAVERICKS_ROOT RECAULK_TEST_PHASE; $(TEST_ENV) sh build/run-plain-tests.sh tests/plain-tests.txt
+
+check: test
+	unset MAVERICKS_ROOT RECAULK_TEST_PHASE; $(TEST_ENV) sh build/run-plain-tests.sh tests/plain-tests.txt check
+
+.PHONY: all clean test check

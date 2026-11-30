@@ -16,7 +16,9 @@ awk '!/^#/ && NF >= 2 { print $1, $2 }' build/image-local-shadows.txt > "$tmp/sh
 awk '!/^#/ && NF >= 1 { print "*", $1 }' build/image-local-backfills.txt >> "$tmp/shadows"
 [ -s "$tmp/private" ] || { echo "FAIL: build/forward-exclude.txt classes nothing private"; exit 1; }
 for a in librecaulk.a librecaulk-cxxabi-exports.a; do
-  "$NM" -m -A "$T/lib/$a" > "$tmp/nm" || { echo "FAIL: $NM could not read $T/lib/$a"; exit 1; }
+  # platform: nm names the archive in what it prints, and a path holding a space would split its fields, so it reads
+  #           the archive from the archive's own directory
+  (cd "$T/lib" && "$NM" -m -A "$a") > "$tmp/nm" || { echo "FAIL: $NM could not read $T/lib/$a"; exit 1; }
   [ -s "$tmp/nm" ] || { echo "FAIL: no symbols read from $T/lib/$a"; exit 1; }
   awk -v A="$a" -v P="$tmp/private" -v S="$tmp/shadows" '
     BEGIN {

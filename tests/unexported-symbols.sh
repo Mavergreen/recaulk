@@ -12,7 +12,9 @@ fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 list="$T/share/recaulk/unexported-symbols.txt"
 [ -f "$list" ] || { echo "FAIL: $list is not staged"; exit 1; }
-"$NM" -gU "$T/lib/librecaulk.a" | awk 'NF >= 3 { print $NF }' | LC_ALL=C sort -u > "$d/globals"
+# platform: nm names the archive in what it prints, and a path holding a space would split its fields, so it reads
+#           the archive from the archive's own directory
+(cd "$T/lib" && "$NM" -gU librecaulk.a) | awk 'NF >= 3 { print $NF }' | LC_ALL=C sort -u > "$d/globals"
 LC_ALL=C sort -u "$list" | cmp -s - "$d/globals" || bad "the list is not exactly librecaulk.a's globals: $(LC_ALL=C sort -u "$list" | diff - "$d/globals" | grep '^[<>]' | head -5 | tr '\n' ' ')"
 cat > "$d/lib.c" <<'C'
 #include <stdlib.h>

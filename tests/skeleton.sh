@@ -22,7 +22,8 @@ if grep -Eq '^/?build/?$' .gitignore; then
   echo "FAIL: build/*.sh are tracked; ignoring build/ hides new ones from git add (conventions check 7c)"; fail=1
 fi
 icns=updater/recaulk-updater.icns
-[ -f "$icns" ] && file "$icns" | grep -qi 'icon' || { echo "FAIL: $icns is missing or not an icon"; fail=1; }
+# platform: an icns file starts with the magic "icns"; 10.9's file(1) does not know the format
+[ -f "$icns" ] && [ "$(head -c 4 "$icns")" = icns ] || { echo "FAIL: $icns is missing or not an icon"; fail=1; }
 for f in LICENSE comment-reasons; do
   [ -f "$f" ] || { echo "FAIL: $f missing"; fail=1; }
 done

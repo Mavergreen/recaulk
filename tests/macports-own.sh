@@ -24,6 +24,9 @@ runtime_half
 #       tst_data present, logged in make's shape
 mp="$W/$(cat "$(tbin tree)")"
 mkdir -p "$mp/tst_data"
+# spec: build/update-macports.sh -- the vendored tree leaves out the tarball's symlinks; test_stat (and its ino32 and
+#       ino64 variants, which include it) stats test/test_stat.c through test/test_stat.c_link, so the run puts it back
+[ -L "$mp/test/test_stat.c_link" ] || ln -s test_stat.c "$mp/test/test_stat.c_link"
 rc=0
 while IFS= read -r p; do
   echo "$p "

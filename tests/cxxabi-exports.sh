@@ -14,11 +14,13 @@ VTS="__ZTVN10__cxxabiv119__pointer_type_infoE __ZTVN10__cxxabiv129__pointer_to_m
 if compiling; then
   [ -f "$EXP" ] || { echo "FAIL: $EXP missing"; exit 1; }
   # platform: nm -m names a hidden definition "private external", in 10.9's nm and in llvm-nm alike
+  # platform: nm names the archive in what it prints, and a path holding a space would split its fields, so it reads
+  #           the archive from the archive's own directory
   for vt in $VTS; do
-    "${NM:-nm}" -gU -m "$T/lib/librecaulk.a" | grep -q "private external.* $vt\$" \
+    (cd "$T/lib" && "${NM:-nm}" -gU -m librecaulk.a) | grep -q "private external.* $vt\$" \
       || bad "librecaulk.a does not define $vt hidden"
   done
-  got="$("${NM:-nm}" -gU -m "$EXP" | awk 'NF > 2 { print ($0 ~ / private external / ? "hidden" : "public"), $NF }' | LC_ALL=C sort | tr '\n' ' ')"
+  got="$(cd "$T/lib" && "${NM:-nm}" -gU -m librecaulk-cxxabi-exports.a | awk 'NF > 2 { print ($0 ~ / private external / ? "hidden" : "public"), $NF }' | LC_ALL=C sort | tr '\n' ' ')"
   want="public __ZTVN10__cxxabiv119__pointer_type_infoE public __ZTVN10__cxxabiv129__pointer_to_member_type_infoE "
   [ "$got" = "$want" ] || bad "librecaulk-cxxabi-exports.a defines '$got', want '$want'"
   [ "$fail" = 0 ] || exit 1

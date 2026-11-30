@@ -20,9 +20,10 @@ C="$D/re caulk"
 # platform: --no-hardlinks, since TMPDIR may be on another volume than the checkout, where git's hard links fail
 git clone -q --local --no-hardlinks . "$C"
 # spec: build/build-tree.sh header -- the clone is what a commit would hold: the checkout's uncommitted changes to
-#       tracked files go with it
-# platform: a contributor's diff.noprefix or diff.external would change what git diff prints, so the prefixes are named
-git diff --binary --no-ext-diff --src-prefix=a/ --dst-prefix=b/ HEAD > "$D/uncommitted.diff"
+#       tracked files go with it; an untracked new file does not, so it is tested only once it is added
+# platform: a contributor's diff.noprefix, diff.external or color.diff=always would change what git diff prints, so the
+#           prefixes are named and colour is off
+git diff --binary --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ HEAD > "$D/uncommitted.diff"
 if [ -s "$D/uncommitted.diff" ]; then
   (cd "$C" && git apply "$D/uncommitted.diff") || { echo "FAIL: the uncommitted changes do not apply to the clone"; exit 1; }
 fi
@@ -42,8 +43,10 @@ got="$(otool -L "$O/lib/libRecaulkSystem.dylib" | sed -n 2p | awk '{ print $1 }'
 [ "$got" = "$name" ] || bad "libRecaulkSystem.dylib is named '$got', not INSTALL_NAME ($name)"
 left="$(ls -A "$D/tmp")"
 [ -z "$left" ] || bad "make wrote to TMPDIR: $left"
-# spec: tests/libm-fixes-test.sh -- its programs, built with the system clang against out/, in the clone
-plain RECAULK_PLAIN_OUT="$O" sh tests/libm-fixes-test.sh > "$D/libm.log" 2>&1 \
+# spec: tests/libm-fixes-test.sh -- its programs, built against out/ with the tools make test hands a test (the
+#       Makefile's defaults, which tests/makefile-inputs.sh holds it to), into the clone's obj/
+plain RECAULK_TREE="$O" RECAULK_WORK="$C/obj" CC=clang CXX=clang++ AR=ar NM=nm LIPO=lipo \
+  TARGET_FLAGS=-mmacosx-version-min=10.9 MAKE=/usr/bin/make sh tests/libm-fixes-test.sh > "$D/libm.log" 2>&1 \
   || { cat "$D/libm.log"; bad "tests/libm-fixes-test.sh failed against the plain build"; }
 grep -q '^libm-fixes OK$' "$D/libm.log" || bad "tests/libm-fixes-test.sh did not run to its end: $(cat "$D/libm.log")"
 left="$(ls -A "$D/tmp")"

@@ -15,14 +15,29 @@ case "$RECAULK_TEST_PHASE" in
   *) echo "RECAULK_TEST_PHASE is '$RECAULK_TEST_PHASE': want build, run or both"; exit 1 ;;
 esac
 
-if [ -n "${RECAULK_PLAIN_OUT:-}" ]; then
-  # spec: tests/plain-build.sh -- RECAULK_PLAIN_OUT, the OUT of a plain `make`, is tested with the tools that make
-  #       used: 10.9's clang, nm, ar and otool, and its own SDK; the programs go beside OUT, in the clone
-  T="$(cd "$RECAULK_PLAIN_OUT" && pwd -P)"
-  B="$(dirname "$T")"
-  W="$B/obj/x86_64"
+ARCHIVE_LIBS=
+if [ -n "${RECAULK_TREE:-}" ]; then
+  # spec: README.md "Building from a clone" -- make test: RECAULK_TREE is make's OUT and RECAULK_WORK its WORK, and
+  #       a test builds with the CC, CXX, SDK, AR, NM, LIPO and TARGET_FLAGS make built with, which the Makefile
+  #       hands it; no shipyard, no clang22. Its programs go in WORK, which make clean removes.
+  : "${RECAULK_WORK:?make test sets RECAULK_WORK to the WORK make built in}" "${CC:?}" "${CXX:?}" "${AR:?}" "${NM:?}" "${LIPO:?}"
+  T="$(cd "$RECAULK_TREE" && pwd -P)"
   [ -f "$T/lib/librecaulk.a" ] || { echo "not built: run make first"; exit 77; }
-  CC=clang AR=ar NM=nm OTOOL=otool FLAGS=-mmacosx-version-min=10.9 MAKE=/usr/bin/make
+  B="$(cd "$RECAULK_WORK" && pwd -P)"
+  # spec: https://github.com/Mavergreen/recaulk/issues/36 -- build-tree.sh builds each arch in WORK/<arch>
+  W="$B/x86_64"
+  FLAGS="${TARGET_FLAGS:-}"
+  OTOOL="${OTOOL:-otool}"; STRINGS="${STRINGS:-strings}"
+  : "${MAKE:=make}"
+  # platform: 10.9's ld64-241 ignores the LC_LINKER_OPTION of an archive member it loads to resolve a symbol (it honours
+  #           a force-loaded member's), so a program linking librecaulk.a with it names what the dispatch members need;
+  #           clang22's linker reads each member's own, and there ARCHIVE_LIBS is empty
+  ARCHIVE_LIBS="-framework CoreFoundation -lobjc"
+  # spec: build/tree-lib.sh -- the build's own helpers (recaulk_archive, macports_version), free of shipyard
+  . build/tree-lib.sh
+  # platform: an empty SDK is the system's own headers and libraries, as in the build; a contributor's SDKROOT
+  #           would name another
+  [ -n "${SDK:-}" ] || unset SDKROOT
 elif [ "$RECAULK_TEST_PHASE" = run ]; then
   : "${RECAULK_BUILD:?the run phase needs RECAULK_BUILD, the build tree the build phase made}"
   # platform: canonical, so a path dyld reports for a program in it matches the one a test expects
@@ -31,7 +46,7 @@ else
   . build/lib.sh
   B="$(recaulk_build_dir)"
 fi
-if [ -z "${RECAULK_PLAIN_OUT:-}" ]; then
+if [ -z "${RECAULK_TREE:-}" ]; then
 # spec: https://github.com/Mavergreen/recaulk/issues/36 -- build-tree.sh builds each arch in WORK/<arch>
 W="$B/work/x86_64"
 if [ "$RECAULK_TEST_PHASE" = run ] && [ -n "${RECAULK_INSTALLED:-}" ]; then
@@ -45,10 +60,25 @@ if [ "$RECAULK_TEST_PHASE" != run ]; then
     SDK="$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")"
   fi
   recaulk_tools
-  FLAGS="$TARGET_FLAGS -isysroot $SDK"
-  # platform: the make on a Mac's PATH may be a wrapper (pkgsrc's bmake); MacPorts' Makefile needs GNU make
+  FLAGS="$TARGET_FLAGS"
+  # platform: make, on a Mac's PATH, may be a wrapper (pkgsrc's bmake); MacPorts' Makefile needs GNU make
   if [ "$(uname -s)" = Darwin ]; then MAKE=/usr/bin/make; else MAKE=make; fi
 fi
+fi
+if [ -n "${SDK:-}" ] && [ "$RECAULK_TEST_PHASE" != run ]; then
+  case "$SDK" in /*) ;; *) SDK="$PWD/$SDK" ;; esac
+  if [ -d "$SDK" ]; then
+    # platform: the SDK path may hold a space, and a test's FLAGS are split into words wherever they are used
+    #           ("$CC" $FLAGS, a make's CC, MP_CFLAGS), so the SDK reaches clang whole through SDKROOT: clang's
+    #           Darwin driver takes an absolute, existing SDKROOT as -isysroot when no -isysroot is given, and
+    #           passes it to the linker as -syslibroot
+    SDKROOT="$SDK"
+    export SDKROOT
+  else
+    # platform: clang ignores an SDKROOT that does not exist, and would compile against another SDK unnoticed;
+    #           -isysroot naming it fails the compile instead
+    FLAGS="$FLAGS -isysroot $SDK"
+  fi
 fi
 
 compiling() {

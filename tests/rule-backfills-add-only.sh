@@ -20,8 +20,10 @@ done
 
 # platform: Apple clang 6 on 10.9 emits a <sym>.eh beside each function; it is not an API symbol
 # platform: nm -m names a hidden definition "private external", in 10.9's nm and in llvm-nm alike
+# platform: nm -A prefixes each line with the archive's path, and one holding a space would split the fields, so it
+#           reads the archive from the archive's own directory
 defined_in_archive() {
-  "${NM:-nm}" -gU -m -A "$1" | awk '
+  (cd "$(dirname "$1")" && "${NM:-nm}" -gU -m -A "$(basename "$1")") | awk '
     $NF !~ /\.eh$/ {
       member = $1; sub(/^.*\.a:/, "", member); sub(/:$/, "", member)
       print member, $NF, (/ private external / ? "hidden" : "visible")

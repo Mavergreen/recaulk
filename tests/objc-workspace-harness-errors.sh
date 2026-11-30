@@ -8,7 +8,7 @@ recaulk_tools
 X=$(mktemp -d "${TMPDIR:-/tmp}/workspace-harness-errors.XXXXXX")
 trap 'rm -rf "$X"' EXIT
 . "$ROOT/tests/helpers/native-arch.sh"
-"$CC" $OFLAGS -Wno-deprecated-declarations tests/c/objc_workspace_reference.m -o "$X/reference" \
+oracle_cc -Wno-deprecated-declarations tests/c/objc_workspace_reference.m -o "$X/reference" \
   -framework AppKit -framework Carbon
 mkdir -p "$X/Probe.app/Contents/MacOS" "$X/events"
 cat > "$X/bad.m" <<'SOURCE'
@@ -22,7 +22,7 @@ int main(void) {
  [[NSApplication sharedApplication] run]; [pool drain]; return 0;
 }
 SOURCE
-"$CC" $OFLAGS -fno-objc-arc "$X/bad.m" -o "$X/Probe.app/Contents/MacOS/WorkspaceProbe" -framework AppKit
+oracle_cc -fno-objc-arc "$X/bad.m" -o "$X/Probe.app/Contents/MacOS/WorkspaceProbe" -framework AppKit
 cp "$ROOT/tests/fixtures/workspace-probe-Info.plist.in" "$X/Probe.app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :WorkspaceProbeReportDirectory $X/events" "$X/Probe.app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier org.mavergreen.malformed.$$.probe" "$X/Probe.app/Contents/Info.plist"

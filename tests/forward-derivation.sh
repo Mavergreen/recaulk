@@ -39,8 +39,9 @@ derive "$tmp/modern"
 cmp -s "$tmp/F" "$tmp/modern/F" \
   || bad "the forwarded set differs between 10.9's view of the SDK and a modern host's, where libobjc.A.dylib also exports __error: $(diff "$tmp/F" "$tmp/modern/F" | grep '^[<>]' | tr '\n' ' ')"
 
-# platform: nm -A prefixes each line with archive:member:, and an undefined symbol has no address column
-"$NM" -A "$lib" | awk '
+# platform: nm -A prefixes each line with archive:member:, and an undefined symbol has no address column; it runs in
+#           the archive's own directory, so a path holding a space does not split the prefix
+(cd "$(dirname "$lib")" && "$NM" -A "$(basename "$lib")") | awk '
   { member = $1; sub(/^.*\.a:/, "", member); sub(/:$/, "", member)
     if (NF == 4) print member, $3, $4
     else if (NF == 3) print member, $2, $3 }' > "$tmp/lib.syms"

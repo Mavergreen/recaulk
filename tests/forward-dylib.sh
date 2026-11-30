@@ -14,7 +14,9 @@ names="os_system_version_get_current_version qos_class_self"
 
 
 if compiling; then
-  "$NM" -A "$T/lib/librecaulk.a" > "$D/archive.nm" || { echo "FAIL: nm -A could not read librecaulk.a"; exit 1; }
+  # platform: nm names the archive in what it prints, and a path holding a space would split its fields, so it reads
+  #           the archive from the archive's own directory
+  (cd "$T/lib" && "$NM" -A librecaulk.a) > "$D/archive.nm" || { echo "FAIL: nm -A could not read librecaulk.a"; exit 1; }
   want="___recaulk_resolve"
   for n in $names; do want="$want _$n ___recaulk_impl_$n"; done
   mkdir "$D/members"

@@ -14,7 +14,9 @@ trap 'rm -rf "$d"' EXIT
 list="$T/share/recaulk/system-overrides.txt"
 [ -f "$list" ] || { echo "FAIL: $list is not staged"; exit 1; }
 sdk_exports "$SDK" > "$d/sdk"
-"$NM" -gU -m -A "$T/lib/librecaulk.a" | awk '$NF !~ /\.eh$/ { m = $1; sub(/^.*\.a:/, "", m); sub(/:$/, "", m); print m, $NF }' \
+# platform: nm names the archive in what it prints, and a path holding a space would split its fields, so it reads
+#           the archive from the archive's own directory
+(cd "$T/lib" && "$NM" -gU -m -A librecaulk.a) | awk '$NF !~ /\.eh$/ { m = $1; sub(/^.*\.a:/, "", m); sub(/:$/, "", m); print m, $NF }' \
   | while read -r m s; do grep -qxF -- "$s" "$d/sdk" && echo "$m $s"; done | LC_ALL=C sort -u > "$d/want"
 grep -v '^#' "$list" | awk 'NF' | LC_ALL=C sort -u > "$d/have"
 cmp -s "$d/want" "$d/have" || bad "the list is not exactly librecaulk.a's definitions of 10.9 exports: $(diff "$d/have" "$d/want" | grep '^[<>]' | head -5 | tr '\n' ' ')"

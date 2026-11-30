@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 . tests/helpers/built.sh
 sym='_dispatch_assert_queue$V2'
 if compiling; then
-  "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror tests/c/dispatch_assert_queue.c "$T/lib/librecaulk.a" -o "$(tbin static)"
+  "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror tests/c/dispatch_assert_queue.c "$T/lib/librecaulk.a" $ARCHIVE_LIBS -o "$(tbin static)"
   "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror tests/c/dispatch_assert_queue.c -L"$T/lib" -lRecaulkSystem -o "$(tbin dylib)"
   check_loads "$(tbin static)" "$(tbin dylib)"
   "$NM" -u "$(tbin static)" | grep -qxF "$sym" \

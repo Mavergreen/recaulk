@@ -256,7 +256,9 @@ recaulk_with "$LINK_FLAGS" recaulk_cc -dynamiclib -o "$T/lib/libRecaulkSystem.dy
 
 mkdir -p "$T/share/recaulk"
 # spec: README.md "How to use" -- every global librecaulk.a defines, for a dylib's -Wl,-unexported_symbols_list
-"$NM" -gU "$T/lib/librecaulk.a" | awk 'NF >= 3 { print $NF }' | LC_ALL=C sort -u > "$T/share/recaulk/unexported-symbols.txt"
+# platform: nm heads each member's symbols with the archive's path, and one holding a space would pass NF >= 3, so it
+#           reads the archive from the archive's own directory
+(cd "$T/lib" && "$NM" -gU librecaulk.a) | awk 'NF >= 3 { print $NF }' | LC_ALL=C sort -u > "$T/share/recaulk/unexported-symbols.txt"
 # spec: README.md "How to use" -- the system exports a member shadows inside its image, for a consumer that
 #       links a subset of the archive
 cp "$SELF/image-local-shadows.txt" "$T/share/recaulk/image-local-shadows.txt"

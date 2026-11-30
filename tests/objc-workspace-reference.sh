@@ -70,8 +70,8 @@ printf 'arch=%s\nsdk=%s\n' "$arch" "$SDK" > "$D/build-identity.txt"
 for source in tests/c/objc_workspace_reference.m tests/c/objc_workspace_probe_app.m tests/fixtures/workspace-probe-Info.plist.in; do
   [ -f "$source" ] || { echo "FAIL: missing oracle prerequisite $source"; exit 1; }
 done
-"$CC" $OFLAGS -Wno-deprecated-declarations tests/c/objc_workspace_reference.m -o "$D/reference" -framework AppKit -framework Carbon
-"$CC" $OFLAGS tests/c/objc_workspace_probe_app.m -o "$D/probe" -framework AppKit -framework Carbon
+oracle_cc -Wno-deprecated-declarations tests/c/objc_workspace_reference.m -o "$D/reference" -framework AppKit -framework Carbon
+oracle_cc tests/c/objc_workspace_probe_app.m -o "$D/probe" -framework AppKit -framework Carbon
 status=0
 for c in stopped reused multiple mixed new-instance startup reuse-configuration without-activation custom-event custom-reuse invalid-app nil-error nil-error-failure ownership empty empty-custom conflicting-event unknown-key impossible-architecture asynchronous architecture; do
   R="$D/$c"

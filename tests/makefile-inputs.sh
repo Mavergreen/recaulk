@@ -24,6 +24,21 @@ for kv in "CC='clang'" "SDK=''" "AR='ar'" "ARFLAGS='rcs'" "NM='nm'" "ARCHS='x86_
     "OBJC_BRIDGE_FLAGS=''" "OUT='out'" "WORK='obj'" "INSTALL_NAME='/usr/local/mavergreen/recaulk/lib/libRecaulkSystem.dylib'"; do
   case " $line " in *" $kv "*) ;; *) bad "make -n's build-tree.sh run does not carry $kv: $line" ;; esac
 done
+# spec: README.md "Building from a clone" -- make test runs the plain list with make's tree and tools, and leaves the phase
+#       to tests/helpers/built.sh
+"$MAKE" -n test > "$D/t.out" 2>&1 || bad "make -n test failed: $(cat "$D/t.out")"
+line="$(grep 'sh build/run-plain-tests.sh tests/plain-tests.txt$' "$D/t.out" || :)"
+[ -n "$line" ] || bad "make -n test prints no run-plain-tests.sh run: $(cat "$D/t.out")"
+for kv in "CC='clang'" "CXX='clang++'" "SDK=''" "NM='nm'" "TARGET_FLAGS='-mmacosx-version-min=10.9'" "RECAULK_TREE='out'" \
+    "RECAULK_WORK='obj'"; do
+  case " $line " in *" $kv "*) ;; *) bad "make -n test's run does not carry $kv: $line" ;; esac
+done
+case "$line" in *'unset MAVERICKS_ROOT RECAULK_TEST_PHASE;'*) ;; *) bad "make test does not unset RECAULK_TEST_PHASE: $line" ;; esac
+grep -q 'sh build/run-plain-tests.sh tests/plain-tests.txt check$' "$D/t.out" \
+  && bad "make -n test runs the check section: $(cat "$D/t.out")"
+"$MAKE" -n check > "$D/c.out" 2>&1 || bad "make -n check failed: $(cat "$D/c.out")"
+grep -q 'sh build/run-plain-tests.sh tests/plain-tests.txt check$' "$D/c.out" \
+  || bad "make -n check prints no run of the check section: $(cat "$D/c.out")"
 
 # spec: build/build-tree.sh -- refused LABEL MESSAGE MAKE-ARGS...: make fails within seconds, saying MESSAGE, and leaves no WORK
 refused() {
@@ -64,6 +79,13 @@ for target in all clean; do
     [ -f "$C/Makefile" ] && [ -f "$C/build/build-tree.sh" ] || bad "make $target $v removed the checkout"
   done
 done
+# spec: Makefile -- a MAVERICKS_ROOT exported from another checkout (build/lib.sh exports one) names neither the tree make
+#       builds nor the one its guard protects: the copy's own checkout is still refused as WORK's contents
+_h_rc=0
+MAVERICKS_ROOT="$PWD" "$MAKE" -C "$C" "WORK=$D/outer dir" clean > "$D/holder.out" 2>&1 || _h_rc=$?
+[ "$_h_rc" -ne 0 ] && grep -q 'holds the checkout, which emptying it would delete$' "$D/holder.out" \
+  || bad "with another checkout's MAVERICKS_ROOT, make clean does not refuse a WORK holding its own: $(cat "$D/holder.out")"
+[ -f "$C/Makefile" ] || bad "with another checkout's MAVERICKS_ROOT, make clean removed its own checkout"
 
 # spec: build/build-tree.sh -- the release's toolchain, as build/build-lib.sh passes it, into an OUT and a WORK holding a space
 set -- SDK="$SDK" AR="$AR" ARFLAGS="--format=darwin rcs" NM="$NM" LIPO="$LIPO" TARGET_FLAGS="$TARGET_FLAGS" \

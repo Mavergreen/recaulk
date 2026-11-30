@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 # platform: 10.9's clang 6 warns that it ignores #pragma STDC FENV_ACCESS (after -Wall, which turns the warning on);
 #           the cases below, run, are what show whether its code still honours the rounding mode and the exception flags
 pragmas=
-[ -z "${RECAULK_PLAIN_OUT:-}" ] || pragmas=-Wno-unknown-pragmas
+[ -z "${RECAULK_TREE:-}" ] || pragmas=-Wno-unknown-pragmas
 cc() { "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror $pragmas -fno-builtin "$@"; }
 if compiling; then
   py="$(command -v python3 || command -v python)" || { echo "FAIL: no python3 or python to regenerate tests/c/libm_cases.h"; exit 1; }
@@ -19,7 +19,7 @@ if compiling; then
   "$py" tests/c/gen_libm_cases.py "$count" | cmp -s - tests/c/libm_cases.h \
     || { echo "FAIL: tests/c/libm_cases.h is not what tests/c/gen_libm_cases.py $count prints; regenerate it"; exit 1; }
   # spec: src/backfills/libm_fma.c -- fma's hardware path is the FMA instruction itself, never a tail call to _fma,
-  #       which in Recaulk is fma itself; whichever compiler built the archive (RECAULK_PLAIN_OUT: 10.9's clang)
+  #       which in Recaulk is fma itself; whichever compiler built the archive (RECAULK_TREE: make's CC, 10.9's clang by default)
   x="$(dirname "$(tbin x)")/libm_fma"
   rm -rf "${x:?}"
   mkdir -p "$x"

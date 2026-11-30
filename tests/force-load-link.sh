@@ -11,12 +11,12 @@ bad() { echo "FAIL: $*"; fail=1; }
 if compiling; then
   D="$(dirname "$(tbin x)")"
   printf 'int main(void) { return 0; }\n' > "$D/empty.c"
-  # platform: --no-default-config keeps clang22's own librecaulk.a and frameworks off the link, so only the
-  #   archive's members can supply what they need
-  "$CC" --no-default-config $FLAGS -arch x86_64 "$D/empty.c" -Wl,-force_load,"$T/lib/librecaulk.a" \
+  # platform: FLAGS carries clang22's --no-default-config, which keeps its own librecaulk.a and frameworks off the
+  #   link, so only the archive's members can supply what they need; 10.9's clang has no default config
+  "$CC" $FLAGS -arch x86_64 "$D/empty.c" -Wl,-force_load,"$T/lib/librecaulk.a" \
     -o "$(tbin force-loaded)" > "$D/force.log" 2>&1 \
     || { bad "a program force-loading librecaulk.a with no flags of its own does not link:"; grep 'undefined symbol' "$D/force.log" | head -8 | sed 's/^/    /'; }
-  "$CC" --no-default-config $FLAGS -arch x86_64 "$D/empty.c" "$T/lib/librecaulk.a" -o "$(tbin normal)"
+  "$CC" $FLAGS -arch x86_64 "$D/empty.c" "$T/lib/librecaulk.a" -o "$(tbin normal)"
   extra="$("$OTOOL" -L "$(tbin normal)" | sed -n '2,$p' | grep -v '/usr/lib/libSystem\.B\.dylib' || true)"
   [ -z "$extra" ] || bad "a program linking librecaulk.a normally, using none of it, loads more than libSystem:$(printf '\n%s' "$extra")"
   [ "$fail" = 0 ] || exit 1
