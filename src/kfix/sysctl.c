@@ -10,6 +10,8 @@ SYSCTL_INT(_debug_recaulk_kfix, OID_AUTO, kqueue_scan_restart, CTLFLAG_RD | CTLF
     &kf_kqueue_scan_restart_state, 0, "0 not applied, 1 applied, 2 applied by another kext");
 SYSCTL_INT(_debug_recaulk_kfix, OID_AUTO, wait_result_prepost, CTLFLAG_RD | CTLFLAG_LOCKED,
     &kf_wait_result_prepost_state, 0, "0 not applied, 1 applied");
+SYSCTL_INT(_debug_recaulk_kfix, OID_AUTO, user_attach_trigger, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &kf_user_attach_trigger_state, 0, "0 not applied, 1 applied, 2 already corrected");
 SYSCTL_INT(_debug_recaulk_kfix, OID_AUTO, signal_target_exit, CTLFLAG_RD | CTLFLAG_LOCKED,
     &kf_signal_target_exit_state, 0, "0 not applied, 1 applied");
 
@@ -19,6 +21,7 @@ kf_sysctl_start(void)
 	sysctl_register_oid(&sysctl__debug_recaulk_kfix);
 	sysctl_register_oid(&sysctl__debug_recaulk_kfix_kqueue_scan_restart);
 	sysctl_register_oid(&sysctl__debug_recaulk_kfix_wait_result_prepost);
+	sysctl_register_oid(&sysctl__debug_recaulk_kfix_user_attach_trigger);
 	sysctl_register_oid(&sysctl__debug_recaulk_kfix_signal_target_exit);
 	return 0;
 }
@@ -27,6 +30,7 @@ void
 kf_sysctl_stop(void)
 {
 	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_signal_target_exit);
+	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_user_attach_trigger);
 	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_wait_result_prepost);
 	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_kqueue_scan_restart);
 	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix);

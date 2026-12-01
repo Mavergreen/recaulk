@@ -691,6 +691,12 @@ UUID matches the file's. It writes only over the bytes it expects, with every CP
 
 ### Its fixes
 
+- **`user_attach_trigger`**: initial `EV_ADD` with `NOTE_TRIGGER` for `EVFILT_USER` returns success but
+  loses the wake. The kernel saves input flags in `kn_sfflags`, then attach reads the cleared
+  `kn_fflags`. A one-byte field displacement correction reads the saved flags. The complete 32-byte
+  attach function and existing kernel UUID are guarded; delivery and locking are unchanged.
+  [Source, exact offline address proof and acceptance cases](docs/EVFILT_USER.md).
+
 - **`kqueue_scan_restart`**: `kqueue_scan_continue` panics `invalid wait_result (3)` when a `kevent` wait ends
   `THREAD_RESTART` (`bsd/kern/kern_event.c`, line 2167 in 13F1911). Chromium Legacy's helpers hit it
   (blueboxd/chromium-legacy#44). The fix returns `EBADF` instead, as 10.12 and later do. The program that called
@@ -738,7 +744,7 @@ Its log lines begin `RecaulkKernelFixes: `:
 - `not starting: this kernel is Darwin <n> ...`.
 
 `sysctl debug.recaulk_kfix.<fix>` reports each fix (`kqueue_scan_restart`, `wait_result_prepost`,
-`signal_target_exit`): 0 not applied, 1 applied, and 2 applied by another kext (`kqueue_scan_restart` only).
+`signal_target_exit`, `user_attach_trigger`): 0 not applied, 1 applied, and 2 applied by another kext (`user_attach_trigger` also recognizes its corrected bytes).
 
 The boot-arg `recaulk_kfix=0` turns every fix off. `recaulk_kfix=-<fix>[,-<fix>]` turns off the fixes named.
 A Safe Boot (hold Shift) never loads it, and if something loads it anyway it applies nothing.
@@ -765,7 +771,7 @@ entry. This is Wowfunhappy's mechanism (gist ee66f57e5e7a04e42a7a5e2b98a10874).
 `KEXT_SRC=src/kfix KEXT_NAME=RecaulkKernelFixes sh build/build-kext.sh OUT` builds it like RecaulkKPI.
 `tests/kfix-engine-test.sh` checks the engine on synthetic bytes, and on 13F1911 checks the pinned sites in
 `/mach_kernel` by reading the file. `tests/kfix-runtime-test.sh` loads the kext on the disposable 10.9.5 guest
-only. There it checks that all three fixes apply, `kevent` still works, and the kext refuses to unload. For
+only. There it checks that all four fixes apply, `kevent` still works, and the kext refuses to unload. For
 `signal_target_exit` it loads a test-only kext, `tests/kext/widen`, that delays the abort 5 ms, then classifies the
 thread it would abort and skips the abort if that thread is already freed; `tests/c/kfix_exit_race.c`, the race's minimal shape, then makes 200 such
 picks. Unfixed, most picked threads are already freed (182 of 200 on 13F1911); fixed, none are. It needs two or more CPUs: on one,
