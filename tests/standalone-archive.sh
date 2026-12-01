@@ -69,8 +69,8 @@ diff "$tmp/archive.inv" "$tmp/pkg.inv" > "$tmp/inv.diff" \
 for f in pre-uninstall kext-sig-exception; do
   [ -x "$P/libexec/mavergreen/$f" ] || fail "the pkg has no libexec/mavergreen/$f"
 done
-outside="$(cd "$tmp/pkg" && find . \( -type f -o -type l \) ! -path './usr/local/mavergreen/recaulk/*' \
-  ! -path './Library/Application Support/Mavergreen/recaulk-updater.app/*' | LC_ALL=C sort | tr '\n' ' ')"
+outside="$(cd "$tmp/pkg" && find . \( -type f -o -type l \) -not -path './usr/local/mavergreen/recaulk/*' \
+  -not -path './Library/Application Support/Mavergreen/recaulk-updater.app/*' | LC_ALL=C sort | tr '\n' ' ')"
 [ "$outside" = "./Library/Extensions/RecaulkKPI.kext/Contents/Info.plist ./Library/Extensions/RecaulkKPI.kext/Contents/MacOS/RecaulkKPI ./Library/Extensions/RecaulkKernelFixes.kext/Contents/Info.plist ./Library/Extensions/RecaulkKernelFixes.kext/Contents/MacOS/RecaulkKernelFixes ./Library/LaunchAgents/dev.mavergreen.recaulk-updatecheck.plist ./Library/LaunchDaemons/dev.mavergreen.recaulk.kernelfixes.plist " ] \
   || fail "the pkg's files outside the tree and the updater are not the kexts, the LaunchDaemon and the update check: $outside"
 echo "standalone-archive OK -> $(basename "$A")"
