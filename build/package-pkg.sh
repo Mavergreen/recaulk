@@ -1,7 +1,9 @@
 #!/bin/sh
 # platform: host-agnostic
 #   usage: UPD_APP=<recaulk-updater.app> VERSION=<version> sh build/package-pkg.sh     prints OUT/recaulk-VERSION.pkg
-#          (OUT defaults to the build tree's out/), made from the build tree's stage, and writes
+#          (OUT defaults to the build tree's out/). Archive first: the build tree's stage, copied, becomes
+#          OUT/recaulk-VERSION-macos-x86_64.tar.gz, the tree unpacked anywhere; the pkg is staged from that archive,
+#          and the kexts, their LaunchDaemon and the pkg's own helpers are added outside it. Also writes
 #          OUT/build-info-release.txt: the pins and the build tools that build-tools.txt in the build tree and
 #          beside the updater record
 set -eu
@@ -19,11 +21,18 @@ for f in "$BUILD/build-tools.txt" "$(dirname "$UPD_APP")/build-tools.txt"; do
   [ -s "$f" ] || { echo "package-pkg: no $f -- the build tools that built what ships must be recorded" >&2; exit 1; }
 done
 SCRIPTS="$SHIPYARD_SCRIPTS"
-STAGE="$BUILD/stage"
 ID="dev.mavergreen.recaulk"
-TREE="$STAGE/usr/local/mavergreen/recaulk"
+ARCHIVE="$OUT/recaulk-$VERSION-macos-x86_64.tar.gz"
+# spec: the conventions SKILL.md "Standalone archive" -- the archive is staged from a root holding the tree alone, a copy:
+#       the build tree's stage stays what build-lib.sh made, and a stale pkg run cannot leak into the archive
+SA="$OUT/standalone-root"
+STAGE="$OUT/pkg-root"
+TREE="$SA/usr/local/mavergreen/recaulk"
 mkdir -p "$OUT"
-rm -f "$OUT"/recaulk-*.pkg "$OUT"/build-info-*.txt
+rm -rf "${SA:?}" "${STAGE:?}"
+rm -f "$OUT"/recaulk-*.pkg "$OUT"/recaulk-*-macos-*.tar.gz "$OUT"/build-info-*.txt
+mkdir -p "$SA/usr/local/mavergreen"
+cp -pR "$BUILD/stage/usr/local/mavergreen/recaulk" "$TREE"
 recaulk_tools
 
 # spec: README.md "Materializing an SDK view" -- built here, where the release's VERSION is known, since its stamp
@@ -31,6 +40,9 @@ recaulk_tools
 mkdir -p "$TREE/bin"
 RECAULK_VERSION="$VERSION" sh "$MAVERICKS_ROOT/build/build-materialize.sh" mac "$TREE/bin/recaulk-materialize" >&2
 chmod 755 "$TREE/bin/recaulk-materialize"
+# spec: README.md "How to use" -- recaulk-config --version reads share/recaulk/version: the release's VERSION, here
+#       where it is known, whether or not the checkout's VERSION file was written before the build
+printf '%s\n' "$VERSION" > "$TREE/share/recaulk/version"
 # spec: tests/package-pkg.sh -- consumers read share/ as themselves: drydock-objc receipt (via objc-source-inventory.sh) writes the
 #       receipt owner-only, and a mode in the staged tree is what the pkg installs, so every file there is made 0644
 find "$TREE/share" -type d -exec chmod 755 {} +
@@ -39,14 +51,24 @@ sh "$SCRIPTS/assert_binary_compatible.sh" "$TREE/lib/libRecaulkSystem.dylib" >&2
 # spec: README.md "Stand-in classes" -- the shim loads on 10.9 too
 sh "$SCRIPTS/assert_binary_compatible.sh" "$TREE/lib/stand-in/libRecaulkAppKit.dylib" >&2
 # spec: INGREDIENTS.md "Conformance deviations", arm64 -- recaulk-materialize is universal wherever the compiler
-#       targets arm64 (tests/package-pkg.sh demands that slice then); the guard checks each slice it carries
+#       targets arm64 (tests/package-pkg.sh demands that slice then); the guard checks each slice it carries. It stays
+#       universal in the x86_64 archive too, the same bytes as the pkg's: the deviation covers the pkg, and
+#       check-standalone-archive.sh judges each slice's own pins, not the archive's arch
 MAVERICKS_ALLOW_ARCHS="$("$LIPO" -archs "$TREE/bin/recaulk-materialize")" \
   sh "$SCRIPTS/assert_binary_compatible.sh" "$TREE/bin/recaulk-materialize" >&2
 
+# spec: the conventions SKILL.md "Standalone archive" -- archive first; stage_pkg_from_archive.sh judges it with
+#       check-standalone-archive.sh and derives the pkg's root from it only when it passes.
+#       packaging/recaulk.standalone-bundled is empty: Recaulk requires no product, so the archive bundles none
+sh "$SCRIPTS/stage_standalone.sh" "$SA" recaulk "$VERSION" x86_64 "$ARCHIVE" >&2
+sh "$SCRIPTS/stage_pkg_from_archive.sh" --repo "$MAVERICKS_ROOT" \
+  "$ARCHIVE" "$MAVERICKS_ROOT/packaging/recaulk.standalone-bundled" "$STAGE"
+rm -rf "${SA:?}"
+
 # spec: README.md "The kernel back-fill kext" -- built here, where the release's VERSION is known, since its
-#       CFBundleVersion is the release; staged where 10.9 loads third-party kexts, so the manifest's outside list has it
+#       CFBundleVersion is the release; staged where 10.9 loads third-party kexts, so the manifest's outside list has it.
+#       The kexts, their LaunchDaemon and stage_product.sh's helpers (libexec/mavergreen) are the pkg's alone
 VERSION="$VERSION" sh "$SELF/build-kext.sh" "$OUT/kext" >&2
-rm -rf "$STAGE/Library/Extensions/RecaulkKPI.kext"
 mkdir -p "$STAGE/Library/Extensions"
 cp -R "$OUT/kext/RecaulkKPI.kext" "$STAGE/Library/Extensions/"
 # platform: kextd refuses a kext writable by anyone but root (kext_tools 10.9, checkFileOwnership)
@@ -56,7 +78,6 @@ chmod 755 "$STAGE/Library/Extensions/RecaulkKPI.kext/Contents/MacOS/RecaulkKPI"
 # spec: README.md "The kernel-fixes kext" -- the second kext, staged as the first, and the LaunchDaemon that loads it
 #       at boot (not in Safe Boot), which uninstall unloads and removes with it
 KEXT_SRC="$MAVERICKS_ROOT/src/kfix" KEXT_NAME=RecaulkKernelFixes VERSION="$VERSION" sh "$SELF/build-kext.sh" "$OUT/kfix" >&2
-rm -rf "$STAGE/Library/Extensions/RecaulkKernelFixes.kext"
 cp -R "$OUT/kfix/RecaulkKernelFixes.kext" "$STAGE/Library/Extensions/"
 find "$STAGE/Library/Extensions/RecaulkKernelFixes.kext" -type d -exec chmod 755 {} +
 find "$STAGE/Library/Extensions/RecaulkKernelFixes.kext" -type f -exec chmod 644 {} +

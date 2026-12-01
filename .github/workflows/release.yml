@@ -159,15 +159,19 @@ jobs:
           got="$(sed -n '/<key>CFBundleVersion<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$APP/Contents/Info.plist")"
           [ "$got" = "$VER" ] || { echo "::error::updater CFBundleVersion $got is not $VER"; exit 1; }
 
-      - name: Package the .pkg
+      # spec: the conventions SKILL.md "Standalone archive" -- package-pkg.sh builds the archive first, here on Linux
+      #       where its bytes repeat, and stages the pkg from it
+      - name: Package the standalone archive and the .pkg staged from it
         env:
           VER: ${{ steps.ver.outputs.ver }}
         run: |
           set -eu
           pkg="$(UPD_APP="$APP" VERSION="$VER" sh build/package-pkg.sh)"
           [ -f "$pkg" ] || { echo "::error::package-pkg.sh did not print a pkg path: $pkg"; exit 1; }
+          sa="$(dirname "$pkg")/recaulk-$VER-macos-x86_64.tar.gz"
+          [ -f "$sa" ] || { echo "::error::package-pkg.sh wrote no $sa"; exit 1; }
           mkdir -p dist
-          cp "$pkg" "$(dirname "$pkg")/build-info-release.txt" dist/
+          cp "$pkg" "$sa" "$(dirname "$pkg")/build-info-release.txt" dist/
           cp "$(. build/lib.sh && recaulk_build_dir)/stage/usr/local/mavergreen/recaulk/share/recaulk/notices.tsv" dist/recaulk-notices.tsv
 
       - name: The Linux tarball, recaulk-<version>-linux-x86_64.tar.gz
@@ -191,13 +195,16 @@ jobs:
       - name: The ingredient pins are declared consistently
         run: sh "$SHIPYARD_SCRIPTS/check-ingredient-pins.sh"
 
+      # spec: the conventions SKILL.md "Standalone archive" -- --standalone writes the archive's section: it unpacks
+      #       anywhere, with no installer and no root, and has no updater; nothing else writes RELEASE_NOTES.md
       - name: Release notes
         env:
           VER: ${{ steps.ver.outputs.ver }}
         run: |
           set -eu
           sh "$SHIPYARD_SCRIPTS/release-notes.sh" --tag "$VER" --version "$VER" \
-            --product Recaulk --min-os 10.9.5 --out dist/RELEASE_NOTES.md
+            --product Recaulk --min-os 10.9.5 --standalone "dist/recaulk-$VER-macos-x86_64.tar.gz" \
+            --out dist/RELEASE_NOTES.md
 
       - name: Record the declared state in the notes
         if: steps.ver.outputs.publish == 'yes'
