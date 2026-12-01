@@ -62,6 +62,46 @@ rel32(uint64_t at, const uint8_t *b, size_t i, size_t oplen)
 	return at + i + oplen + (int64_t)d;
 }
 
+/* Independent literals from the 13F1911 attach function and XNU knote layout, docs/EVFILT_USER.md. */
+extern const struct kf_patch kf_user_attach_trigger;
+static void
+user_attach_contract(void)
+{
+ static const uint8_t uuid[16] = KF_UUID_13F1911;
+ static const uint8_t original[32] = {
+  0x55, 0x48, 0x89, 0xe5, 0x48, 0xc7, 0x87, 0x80, 0, 0, 0, 0, 0, 0, 0, 0x0f,
+  0xb6, 0x47, 0x5f, 0x83, 0xe0, 1, 0x89, 0x87, 0x88, 0, 0, 0, 0x31, 0xc0, 0x5d, 0xc3
+ };
+ const struct kf_patch *p = &kf_user_attach_trigger;
+ const char *why = NULL;
+ enum kf_state st;
+ ok(strcmp(p->name, "user_attach_trigger") == 0 && strcmp(p->anchor, "_kevent_register") == 0
+  && p->offset == 0x2010 && p->len == 32 && p->foreign == NULL && kf_uuid_eq(p->uuid, uuid),
+  "user_attach_descriptor", "name, anchor, offset, length, UUID or foreign predicate differs");
+ if (p->len != sizeof original) return;
+ ok(memcmp(p->expect, original, sizeof original) == 0, "user_attach_expected", "expected function differs from 13F1911");
+ unsigned differences = 0;
+ for (unsigned i = 0; i < p->len; i++) differences += p->expect[i] != p->replace[i];
+ ok(differences == 1 && p->expect[18] == 0x5f && p->replace[18] == 0x4f,
+  "user_attach_one_field", "replacement changes more than the saved-fflags displacement");
+ ok(kf_check_patch(p, original, &st, &why) == 0 && st == KF_NOT_APPLIED,
+  "user_attach_original", "unmodified attach function refused");
+ ok(kf_check_patch(p, p->replace, &st, &why) == 0 && st == KF_FOREIGN,
+  "user_attach_already", "already corrected bytes not recognized");
+ int rejected = 1;
+ for (unsigned i = 0; i < sizeof original; i++) {
+  uint8_t corrupt[32]; memcpy(corrupt, original, sizeof corrupt); corrupt[i] ^= 1;
+  rejected &= kf_check_patch(p, corrupt, &st, &why) == ESRCH;
+ }
+ ok(rejected, "user_attach_corruption", "a corruption at one of the 32 guarded bytes was accepted");
+ uint8_t wrong[16]; memcpy(wrong, uuid, sizeof wrong); wrong[0] ^= 1;
+ ok(!kf_uuid_eq(p->uuid, wrong), "user_attach_uuid_mismatch", "another UUID accepted");
+ ok(kf_bootarg_disabled("recaulk_kfix=-user_attach_trigger", p->name)
+  && kf_bootarg_disabled("recaulk_kfix=0", p->name)
+  && !kf_bootarg_disabled("recaulk_kfix=-user_attach_trigger_extra", p->name),
+  "user_attach_disable", "global/named disable or exact-name matching failed");
+}
+
 /* ---- the real 13F1911 kernel file, read only: the sites the fixes pin are where they say ---- */
 static int kfd;
 static int fd_read(void *c, void *buf, size_t len, uint64_t off)
@@ -80,7 +120,7 @@ real_kernel(const char *path)
 	static const uint8_t before[10] = { 0x48, 0x8b, 0x93, 0xf0, 0x02, 0x00, 0x00, 0x48, 0x89, 0xdf };
 	struct rk_sym want[] = { { "_thread_terminate_self", 0, 0 }, { "_thread_sched_call", 0, 0 },
 		{ "_uthread_cleanup", 0, 0 }, { "_timer_call_init", 0, 0 }, { "_kqueue_scan", 0, 0 },
-		{ "_wait_queue_set_unlink_one", 0, 0 }, { "_printf", 0, 0 } };
+		{ "_wait_queue_set_unlink_one", 0, 0 }, { "_printf", 0, 0 }, { "_kevent_register", 0, 0 } };
 	struct rk_mem mem = { m_alloc, m_free };
 	struct rk_kernel k;
 	struct stat sb;
@@ -90,7 +130,7 @@ real_kernel(const char *path)
 		return;
 	}
 	struct rk_file f = { NULL, (uint64_t)sb.st_size, fd_read };
-	if (rk_read_kernel(&f, &mem, &k, want, 7, &why) != 0) {
+	if (rk_read_kernel(&f, &mem, &k, want, 8, &why) != 0) {
 		ok(0, "real_kernel", why);
 		return;
 	}
@@ -179,6 +219,24 @@ real_kernel(const char *path)
 	f.read(NULL, around, 1, wat - 1 - k.text_vmaddr);
 	f.read(NULL, around + 1, 1, end - k.text_vmaddr);
 	ok(!fbt_hazard(around[0], r, wp->len, around[1]), "wr_fbt", "fbt could take a wait_result_prepost byte for a return");
+ /* The unnamed attach is reached through the actual filter table, not just matching bytes nearby. */
+ const struct kf_patch *up = &kf_user_attach_trigger;
+ uint8_t lea[7] = { 0 }, us[32] = { 0 }; uint64_t ops = 0, attach = 0; int32_t table_disp = 0;
+ static const uint8_t lea_prefix[3] = { 0x48, 0x8d, 0x0d };
+ ok(want[7].found && f.read(NULL, lea, sizeof lea, want[7].value + 0x62 - k.text_vmaddr) == 0
+  && memcmp(lea, lea_prefix, 3) == 0, "user_attach_table_instruction", "filter-table LEA differs");
+ memcpy(&table_disp, lea + 3, sizeof table_disp);
+ uint64_t table = want[7].value + 0x69 + (int64_t)table_disp;
+ ok(table == 0xffffff8000864f80ULL, "user_attach_table_address", "sysfilt_ops is not at the pinned address");
+ ok(f.read(NULL, &ops, sizeof ops, table + 9 * 8 - k.text_vmaddr) == 0
+  && ops == 0xffffff80008488b0ULL, "user_attach_filterops", "EVFILT_USER does not select the pinned filterops");
+ ok(f.read(NULL, &attach, sizeof attach, ops + 8 - k.text_vmaddr) == 0
+  && attach == want[7].value + up->offset && attach == 0xffffff80005c8a20ULL,
+  "user_attach_function_pointer", "EVFILT_USER attach is not the descriptor's anchored function");
+ ok(f.read(NULL, us, sizeof us, attach - k.text_vmaddr) == 0
+  && kf_check_patch(up, us, &st, &why) == 0 && st == KF_NOT_APPLIED,
+  "real_user_attach_bytes", "13F1911's attach does not hold all 32 expected bytes");
+
 	free(fn);
 	close(kfd);
 }
@@ -186,6 +244,7 @@ real_kernel(const char *path)
 int
 main(int argc, char **argv)
 {
+	user_attach_contract();
 	enum kf_state st = (enum kf_state)-1;
 	const char *why = NULL;
 	uint8_t site[6];
