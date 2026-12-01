@@ -21,7 +21,8 @@ unset CDPATH
 self="$0"
 case "$self" in */*) ;; *) self="./$self" ;; esac
 # platform: 10.9's readlink has no -f, so each link is followed one at a time, a relative one from its own directory;
-#           the mavergreen helper links a product's bin/ entries into /usr/local/mavergreen/bin. Every cd is cd -P: a
+#           the mavergreen helper links a product's bin/ entries into the family's shared bin/ (not named here: a
+#           script in the standalone archive names no install location, not even in a comment). Every cd is cd -P: a
 #           plain cd takes dir/.. as text, which is wrong where dir is itself a link (a bin/ in a link farm)
 hops=0
 while [ -L "$self" ]; do

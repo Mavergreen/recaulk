@@ -27,6 +27,10 @@ grep -q -- '--product recaulk' "$w" || { echo "signing must use --product recaul
 grep -q -- '--product Recaulk' "$w" || { echo "notes must use --product Recaulk"; exit 1; }
 grep -q 'recaulk_build_dir)/stage/usr/local/mavergreen/recaulk/share/recaulk/notices.tsv" dist/recaulk-notices.tsv$' "$w" || { echo "the release must attach the installed notices.tsv as recaulk-notices.tsv (README.md \"Licences\")"; exit 1; }
 grep -q 'name: Exactly one .pkg, named recaulk-<version>.pkg' "$w" || { echo "the one-pkg step is missing"; exit 1; }
+# spec: the conventions SKILL.md "Standalone archive" -- the archive package-pkg.sh makes ships beside the pkg, and the
+#       notes' Standalone archive section (release-notes.sh --standalone) names it: no installer, no updater
+grep -q 'cp "\$pkg" "\$sa" ' "$w" || { echo "the release must copy recaulk-<version>-macos-x86_64.tar.gz into dist/"; exit 1; }
+grep -q -- '--standalone "dist/recaulk-\$VER-macos-x86_64.tar.gz"' "$w" || { echo "the notes must name the standalone archive (release-notes.sh --standalone)"; exit 1; }
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/workflow.XXXXXX")"   # template: 10.9 BSD mktemp requires one
 trap 'rm -rf "$tmp"' EXIT
 awk '
