@@ -2,8 +2,8 @@
 # platform: macOS-only -- optional downstream probes; never loads a kext or changes the host
 # usage: RUSTC=/path/to/rustc LINKER=/path/to/clang++ sh tests/diagnostics/run-mio-tokio.sh DEPS OUT
 #        sh tests/diagnostics/run-mio-tokio.sh --run-only OUT (transferred binaries; no Rust in guest)
-# DEPS must contain the exact Mio 1.2.4 and Tokio 1.52.3 rlibs produced by the held Codex sandbox build.
-# Explicit rlib paths avoid selecting a different build by a wildcard. There is no Cargo resolution here.
+# spec: docs/EVFILT_USER.md -- DEPS must contain the exact Mio 1.2.4 and Tokio 1.52.3 rlibs produced by the held Codex sandbox build.
+# platform: explicit rlib paths avoid selecting a different build by a wildcard. There is no Cargo resolution here.
 set -eu
 [ "$#" = 2 ] || { echo "usage: run-mio-tokio.sh DEPS OUT" >&2; exit 2; }
 case "$2" in /*) out=$2 ;; *) out="$PWD/$2" ;; esac
