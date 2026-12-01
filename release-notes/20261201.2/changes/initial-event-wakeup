@@ -1,0 +1,1 @@
+Newer Rust programs now receive their first event wakeup on Mavericks, fixing hangs during startup, timers, and shutdown.
