@@ -19,6 +19,9 @@ grep '^profile	recaulk-objc-x86_64-10.9$' "$R" >/dev/null || fail 'the receipt i
 while read -r sha label; do
   grep -Fx "$(printf 'input\t%s\t%s' "$label" "$sha")" "$R" >/dev/null || fail "the receipt does not record $label at $sha"
 done < "$D/work/source-inputs.txt"
+# spec: build/build-objc-tree.sh -- the manifest records the compiler's --version first line, never its InstalledDir
+J="$D/stage/share/recaulk/objc-providers.json"
+! grep -e '/usr/local/mavergreen' -e 'InstalledDir' "$J" >/dev/null || fail "objc-providers.json names where the compiler is installed: $(grep -e '/usr/local/mavergreen' -e 'InstalledDir' "$J" | head -3)"
 # platform: Drydock's strict guard closes a provider body's send to a class's method only from a concrete receiver type
 # platform: a send to id for one is "receiver not closed" in every consumer (codex 0.165.0, src/objc/locale.m, 2026-11-21)
 open="$(awk -F '\t' '$1 == "send" && $9 == "id" && $10 !~ /^</ { print $2 ":" $3 " " $7 " (declared by " $10 ")" }' "$R")"

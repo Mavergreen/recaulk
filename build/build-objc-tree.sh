@@ -22,7 +22,9 @@ unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH SDKROOT MACOSX_D
 #           records the system's version file in its place
 if [ -n "$SDK" ]; then settings="$SDK/SDKSettings.plist"; else settings=/System/Library/CoreServices/SystemVersion.plist; fi
 mkdir -p "$W/objects" "$W/generated" "$T/lib" "$T/share/recaulk"
-"$CC" --version > "$W/compiler.txt"
+# spec: tests/objc-source-receipt.sh -- the compiler identity is --version's first line; the rest names InstalledDir
+#       and the config file, which would put the install path into a relocatable archive
+"$CC" --version | sed -n 1p > "$W/compiler.txt"
 printf 'SDK=%s\n' "$SDK" > "$W/sdk.txt"
 G="$SELF/objc-provider-manifest.sh"; D="$ROOT/src/objc/providers.json"
 sh "$G" header "$D" "$W/generated/providers-generated.h"
