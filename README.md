@@ -49,7 +49,7 @@ collides with its own. To build against this tree with clang22 instead, drop its
 deployment target, SDK and linker it set:
 
 ```sh
-clang --no-default-config -mmacosx-version-min=10.9 -isysroot /usr/local/mavergreen/clang22/SDKs/MacOSX10.9.sdk \
+/usr/local/mavergreen/clang22/bin/clang --no-default-config -mmacosx-version-min=10.9 -isysroot /usr/local/mavergreen/clang22/SDKs/MacOSX10.9.sdk \
    -fuse-ld=lld $(recaulk-config --cflags) myprogram.c $(recaulk-config --libs)
 ```
 
@@ -113,6 +113,26 @@ dylib carries. It loses the dylib-only back-fills `build/dylib-only-backfills.tx
 `___NSDictionary0__struct` and `___NSArray0__struct`, which need a constructor at load, which a member of `librecaulk.a`
 may not have; see Empty collection literals), and the import redirects, which point a compiled binary's imports at
 the dylib (Drydock's `import redirect`, as in Empty collection literals).
+
+### The standalone archive
+
+Each release also carries `recaulk-<version>-macos-x86_64.tar.gz`, listed in the release's `SHA256SUMS`. It holds the
+installed tree under `recaulk-<version>/`: unpack it anywhere. It has no installer and no updater. Use it through
+its `bin/recaulk-config`, as in "How to use" above; the flags name the tree where you unpacked it.
+
+The kernel extensions (RecaulkKPI, RecaulkKernelFixes) are not in the archive. They, their LaunchDaemon and the
+update check come only with the .pkg (see The kernel back-fill kext and Installation).
+
+For a binary relinked with Drydock against a tree unpacked elsewhere, name the dylib by `@rpath` and give the binary
+an rpath to the tree's `lib/`, in place of the pkg's absolute path in the `dylib replace` and `import redirect` lines
+below (`TREE` is the unpacked `recaulk-<version>`):
+
+```
+dylib  replace  /usr/lib/libSystem.B.dylib  @rpath/libRecaulkSystem.dylib
+rpath  append   TREE/lib
+```
+
+For `import redirect`, end the line with `@rpath/libRecaulkSystem.dylib` and add the same `rpath append`.
 
 ### Objective-C methods
 
