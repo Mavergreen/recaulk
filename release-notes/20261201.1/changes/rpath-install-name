@@ -1,0 +1,1 @@
+Programs that link libRecaulkSystem.dylib directly now need an rpath, which recaulk-config prints; existing absolute load paths keep working.
