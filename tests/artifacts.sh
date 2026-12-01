@@ -17,12 +17,6 @@ done
 "$OTOOL" -l "$dylib" | grep -A2 LC_VERSION_MIN_MACOSX | grep -q 'version 10.9' || bad "dylib min is not 10.9"
 [ "$("$OTOOL" -D "$dylib" | sed -n 2p)" = @rpath/libRecaulkSystem.dylib ] \
   || bad "install name is $("$OTOOL" -D "$dylib" | sed -n 2p)"
-# spec: build/build-tree.sh -- temporary, with its -headerpad 0x40: 0x40 bytes free between the load commands and the
-#       first section (the 64-bit Mach header is 32 bytes); removed with it
-cmds="$("$OTOOL" -h "$dylib" | awk '$1 == "0xfeedfacf" { print $7 }')"
-text="$("$OTOOL" -l "$dylib" | awk '$1 == "sectname" && $2 == "__text" { t = 1 } t && $1 == "offset" { print $2; exit }')"
-[ -n "$cmds" ] && [ -n "$text" ] && [ $((text - 32 - cmds)) -ge 64 ] \
-  || bad "the dylib's header pad is $((${text:-0} - 32 - ${cmds:-0})) bytes, want at least 64 (sizeofcmds '$cmds', __text at '$text')"
 "$OTOOL" -L "$dylib" | sed -n 2p | grep -q 'compatibility version 1.0.0, current version 1356.0.0' \
   || bad "versions are not 1.0.0 / 1356.0.0: $("$OTOOL" -L "$dylib" | sed -n 2p)"
 "$OTOOL" -l "$dylib" | grep -A2 LC_REEXPORT_DYLIB | grep -q 'name /usr/lib/libSystem.B.dylib' \
