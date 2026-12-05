@@ -56,6 +56,7 @@ mach_continuous_approximate_time mach/mach_time.h
 mach_continuous_time mach/mach_time.h
 mkdirat sys/stat.h
 mkostemp unistd.h
+mkostemps unistd.h
 notify_is_valid_token notify.h
 _objc_realizeClassFromSwift objc/runtime.h
 openat fcntl.h

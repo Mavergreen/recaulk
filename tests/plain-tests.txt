@@ -38,6 +38,7 @@ tests/libm-fixes-test.sh
 tests/load.sh
 tests/macports-own.sh
 tests/mman-anonymous-test.sh
+tests/mkostemps-contract-test.sh
 tests/objc-accessibility-providers.sh
 tests/objc-class-providers.sh
 tests/objc-control-single-line.sh

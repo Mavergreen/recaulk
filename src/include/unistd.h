@@ -7,6 +7,7 @@
 #if __DARWIN_C_LEVEL >= __DARWIN_C_FULL
 __BEGIN_DECLS
 int mkostemp(char *path, int oflags);
+int mkostemps(char *path, int suffixlen, int oflags);
 __END_DECLS
 #endif
 #endif
