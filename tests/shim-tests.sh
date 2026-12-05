@@ -23,9 +23,10 @@ if compiling; then
   }
   adapted kevent64_error_events _kevent64
   adapted dnssd_getaddrinfo_ex _DNSServiceGetAddrInfoEx
+  adapted mkostemps _mkostemps
   $xcc -o "$(tbin ccrandom_zero)" tests/c/ccrandom_zero.c "$T/lib/librecaulk.a" \
     || { echo "FAIL: ccrandom_zero does not link plainly with librecaulk.a"; exit 1; }
-  check_loads "$(tbin test_polyfills)" "$(tbin kevent64_error_events)" "$(tbin dnssd_getaddrinfo_ex)" "$(tbin ccrandom_zero)" || fail=1
+  check_loads "$(tbin test_polyfills)" "$(tbin kevent64_error_events)" "$(tbin dnssd_getaddrinfo_ex)" "$(tbin ccrandom_zero)" "$(tbin mkostemps)" || fail=1
   [ "$fail" = 0 ] || exit 1
 fi
 runtime_half
@@ -46,6 +47,8 @@ printf '%s\n' "$out"
 case "$out" in *"kevent64_error_events: all passed"*) ;; *) bad "kevent64_error_events did not print 'all passed'" ;; esac
 
 DYLD_LIBRARY_PATH="$T/lib" "$(tbin dnssd_getaddrinfo_ex)" || bad "dnssd_getaddrinfo_ex exited $?"
+
+(cd "$D" && DYLD_LIBRARY_PATH="$T/lib" "$(tbin mkostemps)") || bad "mkostemps exited $?"
 
 out="$("$(tbin ccrandom_zero)" 2>&1)" && rc=0 || rc=$?
 printf '%s\n' "$out"

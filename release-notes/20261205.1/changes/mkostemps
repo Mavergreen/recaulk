@@ -1,0 +1,1 @@
+Recaulk now provides mkostemps, so Claude Code 2.1.337 and later start on 10.9 instead of stopping with a missing-symbol error.
