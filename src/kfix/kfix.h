@@ -9,6 +9,8 @@ extern const struct kf_patch kf_kqueue_scan_restart;
 extern int kf_kqueue_scan_restart_state;
 extern const struct kf_patch kf_wait_result_prepost;
 extern int kf_wait_result_prepost_state;
+extern const struct kf_patch kf_user_attach_trigger;
+extern int kf_user_attach_trigger_state;
 #include "core.h"
 #define KF_STE_NSYMS 7
 extern const char *const kf_ste_syms[KF_STE_NSYMS];

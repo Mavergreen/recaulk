@@ -24,6 +24,8 @@ if compiling; then
     || { echo "FAIL: RecaulkKernelFixes did not build:"; sed 's/^/    | /' "$O/kfix.log"; exit 1; }
   "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror tests/c/kfix_kqueue_restart.c -o "$(tbin kq)"
   check_loads "$(tbin kq)"
+  "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror -pthread tests/c/kfix_user_attach.c -o "$(tbin userattach)"
+  check_loads "$(tbin userattach)"
   "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror tests/c/kfix_exit_race.c -o "$(tbin exitrace)"
   check_loads "$(tbin exitrace)"
   # spec: README.md "The kernel-fixes kext" -- the test-only gap-widening kext, for exit_race; never shipped
@@ -90,6 +92,9 @@ fresh)
   [ -d /Library/Extensions/RecaulkKernelFixes.kext ] || bad "the pkg installed no /Library/Extensions/RecaulkKernelFixes.kext"
   out="$("$(tbin kq)")" || bad "kqueue_restart: the reproducer failed: $out"
   echo "kfix-runtime-test: kqueue_restart: $out"
+  ua="$(sysctl -n debug.recaulk_kfix.user_attach_trigger 2>/dev/null || echo absent)"
+  [ "$ua" = 1 ] || bad "user_attach_applied: debug.recaulk_kfix.user_attach_trigger is $ua, want 1"
+  "$(tbin userattach)" || bad "user_attach: initial-trigger semantics matrix failed"
   # spec: README.md "The kernel-fixes kext" -- signal_target_exit is applied, and closes its race: the gap-widening
   #       kext delays psignal's thread_abort_safely 5 ms, then classifies the thread it would abort, and in its
   #       mode 0 skips the abort of one already freed. exit_race (the panic's minimal shape) makes 200 picks of a
@@ -135,6 +140,8 @@ foreign)
   m="$(mark)"
   sudo -n kextload "$d/uuid/RecaulkKernelFixes.kext" > "$d/uuid.log" 2>&1 || bad "uuid_variant: kextload failed: $(cat "$d/uuid.log")"
   [ "$(st)" = 0 ] || bad "uuid_variant: the sysctl is $(st), want 0"
+  [ "$(sysctl -n debug.recaulk_kfix.user_attach_trigger 2>/dev/null || echo absent)" = 0 ] \
+    || bad "uuid_variant: user_attach_trigger did not stay off"
   since "$m" | grep -q 'RecaulkKernelFixes: no fixes for this kernel (UUID ' || bad "uuid_variant: no 'no fixes for this kernel' line"
   sudo -n kextunload -b $KB > "$d/unload.log" 2>&1 || bad "uuid_variant: it would not unload: $(cat "$d/unload.log")"
   sudo -n cp -R "$O/wow/KQueueScanContinuePatch.kext" "$d/"
@@ -144,8 +151,13 @@ foreign)
   sudo -n kextload "$d/RecaulkKernelFixes.kext" > "$d/load.log" 2>&1 || bad "kextload failed: $(cat "$d/load.log")"
   [ "$(st)" = 2 ] || bad "foreign_patch: the sysctl is $(st), want 2"
   since "$m" | grep -q 'kqueue_scan_restart: already applied (by another kext)' || bad "foreign_patch: no 'already applied' line"
-  # spec: README.md "The kernel-fixes kext" -- with nothing of its own applied, it may stop
-  sudo -n kextunload -b $KB > "$d/unload.log" 2>&1 || bad "foreign_patch: with nothing applied by it, it would not unload: $(cat "$d/unload.log")"
+  # spec: docs/EVFILT_USER.md -- the foreign kqueue patch does not fix initial triggers; our new fix
+  #       still applies, and a kext that applied its own fix must not unload.
+  [ "$(sysctl -n debug.recaulk_kfix.user_attach_trigger 2>/dev/null || echo absent)" = 1 ] \
+    || bad "foreign_patch: user_attach_trigger did not apply alongside the foreign kqueue fix"
+  "$(tbin userattach)" || bad "foreign_patch: initial-trigger semantics matrix failed"
+  if sudo -n kextunload -b $KB > "$d/unload.log" 2>&1; then bad "foreign_patch: unloaded with our user-attach fix applied"; fi
+  loaded $KB || bad "foreign_patch: the kext is gone with our fix applied"
   ;;
 *) echo "FAIL: RECAULK_KFIX_ROUND is fresh or foreign"; exit 1 ;;
 esac

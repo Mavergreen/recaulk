@@ -20,6 +20,7 @@ extern int printf(const char *, ...);
 
 int kf_kqueue_scan_restart_state = KF_NOT_APPLIED;
 int kf_wait_result_prepost_state = KF_NOT_APPLIED;
+int kf_user_attach_trigger_state = KF_NOT_APPLIED;
 
 static const struct {
 	const struct kf_patch *patch;
@@ -27,6 +28,7 @@ static const struct {
 } kf_fixes[] = {
 	{ &kf_kqueue_scan_restart, &kf_kqueue_scan_restart_state },
 	{ &kf_wait_result_prepost, &kf_wait_result_prepost_state },
+	{ &kf_user_attach_trigger, &kf_user_attach_trigger_state },
 };
 
 static void
