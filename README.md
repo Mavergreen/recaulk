@@ -1049,6 +1049,14 @@ These recipes are generated, not written by hand:
   It records every id it has made in `sdk-metadata/swift-foundation-generated.json` (`--generated`), so a
   chained recipe is built on the hand-written recipe beneath its lineage, never on its own predecessor.
 
+  It needs `--providers src/objc/providers.json`: each plain declaration of a method or property Recaulk provides
+  gets `__RECAULK_OBJC_GATE_<group>` before its semicolon (so it fails to compile unless `RECAULK_OBJC_PROVIDER_<group>`
+  or `RECAULK_OBJC_PROVIDERS` is defined). The groups' guarded gate and activation-root reference ride on the
+  earliest replacement by position; when that replacement starts inside an `@interface` or `@protocol`, its `old` is
+  widened back over the enclosing `@interface`/`@protocol` line so they land before it. The generator fails if
+  that point is not at file scope (inside braces or an open `#if`). `build/objc-provider-gate.py --sdk SDK --providers P --recipes R --ids ID...`
+  does the same for hand-written recipes, appending the `-vN+1` entry.
+
   A hand-written v-next on one of these headers is folded in only if it does not already contain the
   generated edits.
 
@@ -1090,7 +1098,7 @@ against the designated ones.
 
 The same two scripts make it: `extract-swift-foundation-facts.py --import AppKit/AppKit.h --files <those headers>
 --hand sdk-metadata/swift-appkit-hand.json`, then `gen-swift-foundation-recipes.py --profile swift-appkit
---base-profile swift-foundation --generated sdk-metadata/swift-appkit-generated.json`, after swift-foundation's
+--base-profile swift-foundation --generated sdk-metadata/swift-appkit-generated.json --providers src/objc/providers.json`, after swift-foundation's
 run. The hand file's `base_edits` rewrite exact text of a header's existing recipe (a plain typedef into a tagged
 type) before the facts are combined. `tests/swift-appkit-facts.sh` checks the facts are current and that every row
 of the table has one; `tests/swift-appkit-recipes.sh` checks the recipes and both profiles are current;

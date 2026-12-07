@@ -3,8 +3,10 @@
 # spec: src/objc/providers.json (schema 2) and sdk-metadata/recipes.json -- finds, in the text a recipe's
 #       replacements add to a header, each declaration Recaulk provides at run time, keyed by the class that
 #       really encloses it: a protocol's method of the same selector is not the class's.
-# usage: imported by the gate's tools; load_provided(PROVIDERS_JSON), locate(HEADER_TEXT, RECIPE, PROVIDED)
-import json, re, sys
+# usage: imported by the gate's tools; load_provided(PROVIDERS_JSON), locate(HEADER_TEXT, RECIPE, PROVIDED),
+#        gate(HEADER_TEXT, RECIPE, PROVIDED); as a tool: objc-provider-gate.py --sdk SDK --providers PROVIDERS_JSON
+#        --recipes RECIPES_JSON --ids ID... [--generated GENERATED_JSON...]
+import argparse, json, os, re, sys
 
 # spec: build/gen-swift-foundation-recipes.py -- the tool's messages are prefixed with its name; library code raises,
 #       only main() turns it into one stderr line and exit 1
@@ -54,8 +56,8 @@ MARKER = (r'\b(?:__)?API_(?:AVAILABLE|DEPRECATED|UNAVAILABLE)\w*|\bNS_(?:CLASS_)
           r'|\bDEPRECATED_(?:ATTRIBUTE|IN_MAC_OS_X_VERSION_\w*)')
 AVAIL = re.compile(r'\bavailability\s*\(|' + MARKER)
 # spec: one pattern for both -- strip_macros removes every marker AVAIL recognizes, plus other NS_/API_ macros and
-#       __attribute__, so a marker never reaches a property's name
-STRIP = re.compile(r'__attribute__|\b(?:NS|API)_[A-Z_]+|' + MARKER)
+#       __attribute__, so a marker never reaches a property's name; a gate macro is one of them
+STRIP = re.compile(r'__attribute__|\b__RECAULK_OBJC_GATE_\w+|\b(?:NS|API)_[A-Z_]+|' + MARKER)
 
 
 # spec: C -- a comment is not code; its characters become spaces (newlines kept) so offsets stay those of the text.
@@ -224,19 +226,156 @@ def locate(header_text, recipe, provided):
     return decls
 
 
-# usage: objc-provider-gate.py HEADER RECIPES_JSON RECIPE_ID PROVIDERS_JSON -- prints each Decl as a JSON line
+GATE_WORD = '__RECAULK_OBJC_GATE_'
+
+
+# spec: the design's "Gating a declaration" and "Referencing the roots" -- every macro definition sits under #ifndef or
+#       the root's own per-translation-unit guard, so two headers carrying one group's prelude redefine nothing,
+#       even under -Wall -Werror; the -u symbol has one more leading underscore than the C root (the Mach-O name);
+#       the root reference is never emitted for Swift, whose overlays carry the providers; the extern has C
+#       linkage under __cplusplus (platform: Objective-C++ -- else the undefined symbol is C++-mangled and the
+#       -u symbol never matches)
+def prelude(group, root):
+    return (
+        '#ifndef __RECAULK_OBJC_GATE_{g}\n'
+        '#if !defined(RECAULK_OBJC_PROVIDER_{g}) && !defined(RECAULK_OBJC_PROVIDERS)\n'
+        '#define __RECAULK_OBJC_GATE_{g} __attribute__((unavailable( \\\n'
+        '  "Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_{g} and link " \\\n'
+        '  "librecaulk-objc.a with -Wl,-u,_{r}")))\n'
+        '#else\n'
+        '#define __RECAULK_OBJC_GATE_{g}\n'
+        '#endif\n'
+        '#endif\n'
+        '#if (defined(RECAULK_OBJC_PROVIDER_{g}) || defined(RECAULK_OBJC_PROVIDERS)) && '
+        '!defined(__RECAULK_OBJC_ROOT_{g}) && !defined(__swift__)\n'
+        '#define __RECAULK_OBJC_ROOT_{g}\n'
+        '#ifdef __cplusplus\n'
+        'extern "C" {{\n'
+        '#endif\n'
+        'extern void {r}(void);\n'
+        '#ifdef __cplusplus\n'
+        '}}\n'
+        '#endif\n'
+        'static void (*const __recaulk_objc_root_{g})(void) __attribute__((used)) = {r};\n'
+        '#endif\n').format(g=group, r=root)
+
+
+# spec: the design's "Gating a declaration" -- only plain declarations, as locate reports them, get the gate, once
+#       per declaration line (a readwrite property is a getter and a setter on one line); the macro goes before the
+#       statement's semicolon; the groups' preludes ride on the earliest replacement, widened back over the
+#       @interface/@protocol line when it starts inside one (an extern is not valid there). Idempotent: a gated
+#       statement and a present prelude are left alone. Returns the recipe itself when nothing changes.
+def gate(header_text, recipe, provided):
+    """recipe with each plain provided declaration gated, and the preludes its groups need"""
+    todo, roots = {}, {}
+    for k, line, _, _, _, root, plain in locate(header_text, recipe, provided):
+        if plain:
+            todo.setdefault(k, {})[line] = group_of(root)
+            roots[group_of(root)] = root
+    reps = [dict(r) for r in recipe['replacements']]
+    # the groups every gated statement needs, whether gated now or already: a recipe gated by hand, or whose prelude
+    # was lost, still gets its prelude
+    gated = set(roots)
+    changed = False
+    for k, lines in todo.items():
+        new = reps[k]['new']
+        found = {line: (off, stmt) for off, line, stmt in statements(strip_comments(new), 0)}
+        for line in sorted(lines, key=lambda l: -found[l][0]):
+            off, stmt = found[line]
+            if GATE_WORD in stmt:
+                continue
+            if not stmt.endswith(';'):
+                fail('%s replacements[%d]: the statement on line %d has no semicolon' % (recipe['id'], k, line))
+            end = off + len(stmt) - 1
+            at = end
+            while new[at - 1].isspace():
+                at -= 1
+            new = '%s %s%s%s' % (new[:at], GATE_WORD, lines[line], new[end:])
+            changed = True
+        reps[k]['new'] = new
+    present = ''.join(r['new'] for r in reps)
+    need = [g for g in sorted(gated) if prelude(g, roots[g]) not in present]
+    changed = changed or bool(need)
+    if need:
+        # the earliest replacement precedes every added declaration; when it starts inside a block, its old text is
+        # widened back to the block's first line so the roots land before the @interface, not in it
+        at, k = min((header_text.index(r['old']), k) for k, r in enumerate(reps))
+        inside = [b for b in blocks(strip_comments(header_text)) if b[0] < at < b[1]]
+        head = header_text[inside[-1][0]:at] if inside else ''
+        # spec: C -- the prelude's extern and #defines belong at file scope: not in a brace body (an enum), and any
+        #       conditional open where they land must stay open through the last gated declaration (an include
+        #       guard or #if __OBJC2__ is fine; an #else, #elif or #endif that ends it first is not)
+        ins = at - len(head)
+        before = strip_comments(header_text[:ins])
+        if sum(before.count(c) * d for c, d in (('{', 1), ('}', -1))) != 0:
+            fail('%s: the roots would land inside a brace body, not at file scope' % recipe['id'])
+        last = max(header_text.index(reps[j]['old']) + len(reps[j]['old']) for j in todo)
+        rel = 0
+        for ln in strip_comments(header_text[ins:last]).split('\n'):
+            m = re.match(r'\s*#\s*(if|else|elif|endif)', ln)
+            if not m:
+                continue
+            if m.group(1) == 'if':
+                rel += 1
+            elif rel == 0:
+                fail('%s: the roots would land in a conditional that #%s ends before the last gated declaration'
+                     % (recipe['id'], m.group(1)))
+            elif m.group(1) == 'endif':
+                rel -= 1
+        reps[k] = {'old': head + reps[k]['old'], 'new': ''.join(prelude(g, roots[g]) for g in need) + head + reps[k]['new']}
+    return dict(recipe, replacements=reps) if changed else recipe
+
+
+VID = re.compile(r'^(.*)-v(\d+)$')
+
+
+# usage: objc-provider-gate.py --sdk SDK --providers PROVIDERS_JSON --recipes RECIPES_JSON --ids ID...
+#        [--generated GENERATED_JSON...] -- appends, for each named recipe the gate changes, its v-next entry to
+#        RECIPES_JSON and prints "old -> new"; a recipe in a --generated file is the generator's to gate, not this
+#        tool's
 def main(argv):
-    if len(argv) != 5:
-        sys.exit('usage: objc-provider-gate.py HEADER RECIPES_JSON RECIPE_ID PROVIDERS_JSON')
+    ap = argparse.ArgumentParser(prog='objc-provider-gate')
+    ap.add_argument('--sdk', required=True)
+    ap.add_argument('--providers', required=True)
+    ap.add_argument('--recipes', required=True)
+    ap.add_argument('--ids', nargs='+', required=True)
+    ap.add_argument('--generated', nargs='*', default=[])
+    o = ap.parse_args(argv[1:])
     try:
-        with open(argv[1]) as f:
-            header = f.read()
-        with open(argv[2]) as f:
-            recipes = [r for r in json.load(f)['recipes'] if r['id'] == argv[3]]
-        if len(recipes) != 1:
-            fail('recipe %s: %d found' % (argv[3], len(recipes)))
-        for d in locate(header, recipes[0], load_provided(argv[4])):
-            print(json.dumps(d))
+        provided = load_provided(o.providers)
+        with open(o.recipes) as f:
+            data = json.load(f)
+        generated = set()
+        for g in o.generated:
+            with open(g) as f:
+                generated |= set(json.load(f)['generated'])
+        by_id = {r['id']: r for r in data['recipes']}
+        out = []
+        for rid in o.ids:
+            if rid not in by_id:
+                fail('recipe %s: not in %s' % (rid, o.recipes))
+            if rid in generated:
+                fail('recipe %s is generated: gen-swift-foundation-recipes.py gates it' % rid)
+            r = by_id[rid]
+            with open(os.path.join(o.sdk, r['header']), 'rb') as f:
+                header = f.read().decode('latin-1')
+            g = gate(header, r, provided)
+            if g == r:
+                continue
+            m = VID.match(rid)
+            if not m:
+                fail('recipe id %s has no -vN' % rid)
+            top = max(int(VID.match(x).group(2)) for x in by_id if VID.match(x) and VID.match(x).group(1) == m.group(1))
+            nid = '%s-v%d' % (m.group(1), top + 1)
+            g = dict(g, id=nid)
+            out.append((rid, g))
+            by_id[nid] = g
+        if out:
+            data['recipes'] += [r for _, r in out]
+            with open(o.recipes, 'w') as f:
+                f.write(json.dumps(data, indent=2) + '\n')
+        for rid, r in out:
+            print('%s -> %s' % (rid, r['id']))
     except GateError as e:
         sys.exit('objc-provider-gate: ' + str(e))
 

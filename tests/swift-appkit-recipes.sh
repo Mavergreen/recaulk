@@ -15,7 +15,7 @@ gen() {  # gen DIR HAND PROFILES
   mkdir -p "$1/probes"
   python3 build/gen-swift-foundation-recipes.py --sdk "$G/sdk" --facts "$G/facts.json" --hand "$2" \
     --recipes "$1/recipes.json" --released "$G/recipes.json" --probes "$1/probes" --profiles "$1/profiles.json" \
-    --generated "$1/generated.json" --profile swift-appkit --description A --base-profile swift-foundation
+    --generated "$1/generated.json" --providers src/objc/providers.json --profile swift-appkit --description A --base-profile swift-foundation
 }
 mkdir -p "$d/a" "$d/m" "$d/c" "$d/u"
 gen "$d/a" "$G/hand.json" "$G/profiles.json"
@@ -68,11 +68,11 @@ cp tests/fixtures/sdk-probes/*.m "$R/probes/"
 python3 build/gen-swift-foundation-recipes.py --sdk "$SDK" --facts sdk-metadata/swift-foundation-facts.json \
   --hand sdk-metadata/swift-foundation-hand.json --recipes "$R/recipes.json" --released sdk-metadata/recipes.json \
   --probes "$R/probes" --profiles "$R/profiles.json" --generated "$R/fgen.json" \
-  --profile swift-foundation --description "Foundation as swift-5.4's Foundation overlay needs it on 10.9"
+  --providers src/objc/providers.json --profile swift-foundation --description "Foundation as swift-5.4's Foundation overlay needs it on 10.9"
 python3 build/gen-swift-foundation-recipes.py --sdk "$SDK" --facts sdk-metadata/swift-appkit-facts.json \
   --hand sdk-metadata/swift-appkit-hand.json --recipes "$R/recipes.json" --released sdk-metadata/recipes.json \
   --probes "$R/probes" --profiles "$R/profiles.json" --generated "$R/agen.json" \
-  --profile swift-appkit --description "AppKit and Foundation as swift-5.4's AppKit overlay needs them on 10.9" \
+  --providers src/objc/providers.json --profile swift-appkit --description "AppKit and Foundation as swift-5.4's AppKit overlay needs them on 10.9" \
   --base-profile swift-foundation
 cmp -s "$R/recipes.json" sdk-metadata/recipes.json && cmp -s "$R/profiles.json" sdk-metadata/profiles.json \
   && cmp -s "$R/fgen.json" sdk-metadata/swift-foundation-generated.json && cmp -s "$R/agen.json" sdk-metadata/swift-appkit-generated.json \

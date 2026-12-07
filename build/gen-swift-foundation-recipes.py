@@ -9,9 +9,9 @@
 #       --profile names the profile it writes (every other profile in P is kept); --base-profile makes it a
 #       superset of another; the hand file's base_edits rewrite exact text in a header's base recipe first.
 # usage: gen-swift-foundation-recipes.py --sdk SDK109 --facts F --hand H --recipes R --released RELEASED_R
-#          --probes DIR --profiles P --generated G --profile NAME --description TEXT [--base-profile NAME]
+#          --probes DIR --profiles P --generated G --providers src/objc/providers.json --profile NAME --description TEXT [--base-profile NAME]
 #        G lists every id the generator has made; it reads it (if present) and writes it back
-import argparse, hashlib, json, os, re, sys
+import argparse, hashlib, importlib.util, json, os, re, sys
 
 VID = re.compile(r'^(.*)-v(\d+)$')
 METHOD = re.compile(r'^[-+]\s*\(([^()]*)\)\s*(\w+)((?:\s+\w+\([^()]*\))*)\s*;$')
@@ -214,9 +214,20 @@ def widen(text, edits):
     return [{'old': text[g[0]:g[1]], 'new': compose(g)} for g in groups]
 
 
+# spec: build/objc-provider-gate.py -- the generator adds the gate to every plain provided declaration, so a hand
+#       row cannot forget it; the gate is a sibling script, loaded by path
+def load_gate():
+    spec = importlib.util.spec_from_file_location(
+        'objc_provider_gate', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'objc-provider-gate.py'))
+    mod = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True  # no build/__pycache__ in the source tree
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def main():
     ap = argparse.ArgumentParser()
-    for a in ('sdk', 'facts', 'hand', 'recipes', 'released', 'probes', 'profiles', 'generated'):
+    for a in ('sdk', 'facts', 'hand', 'recipes', 'released', 'probes', 'profiles', 'generated', 'providers'):
         ap.add_argument('--' + a, required=True)
     ap.add_argument('--profile', required=True)
     ap.add_argument('--description', required=True)
@@ -248,6 +259,8 @@ def main():
     if os.path.exists(o.generated):
         generated = set(json.load(open(o.generated))['generated'])
     by_id = {r['id']: r for r in recipes}
+    gate = load_gate()
+    provided = gate.load_provided(o.providers)
 
     made = {}
     for header in sorted(facts):
@@ -278,6 +291,10 @@ def main():
         checks = [f[3] for f in fe if f[3] and not (f[4] == 'property' and
                   any(f[3][0] in c and c != f[3][0] and f[5] in ps for c, ps in others.items()))]
         reps = widen(text, combine(text, base_reps, fe, header))
+        try:
+            reps = gate.gate(text, {'id': header, 'replacements': reps}, provided)['replacements']
+        except gate.GateError as e:
+            fail(str(e))
         prev = mine[0] if mine else None
         if prev and prev['replacements'] == reps:
             rid = prev['id']                     # unchanged: keep it, released or not
