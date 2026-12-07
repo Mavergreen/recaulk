@@ -329,7 +329,8 @@ products. `libRecaulkSystem.dylib` exports it publicly (its source is in `src/ov
 dylib that links the archive and yields to the dylib's in the one link that has both. Each such name is
 listed with its reason in `build/image-local-shadows.txt`, and `tests/rule-backfills-add-only.sh`
 holds that list exact. Recaulk's C++ exception rules, its `posix_spawn`, its `pselect`, its `close` and
-`dup2`, its `pthread_get_stacksize_np`, and its `fma`, `fmal` and `truncl` are fixes of this kind.
+`dup2`, its `pthread_get_stacksize_np`, its `getsegmentdata`, and its `fma`, `fmal` and `truncl` are fixes of this
+kind.
 
 A back-fill that works only through such a fix is hidden in `librecaulk.a` with it
 (`build/image-local-backfills.txt`): `posix_spawn_file_actions_addchdir_np` and `addfchdir_np` record actions only
@@ -348,13 +349,21 @@ binary that imports one of these names from a system library has missed Recaulk'
 `RLIMIT_STACK`'s soft limit rounded up to a page. It replaces MacPorts' fix, which returned the soft limit as is;
 `build/macports-superseded.txt` names each MacPorts member Recaulk leaves out for one of its own.
 
+`getsegmentdata` answers as modern libmacho's does: the segment's address, slid as `__TEXT` is, for every segment from
+`__TEXT` on, and its unslid `vmaddr` for one before it. So the main executable's `__PAGEZERO` is `NULL` with its 4 GB
+size, where 10.9's answers with `__TEXT`'s address and size; JavaScriptCore trusts the size only when the answer is
+`NULL`, and otherwise refuses to start (Claude Code 2.1.339). This holds in a `-no_pie` program too. `getsect.h`'s
+other functions answer on 10.9 as modern libmacho's do. The 32-bit `getsegmentdata` has the same defect and stays
+unfixed, since Recaulk builds no i386.
+
 A hidden definition in an archive binds only when nothing earlier in the link defines the name, and
 `-lm`, `-ldl`, `-lpthread` and `-lc` each name libSystem itself. So a program built from source against
-Recaulk's headers reaches each C fix by a name of Recaulk's own, whatever its link order: `math.h` and
-`spawn.h` declare the 10.9 names first with Recaulk's symbol as their asm label, and `sys/select.h`
-renames `pselect`, whose 10.9 declaration picks one of five labelled variants, so the label it picks is
-the same variant of Recaulk's. `libRecaulkSystem.dylib` exports those names too, the only `___recaulk_` names
-it exports (`build/header-entries.txt`), so the same program linked against it finds them.
+Recaulk's headers reaches each C fix by a name of Recaulk's own, whatever its link order: `math.h`,
+`spawn.h`, `pthread.h` and `mach-o/getsect.h` declare the 10.9 names first with Recaulk's symbol as their
+asm label, and `sys/select.h` renames `pselect`, whose 10.9 declaration picks one of five labelled
+variants, so the label it picks is the same variant of Recaulk's. `libRecaulkSystem.dylib` exports those
+names too, the only `___recaulk_` names it exports (`build/header-entries.txt`), so the same program
+linked against it finds them.
 `tests/shadow-renames.sh` holds each listed C function to that. Two cases
 still depend on link order, besides `close` and `dup2` (see Closing a socket): code compiled against Apple's
 headers (a prebuilt object), and C++ that

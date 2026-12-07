@@ -29,6 +29,7 @@ tests/forward-dylib.sh
 tests/forward-runtime.sh
 tests/foundation-os-version-test.sh
 tests/getaddrinfo-numeric-zero-test.sh
+tests/getsegmentdata-test.sh
 tests/half-float-own-builtins.sh
 tests/internal-names-hidden.sh
 tests/kext-core-test.sh

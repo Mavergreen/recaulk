@@ -9,6 +9,7 @@ ___recaulk_fma_software
 ___recaulk_fmal
 ___recaulk_truncl
 ___recaulk_pthread_get_stacksize_np
+___recaulk_getsegmentdata
 ___recaulk_posix_spawn_entry
 ___recaulk_posix_spawnp_entry
 ___recaulk_posix_spawn_file_actions_init
