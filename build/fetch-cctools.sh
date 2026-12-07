@@ -21,11 +21,26 @@ if [ -z "$host" ]; then
     *) echo "fetch-cctools: cctools runs on Linux and on a Mac, not on $(uname -s)" >&2; exit 1 ;;
   esac
 fi
+# spec: build/lib.sh recaulk_tools -- every test fetches cctools for nmedit into the same OUTDIR, and the suite runs
+#       tests in parallel, so one fetch at a time holds OUTDIR (a mkdir lock), and one finds a finished extraction of
+#       this version (OUTDIR/cctools/.version) and reuses it
+lock="$out/.cctools.lock"
+sums=""
+trap 'rm -f "$sums"; rmdir "$lock" 2>/dev/null || :' EXIT
+waited=0
+until mkdir "$lock" 2>/dev/null; do
+  waited=$((waited + 1))
+  [ "$waited" -lt 600 ] || { echo "fetch-cctools: $lock has been held for 10 minutes; remove it if no build is running" >&2; trap - EXIT; exit 1; }
+  sleep 1
+done
+if [ "$(cat "$out/cctools/.version" 2>/dev/null || :)" = "$ver $host" ] && [ -x "$out/cctools/bin/ld" ] && [ -x "$out/cctools/bin/nmedit" ]; then
+  printf '%s\n' "$out/cctools"
+  exit 0
+fi
 case "$host" in
   linux)
     asset="cctools-$ver-linux-x86_64.tar.gz"
     sums="$(mktemp "${TMPDIR:-/tmp}/cctools-sums.XXXXXX")"
-    trap 'rm -f "$sums"' EXIT
     shipyard_curl "${MAVERGREEN_RELEASES:-https://github.com}/Mavergreen/cctools/releases/download/$ver/SHA256SUMS" "$sums" \
       || { echo "fetch-cctools: could not fetch cctools $ver's SHA256SUMS" >&2; exit 1; }
     sha="$(awk -v a="$asset" '$2 == a || $2 == "*" a { print $1; exit }' "$sums")"
@@ -48,4 +63,5 @@ esac
 for t in ld nmedit; do
   [ -x "$out/cctools/bin/$t" ] || { echo "fetch-cctools: cctools $ver ($host) gave no bin/$t under $out/cctools" >&2; exit 1; }
 done
+printf '%s %s\n' "$ver" "$host" > "$out/cctools/.version"
 printf '%s\n' "$out/cctools"
