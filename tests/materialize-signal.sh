@@ -16,10 +16,10 @@ sh build/build-materialize.sh host "$d/rm"
 if [ "$(uname -s)" = Darwin ]; then
   recaulk_tools
   # platform: the probe matches the host-built materializer's arch (build-materialize.sh host)
-  case "$(uname -m)" in arm64) t="--target=arm64-apple-macos11.0 -isysroot $(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch arm64)" ;;
-                        *) t="--target=x86_64-apple-macos10.9 -mmacosx-version-min=10.9 -isysroot $SDK" ;; esac
-  # shellcheck disable=SC2086 # t is flags
-  "$CC" --no-default-config $t -dynamiclib -O1 -Wall -Werror tests/c/malloc_signal_probe.c -o "$d/probe.dylib"
+  # platform: the flags are positional parameters, so an SDK path holding a space stays one argument
+  case "$(uname -m)" in arm64) set -- --target=arm64-apple-macos11.0 -isysroot "$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch arm64)" ;;
+                        *) set -- --target=x86_64-apple-macos10.9 -mmacosx-version-min=10.9 -isysroot "$SDK" ;; esac
+  "$CC" --no-default-config "$@" -dynamiclib -O1 -Wall -Werror tests/c/malloc_signal_probe.c -o "$d/probe.dylib"
   PRELOAD=DYLD_INSERT_LIBRARIES; probe="$d/probe.dylib"
 else
   ${HOST_CC:-cc} -shared -fPIC -O1 -Wall -Werror tests/c/malloc_signal_probe.c -o "$d/probe.so" -ldl

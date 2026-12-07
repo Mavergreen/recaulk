@@ -52,6 +52,9 @@ if [ -z "$RPT" ]; then
   S=$(mktemp -d "${TMPDIR:-/tmp}/workspace-backfill.XXXXXX")
   S=$(cd "$S" && pwd -P)
   RPT="$S/report"
+  # spec: README.md "Building from a clone" -- make test runs this for contributors: a pass leaves nothing in TMPDIR,
+  #       and a failure (or RECAULK_KEEP) keeps the evidence; a RPT the caller named is always kept
+  trap '_x=$?; if [ "$_x" = 0 ] && [ -z "${RECAULK_KEEP:-}" ]; then rm -rf "$S"; else echo "evidence kept: $RPT"; fi' EXIT
   echo "evidence: $RPT"
 fi
 cursor=$RPT

@@ -7,6 +7,9 @@ ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
 unset RECAULK_WORKSPACE_CONTEXT RECAULK_WORKSPACE_REFERENCE_ROOT RECAULK_WORKSPACE_CI_REFERENCE_RECEIPT
 D=$(mktemp -d "${TMPDIR:-/tmp}/workspace-discovery.XXXXXX")
 D=$(cd "$D" && pwd -P)
+# spec: README.md "Building from a clone" -- make test runs this for contributors: a pass leaves nothing in TMPDIR,
+#       and a failure (or RECAULK_KEEP) keeps the evidence and names it
+trap '_x=$?; if [ "$_x" = 0 ] && [ -z "${RECAULK_KEEP:-}" ]; then rm -rf "$D"; else echo "evidence kept: $D"; fi' EXIT
 F=$ROOT/tests/fixtures/workspace-native-reference-receipt.json
 run() {
  name=$1; want=$2; receipt=$3; shift 3
@@ -35,4 +38,4 @@ cp "$ROOT/tests/helpers/workspace-reference-discovery.sh" "$D/incomplete/tests/h
 cp "$F" "$D/incomplete/tests/fixtures/"
 rc=0; RECAULK_WORKSPACE_CI_REFERENCE_RECEIPT="$F" sh "$D/incomplete/tests/objc-workspace-reference.sh" > "$D/prerequisite.log" 2>&1 || rc=$?
 { [ "$rc" = 1 ] && ! grep -q 'not-measured-on-this-host' "$D/prerequisite.log"; } || { echo "FAIL: prerequisite run: exit $rc, or it reported itself as discovery"; exit 1; }
-echo "PASS: pinned complete receipt only omits unconfigured no-argument discovery; missing/stale/partial/symlink inputs and prerequisites fail; direct/configured runs never inherit omission. Evidence: $D"
+echo "PASS: pinned complete receipt only omits unconfigured no-argument discovery; missing/stale/partial/symlink inputs and prerequisites fail; direct/configured runs never inherit omission."
