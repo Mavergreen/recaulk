@@ -64,15 +64,20 @@ static int runs_within(dispatch_queue_t q, long ms) {
     return dispatch_semaphore_wait(ran, dispatch_time(DISPATCH_TIME_NOW, ms * (long)NSEC_PER_MSEC)) == 0;
 }
 
-/* Inactive until dispatch_activate: a block waits, then runs; a second activate changes nothing. */
+/* Inactive until dispatch_activate: a block waits, then runs; a second activate changes nothing. The test waits for
+   that block itself, not for a later one: on a concurrent queue a later block can finish first (on-mavericks,
+   run 47874072255, a guest busy after its reboot). */
 static int starts_inactive(dispatch_queue_t q, const char *what) {
-    __block volatile int ran = 0;
-    dispatch_async(q, ^{ ran = 1; });
-    usleep(200000);
-    if (ran) { printf("FAIL: %s ran a block before dispatch_activate\n", what); return 1; }
+    dispatch_semaphore_t first = dispatch_semaphore_create(0);
+    dispatch_async(q, ^{ dispatch_semaphore_signal(first); });
+    if (!dispatch_semaphore_wait(first, dispatch_time(DISPATCH_TIME_NOW, 200 * (long)NSEC_PER_MSEC))) {
+        printf("FAIL: %s ran a block before dispatch_activate\n", what); return 1;
+    }
     dispatch_activate(q);
     dispatch_activate(q);
-    if (!runs_within(q, 2000) || !ran) { printf("FAIL: %s ran no block after dispatch_activate\n", what); return 1; }
+    if (dispatch_semaphore_wait(first, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) || !runs_within(q, 2000)) {
+        printf("FAIL: %s ran no block after dispatch_activate\n", what); return 1;
+    }
     return 0;
 }
 
