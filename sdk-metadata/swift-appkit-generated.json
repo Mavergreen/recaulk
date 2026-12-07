@@ -5,8 +5,10 @@
     "appkit-button-v1",
     "appkit-color-v2",
     "appkit-color-v3",
+    "appkit-color-v4",
     "appkit-colorspace-v1",
     "appkit-control-v3",
+    "appkit-control-v4",
     "appkit-event-v3",
     "appkit-font-v1",
     "appkit-fontcollection-v1",
@@ -15,6 +17,7 @@
     "appkit-graphics-v2",
     "appkit-graphicscontext-v1",
     "appkit-graphicscontext-v2",
+    "appkit-graphicscontext-v3",
     "appkit-image-v1",
     "appkit-image-v2",
     "appkit-imageview-v1",
@@ -36,6 +39,7 @@
     "appkit-userinterfaceitemidentification-v1",
     "appkit-view-v4",
     "appkit-viewcontroller-v3",
-    "appkit-window-v5"
+    "appkit-window-v5",
+    "appkit-window-v6"
   ]
 }

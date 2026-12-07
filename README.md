@@ -940,7 +940,7 @@ at 10.14: nothing provides it on 10.9, so a caller checks `@available` first. `a
 answers both, and its SDK does not declare them. `appkit-tablecolumn-title-v1` declares `NSTableColumn`'s `title`
 (10.10), which `librecaulk-objc.a`'s AppKit root provides. `appkit-appearance-name-v2` is `appkit-appearance-name-v1`
 with `-[NSAppearance bestMatchFromAppearancesWithNames:]` at 10.14, which nothing provides on 10.9.
-`appkit-window-v5` (in the `swift-appkit` profile) declares `NSWindow`'s `titlebarAppearsTransparent` with no
+`appkit-window-v6` (in the `swift-appkit` profile) declares `NSWindow`'s `titlebarAppearsTransparent` with no
 availability, as `librecaulk-objc.a`'s AppKit root provides it.
 
 `foundation-filemanager-keys-v1` adds the 10.12 typedefs `NSFileAttributeKey` and `NSFileAttributeType`
@@ -1082,9 +1082,9 @@ so a Swift compile that uses AppKit selects this one profile. It covers the 33 A
   Only that one of NSApplication's later properties: the others would retype getters an `NSApplication` subclass
   overrides;
 - the class methods `librecaulk-objc.a`'s groups provide, with no availability: `NSColor`'s `labelColor` and
-  `linkColor` (`appkit-color-v3`, beside `secondaryLabelColor` at 10.10 and `unemphasizedSelectedTextColor` and
+  `linkColor` (`appkit-color-v4`, beside `secondaryLabelColor` at 10.10 and `unemphasizedSelectedTextColor` and
   `separatorColor` at 10.14, which nothing provides), `+[NSGraphicsContext graphicsContextWithCGContext:flipped:]`
-  (`appkit-graphicscontext-v2`) and, in swift-foundation too, `NSTimer`'s block timers (`foundation-timer-v2`).
+  (`appkit-graphicscontext-v3`) and, in swift-foundation too, `NSTimer`'s block timers (`foundation-timer-v3`).
 
 A property whose name is a C++ keyword (`NSImage`'s `template`) is declared as the 11.3 SDK declares it: Objective-C
 sees the property, Objective-C++ the accessor methods (`appkit-image-v2`), so a `.mm` that imports Cocoa compiles
