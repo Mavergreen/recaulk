@@ -1,0 +1,12 @@
+{
+  "schema": 2,
+  "legacy_providers": [
+    {"class": "NSView", "method_kind": "-", "selector": "accessibilityFrame", "activation_root": "__recaulk_objc_activate_view_accessibility"}
+  ],
+  "providers": [
+    {"class": "NSColor", "activation_root": "__recaulk_objc_activate_color",
+     "methods": [{"kind": "+", "selector": "labelColor"}, {"kind": "+", "selector": "secondaryLabelColor"}]},
+    {"classes": ["NSTimer"], "activation_root": "__recaulk_objc_activate_timer",
+     "methods": [{"kind": "+", "selector": "timerWithTimeInterval:repeats:block:"}]}
+  ]
+}
