@@ -40,5 +40,8 @@ cmp -s sdk-metadata/profiles.json "$T/share/sdk-metadata/profiles.json" || bad "
 stray="$(cd "$B/stage" && find . -mindepth 1 -not -path ./usr -not -path ./usr/local -not -path ./usr/local/mavergreen \
   -not -path ./usr/local/mavergreen/recaulk -not -path './usr/local/mavergreen/recaulk/*' | head -5)"
 [ -z "$stray" ] || bad "stage holds files outside usr/local/mavergreen/recaulk: $stray"
+# spec: build/build-tree.sh -- make's .recaulk-tree marker is its bookkeeping in OUT and WORK, never part of what ships
+marker="$(cd "$B/stage" && find . -name .recaulk-tree | head -5)"
+[ -z "$marker" ] || bad "stage ships make's .recaulk-tree marker: $marker"
 [ "$fail" = 0 ] && echo "artifacts OK"
 exit $fail

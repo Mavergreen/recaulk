@@ -34,6 +34,35 @@ refuse_unmarked() {
     exit 1
   done
 }
+# spec: tests/makefile-inputs.sh -- refuse_nondir NAME=DIR...: stops if a DIR exists and is not a directory, which the
+#       removals below would delete (a WORK) or fail on after removing other things
+refuse_nondir() {
+  for _rn_v in "$@"; do
+    _rn_d="${_rn_v#*=}"
+    { [ -e "$_rn_d" ] || [ -L "$_rn_d" ]; } && [ ! -d "$_rn_d" ] || continue
+    echo "build-tree: $_rn_v exists and is not a directory: refusing to remove it" >&2
+    exit 1
+  done
+}
+# platform: physical PATH: PATH with its longest existing prefix resolved (pwd -P), so a symlink or /tmp and
+#           /private/tmp cannot hide that two paths name one directory; the part that does not exist yet stays as given
+physical() {
+  _ph_p="$1"; _ph_s=""
+  while [ ! -d "$_ph_p" ]; do
+    _ph_s="/$(basename "$_ph_p")$_ph_s"
+    _ph_p="$(dirname "$_ph_p")"
+  done
+  printf '%s%s\n' "$(cd "$_ph_p" && pwd -P)" "$_ph_s"
+}
+# spec: tests/makefile-inputs.sh -- refuse_overlap: stops if OUT is WORK or inside it, since every build empties WORK
+#       and README "Building from a clone" says anything else in OUT stays; WORK inside OUT is allowed
+refuse_overlap() {
+  _ro_o="$(physical "$OUT")"; _ro_w="$(physical "$WORK")"
+  case "${_ro_o%/}/" in "${_ro_w%/}"/*)
+    echo "build-tree: OUT=$OUT is WORK=$WORK or inside it, and every build empties WORK: refusing" >&2
+    exit 1 ;;
+  esac
+}
 # spec: README.md "Building from a clone" -- out_paths: the paths a build writes in OUT, relative to it, which the
 #       next build and make clean remove; nothing else in OUT is make's. The copy into OUT below holds to this list.
 out_paths() {
@@ -50,7 +79,9 @@ rm_out_paths() {
   done
 }
 if [ "${1:-}" = --clean ]; then
+  refuse_nondir OUT="$OUT" WORK="$WORK"
   refuse_holder "$OUT" "$WORK"
+  refuse_overlap
   refuse_unmarked "$OUT" "$WORK"
   rm -rf "${WORK:?}"
   if [ -d "$OUT" ]; then
@@ -70,7 +101,9 @@ fi
 #           the release's REPRO_FLAGS name paths under it as written
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 case "$WORK" in /*) ;; *) WORK="$PWD/$WORK" ;; esac
+refuse_nondir OUT="$OUT" WORK="$WORK"
 refuse_holder "$OUT" "$WORK"
+refuse_overlap
 refuse_unmarked "$OUT" "$WORK"
 
 # platform: make passes its command-line variables to a sub-make through MAKEFLAGS, which would hand MacPorts'

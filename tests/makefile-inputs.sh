@@ -110,6 +110,41 @@ for target in all clean; do
   done
 done
 
+# spec: build/build-tree.sh -- an OUT or WORK that exists and is not a directory is refused, and kept: make would
+#       otherwise rm -rf a WORK file (refuse_unmarked passes anything that is not a directory)
+F="$D/a file"
+for target in all clean; do
+  for which in OUT WORK; do
+    rm -rf "$F" "$D/unused work" "$D/unused out"
+    echo mine > "$F"
+    if [ "$which" = OUT ]; then set -- OUT="$F" WORK="$D/unused work"; else set -- OUT="$D/unused out" WORK="$F"; fi
+    _f_rc=0
+    (unset MAVERICKS_ROOT; "$MAKE" -C "$C" "$@" "$target") > "$D/file.out" 2>&1 || _f_rc=$?
+    [ "$_f_rc" -ne 0 ] && grep -qxF -- "build-tree: $which=$F exists and is not a directory: refusing to remove it" "$D/file.out" \
+      || bad "make $target does not refuse a $which that is a file: $(cat "$D/file.out")"
+    [ "$(cat "$F" 2>/dev/null)" = mine ] || bad "make $target removed or changed a $which that is a file"
+    [ ! -e "$D/unused work" ] && [ ! -e "$D/unused out" ] || bad "make $target made OUT or WORK before refusing a file $which"
+  done
+done
+
+# spec: build/build-tree.sh -- OUT and WORK the same directory, or OUT inside WORK (also through a symlink), are
+#       refused before anything is removed: every build empties WORK, which would take files in OUT that README
+#       "Building from a clone" says stay. WORK inside OUT is OUT's own business and stays allowed.
+V="$D/overlap"
+rm -rf "$V"; mkdir -p "$V/work/out"
+: > "$V/work/.recaulk-tree"; : > "$V/work/out/.recaulk-tree"; echo mine > "$V/work/out/keep.txt"
+ln -s "$V/work" "$V/work link"
+for target in all clean; do
+  for pair in "$V/work|$V/work" "$V/work/out|$V/work" "$V/work link/out|$V/work" "$V/work/out|$V/work link"; do
+    o="${pair%%|*}"; w="${pair#*|}"
+    _o_rc=0
+    (unset MAVERICKS_ROOT; "$MAKE" -C "$C" OUT="$o" WORK="$w" "$target") > "$D/overlap.out" 2>&1 || _o_rc=$?
+    [ "$_o_rc" -ne 0 ] && grep -qxF -- "build-tree: OUT=$o is WORK=$w or inside it, and every build empties WORK: refusing" \
+      "$D/overlap.out" || bad "make $target does not refuse OUT=$o with WORK=$w: $(cat "$D/overlap.out")"
+    [ "$(cat "$V/work/out/keep.txt" 2>/dev/null)" = mine ] || bad "make $target with OUT=$o, WORK=$w removed a file in OUT"
+  done
+done
+
 # spec: build/build-tree.sh -- a make other than GNU make (pkgsrc's bmake) hands build-tree.sh empty variables; it says
 #       to run GNU make rather than which variable is unset
 for args in "" --clean; do

@@ -1138,8 +1138,9 @@ Makefile, and the build stops saying so.
 `libRecaulkSystem.dylib` and the stand-in `libRecaulkAppKit.dylib`), `out/include/recaulk`, `out/share` and
 `out/bin/recaulk-config`, laid out as the installed tree is, and its
 intermediate files in `obj/`. It writes nothing outside the clone. It marks each with a `.recaulk-tree` file, and
-refuses an `OUT` or `WORK` that holds the clone, or that is not empty and lacks the mark, since every build and
-`make clean` empty `WORK` and remove from `OUT` what a build writes there; anything else in `OUT` stays.
+refuses an `OUT` or `WORK` that holds the clone, that is not empty and lacks the mark, or that is a file, and an
+`OUT` that is `WORK` or inside it, since every build and `make clean` empty `WORK` and remove from `OUT` what a build
+writes there; anything else in `OUT` stays.
 
 `make test` and `make check` rebuild from scratch each time: every `make` builds again (`all` is phony) and empties `WORK` first.
 
