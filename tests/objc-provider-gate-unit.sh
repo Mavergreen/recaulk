@@ -61,10 +61,11 @@ for name, line, plain in [
         ("plain_other_attribute", "- (void)a __attribute__((unused));", True),
         ("not_plain_availability", "- (void)a __attribute__((availability(macosx,introduced=10.10)));", False),
         ("not_plain_api_available", "- (void)a API_AVAILABLE(macos(10.10));", False),
-        ("not_plain_api_deprecated", "- (void)a API_DEPRECATED(\"x\", macos(10.9, 10.12));", False),
-        ("not_plain_api_unavailable", "- (void)a API_UNAVAILABLE(ios);", False),
+        ("plain_api_deprecated", "- (void)a API_DEPRECATED(\"x\", macos(10.9, 10.12));", True),
+        ("plain_api_unavailable_ios", "- (void)a API_UNAVAILABLE(ios);", True),
+        ("not_plain_api_unavailable_macos", "- (void)a API_UNAVAILABLE(macos);", False),
         ("not_plain_ns_available", "- (void)a NS_AVAILABLE_MAC(10_10);", False),
-        ("not_plain_ns_deprecated", "- (void)a NS_DEPRECATED_MAC(10_6, 10_9);", False),
+        ("plain_ns_deprecated", "- (void)a NS_DEPRECATED_MAC(10_6, 10_9);", True),
         ("not_plain_ns_class_available", "- (void)a NS_CLASS_AVAILABLE(10_10, 8_0);", False)]:
     d = in_c(line)
     check(name, len(d) == 1 and d[0][6] is plain)
@@ -91,23 +92,75 @@ check("end_in_comment", sels(d) == ["a"])
 hdr = "@interface C : NSObject\n- (void)x;\n@end\n"
 d = loc(hdr, [add("- (void)x;\n", "- (void)x;\n/* a comment\n@end\n- (void)a;\n*/\n- (void)fresh;\n")], PROV)
 check("end_and_method_in_block_comment", sels(d) == ["fresh"])
-for name, mark in [
-        ("osx_available_starting", "__OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_NA)"),
-        ("osx_available_but_deprecated", "__OSX_AVAILABLE_BUT_DEPRECATED(__MAC_10_6, __MAC_10_9, __IPHONE_NA, __IPHONE_NA)"),
-        ("osx_available_general", "__OSX_AVAILABLE(10.10)"),
-        ("ios_available", "__IOS_AVAILABLE(8.0)"),
-        ("dunder_api_available", "__API_AVAILABLE(macos(10.10))"),
-        ("dunder_api_deprecated", "__API_DEPRECATED(\"x\", macos(10.6, 10.9))"),
-        ("available_mac_os_x_version", "AVAILABLE_MAC_OS_X_VERSION_10_10_AND_LATER"),
-        ("deprecated_attribute", "DEPRECATED_ATTRIBUTE"),
-        ("deprecated_in_mac_os_x_version", "DEPRECATED_IN_MAC_OS_X_VERSION_10_9_AND_LATER")]:
+for name, mark, marked in [
+        ("osx_available_starting", "__OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_NA)", True),
+        ("osx_available_but_deprecated", "__OSX_AVAILABLE_BUT_DEPRECATED(__MAC_10_6, __MAC_10_9, __IPHONE_NA, __IPHONE_NA)", False),
+        ("osx_available_general", "__OSX_AVAILABLE(10.10)", True),
+        ("ios_available", "__IOS_AVAILABLE(8.0)", False),
+        ("dunder_api_available", "__API_AVAILABLE(macos(10.10))", True),
+        ("dunder_api_deprecated", "__API_DEPRECATED(\"x\", macos(10.6, 10.9))", False),
+        ("available_mac_os_x_version", "AVAILABLE_MAC_OS_X_VERSION_10_10_AND_LATER", True),
+        ("deprecated_attribute", "DEPRECATED_ATTRIBUTE", False),
+        ("deprecated_in_mac_os_x_version", "DEPRECATED_IN_MAC_OS_X_VERSION_10_9_AND_LATER", False)]:
     d = in_c("- (void)a " + mark + ";")
-    check("not_plain_" + name, len(d) == 1 and d[0][6] is False)
+    check(("not_plain_" if marked else "plain_") + name, len(d) == 1 and d[0][6] is (not marked))
+
+# spec: the design's "Audit" -- "marked" has one definition, post109_marked: the locator's plain and the audit agree, so
+#       a provided declaration whose only marker is a 10.9-or-earlier availability, a deprecation, or another
+#       platform's availability is gated, not left plain-looking and unmarked
+for name, mark in [("ns_available_10_9", "NS_AVAILABLE_MAC(10_9)"),
+                   ("ns_deprecated_only", "NS_DEPRECATED_MAC(10_6, 10_9)"),
+                   ("deprecated_attribute_only", "DEPRECATED_ATTRIBUTE"),
+                   ("api_available_ios_only", "API_AVAILABLE(ios(8.0))")]:
+    d = in_c("- (void)a " + mark + ";")
+    gated_new = g.gate(IF, {"id": "t", "replacements": [add("@interface C : NSObject\n", "@interface C : NSObject\n- (void)a " + mark + ";\n")]}, PROV)
+    check("gated_" + name, len(d) == 1 and d[0][6] is True and "- (void)a " + mark + " __RECAULK_OBJC_GATE_t;" in gated_new["replacements"][0]["new"])
+
+# spec: the design's "Audit" -- every spelling clang treats as introduced after 10.9, or unavailable on macOS, is marked
+#       (a deprecation macro's first argument is the introduction); an introduction at 10.9 or earlier is not
+for name, mark, marked in [
+        ("ns_deprecated_mac_1010", "NS_DEPRECATED_MAC(10_10, 10_12)", True),
+        ("ns_deprecated_mac_1010_msg", "NS_DEPRECATED_MAC(10_10, 10_12, \"use b\")", True),
+        ("ns_deprecated_1010", "NS_DEPRECATED(10_10, 10_12, 2_0, 8_0)", True),
+        ("ns_class_deprecated_1010", "NS_CLASS_DEPRECATED(10_10, 10_12, 2_0, 8_0)", True),
+        ("ns_class_deprecated_mac_1010", "NS_CLASS_DEPRECATED_MAC(10_11, 10_12)", True),
+        ("ns_available_mac_na", "NS_AVAILABLE_MAC(NA)", True),
+        ("ns_deprecated_mac_na", "NS_DEPRECATED_MAC(NA, NA)", True),
+        ("ns_deprecated_na", "NS_DEPRECATED(NA, NA, 2_0, 8_0)", True),
+        ("ns_available_na", "NS_AVAILABLE(NA, 8_0)", True),
+        ("ns_class_available_na", "NS_CLASS_AVAILABLE(NA, 8_0)", True),
+        ("osx_available_1010", "__OSX_AVAILABLE(10.10)", True),
+        ("osx_available_mac_1010", "__OSX_AVAILABLE(__MAC_10_10)", True),
+        ("osx_unavailable", "__OSX_UNAVAILABLE", True),
+        ("api_available_macos_1010", "API_AVAILABLE(macos(10.10))", True),
+        ("dunder_api_unavailable_macos", "__API_UNAVAILABLE(macos)", True),
+        ("api_unavailable_macos", "API_UNAVAILABLE(macos)", True),
+        ("ns_unavailable", "NS_UNAVAILABLE", True),
+        ("ns_deprecated_mac_109", "NS_DEPRECATED_MAC(10_9, 10_12)", False),
+        ("ns_deprecated_mac_100", "NS_DEPRECATED_MAC(10_0, 10_9)", False),
+        ("ns_deprecated_109", "NS_DEPRECATED(10_9, 10_12, 2_0, 8_0)", False),
+        ("ns_class_deprecated_109", "NS_CLASS_DEPRECATED(10_9, 10_12, 2_0, 8_0)", False),
+        ("ns_available_mac_109", "NS_AVAILABLE_MAC(10_9)", False),
+        ("ns_available_109_ios", "NS_AVAILABLE(10_9, 7_0)", False),
+        ("osx_available_109", "__OSX_AVAILABLE(10.9)", False),
+        ("osx_available_mac_109", "__OSX_AVAILABLE(__MAC_10_9)", False),
+        ("api_available_macos_109", "API_AVAILABLE(macos(10.9))", False),
+        ("api_unavailable_ios", "API_UNAVAILABLE(ios)", False),
+        ("ns_deprecated_ios", "NS_DEPRECATED_IOS(2_0, 8_0)", False)]:
+    d = in_c("- (void)a " + mark + ";")
+    check(("spelling_marked_" if marked else "spelling_plain_") + name, len(d) == 1 and d[0][6] is (not marked))
+
+# a provided declaration inside an @interface marked at 10.10 or later is marked, as the audit counts it
+for name, head, marked in [("block_marker_alone_on_line", "NS_CLASS_AVAILABLE(10_10, 8_0)\n@interface C : NSObject\n", True),
+                           ("block_marker_on_interface_line", "@interface C : NSObject NS_CLASS_AVAILABLE(10_10, 8_0)\n", True),
+                           ("block_marker_109_is_not_marked", "NS_CLASS_AVAILABLE(10_9, 8_0)\n@interface C : NSObject\n", False),
+                           ("block_marker_unrelated_line_before", "- (void)q NS_AVAILABLE_MAC(10_10);\n@interface C : NSObject\n", False)]:
+    d = loc("@interface C : NSObject\n@end\n", [add("@interface C : NSObject\n", head + "- (void)a;\n")], PROV)
+    check(name, len(d) == 1 and d[0][6] is (not marked))
 
 for name, mark in [
         ("osx_available_starting", "__OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_NA)"),
         ("dunder_api_available", "__API_AVAILABLE(macos(10.10))"),
-        ("deprecated_attribute", "DEPRECATED_ATTRIBUTE"),
         ("available_mac_os_x_version", "AVAILABLE_MAC_OS_X_VERSION_10_10_AND_LATER")]:
     d = in_c("@property (readonly) int ro " + mark + ";")
     check("property_marker_" + name, len(d) == 1 and d[0][4] == "ro" and d[0][6] is False)

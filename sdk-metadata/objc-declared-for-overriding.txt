@@ -1,0 +1,28 @@
+# spec: the design's "Audit" -- CLASS<TAB>KIND<TAB>SELECTOR<TAB>REASON, one per line: a method or property a recipe
+#       declares, plainly, that the raw 10.9 SDK's class lacks, and that is declared for overriding or delegation:
+#       the app implements it, and 10.9's own classes never answer it, so a 10.9 app never sends it to the system's
+#       object (CLASS is the protocol's name for a protocol's method), with the 10.x release that sends it.
+# spec: anything a 10.9 app may send to 10.9's own class is never listed here: it is gated (provided),
+#       availability-marked in its recipe, or, when 10.9.5 already answers it, in objc-implemented-by-10.9.txt.
+
+NSAccessibilityElement	-	accessibilityFrame	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityElement	-	accessibilityParent	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityElement	-	isAccessibilityFocused	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityElement	-	accessibilityIdentifier	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityButton	-	accessibilityLabel	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityButton	-	accessibilityPerformPress	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilitySwitch	-	accessibilityValue	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilitySwitch	-	accessibilityPerformIncrement	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilitySwitch	-	accessibilityPerformDecrement	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityRadioButton	-	accessibilityValue	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityCheckBox	-	accessibilityValue	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityStaticText	-	accessibilityValue	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityStaticText	-	accessibilityAttributedStringForRange:	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityStaticText	-	accessibilityVisibleCharacterRange	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityNavigableStaticText	-	accessibilityStringForRange:	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityNavigableStaticText	-	accessibilityLineForIndex:	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityNavigableStaticText	-	accessibilityRangeForLine:	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSAccessibilityNavigableStaticText	-	accessibilityFrameForRange:	a 10.10 role protocol's method: the app's element implements it and 10.10's accessibility sends it; 10.9's asks through accessibilityAttributeValue: and no 10.9 class adopts the protocol
+NSControlTextEditingDelegate	-	controlTextDidBeginEditing:	a delegate method the app implements: 10.9's NSControl sends it to its delegate through the informal NSObject(NSControlSubclassNotifications) category, 10.10's through this protocol
+NSControlTextEditingDelegate	-	controlTextDidChange:	a delegate method the app implements: 10.9's NSControl sends it to its delegate through the informal NSObject(NSControlSubclassNotifications) category, 10.10's through this protocol
+NSControlTextEditingDelegate	-	controlTextDidEndEditing:	a delegate method the app implements: 10.9's NSControl sends it to its delegate through the informal NSObject(NSControlSubclassNotifications) category, 10.10's through this protocol

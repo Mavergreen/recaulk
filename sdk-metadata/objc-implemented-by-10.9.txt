@@ -1,0 +1,9 @@
+# spec: the design's "Audit" -- CLASS<TAB>KIND<TAB>SELECTOR<TAB>REASON, one per line: a method or property a recipe
+#       declares, plainly, that the raw 10.9 SDK's class lacks but 10.9.5's own class implements, so a plain call
+#       works on 10.9 (availability would make Swift demand #available for it). tests/objc-provider-audit.sh's
+#       runtime half fails on 10.9 for an entry whose class does not have the method there.
+NSAppearance	-	name	10.9.5 AppKit implements it (private before 10.10's SDK)
+NSMenuItem	-	identifier	10.9.5 AppKit implements it (private before 10.10's SDK)
+NSMenuItem	-	setIdentifier:	10.9.5 AppKit implements it (private before 10.10's SDK)
+NSProcessInfo	-	operatingSystemVersion	10.9.5 Foundation implements it (private before 10.10's SDK)
+NSProcessInfo	-	isOperatingSystemAtLeastVersion:	10.9.5 Foundation implements it (private before 10.10's SDK)
