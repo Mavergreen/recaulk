@@ -23,6 +23,10 @@ if compiling; then
 
   "$CC" $FLAGS -fno-objc-arc -c tests/c/objc_workspace_activation.m -o "$D/consumer.o"
   "$CC" $FLAGS -fno-objc-arc -flto -c tests/c/objc_workspace_activation.m -o "$D/consumer-lto.o"
+  # spec: README.md "How to use" -- the provider's names are private externals, so the rooted program reaches them by
+  #       reference (probe.o) and the others carry none (none.o)
+  "$CC" $FLAGS -c tests/c/objc_activation_probe.c -o "$D/probe.o"
+  "$CC" $FLAGS -c tests/c/objc_activation_none.c -o "$D/none.o"
   case "$(od -An -tx1 -N4 "$D/consumer-lto.o" | tr -d ' \n')" in
     4243c0de|dec0170b) ;;
     *) bad "the LTO consumer object is not bitcode, so the LTO link proves nothing" ;;
@@ -41,13 +45,19 @@ if compiling; then
       dead-strip) extra=-Wl,-dead_strip ;;
       lto) obj="$D/consumer-lto.o"; extra='-flto -Wl,-dead_strip' ;;
     esac
-    "$CC" $FLAGS $extra "$obj" "$A" -framework AppKit -framework Carbon -o "$(tbin "$mode-unrooted")"
-    "$CC" $FLAGS $extra "$obj" "$A" -Wl,-u,___recaulk_objc_activate -framework AppKit -framework Carbon \
+    "$CC" $FLAGS $extra "$obj" "$D/none.o" "$A" -framework AppKit -framework Carbon -o "$(tbin "$mode-unrooted")"
+    "$CC" $FLAGS $extra "$obj" "$D/probe.o" "$A" -Wl,-u,___recaulk_objc_activate -framework AppKit -framework Carbon \
       -o "$(tbin "$mode-rooted")"
-    strong_frameworks "$(tbin "$mode-rooted")" || bad "$mode-rooted does not strong-link AppKit and Carbon"
-    check_loads "$(tbin "$mode-unrooted")" "$(tbin "$mode-rooted")" || fail=1
+    "$CC" $FLAGS $extra "$obj" "$D/none.o" "$A" -Wl,-u,___recaulk_objc_activate -framework AppKit -framework Carbon \
+      -o "$(tbin "$mode-u-rooted")"
+    for _p in rooted u-rooted; do
+      strong_frameworks "$(tbin "$mode-$_p")" || bad "$mode-$_p does not strong-link AppKit and Carbon"
+    done
+    if "$NM" "$(tbin "$mode-unrooted")" | grep -q __recaulk_objc_activate; then bad "$mode-unrooted linked the provider"; fi
+    "$NM" "$(tbin "$mode-u-rooted")" | grep -q __recaulk_objc_activate || bad "$mode-u-rooted: -u alone did not link the provider"
+    check_loads "$(tbin "$mode-unrooted")" "$(tbin "$mode-rooted")" "$(tbin "$mode-u-rooted")" || fail=1
   done
-  "$CC" $FLAGS "$D/consumer.o" "$A" -Wl,-u,___recaulk_objc_activate -weak_framework AppKit -framework Carbon \
+  "$CC" $FLAGS "$D/consumer.o" "$D/none.o" "$A" -Wl,-u,___recaulk_objc_activate -weak_framework AppKit -framework Carbon \
     -o "$(tbin weak-owner)"
   if strong_frameworks "$(tbin weak-owner)"; then bad "a weak AppKit owner passed the strong-link check"; fi
 
@@ -73,6 +83,7 @@ runtime_half
 for mode in plain dead-strip lto; do
   "$(tbin "$mode-unrooted")" 0 || bad "$mode-unrooted: the provider activated without its root"
   "$(tbin "$mode-rooted")" 1 || bad "$mode-rooted: the rooted provider did not activate"
+  "$(tbin "$mode-u-rooted")" 2 || bad "$mode-u-rooted: the provider rooted by -u alone did not activate"
 done
 "$(tbin ordinary)" || bad "a C-only consumer of librecaulk-objc.a loaded AppKit"
 "$(tbin actual-c)" || bad "a librecaulk.a consumer loaded AppKit or failed getentropy"

@@ -13,10 +13,10 @@ ROOT=$MAVERICKS_ROOT
 [ "$#" = 4 ] || { sed -n 3,7p "$0" >&2; exit 2; }
 T=$1; W=$2; arch=$3; role=$4
 case "$T:$W" in /*:/*) ;; *) echo 'build-objc-tree: absolute stage/work paths required' >&2; exit 2 ;; esac
-: "${CC:?}" "${TARGET_FLAGS:?}" "${SDK?}" "${AR:?}" "${ARFLAGS:?}" "${NM:?}" "${LIPO:?}"
+: "${CC:?}" "${TARGET_FLAGS:?}" "${SDK?}" "${AR:?}" "${ARFLAGS:?}" "${NM:?}" "${NMEDIT:?}" "${LIPO:?}"
 : "${REPRO_FLAGS=}" "${OBJC_BRIDGE_FLAGS=}"
 RECAULK_TREE_BUILD=1
-export CC TARGET_FLAGS SDK LIPO NM RECAULK_TREE_BUILD
+export CC TARGET_FLAGS SDK LIPO NM NMEDIT RECAULK_TREE_BUILD
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH SDKROOT MACOSX_DEPLOYMENT_TARGET CCC_OVERRIDE_OPTIONS
 # platform: an empty SDK is the system's own headers on 10.9, which carry no SDKSettings.plist; the manifest
 #           records the system's version file in its place
@@ -47,6 +47,7 @@ recaulk_archive "$W/librecaulk-objc.a" "$W/objects/workspace.o" "$W/objects/work
   "$W/objects/locale.o" "$W/objects/string.o" "$W/objects/register-foundation.o" "$W/objects/timer.o" "$W/objects/color.o" \
   "$W/objects/graphics-context.o" "$W/objects/accessibility-common.o" "$W/objects/accessibility-view.o" \
   "$W/objects/accessibility-cell.o" "$W/objects/accessibility-bridge.o"
+recaulk_hide_internal "$W/librecaulk-objc.a"
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 (cd "$ROOT" && sha256 src/objc/workspace.m src/objc/workspace-events.m src/objc/workspace-recents.m \
   src/objc/voiceover.m src/objc/reduce-motion.m src/objc/control.m src/objc/window.m src/objc/tablecolumn.m src/objc/register.m src/objc/register-common.m src/objc/register-common.h src/objc/locale.m src/objc/string.m \

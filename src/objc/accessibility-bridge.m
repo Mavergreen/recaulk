@@ -22,7 +22,9 @@ void recaulk_accessibility_bridge(Class cls);
    self's chain, not of self's class, which for a subclass of a bridged class (or KVO's) would be the bridged class
    itself, and loop. */
 enum { BRIDGED_MAX = 256 };
-Class __recaulk_objc_axb_bridged[BRIDGED_MAX];
+/* platform: initialised, so it is never a common symbol (10.9's clang 6 makes a tentative one common), which 10.9's
+ * nmedit cannot make a private external (build/tree-lib.sh recaulk_hide_internal) */
+Class __recaulk_objc_axb_bridged[BRIDGED_MAX] = { Nil };
 
 static inline __attribute__((always_inline)) Class floorOf(NSObject *self) {
     for (Class c = object_getClass(self); c; c = class_getSuperclass(c))

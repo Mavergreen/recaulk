@@ -23,7 +23,7 @@ rm -rf "${B:?}/stage" "${W:?}"
 #       are sh words, so a path in one is single-quoted (ARX twice: MacPorts' Makefile hands it to sh again);
 #       build-tree.sh builds x86_64 in $W/x86_64, whose objc and stand-in work directories the prefix maps name
 "$MAKE" -C "$MAVERICKS_ROOT" OUT="$T" WORK="$W" CC="$CC" SDK="$SDK" AR="$AR" ARFLAGS="--format=darwin rcs" NM="$NM" \
-  LIPO="$LIPO" TARGET_FLAGS="$TARGET_FLAGS" LINK_FLAGS="-fuse-ld=lld --ld-path=$(recaulk_shq "$CL/bin/ld64.lld")" \
+  NMEDIT="$NMEDIT" LIPO="$LIPO" TARGET_FLAGS="$TARGET_FLAGS" LINK_FLAGS="-fuse-ld=lld --ld-path=$(recaulk_shq "$CL/bin/ld64.lld")" \
   MP_MAKEFLAGS="ARX=$(recaulk_shq "$(recaulk_shq "$AR")") BUILDSLIBFLAGS=--format=darwin\\ -qs" \
   REPRO_FLAGS="$(recaulk_repro_flags "$W/x86_64/objc-companion" "$W/x86_64/standins")" \
   OBJC_BRIDGE_FLAGS="-mllvm -enable-tail-merge=false -mllvm -sink-common-insts=false" 1>&2

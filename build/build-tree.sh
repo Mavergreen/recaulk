@@ -4,14 +4,14 @@
 #          make clean                 runs it with --clean, OUT and WORK in the environment: removes WORK, and from
 #                                     OUT only what a build writes there (out_paths)
 #          Builds Recaulk's library tree into OUT, its intermediate files in WORK/<arch>, with CC, SDK (empty: the
-#          system's), AR and ARFLAGS, NM, LIPO, TARGET_FLAGS, LINK_FLAGS, MP_MAKEFLAGS, REPRO_FLAGS,
+#          system's), AR and ARFLAGS, NM, NMEDIT, LIPO, TARGET_FLAGS, LINK_FLAGS, MP_MAKEFLAGS, REPRO_FLAGS,
 #          OBJC_BRIDGE_FLAGS and INSTALL_NAME. Needs no shipyard; build/build-lib.sh runs it through make, for the
 #          release, with clang22 and the pinned SDK.
 set -eu
 SELF="$(cd "$(dirname "$0")" && pwd)"
 # platform: a make other than GNU make (pkgsrc's bmake, first on a PATH) cannot expand the Makefile's $(call ...), so
 #           every variable arrives empty; say which make to run rather than which variable is unset
-if [ "${1:-}" = --clean ]; then _bt_need="OUT WORK"; else _bt_need="CC AR ARFLAGS NM LIPO MAKE OUT WORK INSTALL_NAME"; fi
+if [ "${1:-}" = --clean ]; then _bt_need="OUT WORK"; else _bt_need="CC AR ARFLAGS NM NMEDIT LIPO MAKE OUT WORK INSTALL_NAME"; fi
 for _bt_v in $_bt_need; do
   eval "_bt_val=\${$_bt_v:-}"
   [ -n "$_bt_val" ] || { echo 'build-tree: make handed over empty variables: run GNU make (on 10.9, /usr/bin/make)' >&2; exit 1; }
@@ -79,7 +79,7 @@ refuse_unmarked "$OUT" "$WORK"
 unset MAKEFLAGS MFLAGS MAKELEVEL MAKEOVERRIDES
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH SDKROOT MACOSX_DEPLOYMENT_TARGET CCC_OVERRIDE_OPTIONS
 RECAULK_TREE_BUILD=1
-export CC SDK AR ARFLAGS NM LIPO REPRO_FLAGS OBJC_BRIDGE_FLAGS RECAULK_TREE_BUILD
+export CC SDK AR ARFLAGS NM NMEDIT LIPO REPRO_FLAGS OBJC_BRIDGE_FLAGS RECAULK_TREE_BUILD
 
 # spec: tests/makefile-inputs.sh -- every build starts from an empty WORK, so no object of an earlier build (another CC, another
 #       SDK) reaches an archive; OUT loses only what this build writes there. Each gets MARK, so the next build and
@@ -270,6 +270,7 @@ while IFS= read -r sym; do
     || { echo "build-tree: build/image-local-backfills.txt lists $sym, which the forwarding layer does not carry" >&2; exit 1; }
 done < "$W/image-local-backfills"
 recaulk_archive "$T/lib/librecaulk.a" "$F/mp-static"/mp-*.o "$F/bf-static"/recaulk-*.o "$F/static"/fwd-*.o
+recaulk_hide_internal "$T/lib/librecaulk.a"
 
 . "$SELF/duplicates.sh"
 dups="$(duplicate_report "$W/librecaulk-dylib.a" "$W/librecaulk-overrides.a")"

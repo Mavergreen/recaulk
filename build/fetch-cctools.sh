@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: host-agnostic
-# usage: sh build/fetch-cctools.sh OUTDIR -- prints OUTDIR/cctools, holding bin/ld: Mavergreen cctools at
+# usage: sh build/fetch-cctools.sh OUTDIR -- prints OUTDIR/cctools, holding bin/ld and bin/nmedit: Mavergreen cctools at
 #        components/cctools/version, from its Linux archive on Linux and its pkg on a Mac (CCTOOLS_HOST=linux or mac
 #        overrides), each verified against the release's SHA256SUMS
 # spec: README.md "The kernel back-fill kext" -- cctools' ld64 writes MH_KEXT_BUNDLE on every host, so the kext
@@ -45,5 +45,7 @@ case "$host" in
   mac) sh "$SHIPYARD_SCRIPTS/fetch_product_pkg.sh" cctools "$ver" "$out/cctools" >&2 ;;
   *) echo "fetch-cctools: CCTOOLS_HOST is '$host', not linux or mac" >&2; exit 2 ;;
 esac
-[ -x "$out/cctools/bin/ld" ] || { echo "fetch-cctools: cctools $ver ($host) gave no bin/ld under $out/cctools" >&2; exit 1; }
+for t in ld nmedit; do
+  [ -x "$out/cctools/bin/$t" ] || { echo "fetch-cctools: cctools $ver ($host) gave no bin/$t under $out/cctools" >&2; exit 1; }
+done
 printf '%s\n' "$out/cctools"

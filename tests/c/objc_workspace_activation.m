@@ -1,7 +1,10 @@
-/* No direct references to provider symbols: -u must cause extraction itself. */
+/* No direct references to provider symbols: -u must cause extraction itself. The provider's names are private
+   externals (README.md "How to use"), so dlsym cannot reach them; recaulk_test_lookup does, from
+   objc_activation_probe.c, linked only into a rooted program (argv 1). Linked with objc_activation_none.c, a
+   program rooted by -u alone (argv 2) checks the activation through the runtime only. */
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
-#include <dlfcn.h>
+const void *recaulk_test_lookup(const char *name);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,13 +39,16 @@ static NSRunningApplication *existing(id self,SEL cmd,NSArray *u,NSURL *a,NSWork
 static void initialize(id self,SEL cmd) { initialized++; }
 int main(int argc,char **argv) {
     NSAutoreleasePool *pool=[NSAutoreleasePool new];
-    if (argc!=2) return 2; BOOL rooted=atoi(argv[1])!=0; int failures=0;
+    if (argc!=2) return 2; int how=atoi(argv[1]); BOOL rooted=how!=0; int failures=0;
     SEL sel=sel_registerName(selectorName); Class owner=objc_getClass("NSWorkspace");
     Method current=metadata(owner,sel); IMP after=current ? method_getImplementation(current) : NULL;
-    void (*activate)(void)=dlsym(RTLD_DEFAULT,"__recaulk_objc_activate");
-    IMP body=(IMP)dlsym(RTLD_DEFAULT,"__recaulk_objc_workspace_open_urls");
+    void (*activate)(void)=(void (*)(void))recaulk_test_lookup("__recaulk_objc_activate");
+    IMP body=(IMP)recaulk_test_lookup("__recaulk_objc_workspace_open_urls");
     if (!ownerBefore || (body && before==body)) failures++; /* reject a late/contaminated baseline */
-    if (!rooted) {
+    if (how==2) {
+        /* rooted by -u alone: no lookups, so the runtime shows it: the method is the provider's now */
+        if (activate || body || !current || (before && after==before)) failures++;
+    } else if (!rooted) {
         if (activate || body || before!=after || (current && strcmp(beforeTypes,method_getTypeEncoding(current)))) failures++;
     } else {
         if (!activate || !body || !current) failures++;
@@ -51,7 +57,7 @@ int main(int argc,char **argv) {
         if (before ? after!=before : after!=body) failures++;
         if (before && strcmp(beforeTypes,method_getTypeEncoding(current))) failures++;
         if (activate) { activate(); if (method_getImplementation(metadata(owner,sel))!=after) failures++; }
-        void (*registerClass)(Class)=dlsym(RTLD_DEFAULT,"__recaulk_objc_register_workspace_class");
+        void (*registerClass)(Class)=(void (*)(Class))recaulk_test_lookup("__recaulk_objc_register_workspace_class");
         if (!registerClass) failures++;
         else {
             Class parent=objc_allocateClassPair([NSObject class],"ActivationParent",0);
@@ -70,6 +76,6 @@ int main(int argc,char **argv) {
             if (installed!=body || method_getImplementation(metadata(missing,sel))!=installed) failures++;
         }
     }
-    printf("%s: %s archive; startup/native/inherited/ABI/repeat metadata checks (no app launch)\n",failures ? "FAIL":"PASS",rooted ? "rooted":"unrooted");
+    printf("%s: %s archive; startup/native/inherited/ABI/repeat metadata checks (no app launch)\n",failures ? "FAIL":"PASS",how==2 ? "-u-rooted" : rooted ? "rooted":"unrooted");
     [pool drain]; return failures ? 1:0;
 }

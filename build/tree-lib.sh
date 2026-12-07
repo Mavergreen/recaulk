@@ -57,3 +57,25 @@ recaulk_archive() {
   rm -f "$_ra_out"
   "$AR" $ARFLAGS "$_ra_out" "$@"
 }
+
+# spec: README.md "How to use" -- recaulk_hide_internal ARCHIVE makes every ___recaulk_ name ARCHIVE defines a private
+#       external: it still binds across the members one link loads, but leaves no consumer's dylib or program as an
+#       export (tests/internal-names-hidden.sh). NMEDIT is cctools' nmedit, which edits an archive in place;
+#       ZERO_AR_DATE keeps its member dates zero, as llvm-ar --format=darwin writes them
+recaulk_hide_internal() {
+  _hi_a="$1"
+  _hi_l="$_hi_a.internal-names"
+  # platform: nm heads each member's symbols with the archive's path, and one holding a space would pass NF >= 3,
+  #           so it reads the archive from the archive's own directory
+  (cd "$(dirname "$_hi_a")" && "$NM" -gU "$(basename "$_hi_a")") \
+    | awk 'NF >= 3 && $NF ~ /^___recaulk_/ { print $NF }' | LC_ALL=C sort -u > "$_hi_l"
+  if [ -s "$_hi_l" ]; then
+    ZERO_AR_DATE=1 "$NMEDIT" -p -R "$_hi_l" "$_hi_a" \
+      || { echo "recaulk_hide_internal: $NMEDIT could not hide $_hi_a's ___recaulk_ names" >&2; rm -f "$_hi_l"; exit 1; }
+  fi
+  rm -f "$_hi_l"
+  _hi_left="$( (cd "$(dirname "$_hi_a")" && "$NM" -m "$(basename "$_hi_a")") \
+    | awk '/ external ___recaulk_/ && !/private external/ && !/non-external/ && !/\(undefined\)/ { print $NF }' \
+    | LC_ALL=C sort -u | tr '\n' ' ')"
+  [ -z "$_hi_left" ] || { echo "recaulk_hide_internal: $_hi_a still exports $_hi_left" >&2; exit 1; }
+}

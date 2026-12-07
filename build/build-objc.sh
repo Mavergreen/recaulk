@@ -34,7 +34,7 @@ if [ -n "$build" ]; then
   TARGET_FLAGS="--no-default-config --target=$arch-apple-macos$floor -mmacosx-version-min=$floor -arch $arch"
   REPRO_FLAGS="$(recaulk_repro_flags "$W")"
   OBJC_BRIDGE_FLAGS="-mllvm -enable-tail-merge=false -mllvm -sink-common-insts=false"
-  export CC TARGET_FLAGS SDK AR ARFLAGS NM LIPO REPRO_FLAGS OBJC_BRIDGE_FLAGS
+  export CC TARGET_FLAGS SDK AR ARFLAGS NM NMEDIT LIPO REPRO_FLAGS OBJC_BRIDGE_FLAGS
   sh "$SELF/build-objc-tree.sh" "$T" "$W" "$arch" "$role"
 fi
 rm -f "$W/objc-source.receipt"

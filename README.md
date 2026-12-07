@@ -1148,6 +1148,7 @@ The variables, each settable on the command line (`make CC=/path/to/clang SDK=/p
 | `AR` | `ar` | the archiver |
 | `ARFLAGS` | `rcs` | its flags |
 | `NM` | `nm` | the symbol lister |
+| `NMEDIT` | `nmedit` | cctools' symbol editor, which hides Recaulk's internal names in its archives |
 | `ARCHS` | `x86_64` | the architectures; only x86_64 is built so far ([#36](https://github.com/Mavergreen/recaulk/issues/36)) |
 | `TARGET_FLAGS` | `-mmacosx-version-min=10.9` | target selection; each arch adds its `-arch` |
 | `LIPO` | `lipo` | joins the arches |

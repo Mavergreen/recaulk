@@ -10,6 +10,8 @@ SDK =
 AR = ar
 ARFLAGS = rcs
 NM = nm
+# spec: build/tree-lib.sh recaulk_hide_internal -- cctools' nmedit (10.9's command-line tools have it)
+NMEDIT = nmedit
 ARCHS = x86_64
 TARGET_FLAGS = -mmacosx-version-min=10.9
 LIPO = lipo
@@ -25,7 +27,7 @@ INSTALL_NAME = @rpath/libRecaulkSystem.dylib
 #           naming MAKE through this variable, not in the recipe itself, keeps `make -n` from running the recipe
 shq = '$(subst ','\'',$(1))'
 TREE_ENV = CC=$(call shq,$(CC)) SDK=$(call shq,$(SDK)) AR=$(call shq,$(AR)) ARFLAGS=$(call shq,$(ARFLAGS)) \
-  NM=$(call shq,$(NM)) ARCHS=$(call shq,$(ARCHS)) TARGET_FLAGS=$(call shq,$(TARGET_FLAGS)) \
+  NM=$(call shq,$(NM)) NMEDIT=$(call shq,$(NMEDIT)) ARCHS=$(call shq,$(ARCHS)) TARGET_FLAGS=$(call shq,$(TARGET_FLAGS)) \
   LIPO=$(call shq,$(LIPO)) LINK_FLAGS=$(call shq,$(LINK_FLAGS)) MP_MAKEFLAGS=$(call shq,$(MP_MAKEFLAGS)) \
   REPRO_FLAGS=$(call shq,$(REPRO_FLAGS)) OBJC_BRIDGE_FLAGS=$(call shq,$(OBJC_BRIDGE_FLAGS)) \
   OUT=$(call shq,$(OUT)) WORK=$(call shq,$(WORK)) INSTALL_NAME=$(call shq,$(INSTALL_NAME)) MAKE=$(call shq,$(MAKE))
