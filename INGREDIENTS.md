@@ -29,6 +29,10 @@ clang22 builds Recaulk on every host, so the Linux build and a native build on 1
 - upstream: UPSTREAM_VERSION
 - macports-legacy-support: components/macports-legacy-support/version
 
+## Trust
+
+- trust: none: shims SecTrust for callers and decides nothing
+
 ## Conformance deviations
 
 - scheme: Recaulk is its own upstream (no one else's release to repackage), so it versions itself by date as YYYYMMDD.N with no -mavericks.N axis
