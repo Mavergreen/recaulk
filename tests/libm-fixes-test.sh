@@ -31,7 +31,23 @@ if compiling; then
     || { echo "FAIL: __recaulk_fma_hardware calls _fma, which is Recaulk's fma itself:"; printf '%s\n' "$hw"; exit 1; }
   cc -DRECAULK_FMA_PATHS tests/c/libm_fixes.c "$T/lib/librecaulk.a" -o "$(tbin static)"
   cc tests/c/libm_fixes.c -L"$T/lib" -lRecaulkSystem $DYLIB_RPATH -o "$(tbin dylib)"
-  check_loads "$(tbin static)" "$(tbin dylib)"
+  # spec: README.md "Floating point" -- RECAULK_NO_CPU_DISPATCH: built against Recaulk's headers with it, a program
+  #       links fma's software path alone and carries no CPU dispatch, no cpuid, xgetbv or FMA instruction; run, it
+  #       gets the same correctly rounded results, the cancellations' signs in every rounding mode among them
+  cc -isystem "$T/include/recaulk" -DRECAULK_NO_CPU_DISPATCH tests/c/libm_fixes.c "$T/lib/librecaulk.a" -o "$(tbin nodispatch)"
+  check_loads "$(tbin static)" "$(tbin dylib)" "$(tbin nodispatch)"
+  "$NM" "$(tbin nodispatch)" | awk '{ print $NF }' > "$(tbin nodispatch.nm)"
+  grep -qx ___recaulk_fma_software "$(tbin nodispatch.nm)" \
+    || { echo "FAIL: the RECAULK_NO_CPU_DISPATCH program does not carry fma's software path"; exit 1; }
+  for s in ___recaulk_fma ___recaulk_fma_hardware ___recaulk_fma_has_hardware _fma; do
+    ! grep -qx "$s" "$(tbin nodispatch.nm)" \
+      || { echo "FAIL: the RECAULK_NO_CPU_DISPATCH program carries $s, fma's dispatch"; exit 1; }
+  done
+  dispatch_insns() { "$OTOOL" -tV "$1" | grep -E '[[:space:]](cpuid|xgetbv|vfmadd[0-9a-z]*)([[:space:]]|$)' || :; }
+  [ -n "$(dispatch_insns "$(tbin static)")" ] \
+    || { echo "FAIL: control: no cpuid, xgetbv or FMA instruction found in the default program, so the check proves nothing"; exit 1; }
+  found="$(dispatch_insns "$(tbin nodispatch)")"
+  [ -z "$found" ] || { echo "FAIL: the RECAULK_NO_CPU_DISPATCH program carries CPU dispatch:"; printf '%s\n' "$found"; exit 1; }
   for s in _fma _fmal _truncl; do
     "$NM" -u "$(tbin static)" | grep -qxF "$s" \
       && { echo "FAIL: the librecaulk.a program imports $s from libSystem instead of carrying Recaulk's"; exit 1; }
@@ -46,6 +62,7 @@ fi
 runtime_half
 fail=0
 "$(tbin static)" || { echo "FAIL: the librecaulk.a program exited $?"; fail=1; }
+"$(tbin nodispatch)" || { echo "FAIL: the RECAULK_NO_CPU_DISPATCH program exited $?"; fail=1; }
 # platform: SIP strips DYLD_* from protected binaries such as /bin/sh, so it is set where the program is exec'd
 DYLD_LIBRARY_PATH="$T/lib" "$(tbin dylib)" || { echo "FAIL: the libRecaulkSystem.dylib program exited $?"; fail=1; }
 [ "$fail" = 0 ] && echo "libm-fixes OK"

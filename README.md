@@ -70,11 +70,20 @@ program calling the function links it anyway. The flag-free way with either link
 archive (`-Wl,-force_load,/usr/local/mavergreen/recaulk/lib/librecaulk.a`), which gets everything any member needs.
 `tests/system-linker.sh` links and runs both ways with 10.9's linker.
 
+Recaulk's internal names, every one that starts `___recaulk_`, are private externals in `librecaulk.a` and
+`librecaulk-objc.a`. They bind across the members a link loads, but no dylib or program built from the archives
+exports them. `tests/internal-names-hidden.sh` fails if one ever becomes visible again. So every image compiled
+against Recaulk's headers must link Recaulk itself, plugins and extension modules included: a header can name a
+function by its `___recaulk_` name (`<math.h>` makes `fma` `___recaulk_fma`). An image that links neither
+`librecaulk.a` nor `libRecaulkSystem.dylib` stops at load time on 10.9 with "Symbol not found: ___recaulk_fma".
+That holds even with `-undefined dynamic_lookup`, because no host program exports the name. clang22 links Recaulk
+into every image it links. A build that links some images by other means, such as CPython's extension modules
+linked without `LIBS`, has to add `librecaulk.a` there.
+
 (When you're building a dylib, also pass
 `-Wl,-unexported_symbols_list,/usr/local/mavergreen/recaulk/share/recaulk/unexported-symbols.txt`. It names
-every global `librecaulk.a` defines, the `___recaulk_` internals and the back-fills alike, so your dylib doesn't
-export `clock_gettime` or `aligned_alloc` to its own clients. It also hides a function of your own by one of
-those names.)
+every global `librecaulk.a` defines, the back-fills among them, so your dylib doesn't export `clock_gettime` or
+`aligned_alloc` to its own clients. It also hides a function of your own by one of those names.)
 
 If you link only some members of `librecaulk.a`, refusing ones that define names 10.9 already exports, allow
 the pairs `/usr/local/mavergreen/recaulk/share/recaulk/image-local-shadows.txt` lists (`<member> <symbol>
@@ -509,7 +518,8 @@ costs one `fstat`. This applies on every macOS: macOS 11's `accept` has the same
 
 No header renames `close` or `dup2` (a macro would rename C++'s `stream.close()` too), so a program reaches
 Recaulk's by link order: `librecaulk.a` ahead of libSystem, as clang22 links. `tests/socket-close-race.sh`
-holds both products to this.
+holds both products to this. So nearly every program clang22 links carries this fix, since nearly every
+program calls `close`. The same is true of MacPorts' `sysconf`.
 
 ## Floating point
 
@@ -527,6 +537,12 @@ instruction, one correct rounding by definition, wherever the CPU has it and the
 it needs; elsewhere, 10.9's own Macs among them, it computes in software. `fmal` and `truncl` compute in
 software everywhere. `fma` and `fmal` raise inexact, underflow (a tiny result, judged after rounding, as
 x86 does), overflow and invalid as IEEE 754 does; `truncl` raises nothing.
+
+`fma`'s choice between the two is the only CPU dispatch in Recaulk: a `cpuid` and `xgetbv` probe and one FMA
+instruction. A program that must contain none of those, such as an emulator that patches the instructions it
+finds, can compile with `-DRECAULK_NO_CPU_DISPATCH`. Then `<math.h>` names `fma`'s software path directly, and
+the program links only that path, correctly rounded and on any CPU, never the probe or the instruction.
+`tests/libm-fixes-test.sh` checks that such a program carries none of them and gets every result right.
 
 ## Compiler builtins
 

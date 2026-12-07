@@ -1,0 +1,1 @@
+Building with -DRECAULK_NO_CPU_DISPATCH gives fma its correctly rounded software path alone, with no CPU-feature probe and no FMA instruction, for programs such as emulators that must contain neither.

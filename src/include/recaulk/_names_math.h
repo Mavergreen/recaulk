@@ -7,7 +7,13 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* spec: README.md "Floating point" -- RECAULK_NO_CPU_DISPATCH names fma's software path directly, so the program
+   links no cpuid, xgetbv or FMA instruction; fma is correctly rounded either way */
+#ifdef RECAULK_NO_CPU_DISPATCH
+double fma(double, double, double) __asm("___recaulk_fma_software");
+#else
 double fma(double, double, double) __asm("___recaulk_fma");
+#endif
 long double fmal(long double, long double, long double) __asm("___recaulk_fmal");
 long double truncl(long double) __asm("___recaulk_truncl");
 #ifdef __cplusplus
