@@ -19,7 +19,7 @@ ls -a > "$D/after"
 cmp -s "$D/before" "$D/after" || bad "make -n wrote into the checkout: $(diff "$D/before" "$D/after" | grep '^>' | tr '\n' ' ')"
 line="$(grep 'sh build/build-tree.sh' "$D/n.out" || :)"
 [ -n "$line" ] || bad "make -n prints no build-tree.sh run: $(cat "$D/n.out")"
-for kv in "CC='clang'" "SDK=''" "AR='ar'" "ARFLAGS='rcs'" "NM='nm'" "ARCHS='x86_64'" \
+for kv in "CC='clang'" "SDK=''" "AR='ar'" "ARFLAGS='rcs'" "NM='nm'" "NMEDIT='nmedit'" "ARCHS='x86_64'" \
     "TARGET_FLAGS='-mmacosx-version-min=10.9'" "LIPO='lipo'" "LINK_FLAGS=''" "MP_MAKEFLAGS=''" "REPRO_FLAGS=''" \
     "OBJC_BRIDGE_FLAGS=''" "OUT='out'" "WORK='obj'" "INSTALL_NAME='@rpath/libRecaulkSystem.dylib'"; do
   case " $line " in *" $kv "*) ;; *) bad "make -n's build-tree.sh run does not carry $kv: $line" ;; esac
@@ -114,13 +114,13 @@ done
 #       to run GNU make rather than which variable is unset
 for args in "" --clean; do
   _e_rc=0
-  env CC= AR= ARFLAGS= NM= LIPO= MAKE= OUT= WORK= INSTALL_NAME= sh "$C/build/build-tree.sh" $args > "$D/empty.out" 2>&1 || _e_rc=$?
+  env CC= AR= ARFLAGS= NM= NMEDIT= LIPO= MAKE= OUT= WORK= INSTALL_NAME= sh "$C/build/build-tree.sh" $args > "$D/empty.out" 2>&1 || _e_rc=$?
   [ "$_e_rc" -ne 0 ] && grep -qxF 'build-tree: make handed over empty variables: run GNU make (on 10.9, /usr/bin/make)' "$D/empty.out" \
     || bad "build-tree.sh $args with empty variables does not say to run GNU make: $(cat "$D/empty.out")"
 done
 
 # spec: build/build-tree.sh -- the release's toolchain, as build/build-lib.sh passes it, into an OUT and a WORK holding a space
-set -- SDK="$SDK" AR="$AR" ARFLAGS="--format=darwin rcs" NM="$NM" LIPO="$LIPO" TARGET_FLAGS="$TARGET_FLAGS" \
+set -- SDK="$SDK" AR="$AR" ARFLAGS="--format=darwin rcs" NM="$NM" NMEDIT="$NMEDIT" LIPO="$LIPO" TARGET_FLAGS="$TARGET_FLAGS" \
   LINK_FLAGS="-fuse-ld=lld --ld-path=$(recaulk_shq "$CL/bin/ld64.lld")" \
   MP_MAKEFLAGS="ARX=$(recaulk_shq "$(recaulk_shq "$AR")") BUILDSLIBFLAGS=--format=darwin\\ -qs" \
   OUT="$D/out dir" WORK="$D/work dir"
