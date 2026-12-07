@@ -15,18 +15,18 @@ compiling || { echo "recaulk-config: copies, links and runs in one place, which 
 D="$(mktemp -d "${TMPDIR:-/tmp}/recaulk-config.XXXXXX")"
 D="$(cd "$D" && pwd -P)"
 trap 'rm -rf "${D:?}"' EXIT
-mkdir -p "$D/un packed" "$D/link bin" "$D/other bin"
-cp -R "$T" "$D/un packed/recaulk"
-P="$(cd "$D/un packed/recaulk" && pwd -P)"
+mkdir -p "$D/un,packed copy" "$D/link bin" "$D/other bin"
+cp -R "$T" "$D/un,packed copy/recaulk"
+P="$(cd "$D/un,packed copy/recaulk" && pwd -P)"
 # spec: README.md "How to use" -- the mavergreen helper links a product's bin/ entries into /usr/local/mavergreen/bin:
 #       an absolute link, a relative one, and a link to a link all lead back to the copy
 ln -s "$P/bin/recaulk-config" "$D/link bin/recaulk-config"
-ln -s "../un packed/recaulk/bin/recaulk-config" "$D/link bin/relative"
+ln -s "../un,packed copy/recaulk/bin/recaulk-config" "$D/link bin/relative"
 ln -s "../link bin/relative" "$D/other bin/chained"
 # platform: a relative link read through a directory that is itself a link (a bin/ kept on another volume, or in a
 #           link farm) climbs from where that directory really is, which a textual bin/.. would not find
 mkdir -p "$D/farm/real bin"
-ln -s "../../un packed/recaulk/bin/recaulk-config" "$D/farm/real bin/recaulk-config"
+ln -s "../../un,packed copy/recaulk/bin/recaulk-config" "$D/farm/real bin/recaulk-config"
 ln -s "farm/real bin" "$D/linked dir"
 L="$D/link bin/recaulk-config"
 
@@ -40,14 +40,28 @@ got="$(cd "$P/bin" && sh recaulk-config --prefix)" || fail "sh recaulk-config --
 [ "$got" = "$P" ] || fail "sh recaulk-config from bin/ printed '$got', not '$P'"
 
 cflags="$("$L" --cflags)"; libs="$("$L" --libs)"; dylibs="$("$L" --dylib-libs)"
-# spec: README.md "How to use" -- a path holding a space is single-quoted, so the flags are shell words for eval
+# spec: README.md "How to use" -- a path holding a space is single-quoted, so the flags are shell words for eval; the
+#       rpath goes to the linker through -Xlinker, since -Wl, would split a path at its comma
 [ "$cflags" = "-isystem '$P/include/recaulk'" ] || fail "--cflags printed '$cflags'"
 [ "$libs" = "'$P/lib/librecaulk.a' -framework CoreFoundation -lobjc -lc++abi" ] || fail "--libs printed '$libs'"
-[ "$dylibs" = "'-L$P/lib' -lRecaulkSystem '-Wl,-rpath,$P/lib'" ] || fail "--dylib-libs printed '$dylibs'"
+[ "$dylibs" = "'-L$P/lib' -lRecaulkSystem -Xlinker -rpath -Xlinker '$P/lib'" ] || fail "--dylib-libs printed '$dylibs'"
 
 v="$("$L" --version)" || fail "--version exited non-zero"
 [ -n "$v" ] && [ "$v" = "$(cat "$P/share/recaulk/version")" ] \
   || fail "--version printed '$v', not share/recaulk/version's '$(cat "$P/share/recaulk/version" 2>/dev/null)'"
+# spec: README.md "How to use" -- share/recaulk/version holds one line, the version; a file that is empty or holds
+#       more than one line is not one this tree's build wrote, and --version says so rather than print it
+cp "$P/share/recaulk/version" "$D/version.kept"
+for bad_v in '' 'two
+lines'; do
+  printf '%s' "$bad_v" > "$P/share/recaulk/version"
+  rc=0; "$L" --version > "$D/v.out" 2> "$D/v.err" || rc=$?
+  [ "$rc" = 1 ] && [ ! -s "$D/v.out" ] && grep -q 'is not one line' "$D/v.err" \
+    || fail "--version with a version file of '$bad_v' exited $rc and printed '$(cat "$D/v.out" "$D/v.err")'"
+done
+printf 'no-newline' > "$P/share/recaulk/version"
+[ "$("$L" --version)" = no-newline ] || fail "--version of a one-line file with no newline printed '$("$L" --version)'"
+cp "$D/version.kept" "$P/share/recaulk/version"
 for args in "" --bogus "--prefix --cflags"; do
   rc=0
   # shellcheck disable=SC2086

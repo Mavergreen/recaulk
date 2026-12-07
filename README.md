@@ -24,8 +24,8 @@ one line; for the pkg's tree:
 | `--prefix` | `/usr/local/mavergreen/recaulk`, the tree's absolute path, symbolic links resolved |
 | `--cflags` | `-isystem /usr/local/mavergreen/recaulk/include/recaulk` |
 | `--libs` | `/usr/local/mavergreen/recaulk/lib/librecaulk.a -framework CoreFoundation -lobjc -lc++abi` |
-| `--dylib-libs` | `-L/usr/local/mavergreen/recaulk/lib -lRecaulkSystem -Wl,-rpath,/usr/local/mavergreen/recaulk/lib` |
-| `--version` | the Recaulk release the tree is (`unknown` for a `make` in a clone) |
+| `--dylib-libs` | `-L/usr/local/mavergreen/recaulk/lib -lRecaulkSystem -Xlinker -rpath -Xlinker /usr/local/mavergreen/recaulk/lib` (`-Xlinker`, so a path holding a comma stays whole) |
+| `--version` | the Recaulk release the tree is (`unknown` for a `make` in a clone); it exits 1 if `share/recaulk/version` is not one line |
 
 Given source code:
 

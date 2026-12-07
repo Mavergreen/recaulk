@@ -51,8 +51,15 @@ case "$1" in
   # spec: README.md "How to use" -- 10.9's ld64-241 needs the frameworks and libraries a member names; lld adds them itself
   --libs) printf '%s\n' "$(q "$prefix/lib/librecaulk.a") -framework CoreFoundation -lobjc -lc++abi" ;;
   # spec: README.md "How to use" -- libRecaulkSystem.dylib is @rpath/libRecaulkSystem.dylib, found by this rpath
-  --dylib-libs) printf '%s\n' "$(q "-L$prefix/lib") -lRecaulkSystem $(q "-Wl,-rpath,$prefix/lib")" ;;
+  # platform: the rpath goes through -Xlinker, one argument each: -Wl, splits its argument at every comma, a path's too
+  --dylib-libs) printf '%s\n' "$(q "-L$prefix/lib") -lRecaulkSystem -Xlinker -rpath -Xlinker $(q "$prefix/lib")" ;;
+  # spec: README.md "How to use" -- share/recaulk/version is one line, the version; anything else is not a file this
+  #       tree's build wrote, and is refused rather than printed
   --version)
-    [ -f "$prefix/share/recaulk/version" ] || { echo "recaulk-config: $prefix has no share/recaulk/version" >&2; exit 1; }
-    cat "$prefix/share/recaulk/version" ;;
+    vf="$prefix/share/recaulk/version"
+    [ -f "$vf" ] || { echo "recaulk-config: $prefix has no share/recaulk/version" >&2; exit 1; }
+    v="$(cat "$vf")"
+    case "$v" in ''|*'
+'*) echo "recaulk-config: $vf is not one line" >&2; exit 1 ;; esac
+    printf '%s\n' "$v" ;;
 esac

@@ -69,6 +69,7 @@ tests/preadv-pwritev-test.sh
 tests/pselect-choice-race-test.sh
 tests/pselect-signal-test.sh
 tests/pthread-main-stacksize-test.sh
+tests/recaulk-config-tree-test.sh
 tests/recaulk-config.sh
 tests/security-signatures.sh
 tests/security-trust.sh
