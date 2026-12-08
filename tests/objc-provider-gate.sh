@@ -7,7 +7,8 @@
 #       RECAULK_SDK_METADATA names another sdk-metadata directory (the pre-gate data, to see this test fail).
 set -eu
 cd "$(dirname "$0")/.."
-. build/msc.sh
+# platform: the run half (RECAULK_TEST_PHASE=run, the CI guest) has no shipyard and needs none; only compiling does
+[ "${RECAULK_TEST_PHASE:-}" = run ] || . build/msc.sh
 . tests/helpers/built.sh
 A="$T/lib/librecaulk-objc.a"
 fail=0

@@ -9,7 +9,8 @@
 #       and on 10.9 every objc-implemented-by-10.9.txt entry's class has the method, without librecaulk-objc.a.
 set -eu
 cd "$(dirname "$0")/.."
-. build/msc.sh
+# platform: the run half (RECAULK_TEST_PHASE=run, the CI guest) has no shipyard and needs none; only compiling does
+[ "${RECAULK_TEST_PHASE:-}" = run ] || . build/msc.sh
 . tests/helpers/built.sh
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
