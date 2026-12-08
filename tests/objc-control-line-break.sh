@@ -9,8 +9,9 @@ cd "$(dirname "$0")/.."
 A="$T/lib/librecaulk-objc.a"
 if compiling; then
   [ -f "$A" ] || { echo "FAIL: the stage has no lib/librecaulk-objc.a"; exit 1; }
+  "$NM" -g "$A" > "$(tbin objc.nm)" || { echo "FAIL: $NM -g could not read librecaulk-objc.a"; exit 1; }
   for sym in ___recaulk_objc_control_line_break_mode ___recaulk_objc_control_set_line_break_mode; do
-    nm -g "$A" 2>/dev/null | grep -q " T $sym\$" || { echo "FAIL: librecaulk-objc.a does not define $sym"; exit 1; }
+    grep -q " T $sym\$" "$(tbin objc.nm)" || { echo "FAIL: librecaulk-objc.a does not define $sym"; exit 1; }
   done
   "$CC" $FLAGS -fno-objc-arc -Wall -Werror -c tests/c/objc_control_line_break.m -o "$(tbin line-break.o)"
   "$CC" $FLAGS "$(tbin line-break.o)" "$A" -framework AppKit -framework Carbon -o "$(tbin unrooted)"
