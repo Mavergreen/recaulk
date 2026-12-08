@@ -25,6 +25,15 @@
 - (NSRange)accessibilitySelectedTextRange;
 - (NSRect)accessibilityFrame;
 @end
+@interface NSViewController (RecaulkGroupConsumer)
+- (void)viewDidLoad;
+- (void)viewWillAppear;
+- (void)viewDidAppear;
+- (void)viewWillDisappear;
+- (void)viewDidDisappear;
+- (void)viewWillLayout;
+- (void)viewDidLayout;
+@end
 @interface NSCell (RecaulkGroupConsumer)
 - (void)setAccessibilityLabel:(NSString *)label;
 - (NSString *)accessibilityLabel;
@@ -68,6 +77,14 @@ int main(int argc, char **argv) {
 		[view setAccessibilitySelectedTextRange:NSMakeRange(0, 0)];
 		(void)[view accessibilitySelectedTextRange];
 		(void)[view accessibilityFrame];
+		NSViewController *vc = [[NSSpellChecker sharedSpellChecker] substitutionsPanelAccessoryViewController];
+		[vc viewDidLoad];
+		[vc viewWillAppear];
+		[vc viewDidAppear];
+		[vc viewWillDisappear];
+		[vc viewDidDisappear];
+		[vc viewWillLayout];
+		[vc viewDidLayout];
 		[cell setAccessibilityLabel:@"x"];
 		(void)[cell accessibilityLabel];
 		[cell setAccessibilityRole:@"x"];

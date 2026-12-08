@@ -258,6 +258,60 @@
       ]
     },
     {
+      "provider_id": "recaulk.nsviewcontroller.lifecycle.v1",
+      "class": "NSViewController",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_viewcontroller",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "viewDidLoad",
+          "encoding": "v16@0:8",
+          "implementation_symbol": "__recaulk_objc_viewcontroller_did_load"
+        },
+        {
+          "kind": "-",
+          "selector": "viewWillAppear",
+          "encoding": "v16@0:8",
+          "implementation_symbol": "__recaulk_objc_viewcontroller_will_appear"
+        },
+        {
+          "kind": "-",
+          "selector": "viewDidAppear",
+          "encoding": "v16@0:8",
+          "implementation_symbol": "__recaulk_objc_viewcontroller_did_appear"
+        },
+        {
+          "kind": "-",
+          "selector": "viewWillDisappear",
+          "encoding": "v16@0:8",
+          "implementation_symbol": "__recaulk_objc_viewcontroller_will_disappear"
+        },
+        {
+          "kind": "-",
+          "selector": "viewDidDisappear",
+          "encoding": "v16@0:8",
+          "implementation_symbol": "__recaulk_objc_viewcontroller_did_disappear"
+        },
+        {
+          "kind": "-",
+          "selector": "viewWillLayout",
+          "encoding": "v16@0:8",
+          "implementation_symbol": "__recaulk_objc_viewcontroller_will_layout"
+        },
+        {
+          "kind": "-",
+          "selector": "viewDidLayout",
+          "encoding": "v16@0:8",
+          "implementation_symbol": "__recaulk_objc_viewcontroller_did_layout"
+        }
+      ]
+    },
+    {
       "provider_id": "recaulk.nsgraphicscontext.cgcontext.v1",
       "class": "NSGraphicsContext",
       "guard": "absent-only",

@@ -48,6 +48,7 @@ tests/objc-foundation-providers.sh
 tests/objc-provider-gate-unit.sh
 tests/objc-read-class-pair.sh
 tests/objc-tablecolumn-title.sh
+tests/objc-viewcontroller-lifecycle.sh
 tests/objc-window-titlebar.sh
 tests/objc-workspace-activation.sh
 tests/objc-workspace-backfill-unit.sh

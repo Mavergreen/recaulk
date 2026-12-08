@@ -1,8 +1,8 @@
 #!/bin/sh
 # platform: macOS-only -- Drydock's strict Objective-C analyzer (drydock-objc analyze) runs on macOS only; elsewhere this skips
 # spec: README.md "Objective-C methods" -- objc-providers.json is schema 2, and Recaulk's pinned Drydock (0.8.0 or
-#       later) credits each group (the class methods, NSView's and NSCell's accessibility, and the accessibility
-#       bridge a consumer calls on its own class) whole: a consumer
+#       later) credits each group (the class methods, NSView's and NSCell's accessibility, NSViewController's
+#       lifecycle, and the accessibility bridge a consumer calls on its own class) whole: a consumer
 #       linked as `drydock-objc link-args` says, with build evidence, has every member's send provided and every group
 #       active. Nothing built here is executed.
 set -eu
@@ -25,7 +25,7 @@ DRYDOCK="$(sh "$SHIPYARD_SCRIPTS/fetch_drydock.sh" "$d/pin" | tail -1)"
 REF="$DRYDOCK/share/drydock/objc/reference"
 X="$DRYDOCK/bin/drydock-objc"
 GIDS="recaulk.nstimer.block-timers.v1 recaulk.nscolor.label-colors.v1 recaulk.nsgraphicscontext.cgcontext.v1
-recaulk.nsview.accessibility.v1 recaulk.nscell.accessibility.v1"
+recaulk.nsview.accessibility.v1 recaulk.nscell.accessibility.v1 recaulk.nsviewcontroller.lifecycle.v1"
 set --
 for g in $GIDS; do set -- "$@" --provider "$g"; done
 "$X" link-args --prefix "$T" --link-map "$d/root/consumer.map" "$@" > "$d/args" 2> "$d/err" \
@@ -48,7 +48,8 @@ rc=0
 for sel in scheduledTimerWithTimeInterval:repeats:block: timerWithTimeInterval:repeats:block: labelColor linkColor \
   graphicsContextWithCGContext:flipped: setAccessibilityLabel: accessibilityLabel setAccessibilityRole: \
   accessibilityRole setAccessibilityChildren: accessibilityChildren setAccessibilitySelectedTextRange: \
-  accessibilitySelectedTextRange accessibilityFrame; do
+  accessibilitySelectedTextRange accessibilityFrame \
+  viewDidLoad viewWillAppear viewDidAppear viewWillDisappear viewDidDisappear viewWillLayout viewDidLayout; do
   v=$(grep "\"selector\": \"$sel\"" "$d/report" | grep '"function": "_main"' | sed -n 's/.*"verdict": "\([^"]*\)".*/\1/p' | sort -u | tr '\n' ' ')
   [ "$v" = "provided " ] || bad "$sel is '${v:-no finding}', not provided (analyze exit $rc)"
 done

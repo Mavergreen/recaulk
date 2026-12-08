@@ -67,6 +67,20 @@ groups() {
     __recaulk_objc_color_label __recaulk_objc_activate_color AppKit \
     COLOR_LINK recaulk.nscolor.label-colors.v1 NSColor + linkColor '@16@0:8' \
     __recaulk_objc_color_link __recaulk_objc_activate_color AppKit \
+    VC_DID_LOAD recaulk.nsviewcontroller.lifecycle.v1 NSViewController - viewDidLoad 'v16@0:8' \
+    __recaulk_objc_viewcontroller_did_load __recaulk_objc_activate_viewcontroller AppKit \
+    VC_WILL_APPEAR recaulk.nsviewcontroller.lifecycle.v1 NSViewController - viewWillAppear 'v16@0:8' \
+    __recaulk_objc_viewcontroller_will_appear __recaulk_objc_activate_viewcontroller AppKit \
+    VC_DID_APPEAR recaulk.nsviewcontroller.lifecycle.v1 NSViewController - viewDidAppear 'v16@0:8' \
+    __recaulk_objc_viewcontroller_did_appear __recaulk_objc_activate_viewcontroller AppKit \
+    VC_WILL_DISAPPEAR recaulk.nsviewcontroller.lifecycle.v1 NSViewController - viewWillDisappear 'v16@0:8' \
+    __recaulk_objc_viewcontroller_will_disappear __recaulk_objc_activate_viewcontroller AppKit \
+    VC_DID_DISAPPEAR recaulk.nsviewcontroller.lifecycle.v1 NSViewController - viewDidDisappear 'v16@0:8' \
+    __recaulk_objc_viewcontroller_did_disappear __recaulk_objc_activate_viewcontroller AppKit \
+    VC_WILL_LAYOUT recaulk.nsviewcontroller.lifecycle.v1 NSViewController - viewWillLayout 'v16@0:8' \
+    __recaulk_objc_viewcontroller_will_layout __recaulk_objc_activate_viewcontroller AppKit \
+    VC_DID_LAYOUT recaulk.nsviewcontroller.lifecycle.v1 NSViewController - viewDidLayout 'v16@0:8' \
+    __recaulk_objc_viewcontroller_did_layout __recaulk_objc_activate_viewcontroller AppKit \
     GRAPHICS_CONTEXT_CGCONTEXT recaulk.nsgraphicscontext.cgcontext.v1 NSGraphicsContext + \
     'graphicsContextWithCGContext:flipped:' '@28@0:8^{CGContext=}16c24' \
     __recaulk_objc_graphics_context_with_cgcontext __recaulk_objc_activate_graphics_context AppKit \
@@ -202,6 +216,76 @@ EOF
 @end
 @implementation RecaulkProviderEncoding
 + (NSColor *)linkColor { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nsviewcontroller.lifecycle.v1:viewDidLoad) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (void)viewDidLoad;
+@end
+@implementation RecaulkProviderEncoding
+- (void)viewDidLoad {}
+@end
+EOF
+    ;;
+    recaulk.nsviewcontroller.lifecycle.v1:viewWillAppear) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (void)viewWillAppear;
+@end
+@implementation RecaulkProviderEncoding
+- (void)viewWillAppear {}
+@end
+EOF
+    ;;
+    recaulk.nsviewcontroller.lifecycle.v1:viewDidAppear) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (void)viewDidAppear;
+@end
+@implementation RecaulkProviderEncoding
+- (void)viewDidAppear {}
+@end
+EOF
+    ;;
+    recaulk.nsviewcontroller.lifecycle.v1:viewWillDisappear) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (void)viewWillDisappear;
+@end
+@implementation RecaulkProviderEncoding
+- (void)viewWillDisappear {}
+@end
+EOF
+    ;;
+    recaulk.nsviewcontroller.lifecycle.v1:viewDidDisappear) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (void)viewDidDisappear;
+@end
+@implementation RecaulkProviderEncoding
+- (void)viewDidDisappear {}
+@end
+EOF
+    ;;
+    recaulk.nsviewcontroller.lifecycle.v1:viewWillLayout) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (void)viewWillLayout;
+@end
+@implementation RecaulkProviderEncoding
+- (void)viewWillLayout {}
+@end
+EOF
+    ;;
+    recaulk.nsviewcontroller.lifecycle.v1:viewDidLayout) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (void)viewDidLayout;
+@end
+@implementation RecaulkProviderEncoding
+- (void)viewDidLayout {}
 @end
 EOF
     ;;
