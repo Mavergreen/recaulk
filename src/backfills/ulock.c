@@ -4,13 +4,12 @@
  * helper and common includes live in mav_shim_debug.h.
  */
 #include "mav_shim_debug.h"
+#include "share.h"
 
 /* ── ulock (10.12+) is a futex-like kernel primitive. 10.9's kernel lacks it.
  * Darwin's __ulock_wait returns -errno (negative int); Bun's Zig runtime
- * panics if it gets anything it doesn't recognize. Emulate by spin-polling
- * the address with exponential-ish backoff — no cross-thread coordination, so
- * we can't deadlock our own stub. Inefficient but correct: we wake when the
- * caller's atomic value changes. */
+ * panics if it gets anything it doesn't recognize. Emulated below with a
+ * mutex and condition variable per bucket of addresses; no polling. */
 #include <sys/time.h>
 
 #define UL_OPERATION_MASK           0x000000FF
@@ -18,14 +17,35 @@
 #define UL_COMPARE_AND_WAIT_SHARED  3
 #define UL_COMPARE_AND_WAIT64       5
 
-/* Condvar-based __ulock emulation. One global mutex/cond pair; waiters
- * check the user's atomic word inside the mutex and cond_wait when the
- * value still matches. __ulock_wake broadcasts, every waiter re-checks
- * its own (addr, value) and either returns or waits again. Thundering-
- * herd cost per wake is O(N_waiters) — tolerable at the thread counts
- * Bun uses (~15). No polling, so idle CPU is truly zero. */
-static pthread_mutex_t g_ulock_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t  g_ulock_cv = PTHREAD_COND_INITIALIZER;
+/* Condvar-based __ulock emulation. Each address hashes to one of ULOCK_BUCKETS buckets, a mutex and condition
+ * pair. A waiter checks the user's atomic word inside its bucket's mutex and cond_waits while the value still
+ * matches; __ulock_wake broadcasts the bucket of its address, and every waiter there re-checks its own (addr,
+ * value) and either returns or waits again. A wait and a wake on one address always meet in one bucket, so the
+ * herd a wake stirs is only the waiters whose addresses share its bucket. No polling, so idle CPU is truly zero.
+ *
+ * spec: share.h -- the buckets live in a block every Recaulk copy in the process shares, so a wait in one copy (a
+ *       bundle Python loaded RTLD_LOCAL, say) is woken by a wake in another. The layout is frozen at
+ *       (RECAULK_SHARE_ULOCK, 1): 64 buckets, and the bucket of an address is
+ *       (((uintptr_t)addr >> 2) * 0x9E3779B97F4A7C15) >> 58, its top 6 bits (tests/share-ulock-test.sh
+ *       bucket_apart). Every copy must hash alike, or a wait and a wake in two copies would miss each other, so
+ *       neither may change while the version stays 1. The wait and wake logic below stays per copy and works on the
+ *       block. */
+#define ULOCK_BUCKETS 64
+_Static_assert(ULOCK_BUCKETS == 1 << (64 - 58), "bucket_of's shift takes the top log2(ULOCK_BUCKETS) bits");
+struct ulock_bucket {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+};
+struct ulock_block {
+    struct ulock_bucket bucket[ULOCK_BUCKETS];
+};
+RECAULK_SHARE_DEFINE(RECAULK_SHARE_ULOCK, 1, struct ulock_block, g_ulock) = {
+    { [0 ... ULOCK_BUCKETS - 1] = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER } }
+};
+
+static struct ulock_bucket *bucket_of(const void *addr) {
+    return &g_ulock_shared()->bucket[(((uintptr_t)addr >> 2) * 0x9E3779B97F4A7C15ull) >> 58];
+}
 
 int __ulock_wait2(uint32_t op, void *addr, uint64_t value, uint64_t timeout_ns, uint64_t value2) {
     (void)value2;
@@ -48,23 +68,24 @@ int __ulock_wait2(uint32_t op, void *addr, uint64_t value, uint64_t timeout_ns, 
         deadline.tv_nsec = add_nsec;
     }
 
-    pthread_mutex_lock(&g_ulock_mu);
+    struct ulock_bucket *blk = bucket_of(addr);
+    pthread_mutex_lock(&blk->mu);
     for (;;) {
         uint64_t cur = is_64bit ? *(volatile uint64_t *)addr
                                 : *(volatile uint32_t *)addr;
         if (cur != value) {
-            pthread_mutex_unlock(&g_ulock_mu);
+            pthread_mutex_unlock(&blk->mu);
             return 0;
         }
         int rc;
         if (timed) {
-            rc = pthread_cond_timedwait(&g_ulock_cv, &g_ulock_mu, &deadline);
+            rc = pthread_cond_timedwait(&blk->cv, &blk->mu, &deadline);
             if (rc == ETIMEDOUT) {
-                pthread_mutex_unlock(&g_ulock_mu);
+                pthread_mutex_unlock(&blk->mu);
                 return -ETIMEDOUT;
             }
         } else {
-            pthread_cond_wait(&g_ulock_cv, &g_ulock_mu);
+            pthread_cond_wait(&blk->cv, &blk->mu);
         }
         /* Spurious or broadcast wake — loop will re-check the value. */
     }
@@ -81,10 +102,11 @@ int __ulock_wait(uint32_t op, void *addr, uint64_t value, uint32_t timeout_us) {
 }
 
 int __ulock_wake(uint32_t op, void *addr, uint64_t wake_value) {
-    (void)op; (void)addr; (void)wake_value;
-    pthread_mutex_lock(&g_ulock_mu);
-    pthread_cond_broadcast(&g_ulock_cv);
-    pthread_mutex_unlock(&g_ulock_mu);
+    (void)op; (void)wake_value;
+    struct ulock_bucket *blk = bucket_of(addr);
+    pthread_mutex_lock(&blk->mu);
+    pthread_cond_broadcast(&blk->cv);
+    pthread_mutex_unlock(&blk->mu);
     return 0;
 }
 
