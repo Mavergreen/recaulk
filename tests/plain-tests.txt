@@ -81,6 +81,7 @@ tests/security-trust.sh
 tests/security-weak-imports.sh
 tests/shadow-renames.sh
 tests/share-anchor-test.sh
+tests/share-bundle-link.sh
 tests/share-socket-close-test.sh
 tests/share-spawn-chdir-test.sh
 tests/share-ulock-test.sh

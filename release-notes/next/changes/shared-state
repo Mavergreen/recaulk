@@ -1,0 +1,1 @@
+When a program and its plugins or Python modules carry Recaulk from this release on, thread waits and wakes across them and spawned programs' starting directories work as one copy.

@@ -123,6 +123,50 @@ dylib carries. It loses the dylib-only back-fills `build/dylib-only-backfills.tx
 may not have; see Empty collection literals), and the import redirects, which point a compiled binary's imports at
 the dylib (Drydock's `import redirect`, as in Empty collection literals).
 
+### Loadable modules and plugins
+
+A module or plugin loaded into a program that has its own Recaulk (a Python extension module, a plugin bundle) is one
+more image in the process, and each image carries its own copy of `librecaulk.a`. Link it into each module, as for
+any image (see "How to use": the `___recaulk_` names are private, so the program does not supply them).
+clang22 as it comes does it for you: a `-bundle` link, with or without `-undefined dynamic_lookup`, puts
+`librecaulk.a` on the link, so a module needs no Recaulk flags (`tests/share-bundle-link.sh`). With another compiler
+or linker, add `$(recaulk-config --libs)` to each module's link.
+
+Copies in one process share the state that has to be one per process, through the first loaded image that carries it
+(`tests/share-anchor-test.sh`):
+
+- `__ulock_wait` and `__ulock_wake`, the kernel's thread wait and wake calls that Recaulk back-fills (libc++'s
+  `std::atomic` wait uses them): a wait in one module is woken by a wake in another, as inside one copy
+  (`tests/share-ulock-test.sh`).
+- `posix_spawn`'s chdir file actions (`posix_spawn_file_actions_addchdir_np`, which sets a spawned program's starting
+  directory): one recorded in one module is carried out by a spawn in another
+  (`tests/share-spawn-chdir-test.sh`).
+
+The rest stays one per copy, which is right: a cache of a fact about the system that every copy finds alike (the OS
+version, a function's address in libSystem), or a helper each copy runs for itself (see the caveat below). A close that
+`socket_close` has under way is counted by its own copy, and the process's readers are woken whichever copy they are
+in (`tests/share-socket-close-test.sh`). Dispatch blocks and queues carry their state through the Objective-C runtime,
+which is one per process. One known limitation, not a promise: MacPorts' `mach_continuous_time` is measured per
+copy, so two copies loaded at different times, with a sleep in between, can return different continuous times.
+`build/state-inventory.txt` lists every piece of state and which of these it is.
+
+Copies of different Recaulk releases share too, when both carry the state at the same layout; one that does not
+keeps its own, and only its state stays apart from the others'. A copy from a release before the one that brought
+this sharing carries none of it and keeps its own state, as before: a wait in it is not woken from another copy,
+nor is a chdir action recorded in it carried out by another copy's spawn.
+
+On a macOS whose system lacks these calls (10.9 through 10.11 for the wait and wake, through 10.14 for the chdir
+action), the first loaded module that carries Recaulk stays loaded for the life of the process once any copy has
+waited or woken through `__ulock_wait`/`__ulock_wake`, or spawned with a chdir action: it holds the shared state, so
+Recaulk pins it, and a later `dlclose` of it does not unload it.
+
+One caveat: a copy leaves things behind that run its code: the state of a dispatch block, the helper thread
+`socket_close` starts, and `pselect`'s per-thread kqueue and its fork handler. So do not unload a module with `dlclose`
+while the process holds its dispatch blocks, or after the module has closed a socket another thread was reading or
+called `pselect`: those can later call into unmapped code. Python never unloads extension modules, so this is for
+hosts that do. The shared wait/wake and spawn-directory state itself survives an unload, as the copy that holds it is
+pinned in memory.
+
 ### The standalone archive
 
 Each release also carries `recaulk-<version>-macos-x86_64.tar.gz`, listed in the release's `SHA256SUMS`. It holds the
