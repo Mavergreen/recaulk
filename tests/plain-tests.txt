@@ -81,6 +81,7 @@ tests/security-trust.sh
 tests/security-weak-imports.sh
 tests/shadow-renames.sh
 tests/share-anchor-test.sh
+tests/share-socket-close-test.sh
 tests/share-spawn-chdir-test.sh
 tests/share-ulock-test.sh
 tests/shim-tests.sh
@@ -89,6 +90,7 @@ tests/shipped-shadows.sh
 tests/socket-close-race.sh
 tests/spawn-chdir-pairs.sh
 tests/ssl-session-tickets-test.sh
+tests/state-inventory.sh
 tests/strtonum-contract-test.sh
 tests/system-linker.sh
 tests/udp-wait-test.sh

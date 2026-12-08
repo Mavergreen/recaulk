@@ -1,0 +1,84 @@
+# Every piece of state in librecaulk.a's members, read from the built objects (tests/state-inventory.sh): each
+# symbol a member defines in a __DATA section that can change (all but __const and __cfstring, so __bss, __common
+# and function-local statics too), whatever its visibility, MacPorts' members included. A Recaulk copy is one per
+# image (the program, each dylib, each bundle Python loads RTLD_LOCAL, libRecaulkSystem.dylib), and every symbol
+# here is one per copy; the class says whether that is right:
+#   shared       the copy's own block of a share (src/backfills/share.h): every copy uses the first image's
+#   per-copy     one per copy is correct: a cache of a fact every copy finds alike, a helper whose duplication is
+#                waste, not error, or the share mechanism's own record, once-guard and cache
+#   image-local  one per image by design
+#   other-means  state every copy shares through something process-wide that is not a share block
+#   queued       cross-image state not yet shared (.superpowers/QUEUE.md says what fixes it)
+# One per line: <member> <symbol> <class> <reason>. A member or symbol may hold * (any run of characters), for a
+# generated family; a line must still match something. tests/state-inventory.sh fails on a symbol no line
+# classifies, on one more than one line classifies, and on a line nothing matches.
+# The fwd-*.o ___recaulk_slot_* line is the one place a new symbol is accepted without a new line: each forward member
+# build/trampoline-x86_64.s.in generates holds one slot, the resolved address of its function, by construction, so a
+# new forward adds one more of the same; any other static in a fwd member still fails.
+fwd-*.o ___recaulk_slot_* per-copy a forwarded function's resolved address, the system's or the back-fill: every copy resolves the same one
+fwd-resolve.o _on_floor.floor per-copy caches whether the kernel is 10.9's or older, a system fact
+mp-getentropy.o _getentropy.fd per-copy MacPorts' descriptor for /dev/urandom, opened once per copy: each reads the same device, so another copy's costs one descriptor
+mp-sysconf.o _sysconf.os_sysconf per-copy MacPorts' cache of the system's sysconf, a system fact
+mp-time.o _mach_mult per-copy MacPorts' cache of the mach timebase, a system fact
+mp-time.o _mach_scale per-copy MacPorts' cache of the mach timebase, a system fact
+mp-time.o _res_mach per-copy MacPorts' cache of the mach clock's resolution, a system fact
+mp-time.o _first_offset queued MacPorts' mach_continuous_time baseline, measured once per copy when it loads: a copy loaded after the machine slept adds a different offset, so two copies' continuous times disagree
+mp-time.o _sleep_info queued MacPorts' record of when its copy measured the sleep offset, part of the per-copy mach_continuous_time offset above
+mp-time.o _sleep_offset queued MacPorts' mach_continuous_time offset, measured once per copy when it loads, so copies loaded at different times disagree
+mp-time.o _sleep_offset_valid queued whether MacPorts' per-copy sleep offset above has been measured
+mp-time.o _sleepofs_lock queued guards MacPorts' per-copy sleep offset above
+recaulk-dispatch_assert_queue.o _no_block_marker per-copy an address used as a queue-specific key: each copy tags the queue with its own and reads its own, so every copy answers alike
+recaulk-dispatch_global_qos.o ___recaulk_dispatch_get_global_queue.system per-copy caches the system's dispatch_get_global_queue, a system fact
+recaulk-dispatch_inactive.o ___recaulk_dispatch_attr_with_qos.looked per-copy whether the system's dispatch_queue_attr_make_with_qos_class was looked up, a system fact
+recaulk-dispatch_inactive.o ___recaulk_dispatch_attr_with_qos.system per-copy caches the system's dispatch_queue_attr_make_with_qos_class, a system fact
+recaulk-dispatch_inactive.o _system_create.system per-copy caches the system's dispatch_queue_create, a system fact
+recaulk-dispatch_inactive.o _system_resume.system per-copy caches the system's dispatch_resume, a system fact
+recaulk-dispatch_inactive.o _is_source.source per-copy caches the class OS_dispatch_source, a system fact
+recaulk-dispatch_inactive.o _read_v4.data per-copy caches the class OS_dispatch_data, a system fact
+recaulk-dispatch_inactive.o _activated_key.k_ other-means caches the selector that keys a source's activation, an associated object every copy finds: the runtime makes one selector per name process-wide
+recaulk-dispatch_inactive.o _suspended_key.k_ other-means caches the selector that keys a queue's pending activation, an associated object every copy finds
+recaulk-dispatch_inactive.o _qos_key.k_ other-means caches the selector that keys a queue's QoS, an associated object every copy finds
+recaulk-dispatch_inactive.o _serial_attr_key.k_ other-means caches the selector that keys the serial inactive attribute, published on NSObject's class object for every copy
+recaulk-dispatch_inactive.o _concurrent_attr_key.k_ other-means caches the selector that keys the concurrent inactive attribute, published on NSObject's class object for every copy
+recaulk-dispatch_inactive.o _intern.k_ other-means caches the selector that keys the attribute record table, published on NSObject's class object for every copy
+recaulk-dispatch_modern.o _state_key.key other-means caches the selector that keys a block's state, an associated object every copy finds, its layout versioned in the name
+recaulk-dispatch_modern.o _state_allocator.allocator other-means the allocator of the block state every copy finds through the selector key: one per copy, and its deallocator is the creating copy's code, which dangles if that copy's bundle is dlclosed (queued)
+recaulk-dispatch_modern.o _state_allocator.once other-means guards the creation of that copy's block state allocator above
+recaulk-fd_set_overflow.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
+recaulk-mkostemp.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
+recaulk-msg_x.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
+recaulk-signpost.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
+recaulk-signpost_enabled.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
+recaulk-ulock.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
+recaulk-libm_fma.o ___recaulk_fma_has_hardware.known per-copy caches whether the CPU and OS give FMA, a system fact
+recaulk-os_log_default.o __os_log_default per-copy the disabled-log handle: logging is off, so every copy's os_log calls ignore whichever handle they are given
+recaulk-os_log_default.o __os_log_default_val per-copy what the disabled-log handle above points at
+recaulk-os_system_version.o ___recaulk_os_system_version_read image-local the reader of SystemVersion.plist, a seam a test replaces in the image it tests
+recaulk-os_version.o _cached_major per-copy caches the OS version, a system fact
+recaulk-os_version.o _cached_minor per-copy caches the OS version, a system fact
+recaulk-os_version.o _cached_patch per-copy caches the OS version, a system fact
+recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn.spawn per-copy caches the system's posix_spawn, a system fact
+recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn.spawnp per-copy caches the system's posix_spawnp, a system fact
+recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn_file_actions_init.init per-copy caches the system's posix_spawn_file_actions_init, a system fact
+recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn_file_actions_destroy.destroy per-copy caches the system's posix_spawn_file_actions_destroy, a system fact
+recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn_file_actions_addclose.addclose per-copy caches the system's posix_spawn_file_actions_addclose, a system fact
+recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn_file_actions_adddup2.adddup2 per-copy caches the system's posix_spawn_file_actions_adddup2, a system fact
+recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn_file_actions_addinherit_np.addinherit per-copy caches the system's posix_spawn_file_actions_addinherit_np, a system fact
+recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn_file_actions_addopen.addopen per-copy caches the system's posix_spawn_file_actions_addopen, a system fact
+recaulk-posix_spawn_chdir.o _system_records_chdir.known per-copy caches whether the system records chdir actions itself (10.15), a system fact
+recaulk-posix_spawn_chdir.o _g_spawn_chdir shared the recorded chdir actions, RECAULK_SHARE_SPAWN_CHDIR v1 (tests/share-spawn-chdir-test.sh)
+recaulk-posix_spawn_chdir.o _g_spawn_chdir_share_record per-copy the share mechanism's record of this copy's block, which every copy's scan reads
+recaulk-posix_spawn_chdir.o _g_spawn_chdir_share_once per-copy the share mechanism's once-guard on this copy's lookup of the anchor's block
+recaulk-posix_spawn_chdir.o _g_spawn_chdir_share_found per-copy the share mechanism's cache of the anchor's block, the same in every copy that carries this (id, version, size)
+recaulk-pselect.o _atomic_pselect.known per-copy caches whether the kernel's pselect is atomic, a system fact
+recaulk-pselect.o _system_pselect.found per-copy caches the system's pselect variants, a system fact
+recaulk-pselect.o _kqueue_key per-copy the key of each thread's kqueue, a helper: a thread that waits in two copies holds two kqueues, which is waste, not error; the key's destructor and fork handler are the copy's code, which dangles if that copy's bundle is dlclosed (README.md)
+recaulk-pselect.o _kqueue_key_once per-copy guards the creation of the per-thread kqueue key above
+recaulk-pthread_get_stacksize_np.o ___recaulk_pthread_get_stacksize_np.system per-copy caches the system's pthread_get_stacksize_np, a system fact
+recaulk-socket_close.o _pending per-copy closes under way in this copy: read takes no part in it, and a close's own copy's helper wakes the process's drain whichever copy the reader is in (tests/share-socket-close-test.sh)
+recaulk-socket_close.o _helper_kq per-copy the kqueue of the copy's helper thread: one helper per copy is waste, not error; the helper runs the copy's code, which dangles if that copy's bundle is dlclosed (README.md)
+recaulk-socket_close.o _start_lock per-copy guards the start of the copy's helper thread above, whose code dangles if that copy's bundle is dlclosed (README.md)
+recaulk-ulock.o _g_ulock shared the buckets of mutex and condition every wait and wake on an address meets in, RECAULK_SHARE_ULOCK v1 (tests/share-ulock-test.sh)
+recaulk-ulock.o _g_ulock_share_record per-copy the share mechanism's record of this copy's block, which every copy's scan reads
+recaulk-ulock.o _g_ulock_share_once per-copy the share mechanism's once-guard on this copy's lookup of the anchor's block
+recaulk-ulock.o _g_ulock_share_found per-copy the share mechanism's cache of the anchor's block, the same in every copy that carries this (id, version, size)
