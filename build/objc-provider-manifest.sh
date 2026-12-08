@@ -35,6 +35,10 @@ providers() {
     __recaulk_objc_control_uses_single_line_mode __recaulk_objc_activate AppKit,Carbon \
     CONTROL_SET_SINGLE_LINE recaulk.nscontrol.set-uses-single-line-mode.v1 NSControl - setUsesSingleLineMode: \
     'v20@0:8c16' __recaulk_objc_control_set_uses_single_line_mode __recaulk_objc_activate AppKit,Carbon \
+    CONTROL_LINE_BREAK recaulk.nscontrol.line-break-mode.v1 NSControl - lineBreakMode 'Q16@0:8' \
+    __recaulk_objc_control_line_break_mode __recaulk_objc_activate AppKit,Carbon \
+    CONTROL_SET_LINE_BREAK recaulk.nscontrol.set-line-break-mode.v1 NSControl - setLineBreakMode: 'v24@0:8Q16' \
+    __recaulk_objc_control_set_line_break_mode __recaulk_objc_activate AppKit,Carbon \
     WINDOW_TITLEBAR_TRANSPARENT recaulk.nswindow.titlebar-appears-transparent.v1 NSWindow - titlebarAppearsTransparent \
     'c16@0:8' __recaulk_objc_window_titlebar_appears_transparent __recaulk_objc_activate AppKit,Carbon \
     WINDOW_SET_TITLEBAR_TRANSPARENT recaulk.nswindow.set-titlebar-appears-transparent.v1 NSWindow - \
@@ -481,6 +485,26 @@ EOF
 @end
 @implementation RecaulkProviderEncoding
 - (void)setUsesSingleLineMode:(BOOL)flag { (void)flag; }
+@end
+EOF
+    ;;
+    recaulk.nscontrol.line-break-mode.v1) cat <<'EOF'
+#import <AppKit/AppKit.h>
+@interface RecaulkProviderEncoding : NSObject
+- (NSLineBreakMode)lineBreakMode;
+@end
+@implementation RecaulkProviderEncoding
+- (NSLineBreakMode)lineBreakMode { return NSLineBreakByWordWrapping; }
+@end
+EOF
+    ;;
+    recaulk.nscontrol.set-line-break-mode.v1) cat <<'EOF'
+#import <AppKit/AppKit.h>
+@interface RecaulkProviderEncoding : NSObject
+- (void)setLineBreakMode:(NSLineBreakMode)mode;
+@end
+@implementation RecaulkProviderEncoding
+- (void)setLineBreakMode:(NSLineBreakMode)mode { (void)mode; }
 @end
 EOF
     ;;

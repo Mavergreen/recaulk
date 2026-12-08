@@ -42,6 +42,7 @@ tests/macports-own.sh
 tests/mman-anonymous-test.sh
 tests/objc-accessibility-providers.sh
 tests/objc-class-providers.sh
+tests/objc-control-line-break.sh
 tests/objc-control-single-line.sh
 tests/objc-foundation-providers.sh
 tests/objc-provider-gate-unit.sh

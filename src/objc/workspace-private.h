@@ -26,6 +26,8 @@ void __recaulk_objc_tablecolumn_set_title(NSTableColumn *, SEL, NSString *);
 void __recaulk_objc_register_tablecolumn_class(Class);
 BOOL __recaulk_objc_control_uses_single_line_mode(NSControl *, SEL);
 void __recaulk_objc_control_set_uses_single_line_mode(NSControl *, SEL, BOOL);
+NSLineBreakMode __recaulk_objc_control_line_break_mode(NSControl *, SEL);
+void __recaulk_objc_control_set_line_break_mode(NSControl *, SEL, NSLineBreakMode);
 void __recaulk_objc_register_control_class(Class);
 BOOL __recaulk_objc_window_titlebar_appears_transparent(NSWindow *, SEL);
 void __recaulk_objc_window_set_titlebar_appears_transparent(NSWindow *, SEL, BOOL);

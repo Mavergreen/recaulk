@@ -100,6 +100,34 @@
       "framework_policy": "strong-linked-before-root"
     },
     {
+      "provider_id": "recaulk.nscontrol.line-break-mode.v1",
+      "class": "NSControl",
+      "method_kind": "-",
+      "selector": "lineBreakMode",
+      "encoding": "Q16@0:8",
+      "implementation_symbol": "__recaulk_objc_control_line_break_mode",
+      "activation_root": "__recaulk_objc_activate",
+      "required_frameworks": [
+        "AppKit",
+        "Carbon"
+      ],
+      "framework_policy": "strong-linked-before-root"
+    },
+    {
+      "provider_id": "recaulk.nscontrol.set-line-break-mode.v1",
+      "class": "NSControl",
+      "method_kind": "-",
+      "selector": "setLineBreakMode:",
+      "encoding": "v24@0:8Q16",
+      "implementation_symbol": "__recaulk_objc_control_set_line_break_mode",
+      "activation_root": "__recaulk_objc_activate",
+      "required_frameworks": [
+        "AppKit",
+        "Carbon"
+      ],
+      "framework_policy": "strong-linked-before-root"
+    },
+    {
       "provider_id": "recaulk.nswindow.titlebar-appears-transparent.v1",
       "class": "NSWindow",
       "method_kind": "-",

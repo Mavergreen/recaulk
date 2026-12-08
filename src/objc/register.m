@@ -15,6 +15,10 @@ __attribute__((noinline)) void __recaulk_objc_register_control_class(Class recei
         (IMP)__recaulk_objc_control_uses_single_line_mode,RECAULK_CONTROL_SINGLE_LINE_ENCODING);
     __recaulk_objc_add_method(receiver,sel_registerName(RECAULK_CONTROL_SET_SINGLE_LINE_SELECTOR),
         (IMP)__recaulk_objc_control_set_uses_single_line_mode,RECAULK_CONTROL_SET_SINGLE_LINE_ENCODING);
+    __recaulk_objc_add_method(receiver,sel_registerName(RECAULK_CONTROL_LINE_BREAK_SELECTOR),
+        (IMP)__recaulk_objc_control_line_break_mode,RECAULK_CONTROL_LINE_BREAK_ENCODING);
+    __recaulk_objc_add_method(receiver,sel_registerName(RECAULK_CONTROL_SET_LINE_BREAK_SELECTOR),
+        (IMP)__recaulk_objc_control_set_line_break_mode,RECAULK_CONTROL_SET_LINE_BREAK_ENCODING);
 }
 __attribute__((noinline)) void __recaulk_objc_register_tablecolumn_class(Class receiver) {
     __recaulk_objc_add_method(receiver,sel_registerName(RECAULK_TABLECOLUMN_TITLE_SELECTOR),
