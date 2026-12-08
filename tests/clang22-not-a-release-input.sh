@@ -22,20 +22,14 @@ for d in $declared; do
 done
 set +f
 
-paths="$(sed -n '/^ *paths:/,/^[^ ]/p' .github/workflows/repackage-on-ingredient-bump.yml | sed -n 's/^ *- *//p' | tr -d "\"'")"
-printf '%s\n' "$paths" | grep -q 'components/macports-legacy-support/version' || bad "repackage-on-ingredient-bump.yml's paths lost MacPorts, so this test is not reading them: $paths"
-set -f
-for p in $paths; do
-  for pin in $pins; do
-    case "$pin" in $p) bad "repackage-on-ingredient-bump.yml triggers on $p, which matches $pin: Recaulk and clang-22 would repackage each other forever" ;; esac
-  done
-done
-set +f
+# spec: SKILL.md "A release is a declared state, not an event" (QUEUE 230) -- the push run is the one publisher, so the declared state above is the whole release trigger
+[ ! -e .github/workflows/repackage-on-ingredient-bump.yml ] \
+  || bad "repackage-on-ingredient-bump.yml is back: a second publisher, whose paths this test no longer reads"
 
 # spec: INGREDIENTS.md "drydock" -- no Recaulk byte comes from drydock, so its bump cuts no release and repackages nothing
 set -f
-for d in $declared $paths; do
-  case components/drydock/version in ${d%%:*}) bad "the declared state or repackage-on-ingredient-bump.yml's paths name $d, which holds components/drydock/version: a drydock bump would cut a Recaulk release that changes no shipped byte" ;; esac
+for d in $declared; do
+  case components/drydock/version in ${d%%:*}) bad "the declared state names $d, which holds components/drydock/version: a drydock bump would cut a Recaulk release that changes no shipped byte" ;; esac
 done
 set +f
 grep -q -- '^- release-input:components/drydock/\*: [^ ]' INGREDIENTS.md \

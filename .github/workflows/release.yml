@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       reconcile:
-        description: "Set by the nightly reconcile backstop"
+        description: "Set by the nightly reconcile backstop; decided like a push (release-decision.sh)"
         type: boolean
         default: false
 
@@ -49,26 +49,17 @@ jobs:
       - name: Version (YYYYMMDD.N) + publish decision
         id: ver
         env:
-          REPACKAGE: ${{ inputs.repackage }}
           LOCAL_RELEASE: ${{ inputs.repackage }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          mode="$(sh "$SHIPYARD_SCRIPTS/release-mode.sh")"
-          ver="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product recaulk --mode "$mode")"
-          pub=no
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
-            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-              if [ "$REPACKAGE" = true ]; then
-                pub=yes
-              else
-                digest="$(sh "$SHIPYARD_SCRIPTS/release-state.sh")"
-                answer="$(sh "$SHIPYARD_SCRIPTS/release-needed.sh" --digest "$digest" --version "$ver")"
-                echo "release-needed: $answer"
-                if [ "$answer" = PUBLISH ]; then pub=yes; fi
-              fi
-            fi
-          fi
+          # spec: SKILL.md "A release is a declared state, not an event" -- one decision for push, dispatch
+          #       and reconcile alike (shipyard QUEUE 230, release-decision.sh)
+          sh "$SHIPYARD_SCRIPTS/release-decision.sh" --product recaulk --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/decision"
+          echo "::notice title=release decision::$(tr '\n' ' ' < "$RUNNER_TEMP/decision")"   # an annotation shows before the run ends
+          cat "$RUNNER_TEMP/decision"
+          get() { sed -n "s/^$1=//p" "$RUNNER_TEMP/decision"; }
+          ver="$(get version)"; pub="$(get publish)"; mode="$(get mode)"
           sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product recaulk --version "$ver" --sha "$GITHUB_SHA" \
             --mode "$mode" --publishing "$pub"
           { echo "ver=$ver"; echo "publish=$pub"; echo "mode=$mode"; } >> "$GITHUB_OUTPUT"

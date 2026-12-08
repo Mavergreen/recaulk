@@ -40,7 +40,6 @@ assert k["datasourceTemplate"] == "github-releases", "clang22 manager: datasourc
 assert k.get("versioningTemplate") == "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-mavericks\\.(?<build>\\d+)$", "clang22 manager: versioning must compare -mavericks.N"
 print("renovate OK")
 PY
-wf=.github/workflows/repackage-on-ingredient-bump.yml
-if [ -f "$wf" ]; then
-  grep -q 'components/macports-legacy-support/version' "$wf" || { echo "FAIL: $wf does not repackage on a components/macports-legacy-support/version bump"; exit 1; }
-fi
+# spec: INGREDIENTS.md "Declared state" -- a MacPorts bump publishes from the push that lands it
+sed -n '/^## Declared state$/,/^## /p' INGREDIENTS.md | grep -qx -- '- macports-legacy-support: components/macports-legacy-support/version' \
+  || { echo "FAIL: the declared state does not name components/macports-legacy-support/version"; exit 1; }
