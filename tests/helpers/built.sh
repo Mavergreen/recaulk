@@ -123,4 +123,12 @@ runtime_half() {
     echo "$(basename "$0"): built; its runtime half runs on the 10.9 guest"
     exit 0
   fi
+  # platform: CI builds on Linux, where a macOS-only test is skipped whole, so the 10.9 guest gets none of its
+  #           programs; its runtime half is then not run (SKIP), not failed. It runs wherever one Mac builds and
+  #           runs it (RECAULK_TEST_PHASE=both on 10.9). A host-agnostic test's missing program still fails.
+  if [ "$RECAULK_TEST_PHASE" = run ] && [ ! -d "$B/test-bin/$(basename "$0" .sh)" ] \
+     && sed -n 2p "$0" | grep -q '^# platform: macOS-only'; then
+    echo "$(basename "$0"): its macOS-only build half did not run where this run half's programs were built"
+    exit 77
+  fi
 }
