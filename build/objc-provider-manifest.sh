@@ -67,6 +67,10 @@ groups() {
     __recaulk_objc_color_label __recaulk_objc_activate_color AppKit \
     COLOR_LINK recaulk.nscolor.label-colors.v1 NSColor + linkColor '@16@0:8' \
     __recaulk_objc_color_link __recaulk_objc_activate_color AppKit \
+    VIEW_WILL_OPEN_MENU recaulk.nsview.menu-events.v1 NSView - willOpenMenu:withEvent: 'v32@0:8@16@24' \
+    __recaulk_objc_view_will_open_menu __recaulk_objc_activate_view_menu AppKit \
+    VIEW_DID_CLOSE_MENU recaulk.nsview.menu-events.v1 NSView - didCloseMenu:withEvent: 'v32@0:8@16@24' \
+    __recaulk_objc_view_did_close_menu __recaulk_objc_activate_view_menu AppKit \
     VC_DID_LOAD recaulk.nsviewcontroller.lifecycle.v1 NSViewController - viewDidLoad 'v16@0:8' \
     __recaulk_objc_viewcontroller_did_load __recaulk_objc_activate_viewcontroller AppKit \
     VC_WILL_APPEAR recaulk.nsviewcontroller.lifecycle.v1 NSViewController - viewWillAppear 'v16@0:8' \
@@ -216,6 +220,28 @@ EOF
 @end
 @implementation RecaulkProviderEncoding
 + (NSColor *)linkColor { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nsview.menu-events.v1:willOpenMenu:withEvent:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSMenu, NSEvent;
+@interface RecaulkProviderEncoding : NSObject
+- (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event;
+@end
+@implementation RecaulkProviderEncoding
+- (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event { (void)menu; (void)event; }
+@end
+EOF
+    ;;
+    recaulk.nsview.menu-events.v1:didCloseMenu:withEvent:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSMenu, NSEvent;
+@interface RecaulkProviderEncoding : NSObject
+- (void)didCloseMenu:(NSMenu *)menu withEvent:(NSEvent *)event;
+@end
+@implementation RecaulkProviderEncoding
+- (void)didCloseMenu:(NSMenu *)menu withEvent:(NSEvent *)event { (void)menu; (void)event; }
 @end
 EOF
     ;;

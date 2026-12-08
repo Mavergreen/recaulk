@@ -49,7 +49,7 @@ if [ "$role" = shipping ]; then
     --root "$ROOT" --root "$W" --unit src/objc/workspace.m --unit src/objc/workspace-events.m \
     --unit src/objc/workspace-recents.m --unit src/objc/voiceover.m --unit src/objc/reduce-motion.m --unit src/objc/control.m --unit src/objc/window.m --unit src/objc/tablecolumn.m --unit src/objc/register.m --unit src/objc/register-common.m \
     --unit src/objc/locale.m --unit src/objc/string.m --unit src/objc/register-foundation.m \
-    --unit src/objc/timer.m --unit src/objc/color.m --unit src/objc/graphics-context.m --unit src/objc/viewcontroller.m \
+    --unit src/objc/timer.m --unit src/objc/color.m --unit src/objc/graphics-context.m --unit src/objc/view-menu.m --unit src/objc/viewcontroller.m \
     --unit src/objc/accessibility-common.m --unit src/objc/accessibility-view.m --unit src/objc/accessibility-cell.m --unit src/objc/accessibility-bridge.m \
     --include generated \
     --output "$W/objc-source.receipt"

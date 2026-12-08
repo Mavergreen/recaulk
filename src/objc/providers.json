@@ -258,6 +258,30 @@
       ]
     },
     {
+      "provider_id": "recaulk.nsview.menu-events.v1",
+      "class": "NSView",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_view_menu",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "willOpenMenu:withEvent:",
+          "encoding": "v32@0:8@16@24",
+          "implementation_symbol": "__recaulk_objc_view_will_open_menu"
+        },
+        {
+          "kind": "-",
+          "selector": "didCloseMenu:withEvent:",
+          "encoding": "v32@0:8@16@24",
+          "implementation_symbol": "__recaulk_objc_view_did_close_menu"
+        }
+      ]
+    },
+    {
       "provider_id": "recaulk.nsviewcontroller.lifecycle.v1",
       "class": "NSViewController",
       "guard": "absent-only",

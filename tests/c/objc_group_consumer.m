@@ -24,6 +24,8 @@
 - (void)setAccessibilitySelectedTextRange:(NSRange)range;
 - (NSRange)accessibilitySelectedTextRange;
 - (NSRect)accessibilityFrame;
+- (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event;
+- (void)didCloseMenu:(NSMenu *)menu withEvent:(NSEvent *)event;
 @end
 @interface NSViewController (RecaulkGroupConsumer)
 - (void)viewDidLoad;
@@ -77,6 +79,8 @@ int main(int argc, char **argv) {
 		[view setAccessibilitySelectedTextRange:NSMakeRange(0, 0)];
 		(void)[view accessibilitySelectedTextRange];
 		(void)[view accessibilityFrame];
+		[view willOpenMenu:nil withEvent:nil];
+		[view didCloseMenu:nil withEvent:nil];
 		NSViewController *vc = [[NSSpellChecker sharedSpellChecker] substitutionsPanelAccessoryViewController];
 		[vc viewDidLoad];
 		[vc viewWillAppear];
