@@ -24,7 +24,16 @@
  * exception): they bind only inside the image that links librecaulk.a, and yield to the public ones
  * src/overrides/posix_spawn_chdir_export.c gives libRecaulkSystem.dylib. init and destroy forget an
  * object's recorded directories, so a new object at a freed one's address starts with none. An
- * object grown by another image, which does not bind to these, loses its recorded directories.
+ * object grown by an image that does not bind to these (one with no Recaulk) loses its recorded
+ * directories. An object destroyed by an image with no Recaulk, by a copy of an older release (which
+ * knows nothing of the block), or freed without a destroy leaves a stale record keyed by its address:
+ * a later object at that address, not created through a Recaulk init, picks that chdir up in a Recaulk spawn.
+ *
+ * spec: share.h -- the records and their lock live in a block every Recaulk copy in the process shares
+ * (RECAULK_SHARE_SPAWN_CHDIR, version 1), so a chdir action added in one copy (a bundle Python loaded
+ * RTLD_LOCAL, say) is carried out by a posix_spawn in another, and an init or destroy in any copy forgets
+ * what any copy recorded. An object grown by another Recaulk copy keeps its directories, as that copy's
+ * builders follow it through the same shared records.
  */
 #include <dlfcn.h>
 #include <errno.h>
@@ -34,6 +43,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#include "share.h"
+#include "../xnu_version.h"
 
 int pthread_chdir_np(const char *path);
 int pthread_fchdir_np(int fd);
@@ -47,6 +59,10 @@ typedef int fd_action_fn(posix_spawn_file_actions_t *, int);
 typedef int dup2_action_fn(posix_spawn_file_actions_t *, int, int);
 typedef int open_action_fn(posix_spawn_file_actions_t *, int, const char *, int, mode_t);
 
+/* The record nodes are frozen with the block's version: every copy at (RECAULK_SHARE_SPAWN_CHDIR, 1) reads and
+ * writes nodes another copy allocated, so nothing copy-specific (a function pointer, a pointer into a copy's
+ * data) may ever enter them. A new layout takes a new block version. Nodes come from libSystem's malloc, which
+ * is the process's, so a node one copy allocated may be freed by another. */
 struct chdir_action {
     struct chdir_action *next;
     int fd;
@@ -57,22 +73,50 @@ struct chdir_actions {
     const void *object;
     struct chdir_action *first, **last;
 };
-/* Written under recorded_lock; read without it only to see that nothing is recorded, so a process
- * that never records a chdir action never takes the lock. */
-static struct chdir_actions *recorded;
-static pthread_mutex_t recorded_lock = PTHREAD_MUTEX_INITIALIZER;
+/* The block, frozen at version 1: the lock, and the head of the list of records. The head is written under the
+ * lock; it is read without it only to see that nothing is recorded, so a process that never records a chdir
+ * action never takes the lock. */
+struct spawn_chdir_block {
+    pthread_mutex_t lock;
+    struct chdir_actions *recorded;
+};
+RECAULK_SHARE_DEFINE(RECAULK_SHARE_SPAWN_CHDIR, 1, struct spawn_chdir_block, g_spawn_chdir) = {
+    PTHREAD_MUTEX_INITIALIZER, NULL
+};
 
-static int none_recorded(void) {
-    return __atomic_load_n(&recorded, __ATOMIC_ACQUIRE) == NULL;
+/* platform: xnu-6153 (Darwin 19, 10.15) is the first whose libSystem has posix_spawn_file_actions_addchdir_np and
+ *           addfchdir_np; there the forwarding layer sends every copy's builders to the system's, and the system's
+ *           posix_spawn carries their actions out, so no copy records anything and none need find the shared block:
+ *           each uses its own, which stays empty, and never runs the lookup and its dlopen pin, unmeasured on
+ *           that dyld (share.c). The answer is the kernel's, so it is the same in every copy. src/xnu_version.h
+ *           says how it is read without a system call. */
+static int system_records_chdir(void) {
+    static int known = -1;
+    int k = __atomic_load_n(&known, __ATOMIC_RELAXED);
+    if (k < 0) {
+        k = recaulk_xnu_major() >= 6153;
+        __atomic_store_n(&known, k, __ATOMIC_RELAXED);
+    }
+    return k;
 }
 
-static struct chdir_actions **find(const void *object) {
+/* The block this copy records in and reads: the shared one, unless the system records chdir actions itself. */
+static struct spawn_chdir_block *chdir_block(void) {
+    return system_records_chdir() ? &g_spawn_chdir : g_spawn_chdir_shared();
+}
+
+static int none_recorded(struct spawn_chdir_block *b) {
+    return __atomic_load_n(&b->recorded, __ATOMIC_ACQUIRE) == NULL;
+}
+
+static struct chdir_actions **find(struct spawn_chdir_block *b, const void *object) {
     struct chdir_actions **at;
-    for (at = &recorded; *at && (*at)->object != object; at = &(*at)->next) {}
+    for (at = &b->recorded; *at && (*at)->object != object; at = &(*at)->next) {}
     return at;
 }
 
 static int record(posix_spawn_file_actions_t *file_actions, const char *path, int fd) {
+    struct spawn_chdir_block *b = chdir_block();
     size_t len = path ? strlen(path) : 0;
     struct chdir_action *action;
     struct chdir_actions **at;
@@ -82,39 +126,44 @@ static int record(posix_spawn_file_actions_t *file_actions, const char *path, in
     action->next = NULL;
     action->fd = fd;
     memcpy(action->path, path ? path : "", len + 1);
-    pthread_mutex_lock(&recorded_lock);
-    at = find(*file_actions);
+    pthread_mutex_lock(&b->lock);
+    at = find(b, *file_actions);
     if (!*at) {
         struct chdir_actions *added = malloc(sizeof *added);
         if (!added) {
-            pthread_mutex_unlock(&recorded_lock);
+            pthread_mutex_unlock(&b->lock);
             free(action);
             return ENOMEM;
         }
-        added->next = recorded;
+        added->next = b->recorded;
         added->object = *file_actions;
         added->first = NULL;
         added->last = &added->first;
-        __atomic_store_n(&recorded, added, __ATOMIC_RELEASE);
-        at = &recorded;
+        __atomic_store_n(&b->recorded, added, __ATOMIC_RELEASE);
+        at = &b->recorded;
     }
     *(*at)->last = action;
     (*at)->last = &action->next;
-    pthread_mutex_unlock(&recorded_lock);
+    pthread_mutex_unlock(&b->lock);
     return 0;
 }
 
+/* forget, recorded_for and hold find the block only for an actions object, so a spawn with none (posix_spawn's
+ * file_actions NULL, the common case) never runs the lookup (tests/share-spawn-chdir-test.sh no_actions_no_lookup). */
 static void forget(const posix_spawn_file_actions_t *file_actions) {
+    struct spawn_chdir_block *b;
     struct chdir_actions **at, *gone = NULL;
     struct chdir_action *action, *next;
-    if (!file_actions || !*file_actions || none_recorded()) return;
-    pthread_mutex_lock(&recorded_lock);
-    at = find(*file_actions);
+    if (!file_actions || !*file_actions) return;
+    b = chdir_block();
+    if (none_recorded(b)) return;
+    pthread_mutex_lock(&b->lock);
+    at = find(b, *file_actions);
     if (*at) {
         gone = *at;
         __atomic_store_n(at, gone->next, __ATOMIC_RELEASE);
     }
-    pthread_mutex_unlock(&recorded_lock);
+    pthread_mutex_unlock(&b->lock);
     if (!gone) return;
     for (action = gone->first; action; action = next) {
         next = action->next;
@@ -126,31 +175,37 @@ static void forget(const posix_spawn_file_actions_t *file_actions) {
 /* The caller owns the actions object and may not change it while a spawn reads it, so the list
  * found here stays put once the lock is released. */
 static const struct chdir_action *recorded_for(const posix_spawn_file_actions_t *file_actions) {
+    struct spawn_chdir_block *b;
     struct chdir_actions **at;
     const struct chdir_action *first;
-    if (!file_actions || !*file_actions || none_recorded()) return NULL;
-    pthread_mutex_lock(&recorded_lock);
-    at = find(*file_actions);
+    if (!file_actions || !*file_actions) return NULL;
+    b = chdir_block();
+    if (none_recorded(b)) return NULL;
+    pthread_mutex_lock(&b->lock);
+    at = find(b, *file_actions);
     first = *at ? (*at)->first : NULL;
-    pthread_mutex_unlock(&recorded_lock);
+    pthread_mutex_unlock(&b->lock);
     return first;
 }
 
 /* Around a system builder that may realloc the object: with actions recorded for it, hold the lock
  * through the call, so no init can forget the freed address before the key follows the object. */
 static struct chdir_actions *hold(const posix_spawn_file_actions_t *file_actions) {
+    struct spawn_chdir_block *b;
     struct chdir_actions *held;
-    if (!file_actions || !*file_actions || none_recorded()) return NULL;
-    pthread_mutex_lock(&recorded_lock);
-    held = *find(*file_actions);
-    if (!held) pthread_mutex_unlock(&recorded_lock);
+    if (!file_actions || !*file_actions) return NULL;
+    b = chdir_block();
+    if (none_recorded(b)) return NULL;
+    pthread_mutex_lock(&b->lock);
+    held = *find(b, *file_actions);
+    if (!held) pthread_mutex_unlock(&b->lock);
     return held;
 }
 
 static void follow(struct chdir_actions *held, const posix_spawn_file_actions_t *file_actions) {
     if (!held) return;
     if (*file_actions) held->object = *file_actions;
-    pthread_mutex_unlock(&recorded_lock);
+    pthread_mutex_unlock(&chdir_block()->lock);
 }
 
 int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *file_actions, const char *path) {
