@@ -1,0 +1,1 @@
+Calling an Objective-C method Recaulk provides on Mavericks through an SDK view now needs RECAULK_OBJC_PROVIDERS (or its group macro) defined and librecaulk-objc.a linked.

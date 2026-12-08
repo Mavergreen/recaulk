@@ -201,6 +201,35 @@ Five groups each have a root of their own, three of class methods and two of ins
 
 A group is added whole or not at all: if its class already has any of its methods, none of them is added.
 
+#### Declarations that fail to compile until you opt in
+
+A declaration through an SDK view (see SDK declaration metadata) that `librecaulk-objc.a` provides, and that the recipe
+declares with no availability at 10.10 or later, is a plain declaration: it compiles, and on 10.9 it would crash when
+called with nothing to answer it. Recaulk marks it `__RECAULK_OBJC_GATE_<group>`, so a call fails to compile:
+
+```
+Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_<group> and link librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_<group>
+```
+
+For `main`, the root is `___recaulk_objc_activate`. To call one, define `RECAULK_OBJC_PROVIDER_<group>`
+(`-DRECAULK_OBJC_PROVIDER_color`), or `RECAULK_OBJC_PROVIDERS` for every group, and link the archive with the root
+kept, as above. A header with the macro defined references the group's root (C linkage, so Objective-C++ too), so a
+link without the archive fails instead of crashing when the method is called. Once the macro is defined, the header's reference keeps the
+root, so `-u` is only needed when you can't define it. Swift's importer (`__swift__`) never
+emits the reference: a Swift toolchain passes `-Xcc -DRECAULK_OBJC_PROVIDERS`, links `librecaulk-objc.a` and keeps
+the roots itself, for example `-Wl,-u,___recaulk_objc_activate`.
+
+| Group | Root (the `-u` symbol) | Gated declarations |
+|---|---|---|
+| `main` | `___recaulk_objc_activate` | `NSControl`'s `usesSingleLineMode`, `NSWindow`'s `titlebarAppearsTransparent` |
+| `color` | `___recaulk_objc_activate_color` | `NSColor`'s `labelColor` and `linkColor` |
+| `timer` | `___recaulk_objc_activate_timer` | `NSTimer`'s `scheduledTimerWithTimeInterval:repeats:block:` and `timerWithTimeInterval:repeats:block:` |
+| `graphics_context` | `___recaulk_objc_activate_graphics_context` | `NSGraphicsContext`'s `graphicsContextWithCGContext:flipped:` |
+
+The other groups (`foundation`, `view_accessibility`, `cell_accessibility`) have no gated declaration: what they
+provide is declared with 10.10 or later availability, which clang checks, and a call guarded by `@available` or
+`respondsToSelector:` works with or without the provider (without it, the check says no).
+
 #### The accessibility bridge
 
 10.9's VoiceOver asks an element only through the old attribute API (`accessibilityAttributeNames`,
@@ -941,7 +970,7 @@ answers both, and its SDK does not declare them. `appkit-tablecolumn-title-v1` d
 (10.10), which `librecaulk-objc.a`'s AppKit root provides. `appkit-appearance-name-v2` is `appkit-appearance-name-v1`
 with `-[NSAppearance bestMatchFromAppearancesWithNames:]` at 10.14, which nothing provides on 10.9.
 `appkit-window-v6` (in the `swift-appkit` profile) declares `NSWindow`'s `titlebarAppearsTransparent` with no
-availability, as `librecaulk-objc.a`'s AppKit root provides it.
+availability, as `librecaulk-objc.a`'s AppKit root provides it; it is gated (see Objective-C methods).
 
 `foundation-filemanager-keys-v1` adds the 10.12 typedefs `NSFileAttributeKey` and `NSFileAttributeType`
 (`NSString *`); `foundation-filemanager-v2` is it and `foundation-directoryenumerator-generics-v1` together.
@@ -1050,11 +1079,12 @@ These recipes are generated, not written by hand:
   chained recipe is built on the hand-written recipe beneath its lineage, never on its own predecessor.
 
   It needs `--providers src/objc/providers.json`: each plain declaration of a method or property Recaulk provides
-  gets `__RECAULK_OBJC_GATE_<group>` before its semicolon (so it fails to compile unless `RECAULK_OBJC_PROVIDER_<group>`
-  or `RECAULK_OBJC_PROVIDERS` is defined). The groups' guarded gate and activation-root reference ride on the
-  earliest replacement by position; when that replacement starts inside an `@interface` or `@protocol`, its `old` is
-  widened back over the enclosing `@interface`/`@protocol` line so they land before it. The generator fails if
-  that point is not at file scope (inside braces or an open `#if`). `build/objc-provider-gate.py --sdk SDK --providers P --recipes R --ids ID...`
+  gets `__RECAULK_OBJC_GATE_<group>` before its semicolon (see Objective-C methods). The groups' guarded gate and
+  activation-root reference ride on the earliest replacement by position; when that replacement starts inside an
+  `@interface` or `@protocol`, its `old` is widened back over the enclosing `@interface`/`@protocol` line so they
+  land before it. The generator fails if
+  that point is not at file scope: inside braces, or in a conditional that an `#else`, `#elif` or `#endif` ends
+  before the last gated declaration (an enclosing `#if` that stays open, such as an include guard, is fine). `build/objc-provider-gate.py --sdk SDK --providers P --recipes R --ids ID...`
   does the same for hand-written recipes, appending the `-vN+1` entry.
 
   A hand-written v-next on one of these headers is folded in only if it does not already contain the
@@ -1081,7 +1111,7 @@ so a Swift compile that uses AppKit selects this one profile. It covers the 33 A
   (`appkit-application-v2`, which is `appkit-application-v1` plus it and `NSNotificationName`-typed notification names).
   Only that one of NSApplication's later properties: the others would retype getters an `NSApplication` subclass
   overrides;
-- the class methods `librecaulk-objc.a`'s groups provide, with no availability: `NSColor`'s `labelColor` and
+- the class methods `librecaulk-objc.a`'s groups provide, gated (see Objective-C methods): `NSColor`'s `labelColor` and
   `linkColor` (`appkit-color-v4`, beside `secondaryLabelColor` at 10.10 and `unemphasizedSelectedTextColor` and
   `separatorColor` at 10.14, which nothing provides), `+[NSGraphicsContext graphicsContextWithCGContext:flipped:]`
   (`appkit-graphicscontext-v3`) and, in swift-foundation too, `NSTimer`'s block timers (`foundation-timer-v3`).
@@ -1103,6 +1133,23 @@ run. The hand file's `base_edits` rewrite exact text of a header's existing reci
 type) before the facts are combined. `tests/swift-appkit-facts.sh` checks the facts are current and that every row
 of the table has one; `tests/swift-appkit-recipes.sh` checks the recipes and both profiles are current;
 `tests/swift-appkit-availability.sh` checks `NSWindowStyleMaskFullSizeContentView`'s availability.
+
+An Objective-C client of a view should compile with `-Werror=unguarded-availability`. clang warns about an unguarded
+call to a 10.10 to 12 declaration only with `-Wunguarded-availability` (the default covers 10.13 and later), and a
+header cannot turn it on for its includer, so without the flag an unguarded call to a declaration 10.9 lacks builds
+and crashes when it runs. Swift's importer enforces availability itself.
+
+Every Objective-C declaration after 10.9 that a recipe adds is exactly one of:
+- gated (see Objective-C methods);
+- availability-marked (10.10 or later);
+- declared for overriding or delegation (`sdk-metadata/objc-declared-for-overriding.txt`), such as the delegate
+  methods an app implements;
+- implemented by 10.9.5 itself (`sdk-metadata/objc-implemented-by-10.9.txt`), proven at run time;
+- provided as a stand-in (`NSAccessibilityElement`).
+
+Adopting a protocol, or changing one a 10.9 class conforms to, counts as adding its methods.
+`build/objc-provider-gate.py --audit` lists any declaration in none of these classes, and `--marked` the
+availability-marked ones.
 
 ### Materializing an SDK view
 
