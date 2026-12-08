@@ -1,0 +1,1 @@
+NSControl's lineBreakMode, NSViewController's 10.10 lifecycle methods and NSView's menu-event methods now compile through the swift-appkit profile once their provider group is defined, and run on Mavericks instead of crashing.

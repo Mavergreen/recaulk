@@ -214,6 +214,11 @@
    "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSFontDescriptor.h",
    "before": "@class NSMutableDictionary, NSDictionary, NSArray, NSSet, NSAffineTransform;",
    "text": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* The 10.10 names, with 10.9's values. */\ntypedef NS_OPTIONS(uint32_t, NSFontDescriptorSymbolicTraits) {\n    NSFontDescriptorTraitItalic = 1u << 0,\n    NSFontDescriptorTraitBold = 1u << 1,\n    NSFontDescriptorTraitExpanded = 1u << 5,\n    NSFontDescriptorTraitCondensed = 1u << 6,\n    NSFontDescriptorTraitMonoSpace = 1u << 10,\n    NSFontDescriptorTraitVertical = 1u << 11,\n    NSFontDescriptorTraitUIOptimized = 1u << 12,\n    NSFontDescriptorClassMask = 0xF0000000\n};\n\n"
+  },
+  {
+   "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSView.h",
+   "before": "- (NSMenu *)menuForEvent:(NSEvent *)event;",
+   "text": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.11; 10.9's AppKit never sends these. librecaulk-objc.a's view_menu group makes each a no-op on 10.9, so\n   an override's [super willOpenMenu:menu withEvent:event] returns. */\n- (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event;\n- (void)didCloseMenu:(NSMenu *)menu withEvent:(NSEvent *)event;\n"
   }
  ],
  "base_edits": [
@@ -275,12 +280,17 @@
   {
    "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSControl.h",
    "old": "@property BOOL usesSingleLineMode __attribute__((availability(macosx,introduced=10.10)));",
-   "new": "@property BOOL usesSingleLineMode;"
+   "new": "@property BOOL usesSingleLineMode;\n/* 10.10; librecaulk-objc.a's AppKit root provides it on 10.9 as the cell's, NSLineBreakByWordWrapping\n   for a control with no cell. */\n@property NSLineBreakMode lineBreakMode;"
   },
   {
    "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSNib.h",
    "old": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12 named nib names; they are NSStrings. */\ntypedef NSString *NSNibName;\n\n",
    "new": ""
+  },
+  {
+   "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSViewController.h",
+   "old": "/* 10.10. 10.9's AppKit never sends these, so an override of one never runs there, and NSViewController\n   does not implement them: [super viewWillAppear] compiles, and runs only where 10.10+ sends the method. */\n- (void)viewDidLoad __attribute__((availability(macosx,introduced=10.10)));\n- (void)viewWillAppear __attribute__((availability(macosx,introduced=10.10)));\n- (void)viewDidAppear __attribute__((availability(macosx,introduced=10.10)));\n- (void)viewWillDisappear __attribute__((availability(macosx,introduced=10.10)));\n- (void)viewDidDisappear __attribute__((availability(macosx,introduced=10.10)));\n- (void)viewWillLayout __attribute__((availability(macosx,introduced=10.10)));\n- (void)viewDidLayout __attribute__((availability(macosx,introduced=10.10)));",
+   "new": "/* 10.10. 10.9's AppKit never sends these, so an override of one runs there only when the program sends it;\n   librecaulk-objc.a's viewcontroller group makes each a no-op on 10.9, so its [super viewWillAppear] returns. */\n- (void)viewDidLoad;\n- (void)viewWillAppear;\n- (void)viewDidAppear;\n- (void)viewWillDisappear;\n- (void)viewDidDisappear;\n- (void)viewWillLayout;\n- (void)viewDidLayout;"
   }
  ]
 }

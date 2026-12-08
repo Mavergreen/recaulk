@@ -1,0 +1,1 @@
+With the view-controller provider group defined, NSViewController answers yes to its 10.10 lifecycle selectors on Mavericks, so test the AppKit version, not respondsToSelector, before calling viewDidLoad yourself.

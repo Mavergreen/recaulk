@@ -7648,6 +7648,11 @@
     "setter_offset": null
    },
    {
+    "kind": "insert",
+    "offset": 20793,
+    "text": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.11; 10.9's AppKit never sends these. librecaulk-objc.a's view_menu group makes each a no-op on 10.9, so\n   an override's [super willOpenMenu:menu withEvent:event] returns. */\n- (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event;\n- (void)didCloseMenu:(NSMenu *)menu withEvent:(NSEvent *)event;\n"
+   },
+   {
     "kind": "property",
     "name": "defaultMenu",
     "class": "NSView",

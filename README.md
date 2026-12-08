@@ -150,8 +150,8 @@ For `import redirect`, end the line with `@rpath/libRecaulkSystem.dylib` and add
 state VoiceOver records (`voiceOverOnOffKey` in `com.apple.universalaccess`) each time it is asked; unlike
 Apple's 10.13 property, it posts no key-value observing change when VoiceOver turns on or off.
 `accessibilityDisplayShouldReduceMotion` answers NO: 10.9 has no reduce-motion setting (it arrived in 10.12).
-`NSControl`'s `usesSingleLineMode` and its setter (10.10) are the control's cell's, which 10.9 has; a control with no
-cell reads NO. `NSTableColumn`'s `title` and `setTitle:` (10.10) are its header cell's string; a nil title is stored
+`NSControl`'s `usesSingleLineMode` and `lineBreakMode` and their setters (10.10) are the control's cell's, which 10.9
+has; a control with no cell reads NO and `NSLineBreakByWordWrapping`, and ignores the setters. `NSTableColumn`'s `title` and `setTitle:` (10.10) are its header cell's string; a nil title is stored
 as `@""`, since 10.10 declares it non-null. `NSWindow`'s `titlebarAppearsTransparent` (10.10) reads NO and its
 setter changes nothing, as 10.9 draws no transparent titlebar. It is separate from
 `librecaulk.a` and does nothing unless you ask for it: link it and keep its
@@ -177,7 +177,7 @@ cc myprogram.m /usr/local/mavergreen/recaulk/lib/librecaulk-objc.a \
    -Wl,-u,___recaulk_objc_activate_foundation -framework Foundation
 ```
 
-Five groups each have a root of their own, three of class methods and two of instance methods:
+Seven groups each have a root of their own, three of class methods and four of instance methods:
 
 - `___recaulk_objc_activate_timer` (Foundation): `NSTimer`'s `scheduledTimerWithTimeInterval:repeats:block:` and
   `timerWithTimeInterval:repeats:block:` (10.12), as 10.9's `CFRunLoopTimerCreateWithHandler` timers, which are
@@ -198,6 +198,17 @@ Five groups each have a root of their own, three of class methods and two of ins
   `NSControl` forwards them. A program that subclasses with its own getters (10.10's way of being accessible) is
   not seen by 10.9's VoiceOver through these: 10.9 asks `accessibilityAttributeValue:`, which only the
   accessibility bridge (below) answers from them.
+- `___recaulk_objc_activate_viewcontroller` (AppKit): `NSViewController`'s `viewDidLoad`, `viewWillAppear`,
+  `viewDidAppear`, `viewWillDisappear`, `viewDidDisappear`, `viewWillLayout` and `viewDidLayout` (10.10), each a
+  no-op, as the class's own is. 10.9's AppKit never sends them, so an override of one runs only when the program
+  sends it itself, and its `super` send then returns instead of raising "unrecognized selector". With the group
+  active, `NSViewController` answers YES to `respondsToSelector:` and `instancesRespondToSelector:` for all seven on
+  10.9, though AppKit still never sends them: a program that feature-tests one to decide whether to call
+  `viewDidLoad` itself must test the AppKit version instead (`NSAppKitVersionNumber >= 1343`, 10.10's, or
+  `@available(macOS 10.10, *)` in Swift), or its setup never runs.
+- `___recaulk_objc_activate_view_menu` (AppKit): `NSView`'s `willOpenMenu:withEvent:` and `didCloseMenu:withEvent:`
+  (10.11), each a no-op, as the class's own is. 10.9's AppKit never sends them, so an override of one runs only when
+  the program sends it itself, and its `super` send then returns instead of raising "unrecognized selector".
 
 A group is added whole or not at all: if its class already has any of its methods, none of them is added.
 
@@ -221,14 +232,24 @@ the roots itself, for example `-Wl,-u,___recaulk_objc_activate`.
 
 | Group | Root (the `-u` symbol) | Gated declarations |
 |---|---|---|
-| `main` | `___recaulk_objc_activate` | `NSControl`'s `usesSingleLineMode`, `NSWindow`'s `titlebarAppearsTransparent` |
+| `main` | `___recaulk_objc_activate` | `NSControl`'s `usesSingleLineMode` and `lineBreakMode`, `NSWindow`'s `titlebarAppearsTransparent` |
 | `color` | `___recaulk_objc_activate_color` | `NSColor`'s `labelColor` and `linkColor` |
 | `timer` | `___recaulk_objc_activate_timer` | `NSTimer`'s `scheduledTimerWithTimeInterval:repeats:block:` and `timerWithTimeInterval:repeats:block:` |
 | `graphics_context` | `___recaulk_objc_activate_graphics_context` | `NSGraphicsContext`'s `graphicsContextWithCGContext:flipped:` |
+| `viewcontroller` | `___recaulk_objc_activate_viewcontroller` | `NSViewController`'s seven lifecycle methods |
+| `view_menu` | `___recaulk_objc_activate_view_menu` | `NSView`'s `willOpenMenu:withEvent:` and `didCloseMenu:withEvent:` |
 
 The other groups (`foundation`, `view_accessibility`, `cell_accessibility`) have no gated declaration: what they
 provide is declared with 10.10 or later availability, which clang checks, and a call guarded by `@available` or
 `respondsToSelector:` works with or without the provider (without it, the check says no).
+
+The gate catches a send through the SDK view's declaration, such as a view controller's own `[self viewDidLoad]`
+after `loadView`, which 10.9's AppKit never sends for it. It does not catch every send that needs the group on 10.9:
+an override of a gated method compiles with no opt-in, its `super` send included (clang does not diagnose an
+unavailable method's `super` send from an override of that same method), and so does a send through a declaration
+of your own (a subclass or category that redeclares the method) or by selector (`performSelector:`,
+`makeObjectsPerformSelector:`). Each of those still needs the group linked, and its root kept, to run on 10.9. A
+Swift toolchain defines `RECAULK_OBJC_PROVIDERS` (above), so its overrides see the plain declarations.
 
 #### The accessibility bridge
 
@@ -1114,7 +1135,10 @@ so a Swift compile that uses AppKit selects this one profile. It covers the 33 A
 - the class methods `librecaulk-objc.a`'s groups provide, gated (see Objective-C methods): `NSColor`'s `labelColor` and
   `linkColor` (`appkit-color-v4`, beside `secondaryLabelColor` at 10.10 and `unemphasizedSelectedTextColor` and
   `separatorColor` at 10.14, which nothing provides), `+[NSGraphicsContext graphicsContextWithCGContext:flipped:]`
-  (`appkit-graphicscontext-v3`) and, in swift-foundation too, `NSTimer`'s block timers (`foundation-timer-v3`).
+  (`appkit-graphicscontext-v3`) and, in swift-foundation too, `NSTimer`'s block timers (`foundation-timer-v3`);
+- the instance methods they provide, gated too: `NSControl`'s `lineBreakMode` (`appkit-control-v5`),
+  `NSViewController`'s lifecycle methods (`appkit-viewcontroller-v4`) and `NSView`'s `willOpenMenu:withEvent:` and
+  `didCloseMenu:withEvent:` (`appkit-view-v5`).
 
 A property whose name is a C++ keyword (`NSImage`'s `template`) is declared as the 11.3 SDK declares it: Objective-C
 sees the property, Objective-C++ the accessor methods (`appkit-image-v2`), so a `.mm` that imports Cocoa compiles

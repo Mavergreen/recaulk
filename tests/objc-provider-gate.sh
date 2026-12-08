@@ -33,6 +33,9 @@ if compiling; then
   cc() { "$CLANG22" --no-default-config -arch x86_64 -mmacosx-version-min=10.9 -fno-objc-arc -fblocks -Wall -Werror \
            -isysroot "$SDK" -ivfsoverlay "$ov" "$@"; }
   COLOR_MSG='Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_color and link librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_color'
+  VC_MSG='Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_viewcontroller and link librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_viewcontroller'
+  MENU_MSG='Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_view_menu and link librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_view_menu'
+  MAIN_MSG='Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_main and link librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate'
   TIMER_MSG='Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_timer and link librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_timer'
   # platform: lld names the undefined root with one leading underscore less than ld64 does (the Mach-O name is the C
   #   name with one more), so the check matches the tail both print
@@ -95,6 +98,21 @@ if compiling; then
   if cc -x objective-c -c -Werror=unguarded-availability -DCASE_unguarded "$SRC" -o "$d/ug.o" 2>"$d/e"; then
     bad "unguarded_availability: an unguarded secondaryLabelColor compiled"
   else grep -q "secondaryLabelColor.*Wunguarded-availability" "$d/e" || { bad "unguarded_availability: failed for another reason"; head -6 "$d/e"; }; fi
+
+  # spec: README.md "Objective-C methods" -- swift's AppKit asks: a send of each new provided member is gated in its
+  #       own group, and opting that group in compiles it; an override needs no opt-in, its super send included
+  for g in viewcontroller:viewcontroller:VC_MSG view_menu:view_menu:MENU_MSG line_break:main:MAIN_MSG; do
+    case=${g%%:*} rest=${g#*:}
+    grp=${rest%%:*}
+    eval "msg=\$${rest#*:}"
+    echo "== ${case}_gate"
+    if cc -x objective-c -c -DCASE_$case "$SRC" -o "$d/$case.o" 2>"$d/e"; then bad "${case}_gate: compiled with no opt-in"
+    else grep -qF "$msg" "$d/e" || { bad "${case}_gate: stderr lacks the $grp message"; head -6 "$d/e"; }; fi
+    cc -x objective-c -c -DCASE_$case -DRECAULK_OBJC_PROVIDER_$grp "$SRC" -o "$d/$case-in.o" 2>"$d/e" \
+      || bad "${case}_gate: does not compile with RECAULK_OBJC_PROVIDER_$grp: $(head -4 "$d/e")"
+  done
+  echo "== override_only"
+  cc -x objective-c -c -DCASE_override_only "$SRC" -o "$d/oo.o" 2>"$d/e" || bad "override_only: $(head -4 "$d/e")"
 
   # platform: the runtime half's program, on the 10.9 stage
   cc -x objective-c -DCASE_runtime -DRECAULK_OBJC_PROVIDER_color "$SRC" -x none "$A" -framework AppKit -o "$(tbin color-label)" 2>"$d/e" \

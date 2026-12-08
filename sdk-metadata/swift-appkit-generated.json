@@ -9,6 +9,7 @@
     "appkit-colorspace-v1",
     "appkit-control-v3",
     "appkit-control-v4",
+    "appkit-control-v5",
     "appkit-event-v3",
     "appkit-font-v1",
     "appkit-fontcollection-v1",
@@ -38,7 +39,9 @@
     "appkit-trackingarea-v1",
     "appkit-userinterfaceitemidentification-v1",
     "appkit-view-v4",
+    "appkit-view-v5",
     "appkit-viewcontroller-v3",
+    "appkit-viewcontroller-v4",
     "appkit-window-v5",
     "appkit-window-v6"
   ]

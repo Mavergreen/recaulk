@@ -16524,6 +16524,692 @@
           "new": "APPKIT_EXTERN NSNotificationName const NSWindowDidChangeOcclusionStateNotification NS_AVAILABLE_MAC(10_9);"
         }
       ]
+    },
+    {
+      "id": "appkit-control-v5",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSControl.h",
+      "sha256": "b38aae56a8bb9c10649fbd1bcd4e002be6241ebbf9b7d2ea561f1c3a4ed95432",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSControl.h"
+      ],
+      "replacements": [
+        {
+          "old": "\n@class NSCell, NSFont, NSTextView, NSNotification, NSAttributedString, NSFormatter;\n",
+          "new": "#ifndef __RECAULK_OBJC_GATE_main\n#if !defined(RECAULK_OBJC_PROVIDER_main) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_main __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_main and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate\")))\n#else\n#define __RECAULK_OBJC_GATE_main\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_main) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_main) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_main\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_main)(void) __attribute__((used)) = __recaulk_objc_activate;\n#endif\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n@class NSString;\n#ifndef NS_EXTENSIBLE_STRING_ENUM\n#if __has_attribute(swift_wrapper)\n#define NS_EXTENSIBLE_STRING_ENUM __attribute__((swift_wrapper(struct)))\n#else\n#define NS_EXTENSIBLE_STRING_ENUM\n#endif\n#endif\n#ifndef __RECAULK_TYPEDEF_NSNotificationName\n#define __RECAULK_TYPEDEF_NSNotificationName 1\ntypedef NSString *NSNotificationName NS_EXTENSIBLE_STRING_ENUM;\n#endif\n\n@class NSCell, NSFont, NSTextView, NSNotification, NSAttributedString, NSFormatter;\n"
+        },
+        {
+          "old": "+ (void)setCellClass:(Class)factoryId;\n",
+          "new": "\n"
+        },
+        {
+          "old": "+ (Class)cellClass;",
+          "new": "@property (class, assign) Class cellClass;"
+        },
+        {
+          "old": "- (id)initWithFrame:(NSRect)frameRect;",
+          "new": "- (nonnull instancetype)initWithFrame:(NSRect)frameRect;"
+        },
+        {
+          "old": "- (id)cell;",
+          "new": "@property (strong) id cell;"
+        },
+        {
+          "old": "- (void)setCell:(NSCell *)aCell;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (id)target;",
+          "new": "@property (assign) id target;"
+        },
+        {
+          "old": "- (void)setTarget:(id)anObject;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (SEL)action;",
+          "new": "@property SEL action;"
+        },
+        {
+          "old": "- (void)setAction:(SEL)aSelector;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSInteger)tag;",
+          "new": "@property NSInteger tag;"
+        },
+        {
+          "old": "- (void)setTag:(NSInteger)anInt;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setIgnoresMultiClick:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)ignoresMultiClick;",
+          "new": "@property BOOL ignoresMultiClick;"
+        },
+        {
+          "old": "- (BOOL)isContinuous;\n- (void)setContinuous:(BOOL)flag;\n- (BOOL)isEnabled;\n- (void)setEnabled:(BOOL)flag;",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n@property (getter=isContinuous) BOOL continuous;\n@property (getter=isEnabled) BOOL enabled;"
+        },
+        {
+          "old": "- (NSTextAlignment)alignment;",
+          "new": "@property NSTextAlignment alignment;"
+        },
+        {
+          "old": "- (void)setAlignment:(NSTextAlignment)mode;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSFont *)font;",
+          "new": "@property (copy) NSFont *font;"
+        },
+        {
+          "old": "- (void)setFont:(NSFont *)fontObj;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setFormatter:(NSFormatter *)newFormatter;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (id)formatter;",
+          "new": "@property (strong) id formatter;"
+        },
+        {
+          "old": "- (void)setObjectValue:(id<NSCopying>)obj;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setStringValue:(NSString *)aString;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setIntValue:(int)anInt;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setFloatValue:(float)aFloat;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setDoubleValue:(double)aDouble;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (id)objectValue;",
+          "new": "@property (copy) id objectValue;"
+        },
+        {
+          "old": "- (NSString *)stringValue;",
+          "new": "@property (copy) NSString *stringValue;"
+        },
+        {
+          "old": "- (int)intValue;",
+          "new": "@property int intValue;"
+        },
+        {
+          "old": "- (float)floatValue;",
+          "new": "@property float floatValue;"
+        },
+        {
+          "old": "- (double)doubleValue;",
+          "new": "@property double doubleValue;"
+        },
+        {
+          "old": "- (NSWritingDirection)baseWritingDirection;",
+          "new": "@property NSWritingDirection baseWritingDirection;"
+        },
+        {
+          "old": "- (void)setBaseWritingDirection:(NSWritingDirection)writingDirection;",
+          "new": "\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10, its cell's; librecaulk-objc.a's AppKit root provides it on 10.9. */\n@property BOOL usesSingleLineMode __RECAULK_OBJC_GATE_main;\n/* 10.10; librecaulk-objc.a's AppKit root provides it on 10.9 as the cell's, NSLineBreakByWordWrapping\n   for a control with no cell. */\n@property NSLineBreakMode lineBreakMode __RECAULK_OBJC_GATE_main;"
+        },
+        {
+          "old": "- (NSInteger)integerValue NS_AVAILABLE_MAC(10_5);",
+          "new": "@property NSInteger integerValue NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (void)setIntegerValue:(NSInteger)anInteger NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)allowsExpansionToolTips NS_AVAILABLE_MAC(10_8);",
+          "new": "@property BOOL allowsExpansionToolTips NS_AVAILABLE_MAC(10_8);"
+        },
+        {
+          "old": "- (void)setAllowsExpansionToolTips:(BOOL)value NS_AVAILABLE_MAC(10_8);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setRefusesFirstResponder:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)refusesFirstResponder;",
+          "new": "@property BOOL refusesFirstResponder;"
+        },
+        {
+          "old": "@interface NSObject(NSControlSubclassNotifications)\n\n- (void)controlTextDidBeginEditing:(NSNotification *)obj;\n- (void)controlTextDidEndEditing:(NSNotification *)obj;\n- (void)controlTextDidChange:(NSNotification *)obj;\n\n@end\n",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n#if __swift__ < 40200\n@interface NSObject(NSControlSubclassNotifications)\n\n- (void)controlTextDidBeginEditing:(NSNotification *)obj;\n- (void)controlTextDidEndEditing:(NSNotification *)obj;\n- (void)controlTextDidChange:(NSNotification *)obj;\n\n@end\n#endif\n"
+        },
+        {
+          "old": "@protocol NSControlTextEditingDelegate <NSObject>\n@optional\n",
+          "new": "@protocol NSControlTextEditingDelegate <NSObject>\n@optional\n\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n- (void)controlTextDidBeginEditing:(NSNotification *)obj;\n- (void)controlTextDidEndEditing:(NSNotification *)obj;\n- (void)controlTextDidChange:(NSNotification *)obj;\n"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSControlTextDidBeginEditingNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSControlTextDidBeginEditingNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSControlTextDidEndEditingNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSControlTextDidEndEditingNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSControlTextDidChangeNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSControlTextDidChangeNotification;"
+        },
+        {
+          "old": "- (NSAttributedString *)attributedStringValue;",
+          "new": "@property (copy) NSAttributedString *attributedStringValue;"
+        },
+        {
+          "old": "- (void)setAttributedStringValue:(NSAttributedString *)obj;\n",
+          "new": "\n"
+        }
+      ]
+    },
+    {
+      "id": "appkit-view-v5",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSView.h",
+      "sha256": "e02f732aaf4f655a21f9c6130796f7aa6ad8eaf5ad774370062b0cc8b7a2c108",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSView.h"
+      ],
+      "replacements": [
+        {
+          "old": "\n@class NSBitmapImageRep, NSCursor, NSDraggingSession, NSGraphicsContext, NSImage, NSPasteboard, NSScrollView, NSTextInputContext, NSWindow, NSAttributedString;\n",
+          "new": "#ifndef __RECAULK_OBJC_GATE_view_menu\n#if !defined(RECAULK_OBJC_PROVIDER_view_menu) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_view_menu __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_view_menu and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_view_menu\")))\n#else\n#define __RECAULK_OBJC_GATE_view_menu\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_view_menu) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_view_menu) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_view_menu\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_view_menu(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_view_menu)(void) __attribute__((used)) = __recaulk_objc_activate_view_menu;\n#endif\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n@class NSString;\n#ifndef NS_EXTENSIBLE_STRING_ENUM\n#if __has_attribute(swift_wrapper)\n#define NS_EXTENSIBLE_STRING_ENUM __attribute__((swift_wrapper(struct)))\n#else\n#define NS_EXTENSIBLE_STRING_ENUM\n#endif\n#endif\n#ifndef __RECAULK_TYPEDEF_NSNotificationName\n#define __RECAULK_TYPEDEF_NSNotificationName 1\ntypedef NSString *NSNotificationName NS_EXTENSIBLE_STRING_ENUM;\n#endif\n\n@class NSBitmapImageRep, NSCursor, NSDraggingSession, NSGraphicsContext, NSImage, NSPasteboard, NSScrollView, NSTextInputContext, NSWindow, NSAttributedString;\n"
+        },
+        {
+          "old": "// Bitset options for the autoresizingMask",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12 named the autoresizingMask bits; 10.9 types them NSUInteger. */\n\n// Bitset options for the autoresizingMask"
+        },
+        {
+          "old": "enum {\n    NSViewNotSizable\t\t\t=  0,\n    NSViewMinXMargin\t\t\t=  1,\n    NSViewWidthSizable\t\t\t=  2,\n    NSViewMaxXMargin\t\t\t=  4,\n    NSViewMinYMargin\t\t\t=  8,\n    NSViewHeightSizable\t\t\t= 16,\n    NSViewMaxYMargin\t\t\t= 32\n};\n",
+          "new": "typedef NS_OPTIONS(NSUInteger, NSAutoresizingMaskOptions) {\n    NSViewNotSizable\t\t\t=  0,\n    NSViewMinXMargin\t\t\t=  1,\n    NSViewWidthSizable\t\t\t=  2,\n    NSViewMaxXMargin\t\t\t=  4,\n    NSViewMinYMargin\t\t\t=  8,\n    NSViewHeightSizable\t\t\t= 16,\n    NSViewMaxYMargin\t\t\t= 32\n};\n"
+        },
+        {
+          "old": "- (id)initWithFrame:(NSRect)frameRect;",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n#ifndef NS_DESIGNATED_INITIALIZER\n#if __has_attribute(objc_designated_initializer)\n#define NS_DESIGNATED_INITIALIZER __attribute__((objc_designated_initializer))\n#else\n#define NS_DESIGNATED_INITIALIZER\n#endif\n#endif\n- (nonnull instancetype)initWithFrame:(NSRect)frameRect NS_DESIGNATED_INITIALIZER;\n- (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;"
+        },
+        {
+          "old": "- (NSWindow *)window;",
+          "new": "@property (readonly, assign) NSWindow *window;"
+        },
+        {
+          "old": "- (NSView *)superview;",
+          "new": "@property (readonly, assign) NSView *superview;"
+        },
+        {
+          "old": "- (NSArray *)subviews;",
+          "new": "@property (copy) NSArray *subviews;"
+        },
+        {
+          "old": "- (NSView *)opaqueAncestor;",
+          "new": "@property (readonly, assign) NSView *opaqueAncestor;"
+        },
+        {
+          "old": "- (void)setHidden:(BOOL)flag;\n- (BOOL)isHidden;",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n@property (getter=isHidden) BOOL hidden;\n/* 10.10's NSAccessibility properties. 10.9 has no such methods: a subclass's override of one compiles and\n   runs only where called, and calling super's or setting one on 10.9 needs respondsToSelector: first. */\n@property (copy) NSString *accessibilityLabel __attribute__((availability(macosx,introduced=10.10)));\n@property (copy) NSString *accessibilityRole __attribute__((availability(macosx,introduced=10.10)));\n@property (copy) NSArray *accessibilityChildren __attribute__((availability(macosx,introduced=10.10)));"
+        },
+        {
+          "old": "- (BOOL)isHiddenOrHasHiddenAncestor;",
+          "new": "@property (readonly, getter=isHiddenOrHasHiddenAncestor) BOOL hiddenOrHasHiddenAncestor;"
+        },
+        {
+          "old": "- (BOOL)wantsDefaultClipping;",
+          "new": "@property (readonly) BOOL wantsDefaultClipping;"
+        },
+        {
+          "old": "- (void)setSubviews:(NSArray *)newSubviews NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setPostsFrameChangedNotifications:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)postsFrameChangedNotifications;",
+          "new": "@property BOOL postsFrameChangedNotifications;"
+        },
+        {
+          "old": "- (void)setAutoresizesSubviews:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)autoresizesSubviews;",
+          "new": "@property BOOL autoresizesSubviews;"
+        },
+        {
+          "old": "- (void)setAutoresizingMask:(NSUInteger)mask;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSUInteger)autoresizingMask;",
+          "new": "@property NSAutoresizingMaskOptions autoresizingMask;"
+        },
+        {
+          "old": "- (void)setFrame:(NSRect)frameRect;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSRect)frame;",
+          "new": "@property NSRect frame;"
+        },
+        {
+          "old": "- (void)setFrameRotation:(CGFloat)angle;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (CGFloat)frameRotation;",
+          "new": "@property CGFloat frameRotation;"
+        },
+        {
+          "old": "- (void)setFrameCenterRotation:(CGFloat)angle NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (CGFloat)frameCenterRotation NS_AVAILABLE_MAC(10_5);",
+          "new": "@property CGFloat frameCenterRotation NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (void)setBoundsRotation:(CGFloat)angle;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (CGFloat)boundsRotation;",
+          "new": "@property CGFloat boundsRotation;"
+        },
+        {
+          "old": "- (void)setBounds:(NSRect)aRect;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSRect)bounds;",
+          "new": "@property NSRect bounds;"
+        },
+        {
+          "old": "- (BOOL)isFlipped;",
+          "new": "@property (readonly, getter=isFlipped) BOOL flipped;"
+        },
+        {
+          "old": "- (BOOL)isRotatedFromBase;",
+          "new": "@property (readonly, getter=isRotatedFromBase) BOOL rotatedFromBase;"
+        },
+        {
+          "old": "- (BOOL)isRotatedOrScaledFromBase;",
+          "new": "@property (readonly, getter=isRotatedOrScaledFromBase) BOOL rotatedOrScaledFromBase;"
+        },
+        {
+          "old": "- (BOOL)isOpaque;",
+          "new": "@property (readonly, getter=isOpaque) BOOL opaque;"
+        },
+        {
+          "old": "- (BOOL)canDrawConcurrently NS_AVAILABLE_MAC(10_6);",
+          "new": "@property BOOL canDrawConcurrently NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "- (void)setCanDrawConcurrently:(BOOL)flag NS_AVAILABLE_MAC(10_6);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)canDraw;",
+          "new": "@property (readonly) BOOL canDraw;"
+        },
+        {
+          "old": "- (void)setNeedsDisplay:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)needsDisplay;",
+          "new": "@property BOOL needsDisplay;"
+        },
+        {
+          "old": "+ (NSView *)focusView;",
+          "new": "@property (class, readonly, strong) NSView *focusView;"
+        },
+        {
+          "old": "- (NSRect)visibleRect;",
+          "new": "@property (readonly) NSRect visibleRect;"
+        },
+        {
+          "old": "- (NSInteger)tag;",
+          "new": "@property (readonly) NSInteger tag;"
+        },
+        {
+          "old": "- (BOOL)needsPanelToBecomeKey;",
+          "new": "@property (readonly) BOOL needsPanelToBecomeKey;"
+        },
+        {
+          "old": "- (BOOL)mouseDownCanMoveWindow;",
+          "new": "@property (readonly) BOOL mouseDownCanMoveWindow;"
+        },
+        {
+          "old": "- (void)setAcceptsTouchEvents:(BOOL)flag NS_AVAILABLE_MAC(10_6);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)acceptsTouchEvents NS_AVAILABLE_MAC(10_6);",
+          "new": "@property BOOL acceptsTouchEvents NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "- (void)setWantsRestingTouches:(BOOL)flag NS_AVAILABLE_MAC(10_6);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)wantsRestingTouches NS_AVAILABLE_MAC(10_6);",
+          "new": "@property BOOL wantsRestingTouches NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "- (NSViewLayerContentsRedrawPolicy)layerContentsRedrawPolicy NS_AVAILABLE_MAC(10_6);",
+          "new": "@property NSViewLayerContentsRedrawPolicy layerContentsRedrawPolicy NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "- (void)setLayerContentsRedrawPolicy:(NSViewLayerContentsRedrawPolicy)newPolicy NS_AVAILABLE_MAC(10_6);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSViewLayerContentsPlacement)layerContentsPlacement NS_AVAILABLE_MAC(10_6);",
+          "new": "@property NSViewLayerContentsPlacement layerContentsPlacement NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "- (void)setLayerContentsPlacement:(NSViewLayerContentsPlacement)newPlacement NS_AVAILABLE_MAC(10_6);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setWantsLayer:(BOOL)flag NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)wantsLayer NS_AVAILABLE_MAC(10_5);",
+          "new": "@property BOOL wantsLayer NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (void)setLayer:(CALayer *)newLayer NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (CALayer *)layer NS_AVAILABLE_MAC(10_5);",
+          "new": "@property (strong) CALayer *layer NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (BOOL)wantsUpdateLayer NS_AVAILABLE_MAC(10_8);",
+          "new": "@property (readonly) BOOL wantsUpdateLayer NS_AVAILABLE_MAC(10_8);"
+        },
+        {
+          "old": "- (void)setCanDrawSubviewsIntoLayer:(BOOL)flag NS_AVAILABLE_MAC(10_9);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)canDrawSubviewsIntoLayer NS_AVAILABLE_MAC(10_9);",
+          "new": "@property BOOL canDrawSubviewsIntoLayer NS_AVAILABLE_MAC(10_9);"
+        },
+        {
+          "old": "- (void)setAlphaValue:(CGFloat)viewAlpha NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (CGFloat)alphaValue NS_AVAILABLE_MAC(10_5);",
+          "new": "@property CGFloat alphaValue NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (void)setLayerUsesCoreImageFilters:(BOOL)usesFilters NS_AVAILABLE_MAC(10_9);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)layerUsesCoreImageFilters NS_AVAILABLE_MAC(10_9);",
+          "new": "@property BOOL layerUsesCoreImageFilters NS_AVAILABLE_MAC(10_9);"
+        },
+        {
+          "old": "- (void)setBackgroundFilters:(NSArray *)filters NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSArray *)backgroundFilters NS_AVAILABLE_MAC(10_5);",
+          "new": "@property (copy) NSArray *backgroundFilters NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (void)setCompositingFilter:(CIFilter *)filter NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (CIFilter *)compositingFilter NS_AVAILABLE_MAC(10_5);",
+          "new": "@property (strong) CIFilter *compositingFilter NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (void)setContentFilters:(NSArray *)filters NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSArray *)contentFilters NS_AVAILABLE_MAC(10_5);",
+          "new": "@property (copy) NSArray *contentFilters NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (void)setShadow:(NSShadow *)shadow NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSShadow *)shadow NS_AVAILABLE_MAC(10_5);",
+          "new": "@property (copy) NSShadow *shadow NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (NSArray *)trackingAreas NS_AVAILABLE_MAC(10_5);",
+          "new": "@property (readonly, copy) NSArray *trackingAreas NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (void)setPostsBoundsChangedNotifications:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)postsBoundsChangedNotifications;",
+          "new": "@property BOOL postsBoundsChangedNotifications;"
+        },
+        {
+          "old": "- (NSScrollView *)enclosingScrollView;",
+          "new": "@property (readonly, strong) NSScrollView *enclosingScrollView;"
+        },
+        {
+          "old": "- (NSMenu *)menuForEvent:(NSEvent *)event;\n",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.11; 10.9's AppKit never sends these. librecaulk-objc.a's view_menu group makes each a no-op on 10.9, so\n   an override's [super willOpenMenu:menu withEvent:event] returns. */\n- (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event __RECAULK_OBJC_GATE_view_menu;\n- (void)didCloseMenu:(NSMenu *)menu withEvent:(NSEvent *)event __RECAULK_OBJC_GATE_view_menu;\n- (NSMenu *)menuForEvent:(NSEvent *)event;\n"
+        },
+        {
+          "old": "+ (NSMenu *)defaultMenu;",
+          "new": "@property (class, readonly, strong) NSMenu *defaultMenu;"
+        },
+        {
+          "old": "- (void)setToolTip:(NSString *)string;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSString *)toolTip;",
+          "new": "@property (copy) NSString *toolTip;"
+        },
+        {
+          "old": "- (BOOL)inLiveResize;",
+          "new": "@property (readonly) BOOL inLiveResize;"
+        },
+        {
+          "old": "- (BOOL)preservesContentDuringLiveResize;",
+          "new": "@property (readonly) BOOL preservesContentDuringLiveResize;"
+        },
+        {
+          "old": "- (NSRect)rectPreservedDuringLiveResize;",
+          "new": "@property (readonly) NSRect rectPreservedDuringLiveResize;"
+        },
+        {
+          "old": "- (NSTextInputContext *)inputContext NS_AVAILABLE_MAC(10_6);",
+          "new": "@property (readonly, strong) NSTextInputContext *inputContext NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "- (NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection NS_AVAILABLE_MAC(10_8);",
+          "new": "@property NSUserInterfaceLayoutDirection userInterfaceLayoutDirection NS_AVAILABLE_MAC(10_8);"
+        },
+        {
+          "old": "- (void)setUserInterfaceLayoutDirection:(NSUserInterfaceLayoutDirection)value NS_AVAILABLE_MAC(10_8);\n",
+          "new": "\n"
+        },
+        {
+          "old": "+ (BOOL)isCompatibleWithResponsiveScrolling NS_AVAILABLE_MAC(10_9);",
+          "new": "@property (class, readonly, getter=isCompatibleWithResponsiveScrolling) BOOL compatibleWithResponsiveScrolling NS_AVAILABLE_MAC(10_9);"
+        },
+        {
+          "old": "- (void)setNextKeyView:(NSView *)next;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSView *)nextKeyView;",
+          "new": "@property (assign) NSView *nextKeyView;"
+        },
+        {
+          "old": "- (NSView *)previousKeyView;",
+          "new": "@property (readonly, assign) NSView *previousKeyView;"
+        },
+        {
+          "old": "- (NSView *)nextValidKeyView;",
+          "new": "@property (readonly, assign) NSView *nextValidKeyView;"
+        },
+        {
+          "old": "- (NSView *)previousValidKeyView;",
+          "new": "@property (readonly, assign) NSView *previousValidKeyView;"
+        },
+        {
+          "old": "- (BOOL)canBecomeKeyView;",
+          "new": "@property (readonly) BOOL canBecomeKeyView;"
+        },
+        {
+          "old": "- (void)setFocusRingType:(NSFocusRingType)focusRingType;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSFocusRingType)focusRingType;",
+          "new": "@property NSFocusRingType focusRingType;"
+        },
+        {
+          "old": "+ (NSFocusRingType)defaultFocusRingType;",
+          "new": "@property (class, readonly) NSFocusRingType defaultFocusRingType;"
+        },
+        {
+          "old": "- (NSRect)focusRingMaskBounds NS_AVAILABLE_MAC(10_7);",
+          "new": "@property (readonly) NSRect focusRingMaskBounds NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "- (CGFloat)heightAdjustLimit;",
+          "new": "@property (readonly) CGFloat heightAdjustLimit;"
+        },
+        {
+          "old": "- (CGFloat)widthAdjustLimit;",
+          "new": "@property (readonly) CGFloat widthAdjustLimit;"
+        },
+        {
+          "old": "- (NSAttributedString *)pageHeader;",
+          "new": "@property (readonly, copy) NSAttributedString *pageHeader;"
+        },
+        {
+          "old": "- (NSAttributedString *)pageFooter;",
+          "new": "@property (readonly, copy) NSAttributedString *pageFooter;"
+        },
+        {
+          "old": "- (NSString *)printJobTitle;",
+          "new": "@property (readonly, copy) NSString *printJobTitle;"
+        },
+        {
+          "old": "- (NSArray *)registeredDraggedTypes;",
+          "new": "@property (readonly, copy) NSArray *registeredDraggedTypes;"
+        },
+        {
+          "old": "- (BOOL)isInFullScreenMode NS_AVAILABLE_MAC(10_5);",
+          "new": "@property (readonly, getter=isInFullScreenMode) BOOL inFullScreenMode NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (BOOL)isDrawingFindIndicator NS_AVAILABLE_MAC(10_7);",
+          "new": "@property (readonly, getter=isDrawingFindIndicator) BOOL drawingFindIndicator NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSViewFrameDidChangeNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSViewFrameDidChangeNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSViewFocusDidChangeNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSViewFocusDidChangeNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSViewBoundsDidChangeNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSViewBoundsDidChangeNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSViewGlobalFrameDidChangeNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSViewGlobalFrameDidChangeNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSViewDidUpdateTrackingAreasNotification NS_AVAILABLE_MAC(10_5);",
+          "new": "APPKIT_EXTERN NSNotificationName NSViewDidUpdateTrackingAreasNotification NS_AVAILABLE_MAC(10_5);\n\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10's NSVisualEffectView. 10.9 has no such class: its references are weak, so check\n   [NSVisualEffectView class] (or @available) before using it, and a subclass loads only where it exists. */\ntypedef NS_ENUM(NSInteger, NSVisualEffectMaterial) {\n    NSVisualEffectMaterialAppearanceBased = 0,\n    NSVisualEffectMaterialLight = 1,\n    NSVisualEffectMaterialDark = 2,\n    NSVisualEffectMaterialTitlebar = 3,\n    NSVisualEffectMaterialMenu __attribute__((availability(macosx,introduced=10.11))) = 5,\n    NSVisualEffectMaterialSheet __attribute__((availability(macosx,introduced=10.14))) = 11,\n    NSVisualEffectMaterialFullScreenUI __attribute__((availability(macosx,introduced=10.14))) = 15,\n} __attribute__((availability(macosx,introduced=10.10)));\ntypedef NS_ENUM(NSInteger, NSVisualEffectBlendingMode) {\n    NSVisualEffectBlendingModeBehindWindow,\n    NSVisualEffectBlendingModeWithinWindow,\n} __attribute__((availability(macosx,introduced=10.10)));\ntypedef NS_ENUM(NSInteger, NSVisualEffectState) {\n    NSVisualEffectStateFollowsWindowActiveState,\n    NSVisualEffectStateActive,\n    NSVisualEffectStateInactive,\n} __attribute__((availability(macosx,introduced=10.10)));\n__attribute__((availability(macosx,introduced=10.10)))\n@interface NSVisualEffectView : NSView\n@property NSVisualEffectMaterial material;\n@property NSVisualEffectBlendingMode blendingMode;\n@property NSVisualEffectState state;\n/* 10.10 declares allowsVibrancy on NSView; 10.9's NSView has no such method, so it is declared here,\n   where only a class that exists from 10.10 on can be sent it or override it. */\n@property (readonly) BOOL allowsVibrancy;\n@end"
+        }
+      ]
+    },
+    {
+      "id": "appkit-viewcontroller-v4",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSViewController.h",
+      "sha256": "191a0a11524f025f89e643f14d73e8115d3cf97901aa8337f8f1d8fe916de0b7",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSViewController.h"
+      ],
+      "replacements": [
+        {
+          "old": "@interface NSViewController : NSResponder <NSCoding>\n{\n    @private\n    NSString *_nibName;\n    NSBundle *_nibBundle;\n    id _representedObject;\n    NSString *_title;\n    IBOutlet NSView *view;\n    NSArray *_topLevelObjects;\n    NSPointerArray *_editors;\n    id _autounbinder;\n    NSString *_designNibBundleIdentifier;\n    id _reserved[2];\n}\n\n/* The designated initializer. The specified nib should typically have the class of the file's owner set to NSViewController, or a subclass of yours, with the \"view\" outlet connected to a view. If you pass in a nil nib name then -nibName will return nil and -loadView will throw an exception; you most likely must also invoke -setView: before -view is invoked, or override -loadView. If you pass in a nil bundle then -nibBundle will return nil and -loadView will interpret it using the same rules as -[NSNib initWithNibNamed:bundle:].\n*/\n- (id)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil;",
+          "new": "#ifndef __RECAULK_OBJC_GATE_viewcontroller\n#if !defined(RECAULK_OBJC_PROVIDER_viewcontroller) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_viewcontroller __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_viewcontroller and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_viewcontroller\")))\n#else\n#define __RECAULK_OBJC_GATE_viewcontroller\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_viewcontroller) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_viewcontroller) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_viewcontroller\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_viewcontroller(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_viewcontroller)(void) __attribute__((used)) = __recaulk_objc_activate_viewcontroller;\n#endif\n@interface NSViewController : NSResponder <NSCoding>\n{\n    @private\n    NSString *_nibName;\n    NSBundle *_nibBundle;\n    id _representedObject;\n    NSString *_title;\n    IBOutlet NSView *view;\n    NSArray *_topLevelObjects;\n    NSPointerArray *_editors;\n    id _autounbinder;\n    NSString *_designNibBundleIdentifier;\n    id _reserved[2];\n}\n\n/* The designated initializer. The specified nib should typically have the class of the file's owner set to NSViewController, or a subclass of yours, with the \"view\" outlet connected to a view. If you pass in a nil nib name then -nibName will return nil and -loadView will throw an exception; you most likely must also invoke -setView: before -view is invoked, or override -loadView. If you pass in a nil bundle then -nibBundle will return nil and -loadView will interpret it using the same rules as -[NSNib initWithNibNamed:bundle:].\n*/\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n#ifndef NS_DESIGNATED_INITIALIZER\n#if __has_attribute(objc_designated_initializer)\n#define NS_DESIGNATED_INITIALIZER __attribute__((objc_designated_initializer))\n#else\n#define NS_DESIGNATED_INITIALIZER\n#endif\n#endif\n- (instancetype)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil NS_DESIGNATED_INITIALIZER;\n- (instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;"
+        },
+        {
+          "old": "- (void)setRepresentedObject:(id)representedObject;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (id)representedObject;",
+          "new": "@property (strong) id representedObject;"
+        },
+        {
+          "old": "- (void)setTitle:(NSString *)title;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSString *)title;",
+          "new": "@property (copy) NSString *title;"
+        },
+        {
+          "old": "- (NSView *)view;",
+          "new": "@property (strong) NSView *view;"
+        },
+        {
+          "old": "- (void)loadView;",
+          "new": "- (void)loadView;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10. 10.9's AppKit never sends these, so an override of one runs there only when the program sends it;\n   librecaulk-objc.a's viewcontroller group makes each a no-op on 10.9, so its [super viewWillAppear] returns. */\n- (void)viewDidLoad __RECAULK_OBJC_GATE_viewcontroller;\n- (void)viewWillAppear __RECAULK_OBJC_GATE_viewcontroller;\n- (void)viewDidAppear __RECAULK_OBJC_GATE_viewcontroller;\n- (void)viewWillDisappear __RECAULK_OBJC_GATE_viewcontroller;\n- (void)viewDidDisappear __RECAULK_OBJC_GATE_viewcontroller;\n- (void)viewWillLayout __RECAULK_OBJC_GATE_viewcontroller;\n- (void)viewDidLayout __RECAULK_OBJC_GATE_viewcontroller;"
+        },
+        {
+          "old": "- (NSString *)nibName;",
+          "new": "@property (readonly, copy) NSString *nibName;"
+        },
+        {
+          "old": "- (NSBundle *)nibBundle;",
+          "new": "@property (readonly, strong) NSBundle *nibBundle;"
+        },
+        {
+          "old": "- (void)setView:(NSView *)view;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)discardEditing;\n\n@end",
+          "new": "- (void)discardEditing;\n\n@end\n\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n#import <AppKit/NSLayoutConstraint.h>\n__attribute__((availability(macosx,introduced=10.10), weak_import))\n@interface NSTitlebarAccessoryViewController : NSViewController\n@property NSLayoutAttribute layoutAttribute;\n@property CGFloat fullScreenMinHeight;\n@end"
+        }
+      ]
     }
   ]
 }

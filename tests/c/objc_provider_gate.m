@@ -29,6 +29,44 @@ int main(void) {
 	NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:1 repeats:NO block:^(NSTimer *timer) { (void)timer; }];
 	return t != nil;
 }
+#elif defined(CASE_viewcontroller)
+/* platform: the pattern that reaches the group on 10.9, whose AppKit never sends viewDidLoad: a view controller
+   calling it itself after loading its view */
+@interface RecaulkGateViewController : NSViewController
+@end
+@implementation RecaulkGateViewController
+- (void)loadView { [super loadView]; [self viewDidLoad]; }
+@end
+int main(void) { return [RecaulkGateViewController class] == Nil; }
+#elif defined(CASE_view_menu)
+/* platform: a direct send of willOpenMenu:withEvent:, which 10.9's AppKit never makes: the view_menu group's member */
+int main(void) {
+	NSView *v = [[NSView alloc] initWithFrame:NSZeroRect];
+	[v willOpenMenu:[[NSMenu alloc] initWithTitle:@""] withEvent:nil];
+	return 0;
+}
+#elif defined(CASE_override_only)
+/* platform: overrides compile with no opt-in, super sends included: clang does not diagnose an unavailable method's
+   super send from an override of that same method. 10.9's AppKit never sends these, so such an override, and its
+   super send, runs on 10.9 only when the app sends the method itself, and that send is gated. */
+@interface RecaulkGateQuietViewController : NSViewController
+@end
+@implementation RecaulkGateQuietViewController
+- (void)viewDidLayout { [super viewDidLayout]; }
+@end
+@interface RecaulkGateQuietView : NSView
+@end
+@implementation RecaulkGateQuietView
+- (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event { [super willOpenMenu:menu withEvent:event]; }
+@end
+int main(void) { return [RecaulkGateQuietViewController class] == Nil || [RecaulkGateQuietView class] == Nil; }
+#elif defined(CASE_line_break)
+/* platform: -[NSControl lineBreakMode] (10.10), the main group's member */
+int main(void) {
+	NSControl *c = [[NSControl alloc] init];
+	[c setLineBreakMode:NSLineBreakByClipping];
+	return (int)[c lineBreakMode];
+}
 #elif defined(CASE_unguarded)
 int main(void) { return [NSColor secondaryLabelColor] != nil; }
 #elif defined(CASE_runtime)
