@@ -1,6 +1,6 @@
 #!/bin/sh
-# platform: macOS-only -- runs clang22 against the pinned 10.9 SDK and the family's macOS 11.3 SDK (sdk113), a
-#   macOS product; as tests/swift-foundation-facts.sh.
+# platform: macOS-only -- runs clang22 against the pinned 10.9 SDK and the family's macOS 11.3 SDK (shipyard's
+#   fetch_sdk.sh --arch arm64); as tests/swift-foundation-facts.sh.
 # spec: .superpowers/specs/2026-11-24-swift-appkit-recipes-design.md -- the committed swift-appkit facts are what the
 #       extractor makes from both SDKs and sdk-metadata/swift-appkit-hand.json (facts_current), every fact's offset
 #       locates its 10.9 text, and every swift-appkit row of swift-gg's table has a fact or a base_edit (rows_covered).
@@ -11,8 +11,8 @@ for c in /usr/local/mavergreen/clang22/bin/clang /usr/local/mavergreen/clang22-c
   [ -x "$c" ] && CLANG22=$c && break
 done
 [ -n "${CLANG22:-}" ] || { echo "FAIL: no installed clang22"; exit 1; }
-SDK113=${SDK113:-/usr/local/mavergreen/sdk113/SDKs/MacOSX11.3.sdk}
-[ -d "$SDK113" ] || { echo "FAIL: no macOS 11.3 SDK at $SDK113 (install the sdk113 product)"; exit 1; }
+SDK113=${SDK113:-$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch arm64)}
+[ -n "$SDK113" ] && [ -d "$SDK113" ] || { echo "FAIL: shipyard's fetch_sdk.sh gave no 11.3 SDK ('$SDK113')"; exit 1; }
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
 d="$(mktemp -d "${TMPDIR:-/tmp}/swift-appkit-facts.XXXXXX")"
 trap 'rm -rf "$d"' EXIT

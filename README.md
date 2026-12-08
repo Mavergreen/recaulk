@@ -1066,7 +1066,7 @@ are not bridged.
 
 These recipes are generated, not written by hand:
 - `build/extract-swift-foundation-facts.py` reads clang's AST of the pinned 10.9 SDK and of the family's
-  macOS 11.3 SDK (the `sdk113` product). Together with `sdk-metadata/swift-foundation-hand.json` (the string
+  macOS 11.3 SDK (the `sdk11-3` product). Together with `sdk-metadata/swift-foundation-hand.json` (the string
   enums, members, anchors and enum shapes to take), it writes `sdk-metadata/swift-foundation-facts.json`.
   Each fact is a 10.9 declaration, its byte offset, and its later form.
 - `build/gen-swift-foundation-recipes.py` turns the facts into one recipe per header, a probe for each, and
@@ -1157,7 +1157,7 @@ availability-marked ones.
 shipped, so the edited copies are made on your machine, from your SDK, and the SDK itself is never written:
 
 ```sh
-recaulk-materialize --sdk /usr/local/mavergreen/sdk109/SDKs/MacOSX10.9.sdk --out ~/Library/Caches/me/view \
+recaulk-materialize --sdk /usr/local/mavergreen/sdk10-9/SDKs/MacOSX10.9.sdk --out ~/Library/Caches/me/view \
   --profile swift-foundation
 ```
 
