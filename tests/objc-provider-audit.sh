@@ -1,16 +1,15 @@
 #!/bin/sh
-# platform: macOS-only -- its runtime half runs a program on 10.9 (RECAULK_TEST_PHASE); the rest reads the
-#   pinned 10.9 SDK's headers and the build's stage, and builds that program with clang22 against the SDK
+# platform: macOS-only -- reads the pinned 10.9 SDK's headers and the build's stage
 # spec: the objc-provider-gate design's "Audit" -- the providers the recipes are gated from (src/objc/providers.json)
 #       are the ones the build ships (share/recaulk/objc-providers.json); every Objective-C method or property a
 #       profile member or a lineage's newest recipe adds, that the raw 10.9 SDK's class lacks, is gated,
 #       availability-marked, listed in sdk-metadata/objc-declared-for-overriding.txt or objc-implemented-by-10.9.txt,
 #       or a stand-in class's; a plain, unprovided one fails, named. The lists and the provided set are disjoint,
-#       and on 10.9 every objc-implemented-by-10.9.txt entry's class has the method, without librecaulk-objc.a.
+#       That 10.9 has every objc-implemented-by-10.9.txt entry is tests/objc-implemented-by-109.sh's, which CI
+#       builds where it builds every runtime test, so the 10.9 guest runs it.
 set -eu
 cd "$(dirname "$0")/.."
-# platform: the run half (RECAULK_TEST_PHASE=run, the CI guest) has no shipyard and needs none; only compiling does
-[ "${RECAULK_TEST_PHASE:-}" = run ] || . build/msc.sh
+. build/msc.sh
 . tests/helpers/built.sh
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
@@ -257,35 +256,6 @@ if IMP="$d/prov.txt" audit --recipes sdk-metadata/recipes.json >"$d/g" 2>&1; the
 else
   grep -q 'NSColor + labelColor is both implemented by 10.9 and provided' "$d/g" || bad "lists_disjoint: $(cat "$d/g")"
 fi
-
-for c in /usr/local/mavergreen/clang22/bin/clang /usr/local/mavergreen/clang22-cross/bin/clang; do
-  [ -x "$c" ] && CLANG22=$c && break
-done
-[ -n "${CLANG22:-}" ] || { echo "FAIL: no installed clang22"; exit 1; }
-# platform: Foundation and AppKit only, never librecaulk-objc.a, so a Recaulk provider cannot make an entry pass
-"$CLANG22" --no-default-config -arch x86_64 -mmacosx-version-min=10.9 -Wall -Werror -isysroot "$SDK" \
-  tests/c/objc_implemented_by_109.c -framework Foundation -framework AppKit -lobjc -o "$(tbin implemented)" \
-  2>"$d/e" \
-  || { bad "implemented_by_10.9: does not build: $(head -4 "$d/e")"; }
-check_loads "$(tbin implemented)" || fail=1
-[ "$fail" = 0 ] || exit 1
 fi
-runtime_half
-
-echo "== implemented_by_10.9"
-[ -n "$(entries "$IMPL")" ] || { echo "FAIL: implemented_by_10.9: $IMPL lists nothing"; exit 1; }
-# platform: the check sees the process's classes, so a method injected into it (a MIP bundle, say) would pass as
-#   10.9's own; the CI guest loads none
-# shellcheck disable=SC2046
-out="$("$(tbin implemented)" $(entries "$IMPL"))" \
-  || { echo "FAIL: implemented_by_10.9: 10.9 lacks a listed method:"; echo "$out"; exit 1; }
-# platform: the negative control -- a selector 10.9 lacks is named, so the check above can fail
-for k in - +; do
-  if out="$("$(tbin implemented)" NSProcessInfo "$k" recaulkAuditProbe)"; then
-    echo "FAIL: implemented_by_10.9: NSProcessInfo $k recaulkAuditProbe was found"; exit 1
-  fi
-  [ "$out" = "missing: NSProcessInfo $k recaulkAuditProbe" ] \
-    || { echo "FAIL: implemented_by_10.9: control said: $out"; exit 1; }
-done
 [ "$fail" = 0 ] && echo "objc-provider-audit: ok"
 exit "$fail"

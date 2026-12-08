@@ -69,13 +69,6 @@ int main(void) {
 }
 #elif defined(CASE_unguarded)
 int main(void) { return [NSColor secondaryLabelColor] != nil; }
-#elif defined(CASE_runtime)
-int main(void) {
-	NSColor *label = [NSColor labelColor];
-	NSColor *text = [NSColor controlTextColor];
-	printf("labelColor %s controlTextColor\n", [label isEqual:text] ? "equals" : "differs from");
-	return ![label isEqual:text];
-}
 #else
 /* platform: the color group: no_macro_call (no macro), macro_no_archive, macro_archive, per_group, modules, lto, objcxx, swift_macro */
 int main(void) {

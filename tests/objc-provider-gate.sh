@@ -1,14 +1,15 @@
 #!/bin/sh
-# platform: macOS-only -- its runtime half runs the macro_archive program on 10.9 (RECAULK_TEST_PHASE); the rest
-#   materializes a view and compiles with clang22 against the pinned 10.9 SDK
+# platform: macOS-only -- materializes a view (shipyard-cmake) and compiles with clang22 against the pinned 10.9 SDK.
+#   It has no runtime half: CI builds runtime programs on Linux, where no view materializes. What one would run
+#   is proved in two halves: macro_archive below (an opted-in view's call links the group's root), and
+#   tests/objc-class-providers.sh on the 10.9 guest (a linked color root makes labelColor 10.9's controlTextColor).
 # spec: README.md "Objective-C methods" -- a declaration librecaulk-objc.a provides is unavailable to a compile that has
 #       not opted its group in (RECAULK_OBJC_PROVIDER_<group> or RECAULK_OBJC_PROVIDERS); an opted-in header
 #       references the group's root, so a link without the archive fails, and a link with it defines the root.
 #       RECAULK_SDK_METADATA names another sdk-metadata directory (the pre-gate data, to see this test fail).
 set -eu
 cd "$(dirname "$0")/.."
-# platform: the run half (RECAULK_TEST_PHASE=run, the CI guest) has no shipyard and needs none; only compiling does
-[ "${RECAULK_TEST_PHASE:-}" = run ] || . build/msc.sh
+. build/msc.sh
 . tests/helpers/built.sh
 A="$T/lib/librecaulk-objc.a"
 fail=0
@@ -114,13 +115,6 @@ if compiling; then
   done
   echo "== override_only"
   cc -x objective-c -c -DCASE_override_only "$SRC" -o "$d/oo.o" 2>"$d/e" || bad "override_only: $(head -4 "$d/e")"
-
-  # platform: the runtime half's program, on the 10.9 stage
-  cc -x objective-c -DCASE_runtime -DRECAULK_OBJC_PROVIDER_color "$SRC" -x none "$A" -framework AppKit -o "$(tbin color-label)" 2>"$d/e" \
-    || { bad "runtime: does not link"; head -6 "$d/e"; }
   [ "$fail" -eq 0 ] || exit 1
 fi
-runtime_half
-out="$("$(tbin color-label)")" || { echo "FAIL: runtime: $out"; exit 1; }
-[ "$out" = "labelColor equals controlTextColor" ] || { echo "FAIL: runtime: $out"; exit 1; }
 echo "objc-provider-gate OK"

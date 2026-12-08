@@ -1,6 +1,6 @@
 /* platform: 10.9 -- linked against Foundation and AppKit only, never librecaulk-objc.a, so no Recaulk provider
  *   can add a method it looks for */
-/* spec: tests/objc-provider-audit.sh -- arguments are CLASS KIND SELECTOR triples; prints "missing: CLASS KIND
+/* spec: tests/objc-implemented-by-109.sh -- arguments are CLASS KIND SELECTOR triples; prints "missing: CLASS KIND
  *   SELECTOR" for each whose class does not have the method and exits 1 if any */
 #include <objc/runtime.h>
 #include <stdio.h>

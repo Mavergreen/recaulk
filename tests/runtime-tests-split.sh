@@ -26,6 +26,11 @@ for f in tests/*.sh; do
   # spec: tests/guest/run-runtime-tests.sh -- it takes the tests marked on line 2, so none goes unrun
   sed -n 2p "$f" | grep -q '(RECAULK_TEST_PHASE)' \
     || bad "$f builds programs into tbin but line 2 lacks (RECAULK_TEST_PHASE), so the guest would not run it"
+  # spec: README.md "Tests" -- CI builds every runtime test's programs on Linux, where a macOS-only test is
+  #       skipped whole, so the 10.9 guest would get none of its programs and fail it
+  if sed -n 2p "$f" | grep -q '^# platform: macOS-only'; then
+    bad "$f builds programs into tbin for the 10.9 guest but is macOS-only, so CI never builds them"
+  fi
   # spec: README.md "Tests" -- a program built in a scratch directory never reaches the guest; an
   #       object (-c, .o) or archive (.a) is an intermediate, never run, so it may stay there
   grep -n -E -- ' -o "\$(D|work|tmp)/' "$f" | grep -v -e ' -c ' | grep -v -E '\.(o|a)"' | while IFS= read -r l; do
