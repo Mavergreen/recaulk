@@ -3,9 +3,9 @@
 #   usage: sh build/pre-release-check.sh
 #          Runs tests/plain-build.sh, plain-build-parity.sh, recaulk-config.sh and system-linker.sh, each with
 #          SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1, and exits 0 only if every one passes.
-# spec: README.md "Releasing" -- CI cannot run these four honestly (no command-line tools in its 10.9 guest, and its
-#       runs subset and cache tests), and shipyard's cut-release.sh has no preflight hook, so the owner runs this on
-#       the 10.9 box before every cut-release. A skip counts as a failure: a check that skipped checked nothing.
+# spec: README.md "Releasing" -- CI cannot run these four (no command-line tools in its 10.9 guest), and shipyard's
+#       cut-release.sh has no preflight hook, so the owner runs this on the 10.9 box before every cut-release.
+#       A skip counts as a failure: a check that skipped checked nothing.
 # spec: README.md "Tests" -- each test gets the environment build/test.sh gives it (recaulk_test_env), but is run
 #       directly: run-repo-tests.sh has no filter, and the whole suite is not the check
 set -eu

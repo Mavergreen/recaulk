@@ -1370,6 +1370,15 @@ of shipyard's scripts and components, by content (`$SHIPYARD_SCRIPTS/**` and `$S
 fixture, and two checkouts of one shipyard share it. The variables are checked only once the fixture cache holds a
 seed, so with the cache off (CI, `SHIPYARD_NO_CACHE`) nothing is said.
 
+CI reuses nothing from another run. A release dispatch (`cut-release`, which passes `repackage=true`) runs every
+test at full depth with `SHIPYARD_FIXTURE_HONESTY=1`; other runs take `run-repo-tests.sh`'s CI subset. Every run's
+`fixture-honesty` job runs `build/fixture-honesty.sh` on the stage the build job shipped: it builds the
+`release-build` fixture with `SHIPYARD_FIXTURE_HONESTY=1`, from a copy holding only the inputs its `# inputs:`
+declare, and fails unless that stage is the shipped one byte for byte, naming each file that differs. A failed
+build there, or a stage that differs, means the fixture reads an input it does not declare, so a seed could be
+stale. To check before a push, build with `SHIPYARD_NO_CACHE=1 sh build/build-lib.sh`, then run
+`sh build/fixture-honesty.sh <build directory>/stage`.
+
 A test that runs an x86_64 program has two halves, and `RECAULK_TEST_PHASE` says which a run does:
 
 - `build`: compile the programs into the build tree's `test-bin/` with clang22 and check them
@@ -1397,7 +1406,7 @@ Before every `cut-release`, run `sh build/pre-release-check.sh` on the 10.9 box 
 tools. It runs `tests/plain-build.sh`, `plain-build-parity.sh`, `recaulk-config.sh` and `system-linker.sh`, each
 with `SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1` and the environment `build/test.sh` gives a test, prints
 one `PASS`, `SKIP` or `FAIL` line per test, and exits 0 only if all four pass. A skip fails it. CI cannot run
-these four honestly: its guest has no command-line tools, and its runs subset and cache tests. Shipyard's
+these four: its guest has no command-line tools. Shipyard's
 `cut-release.sh` has no preflight hook, so nothing makes you run this: do. The check gives its tests a
 `TMPDIR` of its own and removes it at the end, so the fixtures it builds (about 56 MB each, left behind by
 shipyard's no-cache mode) do not pile up.

@@ -105,10 +105,19 @@ jobs:
 
       # spec: tests/helpers/built.sh -- runtime tests build here and run on a 10.9 guest (on-mavericks),
       #       against the installed pkg; nothing x86_64 runs on this runner
+      # spec: README.md "Tests" -- a release dispatch (cut-release.sh's repackage=true) runs every test at full depth,
+      #       and builds each fixture from its declared inputs alone; other runs take run-repo-tests.sh's CI subset
       - name: Every host-agnostic test runs, and none skips
         env:
           RECAULK_TEST_PHASE: build
-        run: sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
+          RELEASE_DISPATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.repackage }}
+        run: |
+          set -eu
+          if [ "$RELEASE_DISPATCH" = true ]; then
+            SHIPYARD_TEST_DEPTH=full SHIPYARD_FIXTURE_HONESTY=1
+            export SHIPYARD_TEST_DEPTH SHIPYARD_FIXTURE_HONESTY
+          fi
+          sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
 
       # platform: upload-artifact drops the executable bit, so the build tree travels as a tarball
       - name: The build tree the guest runs the tests from
@@ -255,6 +264,30 @@ jobs:
           if-no-files-found: error
           path: dist/*
 
+  # spec: build/fixture-honesty.sh -- the release-build fixture local tests reuse, rebuilt from its declared inputs
+  #       alone, is the stage the build job shipped, byte for byte; every run, so a missing declaration shows before a
+  #       release does
+  fixture-honesty:
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with:
+          name: recaulk-tests
+          path: ${{ runner.temp }}
+      - name: Unpack the build tree the build job shipped
+        run: mkdir "$RUNNER_TEMP/shipped" && tar -xzf "$RUNNER_TEMP/recaulk-tests.tgz" -C "$RUNNER_TEMP/shipped"
+      - name: The release-build fixture, built from its declared inputs alone, is the shipped stage
+        run: sh build/fixture-honesty.sh "$RUNNER_TEMP/shipped/stage"
+
   # spec: tests/guest/run-runtime-tests.sh -- this run's pkg installed on a real 10.9.5 guest
   #       (Mavergreen/mavericks-vm), then each runtime test's runtime half against it, with the build tree
   #       the build job made; a skip (77) fails here. A fork's pull request gets no secrets, so cannot boot
@@ -391,7 +424,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, build, on-mavericks, modern-smoke, scan, publish, retry]
+    needs: [version-check, build, fixture-honesty, on-mavericks, modern-smoke, scan, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1
