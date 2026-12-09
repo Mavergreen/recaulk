@@ -139,18 +139,25 @@ others="$(sed -n '/^jobs:$/,$p' "$w" | grep -E '^  [a-z-]+:$' | sed 's/^  //; s/
 [ -n "$req" ] && [ "$req" = "$others" ] || { echo "required (release) must need every other job: needs [$(printf '%s ' $req)], jobs [$(printf '%s ' $others)]"; exit 1; }
 # spec: README.md "Tests" -- a release dispatch tests at full depth and honestly; every run proves the release-build
 #       fixture's declarations by rebuilding it from them alone and comparing it with the stage the build job shipped
-job build | grep -qxF "          RELEASE_DISPATCH: \${{ github.event_name == 'workflow_dispatch' && inputs.repackage }}" \
+job build | grep -qxF "          RELEASE_RUN: \${{ inputs.repackage || needs.version-check.outputs.publish == 'yes' }}" \
+  && job build | grep -qxF '          if [ "$RELEASE_RUN" = true ]; then' \
   && job build | grep -qxF '            SHIPYARD_TEST_DEPTH=full SHIPYARD_FIXTURE_HONESTY=1' \
-  || { echo "a release dispatch's build job tests at SHIPYARD_TEST_DEPTH=full with SHIPYARD_FIXTURE_HONESTY=1"; exit 1; }
+  && job build | grep -qxF '    needs: [version-check]' \
+  || { echo "a publishing run or a release dispatch tests at SHIPYARD_TEST_DEPTH=full with SHIPYARD_FIXTURE_HONESTY=1"; exit 1; }
 fh="$(job fixture-honesty)"
 [ -n "$fh" ] || { echo "no fixture-honesty job"; exit 1; }
 for want in 'needs: \[build\]' 'runs-on: ubuntu-latest' 'uses: Mavergreen/shipyard/\.github/actions/install@v1' 'name: recaulk-tests' \
-    'run: mkdir "\$RUNNER_TEMP/shipped" && tar -xzf "\$RUNNER_TEMP/recaulk-tests\.tgz" -C "\$RUNNER_TEMP/shipped"' \
-    'run: sh build/fixture-honesty\.sh "\$RUNNER_TEMP/shipped/stage"'; do
+    'persist-credentials: false' \
+    'run: mkdir "\$RUNNER_TEMP/shipped" && tar -xpzf "\$RUNNER_TEMP/recaulk-tests\.tgz" -C "\$RUNNER_TEMP/shipped"' \
+    'run: sh build/fixture-honesty\.sh "\$RUNNER_TEMP/shipped/stage" "\$RUNNER_TEMP/shipped/release-build\.key"'; do
   printf '%s\n' "$fh" | grep -Eq "^ *(- )?$want\$" || { echo "the fixture-honesty job lacks a line $want"; exit 1; }
 done
+[ "$(printf '%s\n' "$fh" | grep -A2 '^    permissions:$' | sed 1d | tr -d ' ' | tr '\n' ' ')" = 'contents:read steps: ' ] \
+  || { echo "fixture-honesty's GITHUB_TOKEN reads contents and nothing else"; exit 1; }
 ! printf '%s\n' "$fh" | grep -Eq '^    (if|continue-on-error):' || { echo "fixture-honesty runs on every run and must pass"; exit 1; }
-grep -q 'tar -czf "\$RUNNER_TEMP/recaulk-tests.tgz" stage ' "$w" || { echo "recaulk-tests must carry the stage fixture-honesty compares"; exit 1; }
+job build | grep -qxF '          sh build/fixture-honesty.sh --print-key > "$B/release-build.key"' \
+  && grep -q 'tar -czf "\$RUNNER_TEMP/recaulk-tests.tgz" stage release-build.key ' "$w" \
+  || { echo "recaulk-tests must carry the stage fixture-honesty compares and the key of the inputs it was built from"; exit 1; }
 ! grep -q 'secrets: inherit' "$w"|| { echo "no job inherits every secret"; exit 1; }
 stray="$(awk '/^  [a-z-]+:$/ { j = $1 } /^      - / { st = $0 } /SPARKLE_PRIVATE_KEY/ && j != "scan:" && !(j == "build:" && st ~ /- name: EdDSA-sign the .pkg/) { print NR ": " $0 }' "$w")"
 [ -z "$stray" ] || { echo "SPARKLE_PRIVATE_KEY may appear only in the build job's signing step and the scan job: $stray"; exit 1; }

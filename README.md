@@ -1370,11 +1370,13 @@ of shipyard's scripts and components, by content (`$SHIPYARD_SCRIPTS/**` and `$S
 fixture, and two checkouts of one shipyard share it. The variables are checked only once the fixture cache holds a
 seed, so with the cache off (CI, `SHIPYARD_NO_CACHE`) nothing is said.
 
-CI reuses nothing from another run. A release dispatch (`cut-release`, which passes `repackage=true`) runs every
-test at full depth with `SHIPYARD_FIXTURE_HONESTY=1`; other runs take `run-repo-tests.sh`'s CI subset. Every run's
-`fixture-honesty` job runs `build/fixture-honesty.sh` on the stage the build job shipped: it builds the
-`release-build` fixture with `SHIPYARD_FIXTURE_HONESTY=1`, from a copy holding only the inputs its `# inputs:`
-declare, and fails unless that stage is the shipped one byte for byte, naming each file that differs. A failed
+CI reuses nothing from another run. A run that publishes, or a release dispatch (`cut-release`, which passes
+`repackage=true`), runs every test at full depth with `SHIPYARD_FIXTURE_HONESTY=1`; other runs take
+`run-repo-tests.sh`'s CI subset. Every run's `fixture-honesty` job runs `build/fixture-honesty.sh` on the stage the
+build job shipped: it builds the `release-build` fixture with `SHIPYARD_FIXTURE_HONESTY=1`, from a copy holding only
+the inputs its `# inputs:` declare, and fails unless that stage is the shipped one, byte for byte and in each entry's
+type, mode and link target, naming each entry that differs. The build job ships the fixture's input key beside the
+stage, and a different key in the honesty job (shipyard moved between the jobs) fails at once, asking for a rerun. A failed
 build there, or a stage that differs, means the fixture reads an input it does not declare, so a seed could be
 stale. To check before a push, build with `SHIPYARD_NO_CACHE=1 sh build/build-lib.sh`, then run
 `sh build/fixture-honesty.sh <build directory>/stage`.

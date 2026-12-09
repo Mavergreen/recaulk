@@ -105,26 +105,30 @@ jobs:
 
       # spec: tests/helpers/built.sh -- runtime tests build here and run on a 10.9 guest (on-mavericks),
       #       against the installed pkg; nothing x86_64 runs on this runner
-      # spec: README.md "Tests" -- a release dispatch (cut-release.sh's repackage=true) runs every test at full depth,
-      #       and builds each fixture from its declared inputs alone; other runs take run-repo-tests.sh's CI subset
+      # spec: README.md "Tests" -- a run that publishes, or a release dispatch (cut-release.sh's repackage=true), runs
+      #       every test at full depth and builds each fixture from its declared inputs alone; other runs take
+      #       run-repo-tests.sh's CI subset
       - name: Every host-agnostic test runs, and none skips
         env:
           RECAULK_TEST_PHASE: build
-          RELEASE_DISPATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.repackage }}
+          RELEASE_RUN: ${{ inputs.repackage || needs.version-check.outputs.publish == 'yes' }}
         run: |
           set -eu
-          if [ "$RELEASE_DISPATCH" = true ]; then
+          if [ "$RELEASE_RUN" = true ]; then
             SHIPYARD_TEST_DEPTH=full SHIPYARD_FIXTURE_HONESTY=1
             export SHIPYARD_TEST_DEPTH SHIPYARD_FIXTURE_HONESTY
           fi
           sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
 
+      # spec: build/fixture-honesty.sh --print-key -- the key of the inputs this stage was built from travels with it,
+      #       so fixture-honesty can tell a moved shipyard from an undeclared input
       # platform: upload-artifact drops the executable bit, so the build tree travels as a tarball
       - name: The build tree the guest runs the tests from
         run: |
           set -eu
           B="$MAVERICKS_BUILD_ROOT/$(basename "$PWD")"
-          (cd "$B" && tar -czf "$RUNNER_TEMP/recaulk-tests.tgz" stage test-bin work/x86_64/macports-legacy-support-*)
+          sh build/fixture-honesty.sh --print-key > "$B/release-build.key"
+          (cd "$B" && tar -czf "$RUNNER_TEMP/recaulk-tests.tgz" stage release-build.key test-bin work/x86_64/macports-legacy-support-*)
 
       - uses: actions/upload-artifact@v7
         with:
@@ -284,9 +288,9 @@ jobs:
           name: recaulk-tests
           path: ${{ runner.temp }}
       - name: Unpack the build tree the build job shipped
-        run: mkdir "$RUNNER_TEMP/shipped" && tar -xzf "$RUNNER_TEMP/recaulk-tests.tgz" -C "$RUNNER_TEMP/shipped"
+        run: mkdir "$RUNNER_TEMP/shipped" && tar -xpzf "$RUNNER_TEMP/recaulk-tests.tgz" -C "$RUNNER_TEMP/shipped"
       - name: The release-build fixture, built from its declared inputs alone, is the shipped stage
-        run: sh build/fixture-honesty.sh "$RUNNER_TEMP/shipped/stage"
+        run: sh build/fixture-honesty.sh "$RUNNER_TEMP/shipped/stage" "$RUNNER_TEMP/shipped/release-build.key"
 
   # spec: tests/guest/run-runtime-tests.sh -- this run's pkg installed on a real 10.9.5 guest
   #       (Mavergreen/mavericks-vm), then each runtime test's runtime half against it, with the build tree
