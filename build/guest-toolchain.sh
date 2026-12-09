@@ -117,7 +117,8 @@ tar -czf "$D/sdk-cache.tgz" --owner=0 --group=0 -C "$MAVERICKS_SDK_CACHE" "${s10
 #       down on Linux (the pinned SDK, its SDKSettings.json and its mavergreen.plist), from the SDK fetched above. Linux's
 #       install of clang22 provisions it; that clang22 tree is not the guest's and is dropped.
 r="$W/linux-root"
-INSTALL_PRODUCTS_HOST=linux MAVERGREEN_PKG_CACHE="$W/linux-cache" MAVERGREEN_TAR_CACHE="$W/linux-cache" \
+# platform: SUDO= -- the scratch root is this user's, so nothing in it is root's, and all of it is removed below
+SUDO='' INSTALL_PRODUCTS_HOST=linux MAVERGREEN_PKG_CACHE="$W/linux-cache" MAVERGREEN_TAR_CACHE="$W/linux-cache" \
   sh "$SHIPYARD_SCRIPTS/install-products.sh" --root "$r" "clang22@$CLANG22" >&2 \
   || die "install-products.sh could not lay down sdk10-9"
 sdkp="${SDK109%% *}"
