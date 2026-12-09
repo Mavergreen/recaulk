@@ -35,6 +35,15 @@ set +f
 grep -q -- '^- release-input:components/drydock/\*: [^ ]' INGREDIENTS.md \
   || bad "INGREDIENTS.md does not declare components/drydock/* a release-input deviation"
 
+# spec: INGREDIENTS.md "python315" -- python315 only runs tests on the 10.9 guest tier, so its pin is no release input either
+set -f
+for d in $declared; do
+  case components/python315/version in ${d%%:*}) bad "the declared state names $d, which holds components/python315/version: a python315 bump would cut a Recaulk release that changes no shipped byte" ;; esac
+done
+set +f
+grep -q -- '^- release-input:components/python315/\*: [^ ]' INGREDIENTS.md \
+  || bad "INGREDIENTS.md does not declare components/python315/* a release-input deviation"
+
 grep -qx -- '- self-upstream-exclude:components/clang22/linux-sha256: [^ ].*' INGREDIENTS.md \
   || bad "INGREDIENTS.md does not exclude components/clang22/linux-sha256 from own code, so the pins bot's digest commit would date a new Recaulk version"
 

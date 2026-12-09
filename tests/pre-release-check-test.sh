@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: host-agnostic -- runs build/pre-release-check.sh against stub tests; nothing is built
-# spec: README.md "Releasing" -- build/pre-release-check.sh runs the four command-line-tools tests, each with
+# spec: README.md "Releasing" -- build/pre-release-check.sh runs the command-line-tools tests, each with
 #       SHIPYARD_NO_CACHE=1 and SHIPYARD_FIXTURE_HONESTY=1, and exits 0 only if every one exits 0: a skip (77) or a
 #       failure fails it, and each test gets one PASS, SKIP or FAIL line
 set -eu
@@ -12,9 +12,9 @@ fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 d="$(mktemp -d "${TMPDIR:-/tmp}/pre-release-check-test.XXXXXX")"
 trap 'rm -rf "${d:?}"' EXIT
-names="plain-build plain-build-parity recaulk-config system-linker"
+names="plain-build plain-build-parity recaulk-config system-linker objc-workspace-reference-root"
 
-# spec: tests/pre-release-check-test.sh header -- stubs NAME=CODE...: a tests directory whose four tests record the two variables they get and exit with CODE
+# spec: tests/pre-release-check-test.sh header -- stubs NAME=CODE...: a tests directory whose tests record the two variables they get and exit with CODE
 stubs() {
   rm -rf "${d:?}/t" "$d/seen"
   mkdir -p "$d/t" "$d/seen"
@@ -33,7 +33,8 @@ run() { RECAULK_PRE_RELEASE_TESTS="$d/t" sh build/pre-release-check.sh > "$d/out
 
 stubs
 run
-[ "$rc" = 0 ] || { bad "all four exit 0 but the check exited $rc"; cat "$d/out"; }
+[ "$rc" = 0 ] || { bad "all exit 0 but the check exited $rc"; cat "$d/out"; }
+grep -qx 'pre-release-check: all 5 passed, none skipped ([0-9]*s)' "$d/out" || bad "the check did not count its five tests: $(tail -n 1 "$d/out")"
 for n in $names; do
   grep -q "^PASS.*$n" "$d/out" || bad "no PASS line for $n"
   [ "$(cat "$d/seen/$n" 2>/dev/null)" = "1 1" ] || bad "$n did not get SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1: $(cat "$d/seen/$n" 2>/dev/null)"

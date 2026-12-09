@@ -1,9 +1,11 @@
 #!/bin/sh
-# platform: macOS-only -- the four tests need 10.9 with the command-line tools and skip (77) elsewhere, which fails this check
+# platform: macOS-only -- its tests need 10.9 with the command-line tools and skip (77) elsewhere, which fails this check
 #   usage: sh build/pre-release-check.sh
-#          Runs tests/plain-build.sh, plain-build-parity.sh, recaulk-config.sh and system-linker.sh, each with
-#          SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1, and exits 0 only if every one passes.
-# spec: README.md "Releasing" -- CI cannot run these four (no command-line tools in its 10.9 guest), and shipyard's
+#          Runs tests/plain-build.sh, plain-build-parity.sh, recaulk-config.sh, system-linker.sh and
+#          objc-workspace-reference-root.sh, each with SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1, and exits 0 only
+#          if every one passes.
+# spec: README.md "Releasing" -- CI cannot run these (they need the command-line tools' make, git, /usr/bin/clang or
+#       ld64, which its 10.9 guest, tests/guest/run-macos-tier.sh, does not have), and shipyard's
 #       cut-release.sh has no preflight hook, so the owner runs this on the 10.9 box before every cut-release.
 #       A skip counts as a failure: a check that skipped checked nothing.
 # spec: README.md "Tests" -- each test gets the environment build/test.sh gives it (recaulk_test_env), but is run
@@ -15,12 +17,14 @@ SELF="$(cd "$(dirname "$0")" && pwd)"
 . "$SELF/lib.sh"
 cd "$MAVERICKS_ROOT"
 recaulk_test_env "$_t_env"
-# spec: tests/pre-release-check-test.sh -- RECAULK_PRE_RELEASE_TESTS names the directory holding the four tests, for
+# spec: tests/pre-release-check-test.sh -- RECAULK_PRE_RELEASE_TESTS names the directory holding the tests, for
 #       the test's stubs
 tdir="${RECAULK_PRE_RELEASE_TESTS:-$MAVERICKS_ROOT/tests}"
-names="plain-build plain-build-parity recaulk-config system-linker"
+names="plain-build plain-build-parity recaulk-config system-linker objc-workspace-reference-root"
+count=0
 for n in $names; do
   [ -f "$tdir/$n.sh" ] || { echo "pre-release-check: no $tdir/$n.sh"; exit 1; }
+  count=$((count + 1))
 done
 
 # spec: README.md "Releasing" -- a fixture built with SHIPYARD_NO_CACHE or SHIPYARD_FIXTURE_HONESTY goes into a fresh
@@ -57,8 +61,8 @@ for n in $names; do
 done
 total=$(( $(date +%s) - start ))
 if [ "$bad" = 0 ]; then
-  echo "pre-release-check: all 4 passed, none skipped (${total}s)"
+  echo "pre-release-check: all $count passed, none skipped (${total}s)"
 else
-  echo "pre-release-check: $bad of 4 did not pass (${total}s); do not cut-release"
+  echo "pre-release-check: $bad of $count did not pass (${total}s); do not cut-release"
   exit 1
 fi

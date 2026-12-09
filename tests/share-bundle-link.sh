@@ -22,12 +22,13 @@ cat > "$D/m.c" <<'C'
 double module_fma(double a, double b, double c) { return fma(a, b, c); }
 C
 # spec: README.md "Loadable modules and plugins" -- the plain -bundle is what Python's builds link; the -undefined dynamic_lookup one is the same with the host's names left open
+# platform: clang22's llvm-nm (built.sh's recaulk_tools), never the command-line tools' nm, which the 10.9 guest tier lacks
 for mode in "-bundle -undefined dynamic_lookup" "-bundle"; do
   # shellcheck disable=SC2086
   "$CLANG22" $mode "$D/m.c" -o "$D/m.so"
-  if nm -u "$D/m.so" | grep -q '___recaulk_'; then
-    echo "FAIL: clang22's default cfg left a Recaulk name undefined in '$mode':"; nm -u "$D/m.so" | grep '___recaulk_'; exit 1
+  if "$NM" -u "$D/m.so" | grep -q '___recaulk_'; then
+    echo "FAIL: clang22's default cfg left a Recaulk name undefined in '$mode':"; "$NM" -u "$D/m.so" | grep '___recaulk_'; exit 1
   fi
-  nm "$D/m.so" | grep -q ' [Tt] ___recaulk_fma$' || { echo "FAIL: '$mode' does not define ___recaulk_fma"; exit 1; }
+  "$NM" "$D/m.so" | grep -q ' [Tt] ___recaulk_fma$' || { echo "FAIL: '$mode' does not define ___recaulk_fma"; exit 1; }
 done
 echo "share-bundle-link OK ($CLANG22)"

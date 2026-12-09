@@ -1406,13 +1406,28 @@ mavericks-vm for one (`aqua-session: true`) and runs the tests through its `gues
 run in that session. Run anywhere without one, those two skip (77), and the guest runner counts a skip
 as a failure.
 
+The macOS-only tests (`# platform: macOS-only`) run in no Linux job. A second guest job,
+`on-mavericks-macos-tier`, runs those that need only family toolchain packages and what 10.9 ships, every run,
+at full depth and with `SHIPYARD_FIXTURE_HONESTY=1`. The runner fetches the packages
+`sh build/guest-toolchain.sh` names, each at the version Recaulk pins (`components/clang22`, `drydock`, `python315`
+and `cctools`, shipyard's own pins for cmake and the 10.9 and 11.3 SDKs, the shipyard CI installs, and this run's
+pkg) and nothing at "latest" but what a pinned package requires, which shipyard's `install-products.sh` resolves.
+The guest installs them with `installer` (`tests/guest/install-macos-tier.sh`), timing each, and
+`tests/guest/run-macos-tier.sh` runs the tests, failing on a skip. The job warns when the toolchain takes more
+than 15 minutes or a quarter of the job, the point at which to cache it in the guest image instead. Every other
+macOS-only test runs in `build/pre-release-check.sh` (below), because it needs Apple's command-line tools, or only
+on a modern Mac (the native-launch oracles, which 10.9 lacks); `tests/macos-only-placement.sh` holds that each is
+in exactly one of those places.
+
 ## Releasing
 
 Before every `cut-release`, run `sh build/pre-release-check.sh` on the 10.9 box that has Apple's command-line
-tools. It runs `tests/plain-build.sh`, `plain-build-parity.sh`, `recaulk-config.sh` and `system-linker.sh`, each
-with `SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1` and the environment `build/test.sh` gives a test, prints
-one `PASS`, `SKIP` or `FAIL` line per test, and exits 0 only if all four pass. A skip fails it. CI cannot run
-these four: its guest has no command-line tools. Shipyard's
+tools. It runs `tests/plain-build.sh`, `plain-build-parity.sh`, `recaulk-config.sh`, `system-linker.sh` and
+`objc-workspace-reference-root.sh`, each with `SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1` and the environment
+`build/test.sh` gives a test, prints one `PASS`, `SKIP` or `FAIL` line per test, and exits 0 only if all of them
+pass. A skip fails it. CI cannot run these: they need the command-line tools' `make`, `git`, `/usr/bin/clang` or
+ld64, and its guest has no command-line tools. They move to the guest tier ("Tests") when the family's
+Developer Tools for Mavericks ship. Shipyard's
 `cut-release.sh` has no preflight hook, so nothing makes you run this: do. The check gives its tests a
 `TMPDIR` of its own and removes it at the end, so the fixtures it builds (about 56 MB each, left behind by
 shipyard's no-cache mode) do not pile up.

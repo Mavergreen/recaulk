@@ -356,6 +356,67 @@ jobs:
             RECAULK_BUILD="$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh
             sh build/launch-updater.sh
 
+  # spec: tests/guest/run-macos-tier.sh -- the macOS-only tests that need only family packages run on a pristine 10.9.5
+  #       guest, at full depth and honestly, against the toolchain Recaulk pins (build/guest-toolchain.sh), which the
+  #       runner fetches and the guest installs with installer every run; a skip fails. Its own job, beside on-mavericks,
+  #       so neither's failure hides the other's result (shipyard, 2026-12-08).
+  on-mavericks-macos-tier:
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # spec: tests/guest/install-macos-tier.sh --time-rule -- the toolchain's time is weighed against the whole job's
+      - name: The job's start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with:
+          name: recaulk-tests
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: recaulk
+          path: dist
+      - name: Unpack the build tree into the workspace the guest gets
+        run: mkdir -p mm-build/recaulk && tar -xzf "$RUNNER_TEMP/recaulk-tests.tgz" -C mm-build/recaulk
+      - name: Fetch the toolchain Recaulk pins, which the guest installs
+        env:
+          RECAULK_VERSION: ${{ needs.build.outputs.ver }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          t0="$(date +%s)"
+          RECAULK_PKG="dist/recaulk-$RECAULK_VERSION.pkg" sh build/guest-toolchain.sh --fetch guest-toolchain
+          echo "FETCH_SECONDS=$(( $(date +%s) - t0 ))" >> "$GITHUB_ENV"
+          du -sh guest-toolchain
+      - name: Install the toolchain on Mac OS X 10.9 and run the macOS-only tests there
+        uses: Mavergreen/mavericks-vm@v1
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          envs: JOB_START FETCH_SECONDS
+          copyback: false
+          debug-on-error: true
+          # spec: tests/guest/install-macos-tier.sh --time-rule -- the job's start is the runner's clock
+          sync-time: true
+          cpu: '4'
+          mem: '8192'
+          run: |
+            set -eu
+            sw_vers
+            # platform: 10.9's ssh PATH lacks /usr/local/mavergreen/bin, where shipyard-cmake and python3 install
+            PATH="/usr/local/mavergreen/bin:$PATH"; export PATH
+            RECAULK_BUILD="$PWD/mm-build/recaulk"; export RECAULK_BUILD
+            sh tests/guest/install-macos-tier.sh guest-toolchain
+            SHIPYARD_SCRIPTS=/usr/local/mavergreen/shipyard/share/cmake/MavericksShipyard/scripts sh tests/guest/run-macos-tier.sh
+            sh tests/guest/install-macos-tier.sh --time-rule guest-toolchain
+
   # spec: README.md "Materializing an SDK view" -- recaulk-materialize's arm64 slice (INGREDIENTS.md) runs natively
   #       on Apple Silicon before it ships: this run's own pkg, installed. Late, so a red Linux run never takes a
   #       macOS runner (shipyard, 2026-11-24).
@@ -412,7 +473,7 @@ jobs:
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
 
   publish:
-    needs: [version-check, build, scan, on-mavericks, modern-smoke]
+    needs: [version-check, build, scan, on-mavericks, on-mavericks-macos-tier, modern-smoke]
     if: needs.build.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
@@ -436,7 +497,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, build, fixture-honesty, on-mavericks, modern-smoke, scan, publish, retry]
+    needs: [version-check, build, fixture-honesty, on-mavericks, on-mavericks-macos-tier, modern-smoke, scan, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1

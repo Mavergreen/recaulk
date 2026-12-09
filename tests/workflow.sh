@@ -121,6 +121,26 @@ done
   && printf '%s\n' "$om" | grep -qxF "    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository" \
   || { echo "on-mavericks may be skipped only for a fork's pull request"; exit 1; }
 ! printf '%s\n' "$om" | grep -q 'continue-on-error' || { echo "on-mavericks must not continue on error: publish needs it to pass"; exit 1; }
+# spec: tests/guest/run-macos-tier.sh -- the macOS-only tests that need only family packages run on the 10.9 guest every
+#       run, in a job of their own: never skipped, so a run that cannot boot the guest fails rather than passing unproven
+mt="$(job on-mavericks-macos-tier)"
+[ -n "$mt" ] || { echo "no on-mavericks-macos-tier job"; exit 1; }
+for want in 'needs: \[build\]' 'runs-on: ubuntu-latest' 'timeout-minutes: 90' 'uses: Mavergreen/mavericks-vm@v1' \
+    'uses: Mavergreen/shipyard/\.github/actions/install@v1' 'copyback: false' 'persist-credentials: false' \
+    'image-key: \$\{\{ secrets.MAVERICKS_VM_KEY \}\}' 'name: recaulk-tests' 'name: recaulk' \
+    'RECAULK_PKG="dist/recaulk-\$RECAULK_VERSION\.pkg" sh build/guest-toolchain\.sh --fetch guest-toolchain' \
+    'sh tests/guest/install-macos-tier\.sh guest-toolchain' \
+    'SHIPYARD_SCRIPTS=/usr/local/mavergreen/shipyard/share/cmake/MavericksShipyard/scripts sh tests/guest/run-macos-tier\.sh' \
+    'sh tests/guest/install-macos-tier\.sh --time-rule guest-toolchain'; do
+  printf '%s\n' "$mt" | grep -Eq "^ *(- )?$want\$" || { echo "the on-mavericks-macos-tier job lacks a line $want"; exit 1; }
+done
+! printf '%s\n' "$mt" | grep -Eq '^    (if|continue-on-error):' || { echo "on-mavericks-macos-tier runs on every run and must pass"; exit 1; }
+[ "$(printf '%s\n' "$mt" | grep -A3 '^    permissions:$' | sed 1d | tr -d ' ' | tr '\n' ' ')" = 'contents:read packages:write steps: ' ] \
+  || { echo "on-mavericks-macos-tier's GITHUB_TOKEN reads contents and writes packages (mavericks-vm's image cache), as on-mavericks's"; exit 1; }
+[ "$(printf '%s\n' "$om" | grep -A3 '^    permissions:$' | sed 1d | tr -d ' ' | tr '\n' ' ')" = 'contents:read packages:write steps: ' ] \
+  || { echo "on-mavericks's permissions moved; keep on-mavericks-macos-tier's the same"; exit 1; }
+sed -n '/^  publish:$/,/^  [a-z-]*:$/p' "$w" | grep -Eq 'needs: \[.*on-mavericks-macos-tier.*\]' \
+  || { echo "publish must wait for on-mavericks-macos-tier"; exit 1; }
 # spec: INGREDIENTS.md "Conformance deviations", macos-runner -- modern-smoke alone runs on macOS, late, and publish
 #       waits for it
 [ "$(grep -Ec '^ +runs-on: .*macos' "$w")" -eq 1 ] && job modern-smoke | grep -q '^    runs-on: macos-26$' \
