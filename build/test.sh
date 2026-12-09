@@ -24,13 +24,16 @@ else
   unset SHIPYARD_COMPONENTS
 fi
 # spec: tests/pass-clean-env.sh -- a test's pass key covers its "# inputs:", not the variables it reads, so a pass is
-#       reused only from a caller that set none a test, the build or shipyard may read (build/lib.sh
-#       recaulk_build_vars, with tests/ scanned too) beyond those recaulk_seed_ignored names. Every keyed test
+#       reused only from a caller that set none a keyed test, a test helper, the build or shipyard may read
+#       (build/lib.sh recaulk_build_vars, with tests/helpers and recaulk_keyed_tests scanned too) beyond those
+#       recaulk_seed_ignored names. A test without "# inputs:" runs every time, so what it alone reads cannot make a
+#       reuse wrong, and is not scanned (a locale tests/locale-collation.sh reads stops nothing). Every keyed test
 #       declares $RECAULK_PASS_CLEAN/test.sh: exported here only for such a caller, and unset otherwise (also when
 #       the variables cannot be listed), so the test then has no key and runs. A direct run-repo-tests.sh call
 #       never has it from here, and runs them all.
 _t_stop=
-if _t_vars="$(recaulk_build_vars tests)"; then
+# platform: word splitting is intended -- one tests/NAME.sh per line, and no test's name holds a space
+if _t_keyed="$(recaulk_keyed_tests)" && _t_vars="$(recaulk_build_vars tests/helpers $_t_keyed)"; then
   for _t_v in $(printf '%s\n' "$_t_vars" | T_ENV="$_t_env" awk '
       BEGIN { n = split(ENVIRON["T_ENV"], e, "\n"); for (i = 1; i <= n; i++) set[e[i]] = 1 }
       set[$0]' | sort -u); do

@@ -37,9 +37,10 @@ inputs_of() { sed -n '/^#/!q; s/^#[[:space:]]*inputs:[[:space:]]*//p' "$1" | tr 
 
 # spec: tests/inputs-cover-build.sh header -- every keyed test declares $RECAULK_PASS_CLEAN/test.sh, so it has no
 #       key, and runs, unless build/test.sh found its caller's environment clean
-for f in tests/*.sh; do
+keyed="$(recaulk_keyed_tests)" || { echo "FAIL: cannot list the tests that declare \"# inputs:\""; exit 1; }
+for f in $keyed; do
   toks="$(inputs_of "$f")"
-  [ -n "$toks" ] || continue
+  [ -n "$toks" ] || { bad "recaulk_keyed_tests lists $f, whose header has no input"; continue; }
   printf '%s\n' "$toks" | grep -qxF '$RECAULK_PASS_CLEAN/test.sh' \
     || bad "$f declares \"# inputs:\" without \$RECAULK_PASS_CLEAN/test.sh, so it is reused whatever its caller set"
   t="$(basename "$f" .sh)"

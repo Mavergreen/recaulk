@@ -46,8 +46,19 @@ for how in shell ci stale; do
   [ "$out" = "$clean" ] || bad "plain-shell-reuses ($how): not '$clean' alone: $out"
 done
 
-# spec: tests/pass-clean-env.sh header -- override-never-reuses: a variable a build tool, a test or shipyard reads
-#       unsets RECAULK_PASS_CLEAN and is named
+# spec: tests/pass-clean-env.sh header -- locale-shell-reuses: a locale, as macOS Terminal sets one, is read by no
+#       keyed test, helper, build script or shipyard, so it does not stop reuse
+out="$(probe LANG=en_US.UTF-8 LC_CTYPE=UTF-8)" || bad "locale-shell-reuses: build/test.sh failed: $out"
+[ "$out" = "$clean" ] || bad "locale-shell-reuses: not '$clean' alone: $out"
+
+# spec: tests/pass-clean-env.sh header -- unkeyed-only-reuses: a variable only a test without "# inputs:" reads
+#       (SDK_METADATA_ONLY, tests/sdk-metadata-compile.sh) does not stop reuse: that test runs every time anyway
+out="$(probe SDK_METADATA_ONLY=x)" || bad "unkeyed-only-reuses: build/test.sh failed: $out"
+[ "$out" = "$clean" ] || bad "unkeyed-only-reuses: not '$clean' alone: $out"
+
+# spec: tests/pass-clean-env.sh header -- override-never-reuses: a variable a build tool, a keyed test, a test helper
+#       or shipyard reads unsets RECAULK_PASS_CLEAN and is named; DWARFDUMP is read by one keyed test alone
+#       (tests/objc-archive-reproducible.sh)
 for v in CL RECAULK_TREE DWARFDUMP SDK RECAULK_TEST_PHASE; do
   out="$(probe "$v=x")" || bad "override-never-reuses ($v): build/test.sh failed: $out"
   case "$out" in *"build/test: not reusing passes: $v is set"*) ;;

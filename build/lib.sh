@@ -52,6 +52,17 @@ recaulk_build_vars() {
     PERL5OPT PERL5LIB POSIXLY_CORRECT
 }
 
+# spec: tests/inputs-cover-build.sh header -- recaulk_keyed_tests prints, one per line, each tests/*.sh whose header
+#       (its leading comment block) has an "# inputs:" line: the tests run-repo-tests.sh may report CACHED. Returns 1
+#       when a test cannot be read, so a list it could not make is never taken as complete.
+recaulk_keyed_tests() {
+  for _rkt_f in "$MAVERICKS_ROOT"/tests/*.sh; do
+    [ -r "$_rkt_f" ] || { echo "recaulk_keyed_tests: cannot read $_rkt_f" >&2; return 1; }
+    _rkt_h="$(sed -n '/^#/!q; /^#[[:space:]]*inputs:/p' "$_rkt_f")" || return 1
+    [ -z "$_rkt_h" ] || printf 'tests/%s\n' "${_rkt_f##*/}"
+  done
+}
+
 # spec: tests/release-build-seed.sh "plain-shell-seeds" -- recaulk_seed_ignored NAME: 0 for a variable build-lib.sh still
 #       seeds with set, though the build may reference it, each for its reason:
 #         PATH: finds sh, make, tar, curl and python3; the compilers, cctools and the SDK are fetched pins, not found
