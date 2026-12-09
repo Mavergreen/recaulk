@@ -1378,8 +1378,9 @@ build job shipped: it builds the `release-build` fixture with `SHIPYARD_FIXTURE_
 the inputs its `# inputs:` declare, and fails unless that stage is the shipped one, byte for byte and in each entry's
 type, mode and link target, naming each entry that differs. The build job ships the fixture's input key lines
 (`fixture-honesty.sh --print-explain`) and key beside the stage; when the honesty job's lines differ in any but the
-`host:` lines (separate runners can run different kernels), shipyard moved between the jobs, and it fails at once,
-naming the lines and asking for a rerun. A failed
+`host:` lines (separate runners can run different kernels), shipyard or an installed SDK moved between the jobs,
+and it fails, naming the lines and asking for a rerun. Each job records its lines right after its build, since
+shipyard keys an SDK installed under `/usr/local/mavergreen/sdk*` and the build fetches it. A failed
 build there, or a stage that differs, means the fixture reads an input it does not declare, so a seed could be
 stale. To check before a push, build with `SHIPYARD_NO_CACHE=1 sh build/build-lib.sh`, then run
 `sh build/fixture-honesty.sh <build directory>/stage`.

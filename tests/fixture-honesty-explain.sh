@@ -28,8 +28,15 @@ rc=0; out="$(sh build/fixture-honesty.sh --compare-explain "$d/build-noisy" "$d/
 rc=0; out="$(sh build/fixture-honesty.sh --compare-explain "$d/build" "$d/honest-moved" 2>&1)" || rc=$?
 [ "$rc" = 1 ] || bad "a moved \$SHIPYARD_SCRIPTS/ file did not fail the comparison (exit $rc): $out"
 case "$out" in *"> $(h 8)  \$SHIPYARD_SCRIPTS/lib/input-key.sh"*) ;; *) bad "the failure does not name the moved line: $out" ;; esac
-case "$out" in *"FAIL: inputs differ between jobs (shipyard moved?); rerun"*) ;; *) bad "the failure does not say to rerun: $out" ;; esac
+case "$out" in *"FAIL: inputs differ between jobs (shipyard or an installed SDK moved?); rerun"*) ;; *) bad "the failure does not say to rerun: $out" ;; esac
 case "$out" in *host:*) bad "the failure names a host: line: $out" ;; esac
+
+# spec: build/fixture-honesty.sh same_inputs -- an installed SDK's sdk: line is an input like any other, compared, not
+#       dropped: each job records its lines right after its build, so both see the SDK that build fetched
+{ cat "$d/build"; echo "$(h 9)  sdk:/usr/local/mavergreen/sdk10-9/mavergreen.plist"; } > "$d/build-sdk"
+rc=0; out="$(sh build/fixture-honesty.sh --compare-explain "$d/build-sdk" "$d/build" 2>&1)" || rc=$?
+[ "$rc" = 1 ] || bad "an sdk: line on one side alone did not fail the comparison (exit $rc): $out"
+case "$out" in *"< $(h 9)  sdk:/usr/local/mavergreen/sdk10-9/mavergreen.plist"*) ;; *) bad "the failure does not name the sdk: line: $out" ;; esac
 
 : > "$d/empty"
 rc=0; out="$(sh build/fixture-honesty.sh --compare-explain "$d/empty" "$d/build" 2>&1)" || rc=$?

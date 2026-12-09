@@ -8,8 +8,9 @@
 #          every entry's type, mode and link target. Exit 0 when they are the same; 1 when the honest build fails
 #          (naming its log and printing the log's tail) or when anything differs (naming each entry); 2 on a usage
 #          error. SHIPPED_EXPLAIN_FILE holds the input-key lines SHIPPED_STAGE was built under, as --print-explain
-#          prints them (input_key_explain; --print-key prints the key they hash to); when they differ from this run's
-#          in any line but those describing the host, nothing is built: it prints the differing lines and exits 1.
+#          prints them (input_key_explain; --print-key prints the key they hash to), recorded right after that build;
+#          when this run's, recorded right after its own build, differ in any line but those describing the host, it
+#          prints the differing lines and exits 1 without comparing the stages.
 #          --compare-explain is that comparison alone, of two such files: exit 0 when they agree, 1 when not.
 # spec: tests/fixtures/release-build.fixture.sh "# inputs:" -- a local build reuses the cached release-build fixture
 #       for as long as the key of its declared inputs holds, so an input it reads but does not declare would let a
@@ -40,6 +41,10 @@ fixture_key() {
 #       move between them, and a stage built under other inputs would blame the declarations for it, so their key lines
 #       must agree. The host: lines (uname -srm and /etc/os-release on Linux, the product version and build on macOS) are
 #       not compared: the two jobs run on separate runners, which an image rollout can give different kernels.
+#       Each side records its lines right after its build, so both see what that build installed: input_key keys
+#       /usr/local/mavergreen/sdk*/mavergreen.plist when present, and the fixture's build fetches that SDK itself.
+#       ik_lines_main's other lines that depend on what is installed are keyed from CC, CXX, AR, NM, LIPO, LD, OTOOL,
+#       SDKROOT and SHIPYARD_KEY_TOOLS (tool:, pkg:, sdk:$SDKROOT), which recaulk_fixture_env empties on both sides.
 #       same_inputs SHIPPED THIS: 0 when the files' key lines agree but for host:, else 1, printing the lines that differ
 same_inputs() {
   for _si in "$1" "$2"; do
@@ -52,7 +57,7 @@ same_inputs() {
   if [ "$_si_rc" = 1 ]; then
     echo "--- key lines that differ (< shipped, > this run):"
     grep '^[<>]' "$2.diff"
-    echo "FAIL: inputs differ between jobs (shipyard moved?); rerun"
+    echo "FAIL: inputs differ between jobs (shipyard or an installed SDK moved?); rerun"
   fi
   rm -f "$1.cmp" "$2.cmp" "$2.diff"
   return "$_si_rc"
@@ -83,9 +88,6 @@ trap 'exit 1' HUP INT TERM
 
 if [ $# -eq 2 ]; then
   cp "$2" "$scratch/shipped.explain" 2>/dev/null || { echo "fixture-honesty: cannot read the shipped key lines $2" >&2; exit 2; }
-  fixture_explain > "$scratch/this.explain" || { echo "FAIL: cannot compute release-build's input key lines"; exit 1; }
-  same_inputs "$scratch/shipped.explain" "$scratch/this.explain" || { keep=0; exit 1; }   # nothing built to look at
-  echo "fixture-honesty: this run's inputs are those the shipped stage was built from (host: lines aside)"
 fi
 
 echo "fixture-honesty: building release-build from its declared inputs alone (SHIPYARD_FIXTURE_HONESTY=1)"
@@ -99,8 +101,18 @@ scratch_lines() {
     index($0, p) == 1 { r = substr($0, length(p) + 1); i = index(r, "/")
       if (i > 1 && substr(r, i) == n) print }' "$2"
 }
-if ! (TMPDIR="$scratch"; SHIPYARD_FIXTURE_HONESTY=1; export TMPDIR SHIPYARD_FIXTURE_HONESTY
-      recaulk_fixture_env && fixture_path release-build) > "$scratch/fixture.out" 2> "$scratch/fixture.err"; then
+built=1
+(TMPDIR="$scratch"; SHIPYARD_FIXTURE_HONESTY=1; export TMPDIR SHIPYARD_FIXTURE_HONESTY
+ recaulk_fixture_env && fixture_path release-build) > "$scratch/fixture.out" 2> "$scratch/fixture.err" || built=0
+# spec: build/fixture-honesty.sh same_inputs -- this run's key lines, right after its build, failed or not: the
+#       comparison runs after the build rather than after a fetch_sdk.sh of its own, so whatever the build installed is
+#       there however it installed it, as the build job's were recorded right after build-lib.sh
+if [ $# -eq 2 ]; then
+  fixture_explain > "$scratch/this.explain" || { echo "FAIL: cannot compute release-build's input key lines"; exit 1; }
+  same_inputs "$scratch/shipped.explain" "$scratch/this.explain" || exit 1
+  echo "fixture-honesty: this run's inputs are those the shipped stage was built from (host: lines aside)"
+fi
+if [ "$built" = 0 ]; then
   echo "FAIL: release-build did not build from its declared inputs alone: it reads one it does not declare, or it is broken"
   cat "$scratch/fixture.err"
   scratch_lines log "$scratch/fixture.err" | while IFS= read -r log; do

@@ -103,6 +103,16 @@ jobs:
       - name: Build the library
         run: sh build/build-lib.sh
 
+      # spec: build/fixture-honesty.sh --print-explain -- the key lines of the inputs the library was just built from,
+      #       and the key, for diagnosis, travel with the stage, so fixture-honesty can tell a moved shipyard or SDK from
+      #       an undeclared input. Recorded here, right after the build and before the tests, because shipyard keys what
+      #       is installed (an SDK under /usr/local/mavergreen/sdk*): fixture-honesty records its own right after its build
+      - name: The key lines of the inputs the library was built from
+        run: |
+          set -eu
+          sh build/fixture-honesty.sh --print-explain > "$RUNNER_TEMP/release-build.explain"
+          sh build/fixture-honesty.sh --print-key > "$RUNNER_TEMP/release-build.key"
+
       # spec: tests/helpers/built.sh -- runtime tests build here and run on a 10.9 guest (on-mavericks),
       #       against the installed pkg; nothing x86_64 runs on this runner
       # spec: README.md "Tests" -- a run that publishes, or a release dispatch (cut-release.sh's repackage=true), runs
@@ -120,15 +130,12 @@ jobs:
           fi
           sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
 
-      # spec: build/fixture-honesty.sh --print-explain -- the key lines of the inputs this stage was built from travel
-      #       with it, so fixture-honesty can tell a moved shipyard from an undeclared input; the key, for diagnosis
       # platform: upload-artifact drops the executable bit, so the build tree travels as a tarball
       - name: The build tree the guest runs the tests from
         run: |
           set -eu
           B="$MAVERICKS_BUILD_ROOT/$(basename "$PWD")"
-          sh build/fixture-honesty.sh --print-explain > "$B/release-build.explain"
-          sh build/fixture-honesty.sh --print-key > "$B/release-build.key"
+          cp "$RUNNER_TEMP/release-build.explain" "$RUNNER_TEMP/release-build.key" "$B/"
           (cd "$B" && tar -czf "$RUNNER_TEMP/recaulk-tests.tgz" stage release-build.explain release-build.key test-bin work/x86_64/macports-legacy-support-*)
 
       - uses: actions/upload-artifact@v7

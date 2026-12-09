@@ -155,8 +155,13 @@ done
 [ "$(printf '%s\n' "$fh" | grep -A2 '^    permissions:$' | sed 1d | tr -d ' ' | tr '\n' ' ')" = 'contents:read steps: ' ] \
   || { echo "fixture-honesty's GITHUB_TOKEN reads contents and nothing else"; exit 1; }
 ! printf '%s\n' "$fh" | grep -Eq '^    (if|continue-on-error):' || { echo "fixture-honesty runs on every run and must pass"; exit 1; }
-job build | grep -qxF '          sh build/fixture-honesty.sh --print-explain > "$B/release-build.explain"' \
-  && job build | grep -qxF '          sh build/fixture-honesty.sh --print-key > "$B/release-build.key"' \
+e="$(lineof 'sh build/fixture-honesty.sh --print-explain > "\$RUNNER_TEMP/release-build.explain"')"
+k="$(lineof 'sh build/fixture-honesty.sh --print-key > "\$RUNNER_TEMP/release-build.key"')"
+# spec: build/fixture-honesty.sh same_inputs -- the build job records its key lines right after build-lib.sh, before the
+#       tests, as fixture-honesty records its own right after its build: shipyard keys an installed SDK
+[ -n "$e" ] && [ -n "$k" ] && [ "$b" -lt "$e" ] && [ "$e" -lt "$t" ] && [ "$k" -lt "$t" ] \
+  || { echo "the build job records release-build's key lines and key between build-lib.sh and run-repo-tests.sh"; exit 1; }
+job build | grep -qxF '          cp "$RUNNER_TEMP/release-build.explain" "$RUNNER_TEMP/release-build.key" "$B/"' \
   && grep -q 'tar -czf "\$RUNNER_TEMP/recaulk-tests.tgz" stage release-build.explain release-build.key ' "$w" \
   || { echo "recaulk-tests must carry the stage fixture-honesty compares and the key lines of the inputs it was built from"; exit 1; }
 ! grep -q 'secrets: inherit' "$w"|| { echo "no job inherits every secret"; exit 1; }
