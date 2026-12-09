@@ -5,7 +5,7 @@
 #       the stage names no build path; every caller computes one fixture's same key, which covers all of shipyard;
 #       the fixture builds in a clean environment; build/test.sh hands the suite RECAULK_BUILD
 # inputs: src/** build/** sdk-metadata/** vendor/** components/** INGREDIENTS.md Makefile
-# inputs: tests/release-build-seed.sh tests/fixtures/release-build.fixture.sh $SHIPYARD_SCRIPTS/**
+# inputs: tests/release-build-seed.sh tests/fixtures/release-build.fixture.sh $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
 set -eu
 LC_ALL=C
 export LC_ALL
@@ -82,22 +82,51 @@ fi
 # spec: README.md "Tests" -- key-changes-with-shipyard-registry: the fixture key covers shipyard's scripts and the
 #       components beside them whole, by content, so a change to any file there makes a new key, however a script
 #       names it: product-name.sh reads its registry as "$(cd "$(dirname "$0")" && pwd)/product-names"
-sy="$d/shipyard"
-mkdir "$sy"
-cp -R "$SHIPYARD_SCRIPTS" "$sy/scripts"
-cp -R "$SHIPYARD_SCRIPTS/../components" "$sy/components"
-sykey() { ( SHIPYARD_SCRIPTS="$sy/scripts"; unset INPUT_KEY_LIB; recaulk_fixture_env && input_key "$decl" ) || :; }
-k_sy="$(sykey)"
+# spec: README.md "Tests" -- key-same-across-shipyard-checkouts: the key names shipyard's files relative to
+#       $SHIPYARD_SCRIPTS and $SHIPYARD_COMPONENTS, so two copies of one shipyard at different paths give one key
+for c in one two; do
+  mkdir -p "$d/shipyard-$c/at"
+  cp -R "$SHIPYARD_SCRIPTS" "$d/shipyard-$c/at/scripts"
+  cp -R "$SHIPYARD_SCRIPTS/../components" "$d/shipyard-$c/at/components"
+done
+sykey() { ( SHIPYARD_SCRIPTS="$1/scripts"; unset INPUT_KEY_LIB; recaulk_fixture_env && input_key "$decl" ) || :; }
+sy="$d/shipyard-two/at"
+k_one="$(sykey "$d/shipyard-one/at")"
+k_sy="$(sykey "$sy")"
+if [ -z "$k_one" ] || [ "$k_one" != "$k_sy" ]; then
+  bad "key-same-across-shipyard-checkouts: two copies of one shipyard gave '$k_one' and '$k_sy'"
+fi
+# spec: README.md "Tests" -- key-same-across-shipyard-checkouts: with no SHIPYARD_COMPONENTS there is no key, so
+#       nothing seeds and no fixture is built
+k_nocomp="$( recaulk_fixture_env && unset SHIPYARD_COMPONENTS && input_key "$decl" 2>/dev/null )" || k_nocomp=
+[ -z "$k_nocomp" ] || bad "key-same-across-shipyard-checkouts: with SHIPYARD_COMPONENTS unset the key is $k_nocomp"
 printf '%s\n' 'recaulk-key-probe' >> "$sy/scripts/product-names"
-k_names="$(sykey)"
+k_names="$(sykey "$sy")"
 printf '%s\n' 'recaulk-key-probe' >> "$sy/components/objc-receipt-clang/version"
-k_pins="$(sykey)"
+k_pins="$(sykey "$sy")"
 if [ -z "$k_sy" ] || [ -z "$k_names" ] || [ -z "$k_pins" ]; then
   bad "key-changes-with-shipyard-registry: no key from a copy of shipyard ('$k_sy', '$k_names', '$k_pins')"
 else
   [ "$k_names" != "$k_sy" ] || bad "key-changes-with-shipyard-registry: editing scripts/product-names left the key $k_sy"
   [ "$k_pins" != "$k_names" ] || bad "key-changes-with-shipyard-registry: editing components/objc-receipt-clang left the key"
 fi
+
+# spec: README.md "Tests" -- build-vars-listed: recaulk_build_vars prints names only, a make $(NAME) among them, and
+#       fails, printing nothing, when its grep cannot read the tree
+vars="$(recaulk_build_vars)" || bad "build-vars-listed: recaulk_build_vars failed"
+! printf '%s\n' "$vars" | grep -q '^$' || bad "build-vars-listed: recaulk_build_vars printed an empty line"
+for v in OPT XCFLAGS; do
+  printf '%s\n' "$vars" | grep -qx "$v" || bad "build-vars-listed: the Makefiles' \$($v) is not listed"
+done
+stub="$d/grep-stub"
+mkdir "$stub"
+printf '%s\n' '#!/bin/sh' 'case "$1" in -rhIoE) echo "grep: stub read error" >&2; exit 2 ;; esac' \
+  "exec $(command -v grep) \"\$@\"" > "$stub/grep"
+chmod +x "$stub/grep"
+rc=0
+vars="$( PATH="$stub:$PATH"; recaulk_build_vars 2>/dev/null )" || rc=$?
+[ "$rc" -ne 0 ] || bad "build-vars-listed: recaulk_build_vars succeeded though its grep failed"
+[ -z "$vars" ] || bad "build-vars-listed: with its grep failing, recaulk_build_vars still printed names"
 
 # spec: README.md "Tests" -- test-sh-exports: build/test.sh, RECAULK_BUILD unset, hands the tests this checkout's
 #       build directory; set and empty, it stays empty; and it passes its arguments on to run-repo-tests.sh
@@ -259,13 +288,21 @@ done
 #       not one an ordinary shell sets, whether a Recaulk script, a shipyard script or the compiler reads it, builds
 #       with it, never seeds the fixture, and says which; failrun's SDK makes each such build fail at once
 for v in MAVERGREEN_PRODUCT_NAMES MAVERGREEN_PRODUCT_PROVISIONERS MAVERGREEN_HOST_ARCH LIBRARY_PATH MAVERGREEN_RELEASES \
-    SOURCE_DATE_EPOCH CFLAGS MAVERICKS_SDK_URL CL; do
+    SOURCE_DATE_EPOCH CFLAGS MAVERICKS_SDK_URL CL OPT XCFLAGS; do
   out="$(failrun "$d/over-$v" "$v=$d/no-$v" 2>&1)" || :
   case "$out" in *"seeded from fixture"*) bad "override-never-seeds: build-lib.sh seeded with $v set" ;; esac
   case "$out" in *"build-lib: not seeding: $v is set"*) ;;
     *) bad "override-never-seeds: build-lib.sh did not say that $v stops the seed: $out" ;; esac
   [ ! -e "$d/over-$v/$name/.fixture-key" ] || bad "override-never-seeds: $v set, yet a .fixture-key was written"
 done
+# spec: README.md "Tests" -- override-never-seeds: when the variables the build may read cannot be listed, it builds,
+#       and says why; while fixture_lookup is off (CI) there is no seed to stop, so no variable is named
+out="$(failrun "$d/over-grep" PATH="$stub:$PATH" 2>&1)" || :
+case "$out" in *"seeded from fixture"*) bad "override-never-seeds: build-lib.sh seeded though its variables could not be listed" ;; esac
+case "$out" in *"build-lib: not seeding: cannot list"*) ;;
+  *) bad "override-never-seeds: build-lib.sh did not say it could not list the variables: $out" ;; esac
+out="$(failrun "$d/over-ci" CI=1 LIBRARY_PATH="$d/no-lib" 2>&1)" || :
+case "$out" in *"not seeding"*) bad "override-never-seeds: with fixture_lookup off, build-lib.sh still named variables: $out" ;; esac
 
 # spec: README.md "Tests" -- rebuild-after-seed: build-lib.sh with RECAULK_BUILD naming a seeded directory rebuilds it
 #       from empty: before its build starts, the seed's .fixture-key and stage are gone. That a rebuilt stage names

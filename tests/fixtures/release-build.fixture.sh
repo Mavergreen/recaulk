@@ -4,8 +4,10 @@
 #          (after build/lib.sh's recaulk_fixture_env); OUT becomes the release build directory build/build-lib.sh
 #          makes, which a fresh default build directory is seeded from
 # inputs: src/** build/** sdk-metadata/** vendor/** components/** INGREDIENTS.md Makefile
-# spec: build/lib.sh recaulk_fixture_env -- shipyard's scripts and components, which this build runs, are keyed whole
-#       through SHIPYARD_KEY_TOOLS: they are outside the checkout, where no "# inputs:" glob reaches
+# inputs: $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
+# spec: build/lib.sh recaulk_shipyard_components -- shipyard's scripts and the components beside them, which this
+#       build runs, are keyed whole and by content, named relative to those variables, so two checkouts of one
+#       shipyard give one key; recaulk_fixture_env sets SHIPYARD_COMPONENTS, and without it there is no key
 set -eu
 # spec: tests/release-build-seed.sh "fixture-ignores-overrides" -- the fixture is published under the key of its inputs,
 #       so it is the build of those inputs alone: build-lib.sh runs under env -i, handed SRC as MAVERICKS_ROOT (an

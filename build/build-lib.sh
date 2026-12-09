@@ -19,10 +19,14 @@ W="$B/work"
 #       copies of the fixture's, and .fixture-key, written last, names the key. RECAULK_BUILD set never seeds, and
 #       neither does a shipyard without fixture_lookup: both build as before.
 # spec: tests/release-build-seed.sh "override-never-seeds" -- the fixture is the build of its inputs in a clean
-#       environment, so a caller variable this build may read (build/lib.sh recaulk_build_vars), unless it is one
-#       recaulk_seed_ignored names, means a build, and says so
+#       environment, so once fixture_lookup says there would be a seed, a caller variable this build may read
+#       (build/lib.sh recaulk_build_vars), unless it is one recaulk_seed_ignored names, means a build, and says so;
+#       so does a list of those variables that could not be made. With fixture_lookup off (CI, SHIPYARD_NO_CACHE,
+#       SHIPYARD_FIXTURE_HONESTY) there is no seed to stop, and nothing is said.
+_bl_fx=
 _bl_stop=
-if [ -z "${RECAULK_BUILD:-}" ]; then
+if [ -z "${RECAULK_BUILD:-}" ] \
+    && _bl_fx="$(recaulk_fixture_env 2>/dev/null && command -v fixture_lookup >/dev/null && fixture_lookup release-build)"; then
   if _bl_vars="$(recaulk_build_vars)"; then
     for _bl_v in $(printf '%s\n' "$_bl_vars" | BL_ENV="$_bl_env" awk '
         BEGIN { n = split(ENVIRON["BL_ENV"], e, "\n"); for (i = 1; i <= n; i++) set[e[i]] = 1 }
@@ -32,11 +36,13 @@ if [ -z "${RECAULK_BUILD:-}" ]; then
     for _bl_v in $_bl_stop; do echo "build-lib: not seeding: $_bl_v is set" >&2; done
   else
     _bl_stop=1
-    echo "build-lib: not seeding: no shipyard components directory beside $SHIPYARD_SCRIPTS to key the fixture by" >&2
+    echo "build-lib: not seeding: cannot list the variables the build may read" >&2
   fi
+  [ -z "$_bl_stop" ] || _bl_fx=
+else
+  _bl_fx=
 fi
-if [ -z "${RECAULK_BUILD:-}" ] && [ -z "$_bl_stop" ] \
-    && _bl_fx="$(recaulk_fixture_env 2>/dev/null && command -v fixture_lookup >/dev/null && fixture_lookup release-build)"; then
+if [ -n "$_bl_fx" ]; then
   _bl_key="${_bl_fx##*/}"
   _bl_k12="$(printf '%s' "$_bl_key" | cut -c1-12)"
   mkdir -p "$B"

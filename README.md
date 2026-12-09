@@ -1355,8 +1355,10 @@ under `env -i`, handed only `PATH`, `HOME`, the cache and temporary directories 
 publishes is the build of its inputs whatever its caller set. Either way `build-lib.sh` builds from empty, as
 always, and removes any `.fixture-key` there. `build/lib.sh`'s `recaulk_fixture_env` sets up what every caller of
 `fixture_path` or `fixture_lookup` needs so that all of them compute one fixture's same key; that key covers all
-of shipyard's scripts and components, by content, so a shipyard release that changes any of them makes a new
-fixture.
+of shipyard's scripts and components, by content (`$SHIPYARD_SCRIPTS/**` and `$SHIPYARD_COMPONENTS/**`, which
+`recaulk_fixture_env` and `build/test.sh` export), so a shipyard release that changes any of them makes a new
+fixture, and two checkouts of one shipyard share it. The variables are checked only once the fixture cache holds a
+seed, so with the cache off (CI, `SHIPYARD_NO_CACHE`) nothing is said.
 
 A test that runs an x86_64 program has two halves, and `RECAULK_TEST_PHASE` says which a run does:
 
