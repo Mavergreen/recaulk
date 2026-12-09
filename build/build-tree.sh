@@ -413,12 +413,12 @@ cp -R "$first/share/recaulk" "$first/share/sdk-metadata" "$OUT/share/"
 done
 
 # spec: README.md "How to use" -- bin/recaulk-config prints the flags for the tree it sits in, and share/recaulk/version
-#       is its --version: the checkout's VERSION, which the release writes before it builds, else unknown (a clone or
-#       a tarball of one has none)
+#       is its --version: unknown for every build, whether or not the checkout holds a VERSION (the release writes one
+#       before it builds). The stage is the release-build fixture's, the build of its declared inputs alone
+#       (build/fixture-honesty.sh), so it reads no undeclared file; package-pkg.sh and package-linux-tarball.sh stamp
+#       the release's version into what ships (tests/makefile-inputs.sh)
 mkdir -p "$OUT/bin"
 cp "$SELF/recaulk-config.sh" "$OUT/bin/recaulk-config"
 chmod 755 "$OUT/bin/recaulk-config"
-_bt_ver=
-[ ! -f "$ROOT/VERSION" ] || _bt_ver="$(tr -d ' \t\n' < "$ROOT/VERSION")"
-printf '%s\n' "${_bt_ver:-unknown}" > "$OUT/share/recaulk/version"
+printf '%s\n' unknown > "$OUT/share/recaulk/version"
 chmod 644 "$OUT/share/recaulk/version"

@@ -32,6 +32,9 @@ mkdir "$d/x" && tar -xzf "$t1" -C "$d/x"
 RM="$d/x/$P/bin/recaulk-materialize"
 file "$RM" | grep -q 'statically linked' || bad "recaulk-materialize is not static: $(file "$RM")"
 [ "$("$RM" --version)" = "recaulk-materialize 20261124.9" ] || bad "it says $("$RM" --version)"
+# spec: README.md "How to use" -- the stage's share/recaulk/version is unknown; the tarball carries the release's
+[ "$(cat "$d/x/$P/share/recaulk/version")" = 20261124.9 ] \
+  || bad "the tarball's share/recaulk/version is '$(cat "$d/x/$P/share/recaulk/version")', not 20261124.9"
 "$RM" --print-stamp --profile swift-foundation >/dev/null || bad "the unpacked binary does not find ../share/sdk-metadata"
 [ "$fail" = 0 ] && echo "linux-tarball OK"
 exit "$fail"

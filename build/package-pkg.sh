@@ -41,7 +41,7 @@ mkdir -p "$TREE/bin"
 RECAULK_VERSION="$VERSION" sh "$MAVERICKS_ROOT/build/build-materialize.sh" mac "$TREE/bin/recaulk-materialize" >&2
 chmod 755 "$TREE/bin/recaulk-materialize"
 # spec: README.md "How to use" -- recaulk-config --version reads share/recaulk/version: the release's VERSION, here
-#       where it is known, whether or not the checkout's VERSION file was written before the build
+#       where it is known; the stage's says unknown (build/build-tree.sh). The pkg is staged from this archive
 printf '%s\n' "$VERSION" > "$TREE/share/recaulk/version"
 # spec: tests/package-pkg.sh -- consumers read share/ as themselves: drydock-objc receipt (via objc-source-inventory.sh) writes the
 #       receipt owner-only, and a mode in the staged tree is what the pkg installs, so every file there is made 0644

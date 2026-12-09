@@ -169,6 +169,11 @@ for f in lib/librecaulk.a lib/librecaulk-cxxabi-exports.a lib/librecaulk-objc.a 
     share/recaulk/objc-providers.json share/sdk-metadata/recipes.json bin/recaulk-config share/recaulk/version; do
   [ -f "$O/$f" ] || bad "make left no $f in OUT"
 done
+# spec: build/build-tree.sh -- a build's share/recaulk/version is unknown, whether or not the checkout holds a VERSION
+#       (CI writes one before it builds and tests): the stage is the build of the release-build fixture's declared
+#       inputs alone, and the packagers stamp the release's version into what ships
+[ "$(cat "$O/share/recaulk/version" 2>/dev/null)" = unknown ] \
+  || bad "make's share/recaulk/version is '$(cat "$O/share/recaulk/version" 2>/dev/null)', not unknown$([ -f VERSION ] && echo ", with a VERSION file in the checkout")"
 # spec: https://github.com/Mavergreen/recaulk/issues/36 -- the arch's tree is in WORK/x86_64, and OUT's archive is x86_64 alone
 [ -f "$W1/x86_64/librecaulk-dylib.a" ] || bad "make built nothing in WORK/x86_64"
 info="$("$LIPO" -info "$O/lib/librecaulk.a" 2>&1)" || bad "lipo -info failed: $info"

@@ -23,6 +23,9 @@ trap 'rm -rf "$W"' EXIT
 P="$W/root/opt/mavergreen/recaulk"
 mkdir -p "$P/bin"
 cp -R "$T/lib" "$T/include" "$T/share" "$P/"
+# spec: README.md "How to use" -- the stage's share/recaulk/version says unknown (build/build-tree.sh); the release's
+#       VERSION is known here
+printf '%s\n' "$VERSION" > "$P/share/recaulk/version"
 # spec: INGREDIENTS.md "Conformance deviations" -- librecaulk-cxxabi-exports.a defines C++ runtime vtables, an
 #       exception shipyard grandfathers in the .pkg alone; the tarball does not spread it
 rm -f "$P/lib/librecaulk-cxxabi-exports.a"
