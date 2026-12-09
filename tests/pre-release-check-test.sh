@@ -14,7 +14,7 @@ d="$(mktemp -d "${TMPDIR:-/tmp}/pre-release-check-test.XXXXXX")"
 trap 'rm -rf "${d:?}"' EXIT
 names="plain-build plain-build-parity recaulk-config system-linker"
 
-# stubs NAME=CODE...: a tests directory whose four tests record the two variables they get and exit with CODE
+# spec: tests/pre-release-check-test.sh header -- stubs NAME=CODE...: a tests directory whose four tests record the two variables they get and exit with CODE
 stubs() {
   rm -rf "${d:?}/t" "$d/seen"
   mkdir -p "$d/t" "$d/seen"
