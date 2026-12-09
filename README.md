@@ -1390,3 +1390,14 @@ Objective-C provider's real delivery) and `objc-workspace-context-test.sh` need.
 mavericks-vm for one (`aqua-session: true`) and runs the tests through its `guest-macosx-aqua`, so they
 run in that session. Run anywhere without one, those two skip (77), and the guest runner counts a skip
 as a failure.
+
+## Releasing
+
+Before every `cut-release`, run `sh build/pre-release-check.sh` on the 10.9 box that has Apple's command-line
+tools. It runs `tests/plain-build.sh`, `plain-build-parity.sh`, `recaulk-config.sh` and `system-linker.sh`, each
+with `SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1` and the environment `build/test.sh` gives a test, prints
+one `PASS`, `SKIP` or `FAIL` line per test, and exits 0 only if all four pass. A skip fails it. CI cannot run
+these four honestly: its guest has no command-line tools, and its runs subset and cache tests. Shipyard's
+`cut-release.sh` has no preflight hook, so nothing makes you run this: do. The check gives its tests a
+`TMPDIR` of its own and removes it at the end, so the fixtures it builds (about 56 MB each, left behind by
+shipyard's no-cache mode) do not pile up.
