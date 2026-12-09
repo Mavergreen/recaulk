@@ -1333,8 +1333,22 @@ case and passes today. The release's clang22 honours the pragma.
 ## Tests
 
 `sh build/build-lib.sh` builds Recaulk with clang22 (`components/clang22/version`, fetched by
-`build/fetch-clang22.sh`) on Linux, a modern Mac or 10.9 alike, and `sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh"`
-runs its tests.
+`build/fetch-clang22.sh`) on Linux, a modern Mac or 10.9 alike, and `sh build/test.sh` runs its tests:
+shipyard's `run-repo-tests.sh`, with any arguments you give it, and with `RECAULK_BUILD` naming this
+checkout's build directory when you have not set it. A test whose `# inputs:` names `$RECAULK_BUILD/...`
+then keys on the build it reads.
+
+The build directory, unless `RECAULK_BUILD` names another, is `$TMPDIR/mm-build/<checkout's name>`.
+With `RECAULK_BUILD` unset, `build-lib.sh` first looks in shipyard's fixture cache for a `release-build`
+fixture (`tests/fixtures/release-build.fixture.sh`) built from the same inputs, by any checkout. If there
+is one and the build directory's `.fixture-key` does not already name it, it replaces the directory's
+`stage`, `work` and `build-tools.txt` with copies of the fixture's, writes the fixture's key to
+`.fixture-key`, prints `build-lib: seeded from fixture <key>`, and builds nothing; `test-bin` and the rest
+stay. A new worktree of an unchanged tree therefore starts with a copy of a build another worktree already
+made. A directory `RECAULK_BUILD` names is never seeded: `build-lib.sh` builds into it from empty, as
+always, and removes any `.fixture-key` there. `build/lib.sh`'s `recaulk_fixture_env` sets up what every
+caller of `fixture_path` or `fixture_lookup` needs so that all of them compute one fixture's same key.
+
 A test that runs an x86_64 program has two halves, and `RECAULK_TEST_PHASE` says which a run does:
 
 - `build`: compile the programs into the build tree's `test-bin/` with clang22 and check them

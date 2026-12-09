@@ -10,6 +10,27 @@ recaulk_build_dir() {
   printf '%s\n' "${RECAULK_BUILD:-${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/$(basename "$MAVERICKS_ROOT")}"
 }
 
+# spec: tests/release-build-seed.sh "same-key-two-callers" -- recaulk_fixture_env: run before every fixture_path or
+#       fixture_lookup, in the same subshell, as "$(recaulk_fixture_env && fixture_path NAME)": a subshell, because it
+#       changes the directory and unsets variables its caller may still need. It leaves that
+#       subshell where every caller computes one fixture's one key: at the checkout's root (input_key reads the
+#       globs from the working directory, and build-lib.sh may be started anywhere); keying shipyard's
+#       fetch_sdk.sh and the pin files it sources (sdk-pins.sh, mavericks_fetch.sh) through SHIPYARD_KEY_TOOLS; with
+#       INPUT_KEY_LIB naming the library; and with no CC, CXX, AR, NM, LIPO, LD, OTOOL, SDKROOT, SDK, CL or NMEDIT
+#       from the caller, since recaulk_tools sets them for a test but not before build-lib.sh's lookup, and a
+#       fixture's build fetches its own pinned tools and SDK, which build/** and those pin files key. Returns 1
+#       when the shipyard in use has no lib/input-key.sh.
+recaulk_fixture_env() {
+  _rfe_lib="${INPUT_KEY_LIB:-$SHIPYARD_SCRIPTS/lib/input-key.sh}"
+  [ -r "$_rfe_lib" ] || return 1
+  INPUT_KEY_LIB="$_rfe_lib"
+  SHIPYARD_KEY_TOOLS="$SHIPYARD_SCRIPTS/fetch_sdk.sh $SHIPYARD_SCRIPTS/sdk-pins.sh $SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+  export INPUT_KEY_LIB SHIPYARD_KEY_TOOLS
+  unset CC CXX AR NM LIPO LD OTOOL SDKROOT SDK CL NMEDIT
+  cd "$MAVERICKS_ROOT" || return 1
+  . "$INPUT_KEY_LIB"
+}
+
 recaulk_tools() {
   CL="${CL:-$(sh "$MAVERICKS_ROOT/build/fetch-clang22.sh")}" || return 1
   CC="$CL/bin/clang"; CXX="$CL/bin/clang++"; AR="$CL/bin/llvm-ar"
