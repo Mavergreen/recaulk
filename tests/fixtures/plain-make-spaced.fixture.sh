@@ -10,7 +10,8 @@
 # inputs: src/** build/** sdk-metadata/** vendor/** components/** INGREDIENTS.md Makefile tests/helpers/**
 # spec: build/build-tree.sh header -- the plain build needs no shipyard, so none is keyed; what it compiles with is
 #       10.9's command-line tools, which plain_make_fixture keys through SHIPYARD_KEY_TOOLS, and the host, which
-#       input_key always keys
+#       input_key always keys. Of those tools only xcrun's clang and /usr/include/stdio.h are keyed by content; ld,
+#       libtool, ar, nm, nmedit and lipo are covered by the CLTools_Executables package receipt's version alone
 set -eu
 [ "$(uname -s)" = Darwin ] && [ "$(uname -r | cut -d. -f1)" = 13 ] || exit 77
 [ -x /usr/bin/clang ] && /usr/bin/clang --version > /dev/null 2>&1 || exit 77
@@ -24,10 +25,11 @@ mkdir "$t/home"
 D="$out/plain build"
 C="$D/re caulk"
 mkdir "$D" "$D/tmp" "$D/home"
-# spec: tests/release-build-seed.sh "fixture-ignores-overrides" -- the fixture is published under the key of its
-#       inputs, so neither the clone nor make sees a caller variable: git gets an empty HOME (no contributor's config
-#       changes what it checks out) and the system's PATH after a directory holding the caller's git alone, and make
-#       the system's PATH alone with its own empty TMPDIR and HOME
+# spec: build/fixture-exec.sh header -- a fixture is published under the key of its inputs, so neither the clone nor
+#       make sees a caller variable: git gets an empty HOME and GIT_CONFIG_NOSYSTEM (no contributor's or system
+#       config changes what it checks out), the system's PATH after a directory holding the caller's git alone, and
+#       SHIPYARD_FIXTURE_HONESTY, the one variable plain_clone reads; make gets the system's PATH alone with its own
+#       empty TMPDIR and HOME
 # platform: the caller's git, not 10.9's /usr/bin/git (1.9), which cannot read a linked worktree's .git file; what a
 #           clone holds is the commit and the diff, whichever git writes it
 # platform: a checkout on a shared volume may be another uid's, which git 2.35.2 and later refuse as "dubious
@@ -36,7 +38,8 @@ printf '[safe]\n\tdirectory = *\n' > "$t/home/.gitconfig"
 mkdir "$t/bin"
 g="$(command -v git 2> /dev/null)" || g=/usr/bin/git
 ln -s "$g" "$t/bin/git"
-(cd "$src" && env -i PATH="$t/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$t/home" \
+(cd "$src" && env -i PATH="$t/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$t/home" GIT_CONFIG_NOSYSTEM=1 \
+  ${SHIPYARD_FIXTURE_HONESTY+"SHIPYARD_FIXTURE_HONESTY=$SHIPYARD_FIXTURE_HONESTY"} \
   sh -c '. tests/helpers/plain-clone.sh && plain_clone "$1" "$2"' sh "$C" "$out/uncommitted.diff") \
   || { echo "plain_clone failed into $C"; exit 1; }
 # spec: build/build-tree.sh header -- nothing but the system's tools: the environment is emptied, PATH is the

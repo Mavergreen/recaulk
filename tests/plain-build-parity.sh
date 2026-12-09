@@ -5,9 +5,9 @@
 #       and notices, and the same Objective-C provider manifest (less what names the compiler and SDK) as the release
 #       build's stage in RECAULK_BUILD, which build/build-lib.sh made with clang22 and the pinned SDK. The clone and
 #       its make are the plain-make-spaced fixture, which tests/plain-build.sh reads too.
-# inputs: src/** build/** sdk-metadata/** vendor/** components/** INGREDIENTS.md Makefile tests/helpers/**
-# inputs: tests/plain-build-parity.sh tests/fixtures/plain-make-spaced.fixture.sh
-# inputs: $RECAULK_BUILD/stage/** $RECAULK_BUILD/build-tools.txt $RECAULK_BUILD/work/x86_64/forward/symbols.txt
+# spec: tests/fixtures/plain-make-spaced.fixture.sh header -- no "# inputs:": the fixture this reads is keyed on
+#       10.9's command-line tools, and a test's own key cannot hold them yet, so a pass record would stay CACHED
+#       across an xcode-select or a reinstall of the tools; on a warm fixture this runs in seconds
 set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] && [ "$(uname -r | cut -d. -f1)" = 13 ] \
@@ -28,6 +28,8 @@ fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 # spec: tests/fixtures/plain-make-spaced.fixture.sh header -- the plain build: the system's tools and make's
 #       defaults, nothing else, its OUT and WORK the clone's out/ and obj/
+(recaulk_fixture_env) \
+  || { echo "FAIL: no shipyard input-key library or components (SHIPYARD_SCRIPTS=${SHIPYARD_SCRIPTS:-})"; exit 1; }
 fx="$(plain_make_fixture)" \
   || { echo "FAIL: make failed in a plain clone (fixture plain-make-spaced; its log is named above)"; exit 1; }
 C="$fx/plain build/re caulk"

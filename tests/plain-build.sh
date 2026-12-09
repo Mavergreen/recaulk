@@ -5,9 +5,9 @@
 #       the clone, and its librecaulk.a passes tests/libm-fixes-test.sh (fma, fmal, truncl and their exceptions)
 #       built with that clang. The clone and its make are the plain-make-spaced fixture, which
 #       tests/plain-build-parity.sh reads too.
-# inputs: src/** build/** sdk-metadata/** vendor/** components/** INGREDIENTS.md Makefile tests/helpers/**
-# inputs: tests/plain-build.sh tests/fixtures/plain-make-spaced.fixture.sh tests/libm-fixes-test.sh tests/c/libm_fixes.c
-# inputs: tests/c/libm_cases.h tests/c/gen_libm_cases.py
+# spec: tests/fixtures/plain-make-spaced.fixture.sh header -- no "# inputs:": the fixture this reads is keyed on
+#       10.9's command-line tools, and a test's own key cannot hold them yet, so a pass record would stay CACHED
+#       across an xcode-select or a reinstall of the tools; on a warm fixture this runs in seconds
 set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] && [ "$(uname -r | cut -d. -f1)" = 13 ] \
@@ -17,6 +17,8 @@ cd "$(dirname "$0")/.."
 git --version > /dev/null 2>&1 || { echo "SKIP: no git that runs"; exit 77; }
 . build/lib.sh
 . tests/helpers/plain-clone.sh
+(recaulk_fixture_env) \
+  || { echo "FAIL: no shipyard input-key library or components (SHIPYARD_SCRIPTS=${SHIPYARD_SCRIPTS:-})"; exit 1; }
 fx="$(plain_make_fixture)" \
   || { echo "FAIL: make failed in a plain clone (fixture plain-make-spaced; its log is named above)"; exit 1; }
 fail=0
