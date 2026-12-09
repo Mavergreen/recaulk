@@ -31,30 +31,39 @@ elif [ -z "${RECAULK_BUILD:-}" ] \
   mkdir -p "$B"
   # spec: tests/release-build-seed.sh "seed-lock" -- one seed at a time holds $B/.seed.lock, a symlink to its pid made
   #       in one step, so no lock is ever without a holder. A lock that names no pid, or a pid gone from this host, is
-  #       renamed aside (one waiter's rename of it wins) and checked to be that dead lock before it is removed; a live
-  #       one a racing waiter took meanwhile is put back. Only a holder's exit removes the lock, so a waiter killed
-  #       while waiting leaves it alone; the state is read again once the lock is held.
+  #       broken only under the break mutex $B/.seed.lock.brk (stale after a minute, as shipyard's fixture lock's
+  #       .tmp.brk): its holder reads the lock again, and only if it is still that dead lock moves it aside and
+  #       removes it. A holder's exit is the only other removal, so a waiter killed while waiting leaves the lock
+  #       alone; the state is read again once the lock is held.
+  recaulk_seed_lock_dead() {
+    case "$1" in
+      ''|*[!0-9]*) return 0 ;;
+      *) ! kill -0 "$1" 2>/dev/null ;;
+    esac
+  }
   _bl_lock="$B/.seed.lock"
+  _bl_brk="$_bl_lock.brk"
   _bl_seed=
   _bl_waited=0
   # platform: ln -s onto an existing directory makes the link inside it and succeeds, so it runs only on no lock at all
   until [ ! -e "$_bl_lock" ] && [ ! -L "$_bl_lock" ] && ln -s "$$" "$_bl_lock" 2>/dev/null; do
     _bl_pid="$(readlink "$_bl_lock" 2>/dev/null)" || _bl_pid=
-    case "$_bl_pid" in
-      ''|*[!0-9]*) _bl_dead=1 ;;
-      *) if kill -0 "$_bl_pid" 2>/dev/null; then _bl_dead=; else _bl_dead=1; fi ;;
-    esac
-    if [ -n "$_bl_dead" ] && { [ -e "$_bl_lock" ] || [ -L "$_bl_lock" ]; } \
-        && mv "$_bl_lock" "$_bl_lock.dead.$$" 2>/dev/null; then
-      _bl_moved="$(readlink "$_bl_lock.dead.$$" 2>/dev/null)" || _bl_moved=
-      if [ -n "$_bl_moved" ] && [ "$_bl_moved" != "$_bl_pid" ]; then
-        ln -s "$_bl_moved" "$_bl_lock" 2>/dev/null || :
+    if { [ -e "$_bl_lock" ] || [ -L "$_bl_lock" ]; } && recaulk_seed_lock_dead "$_bl_pid"; then
+      if [ -d "$_bl_brk" ] && [ -n "$(find "$_bl_brk" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+        rmdir "$_bl_brk" 2>/dev/null || :
       fi
-      rm -rf "$_bl_lock.dead.$$"
-      continue
+      if mkdir "$_bl_brk" 2>/dev/null; then
+        _bl_now="$(readlink "$_bl_lock" 2>/dev/null)" || _bl_now=
+        if { [ -e "$_bl_lock" ] || [ -L "$_bl_lock" ]; } && [ "$_bl_now" = "$_bl_pid" ] \
+            && recaulk_seed_lock_dead "$_bl_now" && mv "$_bl_lock" "$_bl_lock.dead.$$" 2>/dev/null; then
+          rm -rf "$_bl_lock.dead.$$"
+        fi
+        rmdir "$_bl_brk"
+        continue
+      fi
     fi
     if [ "$_bl_waited" -ge 600 ]; then
-      echo "build-lib: $_bl_lock is held by ${_bl_pid:-an unknown holder} after 600s; if no build-lib.sh is seeding $B, remove $_bl_lock and run it again" >&2
+      echo "build-lib: $_bl_lock is held by ${_bl_pid:-an unknown holder} after 600s; if no build-lib.sh is seeding $B, remove $_bl_lock (and $_bl_brk) and run it again" >&2
       exit 1
     fi
     sleep 1
@@ -69,7 +78,7 @@ elif [ -z "${RECAULK_BUILD:-}" ] \
   fi
   # spec: tests/release-build-seed.sh "seeds-fresh" -- a seed interrupted before it could clean up left its scratch
   for _bl_old in "$B"/.seed.*; do
-    case "$_bl_old" in "$_bl_lock"|"$_bl_lock".dead.*|"$B/.seed.*") ;; *) chmod -R u+w "$_bl_old" 2>/dev/null; rm -rf "$_bl_old" ;; esac
+    case "$_bl_old" in "$_bl_lock"|"$_bl_lock".*|"$B/.seed.*") ;; *) chmod -R u+w "$_bl_old" 2>/dev/null; rm -rf "$_bl_old" ;; esac
   done
   _bl_seed="$(mktemp -d "$B/.seed.XXXXXX")"
   cp -pR "$_bl_fx/stage" "$_bl_fx/work" "$_bl_fx/build-tools.txt" "$_bl_seed/"

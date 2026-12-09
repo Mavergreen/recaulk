@@ -67,6 +67,30 @@ elif [ "$k_build" != "$k_test" ]; then
   bad "same-key-two-callers: build-lib.sh's key $k_build is not a test's $k_test"
 fi
 
+# spec: README.md "Tests" -- key-covers-shipyard-calls: every shipyard file build/ or the Makefile names
+#       ($SHIPYARD_SCRIPTS/x, $SHIPYARD/x, $(SHIPYARD_SCRIPTS)/x), and every file those name in turn as $HERE/x,
+#       $SELF/x or $S/x (a sibling script, a pin, or ../components/<pin directory>), is in the fixture key's
+#       SHIPYARD_KEY_TOOLS, unless build/lib.sh's recaulk_shipyard_unkeyed names it
+keyed=" $( recaulk_fixture_env && for t in $SHIPYARD_KEY_TOOLS; do printf '%s ' "${t#"$SHIPYARD_SCRIPTS"/}"; done ) "
+unkeyed=" $(recaulk_shipyard_unkeyed 2>/dev/null || :) "
+q="$(grep -rohE '(\$\{?SHIPYARD(_SCRIPTS)?\}?|\$\(SHIPYARD_SCRIPTS\))/[A-Za-z0-9_./-]+' build Makefile \
+  | sed -E 's|^[^/]*/||' | sort -u)"
+seen=
+while [ -n "$q" ]; do
+  set -- $q; f=$1; shift; q="$*"
+  case "$seen $unkeyed" in *" $f "*) continue ;; esac
+  seen="$seen $f "
+  [ -f "$SHIPYARD_SCRIPTS/$f" ] || continue
+  for r in $(grep -oE '\$\{?(HERE|SELF|S)\}?/[A-Za-z0-9_./-]+' "$SHIPYARD_SCRIPTS/$f" | sed -E 's|^[^/]*/||' | sort -u); do
+    q="$q $r"
+  done
+done
+missing=
+for f in $seen; do
+  case "$keyed" in *" $f "*) ;; *) missing="$missing $f" ;; esac
+done
+[ -z "$missing" ] || bad "key-covers-shipyard-calls: the build reaches these shipyard files, which the key misses:$missing"
+
 # spec: README.md "Tests" -- test-sh-exports: build/test.sh, RECAULK_BUILD unset, hands the tests this checkout's
 #       build directory; set and empty, it stays empty; and it passes its arguments on to run-repo-tests.sh
 p="$d/probe-repo"
@@ -220,17 +244,18 @@ elif [ -s "$f/out/handed" ]; then
 fi
 
 # spec: README.md "Tests" -- seed-lock: a lock naming no live holder (an empty directory, a symlink to no pid, a dead
-#       pid) is reclaimed; a waiter killed while waiting leaves a live holder's lock; two waiters on one dead lock give
-#       one seed
+#       pid, or one whose break mutex a dead breaker left a minute ago) is reclaimed; a waiter killed while waiting leaves
+#       a live holder's lock; two or three waiters on one dead lock give one seed
 sh -c : & dead=$!
 wait "$dead" || :
-for how in dir dangling dead; do
+for how in dir dangling dead stale-brk; do
   l="$d/lock-$how/$name"
   mkdir -p "$l"
   case "$how" in
     dir) mkdir "$l/.seed.lock" ;;
     dangling) ln -s no-such-pid "$l/.seed.lock" ;;
     dead) ln -s "$dead" "$l/.seed.lock" ;;
+    stale-brk) ln -s "$dead" "$l/.seed.lock"; mkdir "$l/.seed.lock.brk"; touch -t 200001010000 "$l/.seed.lock.brk" ;;
   esac
   out="$(seedrun "$d/lock-$how" 2>&1)" || :
   case "$out" in *"build-lib: seeded from fixture $k12"*) ;; *) bad "seed-lock ($how): not reclaimed: $out" ;; esac
@@ -250,16 +275,24 @@ wait "$waiter" 2>/dev/null || :
 [ ! -e "$l/.fixture-key" ] || bad "seed-lock (killed waiter): it seeded while the lock was held"
 kill "$holder" 2>/dev/null || :
 wait "$holder" 2>/dev/null || :
-l="$d/lock-two/$name"
-mkdir -p "$l"
-ln -s "$dead" "$l/.seed.lock"
-seedrun "$d/lock-two" > "$d/lock-two-1.log" 2>&1 &
-seedrun "$d/lock-two" > "$d/lock-two-2.log" 2>&1 || :
-wait || :
-[ ! -e "$l/stage/stage" ] && [ ! -e "$l/work/work" ] || bad "seed-lock (two waiters): stage or work nested"
-cmp -s "$fx/$rel" "$l/$rel" || bad "seed-lock (two waiters): $rel is not the fixture's"
-[ "$(cat "$l/.fixture-key" 2>/dev/null)" = "$key" ] || bad "seed-lock (two waiters): .fixture-key does not hold $key"
-n="$(cat "$d/lock-two-1.log" "$d/lock-two-2.log" | grep -c "build-lib: seeded from fixture" || :)"
-[ "$n" -eq 1 ] || bad "seed-lock (two waiters): $n seeds, not one"
+for w in 2 3; do
+  l="$d/lock-$w/$name"
+  mkdir -p "$l"
+  ln -s "$dead" "$l/.seed.lock"
+  i=1
+  while [ "$i" -lt "$w" ]; do
+    seedrun "$d/lock-$w" > "$d/lock-$w-$i.log" 2>&1 &
+    i=$((i + 1))
+  done
+  seedrun "$d/lock-$w" > "$d/lock-$w-$w.log" 2>&1 || :
+  wait || :
+  [ ! -e "$l/stage/stage" ] && [ ! -e "$l/work/work" ] || bad "seed-lock ($w waiters): stage or work nested"
+  cmp -s "$fx/$rel" "$l/$rel" || bad "seed-lock ($w waiters): $rel is not the fixture's"
+  [ "$(cat "$l/.fixture-key" 2>/dev/null)" = "$key" ] || bad "seed-lock ($w waiters): .fixture-key does not hold $key"
+  n="$(cat "$d/lock-$w"-*.log | grep -c "build-lib: seeded from fixture" || :)"
+  [ "$n" -eq 1 ] || bad "seed-lock ($w waiters): $n seeds, not one"
+  [ ! -e "$l/.seed.lock" ] && [ ! -L "$l/.seed.lock" ] && [ ! -e "$l/.seed.lock.brk" ] \
+    || bad "seed-lock ($w waiters): a lock or break mutex is left"
+done
 
 exit "$fail"

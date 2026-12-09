@@ -30,12 +30,30 @@ recaulk_build_overrides() {
     MAVERICKS_OBJC_CLANG_PREFIX MAVERGREEN_DRYDOCK_PREFIX CLANG22_HOST CCTOOLS_HOST MAVERGREEN_DRYDOCK_HOST
 }
 
+# spec: tests/release-build-seed.sh "key-covers-shipyard-calls" -- recaulk_shipyard_key_files prints, relative to
+#       SHIPYARD_SCRIPTS, every shipyard file the build reaches: those build/ and the Makefile name, and those they
+#       name in turn (sibling scripts, pins, and the ../components pin directories objc-source-inventory.sh reads
+#       the receipt clang and Drydock from). The fixture key covers each, so a shipyard release that changes one
+#       rekeys it, and one that changes none does not. recaulk_shipyard_unkeyed prints those the key leaves out:
+#       lib/input-key.sh, which the key already covers as its helper, and run-repo-tests.sh, which build/test.sh
+#       runs the suite with, not the build.
+recaulk_shipyard_key_files() {
+  echo fetch_sdk.sh sdk-pins.sh mavericks_fetch.sh lib.sh lib/vercmp.sh lib/host-arch.sh lib/requires.sh \
+    fetch_clang22.sh fetch_product_pkg.sh fetch_product_tar.sh product-tar.py product-name.sh pkg_read.sh \
+    install-products.sh render-manifest.sh registry-lookup.sh fetch_stevedore.sh fetch-release-pkg.sh stevedore.pin \
+    objc-source-inventory.sh fetch_drydock.sh ../components/drydock ../components/objc-receipt-clang \
+    fetch_pinned_source.sh clone_pinned.sh source-date-epoch.sh
+}
+recaulk_shipyard_unkeyed() {
+  echo lib/input-key.sh run-repo-tests.sh
+}
+
 # spec: tests/release-build-seed.sh "same-key-two-callers" -- recaulk_fixture_env: run before every fixture_path or
 #       fixture_lookup, in the same subshell, as "$(recaulk_fixture_env && fixture_path NAME)": a subshell, because it
 #       changes the directory and unsets variables its caller may still need. It leaves that
 #       subshell where every caller computes one fixture's one key: at the checkout's root (input_key reads the
-#       globs from the working directory, and build-lib.sh may be started anywhere); keying shipyard's
-#       fetch_sdk.sh and the pin files it sources (sdk-pins.sh, mavericks_fetch.sh) through SHIPYARD_KEY_TOOLS; with
+#       globs from the working directory, and build-lib.sh may be started anywhere); keying every
+#       shipyard file the build reaches (recaulk_shipyard_key_files) through SHIPYARD_KEY_TOOLS; with
 #       INPUT_KEY_LIB naming the library; and with no CC, CXX, AR, LD or SDKROOT from the caller, and none of
 #       recaulk_build_overrides: recaulk_tools sets some for a test but not before build-lib.sh's lookup, and a
 #       fixture's build fetches its own pinned tools and SDK, which build/** and those pin files key. Returns 1
@@ -44,7 +62,8 @@ recaulk_fixture_env() {
   _rfe_lib="${INPUT_KEY_LIB:-$SHIPYARD_SCRIPTS/lib/input-key.sh}"
   [ -r "$_rfe_lib" ] || return 1
   INPUT_KEY_LIB="$_rfe_lib"
-  SHIPYARD_KEY_TOOLS="$SHIPYARD_SCRIPTS/fetch_sdk.sh $SHIPYARD_SCRIPTS/sdk-pins.sh $SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+  SHIPYARD_KEY_TOOLS=
+  for _rfe_f in $(recaulk_shipyard_key_files); do SHIPYARD_KEY_TOOLS="$SHIPYARD_KEY_TOOLS $SHIPYARD_SCRIPTS/$_rfe_f"; done
   export INPUT_KEY_LIB SHIPYARD_KEY_TOOLS
   unset CC CXX AR LD SDKROOT $(recaulk_build_overrides)
   cd "$MAVERICKS_ROOT" || return 1

@@ -1351,7 +1351,8 @@ made. A directory `RECAULK_BUILD` names is never seeded, and neither is one whil
 `build-lib: not seeding: <VAR> is set`), since the fixture is the pinned build: the fixture script clears
 them all before it builds. Either way `build-lib.sh` builds from empty, as always, and
 removes any `.fixture-key` there. `build/lib.sh`'s `recaulk_fixture_env` sets up what every
-caller of `fixture_path` or `fixture_lookup` needs so that all of them compute one fixture's same key.
+caller of `fixture_path` or `fixture_lookup` needs so that all of them compute one fixture's same key; that key covers every shipyard file the build
+reaches (`recaulk_shipyard_key_files`), so a shipyard release that changes one makes a new fixture.
 
 A test that runs an x86_64 program has two halves, and `RECAULK_TEST_PHASE` says which a run does:
 
