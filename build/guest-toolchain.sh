@@ -143,7 +143,9 @@ sdkp="${SDK109%% *}"
 #       so the tie to the pin is made here: the tree's SDK is the verified unpacking above, byte for byte, but for the
 #       SDKSettings.json shipyard adds. The guest cannot make it: 10.9 has no xz to unpack the archive again, and
 #       re-hashing an unpacked tree has no pinned digest to compare with; the tree reaches it inside one gzip, unchanged.
-diff -r -x SDKSettings.json "$s109" "$r/usr/local/mavergreen/$sdkp/SDKs/${s109##*/}" > /dev/null \
+# platform: GNU diff's --no-dereference compares a link as a link: the SDK's Ruby.framework headers hold a ruby -> .
+#           link, a loop to a diff that follows it. --fetch runs on the Linux runner, whose diff is GNU's
+diff -r --no-dereference -x SDKSettings.json "$s109" "$r/usr/local/mavergreen/$sdkp/SDKs/${s109##*/}" > /dev/null \
   || die "the $sdkp tree's SDK is not the pinned one fetch_sdk.sh verified ($s109)"
 sver="$(sed -n '/<key>version<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$r/usr/local/mavergreen/$sdkp/mavergreen.plist")"
 [ -n "$sver" ] || die "the $sdkp tree has no version in its mavergreen.plist"
