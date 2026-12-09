@@ -1,7 +1,10 @@
 #!/bin/sh
 # platform: host-agnostic -- builds librecaulk.a and reads it with clang22's llvm-ar
 # spec: README.md "Tests" -- a build from a build tree and an SDK whose paths hold a space gives the same
-#       members as one from space-free paths (PR #31): no member name is an archive path, and no member is missing.
+#       members as one from space-free paths (PR #31): no member name is an archive path, and no member is missing;
+#       and its stage is the same bytes. The two builds are the release-spaced and release-build fixtures.
+# inputs: src/** build/** sdk-metadata/** vendor/** components/** INGREDIENTS.md Makefile
+# inputs: tests/spaced-paths.sh tests/fixtures/release-build.fixture.sh tests/fixtures/release-spaced.fixture.sh $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
 set -eu
 LC_ALL=C
 export LC_ALL
@@ -13,19 +16,18 @@ trap 'rm -rf "${d:?}"' EXIT
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 
-sdk="$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")"
-mkdir -p "$d/sdk dir"
-ln -s "$sdk" "$d/sdk dir/SDK"
 recaulk_tools
 
-SDK="$d/sdk dir/SDK" RECAULK_BUILD="$d/build dir" sh build/build-lib.sh \
-  || { echo "FAIL: build-lib.sh failed with a space in the build tree and the SDK path"; exit 1; }
-SDK="$sdk" RECAULK_BUILD="$d/plain" sh build/build-lib.sh \
-  || { echo "FAIL: build-lib.sh failed with space-free paths"; exit 1; }
+# spec: tests/fixtures/release-spaced.fixture.sh header -- the same inputs built twice: into "build dir" with the SDK
+#       reached through "sdk dir" under its own name, and into release-build's space-free directory with the SDK's own path
+fx_sp="$(recaulk_fixture_env && fixture_path release-spaced)" \
+  || { echo "FAIL: build-lib.sh failed with a space in the build tree and the SDK path (fixture release-spaced)"; exit 1; }
+fx_pl="$(recaulk_fixture_env && fixture_path release-build)" \
+  || { echo "FAIL: build-lib.sh failed with space-free paths (fixture release-build)"; exit 1; }
 
 rel=stage/usr/local/mavergreen/recaulk
-sp="$d/build dir/$rel"
-pl="$d/plain/$rel"
+sp="$fx_sp/build dir/$rel"
+pl="$fx_pl/$rel"
 [ -d "$sp" ] || { echo "FAIL: no stage at $sp"; exit 1; }
 
 # spec: tests/spaced-paths.sh header -- every member name is a bare mp-/recaulk- name, never a path
@@ -52,6 +54,13 @@ cmp -s "$sp/share/recaulk/system-overrides.txt" "$pl/share/recaulk/system-overri
 "$NM" -g "$sp/lib/librecaulk.a" 2>/dev/null \
   | awk '$2 == "T" && $3 ~ /^___recaulk_impl_/ && $3 !~ /\.eh$/ { f = 1 } END { exit !f }' \
   || bad "the spaced build's librecaulk.a defines no ___recaulk_impl_ text symbol, so its objects were not renamed"
+
+# spec: tests/release-build-seed.sh "stage-names-no-build-dir" -- no stage file names its build directory or SDK path,
+#       so a spaced build's stage is the same bytes, file for file, as a space-free one's
+if ! diff -r "$fx_pl/stage" "$fx_sp/build dir/stage" > "$d/stage.diff" 2>&1; then
+  bad "the stage differs between a spaced and a space-free build"
+  head -20 "$d/stage.diff"
+fi
 
 [ "$fail" = 0 ] && echo "PASS: spaced-paths"
 exit "$fail"

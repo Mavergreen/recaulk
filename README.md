@@ -1351,8 +1351,10 @@ variable the build may read: any name `build/`, the `Makefile`, `vendor/` or shi
 reference, or one the compiler, linker or make reads on its own (`build/lib.sh`'s `recaulk_build_vars`), unless it
 is one any shell, CI runner or `run-repo-tests.sh` sets (`recaulk_seed_ignored`: `PATH`, `HOME`, `TMPDIR`, `CI` and
 the rest); `build-lib.sh` then prints `build-lib: not seeding: <VAR> is set`. The fixture script runs its build
-under `env -i`, handed only `PATH`, `HOME`, the cache and temporary directories and the shipyard, so what it
-publishes is the build of its inputs whatever its caller set. Either way `build-lib.sh` builds from empty, as
+through `build/fixture-exec.sh`, under `env -i`, handed only `PATH`, `HOME`, the cache and temporary directories
+and the shipyard, so what it publishes is the build of its inputs whatever its caller set. The `release-spaced`
+fixture is the same build into a directory and with an SDK path that hold a space; `tests/spaced-paths.sh` checks
+that its stage is the same bytes as `release-build`'s. Either way `build-lib.sh` builds from empty, as
 always, and removes any `.fixture-key` there. `build/lib.sh`'s `recaulk_fixture_env` sets up what every caller of
 `fixture_path` or `fixture_lookup` needs so that all of them compute one fixture's same key; that key covers all
 of shipyard's scripts and components, by content (`$SHIPYARD_SCRIPTS/**` and `$SHIPYARD_COMPONENTS/**`, which
