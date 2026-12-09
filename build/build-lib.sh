@@ -15,10 +15,10 @@ W="$B/work"
 #       rebuilds from empty, so a seed undoes nothing. Its stage, work and build-tools.txt are replaced by writable
 #       copies of the fixture's, and .fixture-key, written last, names the key. RECAULK_BUILD set never seeds, and
 #       neither does a shipyard without fixture_lookup: both build as before.
-# spec: tests/release-build-seed.sh "override-never-seeds" -- the fixture is built with the pinned SDK and tools, so a
-#       caller's SDK, CL, NM, NMEDIT, LIPO, OTOOL or STRINGS, which this build honours, means a build, and says so
+# spec: tests/release-build-seed.sh "override-never-seeds" -- the fixture is the pinned build, so a caller's override
+#       (build/lib.sh recaulk_build_overrides), which this build honours, means a build, and says so
 _bl_over=
-for _bl_v in SDK CL NM NMEDIT LIPO OTOOL STRINGS; do
+for _bl_v in $(recaulk_build_overrides); do
   eval "_bl_val=\${$_bl_v:-}"
   if [ -n "$_bl_val" ]; then _bl_over="$_bl_over $_bl_v"; fi
 done
@@ -29,20 +29,39 @@ elif [ -z "${RECAULK_BUILD:-}" ] \
   _bl_key="${_bl_fx##*/}"
   _bl_k12="$(printf '%s' "$_bl_key" | cut -c1-12)"
   mkdir -p "$B"
-  # spec: tests/release-build-seed.sh "seeds-fresh" -- one seed at a time holds $B/.seed.lock, naming its pid; a lock
-  #       whose holder on this host is gone is broken, and the state is read again once it is held
+  # spec: tests/release-build-seed.sh "seed-lock" -- one seed at a time holds $B/.seed.lock, a symlink to its pid made
+  #       in one step, so no lock is ever without a holder. A lock that names no pid, or a pid gone from this host, is
+  #       renamed aside (one waiter's rename of it wins) and checked to be that dead lock before it is removed; a live
+  #       one a racing waiter took meanwhile is put back. Only a holder's exit removes the lock, so a waiter killed
+  #       while waiting leaves it alone; the state is read again once the lock is held.
   _bl_lock="$B/.seed.lock"
   _bl_seed=
-  trap 'if [ -n "$_bl_seed" ]; then chmod -R u+w "$_bl_seed" 2>/dev/null; rm -rf "$_bl_seed"; fi; rm -rf "$_bl_lock"' EXIT
   _bl_waited=0
-  until mkdir "$_bl_lock" 2>/dev/null; do
-    _bl_pid="$(cat "$_bl_lock/pid" 2>/dev/null)" || _bl_pid=
-    if [ -n "$_bl_pid" ] && ! kill -0 "$_bl_pid" 2>/dev/null; then rm -rf "$_bl_lock"; continue; fi
-    [ "$_bl_waited" -lt 600 ] || { echo "build-lib: $_bl_lock is held by ${_bl_pid:-another seed} after 600s" >&2; trap - EXIT; exit 1; }
+  # platform: ln -s onto an existing directory makes the link inside it and succeeds, so it runs only on no lock at all
+  until [ ! -e "$_bl_lock" ] && [ ! -L "$_bl_lock" ] && ln -s "$$" "$_bl_lock" 2>/dev/null; do
+    _bl_pid="$(readlink "$_bl_lock" 2>/dev/null)" || _bl_pid=
+    case "$_bl_pid" in
+      ''|*[!0-9]*) _bl_dead=1 ;;
+      *) if kill -0 "$_bl_pid" 2>/dev/null; then _bl_dead=; else _bl_dead=1; fi ;;
+    esac
+    if [ -n "$_bl_dead" ] && { [ -e "$_bl_lock" ] || [ -L "$_bl_lock" ]; } \
+        && mv "$_bl_lock" "$_bl_lock.dead.$$" 2>/dev/null; then
+      _bl_moved="$(readlink "$_bl_lock.dead.$$" 2>/dev/null)" || _bl_moved=
+      if [ -n "$_bl_moved" ] && [ "$_bl_moved" != "$_bl_pid" ]; then
+        ln -s "$_bl_moved" "$_bl_lock" 2>/dev/null || :
+      fi
+      rm -rf "$_bl_lock.dead.$$"
+      continue
+    fi
+    if [ "$_bl_waited" -ge 600 ]; then
+      echo "build-lib: $_bl_lock is held by ${_bl_pid:-an unknown holder} after 600s; if no build-lib.sh is seeding $B, remove $_bl_lock and run it again" >&2
+      exit 1
+    fi
     sleep 1
     _bl_waited=$((_bl_waited + 1))
   done
-  echo $$ > "$_bl_lock/pid"
+  trap 'if [ -n "$_bl_seed" ]; then chmod -R u+w "$_bl_seed" 2>/dev/null; rm -rf "$_bl_seed"; fi
+        if [ "$(readlink "$_bl_lock" 2>/dev/null)" = "$$" ]; then rm -f "$_bl_lock"; fi' EXIT
   if [ "$(cat "$B/.fixture-key" 2>/dev/null)" = "$_bl_key" ] && [ -d "$B/stage" ]; then
     echo "build-lib: already seeded from fixture $_bl_k12" >&2
     printf '%s\n' "$B"
@@ -50,7 +69,7 @@ elif [ -z "${RECAULK_BUILD:-}" ] \
   fi
   # spec: tests/release-build-seed.sh "seeds-fresh" -- a seed interrupted before it could clean up left its scratch
   for _bl_old in "$B"/.seed.*; do
-    case "$_bl_old" in "$_bl_lock"|"$B/.seed.*") ;; *) chmod -R u+w "$_bl_old" 2>/dev/null; rm -rf "$_bl_old" ;; esac
+    case "$_bl_old" in "$_bl_lock"|"$_bl_lock".dead.*|"$B/.seed.*") ;; *) chmod -R u+w "$_bl_old" 2>/dev/null; rm -rf "$_bl_old" ;; esac
   done
   _bl_seed="$(mktemp -d "$B/.seed.XXXXXX")"
   cp -pR "$_bl_fx/stage" "$_bl_fx/work" "$_bl_fx/build-tools.txt" "$_bl_seed/"

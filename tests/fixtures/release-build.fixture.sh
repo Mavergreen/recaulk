@@ -8,5 +8,10 @@
 #       through SHIPYARD_KEY_TOOLS: they are outside the checkout, where no "# inputs:" glob reaches
 set -eu
 # spec: build/lib.sh -- MAVERICKS_ROOT, inherited, would build the caller's checkout instead of SRC
-unset MAVERICKS_ROOT
+MAVERICKS_ROOT="$(cd "$1" && pwd)"
+export MAVERICKS_ROOT
+. build/lib.sh
+# spec: build/lib.sh recaulk_build_overrides -- the fixture is published under the pinned key, so it is always the
+#       pinned build, whatever the caller set
+unset $(recaulk_build_overrides)
 RECAULK_BUILD="$2" sh build/build-lib.sh

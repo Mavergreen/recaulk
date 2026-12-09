@@ -1346,9 +1346,10 @@ is one and the build directory is not already that seed (its `.fixture-key` name
 fixture's, writes the fixture's key to `.fixture-key`, prints `build-lib: seeded from fixture <key>`, and
 builds nothing; `test-bin` and the rest stay. A directory already that seed is kept as it is.
 A new worktree of an unchanged tree therefore starts with a copy of a build another worktree already
-made. A directory `RECAULK_BUILD` names is never seeded, and neither is one when `SDK`, `CL`, `NM`,
-`NMEDIT`, `LIPO`, `OTOOL` or `STRINGS` is set (`build-lib: not seeding: <VAR> is set`), since the fixture
-is built with the pinned SDK and tools. Either way `build-lib.sh` builds from empty, as always, and
+made. A directory `RECAULK_BUILD` names is never seeded, and neither is one while any override
+`build/lib.sh`'s `recaulk_build_overrides` lists is set (`SDK`, `CL`, `MAVERICKS_SDK_URL` and the rest;
+`build-lib: not seeding: <VAR> is set`), since the fixture is the pinned build: the fixture script clears
+them all before it builds. Either way `build-lib.sh` builds from empty, as always, and
 removes any `.fixture-key` there. `build/lib.sh`'s `recaulk_fixture_env` sets up what every
 caller of `fixture_path` or `fixture_lookup` needs so that all of them compute one fixture's same key.
 

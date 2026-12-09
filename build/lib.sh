@@ -10,14 +10,34 @@ recaulk_build_dir() {
   printf '%s\n' "${RECAULK_BUILD:-${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/$(basename "$MAVERICKS_ROOT")}"
 }
 
+# spec: tests/release-build-seed.sh "override-never-seeds" -- recaulk_build_overrides prints every caller environment
+#       variable that changes what build-lib.sh builds away from the pins: the release-build fixture is the pinned
+#       build, so build-lib.sh never seeds while one is set, and recaulk_fixture_env and the fixture clear them all.
+#       SDK, CL, NM, NMEDIT, LIPO, OTOOL, STRINGS: recaulk_tools and build-lib.sh take the caller's.
+#       MAVERICKS_SDK_URL, MAVERICKS_SDK_SHA256, MAVERICKS_SDK_SETTINGS_JSON: shipyard's fetch_sdk.sh replaces the
+#       pinned SDK, or the directory it hands back. MAVERICKS_OBJC_CLANG_PREFIX: build/build-objc.sh's receipt clang.
+#       MAVERGREEN_DRYDOCK_PREFIX: shipyard's fetch_drydock.sh hands back that prefix unchecked. CLANG22_HOST,
+#       CCTOOLS_HOST, MAVERGREEN_DRYDOCK_HOST: another host's build of the pinned release.
+#       Left out, as they change no byte built: MAVERGREEN_RELEASES, the *_CACHE variables and the fetch retry and
+#       lock settings, which move where the same checksum-verified pinned release comes from or how long a fetch
+#       waits; CLANG22_INSTALLED and MAVERGREEN_DRYDOCK_INSTALLED, a prefix used only at the pinned version;
+#       MAVERICKS_ROOT, RECAULK_BUILD, MAVERICKS_BUILD_ROOT and TMPDIR, which say where, not what; CC, CXX, AR,
+#       SDKROOT, MAKEFLAGS, CPATH and RECAULK_RENAME_MAPS, MP_ARCH, MP_ARCHIVE, RECAULK_TREE_BUILD, which
+#       recaulk_tools or build/build-tree.sh set or clear themselves; HOST_CC, RECAULK_VERSION and the DRYDOCK_*
+#       of build/fetch-drydock.sh, read only by scripts build-lib.sh does not run.
+recaulk_build_overrides() {
+  echo SDK CL NM NMEDIT LIPO OTOOL STRINGS MAVERICKS_SDK_URL MAVERICKS_SDK_SHA256 MAVERICKS_SDK_SETTINGS_JSON \
+    MAVERICKS_OBJC_CLANG_PREFIX MAVERGREEN_DRYDOCK_PREFIX CLANG22_HOST CCTOOLS_HOST MAVERGREEN_DRYDOCK_HOST
+}
+
 # spec: tests/release-build-seed.sh "same-key-two-callers" -- recaulk_fixture_env: run before every fixture_path or
 #       fixture_lookup, in the same subshell, as "$(recaulk_fixture_env && fixture_path NAME)": a subshell, because it
 #       changes the directory and unsets variables its caller may still need. It leaves that
 #       subshell where every caller computes one fixture's one key: at the checkout's root (input_key reads the
 #       globs from the working directory, and build-lib.sh may be started anywhere); keying shipyard's
 #       fetch_sdk.sh and the pin files it sources (sdk-pins.sh, mavericks_fetch.sh) through SHIPYARD_KEY_TOOLS; with
-#       INPUT_KEY_LIB naming the library; and with no CC, CXX, AR, NM, LIPO, LD, OTOOL, SDKROOT, SDK, CL or NMEDIT
-#       from the caller, since recaulk_tools sets them for a test but not before build-lib.sh's lookup, and a
+#       INPUT_KEY_LIB naming the library; and with no CC, CXX, AR, LD or SDKROOT from the caller, and none of
+#       recaulk_build_overrides: recaulk_tools sets some for a test but not before build-lib.sh's lookup, and a
 #       fixture's build fetches its own pinned tools and SDK, which build/** and those pin files key. Returns 1
 #       when the shipyard in use has no lib/input-key.sh.
 recaulk_fixture_env() {
@@ -26,7 +46,7 @@ recaulk_fixture_env() {
   INPUT_KEY_LIB="$_rfe_lib"
   SHIPYARD_KEY_TOOLS="$SHIPYARD_SCRIPTS/fetch_sdk.sh $SHIPYARD_SCRIPTS/sdk-pins.sh $SHIPYARD_SCRIPTS/mavericks_fetch.sh"
   export INPUT_KEY_LIB SHIPYARD_KEY_TOOLS
-  unset CC CXX AR NM LIPO LD OTOOL SDKROOT SDK CL NMEDIT
+  unset CC CXX AR LD SDKROOT $(recaulk_build_overrides)
   cd "$MAVERICKS_ROOT" || return 1
   . "$INPUT_KEY_LIB"
 }
