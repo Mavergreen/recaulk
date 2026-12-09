@@ -104,6 +104,17 @@ scratch_lines() {
 built=1
 (TMPDIR="$scratch"; SHIPYARD_FIXTURE_HONESTY=1; export TMPDIR SHIPYARD_FIXTURE_HONESTY
  recaulk_fixture_env && fixture_path release-build) > "$scratch/fixture.out" 2> "$scratch/fixture.err" || built=0
+# spec: tests/fixture-honesty-explain.sh -- a build that failed is said first, with its log's tail, and fails the run
+#       whatever the key lines say: "inputs differ; rerun" alone would send a fixture that reads an undeclared input,
+#       or is broken, to a rerun that fails the same way. The key-line comparison below still runs, so a failed build
+#       under moved inputs says both
+if [ "$built" = 0 ]; then
+  echo "FAIL: release-build did not build from its declared inputs alone: it reads one it does not declare, or it is broken"
+  cat "$scratch/fixture.err"
+  scratch_lines log "$scratch/fixture.err" | while IFS= read -r log; do
+    if [ -f "$log" ]; then echo "--- the last 40 lines of $log:"; tail -n 40 "$log"; fi
+  done
+fi
 # spec: build/fixture-honesty.sh same_inputs -- this run's key lines, right after its build, failed or not: the
 #       comparison runs after the build rather than after a fetch_sdk.sh of its own, so whatever the build installed is
 #       there however it installed it, as the build job's were recorded right after build-lib.sh
@@ -112,14 +123,7 @@ if [ $# -eq 2 ]; then
   same_inputs "$scratch/shipped.explain" "$scratch/this.explain" || exit 1
   echo "fixture-honesty: this run's inputs are those the shipped stage was built from (host: lines aside)"
 fi
-if [ "$built" = 0 ]; then
-  echo "FAIL: release-build did not build from its declared inputs alone: it reads one it does not declare, or it is broken"
-  cat "$scratch/fixture.err"
-  scratch_lines log "$scratch/fixture.err" | while IFS= read -r log; do
-    if [ -f "$log" ]; then echo "--- the last 40 lines of $log:"; tail -n 40 "$log"; fi
-  done
-  exit 1
-fi
+[ "$built" = 1 ] || exit 1
 fx="$(scratch_lines out "$scratch/fixture.out")"
 [ -n "$fx" ] && [ "$(printf '%s\n' "$fx" | wc -l | tr -d ' ')" = 1 ] && [ -d "$fx/stage" ] \
   || { echo "FAIL: fixture_path printed no one honest release-build with a stage: $(cat "$scratch/fixture.out")"; exit 1; }
