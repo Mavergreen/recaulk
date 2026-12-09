@@ -17,8 +17,9 @@
 set -eu
 # spec: tests/pass-clean-env.sh -- the names the caller set, read before lib.sh and msc.sh export their own
 _t_env="$(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p')"
-SELF="$(cd "$(dirname "$0")/../../build" && pwd)"
-. "$SELF/lib.sh"
+# platform: lib.sh finds the checkout from BASH_SOURCE, else from $0, which under dash is this script, two levels down
+MAVERICKS_ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
+. "$MAVERICKS_ROOT/build/lib.sh"
 cd "$MAVERICKS_ROOT"
 recaulk_test_env "$_t_env"
 tdir="${RECAULK_MACOS_TIER_TESTS:-$MAVERICKS_ROOT/tests}"
