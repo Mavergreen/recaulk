@@ -1,5 +1,6 @@
 #!/bin/sh
-# platform: macOS-only -- the four tests need 10.9 with the command-line tools and skip (77) elsewhere, which fails this check#   usage: sh build/pre-release-check.sh
+# platform: macOS-only -- the four tests need 10.9 with the command-line tools and skip (77) elsewhere, which fails this check
+#   usage: sh build/pre-release-check.sh
 #          Runs tests/plain-build.sh, plain-build-parity.sh, recaulk-config.sh and system-linker.sh, each with
 #          SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1, and exits 0 only if every one passes.
 # spec: README.md "Releasing" -- CI cannot run these four honestly (no command-line tools in its 10.9 guest, and its
