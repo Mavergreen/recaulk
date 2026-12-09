@@ -1422,7 +1422,9 @@ in exactly one of those places.
 ## Releasing
 
 Before every `cut-release`, run `sh build/pre-release-check.sh` on the 10.9 box that has Apple's command-line
-tools. It runs `tests/plain-build.sh`, `plain-build-parity.sh`, `recaulk-config.sh`, `system-linker.sh` and
+tools. It first runs `sh build/build-lib.sh` into the release build directory the tests read (incremental, and
+seeded where it can be), so their release side is this tree, not a stale build; a failed build fails the check.
+Then it runs `tests/plain-build.sh`, `plain-build-parity.sh`, `recaulk-config.sh`, `system-linker.sh` and
 `objc-workspace-reference-root.sh`, each with `SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1` and the environment
 `build/test.sh` gives a test, prints one `PASS`, `SKIP` or `FAIL` line per test, and exits 0 only if all of them
 pass. A skip fails it. CI cannot run these: they need the command-line tools' `make`, `git`, `/usr/bin/clang` or

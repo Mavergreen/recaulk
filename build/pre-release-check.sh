@@ -1,7 +1,10 @@
 #!/bin/sh
 # platform: macOS-only -- its tests need 10.9 with the command-line tools and skip (77) elsewhere, which fails this check
 #   usage: sh build/pre-release-check.sh
-#          Runs tests/plain-build.sh, plain-build-parity.sh, recaulk-config.sh, system-linker.sh and
+#          Runs sh build/build-lib.sh first, in the caller's environment, into the release build directory the tests
+#          then read (incremental, and seeded from the release-build fixture where it can be), so the release side
+#          of plain-build-parity, recaulk-config and system-linker is this tree and not whatever that directory last
+#          held; a failed build fails the check before any test runs. Then runs tests/plain-build.sh, plain-build-parity.sh, recaulk-config.sh, system-linker.sh and
 #          objc-workspace-reference-root.sh, each with SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1, and exits 0 only
 #          if every one passes.
 # spec: README.md "Releasing" -- CI cannot run these (they need the command-line tools' make, git, /usr/bin/clang or
@@ -14,6 +17,13 @@ set -eu
 # spec: tests/pass-clean-env.sh -- the names the caller set, read before lib.sh and msc.sh export their own
 _t_env="$(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p')"
 SELF="$(cd "$(dirname "$0")" && pwd)"
+# spec: tests/pre-release-check-test.sh -- the build runs before lib.sh is sourced and before the RECAULK_BUILD,
+#       TMPDIR and SHIPYARD_* settings below, so build-lib.sh sees the caller's environment alone and seeds as it
+#       would for the caller; it builds into recaulk_build_dir, which recaulk_test_env then hands the tests.
+#       RECAULK_PRE_RELEASE_BUILD_LIB names the build script, for the test's stub
+echo "pre-release-check: building the release build first (sh build/build-lib.sh)"
+sh "${RECAULK_PRE_RELEASE_BUILD_LIB:-$SELF/build-lib.sh}" \
+  || { echo "pre-release-check: build/build-lib.sh failed; do not cut-release"; exit 1; }
 . "$SELF/lib.sh"
 cd "$MAVERICKS_ROOT"
 recaulk_test_env "$_t_env"
