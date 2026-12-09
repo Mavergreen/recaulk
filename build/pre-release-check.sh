@@ -28,8 +28,11 @@ done
 #       tests print only the fixture's out/ directory inside it, so the check cannot name it afterwards; it gives the
 #       run a TMPDIR of its own, made here, and removes that, and only that, at the end. RECAULK_BUILD is settled by
 #       recaulk_test_env above, from the caller's TMPDIR, so the build the tests read does not move.
-work="$(mktemp -d "${TMPDIR:-/tmp}/pre-release-check.XXXXXX")"
+work="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/pre-release-check.XXXXXX")" && pwd -P)"
 trap 'chmod -R u+rwX "$work" 2>/dev/null; rm -rf "${work:?}"' EXIT
+# platform: dash runs no EXIT trap on a signal, so each one exits, and the EXIT trap then cleans up
+trap 'exit 130' INT HUP
+trap 'exit 143' TERM
 mkdir "$work/tmp"
 TMPDIR="$work/tmp"
 SHIPYARD_NO_CACHE=1

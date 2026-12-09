@@ -17,6 +17,7 @@ cd "$(dirname "$0")/.."
 git --version > /dev/null 2>&1 || { echo "SKIP: no git that runs"; exit 77; }
 . build/lib.sh
 . tests/helpers/plain-clone.sh
+. tests/helpers/plain-make.sh
 if [ -z "${RECAULK_BUILD:-}" ]; then
   RECAULK_BUILD="$(recaulk_build_dir)"
 fi

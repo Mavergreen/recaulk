@@ -17,6 +17,7 @@ cd "$(dirname "$0")/.."
 git --version > /dev/null 2>&1 || { echo "SKIP: no git that runs"; exit 77; }
 . build/lib.sh
 . tests/helpers/plain-clone.sh
+. tests/helpers/plain-make.sh
 (recaulk_fixture_env) \
   || { echo "FAIL: no shipyard input-key library or components (SHIPYARD_SCRIPTS=${SHIPYARD_SCRIPTS:-})"; exit 1; }
 fx="$(plain_make_fixture)" \

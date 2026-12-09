@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: macOS-only -- Darwin 13, the system clang
 #   usage: sh tests/fixtures/plain-make-spaced.fixture.sh SRC OUT -- run from SRC by shipyard's fixture_path
-#          plain-make-spaced (through tests/helpers/plain-clone.sh's plain_make_fixture); "OUT/plain build/re caulk" is
+#          plain-make-spaced (through tests/helpers/plain-make.sh's plain_make_fixture); "OUT/plain build/re caulk" is
 #          a plain clone of SRC after /usr/bin/make with no variables, its out/ and obj/ make's defaults, for
 #          tests/plain-build.sh and tests/plain-build-parity.sh to read. Beside it: OUT/make.log, make's output;
 #          OUT/tmpdir-listing.txt, what make left in the empty TMPDIR it was given; and OUT/outside-writes.txt, every

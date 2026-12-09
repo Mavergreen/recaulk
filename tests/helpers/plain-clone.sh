@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: host-agnostic -- git; plain_make_fixture is macOS-only (xcrun)
+# platform: host-agnostic -- git
 # spec: build/build-tree.sh header -- plain_clone CLONE DIFF: clones this checkout into CLONE as a commit would hold
 #       it: the checkout's uncommitted changes to tracked files go with it (written to DIFF on the way); an untracked
 #       new file does not, so it is tested only once it is added
@@ -22,16 +22,4 @@ plain_clone() {
   if [ -s "$2" ]; then
     (cd "$1" && git apply "$2") || { echo "FAIL: the uncommitted changes do not apply to the clone"; return 1; }
   fi
-}
-
-# spec: tests/fixtures/plain-make-spaced.fixture.sh header -- plain_make_fixture: print the plain-make-spaced
-#       fixture's directory, building it if no entry has this key, or return 1. Every caller gets the same key: it is
-#       recaulk_fixture_env's (build/lib.sh, which the caller has sourced), plus 10.9's command-line tools, which the
-#       plain build compiles with, keyed by content and package receipt through SHIPYARD_KEY_TOOLS: the clang make's
-#       clang runs (xcrun's choice in the fixture's empty environment) and a header of the SDK in /usr/include
-plain_make_fixture() {
-  _pmf_cc="$(env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/xcrun -f clang)" \
-    || { echo "plain_make_fixture: xcrun -f clang failed" >&2; return 1; }
-  (recaulk_fixture_env && SHIPYARD_KEY_TOOLS="$_pmf_cc /usr/include/stdio.h" && export SHIPYARD_KEY_TOOLS \
-    && fixture_path plain-make-spaced)
 }
