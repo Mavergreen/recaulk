@@ -145,6 +145,8 @@ done
   || { echo "on-mavericks's permissions moved; keep on-mavericks-macos-tier's the same"; exit 1; }
 sed -n '/^  publish:$/,/^  [a-z-]*:$/p' "$w" | grep -Eq 'needs: \[.*on-mavericks-macos-tier.*\]' \
   || { echo "publish must wait for on-mavericks-macos-tier"; exit 1; }
+job publish | grep -Eq '^    needs: \[.*fixture-honesty.*\]' \
+  || { echo "publish must wait for fixture-honesty: a failed honest rebuild must not publish"; exit 1; }
 # spec: INGREDIENTS.md "Conformance deviations", macos-runner -- modern-smoke alone runs on macOS, late, and publish
 #       waits for it
 [ "$(grep -Ec '^ +runs-on: .*macos' "$w")" -eq 1 ] && job modern-smoke | grep -q '^    runs-on: macos-26$' \

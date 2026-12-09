@@ -475,7 +475,7 @@ jobs:
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
 
   publish:
-    needs: [version-check, build, scan, on-mavericks, on-mavericks-macos-tier, modern-smoke]
+    needs: [version-check, build, scan, on-mavericks, on-mavericks-macos-tier, modern-smoke, fixture-honesty]
     if: needs.build.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
