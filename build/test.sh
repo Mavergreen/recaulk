@@ -12,5 +12,6 @@ if [ -z "${RECAULK_BUILD+set}" ]; then
   RECAULK_BUILD="$(recaulk_build_dir)"
   export RECAULK_BUILD
 fi
+# spec: run-repo-tests.sh header -- it runs the tests/*.sh of its working directory, so it starts in this checkout
 cd "$MAVERICKS_ROOT"
 exec sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" "$@"

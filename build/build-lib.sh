@@ -10,23 +10,49 @@ B="$(recaulk_build_dir)"
 T="$B/stage/usr/local/mavergreen/recaulk"
 W="$B/work"
 # spec: README.md "Tests" -- with RECAULK_BUILD unset, the default build directory is the release-build fixture for
-#       these inputs whenever the fixture cache holds one and the directory's .fixture-key is not that fixture's key
-#       (missing included: a directory build-lib.sh built always rebuilds from empty, so a seed undoes nothing). Its
-#       stage, work and build-tools.txt are replaced by writable copies of the fixture's, and .fixture-key, written
-#       last, names the key; one that already does is kept as it is. RECAULK_BUILD set never seeds, and neither
-#       does a shipyard without fixture_lookup: both build as before.
-if [ -z "${RECAULK_BUILD:-}" ] \
+#       these inputs whenever the fixture cache holds one and the directory is not already that seed (its
+#       .fixture-key names another key or none, or its stage is gone): a directory build-lib.sh built always
+#       rebuilds from empty, so a seed undoes nothing. Its stage, work and build-tools.txt are replaced by writable
+#       copies of the fixture's, and .fixture-key, written last, names the key. RECAULK_BUILD set never seeds, and
+#       neither does a shipyard without fixture_lookup: both build as before.
+# spec: tests/release-build-seed.sh "override-never-seeds" -- the fixture is built with the pinned SDK and tools, so a
+#       caller's SDK, CL, NM, NMEDIT, LIPO, OTOOL or STRINGS, which this build honours, means a build, and says so
+_bl_over=
+for _bl_v in SDK CL NM NMEDIT LIPO OTOOL STRINGS; do
+  eval "_bl_val=\${$_bl_v:-}"
+  if [ -n "$_bl_val" ]; then _bl_over="$_bl_over $_bl_v"; fi
+done
+if [ -z "${RECAULK_BUILD:-}" ] && [ -n "$_bl_over" ]; then
+  for _bl_v in $_bl_over; do echo "build-lib: not seeding: $_bl_v is set" >&2; done
+elif [ -z "${RECAULK_BUILD:-}" ] \
     && _bl_fx="$(recaulk_fixture_env 2>/dev/null && command -v fixture_lookup >/dev/null && fixture_lookup release-build)"; then
   _bl_key="${_bl_fx##*/}"
   _bl_k12="$(printf '%s' "$_bl_key" | cut -c1-12)"
-  if [ "$(cat "$B/.fixture-key" 2>/dev/null)" = "$_bl_key" ]; then
+  mkdir -p "$B"
+  # spec: tests/release-build-seed.sh "seeds-fresh" -- one seed at a time holds $B/.seed.lock, naming its pid; a lock
+  #       whose holder on this host is gone is broken, and the state is read again once it is held
+  _bl_lock="$B/.seed.lock"
+  _bl_seed=
+  trap 'if [ -n "$_bl_seed" ]; then chmod -R u+w "$_bl_seed" 2>/dev/null; rm -rf "$_bl_seed"; fi; rm -rf "$_bl_lock"' EXIT
+  _bl_waited=0
+  until mkdir "$_bl_lock" 2>/dev/null; do
+    _bl_pid="$(cat "$_bl_lock/pid" 2>/dev/null)" || _bl_pid=
+    if [ -n "$_bl_pid" ] && ! kill -0 "$_bl_pid" 2>/dev/null; then rm -rf "$_bl_lock"; continue; fi
+    [ "$_bl_waited" -lt 600 ] || { echo "build-lib: $_bl_lock is held by ${_bl_pid:-another seed} after 600s" >&2; trap - EXIT; exit 1; }
+    sleep 1
+    _bl_waited=$((_bl_waited + 1))
+  done
+  echo $$ > "$_bl_lock/pid"
+  if [ "$(cat "$B/.fixture-key" 2>/dev/null)" = "$_bl_key" ] && [ -d "$B/stage" ]; then
     echo "build-lib: already seeded from fixture $_bl_k12" >&2
     printf '%s\n' "$B"
     exit 0
   fi
-  mkdir -p "$B"
+  # spec: tests/release-build-seed.sh "seeds-fresh" -- a seed interrupted before it could clean up left its scratch
+  for _bl_old in "$B"/.seed.*; do
+    case "$_bl_old" in "$_bl_lock"|"$B/.seed.*") ;; *) chmod -R u+w "$_bl_old" 2>/dev/null; rm -rf "$_bl_old" ;; esac
+  done
   _bl_seed="$(mktemp -d "$B/.seed.XXXXXX")"
-  trap 'chmod -R u+w "$_bl_seed" 2>/dev/null; rm -rf "$_bl_seed"' EXIT
   cp -pR "$_bl_fx/stage" "$_bl_fx/work" "$_bl_fx/build-tools.txt" "$_bl_seed/"
   chmod -R u+w "$_bl_seed"
   # spec: README.md "Tests" -- each entry is swapped by rename within $B, the old one moved aside first; until the
@@ -38,9 +64,6 @@ if [ -z "${RECAULK_BUILD:-}" ] \
     mv "$_bl_seed/$_bl_e" "$B/$_bl_e"
   done
   printf '%s\n' "$_bl_key" > "$B/.fixture-key"
-  chmod -R u+w "$_bl_seed"
-  rm -rf "$_bl_seed"
-  trap - EXIT
   echo "build-lib: seeded from fixture $_bl_k12" >&2
   printf '%s\n' "$B"
   exit 0
@@ -66,7 +89,7 @@ rm -f "$B/.fixture-key"
 #       binary the stage carries names the build directory
 "$MAKE" -C "$MAVERICKS_ROOT" OUT="$T" WORK="$W" CC="$CC" SDK="$SDK" AR="$AR" ARFLAGS="--format=darwin rcs" NM="$NM" \
   NMEDIT="$NMEDIT" LIPO="$LIPO" TARGET_FLAGS="$TARGET_FLAGS" \
-  LINK_FLAGS="-fuse-ld=lld --ld-path=$(recaulk_shq "$CL/bin/ld64.lld") -Wl,-oso_prefix,$(recaulk_shq "$W/")" \
+  LINK_FLAGS="-fuse-ld=lld --ld-path=$(recaulk_shq "$CL/bin/ld64.lld") -Xlinker -oso_prefix -Xlinker $(recaulk_shq "$W/")" \
   MP_MAKEFLAGS="ARX=$(recaulk_shq "$(recaulk_shq "$AR")") BUILDSLIBFLAGS=--format=darwin\\ -qs" \
   REPRO_FLAGS="$(recaulk_repro_flags "$W/x86_64/objc-companion" "$W/x86_64/standins")" \
   OBJC_BRIDGE_FLAGS="-mllvm -enable-tail-merge=false -mllvm -sink-common-insts=false" 1>&2

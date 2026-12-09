@@ -1341,12 +1341,15 @@ then keys on the build it reads.
 The build directory, unless `RECAULK_BUILD` names another, is `$TMPDIR/mm-build/<checkout's name>`.
 With `RECAULK_BUILD` unset, `build-lib.sh` first looks in shipyard's fixture cache for a `release-build`
 fixture (`tests/fixtures/release-build.fixture.sh`) built from the same inputs, by any checkout. If there
-is one and the build directory's `.fixture-key` does not already name it, it replaces the directory's
-`stage`, `work` and `build-tools.txt` with copies of the fixture's, writes the fixture's key to
-`.fixture-key`, prints `build-lib: seeded from fixture <key>`, and builds nothing; `test-bin` and the rest
-stay. A new worktree of an unchanged tree therefore starts with a copy of a build another worktree already
-made. A directory `RECAULK_BUILD` names is never seeded: `build-lib.sh` builds into it from empty, as
-always, and removes any `.fixture-key` there. `build/lib.sh`'s `recaulk_fixture_env` sets up what every
+is one and the build directory is not already that seed (its `.fixture-key` names it and it has a
+`stage`), it replaces the directory's `stage`, `work` and `build-tools.txt` with copies of the
+fixture's, writes the fixture's key to `.fixture-key`, prints `build-lib: seeded from fixture <key>`, and
+builds nothing; `test-bin` and the rest stay. A directory already that seed is kept as it is.
+A new worktree of an unchanged tree therefore starts with a copy of a build another worktree already
+made. A directory `RECAULK_BUILD` names is never seeded, and neither is one when `SDK`, `CL`, `NM`,
+`NMEDIT`, `LIPO`, `OTOOL` or `STRINGS` is set (`build-lib: not seeding: <VAR> is set`), since the fixture
+is built with the pinned SDK and tools. Either way `build-lib.sh` builds from empty, as always, and
+removes any `.fixture-key` there. `build/lib.sh`'s `recaulk_fixture_env` sets up what every
 caller of `fixture_path` or `fixture_lookup` needs so that all of them compute one fixture's same key.
 
 A test that runs an x86_64 program has two halves, and `RECAULK_TEST_PHASE` says which a run does:
