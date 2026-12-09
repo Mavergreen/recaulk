@@ -3,6 +3,7 @@
 # spec: build/build-objc.sh header -- a shipping stage carries share/recaulk/objc-source.receipt beside
 #       objc-providers.json: shipyard's objc-source-inventory.sh receipt of exactly the prepared source the
 #       archive was built from, so a consumer's analysis can close the provider body's own sends.
+# inputs: tests/objc-source-receipt.sh src/** build/** components/** $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
 set -eu
 umask 077
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)

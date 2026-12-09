@@ -2,6 +2,9 @@
 # platform: host-agnostic -- runs the top-level Makefile with clang22 and the release's SDK (tests/helpers/built.sh)
 # spec: build/build-tree.sh -- make hands build-tree.sh its variables with their defaults, refuses a bad SDK or ARCHS at once,
 #       rebuilds from an empty WORK, builds each arch in WORK/<arch> (issue #36), and make clean removes what make wrote
+# spec: tests/inputs-cover-build.sh header -- no "# inputs:": what this tests is make, and its make is the host's
+#       (/usr/bin/make, from the command-line tools, on a Mac; make on PATH elsewhere), which a test's key cannot
+#       name yet (shipyard QUEUE 264), so a pass record would stay CACHED across a change of make
 set -eu
 cd "$(dirname "$0")/.."
 . tests/helpers/built.sh

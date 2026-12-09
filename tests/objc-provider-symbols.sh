@@ -3,6 +3,7 @@
 # spec: build/check-objc-impls.sh -- every implementation_symbol objc-providers.json declares is a DEFINED EXTERNAL
 #       symbol of librecaulk-objc.a (N_EXT, hidden visibility allowed). shipyard's analyzer resolves a provider's
 #       implementation only among those, so a rename, a `static` or an -fvisibility change must fail here, not there.
+# inputs: tests/objc-provider-symbols.sh src/** build/** components/** $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
 set -eu
 umask 077
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)

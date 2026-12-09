@@ -1,5 +1,9 @@
 #!/bin/sh
 # platform: host-agnostic -- compiles against the 10.9 SDK
+# inputs: tests/headers.sh tests/helpers/built.sh tests/helpers/cxx.sh build/** components/** src/include/**
+# inputs: src/backfills/aligned_alloc.c src/backfills/security.c src/backfills/security_signature.c
+# inputs: $RECAULK_BUILD/stage/** $RECAULK_BUILD/build-tools.txt $RECAULK_BUILD/work/x86_64/mp-headers/**
+# inputs: $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
 set -eu
 cd "$(dirname "$0")/.."
 . tests/helpers/built.sh
