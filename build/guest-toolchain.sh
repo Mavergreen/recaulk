@@ -37,7 +37,8 @@ checked() {  # NAME VALUE: VALUE, unless it is empty, "latest" or more than one 
   esac
   printf '%s\n' "$2"
 }
-filepin() { checked "$1" "$(tr -d '[:space:]' < "$2" 2>/dev/null || :)"; }
+# platform: only the leading and trailing blanks of a pin file go; one inside ("1.0 2.0") leaves two words, refused above
+filepin() { checked "$1" "$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$2" 2>/dev/null | grep . || :)"; }
 shipyard_version() {
   if [ -n "${SHIPYARD_VERSION:-}" ]; then checked shipyard "$SHIPYARD_VERSION"; return; fi
   # platform: the pkg's and Linux's prefix alike: SHIPYARD_SCRIPTS is <prefix>/share/cmake/MavericksShipyard/scripts
@@ -95,8 +96,24 @@ cache="$W/pkg-cache"
 MAVERGREEN_PKG_CACHE="$cache" INSTALL_PRODUCTS_HOST=mac sh "$SHIPYARD_SCRIPTS/install-products.sh" --root "$W/dry-root" \
   --dry-run "cmake@$CMAKE" "shipyard@v$SHIPYARD" "drydock@v$DRYDOCK" "python315@$PYTHON" > "$W/dry-plan" \
   || die "install-products.sh could not resolve the guest's pkgs"
+# spec: build/guest-toolchain.sh header -- a product Recaulk pins installs at its pin: a plan that resolves one to any
+#       other version (a tag whose manifest says otherwise) fails here, before the guest could prove the wrong one
+pinned_at() {
+  case "$1" in
+    cmake) printf '%s\n' "$CMAKE" ;; shipyard) printf '%s\n' "$SHIPYARD" ;;
+    drydock) printf '%s\n' "$DRYDOCK" ;; python315) printf '%s\n' "$PYTHON" ;;
+    *) return 1 ;;
+  esac
+}
+for short in cmake shipyard drydock python315; do
+  awk -v s="$short" '$2 == s { n++ } END { exit n != 1 }' "$W/dry-plan" \
+    || die "install-products.sh's plan does not install $short exactly once: $(tr '\n' ';' < "$W/dry-plan")"
+done
 while read -r act short ver; do
   [ "$act" = install ] || die "install-products.sh planned '$act $short $ver'; the guest only installs pkgs"
+  if want="$(pinned_at "$short")"; then
+    [ "$ver" = "$want" ] || die "install-products.sh resolved $short to $ver, but Recaulk pins $want"
+  fi
   set -- "$cache"/*/*/*".pkg.$short."*.mavergreen.plist
   [ $# -eq 1 ] && [ -f "$1" ] || die "install-products.sh left $# pkgs for $short in $cache"
   pkg="${1%.$short.*.mavergreen.plist}"
@@ -122,6 +139,12 @@ SUDO='' INSTALL_PRODUCTS_HOST=linux MAVERGREEN_PKG_CACHE="$W/linux-cache" MAVERG
   sh "$SHIPYARD_SCRIPTS/install-products.sh" --root "$r" "clang22@$CLANG22" >&2 \
   || die "install-products.sh could not lay down sdk10-9"
 sdkp="${SDK109%% *}"
+# spec: shipyard scripts/fetch_sdk.sh -- the pin's sha256 is the archive's, which fetch_sdk.sh verifies before it unpacks,
+#       so the tie to the pin is made here: the tree's SDK is the verified unpacking above, byte for byte, but for the
+#       SDKSettings.json shipyard adds. The guest cannot make it: 10.9 has no xz to unpack the archive again, and
+#       re-hashing an unpacked tree has no pinned digest to compare with; the tree reaches it inside one gzip, unchanged.
+diff -r -x SDKSettings.json "$s109" "$r/usr/local/mavergreen/$sdkp/SDKs/${s109##*/}" > /dev/null \
+  || die "the $sdkp tree's SDK is not the pinned one fetch_sdk.sh verified ($s109)"
 sver="$(sed -n '/<key>version<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$r/usr/local/mavergreen/$sdkp/mavergreen.plist")"
 [ -n "$sver" ] || die "the $sdkp tree has no version in its mavergreen.plist"
 tar -czf "$D/$sdkp.tgz" --owner=0 --group=0 -C "$r/usr/local/mavergreen" "$sdkp"

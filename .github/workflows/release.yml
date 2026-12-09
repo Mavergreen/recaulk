@@ -359,9 +359,11 @@ jobs:
   # spec: tests/guest/run-macos-tier.sh -- the macOS-only tests that need only family packages run on a pristine 10.9.5
   #       guest, at full depth and honestly, against the toolchain Recaulk pins (build/guest-toolchain.sh), which the
   #       runner fetches and the guest installs with installer every run; a skip fails. Its own job, beside on-mavericks,
-  #       so neither's failure hides the other's result (shipyard, 2026-12-08).
+  #       so neither's failure hides the other's result (shipyard, 2026-12-08). A fork's pull request gets no secrets, so
+  #       cannot boot the guest, and never publishes: it skips this, as it skips on-mavericks.
   on-mavericks-macos-tier:
     needs: [build]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:

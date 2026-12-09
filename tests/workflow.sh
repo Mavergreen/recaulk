@@ -122,7 +122,8 @@ done
   || { echo "on-mavericks may be skipped only for a fork's pull request"; exit 1; }
 ! printf '%s\n' "$om" | grep -q 'continue-on-error' || { echo "on-mavericks must not continue on error: publish needs it to pass"; exit 1; }
 # spec: tests/guest/run-macos-tier.sh -- the macOS-only tests that need only family packages run on the 10.9 guest every
-#       run, in a job of their own: never skipped, so a run that cannot boot the guest fails rather than passing unproven
+#       run, in a job of their own; only a fork's pull request, which gets no secrets to boot the guest and never
+#       publishes, skips it, as it skips on-mavericks; any other run that cannot boot the guest fails rather than passes
 mt="$(job on-mavericks-macos-tier)"
 [ -n "$mt" ] || { echo "no on-mavericks-macos-tier job"; exit 1; }
 for want in 'needs: \[build\]' 'runs-on: ubuntu-latest' 'timeout-minutes: 90' 'uses: Mavergreen/mavericks-vm@v1' \
@@ -134,7 +135,10 @@ for want in 'needs: \[build\]' 'runs-on: ubuntu-latest' 'timeout-minutes: 90' 'u
     'sh tests/guest/install-macos-tier\.sh --time-rule guest-toolchain'; do
   printf '%s\n' "$mt" | grep -Eq "^ *(- )?$want\$" || { echo "the on-mavericks-macos-tier job lacks a line $want"; exit 1; }
 done
-! printf '%s\n' "$mt" | grep -Eq '^    (if|continue-on-error):' || { echo "on-mavericks-macos-tier runs on every run and must pass"; exit 1; }
+[ "$(printf '%s\n' "$mt" | grep -c '^    if:')" -eq 1 ] \
+  && printf '%s\n' "$mt" | grep -qxF "    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository" \
+  || { echo "on-mavericks-macos-tier may be skipped only for a fork's pull request"; exit 1; }
+! printf '%s\n' "$mt" | grep -q 'continue-on-error' || { echo "on-mavericks-macos-tier must not continue on error: publish needs it to pass"; exit 1; }
 [ "$(printf '%s\n' "$mt" | grep -A3 '^    permissions:$' | sed 1d | tr -d ' ' | tr '\n' ' ')" = 'contents:read packages:write steps: ' ] \
   || { echo "on-mavericks-macos-tier's GITHUB_TOKEN reads contents and writes packages (mavericks-vm's image cache), as on-mavericks's"; exit 1; }
 [ "$(printf '%s\n' "$om" | grep -A3 '^    permissions:$' | sed 1d | tr -d ' ' | tr '\n' ' ')" = 'contents:read packages:write steps: ' ] \

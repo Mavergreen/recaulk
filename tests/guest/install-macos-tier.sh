@@ -9,6 +9,9 @@
 #          RECAULK_BUILD=DIR sh tests/guest/install-macos-tier.sh --time-rule TOOLCHAIN
 #          Prints the toolchain's time (FETCH_SECONDS, the runner's fetch, plus install-seconds) against the job's
 #          (now less JOB_START), and a ::warning:: when it is more than 15 minutes or more than a quarter of the job.
+# spec: release.yml on-mavericks-macos-tier -- the toolchain's time is the runner's fetch plus these installs; the transfer
+#       of the workspace into the guest (mavericks-vm's rsync, about 1.1 GB of it the toolchain) is not counted, and
+#       --time-rule runs after the tier's tests, so it reports only on a run whose tests passed
 # spec: .superpowers/specs/2026-12-08-suite-speed-design.md "Where the release run is" -- the guest installs its
 #       toolchain every run, which proves the packages install on 10.9; a cached toolchain layer comes only if that
 #       takes more than 15 min or 25% of the job, which the warning names
