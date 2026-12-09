@@ -1,8 +1,9 @@
 #!/bin/sh
 # platform: host-agnostic -- builds the release-build fixture with clang22 and the pinned SDK (build/build-lib.sh)
 # spec: README.md "Tests" -- the default build directory is a copy of the release-build fixture for these inputs;
-#       build-lib.sh builds as before into one RECAULK_BUILD names or with a tool or SDK override, and the stage
-#       names no build path; every caller computes one fixture's same key; build/test.sh hands the suite RECAULK_BUILD
+#       build-lib.sh builds as before into one RECAULK_BUILD names or while a variable the build reads is set, and
+#       the stage names no build path; every caller computes one fixture's same key, which covers all of shipyard;
+#       the fixture builds in a clean environment; build/test.sh hands the suite RECAULK_BUILD
 # inputs: src/** build/** sdk-metadata/** vendor/** components/** INGREDIENTS.md Makefile
 # inputs: tests/release-build-seed.sh tests/fixtures/release-build.fixture.sh $SHIPYARD_SCRIPTS/**
 set -eu
@@ -20,28 +21,30 @@ decl=tests/fixtures/release-build.fixture.sh
 rel=stage/usr/local/mavergreen/recaulk/lib/librecaulk.a
 
 # spec: tests/release-build-seed.sh header -- this test proves the fixture cache itself, so it reads and writes one.
-#       CI turns fixture_lookup off, so its children run with CI empty, against a cache of the test's own so that
+#       CI turns fixture_lookup off, so its children run with no CI, against a cache of the test's own so that
 #       nothing from another CI run is reused; SHIPYARD_NO_CACHE and SHIPYARD_FIXTURE_HONESTY get one too
 if [ -n "${CI:-}" ] || [ -n "${SHIPYARD_NO_CACHE:-}" ] || [ -n "${SHIPYARD_FIXTURE_HONESTY:-}" ]; then
   SHIPYARD_CACHE_ROOT="$d/cache"
   export SHIPYARD_CACHE_ROOT
 fi
-unset SHIPYARD_NO_CACHE SHIPYARD_FIXTURE_HONESTY RECAULK_BUILD
-CI=
-export CI
-# spec: build/lib.sh recaulk_build_overrides -- a caller's override would stop every seed below
-unset $(recaulk_build_overrides)
+unset SHIPYARD_NO_CACHE SHIPYARD_FIXTURE_HONESTY RECAULK_BUILD CI
 
-# spec: tests/release-build-seed.sh header -- seedrun BUILD_ROOT: build-lib.sh, started from another directory, with
-#       the default build directory under BUILD_ROOT
-seedrun() {
-  ( unset MAVERICKS_ROOT; MAVERICKS_BUILD_ROOT="$1"; export MAVERICKS_BUILD_ROOT
-    cd "$d" && sh "$root/build/build-lib.sh" )
+# spec: tests/release-build-seed.sh header -- seedexec BUILD_ROOT [NAME=VALUE...]: become build-lib.sh, started from
+#       another directory, with the default build directory under BUILD_ROOT, in an environment holding only what
+#       any shell has (PATH, HOME, TMPDIR), the shipyard and caches this test uses, and the NAME=VALUEs: a variable
+#       the caller of this test set would stop every seed. seedrun is the same in a subshell.
+seedexec() {
+  _sr_root=$1; shift
+  cd "$d" && exec env -i PATH="$PATH" HOME="$HOME" ${TMPDIR+"TMPDIR=$TMPDIR"} SHIPYARD_SCRIPTS="$SHIPYARD_SCRIPTS" \
+    ${SHIPYARD_CACHE_ROOT+"SHIPYARD_CACHE_ROOT=$SHIPYARD_CACHE_ROOT"} ${XDG_CACHE_HOME+"XDG_CACHE_HOME=$XDG_CACHE_HOME"} \
+    MAVERICKS_BUILD_ROOT="$_sr_root" "$@" sh "$root/build/build-lib.sh"
 }
-# spec: tests/release-build-seed.sh header -- failrun BUILD_ROOT: seedrun with an SDK that does not exist, so a run that
-#       builds fails at once, before make compiles anything
+seedrun() { ( seedexec "$@" ); }
+# spec: tests/release-build-seed.sh header -- failrun BUILD_ROOT [NAME=VALUE...]: seedrun with an SDK that does not
+#       exist, so a run that builds fails at once, before make compiles anything
 failrun() {
-  ( SDK="$d/no-sdk"; NMEDIT="${NMEDIT:-$nmedit}"; export SDK NMEDIT; seedrun "$1" )
+  _fr_root=$1; shift
+  seedrun "$_fr_root" SDK="$d/no-sdk" NMEDIT="$nmedit" "$@"
 }
 # spec: tests/release-build-seed.sh header -- the pinned nmedit, fetched once, so no failrun fetches cctools again
 nmedit="$(sh build/fetch-cctools.sh "$d/cctools")/bin/nmedit"
@@ -49,6 +52,15 @@ nmedit="$(sh build/fetch-cctools.sh "$d/cctools")/bin/nmedit"
 #       a seed keeps the fixture's mtimes, so a run that built leaves some
 built_since() {
   find "$1/stage" "$1/work" -type f -newer "$2" 2>/dev/null | sed -n 1,3p
+}
+# spec: tests/release-build-seed.sh header -- await_waiting LOG: 0 once the build-lib.sh logging to LOG says it is
+#       waiting for the seed lock, 1 if it has not within 60 s
+await_waiting() {
+  _aw=0
+  until grep -q 'build-lib: waiting for ' "$1" 2>/dev/null; do
+    [ "$_aw" -lt 60 ] || return 1
+    sleep 1; _aw=$((_aw + 1))
+  done
 }
 
 # spec: README.md "Tests" -- same-key-two-callers: build-lib.sh's lookup, from wherever it was started and before its
@@ -67,29 +79,25 @@ elif [ "$k_build" != "$k_test" ]; then
   bad "same-key-two-callers: build-lib.sh's key $k_build is not a test's $k_test"
 fi
 
-# spec: README.md "Tests" -- key-covers-shipyard-calls: every shipyard file build/ or the Makefile names
-#       ($SHIPYARD_SCRIPTS/x, $SHIPYARD/x, $(SHIPYARD_SCRIPTS)/x), and every file those name in turn as $HERE/x,
-#       $SELF/x or $S/x (a sibling script, a pin, or ../components/<pin directory>), is in the fixture key's
-#       SHIPYARD_KEY_TOOLS, unless build/lib.sh's recaulk_shipyard_unkeyed names it
-keyed=" $( recaulk_fixture_env && for t in $SHIPYARD_KEY_TOOLS; do printf '%s ' "${t#"$SHIPYARD_SCRIPTS"/}"; done ) "
-unkeyed=" $(recaulk_shipyard_unkeyed 2>/dev/null || :) "
-q="$(grep -rohE '(\$\{?SHIPYARD(_SCRIPTS)?\}?|\$\(SHIPYARD_SCRIPTS\))/[A-Za-z0-9_./-]+' build Makefile \
-  | sed -E 's|^[^/]*/||' | sort -u)"
-seen=
-while [ -n "$q" ]; do
-  set -- $q; f=$1; shift; q="$*"
-  case "$seen $unkeyed" in *" $f "*) continue ;; esac
-  seen="$seen $f "
-  [ -f "$SHIPYARD_SCRIPTS/$f" ] || continue
-  for r in $(grep -oE '\$\{?(HERE|SELF|S)\}?/[A-Za-z0-9_./-]+' "$SHIPYARD_SCRIPTS/$f" | sed -E 's|^[^/]*/||' | sort -u); do
-    q="$q $r"
-  done
-done
-missing=
-for f in $seen; do
-  case "$keyed" in *" $f "*) ;; *) missing="$missing $f" ;; esac
-done
-[ -z "$missing" ] || bad "key-covers-shipyard-calls: the build reaches these shipyard files, which the key misses:$missing"
+# spec: README.md "Tests" -- key-changes-with-shipyard-registry: the fixture key covers shipyard's scripts and the
+#       components beside them whole, by content, so a change to any file there makes a new key, however a script
+#       names it: product-name.sh reads its registry as "$(cd "$(dirname "$0")" && pwd)/product-names"
+sy="$d/shipyard"
+mkdir "$sy"
+cp -R "$SHIPYARD_SCRIPTS" "$sy/scripts"
+cp -R "$SHIPYARD_SCRIPTS/../components" "$sy/components"
+sykey() { ( SHIPYARD_SCRIPTS="$sy/scripts"; unset INPUT_KEY_LIB; recaulk_fixture_env && input_key "$decl" ) || :; }
+k_sy="$(sykey)"
+printf '%s\n' 'recaulk-key-probe' >> "$sy/scripts/product-names"
+k_names="$(sykey)"
+printf '%s\n' 'recaulk-key-probe' >> "$sy/components/objc-receipt-clang/version"
+k_pins="$(sykey)"
+if [ -z "$k_sy" ] || [ -z "$k_names" ] || [ -z "$k_pins" ]; then
+  bad "key-changes-with-shipyard-registry: no key from a copy of shipyard ('$k_sy', '$k_names', '$k_pins')"
+else
+  [ "$k_names" != "$k_sy" ] || bad "key-changes-with-shipyard-registry: editing scripts/product-names left the key $k_sy"
+  [ "$k_pins" != "$k_names" ] || bad "key-changes-with-shipyard-registry: editing components/objc-receipt-clang left the key"
+fi
 
 # spec: README.md "Tests" -- test-sh-exports: build/test.sh, RECAULK_BUILD unset, hands the tests this checkout's
 #       build directory; set and empty, it stays empty; and it passes its arguments on to run-repo-tests.sh
@@ -120,6 +128,32 @@ fi
 rc=0
 ( unset RECAULK_BUILD MAVERICKS_ROOT; sh "$p/build/test.sh" --no-such-option ) > "$d/probe-arg.log" 2>&1 || rc=$?
 [ "$rc" -eq 2 ] || bad "test-sh-exports: run-repo-tests.sh did not get build/test.sh's argument (exit $rc, not 2)"
+
+# spec: README.md "Tests" -- fixture-ignores-overrides: the fixture script runs its build with no variable from its
+#       caller but those it names, so what it publishes under the key of its inputs is the build of those inputs,
+#       whatever the caller set and whatever reads it. It runs here on a copy of build/ whose build-lib.sh only
+#       records the names in the environment it was handed.
+f="$d/fixture-src"
+mkdir -p "$f/tests/fixtures"
+cp -R build "$f/build"
+cp "$decl" "$f/$decl"
+printf '%s\n' '#!/bin/sh' 'env | sed -n "s/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p" > "$RECAULK_BUILD/handed"' \
+  > "$f/build/build-lib.sh"
+mkdir "$f/out"
+probes="MAVERGREEN_PRODUCT_NAMES MAVERGREEN_HOST_ARCH LIBRARY_PATH SDK CC RECAULK_UNLISTED_PROBE"
+rc=0
+( for v in $probes; do eval "$v=/nonexistent"; export "$v"; done
+  unset MAVERICKS_ROOT; cd "$f" && sh "$decl" "$f" "$f/out" ) > "$d/fixture-src.log" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ] || [ ! -f "$f/out/handed" ]; then
+  bad "fixture-ignores-overrides: the fixture script failed (exit $rc): $(tail -5 "$d/fixture-src.log")"
+else
+  for v in $probes; do
+    ! grep -qx "$v" "$f/out/handed" || bad "fixture-ignores-overrides: the fixture's build was handed $v"
+  done
+  for v in MAVERICKS_ROOT RECAULK_BUILD SHIPYARD_SCRIPTS PATH; do
+    grep -qx "$v" "$f/out/handed" || bad "fixture-ignores-overrides: the fixture's build was not handed $v"
+  done
+fi
 
 fx="$(recaulk_fixture_env && fixture_path release-build)" || fx=
 if [ -z "$fx" ]; then
@@ -166,6 +200,23 @@ wait || :
   || bad "seeds-fresh: two seeds at once nested stage or work"
 cmp -s "$fx/$rel" "$d/both/$name/$rel" || bad "seeds-fresh: after two seeds at once, $rel is not the fixture's"
 
+# spec: README.md "Tests" -- plain-shell-seeds: what an ordinary shell, a CI runner and run-repo-tests.sh set, though
+#       the build references some of it, does not stop a seed (build/lib.sh recaulk_seed_ignored)
+for how in shell ci; do
+  case "$how" in
+    shell) set -- TERM=xterm-256color SHELL=/bin/zsh USER=probe LOGNAME=probe PWD="$d" OLDPWD=/ SHLVL=2 _=/usr/bin/env ;;
+    ci) set -- CI= GITHUB_ACTIONS=true GITHUB_WORKSPACE="$d" RUNNER_TEMP="$d" RUNNER_OS=macOS \
+          INPUT_KEY_LIB="$SHIPYARD_SCRIPTS/lib/input-key.sh" SHIPYARD_TEST_DEPTH=full MAVERICKS_TEST_JOBS=4 ;;
+  esac
+  rc=0
+  out="$(seedrun "$d/plain-$how" "$@" 2>&1)" || rc=$?
+  case "$out" in
+    *"build-lib: seeded from fixture $k12"*) [ "$rc" -eq 0 ] || bad "plain-shell-seeds ($how): seeded, then exited $rc" ;;
+    *) bad "plain-shell-seeds ($how): build-lib.sh did not seed (exit $rc): $out" ;;
+  esac
+done
+set --
+
 # spec: README.md "Tests" -- stage-names-no-build-dir: nothing in the stage the fixture built names the directory it
 #       was built in, so a seed's stage is the bytes a build anywhere else gives
 hits="$(grep -rlF "$(dirname "$fx")" "$fx/stage" || :)"
@@ -173,10 +224,10 @@ hits="$(grep -rlF "$(dirname "$fx")" "$fx/stage" || :)"
 
 # spec: README.md "Tests" -- reseeds-stale: a default build directory whose .fixture-key is another key, or that has
 #       none, has its stage, work and build-tools.txt replaced by the fixture's, and an interrupted seed's scratch
-#       removed; test-bin stays
+#       (a .seed.* directory, or a dead lock a breaker moved aside) removed; test-bin stays
 for how in other missing; do
   s="$d/stale-$how/$name"
-  mkdir -p "$s/stage" "$s/work" "$s/test-bin" "$s/.seed.interrupted"
+  mkdir -p "$s/stage" "$s/work" "$s/test-bin" "$s/.seed.interrupted" "$s/.seed.lock.dead.99999"
   : > "$s/stage/STALE"; : > "$s/work/STALE"; echo stale > "$s/build-tools.txt"; : > "$s/test-bin/KEEP"
   if [ "$how" = other ]; then echo 0123456789abcdef > "$s/.fixture-key"; fi
   rc=0
@@ -191,6 +242,7 @@ for how in other missing; do
   [ "$(cat "$s/.fixture-key" 2>/dev/null)" = "$key" ] || bad "reseeds-stale ($how key): .fixture-key does not hold $key"
   [ -e "$s/test-bin/KEEP" ] || bad "reseeds-stale ($how key): test-bin was removed"
   [ ! -e "$s/.seed.interrupted" ] || bad "reseeds-stale ($how key): an interrupted seed's scratch is left"
+  [ ! -e "$s/.seed.lock.dead.99999" ] || bad "reseeds-stale ($how key): a dead lock moved aside is left"
 done
 
 # spec: README.md "Tests" -- explicit-never-seeds: a directory RECAULK_BUILD names is built into, never seeded,
@@ -198,16 +250,17 @@ done
 mkdir -p "$d/named-stale"
 echo 0123456789abcdef > "$d/named-stale/.fixture-key"
 for n in "$d/named-missing" "$d/named-stale"; do
-  out="$( RECAULK_BUILD="$n"; export RECAULK_BUILD; failrun "$d/unused" 2>&1 )" || :
+  out="$(failrun "$d/unused" RECAULK_BUILD="$n" 2>&1)" || :
   case "$out" in *"seeded from fixture"*) bad "explicit-never-seeds: build-lib.sh seeded $n, which RECAULK_BUILD names" ;; esac
   [ ! -e "$n/stage/usr" ] || bad "explicit-never-seeds: $n got a stage"
 done
 
-# spec: README.md "Tests" -- override-never-seeds: each override build-lib.sh honours (build/lib.sh
-#       recaulk_build_overrides) builds with it, never seeds the pinned fixture, and says which; failrun's SDK makes
-#       each such build fail at once
-for v in $(recaulk_build_overrides); do
-  out="$( eval "$v=\"\$d/no-$v\""; export "$v"; failrun "$d/over-$v" 2>&1 )" || :
+# spec: README.md "Tests" -- override-never-seeds: a variable the build reads (build/lib.sh recaulk_build_vars) that is
+#       not one an ordinary shell sets, whether a Recaulk script, a shipyard script or the compiler reads it, builds
+#       with it, never seeds the fixture, and says which; failrun's SDK makes each such build fail at once
+for v in MAVERGREEN_PRODUCT_NAMES MAVERGREEN_PRODUCT_PROVISIONERS MAVERGREEN_HOST_ARCH LIBRARY_PATH MAVERGREEN_RELEASES \
+    SOURCE_DATE_EPOCH CFLAGS MAVERICKS_SDK_URL CL; do
+  out="$(failrun "$d/over-$v" "$v=$d/no-$v" 2>&1)" || :
   case "$out" in *"seeded from fixture"*) bad "override-never-seeds: build-lib.sh seeded with $v set" ;; esac
   case "$out" in *"build-lib: not seeding: $v is set"*) ;;
     *) bad "override-never-seeds: build-lib.sh did not say that $v stops the seed: $out" ;; esac
@@ -217,42 +270,23 @@ done
 # spec: README.md "Tests" -- rebuild-after-seed: build-lib.sh with RECAULK_BUILD naming a seeded directory rebuilds it
 #       from empty: before its build starts, the seed's .fixture-key and stage are gone. That a rebuilt stage names
 #       no build directory is stage-names-no-build-dir's proof, on the fixture's own build.
-if ( RECAULK_BUILD="$seeded"; export RECAULK_BUILD; failrun "$d/unused" ) > "$d/rebuild.log" 2>&1; then
+if failrun "$d/unused" RECAULK_BUILD="$seeded" > "$d/rebuild.log" 2>&1; then
   bad "rebuild-after-seed: a build with no SDK succeeded"
 fi
 [ ! -e "$seeded/.fixture-key" ] || bad "rebuild-after-seed: a build into the seed left its .fixture-key"
 [ ! -e "$seeded/$rel" ] || bad "rebuild-after-seed: a build into the seed left its stage"
 
-# spec: README.md "Tests" -- fixture-ignores-overrides: the fixture script clears every override before it builds, so
-#       what it publishes under the pinned key is the pinned build. It runs here on a copy of build/ whose
-#       build-lib.sh only records the overrides it was handed.
-f="$d/fixture-src"
-mkdir -p "$f/tests/fixtures"
-cp -R build "$f/build"
-cp "$decl" "$f/$decl"
-printf '%s\n' '#!/bin/sh' 'for v in $(. build/lib.sh; recaulk_build_overrides); do' \
-  '  eval "[ -z \"\${$v+set}\" ]" || echo "$v"' 'done > "$RECAULK_BUILD/handed"' > "$f/build/build-lib.sh"
-mkdir "$f/out"
-rc=0
-( for v in $(recaulk_build_overrides); do eval "$v=\"\$d/bogus-$v\""; export "$v"; done
-  MAVERICKS_SDK_URL=https://invalid.example/no-sdk.tar.gz
-  unset MAVERICKS_ROOT; cd "$f" && sh "$decl" "$f" "$f/out" ) > "$d/fixture-src.log" 2>&1 || rc=$?
-if [ "$rc" -ne 0 ] || [ ! -f "$f/out/handed" ]; then
-  bad "fixture-ignores-overrides: the fixture script failed (exit $rc): $(tail -5 "$d/fixture-src.log")"
-elif [ -s "$f/out/handed" ]; then
-  bad "fixture-ignores-overrides: the fixture's build was handed $(tr '\n' ' ' < "$f/out/handed")"
-fi
-
-# spec: README.md "Tests" -- seed-lock: a lock naming no live holder (an empty directory, a symlink to no pid, a dead
-#       pid, or one whose break mutex a dead breaker left a minute ago) is reclaimed; a waiter killed while waiting leaves
-#       a live holder's lock; two or three waiters on one dead lock give one seed
+# spec: README.md "Tests" -- seed-lock: a lock naming no live holder (a symlink to no pid, a dead pid, a directory older
+#       than the 600 s wait, or one whose break mutex a dead breaker left a minute ago) is reclaimed; a waiter killed
+#       once it says it is waiting, on a live holder's lock or a directory lock younger than the wait, leaves that
+#       lock; two or three waiters on one dead lock give one seed
 sh -c : & dead=$!
 wait "$dead" || :
-for how in dir dangling dead stale-brk; do
+for how in old-dir dangling dead stale-brk; do
   l="$d/lock-$how/$name"
   mkdir -p "$l"
   case "$how" in
-    dir) mkdir "$l/.seed.lock" ;;
+    old-dir) mkdir "$l/.seed.lock"; touch -t 200001010000 "$l/.seed.lock" ;;
     dangling) ln -s no-such-pid "$l/.seed.lock" ;;
     dead) ln -s "$dead" "$l/.seed.lock" ;;
     stale-brk) ln -s "$dead" "$l/.seed.lock"; mkdir "$l/.seed.lock.brk"; touch -t 200001010000 "$l/.seed.lock.brk" ;;
@@ -260,19 +294,28 @@ for how in dir dangling dead stale-brk; do
   out="$(seedrun "$d/lock-$how" 2>&1)" || :
   case "$out" in *"build-lib: seeded from fixture $k12"*) ;; *) bad "seed-lock ($how): not reclaimed: $out" ;; esac
   [ ! -e "$l/.seed.lock" ] && [ ! -L "$l/.seed.lock" ] || bad "seed-lock ($how): the seed left a lock"
+  [ -z "$(ls -A "$l" | grep '^\.seed\.lock\.' || :)" ] || bad "seed-lock ($how): a break mutex or a moved-aside lock is left"
 done
 sleep 120 & holder=$!
-l="$d/lock-live/$name"
-mkdir -p "$l"
-ln -s "$holder" "$l/.seed.lock"
-( unset MAVERICKS_ROOT; MAVERICKS_BUILD_ROOT="$d/lock-live"; export MAVERICKS_BUILD_ROOT
-  cd "$d" && exec sh "$root/build/build-lib.sh" ) > "$d/lock-live.log" 2>&1 &
-waiter=$!
-sleep 6
-kill "$waiter" 2>/dev/null || :
-wait "$waiter" 2>/dev/null || :
-[ "$(readlink "$l/.seed.lock" 2>/dev/null)" = "$holder" ] || bad "seed-lock (killed waiter): the holder's lock is gone"
-[ ! -e "$l/.fixture-key" ] || bad "seed-lock (killed waiter): it seeded while the lock was held"
+for how in live new-dir; do
+  l="$d/lock-$how/$name"
+  mkdir -p "$l"
+  case "$how" in
+    live) ln -s "$holder" "$l/.seed.lock" ;;
+    new-dir) mkdir "$l/.seed.lock" ;;
+  esac
+  ( seedexec "$d/lock-$how" ) > "$d/lock-$how.log" 2>&1 &
+  waiter=$!
+  await_waiting "$d/lock-$how.log" \
+    || bad "seed-lock (killed waiter, $how): build-lib.sh never said it was waiting: $(tail -3 "$d/lock-$how.log")"
+  kill "$waiter" 2>/dev/null || :
+  wait "$waiter" 2>/dev/null || :
+  case "$how" in
+    live) [ "$(readlink "$l/.seed.lock" 2>/dev/null)" = "$holder" ] || bad "seed-lock (killed waiter, $how): the holder's lock is gone" ;;
+    new-dir) [ -d "$l/.seed.lock" ] && [ ! -L "$l/.seed.lock" ] || bad "seed-lock (killed waiter, $how): the directory lock is gone" ;;
+  esac
+  [ ! -e "$l/.fixture-key" ] || bad "seed-lock (killed waiter, $how): it seeded while the lock was held"
+done
 kill "$holder" 2>/dev/null || :
 wait "$holder" 2>/dev/null || :
 for w in 2 3; do

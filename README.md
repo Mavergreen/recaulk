@@ -1346,13 +1346,17 @@ is one and the build directory is not already that seed (its `.fixture-key` name
 fixture's, writes the fixture's key to `.fixture-key`, prints `build-lib: seeded from fixture <key>`, and
 builds nothing; `test-bin` and the rest stay. A directory already that seed is kept as it is.
 A new worktree of an unchanged tree therefore starts with a copy of a build another worktree already
-made. A directory `RECAULK_BUILD` names is never seeded, and neither is one while any override
-`build/lib.sh`'s `recaulk_build_overrides` lists is set (`SDK`, `CL`, `MAVERICKS_SDK_URL` and the rest;
-`build-lib: not seeding: <VAR> is set`), since the fixture is the pinned build: the fixture script clears
-them all before it builds. Either way `build-lib.sh` builds from empty, as always, and
-removes any `.fixture-key` there. `build/lib.sh`'s `recaulk_fixture_env` sets up what every
-caller of `fixture_path` or `fixture_lookup` needs so that all of them compute one fixture's same key; that key covers every shipyard file the build
-reaches (`recaulk_shipyard_key_files`), so a shipyard release that changes one makes a new fixture.
+made. A directory `RECAULK_BUILD` names is never seeded, and neither is one while the caller has set any
+variable the build may read: any name `build/`, the `Makefile`, `vendor/` or shipyard's scripts and components
+reference, or one the compiler, linker or make reads on its own (`build/lib.sh`'s `recaulk_build_vars`), unless it
+is one any shell, CI runner or `run-repo-tests.sh` sets (`recaulk_seed_ignored`: `PATH`, `HOME`, `TMPDIR`, `CI` and
+the rest); `build-lib.sh` then prints `build-lib: not seeding: <VAR> is set`. The fixture script runs its build
+under `env -i`, handed only `PATH`, `HOME`, the cache and temporary directories and the shipyard, so what it
+publishes is the build of its inputs whatever its caller set. Either way `build-lib.sh` builds from empty, as
+always, and removes any `.fixture-key` there. `build/lib.sh`'s `recaulk_fixture_env` sets up what every caller of
+`fixture_path` or `fixture_lookup` needs so that all of them compute one fixture's same key; that key covers all
+of shipyard's scripts and components, by content, so a shipyard release that changes any of them makes a new
+fixture.
 
 A test that runs an x86_64 program has two halves, and `RECAULK_TEST_PHASE` says which a run does:
 
