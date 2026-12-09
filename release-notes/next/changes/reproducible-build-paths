@@ -1,0 +1,1 @@
+Recaulk's libraries now come out byte-for-byte the same whichever directory they are built in, so a consumer can check a release by rebuilding it.
