@@ -35,12 +35,20 @@ mkdir "$D" "$D/tmp" "$D/home"
 # platform: a checkout on a shared volume may be another uid's, which git 2.35.2 and later refuse as "dubious
 #           ownership" unless safe.directory allows it, so that HOME's one setting allows this clone's source
 printf '[safe]\n\tdirectory = *\n' > "$t/home/.gitconfig"
+# spec: tests/helpers/plain-clone.sh -- plain_clone refuses an untracked file under the globs this fixture is keyed on,
+#       so it gets them from this script's own "# inputs:" header lines, unexpanded
+inputs="$(awk '!/^#/ { exit } sub(/^# inputs: /, "")' "$0")"
+[ -n "$inputs" ] || { echo "no # inputs: line in $0"; exit 1; }
+set -f
+# shellcheck disable=SC2086 # the globs are words, and set -f keeps them from expanding
+set -- $inputs
+set +f
 mkdir "$t/bin"
 g="$(command -v git 2> /dev/null)" || g=/usr/bin/git
 ln -s "$g" "$t/bin/git"
 (cd "$src" && env -i PATH="$t/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$t/home" GIT_CONFIG_NOSYSTEM=1 \
   ${SHIPYARD_FIXTURE_HONESTY+"SHIPYARD_FIXTURE_HONESTY=$SHIPYARD_FIXTURE_HONESTY"} \
-  sh -c '. tests/helpers/plain-clone.sh && plain_clone "$1" "$2"' sh "$C" "$out/uncommitted.diff") \
+  sh -c '. tests/helpers/plain-clone.sh && plain_clone "$@"' sh "$C" "$out/uncommitted.diff" "$@") \
   || { echo "plain_clone failed into $C"; exit 1; }
 # spec: build/build-tree.sh header -- nothing but the system's tools: the environment is emptied, PATH is the
 #       system's alone, and TMPDIR is an empty directory checked afterwards

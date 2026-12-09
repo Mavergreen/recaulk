@@ -1,7 +1,8 @@
 #!/bin/sh
 # platform: host-agnostic -- git and a POSIX shell
-# spec: tests/helpers/plain-clone.sh -- plain_clone CLONE DIFF in a checkout clones it as a commit would hold it, its
-#       uncommitted changes to tracked files applied and an untracked file left out; under SHIPYARD_FIXTURE_HONESTY,
+# spec: tests/helpers/plain-clone.sh -- plain_clone CLONE DIFF GLOB... in a checkout clones it as a commit would hold
+#       it, its uncommitted changes to tracked files applied and an untracked file outside the GLOBs left out; an
+#       untracked, unignored file under a GLOB fails it, naming the file; under SHIPYARD_FIXTURE_HONESTY,
 #       in a copy of the tree with no .git (honesty mode stages a fixture's declared inputs that way), it copies the
 #       tree whole and DIFF is empty; with no .git and no honesty mode it fails
 # inputs: tests/plain-clone.sh tests/helpers/plain-clone.sh
@@ -52,14 +53,44 @@ mkdir "$d/repo"
   git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m init
   echo changed > tracked.txt
   echo stray > untracked.txt
+  mkdir src
+  echo ignored > src/ignored.o
+  echo '*.o' > .gitignore
+  git add .gitignore
+  git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m ignore
 ) > "$d/repo.log" 2>&1 || bad "could not make the scratch checkout: $(cat "$d/repo.log")"
-(cd "$d/repo" && plain_clone "$d/repo clone" "$d/repo.diff") > "$d/clone.log" 2>&1 \
+(cd "$d/repo" && plain_clone "$d/repo clone" "$d/repo.diff" 'src/**' tracked.txt) > "$d/clone.log" 2>&1 \
   || bad "plain_clone failed in a checkout: $(cat "$d/clone.log")"
 [ "$(cat "$d/repo clone/tracked.txt" 2>/dev/null)" = changed ] \
   || bad "plain_clone in a checkout did not carry the uncommitted change"
 [ ! -e "$d/repo clone/untracked.txt" ] || bad "plain_clone in a checkout copied an untracked file"
 [ -d "$d/repo clone/.git" ] || bad "plain_clone in a checkout did not clone"
 [ -s "$d/repo.diff" ] || bad "plain_clone in a checkout wrote no DIFF for its uncommitted change"
+
+# spec: tests/helpers/plain-clone.sh -- an untracked, unignored file under a GLOB is keyed (the key hashes the globs
+#       on disk) but a commit does not hold it, so the clone would not be what was keyed: refused, the file named,
+#       and nothing made. Once it is added it is cloned
+echo new > "$d/repo/src/new file.c"
+if (cd "$d/repo" && plain_clone "$d/new clone" "$d/new.diff" 'src/**' tracked.txt) > "$d/new.log" 2>&1; then
+  bad "plain_clone cloned a checkout holding an untracked file under its globs"
+fi
+grep -q 'src/new file.c' "$d/new.log" || bad "plain_clone did not name the untracked file it refused: $(cat "$d/new.log")"
+[ ! -e "$d/new clone" ] || bad "plain_clone refused an untracked file but made CLONE"
+(cd "$d/repo" && git add "src/new file.c") > "$d/add.log" 2>&1 || bad "git add failed: $(cat "$d/add.log")"
+(cd "$d/repo" && plain_clone "$d/added clone" "$d/added.diff" 'src/**' tracked.txt) > "$d/added.log" 2>&1 \
+  || bad "plain_clone failed once the new file was added: $(cat "$d/added.log")"
+[ "$(cat "$d/added clone/src/new file.c" 2>/dev/null)" = new ] || bad "plain_clone did not carry an added new file"
+
+# spec: tests/helpers/plain-clone.sh -- no GLOB outside honesty mode is a caller's error, not "nothing to check"
+if (cd "$d/repo" && plain_clone "$d/noglob clone" "$d/noglob.diff") > "$d/noglob.log" 2>&1; then
+  bad "plain_clone in a checkout ran with no GLOB to check for untracked files"
+fi
+[ ! -e "$d/noglob clone" ] || bad "plain_clone with no GLOB made CLONE"
+
+# spec: tests/fixtures/plain-make-spaced.fixture.sh -- the fixture hands plain_clone its own "# inputs:" globs
+f=tests/fixtures/plain-make-spaced.fixture.sh
+grep -q '^inputs="$(awk ' "$f" && grep -q 'plain_clone "\$@"' "$f" \
+  || bad "$f does not pass its own # inputs: globs to plain_clone"
 
 [ "$fail" = 0 ] && echo "PASS: plain-clone"
 exit "$fail"
