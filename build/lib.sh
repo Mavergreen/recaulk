@@ -1,6 +1,13 @@
 #!/bin/sh
 # platform: host-agnostic
 : "${MAVERICKS_ROOT:=$(cd "$(dirname "${BASH_SOURCE:-$0}")/.." 2>/dev/null && pwd || pwd)}"
+# spec: tests/spaced-paths.sh -- MAVERICKS_ROOT is the checkout's physical path, whoever set it: build-lib.sh runs make -C
+#       in it, the Makefile unsets it, and build-tree.sh finds the checkout again from make's directory, which the
+#       kernel gives physically (macOS's /tmp is a link to /private/tmp). recaulk_repro_flags maps this one root, so a
+#       logical root here would leave the physical one in the objc archive and the stand-ins; one root everywhere
+#       maps it everywhere
+MAVERICKS_ROOT="$(cd "$MAVERICKS_ROOT" && pwd -P)" \
+  || { echo "lib.sh: MAVERICKS_ROOT is not a directory" >&2; return 1 2>/dev/null || exit 1; }
 export MAVERICKS_ROOT
 . "$MAVERICKS_ROOT/build/msc.sh"
 . "$SHIPYARD/lib.sh"

@@ -56,6 +56,15 @@ cmp -s "$sp/share/recaulk/system-overrides.txt" "$pl/share/recaulk/system-overri
   | awk '$2 == "T" && $3 ~ /^___recaulk_impl_/ && $3 !~ /\.eh$/ { f = 1 } END { exit !f }' \
   || bad "the spaced build's librecaulk.a defines no ___recaulk_impl_ text symbol, so its objects were not renamed"
 
+# spec: tests/fixtures/release-spaced.fixture.sh header -- built through a symbolic link to its checkout, the stage names
+#       the checkout by neither the link nor the path it leads to
+[ "$(wc -l < "$fx_sp/build-roots.txt" 2>/dev/null | tr -d ' ')" = 2 ] || bad "release-spaced recorded no build-roots.txt"
+while IFS= read -r r; do
+  [ -n "$r" ] || continue
+  hits="$(grep -rlF "$r" "$fx_sp/build dir/stage" || :)"
+  [ -z "$hits" ] || bad "the stage built through a linked checkout names $r in: $hits"
+done < "$fx_sp/build-roots.txt"
+
 # spec: tests/release-build-seed.sh "stage-names-no-build-dir" -- no stage file names its build directory or SDK path,
 #       so a spaced build's stage is the same bytes, file for file, as a space-free one's
 if ! diff -r "$fx_pl/stage" "$fx_sp/build dir/stage" > "$d/stage.diff" 2>&1; then

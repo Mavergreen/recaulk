@@ -20,11 +20,7 @@ MAVERICKS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # spec: shipyard scripts/lib/input-key.sh fixture_path -- under SHIPYARD_FIXTURE_HONESTY it builds in a fresh scratch
 #       directory under TMPDIR, never the cache, and leaves it behind (shipyard QUEUE 265); a TMPDIR of this run's own
 #       keeps that scratch where this script removes it once the stages match, and keeps it for a look when they do not
-# platform: the scratch path is physical (pwd -P), as build/pre-release-check.sh's is: build-objc.sh names the objc
-#           sources by their physical path while recaulk_repro_flags maps MAVERICKS_ROOT's logical one, so through a
-#           symlinked TMPDIR (macOS's /tmp) the honest archive would carry a path the shipped one does not
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/fixture-honesty.XXXXXX")"   # template: 10.9 BSD mktemp requires one
-scratch="$(cd "$scratch" && pwd -P)"
 keep=1
 trap 'if [ "$keep" = 0 ]; then chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"; fi' EXIT
 trap 'exit 1' HUP INT TERM

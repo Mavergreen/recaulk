@@ -17,7 +17,8 @@
 #         SHIPYARD_CACHE_ROOT: the fixture cache this build was asked for from
 #       Any other, whatever its name and whatever reads it, never reaches COMMAND.
 set -eu
-src="$(cd "$1" && pwd)"
+# spec: build/lib.sh MAVERICKS_ROOT -- the checkout's physical path, as lib.sh makes it, so both name one root
+src="$(cd "$1" && pwd -P)"
 shift
 exec env -i MAVERICKS_ROOT="$src" ${PATH+"PATH=$PATH"} ${HOME+"HOME=$HOME"} ${XDG_CACHE_HOME+"XDG_CACHE_HOME=$XDG_CACHE_HOME"} \
   ${TMPDIR+"TMPDIR=$TMPDIR"} ${USER+"USER=$USER"} ${LOGNAME+"LOGNAME=$LOGNAME"} \
