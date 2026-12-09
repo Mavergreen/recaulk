@@ -36,16 +36,18 @@ recaulk_shipyard_components() {
 #       cmake's $ENV{NAME}, or python's environ and getenv; then those the compiler, linker, make, the dynamic loader,
 #       the shells, grep, tar, perl and python read on their own. One grep: a name in a comment or a local variable is
 #       matched too, which only seeds less. Returns 1, printing nothing, when there are no components or the grep
-#       fails (exit 2: a tree it could not read), so a list it could not make never lets a seed through. Each DIR
-#       argument, relative to the checkout, is scanned too (build/test.sh adds tests).
+#       fails (exit 2: a tree it could not read), or the filter after it fails, so a list it could not make never lets
+#       a seed through. Each DIR argument, relative to the checkout, is scanned too (build/test.sh adds tests).
+# spec: tests/build-vars-scan.sh -- one ERE of alternatives, not -o with several -e: 10.9's grep 2.5.1 drops a later
+#       pattern's match that comes before an earlier pattern's on the same line, and a name it dropped never stops a seed.
+#       cmake's $ENV{NAME} is matched whole: the longest match at its "$" wins, and $ENV alone would hide NAME
 recaulk_build_vars() {
   _rbv_c="$(recaulk_shipyard_components)" || return 1
   _rbv_s="$(cd "$SHIPYARD_SCRIPTS" && pwd)" || return 1
   _rbv_rc=0
+  _rbv_n='[A-Za-z_][A-Za-z0-9_]*'
   _rbv_o="$(cd "$MAVERICKS_ROOT" && grep -rhIoE \
-      -e '\$\{?[A-Za-z_][A-Za-z0-9_]*' -e '\$\([A-Za-z_][A-Za-z0-9_]*\)' -e 'ENV\{[A-Za-z_][A-Za-z0-9_]*' \
-      -e "environ(\.get\(|\[)[\"'][A-Za-z_][A-Za-z0-9_]*" -e "getenv\([\"'][A-Za-z_][A-Za-z0-9_]*" \
-      -e 'ifn?def[[:space:]]+[A-Za-z_][A-Za-z0-9_]*' \
+      "\\\$\\{?$_rbv_n|\\\$\\($_rbv_n\\)|\\\$?ENV\\{$_rbv_n|environ(\\.get\\(|\\[)[\"']$_rbv_n|getenv\\([\"']$_rbv_n|ifn?def[[:space:]]+$_rbv_n" \
       build Makefile vendor "$_rbv_s" "$_rbv_c" "$@")" || _rbv_rc=$?
   if [ "$_rbv_rc" -gt 1 ]; then
     echo "recaulk_build_vars: grep exited $_rbv_rc reading build/, Makefile, vendor/, shipyard${1:+ or $*}" >&2
@@ -53,7 +55,11 @@ recaulk_build_vars() {
   fi
   # spec: tests/release-build-seed.sh "build-vars-listed" -- make's $(NAME) ends in ")", which goes first, so the
   #       strip of everything up to the name's last non-name character leaves the name, not an empty line
-  printf '%s\n' "$_rbv_o" | sed -E 's/\)$//; s/^.*[^A-Za-z0-9_]//' | grep -v '^$' || :
+  _rbv_v="$(printf '%s\n' "$_rbv_o" | sed -E 's/\)$//; s/^.*[^A-Za-z0-9_]//; /^$/d')" || {
+    echo "recaulk_build_vars: sed could not strip the names the scan found" >&2
+    return 1
+  }
+  [ -z "$_rbv_v" ] || printf '%s\n' "$_rbv_v"
   printf '%s\n' LIBRARY_PATH CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH OBJCPLUS_INCLUDE_PATH SDKROOT \
     MACOSX_DEPLOYMENT_TARGET CFLAGS CXXFLAGS LDFLAGS CPPFLAGS CC CXX LD AR MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEFILES \
     CCC_OVERRIDE_OPTIONS COMPILER_PATH RC_DEBUG_OPTIONS ZERO_AR_DATE DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH \
