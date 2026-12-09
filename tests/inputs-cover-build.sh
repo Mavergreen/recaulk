@@ -48,6 +48,8 @@ for f in $keyed; do
   if printf '%s\n' "$toks" | grep -q '^\$RECAULK_BUILD/'; then reads_build="$reads_build $t"; fi
 done
 
+# spec: tests/inputs-cover-build-fail-first.sh -- a check above that failed is a FAIL, not hidden by the SKIP below
+[ "$fail" = 0 ] || exit 1
 src="$(recaulk_build_dir)"
 [ -f "$src/stage/usr/local/mavergreen/recaulk/lib/librecaulk.a" ] \
   || { echo "SKIP: not built ($src): run sh build/build-lib.sh first"; exit 77; }
