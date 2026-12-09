@@ -3,7 +3,14 @@
 # spec: build/build-tree.sh header -- plain_clone CLONE DIFF: clones this checkout into CLONE as a commit would hold
 #       it: the checkout's uncommitted changes to tracked files go with it (written to DIFF on the way); an untracked
 #       new file does not, so it is tested only once it is added
+# spec: tests/plain-clone.sh -- a tree with no .git (shipyard's honesty mode runs a fixture in a copy holding only its
+#       declared inputs) is copied whole into CLONE, and DIFF is left empty: it is already what the build may read
 plain_clone() {
+  if [ ! -e .git ]; then
+    : > "$2" || return 1
+    mkdir "$1" && cp -R ./. "$1/" || return 1
+    return 0
+  fi
   # platform: --no-hardlinks, since TMPDIR may be on another volume than the checkout, where git's hard links fail
   git clone -q --local --no-hardlinks . "$1" || return 1
   # platform: a contributor's diff.noprefix, diff.external or color.diff=always would change what git diff prints, so

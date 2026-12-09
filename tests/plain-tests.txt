@@ -113,6 +113,7 @@ tests/objc-literal-selectors.sh
 tests/objc-workspace-reference-discovery.sh
 tests/objc-workspace-report-safety.sh
 tests/pins-bot.sh
+tests/plain-clone.sh
 tests/plain-tests-list.sh
 tests/polyfills-verdict.sh
 tests/postinstall-hook.sh
