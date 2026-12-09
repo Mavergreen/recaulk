@@ -10,21 +10,7 @@
 #       shipyard give one key; recaulk_fixture_env sets SHIPYARD_COMPONENTS, and without it there is no key
 set -eu
 # spec: tests/release-build-seed.sh "fixture-ignores-overrides" -- the fixture is published under the key of its inputs,
-#       so it is the build of those inputs alone: build-lib.sh runs under env -i, handed SRC as MAVERICKS_ROOT (an
-#       inherited one would build the caller's checkout), OUT as RECAULK_BUILD, and of the caller's variables only
-#       these, each for its reason:
-#         PATH: finds sh, make, tar, curl and python3; the compilers, cctools and the SDK are fetched pins
-#         HOME: where shipyard's fetch caches of those pins live unless XDG_CACHE_HOME says
-#         XDG_CACHE_HOME: where the rest of those caches live, so the fixture does not fetch them all again
-#         TMPDIR: fixture_path's scratch directory for this build
-#         USER, LOGNAME: who runs it, for a tool that asks; no built byte holds either
-#         SHIPYARD_SCRIPTS: the shipyard the key covered; without it msc.sh would ask shipyard-cmake, which may
-#           find another
-#         SHIPYARD_CACHE_ROOT: the fixture cache this build was asked for from
-#       Any other, whatever its name and whatever reads it, never reaches the build.
+#       so it is the build of those inputs alone: build/fixture-exec.sh runs build-lib.sh with SRC as MAVERICKS_ROOT,
+#       OUT as RECAULK_BUILD, and only the caller variables it names
 src="$(cd "$1" && pwd)"
-set -- MAVERICKS_ROOT="$src" RECAULK_BUILD="$2"
-for v in PATH HOME XDG_CACHE_HOME TMPDIR USER LOGNAME SHIPYARD_SCRIPTS SHIPYARD_CACHE_ROOT; do
-  if eval "[ -n \"\${$v+set}\" ]"; then eval "set -- \"\$@\" \"$v=\$$v\""; fi
-done
-exec env -i "$@" sh "$src/build/build-lib.sh"
+exec sh "$src/build/fixture-exec.sh" "$src" RECAULK_BUILD="$2" sh "$src/build/build-lib.sh"
