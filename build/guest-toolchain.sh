@@ -77,7 +77,7 @@ recaulk $RECAULK"
 printf '%s\n' "$lines"
 [ -n "$FETCH" ] || exit 0
 
-# --fetch
+# spec: build/guest-toolchain.sh header -- --fetch, below, also fetches what the lines above name
 [ -n "${RECAULK_PKG:-}" ] && [ -f "$RECAULK_PKG" ] || die "--fetch needs RECAULK_PKG, this run's recaulk-$RECAULK.pkg"
 mkdir -p "$FETCH"
 D="$(cd "$FETCH" && pwd)"
@@ -117,7 +117,7 @@ tar -czf "$D/sdk-cache.tgz" --owner=0 --group=0 -C "$MAVERICKS_SDK_CACHE" "${s10
 #       down on Linux (the pinned SDK, its SDKSettings.json and its mavergreen.plist), from the SDK fetched above. Linux's
 #       install of clang22 provisions it; that clang22 tree is not the guest's and is dropped.
 r="$W/linux-root"
-# platform: SUDO= -- the scratch root is this user's, so nothing in it is root's, and all of it is removed below
+# spec: shipyard scripts/install-products.sh -- SUDO= installs as this user, so the scratch root holds nothing of root's and is removed below
 SUDO='' INSTALL_PRODUCTS_HOST=linux MAVERGREEN_PKG_CACHE="$W/linux-cache" MAVERGREEN_TAR_CACHE="$W/linux-cache" \
   sh "$SHIPYARD_SCRIPTS/install-products.sh" --root "$r" "clang22@$CLANG22" >&2 \
   || die "install-products.sh could not lay down sdk10-9"
