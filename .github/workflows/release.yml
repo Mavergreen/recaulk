@@ -120,15 +120,16 @@ jobs:
           fi
           sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
 
-      # spec: build/fixture-honesty.sh --print-key -- the key of the inputs this stage was built from travels with it,
-      #       so fixture-honesty can tell a moved shipyard from an undeclared input
+      # spec: build/fixture-honesty.sh --print-explain -- the key lines of the inputs this stage was built from travel
+      #       with it, so fixture-honesty can tell a moved shipyard from an undeclared input; the key, for diagnosis
       # platform: upload-artifact drops the executable bit, so the build tree travels as a tarball
       - name: The build tree the guest runs the tests from
         run: |
           set -eu
           B="$MAVERICKS_BUILD_ROOT/$(basename "$PWD")"
+          sh build/fixture-honesty.sh --print-explain > "$B/release-build.explain"
           sh build/fixture-honesty.sh --print-key > "$B/release-build.key"
-          (cd "$B" && tar -czf "$RUNNER_TEMP/recaulk-tests.tgz" stage release-build.key test-bin work/x86_64/macports-legacy-support-*)
+          (cd "$B" && tar -czf "$RUNNER_TEMP/recaulk-tests.tgz" stage release-build.explain release-build.key test-bin work/x86_64/macports-legacy-support-*)
 
       - uses: actions/upload-artifact@v7
         with:
@@ -290,7 +291,7 @@ jobs:
       - name: Unpack the build tree the build job shipped
         run: mkdir "$RUNNER_TEMP/shipped" && tar -xpzf "$RUNNER_TEMP/recaulk-tests.tgz" -C "$RUNNER_TEMP/shipped"
       - name: The release-build fixture, built from its declared inputs alone, is the shipped stage
-        run: sh build/fixture-honesty.sh "$RUNNER_TEMP/shipped/stage" "$RUNNER_TEMP/shipped/release-build.key"
+        run: sh build/fixture-honesty.sh "$RUNNER_TEMP/shipped/stage" "$RUNNER_TEMP/shipped/release-build.explain"
 
   # spec: tests/guest/run-runtime-tests.sh -- this run's pkg installed on a real 10.9.5 guest
   #       (Mavergreen/mavericks-vm), then each runtime test's runtime half against it, with the build tree

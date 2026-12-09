@@ -13,6 +13,9 @@ export MAVERICKS_ROOT
 . "$SHIPYARD/lib.sh"
 . "$MAVERICKS_ROOT/build/tree-lib.sh"
 
+# spec: README.md "Tests" -- the default build directory is named for the checkout's basename, and MAVERICKS_ROOT is
+#       physical (above), so a checkout reached through a link gets the directory named for where the link leads,
+#       not for the link
 recaulk_build_dir() {
   printf '%s\n' "${RECAULK_BUILD:-${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/$(basename "$MAVERICKS_ROOT")}"
 }

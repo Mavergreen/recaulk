@@ -1346,7 +1346,8 @@ build or shipyard may read beyond those any shell, CI runner or `run-repo-tests.
 `build/test: not reusing passes: <VAR> is set` for each and runs every test. A direct call of
 `run-repo-tests.sh` never reuses Recaulk's passes.
 
-The build directory, unless `RECAULK_BUILD` names another, is `$TMPDIR/mm-build/<checkout's name>`.
+The build directory, unless `RECAULK_BUILD` names another, is `$TMPDIR/mm-build/<checkout's name>`: for a checkout reached
+through a symbolic link, the name of the directory the link leads to.
 With `RECAULK_BUILD` unset, `build-lib.sh` first looks in shipyard's fixture cache for a `release-build`
 fixture (`tests/fixtures/release-build.fixture.sh`) built from the same inputs, by any checkout. If there
 is one and the build directory is not already that seed (its `.fixture-key` names it and it has a
@@ -1375,8 +1376,10 @@ CI reuses nothing from another run. A run that publishes, or a release dispatch 
 `run-repo-tests.sh`'s CI subset. Every run's `fixture-honesty` job runs `build/fixture-honesty.sh` on the stage the
 build job shipped: it builds the `release-build` fixture with `SHIPYARD_FIXTURE_HONESTY=1`, from a copy holding only
 the inputs its `# inputs:` declare, and fails unless that stage is the shipped one, byte for byte and in each entry's
-type, mode and link target, naming each entry that differs. The build job ships the fixture's input key beside the
-stage, and a different key in the honesty job (shipyard moved between the jobs) fails at once, asking for a rerun. A failed
+type, mode and link target, naming each entry that differs. The build job ships the fixture's input key lines
+(`fixture-honesty.sh --print-explain`) and key beside the stage; when the honesty job's lines differ in any but the
+`host:` lines (separate runners can run different kernels), shipyard moved between the jobs, and it fails at once,
+naming the lines and asking for a rerun. A failed
 build there, or a stage that differs, means the fixture reads an input it does not declare, so a seed could be
 stale. To check before a push, build with `SHIPYARD_NO_CACHE=1 sh build/build-lib.sh`, then run
 `sh build/fixture-honesty.sh <build directory>/stage`.

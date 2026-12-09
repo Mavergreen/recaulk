@@ -149,15 +149,16 @@ fh="$(job fixture-honesty)"
 for want in 'needs: \[build\]' 'runs-on: ubuntu-latest' 'uses: Mavergreen/shipyard/\.github/actions/install@v1' 'name: recaulk-tests' \
     'persist-credentials: false' \
     'run: mkdir "\$RUNNER_TEMP/shipped" && tar -xpzf "\$RUNNER_TEMP/recaulk-tests\.tgz" -C "\$RUNNER_TEMP/shipped"' \
-    'run: sh build/fixture-honesty\.sh "\$RUNNER_TEMP/shipped/stage" "\$RUNNER_TEMP/shipped/release-build\.key"'; do
+    'run: sh build/fixture-honesty\.sh "\$RUNNER_TEMP/shipped/stage" "\$RUNNER_TEMP/shipped/release-build\.explain"'; do
   printf '%s\n' "$fh" | grep -Eq "^ *(- )?$want\$" || { echo "the fixture-honesty job lacks a line $want"; exit 1; }
 done
 [ "$(printf '%s\n' "$fh" | grep -A2 '^    permissions:$' | sed 1d | tr -d ' ' | tr '\n' ' ')" = 'contents:read steps: ' ] \
   || { echo "fixture-honesty's GITHUB_TOKEN reads contents and nothing else"; exit 1; }
 ! printf '%s\n' "$fh" | grep -Eq '^    (if|continue-on-error):' || { echo "fixture-honesty runs on every run and must pass"; exit 1; }
-job build | grep -qxF '          sh build/fixture-honesty.sh --print-key > "$B/release-build.key"' \
-  && grep -q 'tar -czf "\$RUNNER_TEMP/recaulk-tests.tgz" stage release-build.key ' "$w" \
-  || { echo "recaulk-tests must carry the stage fixture-honesty compares and the key of the inputs it was built from"; exit 1; }
+job build | grep -qxF '          sh build/fixture-honesty.sh --print-explain > "$B/release-build.explain"' \
+  && job build | grep -qxF '          sh build/fixture-honesty.sh --print-key > "$B/release-build.key"' \
+  && grep -q 'tar -czf "\$RUNNER_TEMP/recaulk-tests.tgz" stage release-build.explain release-build.key ' "$w" \
+  || { echo "recaulk-tests must carry the stage fixture-honesty compares and the key lines of the inputs it was built from"; exit 1; }
 ! grep -q 'secrets: inherit' "$w"|| { echo "no job inherits every secret"; exit 1; }
 stray="$(awk '/^  [a-z-]+:$/ { j = $1 } /^      - / { st = $0 } /SPARKLE_PRIVATE_KEY/ && j != "scan:" && !(j == "build:" && st ~ /- name: EdDSA-sign the .pkg/) { print NR ": " $0 }' "$w")"
 [ -z "$stray" ] || { echo "SPARKLE_PRIVATE_KEY may appear only in the build job's signing step and the scan job: $stray"; exit 1; }
