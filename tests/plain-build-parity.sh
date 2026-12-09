@@ -3,7 +3,11 @@
 # spec: README.md "Building from a clone" -- there is one library build: `make` with 10.9's own clang and SDK, in a clone,
 #       carries the same archive members, the same exported symbols per member and per dylib, the same symbol lists
 #       and notices, and the same Objective-C provider manifest (less what names the compiler and SDK) as the release
-#       build's stage in RECAULK_BUILD, which build/build-lib.sh made with clang22 and the pinned SDK
+#       build's stage in RECAULK_BUILD, which build/build-lib.sh made with clang22 and the pinned SDK. The clone and
+#       its make are the plain-make-spaced fixture, which tests/plain-build.sh reads too.
+# inputs: src/** build/** sdk-metadata/** vendor/** components/** INGREDIENTS.md Makefile tests/helpers/**
+# inputs: tests/plain-build-parity.sh tests/fixtures/plain-make-spaced.fixture.sh
+# inputs: $RECAULK_BUILD/stage/** $RECAULK_BUILD/build-tools.txt $RECAULK_BUILD/work/x86_64/forward/symbols.txt
 set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] && [ "$(uname -r | cut -d. -f1)" = 13 ] \
@@ -11,8 +15,9 @@ cd "$(dirname "$0")/.."
 [ -x /usr/bin/clang ] && /usr/bin/clang --version > /dev/null 2>&1 \
   || { echo "SKIP: no command-line tools (/usr/bin/clang)"; exit 77; }
 git --version > /dev/null 2>&1 || { echo "SKIP: no git that runs"; exit 77; }
+. build/lib.sh
+. tests/helpers/plain-clone.sh
 if [ -z "${RECAULK_BUILD:-}" ]; then
-  . build/lib.sh
   RECAULK_BUILD="$(recaulk_build_dir)"
 fi
 S="$RECAULK_BUILD/stage/usr/local/mavergreen/recaulk"
@@ -21,18 +26,15 @@ S="$(cd "$S" && pwd -P)"
 RW="$(cd "$RECAULK_BUILD/work" && pwd -P)"
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
+# spec: tests/fixtures/plain-make-spaced.fixture.sh header -- the plain build: the system's tools and make's
+#       defaults, nothing else, its OUT and WORK the clone's out/ and obj/
+fx="$(plain_make_fixture)" \
+  || { echo "FAIL: make failed in a plain clone (fixture plain-make-spaced; its log is named above)"; exit 1; }
+C="$fx/plain build/re caulk"
+P="$C/out"
 D="$(mktemp -d "${TMPDIR:-/tmp}/plain build parity.XXXXXX")"
 D="$(cd "$D" && pwd -P)"
 trap 'rm -rf "${D:?}"' EXIT
-C="$D/re caulk"
-. tests/helpers/plain-clone.sh
-plain_clone "$C" "$D/uncommitted.diff" || exit 1
-mkdir "$D/tmp"
-# spec: build/build-tree.sh header -- the plain build: the system's tools and make's defaults, nothing else
-(cd "$C" && env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$D/tmp/" \
-  /usr/bin/make OUT="$D/out" WORK="$D/obj") > "$D/make.log" 2>&1 \
-  || { tail -30 "$D/make.log"; echo "FAIL: make failed in $C"; exit 1; }
-P="$D/out"
 
 # spec: README.md "Building from a clone" -- same LABEL FILE-A FILE-B prints each difference of two sorted sets, as
 #       "only in the plain build" or "only in the release build"
@@ -73,7 +75,7 @@ member_exports() {
 }
 
 # spec: build/build-tree.sh -- the forwarded set, which names the trampolines libRecaulkSystem.dylib carries
-cp "$D/obj/x86_64/forward/symbols.txt" "$D/plain.forward" 2> /dev/null || bad "make left no WORK/x86_64/forward/symbols.txt"
+cp "$C/obj/x86_64/forward/symbols.txt" "$D/plain.forward" 2> /dev/null || bad "make left no WORK/x86_64/forward/symbols.txt"
 cp "$RW/x86_64/forward/symbols.txt" "$D/release.forward" 2> /dev/null || bad "the release build left no work/x86_64/forward/symbols.txt"
 touch "$D/plain.forward" "$D/release.forward"
 (cd "$P/lib" && find . -type f) | LC_ALL=C sort > "$D/plain.files"

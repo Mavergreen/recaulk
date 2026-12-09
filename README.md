@@ -1324,6 +1324,9 @@ metadata, `build-tools.txt` and the Objective-C source receipt. The kexts, the u
 apart from it, by the release alone. On 10.9, `tests/plain-build-parity.sh` builds a clone with `make` and holds
 it to the release's stage: the same archive members, the same exported symbols per member and per dylib, the same
 symbol lists, notices and forwarded set, and the same Objective-C manifest but for the fields that name the build.
+That clone and its `make` are the `plain-make-spaced` fixture (`tests/fixtures/plain-make-spaced.fixture.sh`),
+built once per key of its inputs and 10.9's command-line tools, which `tests/plain-build.sh` reads too: the fixture
+records what `make` left outside the clone and in its `TMPDIR`, and the tests judge it.
 
 10.9's clang ignores `#pragma STDC FENV_ACCESS` (it warns that it does), which `fma`, `fmal` and the exact
 libm helpers (`libm_exact.c`) rely on to keep the rounding mode and the exception flags. Built with it, they

@@ -3,7 +3,11 @@
 # spec: build/build-tree.sh header -- `make`, with no variables, in a clone whose path holds a space, builds the
 #       library tree with 10.9's own clang, SDK and command-line tools and nothing installed, writes nothing outside
 #       the clone, and its librecaulk.a passes tests/libm-fixes-test.sh (fma, fmal, truncl and their exceptions)
-#       built with that clang
+#       built with that clang. The clone and its make are the plain-make-spaced fixture, which
+#       tests/plain-build-parity.sh reads too.
+# inputs: src/** build/** sdk-metadata/** vendor/** components/** INGREDIENTS.md Makefile tests/helpers/**
+# inputs: tests/plain-build.sh tests/fixtures/plain-make-spaced.fixture.sh tests/libm-fixes-test.sh tests/c/libm_fixes.c
+# inputs: tests/c/libm_cases.h tests/c/gen_libm_cases.py
 set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] && [ "$(uname -r | cut -d. -f1)" = 13 ] \
@@ -11,20 +15,20 @@ cd "$(dirname "$0")/.."
 [ -x /usr/bin/clang ] && /usr/bin/clang --version > /dev/null 2>&1 \
   || { echo "SKIP: no command-line tools (/usr/bin/clang)"; exit 77; }
 git --version > /dev/null 2>&1 || { echo "SKIP: no git that runs"; exit 77; }
+. build/lib.sh
+. tests/helpers/plain-clone.sh
+fx="$(plain_make_fixture)" \
+  || { echo "FAIL: make failed in a plain clone (fixture plain-make-spaced; its log is named above)"; exit 1; }
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
-D="$(mktemp -d "${TMPDIR:-/tmp}/plain build.XXXXXX")"
-D="$(cd "$D" && pwd -P)"
-trap 'rm -rf "${D:?}"' EXIT
-C="$D/re caulk"
-. tests/helpers/plain-clone.sh
-plain_clone "$C" "$D/uncommitted.diff" || exit 1
-mkdir "$D/tmp"
-# spec: build/build-tree.sh header -- nothing but the system's tools: the environment is emptied, PATH is the
-#       system's alone, and TMPDIR is an empty directory checked afterwards
-plain() { (cd "$C" && env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$D/tmp/" "$@"); }
-plain /usr/bin/make > "$D/make.log" 2>&1 || { tail -30 "$D/make.log"; echo "FAIL: make failed in $C"; exit 1; }
+C="$fx/plain build/re caulk"
 O="$C/out"
+# spec: build/build-tree.sh header -- make wrote nothing outside the clone and left its TMPDIR empty, as the fixture
+#       recorded them
+[ -f "$fx/outside-writes.txt" ] && [ -f "$fx/tmpdir-listing.txt" ] \
+  || bad "the fixture recorded no outside-writes.txt or tmpdir-listing.txt"
+left="$(tr '\n' ' ' < "$fx/outside-writes.txt")" || :
+[ -z "$left" ] || bad "make wrote outside the clone: $left"
 for f in lib/librecaulk.a lib/librecaulk-objc.a lib/libRecaulkSystem.dylib lib/stand-in/libRecaulkAppKit.dylib \
     include/recaulk/sys/cdefs.h share/recaulk/unexported-symbols.txt; do
   [ -f "$O/$f" ] || bad "make left no out/$f"
@@ -37,11 +41,19 @@ got="$(otool -L "$O/lib/libRecaulkSystem.dylib" | sed -n 2p | awk '{ print $1 }'
 #       symbols with the archive's path, which here holds two spaces, enough to pass for a symbol line
 odd="$(grep -E '[(/:]' "$O/share/recaulk/unexported-symbols.txt" | head -3 | tr '\n' ' ')" || :
 [ -z "$odd" ] || bad "out/share/recaulk/unexported-symbols.txt lists nm's member headers: $odd"
-left="$(ls -A "$D/tmp")"
+left="$(tr '\n' ' ' < "$fx/tmpdir-listing.txt")" || :
 [ -z "$left" ] || bad "make wrote to TMPDIR: $left"
-# spec: tests/libm-fixes-test.sh -- its programs, built against out/ with the tools make test hands a test (the
-#       Makefile's defaults, which tests/makefile-inputs.sh holds it to), into the clone's obj/
-plain RECAULK_TREE="$O" RECAULK_WORK="$C/obj" CC=clang CXX=clang++ AR=ar NM=nm LIPO=lipo \
+D="$(mktemp -d "${TMPDIR:-/tmp}/plain build.XXXXXX")"
+D="$(cd "$D" && pwd -P)"
+trap 'rm -rf "${D:?}"' EXIT
+mkdir "$D/tmp" "$D/obj"
+# spec: build/build-tree.sh header -- nothing but the system's tools: the environment is emptied, PATH is the
+#       system's alone, and TMPDIR is an empty directory checked afterwards
+plain() { env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$D/tmp/" "$@"; }
+# spec: tests/libm-fixes-test.sh -- its programs, built against the fixture's out/ with the tools make test hands a
+#       test (the Makefile's defaults, which tests/makefile-inputs.sh holds it to), into this test's own WORK, since a
+#       published fixture is read-only
+plain RECAULK_TREE="$O" RECAULK_WORK="$D/obj" CC=clang CXX=clang++ AR=ar NM=nm LIPO=lipo \
   TARGET_FLAGS=-mmacosx-version-min=10.9 MAKE=/usr/bin/make sh tests/libm-fixes-test.sh > "$D/libm.log" 2>&1 \
   || { cat "$D/libm.log"; bad "tests/libm-fixes-test.sh failed against the plain build"; }
 grep -q '^libm-fixes OK$' "$D/libm.log" || bad "tests/libm-fixes-test.sh did not run to its end: $(cat "$D/libm.log")"
