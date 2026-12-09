@@ -181,20 +181,21 @@ int main(void) {
     posix_spawn_file_actions_destroy(&fa);
     parent_unmoved();
 
-    /* An object that libSystem moves while growing keeps its chdir actions. */
+    /* An object that libSystem moves while growing keeps its chdir actions.
+       Whether a given growth moves it is malloc's choice (it may grow in place
+       when the next block is free), so grow until it has moved away from where
+       the chdir action was recorded: crossing malloc's size classes forces a move
+       well before the bound. */
     {
         void *first;
-        int i, moved_object = 0;
+        int i;
         actions(&fa);
         CHECK(posix_spawn_file_actions_addchdir_np(&fa, sub) == 0);
         first = fa;
-        for (i = 0; i < 64; i++) {
-            void *before = fa;
+        for (i = 0; i < 4096 && fa == first; i++)
             CHECK(posix_spawn_file_actions_addinherit_np(&fa, 2) == 0);
-            if (fa != before) moved_object = 1;
-        }
         stdio(&fa);
-        CHECK(moved_object && fa != first);
+        CHECK(fa != first);
         CHECK(pwd_in(&fa, out) == 0 && strcmp(out, sub) == 0);
         posix_spawn_file_actions_destroy(&fa);
     }
