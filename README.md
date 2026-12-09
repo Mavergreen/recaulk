@@ -1339,7 +1339,12 @@ case and passes today. The release's clang22 honours the pragma.
 `build/fetch-clang22.sh`) on Linux, a modern Mac or 10.9 alike, and `sh build/test.sh` runs its tests:
 shipyard's `run-repo-tests.sh`, with any arguments you give it, and with `RECAULK_BUILD` naming this
 checkout's build directory when you have not set it. A test whose `# inputs:` names `$RECAULK_BUILD/...`
-then keys on the build it reads.
+then keys on the build it reads. `build/test.sh` is the entry point that can reuse a test's earlier pass
+(`CACHED`): a key covers a test's inputs, not the variables it reads, so every test with `# inputs:` also names
+`$RECAULK_PASS_CLEAN/test.sh`, which `build/test.sh` exports only when you have set no variable a test, the
+build or shipyard may read beyond those any shell, CI runner or `run-repo-tests.sh` sets. Otherwise it prints
+`build/test: not reusing passes: <VAR> is set` for each and runs every test. A direct call of
+`run-repo-tests.sh` never reuses Recaulk's passes.
 
 The build directory, unless `RECAULK_BUILD` names another, is `$TMPDIR/mm-build/<checkout's name>`.
 With `RECAULK_BUILD` unset, `build-lib.sh` first looks in shipyard's fixture cache for a `release-build`

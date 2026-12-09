@@ -5,6 +5,7 @@
 #       in a copy of the tree with no .git (honesty mode stages a fixture's declared inputs that way), it copies the
 #       tree whole and DIFF is empty; with no .git and no honesty mode it fails
 # inputs: tests/plain-clone.sh tests/helpers/plain-clone.sh
+# inputs: $RECAULK_PASS_CLEAN/test.sh
 set -eu
 cd "$(dirname "$0")/.."
 . tests/helpers/plain-clone.sh

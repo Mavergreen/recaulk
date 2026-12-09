@@ -357,7 +357,7 @@ Nonprompting status or full execution (reports must be new and outside CONTEXT):
 sh tests/objc-workspace-reference.sh --preflight-context CONTEXT --report NEW_DIR
 sh tests/objc-workspace-reference.sh --context CONTEXT --report NEW_DIR
 RECAULK_WORKSPACE_CONTEXT=CONTEXT sh tests/objc-workspace-reference.sh --report NEW_DIR
-RECAULK_WORKSPACE_CONTEXT=CONTEXT MAVERICKS_TEST_JOBS=4 sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh"
+RECAULK_WORKSPACE_CONTEXT=CONTEXT MAVERICKS_TEST_JOBS=4 sh build/test.sh
 ```
 
 The environment variable selects the app-hosted path for the auto-discovered

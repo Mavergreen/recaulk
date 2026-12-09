@@ -7,6 +7,7 @@
 #       active. Nothing built here is executed.
 # inputs: tests/objc-provider-groups.sh tests/helpers/built.sh tests/c/objc_group_consumer.m build/** components/**
 # inputs: $RECAULK_BUILD/stage/** $RECAULK_BUILD/build-tools.txt $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
+# inputs: $RECAULK_PASS_CLEAN/test.sh
 set -eu
 cd "$(dirname "$0")/.."
 RECAULK_TEST_PHASE=build

@@ -5,6 +5,7 @@
 #       and its stage is the same bytes. The two builds are the release-spaced and release-build fixtures.
 # inputs: src/** build/** sdk-metadata/** vendor/** components/** INGREDIENTS.md Makefile
 # inputs: tests/spaced-paths.sh tests/fixtures/release-build.fixture.sh tests/fixtures/release-spaced.fixture.sh $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
+# inputs: $RECAULK_PASS_CLEAN/test.sh
 set -eu
 LC_ALL=C
 export LC_ALL

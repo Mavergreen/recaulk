@@ -6,6 +6,7 @@
 #       the fixture builds in a clean environment; build/test.sh hands the suite RECAULK_BUILD
 # inputs: src/** build/** sdk-metadata/** vendor/** components/** INGREDIENTS.md Makefile
 # inputs: tests/release-build-seed.sh tests/fixtures/release-build.fixture.sh $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
+# inputs: $RECAULK_PASS_CLEAN/test.sh
 set -eu
 LC_ALL=C
 export LC_ALL

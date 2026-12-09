@@ -4,6 +4,7 @@
 # inputs: src/backfills/aligned_alloc.c src/backfills/security.c src/backfills/security_signature.c
 # inputs: $RECAULK_BUILD/stage/** $RECAULK_BUILD/build-tools.txt $RECAULK_BUILD/work/x86_64/mp-headers/**
 # inputs: $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
+# inputs: $RECAULK_PASS_CLEAN/test.sh
 set -eu
 cd "$(dirname "$0")/.."
 . tests/helpers/built.sh

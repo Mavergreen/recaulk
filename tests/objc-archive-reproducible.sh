@@ -4,6 +4,7 @@
 #       tables and the compilation directory name sources by the relative labels source-inputs.txt (and so the
 #       receipt) records, never by the absolute path a build happened to use.
 # inputs: tests/objc-archive-reproducible.sh src/** build/** components/** $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
+# inputs: $RECAULK_PASS_CLEAN/test.sh
 set -eu
 umask 077
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)

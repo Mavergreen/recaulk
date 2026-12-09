@@ -26,7 +26,8 @@ recaulk_shipyard_components() {
 #       cmake's $ENV{NAME}, or python's environ and getenv; then those the compiler, linker, make, the dynamic loader,
 #       the shells, grep, tar, perl and python read on their own. One grep: a name in a comment or a local variable is
 #       matched too, which only seeds less. Returns 1, printing nothing, when there are no components or the grep
-#       fails (exit 2: a tree it could not read), so a list it could not make never lets a seed through.
+#       fails (exit 2: a tree it could not read), so a list it could not make never lets a seed through. Each DIR
+#       argument, relative to the checkout, is scanned too (build/test.sh adds tests).
 recaulk_build_vars() {
   _rbv_c="$(recaulk_shipyard_components)" || return 1
   _rbv_s="$(cd "$SHIPYARD_SCRIPTS" && pwd)" || return 1
@@ -35,9 +36,9 @@ recaulk_build_vars() {
       -e '\$\{?[A-Za-z_][A-Za-z0-9_]*' -e '\$\([A-Za-z_][A-Za-z0-9_]*\)' -e 'ENV\{[A-Za-z_][A-Za-z0-9_]*' \
       -e "environ(\.get\(|\[)[\"'][A-Za-z_][A-Za-z0-9_]*" -e "getenv\([\"'][A-Za-z_][A-Za-z0-9_]*" \
       -e 'ifn?def[[:space:]]+[A-Za-z_][A-Za-z0-9_]*' \
-      build Makefile vendor "$_rbv_s" "$_rbv_c")" || _rbv_rc=$?
+      build Makefile vendor "$_rbv_s" "$_rbv_c" "$@")" || _rbv_rc=$?
   if [ "$_rbv_rc" -gt 1 ]; then
-    echo "recaulk_build_vars: grep exited $_rbv_rc reading build/, Makefile, vendor/ or shipyard" >&2
+    echo "recaulk_build_vars: grep exited $_rbv_rc reading build/, Makefile, vendor/, shipyard${1:+ or $*}" >&2
     return 1
   fi
   # spec: tests/release-build-seed.sh "build-vars-listed" -- make's $(NAME) ends in ")", which goes first, so the
@@ -67,6 +68,8 @@ recaulk_build_vars() {
 #           checkout, and RECAULK_BUILD set and not empty never seeds
 #         SHIPYARD_TEST_DEPTH, MAVERICKS_TEST_JOBS: which tests run-repo-tests.sh runs, and how many at once
 #         CI, GITHUB_*, RUNNER_*: the CI runner's account of the run (CI set and not empty turns fixture_lookup off)
+#         RECAULK_PASS_CLEAN: build/test.sh's own say on reusing test passes, which it sets or unsets itself whatever
+#           its caller had, and which no build reads
 #       Every other name recaulk_build_vars prints stops a seed. LANG and LC_* are not here: no build script reads
 #       them by name today, and one that starts to stops seeding, as a locale may change what a build sorts.
 recaulk_seed_ignored() {
@@ -74,7 +77,7 @@ recaulk_seed_ignored() {
     PATH|HOME|XDG_CACHE_HOME|SHIPYARD_CACHE_ROOT|SHIPYARD_REPO_NAME|SHIPYARD_FIXTURE_WAIT|TMPDIR) return 0 ;;
     PWD|OLDPWD|SHLVL|_|SHELL|TERM|USER|LOGNAME) return 0 ;;
     SHIPYARD|SHIPYARD_SCRIPTS|SHIPYARD_COMPONENTS|INPUT_KEY_LIB|MAVERICKS_ROOT|MAVERICKS_BUILD_ROOT|RECAULK_BUILD) return 0 ;;
-    SHIPYARD_TEST_DEPTH|MAVERICKS_TEST_JOBS|CI|GITHUB_*|RUNNER_*) return 0 ;;
+    SHIPYARD_TEST_DEPTH|MAVERICKS_TEST_JOBS|CI|GITHUB_*|RUNNER_*|RECAULK_PASS_CLEAN) return 0 ;;
   esac
   return 1
 }
