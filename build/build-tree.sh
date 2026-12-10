@@ -255,6 +255,14 @@ mp_members "$mp1" "$F/mp"
 M="$W/maps"
 rm -rf "${M:?}"
 sh "$SELF/rename-maps.sh" "$F/symbols.txt" "$M" "$F/mp"/mp-*.o "$W/backfills"/recaulk-*.o
+# spec: .superpowers/specs/2026-12-09-dlsym-backfills-design.md section 2 "Recaulk's own lookups bypass the fallback" --
+#       in librecaulk.a every member that calls dlsym calls ___recaulk_system_dlsym instead, so the dlsym override never
+#       answers Recaulk's own RTLD_NEXT lookups; read from pass 1's objects, added to the static maps only, so
+#       libRecaulkSystem.dylib is built as before
+for o in "$F/mp"/mp-*.o "$W/backfills"/recaulk-*.o; do
+  "$NM" -u "$o" | grep -qxF _dlsym || continue
+  echo "_dlsym ___recaulk_system_dlsym" >> "$M/static/$(basename "$o" .o).map"
+done
 for v in dylib static; do
   # platform: MacPorts' Makefile names its objects <member>.o, so its maps drop the mp- prefix
   mkdir -p "$M/mp-$v"
@@ -276,6 +284,11 @@ for v in dylib static; do
   done
 done
 sh "$SELF/gen-trampolines.sh" "$F/symbols.txt" "$F"
+# spec: src/dlsym/system_dlsym_default.c -- the weak ___recaulk_system_dlsym, librecaulk.a's only member left calling
+#       _dlsym, so it is compiled with no map
+rm -rf "${W:?}/dlsym"
+mkdir -p "$W/dlsym"
+own_cc "$ROOT/src/dlsym/system_dlsym_default.c" "$W/dlsym/recaulk-system_dlsym_default.o" ""
 # spec: tests/parity.sh -- libRecaulkSystem.dylib keeps exporting MacPorts' private names, as libSystemWrapper.dylib does
 recaulk_archive "$W/librecaulk-dylib.a" "$F/mp-dylib"/mp-*.o "$F/bf-dylib"/recaulk-*.o "$F"/fwd-*.o
 # spec: build/image-local-backfills.txt -- in librecaulk.a those back-fills' trampolines are hidden, as the fixes they
@@ -283,7 +296,17 @@ recaulk_archive "$W/librecaulk-dylib.a" "$F/mp-dylib"/mp-*.o "$F/bf-dylib"/recau
 grep -v '^#' "$SELF/image-local-backfills.txt" | awk 'NF { print $1 }' > "$W/image-local-backfills"
 rm -rf "$F/static"
 mkdir -p "$F/static"
-cp "$F/fwd-resolve.o" "$F/static/"
+# spec: src/dlsym/system_dlsym_default.c -- librecaulk.a's trampolines resolve through ___recaulk_system_dlsym, so its
+#       fwd-resolve.o is build/gen-trampolines.sh's compile of resolve.c, renamed; the dylib keeps gen-trampolines.sh's
+rm -rf "${M:?}/fwd-static"
+mkdir -p "$M/fwd-static"
+echo "_dlsym ___recaulk_system_dlsym" > "$M/fwd-static/fwd-resolve.map"
+static_resolve_cc() {
+  set -- -Os -fPIC -Wall -c "$ROOT/src/forward/resolve.c" -o "$F/static/fwd-resolve.o"
+  [ -z "$SDK" ] || set -- -isysroot "$SDK" "$@"
+  RECAULK_RENAME_MAPS="$M/fwd-static" sh "$SELF/cc-rename.sh" "$CC" $TARGET_FLAGS "$@"
+}
+static_resolve_cc
 i=0
 while IFS= read -r sym; do
   [ -n "$sym" ] || continue
@@ -302,7 +325,8 @@ while IFS= read -r sym; do
   grep -qxF -- "$sym" "$F/symbols.txt" \
     || { echo "build-tree: build/image-local-backfills.txt lists $sym, which the forwarding layer does not carry" >&2; exit 1; }
 done < "$W/image-local-backfills"
-recaulk_archive "$T/lib/librecaulk.a" "$F/mp-static"/mp-*.o "$F/bf-static"/recaulk-*.o "$F/static"/fwd-*.o
+recaulk_archive "$T/lib/librecaulk.a" "$F/mp-static"/mp-*.o "$F/bf-static"/recaulk-*.o "$F/static"/fwd-*.o \
+  "$W/dlsym/recaulk-system_dlsym_default.o"
 recaulk_hide_internal "$T/lib/librecaulk.a"
 
 . "$SELF/duplicates.sh"

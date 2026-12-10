@@ -17,7 +17,9 @@ if compiling; then
   # platform: nm names the archive in what it prints, and a path holding a space would split its fields, so it reads
   #           the archive from the archive's own directory
   (cd "$T/lib" && "$NM" -A librecaulk.a) > "$D/archive.nm" || { echo "FAIL: nm -A could not read librecaulk.a"; exit 1; }
-  want="___recaulk_resolve"
+  # spec: src/dlsym/system_dlsym_default.c -- fwd-resolve.o looks up through ___recaulk_system_dlsym, which the
+  #       default member defines
+  want="___recaulk_resolve ___recaulk_system_dlsym"
   for n in $names; do want="$want _$n ___recaulk_impl_$n"; done
   mkdir "$D/members"
   for s in $want; do

@@ -21,6 +21,7 @@ tests/dispatch-block-wait-test.sh
 tests/dispatch-inactive-imports.sh
 tests/dispatch-modern-test.sh
 tests/dlsym-backfills-list.sh
+tests/dlsym-internal-rename.sh
 tests/dylib-absolute-load.sh
 tests/empty-collections-test.sh
 tests/fdopendir-permissions-test.sh
