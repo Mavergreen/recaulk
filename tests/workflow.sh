@@ -5,6 +5,14 @@ cd "$(dirname "$0")/.."
 w=.github/workflows/release.yml
 grep -Eq 'uses: Mavergreen/shipyard/\.github/actions/install@v1' "$w" \
   || { echo "install action not pinned to @v1"; exit 1; }
+# spec: shipyard SKILL.md "shipyard: consume its facilities" -- one shipyard per run: version-check publishes the
+#       version its install got; every later install takes it, so v1 moving between jobs can't split a run
+grep -q 'shipyard_version: \${{ steps.shipyard.outputs.version }}' "$w" \
+  || { echo "version-check must publish its shipyard version"; exit 1; }
+n_inst="$(grep -c 'uses: Mavergreen/shipyard/\.github/actions/install@v1' "$w")"
+n_pin="$(grep -cE '^          version: \$\{\{ needs\.(version-check|build)\.outputs\.shipyard_version \}\}$' "$w")"
+[ "$n_pin" -eq $((n_inst - 1)) ] \
+  || { echo "every shipyard install after version-check's must take its version ($n_pin of $((n_inst - 1)))"; exit 1; }
 grep -q 'cmake --install' "$w" && { echo "must NOT hand-install shipyard in CI"; exit 1; }
 grep -q 'submodule' "$w" && { echo "must NOT submodule shipyard"; exit 1; }
 grep -q 'build/version.sh' "$w" && { echo "the version is derived in the workflow, not by build/version.sh"; exit 1; }

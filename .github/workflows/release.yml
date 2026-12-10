@@ -37,6 +37,7 @@ jobs:
       ver: ${{ steps.ver.outputs.ver }}
       publish: ${{ steps.ver.outputs.publish }}
       mode: ${{ steps.ver.outputs.mode }}
+      shipyard_version: ${{ steps.shipyard.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,6 +45,7 @@ jobs:
           persist-credentials: false
 
       - name: Install mavericks-shipyard
+        id: shipyard
         uses: Mavergreen/shipyard/.github/actions/install@v1
 
       - name: Version (YYYYMMDD.N) + publish decision
@@ -72,6 +74,7 @@ jobs:
     outputs:
       ver: ${{ steps.ver.outputs.ver }}
       publish: ${{ steps.ver.outputs.publish }}
+      shipyard_version: ${{ needs.version-check.outputs.shipyard_version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -80,6 +83,8 @@ jobs:
 
       - name: Install mavericks-shipyard
         uses: Mavergreen/shipyard/.github/actions/install@v1
+        with:
+          version: ${{ needs.version-check.outputs.shipyard_version }}
 
       - name: The pkg test reads its payload with cpio
         run: command -v cpio || { sudo apt-get update -qq && sudo apt-get install -y -qq cpio; }
@@ -291,6 +296,8 @@ jobs:
           persist-credentials: false
       - name: Install mavericks-shipyard
         uses: Mavergreen/shipyard/.github/actions/install@v1
+        with:
+          version: ${{ needs.build.outputs.shipyard_version }}
       - uses: actions/download-artifact@v8
         with:
           name: recaulk-tests
@@ -378,6 +385,8 @@ jobs:
           persist-credentials: false
       - name: Install mavericks-shipyard
         uses: Mavergreen/shipyard/.github/actions/install@v1
+        with:
+          version: ${{ needs.build.outputs.shipyard_version }}
       - uses: actions/download-artifact@v8
         with:
           name: recaulk-tests
@@ -437,6 +446,8 @@ jobs:
           persist-credentials: false
       - name: Install mavericks-shipyard
         uses: Mavergreen/shipyard/.github/actions/install@v1
+        with:
+          version: ${{ needs.build.outputs.shipyard_version }}
       - uses: actions/download-artifact@v8
         with:
           name: recaulk
