@@ -20,7 +20,7 @@ SELF="$(cd "$(dirname "$0")" && pwd)"
 D="$(mktemp -d "${TMPDIR:-/tmp}/dlsym-backfills.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 
-# the set: NAME HEADER entries, not C++, not image-local, not a name 10.9's system exports
+# spec: build/dlsym-backfills.sh header -- the set: NAME HEADER entries, not C++, not image-local, not a name 10.9's system exports
 awk '$0 !~ /^[ \t]*#/ && NF >= 2 && $2 != "-" && $3 != "c++" { print $1 }' "$decl" | LC_ALL=C sort -u > "$D/declared"
 awk '$0 !~ /^[ \t]*#/ && NF { s = $1; sub(/^_/, "", s); print s }' "$imgl" > "$D/excluded"
 awk '$0 !~ /^[ \t]*#/ && NF >= 2 { s = $2; sub(/^_/, "", s); print s }' "$sysov" >> "$D/excluded"
@@ -34,9 +34,10 @@ LC_ALL=C sort -u "$D/excluded" | LC_ALL=C comm -23 "$D/declared" - > "$D/set"
 (cd "$(dirname "$archive")" && "$NM" -gU -m -A "$(basename "$archive")") \
   | awk '$NF !~ /\.eh$/ && $NF ~ /^_/ { m = $1; sub(/^.*\.a:/, "", m); sub(/:$/, "", m); s = $NF; sub(/^_/, "", s)
            if (s ~ /^__recaulk_impl_/) { sub(/^__recaulk_impl_/, "", s); print s, 0, m, "impl"; next }
+           if ($0 ~ /private external/) next
            print s, (m ~ /^fwd-/ ? 2 : 1), m, "pub" }' \
   | LC_ALL=C sort -k1,1 -k2,2n -k3,3 > "$D/defined"
-# a name is defined when its public _NAME is; its owner is the best ranked member
+# spec: build/dlsym-backfills.sh header -- a name is defined when its public (not private external) _NAME is; its owner is the best ranked member
 awk '$4 == "pub" { print $1 }' "$D/defined" | LC_ALL=C sort -u > "$D/public"
 awk 'FILENAME == ARGV[1] { p[$1] = 1; next } ($1 in p) && !seen[$1]++ { print $1, $3 }' "$D/public" "$D/defined" > "$D/defined1"
 
@@ -47,7 +48,14 @@ if [ -n "$missing" ]; then
   exit 1
 fi
 
-# each owning member's group
+# spec: README.md "How to use" -- a trampoline holds no code: an fwd-* owner means the ___recaulk_impl_ lookup found nothing
+fwdowned="$(awk '$2 ~ /^fwd-/ { print $1 " (" $2 ")" }' "$D/owner" | tr '\n' ' ')"
+if [ -n "$fwdowned" ]; then
+  echo "dlsym-backfills: owned only by a forwarding member, with no ___recaulk_impl_ definition: $fwdowned" >&2
+  exit 1
+fi
+
+# spec: build/dlsym-backfills.sh header -- each owning member's group
 awk '{ print $2 }' "$D/owner" | LC_ALL=C sort -u > "$D/members"
 : > "$D/groups"
 mkdir "$D/obj"
@@ -56,13 +64,13 @@ while read -r m; do
   if [ "${m#recaulk-}" != "$m" ] && [ -f "$lodir/$base.h" ]; then
     opts="$(sed -n 's/.*-framework[^,]*, [^A-Za-z]*\([A-Za-z]*\).*/-framework \1/p' "$lodir/$base.h")"
   elif [ -n "$map" ]; then
-    (cd "$D/obj" && "$AR" -x "$(cd "$(dirname "$archive")" && pwd)/$(basename "$archive")" "$m")
+    (cd "$D/obj" && "$AR" -x "$(cd "$(dirname "$archive")" && pwd)/$(basename "$archive")" "$m") || exit 1
     opts="$(sh "$SELF/member-link-options.sh" options "$map" "$D/obj/$m")"
   else
     opts=
   fi
   g=system
-  # lowest precedence first, so the last match is the group
+  # spec: build/dlsym-backfills.sh header -- lowest precedence first, so the last match is the group
   for fw in CoreFoundation CoreGraphics CoreServices Security; do
     ! printf '%s\n' "$opts" | grep -qx -e "-framework $fw" || g="$fw"
   done

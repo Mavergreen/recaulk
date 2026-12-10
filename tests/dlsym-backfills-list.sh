@@ -27,7 +27,7 @@ plain stdlib.h
 X
 printf '# comment\n_loc a reason\n' > "$D/imgl"
 printf '# comment\nrecaulk-sys.o _sys\n' > "$D/sysov"
-# a fake nm: the archive's defined globals, in nm -m -A form
+# platform: a fake nm prints the archive's defined globals in nm -m -A form, so the cases run on any host
 cat > "$D/nm" <<'X'
 #!/bin/sh
 cat "$FAKE_NM_OUT"
@@ -59,7 +59,7 @@ has "corefoundation cfonly" || bad "group-precedence: a CoreFoundation-only memb
 has "system plain" || bad "group-precedence: a member with no link options is not system"
 LC_ALL=C sort "$D/out" | cmp -s - "$D/out" || bad "the list is not sorted"
 
-# undefined-fails: a set name the archive does not define
+# spec: build/dlsym-backfills.sh -- case undefined-fails, a set name the archive does not define
 grep -v 'external _plain$' "$D/nm.out" > "$D/nm.out2"
 if NM="$D/nm" FAKE_NM_OUT="$D/nm.out2" sh "$G" "$D/decl" "$D/imgl" "$D/sysov" "$D/lo" "$D/lib/librecaulk.a" > /dev/null 2> "$D/err2"; then
   bad "undefined-fails: the generator passed with plain undefined"
@@ -67,7 +67,25 @@ else
   grep -qw plain "$D/err2" || bad "undefined-fails: the failure does not name plain: $(cat "$D/err2")"
 fi
 
-# real-list: needs a build
+# spec: build/dlsym-backfills.sh -- case private-only-fails, a name defined only private external is not defined
+{ cat "$D/nm.out"; printf 'librecaulk.a:recaulk-hid.o: 0000000000000000 (__TEXT,__text) private external _hid\n'; } > "$D/nm.out3"
+printf 'hid string.h\n' | cat "$D/decl" - > "$D/decl3"
+if NM="$D/nm" FAKE_NM_OUT="$D/nm.out3" sh "$G" "$D/decl3" "$D/imgl" "$D/sysov" "$D/lo" "$D/lib/librecaulk.a" > /dev/null 2> "$D/err3"; then
+  bad "private-only-fails: the generator passed with hid private external"
+else
+  grep -qw hid "$D/err3" || bad "private-only-fails: the failure does not name hid: $(cat "$D/err3")"
+fi
+
+# spec: build/dlsym-backfills.sh -- case fwd-owner-fails, a name only a forwarding member defines
+{ cat "$D/nm.out"; printf 'librecaulk.a:fwd-1.o: 0000000000000000 (__TEXT,__text) external _fwdonly\n'; } > "$D/nm.out4"
+printf 'fwdonly string.h\n' | cat "$D/decl" - > "$D/decl4"
+if NM="$D/nm" FAKE_NM_OUT="$D/nm.out4" sh "$G" "$D/decl4" "$D/imgl" "$D/sysov" "$D/lo" "$D/lib/librecaulk.a" > /dev/null 2> "$D/err4"; then
+  bad "fwd-owner-fails: the generator passed with fwdonly owned by fwd-1.o"
+else
+  grep -qw fwdonly "$D/err4" || bad "fwd-owner-fails: the failure does not name fwdonly: $(cat "$D/err4")"
+fi
+
+# spec: build/dlsym-backfills.sh -- case real-list, needs a build
 rc=0
 ( . tests/helpers/built.sh
   [ "$RECAULK_TEST_PHASE" != run ] || exit 77
@@ -75,6 +93,8 @@ rc=0
   [ -f "$L" ] || { echo "FAIL: real-list: the build has no $L"; exit 1; }
   r=0
   grep -qxF "security SecTrustEvaluateWithError" "$L" || { echo "FAIL: real-list: no security SecTrustEvaluateWithError"; r=1; }
+  # spec: build/dlsym-backfills.sh -- clonefile's code is in mp-clonefile.o (MacPorts'), so its group comes from the ar -x path; it needs no framework
+  grep -qxF "system clonefile" "$L" || { echo "FAIL: real-list: no system clonefile (an mp-* owner)"; r=1; }
   for n in posix_spawn_file_actions_addchdir_np __chk_fail; do
     ! awk -v n="$n" '$0 !~ /^#/ && $2 == n { f = 1 } END { exit !f }' "$L" || { echo "FAIL: real-list: $n is in the list"; r=1; }
   done
