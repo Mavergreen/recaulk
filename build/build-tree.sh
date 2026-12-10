@@ -349,6 +349,11 @@ sdk_exports "$SDK" > "$W/sdk-exports.txt"
     | awk '$NF !~ /\.eh$/ { m = $1; sub(/^.*\.a:/, "", m); sub(/:$/, "", m); print m, $NF }' \
     | while read -r m s; do grep -qxF -- "$s" "$W/sdk-exports.txt" && echo "$m $s"; done | LC_ALL=C sort -u
 } > "$T/share/recaulk/system-overrides.txt"
+# spec: .superpowers/specs/2026-12-09-dlsym-backfills-design.md section 3 -- the names dlsym answers, by the framework
+#       group of the member that defines each, for the dlsym override's opt-in groups
+NM="$NM" AR="$AR" sh "$SELF/dlsym-backfills.sh" "$SELF/declarations.txt" "$SELF/image-local-backfills.txt" \
+  "$T/share/recaulk/system-overrides.txt" "$W/link-options" "$T/lib/librecaulk.a" "$W/link-options.map" \
+  > "$T/share/recaulk/dlsym-backfills.txt"
 {
   printf '# artifact\tmember\tlicence\tcovered-files\tcopyright\tsource-urls\tnotice\n'
   for a in librecaulk.a libRecaulkSystem.dylib; do
