@@ -15,7 +15,7 @@ fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 d="$(mktemp -d "${TMPDIR:-/tmp}/pre-release-check-test.XXXXXX")"
 trap 'rm -rf "${d:?}"' EXIT
-names="plain-build plain-build-parity recaulk-config system-linker objc-workspace-reference-root"
+names="plain-build plain-build-parity recaulk-config system-linker dlsym-link-ld64 objc-workspace-reference-root"
 
 # spec: tests/pre-release-check-test.sh header -- stubs NAME=CODE...: a tests directory whose tests record the two variables they get and exit with CODE
 stubs() {
@@ -45,7 +45,7 @@ run() {
 stubs
 run
 [ "$rc" = 0 ] || { bad "all exit 0 but the check exited $rc"; cat "$d/out"; }
-grep -qx 'pre-release-check: all 5 passed, none skipped ([0-9]*s)' "$d/out" || bad "the check did not count its five tests: $(tail -n 1 "$d/out")"
+grep -qx 'pre-release-check: all 6 passed, none skipped ([0-9]*s)' "$d/out" || bad "the check did not count its six tests: $(tail -n 1 "$d/out")"
 for n in $names; do
   grep -q "^PASS.*$n" "$d/out" || bad "no PASS line for $n"
   [ "$(cat "$d/seen/$n" 2>/dev/null)" = "1 1" ] || bad "$n did not get SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1: $(cat "$d/seen/$n" 2>/dev/null)"

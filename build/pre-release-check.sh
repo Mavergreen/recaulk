@@ -4,8 +4,8 @@
 #          Runs sh build/build-lib.sh first, in the caller's environment, into the release build directory the tests
 #          then read (incremental, and seeded from the release-build fixture where it can be), so the release side
 #          of plain-build-parity, recaulk-config and system-linker is this tree and not whatever that directory last
-#          held; a failed build fails the check before any test runs. Then runs tests/plain-build.sh, plain-build-parity.sh, recaulk-config.sh, system-linker.sh and
-#          objc-workspace-reference-root.sh, each with SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1, and exits 0 only
+#          held; a failed build fails the check before any test runs. Then runs tests/plain-build.sh, plain-build-parity.sh, recaulk-config.sh, system-linker.sh,
+#          dlsym-link-ld64.sh and objc-workspace-reference-root.sh, each with SHIPYARD_NO_CACHE=1 SHIPYARD_FIXTURE_HONESTY=1, and exits 0 only
 #          if every one passes.
 # spec: README.md "Releasing" -- CI cannot run these (they need the command-line tools' make, git, /usr/bin/clang or
 #       ld64, which its 10.9 guest, tests/guest/run-macos-tier.sh, does not have), and shipyard's
@@ -30,7 +30,7 @@ recaulk_test_env "$_t_env"
 # spec: tests/pre-release-check-test.sh -- RECAULK_PRE_RELEASE_TESTS names the directory holding the tests, for
 #       the test's stubs
 tdir="${RECAULK_PRE_RELEASE_TESTS:-$MAVERICKS_ROOT/tests}"
-names="plain-build plain-build-parity recaulk-config system-linker objc-workspace-reference-root"
+names="plain-build plain-build-parity recaulk-config system-linker dlsym-link-ld64 objc-workspace-reference-root"
 count=0
 for n in $names; do
   [ -f "$tdir/$n.sh" ] || { echo "pre-release-check: no $tdir/$n.sh"; exit 1; }

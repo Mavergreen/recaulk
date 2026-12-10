@@ -16,6 +16,7 @@
 # build/trampoline-x86_64.s.in generates holds one slot, the resolved address of its function, by construction, so a
 # new forward adds one more of the same; any other static in a fwd member still fails.
 fwd-*.o ___recaulk_slot_* per-copy a forwarded function's resolved address, the system's or the back-fill: every copy resolves the same one
+dlsym-*.o _recaulk_dlsym_table_* image-local a dlsym group's table of its back-fills' addresses in this image, which src/dlsym/dlsym.c reads from this image's own __DATA,__recaulk_dlsym
 fwd-resolve.o _on_floor.floor per-copy caches whether the kernel is 10.9's or older, a system fact
 mp-getentropy.o _getentropy.fd per-copy MacPorts' descriptor for /dev/urandom, opened once per copy: each reads the same device, so another copy's costs one descriptor
 mp-sysconf.o _sysconf.os_sysconf per-copy MacPorts' cache of the system's sysconf, a system fact
@@ -57,6 +58,7 @@ recaulk-os_system_version.o ___recaulk_os_system_version_read image-local the re
 recaulk-os_version.o _cached_major per-copy caches the OS version, a system fact
 recaulk-os_version.o _cached_minor per-copy caches the OS version, a system fact
 recaulk-os_version.o _cached_patch per-copy caches the OS version, a system fact
+recaulk-system_dlsym.o _recaulk_system_dlsym_address per-copy caches libdyld's dlsym, a system fact
 recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn.spawn per-copy caches the system's posix_spawn, a system fact
 recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn.spawnp per-copy caches the system's posix_spawnp, a system fact
 recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn_file_actions_init.init per-copy caches the system's posix_spawn_file_actions_init, a system fact

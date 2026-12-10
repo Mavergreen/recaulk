@@ -50,7 +50,7 @@ while IFS= read -r m; do
   case "$m" in
     mp-*.o) src="$mp/${m#mp-}"; src="${src%.o}.c"; set -- -I"$mpdir/include" ;;
     recaulk-*.o) stem="${m#recaulk-}"; stem="${stem%.o}"; src="$MAVERICKS_ROOT/src/backfills/$stem.c"
-      # spec: src/dlsym/system_dlsym_default.c -- the one own member built from outside src/backfills
+      # spec: src/dlsym/system_dlsym.c -- the own members built from src/dlsym, not src/backfills
       [ -f "$src" ] || src="$MAVERICKS_ROOT/src/dlsym/$stem.c"
       set -- -I"$W/own-include" -I"$MAVERICKS_ROOT/src" -I"$mpdir/include" ;;
     *) continue ;;
