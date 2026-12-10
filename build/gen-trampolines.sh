@@ -43,5 +43,5 @@ while IFS= read -r sym; do
   recaulk_cc -c "$s" -o "$out/fwd-$i.o"
 done < "$list"
 
-recaulk_cc -Os -fPIC -Wall -c "$MAVERICKS_ROOT/src/forward/resolve.c" -o "$out/fwd-resolve.o"
+recaulk_resolve_cc "$out/fwd-resolve.o"
 mv -f "$list" "$out/symbols.txt"

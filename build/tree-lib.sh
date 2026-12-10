@@ -37,6 +37,20 @@ recaulk_cc() {
   fi
 }
 
+# spec: src/dlsym/system_dlsym_default.c -- recaulk_resolve_cc OBJECT [RENAME-MAPS] compiles src/forward/resolve.c, the
+#       trampolines' resolver: build/gen-trampolines.sh's for the dylib, and build/build-tree.sh's for librecaulk.a
+#       through build/cc-rename.sh with RENAME-MAPS, so the two objects differ only by the rename
+recaulk_resolve_cc() {
+  _rc_maps="${2:-}"
+  set -- -Os -fPIC -Wall -c "$MAVERICKS_ROOT/src/forward/resolve.c" -o "$1"
+  [ -z "${SDK:-}" ] || set -- -isysroot "$SDK" "$@"
+  if [ -n "$_rc_maps" ]; then
+    RECAULK_RENAME_MAPS="$_rc_maps" sh "$MAVERICKS_ROOT/build/cc-rename.sh" "$CC" $TARGET_FLAGS "$@"
+  else
+    "$CC" $TARGET_FLAGS "$@"
+  fi
+}
+
 # platform: make hands CC, CFLAGS and the like to sh, which splits them into words, so a path in one (the
 #           checkout's or the build tree's, which may hold a space) goes in as one shell word: this prints
 #           its argument single-quoted for sh

@@ -297,16 +297,12 @@ grep -v '^#' "$SELF/image-local-backfills.txt" | awk 'NF { print $1 }' > "$W/ima
 rm -rf "$F/static"
 mkdir -p "$F/static"
 # spec: src/dlsym/system_dlsym_default.c -- librecaulk.a's trampolines resolve through ___recaulk_system_dlsym, so its
-#       fwd-resolve.o is build/gen-trampolines.sh's compile of resolve.c, renamed; the dylib keeps gen-trampolines.sh's
+#       fwd-resolve.o is build/tree-lib.sh recaulk_resolve_cc's compile of resolve.c, renamed; the dylib keeps
+#       build/gen-trampolines.sh's, the same compile unrenamed
 rm -rf "${M:?}/fwd-static"
 mkdir -p "$M/fwd-static"
 echo "_dlsym ___recaulk_system_dlsym" > "$M/fwd-static/fwd-resolve.map"
-static_resolve_cc() {
-  set -- -Os -fPIC -Wall -c "$ROOT/src/forward/resolve.c" -o "$F/static/fwd-resolve.o"
-  [ -z "$SDK" ] || set -- -isysroot "$SDK" "$@"
-  RECAULK_RENAME_MAPS="$M/fwd-static" sh "$SELF/cc-rename.sh" "$CC" $TARGET_FLAGS "$@"
-}
-static_resolve_cc
+recaulk_resolve_cc "$F/static/fwd-resolve.o" "$M/fwd-static"
 i=0
 while IFS= read -r sym; do
   [ -n "$sym" ] || continue
