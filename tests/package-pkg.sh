@@ -41,7 +41,7 @@ archive_first="$(ls -d "$tmp"/x/*.pkg | head -1)"
 mkdir "$tmp/files"
 gzip -dc < "$comp/Payload" > "$tmp/payload.cpio" || { echo "FAIL: the payload does not decompress"; exit 1; }
 ( cd "$tmp/files" && cpio -id --quiet < "$tmp/payload.cpio" ) || { echo "FAIL: cpio could not extract the payload"; exit 1; }
-for f in librecaulk.a librecaulk-cxxabi-exports.a libRecaulkSystem.dylib stand-in/libRecaulkAppKit.dylib; do
+for f in librecaulk.a librecaulk-cxxabi-exports.a librecaulk-dlsym.a libRecaulkSystem.dylib stand-in/libRecaulkAppKit.dylib; do
   cmp -s "$tmp/files/usr/local/mavergreen/recaulk/lib/$f" "$B/stage/usr/local/mavergreen/recaulk/lib/$f" \
     || { echo "FAIL: the packaged $f is not byte-identical to the built and tested one"; exit 1; }
 done

@@ -91,7 +91,7 @@ has_both() {
   case "$1" in librecaulk.a|libRecaulkSystem.dylib) bad "lib/$1 is not in both builds" ;; esac
   return 1
 }
-for a in librecaulk.a librecaulk-objc.a librecaulk-cxxabi-exports.a; do
+for a in librecaulk.a librecaulk-objc.a librecaulk-cxxabi-exports.a librecaulk-dlsym.a; do
   has_both "$a" || continue
   /usr/bin/ar -t "$P/lib/$a" | grep -v '^__\.SYMDEF' | by_forward "$D/plain.forward" | LC_ALL=C sort > "$D/plain.members"
   /usr/bin/ar -t "$S/lib/$a" | grep -v '^__\.SYMDEF' | by_forward "$D/release.forward" | LC_ALL=C sort > "$D/release.members"

@@ -1,6 +1,6 @@
-# Every piece of state in librecaulk.a's members, read from the built objects (tests/state-inventory.sh): each
-# symbol a member defines in a __DATA section that can change (all but __const and __cfstring, so __bss, __common
-# and function-local statics too), whatever its visibility, MacPorts' members included. A Recaulk copy is one per
+# Every piece of state in librecaulk.a's and librecaulk-dlsym.a's members, read from the built objects
+# (tests/state-inventory.sh): each symbol a member defines in a __DATA section that can change (all but __const and
+# __cfstring, so __bss, __common and function-local statics too), whatever its visibility, MacPorts' members included. A Recaulk copy is one per
 # image (the program, each dylib, each bundle Python loads RTLD_LOCAL, libRecaulkSystem.dylib), and every symbol
 # here is one per copy; the class says whether that is right:
 #   shared       the copy's own block of a share (src/backfills/share.h): every copy uses the first image's
@@ -58,7 +58,7 @@ recaulk-os_system_version.o ___recaulk_os_system_version_read image-local the re
 recaulk-os_version.o _cached_major per-copy caches the OS version, a system fact
 recaulk-os_version.o _cached_minor per-copy caches the OS version, a system fact
 recaulk-os_version.o _cached_patch per-copy caches the OS version, a system fact
-recaulk-system_dlsym.o _recaulk_system_dlsym_address per-copy caches libdyld's dlsym, a system fact
+recaulk-dlsym.o _recaulk_system_dlsym_address per-copy caches libdyld's dlsym, a system fact
 recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn.spawn per-copy caches the system's posix_spawn, a system fact
 recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn.spawnp per-copy caches the system's posix_spawnp, a system fact
 recaulk-posix_spawn_chdir.o ___recaulk_posix_spawn_file_actions_init.init per-copy caches the system's posix_spawn_file_actions_init, a system fact

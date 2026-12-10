@@ -20,7 +20,7 @@ if [ "$#" -eq 0 ]; then
 fi
 [ "$#" -gt 0 ] || { echo "FAIL: no runtime tests found"; exit 1; }
 if [ -n "${RECAULK_INSTALLED:-}" ]; then
-  for f in librecaulk.a librecaulk-cxxabi-exports.a libRecaulkSystem.dylib; do
+  for f in librecaulk.a librecaulk-cxxabi-exports.a librecaulk-dlsym.a libRecaulkSystem.dylib; do
     cmp -s "$RECAULK_INSTALLED/lib/$f" "$RECAULK_BUILD/stage/usr/local/mavergreen/recaulk/lib/$f" \
       || { echo "FAIL: the installed $RECAULK_INSTALLED/lib/$f is not the build tree's, so the tests would not test it"; exit 1; }
   done

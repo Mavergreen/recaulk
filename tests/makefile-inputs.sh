@@ -164,7 +164,7 @@ set -- SDK="$SDK" AR="$AR" ARFLAGS="--format=darwin rcs" NM="$NM" NMEDIT="$NMEDI
   OUT="$D/out dir" WORK="$D/work dir"
 O="$D/out dir"; W1="$D/work dir"
 "$MAKE" "$@" CC="$CC" > "$D/first.log" 2>&1 || { tail -30 "$D/first.log"; echo "FAIL: the first make failed"; exit 1; }
-for f in lib/librecaulk.a lib/librecaulk-cxxabi-exports.a lib/librecaulk-objc.a lib/libRecaulkSystem.dylib \
+for f in lib/librecaulk.a lib/librecaulk-cxxabi-exports.a lib/librecaulk-dlsym.a lib/librecaulk-objc.a lib/libRecaulkSystem.dylib \
     lib/stand-in/libRecaulkAppKit.dylib include/recaulk/sys/cdefs.h share/recaulk/unexported-symbols.txt \
     share/recaulk/objc-providers.json share/sdk-metadata/recipes.json bin/recaulk-config share/recaulk/version; do
   [ -f "$O/$f" ] || bad "make left no $f in OUT"

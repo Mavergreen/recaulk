@@ -1,10 +1,11 @@
 #!/bin/sh
-# platform: host-agnostic -- links x86_64 programs against librecaulk.a with built.sh's CC and reads them and the
-#           archive with nm and otool; runs one on 10.9 (RECAULK_TEST_PHASE)
-# spec: .superpowers/specs/2026-12-09-dlsym-backfills-design.md sections 1-2 -- -Wl,-u,___recaulk_dlsym_<group> links
-#       that group's member, its table and the dlsym override, and nothing of another group; a link naming no
-#       activator gets none of them; the tables hold exactly share/recaulk/dlsym-backfills.txt; dlsym is a system
-#       override; the override reaches libdyld's dlsym through ___recaulk_system_dlsym, which never answers from a
+# platform: host-agnostic -- links x86_64 programs against librecaulk.a and librecaulk-dlsym.a with built.sh's CC and
+#           reads them and the archives with nm and otool; runs one on 10.9 (RECAULK_TEST_PHASE)
+# spec: .superpowers/specs/2026-12-09-dlsym-backfills-design.md sections 1-2 (section 1 revised 2026-12-09) -- a link
+#       naming librecaulk-dlsym.a and -Wl,-u,___recaulk_dlsym_<group> gets Recaulk's dlsym and that group's table,
+#       and nothing of another group; a link not naming the archive gets none of them, even when it calls dlsym; the
+#       tables hold exactly share/recaulk/dlsym-backfills.txt; librecaulk.a defines no dlsym and system-overrides.txt
+#       lists none; the archive's strong ___recaulk_system_dlsym reaches libdyld's dlsym and never answers from a
 #       table, so Recaulk's own lookups neither recurse nor meet a back-fill
 set -eu
 cd "$(dirname "$0")/.."
@@ -14,9 +15,12 @@ trap 'rm -rf "${D:?}"' EXIT
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 L="$T/share/recaulk/dlsym-backfills.txt"
-all_groups="system corefoundation security coreservices coregraphics"
-# platform: in a linked program the activators, hidden in librecaulk.a, are non-external; either way nm names them
+DA="$T/lib/librecaulk-dlsym.a"
+# platform: in a linked program the activators, hidden in the archive, are non-external; either way nm names them
 activators() { awk '$NF ~ /^___recaulk_dlsym_/ && $NF != "___recaulk_dlsym_member" && !/\(undefined\)/ { print $NF }' "$1" | LC_ALL=C sort -u; }
+member() { awk '{ m = $1; sub(/^.*\.a:/, "", m); sub(/:$/, "", m); print m }'; }
+defines() { awk -v s="$2" '!/\(undefined\)/ && $NF == s' "$1" | grep -q .; }
+imports() { awk -v s="$2" '/\(undefined\)/ && $NF == s' "$1" | grep -q .; }
 
 if compiling; then
   # spec: build/dlsym-groups.sh header -- a name the declarations give no header fails the generator, naming it
@@ -31,19 +35,22 @@ if compiling; then
   sh build/dlsym-groups.sh "$D/fixture-list" "$D/fixture-decl" "$D/fixture-out" > /dev/null \
     || bad "missing-name-fails-build: control: build/dlsym-groups.sh fails on a declared name"
 
-  # spec: 2026-12-09-dlsym-backfills-design.md section 1 "Link order" -- dlsym binds before libSystem's only as the other system overrides do
-  grep -q ' _dlsym$' "$T/share/recaulk/system-overrides.txt" \
-    || bad "dlsym-in-system-overrides: share/recaulk/system-overrides.txt has no line ending ' _dlsym'"
+  # spec: 2026-12-09-dlsym-backfills-design.md section 1 (revised) -- only librecaulk-dlsym.a defines dlsym
+  (cd "$T/lib" && "$NM" -m -A librecaulk.a) > "$D/archive.nm" || { echo "FAIL: $NM -m cannot read librecaulk.a"; exit 1; }
+  ! defines "$D/archive.nm" _dlsym || bad "librecaulk-defines-no-dlsym: librecaulk.a defines _dlsym"
+  ! grep -q ' _dlsym$' "$T/share/recaulk/system-overrides.txt" \
+    || bad "dlsym-not-in-system-overrides: share/recaulk/system-overrides.txt lists _dlsym"
 
-  # spec: 2026-12-09-dlsym-backfills-design.md section 3 "Published list" -- each group's compiled table holds exactly the list's names for it
+  # spec: 2026-12-09-dlsym-backfills-design.md section 3 "Published list" -- each group's table holds exactly its names
   groups="$(awk '$0 !~ /^#/ && NF { print $1 }' "$L" | LC_ALL=C sort -u)"
   [ -n "$groups" ] || bad "tables-match-list: $L names no group, so this test reads nothing"
-  (cd "$T/lib" && "$AR" -t librecaulk.a) | sed -n 's/^dlsym-\(.*\)\.o$/\1/p' | LC_ALL=C sort > "$D/members"
-  [ "$(cat "$D/members")" = "$groups" ] \
-    || bad "tables-match-list: librecaulk.a's group members ($(tr '\n' ' ' < "$D/members")) are not the list's groups ($(echo $groups))"
+  (cd "$T/lib" && "$AR" -t librecaulk-dlsym.a) | grep -v '^__\.SYMDEF' | LC_ALL=C sort > "$D/members"
+  { echo recaulk-dlsym.o; for g in $groups; do echo "dlsym-$g.o"; done; } | LC_ALL=C sort > "$D/members.want"
+  cmp -s "$D/members" "$D/members.want" \
+    || bad "tables-match-list: librecaulk-dlsym.a holds $(tr '\n' ' ' < "$D/members"), not $(tr '\n' ' ' < "$D/members.want")"
   mkdir "$D/groups"
   for g in $groups; do
-    (cd "$D/groups" && "$AR" -x "$T/lib/librecaulk.a" "dlsym-$g.o") || { bad "tables-match-list: no dlsym-$g.o"; continue; }
+    (cd "$D/groups" && "$AR" -x "$DA" "dlsym-$g.o") || { bad "tables-match-list: no dlsym-$g.o"; continue; }
     "$NM" -m "$D/groups/dlsym-$g.o" > "$D/groups/$g.nm"
     sed -n 's/^.* _recaulk_dlsym_name_\(.*\)$/\1/p' "$D/groups/$g.nm" | LC_ALL=C sort > "$D/groups/$g.table"
     awk -v g="$g" '$1 == g { print $2 }' "$L" | LC_ALL=C sort > "$D/groups/$g.list"
@@ -60,17 +67,20 @@ if compiling; then
       || bad "tables-match-list: dlsym-$g.o does not refer to ___recaulk_dlsym_member, so its activator links no dlsym"
   done
 
-  # spec: 2026-12-09-dlsym-backfills-design.md section 2 -- the override and the system's dlsym each defined once, by their own members
-  (cd "$T/lib" && "$NM" -m -A librecaulk.a) > "$D/archive.nm" || { echo "FAIL: $NM -m cannot read librecaulk.a"; exit 1; }
-  member() { awk '{ m = $1; sub(/^.*\.a:/, "", m); sub(/:$/, "", m); print m }'; }
-  [ "$(awk '!/\(undefined\)/ && $NF == "_dlsym"' "$D/archive.nm" | member)" = recaulk-dlsym.o ] \
+  # spec: 2026-12-09-dlsym-backfills-design.md section 2 "Reaching the system's dlsym" -- the override member
+  (cd "$T/lib" && "$NM" -m -A librecaulk-dlsym.a) > "$D/darchive.nm" || { echo "FAIL: $NM -m cannot read librecaulk-dlsym.a"; exit 1; }
+  [ "$(awk '!/\(undefined\)/ && $NF == "_dlsym"' "$D/darchive.nm" | member)" = recaulk-dlsym.o ] \
     || bad "override-member: _dlsym is not defined once, by recaulk-dlsym.o"
-  ! awk '/\(undefined\)/ && $NF == "_dlsym"' "$D/archive.nm" | grep -q . \
-    || bad "override-member: a member imports _dlsym: $(awk '/\(undefined\)/ && $NF == "_dlsym"' "$D/archive.nm" | member | tr '\n' ' ')"
-  awk '/\(undefined\)/ && $NF == "___recaulk_system_dlsym"' "$D/archive.nm" | member | grep -qxF recaulk-dlsym.o \
-    || bad "override-member: recaulk-dlsym.o does not call the system's dlsym through ___recaulk_system_dlsym"
+  ! imports "$D/darchive.nm" _dlsym || bad "override-member: a member of librecaulk-dlsym.a imports _dlsym"
+  imports "$D/darchive.nm" _NSLookupSymbolInImage \
+    || bad "override-member: recaulk-dlsym.o does not import _NSLookupSymbolInImage, so it finds no system dlsym"
+  strong="$(awk '!/\(undefined\)/ && $NF == "___recaulk_system_dlsym"' "$D/darchive.nm")"
+  [ "$(printf '%s\n' "$strong" | member)" = recaulk-dlsym.o ] \
+    || bad "override-member: ___recaulk_system_dlsym is not defined once, by recaulk-dlsym.o: $strong"
+  ! printf '%s\n' "$strong" | grep -q ' weak ' || bad "override-member: recaulk-dlsym.o's ___recaulk_system_dlsym is weak"
+  printf '%s\n' "$strong" | grep -q 'private external' \
+    || bad "override-member: recaulk-dlsym.o's ___recaulk_system_dlsym is not private external: $strong"
 
-  # spec: tests/dlsym-internal-rename.sh -- the plain link: it uses a member calling the system's dlsym
   cat > "$D/plain.c" <<'X'
 #include <stddef.h>
 #include <sys/select.h>
@@ -90,55 +100,72 @@ X
 int main(void) { return dlsym(RTLD_DEFAULT, "SecTrustEvaluateWithError") != 0; }
 X
   # shellcheck disable=SC2086
-  link() { _o="$1"; shift; "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$T/include/recaulk" "$@" "$T/lib/librecaulk.a" $ARCHIVE_LIBS -o "$_o"; }
-  link "$D/plain" "$D/plain.c" || { echo "FAIL: no-activator-no-members: the pselect program does not link"; exit 1; }
-  "$NM" -m "$D/plain" > "$D/plain.nm"
-  "$OTOOL" -l "$D/plain" > "$D/plain.l"
-  ! awk '!/\(undefined\)/ && $NF == "_dlsym"' "$D/plain.nm" | grep -q . || bad "no-activator-no-members: the program defines _dlsym"
-  [ -z "$(activators "$D/plain.nm")" ] || bad "no-activator-no-members: the program holds activators $(activators "$D/plain.nm" | tr '\n' ' ')"
-  ! grep -q '__recaulk_dlsym' "$D/plain.l" || bad "no-activator-no-members: the program has a __recaulk_dlsym table section"
-  ! grep -q '_recaulk_dlsym_' "$D/plain.nm" || bad "no-activator-no-members: the program names $(grep '_recaulk_dlsym_' "$D/plain.nm" | awk '{ print $NF }' | tr '\n' ' ')"
+  link() { _o="$1"; shift; "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$T/include/recaulk" "$@" $ARCHIVE_LIBS -o "$_o"; }
+  no_override() {  # WHAT NM-FILE OTOOL-L-FILE
+    ! defines "$2" _dlsym || bad "$1: the program defines _dlsym"
+    [ -z "$(activators "$2")" ] || bad "$1: the program holds activators $(activators "$2" | tr '\n' ' ')"
+    ! grep -q '__recaulk_dlsym' "$3" || bad "$1: the program has a __recaulk_dlsym table section"
+    ! grep -q '_recaulk_dlsym_' "$2" || bad "$1: the program names $(grep '_recaulk_dlsym_' "$2" | awk '{ print $NF }' | tr '\n' ' ')"
+  }
 
-  # spec: 2026-12-09-dlsym-backfills-design.md section 1 "Link order" -- a program calling dlsym takes Recaulk's as it takes any system override, but no
-  #       table and no group: its dlsym answers only what the system's does
-  link "$D/caller" "$D/caller.c" || { echo "FAIL: dlsym-caller-no-activator: the dlsym-calling program does not link"; exit 1; }
-  "$NM" -m "$D/caller" > "$D/caller.nm"
-  [ -z "$(activators "$D/caller.nm")" ] || bad "dlsym-caller-no-activator: the program holds activators $(activators "$D/caller.nm" | tr '\n' ' ')"
-  ! "$OTOOL" -l "$D/caller" | grep -q '__recaulk_dlsym' || bad "dlsym-caller-no-activator: the program has a table section"
+  # spec: tests/dlsym-internal-rename.sh -- the plain link, through a member calling the system's dlsym
+  link "$D/plain" "$D/plain.c" "$T/lib/librecaulk.a" || { echo "FAIL: no-activator-no-members: the pselect program does not link"; exit 1; }
+  "$NM" -m "$D/plain" > "$D/plain.nm"; "$OTOOL" -l "$D/plain" > "$D/plain.l"
+  no_override no-activator-no-members "$D/plain.nm" "$D/plain.l"
+
+  # spec: 2026-12-09-dlsym-backfills-design.md section 1 (revised) -- a program calling dlsym that does not name
+  #       librecaulk-dlsym.a imports libSystem's, as on main
+  link "$D/caller" "$D/caller.c" "$T/lib/librecaulk.a" || { echo "FAIL: dlsym-caller-not-opted-in: the program does not link"; exit 1; }
+  "$NM" -m "$D/caller" > "$D/caller.nm"; "$OTOOL" -l "$D/caller" > "$D/caller.l"
+  no_override dlsym-caller-not-opted-in "$D/caller.nm" "$D/caller.l"
+  grep -qF '(undefined) external _dlsym (from libSystem)' "$D/caller.nm" \
+    || bad "dlsym-caller-not-opted-in: the program does not import _dlsym from libSystem"
 
   for g in $groups; do
     # platform: 10.9's linker (a plain build's) adds no framework an archive member names, so the link names the group's
     case "$g" in corefoundation) fw="-framework CoreFoundation" ;; security) fw="-framework Security" ;;
       coreservices) fw="-framework CoreServices" ;; coregraphics) fw="-framework CoreGraphics" ;; *) fw= ;; esac
-    for strip in "" -Wl,-dead_strip; do
-      p="$D/act-$g${strip:+-strip}"
-      link "$p" "$D/empty.c" -Wl,-u,___recaulk_dlsym_"$g" $strip $fw \
-        || { bad "$g-activator: a program naming -Wl,-u,___recaulk_dlsym_$g $strip does not link"; continue; }
+    # spec: 2026-12-09-dlsym-backfills-design.md section 1 (revised) -- the archive by path or -l, before or after
+    #       librecaulk.a, with or without dead stripping
+    for form in path path-dead-strip after-librecaulk dash-l; do
+      case "$form" in
+        path) set -- "$DA" "$T/lib/librecaulk.a" ;;
+        path-dead-strip) set -- "$DA" "$T/lib/librecaulk.a" -Wl,-dead_strip ;;
+        after-librecaulk) set -- "$T/lib/librecaulk.a" "$DA" ;;
+        dash-l) set -- -L"$T/lib" -lrecaulk-dlsym "$T/lib/librecaulk.a" ;;
+      esac
+      [ "$g" = security ] || [ "$form" = path ] || [ "$form" = path-dead-strip ] || continue
+      p="$D/act-$g-$form"; what="$g-activator ($form)"
+      # shellcheck disable=SC2086
+      link "$p" "$D/empty.c" -Wl,-u,___recaulk_dlsym_"$g" $fw "$@" \
+        || { bad "$what: a program naming librecaulk-dlsym.a and -Wl,-u,___recaulk_dlsym_$g does not link"; continue; }
       "$NM" -m "$p" > "$p.nm"
-      what="$g-activator${strip:+ ($strip)}"
       # platform: -dead_strip drops the override from a program that never calls dlsym; its table stays (no_dead_strip)
-      [ -n "$strip" ] || awk '!/\(undefined\)/ && $NF == "_dlsym"' "$p.nm" | grep -q . || bad "$what: the program does not define _dlsym"
-      ! awk '/\(undefined\)/ && $NF == "_dlsym"' "$p.nm" | grep -q . || bad "$what: the program imports _dlsym"
+      [ "$form" = path-dead-strip ] || defines "$p.nm" _dlsym || bad "$what: the program does not define _dlsym"
+      ! imports "$p.nm" _dlsym || bad "$what: the program imports _dlsym"
       [ "$(activators "$p.nm")" = "___recaulk_dlsym_$g" ] \
         || bad "$what: the program holds activators '$(activators "$p.nm" | tr '\n' ' ')', not ___recaulk_dlsym_$g alone"
       sed -n 's/^.* _recaulk_dlsym_name_\(.*\)$/\1/p' "$p.nm" | LC_ALL=C sort > "$p.names"
       cmp -s "$p.names" "$D/groups/$g.list" || bad "$what: the program's table names are not $g's alone"
-      # spec: 2026-12-09-dlsym-backfills-design.md section 3 "What each table entry points at" -- every back-fill the table refers to is the program's own
+      # spec: 2026-12-09-dlsym-backfills-design.md section 3 "What each table entry points at" -- the program's own
       for s in $(awk '/\(undefined\)/ && $NF != "___recaulk_dlsym_member" { print $NF }' "$D/groups/$g.nm"); do
-        awk -v s="$s" '!/\(undefined\)/ && $NF == s' "$p.nm" | grep -q . || bad "$what: the program does not define $s, which $g's table holds"
+        defines "$p.nm" "$s" || bad "$what: the program does not define $s, which $g's table holds"
       done
       sz="$("$OTOOL" -l "$p" | awk '/sectname __recaulk_dlsym/ { f = 1 } f && $1 == "size" { print $2; exit }')"
       [ "$((sz))" = "$((16 * $(grep -c . "$D/groups/$g.list")))" ] \
         || bad "$what: the program's __recaulk_dlsym section is ${sz:-absent}, not 16 bytes per $g name"
     done
   done
-  grep -q '^security SecTrustEvaluateWithError$' "$L" \
-    && awk '!/\(undefined\)/ && $NF == "_SecTrustEvaluateWithError"' "$D/act-security.nm" | grep -q . \
+  grep -q '^security SecTrustEvaluateWithError$' "$L" && defines "$D/act-security-path.nm" _SecTrustEvaluateWithError \
     || bad "security-activator: the program does not define _SecTrustEvaluateWithError"
+  # platform: the empty program names no lookup function itself, so its import is librecaulk-dlsym.a's
+  grep -q '(undefined) external _NSLookupSymbolInImage (from libSystem)' "$D/act-security-path.nm" \
+    || bad "strong-reaches-system: the security-activated program does not import NSLookupSymbolInImage from libSystem"
 
-  # spec: 2026-12-09-dlsym-backfills-design.md section 2 "Reaching the system's dlsym" -- a security-activated program that also takes Recaulk's own
-  #       internal lookups (pselect's): the override answers from the table; ___recaulk_system_dlsym does not, and finds
-  #       libdyld's dlsym, not the program's
+  # spec: 2026-12-09-dlsym-backfills-design.md section 2 "Reaching the system's dlsym" -- a security-activated program
+  #       that also takes librecaulk.a's weak default (pselect's internal lookup): the strong definition wins, so
+  #       ___recaulk_system_dlsym does not answer from the table (the default, whose dlsym binds to the override,
+  #       would), and it reaches libdyld's dlsym, not the program's
   cat > "$D/reach.c" <<'X'
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
@@ -154,10 +181,10 @@ int main(void) {
   struct timespec zero = {0, 0};
   fd_set r;
   Dl_info info;
-  void *libdyld = dlopen("/usr/lib/system/libdyld.dylib", RTLD_LAZY | RTLD_NOLOAD);
   /* platform: the program exports its back-fills, so RTLD_DEFAULT finds them without the table; Security's own
      handle on 10.9 does not */
   void *security = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY);
+  void *libdyld = dlopen("/usr/lib/system/libdyld.dylib", RTLD_LAZY | RTLD_NOLOAD);
   void *mine = security ? dlsym(security, "SecTrustEvaluateWithError") : NULL;
   void *sys = security ? __recaulk_system_dlsym(security, "SecTrustEvaluateWithError") : NULL;
   void *real = libdyld ? __recaulk_system_dlsym(libdyld, "dlsym") : NULL;
@@ -169,7 +196,7 @@ int main(void) {
   }
   FD_ZERO(&r);
   check(security && mine != NULL, "override-answers-from-table");
-  check(sys == NULL, "system-dlsym-skips-table");
+  check(sys == NULL, "strong-system-dlsym-skips-table");
   check(__recaulk_system_dlsym(RTLD_DEFAULT, "malloc") == (void *)malloc, "system-dlsym-finds-malloc");
   check(real != NULL && real == anchor && real != (void *)dlsym, "system-dlsym-is-libdyld's");
   check(real && dladdr(real, &info) && info.dli_fname && strstr(info.dli_fname, "/libdyld.dylib"), "libdyld-owns-it");
@@ -178,14 +205,13 @@ int main(void) {
 }
 X
   link "$(tbin reach)" "$D/reach.c" -Wl,-u,___recaulk_dlsym_security -framework Security -Wno-deprecated-declarations \
-    || { echo "FAIL: strong-reaches-system: the reach program does not link"; exit 1; }
+    "$DA" "$T/lib/librecaulk.a" || { echo "FAIL: strong-reaches-system: the reach program does not link"; exit 1; }
   check_loads "$(tbin reach)" || fail=1
   "$NM" -m "$(tbin reach)" > "$D/reach.nm"
   [ "$(awk '!/\(undefined\)/ && $NF == "___recaulk_system_dlsym"' "$D/reach.nm" | grep -c .)" = 1 ] \
     || bad "strong-reaches-system: the reach program does not define ___recaulk_system_dlsym exactly once"
-  # platform: the empty program names no lookup function itself, so its import is librecaulk.a's
-  grep -q '(undefined) external _NSLookupSymbolInImage (from libSystem)' "$D/act-security.nm" \
-    || bad "strong-reaches-system: the security-activated program does not import NSLookupSymbolInImage from libSystem"
+  defines "$D/reach.nm" ___recaulk_pselect \
+    || bad "strong-reaches-system: the reach program does not carry librecaulk.a's pselect, so the weak default is not in play"
 fi
 [ "$fail" = 0 ] || exit 1
 runtime_half

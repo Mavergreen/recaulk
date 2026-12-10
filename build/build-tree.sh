@@ -67,7 +67,7 @@ refuse_overlap() {
 #       next build and make clean remove; nothing else in OUT is make's. The copy into OUT below holds to this list.
 out_paths() {
   echo lib/librecaulk.a lib/librecaulk-objc.a lib/librecaulk-cxxabi-exports.a lib/libRecaulkSystem.dylib lib/stand-in \
-    include/recaulk share/recaulk share/sdk-metadata bin/recaulk-config
+    lib/librecaulk-dlsym.a include/recaulk share/recaulk share/sdk-metadata bin/recaulk-config
 }
 # platform: rm_out_paths removes out_paths from OUT, then each directory they leave empty
 rm_out_paths() {
@@ -284,14 +284,14 @@ for v in dylib static; do
   done
 done
 sh "$SELF/gen-trampolines.sh" "$F/symbols.txt" "$F"
-# spec: src/dlsym/system_dlsym.c -- ___recaulk_system_dlsym, the system's dlsym as librecaulk.a reaches it, and
-#       src/dlsym/dlsym.c, the dlsym override: librecaulk.a's only, compiled with no map, outside rename-maps.sh and the
-#       _dlsym rename above, which would make the override's own definition another name
+# spec: src/dlsym/system_dlsym_default.c -- the weak ___recaulk_system_dlsym, librecaulk.a's only member left calling
+#       _dlsym, so it is compiled with no map
 rm -rf "${W:?}/dlsym"
 mkdir -p "$W/dlsym"
-for c in system_dlsym dlsym; do
-  own_cc "$ROOT/src/dlsym/$c.c" "$W/dlsym/recaulk-$c.o" ""
-done
+own_cc "$ROOT/src/dlsym/system_dlsym_default.c" "$W/dlsym/recaulk-system_dlsym_default.o" ""
+# spec: src/dlsym/dlsym.c -- the dlsym override and the strong ___recaulk_system_dlsym, librecaulk-dlsym.a's: compiled
+#       with no map, outside rename-maps.sh and the _dlsym rename above, which would rename its own definition
+own_cc "$ROOT/src/dlsym/dlsym.c" "$W/dlsym/recaulk-dlsym.o" ""
 # spec: tests/parity.sh -- libRecaulkSystem.dylib keeps exporting MacPorts' private names, as libSystemWrapper.dylib does
 recaulk_archive "$W/librecaulk-dylib.a" "$F/mp-dylib"/mp-*.o "$F/bf-dylib"/recaulk-*.o "$F"/fwd-*.o
 # spec: build/image-local-backfills.txt -- in librecaulk.a those back-fills' trampolines are hidden, as the fixes they
@@ -299,7 +299,7 @@ recaulk_archive "$W/librecaulk-dylib.a" "$F/mp-dylib"/mp-*.o "$F/bf-dylib"/recau
 grep -v '^#' "$SELF/image-local-backfills.txt" | awk 'NF { print $1 }' > "$W/image-local-backfills"
 rm -rf "$F/static"
 mkdir -p "$F/static"
-# spec: src/dlsym/system_dlsym.c -- librecaulk.a's trampolines resolve through ___recaulk_system_dlsym, so its
+# spec: src/dlsym/system_dlsym_default.c -- librecaulk.a's trampolines resolve through ___recaulk_system_dlsym, so its
 #       fwd-resolve.o is build/tree-lib.sh recaulk_resolve_cc's compile of resolve.c, renamed; the dylib keeps
 #       build/gen-trampolines.sh's, the same compile unrenamed
 rm -rf "${M:?}/fwd-static"
@@ -325,7 +325,7 @@ while IFS= read -r sym; do
     || { echo "build-tree: build/image-local-backfills.txt lists $sym, which the forwarding layer does not carry" >&2; exit 1; }
 done < "$W/image-local-backfills"
 recaulk_archive "$T/lib/librecaulk.a" "$F/mp-static"/mp-*.o "$F/bf-static"/recaulk-*.o "$F/static"/fwd-*.o \
-  "$W/dlsym/recaulk-system_dlsym.o" "$W/dlsym/recaulk-dlsym.o"
+  "$W/dlsym/recaulk-system_dlsym_default.o"
 recaulk_hide_internal "$T/lib/librecaulk.a"
 
 . "$SELF/duplicates.sh"
@@ -353,6 +353,10 @@ recaulk_with "$LINK_FLAGS" recaulk_cc -dynamiclib -o "$T/lib/libRecaulkSystem.dy
   -framework CoreGraphics -framework CoreServices -lobjc -lc++abi
 
 mkdir -p "$T/share/recaulk"
+# spec: README.md "How to use" -- every global librecaulk.a defines, for a dylib's -Wl,-unexported_symbols_list
+# platform: nm heads each member's symbols with the archive's path, and one holding a space would pass NF >= 3, so it
+#           reads the archive from the archive's own directory
+(cd "$T/lib" && "$NM" -gU librecaulk.a) | awk 'NF >= 3 { print $NF }' | LC_ALL=C sort -u > "$T/share/recaulk/unexported-symbols.txt"
 # spec: README.md "How to use" -- the system exports a member shadows inside its image, for a consumer that
 #       links a subset of the archive
 cp "$SELF/image-local-shadows.txt" "$T/share/recaulk/image-local-shadows.txt"
@@ -373,10 +377,11 @@ sdk_exports "$SDK" > "$W/sdk-exports.txt"
 NM="$NM" AR="$AR" sh "$SELF/dlsym-backfills.sh" "$SELF/declarations.txt" "$SELF/image-local-backfills.txt" \
   "$T/share/recaulk/system-overrides.txt" "$W/link-options" "$T/lib/librecaulk.a" "$W/link-options.map" \
   > "$T/share/recaulk/dlsym-backfills.txt"
-# spec: .superpowers/specs/2026-12-09-dlsym-backfills-design.md section 1 -- a member per group, its table generated from
-#       the list just published, so the two cannot disagree; compiled as a consumer compiles (Recaulk's installed
-#       headers, without __RECAULK_SOURCE__), so each address is the one a call through those headers reaches; added
-#       to librecaulk.a alone, then hidden like every other ___recaulk_ name
+# spec: .superpowers/specs/2026-12-09-dlsym-backfills-design.md section 1 (revised 2026-12-09) -- librecaulk-dlsym.a:
+#       the dlsym override and a member per group, its table generated from the list just published, so the two
+#       cannot disagree; compiled as a consumer compiles (Recaulk's installed headers, without __RECAULK_SOURCE__), so
+#       each address is the one a call through those headers reaches; its own archive, since any link with an
+#       undefined _dlsym would take the override from librecaulk.a; hidden like every ___recaulk_ name
 # spec: build/dlsym-groups.sh header -- a name a header defines static inline compiles to a local copy in the group's
 #       object; those are found and the groups generated again with them referred to by name, and none may be left
 #       (dlsym_groups INLINE)
@@ -396,19 +401,8 @@ if [ -s "$W/dlsym-inline-names" ]; then
   left="$(dlsym_groups "$W/dlsym-inline-names" | tr '\n' ' ')"
   [ -z "$left" ] || { echo "build-tree: dlsym group tables still hold header copies of: $left" >&2; exit 1; }
 fi
-"$AR" $ARFLAGS "$T/lib/librecaulk.a" "$W/dlsym-groups"/dlsym-*.o
-recaulk_hide_internal "$T/lib/librecaulk.a"
-# spec: build/dlsym-backfills.sh -- the group members define no back-fill, so the list read from the finished archive
-#       is the one the tables were generated from
-NM="$NM" AR="$AR" sh "$SELF/dlsym-backfills.sh" "$SELF/declarations.txt" "$SELF/image-local-backfills.txt" \
-  "$T/share/recaulk/system-overrides.txt" "$W/link-options" "$T/lib/librecaulk.a" "$W/link-options.map" \
-  > "$W/dlsym-backfills.final"
-cmp -s "$W/dlsym-backfills.final" "$T/share/recaulk/dlsym-backfills.txt" \
-  || { echo "build-tree: librecaulk.a's dlsym group members changed the dlsym list they were generated from" >&2; exit 1; }
-# spec: README.md "How to use" -- every global librecaulk.a defines, for a dylib's -Wl,-unexported_symbols_list
-# platform: nm heads each member's symbols with the archive's path, and one holding a space would pass NF >= 3, so it
-#           reads the archive from the archive's own directory
-(cd "$T/lib" && "$NM" -gU librecaulk.a) | awk 'NF >= 3 { print $NF }' | LC_ALL=C sort -u > "$T/share/recaulk/unexported-symbols.txt"
+recaulk_archive "$T/lib/librecaulk-dlsym.a" "$W/dlsym/recaulk-dlsym.o" "$W/dlsym-groups"/dlsym-*.o
+recaulk_hide_internal "$T/lib/librecaulk-dlsym.a"
 {
   printf '# artifact\tmember\tlicence\tcovered-files\tcopyright\tsource-urls\tnotice\n'
   for a in librecaulk.a libRecaulkSystem.dylib; do

@@ -9,6 +9,8 @@ Recaulk supplies them:
 - `libRecaulkSystem.dylib` for binaries
 - `librecaulk-cxxabi-exports.a` for one consumer only, libcxx22's `libc++abi.1.dylib` (see C++ exceptions)
 - `librecaulk-objc.a` for Objective-C methods 10.9's frameworks lack (see Objective-C methods)
+- `librecaulk-dlsym.a`, opt-in, so that `dlsym` finds `librecaulk.a`'s back-fills, with
+  `-Wl,-u,___recaulk_dlsym_<group>` for each group wanted
 
 When running on newer macOS and a system-provided version of a Recaulk function exists, the system's version is preferred, with a few exceptions.
 
@@ -1310,7 +1312,7 @@ make clean    # removes obj/ and what make wrote in out/
 Run GNU make: on 10.9 that is `/usr/bin/make`. Another make first on your `PATH` (pkgsrc's `bmake`) cannot read the
 Makefile, and the build stops saying so.
 
-`make` writes `out/lib` (`librecaulk.a`, `librecaulk-objc.a`, `librecaulk-cxxabi-exports.a`,
+`make` writes `out/lib` (`librecaulk.a`, `librecaulk-objc.a`, `librecaulk-cxxabi-exports.a`, `librecaulk-dlsym.a`,
 `libRecaulkSystem.dylib` and the stand-in `libRecaulkAppKit.dylib`), `out/include/recaulk`, `out/share` and
 `out/bin/recaulk-config`, laid out as the installed tree is, and its
 intermediate files in `obj/`. It writes nothing outside the clone. It marks each with a `.recaulk-tree` file, and

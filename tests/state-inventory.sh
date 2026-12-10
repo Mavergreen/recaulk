@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: host-agnostic -- nm reads Mach-O archives and objects
-# spec: build/state-inventory.txt -- every piece of state in librecaulk.a's members, read from the built objects (so
+# spec: build/state-inventory.txt -- every piece of state in librecaulk.a's and librecaulk-dlsym.a's members, read from the built objects (so
 #       MacPorts' members too, and function-local statics), is classified shared, per-copy, image-local, other-means
 #       or queued, by exactly one line, and every line classifies something a member defines; a member with an unlisted
 #       static fails it.
@@ -59,6 +59,10 @@ check() {
 }
 
 state "$T/lib/librecaulk.a" > "$tmp/state" || exit 1
+state "$T/lib/librecaulk-dlsym.a" > "$tmp/state-dlsym" || exit 1
+grep -q '^recaulk-dlsym\.o ' "$tmp/state-dlsym" \
+  || { echo "FAIL: librecaulk-dlsym.a's state lacks recaulk-dlsym.o's cache, so this test reads it wrongly"; exit 1; }
+cat "$tmp/state-dlsym" >> "$tmp/state"
 [ -s "$tmp/state" ] || { echo "FAIL: no state read from librecaulk.a, so this test proves nothing"; exit 1; }
 grep -q '^recaulk-ulock\.o ' "$tmp/state" && grep -q '^mp-' "$tmp/state" \
   || { echo "FAIL: librecaulk.a's state lacks ulock's or MacPorts' members, so this test reads it wrongly"; exit 1; }

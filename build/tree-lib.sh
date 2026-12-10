@@ -37,7 +37,7 @@ recaulk_cc() {
   fi
 }
 
-# spec: src/dlsym/system_dlsym.c -- recaulk_resolve_cc OBJECT [RENAME-MAPS] compiles src/forward/resolve.c, the
+# spec: src/dlsym/system_dlsym_default.c -- recaulk_resolve_cc OBJECT [RENAME-MAPS] compiles src/forward/resolve.c, the
 #       trampolines' resolver: build/gen-trampolines.sh's for the dylib, and build/build-tree.sh's for librecaulk.a
 #       through build/cc-rename.sh with RENAME-MAPS, so the two objects differ only by the rename
 recaulk_resolve_cc() {

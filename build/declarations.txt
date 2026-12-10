@@ -37,7 +37,6 @@ dispatch_queue_get_qos_class dispatch/dispatch.h
 dispatch_set_qos_class_floor dispatch/dispatch.h
 dispatch_workloop_create dispatch/dispatch.h
 dispatch_workloop_create_inactive dispatch/dispatch.h
-dlsym dlfcn.h
 faccessat unistd.h
 fchmodat sys/stat.h
 fchownat unistd.h
