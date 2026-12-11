@@ -39,6 +39,8 @@
 extern int kevent64(int kq, const struct kevent64_s *changelist, int nchanges,
                     struct kevent64_s *eventlist, int nevents,
                     unsigned int flags, const struct timespec *timeout);
+extern void __recaulk_kqueue_close_track_add(int kq, int fd, short filter, int is64);
+extern void __recaulk_kqueue_close_track_del(int kq, int fd, short filter);
 int kevent64_wrapper(int kq, const struct kevent64_s *changelist, int nchanges,
                      struct kevent64_s *eventlist, int nevents,
                      unsigned int flags, const struct timespec *timeout) __asm("_kevent64");
@@ -456,6 +458,19 @@ int kevent64_wrapper(int kq, const struct kevent64_s *changelist, int nchanges,
     if (mp_rewrote) changelist = mp_rewritten;
     (void)mp_lookup_pset;
 
+    if (nchanges > 0 && changelist != NULL) {
+        int saved_errno = errno;
+        for (int i = 0; i < nchanges; i++) {
+            short f = changelist[i].filter;
+            if (f != EVFILT_READ && f != EVFILT_WRITE) continue;
+            if ((changelist[i].flags & EV_ADD) && !(changelist[i].flags & EV_DELETE) &&
+                changelist[i].ident <= (uint64_t)INT_MAX) {
+                __recaulk_kqueue_close_track_add(kq, (int)changelist[i].ident, f, 1);
+            }
+        }
+        errno = saved_errno;
+    }
+
     /* Strip FLAG_ERROR_EVENTS and force zero timeout when it's set —
      * the modern kernel returns immediately after submitting changes in
      * that mode, regardless of the passed timeout. 10.9 doesn't know the
@@ -504,6 +519,17 @@ int kevent64_wrapper(int kq, const struct kevent64_s *changelist, int nchanges,
         }
         int rc = real_kevent64(kq, with_receipt, nchanges, receipts, nchanges, kflags, real_timeout);
         if (rc < 0) return rc;
+        {
+            int saved_errno = errno;
+            for (int i = 0; i < nchanges; i++) {
+                short f = changelist[i].filter;
+                if ((f == EVFILT_READ || f == EVFILT_WRITE) && (changelist[i].flags & EV_DELETE) &&
+                    changelist[i].ident <= (uint64_t)INT_MAX) {
+                    __recaulk_kqueue_close_track_del(kq, (int)changelist[i].ident, f);
+                }
+            }
+            errno = saved_errno;
+        }
         /* Successful receipts are not errors: uSockets treats any returned
          * event as a failed registration and frees the poll.
          *
@@ -537,6 +563,17 @@ int kevent64_wrapper(int kq, const struct kevent64_s *changelist, int nchanges,
                 (unsigned long long)eventlist[i].udata);
     }
     if (rc2 < 0) return rc2;
+    if (nchanges > 0 && changelist != NULL) {
+        int saved_errno = errno;
+        for (int i = 0; i < nchanges; i++) {
+            short f = changelist[i].filter;
+            if ((f == EVFILT_READ || f == EVFILT_WRITE) && (changelist[i].flags & EV_DELETE) &&
+                changelist[i].ident <= (uint64_t)INT_MAX) {
+                __recaulk_kqueue_close_track_del(kq, (int)changelist[i].ident, f);
+            }
+        }
+        errno = saved_errno;
+    }
     machport_drain_fired(eventlist, rc2);
     return rc2;
 }

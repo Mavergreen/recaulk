@@ -78,6 +78,11 @@ recaulk-pthread_get_stacksize_np.o ___recaulk_pthread_get_stacksize_np.system pe
 recaulk-socket_close.o _pending per-copy closes under way in this copy: read takes no part in it, and a close's own copy's helper wakes the process's drain whichever copy the reader is in (tests/share-socket-close-test.sh)
 recaulk-socket_close.o _helper_kq per-copy the kqueue of the copy's helper thread: one helper per copy is waste, not error; the helper runs the copy's code, which dangles if that copy's bundle is dlclosed (README.md)
 recaulk-socket_close.o _start_lock per-copy guards the start of the copy's helper thread above, whose code dangles if that copy's bundle is dlclosed (README.md)
+recaulk-kqueue_close.o _g_kq_close shared tracked character-device kqueue registrations, RECAULK_SHARE_KQUEUE_CLOSE v1 (tests/kqueue-close-race.sh)
+recaulk-kqueue_close.o _g_kq_close_share_record per-copy the share mechanism's record of this copy's block, which every copy's scan reads
+recaulk-kqueue_close.o _g_kq_close_share_once per-copy the share mechanism's once-guard on this copy's lookup of the anchor's block
+recaulk-kqueue_close.o _g_kq_close_share_found per-copy the share mechanism's cache of the anchor's block, the same in every copy that carries this (id, version, size)
+recaulk-kqueue_close.o _kernel_fixed.known per-copy caches whether the kernel is xnu-3247 (10.11) or newer, a system fact
 recaulk-ulock.o _g_ulock shared the buckets of mutex and condition every wait and wake on an address meets in, RECAULK_SHARE_ULOCK v1 (tests/share-ulock-test.sh)
 recaulk-ulock.o _g_ulock_share_record per-copy the share mechanism's record of this copy's block, which every copy's scan reads
 recaulk-ulock.o _g_ulock_share_once per-copy the share mechanism's once-guard on this copy's lookup of the anchor's block

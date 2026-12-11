@@ -41,6 +41,7 @@
 int __recaulk_close(int fd);
 int __recaulk_close_nocancel(int fd);
 int __recaulk_dup2(int from, int to);
+void __recaulk_kqueue_close_before_close(int fd);
 
 /* platform: 10.9's close, close$NOCANCEL and dup2 are bare system call stubs (libsystem_kernel), and this file
  * defines their names, so it makes the same calls itself. */
@@ -125,6 +126,7 @@ static void begin(void) {
 static void end(void) { __atomic_fetch_sub(&pending, 1, __ATOMIC_ACQ_REL); }
 
 int __recaulk_close(int fd) {
+    __recaulk_kqueue_close_before_close(fd);
     if (!is_socket(fd)) return sys_close(fd);
     begin();
     int rv = sys_close(fd);
@@ -133,6 +135,7 @@ int __recaulk_close(int fd) {
 }
 
 int __recaulk_close_nocancel(int fd) {
+    __recaulk_kqueue_close_before_close(fd);
     if (!is_socket(fd)) return sys_close_nocancel(fd);
     begin();
     int rv = sys_close_nocancel(fd);
@@ -141,6 +144,7 @@ int __recaulk_close_nocancel(int fd) {
 }
 
 int __recaulk_dup2(int from, int to) {
+    if (from != to) __recaulk_kqueue_close_before_close(to);
     if (from == to || !is_socket(to)) return sys_dup2(from, to);
     begin();
     int rv = sys_dup2(from, to);

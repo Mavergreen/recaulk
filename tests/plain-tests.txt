@@ -34,6 +34,7 @@ tests/half-float-own-builtins.sh
 tests/internal-names-hidden.sh
 tests/kext-core-test.sh
 tests/kfix-engine-test.sh
+tests/kqueue-close-race.sh
 tests/ksec-values.sh
 tests/launchservices-bundle-urls-test.sh
 tests/libm-fixes-test.sh

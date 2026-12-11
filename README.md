@@ -619,10 +619,21 @@ every 200 microseconds after the first millisecond, and after a second every 10 
 The helper starts at the first such close, which should not be one in a signal handler. Any other descriptor
 costs one `fstat`. This applies on every macOS: macOS 11's `accept` has the same window.
 
-No header renames `close` or `dup2` (a macro would rename C++'s `stream.close()` too), so a program reaches
-Recaulk's by link order: `librecaulk.a` ahead of libSystem, as clang22 links. `tests/socket-close-race.sh`
-holds both products to this. So nearly every program clang22 links carries this fix, since nearly every
-program calls `close`. The same is true of MacPorts' `sysconf`.
+No header renames `close`, `dup2` or `kevent` (a macro named `close` would rename C++'s `stream.close()`, and
+one named `kevent` would rename `struct kevent`), so a program reaches Recaulk's by link order: `librecaulk.a`
+ahead of libSystem, as clang22 links. `tests/socket-close-race.sh` and `tests/kqueue-close-race.sh` hold both
+products to this. So nearly every program clang22 links carries these fixes, since nearly every program calls
+`close`. The same is true of MacPorts' `sysconf`.
+
+`kevent`, `kevent64`, `close`, `close$NOCANCEL` and `dup2` also cooperate to avoid XNU 10.9/10.10's
+`KN_STAYQUEUED | KN_DROPPING` spinlock-timeout panic when closing a kqueue-registered character device
+(such as a PTY from `/dev/ptmx`) while another thread polls the same kqueue. On kernels older than 10.11
+(`xnu-3247`), Recaulk records `EV_ADD` registrations (`EVFILT_READ` / `EVFILT_WRITE`) on `S_ISCHR` descriptors
+in a shared cross-image block (`RECAULK_SHARE_KQUEUE_CLOSE`, version 1) and issues `EV_DELETE` (with
+`nevents = 0`, matching `kevent` vs `kevent64`) before `close` or `dup2` enters `knote_fdclose`. Because
+`EV_DELETE` sets `KN_DISABLED | KN_DROPPING` atomically under `kqlock(kq)`, `kqueue_process` skips the
+dropping knote cleanly and never livelocks—protecting applications even on systems without
+`RecaulkKernelFixes.kext`. `tests/kqueue-close-race.sh` holds both products to this.
 
 ## Floating point
 

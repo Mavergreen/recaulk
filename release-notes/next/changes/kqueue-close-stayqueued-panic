@@ -1,0 +1,1 @@
+Closing or dup2ing over a kqueue-registered character device such as a PTY now removes its knotes first, preventing a 10.9.5 kernel spinlock panic under concurrent kevent polling.
