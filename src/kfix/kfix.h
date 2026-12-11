@@ -11,6 +11,8 @@ extern const struct kf_patch kf_wait_result_prepost;
 extern int kf_wait_result_prepost_state;
 extern const struct kf_patch kf_user_attach_trigger;
 extern int kf_user_attach_trigger_state;
+extern const struct kf_multipatch kf_kqueue_stayqueued_drop;
+extern int kf_kqueue_stayqueued_drop_state;
 #include "core.h"
 #define KF_STE_NSYMS 7
 extern const char *const kf_ste_syms[KF_STE_NSYMS];
