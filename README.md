@@ -845,6 +845,30 @@ UUID matches the file's. It writes only over the bytes it expects, with every CP
   `timer_call_init`. A thread in `vfork`, the one its child's signals pick, also waits out the child's. If
   DTrace's fbt could mistake a byte of that jump for a function return, which depends on where the kext lands,
   it refuses with a reason, and loading it again places it elsewhere.
+- **`kqueue_stayqueued_drop`**: closing or `dup2`ing a kqueue-registered character device (notably a PTY from
+  `/dev/ptmx`, whose `filt_specattach` calls `knote_markstayqueued` to set `KN_STAYQUEUED`) without first
+  issuing `EV_DELETE` (as Go's runtime netpoller does) runs `knote_fdclose` -> `kqlock2knotedrop`, setting
+  `KN_DROPPING` under `kqlock` without clearing `KN_STAYQUEUED` or setting `KN_DISABLED`. A concurrent
+  `kevent()` -> `kqueue_scan` -> `knote_process` tests only `KN_DISABLED`, skips dequeueing because
+  `KN_STAYQUEUED` is set while rewriting `kn_status`, sees `KN_DROPPING` in `kqlock2knoteuse`, returns
+  `EJUSTRETURN` with `kqlock` still held, and spins forever on the same knote until `knote_drop` hits the
+  12-second `Spinlock acquisition timed out` panic. Meanwhile `filt_specdetach` runs without `kqlock` and
+  clears `KN_STAYQUEUED` with an unlocked non-atomic byte write (`andb`), racing with `kqlock`-protected
+  `kn_status` updates (including `KN_USEWAIT` and `knote_process`'s store), and any knote that reaches
+  `knote_drop` with `KN_STAYQUEUED` still set skips dequeueing before being freed (use-after-free). The fix
+  rewrites 6 bytes across three coupled `13F1911` sites in a single `mp_rendezvous_no_intrs` rendezvous (after
+  checking all three guarded windows, so no CPU can observe `filt_specdetach` without `knote_drop`'s
+  unconditional dequeue): `knote_drop` (`_kqueue_dealloc+0x32a`, 1 byte) tests `KN_QUEUED` instead of
+  `KN_STAYQUEUED | KN_QUEUED` so every queued knote is dequeued before free; `knote_process`
+  (`_kqueue_scan+0x250`, 1 byte) tests `KN_DISABLED | KN_DROPPING` instead of `KN_DISABLED` alone so dropping
+  knotes take the existing `inprocess` fast path without rewriting `kn_status`; and `filt_specdetach`
+  (`_spec_kqfilter+0x15da`, 4 bytes, reached via `_spec_filtops`'s `f_detach`) `nop`s out the unlocked `andb`
+  because every `f_detach` caller enters `knote_drop` under `kqlock` immediately afterward. This also covers
+  `EVFILT_MACHPORT`, `EV_ONESHOT` with `f_touch` (`!f_isfd`) livelocks in `knote_process`, and `f_attach`
+  failure drop races (Apple fixed the root cause in OS X 10.11, `xnu-3247.1.106`). XNU 10.9's pre-existing
+  `kqueue_select` quirk (omitting `kn->kn_tq = &inprocessq` when `select()` or `poll()` watches a kqueue fd
+  itself) is unchanged, and `src/backfills/kqueue_close.c` (see Closing a socket) remains active for
+  machines without the kext.
 
 ### Reading and controlling it
 
@@ -858,7 +882,7 @@ Its log lines begin `RecaulkKernelFixes: `:
 - `not starting: this kernel is Darwin <n> ...`.
 
 `sysctl debug.recaulk_kfix.<fix>` reports each fix (`kqueue_scan_restart`, `wait_result_prepost`,
-`signal_target_exit`, `user_attach_trigger`): 0 not applied, 1 applied, and 2 applied by another kext (`user_attach_trigger` also recognizes its corrected bytes).
+`signal_target_exit`, `user_attach_trigger`, `kqueue_stayqueued_drop`): 0 not applied, 1 applied, and 2 applied by another kext (`user_attach_trigger` and `kqueue_stayqueued_drop` also recognize their corrected bytes).
 
 The boot-arg `recaulk_kfix=0` turns every fix off. `recaulk_kfix=-<fix>[,-<fix>]` turns off the fixes named.
 A Safe Boot (hold Shift) never loads it, and if something loads it anyway it applies nothing.
@@ -885,7 +909,10 @@ entry. This is Wowfunhappy's mechanism (gist ee66f57e5e7a04e42a7a5e2b98a10874).
 `KEXT_SRC=src/kfix KEXT_NAME=RecaulkKernelFixes sh build/build-kext.sh OUT` builds it like RecaulkKPI.
 `tests/kfix-engine-test.sh` checks the engine on synthetic bytes, and on 13F1911 checks the pinned sites in
 `/mach_kernel` by reading the file. `tests/kfix-runtime-test.sh` loads the kext on the disposable 10.9.5 guest
-only. There it checks that all four fixes apply, `kevent` still works, and the kext refuses to unload. For
+only. There it checks that all five fixes apply, `kevent` still works, `tests/c/kfix_stayqueued_drop.c`
+(linking stock `libSystem` directly, without Recaulk's userspace `close`/`kevent` shim) survives concurrent
+PTY `EV_ADD | EV_CLEAR`, `EV_ONESHOT`, and `EV_ADD`/`close` stress without `EV_DELETE` on two or more CPUs
+with post-stress pipe delivery intact, and the kext refuses to unload. For
 `signal_target_exit` it loads a test-only kext, `tests/kext/widen`, that delays the abort 5 ms, then classifies the
 thread it would abort and skips the abort if that thread is already freed; `tests/c/kfix_exit_race.c`, the race's minimal shape, then makes 200 such
 picks. Unfixed, most picked threads are already freed (182 of 200 on 13F1911); fixed, none are. It needs two or more CPUs: on one,
