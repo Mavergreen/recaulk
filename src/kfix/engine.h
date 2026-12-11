@@ -25,6 +25,29 @@ struct kf_patch {
 /* 0 with *st KF_NOT_APPLIED (site holds expect) or KF_FOREIGN (site holds replace or foreign); otherwise ESRCH and
    *why */
 int kf_check_patch(const struct kf_patch *p, const uint8_t *site, enum kf_state *st, const char **why);
+
+/* one site of an atomic multi-site patch: verifies expect[0..len), writes replace[write_off..write_off+write_len) */
+struct kf_site {
+	const char *anchor;
+	uint64_t offset;
+	const uint8_t *expect;
+	const uint8_t *replace;
+	size_t len;
+	size_t write_off;
+	size_t write_len;
+};
+
+/* an atomic multi-site patch: all sites must match expect (KF_NOT_APPLIED) or all match replace (KF_FOREIGN) */
+struct kf_multipatch {
+	const char *name;
+	uint8_t uuid[16];
+	const struct kf_site *sites;
+	size_t nsites;
+};
+
+/* 0 with *st KF_NOT_APPLIED (all sites hold expect) or KF_FOREIGN (all sites hold replace); otherwise ESRCH and *why */
+int kf_check_multipatch(const struct kf_multipatch *mp, const uint8_t *const *sites, enum kf_state *st,
+    const char **why);
 /* 1 when the boot command line turns fix `name` off: recaulk_kfix=0, or a recaulk_kfix= list holding -name */
 int kf_bootarg_disabled(const char *cmdline, const char *name);
 int kf_uuid_eq(const uint8_t a[16], const uint8_t b[16]);

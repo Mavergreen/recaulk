@@ -241,10 +241,107 @@ real_kernel(const char *path)
 	close(kfd);
 }
 
+static void
+multipatch_unit(void)
+{
+	/* 2-site synthetic multipatch where each write span sits inside wider guarded buffers. */
+	static const uint8_t e0[8] = { 0x48, 0x89, 0xe5, 0x0f, 0x84, 0x10, 0x5d, 0xc3 };
+	static const uint8_t r0[8] = { 0x48, 0x89, 0xe5, 0x90, 0x90, 0x10, 0x5d, 0xc3 }; /* write_off=3, write_len=2 */
+	static const uint8_t e1[6] = { 0x55, 0x83, 0xe0, 0x01, 0x5d, 0xc3 };
+	static const uint8_t r1[6] = { 0x55, 0x83, 0xe0, 0x03, 0x5d, 0xc3 }; /* write_off=3, write_len=1 */
+	static const struct kf_site mp_sites[2] = {
+		{ "_sym_a", 0x10, e0, r0, sizeof e0, 3, 2 },
+		{ "_sym_b", 0x20, e1, r1, sizeof e1, 3, 1 },
+	};
+	static const struct kf_multipatch mp = { "demo_mp", { 1, 2, 3 }, mp_sites, 2 };
+
+	uint8_t s0[8], s1[6];
+	const uint8_t *ptrs[2] = { s0, s1 };
+	enum kf_state st = (enum kf_state)-1;
+	const char *why = NULL;
+
+	/* mp_all_fresh */
+	memcpy(s0, e0, sizeof s0);
+	memcpy(s1, e1, sizeof s1);
+	ok(kf_check_multipatch(&mp, ptrs, &st, &why) == 0 && st == KF_NOT_APPLIED,
+	    "mp_all_fresh", "all sites holding expect are not KF_NOT_APPLIED");
+
+	/* mp_all_applied */
+	memcpy(s0, r0, sizeof s0);
+	memcpy(s1, r1, sizeof s1);
+	st = (enum kf_state)-1;
+	ok(kf_check_multipatch(&mp, ptrs, &st, &why) == 0 && st == KF_FOREIGN,
+	    "mp_all_applied", "all sites holding replace are not KF_FOREIGN");
+
+	/* mp_partial_mixed: site 0 replace + site 1 expect, and vice versa */
+	memcpy(s0, r0, sizeof s0);
+	memcpy(s1, e1, sizeof s1);
+	why = NULL;
+	int mixed0 = kf_check_multipatch(&mp, ptrs, &st, &why) == ESRCH && why != NULL;
+	memcpy(s0, e0, sizeof s0);
+	memcpy(s1, r1, sizeof s1);
+	why = NULL;
+	int mixed1 = kf_check_multipatch(&mp, ptrs, &st, &why) == ESRCH && why != NULL;
+	ok(mixed0 && mixed1, "mp_partial_mixed", "mixed replace/expect sites were not rejected with ESRCH");
+
+	/* mp_corrupt_byte: flip a guarded byte outside the write span on either site */
+	memcpy(s0, e0, sizeof s0);
+	memcpy(s1, e1, sizeof s1);
+	s0[0] ^= 1;
+	why = NULL;
+	int corrupt0 = kf_check_multipatch(&mp, ptrs, &st, &why) == ESRCH && why != NULL;
+	memcpy(s0, e0, sizeof s0);
+	s1[sizeof s1 - 1] ^= 1;
+	why = NULL;
+	int corrupt1 = kf_check_multipatch(&mp, ptrs, &st, &why) == ESRCH && why != NULL;
+	ok(corrupt0 && corrupt1, "mp_corrupt_byte", "corrupted guarded byte outside write span was accepted");
+
+	/* mp_bad_descriptor */
+	memcpy(s0, e0, sizeof s0);
+	memcpy(s1, e1, sizeof s1);
+	struct kf_multipatch bad_mp = mp;
+	bad_mp.nsites = 0;
+	why = NULL;
+	int bad_nsites = kf_check_multipatch(&bad_mp, ptrs, &st, &why) == ESRCH && why != NULL;
+
+	struct kf_site bad_sites[2];
+	memcpy(bad_sites, mp_sites, sizeof bad_sites);
+	bad_mp = mp;
+	bad_mp.sites = bad_sites;
+
+	bad_sites[1].write_len = 0;
+	why = NULL;
+	int bad_wlen0 = kf_check_multipatch(&bad_mp, ptrs, &st, &why) == ESRCH && why != NULL;
+
+	bad_sites[1] = mp_sites[1];
+	bad_sites[1].write_off = 4;
+	bad_sites[1].write_len = 3; /* 4 + 3 > 6 */
+	why = NULL;
+	int bad_bounds = kf_check_multipatch(&bad_mp, ptrs, &st, &why) == ESRCH && why != NULL;
+
+	uint8_t bad_r0_before[8], bad_r0_after[8];
+	memcpy(bad_r0_before, r0, sizeof bad_r0_before);
+	bad_r0_before[0] ^= 1; /* difference before [3, 5) */
+	bad_sites[1] = mp_sites[1];
+	bad_sites[0].replace = bad_r0_before;
+	why = NULL;
+	int bad_outside_before = kf_check_multipatch(&bad_mp, ptrs, &st, &why) == ESRCH && why != NULL;
+
+	memcpy(bad_r0_after, r0, sizeof bad_r0_after);
+	bad_r0_after[7] ^= 1; /* difference after [3, 5) */
+	bad_sites[0].replace = bad_r0_after;
+	why = NULL;
+	int bad_outside_after = kf_check_multipatch(&bad_mp, ptrs, &st, &why) == ESRCH && why != NULL;
+
+	ok(bad_nsites && bad_wlen0 && bad_bounds && bad_outside_before && bad_outside_after,
+	    "mp_bad_descriptor", "invalid multipatch descriptor was not rejected with ESRCH");
+}
+
 int
 main(int argc, char **argv)
 {
 	user_attach_contract();
+	multipatch_unit();
 	enum kf_state st = (enum kf_state)-1;
 	const char *why = NULL;
 	uint8_t site[6];

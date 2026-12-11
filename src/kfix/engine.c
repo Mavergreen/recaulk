@@ -20,6 +20,49 @@ kf_check_patch(const struct kf_patch *p, const uint8_t *site, enum kf_state *st,
 }
 
 int
+kf_check_multipatch(const struct kf_multipatch *mp, const uint8_t *const *sites, enum kf_state *st, const char **why)
+{
+	if (mp == NULL || mp->sites == NULL || mp->nsites == 0 || sites == NULL) {
+		*why = "multipatch has no sites";
+		return ESRCH;
+	}
+	size_t n_expect = 0, n_replace = 0;
+	for (size_t i = 0; i < mp->nsites; i++) {
+		const struct kf_site *s = &mp->sites[i];
+		if (s->expect == NULL || s->replace == NULL || sites[i] == NULL
+		    || s->len == 0 || s->write_len == 0 || s->write_off > s->len
+		    || s->write_len > s->len - s->write_off) {
+			*why = "invalid multipatch site bounds";
+			return ESRCH;
+		}
+		size_t tail_off = s->write_off + s->write_len;
+		if (memcmp(s->expect, s->replace, s->write_off) != 0
+		    || memcmp(s->expect + tail_off, s->replace + tail_off, s->len - tail_off) != 0) {
+			*why = "multipatch replacement alters bytes outside write span";
+			return ESRCH;
+		}
+		if (memcmp(sites[i], s->expect, s->len) == 0)
+			n_expect++;
+		else if (memcmp(sites[i], s->replace, s->len) == 0)
+			n_replace++;
+		else {
+			*why = "neither the expected bytes nor the replacement at a site";
+			return ESRCH;
+		}
+	}
+	if (n_expect == mp->nsites) {
+		*st = KF_NOT_APPLIED;
+		return 0;
+	}
+	if (n_replace == mp->nsites) {
+		*st = KF_FOREIGN;
+		return 0;
+	}
+	*why = "only some sites of the fix hold the replacement";
+	return ESRCH;
+}
+
+int
 kf_uuid_eq(const uint8_t a[16], const uint8_t b[16])
 {
 	return memcmp(a, b, 16) == 0;
