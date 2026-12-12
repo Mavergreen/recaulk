@@ -100,8 +100,8 @@ int main(int argc, char **argv) {
         /* A destroyed object may not be used again, whoever holds its address (POSIX: undefined), so what
          * "B holds a reference" can mean is: B holds the address, and what a later object at it, or a later
          * object anywhere, must not inherit. A records a chdir action and destroys the object; then B and
-         * A init new objects (the allocator hands back the freed address) and spawn: none sees the old action.
-         * The same when B, not A, destroys what A built. */
+         * A init new objects (the allocator may hand back the freed address; destroy_forgets makes sure of a
+         * reuse) and spawn: none sees the old action. The same when B, not A, destroys what A built. */
         for (int round = 0; round < 2; round++) {
             struct copy owner = a, destroyer = round ? b : a;
             CHECK(owner.init(&fa) == 0);
