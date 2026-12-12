@@ -1,0 +1,1 @@
+RecaulkKernelFixes.kext now fixes XNU 10.9.5's KN_STAYQUEUED | KN_DROPPING kqueue spinlock-timeout panic and filt_specdetach race at the kernel level, protecting all programs on 13F1911.
