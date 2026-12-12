@@ -47,18 +47,44 @@ if compiling; then
 fi
 runtime_half
 fail=0
-run() {  # PROGRAM ARGS...
-  _p="$1"; shift
+# spec: final review of 2026-12-09-dlsym-backfills -- the ok case names each mode must print, so a case that silently stops printing fails
+want_security='constructor-first-call
+default-handle
+dlerror-clear-on-hit
+dlerror-kept-on-miss
+exact-names
+framework-handle
+internal-lookups-bypass
+never-answered __chk_fail
+never-answered posix_spawn_file_actions_addchdir_np
+never-answered posix_spawn_file_actions_addfchdir_np
+next-self-unchanged
+system-wins'
+want_threads='concurrent-first-call'
+want_system='group-gates default-handle
+group-gates framework-handle
+never-answered __chk_fail
+never-answered posix_spawn_file_actions_addchdir_np
+never-answered posix_spawn_file_actions_addfchdir_np
+trampoline-no-recursion'
+want_none='none-today default-handle
+none-today framework-handle'
+run() {  # PROGRAM WANT-CASES ARGS...
+  _p="$1"; _want="$2"; shift 2
   out="$("$(tbin "$_p")" "$@" 2>&1)" && rc=0 || rc=$?
   printf '%s\n' "$out" | sed "s|^|$_p: |"
+  got="$(printf '%s\n' "$out" | sed -n 's/^ok //p' | LC_ALL=C sort)"
+  if [ "$got" != "$(printf '%s\n' "$_want" | LC_ALL=C sort)" ]; then
+    echo "FAIL: $_p printed the ok cases:"; printf '%s\n' "$got"; echo "want:"; printf '%s\n' "$_want"; fail=1
+  fi
   if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q '^FAIL' || ! printf '%s\n' "$out" | grep -q '^ok '; then
     echo "FAIL: $_p $* exited $rc"; fail=1
   fi
 }
-run static-security security "$cert"
-run static-security-threads threads
-run static-system system
-run static-none none
+run static-security "$want_security" security "$cert"
+run static-security-threads "$want_threads" threads
+run static-system "$want_system" system
+run static-none "$want_none" none
 # spec: 2026-12-09-dlsym-backfills-design.md section 5 -- RTLD_NEXT, RTLD_SELF and a dlopen'ed handle answer as they do without Recaulk
 sec="$("$(tbin static-security)" print)" || { echo "FAIL: next-self-unchanged: static-security print failed"; exit 1; }
 none="$("$(tbin static-none)" print)" || { echo "FAIL: next-self-unchanged: static-none print failed"; exit 1; }

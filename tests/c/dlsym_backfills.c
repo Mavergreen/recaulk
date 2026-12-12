@@ -279,7 +279,7 @@ static void constructor_first_call(void *via_framework) {
 #ifndef RECAULK_DLSYM_THREADS
   char d[128];
   snprintf(d, sizeof d, "the constructor got %p; main's default-handle lookup %p", from_constructor, via_framework);
-  report(from_constructor != NULL, "constructor-first-call", d);
+  report(from_constructor != NULL && from_constructor == via_framework, "constructor-first-call", d);
 #else
   (void)via_framework;
 #endif

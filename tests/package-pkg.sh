@@ -91,6 +91,7 @@ need 'usr/local/mavergreen/recaulk/share/recaulk/notices.tsv'
 need 'usr/local/mavergreen/recaulk/share/recaulk/unexported-symbols.txt'
 need 'usr/local/mavergreen/recaulk/share/recaulk/image-local-shadows.txt'
 need 'usr/local/mavergreen/recaulk/share/recaulk/system-overrides.txt'
+need 'usr/local/mavergreen/recaulk/share/recaulk/dlsym-backfills.txt'
 need 'Library/Application Support/Mavergreen/recaulk-updater.app/Contents/Resources/recaulk-updater.icns'
 need 'Library/LaunchAgents/dev.mavergreen.recaulk-updatecheck.plist'
 # spec: README.md "The kernel back-fill kext" -- the pkg installs RecaulkKPI.kext where 10.9 loads third-party kexts,
