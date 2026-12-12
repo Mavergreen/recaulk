@@ -106,20 +106,12 @@ fresh)
   ua="$(sysctl -n debug.recaulk_kfix.user_attach_trigger 2>/dev/null || echo absent)"
   [ "$ua" = 1 ] || bad "user_attach_applied: debug.recaulk_kfix.user_attach_trigger is $ua, want 1"
   "$(tbin userattach)" || bad "user_attach: initial-trigger semantics matrix failed"
-  # spec: README.md "The kernel-fixes kext" -- kqueue_stayqueued_drop is applied, and raw libSystem PTY
-  #       EV_ADD | EV_CLEAR / EV_ONESHOT / concurrent EV_ADD+close stress without EV_DELETE stays live on 2+ CPUs
+  # RED-PROOF: kqueue_stayqueued_drop is deliberately disabled; stayqueued 2000 must panic the unfixed guest
   sqd="$(sysctl -n debug.recaulk_kfix.kqueue_stayqueued_drop 2>/dev/null || echo absent)"
-  [ "$sqd" = 1 ] || bad "stayqueued_applied: debug.recaulk_kfix.kqueue_stayqueued_drop is $sqd, want 1: $(sudo -n dmesg | grep 'RecaulkKernelFixes: kqueue_stayqueued_drop')"
-  sudo -n dmesg | grep -q 'RecaulkKernelFixes: kqueue_stayqueued_drop: applied' \
-    || bad "stayqueued_applied: no 'kqueue_stayqueued_drop: applied' line: $(sudo -n dmesg | grep RecaulkKernelFixes)"
-  if [ "$sqd" = 1 ]; then
-    if [ "$(sysctl -n hw.ncpu)" -lt 2 ]; then
-      bad "kqueue_stayqueued_drop: this guest has $(sysctl -n hw.ncpu) CPU; on one, an unfixed kernel may not hit the race (give it 2 or more)"
-    else
-      out="$("$(tbin stayqueued)" 2000 2>&1)" || bad "kqueue_stayqueued_drop: stress test failed: $out"
-      echo "kfix-runtime-test: kqueue_stayqueued_drop: $out"
-    fi
-  fi
+  [ "$sqd" = 0 ] || bad "red_proof: debug.recaulk_kfix.kqueue_stayqueued_drop is $sqd, want 0"
+  echo "RED-PROOF: running stayqueued 2000 WITHOUT kqueue_stayqueued_drop on $(sysctl -n hw.ncpu) CPUs (expecting 10.9.5 spinlock timeout panic)"
+  out="$("$(tbin stayqueued)" 2000 2>&1)" || true
+  bad "RED-PROOF UNEXPECTEDLY SURVIVED without kqueue_stayqueued_drop: $out"
   # spec: README.md "The kernel-fixes kext" -- signal_target_exit is applied, and closes its race: the gap-widening
   #       kext delays psignal's thread_abort_safely 5 ms, then classifies the thread it would abort, and in its
   #       mode 0 skips the abort of one already freed. exit_race (the panic's minimal shape) makes 200 picks of a

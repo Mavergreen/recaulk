@@ -73,8 +73,9 @@ kf_apply_multipatch(const struct kf_multipatch *mp, int *state, const struct rk_
 	if (mp == NULL || !kf_uuid_eq(k->uuid, mp->uuid))
 		return;
 	(*known)++;
-	if (kf_bootarg_disabled(cmdline, mp->name)) {
-		printf(KF_LOG "%s: disabled (boot-arg)\n", mp->name);
+	if (kf_bootarg_disabled("recaulk_kfix=-kqueue_stayqueued_drop", mp->name)
+	    || kf_bootarg_disabled(cmdline, mp->name)) {
+		printf(KF_LOG "%s: disabled (red-proof)\n", mp->name);
 		return;
 	}
 	if (syms == NULL || mp->sites == NULL || mp->nsites == 0 || mp->nsites > KF_MAX_MULTI_SITES) {
