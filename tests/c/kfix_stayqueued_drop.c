@@ -65,30 +65,56 @@ static int reg_pty_rw(int kq, int fd, int use64, uint16_t flags) {
 	return kevent(kq, ch, 2, NULL, 0, NULL);
 }
 
-static void check_kq_liveness(int kq, const char *label) {
+static void check_kq_liveness(int kq, int use64, const char *label) {
 	int p[2];
 	if (pipe(p) != 0)
 		die("liveness pipe");
-	struct kevent ch;
-	EV_SET(&ch, (uintptr_t)p[0], EVFILT_READ, EV_ADD, 0, 0, NULL);
-	if (kevent(kq, &ch, 1, NULL, 0, NULL) != 0) {
-		fprintf(stderr, "FAIL: %s liveness EV_ADD (errno=%d: %s)\n",
-		    label, errno, strerror(errno));
-		exit(1);
+	if (use64) {
+		struct kevent64_s ch;
+		memset(&ch, 0, sizeof ch);
+		ch.ident = (uint64_t)(unsigned int)p[0];
+		ch.filter = EVFILT_READ;
+		ch.flags = EV_ADD;
+		if (kevent64(kq, &ch, 1, NULL, 0, 0, NULL) != 0) {
+			fprintf(stderr, "FAIL: %s liveness EV_ADD (errno=%d: %s)\n",
+			    label, errno, strerror(errno));
+			exit(1);
+		}
+	} else {
+		struct kevent ch;
+		EV_SET(&ch, (uintptr_t)p[0], EVFILT_READ, EV_ADD, 0, 0, NULL);
+		if (kevent(kq, &ch, 1, NULL, 0, NULL) != 0) {
+			fprintf(stderr, "FAIL: %s liveness EV_ADD (errno=%d: %s)\n",
+			    label, errno, strerror(errno));
+			exit(1);
+		}
 	}
 	char byte = 'k';
 	if (write(p[1], &byte, 1) != 1)
 		die("liveness write");
-	struct kevent ev;
-	memset(&ev, 0, sizeof ev);
 	struct timespec to = { 2, 0 };
-	int n = kevent(kq, NULL, 0, &ev, 1, &to);
-	if (n != 1 || ev.ident != (uintptr_t)p[0] || ev.filter != EVFILT_READ ||
-	    (ev.flags & EV_ERROR) != 0) {
-		fprintf(stderr,
-		    "FAIL: %s liveness kevent=%d ident=%lu want=%d filter=%d flags=0x%x errno=%d\n",
-		    label, n, (unsigned long)ev.ident, p[0], ev.filter, ev.flags, errno);
-		exit(1);
+	if (use64) {
+		struct kevent64_s ev;
+		memset(&ev, 0, sizeof ev);
+		int n = kevent64(kq, NULL, 0, &ev, 1, 0, &to);
+		if (n != 1 || ev.ident != (uint64_t)(unsigned int)p[0] || ev.filter != EVFILT_READ ||
+		    (ev.flags & EV_ERROR) != 0) {
+			fprintf(stderr,
+			    "FAIL: %s liveness kevent64=%d ident=%llu want=%d filter=%d flags=0x%x errno=%d\n",
+			    label, n, (unsigned long long)ev.ident, p[0], ev.filter, ev.flags, errno);
+			exit(1);
+		}
+	} else {
+		struct kevent ev;
+		memset(&ev, 0, sizeof ev);
+		int n = kevent(kq, NULL, 0, &ev, 1, &to);
+		if (n != 1 || ev.ident != (uintptr_t)p[0] || ev.filter != EVFILT_READ ||
+		    (ev.flags & EV_ERROR) != 0) {
+			fprintf(stderr,
+			    "FAIL: %s liveness kevent=%d ident=%lu want=%d filter=%d flags=0x%x errno=%d\n",
+			    label, n, (unsigned long)ev.ident, p[0], ev.filter, ev.flags, errno);
+			exit(1);
+		}
 	}
 	if (close(p[0]) != 0 || close(p[1]) != 0)
 		die("liveness close");
@@ -122,7 +148,7 @@ static void run_clear_stress(int iters, int use64) {
 	if (err != 0)
 		die_err("clear pthread_join", err);
 
-	check_kq_liveness(ctx.kq, use64 ? "clear-kevent64" : "clear-kevent");
+	check_kq_liveness(ctx.kq, use64, use64 ? "clear-kevent64" : "clear-kevent");
 	if (close(ctx.kq) != 0)
 		die("clear close(kq)");
 }
@@ -165,12 +191,12 @@ static void *closer_thread(void *arg) {
 	return NULL;
 }
 
-static void run_attach_drop_race(int iters) {
+static void run_attach_drop_race(int iters, int use64) {
 	struct poller_ctx pctx;
 	pctx.kq = kqueue();
 	if (pctx.kq < 0)
 		die("race kqueue");
-	pctx.use64 = 0;
+	pctx.use64 = use64;
 	pctx.stop = 0;
 
 	pthread_t pth;
@@ -201,7 +227,7 @@ static void run_attach_drop_race(int iters) {
 		}
 		if (((unsigned)i & 1u) == 0)
 			spin_pause(((unsigned)i & 15u) * 4u);
-		if (reg_pty_rw(pctx.kq, fd, i & 1, EV_ADD | EV_CLEAR) < 0 &&
+		if (reg_pty_rw(pctx.kq, fd, use64, EV_ADD | EV_CLEAR) < 0 &&
 		    errno != EBADF && errno != ENOENT)
 			die("race reg_pty_rw");
 
@@ -224,17 +250,28 @@ static void run_attach_drop_race(int iters) {
 	if (err != 0)
 		die_err("race poller pthread_join", err);
 
-	check_kq_liveness(pctx.kq, "attach-drop-race");
+	check_kq_liveness(pctx.kq, use64, use64 ? "attach-drop-race-kevent64" : "attach-drop-race-kevent");
 	if (close(pctx.kq) != 0)
 		die("race close(kq)");
 }
 
-static void run_oneshot_stress(int iters) {
+static void poll_once(int kq, int use64) {
+	struct timespec zero = { 0, 0 };
+	if (use64) {
+		struct kevent64_s evs[4];
+		(void)kevent64(kq, NULL, 0, evs, 4, 0, &zero);
+	} else {
+		struct kevent evs[4];
+		(void)kevent(kq, NULL, 0, evs, 4, &zero);
+	}
+}
+
+static void run_oneshot_stress(int iters, int use64) {
 	struct poller_ctx ctx;
 	ctx.kq = kqueue();
 	if (ctx.kq < 0)
 		die("oneshot kqueue");
-	ctx.use64 = 0;
+	ctx.use64 = use64;
 	ctx.stop = 0;
 
 	pthread_t th;
@@ -242,17 +279,14 @@ static void run_oneshot_stress(int iters) {
 	if (err != 0)
 		die_err("oneshot pthread_create", err);
 
-	struct timespec zero = { 0, 0 };
 	for (int i = 0; i < iters; i++) {
 		int fd = posix_openpt(O_RDWR | O_NOCTTY);
 		if (fd < 0)
 			die("oneshot posix_openpt");
-		if (reg_pty_rw(ctx.kq, fd, i & 1, EV_ADD | EV_ONESHOT) != 0)
+		if (reg_pty_rw(ctx.kq, fd, use64, EV_ADD | EV_ONESHOT) != 0)
 			die("oneshot reg_pty_rw");
-		if ((i & 3) == 0) {
-			struct kevent evs[4];
-			(void)kevent(ctx.kq, NULL, 0, evs, 4, &zero);
-		}
+		if ((i & 3) == 0)
+			poll_once(ctx.kq, use64);
 		if (close(fd) != 0)
 			die("oneshot close");
 	}
@@ -262,7 +296,7 @@ static void run_oneshot_stress(int iters) {
 	if (err != 0)
 		die_err("oneshot pthread_join", err);
 
-	check_kq_liveness(ctx.kq, "oneshot-close-fd");
+	check_kq_liveness(ctx.kq, use64, use64 ? "oneshot-close-fd-kevent64" : "oneshot-close-fd-kevent");
 	if (close(ctx.kq) != 0)
 		die("oneshot close(kq)");
 
@@ -274,12 +308,10 @@ static void run_oneshot_stress(int iters) {
 		int fd = posix_openpt(O_RDWR | O_NOCTTY);
 		if (fd < 0)
 			die("oneshot kq2 posix_openpt");
-		if (reg_pty_rw(kq2, fd, i & 1, EV_ADD | EV_ONESHOT) != 0)
+		if (reg_pty_rw(kq2, fd, use64, EV_ADD | EV_ONESHOT) != 0)
 			die("oneshot kq2 reg_pty_rw");
-		if ((i & 1) == 0) {
-			struct kevent evs[4];
-			(void)kevent(kq2, NULL, 0, evs, 4, &zero);
-		}
+		if ((i & 1) == 0)
+			poll_once(kq2, use64);
 		if (close(kq2) != 0)
 			die("oneshot close(kq2)");
 		if (close(fd) != 0)
@@ -303,10 +335,13 @@ int main(int argc, char **argv) {
 		iters = (int)v;
 	}
 
+	int half = iters >= 2 ? iters / 2 : 1;
 	run_clear_stress(iters, 0);
 	run_clear_stress(iters, 1);
-	run_attach_drop_race(iters);
-	run_oneshot_stress(iters);
+	run_attach_drop_race(half, 0);
+	run_attach_drop_race(half, 1);
+	run_oneshot_stress(half, 0);
+	run_oneshot_stress(half, 1);
 
 	printf("kfix_stayqueued_drop %d OK\n", iters);
 	return 0;
