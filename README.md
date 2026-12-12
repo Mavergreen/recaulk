@@ -417,6 +417,58 @@ Other filters remain native. Synthetic UDP events report readiness with `data=0`
 receive the datagram to determine its length. The caller owns descriptor lifetime
 and must refresh the snapshot when registrations change.
 
+### Lookups by dlsym
+
+A program on 10.9 that asks `dlsym` for a function Recaulk back-fills, such as `SecTrustEvaluateWithError`, gets
+NULL from the system. `librecaulk-dlsym.a` makes `dlsym` fall back to Recaulk's back-fills when the system has no
+answer. It is opt-in, because it replaces `dlsym` in the image that links it. To opt in, a program names
+`lib/librecaulk-dlsym.a` (or `-lrecaulk-dlsym`) and one or more activators, `-Wl,-u,___recaulk_dlsym_<group>`.
+`librecaulk.a` alone never gives Recaulk's `dlsym`, even to a program that calls `dlsym`.
+
+| Activator | Back-fills answered |
+| --- | --- |
+| `___recaulk_dlsym_system` | functions that need only libSystem |
+| `___recaulk_dlsym_corefoundation` | CoreFoundation's |
+| `___recaulk_dlsym_coregraphics` | CoreGraphics's |
+| `___recaulk_dlsym_coreservices` | CoreServices's |
+| `___recaulk_dlsym_security` | Security's |
+
+`share/recaulk/dlsym-backfills.txt` lists every name in each group. A group's table holds only its own names, so a
+program carries only the groups it names. With ld64.lld, the archive loads its own frameworks:
+
+```sh
+cc $(recaulk-config --cflags) myprogram.c -Wl,-u,___recaulk_dlsym_security \
+   /usr/local/mavergreen/recaulk/lib/librecaulk-dlsym.a $(recaulk-config --libs)
+```
+
+With 10.9's ld64-241, name the group's framework too, as for any member it loads to resolve a name:
+
+```sh
+/usr/bin/clang -isystem /usr/local/mavergreen/recaulk/include/recaulk myprogram.c -Wl,-u,___recaulk_dlsym_security \
+   /usr/local/mavergreen/recaulk/lib/librecaulk-dlsym.a /usr/local/mavergreen/recaulk/lib/librecaulk.a \
+   -framework Security -framework CoreFoundation -lobjc -lc++abi
+```
+
+The archive may come before or after `librecaulk.a`, by path or as `-lrecaulk-dlsym`, with or without `-dead_strip`.
+
+What it does and does not do:
+
+- Recaulk's `dlsym` is hidden. It answers only lookups made by code in the image that links it: a program, or a
+  dylib that opts in. It never leaks to other images, so a program linked against an opted-in dylib still gets
+  libSystem's `dlsym`.
+- Name the archive with no activator and the system answers every lookup. That is harmless and does nothing.
+- A real consumer exports its back-fills by default, so `dlsym(RTLD_DEFAULT, name)` is answered by the system from
+  the program itself. The fallback matters for framework handles (such as a `dlopen`ed Security) and for programs
+  that don't export.
+- A NULL name returns NULL without asking the system, and leaves `dlerror` untouched. 10.9's own `dlsym` crashes
+  on NULL.
+- `recaulk-config --libs` deliberately does not include `librecaulk-dlsym.a`, because the archive is opt-in.
+
+Proof: the fallback is tested natively on 10.9 and in the 10.9 guest (`tests/dlsym-link.sh`,
+`tests/dlsym-link-ld64.sh`). Finding the system's `dlsym` uses `NSLookupSymbolInImage`, which is not proven on
+modern macOS (dyld4); the family runs no x86_64 on modern macOS. The trampoline no-recursion hazard exists only on
+10.10 and 10.11, and nothing in CI runs there.
+
 ## Fixes to functions 10.9 has
 
 When Recaulk fixes a defect in a function 10.9's libSystem already exports, the fix reaches both

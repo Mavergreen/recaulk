@@ -44,6 +44,10 @@ if compiling; then
   # spec: 2026-12-09-dlsym-backfills-design.md section 3 "Published list" -- each group's table holds exactly its names
   groups="$(awk '$0 !~ /^#/ && NF { print $1 }' "$L" | LC_ALL=C sort -u)"
   [ -n "$groups" ] || bad "tables-match-list: $L names no group, so this test reads nothing"
+  # spec: 2026-12-09-dlsym-backfills-design.md section 5 -- README.md shows every activator the build generates
+  for g in $groups; do
+    grep -qF "___recaulk_dlsym_$g" README.md || bad "readme-names-activators: README.md does not name ___recaulk_dlsym_$g"
+  done
   (cd "$T/lib" && "$AR" -t librecaulk-dlsym.a) | grep -v '^__\.SYMDEF' | LC_ALL=C sort > "$D/members"
   { echo recaulk-dlsym.o; for g in $groups; do echo "dlsym-$g.o"; done; } | LC_ALL=C sort > "$D/members.want"
   cmp -s "$D/members" "$D/members.want" \
