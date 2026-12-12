@@ -1,1 +1,1 @@
-RecaulkKernelFixes.kext now fixes XNU 10.9.5's KN_STAYQUEUED | KN_DROPPING kqueue spinlock-timeout panic and filt_specdetach race at the kernel level, protecting all programs on 13F1911.
+The kernel-fixes extension now patches the Mavericks 10.9.5 kqueue character-device teardown spinlock panic and detach race in the kernel itself, protecting all programs on the system.
