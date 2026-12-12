@@ -103,6 +103,7 @@ tests/strtonum-contract-test.sh
 tests/system-linker.sh
 tests/udp-wait-test.sh
 tests/unexported-symbols.sh
+tests/zlib-const-test.sh
 
 # check
 tests/rule-backfills-add-only.sh

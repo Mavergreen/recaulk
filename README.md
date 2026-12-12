@@ -542,6 +542,12 @@ Constants a later SDK names for a function 10.9 has are defined the same way: `<
 defines `CLONE_NOOWNERCOPY` (0x0002, from the 10.13 SDK), which changes nothing on 10.9, where the
 `clonefile` family fails with `ENOTSUP` whatever the flags.
 
+`<zlib.h>` and `<zconf.h>` define `z_const` and `z_crc_t`, which zlib 1.2.5.1 and 1.2.7 added and 10.9's zlib
+1.2.5 lacks, as newer zlib defines them: `z_const` is `const` when `ZLIB_CONST` is defined before the include, and
+empty otherwise; `z_crc_t` is `unsigned long`, the type 1.2.5's `get_crc_table` returns. A zlib that already defines
+them, such as a copy a project bundles, is left alone. zlib functions added after 1.2.5 (`crc32_z`, `uncompress2`
+and others) are not supplied.
+
 `<sys/mman.h>` names `MAP_ANONYMOUS` (10.11's name for `MAP_ANON`) exactly where 10.9 names `MAP_ANON`: by
 default, or with `_DARWIN_C_SOURCE`. Under a bare `_POSIX_C_SOURCE` neither is defined, so a strict-POSIX
 `#ifdef MAP_ANONYMOUS` takes its other branch rather than one that names an undeclared `MAP_ANON`.
