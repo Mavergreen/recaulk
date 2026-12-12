@@ -47,7 +47,7 @@ fi
 runtime_half
 h="$(tbin host)"
 run() {
-  if out="$("$h" "$@" 2>&1)"; then echo "$out"; else echo "FAIL: $1 exited $? (142: the host's 30 s alarm, a hang): $out"; fail=1; fi
+  if out="$("$h" "$@" 2>&1)"; then echo "$out"; else echo "FAIL: $1 exited $? (only 142 would be the host's 30 s alarm, a hang): $out"; fail=1; fi
 }
 run same_block "$(tbin a.bundle)" "$(tbin b.bundle)"
 run global_stays_global "$(tbin a.bundle)" "$(tbin b.bundle)"

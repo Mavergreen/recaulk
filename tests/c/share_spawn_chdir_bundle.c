@@ -11,7 +11,7 @@ int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *file_action
 
 EXPORT int sp_init(posix_spawn_file_actions_t *fa) { return posix_spawn_file_actions_init(fa); }
 EXPORT int sp_destroy(posix_spawn_file_actions_t *fa) { return posix_spawn_file_actions_destroy(fa); }
-EXPORT int sp_addclose(posix_spawn_file_actions_t *fa, int fd) { return posix_spawn_file_actions_addclose(fa, fd); }
+EXPORT int sp_addinherit(posix_spawn_file_actions_t *fa, int fd) { return posix_spawn_file_actions_addinherit_np(fa, fd); }
 EXPORT int sp_addchdir(posix_spawn_file_actions_t *fa, const char *dir) {
     return posix_spawn_file_actions_addchdir_np(fa, dir);
 }

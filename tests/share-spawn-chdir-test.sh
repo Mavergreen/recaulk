@@ -20,7 +20,7 @@ fi
 runtime_half
 h="$(tbin host)"
 for c in self_chdir cross_chdir destroy_across destroy_forgets no_actions_no_lookup; do
-  if out="$("$h" $c "$(tbin a.bundle)" "$(tbin b.bundle)" "$(tbin c.bundle)" 2>&1)"; then echo "$out"; else echo "FAIL: $c exited $? (142: the host's 30 s alarm, a hang): $out"; fail=1; fi
+  if out="$("$h" $c "$(tbin a.bundle)" "$(tbin b.bundle)" "$(tbin c.bundle)" 2>&1)"; then echo "$out"; else echo "FAIL: $c exited $? (only 142 would be the host's 30 s alarm, a hang): $out"; fail=1; fi
 done
 [ "$fail" = 0 ] && echo "share-spawn-chdir OK"
 exit $fail

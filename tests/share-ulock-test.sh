@@ -20,7 +20,7 @@ fi
 runtime_half
 h="$(tbin host)"
 for c in self_wake cross_timeout cross_wake bucket_apart; do
-  if out="$("$h" $c "$(tbin a.bundle)" "$(tbin b.bundle)" 2>&1)"; then echo "$out"; else echo "FAIL: $c exited $? (142: the host's 30 s alarm, a hang): $out"; fail=1; fi
+  if out="$("$h" $c "$(tbin a.bundle)" "$(tbin b.bundle)" 2>&1)"; then echo "$out"; else echo "FAIL: $c exited $? (only 142 would be the host's 30 s alarm, a hang): $out"; fail=1; fi
 done
 [ "$fail" = 0 ] && echo "share-ulock OK"
 exit $fail
