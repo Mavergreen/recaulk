@@ -32,8 +32,8 @@ O="$C/out"
   || bad "the fixture recorded no outside-writes.txt or tmpdir-listing.txt"
 left="$(tr '\n' ' ' < "$fx/outside-writes.txt")" || :
 [ -z "$left" ] || bad "make wrote outside the clone: $left"
-for f in lib/librecaulk.a lib/librecaulk-objc.a lib/libRecaulkSystem.dylib lib/stand-in/libRecaulkAppKit.dylib \
-    include/recaulk/sys/cdefs.h share/recaulk/unexported-symbols.txt; do
+for f in lib/librecaulk.a lib/librecaulk-objc.a lib/librecaulk-dlsym.a lib/libRecaulkSystem.dylib \
+    lib/stand-in/libRecaulkAppKit.dylib include/recaulk/sys/cdefs.h share/recaulk/unexported-symbols.txt; do
   [ -f "$O/$f" ] || bad "make left no out/$f"
 done
 name="$(sed -n 's/^INSTALL_NAME = //p' "$C/Makefile")"

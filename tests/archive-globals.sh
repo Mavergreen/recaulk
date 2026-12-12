@@ -14,6 +14,8 @@ awk '$3 == "private" { print $1, $2 }' build/forward-exclude.txt > "$tmp/private
 awk '!/^#/ && NF >= 2 { print $1, $2 }' build/image-local-shadows.txt > "$tmp/shadows"
 # spec: build/image-local-backfills.txt -- hidden in whichever trampoline member carries them
 awk '!/^#/ && NF >= 1 { print "*", $1 }' build/image-local-backfills.txt >> "$tmp/shadows"
+# spec: src/dlsym/dlsym.c -- librecaulk-dlsym.a's dlsym override is hidden, so it never leaves the image linking it
+echo "recaulk-dlsym.o _dlsym" >> "$tmp/shadows"
 [ -s "$tmp/private" ] || { echo "FAIL: build/forward-exclude.txt classes nothing private"; exit 1; }
 for a in librecaulk.a librecaulk-cxxabi-exports.a librecaulk-dlsym.a; do
   # platform: nm names the archive in what it prints, and a path holding a space would split its fields, so it reads

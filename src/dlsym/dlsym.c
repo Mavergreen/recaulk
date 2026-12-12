@@ -23,6 +23,12 @@
  *
  * spec: RTLD_NEXT and RTLD_SELF resolve against the image that calls libdyld's dlsym. That caller is
  * ___recaulk_system_dlsym, linked into the caller's own image, so a lookup resolves as the caller's own call would.
+ * That holds because the override is hidden: only code in its own image binds to it.
+ *
+ * spec: 2026-12-09-dlsym-backfills-design.md section 2 "Scope" -- dlsym is hidden (private external), so a consumer
+ * dylib linking this archive answers its own lookups but exports no dlsym: its clients' dlsym stays libSystem's, their
+ * RTLD_NEXT and RTLD_SELF their own, and no image is answered from another's tables. A reference in the same link still
+ * binds to it ahead of libSystem's export.
  */
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
@@ -33,6 +39,10 @@
 #include <string.h>
 #include <unistd.h>
 
+/* platform: weak, so a dyld without them reaches the resolver's message below rather than failing the launch */
+extern NSSymbol NSLookupSymbolInImage(const struct mach_header *, const char *, uint32_t) __attribute__((weak_import));
+extern void *NSAddressOfSymbol(NSSymbol) __attribute__((weak_import));
+
 typedef void *(*recaulk_dlsym_fn)(void *, const char *);
 
 /* platform: written once per racing first caller, each with the same address, so a relaxed atomic suffices */
@@ -41,6 +51,7 @@ static recaulk_dlsym_fn recaulk_system_dlsym_address;
 static recaulk_dlsym_fn recaulk_find_system_dlsym(void) {
   Dl_info image;
   NSSymbol symbol;
+  if (!NSLookupSymbolInImage || !NSAddressOfSymbol) return 0;
   if (!dladdr((const void *)&NSLookupSymbolInImage, &image) || !image.dli_fbase) return 0;
   symbol = NSLookupSymbolInImage((const struct mach_header *)image.dli_fbase, "_dlsym",
       NSLOOKUPSYMBOLINIMAGE_OPTION_RETURN_ON_ERROR);
@@ -87,6 +98,9 @@ static void *recaulk_dlsym_table_lookup(const char *name) {
   }
   return NULL;
 }
+
+__attribute__((visibility("hidden")))
+void *dlsym(void *handle, const char *name);
 
 void *dlsym(void *handle, const char *name) {
   void *found = __recaulk_system_dlsym(handle, name);

@@ -95,13 +95,45 @@ for form in path after-librecaulk dash-l; do
   otool -l "$D/act-$form" | grep -q 'sectname __recaulk_dlsym' || bad "security-activator ($form): no __recaulk_dlsym section"
 done
 
+# spec: src/dlsym/dlsym.c "Scope" -- a consumer dylib keeps the override to itself: it exports no dlsym, and a program
+#       linked against it imports libSystem's
+cat > "$D/lib.c" <<'X'
+#include <dlfcn.h>
+void *recaulk_dlsym_lib_lookup(void *h, const char *n) { return dlsym(h, n); }
+X
+cat > "$D/client.c" <<'X'
+#include <dlfcn.h>
+void *recaulk_dlsym_lib_lookup(void *, const char *);
+int main(void) { return recaulk_dlsym_lib_lookup(RTLD_DEFAULT, "malloc") != dlsym(RTLD_DEFAULT, "malloc"); }
+X
+# shellcheck disable=SC2086
+sysld -dynamiclib -install_name @rpath/liblookup.dylib "$D/lib.c" -Wl,-u,___recaulk_dlsym_security "$DA" "$A" $fw \
+  -o "$D/liblookup.dylib" || { echo "FAIL: dylib-keeps-override: 10.9's linker does not link the dylib"; exit 1; }
+nm -m "$D/liblookup.dylib" > "$D/dylib.nm"
+defines "$D/dylib.nm" _dlsym || bad "dylib-keeps-override: the dylib does not define its own _dlsym"
+! nm -gU "$D/liblookup.dylib" | awk '{ print $NF }' | grep -qx _dlsym || bad "dylib-keeps-override: the dylib exports _dlsym"
+sysld "$D/client.c" "$D/liblookup.dylib" -o "$D/client" || { echo "FAIL: dylib-keeps-override: the client does not link"; exit 1; }
+nm -m "$D/client" > "$D/client.nm"
+grep -qF '(undefined) external _dlsym (from libSystem)' "$D/client.nm" \
+  || bad "dylib-keeps-override: a program linked against the dylib does not import _dlsym from libSystem"
+
+# spec: 2026-12-09-dlsym-backfills-design.md section 2 "Reaching the system's dlsym" -- either archive first; with
+#       librecaulk.a first, its weak default loads before the strong definition, which must still win
 # shellcheck disable=SC2086
 sysld "$D/reach.c" -Wl,-u,___recaulk_dlsym_security "$DA" "$A" $fw -o "$D/reach" \
   || { echo "FAIL: strong-reaches-system: the reach program does not link with 10.9's linker"; exit 1; }
-check_loads "$D/plain" "$D/caller" "$D/act-path" "$D/reach" || fail=1
+# shellcheck disable=SC2086
+sysld "$D/reach.c" -Wl,-u,___recaulk_dlsym_security -Wl,-why_load "$A" "$DA" $fw -o "$D/reach-librecaulk-first" \
+  > "$D/why.log" 2>&1 || { cat "$D/why.log"; echo "FAIL: strong-reaches-system: the librecaulk.a-first link fails"; exit 1; }
+grep -q 'recaulk-system_dlsym_default\.o' "$D/why.log" \
+  || bad "strong-reaches-system: with librecaulk.a first, the weak default did not load: $(cat "$D/why.log")"
+grep -q 'recaulk-dlsym\.o' "$D/why.log" || bad "strong-reaches-system: with librecaulk.a first, recaulk-dlsym.o did not load"
+check_loads "$D/plain" "$D/caller" "$D/act-path" "$D/reach" "$D/reach-librecaulk-first" || fail=1
 [ "$fail" = 0 ] || exit 1
 "$D/plain" || { echo "FAIL: not-opted-in: the pselect program failed"; exit 1; }
 "$D/caller" || { echo "FAIL: not-opted-in: the dlsym-calling program failed"; exit 1; }
 "$D/act-path" || { echo "FAIL: security-activator: the program failed"; exit 1; }
 "$D/reach" || { echo "FAIL: strong-reaches-system: the override or the strong ___recaulk_system_dlsym answered wrongly"; exit 1; }
+"$D/reach-librecaulk-first" \
+  || { echo "FAIL: strong-reaches-system (librecaulk.a first): the weak default, not the strong definition, answered"; exit 1; }
 echo "dlsym-link-ld64: ok"

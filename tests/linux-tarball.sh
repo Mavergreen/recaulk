@@ -21,7 +21,7 @@ cmp -s "$t1" "$t2" || bad "two packings of one tree differ"
 tar -tzvf "$t1" > "$d/list"
 P=opt/mavergreen/recaulk
 for f in bin/recaulk-materialize share/sdk-metadata/recipes.json share/sdk-metadata/profiles.json lib/librecaulk.a \
-         lib/librecaulk-objc.a include/recaulk/MacportsLegacySupport.h share/recaulk/notices.tsv; do
+         lib/librecaulk-objc.a lib/librecaulk-dlsym.a include/recaulk/MacportsLegacySupport.h share/recaulk/notices.tsv; do
   grep -q " $P/$f\$" "$d/list" || bad "the tarball lacks $P/$f"
 done
 grep -q " $P/lib/librecaulk-cxxabi-exports.a\$" "$d/list" && bad "the tarball carries librecaulk-cxxabi-exports.a, grandfathered in the .pkg alone"

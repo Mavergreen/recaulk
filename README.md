@@ -72,8 +72,8 @@ program calling the function links it anyway. The flag-free way with either link
 archive (`-Wl,-force_load,/usr/local/mavergreen/recaulk/lib/librecaulk.a`), which gets everything any member needs.
 `tests/system-linker.sh` links and runs both ways with 10.9's linker.
 
-Recaulk's internal names, every one that starts `___recaulk_`, are private externals in `librecaulk.a` and
-`librecaulk-objc.a`. They bind across the members a link loads, but no dylib or program built from the archives
+Recaulk's internal names, every one that starts `___recaulk_`, are private externals in `librecaulk.a`,
+`librecaulk-objc.a` and `librecaulk-dlsym.a`. They bind across the members a link loads, but no dylib or program built from the archives
 exports them. `tests/internal-names-hidden.sh` fails if one ever becomes visible again. So every image compiled
 against Recaulk's headers must link Recaulk itself, plugins and extension modules included: a header can name a
 function by its `___recaulk_` name (`<math.h>` makes `fma` `___recaulk_fma`). An image that links neither

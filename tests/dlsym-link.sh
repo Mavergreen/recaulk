@@ -74,6 +74,8 @@ if compiling; then
   ! imports "$D/darchive.nm" _dlsym || bad "override-member: a member of librecaulk-dlsym.a imports _dlsym"
   imports "$D/darchive.nm" _NSLookupSymbolInImage \
     || bad "override-member: recaulk-dlsym.o does not import _NSLookupSymbolInImage, so it finds no system dlsym"
+  awk '!/\(undefined\)/ && $NF == "_dlsym"' "$D/darchive.nm" | grep -q 'private external' \
+    || bad "override-member: recaulk-dlsym.o's _dlsym is not private external, so a consumer dylib would export it"
   strong="$(awk '!/\(undefined\)/ && $NF == "___recaulk_system_dlsym"' "$D/darchive.nm")"
   [ "$(printf '%s\n' "$strong" | member)" = recaulk-dlsym.o ] \
     || bad "override-member: ___recaulk_system_dlsym is not defined once, by recaulk-dlsym.o: $strong"
@@ -121,6 +123,37 @@ X
   grep -qF '(undefined) external _dlsym (from libSystem)' "$D/caller.nm" \
     || bad "dlsym-caller-not-opted-in: the program does not import _dlsym from libSystem"
 
+  # spec: 2026-12-09-dlsym-backfills-design.md section 1 (revised) -- naming the archive without an activator: the
+  #       override, no table, so its answers are the system's
+  link "$D/caller-archive" "$D/caller.c" "$DA" "$T/lib/librecaulk.a" \
+    || { echo "FAIL: archive-no-activator: the dlsym-calling program does not link"; exit 1; }
+  "$NM" -m "$D/caller-archive" > "$D/caller-archive.nm"
+  defines "$D/caller-archive.nm" _dlsym || bad "archive-no-activator: the program does not define _dlsym"
+  ! "$OTOOL" -l "$D/caller-archive" | grep -q '__recaulk_dlsym' || bad "archive-no-activator: the program has a table section"
+  [ -z "$(activators "$D/caller-archive.nm")" ] || bad "archive-no-activator: the program holds activators"
+
+  # spec: src/dlsym/dlsym.c "Scope" -- a consumer dylib linking the archive and an activator keeps the override to
+  #       itself: it exports no dlsym, and a program linked against it imports libSystem's
+  cat > "$D/lib.c" <<'X'
+#include <dlfcn.h>
+void *recaulk_dlsym_lib_lookup(void *h, const char *n) { return dlsym(h, n); }
+X
+  cat > "$D/client.c" <<'X'
+#include <dlfcn.h>
+void *recaulk_dlsym_lib_lookup(void *, const char *);
+int main(void) { return recaulk_dlsym_lib_lookup(RTLD_DEFAULT, "malloc") != dlsym(RTLD_DEFAULT, "malloc"); }
+X
+  link "$D/liblookup.dylib" -dynamiclib -install_name @rpath/liblookup.dylib "$D/lib.c" \
+    -Wl,-u,___recaulk_dlsym_security -framework Security "$DA" "$T/lib/librecaulk.a" \
+    || { echo "FAIL: dylib-keeps-override: the dylib does not link"; exit 1; }
+  "$NM" -m "$D/liblookup.dylib" > "$D/dylib.nm"
+  defines "$D/dylib.nm" _dlsym || bad "dylib-keeps-override: the dylib does not define its own _dlsym"
+  ! "$NM" -gU "$D/liblookup.dylib" | awk '{ print $NF }' | grep -qx _dlsym || bad "dylib-keeps-override: the dylib exports _dlsym"
+  link "$D/client" "$D/client.c" "$D/liblookup.dylib" || { echo "FAIL: dylib-keeps-override: the client does not link"; exit 1; }
+  "$NM" -m "$D/client" > "$D/client.nm"
+  grep -qF '(undefined) external _dlsym (from libSystem)' "$D/client.nm" \
+    || bad "dylib-keeps-override: a program linked against the dylib does not import _dlsym from libSystem: $(grep '_dlsym$' "$D/client.nm")"
+
   for g in $groups; do
     # platform: 10.9's linker (a plain build's) adds no framework an archive member names, so the link names the group's
     case "$g" in corefoundation) fw="-framework CoreFoundation" ;; security) fw="-framework Security" ;;
@@ -159,7 +192,7 @@ X
   grep -q '^security SecTrustEvaluateWithError$' "$L" && defines "$D/act-security-path.nm" _SecTrustEvaluateWithError \
     || bad "security-activator: the program does not define _SecTrustEvaluateWithError"
   # platform: the empty program names no lookup function itself, so its import is librecaulk-dlsym.a's
-  grep -q '(undefined) external _NSLookupSymbolInImage (from libSystem)' "$D/act-security-path.nm" \
+  grep -Eq '\(undefined\) (weak )?external _NSLookupSymbolInImage \(from libSystem\)' "$D/act-security-path.nm" \
     || bad "strong-reaches-system: the security-activated program does not import NSLookupSymbolInImage from libSystem"
 
   # spec: 2026-12-09-dlsym-backfills-design.md section 2 "Reaching the system's dlsym" -- a security-activated program
@@ -204,18 +237,33 @@ int main(void) {
   return fails != 0;
 }
 X
-  link "$(tbin reach)" "$D/reach.c" -Wl,-u,___recaulk_dlsym_security -framework Security -Wno-deprecated-declarations \
-    "$DA" "$T/lib/librecaulk.a" || { echo "FAIL: strong-reaches-system: the reach program does not link"; exit 1; }
-  check_loads "$(tbin reach)" || fail=1
-  "$NM" -m "$(tbin reach)" > "$D/reach.nm"
-  [ "$(awk '!/\(undefined\)/ && $NF == "___recaulk_system_dlsym"' "$D/reach.nm" | grep -c .)" = 1 ] \
-    || bad "strong-reaches-system: the reach program does not define ___recaulk_system_dlsym exactly once"
-  defines "$D/reach.nm" ___recaulk_pselect \
-    || bad "strong-reaches-system: the reach program does not carry librecaulk.a's pselect, so the weak default is not in play"
+  # spec: 2026-12-09-dlsym-backfills-design.md section 2 "Reaching the system's dlsym" -- either archive first; with
+  #       librecaulk.a first, its weak default loads before the strong definition, which must still win
+  link "$(tbin reach-dlsym-first)" "$D/reach.c" -Wl,-u,___recaulk_dlsym_security -framework Security \
+    -Wno-deprecated-declarations "$DA" "$T/lib/librecaulk.a" \
+    || { echo "FAIL: strong-reaches-system: the reach program does not link"; exit 1; }
+  link "$(tbin reach-librecaulk-first)" "$D/reach.c" -Wl,-u,___recaulk_dlsym_security -framework Security \
+    -Wno-deprecated-declarations -Wl,-why_load "$T/lib/librecaulk.a" "$DA" > "$D/why.log" 2>&1 \
+    || { cat "$D/why.log"; echo "FAIL: strong-reaches-system: the librecaulk.a-first reach program does not link"; exit 1; }
+  grep -q 'recaulk-system_dlsym_default\.o' "$D/why.log" \
+    || bad "strong-reaches-system: with librecaulk.a first, the weak default did not load, so the collision is not exercised: $(cat "$D/why.log")"
+  grep -q 'recaulk-dlsym\.o' "$D/why.log" || bad "strong-reaches-system: with librecaulk.a first, recaulk-dlsym.o did not load"
+  for r in reach-dlsym-first reach-librecaulk-first; do
+    check_loads "$(tbin "$r")" || fail=1
+    "$NM" -m "$(tbin "$r")" > "$D/$r.nm"
+    [ "$(awk '!/\(undefined\)/ && $NF == "___recaulk_system_dlsym"' "$D/$r.nm" | grep -c .)" = 1 ] \
+      || bad "strong-reaches-system ($r): the program does not define ___recaulk_system_dlsym exactly once"
+    defines "$D/$r.nm" ___recaulk_pselect \
+      || bad "strong-reaches-system ($r): the program does not carry librecaulk.a's pselect, so the weak default is not in play"
+  done
 fi
 [ "$fail" = 0 ] || exit 1
 runtime_half
-out="$("$(tbin reach)" 2>&1)" && rc=0 || rc=$?
-printf '%s\n' "$out"
-[ "$rc" = 0 ] || { echo "FAIL: strong-reaches-system: the reach program exited $rc"; exit 1; }
+for r in reach-dlsym-first reach-librecaulk-first; do
+  out="$("$(tbin "$r")" 2>&1)" && rc=0 || rc=$?
+  printf '%s: %s\n' "$r" "$out"
+  printf '%s\n' "$out" | grep -qx 'ok strong-system-dlsym-skips-table' \
+    || { echo "FAIL: strong-reaches-system ($r): the strong ___recaulk_system_dlsym did not win"; exit 1; }
+  [ "$rc" = 0 ] || { echo "FAIL: strong-reaches-system ($r): the reach program exited $rc"; exit 1; }
+done
 echo "dlsym-link OK"
