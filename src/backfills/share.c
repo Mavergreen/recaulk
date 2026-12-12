@@ -8,6 +8,7 @@
  *           unmapped. Only libSystem is used, so a C program loads nothing more.
  */
 #include <dlfcn.h>
+#include <errno.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <mach-o/loader.h>
@@ -111,4 +112,19 @@ restart:
         return block;
     }
     return own;
+}
+
+/* spec: tests/share-pin-test.sh -- a copy that started something that runs its code later stays loaded after dlclose;
+ * one that started nothing still unloads, so this runs only where a copy starts such a thing. dladdr of this
+ * function names this copy's image (every ___recaulk_ name is private to its image). */
+static int self_pinned;
+void __recaulk_pin_self(void) {
+    if (__atomic_load_n(&self_pinned, __ATOMIC_ACQUIRE)) return;
+    int saved = errno;
+    Dl_info info;
+    if (dladdr((const void *)__recaulk_pin_self, &info) && info.dli_fbase && info.dli_fname
+        && (((const struct mach_header *)info.dli_fbase)->filetype == MH_EXECUTE
+            || dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE)))
+        __atomic_store_n(&self_pinned, 1, __ATOMIC_RELEASE);
+    errno = saved;
 }

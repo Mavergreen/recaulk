@@ -74,6 +74,13 @@ struct __recaulk_share_record {
 
 void *__recaulk_share_block(uint32_t id, uint32_t version, size_t size, void *own);
 
+/* __recaulk_pin_self() pins the image holding this copy (dlopen RTLD_NOLOAD | RTLD_NODELETE, as the anchor is pinned),
+ * so a dlclose never unloads it. A copy calls it when it first starts something that runs its own code later, from
+ * outside any call into it: socket_close.c's helper thread, pselect.c's per-thread kqueue key destructor and fork
+ * handler, dispatch_modern.c's block state, whose deallocator is the creating copy's. Until it pins, it tries again
+ * at each call; a main executable needs no pin. errno is kept. */
+void __recaulk_pin_self(void);
+
 /* platform: `used` keeps the record through -dead_strip and LTO (clang marks it no_dead_strip on Mach-O), and the
  *           record keeps the block it points at */
 #define RECAULK_SHARE_DEFINE(id, version, type, name)                                                       \

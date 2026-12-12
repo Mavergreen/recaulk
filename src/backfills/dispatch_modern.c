@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "MacportsLegacySupport.h"
+#include "share.h"
 
 /* dispatch_block_create returns a block carrying its state: cancelled, finished, and who waits on it. The
  * state has to travel with the block itself, because dispatch_block_cancel, _wait and _notify are handed only
@@ -112,6 +113,8 @@ static void finish(struct block_state *st) {
 dispatch_block_t dispatch_block_create(dispatch_block_flags_t flags, dispatch_block_t block) {
     (void)flags;
     if (!block) return NULL;
+    /* spec: src/backfills/share.h __recaulk_pin_self -- the block's code and its state's deallocator are this copy's */
+    __recaulk_pin_self();
     struct block_state *st = calloc(1, sizeof *st);
     if (!st) return NULL;
     st->magic = RECAULK_BLOCK_STATE_MAGIC;

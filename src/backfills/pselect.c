@@ -46,6 +46,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include "../xnu_version.h"
+#include "share.h"
 
 #define RECAULK_PSELECT_EXTSN 1    /* $DARWIN_EXTSN: nfds unlimited */
 #define RECAULK_PSELECT_NOCANCEL 2 /* $NOCANCEL: not a cancellation point */
@@ -134,6 +135,8 @@ static void close_kqueue(void *v) {
 }
 static void fork_child_kqueue(void);
 static void make_kqueue_key(void) {
+    /* spec: src/backfills/share.h __recaulk_pin_self -- the key's destructor and the fork handler are this copy's code */
+    __recaulk_pin_self();
     pthread_key_create(&kqueue_key, close_kqueue);
     pthread_atfork(NULL, NULL, fork_child_kqueue);
 }

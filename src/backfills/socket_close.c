@@ -38,6 +38,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "share.h"
+
 int __recaulk_close(int fd);
 int __recaulk_close_nocancel(int fd);
 int __recaulk_dup2(int from, int to);
@@ -96,6 +98,8 @@ static void start_helper(void) {
         EV_SET(&add, TRIGGER, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
         if (kq >= 0 && kevent(kq, &add, 1, NULL, 0, NULL) == 0 && pthread_attr_init(&attr) == 0) {
             pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+            /* spec: src/backfills/share.h __recaulk_pin_self -- the helper runs this copy's code */
+            __recaulk_pin_self();
             if (pthread_create(&t, &attr, helper, (void *)(intptr_t)kq) == 0) {
                 __atomic_store_n(&helper_kq, kq, __ATOMIC_RELEASE);
                 trigger(kq);

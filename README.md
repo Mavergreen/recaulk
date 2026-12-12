@@ -145,7 +145,7 @@ Copies in one process share the state that has to be one per process, through th
   (`tests/share-spawn-chdir-test.sh`).
 
 The rest stays one per copy, which is right: a cache of a fact about the system that every copy finds alike (the OS
-version, a function's address in libSystem), or a helper each copy runs for itself (see the caveat below). A close that
+version, a function's address in libSystem), or a helper each copy runs for itself (see below). A close that
 `socket_close` has under way is counted by its own copy, and the process's readers are woken whichever copy they are
 in (`tests/share-socket-close-test.sh`). Dispatch blocks and queues carry their state through the Objective-C runtime,
 which is one per process. One known limitation, not a promise: MacPorts' `mach_continuous_time` is measured per
@@ -162,12 +162,11 @@ action), the first loaded module that carries Recaulk stays loaded for the life 
 waited or woken through `__ulock_wait`/`__ulock_wake`, or spawned with a chdir action: it holds the shared state, so
 Recaulk pins it, and a later `dlclose` of it does not unload it.
 
-One caveat: a copy leaves things behind that run its code: the state of a dispatch block, the helper thread
-`socket_close` starts, and `pselect`'s per-thread kqueue and its fork handler. So do not unload a module with `dlclose`
-while the process holds its dispatch blocks, or after the module has closed a socket another thread was reading or
-called `pselect`: those can later call into unmapped code. Python never unloads extension modules, so this is for
-hosts that do. The shared wait/wake and spawn-directory state itself survives an unload, as the copy that holds it is
-pinned in memory.
+A copy that starts something that runs its own code later pins itself then, as the anchor is pinned, so a later
+`dlclose` of it does not unload it: the first dispatch block it makes (the block's code and its state's deallocator
+are the copy's), the helper thread its first socket close starts, and its first `pselect` (its per-thread kqueue's
+destructor and its fork handler). A copy that never did any of these still unloads (`tests/share-pin-test.sh`). The
+shared wait/wake and spawn-directory state survives an unload too, as the copy that holds it is pinned in memory.
 
 ### The standalone archive
 

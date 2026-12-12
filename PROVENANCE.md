@@ -266,6 +266,11 @@ now declares both functions, which `librecaulk.a` defines, and makes `OS_LOG_DEF
 `_os_log_default`; `OS_LOG_DISABLED` stays `NULL` and the logging macros stay no-ops
 (`tests/os-log-handles-test.sh`).
 
+`src/backfills/dispatch_modern.c`: behaviour fix (spec: README.md "Loadable modules and plugins").
+`dispatch_block_create` first pins the image holding its copy (`__recaulk_pin_self`, `src/backfills/share.c`): the
+block's code and its state's deallocator are that copy's, so a `dlclose` of a module that made a block no longer
+leaves a later release of the block calling unmapped code (`tests/share-pin-test.sh`).
+
 ## os_system_version_get_current_version
 
 `src/backfills/os_system_version.c` and `src/include/os/system_version.h` are Recaulk's own. The function

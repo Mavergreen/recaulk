@@ -43,11 +43,12 @@ recaulk-dispatch_inactive.o _serial_attr_key.k_ other-means caches the selector 
 recaulk-dispatch_inactive.o _concurrent_attr_key.k_ other-means caches the selector that keys the concurrent inactive attribute, published on NSObject's class object for every copy
 recaulk-dispatch_inactive.o _intern.k_ other-means caches the selector that keys the attribute record table, published on NSObject's class object for every copy
 recaulk-dispatch_modern.o _state_key.key other-means caches the selector that keys a block's state, an associated object every copy finds, its layout versioned in the name
-recaulk-dispatch_modern.o _state_allocator.allocator other-means the allocator of the block state every copy finds through the selector key: one per copy, and its deallocator is the creating copy's code, which dangles if that copy's bundle is dlclosed (queued)
+recaulk-dispatch_modern.o _state_allocator.allocator other-means the allocator of the block state every copy finds through the selector key: one per copy, and its deallocator is the creating copy's code, so the first dispatch_block_create pins that copy (tests/share-pin-test.sh)
 recaulk-dispatch_modern.o _state_allocator.once other-means guards the creation of that copy's block state allocator above
 recaulk-fd_set_overflow.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
 recaulk-mkostemp.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
 recaulk-msg_x.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
+recaulk-share.o _self_pinned per-copy whether this copy has pinned its own image (share.h __recaulk_pin_self), once it started something that runs its code later
 recaulk-signpost.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
 recaulk-signpost_enabled.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
 recaulk-ulock.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
@@ -74,12 +75,12 @@ recaulk-posix_spawn_chdir.o _g_spawn_chdir_share_once per-copy the share mechani
 recaulk-posix_spawn_chdir.o _g_spawn_chdir_share_found per-copy the share mechanism's cache of the anchor's block, the same in every copy that carries this (id, version, size)
 recaulk-pselect.o _atomic_pselect.known per-copy caches whether the kernel's pselect is atomic, a system fact
 recaulk-pselect.o _system_pselect.found per-copy caches the system's pselect variants, a system fact
-recaulk-pselect.o _kqueue_key per-copy the key of each thread's kqueue, a helper: a thread that waits in two copies holds two kqueues, which is waste, not error; the key's destructor and fork handler are the copy's code, which dangles if that copy's bundle is dlclosed (README.md)
+recaulk-pselect.o _kqueue_key per-copy the key of each thread's kqueue, a helper: a thread that waits in two copies holds two kqueues, which is waste, not error; the key's destructor and fork handler are the copy's code, so making the key pins the copy (tests/share-pin-test.sh)
 recaulk-pselect.o _kqueue_key_once per-copy guards the creation of the per-thread kqueue key above
 recaulk-pthread_get_stacksize_np.o ___recaulk_pthread_get_stacksize_np.system per-copy caches the system's pthread_get_stacksize_np, a system fact
 recaulk-socket_close.o _pending per-copy closes under way in this copy: read takes no part in it, and a close's own copy's helper wakes the process's drain whichever copy the reader is in (tests/share-socket-close-test.sh)
-recaulk-socket_close.o _helper_kq per-copy the kqueue of the copy's helper thread: one helper per copy is waste, not error; the helper runs the copy's code, which dangles if that copy's bundle is dlclosed (README.md)
-recaulk-socket_close.o _start_lock per-copy guards the start of the copy's helper thread above, whose code dangles if that copy's bundle is dlclosed (README.md)
+recaulk-socket_close.o _helper_kq per-copy the kqueue of the copy's helper thread: one helper per copy is waste, not error; the helper runs the copy's code, so starting it pins the copy (tests/share-pin-test.sh)
+recaulk-socket_close.o _start_lock per-copy guards the start of the copy's helper thread above, which pins the copy (tests/share-pin-test.sh)
 recaulk-kqueue_close.o _g_kq_close shared tracked character-device kqueue registrations, RECAULK_SHARE_KQUEUE_CLOSE v1 (tests/kqueue-close-race.sh)
 recaulk-kqueue_close.o _g_kq_close_share_record per-copy the share mechanism's record of this copy's block, which every copy's scan reads
 recaulk-kqueue_close.o _g_kq_close_share_once per-copy the share mechanism's once-guard on this copy's lookup of the anchor's block
