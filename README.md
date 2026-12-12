@@ -165,8 +165,10 @@ Recaulk pins it, and a later `dlclose` of it does not unload it.
 A copy that starts something that runs its own code later pins itself then, as the anchor is pinned, so a later
 `dlclose` of it does not unload it: the first dispatch block it makes (the block's code and its state's deallocator
 are the copy's), the helper thread its first socket close starts, and its first `pselect` (its per-thread kqueue's
-destructor and its fork handler). A copy that never did any of these still unloads (`tests/share-pin-test.sh`). The
-shared wait/wake and spawn-directory state survives an unload too, as the copy that holds it is pinned in memory.
+destructor and its fork handler). A copy that never did any of these still unloads (`tests/share-pin-test.sh`), except
+`libRecaulkSystem.dylib` on 10.9 and 10.10: its constructor makes `pselect`'s key as it loads, so it is pinned from
+then on, and a module linked to it leaves it loaded after a `dlclose`. The shared wait/wake and spawn-directory state
+survives an unload too, as the copy that holds it is pinned in memory.
 
 ### The standalone archive
 
