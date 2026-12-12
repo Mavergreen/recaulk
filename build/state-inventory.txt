@@ -48,7 +48,7 @@ recaulk-dispatch_modern.o _state_allocator.once other-means guards the creation 
 recaulk-fd_set_overflow.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
 recaulk-mkostemp.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
 recaulk-msg_x.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
-recaulk-share.o _self_pinned per-copy whether this copy has pinned its own image (share.h __recaulk_pin_self), once it started something that runs its code later
+recaulk-share.o _self_pin_tried per-copy whether this copy has tried to pin its own image (share.h __recaulk_pin_self), once it started something that runs its code later
 recaulk-signpost.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
 recaulk-signpost_enabled.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
 recaulk-ulock.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy

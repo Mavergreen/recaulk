@@ -87,6 +87,8 @@ static int trigger(int kq) {
 }
 
 static void start_helper(void) {
+    /* spec: src/backfills/share.h __recaulk_pin_self -- the helper runs this copy's code; pinned before start_lock */
+    __recaulk_pin_self();
     pthread_mutex_lock(&start_lock);
     int kq = __atomic_load_n(&helper_kq, __ATOMIC_ACQUIRE);
     if (trigger(kq) != 0) {
@@ -98,8 +100,6 @@ static void start_helper(void) {
         EV_SET(&add, TRIGGER, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
         if (kq >= 0 && kevent(kq, &add, 1, NULL, 0, NULL) == 0 && pthread_attr_init(&attr) == 0) {
             pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-            /* spec: src/backfills/share.h __recaulk_pin_self -- the helper runs this copy's code */
-            __recaulk_pin_self();
             if (pthread_create(&t, &attr, helper, (void *)(intptr_t)kq) == 0) {
                 __atomic_store_n(&helper_kq, kq, __ATOMIC_RELEASE);
                 trigger(kq);

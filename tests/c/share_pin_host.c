@@ -4,7 +4,13 @@
  * C is loaded first, so it is the first carrier of every shared block (src/backfills/share.h): a close in any copy
  * looks up the kqueue-close block and pins that anchor, which must be C, not A or B, or A's pin would prove nothing.
  *   share_pin_host close|pselect|block A B C
- * block also runs and releases A's block after the dlclose, which calls A's code. */
+ * block also runs and releases A's block after the dlclose, which calls A's code.
+ *   share_pin_host global|local A B C
+ * loads A RTLD_GLOBAL or RTLD_LOCAL and makes a block in it, which pins it: A's exports must be found through
+ * RTLD_DEFAULT before and after the pin if A is global, and never if it is local (the pin's mode changes neither).
+ *   share_pin_host unpinnable U B C
+ * U is a copy whose dlopen always fails (tests/c/share_pin_unpinnable_bundle.c): making blocks there tries to pin
+ * once, not at every block. */
 #include <Block.h>
 #include <dlfcn.h>
 #include <stdio.h>
@@ -30,13 +36,34 @@ static int still_loaded(const char *path) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 5) { puts("usage: share_pin_host close|pselect|block A B C"); return 2; }
+    if (argc != 5) { puts("usage: share_pin_host close|pselect|block|global|local|unpinnable A B C"); return 2; }
     const char *c = argv[1];
     void (^block)(void) = NULL;
     alarm(30);
     void *anchor = load(argv[4]);
-    void *a = load(argv[2]), *b = load(argv[3]);
     (void)anchor;
+    if (!strcmp(c, "global") || !strcmp(c, "local")) {
+        int global = !strcmp(c, "global");
+        void *m = dlopen(argv[2], (global ? RTLD_GLOBAL : RTLD_LOCAL) | RTLD_NOW);
+        if (!m) { printf("FAIL: dlopen %s: %s\n", argv[2], dlerror()); return 1; }
+        void *mine = fn(m, "pin_nothing");
+        CHECK(dlsym(RTLD_DEFAULT, "pin_nothing") == (global ? mine : NULL));
+        void (^made)(void) = (void (^)(void))((void *(*)(void))fn(m, "pin_block"))();
+        CHECK(made != NULL);
+        CHECK(dlsym(RTLD_DEFAULT, "pin_nothing") == (global ? mine : NULL));
+        if (made) Block_release(made);
+        if (!failures) printf("ok %s: the pin left a %s copy %s\n", c, c, c);
+        return failures != 0;
+    }
+    if (!strcmp(c, "unpinnable")) {
+        void *u = load(argv[2]);
+        int tries = ((int (*)(int))fn(u, "unpinnable_blocks"))(5);
+        if (tries != 1) printf("FAIL: 5 blocks in a copy that cannot pin tried to pin %d times, not once\n", tries);
+        CHECK(tries == 1);
+        if (!failures) puts("ok unpinnable: one failed pin, not one per block");
+        return failures != 0;
+    }
+    void *a = load(argv[2]), *b = load(argv[3]);
     if (!strcmp(c, "close")) {
         CHECK(((int (*)(void))fn(a, "pin_close_socket"))() == 0);
         CHECK(((int (*)(void))fn(b, "pin_close_file"))() == 0);

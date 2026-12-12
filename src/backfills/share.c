@@ -115,16 +115,24 @@ restart:
 }
 
 /* spec: tests/share-pin-test.sh -- a copy that started something that runs its code later stays loaded after dlclose;
- * one that started nothing still unloads, so this runs only where a copy starts such a thing. dladdr of this
- * function names this copy's image (every ___recaulk_ name is private to its image). */
-static int self_pinned;
+ * one that started nothing still unloads, so this runs only where a copy starts such a thing. __dso_handle is the
+ * Mach-O header of the image the linker put this copy in, read without dyld: a program's own copy needs no pin and
+ * makes no dyld call (tests/share-pin-test.sh main). Any other copy tries once, pinned or not, since an image that a
+ * dlopen of its own path cannot find (one loaded from memory) never becomes findable (unpinnable).
+ * platform: unlike the anchor's pin above, this runs on every macOS (socket_close.c's helper and a copy's own
+ *           dispatch_block_create are not 10.9-only), so it names RTLD_LOCAL: dlopen takes neither flag as
+ *           RTLD_GLOBAL, and a dyld that applied that to an image already loaded would make a local bundle's exports
+ *           global. On 10.9 the pin leaves a global copy global and a local one local (global, local); a later dyld
+ *           is not measured. */
+extern const struct mach_header __dso_handle;
+static int self_pin_tried;
 void __recaulk_pin_self(void) {
-    if (__atomic_load_n(&self_pinned, __ATOMIC_ACQUIRE)) return;
+    if (__dso_handle.filetype == MH_EXECUTE) return;
+    if (__atomic_load_n(&self_pin_tried, __ATOMIC_ACQUIRE) || __atomic_exchange_n(&self_pin_tried, 1, __ATOMIC_ACQ_REL))
+        return;
     int saved = errno;
     Dl_info info;
-    if (dladdr((const void *)__recaulk_pin_self, &info) && info.dli_fbase && info.dli_fname
-        && (((const struct mach_header *)info.dli_fbase)->filetype == MH_EXECUTE
-            || dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE)))
-        __atomic_store_n(&self_pinned, 1, __ATOMIC_RELEASE);
+    if (dladdr(&__dso_handle, &info) && info.dli_fbase == (const void *)&__dso_handle && info.dli_fname)
+        (void)dlopen(info.dli_fname, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD | RTLD_NODELETE);
     errno = saved;
 }

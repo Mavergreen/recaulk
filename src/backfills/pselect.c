@@ -135,14 +135,15 @@ static void close_kqueue(void *v) {
 }
 static void fork_child_kqueue(void);
 static void make_kqueue_key(void) {
-    /* spec: src/backfills/share.h __recaulk_pin_self -- the key's destructor and the fork handler are this copy's code */
-    __recaulk_pin_self();
     pthread_key_create(&kqueue_key, close_kqueue);
     pthread_atfork(NULL, NULL, fork_child_kqueue);
 }
 
 /* This thread's kqueue if it is still the one registered here, or -1. */
 static int current_kqueue(void) {
+    /* spec: src/backfills/share.h __recaulk_pin_self -- the key's destructor and the fork handler are this copy's
+     * code; pinned before the once, never inside it */
+    __recaulk_pin_self();
     pthread_once(&kqueue_key_once, make_kqueue_key);
     int kq = (int)(intptr_t)pthread_getspecific(kqueue_key) - 1;
     if (kq < 0) return -1;
