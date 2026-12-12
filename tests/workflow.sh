@@ -70,7 +70,10 @@ for want in yes no; do
 done
 [ "$(sed -n 's/^ver=//p' "$tmp/out")" = 20261005.7 ] || { echo "the ver step must take its version from release-decision.sh"; exit 1; }
 ! grep -Eq 'release-(mode|needed)\.sh' "$w" || { echo "release.yml must decide only through release-decision.sh"; exit 1; }
-[ "$(grep -c "github.ref == 'refs/heads/main'" "$w")" -eq 3 ] || { echo "scan, publish and modern-smoke must each require github.ref == 'refs/heads/main'"; exit 1; }
+[ "$(sed -n '/^jobs:/,$p' "$w" | grep -c "github.ref == 'refs/heads/main'")" -eq 3 ] || { echo "scan, publish and modern-smoke must each require github.ref == 'refs/heads/main'"; exit 1; }
+# spec: shipyard QUEUE 278 -- the concurrency group is shipyard's own release.yml's, so pushes to main queue in one group
+sed -n '/^concurrency:/,/^  cancel-in-progress:/p' "$w" | grep -qF "|| github.event_name == 'push' && github.ref == 'refs/heads/main')" \
+  || { echo "release.yml's concurrency group must queue pushes to main, as shipyard's does"; exit 1; }
 if grep -q 'dist/' "$w"; then
   grep -Eq '^dist/' .mavericks-intree || { echo "release.yml writes dist/, so .mavericks-intree must list it"; exit 1; }
 fi
