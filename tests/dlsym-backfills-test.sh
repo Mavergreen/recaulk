@@ -47,7 +47,7 @@ if compiling; then
 fi
 runtime_half
 fail=0
-# spec: final review of 2026-12-09-dlsym-backfills -- the ok case names each mode must print, so a case that silently stops printing fails
+# spec: README.md "Lookups by dlsym" -- the ok case names each mode must print, so a case that silently stops printing fails
 want_security='constructor-first-call
 default-handle
 dlerror-clear-on-hit

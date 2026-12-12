@@ -1,6 +1,6 @@
 #!/bin/sh
-# platform: host-agnostic -- links x86_64 programs against librecaulk.a and librecaulk-dlsym.a with built.sh's CC and
-#           reads them and the archives with nm and otool; runs one on 10.9 (RECAULK_TEST_PHASE)
+# platform: host-agnostic -- runs one program on 10.9 (RECAULK_TEST_PHASE); links x86_64 programs against
+#           librecaulk.a and librecaulk-dlsym.a with built.sh's CC and reads them and the archives with nm and otool
 # spec: .superpowers/specs/2026-12-09-dlsym-backfills-design.md sections 1-2 (section 1 revised 2026-12-09) -- a link
 #       naming librecaulk-dlsym.a and -Wl,-u,___recaulk_dlsym_<group> gets Recaulk's dlsym and that group's table,
 #       and nothing of another group; a link not naming the archive gets none of them, even when it calls dlsym; the

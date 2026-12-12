@@ -127,7 +127,7 @@ case "$out" in *passes.sh*|*hangs.sh*|*mentions.sh*|*exits124.sh*) bad "default_
 #       build tree's: a runtime test sees RECAULK_INSTALLED as T, and an installed library that differs fails
 IN="$D/installed"
 mkdir -p "$IN/lib"
-for f in librecaulk.a librecaulk-cxxabi-exports.a libRecaulkSystem.dylib; do
+for f in librecaulk.a librecaulk-cxxabi-exports.a librecaulk-dlsym.a libRecaulkSystem.dylib; do
   printf '%s\n' "$f" > "$BT/stage/usr/local/mavergreen/recaulk/lib/$f"
   cp "$BT/stage/usr/local/mavergreen/recaulk/lib/$f" "$IN/lib/$f"
 done

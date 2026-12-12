@@ -1,6 +1,6 @@
 #!/bin/sh
-# platform: host-agnostic -- reads librecaulk.a and libRecaulkSystem.dylib with nm and links an x86_64 program against
-#           the archive; runs it on 10.9 (RECAULK_TEST_PHASE)
+# platform: host-agnostic -- runs a program on 10.9 (RECAULK_TEST_PHASE); reads librecaulk.a and
+#           libRecaulkSystem.dylib with nm and links that x86_64 program against the archive
 # spec: .superpowers/specs/2026-12-09-dlsym-backfills-design.md section 2 "Recaulk's own lookups bypass the fallback" --
 #       every member of librecaulk.a calls the system's dlsym through ___recaulk_system_dlsym, whose weak default
 #       (recaulk-system_dlsym_default.o, the one member left importing _dlsym) jumps to libSystem's; the dylib is as it was

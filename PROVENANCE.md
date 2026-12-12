@@ -410,7 +410,7 @@ instead. As far as availability can be judged:
 | `recaulk-dispatch_modern.o` | `dispatch_block_create_with_qos_class` -> `dispatch_block_create` | acceptable: both arrived in 10.10 |
 | `recaulk-ulock.o` | `__ulock_wait` -> `__ulock_wait2` | acceptable: the callee (11.0) is newer than the caller (10.12), so wherever our caller runs the system lacks the callee too |
 
-The trampoline's resolver, `src/forward/resolve.c`, asks `dlsym(RTLD_NEXT, name)` (in `librecaulk.a` the call goes through `___recaulk_system_dlsym`, Task 2's internal rename, and has the same effect) and falls back to the
+The trampoline's resolver, `src/forward/resolve.c`, asks `dlsym(RTLD_NEXT, name)` (in `librecaulk.a` the call goes through `___recaulk_system_dlsym`, which librecaulk.a's own `dlsym` calls are renamed to, and has the same effect) and falls back to the
 renamed implementation. On 10.9 neither `RTLD_NEXT` nor a `dlopen("/usr/lib/libSystem.B.dylib",
 RTLD_NOLOAD)` handle finds any forwarded name, from a program or a dylib, so the second lookup would
 add nothing there; it is not used. `tests/forward-runtime.sh` checks `clock_gettime` both ways, from a
