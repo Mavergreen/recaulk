@@ -103,8 +103,12 @@ __attribute__((visibility("hidden")))
 void *dlsym(void *handle, const char *name);
 
 void *dlsym(void *handle, const char *name) {
-  void *found = __recaulk_system_dlsym(handle, name);
-  if (found || !name) return found;
+  void *found;
+  /* spec: 2026-12-09-dlsym-backfills-design.md section 5 -- a NULL name gives NULL, no crash. 10.9's own dlsym
+   * dereferences it, so it never reaches the system's; dlerror() is left as it was, reporting nothing new. */
+  if (!name) return NULL;
+  found = __recaulk_system_dlsym(handle, name);
+  if (found) return found;
   found = recaulk_dlsym_table_lookup(name);
   if (found) (void)dlerror();
   return found;

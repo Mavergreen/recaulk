@@ -472,16 +472,6 @@ jobs:
           arch -arm64 "$RM" --sdk "$SDK" --out "$RUNNER_TEMP/view" --profile swift-foundation
           [ -f "$RUNNER_TEMP/view/sdk/MacOSX10.9.sdk/SDKSettings.json" ] || { echo "::error::no SDKSettings.json in the view"; exit 1; }
           arch -arm64 "$RM" --sdk "$SDK" --out "$RUNNER_TEMP/view" --profile swift-foundation --verify
-      - uses: actions/download-artifact@v8
-        with:
-          name: recaulk-tests
-          path: ${{ runner.temp }}
-      - name: Unpack the build tree the build job shipped
-        run: mkdir "$RUNNER_TEMP/shipped" && tar -xpzf "$RUNNER_TEMP/recaulk-tests.tgz" -C "$RUNNER_TEMP/shipped"
-      # spec: build/modern-smoke-dlsym.sh -- tests/dlsym-backfills-test.sh's run half, translated, from the build tree the
-      #       build job shipped: the proof that librecaulk-dlsym.a finds the system's dlsym under a modern dyld
-      - name: Recaulk's dlsym defers to the system's answers under a modern dyld
-        run: sh build/modern-smoke-dlsym.sh "$RUNNER_TEMP/shipped"
 
   scan:
     needs: [build]

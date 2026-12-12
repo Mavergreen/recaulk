@@ -256,15 +256,23 @@ static void never_answered(void) {
   }
 }
 
-/* spec: section 2 -- exactly the name: no leading underscore matches. platform: a NULL name is not tried: 10.9's own
- * dlsym dereferences it (SIGSEGV, with or without Recaulk), and Recaulk's passes the name to the system's first. */
+/* spec: section 5 -- exactly the name: no leading underscore matches; a NULL name gives NULL, with no crash (10.9's
+ * own dlsym dereferences a NULL name, so Recaulk's answers it before the system is asked), and leaves dlerror() as it
+ * was: an error set just before is still there */
 static void exact_names(void) {
   void *security = security_handle();
   void *sys = __recaulk_system_dlsym(security, "_" TRUST_NAME);
   void *underscored = dlsym(security, "_" TRUST_NAME);
-  char d[128];
-  snprintf(d, sizeof d, "_%s gave %p (the system's %p)", TRUST_NAME, underscored, sys);
-  report(!sys && !underscored, "exact-names", d);
+  void *null_name;
+  const char *e;
+  char d[256];
+  (void)dlerror();
+  (void)dlsym(RTLD_DEFAULT, "recaulk_no_such_name");
+  null_name = dlsym(RTLD_DEFAULT, NULL);
+  e = dlerror();
+  snprintf(d, sizeof d, "_%s gave %p (the system's %p); a NULL name %p, dlerror() then %s", TRUST_NAME, underscored,
+      sys, null_name, e ? e : "NULL");
+  report(!sys && !underscored && !null_name && e && strstr(e, "recaulk_no_such_name"), "exact-names", d);
 }
 
 static void constructor_first_call(void *via_framework) {

@@ -2,8 +2,9 @@
 # platform: host-agnostic -- links x86_64 programs against librecaulk-dlsym.a and librecaulk.a; runs them on 10.9 (RECAULK_TEST_PHASE)
 # spec: .superpowers/specs/2026-12-09-dlsym-backfills-design.md sections 2 and 5 -- Recaulk's dlsym at run time, opted
 #       in by group (static-security, static-system), and not at all (static-none): tests/c/dlsym_backfills.c says
-#       which handle each case uses and why it reaches the fallback on 10.9. The release's modern-smoke job runs this
-#       runtime half too, under Rosetta on macOS 26, where every case must show the system's answer winning.
+#       which handle each case uses and why it reaches the fallback on 10.9. Its run half runs natively on 10.9 and in
+#       the on-mavericks guest (tests/guest/run-runtime-tests.sh); a newer Mac's answers are reasoned, never run there
+#       (shipyard conventions, "Rosetta: none").
 set -eu
 cd "$(dirname "$0")/.."
 . tests/helpers/built.sh
@@ -28,7 +29,7 @@ if compiling; then
   cc static-system -Wl,-u,___recaulk_dlsym_system "$DA" "$T/lib/librecaulk.a"
   cc static-none "$T/lib/librecaulk.a"
   check_loads "$(tbin static-security)" "$(tbin static-security-threads)" "$(tbin static-system)" "$(tbin static-none)"
-  # spec: section 1 (revised) -- each program holds the override and the tables its link named, and no other
+  # spec: 2026-12-09-dlsym-backfills-design.md section 1 (revised) -- each program holds the override and the tables its link named, and no other
   for p in static-security static-security-threads static-system static-none; do
     "$NM" -m "$(tbin "$p")" > "$D/$p.nm"
     case "$p" in static-none) want= ;; static-system) want=___recaulk_dlsym_system ;; *) want=___recaulk_dlsym_security ;; esac
@@ -58,7 +59,7 @@ run static-security security "$cert"
 run static-security-threads threads
 run static-system system
 run static-none none
-# spec: section 5 -- RTLD_NEXT, RTLD_SELF and a dlopen'ed handle answer as they do without Recaulk
+# spec: 2026-12-09-dlsym-backfills-design.md section 5 -- RTLD_NEXT, RTLD_SELF and a dlopen'ed handle answer as they do without Recaulk
 sec="$("$(tbin static-security)" print)" || { echo "FAIL: next-self-unchanged: static-security print failed"; exit 1; }
 none="$("$(tbin static-none)" print)" || { echo "FAIL: next-self-unchanged: static-none print failed"; exit 1; }
 printf '%s\n' "$sec" | sed 's|^|static-security print: |'

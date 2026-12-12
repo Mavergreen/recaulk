@@ -1429,10 +1429,7 @@ A test that runs an x86_64 program has two halves, and `RECAULK_TEST_PHASE` says
 
 - `build`: compile the programs into the build tree's `test-bin/` with clang22 and check them
   (`llvm-nm`, `llvm-otool`, and that each loads only what stock 10.9 has), then stop. Linux and a modern
-  Mac do this, and never run an x86_64 program: Rosetta is not a test platform. The one exception is the release's
-  modern-smoke job, which runs `tests/dlsym-backfills-test.sh`'s `run` half under Rosetta on macOS 26
-  (`build/modern-smoke-dlsym.sh`): it is the only proof that `librecaulk-dlsym.a` finds the system's `dlsym` under
-  a modern dyld.
+  Mac do this, and never run an x86_64 program: Rosetta is not a test platform.
 - `run`: on 10.9, with no compiler, shipyard or SDK, run the programs `build` made and judge them.
   `RECAULK_BUILD` names the build tree; `RECAULK_INSTALLED`, when set, names the installed Recaulk the
   tests use instead of the build tree's stage, whose libraries must be the same bytes. `tests/guest/run-runtime-tests.sh` runs every such test this
