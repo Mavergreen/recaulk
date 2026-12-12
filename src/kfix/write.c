@@ -16,12 +16,31 @@ extern void mp_rendezvous_no_intrs(void (*action)(void *), void *arg);
 #define KF_CR0_WP 0x00010000UL
 
 struct kf_write {
-	void *dst;
-	const void *src;
-	size_t len;
+	const struct kf_write_op *ops;
+	size_t nops;
 	int claimed;
 	int err;
 };
+
+static void
+kf_write_one(const struct kf_write_op *op)
+{
+	if (op->len == 1) {
+		uint8_t v;
+		memcpy(&v, op->src, 1);
+		*(volatile uint8_t *)op->dst = v;
+	} else if (op->len == 2) {
+		uint16_t v;
+		memcpy(&v, op->src, 2);
+		*(volatile uint16_t *)op->dst = v;
+	} else if (op->len == 4) {
+		uint32_t v;
+		memcpy(&v, op->src, 4);
+		*(volatile uint32_t *)op->dst = v;	/* one store: a call's displacement or 4-byte instruction */
+	} else {
+		memcpy(op->dst, op->src, op->len);
+	}
+}
 
 static void
 kf_write_action(void *arg)
@@ -39,23 +58,36 @@ kf_write_action(void *arg)
 		w->err = EIO;
 		return;
 	}
-	if (w->len == 4) {
-		uint32_t v;
-		memcpy(&v, w->src, 4);
-		*(volatile uint32_t *)w->dst = v;	/* one store: a call's displacement */
-	} else {
-		memcpy(w->dst, w->src, w->len);
-	}
+	for (size_t i = 0; i < w->nops; i++)
+		kf_write_one(&w->ops[i]);
 	set_cr0(get_cr0() | KF_CR0_WP);
 	if (!(get_cr0() & KF_CR0_WP))
 		panic(KF_LOG "CR0.WP would not set again after writing kernel text");
-	w->err = memcmp(w->dst, w->src, w->len) == 0 ? 0 : EIO;
+	for (size_t i = 0; i < w->nops; i++) {
+		if (memcmp(w->ops[i].dst, w->ops[i].src, w->ops[i].len) != 0) {
+			w->err = EIO;
+			return;
+		}
+	}
+	w->err = 0;
+}
+
+int
+kf_write_texts(const struct kf_write_op *ops, size_t nops)
+{
+	if (nops == 0 || ops == NULL)
+		return EINVAL;
+	for (size_t i = 0; i < nops; i++)
+		if (ops[i].dst == NULL || ops[i].src == NULL || ops[i].len == 0)
+			return EINVAL;
+	struct kf_write w = { ops, nops, 0, EIO };
+	mp_rendezvous_no_intrs(kf_write_action, &w);
+	return w.err;
 }
 
 int
 kf_write_text(void *dst, const void *src, size_t len)
 {
-	struct kf_write w = { dst, src, len, 0, EIO };
-	mp_rendezvous_no_intrs(kf_write_action, &w);
-	return w.err;
+	struct kf_write_op op = { dst, src, len };
+	return kf_write_texts(&op, 1);
 }

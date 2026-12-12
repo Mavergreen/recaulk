@@ -102,7 +102,140 @@ user_attach_contract(void)
   "user_attach_disable", "global/named disable or exact-name matching failed");
 }
 
+/* Independent literals from the 13F1911 kqueue_stayqueued_drop sites (.superpowers/research/2026-12-11-kqueue-stayqueued-drop-panic.md). */
+static void
+stayqueued_drop_contract(void)
+{
+	static const uint8_t uuid[16] = KF_UUID_13F1911;
+	static const uint8_t orig0[15] = {
+		0x44, 0x8b, 0x6b, 0x48, 0x44, 0x89, 0xe8, 0x83, 0xe0, 0x42, 0x83, 0xf8, 0x02, 0x75, 0x41
+	};
+	static const uint8_t orig1[18] = {
+		0x4d, 0x8b, 0x7d, 0x20, 0x49, 0x8d, 0x75, 0x48, 0x41, 0x8b, 0x45, 0x48, 0x31, 0xff, 0xa8, 0x04, 0x75, 0x7e
+	};
+	static const uint8_t orig2[22] = {
+		0x48, 0xc7, 0x83, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x80, 0x63, 0x48, 0xbf, 0x48, 0x83, 0xc4, 0x08, 0x5b, 0x5d, 0xc3
+	};
+	static const uint8_t exp2_span[4] = { 0x80, 0x63, 0x48, 0xbf };
+	static const uint8_t rep2_span[4] = { 0x90, 0x90, 0x90, 0x90 };
+	const struct kf_multipatch *p = &kf_kqueue_stayqueued_drop;
+	const char *why = NULL;
+	enum kf_state st;
+
+	ok(p->name != NULL && strcmp(p->name, "kqueue_stayqueued_drop") == 0
+	    && kf_uuid_eq(p->uuid, uuid) && p->nsites == 3 && p->sites != NULL,
+	    "stayqueued_drop_descriptor", "name, UUID, nsites or sites pointer differs");
+	if (p->nsites != 3 || p->sites == NULL)
+		return;
+
+	ok(p->sites[0].anchor != NULL && strcmp(p->sites[0].anchor, "_kqueue_dealloc") == 0
+	    && p->sites[0].offset == 0x32a && p->sites[0].len == 15
+	    && p->sites[0].write_off == 9 && p->sites[0].write_len == 1
+	    && p->sites[1].anchor != NULL && strcmp(p->sites[1].anchor, "_kqueue_scan") == 0
+	    && p->sites[1].offset == 0x250 && p->sites[1].len == 18
+	    && p->sites[1].write_off == 15 && p->sites[1].write_len == 1
+	    && p->sites[2].anchor != NULL && strcmp(p->sites[2].anchor, "_spec_kqfilter") == 0
+	    && p->sites[2].offset == 0x15da && p->sites[2].len == 22
+	    && p->sites[2].write_off == 11 && p->sites[2].write_len == 4,
+	    "stayqueued_drop_sites", "site anchors, offsets, lengths or write spans differ");
+	if (p->sites[0].len != sizeof orig0 || p->sites[1].len != sizeof orig1 || p->sites[2].len != sizeof orig2
+	    || p->sites[0].expect == NULL || p->sites[1].expect == NULL || p->sites[2].expect == NULL
+	    || p->sites[0].replace == NULL || p->sites[1].replace == NULL || p->sites[2].replace == NULL)
+		return;
+
+	ok(memcmp(p->sites[0].expect, orig0, sizeof orig0) == 0
+	    && memcmp(p->sites[1].expect, orig1, sizeof orig1) == 0
+	    && memcmp(p->sites[2].expect, orig2, sizeof orig2) == 0,
+	    "stayqueued_drop_expected", "expected site bytes differ from 13F1911");
+
+	unsigned diffs[3] = { 0, 0, 0 };
+	int outside_clean = 1;
+	for (unsigned i = 0; i < 3; i++) {
+		const struct kf_site *s = &p->sites[i];
+		for (size_t j = 0; j < s->len; j++) {
+			int d = s->expect[j] != s->replace[j];
+			diffs[i] += (unsigned)d;
+			if (j < s->write_off || j >= s->write_off + s->write_len)
+				outside_clean &= !d;
+			else
+				outside_clean &= d;
+		}
+	}
+	ok(outside_clean
+	    && diffs[0] == 1 && p->sites[0].expect[9] == 0x42 && p->sites[0].replace[9] == 0x02
+	    && diffs[1] == 1 && p->sites[1].expect[15] == 0x04 && p->sites[1].replace[15] == 0x0c
+	    && diffs[2] == 4 && memcmp(p->sites[2].expect + 11, exp2_span, 4) == 0
+	    && memcmp(p->sites[2].replace + 11, rep2_span, 4) == 0,
+	    "stayqueued_drop_diffs", "replacement bytes differ outside or mismatch inside the pinned write spans");
+
+	uint8_t s0[15], s1[18], s2[22];
+	const uint8_t *ptrs[3] = { s0, s1, s2 };
+	memcpy(s0, orig0, sizeof s0);
+	memcpy(s1, orig1, sizeof s1);
+	memcpy(s2, orig2, sizeof s2);
+	st = (enum kf_state)-1;
+	ok(kf_check_multipatch(p, ptrs, &st, &why) == 0 && st == KF_NOT_APPLIED,
+	    "stayqueued_drop_original", "unmodified 13F1911 sites refused");
+
+	memcpy(s0, p->sites[0].replace, sizeof s0);
+	memcpy(s1, p->sites[1].replace, sizeof s1);
+	memcpy(s2, p->sites[2].replace, sizeof s2);
+	st = (enum kf_state)-1;
+	ok(kf_check_multipatch(p, ptrs, &st, &why) == 0 && st == KF_FOREIGN,
+	    "stayqueued_drop_already", "already corrected sites not recognized");
+
+	const uint8_t *origs[3] = { orig0, orig1, orig2 };
+	int mix_ok = 1;
+	for (unsigned mask = 1; mask < 7; mask++) {
+		const uint8_t *mix[3];
+		for (unsigned i = 0; i < 3; i++)
+			mix[i] = (mask & (1u << i)) ? p->sites[i].replace : origs[i];
+		why = NULL;
+		mix_ok &= kf_check_multipatch(p, mix, &st, &why) == ESRCH && why != NULL;
+	}
+	ok(mix_ok, "stayqueued_drop_partial_mix", "one of the 6 non-uniform site combinations was accepted");
+
+	memcpy(s0, orig0, sizeof s0);
+	memcpy(s1, orig1, sizeof s1);
+	memcpy(s2, orig2, sizeof s2);
+	uint8_t *bufs[3] = { s0, s1, s2 };
+	int rejected = 1;
+	size_t total_bytes = 0;
+	for (unsigned i = 0; i < 3; i++) {
+		for (size_t j = 0; j < p->sites[i].len; j++) {
+			bufs[i][j] ^= 1;
+			why = NULL;
+			rejected &= kf_check_multipatch(p, ptrs, &st, &why) == ESRCH && why != NULL;
+			bufs[i][j] ^= 1;
+			total_bytes++;
+		}
+	}
+	ok(rejected && total_bytes == 55, "stayqueued_drop_corruption",
+	    "a corruption at one of the 55 guarded bytes was accepted");
+
+	uint8_t wrong[16];
+	memcpy(wrong, uuid, sizeof wrong);
+	wrong[0] ^= 1;
+	ok(!kf_uuid_eq(p->uuid, wrong), "stayqueued_drop_uuid_mismatch", "another UUID accepted");
+	ok(kf_bootarg_disabled("recaulk_kfix=-kqueue_stayqueued_drop", p->name)
+	    && kf_bootarg_disabled("recaulk_kfix=0", p->name)
+	    && !kf_bootarg_disabled("recaulk_kfix=-kqueue_stayqueued_drop_extra", p->name),
+	    "stayqueued_drop_disable", "global/named disable or exact-name matching failed");
+}
+
 /* ---- the real 13F1911 kernel file, read only: the sites the fixes pin are where they say ---- */
+static const struct rk_sym *
+find_sym(const struct rk_sym *syms, size_t nsyms, const char *name)
+{
+	if (name == NULL)
+		return NULL;
+	for (size_t i = 0; i < nsyms; i++)
+		if (strcmp(syms[i].name, name) == 0 && syms[i].found)
+			return &syms[i];
+	return NULL;
+}
+
 static int kfd;
 static int fd_read(void *c, void *buf, size_t len, uint64_t off)
 {
@@ -120,7 +253,8 @@ real_kernel(const char *path)
 	static const uint8_t before[10] = { 0x48, 0x8b, 0x93, 0xf0, 0x02, 0x00, 0x00, 0x48, 0x89, 0xdf };
 	struct rk_sym want[] = { { "_thread_terminate_self", 0, 0 }, { "_thread_sched_call", 0, 0 },
 		{ "_uthread_cleanup", 0, 0 }, { "_timer_call_init", 0, 0 }, { "_kqueue_scan", 0, 0 },
-		{ "_wait_queue_set_unlink_one", 0, 0 }, { "_printf", 0, 0 }, { "_kevent_register", 0, 0 } };
+		{ "_wait_queue_set_unlink_one", 0, 0 }, { "_printf", 0, 0 }, { "_kevent_register", 0, 0 },
+		{ "_kqueue_dealloc", 0, 0 }, { "_spec_kqfilter", 0, 0 }, { "_spec_filtops", 0, 0 } };
 	struct rk_mem mem = { m_alloc, m_free };
 	struct rk_kernel k;
 	struct stat sb;
@@ -130,7 +264,7 @@ real_kernel(const char *path)
 		return;
 	}
 	struct rk_file f = { NULL, (uint64_t)sb.st_size, fd_read };
-	if (rk_read_kernel(&f, &mem, &k, want, 8, &why) != 0) {
+	if (rk_read_kernel(&f, &mem, &k, want, sizeof want / sizeof want[0], &why) != 0) {
 		ok(0, "real_kernel", why);
 		return;
 	}
@@ -237,14 +371,172 @@ real_kernel(const char *path)
   && kf_check_patch(up, us, &st, &why) == 0 && st == KF_NOT_APPLIED,
   "real_user_attach_bytes", "13F1911's attach does not hold all 32 expected bytes");
 
+	/* kqueue_stayqueued_drop: 3 coupled sites (knote_drop, knote_process, filt_specdetach) + _spec_filtops->f_detach */
+	const struct kf_multipatch *mp = &kf_kqueue_stayqueued_drop;
+	uint8_t sq0[15] = { 0 }, sq1[18] = { 0 }, sq2[22] = { 0 };
+	const uint8_t *sq_ptrs[3] = { sq0, sq1, sq2 };
+	uint64_t sq_va[3] = { 0 };
+	int sq_read_ok = mp->nsites == 3 && mp->sites != NULL
+	    && mp->sites[0].len == sizeof sq0 && mp->sites[1].len == sizeof sq1 && mp->sites[2].len == sizeof sq2;
+	if (sq_read_ok) {
+		uint8_t *sq_bufs[3] = { sq0, sq1, sq2 };
+		for (size_t i = 0; i < 3; i++) {
+			const struct kf_site *s = &mp->sites[i];
+			const struct rk_sym *sym = find_sym(want, sizeof want / sizeof want[0], s->anchor);
+			if (sym == NULL) {
+				sq_read_ok = 0;
+				break;
+			}
+			sq_va[i] = sym->value + s->offset;
+			if (sq_va[i] < k.text_vmaddr || sq_va[i] + s->len > k.text_vmaddr + k.text_vmsize
+			    || f.read(NULL, sq_bufs[i], s->len, sq_va[i] - k.text_vmaddr) != 0) {
+				sq_read_ok = 0;
+				break;
+			}
+		}
+	}
+	ok(sq_read_ok && kf_check_multipatch(mp, sq_ptrs, &st, &why) == 0 && st == KF_NOT_APPLIED,
+	    "real_stayqueued_bytes", "13F1911's kqueue_stayqueued_drop sites do not hold the expected bytes");
+
+	/* On 13F1911, __DATA's fileoff (0x600000) equals vmaddr - k.text_vmaddr (0xffffff8000800000 - 0xffffff8000200000),
+	   matching sysfilt_ops above. Verify _spec_filtops->f_detach reaches site 2 directly. */
+	const struct rk_sym *spec_filtops = find_sym(want, sizeof want / sizeof want[0], "_spec_filtops");
+	const struct rk_sym *spec_kqfilter = find_sym(want, sizeof want / sizeof want[0], "_spec_kqfilter");
+	uint64_t fdetach = 0;
+	ok(spec_filtops != NULL && spec_kqfilter != NULL
+	    && f.read(NULL, &fdetach, sizeof fdetach, spec_filtops->value + 0x10 - k.text_vmaddr) == 0
+	    && fdetach == 0xffffff80004103d0ULL,
+	    "real_stayqueued_fdetach", "_spec_filtops->f_detach is not at the pinned 13F1911 address");
+	ok(spec_kqfilter != NULL
+	    && fdetach + 0x3a == spec_kqfilter->value + 0x15da && fdetach + 0x45 == spec_kqfilter->value + 0x15e5,
+	    "real_stayqueued_fdetach_reach", "f_detach+0x3a/+0x45 does not reach _spec_kqfilter+0x15da/+0x15e5");
+
+	int sq_stores_ok = sq_read_ok, sq_fbt_ok = sq_read_ok;
+	for (size_t i = 0; sq_read_ok && i < mp->nsites; i++) {
+		const struct kf_site *s = &mp->sites[i];
+		if (s->write_len == 0 || s->write_off > s->len || s->write_len > s->len - s->write_off) {
+			sq_stores_ok = 0;
+			sq_fbt_ok = 0;
+			break;
+		}
+		uint64_t write_va = sq_va[i] + s->write_off;
+		uint8_t prev = 0, next = 0;
+		sq_stores_ok &= kf_store_ok(write_va, s->write_len);
+		sq_fbt_ok &= write_va > k.text_vmaddr
+		    && write_va + s->write_len < k.text_vmaddr + k.text_vmsize
+		    && f.read(NULL, &prev, 1, write_va - 1 - k.text_vmaddr) == 0
+		    && f.read(NULL, &next, 1, write_va + s->write_len - k.text_vmaddr) == 0
+		    && !fbt_hazard(prev, s->replace + s->write_off, s->write_len, next);
+	}
+	ok(sq_stores_ok, "real_stayqueued_stores", "a kqueue_stayqueued_drop write span straddles a 64-byte cache line");
+	ok(sq_fbt_ok, "real_stayqueued_fbt", "fbt could take a kqueue_stayqueued_drop written byte for a return");
+
 	free(fn);
 	close(kfd);
+}
+
+static void
+multipatch_unit(void)
+{
+	/* 2-site synthetic multipatch where each write span sits inside wider guarded buffers. */
+	static const uint8_t e0[8] = { 0x48, 0x89, 0xe5, 0x0f, 0x84, 0x10, 0x5d, 0xc3 };
+	static const uint8_t r0[8] = { 0x48, 0x89, 0xe5, 0x90, 0x90, 0x10, 0x5d, 0xc3 }; /* write_off=3, write_len=2 */
+	static const uint8_t e1[6] = { 0x55, 0x83, 0xe0, 0x01, 0x5d, 0xc3 };
+	static const uint8_t r1[6] = { 0x55, 0x83, 0xe0, 0x03, 0x5d, 0xc3 }; /* write_off=3, write_len=1 */
+	static const struct kf_site mp_sites[2] = {
+		{ "_sym_a", 0x10, e0, r0, sizeof e0, 3, 2 },
+		{ "_sym_b", 0x20, e1, r1, sizeof e1, 3, 1 },
+	};
+	static const struct kf_multipatch mp = { "demo_mp", { 1, 2, 3 }, mp_sites, 2 };
+
+	uint8_t s0[8], s1[6];
+	const uint8_t *ptrs[2] = { s0, s1 };
+	enum kf_state st = (enum kf_state)-1;
+	const char *why = NULL;
+
+	/* mp_all_fresh */
+	memcpy(s0, e0, sizeof s0);
+	memcpy(s1, e1, sizeof s1);
+	ok(kf_check_multipatch(&mp, ptrs, &st, &why) == 0 && st == KF_NOT_APPLIED,
+	    "mp_all_fresh", "all sites holding expect are not KF_NOT_APPLIED");
+
+	/* mp_all_applied */
+	memcpy(s0, r0, sizeof s0);
+	memcpy(s1, r1, sizeof s1);
+	st = (enum kf_state)-1;
+	ok(kf_check_multipatch(&mp, ptrs, &st, &why) == 0 && st == KF_FOREIGN,
+	    "mp_all_applied", "all sites holding replace are not KF_FOREIGN");
+
+	/* mp_partial_mixed: site 0 replace + site 1 expect, and vice versa */
+	memcpy(s0, r0, sizeof s0);
+	memcpy(s1, e1, sizeof s1);
+	why = NULL;
+	int mixed0 = kf_check_multipatch(&mp, ptrs, &st, &why) == ESRCH && why != NULL;
+	memcpy(s0, e0, sizeof s0);
+	memcpy(s1, r1, sizeof s1);
+	why = NULL;
+	int mixed1 = kf_check_multipatch(&mp, ptrs, &st, &why) == ESRCH && why != NULL;
+	ok(mixed0 && mixed1, "mp_partial_mixed", "mixed replace/expect sites were not rejected with ESRCH");
+
+	/* mp_corrupt_byte: flip a guarded byte outside the write span on either site */
+	memcpy(s0, e0, sizeof s0);
+	memcpy(s1, e1, sizeof s1);
+	s0[0] ^= 1;
+	why = NULL;
+	int corrupt0 = kf_check_multipatch(&mp, ptrs, &st, &why) == ESRCH && why != NULL;
+	memcpy(s0, e0, sizeof s0);
+	s1[sizeof s1 - 1] ^= 1;
+	why = NULL;
+	int corrupt1 = kf_check_multipatch(&mp, ptrs, &st, &why) == ESRCH && why != NULL;
+	ok(corrupt0 && corrupt1, "mp_corrupt_byte", "corrupted guarded byte outside write span was accepted");
+
+	/* mp_bad_descriptor */
+	memcpy(s0, e0, sizeof s0);
+	memcpy(s1, e1, sizeof s1);
+	struct kf_multipatch bad_mp = mp;
+	bad_mp.nsites = 0;
+	why = NULL;
+	int bad_nsites = kf_check_multipatch(&bad_mp, ptrs, &st, &why) == ESRCH && why != NULL;
+
+	struct kf_site bad_sites[2];
+	memcpy(bad_sites, mp_sites, sizeof bad_sites);
+	bad_mp = mp;
+	bad_mp.sites = bad_sites;
+
+	bad_sites[1].write_len = 0;
+	why = NULL;
+	int bad_wlen0 = kf_check_multipatch(&bad_mp, ptrs, &st, &why) == ESRCH && why != NULL;
+
+	bad_sites[1] = mp_sites[1];
+	bad_sites[1].write_off = 4;
+	bad_sites[1].write_len = 3; /* 4 + 3 > 6 */
+	why = NULL;
+	int bad_bounds = kf_check_multipatch(&bad_mp, ptrs, &st, &why) == ESRCH && why != NULL;
+
+	uint8_t bad_r0_before[8], bad_r0_after[8];
+	memcpy(bad_r0_before, r0, sizeof bad_r0_before);
+	bad_r0_before[0] ^= 1; /* difference before [3, 5) */
+	bad_sites[1] = mp_sites[1];
+	bad_sites[0].replace = bad_r0_before;
+	why = NULL;
+	int bad_outside_before = kf_check_multipatch(&bad_mp, ptrs, &st, &why) == ESRCH && why != NULL;
+
+	memcpy(bad_r0_after, r0, sizeof bad_r0_after);
+	bad_r0_after[7] ^= 1; /* difference after [3, 5) */
+	bad_sites[0].replace = bad_r0_after;
+	why = NULL;
+	int bad_outside_after = kf_check_multipatch(&bad_mp, ptrs, &st, &why) == ESRCH && why != NULL;
+
+	ok(bad_nsites && bad_wlen0 && bad_bounds && bad_outside_before && bad_outside_after,
+	    "mp_bad_descriptor", "invalid multipatch descriptor was not rejected with ESRCH");
 }
 
 int
 main(int argc, char **argv)
 {
 	user_attach_contract();
+	stayqueued_drop_contract();
+	multipatch_unit();
 	enum kf_state st = (enum kf_state)-1;
 	const char *why = NULL;
 	uint8_t site[6];

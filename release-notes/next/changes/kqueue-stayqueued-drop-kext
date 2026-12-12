@@ -1,0 +1,1 @@
+The kernel-fixes extension now patches the Mavericks 10.9.5 kqueue character-device teardown spinlock panic and detach race in the kernel itself, protecting all programs on the system.

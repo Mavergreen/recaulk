@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: host-agnostic -- builds RecaulkKernelFixes.kext, Wowfunhappy's kext and a kevent smoke test; loads them on the 10.9 guest only (RECAULK_TEST_PHASE)
 # spec: README.md "The kernel-fixes kext" -- on 10.9.5 13F1911: RecaulkKernelFixes applies kqueue_scan_restart
-#       (sysctl 1, an "applied" line), kevent still works with it applied, signal_target_exit is applied and closes its race (exit_race, below),
+#       (sysctl 1, an "applied" line), kevent still works with it applied, kqueue_stayqueued_drop is applied and survives raw libSystem PTY stress, signal_target_exit is applied and closes its race (exit_race, below),
 #       and it refuses to unload. In a second
 #       round Wowfunhappy's KQueueScanContinuePatch, rebuilt from the gist, patches the kernel first, and
 #       RecaulkKernelFixes reports it as already applied (sysctl 2) and writes nothing; before that, a build whose
@@ -28,6 +28,17 @@ if compiling; then
   check_loads "$(tbin userattach)"
   "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror tests/c/kfix_exit_race.c -o "$(tbin exitrace)"
   check_loads "$(tbin exitrace)"
+  # spec: README.md "The kernel-fixes kext" -- kfix_stayqueued_drop must call libSystem's kevent, kevent64 and close
+  #       directly, never Recaulk's userspace shim, so it exercises the kernel fix on the 10.9 guest
+  "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror -pthread tests/c/kfix_stayqueued_drop.c -o "$(tbin stayqueued)"
+  check_loads "$(tbin stayqueued)"
+  for s in _kevent _kevent64 _close; do
+    "$NM" -m "$(tbin stayqueued)" | grep -qF "(undefined) external $s (from libSystem)" \
+      || { echo "FAIL: kfix_stayqueued_drop does not import $s directly from libSystem"; exit 1; }
+  done
+  if "$NM" "$(tbin stayqueued)" | grep -q '___recaulk_'; then
+    echo "FAIL: kfix_stayqueued_drop carries Recaulk shim symbols"; exit 1
+  fi
   # spec: README.md "The kernel-fixes kext" -- the test-only gap-widening kext, for exit_race; never shipped
   rm -rf "$O/widen"
   VERSION=$V KEXT_SRC=tests/kext/widen KEXT_NAME=RecaulkKfixWiden sh build/build-kext.sh "$O/widen" > "$O/widen.log" 2>&1 \
@@ -95,6 +106,20 @@ fresh)
   ua="$(sysctl -n debug.recaulk_kfix.user_attach_trigger 2>/dev/null || echo absent)"
   [ "$ua" = 1 ] || bad "user_attach_applied: debug.recaulk_kfix.user_attach_trigger is $ua, want 1"
   "$(tbin userattach)" || bad "user_attach: initial-trigger semantics matrix failed"
+  # spec: README.md "The kernel-fixes kext" -- kqueue_stayqueued_drop is applied, and raw libSystem PTY
+  #       EV_ADD | EV_CLEAR / EV_ONESHOT / concurrent EV_ADD+close stress without EV_DELETE stays live on 2+ CPUs
+  sqd="$(sysctl -n debug.recaulk_kfix.kqueue_stayqueued_drop 2>/dev/null || echo absent)"
+  [ "$sqd" = 1 ] || bad "stayqueued_applied: debug.recaulk_kfix.kqueue_stayqueued_drop is $sqd, want 1: $(sudo -n dmesg | grep 'RecaulkKernelFixes: kqueue_stayqueued_drop')"
+  sudo -n dmesg | grep -q 'RecaulkKernelFixes: kqueue_stayqueued_drop: applied' \
+    || bad "stayqueued_applied: no 'kqueue_stayqueued_drop: applied' line: $(sudo -n dmesg | grep RecaulkKernelFixes)"
+  if [ "$sqd" = 1 ]; then
+    if [ "$(sysctl -n hw.ncpu)" -lt 2 ]; then
+      bad "kqueue_stayqueued_drop: this guest has $(sysctl -n hw.ncpu) CPU; on one, an unfixed kernel may not hit the race (give it 2 or more)"
+    else
+      out="$("$(tbin stayqueued)" 2000 2>&1)" || bad "kqueue_stayqueued_drop: stress test failed: $out"
+      echo "kfix-runtime-test: kqueue_stayqueued_drop: $out"
+    fi
+  fi
   # spec: README.md "The kernel-fixes kext" -- signal_target_exit is applied, and closes its race: the gap-widening
   #       kext delays psignal's thread_abort_safely 5 ms, then classifies the thread it would abort, and in its
   #       mode 0 skips the abort of one already freed. exit_race (the panic's minimal shape) makes 200 picks of a
@@ -142,6 +167,8 @@ foreign)
   [ "$(st)" = 0 ] || bad "uuid_variant: the sysctl is $(st), want 0"
   [ "$(sysctl -n debug.recaulk_kfix.user_attach_trigger 2>/dev/null || echo absent)" = 0 ] \
     || bad "uuid_variant: user_attach_trigger did not stay off"
+  [ "$(sysctl -n debug.recaulk_kfix.kqueue_stayqueued_drop 2>/dev/null || echo absent)" = 0 ] \
+    || bad "uuid_variant: kqueue_stayqueued_drop did not stay off"
   since "$m" | grep -q 'RecaulkKernelFixes: no fixes for this kernel (UUID ' || bad "uuid_variant: no 'no fixes for this kernel' line"
   sudo -n kextunload -b $KB > "$d/unload.log" 2>&1 || bad "uuid_variant: it would not unload: $(cat "$d/unload.log")"
   sudo -n cp -R "$O/wow/KQueueScanContinuePatch.kext" "$d/"
@@ -156,6 +183,19 @@ foreign)
   [ "$(sysctl -n debug.recaulk_kfix.user_attach_trigger 2>/dev/null || echo absent)" = 1 ] \
     || bad "foreign_patch: user_attach_trigger did not apply alongside the foreign kqueue fix"
   "$(tbin userattach)" || bad "foreign_patch: initial-trigger semantics matrix failed"
+  sqd="$(sysctl -n debug.recaulk_kfix.kqueue_stayqueued_drop 2>/dev/null || echo absent)"
+  [ "$sqd" = 1 ] \
+    || bad "foreign_patch: kqueue_stayqueued_drop did not apply alongside the foreign kqueue fix"
+  since "$m" | grep -q 'RecaulkKernelFixes: kqueue_stayqueued_drop: applied' \
+    || bad "foreign_patch: no 'kqueue_stayqueued_drop: applied' line"
+  if [ "$sqd" = 1 ]; then
+    if [ "$(sysctl -n hw.ncpu)" -lt 2 ]; then
+      bad "foreign_patch: kqueue_stayqueued_drop needs 2 or more CPUs (got $(sysctl -n hw.ncpu))"
+    else
+      out="$("$(tbin stayqueued)" 1000 2>&1)" || bad "foreign_patch: kqueue_stayqueued_drop stress test failed: $out"
+      echo "kfix-runtime-test: foreign kqueue_stayqueued_drop: $out"
+    fi
+  fi
   if sudo -n kextunload -b $KB > "$d/unload.log" 2>&1; then bad "foreign_patch: unloaded with our user-attach fix applied"; fi
   loaded $KB || bad "foreign_patch: the kext is gone with our fix applied"
   ;;
