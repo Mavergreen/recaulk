@@ -166,6 +166,19 @@ job publish | grep -q '^    needs: .*modern-smoke' || { echo "publish needs mode
 #       run: its if: carries every term of publish's, so a push that releases nothing spends no macOS runner
 job modern-smoke | grep -qxF "    if: needs.build.outputs.publish == 'yes' && github.ref == 'refs/heads/main'" \
   || { echo "modern-smoke runs only in a publishing run (publish's own if:)"; exit 1; }
+# spec: build/modern-smoke-dlsym.sh -- modern-smoke runs tests/dlsym-backfills-test.sh's run half from the build tree the
+#       build job shipped, through that script alone (INGREDIENTS.md declares its Rosetta use)
+ms="$(job modern-smoke)"
+for want in 'name: recaulk-tests' \
+    'run: mkdir "\$RUNNER_TEMP/shipped" && tar -xpzf "\$RUNNER_TEMP/recaulk-tests\.tgz" -C "\$RUNNER_TEMP/shipped"' \
+    'run: sh build/modern-smoke-dlsym\.sh "\$RUNNER_TEMP/shipped"'; do
+  printf '%s\n' "$ms" | grep -Eq "^ *(- )?$want\$" || { echo "modern-smoke lacks a line $want"; exit 1; }
+done
+grep -q '^RECAULK_TEST_PHASE=run RECAULK_BUILD="\$1" exec .* tests/dlsym-backfills-test\.sh$' build/modern-smoke-dlsym.sh \
+  && grep -q '^runtime_half$' tests/dlsym-backfills-test.sh \
+  || { echo "build/modern-smoke-dlsym.sh must run tests/dlsym-backfills-test.sh's runtime half"; exit 1; }
+grep -q '^- rosetta:build/modern-smoke-dlsym\.sh: ' INGREDIENTS.md \
+  || { echo "INGREDIENTS.md must declare build/modern-smoke-dlsym.sh's Rosetta use"; exit 1; }
 job build | grep -q '^    runs-on: ubuntu-latest$' || { echo "the build job runs on Linux"; exit 1; }
 job build | grep -q 'run-repo-tests.sh" --strict-host$' || { echo "the build job runs every host-agnostic test with --strict-host"; exit 1; }
 req="$(job required | sed -n 's/^    needs: \[\(.*\)\]$/\1/p' | tr -d ' ' | tr ',' '\n' | LC_ALL=C sort)"
