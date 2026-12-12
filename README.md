@@ -434,14 +434,14 @@ answer. It is opt-in, because it replaces `dlsym` in the image that links it. To
 | `___recaulk_dlsym_security` | Security's |
 
 `share/recaulk/dlsym-backfills.txt` lists every name in each group. A group's table holds only its own names, so a
-program carries only the groups it names. With ld64.lld, the archive loads its own frameworks:
+program carries only the groups it names. With ld64.lld, name the group's framework the same way (the tests do, with both linkers):
 
 ```sh
 cc $(recaulk-config --cflags) myprogram.c -Wl,-u,___recaulk_dlsym_security \
-   /usr/local/mavergreen/recaulk/lib/librecaulk-dlsym.a $(recaulk-config --libs)
+   /usr/local/mavergreen/recaulk/lib/librecaulk-dlsym.a $(recaulk-config --libs) -framework Security
 ```
 
-With 10.9's ld64-241, name the group's framework too, as for any member it loads to resolve a name:
+With 10.9's ld64-241:
 
 ```sh
 /usr/bin/clang -isystem /usr/local/mavergreen/recaulk/include/recaulk myprogram.c -Wl,-u,___recaulk_dlsym_security \
@@ -449,7 +449,8 @@ With 10.9's ld64-241, name the group's framework too, as for any member it loads
    -framework Security -framework CoreFoundation -lobjc -lc++abi
 ```
 
-The archive may come before or after `librecaulk.a`, by path or as `-lrecaulk-dlsym`, with or without `-dead_strip`.
+The archive may come before or after `librecaulk.a`, by path or as `-lrecaulk-dlsym` (which needs `-L<prefix>/lib`),
+with or without `-dead_strip`. It is the `-u` activator that makes the archive's position irrelevant.
 
 What it does and does not do:
 
@@ -462,11 +463,15 @@ What it does and does not do:
   that don't export.
 - A NULL name returns NULL without asking the system, and leaves `dlerror` untouched. 10.9's own `dlsym` crashes
   on NULL.
+- It never answers the image-local back-fills (the `posix_spawn` chdir pair, `build/image-local-backfills.txt`);
+  names that are only stubs or report failure (the header-less entries in `declarations.txt`), because a feature
+  check would pick the stub over a working fallback; or names 10.9's libSystem already exports, because the system
+  answers those. `share/recaulk/dlsym-backfills.txt` is the full list of what it does answer.
 - `recaulk-config --libs` deliberately does not include `librecaulk-dlsym.a`, because the archive is opt-in.
 
 Proof: the fallback is tested natively on 10.9 and in the 10.9 guest (`tests/dlsym-link.sh`,
 `tests/dlsym-link-ld64.sh`). Finding the system's `dlsym` uses `NSLookupSymbolInImage`, which is not proven on
-modern macOS (dyld4); the family runs no x86_64 on modern macOS. The trampoline no-recursion hazard exists only on
+modern macOS (dyld4); x86_64 runs in Mavergreen's CI only on 10.9 (shipyard's no-Rosetta rule), so it is not tested on modern macOS. The trampoline no-recursion hazard exists only on
 10.10 and 10.11, and nothing in CI runs there.
 
 ## Fixes to functions 10.9 has
