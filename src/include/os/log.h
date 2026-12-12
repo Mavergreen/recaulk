@@ -27,9 +27,10 @@
 /*
   os/log.h is the unified logging system, introduced in macOS 10.12, so it
   does not exist on 10.9.  Consumers (lldb, ...) use it only for best-effort
-  diagnostic logging, so this shim supplies no-op replacements that compile
-  and discard their arguments.  No logging facility is back-filled: lldb keeps
-  its own logging channels (`log enable lldb ...`), which are unaffected.
+  diagnostic logging, so this shim declares the handle functions librecaulk.a
+  defines and makes the logging macros no-ops that discard their arguments.
+  No logging facility is back-filled: lldb keeps its own logging channels
+  (`log enable lldb ...`), which are unaffected.
 
   see https://developer.apple.com/documentation/os/logging
 */
@@ -46,23 +47,17 @@ typedef unsigned char    os_log_type_t;
 #define OS_LOG_TYPE_ERROR   ((os_log_type_t)0x10)
 #define OS_LOG_TYPE_FAULT   ((os_log_type_t)0x11)
 
-/* Opaque log handles in the real API; here just well-defined null sentinels. */
-#define OS_LOG_DEFAULT  ((os_log_t)0)
+/* As in the real API: OS_LOG_DEFAULT is the address of the default log object, which librecaulk.a defines
+   (backfills/os_log_default.c), and OS_LOG_DISABLED is NULL. */
+extern struct os_log_s _os_log_default;
+#define OS_LOG_DEFAULT  ((os_log_t)&_os_log_default)
 #define OS_LOG_DISABLED ((os_log_t)0)
 
-static __inline os_log_t
-os_log_create(const char *subsystem, const char *category)
-{
-    (void)subsystem; (void)category;
-    return (os_log_t)0;
-}
-
-static __inline int
-os_log_type_enabled(os_log_t oslog, os_log_type_t type)
-{
-    (void)oslog; (void)type;
-    return 0;   /* nothing is ever enabled -> callers skip the formatting */
-}
+/* Defined by librecaulk.a (backfills/os_log.c, backfills/os_log_type_enabled.c), as the real API declares them:
+   os_log_create returns a non-NULL handle, and os_log_type_enabled reports every type disabled, so callers skip
+   the formatting. */
+os_log_t os_log_create(const char *subsystem, const char *category);
+int os_log_type_enabled(os_log_t oslog, os_log_type_t type);
 
 /* The logging entry points are variadic macros upstream; make them no-ops that
    still touch the log handle so the call sites type-check cleanly. */

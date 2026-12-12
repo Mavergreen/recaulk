@@ -73,6 +73,7 @@ tests/objc-workspace-records.sh
 tests/objc-workspace-reduce-motion.sh
 tests/objc-workspace-sentinels.sh
 tests/objc-workspace-voiceover.sh
+tests/os-log-handles-test.sh
 tests/os-system-version.sh
 tests/parity.sh
 tests/pasteboard-file-url-test.sh

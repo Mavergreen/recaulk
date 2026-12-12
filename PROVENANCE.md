@@ -259,6 +259,13 @@ SHA-256, valid 2026 to 2126 and 2000 to 2001. Their keys were not kept.
 the 64-byte `b1`, an overrun. It now declares `unsigned char big[257]` and uses it for those two calls.
 That overrun is why it only survived an optimised build; the test builds without `-Os` now.
 
+`src/include/os/log.h`: behaviour fix (spec: back-fills match the real API). Its `os_log_create` and
+`os_log_type_enabled` were `static __inline` stubs, the first returning `NULL`, and its `OS_LOG_DEFAULT` was `NULL`,
+where the real API's is `&_os_log_default` and the archive's `os_log_create` returns a non-`NULL` handle. The header
+now declares both functions, which `librecaulk.a` defines, and makes `OS_LOG_DEFAULT` the address of the archive's
+`_os_log_default`; `OS_LOG_DISABLED` stays `NULL` and the logging macros stay no-ops
+(`tests/os-log-handles-test.sh`).
+
 ## os_system_version_get_current_version
 
 `src/backfills/os_system_version.c` and `src/include/os/system_version.h` are Recaulk's own. The function

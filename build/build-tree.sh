@@ -382,25 +382,19 @@ NM="$NM" AR="$AR" sh "$SELF/dlsym-backfills.sh" "$SELF/declarations.txt" "$SELF/
 #       cannot disagree; compiled as a consumer compiles (Recaulk's installed headers, without __RECAULK_SOURCE__), so
 #       each address is the one a call through those headers reaches; its own archive, since any link with an
 #       undefined _dlsym would take the override from librecaulk.a; hidden like every ___recaulk_ name
-# spec: build/dlsym-groups.sh header -- a name a header defines static inline compiles to a local copy in the group's
-#       object; those are found and the groups generated again with them referred to by name, and none may be left
-#       (dlsym_groups INLINE)
-dlsym_groups() {
-  rm -rf "${W:?}/dlsym-groups"
-  mkdir -p "$W/dlsym-groups"
-  for g in $(sh "$SELF/dlsym-groups.sh" "$T/share/recaulk/dlsym-backfills.txt" "$SELF/declarations.txt" "$W/dlsym-groups" "$1"); do
-    recaulk_cc -Os -fPIC -Wall -Wno-deprecated-declarations -isystem "$T/include/recaulk" \
-      -c "$W/dlsym-groups/dlsym_$g.c" -o "$W/dlsym-groups/dlsym-$g.o"
-  done
-  "$NM" -m "$W/dlsym-groups"/dlsym-*.o | awk '/\(__TEXT,__text\) non-external _/ { s = $NF; sub(/^_/, "", s); print s }' \
-    | LC_ALL=C sort -u > "$W/dlsym-groups.local"
-  awk '$0 !~ /^#/ { print $2 }' "$T/share/recaulk/dlsym-backfills.txt" | LC_ALL=C sort | LC_ALL=C comm -12 - "$W/dlsym-groups.local"
-}
-dlsym_groups /dev/null > "$W/dlsym-inline-names"
-if [ -s "$W/dlsym-inline-names" ]; then
-  left="$(dlsym_groups "$W/dlsym-inline-names" | tr '\n' ' ')"
-  [ -z "$left" ] || { echo "build-tree: dlsym group tables still hold header copies of: $left" >&2; exit 1; }
-fi
+# spec: build/dlsym-groups.sh header -- no back-fill's header defines it static inline: such a name would compile to a
+#       local copy in its group's object, so its entry would not be librecaulk.a's, and any one fails the build
+rm -rf "${W:?}/dlsym-groups"
+mkdir -p "$W/dlsym-groups"
+for g in $(sh "$SELF/dlsym-groups.sh" "$T/share/recaulk/dlsym-backfills.txt" "$SELF/declarations.txt" "$W/dlsym-groups"); do
+  recaulk_cc -Os -fPIC -Wall -Wno-deprecated-declarations -isystem "$T/include/recaulk" \
+    -c "$W/dlsym-groups/dlsym_$g.c" -o "$W/dlsym-groups/dlsym-$g.o"
+done
+"$NM" -m "$W/dlsym-groups"/dlsym-*.o | awk '/\(__TEXT,__text\) non-external _/ { s = $NF; sub(/^_/, "", s); print s }' \
+  | LC_ALL=C sort -u > "$W/dlsym-groups.local"
+left="$(awk '$0 !~ /^#/ { print $2 }' "$T/share/recaulk/dlsym-backfills.txt" | LC_ALL=C sort \
+  | LC_ALL=C comm -12 - "$W/dlsym-groups.local" | tr '\n' ' ')"
+[ -z "$left" ] || { echo "build-tree: dlsym group tables hold header copies of: $left" >&2; exit 1; }
 recaulk_archive "$T/lib/librecaulk-dlsym.a" "$W/dlsym/recaulk-dlsym.o" "$W/dlsym-groups"/dlsym-*.o
 recaulk_hide_internal "$T/lib/librecaulk-dlsym.a"
 {

@@ -1,0 +1,1 @@
+Code that uses os_log now gets a real log handle from os_log_create and from OS_LOG_DEFAULT, as on newer macOS, where Recaulk's header gave an empty one.
