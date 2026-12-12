@@ -15,12 +15,12 @@ cat > "$d/ssh2.c" <<'C'
 z_const Bytef *in(const char *src) { return (z_const Bytef *)src; }
 const z_crc_t *table(void) { return get_crc_table(); }
 C
-# compiles only where z_const is const: a const pointer is assigned to a z_const one
+# spec: README.md "Declarations" -- under ZLIB_CONST z_const is const: this compiles only then
 cat > "$d/const.c" <<'C'
 #include <zlib.h>
 z_const Bytef *keep(const Bytef *p) { return p; }
 C
-# compiles only where z_const is empty: what it points at is written
+# spec: README.md "Declarations" -- without ZLIB_CONST z_const is empty: this compiles only then
 cat > "$d/empty.c" <<'C'
 #include <zlib.h>
 void put(z_const Bytef *p) { *p = 0; }
@@ -30,7 +30,7 @@ cat > "$d/zconf-only.c" <<'C'
 z_const char *name(char *p) { return p; }
 z_crc_t zero(void) { return 0; }
 C
-# a zlib that already has them, as a bundled copy does: Recaulk's <zconf.h> reaches it by #include_next
+# spec: README.md "Declarations" -- a zlib that already defines them (a bundled copy) is left alone
 mkdir "$d/newer"
 cat > "$d/newer/zconf.h" <<'C'
 #ifndef ZCONF_H
