@@ -1,1 +1,1 @@
-mmap now returns a free address a program asks for on 10.9, so Java's ZGC no longer fails to reserve its heap on some starts.
+mmap now honours a free address hint on 10.9, so Java's ZGC reserves its heap reliably, and libRecaulkSystem.dylib's mmap rejects bad arguments as the system's does.
