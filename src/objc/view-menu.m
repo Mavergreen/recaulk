@@ -29,12 +29,13 @@ __attribute__((noinline)) void __recaulk_objc_activate_view_menu(void) {
     if (class_getInstanceMethod(cls, will_open) || class_getInstanceMethod(cls, did_close)) return;
     class_addMethod(cls, will_open, (IMP)__recaulk_objc_view_will_open_menu, RECAULK_VIEW_WILL_OPEN_MENU_ENCODING);
     class_addMethod(cls, did_close, (IMP)__recaulk_objc_view_did_close_menu, RECAULK_VIEW_DID_CLOSE_MENU_ENCODING);
+    __recaulk_objc_added = 1;
     /* Not a tail call: Drydock 0.7.0's executor loses the failed-add path of a class_addMethod reached by a jump
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");
 }
-/* spec: pin-self.h -- the image stays loaded, so the IMPs the root added never dangle */
+/* spec: pin-self.h -- the image stays loaded if a root in it added methods, so their IMPs never dangle */
 __attribute__((constructor)) static void activateAtLoad(void) {
     __recaulk_objc_activate_view_menu();
-    __recaulk_objc_pin_self();
+    __recaulk_objc_pin_if_added();
 }

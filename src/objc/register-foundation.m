@@ -12,8 +12,8 @@ void __recaulk_objc_activate_foundation(void) {
     __recaulk_objc_add_method(string,sel_registerName(RECAULK_STRING_CONTAINS_SELECTOR),(IMP)__recaulk_objc_string_contains_string,RECAULK_STRING_CONTAINS_ENCODING);
     __recaulk_objc_add_method(string,sel_registerName(RECAULK_STRING_CONTAINS_CI_SELECTOR),(IMP)__recaulk_objc_string_localized_case_insensitive_contains_string,RECAULK_STRING_CONTAINS_CI_ENCODING);
 }
-/* spec: pin-self.h -- the image stays loaded, so the IMPs the root added never dangle */
+/* spec: pin-self.h -- the image stays loaded if a root in it added methods, so their IMPs never dangle */
 __attribute__((constructor)) static void activateAtLoad(void) {
     __recaulk_objc_activate_foundation();
-    __recaulk_objc_pin_self();
+    __recaulk_objc_pin_if_added();
 }

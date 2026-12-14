@@ -61,12 +61,13 @@ __attribute__((noinline)) void __recaulk_objc_activate_viewcontroller(void) {
     class_addMethod(cls, did_disappear, (IMP)__recaulk_objc_viewcontroller_did_disappear, RECAULK_VC_DID_DISAPPEAR_ENCODING);
     class_addMethod(cls, will_layout, (IMP)__recaulk_objc_viewcontroller_will_layout, RECAULK_VC_WILL_LAYOUT_ENCODING);
     class_addMethod(cls, did_layout, (IMP)__recaulk_objc_viewcontroller_did_layout, RECAULK_VC_DID_LAYOUT_ENCODING);
+    __recaulk_objc_added = 1;
     /* Not a tail call: Drydock 0.7.0's executor loses the failed-add path of a class_addMethod reached by a jump
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");
 }
-/* spec: pin-self.h -- the image stays loaded, so the IMPs the root added never dangle */
+/* spec: pin-self.h -- the image stays loaded if a root in it added methods, so their IMPs never dangle */
 __attribute__((constructor)) static void activateAtLoad(void) {
     __recaulk_objc_activate_viewcontroller();
-    __recaulk_objc_pin_self();
+    __recaulk_objc_pin_if_added();
 }

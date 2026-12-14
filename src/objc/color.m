@@ -27,12 +27,13 @@ __attribute__((noinline)) void __recaulk_objc_activate_color(void) {
     Class meta = object_getClass(cls);
     class_addMethod(meta, label, (IMP)__recaulk_objc_color_label, RECAULK_COLOR_LABEL_ENCODING);
     class_addMethod(meta, link, (IMP)__recaulk_objc_color_link, RECAULK_COLOR_LINK_ENCODING);
+    __recaulk_objc_added = 1;
     /* Not a tail call: Drydock 0.7.0's executor loses the failed-add path of a class_addMethod reached by a jump
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");
 }
-/* spec: pin-self.h -- the image stays loaded, so the IMPs the root added never dangle */
+/* spec: pin-self.h -- the image stays loaded if a root in it added methods, so their IMPs never dangle */
 __attribute__((constructor)) static void activateAtLoad(void) {
     __recaulk_objc_activate_color();
-    __recaulk_objc_pin_self();
+    __recaulk_objc_pin_if_added();
 }

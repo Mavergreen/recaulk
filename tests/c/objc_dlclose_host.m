@@ -1,7 +1,9 @@
 /* dlopens an image, dlcloses it, and says whether it is still loaded:
  *   objc_dlclose_host IMAGE           prints "loaded" or "unloaded"
  *   objc_dlclose_host IMAGE timer     then calls +[NSTimer timerWithTimeInterval:repeats:block:], whose IMP the
- *                                     image added, and prints "timer ok" */
+ *                                     image added, and prints "timer ok"
+ *   objc_dlclose_host IMAGE preset    first gives NSTimer both timer-group methods itself, as a macOS that has them
+ *                                     does, so the image's group adds nothing */
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include <objc/message.h>
@@ -23,9 +25,23 @@ static int listed(const char *path) {
     return 0;
 }
 
+static id host_timer(id self, SEL _cmd, double interval, BOOL repeats, id block) {
+    (void)self; (void)_cmd; (void)interval; (void)repeats; (void)block;
+    return nil;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) { puts("usage: objc_dlclose_host IMAGE [timer]"); return 2; }
     alarm(30);
+    if (argc > 2 && !strcmp(argv[2], "preset")) {
+        Class meta = object_getClass(objc_getClass("NSTimer"));
+        if (!class_addMethod(meta, sel_registerName("timerWithTimeInterval:repeats:block:"), (IMP)host_timer, "@36@0:8d16c24@28")
+            || !class_addMethod(meta, sel_registerName("scheduledTimerWithTimeInterval:repeats:block:"), (IMP)host_timer,
+                                "@36@0:8d16c24@28")) {
+            puts("FAIL: the host could not give NSTimer the timer methods");
+            return 1;
+        }
+    }
     void *h = dlopen(argv[1], RTLD_LOCAL | RTLD_NOW);
     if (!h) { printf("FAIL: dlopen %s: %s\n", argv[1], dlerror()); return 1; }
     int (*marker)(void) = (int (*)(void))dlsym(h, "image_marker");

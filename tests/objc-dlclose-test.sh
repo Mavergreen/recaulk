@@ -3,7 +3,8 @@
 # spec: README.md "Loadable modules and plugins" -- an image whose librecaulk-objc.a added methods to process-wide
 #       classes stays loaded after dlclose, so the methods' IMPs never dangle: a bundle, a dylib and a dylib linking
 #       the archive hidden (as sdl3 does) each add +[NSTimer timerWithTimeInterval:repeats:block:] and, closed, stay
-#       loaded, and the timer still works. Controls: a bundle with an Objective-C class of its own and no Recaulk, and
+#       loaded, and the timer still works; the same images where NSTimer already has the methods, as on 10.12 and later,
+#       add nothing and so unload. Controls: a bundle with an Objective-C class of its own and no Recaulk, and
 #       a plain C bundle, unload, so 10.9's dyld does unload Objective-C images and the host does see it.
 set -eu
 cd "$(dirname "$0")/.."
@@ -27,12 +28,13 @@ fi
 runtime_half
 h="$(tbin host)"
 fail=0
-for v in timer.bundle timer.dylib timer-hidden.dylib objc.bundle c.bundle; do
+for v in timer.bundle timer.dylib timer-hidden.dylib preset:timer.bundle preset:timer.dylib objc.bundle c.bundle; do
   case $v in
+    preset:*) mode=preset; want=unloaded ;;
     timer*) mode=timer; want="loaded timer ok" ;;
     *) mode=; want=unloaded ;;
   esac
-  out="$("$h" "$(tbin $v)" $mode 2>&1)" && rc=0 || rc=$?
+  out="$("$h" "$(tbin "${v#preset:}")" $mode 2>&1)" && rc=0 || rc=$?
   got="$(echo $out)"
   if [ "$rc" = 0 ] && [ "$got" = "$want" ]; then echo "ok $v: $got"; else echo "FAIL $v: exited $rc (139 is a crash), said '$got', want '$want'"; fail=1; fi
 done

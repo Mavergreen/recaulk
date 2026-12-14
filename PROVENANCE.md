@@ -278,8 +278,11 @@ hidden, each with the timer group's root, were unloaded by their `dlclose`, and 
 `+[NSTimer timerWithTimeInterval:repeats:block:]` crashed (SIGSEGV); a bundle with an Objective-C class of its own and
 no Recaulk unloads too, so 10.9's dyld does not keep Objective-C images. Each group's constructor now pins its image
 (`dlopen` `RTLD_NOLOAD | RTLD_NODELETE`, as `__recaulk_pin_self` does; `librecaulk-objc.a` links without
-`librecaulk.a`, so it carries its own member) after its root runs. The roots themselves are unchanged, so
-Drydock's verifier sees the shape it follows; the pin finds its image from its own address with `dladdr`, since
+`librecaulk.a`, so it carries its own member) after its root runs, if a root in the image added a method: each root
+sets a hidden per-image flag after its adds, and the legacy roots' add helper sets it when an add succeeds. A host that
+already has the methods leaves the image free to unload. The flag, not a lookup: Drydock's analyzer reads a
+`class_getInstanceMethod` before a root as the group's guard and refuses the adds after it (`provider-guard-violation`),
+and refuses `method_getImplementation` (`runtime-imp-lookup`). The pin finds its image from its own address with `dladdr`, since
 Drydock's provider mapping, which follows a constructor's calls, refuses a GOT load of `__dso_handle`
 (`tests/objc-dlclose-test.sh`, `tests/objc-provider-groups.sh`).
 

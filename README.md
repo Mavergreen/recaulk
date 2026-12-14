@@ -171,7 +171,8 @@ An image that links `librecaulk-objc.a` and keeps a group's root (see Objective-
 loaded: the group adds methods to classes every image shares (`NSTimer`, `NSColor`, `NSView`), and their code is the
 image's, so 10.9's dyld, which does unmap a bundle or dylib that carries Objective-C on its last `dlclose`, would leave
 them pointing at unmapped memory. Each group's constructor pins its image, whether it is a bundle, a dylib, or a dylib
-that links the archive hidden (`tests/objc-dlclose-test.sh`).
+that links the archive hidden, if its root added the methods; where they were there already (a later macOS, or another
+copy's), nothing is pinned and the image unloads as usual (`tests/objc-dlclose-test.sh`).
 
 A copy that starts something that runs its own code later pins itself then, as the anchor is pinned, so a later
 `dlclose` of it does not unload it: the first dispatch block it makes (the block's code and its state's deallocator
@@ -338,6 +339,7 @@ a control, whose cell 10.9 exposes instead) is not ignored if it says it is an e
 The bridge adds the old methods to the class you pass and to nothing else. Pass only a class of your own that neither
 implements any of them itself nor inherits one from a class of yours; its subclasses inherit the bridge. Nil does
 nothing. It is not an Objective-C method provider in the declaration (Drydock verifies the call sites from 0.8.0).
+The bridge does not pin its image, so a plugin that bridges a class another image owns must not be `dlclose`d.
 
 ```sh
 cc myprogram.m /usr/local/mavergreen/recaulk/lib/librecaulk-objc.a \

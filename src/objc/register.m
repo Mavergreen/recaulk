@@ -39,8 +39,8 @@ void __recaulk_objc_activate(void) {
     __recaulk_objc_register_control_class(objc_getClass(RECAULK_CONTROL_SINGLE_LINE_CLASS));
     __recaulk_objc_register_window_class(objc_getClass(RECAULK_WINDOW_TITLEBAR_TRANSPARENT_CLASS));
 }
-/* spec: pin-self.h -- the image stays loaded, so the IMPs the root added never dangle */
+/* spec: pin-self.h -- the image stays loaded if a root in it added methods, so their IMPs never dangle */
 __attribute__((constructor)) static void activateAtLoad(void) {
     __recaulk_objc_activate();
-    __recaulk_objc_pin_self();
+    __recaulk_objc_pin_if_added();
 }
