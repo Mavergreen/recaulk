@@ -4,9 +4,9 @@
     "swift-appkit": {
       "description": "AppKit and Foundation as swift-5.4's AppKit overlay needs them on 10.9",
       "recipes": [
-        "appkit-application-v4",
+        "appkit-application-v6",
         "appkit-button-v1",
-        "appkit-color-v4",
+        "appkit-color-v6",
         "appkit-colorspace-v1",
         "appkit-control-v5",
         "appkit-event-v5",
@@ -36,7 +36,7 @@
         "appkit-userinterfaceitemidentification-v1",
         "appkit-view-v5",
         "appkit-viewcontroller-v4",
-        "appkit-window-v8",
+        "appkit-window-v10",
         "corefoundation-array-v1",
         "corefoundation-bag-v1",
         "corefoundation-base-v1",

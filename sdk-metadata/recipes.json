@@ -15576,6 +15576,24 @@
       ]
     },
     {
+      "id": "appkit-color-v5",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSColor.h",
+      "sha256": "011fb814a610d8ea86065e7596ec2b1abcb25bc9f02fd38ab1aa5a09cd6d4ea8",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSColor.h"
+      ],
+      "replacements": [
+        {
+          "old": "@interface NSColor : NSObject <NSCopying, NSCoding, NSPasteboardReading, NSPasteboardWriting>\n\n/* Create NSCalibratedWhiteColorSpace colors.\n*/\n+ (NSColor *)colorWithCalibratedWhite:(CGFloat)white alpha:(CGFloat)alpha;\n\n\n/* Create NSCalibratedRGBColorSpace colors.\n*/\n+ (NSColor *)colorWithCalibratedHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithCalibratedRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;\n\n\n/* Create colors in various device color spaces. \n*/\n+ (NSColor *)colorWithDeviceWhite:(CGFloat)white alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithDeviceHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithDeviceRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithDeviceCyan:(CGFloat)cyan magenta:(CGFloat)magenta yellow:(CGFloat)yellow black:(CGFloat)black alpha:(CGFloat)alpha;\n\n\n/* Create named colors from standard color catalogs (such as Pantone).\n*/\n+ (NSColor *)colorWithCatalogName:(NSString *)listName colorName:(NSString *)colorName;\n\n\n/* Create colors with arbitrary colorspace. The number of components in the provided array should match the number dictated by the specified colorspace, plus one for alpha (supply 1.0 for opaque colors); otherwise an exception will be raised.  If the colorspace is one which cannot be used with NSColors, nil is returned.\n*/\n+ (NSColor *)colorWithColorSpace:(NSColorSpace *)space components:(const CGFloat *)components count:(NSInteger)numberOfComponents;\n\n\n/* Create NSCustomColorSpace colors in the sRGB or GenericGamma22Gray colorspaces.  \n*/\n+ (NSColor *)colorWithGenericGamma22White:(CGFloat)white alpha:(CGFloat)alpha  NS_AVAILABLE_MAC(10_7);\n+ (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha  NS_AVAILABLE_MAC(10_7);\n\n\n/* Create NSCustomColorSpace colors that are compatible with sRGB colorspace; these variants are provided for easier reuse of code that uses UIColor on iOS. It's typically better to specify the colorspace explicitly with one of the above methods.\n*/\n+ (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha NS_AVAILABLE_MAC(10_9);\n+ (NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha NS_AVAILABLE_MAC(10_9);\n+ (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha NS_AVAILABLE_MAC(10_9);\n\n\n/* Some convenience methods to create colors in the calibrated color spaces...\n*/\n+ (NSColor *)blackColor;\t/* 0.0 white */\n+ (NSColor *)darkGrayColor;\t/* 0.333 white */\n+ (NSColor *)lightGrayColor;\t/* 0.667 white */\n+ (NSColor *)whiteColor;\t/* 1.0 white */\n+ (NSColor *)grayColor;\t\t/* 0.5 white */\n+ (NSColor *)redColor;\t\t/* 1.0, 0.0, 0.0 RGB */\n+ (NSColor *)greenColor;\t/* 0.0, 1.0, 0.0 RGB */\n+ (NSColor *)blueColor;\t\t/* 0.0, 0.0, 1.0 RGB */\n+ (NSColor *)cyanColor;\t\t/* 0.0, 1.0, 1.0 RGB */\n+ (NSColor *)yellowColor;\t/* 1.0, 1.0, 0.0 RGB */\n+ (NSColor *)magentaColor;\t/* 1.0, 0.0, 1.0 RGB */\n+ (NSColor *)orangeColor;\t/* 1.0, 0.5, 0.0 RGB */\n+ (NSColor *)purpleColor;\t/* 0.5, 0.0, 0.5 RGB */\n+ (NSColor *)brownColor;\t/* 0.6, 0.4, 0.2 RGB */\n+ (NSColor *)clearColor;\t/* 0.0 white, 0.0 alpha */\n\n+ (NSColor *)controlShadowColor;\t\t// Dark border for controls\n+ (NSColor *)controlDarkShadowColor;\t\t// Darker border for controls\n+ (NSColor *)controlColor;\t\t\t// Control face and old window background color\n+ (NSColor *)controlHighlightColor;\t\t// Light border for controls\n+ (NSColor *)controlLightHighlightColor;\t// Lighter border for controls\n+ (NSColor *)controlTextColor;\t\t\t// Text on controls\n+ (NSColor *)controlBackgroundColor;\t\t// Background of large controls (browser, tableview, clipview, ...)\n+ (NSColor *)selectedControlColor;\t\t// Control face for selected controls\n+ (NSColor *)secondarySelectedControlColor;\t// Color for selected controls when control is not active (that is, not focused)\n+ (NSColor *)selectedControlTextColor;\t\t// Text on selected controls\n+ (NSColor *)disabledControlTextColor;\t\t// Text on disabled controls\n+ (NSColor *)textColor;\t\t\t\t// Document text\n+ (NSColor *)textBackgroundColor;\t\t// Document text background\n+ (NSColor *)selectedTextColor;\t\t\t// Selected document text\n+ (NSColor *)selectedTextBackgroundColor;\t// Selected document text background\n+ (NSColor *)gridColor;",
+          "new": "#ifndef __RECAULK_OBJC_GATE_color_content\n#if !defined(RECAULK_OBJC_PROVIDER_color_content) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_color_content __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_color_content and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_color_content\")))\n#else\n#define __RECAULK_OBJC_GATE_color_content\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_color_content) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_color_content) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_color_content\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_color_content(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_color_content)(void) __attribute__((used)) = __recaulk_objc_activate_color_content;\n#endif\n#ifndef __RECAULK_OBJC_GATE_color_find\n#if !defined(RECAULK_OBJC_PROVIDER_color_find) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_color_find __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_color_find and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_color_find\")))\n#else\n#define __RECAULK_OBJC_GATE_color_find\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_color_find) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_color_find) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_color_find\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_color_find(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_color_find)(void) __attribute__((used)) = __recaulk_objc_activate_color_find;\n#endif\n#ifndef __RECAULK_OBJC_GATE_color_indigo\n#if !defined(RECAULK_OBJC_PROVIDER_color_indigo) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_color_indigo __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_color_indigo and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_color_indigo\")))\n#else\n#define __RECAULK_OBJC_GATE_color_indigo\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_color_indigo) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_color_indigo) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_color_indigo\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_color_indigo(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_color_indigo)(void) __attribute__((used)) = __recaulk_objc_activate_color_indigo;\n#endif\n#ifndef __RECAULK_OBJC_GATE_color_system\n#if !defined(RECAULK_OBJC_PROVIDER_color_system) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_color_system __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_color_system and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_color_system\")))\n#else\n#define __RECAULK_OBJC_GATE_color_system\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_color_system) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_color_system) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_color_system\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_color_system(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_color_system)(void) __attribute__((used)) = __recaulk_objc_activate_color_system;\n#endif\n#ifndef __RECAULK_OBJC_GATE_color_teal\n#if !defined(RECAULK_OBJC_PROVIDER_color_teal) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_color_teal __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_color_teal and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_color_teal\")))\n#else\n#define __RECAULK_OBJC_GATE_color_teal\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_color_teal) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_color_teal) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_color_teal\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_color_teal(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_color_teal)(void) __attribute__((used)) = __recaulk_objc_activate_color_teal;\n#endif\n@interface NSColor : NSObject <NSCopying, NSCoding, NSPasteboardReading, NSPasteboardWriting>\n\n/* Create NSCalibratedWhiteColorSpace colors.\n*/\n+ (NSColor *)colorWithCalibratedWhite:(CGFloat)white alpha:(CGFloat)alpha;\n\n\n/* Create NSCalibratedRGBColorSpace colors.\n*/\n+ (NSColor *)colorWithCalibratedHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithCalibratedRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;\n\n\n/* Create colors in various device color spaces. \n*/\n+ (NSColor *)colorWithDeviceWhite:(CGFloat)white alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithDeviceHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithDeviceRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithDeviceCyan:(CGFloat)cyan magenta:(CGFloat)magenta yellow:(CGFloat)yellow black:(CGFloat)black alpha:(CGFloat)alpha;\n\n\n/* Create named colors from standard color catalogs (such as Pantone).\n*/\n+ (NSColor *)colorWithCatalogName:(NSString *)listName colorName:(NSString *)colorName;\n\n\n/* Create colors with arbitrary colorspace. The number of components in the provided array should match the number dictated by the specified colorspace, plus one for alpha (supply 1.0 for opaque colors); otherwise an exception will be raised.  If the colorspace is one which cannot be used with NSColors, nil is returned.\n*/\n+ (NSColor *)colorWithColorSpace:(NSColorSpace *)space components:(const CGFloat *)components count:(NSInteger)numberOfComponents;\n\n\n/* Create NSCustomColorSpace colors in the sRGB or GenericGamma22Gray colorspaces.  \n*/\n+ (NSColor *)colorWithGenericGamma22White:(CGFloat)white alpha:(CGFloat)alpha  NS_AVAILABLE_MAC(10_7);\n+ (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha  NS_AVAILABLE_MAC(10_7);\n\n\n/* Create NSCustomColorSpace colors that are compatible with sRGB colorspace; these variants are provided for easier reuse of code that uses UIColor on iOS. It's typically better to specify the colorspace explicitly with one of the above methods.\n*/\n+ (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha NS_AVAILABLE_MAC(10_9);\n+ (NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha NS_AVAILABLE_MAC(10_9);\n+ (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha NS_AVAILABLE_MAC(10_9);\n\n\n/* Some convenience methods to create colors in the calibrated color spaces...\n*/\n+ (NSColor *)blackColor;\t/* 0.0 white */\n+ (NSColor *)darkGrayColor;\t/* 0.333 white */\n+ (NSColor *)lightGrayColor;\t/* 0.667 white */\n+ (NSColor *)whiteColor;\t/* 1.0 white */\n+ (NSColor *)grayColor;\t\t/* 0.5 white */\n+ (NSColor *)redColor;\t\t/* 1.0, 0.0, 0.0 RGB */\n+ (NSColor *)greenColor;\t/* 0.0, 1.0, 0.0 RGB */\n+ (NSColor *)blueColor;\t\t/* 0.0, 0.0, 1.0 RGB */\n+ (NSColor *)cyanColor;\t\t/* 0.0, 1.0, 1.0 RGB */\n+ (NSColor *)yellowColor;\t/* 1.0, 1.0, 0.0 RGB */\n+ (NSColor *)magentaColor;\t/* 1.0, 0.0, 1.0 RGB */\n+ (NSColor *)orangeColor;\t/* 1.0, 0.5, 0.0 RGB */\n+ (NSColor *)purpleColor;\t/* 0.5, 0.0, 0.5 RGB */\n+ (NSColor *)brownColor;\t/* 0.6, 0.4, 0.2 RGB */\n+ (NSColor *)clearColor;\t/* 0.0 white, 0.0 alpha */\n\n+ (NSColor *)controlShadowColor;\t\t// Dark border for controls\n+ (NSColor *)controlDarkShadowColor;\t\t// Darker border for controls\n+ (NSColor *)controlColor;\t\t\t// Control face and old window background color\n+ (NSColor *)controlHighlightColor;\t\t// Light border for controls\n+ (NSColor *)controlLightHighlightColor;\t// Lighter border for controls\n+ (NSColor *)controlTextColor;\t\t\t// Text on controls\n+ (NSColor *)controlBackgroundColor;\t\t// Background of large controls (browser, tableview, clipview, ...)\n+ (NSColor *)selectedControlColor;\t\t// Control face for selected controls\n+ (NSColor *)secondarySelectedControlColor;\t// Color for selected controls when control is not active (that is, not focused)\n+ (NSColor *)selectedControlTextColor;\t\t// Text on selected controls\n+ (NSColor *)disabledControlTextColor;\t\t// Text on disabled controls\n+ (NSColor *)textColor;\t\t\t\t// Document text\n+ (NSColor *)textBackgroundColor;\t\t// Document text background\n+ (NSColor *)selectedTextColor;\t\t\t// Selected document text\n+ (NSColor *)selectedTextBackgroundColor;\t// Selected document text background\n+ (NSColor *)gridColor;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.14; 10.9's NSColor has no separatorColor, so a caller checks availability first. */\n+ (NSColor *)separatorColor __attribute__((availability(macosx,introduced=10.14)));"
+        },
+        {
+          "old": "+ (NSArray *)controlAlternatingRowBackgroundColors;",
+          "new": "+ (NSArray *)controlAlternatingRowBackgroundColors;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10 to 10.15 (MacOSX11.3.sdk NSColor.h); librecaulk-objc.a's color groups provide them on 10.9. */\n+ (NSColor *)secondaryLabelColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)tertiaryLabelColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)quaternaryLabelColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)placeholderTextColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemBlueColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemBrownColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemGrayColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemGreenColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemOrangeColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemPinkColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemPurpleColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemRedColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemYellowColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemTealColor __RECAULK_OBJC_GATE_color_teal;\n+ (NSColor *)findHighlightColor __RECAULK_OBJC_GATE_color_find;\n+ (NSColor *)unemphasizedSelectedTextColor __RECAULK_OBJC_GATE_color_content;\n+ (NSColor *)unemphasizedSelectedTextBackgroundColor __RECAULK_OBJC_GATE_color_content;\n+ (NSColor *)unemphasizedSelectedContentBackgroundColor __RECAULK_OBJC_GATE_color_content;\n+ (NSColor *)selectedContentBackgroundColor __RECAULK_OBJC_GATE_color_content;\n+ (NSColor *)controlAccentColor __RECAULK_OBJC_GATE_color_content;\n+ (NSColor *)systemIndigoColor __RECAULK_OBJC_GATE_color_indigo;\n+ (NSArray *)alternatingContentBackgroundColors __RECAULK_OBJC_GATE_color_content;"
+        }
+      ]
+    },
+    {
       "id": "appkit-control-v4",
       "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSControl.h",
       "sha256": "b38aae56a8bb9c10649fbd1bcd4e002be6241ebbf9b7d2ea561f1c3a4ed95432",
@@ -17474,6 +17492,36 @@
       ]
     },
     {
+      "id": "appkit-application-v5",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSApplication.h",
+      "sha256": "a08087c72b60dc73b137f7a4a6c269815c81fef7de007386d1fd5ce43ce79767",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSApplication.h"
+      ],
+      "replacements": [
+        {
+          "old": "APPKIT_EXTERN id NSApp;",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* Later SDKs type NSApp; the object is the same. */\n@class NSApplication;\nAPPKIT_EXTERN NSApplication *NSApp;"
+        },
+        {
+          "old": "@class NSDockTile;",
+          "new": "#ifndef __RECAULK_OBJC_GATE_application_windows\n#if !defined(RECAULK_OBJC_PROVIDER_application_windows) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_application_windows __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_application_windows and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_application_windows\")))\n#else\n#define __RECAULK_OBJC_GATE_application_windows\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_application_windows) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_application_windows) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_application_windows\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_application_windows(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_application_windows)(void) __attribute__((used)) = __recaulk_objc_activate_application_windows;\n#endif\n@class NSDockTile;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12 (MacOSX11.3.sdk NSApplication.h), with its value. */\ntypedef NSInteger NSWindowListOptions;\nenum {\n    NSWindowListOrderedFrontToBack = (1 << 0)\n};"
+        },
+        {
+          "old": "- (NSArray *)windows;",
+          "new": "- (NSArray *)windows;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12; librecaulk-objc.a's enumerate-windows group provides it on 10.9, over -orderedWindows or -windows. */\n- (void)enumerateWindowsWithOptions:(NSWindowListOptions)options usingBlock:(void (^)(NSWindow *window, BOOL *stop))block __RECAULK_OBJC_GATE_application_windows;"
+        },
+        {
+          "old": "@class NSGraphicsContext, NSImage, NSPasteboard, NSWindow;",
+          "new": "#ifndef __RECAULK_OBJC_GATE_appearance\n#if !defined(RECAULK_OBJC_PROVIDER_appearance) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_appearance __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_appearance and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_appearance\")))\n#else\n#define __RECAULK_OBJC_GATE_appearance\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_appearance) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_appearance) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_appearance\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_appearance(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_appearance)(void) __attribute__((used)) = __recaulk_objc_activate_appearance;\n#endif\n@class NSGraphicsContext, NSImage, NSPasteboard, NSWindow;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n@class NSAppearance;"
+        },
+        {
+          "old": "- (NSWindow *)mainWindow;",
+          "new": "- (NSWindow *)mainWindow;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.14 (MacOSX11.3.sdk NSApplication.h); librecaulk-objc.a's appearance group provides it on 10.9: Aqua. */\n- (NSAppearance *)effectiveAppearance __RECAULK_OBJC_GATE_appearance;"
+        }
+      ]
+    },
+    {
       "id": "appkit-event-v5",
       "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSEvent.h",
       "sha256": "484b535edeef7fb4cff4a3f95730b052588a29a230fb35343840975b3e7a0227",
@@ -18354,6 +18402,1130 @@
         {
           "old": "- (void)setToolbar:(NSToolbar*)toolbar;\n",
           "new": "\n"
+        },
+        {
+          "old": "- (NSToolbar *)toolbar;",
+          "new": "@property (strong) NSToolbar *toolbar;"
+        },
+        {
+          "old": "- (void)setShowsToolbarButton:(BOOL)show;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)showsToolbarButton;",
+          "new": "@property BOOL showsToolbarButton;"
+        },
+        {
+          "old": "- (void * /* WindowRef */)windowRef NS_RETURNS_INNER_POINTER;",
+          "new": "@property (readonly) void * /* WindowRef */ windowRef NS_RETURNS_INNER_POINTER;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidBecomeKeyNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidBecomeKeyNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidBecomeMainNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidBecomeMainNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidChangeScreenNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidChangeScreenNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidDeminiaturizeNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidDeminiaturizeNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidExposeNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidExposeNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidMiniaturizeNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidMiniaturizeNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidMoveNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidMoveNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidResignKeyNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidResignKeyNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidResignMainNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidResignMainNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidResizeNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidResizeNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidUpdateNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidUpdateNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowWillCloseNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowWillCloseNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowWillMiniaturizeNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowWillMiniaturizeNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowWillMoveNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowWillMoveNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowWillBeginSheetNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowWillBeginSheetNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidEndSheetNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidEndSheetNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSWindowDidChangeBackingPropertiesNotification NS_AVAILABLE_MAC(10_7);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSWindowDidChangeBackingPropertiesNotification NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSWindowDidChangeScreenProfileNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSWindowDidChangeScreenProfileNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSWindowWillStartLiveResizeNotification  NS_AVAILABLE_MAC(10_6);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSWindowWillStartLiveResizeNotification  NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSWindowDidEndLiveResizeNotification  NS_AVAILABLE_MAC(10_6);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSWindowDidEndLiveResizeNotification  NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSWindowWillEnterFullScreenNotification NS_AVAILABLE_MAC(10_7);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSWindowWillEnterFullScreenNotification NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSWindowDidEnterFullScreenNotification NS_AVAILABLE_MAC(10_7);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSWindowDidEnterFullScreenNotification NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSWindowWillExitFullScreenNotification NS_AVAILABLE_MAC(10_7);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSWindowWillExitFullScreenNotification NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSWindowDidExitFullScreenNotification NS_AVAILABLE_MAC(10_7);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSWindowDidExitFullScreenNotification NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSWindowWillEnterVersionBrowserNotification NS_AVAILABLE_MAC(10_7);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSWindowWillEnterVersionBrowserNotification NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSWindowDidEnterVersionBrowserNotification NS_AVAILABLE_MAC(10_7);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSWindowDidEnterVersionBrowserNotification NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSWindowWillExitVersionBrowserNotification NS_AVAILABLE_MAC(10_7);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSWindowWillExitVersionBrowserNotification NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSWindowDidExitVersionBrowserNotification NS_AVAILABLE_MAC(10_7);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSWindowDidExitVersionBrowserNotification NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSWindowDidChangeOcclusionStateNotification NS_AVAILABLE_MAC(10_9);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSWindowDidChangeOcclusionStateNotification NS_AVAILABLE_MAC(10_9);"
+        }
+      ]
+    },
+    {
+      "id": "appkit-window-v9",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSWindow.h",
+      "sha256": "677557c70c2cdb6ade4ce7dd9ba642544d3661a1e774ee61226204953b4a6743",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSWindow.h"
+      ],
+      "replacements": [
+        {
+          "old": "@interface NSWindow : NSResponder",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12 named the window level type; 10.9 types levels NSInteger. */\ntypedef NSInteger NSWindowLevel;\n\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\ntypedef NSUInteger NSWindowStyleMask;\n/* 10.12: callers check respondsToSelector:@selector(setTabbingMode:) first. */\ntypedef NS_ENUM(NSInteger, NSWindowTabbingMode) {\n    NSWindowTabbingModeAutomatic,\n    NSWindowTabbingModePreferred,\n    NSWindowTabbingModeDisallowed\n};\n@class NSTitlebarAccessoryViewController;\n\n@interface NSWindow : NSResponder"
+        },
+        {
+          "old": "+ (NSRect)frameRectForContentRect:(NSRect)cRect styleMask:(NSUInteger)aStyle;",
+          "new": "/* Recaulk: 10.10; callers check respondsToSelector: first. */\n- (void)addTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)childViewController __attribute__((availability(macosx,introduced=10.10)));\n@property NSWindowTabbingMode tabbingMode __attribute__((availability(macosx,introduced=10.12)));\n\n+ (NSRect)frameRectForContentRect:(NSRect)cRect styleMask:(NSUInteger)aStyle;"
+        },
+        {
+          "old": "enum {\n    NSFullScreenWindowMask      = 1 << 14\n};\n#endif",
+          "new": "enum {\n    NSFullScreenWindowMask      = 1 << 14\n};\n#endif\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* The 10.12 names, with the same values; the panel masks are NSPanel.h's (10.9's NSUtilityWindowMask and kin). */\nenum {\n    NSWindowStyleMaskBorderless = NSBorderlessWindowMask,\n    NSWindowStyleMaskTitled = NSTitledWindowMask,\n    NSWindowStyleMaskClosable = NSClosableWindowMask,\n    NSWindowStyleMaskMiniaturizable = NSMiniaturizableWindowMask,\n    NSWindowStyleMaskResizable = NSResizableWindowMask,\n    NSWindowStyleMaskTexturedBackground = NSTexturedBackgroundWindowMask,\n    NSWindowStyleMaskUnifiedTitleAndToolbar = NSUnifiedTitleAndToolbarWindowMask,\n    NSWindowStyleMaskFullScreen = NSFullScreenWindowMask,\n    NSWindowStyleMaskUtilityWindow = 1 << 4,\n    NSWindowStyleMaskDocModalWindow = 1 << 6,\n    NSWindowStyleMaskNonactivatingPanel = 1 << 7,\n    NSWindowStyleMaskHUDWindow = 1 << 13\n};"
+        },
+        {
+          "old": "NSWindowCollectionBehaviorFullScreenAuxiliary = 1 << 8",
+          "new": "NSWindowCollectionBehaviorFullScreenAuxiliary = 1 << 8, /* Recaulk: the next, from a later SDK, which gives it 10.7. */ NSWindowCollectionBehaviorFullScreenNone = 1 << 9"
+        },
+        {
+          "old": "- (BOOL)isVisible;",
+          "new": "@property (readonly, getter=isVisible) BOOL visible;"
+        },
+        {
+          "old": "- (NSWindow *)sheetParent NS_AVAILABLE_MAC(10_9);",
+          "new": "@property (readonly, assign) NSWindow *sheetParent NS_AVAILABLE_MAC(10_9); /* Recaulk: 11.3 says weak; 10.9 consumers build without ARC. */"
+        },
+        {
+          "old": "- (NSRect)contentRectForFrameRect:(NSRect)frameRect;",
+          "new": "- (NSRect)contentRectForFrameRect:(NSRect)frameRect;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10 (MacOSX11.3.sdk NSWindow.h: API_AVAILABLE(macos(10.10))); 10.9 has no such method: check respondsToSelector: before calling it. */\n@property (readonly) NSRect contentLayoutRect __attribute__((availability(macosx,introduced=10.10)));"
+        },
+        {
+          "old": "@class NSButton, NSButtonCell, NSColor, NSImage, NSPasteboard, NSScreen;",
+          "new": "#ifndef __RECAULK_OBJC_GATE_window_drag\n#if !defined(RECAULK_OBJC_PROVIDER_window_drag) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_window_drag __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_window_drag and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_window_drag\")))\n#else\n#define __RECAULK_OBJC_GATE_window_drag\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_window_drag) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_window_drag) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_window_drag\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_window_drag(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_window_drag)(void) __attribute__((used)) = __recaulk_objc_activate_window_drag;\n#endif\n#ifndef __RECAULK_OBJC_GATE_window_tabbing\n#if !defined(RECAULK_OBJC_PROVIDER_window_tabbing) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_window_tabbing __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_window_tabbing and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_window_tabbing\")))\n#else\n#define __RECAULK_OBJC_GATE_window_tabbing\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_window_tabbing) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_window_tabbing) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_window_tabbing\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_window_tabbing(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_window_tabbing)(void) __attribute__((used)) = __recaulk_objc_activate_window_tabbing;\n#endif\n#ifndef __RECAULK_OBJC_GATE_window_title\n#if !defined(RECAULK_OBJC_PROVIDER_window_title) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_window_title __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_window_title and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_window_title\")))\n#else\n#define __RECAULK_OBJC_GATE_window_title\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_window_title) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_window_title) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_window_title\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_window_title(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_window_title)(void) __attribute__((used)) = __recaulk_objc_activate_window_title;\n#endif\n#ifndef __RECAULK_OBJC_GATE_window_toolbar_style\n#if !defined(RECAULK_OBJC_PROVIDER_window_toolbar_style) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_window_toolbar_style __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_window_toolbar_style and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_window_toolbar_style\")))\n#else\n#define __RECAULK_OBJC_GATE_window_toolbar_style\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_window_toolbar_style) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_window_toolbar_style) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_window_toolbar_style\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_window_toolbar_style(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_window_toolbar_style)(void) __attribute__((used)) = __recaulk_objc_activate_window_toolbar_style;\n#endif\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10 and 11.0 (MacOSX11.3.sdk NSWindow.h), with their values. */\ntypedef NSInteger NSWindowTitleVisibility;\nenum {\n    NSWindowTitleVisible = 0,\n    NSWindowTitleHidden = 1\n};\ntypedef NSInteger NSWindowToolbarStyle;\nenum {\n    NSWindowToolbarStyleAutomatic,\n    NSWindowToolbarStyleExpanded,\n    NSWindowToolbarStylePreference,\n    NSWindowToolbarStyleUnified,\n    NSWindowToolbarStyleUnifiedCompact\n};\n\n@class NSButton, NSButtonCell, NSColor, NSImage, NSPasteboard, NSScreen;"
+        },
+        {
+          "old": "- (void)setTitleWithRepresentedFilename:(NSString *)filename;",
+          "new": "- (void)setTitleWithRepresentedFilename:(NSString *)filename;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10; librecaulk-objc.a's window-title group provides it on 10.9, where the title always shows. */\n- (NSWindowTitleVisibility)titleVisibility __RECAULK_OBJC_GATE_window_title;\n- (void)setTitleVisibility:(NSWindowTitleVisibility)titleVisibility __RECAULK_OBJC_GATE_window_title;"
+        },
+        {
+          "old": "- (void)performClose:(id)sender;",
+          "new": "- (void)performClose:(id)sender;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.11; librecaulk-objc.a's window-drag group provides it on 10.9, dragging the window itself. */\n- (void)performWindowDragWithEvent:(NSEvent *)event __RECAULK_OBJC_GATE_window_drag;"
+        },
+        {
+          "old": "+ (NSInteger)windowNumberAtPoint:(NSPoint)point belowWindowWithWindowNumber:(NSInteger)windowNumber NS_AVAILABLE_MAC(10_6);",
+          "new": "+ (NSInteger)windowNumberAtPoint:(NSPoint)point belowWindowWithWindowNumber:(NSInteger)windowNumber NS_AVAILABLE_MAC(10_6);\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12; librecaulk-objc.a's window-tabbing group provides them on 10.9, which has no window tabs. */\n+ (BOOL)allowsAutomaticWindowTabbing __RECAULK_OBJC_GATE_window_tabbing;\n+ (void)setAllowsAutomaticWindowTabbing:(BOOL)allowsAutomaticWindowTabbing __RECAULK_OBJC_GATE_window_tabbing;"
+        },
+        {
+          "old": "- (void)setToolbar:(NSToolbar*)toolbar;",
+          "new": "- (void)setToolbar:(NSToolbar*)toolbar;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 11.0; librecaulk-objc.a's window-toolbar-style group provides it on 10.9, whose toolbar is always expanded. */\n- (NSWindowToolbarStyle)toolbarStyle __RECAULK_OBJC_GATE_window_toolbar_style;\n- (void)setToolbarStyle:(NSWindowToolbarStyle)toolbarStyle __RECAULK_OBJC_GATE_window_toolbar_style;"
+        }
+      ]
+    },
+    {
+      "id": "appkit-workspace-v1",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSWorkspace.h",
+      "sha256": "561de19548b22182914a19ca69cca537f94ecc11a4e74a8db1fc618a2668e1d5",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSWorkspace.h"
+      ],
+      "replacements": [
+        {
+          "old": "@interface NSWorkspace : NSObject {",
+          "new": "#ifndef __RECAULK_OBJC_GATE_reduce_transparency\n#if !defined(RECAULK_OBJC_PROVIDER_reduce_transparency) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_reduce_transparency __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_reduce_transparency and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_reduce_transparency\")))\n#else\n#define __RECAULK_OBJC_GATE_reduce_transparency\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_reduce_transparency) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_reduce_transparency) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_reduce_transparency\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_reduce_transparency(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_reduce_transparency)(void) __attribute__((used)) = __recaulk_objc_activate_reduce_transparency;\n#endif\n#ifndef __RECAULK_OBJC_GATE_workspace_open\n#if !defined(RECAULK_OBJC_PROVIDER_workspace_open) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_workspace_open __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_workspace_open and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_workspace_open\")))\n#else\n#define __RECAULK_OBJC_GATE_workspace_open\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_workspace_open) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_workspace_open) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_workspace_open\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_workspace_open(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_workspace_open)(void) __attribute__((used)) = __recaulk_objc_activate_workspace_open;\n#endif\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.15 (MacOSX11.3.sdk NSWorkspace.h). 10.9 has no such class: libRecaulkObjC.dylib exports librecaulk-objc.a's\n   stand-in under this name, so link it (-lRecaulkObjC); the opens below default as 10.15 does. */\n#include <mach/machine.h>\n@class NSAppleEventDescriptor, NSRunningApplication;\n__attribute__((visibility(\"default\")))\n@interface NSWorkspaceOpenConfiguration : NSObject <NSCopying>\n+ (instancetype)configuration;\n@property BOOL promptsUserIfNeeded;\n@property BOOL addsToRecentItems;\n@property BOOL activates;\n@property BOOL hides;\n@property BOOL hidesOthers;\n@property (getter=isForPrinting) BOOL forPrinting;\n@property BOOL createsNewApplicationInstance;\n@property BOOL allowsRunningApplicationSubstitution;\n@property (copy) NSArray *arguments;\n@property (copy) NSDictionary *environment;\n@property (retain) NSAppleEventDescriptor *appleEvent;\n@property cpu_type_t architecture;\n@property BOOL requiresUniversalLinks;\n@end\n\n@interface NSWorkspace : NSObject {"
+        },
+        {
+          "old": "- (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url options:(NSWorkspaceLaunchOptions)options configuration:(NSDictionary *)configuration error:(NSError **)error NS_AVAILABLE_MAC(10_6);",
+          "new": "- (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url options:(NSWorkspaceLaunchOptions)options configuration:(NSDictionary *)configuration error:(NSError **)error NS_AVAILABLE_MAC(10_6);\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.15; librecaulk-objc.a's open-configuration group provides them on 10.9, over 10.9's launch calls. */\n- (void)openURL:(NSURL *)url configuration:(NSWorkspaceOpenConfiguration *)configuration completionHandler:(void (^)(NSRunningApplication *app, NSError *error))completionHandler __RECAULK_OBJC_GATE_workspace_open;\n- (void)openURLs:(NSArray *)urls withApplicationAtURL:(NSURL *)applicationURL configuration:(NSWorkspaceOpenConfiguration *)configuration completionHandler:(void (^)(NSRunningApplication *app, NSError *error))completionHandler __RECAULK_OBJC_GATE_workspace_open;\n- (void)openApplicationAtURL:(NSURL *)applicationURL configuration:(NSWorkspaceOpenConfiguration *)configuration completionHandler:(void (^)(NSRunningApplication *app, NSError *error))completionHandler __RECAULK_OBJC_GATE_workspace_open;\n/* 10.10 (MacOSX11.3.sdk NSAccessibility.h); librecaulk-objc.a's reduce-transparency group provides it on 10.9: NO. */\n- (BOOL)accessibilityDisplayShouldReduceTransparency __RECAULK_OBJC_GATE_reduce_transparency;"
+        }
+      ]
+    },
+    {
+      "id": "quartzcore-opengllayer-v1",
+      "header": "System/Library/Frameworks/QuartzCore.framework/Versions/A/Headers/CAOpenGLLayer.h",
+      "sha256": "4a12aa1c74522b6bc4cc7dd48bd6a8cef66bff04c3a81701318d5c0a26581d45",
+      "aliases": [
+        "System/Library/Frameworks/QuartzCore.framework/Headers/CAOpenGLLayer.h"
+      ],
+      "replacements": [
+        {
+          "old": "@interface CAOpenGLLayer : CALayer\n{\n@private\n  struct CAOpenGLLayerPrivate *_glPriv;\n}\n\n/* When false the contents of the layer is only updated in response to\n * -setNeedsDisplay messages. When true the layer is asked to redraw\n * periodically with timestamps matching the display update frequency.\n * The default value is NO. */\n\n@property(getter=isAsynchronous) BOOL asynchronous;\n\n/* Called before attempting to render the frame for layer time 't'.\n * When non-null 'ts' describes the display timestamp associated with\n * layer time 't'. If the method returns false, the frame is skipped. The\n * default implementation always returns YES. */\n\n- (BOOL)canDrawInCGLContext:(CGLContextObj)ctx\n    pixelFormat:(CGLPixelFormatObj)pf forLayerTime:(CFTimeInterval)t\n    displayTime:(const CVTimeStamp *)ts;\n\n/* Called when a new frame needs to be generated for layer time 't'.\n * 'ctx' is attached to the rendering destination. It's state is\n * otherwise undefined. When non-null 'ts'  describes the display\n * timestamp associated with layer time 't'. Subclasses should call\n * the superclass implementation of the method to flush the context\n * after rendering. */\n\n- (void)drawInCGLContext:(CGLContextObj)ctx pixelFormat:(CGLPixelFormatObj)pf\n    forLayerTime:(CFTimeInterval)t displayTime:(const CVTimeStamp *)ts;\n\n/* This method will be called by the CAOpenGLLayer implementation when\n * a pixel format object is needed for the layer. Should return an\n * OpenGL pixel format suitable for rendering to the set of displays\n * defined by the display mask 'mask'. The default implementation\n * returns a 32bpp fixed point pixel format, with NoRecovery and\n * Accelerated flags set. */\n\n- (CGLPixelFormatObj)copyCGLPixelFormatForDisplayMask:(uint32_t)mask;\n\n/* Called when the OpenGL pixel format 'pf' that was previously\n * returned from -copyCGLPixelFormatForDisplayMask: is no longer\n * needed. */\n\n- (void)releaseCGLPixelFormat:(CGLPixelFormatObj)pf;\n\n/* Called by the CAOpenGLLayer implementation when a rendering context\n * is needed by the layer. Should return an OpenGL context with\n * renderers from pixel format 'pf'. The default implementation\n * allocates a new context with a null share context. */\n\n- (CGLContextObj)copyCGLContextForPixelFormat:(CGLPixelFormatObj)pf;\n\n/* Called when the OpenGL context 'ctx' that was previously returned\n * from -copyCGLContextForPixelFormat: is no longer needed. */\n\n- (void)releaseCGLContext:(CGLContextObj)ctx;",
+          "new": "#ifndef __RECAULK_OBJC_GATE_opengl_layer\n#if !defined(RECAULK_OBJC_PROVIDER_opengl_layer) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_opengl_layer __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_opengl_layer and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_opengl_layer\")))\n#else\n#define __RECAULK_OBJC_GATE_opengl_layer\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_opengl_layer) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_opengl_layer) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_opengl_layer\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_opengl_layer(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_opengl_layer)(void) __attribute__((used)) = __recaulk_objc_activate_opengl_layer;\n#endif\n@interface CAOpenGLLayer : CALayer\n{\n@private\n  struct CAOpenGLLayerPrivate *_glPriv;\n}\n\n/* When false the contents of the layer is only updated in response to\n * -setNeedsDisplay messages. When true the layer is asked to redraw\n * periodically with timestamps matching the display update frequency.\n * The default value is NO. */\n\n@property(getter=isAsynchronous) BOOL asynchronous;\n\n/* Called before attempting to render the frame for layer time 't'.\n * When non-null 'ts' describes the display timestamp associated with\n * layer time 't'. If the method returns false, the frame is skipped. The\n * default implementation always returns YES. */\n\n- (BOOL)canDrawInCGLContext:(CGLContextObj)ctx\n    pixelFormat:(CGLPixelFormatObj)pf forLayerTime:(CFTimeInterval)t\n    displayTime:(const CVTimeStamp *)ts;\n\n/* Called when a new frame needs to be generated for layer time 't'.\n * 'ctx' is attached to the rendering destination. It's state is\n * otherwise undefined. When non-null 'ts'  describes the display\n * timestamp associated with layer time 't'. Subclasses should call\n * the superclass implementation of the method to flush the context\n * after rendering. */\n\n- (void)drawInCGLContext:(CGLContextObj)ctx pixelFormat:(CGLPixelFormatObj)pf\n    forLayerTime:(CFTimeInterval)t displayTime:(const CVTimeStamp *)ts;\n\n/* This method will be called by the CAOpenGLLayer implementation when\n * a pixel format object is needed for the layer. Should return an\n * OpenGL pixel format suitable for rendering to the set of displays\n * defined by the display mask 'mask'. The default implementation\n * returns a 32bpp fixed point pixel format, with NoRecovery and\n * Accelerated flags set. */\n\n- (CGLPixelFormatObj)copyCGLPixelFormatForDisplayMask:(uint32_t)mask;\n\n/* Called when the OpenGL pixel format 'pf' that was previously\n * returned from -copyCGLPixelFormatForDisplayMask: is no longer\n * needed. */\n\n- (void)releaseCGLPixelFormat:(CGLPixelFormatObj)pf;\n\n/* Called by the CAOpenGLLayer implementation when a rendering context\n * is needed by the layer. Should return an OpenGL context with\n * renderers from pixel format 'pf'. The default implementation\n * allocates a new context with a null share context. */\n\n- (CGLContextObj)copyCGLContextForPixelFormat:(CGLPixelFormatObj)pf;\n\n/* Called when the OpenGL context 'ctx' that was previously returned\n * from -copyCGLContextForPixelFormat: is no longer needed. */\n\n- (void)releaseCGLContext:(CGLContextObj)ctx;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* MacOSX11.3.sdk CAOpenGLLayer.h; librecaulk-objc.a's opengl-layer group provides it on 10.9, keeping the space set\n   (10.9 matches no frame to it). */\n- (CGColorSpaceRef)colorspace __RECAULK_OBJC_GATE_opengl_layer;\n- (void)setColorspace:(CGColorSpaceRef)colorspace __RECAULK_OBJC_GATE_opengl_layer;"
+        }
+      ]
+    },
+    {
+      "id": "appkit-application-v6",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSApplication.h",
+      "sha256": "a08087c72b60dc73b137f7a4a6c269815c81fef7de007386d1fd5ce43ce79767",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSApplication.h"
+      ],
+      "replacements": [
+        {
+          "old": "\n@class NSDate, NSDictionary, NSError, NSException, NSNotification;\n",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n@class NSString;\n#ifndef NS_EXTENSIBLE_STRING_ENUM\n#if __has_attribute(swift_wrapper)\n#define NS_EXTENSIBLE_STRING_ENUM __attribute__((swift_wrapper(struct)))\n#else\n#define NS_EXTENSIBLE_STRING_ENUM\n#endif\n#endif\n#ifndef __RECAULK_TYPEDEF_NSNotificationName\n#define __RECAULK_TYPEDEF_NSNotificationName 1\ntypedef NSString *NSNotificationName NS_EXTENSIBLE_STRING_ENUM;\n#endif\n\n@class NSDate, NSDictionary, NSError, NSException, NSNotification;\n"
+        },
+        {
+          "old": "@class NSGraphicsContext, NSImage, NSPasteboard, NSWindow;",
+          "new": "#ifndef __RECAULK_OBJC_GATE_appearance\n#if !defined(RECAULK_OBJC_PROVIDER_appearance) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_appearance __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_appearance and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_appearance\")))\n#else\n#define __RECAULK_OBJC_GATE_appearance\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_appearance) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_appearance) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_appearance\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_appearance(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_appearance)(void) __attribute__((used)) = __recaulk_objc_activate_appearance;\n#endif\n@class NSGraphicsContext, NSImage, NSPasteboard, NSWindow;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n@class NSAppearance;"
+        },
+        {
+          "old": "@class NSDockTile;",
+          "new": "#ifndef __RECAULK_OBJC_GATE_application_windows\n#if !defined(RECAULK_OBJC_PROVIDER_application_windows) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_application_windows __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_application_windows and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_application_windows\")))\n#else\n#define __RECAULK_OBJC_GATE_application_windows\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_application_windows) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_application_windows) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_application_windows\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_application_windows(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_application_windows)(void) __attribute__((used)) = __recaulk_objc_activate_application_windows;\n#endif\n@class NSDockTile;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12 (MacOSX11.3.sdk NSApplication.h), with its value. */\ntypedef NSInteger NSWindowListOptions;\nenum {\n    NSWindowListOrderedFrontToBack = (1 << 0)\n};"
+        },
+        {
+          "old": "APPKIT_EXTERN id NSApp;",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* Later SDKs type NSApp; the object is the same. */\n@class NSApplication;\nAPPKIT_EXTERN NSApplication *NSApp;"
+        },
+        {
+          "old": "+ (NSApplication *)sharedApplication;",
+          "new": "@property (class, readonly, strong) NSApplication *sharedApplication;"
+        },
+        {
+          "old": "- (NSWindow *)mainWindow;",
+          "new": "- (NSWindow *)mainWindow;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.14 (MacOSX11.3.sdk NSApplication.h); librecaulk-objc.a's appearance group provides it on 10.9: Aqua. */\n- (NSAppearance *)effectiveAppearance __RECAULK_OBJC_GATE_appearance;"
+        },
+        {
+          "old": "- (NSArray *)windows;",
+          "new": "- (NSArray *)windows;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12; librecaulk-objc.a's enumerate-windows group provides it on 10.9, over -orderedWindows or -windows. */\n- (void)enumerateWindowsWithOptions:(NSWindowListOptions)options usingBlock:(void (^)(NSWindow *window, BOOL *stop))block __RECAULK_OBJC_GATE_application_windows;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidBecomeActiveNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidBecomeActiveNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidHideNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidHideNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidFinishLaunchingNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidFinishLaunchingNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidResignActiveNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidResignActiveNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidUnhideNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidUnhideNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidUpdateNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidUpdateNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillBecomeActiveNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillBecomeActiveNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillHideNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillHideNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillFinishLaunchingNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillFinishLaunchingNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillResignActiveNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillResignActiveNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillUnhideNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillUnhideNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillUpdateNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillUpdateNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillTerminateNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillTerminateNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidChangeScreenParametersNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidChangeScreenParametersNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSApplicationDidChangeOcclusionStateNotification NS_AVAILABLE_MAC(10_9);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSApplicationDidChangeOcclusionStateNotification NS_AVAILABLE_MAC(10_9);"
+        }
+      ]
+    },
+    {
+      "id": "appkit-color-v6",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSColor.h",
+      "sha256": "011fb814a610d8ea86065e7596ec2b1abcb25bc9f02fd38ab1aa5a09cd6d4ea8",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSColor.h"
+      ],
+      "replacements": [
+        {
+          "old": "\n@class NSDictionary, NSImage, NSColorSpace;\n",
+          "new": "#ifndef __RECAULK_OBJC_GATE_color\n#if !defined(RECAULK_OBJC_PROVIDER_color) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_color __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_color and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_color\")))\n#else\n#define __RECAULK_OBJC_GATE_color\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_color) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_color) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_color\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_color(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_color)(void) __attribute__((used)) = __recaulk_objc_activate_color;\n#endif\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n@class NSString;\n#ifndef NS_EXTENSIBLE_STRING_ENUM\n#if __has_attribute(swift_wrapper)\n#define NS_EXTENSIBLE_STRING_ENUM __attribute__((swift_wrapper(struct)))\n#else\n#define NS_EXTENSIBLE_STRING_ENUM\n#endif\n#endif\n#ifndef __RECAULK_TYPEDEF_NSNotificationName\n#define __RECAULK_TYPEDEF_NSNotificationName 1\ntypedef NSString *NSNotificationName NS_EXTENSIBLE_STRING_ENUM;\n#endif\n\n@class NSDictionary, NSImage, NSColorSpace;\n"
+        },
+        {
+          "old": "@interface NSColor : NSObject <NSCopying, NSCoding, NSPasteboardReading, NSPasteboardWriting>\n\n/* Create NSCalibratedWhiteColorSpace colors.\n*/\n+ (NSColor *)colorWithCalibratedWhite:(CGFloat)white alpha:(CGFloat)alpha;\n\n\n/* Create NSCalibratedRGBColorSpace colors.\n*/\n+ (NSColor *)colorWithCalibratedHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithCalibratedRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;\n\n\n/* Create colors in various device color spaces. \n*/\n+ (NSColor *)colorWithDeviceWhite:(CGFloat)white alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithDeviceHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithDeviceRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithDeviceCyan:(CGFloat)cyan magenta:(CGFloat)magenta yellow:(CGFloat)yellow black:(CGFloat)black alpha:(CGFloat)alpha;\n\n\n/* Create named colors from standard color catalogs (such as Pantone).\n*/\n+ (NSColor *)colorWithCatalogName:(NSString *)listName colorName:(NSString *)colorName;\n\n\n/* Create colors with arbitrary colorspace. The number of components in the provided array should match the number dictated by the specified colorspace, plus one for alpha (supply 1.0 for opaque colors); otherwise an exception will be raised.  If the colorspace is one which cannot be used with NSColors, nil is returned.\n*/\n+ (NSColor *)colorWithColorSpace:(NSColorSpace *)space components:(const CGFloat *)components count:(NSInteger)numberOfComponents;\n\n\n/* Create NSCustomColorSpace colors in the sRGB or GenericGamma22Gray colorspaces.  \n*/\n+ (NSColor *)colorWithGenericGamma22White:(CGFloat)white alpha:(CGFloat)alpha  NS_AVAILABLE_MAC(10_7);\n+ (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha  NS_AVAILABLE_MAC(10_7);\n\n\n/* Create NSCustomColorSpace colors that are compatible with sRGB colorspace; these variants are provided for easier reuse of code that uses UIColor on iOS. It's typically better to specify the colorspace explicitly with one of the above methods.\n*/\n+ (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha NS_AVAILABLE_MAC(10_9);\n+ (NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha NS_AVAILABLE_MAC(10_9);\n+ (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha NS_AVAILABLE_MAC(10_9);\n\n\n/* Some convenience methods to create colors in the calibrated color spaces...\n*/\n+ (NSColor *)blackColor;\t/* 0.0 white */\n+ (NSColor *)darkGrayColor;\t/* 0.333 white */\n+ (NSColor *)lightGrayColor;\t/* 0.667 white */\n+ (NSColor *)whiteColor;\t/* 1.0 white */\n+ (NSColor *)grayColor;\t\t/* 0.5 white */\n+ (NSColor *)redColor;\t\t/* 1.0, 0.0, 0.0 RGB */\n+ (NSColor *)greenColor;\t/* 0.0, 1.0, 0.0 RGB */\n+ (NSColor *)blueColor;\t\t/* 0.0, 0.0, 1.0 RGB */\n+ (NSColor *)cyanColor;\t\t/* 0.0, 1.0, 1.0 RGB */\n+ (NSColor *)yellowColor;\t/* 1.0, 1.0, 0.0 RGB */\n+ (NSColor *)magentaColor;\t/* 1.0, 0.0, 1.0 RGB */\n+ (NSColor *)orangeColor;\t/* 1.0, 0.5, 0.0 RGB */\n+ (NSColor *)purpleColor;\t/* 0.5, 0.0, 0.5 RGB */\n+ (NSColor *)brownColor;\t/* 0.6, 0.4, 0.2 RGB */\n+ (NSColor *)clearColor;\t/* 0.0 white, 0.0 alpha */\n\n+ (NSColor *)controlShadowColor;\t\t// Dark border for controls\n+ (NSColor *)controlDarkShadowColor;\t\t// Darker border for controls\n+ (NSColor *)controlColor;\t\t\t// Control face and old window background color\n+ (NSColor *)controlHighlightColor;\t\t// Light border for controls\n+ (NSColor *)controlLightHighlightColor;\t// Lighter border for controls\n+ (NSColor *)controlTextColor;\t\t\t// Text on controls\n+ (NSColor *)controlBackgroundColor;\t\t// Background of large controls (browser, tableview, clipview, ...)\n+ (NSColor *)selectedControlColor;\t\t// Control face for selected controls\n+ (NSColor *)secondarySelectedControlColor;\t// Color for selected controls when control is not active (that is, not focused)\n+ (NSColor *)selectedControlTextColor;\t\t// Text on selected controls\n+ (NSColor *)disabledControlTextColor;\t\t// Text on disabled controls\n+ (NSColor *)textColor;\t\t\t\t// Document text\n+ (NSColor *)textBackgroundColor;\t\t// Document text background\n+ (NSColor *)selectedTextColor;\t\t\t// Selected document text\n+ (NSColor *)selectedTextBackgroundColor;\t// Selected document text background\n+ (NSColor *)gridColor;",
+          "new": "#ifndef __RECAULK_OBJC_GATE_color_content\n#if !defined(RECAULK_OBJC_PROVIDER_color_content) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_color_content __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_color_content and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_color_content\")))\n#else\n#define __RECAULK_OBJC_GATE_color_content\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_color_content) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_color_content) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_color_content\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_color_content(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_color_content)(void) __attribute__((used)) = __recaulk_objc_activate_color_content;\n#endif\n#ifndef __RECAULK_OBJC_GATE_color_find\n#if !defined(RECAULK_OBJC_PROVIDER_color_find) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_color_find __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_color_find and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_color_find\")))\n#else\n#define __RECAULK_OBJC_GATE_color_find\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_color_find) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_color_find) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_color_find\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_color_find(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_color_find)(void) __attribute__((used)) = __recaulk_objc_activate_color_find;\n#endif\n#ifndef __RECAULK_OBJC_GATE_color_indigo\n#if !defined(RECAULK_OBJC_PROVIDER_color_indigo) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_color_indigo __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_color_indigo and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_color_indigo\")))\n#else\n#define __RECAULK_OBJC_GATE_color_indigo\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_color_indigo) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_color_indigo) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_color_indigo\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_color_indigo(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_color_indigo)(void) __attribute__((used)) = __recaulk_objc_activate_color_indigo;\n#endif\n#ifndef __RECAULK_OBJC_GATE_color_system\n#if !defined(RECAULK_OBJC_PROVIDER_color_system) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_color_system __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_color_system and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_color_system\")))\n#else\n#define __RECAULK_OBJC_GATE_color_system\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_color_system) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_color_system) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_color_system\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_color_system(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_color_system)(void) __attribute__((used)) = __recaulk_objc_activate_color_system;\n#endif\n#ifndef __RECAULK_OBJC_GATE_color_teal\n#if !defined(RECAULK_OBJC_PROVIDER_color_teal) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_color_teal __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_color_teal and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_color_teal\")))\n#else\n#define __RECAULK_OBJC_GATE_color_teal\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_color_teal) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_color_teal) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_color_teal\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_color_teal(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_color_teal)(void) __attribute__((used)) = __recaulk_objc_activate_color_teal;\n#endif\n@interface NSColor : NSObject <NSCopying, NSCoding, NSPasteboardReading, NSPasteboardWriting>\n\n/* Create NSCalibratedWhiteColorSpace colors.\n*/\n+ (NSColor *)colorWithCalibratedWhite:(CGFloat)white alpha:(CGFloat)alpha;\n\n\n/* Create NSCalibratedRGBColorSpace colors.\n*/\n+ (NSColor *)colorWithCalibratedHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithCalibratedRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;\n\n\n/* Create colors in various device color spaces. \n*/\n+ (NSColor *)colorWithDeviceWhite:(CGFloat)white alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithDeviceHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithDeviceRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;\n+ (NSColor *)colorWithDeviceCyan:(CGFloat)cyan magenta:(CGFloat)magenta yellow:(CGFloat)yellow black:(CGFloat)black alpha:(CGFloat)alpha;\n\n\n/* Create named colors from standard color catalogs (such as Pantone).\n*/\n+ (NSColor *)colorWithCatalogName:(NSString *)listName colorName:(NSString *)colorName;\n\n\n/* Create colors with arbitrary colorspace. The number of components in the provided array should match the number dictated by the specified colorspace, plus one for alpha (supply 1.0 for opaque colors); otherwise an exception will be raised.  If the colorspace is one which cannot be used with NSColors, nil is returned.\n*/\n+ (NSColor *)colorWithColorSpace:(NSColorSpace *)space components:(const CGFloat *)components count:(NSInteger)numberOfComponents;\n\n\n/* Create NSCustomColorSpace colors in the sRGB or GenericGamma22Gray colorspaces.  \n*/\n+ (NSColor *)colorWithGenericGamma22White:(CGFloat)white alpha:(CGFloat)alpha  NS_AVAILABLE_MAC(10_7);\n+ (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha  NS_AVAILABLE_MAC(10_7);\n\n\n/* Create NSCustomColorSpace colors that are compatible with sRGB colorspace; these variants are provided for easier reuse of code that uses UIColor on iOS. It's typically better to specify the colorspace explicitly with one of the above methods.\n*/\n+ (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha NS_AVAILABLE_MAC(10_9);\n+ (NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha NS_AVAILABLE_MAC(10_9);\n+ (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha NS_AVAILABLE_MAC(10_9);\n\n\n/* Some convenience methods to create colors in the calibrated color spaces...\n*/\n@property (class, readonly, strong) NSColor *blackColor;\t/* 0.0 white */\n@property (class, readonly, strong) NSColor *darkGrayColor;\t/* 0.333 white */\n@property (class, readonly, strong) NSColor *lightGrayColor;\t/* 0.667 white */\n@property (class, readonly, strong) NSColor *whiteColor;\t/* 1.0 white */\n@property (class, readonly, strong) NSColor *grayColor;\t\t/* 0.5 white */\n@property (class, readonly, strong) NSColor *redColor;\t\t/* 1.0, 0.0, 0.0 RGB */\n@property (class, readonly, strong) NSColor *greenColor;\t/* 0.0, 1.0, 0.0 RGB */\n@property (class, readonly, strong) NSColor *blueColor;\t\t/* 0.0, 0.0, 1.0 RGB */\n@property (class, readonly, strong) NSColor *cyanColor;\t\t/* 0.0, 1.0, 1.0 RGB */\n@property (class, readonly, strong) NSColor *yellowColor;\t/* 1.0, 1.0, 0.0 RGB */\n@property (class, readonly, strong) NSColor *magentaColor;\t/* 1.0, 0.0, 1.0 RGB */\n@property (class, readonly, strong) NSColor *orangeColor;\t/* 1.0, 0.5, 0.0 RGB */\n@property (class, readonly, strong) NSColor *purpleColor;\t/* 0.5, 0.0, 0.5 RGB */\n@property (class, readonly, strong) NSColor *brownColor;\t/* 0.6, 0.4, 0.2 RGB */\n@property (class, readonly, strong) NSColor *clearColor;\t/* 0.0 white, 0.0 alpha */\n\n@property (class, readonly, strong) NSColor *controlShadowColor;\t\t// Dark border for controls\n@property (class, readonly, strong) NSColor *controlDarkShadowColor;\t\t// Darker border for controls\n@property (class, readonly, strong) NSColor *controlColor;\t\t\t// Control face and old window background color\n@property (class, readonly, strong) NSColor *controlHighlightColor;\t\t// Light border for controls\n@property (class, readonly, strong) NSColor *controlLightHighlightColor;\t// Lighter border for controls\n@property (class, readonly, strong) NSColor *controlTextColor;\t\t\t// Text on controls\n@property (class, readonly, strong) NSColor *controlBackgroundColor;\t\t// Background of large controls (browser, tableview, clipview, ...)\n@property (class, readonly, strong) NSColor *selectedControlColor;\t\t// Control face for selected controls\n@property (class, readonly, strong) NSColor *secondarySelectedControlColor;\t// Color for selected controls when control is not active (that is, not focused)\n@property (class, readonly, strong) NSColor *selectedControlTextColor;\t\t// Text on selected controls\n@property (class, readonly, strong) NSColor *disabledControlTextColor;\t\t// Text on disabled controls\n@property (class, readonly, strong) NSColor *textColor;\t\t\t\t// Document text\n@property (class, readonly, strong) NSColor *textBackgroundColor;\t\t// Document text background\n@property (class, readonly, strong) NSColor *selectedTextColor;\t\t\t// Selected document text\n@property (class, readonly, strong) NSColor *selectedTextBackgroundColor;\t// Selected document text background\n@property (class, readonly, strong) NSColor *gridColor;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.14; 10.9's NSColor has no separatorColor, so a caller checks availability first. */\n@property (class, readonly, strong) NSColor *separatorColor __attribute__((availability(macosx,introduced=10.14)));\n/* 10.10; librecaulk-objc.a's color group provides labelColor (10.9's controlTextColor) and linkColor on 10.9. */\n@property (class, readonly, strong) NSColor *labelColor __RECAULK_OBJC_GATE_color;\n@property (class, readonly, strong) NSColor *linkColor __RECAULK_OBJC_GATE_color;\n/* 10.10 and 10.14; nothing provides these on 10.9, so a caller checks availability first. */\n@property (class, readonly, strong) NSColor *secondaryLabelColor __attribute__((availability(macosx,introduced=10.10)));\n@property (class, readonly, strong) NSColor *unemphasizedSelectedTextColor __attribute__((availability(macosx,introduced=10.14)));"
+        },
+        {
+          "old": "+ (NSColor *)keyboardFocusIndicatorColor;",
+          "new": "@property (class, readonly, strong) NSColor *keyboardFocusIndicatorColor;"
+        },
+        {
+          "old": "+ (NSColor *)windowBackgroundColor;",
+          "new": "@property (class, readonly, strong) NSColor *windowBackgroundColor;"
+        },
+        {
+          "old": "+ (NSColor *)underPageBackgroundColor NS_AVAILABLE_MAC(10_8);",
+          "new": "@property (class, readonly, strong) NSColor *underPageBackgroundColor NS_AVAILABLE_MAC(10_8);"
+        },
+        {
+          "old": "+ (NSColor *)scrollBarColor;",
+          "new": "@property (class, readonly, strong) NSColor *scrollBarColor;"
+        },
+        {
+          "old": "+ (NSColor *)knobColor;",
+          "new": "@property (class, readonly, strong) NSColor *knobColor;"
+        },
+        {
+          "old": "+ (NSColor *)selectedKnobColor;",
+          "new": "@property (class, readonly, strong) NSColor *selectedKnobColor;"
+        },
+        {
+          "old": "+ (NSColor *)windowFrameColor;",
+          "new": "@property (class, readonly, strong) NSColor *windowFrameColor;"
+        },
+        {
+          "old": "+ (NSColor *)windowFrameTextColor;",
+          "new": "@property (class, readonly, strong) NSColor *windowFrameTextColor;"
+        },
+        {
+          "old": "+ (NSColor *)selectedMenuItemColor;",
+          "new": "@property (class, readonly, strong) NSColor *selectedMenuItemColor;"
+        },
+        {
+          "old": "+ (NSColor *)selectedMenuItemTextColor;",
+          "new": "@property (class, readonly, strong) NSColor *selectedMenuItemTextColor;"
+        },
+        {
+          "old": "+ (NSColor *)highlightColor;",
+          "new": "@property (class, readonly, strong) NSColor *highlightColor;"
+        },
+        {
+          "old": "+ (NSColor *)shadowColor;",
+          "new": "@property (class, readonly, strong) NSColor *shadowColor;"
+        },
+        {
+          "old": "+ (NSColor *)headerColor;",
+          "new": "@property (class, readonly, strong) NSColor *headerColor;"
+        },
+        {
+          "old": "+ (NSColor *)headerTextColor;",
+          "new": "@property (class, readonly, strong) NSColor *headerTextColor;"
+        },
+        {
+          "old": "+ (NSColor *)alternateSelectedControlColor;",
+          "new": "@property (class, readonly, strong) NSColor *alternateSelectedControlColor;"
+        },
+        {
+          "old": "+ (NSColor *)alternateSelectedControlTextColor;",
+          "new": "@property (class, readonly, strong) NSColor *alternateSelectedControlTextColor;"
+        },
+        {
+          "old": "+ (NSArray *)controlAlternatingRowBackgroundColors;",
+          "new": "@property (class, readonly, strong) NSArray *controlAlternatingRowBackgroundColors;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10 to 10.15 (MacOSX11.3.sdk NSColor.h); librecaulk-objc.a's color groups provide them on 10.9. */\n+ (NSColor *)secondaryLabelColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)tertiaryLabelColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)quaternaryLabelColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)placeholderTextColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemBlueColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemBrownColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemGrayColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemGreenColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemOrangeColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemPinkColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemPurpleColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemRedColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemYellowColor __RECAULK_OBJC_GATE_color_system;\n+ (NSColor *)systemTealColor __RECAULK_OBJC_GATE_color_teal;\n+ (NSColor *)findHighlightColor __RECAULK_OBJC_GATE_color_find;\n+ (NSColor *)unemphasizedSelectedTextColor __RECAULK_OBJC_GATE_color_content;\n+ (NSColor *)unemphasizedSelectedTextBackgroundColor __RECAULK_OBJC_GATE_color_content;\n+ (NSColor *)unemphasizedSelectedContentBackgroundColor __RECAULK_OBJC_GATE_color_content;\n+ (NSColor *)selectedContentBackgroundColor __RECAULK_OBJC_GATE_color_content;\n+ (NSColor *)controlAccentColor __RECAULK_OBJC_GATE_color_content;\n+ (NSColor *)systemIndigoColor __RECAULK_OBJC_GATE_color_indigo;\n+ (NSArray *)alternatingContentBackgroundColors __RECAULK_OBJC_GATE_color_content;"
+        },
+        {
+          "old": "+ (NSControlTint) currentControlTint;",
+          "new": "@property (class, readonly) NSControlTint currentControlTint;"
+        },
+        {
+          "old": "- (NSString *)colorSpaceName;",
+          "new": "@property (readonly, copy) NSString *colorSpaceName;"
+        },
+        {
+          "old": "- (NSString *)catalogNameComponent;",
+          "new": "@property (readonly, copy) NSString *catalogNameComponent;"
+        },
+        {
+          "old": "- (NSString *)colorNameComponent;",
+          "new": "@property (readonly, copy) NSString *colorNameComponent;"
+        },
+        {
+          "old": "- (NSString *)localizedCatalogNameComponent;",
+          "new": "@property (readonly, copy) NSString *localizedCatalogNameComponent;"
+        },
+        {
+          "old": "- (NSString *)localizedColorNameComponent;",
+          "new": "@property (readonly, copy) NSString *localizedColorNameComponent;"
+        },
+        {
+          "old": "- (CGFloat)redComponent;",
+          "new": "@property (readonly) CGFloat redComponent;"
+        },
+        {
+          "old": "- (CGFloat)greenComponent;",
+          "new": "@property (readonly) CGFloat greenComponent;"
+        },
+        {
+          "old": "- (CGFloat)blueComponent;",
+          "new": "@property (readonly) CGFloat blueComponent;"
+        },
+        {
+          "old": "- (CGFloat)hueComponent;",
+          "new": "@property (readonly) CGFloat hueComponent;"
+        },
+        {
+          "old": "- (CGFloat)saturationComponent;",
+          "new": "@property (readonly) CGFloat saturationComponent;"
+        },
+        {
+          "old": "- (CGFloat)brightnessComponent;",
+          "new": "@property (readonly) CGFloat brightnessComponent;"
+        },
+        {
+          "old": "- (CGFloat)whiteComponent;",
+          "new": "@property (readonly) CGFloat whiteComponent;"
+        },
+        {
+          "old": "- (CGFloat)cyanComponent;",
+          "new": "@property (readonly) CGFloat cyanComponent;"
+        },
+        {
+          "old": "- (CGFloat)magentaComponent;",
+          "new": "@property (readonly) CGFloat magentaComponent;"
+        },
+        {
+          "old": "- (CGFloat)yellowComponent;",
+          "new": "@property (readonly) CGFloat yellowComponent;"
+        },
+        {
+          "old": "- (CGFloat)blackComponent;",
+          "new": "@property (readonly) CGFloat blackComponent;"
+        },
+        {
+          "old": "- (NSColorSpace *)colorSpace;",
+          "new": "@property (readonly, strong) NSColorSpace *colorSpace;"
+        },
+        {
+          "old": "- (NSInteger)numberOfComponents;",
+          "new": "@property (readonly) NSInteger numberOfComponents;"
+        },
+        {
+          "old": "- (CGFloat)alphaComponent;",
+          "new": "@property (readonly) CGFloat alphaComponent;"
+        },
+        {
+          "old": "- (NSImage *)patternImage;",
+          "new": "@property (readonly, strong) NSImage *patternImage;"
+        },
+        {
+          "old": "- (CGColorRef)CGColor NS_RETURNS_INNER_POINTER NS_AVAILABLE_MAC(10_8);",
+          "new": "@property (readonly) CGColorRef CGColor NS_RETURNS_INNER_POINTER NS_AVAILABLE_MAC(10_8);"
+        },
+        {
+          "old": "+ (void)setIgnoresAlpha:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "+ (BOOL)ignoresAlpha;",
+          "new": "@property (class) BOOL ignoresAlpha;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSSystemColorsDidChangeNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSSystemColorsDidChangeNotification;"
+        }
+      ]
+    },
+    {
+      "id": "appkit-window-v10",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSWindow.h",
+      "sha256": "677557c70c2cdb6ade4ce7dd9ba642544d3661a1e774ee61226204953b4a6743",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSWindow.h"
+      ],
+      "replacements": [
+        {
+          "old": "\n@class NSButton, NSButtonCell, NSColor, NSImage, NSPasteboard, NSScreen;\n",
+          "new": "#ifndef __RECAULK_OBJC_GATE_main\n#if !defined(RECAULK_OBJC_PROVIDER_main) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_main __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_main and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate\")))\n#else\n#define __RECAULK_OBJC_GATE_main\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_main) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_main) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_main\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_main)(void) __attribute__((used)) = __recaulk_objc_activate;\n#endif\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n@class NSString;\n#ifndef NS_EXTENSIBLE_STRING_ENUM\n#if __has_attribute(swift_wrapper)\n#define NS_EXTENSIBLE_STRING_ENUM __attribute__((swift_wrapper(struct)))\n#else\n#define NS_EXTENSIBLE_STRING_ENUM\n#endif\n#endif\n#ifndef __RECAULK_TYPEDEF_NSNotificationName\n#define __RECAULK_TYPEDEF_NSNotificationName 1\ntypedef NSString *NSNotificationName NS_EXTENSIBLE_STRING_ENUM;\n#endif\n\n#ifndef __RECAULK_OBJC_GATE_window_drag\n#if !defined(RECAULK_OBJC_PROVIDER_window_drag) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_window_drag __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_window_drag and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_window_drag\")))\n#else\n#define __RECAULK_OBJC_GATE_window_drag\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_window_drag) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_window_drag) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_window_drag\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_window_drag(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_window_drag)(void) __attribute__((used)) = __recaulk_objc_activate_window_drag;\n#endif\n#ifndef __RECAULK_OBJC_GATE_window_tabbing\n#if !defined(RECAULK_OBJC_PROVIDER_window_tabbing) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_window_tabbing __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_window_tabbing and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_window_tabbing\")))\n#else\n#define __RECAULK_OBJC_GATE_window_tabbing\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_window_tabbing) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_window_tabbing) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_window_tabbing\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_window_tabbing(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_window_tabbing)(void) __attribute__((used)) = __recaulk_objc_activate_window_tabbing;\n#endif\n#ifndef __RECAULK_OBJC_GATE_window_title\n#if !defined(RECAULK_OBJC_PROVIDER_window_title) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_window_title __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_window_title and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_window_title\")))\n#else\n#define __RECAULK_OBJC_GATE_window_title\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_window_title) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_window_title) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_window_title\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_window_title(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_window_title)(void) __attribute__((used)) = __recaulk_objc_activate_window_title;\n#endif\n#ifndef __RECAULK_OBJC_GATE_window_toolbar_style\n#if !defined(RECAULK_OBJC_PROVIDER_window_toolbar_style) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_window_toolbar_style __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_window_toolbar_style and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_window_toolbar_style\")))\n#else\n#define __RECAULK_OBJC_GATE_window_toolbar_style\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_window_toolbar_style) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_window_toolbar_style) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_window_toolbar_style\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_window_toolbar_style(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_window_toolbar_style)(void) __attribute__((used)) = __recaulk_objc_activate_window_toolbar_style;\n#endif\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10 and 11.0 (MacOSX11.3.sdk NSWindow.h), with their values. */\ntypedef NSInteger NSWindowTitleVisibility;\nenum {\n    NSWindowTitleVisible = 0,\n    NSWindowTitleHidden = 1\n};\ntypedef NSInteger NSWindowToolbarStyle;\nenum {\n    NSWindowToolbarStyleAutomatic,\n    NSWindowToolbarStyleExpanded,\n    NSWindowToolbarStylePreference,\n    NSWindowToolbarStyleUnified,\n    NSWindowToolbarStyleUnifiedCompact\n};\n\n@class NSButton, NSButtonCell, NSColor, NSImage, NSPasteboard, NSScreen;\n"
+        },
+        {
+          "old": "enum {\n    NSFullScreenWindowMask      = 1 << 14\n};\n#endif",
+          "new": "enum {\n    NSFullScreenWindowMask      = 1 << 14\n};\n#endif\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* The 10.12 names, with the same values; the panel masks are NSPanel.h's (10.9's NSUtilityWindowMask and kin). */\ntypedef NS_OPTIONS(NSUInteger, NSWindowStyleMask) {\n    NSWindowStyleMaskBorderless = NSBorderlessWindowMask,\n    NSWindowStyleMaskTitled = NSTitledWindowMask,\n    NSWindowStyleMaskClosable = NSClosableWindowMask,\n    NSWindowStyleMaskMiniaturizable = NSMiniaturizableWindowMask,\n    NSWindowStyleMaskResizable = NSResizableWindowMask,\n    NSWindowStyleMaskTexturedBackground = NSTexturedBackgroundWindowMask,\n    NSWindowStyleMaskUnifiedTitleAndToolbar = NSUnifiedTitleAndToolbarWindowMask,\n    NSWindowStyleMaskFullScreen = NSFullScreenWindowMask,\n    NSWindowStyleMaskFullSizeContentView __attribute__((availability(macosx,introduced=10.10))) = 1 << 15,\n    NSWindowStyleMaskUtilityWindow = 1 << 4,\n    NSWindowStyleMaskDocModalWindow = 1 << 6,\n    NSWindowStyleMaskNonactivatingPanel = 1 << 7,\n    NSWindowStyleMaskHUDWindow = 1 << 13\n};"
+        },
+        {
+          "old": "NSWindowCollectionBehaviorFullScreenAuxiliary = 1 << 8",
+          "new": "NSWindowCollectionBehaviorFullScreenAuxiliary = 1 << 8, /* Recaulk: the next, from a later SDK, which gives it 10.7. */ NSWindowCollectionBehaviorFullScreenNone = 1 << 9"
+        },
+        {
+          "old": "@interface NSWindow : NSResponder",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12 named the window level type; 10.9 types levels NSInteger. */\ntypedef NSInteger NSWindowLevel;\n\n/* 10.12: callers check respondsToSelector:@selector(setTabbingMode:) first. */\ntypedef NS_ENUM(NSInteger, NSWindowTabbingMode) {\n    NSWindowTabbingModeAutomatic,\n    NSWindowTabbingModePreferred,\n    NSWindowTabbingModeDisallowed\n};\n@class NSTitlebarAccessoryViewController;\n\n@interface NSWindow : NSResponder"
+        },
+        {
+          "old": "+ (NSRect)frameRectForContentRect:(NSRect)cRect styleMask:(NSUInteger)aStyle;",
+          "new": "/* Recaulk: 10.10; callers check respondsToSelector: first. */\n- (void)addTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)childViewController __attribute__((availability(macosx,introduced=10.10)));\n@property NSWindowTabbingMode tabbingMode __attribute__((availability(macosx,introduced=10.12)));\n\n+ (NSRect)frameRectForContentRect:(NSRect)cRect styleMask:(NSUInteger)aStyle;"
+        },
+        {
+          "old": "+ (NSWindowDepth)defaultDepthLimit;",
+          "new": "@property (class, readonly) NSWindowDepth defaultDepthLimit;"
+        },
+        {
+          "old": "- (NSRect)contentRectForFrameRect:(NSRect)frameRect;",
+          "new": "- (NSRect)contentRectForFrameRect:(NSRect)frameRect;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10 (MacOSX11.3.sdk NSWindow.h: API_AVAILABLE(macos(10.10))); 10.9 has no such method: check respondsToSelector: before calling it. */\n@property (readonly) NSRect contentLayoutRect __attribute__((availability(macosx,introduced=10.10)));"
+        },
+        {
+          "old": "- (id)initWithContentRect:(NSRect)contentRect styleMask:(NSUInteger)aStyle backing:(NSBackingStoreType)bufferingType defer:(BOOL)flag;",
+          "new": "- (nonnull instancetype)initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)aStyle backing:(NSBackingStoreType)bufferingType defer:(BOOL)flag;"
+        },
+        {
+          "old": "- (NSString *)title;",
+          "new": "@property (copy) NSString *title;"
+        },
+        {
+          "old": "- (void)setTitle:(NSString *)aString;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setRepresentedURL:(NSURL *)url NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSURL *)representedURL NS_AVAILABLE_MAC(10_5);",
+          "new": "@property (copy) NSURL *representedURL NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (NSString *)representedFilename;",
+          "new": "@property (copy) NSString *representedFilename;"
+        },
+        {
+          "old": "- (void)setRepresentedFilename:(NSString *)aString;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setTitleWithRepresentedFilename:(NSString *)filename;",
+          "new": "- (void)setTitleWithRepresentedFilename:(NSString *)filename;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10; librecaulk-objc.a's window-title group provides it on 10.9, where the title always shows. */\n- (NSWindowTitleVisibility)titleVisibility __RECAULK_OBJC_GATE_window_title;\n- (void)setTitleVisibility:(NSWindowTitleVisibility)titleVisibility __RECAULK_OBJC_GATE_window_title;"
+        },
+        {
+          "old": "- (void)setExcludedFromWindowsMenu:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)isExcludedFromWindowsMenu;",
+          "new": "@property (getter=isExcludedFromWindowsMenu) BOOL excludedFromWindowsMenu;"
+        },
+        {
+          "old": "- (void)setContentView:(NSView *)aView;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (id)contentView;",
+          "new": "@property (strong) __kindof NSView *contentView;"
+        },
+        {
+          "old": "- (void)setDelegate:(id <NSWindowDelegate>)anObject;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (id <NSWindowDelegate>)delegate;",
+          "new": "@property (assign) id <NSWindowDelegate> delegate;"
+        },
+        {
+          "old": "- (NSInteger)windowNumber;",
+          "new": "@property (readonly) NSInteger windowNumber;"
+        },
+        {
+          "old": "- (NSUInteger)styleMask;",
+          "new": "@property NSWindowStyleMask styleMask;"
+        },
+        {
+          "old": "- (void)setStyleMask:(NSUInteger)styleMask NS_AVAILABLE_MAC(10_6);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSRect)frame;",
+          "new": "@property (readonly) NSRect frame;"
+        },
+        {
+          "old": "- (BOOL)inLiveResize    NS_AVAILABLE_MAC(10_6);",
+          "new": "@property (readonly) BOOL inLiveResize NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "- (void)setShowsResizeIndicator:(BOOL)show;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)showsResizeIndicator;",
+          "new": "@property BOOL showsResizeIndicator;"
+        },
+        {
+          "old": "- (void)setResizeIncrements:(NSSize)increments;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSSize)resizeIncrements;",
+          "new": "@property NSSize resizeIncrements;"
+        },
+        {
+          "old": "- (void)setAspectRatio:(NSSize)ratio;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSSize)aspectRatio;",
+          "new": "@property NSSize aspectRatio;"
+        },
+        {
+          "old": "- (void)setContentResizeIncrements:(NSSize)increments;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSSize)contentResizeIncrements;",
+          "new": "@property NSSize contentResizeIncrements;"
+        },
+        {
+          "old": "- (void)setContentAspectRatio:(NSSize)ratio;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSSize)contentAspectRatio;",
+          "new": "@property NSSize contentAspectRatio;"
+        },
+        {
+          "old": "- (BOOL)isFlushWindowDisabled;",
+          "new": "@property (readonly, getter=isFlushWindowDisabled) BOOL flushWindowDisabled;"
+        },
+        {
+          "old": "- (void)setViewsNeedDisplay:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)viewsNeedDisplay;",
+          "new": "@property BOOL viewsNeedDisplay;"
+        },
+        {
+          "old": "- (void)setAutodisplay:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)isAutodisplay;",
+          "new": "@property (getter=isAutodisplay) BOOL autodisplay;"
+        },
+        {
+          "old": "- (BOOL)preservesContentDuringLiveResize;",
+          "new": "@property BOOL preservesContentDuringLiveResize;"
+        },
+        {
+          "old": "- (void)setPreservesContentDuringLiveResize:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSResponder *)firstResponder;",
+          "new": "@property (readonly, assign) NSResponder *firstResponder;"
+        },
+        {
+          "old": "- (NSInteger)resizeFlags;",
+          "new": "@property (readonly) NSInteger resizeFlags;"
+        },
+        {
+          "old": "- (void)setReleasedWhenClosed:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)isReleasedWhenClosed;",
+          "new": "@property (getter=isReleasedWhenClosed) BOOL releasedWhenClosed;"
+        },
+        {
+          "old": "- (BOOL)isZoomed;",
+          "new": "@property (readonly, getter=isZoomed) BOOL zoomed;"
+        },
+        {
+          "old": "- (BOOL)isMiniaturized;",
+          "new": "@property (readonly, getter=isMiniaturized) BOOL miniaturized;"
+        },
+        {
+          "old": "- (void)setBackgroundColor:(NSColor *)color;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSColor *)backgroundColor;",
+          "new": "@property (copy) NSColor *backgroundColor;"
+        },
+        {
+          "old": "- (void)setMovable:(BOOL)flag NS_AVAILABLE_MAC(10_6);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)isMovable NS_AVAILABLE_MAC(10_6);",
+          "new": "@property (getter=isMovable) BOOL movable NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "- (void)setMovableByWindowBackground:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)isMovableByWindowBackground;",
+          "new": "@property (getter=isMovableByWindowBackground) BOOL movableByWindowBackground;"
+        },
+        {
+          "old": "- (void)setHidesOnDeactivate:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)hidesOnDeactivate;",
+          "new": "@property BOOL hidesOnDeactivate;"
+        },
+        {
+          "old": "- (void)setCanHide:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)canHide;",
+          "new": "@property BOOL canHide;"
+        },
+        {
+          "old": "- (void)makeKeyAndOrderFront:(id)sender;\n",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10; librecaulk-objc.a's AppKit root provides it on 10.9, where it reads NO and ignores YES. */\n@property BOOL titlebarAppearsTransparent __RECAULK_OBJC_GATE_main;\n- (void)makeKeyAndOrderFront:(id)sender;\n"
+        },
+        {
+          "old": "- (void)setMiniwindowImage:(NSImage *)image;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setMiniwindowTitle:(NSString *)title;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSImage *)miniwindowImage;",
+          "new": "@property (strong) NSImage *miniwindowImage;"
+        },
+        {
+          "old": "- (NSString *)miniwindowTitle;",
+          "new": "@property (copy) NSString *miniwindowTitle;"
+        },
+        {
+          "old": "- (NSDockTile *)dockTile NS_AVAILABLE_MAC(10_5);",
+          "new": "@property (readonly, strong) NSDockTile *dockTile NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (void)setDocumentEdited:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)isDocumentEdited;",
+          "new": "@property (getter=isDocumentEdited) BOOL documentEdited;"
+        },
+        {
+          "old": "- (BOOL)isVisible;",
+          "new": "@property (readonly, getter=isVisible) BOOL visible;"
+        },
+        {
+          "old": "- (BOOL)isKeyWindow;",
+          "new": "@property (readonly, getter=isKeyWindow) BOOL keyWindow;"
+        },
+        {
+          "old": "- (BOOL)isMainWindow;",
+          "new": "@property (readonly, getter=isMainWindow) BOOL mainWindow;"
+        },
+        {
+          "old": "- (BOOL)canBecomeKeyWindow;",
+          "new": "@property (readonly) BOOL canBecomeKeyWindow;"
+        },
+        {
+          "old": "- (BOOL)canBecomeMainWindow;",
+          "new": "@property (readonly) BOOL canBecomeMainWindow;"
+        },
+        {
+          "old": "- (BOOL)worksWhenModal;",
+          "new": "@property (readonly) BOOL worksWhenModal;"
+        },
+        {
+          "old": "- (BOOL)preventsApplicationTerminationWhenModal NS_AVAILABLE_MAC(10_6);",
+          "new": "@property BOOL preventsApplicationTerminationWhenModal NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "- (void)setPreventsApplicationTerminationWhenModal:(BOOL)flag NS_AVAILABLE_MAC(10_6);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (CGFloat)backingScaleFactor NS_AVAILABLE_MAC(10_7);",
+          "new": "@property (readonly) CGFloat backingScaleFactor NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "- (void)performClose:(id)sender;",
+          "new": "- (void)performClose:(id)sender;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.11; librecaulk-objc.a's window-drag group provides it on 10.9, dragging the window itself. */\n- (void)performWindowDragWithEvent:(NSEvent *)event __RECAULK_OBJC_GATE_window_drag;"
+        },
+        {
+          "old": "- (void)setOneShot:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)isOneShot;",
+          "new": "@property (getter=isOneShot) BOOL oneShot;"
+        },
+        {
+          "old": "- (BOOL)areCursorRectsEnabled;",
+          "new": "@property (readonly) BOOL areCursorRectsEnabled;"
+        },
+        {
+          "old": "- (void)setAllowsToolTipsWhenApplicationIsInactive:(BOOL)allowWhenInactive;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)allowsToolTipsWhenApplicationIsInactive;",
+          "new": "@property BOOL allowsToolTipsWhenApplicationIsInactive;"
+        },
+        {
+          "old": "- (void)setBackingType:(NSBackingStoreType)bufferingType;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSBackingStoreType)backingType;",
+          "new": "@property NSBackingStoreType backingType;"
+        },
+        {
+          "old": "- (void)setLevel:(NSInteger)newLevel;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSInteger)level;",
+          "new": "@property NSInteger level;"
+        },
+        {
+          "old": "- (void)setDepthLimit:(NSWindowDepth)limit;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSWindowDepth)depthLimit;",
+          "new": "@property NSWindowDepth depthLimit;"
+        },
+        {
+          "old": "- (BOOL)hasDynamicDepthLimit;",
+          "new": "@property (readonly) BOOL hasDynamicDepthLimit;"
+        },
+        {
+          "old": "- (NSScreen *)screen;",
+          "new": "@property (readonly, strong) NSScreen *screen;"
+        },
+        {
+          "old": "- (NSScreen *)deepestScreen;",
+          "new": "@property (readonly, strong) NSScreen *deepestScreen;"
+        },
+        {
+          "old": "- (void)setHasShadow:(BOOL)hasShadow;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)hasShadow;",
+          "new": "@property BOOL hasShadow;"
+        },
+        {
+          "old": "- (void)setAlphaValue:(CGFloat)windowAlpha;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (CGFloat)alphaValue;",
+          "new": "@property CGFloat alphaValue;"
+        },
+        {
+          "old": "- (void)setOpaque:(BOOL)isOpaque;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)isOpaque;",
+          "new": "@property (getter=isOpaque) BOOL opaque;"
+        },
+        {
+          "old": "- (void)setSharingType:(NSWindowSharingType)type NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSWindowSharingType)sharingType NS_AVAILABLE_MAC(10_5);",
+          "new": "@property NSWindowSharingType sharingType NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (void)setPreferredBackingLocation:(NSWindowBackingLocation)backingLocation NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSWindowBackingLocation)preferredBackingLocation NS_AVAILABLE_MAC(10_5);",
+          "new": "@property NSWindowBackingLocation preferredBackingLocation NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (NSWindowBackingLocation)backingLocation NS_AVAILABLE_MAC(10_5);",
+          "new": "@property (readonly) NSWindowBackingLocation backingLocation NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (BOOL)allowsConcurrentViewDrawing NS_AVAILABLE_MAC(10_6);",
+          "new": "@property BOOL allowsConcurrentViewDrawing NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "- (void)setAllowsConcurrentViewDrawing:(BOOL)flag NS_AVAILABLE_MAC(10_6);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)displaysWhenScreenProfileChanges;",
+          "new": "@property BOOL displaysWhenScreenProfileChanges;"
+        },
+        {
+          "old": "- (void)setDisplaysWhenScreenProfileChanges:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)canBecomeVisibleWithoutLogin NS_AVAILABLE_MAC(10_5);",
+          "new": "@property BOOL canBecomeVisibleWithoutLogin NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (void)setCanBecomeVisibleWithoutLogin:(BOOL)flag NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setCollectionBehavior:(NSWindowCollectionBehavior)behavior NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSWindowCollectionBehavior)collectionBehavior NS_AVAILABLE_MAC(10_5);",
+          "new": "@property NSWindowCollectionBehavior collectionBehavior NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (NSWindowAnimationBehavior)animationBehavior NS_AVAILABLE_MAC(10_7);",
+          "new": "@property NSWindowAnimationBehavior animationBehavior NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "- (void)setAnimationBehavior:(NSWindowAnimationBehavior)newAnimationBehavior NS_AVAILABLE_MAC(10_7);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)isOnActiveSpace NS_AVAILABLE_MAC(10_6);",
+          "new": "@property (readonly, getter=isOnActiveSpace) BOOL onActiveSpace NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "- (NSString *)stringWithSavedFrame;",
+          "new": "@property (readonly, copy) NSString *stringWithSavedFrame;"
+        },
+        {
+          "old": "- (NSString *)frameAutosaveName;",
+          "new": "@property (readonly, copy) NSString *frameAutosaveName;"
+        },
+        {
+          "old": "- (NSSize)minSize;",
+          "new": "@property NSSize minSize;"
+        },
+        {
+          "old": "- (NSSize)maxSize;",
+          "new": "@property NSSize maxSize;"
+        },
+        {
+          "old": "- (void)setMinSize:(NSSize)size;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setMaxSize:(NSSize)size;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSSize)contentMinSize;",
+          "new": "@property NSSize contentMinSize;"
+        },
+        {
+          "old": "- (NSSize)contentMaxSize;",
+          "new": "@property NSSize contentMaxSize;"
+        },
+        {
+          "old": "- (void)setContentMinSize:(NSSize)size;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (void)setContentMaxSize:(NSSize)size;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSEvent *)currentEvent;",
+          "new": "@property (readonly, strong) NSEvent *currentEvent;"
+        },
+        {
+          "old": "- (void)setAcceptsMouseMovedEvents:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)acceptsMouseMovedEvents;",
+          "new": "@property BOOL acceptsMouseMovedEvents;"
+        },
+        {
+          "old": "- (void)setIgnoresMouseEvents:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)ignoresMouseEvents;",
+          "new": "@property BOOL ignoresMouseEvents;"
+        },
+        {
+          "old": "- (NSDictionary *)deviceDescription;",
+          "new": "@property (readonly, copy) NSDictionary *deviceDescription;"
+        },
+        {
+          "old": "- (NSPoint)mouseLocationOutsideOfEventStream;",
+          "new": "@property (readonly) NSPoint mouseLocationOutsideOfEventStream;"
+        },
+        {
+          "old": "- (id)windowController;",
+          "new": "@property (assign) id windowController;"
+        },
+        {
+          "old": "- (void)setWindowController:(NSWindowController *)windowController;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSArray *)sheets NS_AVAILABLE_MAC(10_9);",
+          "new": "@property (readonly, copy) NSArray *sheets NS_AVAILABLE_MAC(10_9);"
+        },
+        {
+          "old": "- (NSWindow *)attachedSheet;",
+          "new": "@property (readonly, strong) NSWindow *attachedSheet;"
+        },
+        {
+          "old": "- (BOOL)isSheet;",
+          "new": "@property (readonly, getter=isSheet) BOOL sheet;"
+        },
+        {
+          "old": "- (NSWindow *)sheetParent NS_AVAILABLE_MAC(10_9);",
+          "new": "@property (readonly, assign) NSWindow *sheetParent NS_AVAILABLE_MAC(10_9); /* Recaulk: 11.3 says weak; 10.9 consumers build without ARC. */"
+        },
+        {
+          "old": "- (NSArray *)childWindows;",
+          "new": "@property (readonly, copy) NSArray *childWindows;"
+        },
+        {
+          "old": "- (NSWindow *)parentWindow;",
+          "new": "@property (assign) NSWindow *parentWindow;"
+        },
+        {
+          "old": "- (void)setParentWindow:(NSWindow *)window;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSGraphicsContext *)graphicsContext;",
+          "new": "@property (readonly, strong) NSGraphicsContext *graphicsContext;"
+        },
+        {
+          "old": "- (void)setColorSpace:(NSColorSpace *)colorSpace NS_AVAILABLE_MAC(10_6);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSColorSpace *)colorSpace NS_AVAILABLE_MAC(10_6);",
+          "new": "@property (strong) NSColorSpace *colorSpace NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "+ (NSInteger)windowNumberAtPoint:(NSPoint)point belowWindowWithWindowNumber:(NSInteger)windowNumber NS_AVAILABLE_MAC(10_6);",
+          "new": "+ (NSInteger)windowNumberAtPoint:(NSPoint)point belowWindowWithWindowNumber:(NSInteger)windowNumber NS_AVAILABLE_MAC(10_6);\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12; librecaulk-objc.a's window-tabbing group provides them on 10.9, which has no window tabs. */\n+ (BOOL)allowsAutomaticWindowTabbing __RECAULK_OBJC_GATE_window_tabbing;\n+ (void)setAllowsAutomaticWindowTabbing:(BOOL)allowsAutomaticWindowTabbing __RECAULK_OBJC_GATE_window_tabbing;"
+        },
+        {
+          "old": "- (NSWindowOcclusionState)occlusionState NS_AVAILABLE_MAC(10_9);",
+          "new": "@property (readonly) NSWindowOcclusionState occlusionState NS_AVAILABLE_MAC(10_9);"
+        },
+        {
+          "old": "- (void)setInitialFirstResponder:(NSView *)view;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSView *)initialFirstResponder;",
+          "new": "@property (assign) NSView *initialFirstResponder;"
+        },
+        {
+          "old": "- (NSSelectionDirection)keyViewSelectionDirection;",
+          "new": "@property (readonly) NSSelectionDirection keyViewSelectionDirection;"
+        },
+        {
+          "old": "- (void)setDefaultButtonCell:(NSButtonCell *)defButt;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSButtonCell *)defaultButtonCell;",
+          "new": "@property (strong) NSButtonCell *defaultButtonCell;"
+        },
+        {
+          "old": "- (void)setAutorecalculatesKeyViewLoop:(BOOL)flag;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)autorecalculatesKeyViewLoop;",
+          "new": "@property BOOL autorecalculatesKeyViewLoop;"
+        },
+        {
+          "old": "- (void)setToolbar:(NSToolbar*)toolbar;",
+          "new": "\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 11.0; librecaulk-objc.a's window-toolbar-style group provides it on 10.9, whose toolbar is always expanded. */\n- (NSWindowToolbarStyle)toolbarStyle __RECAULK_OBJC_GATE_window_toolbar_style;\n- (void)setToolbarStyle:(NSWindowToolbarStyle)toolbarStyle __RECAULK_OBJC_GATE_window_toolbar_style;"
         },
         {
           "old": "- (NSToolbar *)toolbar;",

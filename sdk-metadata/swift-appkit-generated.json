@@ -3,10 +3,12 @@
   "generated": [
     "appkit-application-v2",
     "appkit-application-v4",
+    "appkit-application-v6",
     "appkit-button-v1",
     "appkit-color-v2",
     "appkit-color-v3",
     "appkit-color-v4",
+    "appkit-color-v6",
     "appkit-colorspace-v1",
     "appkit-control-v3",
     "appkit-control-v4",
@@ -44,6 +46,7 @@
     "appkit-view-v5",
     "appkit-viewcontroller-v3",
     "appkit-viewcontroller-v4",
+    "appkit-window-v10",
     "appkit-window-v5",
     "appkit-window-v6",
     "appkit-window-v8"

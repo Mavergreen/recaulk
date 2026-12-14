@@ -24,7 +24,7 @@ trap 'rm -rf "$d"' EXIT
 audit() {
   python3 -I build/objc-provider-gate.py --audit --sdk "$SDK" --providers src/objc/providers.json \
     --profiles sdk-metadata/profiles.json --overriding "${OVR:-sdk-metadata/objc-declared-for-overriding.txt}" \
-    --implemented "${IMP:-$IMPL}" --standins build/standins.txt "$@"
+    --implemented "${IMP:-$IMPL}" --standins build/standins.txt build/objc-dylib-aliases.txt "$@"
 }
 
 echo "== source_matches_built"
@@ -200,7 +200,7 @@ for name, c in cases.items():
                         '--profiles', 'sdk-metadata/profiles.json',
                         '--overriding', 'sdk-metadata/objc-declared-for-overriding.txt',
                         '--implemented', 'sdk-metadata/objc-implemented-by-10.9.txt',
-                        '--standins', 'build/standins.txt', '--ids', name + '-v1', 'appkit-accessibility-v4',
+                        '--standins', 'build/standins.txt', 'build/objc-dylib-aliases.txt', '--ids', name + '-v1', 'appkit-accessibility-v4',
                         'appkit-control-v4'],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
     got = sorted(' '.join(l.split()[:3]) for l in p.stdout.splitlines() if l.endswith(' ' + name + '-v1'))
@@ -239,7 +239,7 @@ echo "== marked"
 python3 -I build/objc-provider-gate.py --marked --sdk "$SDK" --providers src/objc/providers.json \
   --recipes sdk-metadata/recipes.json --profiles sdk-metadata/profiles.json >"$d/m" 2>&1 \
   || bad "marked: $(head -4 "$d/m")"
-grep -q '^NSColor + secondaryLabelColor ' "$d/m" || bad "marked: no NSColor + secondaryLabelColor"
+grep -q '^NSWindow - tabbingMode ' "$d/m" || bad "marked: no NSWindow - tabbingMode"
 if grep -q '^NSColor + labelColor ' "$d/m"; then bad "marked: lists the provided labelColor"; fi
 
 echo "== lists_disjoint"

@@ -68,7 +68,8 @@ int main(void) {
 	return (int)[c lineBreakMode];
 }
 #elif defined(CASE_unguarded)
-int main(void) { return [NSColor secondaryLabelColor] != nil; }
+/* platform: -[NSWindow tabbingMode] (10.12), availability-marked and provided by no group */
+int main(void) { return (int)[[[NSWindow alloc] init] tabbingMode]; }
 #else
 /* platform: the color group: no_macro_call (no macro), macro_no_archive, macro_archive, per_group, modules, lto, objcxx, swift_macro */
 int main(void) {

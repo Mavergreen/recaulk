@@ -98,8 +98,8 @@ if compiling; then
 
   echo "== unguarded_availability"
   if cc -x objective-c -c -Werror=unguarded-availability -DCASE_unguarded "$SRC" -o "$d/ug.o" 2>"$d/e"; then
-    bad "unguarded_availability: an unguarded secondaryLabelColor compiled"
-  else grep -q "secondaryLabelColor.*Wunguarded-availability" "$d/e" || { bad "unguarded_availability: failed for another reason"; head -6 "$d/e"; }; fi
+    bad "unguarded_availability: an unguarded tabbingMode compiled"
+  else grep -q "tabbingMode.*Wunguarded-availability" "$d/e" || { bad "unguarded_availability: failed for another reason"; head -6 "$d/e"; }; fi
 
   # spec: README.md "Objective-C methods" -- swift's AppKit asks: a send of each new provided member is gated in its
   #       own group, and opting that group in compiles it; an override needs no opt-in, its super send included
