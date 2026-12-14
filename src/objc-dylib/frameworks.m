@@ -100,6 +100,12 @@ EXPORT void nw_path_monitor_cancel(void *m) {
     if (!p || p->cancelled) return;
     p->cancelled = YES;
     if (p->cancelHandler && p->queue) dispatch_async(p->queue, p->cancelHandler);
+    /* the handlers go now, not at the monitor's dealloc: one that captures the monitor would otherwise keep it, and
+     * itself, forever (dispatch_async holds its own copy of the cancel handler until it has run) */
+    [p->cancelHandler release];
+    p->cancelHandler = nil;
+    [p->updateHandler release];
+    p->updateHandler = nil;
 }
 /* spec: MacOSX11.3.sdk Network/path.h -- a path is never handed out, so these answer for none: not expensive, not
  * constrained; Network/nw_object.h's retain and release, for a caller managing the monitor by hand */
