@@ -1,6 +1,9 @@
 /* mmap with a free address hint and no MAP_FIXED returns the hint; everything else is as the system's mmap.
  *   mmap_hint fixed     every case below, through whichever mmap the program was linked to
  *   mmap_hint defect    only the hit count, which 10.9's own mmap misses: prints "hits N/200" and fails if all hit
+ *   mmap_hint nodl      built with -DRECAULK_COUNT_DL: the hint path, MAP_JIT and a failing call make no dlopen or
+ *                       dlsym, which take dyld's lock (an allocator holding its own lock in mmap would deadlock
+ *                       against a thread in dlopen); this program's own dlopen and dlsym count them
  * Each mapping is small, so nothing large is ever mapped; the hints lie in the first free hole of the address space,
  * where 10.9 ignores them, and the other cases at 5 TB and up. */
 #include <dlfcn.h>
@@ -15,12 +18,22 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#ifndef MAP_JIT
+#define MAP_JIT 0x0800 /* 10.14 */
+#endif
 #define TB (1ULL << 40)
 #define GB (1ULL << 30)
 #define N 200
 #define PAGE 4096UL
 
 static int failures;
+
+#ifdef RECAULK_COUNT_DL
+/* platform: a static link binds librecaulk.a's references to this program's own definitions */
+static int dl_calls;
+void *dlopen(const char *path, int mode) { (void)path; (void)mode; dl_calls++; return NULL; }
+void *dlsym(void *handle, const char *name) { (void)handle; (void)name; dl_calls++; return NULL; }
+#endif
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 /* The first free hole of the address space, where 10.9's mmap puts any hint that lies in it: hint-less one-page
@@ -86,7 +99,23 @@ static void same_failure(mmap_fn sys, const char *what, char *hint, size_t len, 
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) { puts("usage: mmap_hint fixed|defect"); return 2; }
+    if (argc != 2) { puts("usage: mmap_hint fixed|defect|nodl"); return 2; }
+#ifdef RECAULK_COUNT_DL
+    if (!strcmp(argv[1], "nodl")) {
+        int n = hits();
+        void *j = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+        void *j2 = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+        CHECK(j != MAP_FAILED && j2 != MAP_FAILED);
+        if (j != MAP_FAILED) munmap(j, PAGE);
+        if (j2 != MAP_FAILED) munmap(j2, PAGE);
+        CHECK(mmap(NULL, 0, PROT_READ, MAP_PRIVATE | MAP_ANON, -1, 0) == MAP_FAILED && errno == EINVAL);
+        printf("hits %d/%d, %d dlopen or dlsym calls\n", n, N, dl_calls);
+        CHECK(n == N);
+        CHECK(dl_calls == 0);
+        if (!failures) puts("ok");
+        return failures != 0;
+    }
+#endif
     int n = hits();
     printf("hits %d/%d\n", n, N);
     if (!strcmp(argv[1], "defect")) {
@@ -124,6 +153,27 @@ int main(int argc, char **argv) {
     char *f = mmap(fx, PAGE, PROT_READ, MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1, 0);
     CHECK(f == fx);
     if (f != MAP_FAILED) munmap(f, PAGE);
+
+    /* MAP_JIT is dropped where the kernel predates 10.14's, as libRecaulkSystem.dylib's mmap drops it: 10.9's
+       (xnu-2422 vm_map_enter, map->jit_entry_exists) allows one MAP_JIT region per process and refuses the next */
+    char *jit[3];
+    for (int i = 0; i < 3; i++) {
+        jit[i] = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+        CHECK(jit[i] != MAP_FAILED);
+        if (jit[i] != MAP_FAILED) jit[i][0] = 1;
+    }
+    for (int i = 0; i < 3; i++) if (jit[i] != MAP_FAILED) munmap(jit[i], PAGE);
+
+    /* a call that succeeds leaves errno alone, the hint path's included */
+    errno = 1234;
+    char *eh = (char *)(uintptr_t)(5 * TB + 12 * GB);
+    char *ep = mmap(eh, PAGE, PROT_READ, MAP_PRIVATE | MAP_ANON, -1, 0);
+    CHECK(ep == eh && errno == 1234);
+    if (ep != MAP_FAILED) munmap(ep, PAGE);
+    errno = 1234;
+    ep = mmap(NULL, PAGE, PROT_READ, MAP_PRIVATE | MAP_ANON, -1, 0);
+    CHECK(ep != MAP_FAILED && errno == 1234);
+    if (ep != MAP_FAILED) munmap(ep, PAGE);
 
     /* no hint: somewhere */
     char *z = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);

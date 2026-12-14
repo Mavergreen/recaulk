@@ -5,7 +5,8 @@
  * JIT support shim -- custom polyfill (not from macports-legacy-support), from Wowfunhappy's jit.c: strip the
  * MAP_JIT flag (0x0800, added 10.14). Some runtimes (.NET, etc.) use MAP_JIT for JIT code pages; on 10.9 this flag
  * doesn't exist and causes mmap to fail. Then Recaulk's own __recaulk_mmap: a free address hint is honoured, and
- * everything else goes to the system's mmap, its argument checks included.
+ * everything else is the system's mmap, its argument checks included (__recaulk_mmap drops MAP_JIT before 10.14's
+ * kernel too, for a program that links librecaulk.a).
  */
 
 #include <sys/mman.h>

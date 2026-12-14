@@ -56,7 +56,7 @@ recaulk-libm_fma.o ___recaulk_fma_has_hardware.known per-copy caches whether the
 recaulk-os_log_default.o __os_log_default per-copy the disabled-log handle: logging is off, so every copy's os_log calls ignore whichever handle they are given
 recaulk-os_log_default.o __os_log_default_val per-copy what the disabled-log handle above points at
 recaulk-os_system_version.o ___recaulk_os_system_version_read image-local the reader of SystemVersion.plist, a seam a test replaces in the image it tests
-recaulk-mmap_hint.o _system_mmap.found per-copy caches libsystem_kernel's mmap, a system fact
+recaulk-mmap_hint.o _strips_map_jit.known per-copy caches whether the kernel predates MAP_JIT for many mappings (before xnu-4903), a system fact
 recaulk-mmap_hint.o _ignores_first_hole_hint.known per-copy caches whether the kernel ignores a hint in the first free hole (before xnu-3248), a system fact
 recaulk-os_version.o _cached_major per-copy caches the OS version, a system fact
 recaulk-os_version.o _cached_minor per-copy caches the OS version, a system fact
