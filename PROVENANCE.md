@@ -84,7 +84,8 @@ that replaces a 10.9 symbol stays an override:
   `backfills/security.c`. Its helper `getStringForResultType` and the `SecKeyCreateSignature` stub
   are gone (see Behaviour fixes).
 - `jit.c`: `mmap` goes to `overrides/mmap_jit.c`; `pthread_jit_write_protect_np` stays as
-  `backfills/jit.c`.
+  `backfills/jit.c`. Since 2026-12-13 that `mmap` calls Recaulk's `__recaulk_mmap` (see mmap's address hint)
+  where it called the bare `__mmap` system call stub, which skipped libsystem_kernel's argument checks.
 
 Split so that a call between two back-fills crosses objects and so reaches the forwarding layer's
 trampoline (see Forwarding layer):
@@ -569,6 +570,29 @@ The legacy `_pselect` symbol does not hold `nfds` to `FD_SETSIZE` on 10.9 (MEASU
 `librecaulk.a` has no constructor (`tests/rule-backfills-add-only.sh`), so a program linking it registers
 its main thread's kqueue at that thread's first wait, as any thread does; `libRecaulkSystem.dylib`'s
 override constructor registers it as the dylib loads.
+
+## mmap's address hint
+
+REPORTED 2026-12-13 by jdk-25: hotspot's ZGC reserves its heap with hinted, non-`MAP_FIXED` `mmap`s and gives up
+after 8,192 misses, so about one JVM start in 100-600 failed; 3,000 of 3,000 4 TB hints missed in a plain C
+program, and ending the hole below the hint with a 4 KB mapping made the hint hit.
+
+READ: xnu-2422.115.4 (10.9) `osfmk/vm/vm_map.c` `vm_map_enter`, the `VM_FLAGS_ANYWHERE` path `bsd/kern/kern_mman.c`
+takes for a mmap without `MAP_FIXED` (after rounding the hint up to a page): when the hint is below the entry
+after `map->first_free`, it sets `start = first_free->vme_end`, the lowest free address, and never looks at the
+hint again; only a hint at or past that entry is looked up. xnu-2782.1.97 (10.10) has the same code; xnu-3248.20.55
+(10.11) searches its hole list from the hint. Read from the tags on github.com/apple-oss-distributions/xnu.
+
+MEASURED 2026-12-13 on this 10.9.5 Mac: 0 of 200 hints in the first free hole hit, in a program on 10.9's
+`mmap` and in programs on the unfixed `librecaulk.a` and `libRecaulkSystem.dylib`; 200 of 200 with the fix
+(`tests/mmap-hint-test.sh`, which fills the small holes between images first so the hints lie in the first one).
+
+`src/backfills/mmap_hint.c` is our own. On a kernel before xnu-3248 it reserves the hint's pages with
+`mach_vm_allocate(VM_FLAGS_FIXED)`, an atomic is-it-free test that also keeps other threads out, then maps over the
+reservation with the system's `mmap` and `MAP_FIXED` (`kern_mman.c`: `VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE`, whose
+failure restores what it replaced). A taken range or a failing call falls back to the system's `mmap` with the
+original arguments, so result and errno are the system's. In `librecaulk.a` it is weak and hidden
+(`build/image-local-shadows.txt`); `libRecaulkSystem.dylib` exports it through `src/overrides/mmap_jit.c`.
 
 ## fma, fmal and truncl
 

@@ -46,6 +46,7 @@ tests/libm-fixes-test.sh
 tests/load.sh
 tests/macports-own.sh
 tests/mman-anonymous-test.sh
+tests/mmap-hint-test.sh
 tests/objc-accessibility-providers.sh
 tests/objc-class-providers.sh
 tests/objc-control-line-break.sh

@@ -15,9 +15,10 @@ trap 'rm -rf "$d"' EXIT
 #       $-variants of one function.
 # spec: README.md "Closing a socket" -- close, dup2 and kevent are reached by link order alone: a macro named
 #       close would rename C++'s stream.close(), a macro named kevent would rename struct kevent, and the SDK's
-#       own declaration of close carries an asm label of its own.
+#       own declaration of close carries an asm label of its own. So does its mmap (__DARWIN_ALIAS), which a second
+#       label would conflict with (src/backfills/mmap_hint.c).
 grep -v '^#' build/image-local-shadows.txt | awk 'NF { print $2 }' | grep -v '^__Z' | sed 's/^_//; s/\$.*//' \
-  | grep -vx -e close -e dup2 -e kevent | LC_ALL=C sort -u > "$d/fixed"
+  | grep -vx -e close -e dup2 -e kevent -e mmap | LC_ALL=C sort -u > "$d/fixed"
 [ -s "$d/fixed" ] || bad "build/image-local-shadows.txt lists no C function"
 header_of() {
   case "$1" in
