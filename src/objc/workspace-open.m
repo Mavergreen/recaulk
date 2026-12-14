@@ -20,10 +20,13 @@
 #import "workspace-private.h"
 #import <objc/runtime.h>
 #include <mach/machine.h>
+#include <stdlib.h>
 #include "providers-generated.h"
 #include "pin-self.h"
 
-@interface RecaulkWorkspaceOpenConfiguration : NSObject <NSCopying> {
+/* platform: copyWithZone: without a declared <NSCopying> -- adopting the protocol emits its metadata under
+ * compiler-named symbols whose linkage differs between 10.9's clang and the release compiler; -copy works either way */
+@interface RecaulkWorkspaceOpenConfiguration : NSObject {
 @public
     BOOL promptsUserIfNeeded, addsToRecentItems, activates, hides, hidesOthers, forPrinting,
         createsNewApplicationInstance, allowsRunningApplicationSubstitution, requiresUniversalLinks;
@@ -118,9 +121,29 @@ static NSDictionary *launch_configuration(RecaulkWorkspaceOpenConfiguration *c) 
         [d setObject:[NSNumber numberWithInt:c->architecture] forKey:NSWorkspaceLaunchConfigurationArchitecture];
     return d;
 }
+/* platform: a plain function and context, not a capturing block -- a block's descriptor is a compiler-named symbol whose
+ * linkage differs between 10.9's clang and the release compiler (tests/plain-build-parity.sh) */
+struct completion {
+    void (^handler)(NSRunningApplication *, NSError *);
+    NSRunningApplication *app;
+    NSError *error;
+};
+static void run_completion(void *context) {
+    struct completion *k = context;
+    k->handler(k->app, k->error);
+    [k->handler release];
+    [k->app release];
+    [k->error release];
+    free(k);
+}
 static void complete(void (^handler)(NSRunningApplication *, NSError *), NSRunningApplication *app, NSError *error) {
     if (!handler) return;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ handler(app, error); });
+    struct completion *k = malloc(sizeof *k);
+    if (!k) return;
+    k->handler = [handler copy];
+    k->app = [app retain];
+    k->error = [error retain];
+    dispatch_async_f(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), k, run_completion);
 }
 
 void __recaulk_objc_workspace_open_application(NSWorkspace *self, SEL _cmd, NSURL *url, id configuration,
