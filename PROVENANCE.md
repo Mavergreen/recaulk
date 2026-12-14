@@ -690,3 +690,30 @@ headers' comments: the status item's deprecated setters "simply forward their ca
 on 10.9 the item is its own button (a separate stand-in would be a class made at run time, which Drydock's analyzer
 refuses as runtime-class-creation); the window walk "by default" uses `-[NSApp windows]`; and a touch from a
 trackpad is "indirect", the only kind 10.9 has.
+
+## Names and values for libRecaulkObjC.dylib and its groups, for JavaFX
+
+The recipes `appkit-application-v5`, `appkit-window-v9`, `appkit-color-v5`, `appkit-workspace-v1` and
+`quartzcore-opengllayer-v1`, and the symbols `src/objc-dylib/` exports, copy each name, type and value from the same
+11.3 SDK, the later SDK on hand. The values no header gives are Recaulk's choices, cited here:
+
+| Name | Value | Source |
+|---|---|---|
+| `effectiveAppearance` | 10.14; `NSAppearanceNameAqua`'s appearance | `NSApplication.h`; 10.9 draws Aqua only |
+| `NSWindowTitleVisibility`, `titleVisibility` | `NSInteger`; Visible 0, Hidden 1; 10.10 | `NSWindow.h` |
+| `NSWindowToolbarStyle`, `toolbarStyle` | `NSInteger`; Automatic 0 to UnifiedCompact 4; 11.0; reads Expanded (1) | `NSWindow.h` |
+| `performWindowDragWithEvent:`, `allowsAutomaticWindowTabbing` | 10.11, 10.12 | `NSWindow.h` |
+| `accessibilityDisplayShouldReduceTransparency` | 10.10; NO | `NSAccessibility.h` (declared on `NSWorkspace`) |
+| `NSWorkspaceOpenConfiguration` and its opens | 10.15; the properties and their defaults as the header's comments give them | `NSWorkspace.h` |
+| `colorspace`, `setColorspace:` | `CGColorSpaceRef`, on `CAOpenGLLayer` | `QuartzCore.framework/Headers/CAOpenGLLayer.h` |
+| `secondaryLabelColor`, `tertiaryLabelColor`, `quaternaryLabelColor`, `placeholderTextColor` | `controlTextColor` at alpha 0.5, 0.25, 0.1, 0.25 | Recaulk's: 10.10's dimmed text, which no header values |
+| `systemBlueColor` and the 10.10 system colors | sRGB of 255: Blue 0 122 255, Brown 162 132 94, Gray 142 142 147, Green 40 205 65, Orange 255 149 0, Pink 255 45 85, Purple 175 82 222, Red 255 59 48, Yellow 255 204 0 | Apple's Human Interface Guidelines, macOS "Color", the light appearance |
+| `systemTealColor` (10.12), `systemIndigoColor` (10.15) | 89 173 196; 88 86 214 | the same |
+| `findHighlightColor` (10.13) | `yellowColor` | Recaulk's: 10.9's find highlight is yellow |
+| the 10.14 content colors | `textColor`, `secondarySelectedControlColor`, `alternateSelectedControlColor`, `gridColor`, `controlAlternatingRowBackgroundColors`, `colorForControlTint:` | Recaulk's: 10.9's nearest named colors |
+| `CGColorCreateCopyByMatchingToColorSpace` | 10.11; NULL for a NULL argument or a pattern space | `CoreGraphics.framework/Headers/CGColor.h` |
+| `NSPasteboardTypeURL`, `NSPasteboardTypeFileURL` | `public.url`, `public.file-url` | `NSPasteboard.h`: "Equivalent to kUTTypeURL", `kUTTypeFileURL` |
+| `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification` | its own name | `NSAccessibility.h` |
+| `MTLCreateSystemDefaultDevice`, `MTLCopyAllDevices` | nil; an empty array, both returned retained | `Metal.framework/Headers/MTLDevice.h` |
+| `nw_path_monitor_*`, `nw_path_is_expensive`, `nw_path_is_constrained` | a monitor that never reports; false | `Network.framework/Headers/path_monitor.h`, `path.h` |
+| `matrix_identity_float4x4` | four 16-byte columns of the identity | `simd/matrix.h` |

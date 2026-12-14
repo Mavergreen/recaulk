@@ -9,6 +9,7 @@ Recaulk supplies them:
 - `libRecaulkSystem.dylib` for binaries
 - `librecaulk-cxxabi-exports.a` for one consumer only, libcxx22's `libc++abi.1.dylib` (see C++ exceptions)
 - `librecaulk-objc.a` for Objective-C methods 10.9's frameworks lack (see Objective-C methods)
+- `libRecaulkObjC.dylib` for binaries that need those methods, or framework classes and symbols 10.9 lacks
 - `librecaulk-dlsym.a`, opt-in, so that `dlsym` finds `librecaulk.a`'s back-fills, with
   `-Wl,-u,___recaulk_dlsym_<group>` for each group wanted
 
@@ -237,7 +238,7 @@ cc myprogram.m /usr/local/mavergreen/recaulk/lib/librecaulk-objc.a \
    -Wl,-u,___recaulk_objc_activate_foundation -framework Foundation
 ```
 
-Ten groups each have a root of their own, three of class methods and seven of instance methods:
+Twenty-three groups each have a root of their own, nine of class methods and fourteen of instance methods:
 
 - `___recaulk_objc_activate_timer` (Foundation): `NSTimer`'s `scheduledTimerWithTimeInterval:repeats:block:` and
   `timerWithTimeInterval:repeats:block:` (10.12), as 10.9's `CFRunLoopTimerCreateWithHandler` timers, which are
@@ -280,8 +281,66 @@ Ten groups each have a root of their own, three of class methods and seven of in
   panels out); the block may set `*stop`, and may open or close windows, as the walk is over a copy.
 - `___recaulk_objc_activate_touch` (AppKit): `-[NSTouch type]` (10.12.2), always `NSTouchTypeIndirect`: every 10.9
   touch is a trackpad's.
+- `___recaulk_objc_activate_appearance` (AppKit): `-[NSApplication effectiveAppearance]` (10.14), always 10.9's
+  `NSAppearanceNameAqua` appearance, the only one 10.9 draws.
+- `___recaulk_objc_activate_reduce_transparency` (AppKit):
+  `-[NSWorkspace accessibilityDisplayShouldReduceTransparency]` (10.10), NO: 10.9 has no such setting.
+- `___recaulk_objc_activate_window_title` (AppKit): `NSWindow`'s `titleVisibility` (10.10), always
+  `NSWindowTitleVisible`; its setter changes nothing, as 10.9 always draws the title.
+- `___recaulk_objc_activate_window_toolbar_style` (AppKit): `NSWindow`'s `toolbarStyle` (11.0), always
+  `NSWindowToolbarStyleExpanded`, 10.9's only toolbar; its setter changes nothing.
+- `___recaulk_objc_activate_window_drag` (AppKit): `-[NSWindow performWindowDragWithEvent:]` (10.11). With the left
+  button down it moves the window by the mouse's travel until the button comes up, tracking events as 10.9's own
+  title bar does; with no event or no button down it returns at once.
+- `___recaulk_objc_activate_window_tabbing` (AppKit, class methods): `+[NSWindow allowsAutomaticWindowTabbing]`
+  (10.12), NO, and its setter, which changes nothing: 10.9 has no window tabs.
+- `___recaulk_objc_activate_opengl_layer` (QuartzCore): `CAOpenGLLayer`'s `colorspace` and `setColorspace:`
+  (10.12 in the SDK), the space kept retained in an associated object. 10.9 draws the layer unmatched, so the value
+  is only stored and read back. The group is on `CAOpenGLLayer`, not `CALayer`, as Apple declares it.
+- `___recaulk_objc_activate_color_system`, `_color_teal`, `_color_find`, `_color_content` and `_color_indigo`
+  (AppKit, class methods): `NSColor`'s semantic and system colors of 10.10, 10.12, 10.13, 10.14 and 10.15. The label
+  colors and `placeholderTextColor` are `controlTextColor` at alpha 0.5, 0.25, 0.1 and 0.25; the system colors are
+  the sRGB values of Apple's Human Interface Guidelines (`systemBlueColor` 0, 122, 255 of 255, and so on, listed in
+  `PROVENANCE.md`); `findHighlightColor` is `yellowColor`; the content colors are 10.9's nearest (`separatorColor`
+  is `gridColor`, `controlAccentColor` the current control tint's color).
+- `___recaulk_objc_activate_workspace_open` (AppKit): `NSWorkspace`'s `openApplicationAtURL:`, `openURL:` and
+  `openURLs:withApplicationAtURL:` with `configuration:completionHandler:` (10.15), over 10.9's
+  `launchApplicationAtURL:options:configuration:error:`. The configuration is `libRecaulkObjC.dylib`'s
+  `NSWorkspaceOpenConfiguration` (below), whose properties become 10.9's launch options and dictionary; the handler
+  runs once, on a global queue, with the application or the error.
 
 A group is added whole or not at all: if its class already has any of its methods, none of them is added.
+
+#### libRecaulkObjC.dylib
+
+`lib/libRecaulkObjC.dylib` is `librecaulk-objc.a` for binaries: it links every group's root, so each group is added
+as the dylib loads, pinned as the archive's are, and only where the class lacks it. It also exports what 10.9's
+frameworks lack outright, for a binary built against a later SDK:
+
+- stand-in classes under Apple's names: `CAMetalLayer` (a bare `CALayer`), `MTLTextureDescriptor`,
+  `MTLDepthStencilDescriptor`, `MTLRenderPassDescriptor`, `MTLRenderPipelineDescriptor` and `MTLSamplerDescriptor`
+  (bare `NSObject`s) and `NSWorkspaceOpenConfiguration`, with 10.15's properties and defaults. Each is exported as an
+  alias of a class named `Recaulk...`, so no class of Apple's name is ever registered and newer macOS keeps its own.
+  `NSAccessibilityElement` is exported the same way, as an empty subclass of the stand-in dylib's shim (below),
+  which itself keeps only its own name;
+- `CGColorCreateCopyByMatchingToColorSpace` (10.11), a real conversion through `NSColor`, NULL for a NULL argument or
+  a pattern space, as Apple's is;
+- `NSPasteboardTypeURL` (`public.url`), `NSPasteboardTypeFileURL` (`public.file-url`) and
+  `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification`, which 10.9 never posts;
+- `MTLCreateSystemDefaultDevice`, nil, and `MTLCopyAllDevices`, empty: 10.9 has no Metal, so a program falls back;
+- `nw_path_monitor_create` and the rest of a path monitor that never reports a path, cancels once and is safe to
+  release, and `nw_path_is_expensive` and `nw_path_is_constrained`, false;
+- `matrix_identity_float4x4`.
+
+It re-exports `libRecaulkSystem.dylib` and the stand-in `libRecaulkAppKit.dylib`, so one dylib gives a binary
+`objc_alloc_init`, the `objc_opt_` sends, `__availability_version_check` and `___chkstk_darwin` too. Its install name
+is `@rpath/libRecaulkObjC.dylib`, and it finds the stand-in dylib at `@loader_path/stand-in`. Given a binary, point its
+binds there with Drydock, for example:
+
+```
+dylib  replace  /System/Library/Frameworks/Network.framework/Versions/A/Network  @rpath/libRecaulkObjC.dylib
+import  redirect  _OBJC_CLASS_$_CAMetalLayer  /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore  @rpath/libRecaulkObjC.dylib
+```
 
 #### Declarations that fail to compile until you opt in
 
@@ -1441,7 +1500,7 @@ Run GNU make: on 10.9 that is `/usr/bin/make`. Another make first on your `PATH`
 Makefile, and the build stops saying so.
 
 `make` writes `out/lib` (`librecaulk.a`, `librecaulk-objc.a`, `librecaulk-cxxabi-exports.a`, `librecaulk-dlsym.a`,
-`libRecaulkSystem.dylib` and the stand-in `libRecaulkAppKit.dylib`), `out/include/recaulk`, `out/share` and
+`libRecaulkSystem.dylib`, `libRecaulkObjC.dylib` and the stand-in `libRecaulkAppKit.dylib`), `out/include/recaulk`, `out/share` and
 `out/bin/recaulk-config`, laid out as the installed tree is, and its
 intermediate files in `obj/`. It writes nothing outside the clone. It marks each with a `.recaulk-tree` file, and
 refuses an `OUT` or `WORK` that holds the clone, that is not empty and lacks the mark, or that is a file, and an

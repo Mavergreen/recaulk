@@ -1,0 +1,1 @@
+librecaulk-objc.a now provides appearance, window title, toolbar, drag and tabbing, layer colorspace, workspace open and newer NSColor methods on 10.9.
