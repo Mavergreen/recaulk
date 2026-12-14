@@ -6,6 +6,7 @@
 #import "workspace-private.h"
 #import <objc/runtime.h>
 #include "providers-generated.h"
+#include "pin-self.h"
 
 void __recaulk_objc_view_set_accessibility_label(NSView *self, SEL _cmd, NSString *label) {
     (void)_cmd;
@@ -81,4 +82,8 @@ __attribute__((noinline)) void __recaulk_objc_activate_view_accessibility(void) 
     __asm__ volatile("" ::: "memory");
 }
 
-__attribute__((constructor)) static void activateAtLoad(void) { __recaulk_objc_activate_view_accessibility(); }
+/* spec: pin-self.h -- the image stays loaded, so the IMPs the root added never dangle */
+__attribute__((constructor)) static void activateAtLoad(void) {
+    __recaulk_objc_activate_view_accessibility();
+    __recaulk_objc_pin_self();
+}

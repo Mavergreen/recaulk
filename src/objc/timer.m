@@ -6,6 +6,7 @@
 #import "foundation-private.h"
 #import <objc/runtime.h>
 #include "providers-generated.h"
+#include "pin-self.h"
 
 static NSTimer *timer(NSTimeInterval interval, BOOL repeats, void (^block)(NSTimer *timer)) {
     /* NSTimer.h: an interval of 0 or less is taken as 0.0001 s */
@@ -42,4 +43,8 @@ __attribute__((noinline)) void __recaulk_objc_activate_timer(void) {
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");
 }
-__attribute__((constructor)) static void activateAtLoad(void) { __recaulk_objc_activate_timer(); }
+/* spec: pin-self.h -- the image stays loaded, so the IMPs the root added never dangle */
+__attribute__((constructor)) static void activateAtLoad(void) {
+    __recaulk_objc_activate_timer();
+    __recaulk_objc_pin_self();
+}

@@ -6,6 +6,7 @@
 #import "workspace-private.h"
 #import <objc/runtime.h>
 #include "providers-generated.h"
+#include "pin-self.h"
 void __recaulk_objc_viewcontroller_did_load(NSViewController *self, SEL _cmd) {
     (void)self;
     (void)_cmd;
@@ -64,4 +65,8 @@ __attribute__((noinline)) void __recaulk_objc_activate_viewcontroller(void) {
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");
 }
-__attribute__((constructor)) static void activateAtLoad(void) { __recaulk_objc_activate_viewcontroller(); }
+/* spec: pin-self.h -- the image stays loaded, so the IMPs the root added never dangle */
+__attribute__((constructor)) static void activateAtLoad(void) {
+    __recaulk_objc_activate_viewcontroller();
+    __recaulk_objc_pin_self();
+}

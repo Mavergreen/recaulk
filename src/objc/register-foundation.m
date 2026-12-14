@@ -3,6 +3,7 @@
 #import "foundation-private.h"
 #import "register-common.h"
 #include "providers-generated.h"
+#include "pin-self.h"
 void __recaulk_objc_activate_foundation(void) {
     Class locale=objc_getClass(RECAULK_LOCALE_LANGUAGE_CODE_CLASS);
     __recaulk_objc_add_method(locale,sel_registerName(RECAULK_LOCALE_LANGUAGE_CODE_SELECTOR),(IMP)__recaulk_objc_locale_language_code,RECAULK_LOCALE_LANGUAGE_CODE_ENCODING);
@@ -11,4 +12,8 @@ void __recaulk_objc_activate_foundation(void) {
     __recaulk_objc_add_method(string,sel_registerName(RECAULK_STRING_CONTAINS_SELECTOR),(IMP)__recaulk_objc_string_contains_string,RECAULK_STRING_CONTAINS_ENCODING);
     __recaulk_objc_add_method(string,sel_registerName(RECAULK_STRING_CONTAINS_CI_SELECTOR),(IMP)__recaulk_objc_string_localized_case_insensitive_contains_string,RECAULK_STRING_CONTAINS_CI_ENCODING);
 }
-__attribute__((constructor)) static void activateAtLoad(void) { __recaulk_objc_activate_foundation(); }
+/* spec: pin-self.h -- the image stays loaded, so the IMPs the root added never dangle */
+__attribute__((constructor)) static void activateAtLoad(void) {
+    __recaulk_objc_activate_foundation();
+    __recaulk_objc_pin_self();
+}

@@ -5,6 +5,7 @@
 #import "workspace-private.h"
 #import <objc/runtime.h>
 #include "providers-generated.h"
+#include "pin-self.h"
 
 NSGraphicsContext *__recaulk_objc_graphics_context_with_cgcontext(Class self, SEL _cmd, CGContextRef port, BOOL flipped) {
     (void)self;
@@ -23,4 +24,8 @@ __attribute__((noinline)) void __recaulk_objc_activate_graphics_context(void) {
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");
 }
-__attribute__((constructor)) static void activateAtLoad(void) { __recaulk_objc_activate_graphics_context(); }
+/* spec: pin-self.h -- the image stays loaded, so the IMPs the root added never dangle */
+__attribute__((constructor)) static void activateAtLoad(void) {
+    __recaulk_objc_activate_graphics_context();
+    __recaulk_objc_pin_self();
+}

@@ -272,6 +272,17 @@ now declares both functions, which `librecaulk.a` defines, and makes `OS_LOG_DEF
 block's code and its state's deallocator are that copy's, so a `dlclose` of a module that made a block no longer
 leaves a later release of the block calling unmapped code (`tests/share-pin-test.sh`).
 
+`src/objc/pin-self.m` and each group's constructor in `src/objc/`: behaviour fix (spec: README.md "Loadable modules
+and plugins"). MEASURED 2026-12-13 on this 10.9.5 Mac: a bundle, a dylib and a dylib linking `librecaulk-objc.a`
+hidden, each with the timer group's root, were unloaded by their `dlclose`, and the host's next
+`+[NSTimer timerWithTimeInterval:repeats:block:]` crashed (SIGSEGV); a bundle with an Objective-C class of its own and
+no Recaulk unloads too, so 10.9's dyld does not keep Objective-C images. Each group's constructor now pins its image
+(`dlopen` `RTLD_NOLOAD | RTLD_NODELETE`, as `__recaulk_pin_self` does; `librecaulk-objc.a` links without
+`librecaulk.a`, so it carries its own member) after its root runs. The roots themselves are unchanged, so
+Drydock's verifier sees the shape it follows; the pin finds its image from its own address with `dladdr`, since
+Drydock's provider mapping, which follows a constructor's calls, refuses a GOT load of `__dso_handle`
+(`tests/objc-dlclose-test.sh`, `tests/objc-provider-groups.sh`).
+
 ## os_system_version_get_current_version
 
 `src/backfills/os_system_version.c` and `src/include/os/system_version.h` are Recaulk's own. The function

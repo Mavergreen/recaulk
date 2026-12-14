@@ -167,6 +167,12 @@ action), the first loaded module that carries Recaulk stays loaded for the life 
 waited or woken through `__ulock_wait`/`__ulock_wake`, or spawned with a chdir action: it holds the shared state, so
 Recaulk pins it, and a later `dlclose` of it does not unload it.
 
+An image that links `librecaulk-objc.a` and keeps a group's root (see Objective-C methods) stays loaded once it has
+loaded: the group adds methods to classes every image shares (`NSTimer`, `NSColor`, `NSView`), and their code is the
+image's, so 10.9's dyld, which does unmap a bundle or dylib that carries Objective-C on its last `dlclose`, would leave
+them pointing at unmapped memory. Each group's constructor pins its image, whether it is a bundle, a dylib, or a dylib
+that links the archive hidden (`tests/objc-dlclose-test.sh`).
+
 A copy that starts something that runs its own code later pins itself then, as the anchor is pinned, so a later
 `dlclose` of it does not unload it: the first dispatch block it makes (the block's code and its state's deallocator
 are the copy's), the helper thread its first socket close starts, and its first `pselect` (its per-thread kqueue's

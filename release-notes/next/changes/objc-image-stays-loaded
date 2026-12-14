@@ -1,0 +1,1 @@
+A plugin or dylib that uses librecaulk-objc.a's methods now stays loaded after dlclose, so a later call to one of those methods no longer crashes.

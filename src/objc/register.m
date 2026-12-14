@@ -3,6 +3,7 @@
 #import "workspace-private.h"
 #import "register-common.h"
 #include "providers-generated.h"
+#include "pin-self.h"
 __attribute__((noinline)) void __recaulk_objc_register_workspace_class(Class receiver) {
     __recaulk_objc_add_method(receiver,sel_registerName(RECAULK_WORKSPACE_SELECTOR),(IMP)__recaulk_objc_workspace_open_urls,RECAULK_WORKSPACE_ENCODING);
     __recaulk_objc_add_method(receiver,sel_registerName(RECAULK_WORKSPACE_VOICEOVER_SELECTOR),(IMP)__recaulk_objc_workspace_is_voiceover_enabled,
@@ -38,4 +39,8 @@ void __recaulk_objc_activate(void) {
     __recaulk_objc_register_control_class(objc_getClass(RECAULK_CONTROL_SINGLE_LINE_CLASS));
     __recaulk_objc_register_window_class(objc_getClass(RECAULK_WINDOW_TITLEBAR_TRANSPARENT_CLASS));
 }
-__attribute__((constructor)) static void activateAtLoad(void) { __recaulk_objc_activate(); }
+/* spec: pin-self.h -- the image stays loaded, so the IMPs the root added never dangle */
+__attribute__((constructor)) static void activateAtLoad(void) {
+    __recaulk_objc_activate();
+    __recaulk_objc_pin_self();
+}
