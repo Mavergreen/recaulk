@@ -432,6 +432,7 @@ grep -v '^#' "$ROOT/build/standins.txt" | awk 'NF' | while read -r mine _; do
     -I"$ROOT/src/objc" -c "$ROOT/src/standins/$mine.m" -o "$SW/objects/$mine.o"
   echo "src/standins/$mine.m" >> "$SW/source-inputs"
 done
+[ $? -eq 0 ] || exit 1
 # spec: README.md "Stand-in classes" -- an app finds it by @rpath in its own Frameworks. Drydock names each stand-in
 #       method by its implementation's local symbol, so nothing here strips them.
 recaulk_with "$LINK_FLAGS" recaulk_cc -dynamiclib -fobjc-arc \
@@ -468,6 +469,7 @@ cp -R "$first/share/recaulk" "$first/share/sdk-metadata" "$OUT/share/"
     eval "\"\$LIPO\" -create $_li -output \"\$OUT/\$f\""
   fi
 done
+[ $? -eq 0 ] || exit 1
 
 # spec: README.md "How to use" -- bin/recaulk-config prints the flags for the tree it sits in, and share/recaulk/version
 #       is its --version: unknown for every build, whether or not the checkout holds a VERSION (the release writes one
