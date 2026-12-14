@@ -278,8 +278,8 @@ hidden, each with the timer group's root, were unloaded by their `dlclose`, and 
 `+[NSTimer timerWithTimeInterval:repeats:block:]` crashed (SIGSEGV); a bundle with an Objective-C class of its own and
 no Recaulk unloads too, so 10.9's dyld does not keep Objective-C images. Each group's constructor now pins its image
 (`dlopen` `RTLD_NOLOAD | RTLD_NODELETE`, as `__recaulk_pin_self` does; `librecaulk-objc.a` links without
-`librecaulk.a`, so it carries its own member) after its root runs, if a root in the image added a method: each root
-sets a hidden per-image flag after its adds, and the legacy roots' add helper sets it when an add succeeds. A host that
+`librecaulk.a`, so it carries its own member) after its root runs, if a root in the image added a method: each root,
+and the legacy roots' add helper, sets a hidden per-image flag when a `class_addMethod` succeeds. A host that
 already has the methods leaves the image free to unload. The flag, not a lookup: Drydock's analyzer reads a
 `class_getInstanceMethod` before a root as the group's guard and refuses the adds after it (`provider-guard-violation`),
 and refuses `method_getImplementation` (`runtime-imp-lookup`). The pin finds its image from its own address with `dladdr`, since
@@ -681,7 +681,7 @@ that declared each):
 | `NSPasteboardType` | `NSString *`, extensible | `NSPasteboard.h` |
 | `kAudioChannelLayoutTag_WAVE_6_1`, `_WAVE_7_1` | `(188U<<16) \| 7`, `(189U<<16) \| 8` | `CoreAudioTypes.framework/Headers/CoreAudioBaseTypes.h` |
 | `kIOHIDTransport{USB,Bluetooth,I2C,SPI}Value` | `"USB"`, `"Bluetooth"`, `"I2C"`, `"SPI"` | `IOKit.framework/Headers/hid/IOHIDKeys.h` |
-| `NSStatusBarButton`, `-[NSStatusItem button]` | `NSButton` subclass, 10.10 | `NSStatusItem.h` (the class in `NSStatusBarButton.h`) |
+| `-[NSStatusItem button]` | 10.10, an `NSStatusBarButton *` there; declared `NSStatusItem *`, what 10.9 returns | `NSStatusItem.h` |
 | `NSWindowListOptions`, `NSWindowListOrderedFrontToBack`, `enumerateWindowsWithOptions:usingBlock:` | `NSInteger` options, `1 << 0`, 10.12 | `NSApplication.h` |
 | `NSTouchType`, `NSTouchTypeDirect`, `NSTouchTypeIndirect`, `-[NSTouch type]` | `NSInteger`, 0, 1, 10.12.2 | `NSTouch.h` |
 

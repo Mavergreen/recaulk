@@ -27,6 +27,16 @@ flags="-fsyntax-only -Werror -x objective-c -fno-objc-arc -arch x86_64 -mmacosx-
 # shellcheck disable=SC2086
 "$CLANG22" --no-default-config $flags -isysroot "$SDK" -ivfsoverlay "$ov" "$probe" >"$d/$id.with-sdk" 2>&1 \
   || { bad "$id: its probe does not compile through the overlay on the SDK alone"; sed 's/^/    /' "$d/$id.with-sdk" | head -8 >>"$out"; }
+# spec: README.md "SDK declaration metadata" -- a "// reject: DECLARATION" line is code the recipe must refuse (a
+#       declaration narrowed so misuse fails to compile): the probe with DECLARATION appended fails through the overlay
+n=0
+sed -n 's|^// reject: ||p' "$probe" | while IFS= read -r decl; do
+  n=$((n + 1))
+  { cat "$probe"; printf '%s\n' "$decl"; } > "$d/$id.reject$n.m"
+  # shellcheck disable=SC2086
+  "$CLANG22" --no-default-config $flags -isysroot "$SDK" -ivfsoverlay "$ov" "$d/$id.reject$n.m" >"$d/$id.reject$n" 2>&1 \
+    && bad "$id: '$decl' compiles through the overlay, which should refuse it"
+done
 asts=$(sed -n 's|^// ast: ||p' "$probe")
 if [ -z "$asts" ]; then
   # shellcheck disable=SC2086

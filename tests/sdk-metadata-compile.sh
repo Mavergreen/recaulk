@@ -7,7 +7,8 @@
 #       be weak references in the probe's object so a binary using them still loads on 10.9. A "// ast: FILTER
 #       REGEX" line proves what compiling cannot (a getter redeclared as a property, a bridged CF type): clang's
 #       AST dump of FILTER matches REGEX through the overlay and does not on the SDK alone; a probe with such
-#       lines may itself compile without the recipe.
+#       lines may itself compile without the recipe. A "// reject: DECLARATION" line must fail to compile when appended
+#       to the probe, through the overlay: a recipe whose narrowed type refuses a misuse.
 # spec: tests/inputs-cover-build.sh header -- no "# inputs:": it compiles with an installed clang22 at whatever
 #       version is installed, an installed shipyard-cmake and shipyard's cmake modules beside its scripts, none of
 #       which a test's key can name yet (shipyard QUEUE 264), so a pass record would stay CACHED across a change of them

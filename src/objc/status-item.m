@@ -3,7 +3,8 @@
  * setImage:, setTitle:, setTarget:, setAction: and the rest, which later SDKs deprecate as methods that "simply
  * forward their calls onto the button property". So on 10.9 the item is its own button: item.button.toolTip = x is
  * [item setToolTip:x], and so for every message the item answers. A stand-in object would be a class made at run
- * time, which Drydock's analyzer refuses (runtime-class-creation). The body sends no message. The root registers with
+ * time, which Drydock's analyzer refuses (runtime-class-creation). appkit-statusitem-v1 declares the property an
+ * NSStatusItem *, so a message only a button answers fails to compile. The body sends no message. The root registers with
  * the runtime's C API only, in the one shape Drydock's verifier follows (README.md "Objective-C methods"): literal
  * names, every member looked up before any is added. */
 #import "workspace-private.h"
@@ -21,8 +22,8 @@ __attribute__((noinline)) void __recaulk_objc_activate_status_item(void) {
     if (!cls) return;
     SEL button = sel_registerName(RECAULK_STATUS_ITEM_BUTTON_SELECTOR);
     if (class_getInstanceMethod(cls, button)) return;
-    class_addMethod(cls, button, (IMP)__recaulk_objc_status_item_button, RECAULK_STATUS_ITEM_BUTTON_ENCODING);
-    __recaulk_objc_added = 1;
+    if (class_addMethod(cls, button, (IMP)__recaulk_objc_status_item_button, RECAULK_STATUS_ITEM_BUTTON_ENCODING))
+        __recaulk_objc_added = 1;
     /* Not a tail call: Drydock 0.7.0's executor loses the failed-add path of a class_addMethod reached by a jump
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");
