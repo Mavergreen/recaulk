@@ -1,1 +1,1 @@
-Plugins and Python modules carrying Recaulk from this release on report the same mach_continuous_time and continuous clock_gettime clocks as their program, even when loaded after the Mac slept.
+Plugins and Python modules report the same mach_continuous_time and continuous clocks as their program, even when loaded after the Mac slept, when every copy is this release or later.

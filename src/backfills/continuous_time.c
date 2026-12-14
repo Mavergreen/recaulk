@@ -131,7 +131,10 @@ static uint64_t sleep_offset(void) {
     uint64_t seen = __atomic_load_n(&b->offset_plus1, __ATOMIC_ACQUIRE), offset = 0;
     if (seen) return seen - 1;
     switch (measure(&offset)) {
-    case RETRY: return 0;
+    case RETRY:
+        /* this measurement failed for now; another copy may have published since the first look */
+        seen = __atomic_load_n(&b->offset_plus1, __ATOMIC_ACQUIRE);
+        return seen ? seen - 1 : 0;
     case GARBAGE: offset = 0; break;
     default: break;
     }

@@ -5,7 +5,9 @@
  *   share_continuous_time_host agree A B       both copies' mach_continuous_time and its approximate twin agree
  *   share_continuous_time_host monotonic A B   1e5 reads, alternating copies, never step back
  *   share_continuous_time_host clocks A B      each copy's continuous clock_gettime and clock_gettime_nsec_np agree
- *                                              with mach_continuous_time in ns; the other clocks still answer */
+ *                                              with mach_continuous_time in ns; the other clocks still answer
+ *   share_continuous_time_host retry B C       C's measurement fails (share_continuous_time_bundle.c FAIL_TOD) after B,
+ *                                              a day ahead, has published: C reports B's time, not a zero offset */
 #include <dlfcn.h>
 #include <errno.h>
 #include <mach/mach_time.h>
@@ -63,6 +65,19 @@ int main(int argc, char **argv) {
     const char *c = argv[1];
     alarm(30);
     if (mach_timebase_info(&tb) != KERN_SUCCESS || !tb.denom) { puts("FAIL: mach_timebase_info"); return 1; }
+    if (!strcmp(c, "retry")) {
+        struct copy b = load(argv[2]), f = load(argv[3]);
+        void (*set_hook)(uint64_t (*)(void)) = (void (*)(uint64_t (*)(void)))dlsym(dlopen(argv[3], RTLD_LOCAL | RTLD_NOLOAD), "ct_set_hook");
+        if (!set_hook) { puts("FAIL: C lacks ct_set_hook"); return 1; }
+        set_hook(b.mct); /* B measures, a day ahead, while C's own measurement is failing */
+        uint64_t t2 = f.mct();
+        uint64_t t1 = b.mct(), t3 = b.mct();
+        /* B published during C's read, so B's reads after it are no earlier than C's, and a day ahead of a zero offset */
+        CHECK(t2 + SKEW_NS * tb.denom / tb.numer >= t1 && t2 <= t3);
+        CHECK(t1 - mach_absolute_time() > 80000ULL * 1000000000ULL * tb.denom / tb.numer);
+        if (!failures) printf("ok %s\n", c);
+        return failures != 0;
+    }
     struct copy a = load(argv[2]);
     (void)a.mct(); /* A's read comes first: the process's measurement, whatever B would measure */
     struct copy b = load(argv[3]);

@@ -6,6 +6,7 @@
  * the image sees it. A copy that measured its own sleep offset from the time of day, as MacPorts' does, measures a
  * day of sleep the machine never had; a copy loaded after the machine really slept measures the same way. */
 #include <dlfcn.h>
+#include <errno.h>
 #include <mach/mach_time.h>
 #include <stdint.h>
 #include <sys/time.h>
@@ -15,6 +16,22 @@
 
 uint64_t mach_continuous_time(void);
 uint64_t mach_continuous_approximate_time(void);
+
+#ifdef FAIL_TOD
+/* Built with -DFAIL_TOD, the copy's time of day fails, as a transient failure would make its measurement give up; the
+ * first failing call first runs the host's hook, which has another copy measure and publish in the meantime. */
+static uint64_t (*hook)(void);
+EXPORT void ct_set_hook(uint64_t (*f)(void)) { hook = f; }
+__attribute__((visibility("hidden"))) int gettimeofday(struct timeval *restrict tv, void *restrict tz) {
+    (void)tv;
+    (void)tz;
+    uint64_t (*f)(void) = hook;
+    hook = 0;
+    if (f) (void)f();
+    errno = EIO;
+    return -1;
+}
+#endif
 
 #ifdef SKEW_TOD
 __attribute__((visibility("hidden"))) int gettimeofday(struct timeval *restrict tv, void *restrict tz) {
