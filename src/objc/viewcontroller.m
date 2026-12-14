@@ -54,14 +54,20 @@ __attribute__((noinline)) void __recaulk_objc_activate_viewcontroller(void) {
         class_getInstanceMethod(cls, will_layout) ||
         class_getInstanceMethod(cls, did_layout))
         return;
-    class_addMethod(cls, did_load, (IMP)__recaulk_objc_viewcontroller_did_load, RECAULK_VC_DID_LOAD_ENCODING);
-    class_addMethod(cls, will_appear, (IMP)__recaulk_objc_viewcontroller_will_appear, RECAULK_VC_WILL_APPEAR_ENCODING);
-    class_addMethod(cls, did_appear, (IMP)__recaulk_objc_viewcontroller_did_appear, RECAULK_VC_DID_APPEAR_ENCODING);
-    class_addMethod(cls, will_disappear, (IMP)__recaulk_objc_viewcontroller_will_disappear, RECAULK_VC_WILL_DISAPPEAR_ENCODING);
-    class_addMethod(cls, did_disappear, (IMP)__recaulk_objc_viewcontroller_did_disappear, RECAULK_VC_DID_DISAPPEAR_ENCODING);
-    class_addMethod(cls, will_layout, (IMP)__recaulk_objc_viewcontroller_will_layout, RECAULK_VC_WILL_LAYOUT_ENCODING);
-    class_addMethod(cls, did_layout, (IMP)__recaulk_objc_viewcontroller_did_layout, RECAULK_VC_DID_LAYOUT_ENCODING);
-    __recaulk_objc_added = 1;
+    if (class_addMethod(cls, did_load, (IMP)__recaulk_objc_viewcontroller_did_load, RECAULK_VC_DID_LOAD_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, will_appear, (IMP)__recaulk_objc_viewcontroller_will_appear, RECAULK_VC_WILL_APPEAR_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, did_appear, (IMP)__recaulk_objc_viewcontroller_did_appear, RECAULK_VC_DID_APPEAR_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, will_disappear, (IMP)__recaulk_objc_viewcontroller_will_disappear, RECAULK_VC_WILL_DISAPPEAR_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, did_disappear, (IMP)__recaulk_objc_viewcontroller_did_disappear, RECAULK_VC_DID_DISAPPEAR_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, will_layout, (IMP)__recaulk_objc_viewcontroller_will_layout, RECAULK_VC_WILL_LAYOUT_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, did_layout, (IMP)__recaulk_objc_viewcontroller_did_layout, RECAULK_VC_DID_LAYOUT_ENCODING))
+        __recaulk_objc_added = 1;
     /* Not a tail call: Drydock 0.7.0's executor loses the failed-add path of a class_addMethod reached by a jump
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");

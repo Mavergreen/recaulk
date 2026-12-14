@@ -64,20 +64,28 @@ __attribute__((noinline)) void __recaulk_objc_activate_view_accessibility(void) 
         class_getInstanceMethod(cls, setRange) || class_getInstanceMethod(cls, range) ||
         class_getInstanceMethod(cls, frame))
         return;
-    class_addMethod(cls, setLabel, (IMP)__recaulk_objc_view_set_accessibility_label,
-                    RECAULK_VIEW_SET_AX_LABEL_ENCODING);
-    class_addMethod(cls, label, (IMP)__recaulk_objc_view_accessibility_label, RECAULK_VIEW_AX_LABEL_ENCODING);
-    class_addMethod(cls, setRole, (IMP)__recaulk_objc_view_set_accessibility_role, RECAULK_VIEW_SET_AX_ROLE_ENCODING);
-    class_addMethod(cls, role, (IMP)__recaulk_objc_view_accessibility_role, RECAULK_VIEW_AX_ROLE_ENCODING);
-    class_addMethod(cls, setChildren, (IMP)__recaulk_objc_view_set_accessibility_children,
-                    RECAULK_VIEW_SET_AX_CHILDREN_ENCODING);
-    class_addMethod(cls, children, (IMP)__recaulk_objc_view_accessibility_children, RECAULK_VIEW_AX_CHILDREN_ENCODING);
-    class_addMethod(cls, setRange, (IMP)__recaulk_objc_view_set_accessibility_selected_text_range,
-                    RECAULK_VIEW_SET_AX_SELECTED_TEXT_RANGE_ENCODING);
-    class_addMethod(cls, range, (IMP)__recaulk_objc_view_accessibility_selected_text_range,
-                    RECAULK_VIEW_AX_SELECTED_TEXT_RANGE_ENCODING);
-    class_addMethod(cls, frame, (IMP)__recaulk_objc_view_accessibility_frame, RECAULK_VIEW_AX_FRAME_ENCODING);
-    __recaulk_objc_added = 1;
+    if (class_addMethod(cls, setLabel, (IMP)__recaulk_objc_view_set_accessibility_label,
+                        RECAULK_VIEW_SET_AX_LABEL_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, label, (IMP)__recaulk_objc_view_accessibility_label, RECAULK_VIEW_AX_LABEL_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, setRole, (IMP)__recaulk_objc_view_set_accessibility_role, RECAULK_VIEW_SET_AX_ROLE_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, role, (IMP)__recaulk_objc_view_accessibility_role, RECAULK_VIEW_AX_ROLE_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, setChildren, (IMP)__recaulk_objc_view_set_accessibility_children,
+                        RECAULK_VIEW_SET_AX_CHILDREN_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, children, (IMP)__recaulk_objc_view_accessibility_children, RECAULK_VIEW_AX_CHILDREN_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, setRange, (IMP)__recaulk_objc_view_set_accessibility_selected_text_range,
+                        RECAULK_VIEW_SET_AX_SELECTED_TEXT_RANGE_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, range, (IMP)__recaulk_objc_view_accessibility_selected_text_range,
+                        RECAULK_VIEW_AX_SELECTED_TEXT_RANGE_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, frame, (IMP)__recaulk_objc_view_accessibility_frame, RECAULK_VIEW_AX_FRAME_ENCODING))
+        __recaulk_objc_added = 1;
     /* Not a tail call: Drydock 0.7.0's executor loses the failed-add path of a class_addMethod reached by a jump
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");

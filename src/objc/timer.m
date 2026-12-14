@@ -37,9 +37,10 @@ __attribute__((noinline)) void __recaulk_objc_activate_timer(void) {
     SEL plain = sel_registerName(RECAULK_TIMER_BLOCK_SELECTOR);
     if (class_getClassMethod(cls, scheduled) || class_getClassMethod(cls, plain)) return;
     Class meta = object_getClass(cls);
-    class_addMethod(meta, scheduled, (IMP)__recaulk_objc_timer_scheduled_with_interval_block, RECAULK_TIMER_SCHEDULED_BLOCK_ENCODING);
-    class_addMethod(meta, plain, (IMP)__recaulk_objc_timer_with_interval_block, RECAULK_TIMER_BLOCK_ENCODING);
-    __recaulk_objc_added = 1;
+    if (class_addMethod(meta, scheduled, (IMP)__recaulk_objc_timer_scheduled_with_interval_block, RECAULK_TIMER_SCHEDULED_BLOCK_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(meta, plain, (IMP)__recaulk_objc_timer_with_interval_block, RECAULK_TIMER_BLOCK_ENCODING))
+        __recaulk_objc_added = 1;
     /* Not a tail call: Drydock 0.7.0's executor loses the failed-add path of a class_addMethod reached by a jump
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");

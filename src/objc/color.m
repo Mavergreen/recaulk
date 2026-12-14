@@ -25,9 +25,10 @@ __attribute__((noinline)) void __recaulk_objc_activate_color(void) {
     SEL link = sel_registerName(RECAULK_COLOR_LINK_SELECTOR);
     if (class_getClassMethod(cls, label) || class_getClassMethod(cls, link)) return;
     Class meta = object_getClass(cls);
-    class_addMethod(meta, label, (IMP)__recaulk_objc_color_label, RECAULK_COLOR_LABEL_ENCODING);
-    class_addMethod(meta, link, (IMP)__recaulk_objc_color_link, RECAULK_COLOR_LINK_ENCODING);
-    __recaulk_objc_added = 1;
+    if (class_addMethod(meta, label, (IMP)__recaulk_objc_color_label, RECAULK_COLOR_LABEL_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(meta, link, (IMP)__recaulk_objc_color_link, RECAULK_COLOR_LINK_ENCODING))
+        __recaulk_objc_added = 1;
     /* Not a tail call: Drydock 0.7.0's executor loses the failed-add path of a class_addMethod reached by a jump
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");

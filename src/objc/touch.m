@@ -19,8 +19,8 @@ __attribute__((noinline)) void __recaulk_objc_activate_touch(void) {
     if (!cls) return;
     SEL type = sel_registerName(RECAULK_TOUCH_TYPE_SELECTOR);
     if (class_getInstanceMethod(cls, type)) return;
-    class_addMethod(cls, type, (IMP)__recaulk_objc_touch_type, RECAULK_TOUCH_TYPE_ENCODING);
-    __recaulk_objc_added = 1;
+    if (class_addMethod(cls, type, (IMP)__recaulk_objc_touch_type, RECAULK_TOUCH_TYPE_ENCODING))
+        __recaulk_objc_added = 1;
     /* Not a tail call: Drydock 0.7.0's executor loses the failed-add path of a class_addMethod reached by a jump
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");

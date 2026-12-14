@@ -27,9 +27,10 @@ __attribute__((noinline)) void __recaulk_objc_activate_view_menu(void) {
     SEL will_open = sel_registerName(RECAULK_VIEW_WILL_OPEN_MENU_SELECTOR);
     SEL did_close = sel_registerName(RECAULK_VIEW_DID_CLOSE_MENU_SELECTOR);
     if (class_getInstanceMethod(cls, will_open) || class_getInstanceMethod(cls, did_close)) return;
-    class_addMethod(cls, will_open, (IMP)__recaulk_objc_view_will_open_menu, RECAULK_VIEW_WILL_OPEN_MENU_ENCODING);
-    class_addMethod(cls, did_close, (IMP)__recaulk_objc_view_did_close_menu, RECAULK_VIEW_DID_CLOSE_MENU_ENCODING);
-    __recaulk_objc_added = 1;
+    if (class_addMethod(cls, will_open, (IMP)__recaulk_objc_view_will_open_menu, RECAULK_VIEW_WILL_OPEN_MENU_ENCODING))
+        __recaulk_objc_added = 1;
+    if (class_addMethod(cls, did_close, (IMP)__recaulk_objc_view_did_close_menu, RECAULK_VIEW_DID_CLOSE_MENU_ENCODING))
+        __recaulk_objc_added = 1;
     /* Not a tail call: Drydock 0.7.0's executor loses the failed-add path of a class_addMethod reached by a jump
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");

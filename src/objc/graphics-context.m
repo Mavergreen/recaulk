@@ -18,9 +18,9 @@ __attribute__((noinline)) void __recaulk_objc_activate_graphics_context(void) {
     if (!cls) return;
     SEL wrap = sel_registerName(RECAULK_GRAPHICS_CONTEXT_CGCONTEXT_SELECTOR);
     if (class_getClassMethod(cls, wrap)) return;
-    class_addMethod(object_getClass(cls), wrap, (IMP)__recaulk_objc_graphics_context_with_cgcontext,
-                    RECAULK_GRAPHICS_CONTEXT_CGCONTEXT_ENCODING);
-    __recaulk_objc_added = 1;
+    if (class_addMethod(object_getClass(cls), wrap, (IMP)__recaulk_objc_graphics_context_with_cgcontext,
+                        RECAULK_GRAPHICS_CONTEXT_CGCONTEXT_ENCODING))
+        __recaulk_objc_added = 1;
     /* Not a tail call: Drydock 0.7.0's executor loses the failed-add path of a class_addMethod reached by a jump
        (regexec.c do_call: the fork keeps the jump's fall-through address), so the last add returns here. */
     __asm__ volatile("" ::: "memory");

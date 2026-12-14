@@ -6,13 +6,14 @@
  *           load-time constructor therefore pins the image after its root runs if a root in the image added a
  *           method (dlopen RTLD_NOLOAD | RTLD_NODELETE, as src/backfills/share.c's __recaulk_pin_self does for
  *           librecaulk.a; librecaulk-objc.a links without librecaulk.a, so it carries its own, in pin-self.m), so a
- *           later dlclose leaves it loaded. A root's one change is the store to __recaulk_objc_added after its adds,
- *           which Drydock's verifier accepts. A program needs no pin and makes no dyld call after dladdr. A group that added nothing (on a macOS that has its
- *           methods, or after another copy's) leaves its image free to unload. */
+ *           later dlclose leaves it loaded. A root's one change is the store to __recaulk_objc_added when an add
+ *           succeeds, which Drydock's verifier accepts. A program needs no pin and makes no dyld call after dladdr. A
+ *           group that added nothing (on a macOS that has its methods, or after another copy's) leaves its image free
+ *           to unload. */
 #ifndef RECAULK_OBJC_PIN_SELF_H
 #define RECAULK_OBJC_PIN_SELF_H
-/* set by a group's root once it has added its members, and by __recaulk_objc_add_method when it adds one; one per
- * image, as the pin is */
+/* set by a group's root, and by __recaulk_objc_add_method, when a class_addMethod succeeds; one per image, as the pin
+ * is */
 __attribute__((visibility("hidden"))) extern int __recaulk_objc_added;
 /* pins the image if a root in it added anything. A root that found its methods there already (the system's on a later
  * macOS, or another copy's) adds nothing and leaves the image free to unload. Not by looking the methods up: Drydock's
