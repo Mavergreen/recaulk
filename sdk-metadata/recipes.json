@@ -14406,6 +14406,28 @@
       ]
     },
     {
+      "id": "appkit-application-v3",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSApplication.h",
+      "sha256": "a08087c72b60dc73b137f7a4a6c269815c81fef7de007386d1fd5ce43ce79767",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSApplication.h"
+      ],
+      "replacements": [
+        {
+          "old": "APPKIT_EXTERN id NSApp;",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* Later SDKs type NSApp; the object is the same. */\n@class NSApplication;\nAPPKIT_EXTERN NSApplication *NSApp;"
+        },
+        {
+          "old": "@class NSDockTile;",
+          "new": "#ifndef __RECAULK_OBJC_GATE_application_windows\n#if !defined(RECAULK_OBJC_PROVIDER_application_windows) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_application_windows __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_application_windows and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_application_windows\")))\n#else\n#define __RECAULK_OBJC_GATE_application_windows\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_application_windows) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_application_windows) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_application_windows\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_application_windows(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_application_windows)(void) __attribute__((used)) = __recaulk_objc_activate_application_windows;\n#endif\n@class NSDockTile;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12 (MacOSX11.3.sdk NSApplication.h), with its value. */\ntypedef NSInteger NSWindowListOptions;\nenum {\n    NSWindowListOrderedFrontToBack = (1 << 0)\n};"
+        },
+        {
+          "old": "- (NSArray *)windows;",
+          "new": "- (NSArray *)windows;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12; librecaulk-objc.a's enumerate-windows group provides it on 10.9, over -orderedWindows or -windows. */\n- (void)enumerateWindowsWithOptions:(NSWindowListOptions)options usingBlock:(void (^)(NSWindow *window, BOOL *stop))block __RECAULK_OBJC_GATE_application_windows;"
+        }
+      ]
+    },
+    {
       "id": "appkit-image-v2",
       "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSImage.h",
       "sha256": "b1df87a9a63b2db69f94d93d6fb111ab542b1a70aa8e7d522ab478cd81d4d86b",
@@ -17326,6 +17348,132 @@
         {
           "old": "#define kIOHIDTransportKey                  \"Transport\"",
           "new": "#define kIOHIDTransportKey                  \"Transport\"\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* Values of kIOHIDTransportKey, with later SDKs' strings (MacOSX11.3.sdk IOKit\n   hid/IOHIDKeys.h). */\n#define kIOHIDTransportUSBValue                 \"USB\"\n#define kIOHIDTransportBluetoothValue           \"Bluetooth\"\n#define kIOHIDTransportI2CValue                 \"I2C\"\n#define kIOHIDTransportSPIValue                 \"SPI\""
+        }
+      ]
+    },
+    {
+      "id": "appkit-statusitem-v1",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSStatusItem.h",
+      "sha256": "985a5ce46b91b6ecb77a28076b140835f97bcbcfa53c93d4e3f0a5f246ed3eaa",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSStatusItem.h"
+      ],
+      "replacements": [
+        {
+          "old": "@class NSWindow;\n\n\n@interface NSStatusItem : NSObject\n",
+          "new": "#ifndef __RECAULK_OBJC_GATE_status_item\n#if !defined(RECAULK_OBJC_PROVIDER_status_item) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_status_item __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_status_item and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_status_item\")))\n#else\n#define __RECAULK_OBJC_GATE_status_item\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_status_item) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_status_item) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_status_item\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_status_item(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_status_item)(void) __attribute__((used)) = __recaulk_objc_activate_status_item;\n#endif\n@class NSWindow;\n\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10's NSStatusBarButton (MacOSX11.3.sdk NSStatusBarButton.h), declared here as 10.9 has no such header.\n   10.9 has no such class either: there librecaulk-objc.a's item.button is the item itself, which answers\n   setToolTip:, setImage:, setTitle: and the rest; [NSStatusBarButton class] is nil. */\n#import <AppKit/NSButton.h>\n__attribute__((visibility(\"default\"))) __attribute__((availability(macosx,introduced=10.10)))\n@interface NSStatusBarButton : NSButton\n@end\n\n@interface NSStatusItem : NSObject\n"
+        },
+        {
+          "old": "- (NSStatusBar* )statusBar;",
+          "new": "- (NSStatusBar* )statusBar;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10; librecaulk-objc.a's status-item group provides it on 10.9 (see NSStatusBarButton above). */\n@property (readonly, strong) NSStatusBarButton *button __RECAULK_OBJC_GATE_status_item;"
+        }
+      ]
+    },
+    {
+      "id": "appkit-touch-v1",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSTouch.h",
+      "sha256": "b63e76cef16bf0b5fc49ad6a8381618a6a105a1c69228532ec8c1171e6855144",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSTouch.h"
+      ],
+      "replacements": [
+        {
+          "old": "@class NSView;",
+          "new": "#ifndef __RECAULK_OBJC_GATE_touch\n#if !defined(RECAULK_OBJC_PROVIDER_touch) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_touch __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_touch and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_touch\")))\n#else\n#define __RECAULK_OBJC_GATE_touch\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_touch) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_touch) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_touch\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_touch(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_touch)(void) __attribute__((used)) = __recaulk_objc_activate_touch;\n#endif\n@class NSView;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12.2 (MacOSX11.3.sdk NSTouch.h), with its values. */\ntypedef NSInteger NSTouchType;\nenum {\n    NSTouchTypeDirect,\n    NSTouchTypeIndirect\n};"
+        },
+        {
+          "old": "@property(readonly) NSSize  deviceSize;",
+          "new": "@property(readonly) NSSize  deviceSize;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12.2; librecaulk-objc.a's touch group provides it on 10.9, where every touch is a trackpad's:\n   NSTouchTypeIndirect. */\n@property (readonly) NSTouchType type __RECAULK_OBJC_GATE_touch;"
+        }
+      ]
+    },
+    {
+      "id": "appkit-application-v4",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSApplication.h",
+      "sha256": "a08087c72b60dc73b137f7a4a6c269815c81fef7de007386d1fd5ce43ce79767",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSApplication.h"
+      ],
+      "replacements": [
+        {
+          "old": "\n@class NSDate, NSDictionary, NSError, NSException, NSNotification;\n",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n@class NSString;\n#ifndef NS_EXTENSIBLE_STRING_ENUM\n#if __has_attribute(swift_wrapper)\n#define NS_EXTENSIBLE_STRING_ENUM __attribute__((swift_wrapper(struct)))\n#else\n#define NS_EXTENSIBLE_STRING_ENUM\n#endif\n#endif\n#ifndef __RECAULK_TYPEDEF_NSNotificationName\n#define __RECAULK_TYPEDEF_NSNotificationName 1\ntypedef NSString *NSNotificationName NS_EXTENSIBLE_STRING_ENUM;\n#endif\n\n@class NSDate, NSDictionary, NSError, NSException, NSNotification;\n"
+        },
+        {
+          "old": "@class NSDockTile;",
+          "new": "#ifndef __RECAULK_OBJC_GATE_application_windows\n#if !defined(RECAULK_OBJC_PROVIDER_application_windows) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_application_windows __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_application_windows and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_application_windows\")))\n#else\n#define __RECAULK_OBJC_GATE_application_windows\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_application_windows) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_application_windows) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_application_windows\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_application_windows(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_application_windows)(void) __attribute__((used)) = __recaulk_objc_activate_application_windows;\n#endif\n@class NSDockTile;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12 (MacOSX11.3.sdk NSApplication.h), with its value. */\ntypedef NSInteger NSWindowListOptions;\nenum {\n    NSWindowListOrderedFrontToBack = (1 << 0)\n};"
+        },
+        {
+          "old": "APPKIT_EXTERN id NSApp;",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* Later SDKs type NSApp; the object is the same. */\n@class NSApplication;\nAPPKIT_EXTERN NSApplication *NSApp;"
+        },
+        {
+          "old": "+ (NSApplication *)sharedApplication;",
+          "new": "@property (class, readonly, strong) NSApplication *sharedApplication;"
+        },
+        {
+          "old": "- (NSArray *)windows;",
+          "new": "- (NSArray *)windows;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.12; librecaulk-objc.a's enumerate-windows group provides it on 10.9, over -orderedWindows or -windows. */\n- (void)enumerateWindowsWithOptions:(NSWindowListOptions)options usingBlock:(void (^)(NSWindow *window, BOOL *stop))block __RECAULK_OBJC_GATE_application_windows;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidBecomeActiveNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidBecomeActiveNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidHideNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidHideNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidFinishLaunchingNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidFinishLaunchingNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidResignActiveNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidResignActiveNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidUnhideNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidUnhideNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidUpdateNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidUpdateNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillBecomeActiveNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillBecomeActiveNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillHideNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillHideNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillFinishLaunchingNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillFinishLaunchingNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillResignActiveNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillResignActiveNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillUnhideNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillUnhideNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillUpdateNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillUpdateNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationWillTerminateNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationWillTerminateNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString *NSApplicationDidChangeScreenParametersNotification;",
+          "new": "APPKIT_EXTERN NSNotificationName NSApplicationDidChangeScreenParametersNotification;"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSApplicationDidChangeOcclusionStateNotification NS_AVAILABLE_MAC(10_9);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSApplicationDidChangeOcclusionStateNotification NS_AVAILABLE_MAC(10_9);"
         }
       ]
     },

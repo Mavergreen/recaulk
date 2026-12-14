@@ -236,7 +236,7 @@ cc myprogram.m /usr/local/mavergreen/recaulk/lib/librecaulk-objc.a \
    -Wl,-u,___recaulk_objc_activate_foundation -framework Foundation
 ```
 
-Seven groups each have a root of their own, three of class methods and four of instance methods:
+Ten groups each have a root of their own, three of class methods and seven of instance methods:
 
 - `___recaulk_objc_activate_timer` (Foundation): `NSTimer`'s `scheduledTimerWithTimeInterval:repeats:block:` and
   `timerWithTimeInterval:repeats:block:` (10.12), as 10.9's `CFRunLoopTimerCreateWithHandler` timers, which are
@@ -268,6 +268,16 @@ Seven groups each have a root of their own, three of class methods and four of i
 - `___recaulk_objc_activate_view_menu` (AppKit): `NSView`'s `willOpenMenu:withEvent:` and `didCloseMenu:withEvent:`
   (10.11), each a no-op, as the class's own is. 10.9's AppKit never sends them, so an override of one runs only when
   the program sends it itself, and its `super` send then returns instead of raising "unrecognized selector".
+- `___recaulk_objc_activate_status_item` (AppKit): `-[NSStatusItem button]` (10.10). 10.9 has no
+  `NSStatusBarButton`: the item draws itself and answers `setToolTip:`, `setImage:`, `setTitle:`, `setTarget:`,
+  `setAction:` and the rest, which later SDKs say forward to the button. So the button is the item itself, and
+  `item.button.toolTip = tip` sets the item's tool tip. It is not an `NSButton` or an `NSView`: a message only a
+  button or view answers (`addSubview:`, `setImagePosition:`) raises on 10.9.
+- `___recaulk_objc_activate_application_windows` (AppKit): `-[NSApplication enumerateWindowsWithOptions:usingBlock:]`
+  (10.12), over `-windows`, or with `NSWindowListOrderedFrontToBack` over `-orderedWindows`, front to back; the block
+  may set `*stop`, and may open or close windows, as the walk is over a copy.
+- `___recaulk_objc_activate_touch` (AppKit): `-[NSTouch type]` (10.12.2), always `NSTouchTypeIndirect`: every 10.9
+  touch is a trackpad's.
 
 A group is added whole or not at all: if its class already has any of its methods, none of them is added.
 
@@ -297,6 +307,9 @@ the roots itself, for example `-Wl,-u,___recaulk_objc_activate`.
 | `graphics_context` | `___recaulk_objc_activate_graphics_context` | `NSGraphicsContext`'s `graphicsContextWithCGContext:flipped:` |
 | `viewcontroller` | `___recaulk_objc_activate_viewcontroller` | `NSViewController`'s seven lifecycle methods |
 | `view_menu` | `___recaulk_objc_activate_view_menu` | `NSView`'s `willOpenMenu:withEvent:` and `didCloseMenu:withEvent:` |
+| `status_item` | `___recaulk_objc_activate_status_item` | `NSStatusItem`'s `button` |
+| `application_windows` | `___recaulk_objc_activate_application_windows` | `NSApplication`'s `enumerateWindowsWithOptions:usingBlock:` |
+| `touch` | `___recaulk_objc_activate_touch` | `NSTouch`'s `type` |
 
 The other groups (`foundation`, `view_accessibility`, `cell_accessibility`) have no gated declaration: what they
 provide is declared with 10.10 or later availability, which clang checks, and a call guarded by `@available` or
@@ -1174,6 +1187,14 @@ with `-[NSAppearance bestMatchFromAppearancesWithNames:]` at 10.14, which nothin
 `appkit-window-v6` (and `appkit-window-v8`, the `swift-appkit` profile's now) declares `NSWindow`'s `titlebarAppearsTransparent` with no
 availability, as `librecaulk-objc.a`'s AppKit root provides it; it is gated (see Objective-C methods).
 
+`appkit-statusitem-v1`, `appkit-application-v3` (`appkit-application-v1` plus it; `appkit-application-v4`, the
+`swift-appkit` profile's, is v3 with that profile's declarations) and `appkit-touch-v1` declare
+`NSStatusItem`'s `button` (with 10.10's `NSStatusBarButton`, an `NSButton` subclass, declared in `NSStatusItem.h`
+as 10.9 has no such header or class), `NSApplication`'s `enumerateWindowsWithOptions:usingBlock:` (with
+`NSWindowListOptions` and `NSWindowListOrderedFrontToBack`) and `NSTouch`'s `type` (with `NSTouchType`). Each
+method is gated in its group (see Objective-C methods). A program must not use `NSStatusBarButton` as a class on
+10.9 (`[NSStatusBarButton class]` is nil there).
+
 `coreaudio-types-v1` adds `kAudioChannelLayoutTag_WAVE_6_1` (`(188U<<16) | 7`) and `kAudioChannelLayoutTag_WAVE_7_1`
 (`(189U<<16) | 8`) to `CoreAudioTypes.h`, and `iokit-hidkeys-v1` adds `kIOHIDTransportUSBValue`,
 `kIOHIDTransportBluetoothValue`, `kIOHIDTransportI2CValue` and `kIOHIDTransportSPIValue` (`"USB"`, `"Bluetooth"`,
@@ -1316,7 +1337,8 @@ so a Swift compile that uses AppKit selects this one profile. It covers the 33 A
   hidden from Swift 4.2 and later as 11.3 hides it;
 - `-[NSTableView makeViewWithIdentifier:owner:]` taking `NSUserInterfaceItemIdentifier`;
 - `+[NSApplication sharedApplication]` as a class property, so Swift writes `NSApplication.shared`
-  (`appkit-application-v2`, which is `appkit-application-v1` plus it and `NSNotificationName`-typed notification names).
+  (`appkit-application-v2`, which is `appkit-application-v1` plus it and `NSNotificationName`-typed notification names;
+  the profile now selects `appkit-application-v4`, which also declares `enumerateWindowsWithOptions:usingBlock:`).
   Only that one of NSApplication's later properties: the others would retype getters an `NSApplication` subclass
   overrides;
 - the class methods `librecaulk-objc.a`'s groups provide, gated (see Objective-C methods): `NSColor`'s `labelColor` and

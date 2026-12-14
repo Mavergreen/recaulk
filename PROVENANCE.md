@@ -667,9 +667,10 @@ bits, so it raises nothing, as C23's `trunc` does not.
 
 ## Declarations from later SDKs, for sdl3
 
-The recipes `appkit-event-v4`, `appkit-window-v7`, `appkit-pasteboard-v1`, `coreaudio-types-v1` and
-`iokit-hidkeys-v1` copy each name and value from the 11.3 SDK (`MacOSX11.3.sdk`, the later SDK on hand; Recaulk has
-no 10.10 to 10.15 SDK to find the first that declared each):
+The recipes `appkit-event-v4`, `appkit-window-v7`, `appkit-pasteboard-v1`, `coreaudio-types-v1`,
+`iokit-hidkeys-v1`, `appkit-statusitem-v1`, `appkit-application-v3` and `appkit-touch-v1` copy each name and value
+from the 11.3 SDK (`MacOSX11.3.sdk`, the later SDK on hand; Recaulk has no 10.10 to 10.15 SDK to find the first
+that declared each):
 
 | Name | Value | 11.3 SDK header |
 |---|---|---|
@@ -680,3 +681,12 @@ no 10.10 to 10.15 SDK to find the first that declared each):
 | `NSPasteboardType` | `NSString *`, extensible | `NSPasteboard.h` |
 | `kAudioChannelLayoutTag_WAVE_6_1`, `_WAVE_7_1` | `(188U<<16) \| 7`, `(189U<<16) \| 8` | `CoreAudioTypes.framework/Headers/CoreAudioBaseTypes.h` |
 | `kIOHIDTransport{USB,Bluetooth,I2C,SPI}Value` | `"USB"`, `"Bluetooth"`, `"I2C"`, `"SPI"` | `IOKit.framework/Headers/hid/IOHIDKeys.h` |
+| `NSStatusBarButton`, `-[NSStatusItem button]` | `NSButton` subclass, 10.10 | `NSStatusItem.h` (the class in `NSStatusBarButton.h`) |
+| `NSWindowListOptions`, `NSWindowListOrderedFrontToBack`, `enumerateWindowsWithOptions:usingBlock:` | `NSInteger` options, `1 << 0`, 10.12 | `NSApplication.h` |
+| `NSTouchType`, `NSTouchTypeDirect`, `NSTouchTypeIndirect`, `-[NSTouch type]` | `NSInteger`, 0, 1, 10.12.2 | `NSTouch.h` |
+
+`src/objc/status-item.m`, `src/objc/application-windows.m` and `src/objc/touch.m` are Recaulk's own, from those
+headers' comments: the status item's deprecated setters "simply forward their calls onto the button property", so
+on 10.9 the item is its own button (a separate stand-in would be a class made at run time, which Drydock's analyzer
+refuses as runtime-class-creation); the window walk "by default" uses `-[NSApp windows]`; and a touch from a
+trackpad is "indirect", the only kind 10.9 has.

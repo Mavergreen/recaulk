@@ -2,6 +2,7 @@
   "schema": 1,
   "generated": [
     "appkit-application-v2",
+    "appkit-application-v4",
     "appkit-button-v1",
     "appkit-color-v2",
     "appkit-color-v3",

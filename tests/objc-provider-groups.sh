@@ -2,7 +2,8 @@
 # platform: macOS-only -- Drydock's strict Objective-C analyzer (drydock-objc analyze) runs on macOS only; elsewhere this skips
 # spec: README.md "Objective-C methods" -- objc-providers.json is schema 2, and Recaulk's pinned Drydock (0.8.0 or
 #       later) credits each group (the class methods, NSView's and NSCell's accessibility, NSViewController's
-#       lifecycle, NSView's menu events, and the accessibility bridge a consumer calls on its own class) whole: a consumer
+#       lifecycle, NSView's menu events, NSStatusItem's button, NSApplication's window walk, NSTouch's type, and the
+#       accessibility bridge a consumer calls on its own class) whole: a consumer
 #       linked as `drydock-objc link-args` says, with build evidence, has every member's send provided and every group
 #       active. Nothing built here is executed.
 # inputs: tests/objc-provider-groups.sh tests/helpers/built.sh tests/c/objc_group_consumer.m build/** components/**
@@ -28,7 +29,8 @@ DRYDOCK="$(sh "$SHIPYARD_SCRIPTS/fetch_drydock.sh" "$d/pin" | tail -1)"
 REF="$DRYDOCK/share/drydock/objc/reference"
 X="$DRYDOCK/bin/drydock-objc"
 GIDS="recaulk.nstimer.block-timers.v1 recaulk.nscolor.label-colors.v1 recaulk.nsgraphicscontext.cgcontext.v1
-recaulk.nsview.accessibility.v1 recaulk.nscell.accessibility.v1 recaulk.nsviewcontroller.lifecycle.v1 recaulk.nsview.menu-events.v1"
+recaulk.nsview.accessibility.v1 recaulk.nscell.accessibility.v1 recaulk.nsviewcontroller.lifecycle.v1 recaulk.nsview.menu-events.v1
+recaulk.nsstatusitem.button.v1 recaulk.nsapplication.enumerate-windows.v1 recaulk.nstouch.type.v1"
 set --
 for g in $GIDS; do set -- "$@" --provider "$g"; done
 "$X" link-args --prefix "$T" --link-map "$d/root/consumer.map" "$@" > "$d/args" 2> "$d/err" \
@@ -46,13 +48,17 @@ rc=0
 "$X" analyze --artifact "$d/root/consumer" --root "$d/root" --references "$REF" --report "$d/report" --mode strict \
   --build-evidence "$d/evidence.json" --provider-prefix "$T" --source-receipt "$T/share/recaulk/objc-source.receipt" \
   2> "$d/err" || rc=$?
+# platform: the consumer sends no -[NSTouch type]: no 10.9 API returns an NSTouch-typed object (touches come in an
+#   NSSet), so the analyzer could not close the receiver; the touch group is checked active, and its send at run time
+#   by tests/objc-statusitem-windows-touch.sh
 # spec: README.md "Objective-C methods" -- each group member the consumer's own main sends is provided; the bridge IMPs'
 #       sends of the same selectors take their own verdicts (guarded, floor-supported), which the open-send check covers
 for sel in scheduledTimerWithTimeInterval:repeats:block: timerWithTimeInterval:repeats:block: labelColor linkColor \
   graphicsContextWithCGContext:flipped: setAccessibilityLabel: accessibilityLabel setAccessibilityRole: \
   accessibilityRole setAccessibilityChildren: accessibilityChildren setAccessibilitySelectedTextRange: \
   accessibilitySelectedTextRange accessibilityFrame willOpenMenu:withEvent: didCloseMenu:withEvent: \
-  viewDidLoad viewWillAppear viewDidAppear viewWillDisappear viewDidDisappear viewWillLayout viewDidLayout; do
+  viewDidLoad viewWillAppear viewDidAppear viewWillDisappear viewDidDisappear viewWillLayout viewDidLayout button \
+  enumerateWindowsWithOptions:usingBlock:; do
   v=$(grep "\"selector\": \"$sel\"" "$d/report" | grep '"function": "_main"' | sed -n 's/.*"verdict": "\([^"]*\)".*/\1/p' | sort -u | tr '\n' ' ')
   [ "$v" = "provided " ] || bad "$sel is '${v:-no finding}', not provided (analyze exit $rc)"
 done

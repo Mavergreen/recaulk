@@ -56,6 +56,7 @@ tests/objc-foundation-providers.sh
 tests/objc-implemented-by-109.sh
 tests/objc-provider-gate-unit.sh
 tests/objc-read-class-pair.sh
+tests/objc-statusitem-windows-touch.sh
 tests/objc-tablecolumn-title.sh
 tests/objc-view-menu-events.sh
 tests/objc-viewcontroller-lifecycle.sh

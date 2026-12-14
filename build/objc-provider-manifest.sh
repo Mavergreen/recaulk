@@ -141,7 +141,14 @@ groups() {
     __recaulk_objc_activate_cell_accessibility AppKit \
     CELL_AX_FRAME recaulk.nscell.accessibility.v1 NSCell - accessibilityFrame \
     '{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8' __recaulk_objc_cell_accessibility_frame \
-    __recaulk_objc_activate_cell_accessibility AppKit
+    __recaulk_objc_activate_cell_accessibility AppKit \
+    STATUS_ITEM_BUTTON recaulk.nsstatusitem.button.v1 NSStatusItem - button '@16@0:8' \
+    __recaulk_objc_status_item_button __recaulk_objc_activate_status_item AppKit \
+    APPLICATION_ENUMERATE_WINDOWS recaulk.nsapplication.enumerate-windows.v1 NSApplication - \
+    'enumerateWindowsWithOptions:usingBlock:' 'v32@0:8q16@?24' __recaulk_objc_application_enumerate_windows \
+    __recaulk_objc_activate_application_windows AppKit \
+    TOUCH_TYPE recaulk.nstouch.type.v1 NSTouch - type 'q16@0:8' __recaulk_objc_touch_type __recaulk_objc_activate_touch \
+    AppKit
 }
 # spec: README.md "Objective-C methods" -- each own-absent group (a bridge an app calls on a class of its own), one
 #       row per member: id root class_table frameworks selector encoding(10.9's) implementation declaration. Every
@@ -312,6 +319,39 @@ EOF
 @end
 @implementation RecaulkProviderEncoding
 - (void)viewDidLayout {}
+@end
+EOF
+    ;;
+    recaulk.nsstatusitem.button.v1:button) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (id)button;
+@end
+@implementation RecaulkProviderEncoding
+- (id)button { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nsapplication.enumerate-windows.v1:enumerateWindowsWithOptions:usingBlock:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSWindow;
+@interface RecaulkProviderEncoding : NSObject
+- (void)enumerateWindowsWithOptions:(NSInteger)options usingBlock:(void (^)(NSWindow *window, BOOL *stop))block;
+@end
+@implementation RecaulkProviderEncoding
+- (void)enumerateWindowsWithOptions:(NSInteger)options usingBlock:(void (^)(NSWindow *window, BOOL *stop))block {
+    (void)options; (void)block;
+}
+@end
+EOF
+    ;;
+    recaulk.nstouch.type.v1:type) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (NSInteger)type;
+@end
+@implementation RecaulkProviderEncoding
+- (NSInteger)type { return 0; }
 @end
 EOF
     ;;

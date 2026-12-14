@@ -1,0 +1,1 @@
+librecaulk-objc.a now provides NSStatusItem's button, NSApplication's enumerateWindowsWithOptions:usingBlock: and NSTouch's type on 10.9, each in an opt-in group with a gated declaration.

@@ -486,6 +486,60 @@
       ]
     },
     {
+      "provider_id": "recaulk.nsstatusitem.button.v1",
+      "class": "NSStatusItem",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_status_item",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "button",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_status_item_button"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nsapplication.enumerate-windows.v1",
+      "class": "NSApplication",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_application_windows",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "enumerateWindowsWithOptions:usingBlock:",
+          "encoding": "v32@0:8q16@?24",
+          "implementation_symbol": "__recaulk_objc_application_enumerate_windows"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nstouch.type.v1",
+      "class": "NSTouch",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_touch",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "type",
+          "encoding": "q16@0:8",
+          "implementation_symbol": "__recaulk_objc_touch_type"
+        }
+      ]
+    },
+    {
       "provider_id": "recaulk.accessibility.bridge.v1",
       "guard": "own-absent",
       "activation_root": "recaulk_accessibility_bridge",

@@ -27,6 +27,12 @@
 - (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event;
 - (void)didCloseMenu:(NSMenu *)menu withEvent:(NSEvent *)event;
 @end
+@interface NSStatusItem (RecaulkGroupConsumer)
+- (id)button;
+@end
+@interface NSApplication (RecaulkGroupConsumer)
+- (void)enumerateWindowsWithOptions:(NSInteger)options usingBlock:(void (^)(NSWindow *window, BOOL *stop))block;
+@end
 @interface NSViewController (RecaulkGroupConsumer)
 - (void)viewDidLoad;
 - (void)viewWillAppear;
@@ -98,6 +104,11 @@ int main(int argc, char **argv) {
 		[cell setAccessibilitySelectedTextRange:NSMakeRange(0, 0)];
 		(void)[cell accessibilitySelectedTextRange];
 		(void)[cell accessibilityFrame];
+		(void)[[[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength] button];
+		[[NSApplication sharedApplication] enumerateWindowsWithOptions:0 usingBlock:^(NSWindow *w, BOOL *stop) {
+			(void)w;
+			(void)stop;
+		}];
 	}
 	return 0;
 }
