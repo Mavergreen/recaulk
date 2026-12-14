@@ -48,6 +48,18 @@ printf '%s\n' "$VERSION" > "$TREE/share/recaulk/version"
 find "$TREE/share" -type d -exec chmod 755 {} +
 find "$TREE/share" -type f -exec chmod 644 {} +
 sh "$SCRIPTS/assert_binary_compatible.sh" "$TREE/lib/libRecaulkSystem.dylib" >&2
+# spec: README.md "libRecaulkObjC.dylib" -- the run-time Objective-C back-fills load on 10.9 too. The dylib defines
+#       the methods its groups provide (src/objc/providers.json), so their names are in its __objc_methname as method
+#       names, not sends; the guard's selector list is told those, and every other post-10.9 selector still fails
+provided_sels=$(python3 -I - "$MAVERICKS_ROOT/src/objc/providers.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+s = {p['selector'] for p in d.get('legacy_providers', [])}
+s |= {m['selector'] for p in d.get('providers', []) for m in p['methods']}
+print('|'.join(sorted(s)))
+PY
+)
+MAVERICKS_ALLOW_SELECTORS="$provided_sels" sh "$SCRIPTS/assert_binary_compatible.sh" "$TREE/lib/libRecaulkObjC.dylib" >&2
 # spec: README.md "Stand-in classes" -- the shim loads on 10.9 too
 sh "$SCRIPTS/assert_binary_compatible.sh" "$TREE/lib/stand-in/libRecaulkAppKit.dylib" >&2
 # spec: INGREDIENTS.md "Conformance deviations", arm64 -- recaulk-materialize is universal wherever the compiler

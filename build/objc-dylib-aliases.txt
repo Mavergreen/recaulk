@@ -1,0 +1,12 @@
+# The classes libRecaulkObjC.dylib exports under the name of the class each stands in for (README.md
+# "libRecaulkObjC.dylib"), one per line, as build/standins.txt: <Recaulk's class> <the class it stands in for>. The
+# dylib's link exports _OBJC_CLASS_$_ and _OBJC_METACLASS_$_ of the second as aliases of the first's. NSAccessibilityElement's is an empty
+# subclass of the stand-in dylib's shim (build/standins.txt), which keeps only its own name.
+RecaulkMetalLayer CAMetalLayer
+RecaulkMTLTextureDescriptor MTLTextureDescriptor
+RecaulkMTLDepthStencilDescriptor MTLDepthStencilDescriptor
+RecaulkMTLRenderPassDescriptor MTLRenderPassDescriptor
+RecaulkMTLRenderPipelineDescriptor MTLRenderPipelineDescriptor
+RecaulkMTLSamplerDescriptor MTLSamplerDescriptor
+RecaulkWorkspaceOpenConfiguration NSWorkspaceOpenConfiguration
+RecaulkObjCAccessibilityElement NSAccessibilityElement

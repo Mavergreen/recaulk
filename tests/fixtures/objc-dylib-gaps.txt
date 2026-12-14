@@ -1,0 +1,33 @@
+# The names JavaFX 25.0.5.1's upstream Mac natives import that 10.9 lacks (jdk-25's binary-backports survey,
+# 2026-12-13: libglass, libprism_es2, libprism_mtl, libjavafx_font), one Mach-O name per line.
+# tests/objc-dylib.sh checks libRecaulkObjC.dylib exports each, itself or through a dylib it re-exports.
+_CGColorCreateCopyByMatchingToColorSpace
+_MTLCreateSystemDefaultDevice
+_NSPasteboardTypeFileURL
+_NSPasteboardTypeURL
+_NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+_OBJC_CLASS_$_CAMetalLayer
+_OBJC_CLASS_$_MTLDepthStencilDescriptor
+_OBJC_CLASS_$_MTLRenderPassDescriptor
+_OBJC_CLASS_$_MTLRenderPipelineDescriptor
+_OBJC_CLASS_$_MTLSamplerDescriptor
+_OBJC_CLASS_$_MTLTextureDescriptor
+_OBJC_CLASS_$_NSAccessibilityElement
+_OBJC_CLASS_$_NSWorkspaceOpenConfiguration
+_OBJC_METACLASS_$_CAMetalLayer
+_OBJC_METACLASS_$_NSAccessibilityElement
+____chkstk_darwin
+__availability_version_check
+_matrix_identity_float4x4
+_nw_path_is_constrained
+_nw_path_is_expensive
+_nw_path_monitor_cancel
+_nw_path_monitor_create
+_nw_path_monitor_set_queue
+_nw_path_monitor_set_update_handler
+_nw_path_monitor_start
+_objc_alloc_init
+_objc_opt_class
+_objc_opt_isKindOfClass
+_objc_opt_new
+_objc_opt_respondsToSelector

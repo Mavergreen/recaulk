@@ -482,11 +482,15 @@ def members(p, tables, seen=None, skip=()):
     return out, known
 
 
-# spec: README.md "Stand-in classes" (build/standins.txt) -- a class libRecaulkAppKit.dylib stands in for is
-#       bound at link time, so its declarations are link-enforced
-def load_standins(path):
-    with open(path) as f:
-        return {ln.split()[1] for ln in f if ln.strip() and not ln.startswith('#')}
+# spec: README.md "Stand-in classes" (build/standins.txt) and "libRecaulkObjC.dylib" (build/objc-dylib-aliases.txt) -- a class
+#       libRecaulkAppKit.dylib or libRecaulkObjC.dylib stands in for is bound at link time, so its declarations are
+#       link-enforced; both lists are <Recaulk's class> <the class it stands in for>
+def load_standins(paths):
+    out = set()
+    for path in [paths] if isinstance(paths, str) else paths:
+        with open(path) as f:
+            out |= {ln.split()[1] for ln in f if ln.strip() and not ln.startswith('#')}
+    return out
 
 
 # spec: sdk-metadata/objc-declared-for-overriding.txt and objc-implemented-by-10.9.txt --
@@ -680,7 +684,7 @@ def audit_ids(recipes, profiles):
 #        RECIPES_JSON and prints "old -> new"; a recipe in a --generated file is the generator's to gate, not this
 #        tool's
 # usage: objc-provider-gate.py --audit --sdk SDK --providers PROVIDERS_JSON --recipes RECIPES_JSON
-#        --profiles PROFILES_JSON --overriding LIST --implemented LIST --standins STANDINS [--ids ID...] -- prints
+#        --profiles PROFILES_JSON --overriding LIST --implemented LIST --standins STANDINS... [--ids ID...] -- prints
 #        "CLASS KIND SELECTOR RECIPE" for each unclassified declaration of the named recipes (by default each
 #        profile's members and each lineage's newest id), and "CLASS KIND SELECTOR stale:LIST" for each listed entry
 #        no audited recipe declares (without --ids), and exits 1 if any
@@ -699,7 +703,7 @@ def main(argv):
     ap.add_argument('--profiles')
     ap.add_argument('--overriding')
     ap.add_argument('--implemented')
-    ap.add_argument('--standins')
+    ap.add_argument('--standins', nargs='+')
     o = ap.parse_args(argv[1:])
     if o.audit and not (o.profiles and o.overriding and o.implemented and o.standins):
         ap.error('--audit needs --profiles, --overriding, --implemented and --standins')

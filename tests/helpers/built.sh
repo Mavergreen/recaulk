@@ -107,7 +107,7 @@ check_loads() {
   for _cl_p in "$@"; do
     _cl_bad="$("${OTOOL:-otool}" -L "$_cl_p" | sed 1d | awk '{ print $1 }' | grep -v \
       -e '^/usr/lib/' -e '^/System/Library/' -e '^/usr/local/mavergreen/recaulk/lib/' \
-      -e '^@rpath/libRecaulkSystem\.dylib$' \
+      -e '^@rpath/libRecaulkSystem\.dylib$' -e '^@rpath/libRecaulkObjC\.dylib$' \
       -e '^@executable_path/' -e '^@loader_path/')" || :
     if [ -n "$_cl_bad" ]; then
       echo "FAIL: $_cl_p loads what stock 10.9 does not have: $(printf '%s ' $_cl_bad)"

@@ -100,7 +100,7 @@ for a in librecaulk.a librecaulk-objc.a librecaulk-cxxabi-exports.a librecaulk-d
   member_exports "$S/lib" "$a" "$D/release.forward" > "$D/release.exports"
   same "$a member's export" "$D/plain.exports" "$D/release.exports"
 done
-for l in libRecaulkSystem.dylib stand-in/libRecaulkAppKit.dylib; do
+for l in libRecaulkSystem.dylib libRecaulkObjC.dylib stand-in/libRecaulkAppKit.dylib; do
   has_both "$l" || continue
   exports "$(dirname "$P/lib/$l")" "$(basename "$l")" > "$D/plain.exports"
   exports "$(dirname "$S/lib/$l")" "$(basename "$l")" > "$D/release.exports"

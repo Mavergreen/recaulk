@@ -36,7 +36,8 @@ cat "$tmp/check"
 
 T="recaulk-$V"
 tar -tzf "$A" | sed 's|/$||' | LC_ALL=C sort > "$tmp/list"
-for f in lib/libRecaulkSystem.dylib lib/librecaulk.a lib/stand-in/libRecaulkAppKit.dylib bin/recaulk-config \
+for f in lib/libRecaulkSystem.dylib lib/libRecaulkObjC.dylib lib/librecaulk.a lib/stand-in/libRecaulkAppKit.dylib \
+         bin/recaulk-config \
          bin/recaulk-materialize share/recaulk/version share/sdk-metadata/recipes.json; do
   grep -qxF "$T/$f" "$tmp/list" || fail "the archive lacks $T/$f"
 done

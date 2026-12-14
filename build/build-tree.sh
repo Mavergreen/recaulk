@@ -66,7 +66,8 @@ refuse_overlap() {
 # spec: README.md "Building from a clone" -- out_paths: the paths a build writes in OUT, relative to it, which the
 #       next build and make clean remove; nothing else in OUT is make's. The copy into OUT below holds to this list.
 out_paths() {
-  echo lib/librecaulk.a lib/librecaulk-objc.a lib/librecaulk-cxxabi-exports.a lib/libRecaulkSystem.dylib lib/stand-in \
+  echo lib/librecaulk.a lib/librecaulk-objc.a lib/librecaulk-cxxabi-exports.a lib/libRecaulkSystem.dylib \
+    lib/libRecaulkObjC.dylib lib/stand-in \
     lib/librecaulk-dlsym.a include/recaulk share/recaulk share/sdk-metadata bin/recaulk-config
 }
 # platform: rm_out_paths removes out_paths from OUT, then each directory they leave empty
@@ -442,6 +443,33 @@ recaulk_with "$LINK_FLAGS" recaulk_cc -dynamiclib -fobjc-arc \
 (cd "$ROOT" && sha256 $(cat "$SW/source-inputs") src/objc/accessibility-map.h build/standins.txt build/build-tree.sh) \
   > "$SW/source-inputs.txt" || exit 1
 (cd "$T" && sha256 "lib/stand-in/$LIB") > "$SW/products.txt" || exit 1
+
+# spec: README.md "libRecaulkObjC.dylib" -- the run-time form of librecaulk-objc.a: every activation root it holds
+#       (the groups' and the legacy providers'; the accessibility bridge is a consumer's own call), so loading the
+#       dylib activates every group, each adding only what its class lacks; the later frameworks' C and data names and
+#       stand-in classes (src/objc-dylib), each stand-in exported also under the class it stands in for
+#       (build/objc-dylib-aliases.txt); and libRecaulkSystem.dylib and libRecaulkAppKit.dylib re-exported, found
+#       beside it, so one install name gives a rewritten binary all three
+OW="$W/objc-dylib"
+rm -rf "${OW:?}"
+mkdir -p "$OW/objects"
+for f in frameworks standins; do
+  recaulk_with "$REPRO_FLAGS" recaulk_cc -fno-objc-arc -fblocks -Os -g -fPIC -Wall -Werror -Wno-deprecated-declarations \
+    -c "$ROOT/src/objc-dylib/$f.m" -o "$OW/objects/$f.o"
+done
+(cd "$T/lib" && "$NM" -gU librecaulk-objc.a) | awk 'NF >= 3 && $NF ~ /^___recaulk_objc_activate/ { print "-Wl,-u," $NF }' \
+  | LC_ALL=C sort -u > "$OW/roots"
+[ -s "$OW/roots" ] || { echo "build-tree: librecaulk-objc.a has no activation roots for libRecaulkObjC.dylib" >&2; exit 1; }
+grep -v '^#' "$ROOT/build/objc-dylib-aliases.txt" | awk 'NF' | while read -r mine theirs; do
+  for k in CLASS METACLASS; do printf '%s\n' "-Wl,-alias,_OBJC_${k}_\$_$mine,_OBJC_${k}_\$_$theirs"; done
+done > "$OW/aliases"
+# shellcheck disable=SC2046
+recaulk_with "$LINK_FLAGS" recaulk_cc -dynamiclib -fno-objc-arc \
+  -o "$T/lib/libRecaulkObjC.dylib" "$OW"/objects/*.o "$T/lib/librecaulk-objc.a" $(cat "$OW/roots" "$OW/aliases") \
+  -Wl,-reexport_library,"$T/lib/libRecaulkSystem.dylib" -Wl,-reexport_library,"$T/lib/stand-in/$LIB" \
+  -Wl,-rpath,@loader_path/. -Wl,-rpath,@loader_path/stand-in \
+  -install_name @rpath/libRecaulkObjC.dylib -compatibility_version 1.0.0 -current_version 1.0.0 \
+  -framework AppKit -framework Carbon -framework QuartzCore -framework Foundation -lobjc
 }
 
 for a in $ARCHS; do
