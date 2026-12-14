@@ -59,27 +59,35 @@ if [ -z "$RPT" ]; then
 fi
 cursor=$RPT
 while [ "$cursor" != / ]; do [ ! -L "$cursor" ] || { echo 'FAIL: symlink report component'; exit 1; }; cursor=$(dirname "$cursor"); done
-mkdir -m 700 "$RPT"
+mkdir -m 700 "$RPT" || { echo "FAIL: cannot make the report directory $RPT"; exit 1; }
 # spec: tests/README.objc-workspace.md "Actual-method delivery and immutable reference routing" -- a stale prefix fails:
 #       its manifest's source receipt must match this tree and its archive hash the archive the controller linked
-plist_util -convert xml1 -o "$RPT/objc-providers.plist" "$P/share/recaulk/objc-providers.json"
-plist_buddy -c 'Print :build:source_inputs_receipt' "$RPT/objc-providers.plist" | grep -v '  generated/' | grep . > "$RPT/source-inputs-receipt.txt"
+plist_util -convert xml1 -o "$RPT/objc-providers.plist" "$P/share/recaulk/objc-providers.json" \
+  || { echo "FAIL: plutil cannot read $P/share/recaulk/objc-providers.json"; exit 1; }
+# platform: plist_string, as the receipt is longer than the 4096 bytes 10.9's PlistBuddy prints a string to
+plist_string :build:source_inputs_receipt "$RPT/objc-providers.plist" | grep -v '  generated/' | grep . \
+  > "$RPT/source-inputs-receipt.txt" || { echo 'FAIL: the manifest names no source inputs'; exit 1; }
 [ "$(plist_buddy -c 'Print :build:architecture' "$RPT/objc-providers.plist")" = x86_64 ] || { echo 'FAIL: prefix archive is not x86_64'; exit 1; }
 (cd "$ROOT" && /usr/bin/shasum -a 256 -c "$RPT/source-inputs-receipt.txt") > "$RPT/source-inputs-verification.log" 2>&1 || { echo 'FAIL: prefix archive was not built from this tree'; cat "$RPT/source-inputs-verification.log"; exit 1; }
 archive_sha=$(/usr/bin/shasum -a 256 "$A" | cut -d' ' -f1)
 [ "$archive_sha" = "$(plist_buddy -c 'Print :build:archive_sha256' "$RPT/objc-providers.plist")" ] || { echo 'FAIL: prefix archive does not match its manifest'; exit 1; }
 [ "$archive_sha" = "$(cat "$E/linked-archive.sha256")" ] || { echo 'FAIL: the controller was linked to a different librecaulk-objc.a than the prefix holds'; exit 1; }
-cp "$E/compiler.txt" "$RPT/compiler.txt"
-/usr/bin/shasum -a 256 "$A" "$ROOT/tests/c/objc_workspace_reference.m" "$ROOT/tests/c/objc_workspace_options_reference.m" "$ROOT/tests/c/objc_workspace_probe_app.m" "$ROOT/tests/fixtures/workspace-probe-Info.plist.in" "$ROOT/tests/c/objc_workspace_backfill_integration.m" "$(tbin controller)" "$(tbin negative-controller)" "$(tbin probe)" > "$RPT/input-sha256.txt"
+cp "$E/compiler.txt" "$RPT/compiler.txt" || { echo "FAIL: the build half left no $E/compiler.txt"; exit 1; }
+/usr/bin/shasum -a 256 "$A" "$ROOT/tests/c/objc_workspace_reference.m" "$ROOT/tests/c/objc_workspace_options_reference.m" "$ROOT/tests/c/objc_workspace_probe_app.m" "$ROOT/tests/fixtures/workspace-probe-Info.plist.in" "$ROOT/tests/c/objc_workspace_backfill_integration.m" "$(tbin controller)" "$(tbin negative-controller)" "$(tbin probe)" > "$RPT/input-sha256.txt" \
+  || { echo 'FAIL: an input the report hashes is missing'; cat "$RPT/input-sha256.txt"; exit 1; }
 fixture() {
+  fixture_steps "$1" || { echo "FAIL: cannot make the $1 fixture app (its log: $RPT/$1)"; exit 1; }
+}
+# platform: called from an || list, where set -e is off, so each step is chained and the first failure is the result
+fixture_steps() {
   R=$RPT/$1
-  mkdir -p "$R/Probe.app/Contents/MacOS" "$R/events"
-  cp "$(tbin probe)" "$R/Probe.app/Contents/MacOS/WorkspaceProbe"
-  plist_util -convert xml1 -o "$R/Probe.app/Contents/Info.plist" "$ROOT/tests/fixtures/workspace-probe-Info.plist.in"
-  plist_buddy -c "Set :WorkspaceProbeReportDirectory $R/events" "$R/Probe.app/Contents/Info.plist"
-  plist_buddy -c "Set :CFBundleIdentifier org.mavergreen.workspace.backfill.$(basename "$(dirname "$RPT")" | tr -cd 'a-zA-Z0-9').$(basename "$RPT" | tr -cd 'a-zA-Z0-9').$1" "$R/Probe.app/Contents/Info.plist"
-  code_sign --force --sign - "$R/Probe.app" > "$R/signing.log" 2>&1
-  /usr/bin/shasum -a 256 "$R/Probe.app/Contents/MacOS/WorkspaceProbe" "$R/Probe.app/Contents/Info.plist" > "$R/input-sha256.txt"
+  mkdir -p "$R/Probe.app/Contents/MacOS" "$R/events" \
+  && cp "$(tbin probe)" "$R/Probe.app/Contents/MacOS/WorkspaceProbe" \
+  && plist_util -convert xml1 -o "$R/Probe.app/Contents/Info.plist" "$ROOT/tests/fixtures/workspace-probe-Info.plist.in" \
+  && plist_buddy -c "Set :WorkspaceProbeReportDirectory $R/events" "$R/Probe.app/Contents/Info.plist" \
+  && plist_buddy -c "Set :CFBundleIdentifier org.mavergreen.workspace.backfill.$(basename "$(dirname "$RPT")" | tr -cd 'a-zA-Z0-9').$(basename "$RPT" | tr -cd 'a-zA-Z0-9').$1" "$R/Probe.app/Contents/Info.plist" \
+  && code_sign --force --sign - "$R/Probe.app" > "$R/signing.log" 2>&1 \
+  && /usr/bin/shasum -a 256 "$R/Probe.app/Contents/MacOS/WorkspaceProbe" "$R/Probe.app/Contents/Info.plist" > "$R/input-sha256.txt"
 }
 fixture negative-activation
 rc=0; "$(tbin negative-controller)" stopped "$R/Probe.app" "$R" > "$R/controller.log" 2>&1 || rc=$?

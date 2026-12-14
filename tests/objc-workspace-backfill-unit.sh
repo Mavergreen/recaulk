@@ -22,6 +22,19 @@ if compiling; then
   check_loads "$(tbin unit)" "$(tbin recents)" "$(tbin lookup)"
 fi
 runtime_half
+. tests/helpers/macos.sh
+# spec: tests/objc-workspace-backfill.sh -- the manifest's source receipt is read whole however long it is: past 4096
+#       bytes, 10.9's PlistBuddy prints a string as empty, which the receipt outgrew with librecaulk-objc.a's 2026-12
+#       groups
+d="$(mktemp -d "${TMPDIR:-/tmp}/objc-workspace-backfill-unit.XXXXXX")"
+trap 'rm -rf "$d"' EXIT
+awk 'BEGIN { printf "{\"build\": {\"receipt\": \""; for (i = 0; i < 80; i++) printf "%064d  src/objc/f%d.m\\n", i, i
+  printf "\"}}" }' > "$d/m.json"
+plist_util -convert xml1 -o "$d/m.plist" "$d/m.json"
+n="$(plist_string :build:receipt "$d/m.plist" | grep -c 'src/objc/f' || :)"
+[ "$n" = 80 ] || { echo "FAIL: plist_string read $n of a long receipt's 80 lines"; exit 1; }
+plist_string :build:receipt "$d/m.plist" | grep -qx '0000000000000000000000000000000000000000000000000000000000000079  src/objc/f79.m' \
+  || { echo "FAIL: plist_string changed a long receipt's last line"; exit 1; }
 "$(tbin unit)"
 "$(tbin recents)"
 "$(tbin lookup)"
