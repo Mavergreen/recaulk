@@ -34,7 +34,7 @@ if compiling; then
   "$CC" $FLAGS -fno-objc-arc -fblocks -Wall -Werror -c tests/c/objc_dylib.m -o "$(tbin bare.o)"
   "$CC" $FLAGS "$(tbin bare.o)" -framework AppKit -framework QuartzCore -o "$(tbin bare)"
   "$CC" $FLAGS -fno-objc-arc -fblocks -Wall -Werror -DWITH_DYLIB -c tests/c/objc_dylib.m -o "$(tbin dylib.o)"
-  "$CC" $FLAGS "$(tbin dylib.o)" -L"$T/lib" -lRecaulkObjC -Wl,-rpath,"$T/lib" -framework AppKit -framework QuartzCore \
+  "$CC" $FLAGS "$(tbin dylib.o)" -L"$T/lib" -lRecaulkObjC -Wl,-rpath,"$T/lib" $DYLIB_RPATH -framework AppKit -framework QuartzCore \
     -o "$(tbin dylib)"
   # spec: README.md "libRecaulkObjC.dylib" -- it exports every activation root, so a gate's root reference (the
   #       recipes' __recaulk_objc_root_<group>) binds to the dylib with -lRecaulkObjC alone, and no group's member is
@@ -48,7 +48,7 @@ if compiling; then
   { while read -r r; do printf 'extern void %s(void);\nstatic void (*const root_%s)(void) __attribute__((used)) = %s;\n' \
       "$r" "$r" "$r"; done < "$(tbin roots)"; } > "$(tbin roots.c)"
   "$CC" $FLAGS -c -x c "$(tbin roots.c)" -o "$(tbin roots.o)"
-  "$CC" $FLAGS "$(tbin dylib.o)" "$(tbin roots.o)" -L"$T/lib" -lRecaulkObjC -Wl,-rpath,"$T/lib" -framework AppKit \
+  "$CC" $FLAGS "$(tbin dylib.o)" "$(tbin roots.o)" -L"$T/lib" -lRecaulkObjC -Wl,-rpath,"$T/lib" $DYLIB_RPATH -framework AppKit \
     -framework QuartzCore -o "$(tbin gated)"
   "$NM" -m "$(tbin gated)" | grep -q 'OBJC_CLASS_\$_Recaulk.*(__DATA' && bad "the gated program defines a Recaulk class itself"
   check_loads "$(tbin bare)" "$(tbin dylib)" "$(tbin gated)"
