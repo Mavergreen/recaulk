@@ -36,8 +36,10 @@
     cpu_type_t architecture;
 }
 + (instancetype)configuration;
-@property BOOL promptsUserIfNeeded, addsToRecentItems, activates, hides, hidesOthers, forPrinting,
-    createsNewApplicationInstance, allowsRunningApplicationSubstitution, requiresUniversalLinks;
+@property BOOL promptsUserIfNeeded, addsToRecentItems, activates, hides, hidesOthers, createsNewApplicationInstance,
+    allowsRunningApplicationSubstitution, requiresUniversalLinks;
+/* spec: MacOSX11.3.sdk NSWorkspace.h -- @property (getter=isForPrinting) BOOL forPrinting */
+@property (getter=isForPrinting) BOOL forPrinting;
 @property (copy) NSArray *arguments;
 @property (copy) NSDictionary *environment;
 @property (retain) NSAppleEventDescriptor *appleEvent;
@@ -91,24 +93,29 @@
 }
 @end
 
+/* this image's own class object, bound by symbol at link time: a lookup by name could find another image's copy of
+   the class, whose instances this file's ivar layout does not describe */
+extern char recaulk_own_open_configuration_class __asm__("_OBJC_CLASS_$_RecaulkWorkspaceOpenConfiguration");
 /* the configuration as this class's, walking the class chain with the C API (no message to a receiver of no known
    class), or NULL for anything else */
 static RecaulkWorkspaceOpenConfiguration *own(id configuration) {
-    Class mine = objc_getClass("RecaulkWorkspaceOpenConfiguration");
+    Class mine = (Class)(void *)&recaulk_own_open_configuration_class;
     for (Class c = configuration ? object_getClass(configuration) : Nil; c; c = class_getSuperclass(c))
         if (c == mine) return (RecaulkWorkspaceOpenConfiguration *)configuration;
     return NULL;
 }
 static NSWorkspaceLaunchOptions launch_options(RecaulkWorkspaceOpenConfiguration *c) {
     NSWorkspaceLaunchOptions o = NSWorkspaceLaunchAsync;
-    if (!c) return o | NSWorkspaceLaunchWithErrorPresentation;
+    if (!c) return o;
     if (!c->activates) o |= NSWorkspaceLaunchWithoutActivation;
     if (c->hides) o |= NSWorkspaceLaunchAndHide;
     if (c->hidesOthers) o |= NSWorkspaceLaunchAndHideOthers;
     if (!c->addsToRecentItems) o |= NSWorkspaceLaunchWithoutAddingToRecents;
     if (c->createsNewApplicationInstance) o |= NSWorkspaceLaunchNewInstance;
     if (c->forPrinting) o |= NSWorkspaceLaunchAndPrint;
-    if (c->promptsUserIfNeeded) o |= NSWorkspaceLaunchWithErrorPresentation;
+    /* platform: never NSWorkspaceLaunchWithErrorPresentation, whatever promptsUserIfNeeded says -- the launch runs off
+     * the main thread, where an error alert would be AppKit drawing on a background thread; the error reaches the
+     * completion handler instead */
     return o;
 }
 static NSDictionary *launch_configuration(RecaulkWorkspaceOpenConfiguration *c) {
@@ -123,52 +130,86 @@ static NSDictionary *launch_configuration(RecaulkWorkspaceOpenConfiguration *c) 
 }
 /* platform: a plain function and context, not a capturing block -- a block's descriptor is a compiler-named symbol whose
  * linkage differs between 10.9's clang and the release compiler (tests/plain-build-parity.sh) */
-struct completion {
+struct open_job {
+    NSWorkspace *workspace;
+    SEL cmd;
+    NSURL *application; /* the application to launch, or to open urls with */
+    NSArray *urls;      /* nil: launch the application only */
+    NSWorkspaceLaunchOptions options;
+    NSDictionary *configuration;
     void (^handler)(NSRunningApplication *, NSError *);
-    NSRunningApplication *app;
+};
+/* spec: MacOSX11.3.sdk NSWorkspace.h -- the opens are asynchronous: 10.9's launch runs on a global queue, and the
+ * handler is called once, on that queue, with the application or the error */
+static void run_open(void *context) {
+    struct open_job *k = context;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSError *error = nil;
+    NSRunningApplication *app = k->urls
+        ? __recaulk_objc_workspace_open_urls(k->workspace, k->cmd, k->urls, k->application, k->options,
+                                             k->configuration, &error)
+        : [k->workspace launchApplicationAtURL:k->application options:k->options configuration:k->configuration
+                                         error:&error];
+    if (k->handler) k->handler(app, app ? nil : error);
+    [pool drain];
+    [k->workspace release];
+    [k->application release];
+    [k->urls release];
+    [k->configuration release];
+    [k->handler release];
+    free(k);
+}
+static void open_async(NSWorkspace *workspace, SEL cmd, NSURL *application, NSArray *urls, id configuration,
+                       void (^handler)(NSRunningApplication *, NSError *)) {
+    RecaulkWorkspaceOpenConfiguration *c = own(configuration);
+    struct open_job *k = malloc(sizeof *k);
+    if (!k) return;
+    k->workspace = [workspace retain];
+    k->cmd = cmd;
+    k->application = [application copy];
+    k->urls = [urls copy];
+    k->options = launch_options(c);
+    k->configuration = [launch_configuration(c) copy];
+    k->handler = [handler copy];
+    dispatch_async_f(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), k, run_open);
+}
+/* a failure found before any launch, reported as the launch's would be: once, on a global queue */
+struct failure {
+    void (^handler)(NSRunningApplication *, NSError *);
     NSError *error;
 };
-static void run_completion(void *context) {
-    struct completion *k = context;
-    k->handler(k->app, k->error);
+static void run_failure(void *context) {
+    struct failure *k = context;
+    k->handler(nil, k->error);
     [k->handler release];
-    [k->app release];
     [k->error release];
     free(k);
 }
-static void complete(void (^handler)(NSRunningApplication *, NSError *), NSRunningApplication *app, NSError *error) {
+static void fail_async(void (^handler)(NSRunningApplication *, NSError *), NSError *error) {
     if (!handler) return;
-    struct completion *k = malloc(sizeof *k);
+    struct failure *k = malloc(sizeof *k);
     if (!k) return;
     k->handler = [handler copy];
-    k->app = [app retain];
     k->error = [error retain];
-    dispatch_async_f(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), k, run_completion);
+    dispatch_async_f(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), k, run_failure);
 }
 
 void __recaulk_objc_workspace_open_application(NSWorkspace *self, SEL _cmd, NSURL *url, id configuration,
                                                void (^handler)(NSRunningApplication *, NSError *)) {
-    (void)_cmd;
-    RecaulkWorkspaceOpenConfiguration *c = own(configuration);
-    NSError *error = nil;
-    NSRunningApplication *app = [self launchApplicationAtURL:url options:launch_options(c)
-                                               configuration:launch_configuration(c) error:&error];
-    complete(handler, app, app ? nil : error);
+    open_async(self, _cmd, url, nil, configuration, handler);
 }
 void __recaulk_objc_workspace_open_urls_with_application(NSWorkspace *self, SEL _cmd, NSArray *urls, NSURL *application,
                                                          id configuration,
                                                          void (^handler)(NSRunningApplication *, NSError *)) {
-    RecaulkWorkspaceOpenConfiguration *c = own(configuration);
-    NSError *error = nil;
-    NSRunningApplication *app = __recaulk_objc_workspace_open_urls(self, _cmd, urls, application, launch_options(c),
-                                                                    launch_configuration(c), &error);
-    complete(handler, app, app ? nil : error);
+    open_async(self, _cmd, application, urls ? urls : [NSArray array], configuration, handler);
 }
 void __recaulk_objc_workspace_open_url(NSWorkspace *self, SEL _cmd, NSURL *url, id configuration,
                                        void (^handler)(NSRunningApplication *, NSError *)) {
     NSURL *application = url ? [self URLForApplicationToOpenURL:url] : nil;
     if (!application) {
-        complete(handler, nil, [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoSuchFileError userInfo:nil]);
+        /* platform: 10.9 has no Launch Services error for "no application opens this" at hand without a launch; the
+         * Cocoa file error is the one this path has given since it was written */
+        fail_async(handler, [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoSuchFileError userInfo:nil]);
         return;
     }
     __recaulk_objc_workspace_open_urls_with_application(self, _cmd, [NSArray arrayWithObject:url], application,
