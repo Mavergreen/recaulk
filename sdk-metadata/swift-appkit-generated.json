@@ -11,6 +11,7 @@
     "appkit-control-v4",
     "appkit-control-v5",
     "appkit-event-v3",
+    "appkit-event-v5",
     "appkit-font-v1",
     "appkit-fontcollection-v1",
     "appkit-fontdescriptor-v1",
@@ -43,6 +44,7 @@
     "appkit-viewcontroller-v3",
     "appkit-viewcontroller-v4",
     "appkit-window-v5",
-    "appkit-window-v6"
+    "appkit-window-v6",
+    "appkit-window-v8"
   ]
 }

@@ -664,3 +664,19 @@ invalid on every path, and the test holds all three to both.
 asks one convention of all operations. `fmal(0x1.0000000000000008p-16382, 0x1.fffffffffffffffcp-1,
 -0x1.8p-16444)` rounds to the least normal and raises inexact only. `truncl` builds its result from the
 bits, so it raises nothing, as C23's `trunc` does not.
+
+## Declarations from later SDKs, for sdl3
+
+The recipes `appkit-event-v4`, `appkit-window-v7`, `appkit-pasteboard-v1`, `coreaudio-types-v1` and
+`iokit-hidkeys-v1` copy each name and value from the 11.3 SDK (`MacOSX11.3.sdk`, the later SDK on hand; Recaulk has
+no 10.10 to 10.15 SDK to find the first that declared each):
+
+| Name | Value | 11.3 SDK header |
+|---|---|---|
+| `NSPointingDeviceType{Unknown,Pen,Cursor,Eraser}` | 10.9's `NS*PointingDevice` | `AppKit.framework/Headers/NSEvent.h`, deprecating the old names at 10.12 |
+| `NSEventButtonMask`, `NSEventButtonMaskPen{Tip,LowerSide,UpperSide}` | `NSUInteger`; 10.9's `NSPen*Mask` | `NSEvent.h`, the same |
+| `NSEventSubtype`, `NSEventSubtype{MouseEvent,TabletPoint,TabletProximity}` | `short`; 10.9's `NS*EventSubtype` | `NSEvent.h`, the same |
+| `contentLayoutRect` | readonly `NSRect`, 10.10 | `NSWindow.h`, `API_AVAILABLE(macos(10.10))` |
+| `NSPasteboardType` | `NSString *`, extensible | `NSPasteboard.h` |
+| `kAudioChannelLayoutTag_WAVE_6_1`, `_WAVE_7_1` | `(188U<<16) \| 7`, `(189U<<16) \| 8` | `CoreAudioTypes.framework/Headers/CoreAudioBaseTypes.h` |
+| `kIOHIDTransport{USB,Bluetooth,I2C,SPI}Value` | `"USB"`, `"Bluetooth"`, `"I2C"`, `"SPI"` | `IOKit.framework/Headers/hid/IOHIDKeys.h` |

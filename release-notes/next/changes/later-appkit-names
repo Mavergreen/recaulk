@@ -1,0 +1,1 @@
+The SDK metadata adds 10.12's pen and event-subtype names, NSWindow's contentLayoutRect, NSPasteboardType, two later audio channel layouts and the HID transport names, each in a recipe.

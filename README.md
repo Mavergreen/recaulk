@@ -1095,6 +1095,11 @@ code compiled is the same:
 
 - `appkit-event-v2`: `appkit-event-stage-v1` plus `NSEventType*`, `NSEventMask*` (with `NSEventMaskAny`),
   `NSEventModifierFlags` and `NSEventModifierFlag*`;
+- `appkit-event-v4`: `appkit-event-v2` plus `NSPointingDeviceType*`, the typedef `NSEventButtonMask`
+  (`NSUInteger`) with `NSEventButtonMaskPen*`, and the typedef `NSEventSubtype` (`short`, as 10.9's
+  `-[NSEvent subtype]` returns) with `NSEventSubtypeMouseEvent`, `NSEventSubtypeTabletPoint` and
+  `NSEventSubtypeTabletProximity`; `appkit-event-v5`, the `swift-appkit` profile's, is it with that profile's
+  declarations, so a target that selected `appkit-event-v3` moves to v5;
 - `appkit-window-v2`: `appkit-window-v1` plus `NSWindowStyleMask*`, including the panel masks, and
   `NSWindowTabbingMode` with `tabbingMode` at its 10.12 availability (a caller checks
   `respondsToSelector:@selector(setTabbingMode:)` first);
@@ -1103,6 +1108,10 @@ code compiled is the same:
 - `appkit-window-v4`: `appkit-window-v3` plus the 10.12 typedef `NSWindowLevel` (`NSInteger`), `isVisible`
   as `@property (readonly, getter=isVisible) BOOL visible`, and `sheetParent` as a readonly property (`assign`,
   where 11.3 says `weak`, since 10.9 consumers build without ARC);
+- `appkit-window-v7`: `appkit-window-v4` plus `contentLayoutRect` at its 10.10 availability; 10.9 has no such
+  method, so a caller checks `respondsToSelector:@selector(contentLayoutRect)` first. `appkit-window-v8`, the
+  `swift-appkit` profile's, is it with that profile's declarations, so a target that selected `appkit-window-v6`
+  moves to v8;
 - `appkit-alert-v2`: `appkit-alert-style-v1` plus `-[NSAlert window]` typed `NSWindow *`, so `[sender window]` on
   an `id` is an `NSWindow`;
 - `appkit-textattachment-v1`: 10.11's `NSTextAttachment` `image` property, marked 10.11, so each use needs a
@@ -1112,6 +1121,8 @@ code compiled is the same:
 - `appkit-application-v1`: `NSApp` typed `NSApplication *`, as later SDKs type it, so `NSApp.keyWindow` compiles;
 - `appkit-tabviewitem-v1`: `-[NSTabViewItem view]` typed `NSView *`;
 - `appkit-nib-v1`: the 10.12 typedef `NSNibName` (`NSString *`);
+- `appkit-pasteboard-v1`: the typedef `NSPasteboardType` (`NSString *`, an extensible string enum); 10.9's type
+  constants keep their `NSString *` type, the same type;
 - `appkit-accessibility-v4`: `appkit-accessibility-v3` plus the 10.12 typedef `NSAccessibilityRole` (`NSString *`);
 - `appkit-attributedstring-v1`: the 10.11 typedef `NSUnderlineStyle` (`NSInteger`) and `NSUnderlineByWord`
   (`0x8000`, the value of 10.9's variable `NSUnderlineByWordMask`);
@@ -1160,8 +1171,14 @@ at 10.14: nothing provides it on 10.9, so a caller checks `@available` first. `a
 answers both, and its SDK does not declare them. `appkit-tablecolumn-title-v1` declares `NSTableColumn`'s `title`
 (10.10), which `librecaulk-objc.a`'s AppKit root provides. `appkit-appearance-name-v2` is `appkit-appearance-name-v1`
 with `-[NSAppearance bestMatchFromAppearancesWithNames:]` at 10.14, which nothing provides on 10.9.
-`appkit-window-v6` (in the `swift-appkit` profile) declares `NSWindow`'s `titlebarAppearsTransparent` with no
+`appkit-window-v6` (and `appkit-window-v8`, the `swift-appkit` profile's now) declares `NSWindow`'s `titlebarAppearsTransparent` with no
 availability, as `librecaulk-objc.a`'s AppKit root provides it; it is gated (see Objective-C methods).
+
+`coreaudio-types-v1` adds `kAudioChannelLayoutTag_WAVE_6_1` (`(188U<<16) | 7`) and `kAudioChannelLayoutTag_WAVE_7_1`
+(`(189U<<16) | 8`) to `CoreAudioTypes.h`, and `iokit-hidkeys-v1` adds `kIOHIDTransportUSBValue`,
+`kIOHIDTransportBluetoothValue`, `kIOHIDTransportI2CValue` and `kIOHIDTransportSPIValue` (`"USB"`, `"Bluetooth"`,
+`"I2C"`, `"SPI"`) to `IOHIDKeys.h`, with the 11.3 SDK's values. They are plain values, so nothing on 10.9 needs to
+provide them.
 
 `foundation-filemanager-keys-v1` adds the 10.12 typedefs `NSFileAttributeKey` and `NSFileAttributeType`
 (`NSString *`); `foundation-filemanager-v2` is it and `foundation-directoryenumerator-generics-v1` together.
