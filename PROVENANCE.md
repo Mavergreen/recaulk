@@ -413,11 +413,6 @@ instead. As far as availability can be judged:
 
 | Object | Caller -> callee | Judgment |
 |---|---|---|
-| `mp-time.o` | `clock_gettime` -> `mach_continuous_approximate_time` | acceptable: both arrived in 10.12 |
-| `mp-time.o` | `clock_gettime` -> `mach_continuous_time` | acceptable: both arrived in 10.12 |
-| `mp-time.o` | `clock_gettime_nsec_np` -> `mach_continuous_approximate_time` | acceptable: both arrived in 10.12 |
-| `mp-time.o` | `clock_gettime_nsec_np` -> `mach_continuous_time` | acceptable: both arrived in 10.12 |
-| `mp-time.o` | `timespec_get` -> `clock_gettime` | acceptable: on 10.12-10.14 (`timespec_get` is 10.15) MacPorts' `clock_gettime(CLOCK_REALTIME)` runs instead of the system's; it reads the same wall clock and shares no state with it |
 | `recaulk-dispatch_assert_queue.o` | `dispatch_assert_queue_barrier` -> `dispatch_assert_queue$V2` | acceptable: both arrived in 10.12 |
 | `recaulk-dispatch_modern.o` | `dispatch_block_create_with_qos_class` -> `dispatch_block_create` | acceptable: both arrived in 10.10 |
 | `recaulk-ulock.o` | `__ulock_wait` -> `__ulock_wait2` | acceptable: the callee (11.0) is newer than the caller (10.12), so wherever our caller runs the system lacks the callee too |
@@ -432,6 +427,24 @@ checks 10.10 or 10.11. `tests/forward-dylib.sh` checks the same from inside an o
 linked from the members that define `os_system_version_get_current_version` and `qos_class_self`,
 with those names passed to `-Wl,-unexported_symbol` and without, loaded before libSystem, after it
 and by `dlopen`. There `RTLD_NEXT` must never find the dylib itself.
+
+### Wrapped MacPorts definitions
+
+`build/macports-wrapped.txt` lists MacPorts definitions that `build/rename-maps.sh` renames, in their member and in
+both products' maps, to `___recaulk_mp_<name>` rather than `___recaulk_impl_<name>`; a member of our own then defines
+the public name, which the forwarding layer forwards as usual, and calls the renamed one for what it leaves alone.
+MacPorts' source stays unmodified. A call inside the member to a wrapped name is renamed with it, so it reaches
+MacPorts' own definition, not ours: that is why a wrapped function's callers in the member are wrapped too.
+
+`mp-time.o`'s `mach_continuous_time`, `mach_continuous_approximate_time`, `clock_gettime` and
+`clock_gettime_nsec_np` are wrapped (2026-12-13): MacPorts measures the sleep offset continuous time adds once per
+copy, so copies loaded at different times disagreed. `src/backfills/continuous_time.c` is our own: it measures the
+offset as MacPorts' `get_sleep_offset` does (ISC, Chris Jones and Frederick H. G. Wright II), once per process, into
+a share block (`RECAULK_SHARE_CONTINUOUS_TIME` v1), answers `CLOCK_MONOTONIC`, `CLOCK_MONOTONIC_RAW` and
+`CLOCK_MONOTONIC_RAW_APPROX` from it, and calls MacPorts' renamed `clock_gettime` and `clock_gettime_nsec_np` for every
+other clock. MacPorts' `timespec_get` calls its own renamed `clock_gettime`, for `CLOCK_REALTIME` only, as it called
+it before through the same-object rename. Its constructor still measures its per-copy offset, which nothing public
+reads (`build/state-inventory.txt`).
 
 The renamed `___recaulk_impl_` functions stay global in `librecaulk.a`, since the rename changes a
 symbol's name and never its visibility. `libRecaulkSystem.dylib` is linked with

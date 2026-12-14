@@ -143,19 +143,24 @@ Copies in one process share the state that has to be one per process, through th
 - `posix_spawn`'s chdir file actions (`posix_spawn_file_actions_addchdir_np`, which sets a spawned program's starting
   directory): one recorded in one module is carried out by a spawn in another
   (`tests/share-spawn-chdir-test.sh`).
+- `mach_continuous_time`, `mach_continuous_approximate_time` and the `clock_gettime` and `clock_gettime_nsec_np`
+  clocks built on them (`CLOCK_MONOTONIC`, `CLOCK_MONOTONIC_RAW`, `CLOCK_MONOTONIC_RAW_APPROX`): the sleep offset
+  they add to `mach_absolute_time` is measured once per process, by the first copy to read the clock, so a module
+  loaded after the machine slept reports the same continuous time as the program
+  (`tests/share-continuous-time-test.sh`).
 
 The rest stays one per copy, which is right: a cache of a fact about the system that every copy finds alike (the OS
 version, a function's address in libSystem), or a helper each copy runs for itself (see below). A close that
 `socket_close` has under way is counted by its own copy, and the process's readers are woken whichever copy they are
 in (`tests/share-socket-close-test.sh`). Dispatch blocks and queues carry their state through the Objective-C runtime,
-which is one per process. One known limitation, not a promise: MacPorts' `mach_continuous_time` is measured per
-copy, so two copies loaded at different times, with a sleep in between, can return different continuous times.
+which is one per process.
 `build/state-inventory.txt` lists every piece of state and which of these it is.
 
 Copies of different Recaulk releases share too, when both carry the state at the same layout; one that does not
 keeps its own, and only its state stays apart from the others'. A copy from a release before the one that brought
 this sharing carries none of it and keeps its own state, as before: a wait in it is not woken from another copy,
-nor is a chdir action recorded in it carried out by another copy's spawn.
+nor is a chdir action recorded in it carried out by another copy's spawn, and its continuous time keeps the offset it
+measured for itself.
 
 On a macOS whose system lacks these calls (10.9 through 10.11 for the wait and wake, through 10.14 for the chdir
 action), the first loaded module that carries Recaulk stays loaded for the life of the process once any copy has

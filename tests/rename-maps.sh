@@ -118,6 +118,29 @@ rc=0; sh build/rename-maps.sh "$D/nothing" "$D/m6" "$D/coll.o" > "$D/err" 2>&1 |
 [ "$rc" = 1 ] || bad "a private-name collision exited $rc, want 1"
 grep -q '___recaulk_mpls_x' "$D/err" || bad "the collision message does not name the private name: $(cat "$D/err")"
 
+# spec: build/macports-wrapped.txt -- a name the list gives its member becomes ___recaulk_mp_<name> there, in both
+#       maps, and the member's other forwarded names stay impl; a member lacking a listed name is refused
+mkdir "$D/wrap" "$D/wrapstale"
+printf '%s\n' 'unsigned long long mach_continuous_time(void) { return 1; }' \
+  'unsigned long long mach_continuous_approximate_time(void) { return 2; }' \
+  'int clock_gettime(int c, void *ts) { return c + (ts != 0); }' 'unsigned long long clock_gettime_nsec_np(int c) { return c + mach_continuous_time(); }' \
+  'int timespec_get(void *ts, int b) { return clock_gettime(b, ts); }' > "$D/wrap.c"
+cc1 -c "$D/wrap.c" -o "$D/wrap/mp-time.o"
+printf '%s\n' 'int clock_gettime(int c, void *ts) { return c + (ts != 0); }' > "$D/wrapstale.c"
+cc1 -c "$D/wrapstale.c" -o "$D/wrapstale/mp-time.o"
+printf '%s\n' _clock_gettime _clock_gettime_nsec_np _mach_continuous_approximate_time _mach_continuous_time _timespec_get > "$D/wsyms"
+sh build/rename-maps.sh "$D/wsyms" "$D/m10" "$D/wrap/mp-time.o" || bad "rename-maps failed on a wrapped member"
+for k in dylib static; do
+  for n in clock_gettime clock_gettime_nsec_np mach_continuous_approximate_time mach_continuous_time; do
+    grep -qx "_$n ___recaulk_mp_$n" "$D/m10/$k/mp-time.map" 2>/dev/null || bad "$k/mp-time.map does not rename the wrapped _$n ___recaulk_mp_$n: $(cat "$D/m10/$k/mp-time.map" 2>&1)"
+    ! grep -q "___recaulk_impl_$n\$" "$D/m10/$k/mp-time.map" 2>/dev/null || bad "$k/mp-time.map also renames the wrapped _$n impl"
+  done
+  grep -qx '_timespec_get ___recaulk_impl_timespec_get' "$D/m10/$k/mp-time.map" 2>/dev/null || bad "$k/mp-time.map does not impl-rename the unwrapped _timespec_get"
+done
+rc=0; sh build/rename-maps.sh "$D/wsyms" "$D/m11" "$D/wrapstale/mp-time.o" > "$D/err" 2>&1 || rc=$?
+[ "$rc" = 1 ] || bad "a member lacking a wrapped name exited $rc, want 1"
+grep -q '_mach_continuous_time' "$D/err" || bad "the stale-line message does not name the missing name: $(cat "$D/err")"
+
 # spec: build/rename-maps.sh -- two objects with one name would share a map
 mkdir "$D/sub"; cp "$D/def.o" "$D/sub/def.o"
 rc=0; sh build/rename-maps.sh "$D/symbols" "$D/m7" "$D/def.o" "$D/sub/def.o" > "$D/err" 2>&1 || rc=$?

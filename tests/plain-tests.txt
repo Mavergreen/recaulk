@@ -90,6 +90,7 @@ tests/security-weak-imports.sh
 tests/shadow-renames.sh
 tests/share-anchor-test.sh
 tests/share-bundle-link.sh
+tests/share-continuous-time-test.sh
 tests/share-pin-test.sh
 tests/share-socket-close-test.sh
 tests/share-spawn-chdir-test.sh

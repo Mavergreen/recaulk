@@ -23,11 +23,11 @@ mp-sysconf.o _sysconf.os_sysconf per-copy MacPorts' cache of the system's syscon
 mp-time.o _mach_mult per-copy MacPorts' cache of the mach timebase, a system fact
 mp-time.o _mach_scale per-copy MacPorts' cache of the mach timebase, a system fact
 mp-time.o _res_mach per-copy MacPorts' cache of the mach clock's resolution, a system fact
-mp-time.o _first_offset queued MacPorts' mach_continuous_time baseline, measured once per copy when it loads: a copy loaded after the machine slept adds a different offset, so two copies' continuous times disagree
-mp-time.o _sleep_info queued MacPorts' record of when its copy measured the sleep offset, part of the per-copy mach_continuous_time offset above
-mp-time.o _sleep_offset queued MacPorts' mach_continuous_time offset, measured once per copy when it loads, so copies loaded at different times disagree
-mp-time.o _sleep_offset_valid queued whether MacPorts' per-copy sleep offset above has been measured
-mp-time.o _sleepofs_lock queued guards MacPorts' per-copy sleep offset above
+mp-time.o _first_offset per-copy MacPorts' mach_continuous_time baseline, which its constructor still measures per copy but nothing public reads: build/macports-wrapped.txt renames MacPorts' continuous clocks, and src/backfills/continuous_time.c answers them from the process's one offset (_g_ct)
+mp-time.o _sleep_info per-copy MacPorts' record of when its copy measured its offset, which its constructor still measures per copy but nothing public reads: build/macports-wrapped.txt renames MacPorts' continuous clocks, and src/backfills/continuous_time.c answers them from the process's one offset (_g_ct)
+mp-time.o _sleep_offset per-copy MacPorts' mach_continuous_time offset, which its constructor still measures per copy but nothing public reads: build/macports-wrapped.txt renames MacPorts' continuous clocks, and src/backfills/continuous_time.c answers them from the process's one offset (_g_ct)
+mp-time.o _sleep_offset_valid per-copy whether MacPorts' offset above was measured, which its constructor still measures per copy but nothing public reads: build/macports-wrapped.txt renames MacPorts' continuous clocks, and src/backfills/continuous_time.c answers them from the process's one offset (_g_ct)
+mp-time.o _sleepofs_lock per-copy guards MacPorts' offset above, which its constructor still measures per copy but nothing public reads: build/macports-wrapped.txt renames MacPorts' continuous clocks, and src/backfills/continuous_time.c answers them from the process's one offset (_g_ct)
 recaulk-dispatch_assert_queue.o _no_block_marker per-copy an address used as a queue-specific key: each copy tags the queue with its own and reads its own, so every copy answers alike
 recaulk-dispatch_global_qos.o ___recaulk_dispatch_get_global_queue.system per-copy caches the system's dispatch_get_global_queue, a system fact
 recaulk-dispatch_inactive.o ___recaulk_dispatch_attr_with_qos.looked per-copy whether the system's dispatch_queue_attr_make_with_qos_class was looked up, a system fact
@@ -86,6 +86,11 @@ recaulk-kqueue_close.o _g_kq_close_share_record per-copy the share mechanism's r
 recaulk-kqueue_close.o _g_kq_close_share_once per-copy the share mechanism's once-guard on this copy's lookup of the anchor's block
 recaulk-kqueue_close.o _g_kq_close_share_found per-copy the share mechanism's cache of the anchor's block, the same in every copy that carries this (id, version, size)
 recaulk-kqueue_close.o _kernel_fixed.known per-copy caches whether the kernel is xnu-3247 (10.11) or newer, a system fact
+recaulk-continuous_time.o _g_ct shared the process's sleep offset, measured once by the first copy to ask, RECAULK_SHARE_CONTINUOUS_TIME v1 (tests/share-continuous-time-test.sh)
+recaulk-continuous_time.o _g_ct_share_record per-copy the share mechanism's record of this copy's block, which every copy's scan reads
+recaulk-continuous_time.o _g_ct_share_once per-copy the share mechanism's once-guard on this copy's lookup of the anchor's block
+recaulk-continuous_time.o _g_ct_share_found per-copy the share mechanism's cache of the anchor's block, the same in every copy that carries this (id, version, size)
+recaulk-continuous_time.o _timebase* per-copy caches the mach timebase, a system fact (the compiler may split it into its numerator and denominator)
 recaulk-ulock.o _g_ulock shared the buckets of mutex and condition every wait and wake on an address meets in, RECAULK_SHARE_ULOCK v1 (tests/share-ulock-test.sh)
 recaulk-ulock.o _g_ulock_share_record per-copy the share mechanism's record of this copy's block, which every copy's scan reads
 recaulk-ulock.o _g_ulock_share_once per-copy the share mechanism's once-guard on this copy's lookup of the anchor's block

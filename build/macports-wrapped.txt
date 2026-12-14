@@ -1,0 +1,9 @@
+# MacPorts legacy-support definitions Recaulk wraps: build/rename-maps.sh renames each, in its member, to
+# ___recaulk_mp_<name> (its calls inside the member with it), in both libRecaulkSystem.dylib's and librecaulk.a's
+# maps, and a member of Recaulk's own defines the public name, calling the renamed one for what it does not change.
+# The member stays, unmodified, for everything else it defines. One per line: <MacPorts member> <symbol> <reason>.
+# rename-maps.sh fails on a line naming what its member does not define.
+mp-time.o _mach_continuous_time measured from a sleep offset per copy; src/backfills/continuous_time.c reads one offset per process
+mp-time.o _mach_continuous_approximate_time the same per-copy offset; continuous_time.c reads the process's
+mp-time.o _clock_gettime its CLOCK_MONOTONIC, CLOCK_MONOTONIC_RAW and CLOCK_MONOTONIC_RAW_APPROX add the per-copy offset; continuous_time.c answers those and calls MacPorts' for the rest
+mp-time.o _clock_gettime_nsec_np the same three clocks; continuous_time.c answers those and calls MacPorts' for the rest
