@@ -1,8 +1,9 @@
 #!/bin/sh
 # platform: host-agnostic -- links AppKit consumers of librecaulk-objc.a with clang22; runs them on 10.9 (RECAULK_TEST_PHASE)
-# spec: README.md "Objective-C methods" -- -[NSStatusItem button] (the item itself, which answers setToolTip:, setImage: and
-#       the rest on 10.9), -[NSApplication
-#       enumerateWindowsWithOptions:usingBlock:] (over -windows, or -orderedWindows for NSWindowListOrderedFrontToBack)
+# spec: README.md "Objective-C methods" -- -[NSStatusItem button] (the item itself, which answers setToolTip:, setImage:
+#       and the rest on 10.9), -[NSApplication enumerateWindowsWithOptions:usingBlock:] (over -windows, or for
+#       NSWindowListOrderedFrontToBack over the window server's front-to-back list, panels included, never
+#       -orderedWindows; the window server is stubbed, as a shell outside the login session cannot reach it)
 #       and -[NSTouch type] (NSTouchTypeIndirect), each behind its own root; unrooted, 10.9 lacks all three.
 set -eu
 cd "$(dirname "$0")/.."

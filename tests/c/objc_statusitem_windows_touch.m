@@ -36,27 +36,64 @@ static void status_item(void) {
 	      [button respondsToSelector:@selector(setTitle:)], "the button does not answer the item's setters");
 }
 
+/* platform: the window server, which a test run from a shell outside the login session cannot reach, decides which
+   windows are onscreen and in what order; these stand in for it. The window server's front-to-back list holds this
+   app's panels too, where -orderedWindows leaves them out, so the walk must come from it. */
+static NSWindow *stub_windows[2];
+static int ordered_windows_calls;
+static NSArray *stub_window_numbers(id self, SEL _cmd, NSUInteger options) {
+	(void)self;
+	(void)_cmd;
+	return options == 0 ? @[ @101, @102 ] : @[];
+}
+static NSWindow *stub_window_with_number(id self, SEL _cmd, NSInteger n) {
+	(void)self;
+	(void)_cmd;
+	return n == 101 ? stub_windows[0] : n == 102 ? stub_windows[1] : nil;
+}
+static NSArray *stub_ordered_windows(id self, SEL _cmd) {
+	(void)self;
+	(void)_cmd;
+	ordered_windows_calls++;
+	return @[ stub_windows[1] ]; /* as AppKit's: no panel */
+}
+
 static void windows(void) {
 	NSApplication *app = [NSApplication sharedApplication];
-	NSWindow *a = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50) styleMask:NSBorderlessWindowMask
+	NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50) styleMask:NSBorderlessWindowMask
+	                                              backing:NSBackingStoreBuffered defer:YES];
+	NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50) styleMask:NSBorderlessWindowMask
 	                                            backing:NSBackingStoreBuffered defer:YES];
-	NSWindow *b = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50) styleMask:NSBorderlessWindowMask
-	                                            backing:NSBackingStoreBuffered defer:YES];
-	[a setReleasedWhenClosed:NO];
-	[b setReleasedWhenClosed:NO];
+	[panel setReleasedWhenClosed:NO];
+	[w setReleasedWhenClosed:NO];
 	NSMutableArray *seen = [NSMutableArray array];
-	[app enumerateWindowsWithOptions:0 usingBlock:^(NSWindow *w, BOOL *stop) { (void)stop; [seen addObject:w]; }];
+	[app enumerateWindowsWithOptions:0 usingBlock:^(NSWindow *x, BOOL *stop) { (void)stop; [seen addObject:x]; }];
 	CHECK([seen isEqualToArray:[app windows]], "no option walked %lu windows, not -windows' %lu",
 	      (unsigned long)[seen count], (unsigned long)[[app windows] count]);
-	[seen removeAllObjects];
-	[app enumerateWindowsWithOptions:1 usingBlock:^(NSWindow *w, BOOL *stop) { (void)stop; [seen addObject:w]; }];
-	CHECK([seen isEqualToArray:[app orderedWindows]], "NSWindowListOrderedFrontToBack walked other than -orderedWindows");
 	__block int calls = 0;
-	[app enumerateWindowsWithOptions:0 usingBlock:^(NSWindow *w, BOOL *stop) { (void)w; calls++; *stop = YES; }];
+	[app enumerateWindowsWithOptions:0 usingBlock:^(NSWindow *x, BOOL *stop) { (void)x; calls++; *stop = YES; }];
 	CHECK(calls == 1, "*stop = YES did not stop the walk (%d calls)", calls);
 	[app enumerateWindowsWithOptions:0 usingBlock:nil];
-	[a release];
-	[b release];
+
+	/* front to back: the panel on top, then the window */
+	stub_windows[0] = panel;
+	stub_windows[1] = w;
+	method_setImplementation(class_getClassMethod([NSWindow class], @selector(windowNumbersWithOptions:)),
+	                         (IMP)stub_window_numbers);
+	method_setImplementation(class_getInstanceMethod([NSApplication class], @selector(windowWithWindowNumber:)),
+	                         (IMP)stub_window_with_number);
+	method_setImplementation(class_getInstanceMethod([NSApplication class], @selector(orderedWindows)),
+	                         (IMP)stub_ordered_windows);
+	[seen removeAllObjects];
+	[app enumerateWindowsWithOptions:1 usingBlock:^(NSWindow *x, BOOL *stop) { (void)stop; [seen addObject:x]; }];
+	CHECK([seen isEqualToArray:(@[ panel, w ])], "NSWindowListOrderedFrontToBack walked %lu windows, not the panel and "
+	      "the window, front to back", (unsigned long)[seen count]);
+	CHECK(ordered_windows_calls == 0, "the walk asked -orderedWindows, which leaves panels out");
+	calls = 0;
+	[app enumerateWindowsWithOptions:1 usingBlock:^(NSWindow *x, BOOL *stop) { (void)x; calls++; *stop = YES; }];
+	CHECK(calls == 1, "*stop = YES did not stop the front-to-back walk (%d calls)", calls);
+	[panel release];
+	[w release];
 }
 
 static void touch(void) {
