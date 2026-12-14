@@ -13,7 +13,7 @@ static void pin_self(void) {
         (void)dlopen(info.dli_fname, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD | RTLD_NODELETE);
 }
 
-__attribute__((visibility("hidden"))) int __recaulk_objc_added;
+__attribute__((visibility("hidden"))) int __recaulk_objc_added = 0; /* initialised, so 10.9's clang emits a definition nmedit can hide, not a common symbol */
 
 __attribute__((visibility("hidden"))) void __recaulk_objc_pin_if_added(void) {
     if (__recaulk_objc_added) pin_self();
