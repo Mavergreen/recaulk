@@ -36,10 +36,28 @@ if compiling; then
   "$CC" $FLAGS -fno-objc-arc -fblocks -Wall -Werror -DWITH_DYLIB -c tests/c/objc_dylib.m -o "$(tbin dylib.o)"
   "$CC" $FLAGS "$(tbin dylib.o)" -L"$T/lib" -lRecaulkObjC -Wl,-rpath,"$T/lib" -framework AppKit -framework QuartzCore \
     -o "$(tbin dylib)"
-  check_loads "$(tbin bare)" "$(tbin dylib)"
+  # spec: README.md "libRecaulkObjC.dylib" -- it exports every activation root, so a gate's root reference (the
+  #       recipes' __recaulk_objc_root_<group>) binds to the dylib with -lRecaulkObjC alone, and no group's member is
+  #       linked into the program a second time
+  (cd "$T/lib" && "$NM" -gU librecaulk-objc.a) | awk 'NF >= 3 && $NF ~ /^___recaulk_objc_activate/ { print substr($NF, 2) }' \
+    | LC_ALL=C sort -u > "$(tbin roots)"
+  [ -s "$(tbin roots)" ] || bad "librecaulk-objc.a has no activation roots"
+  "$NM" -gU "$L" | awk 'NF >= 3 { print substr($NF, 2) }' > "$(tbin dylib-exports)"
+  while read -r r; do grep -qxF "$r" "$(tbin dylib-exports)" || echo "FAIL: libRecaulkObjC.dylib does not export _$r"; done \
+    < "$(tbin roots)" | grep . && fail=1
+  { while read -r r; do printf 'extern void %s(void);\nstatic void (*const root_%s)(void) __attribute__((used)) = %s;\n' \
+      "$r" "$r" "$r"; done < "$(tbin roots)"; } > "$(tbin roots.c)"
+  "$CC" $FLAGS -c -x c "$(tbin roots.c)" -o "$(tbin roots.o)"
+  "$CC" $FLAGS "$(tbin dylib.o)" "$(tbin roots.o)" -L"$T/lib" -lRecaulkObjC -Wl,-rpath,"$T/lib" -framework AppKit \
+    -framework QuartzCore -o "$(tbin gated)"
+  "$NM" -m "$(tbin gated)" | grep -q 'OBJC_CLASS_\$_Recaulk.*(__DATA' && bad "the gated program defines a Recaulk class itself"
+  check_loads "$(tbin bare)" "$(tbin dylib)" "$(tbin gated)"
 fi
 runtime_half
 "$(tbin bare)" bare || fail=1
 "$(tbin dylib)" dylib || fail=1
+# spec: README.md "libRecaulkObjC.dylib" -- a gated program linked with -lRecaulkObjC has each class once
+"$(tbin gated)" dylib 2> "$(tbin gated.err)" || { cat "$(tbin gated.err)"; fail=1; }
+if grep -q 'is implemented in both' "$(tbin gated.err)"; then echo "FAIL: $(grep -m1 'implemented in both' "$(tbin gated.err)")"; fail=1; fi
 [ "$fail" = 0 ] && echo "objc-dylib OK"
 exit $fail

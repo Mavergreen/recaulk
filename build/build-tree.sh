@@ -463,9 +463,19 @@ done
 grep -v '^#' "$ROOT/build/objc-dylib-aliases.txt" | awk 'NF' | while read -r mine theirs; do
   for k in CLASS METACLASS; do printf '%s\n' "-Wl,-alias,_OBJC_${k}_\$_$mine,_OBJC_${k}_\$_$theirs"; done
 done > "$OW/aliases"
+# spec: README.md "libRecaulkObjC.dylib" -- the dylib exports every activation root, so a gate's root reference binds
+#       to it with -lRecaulkObjC alone and pulls no group's member into the program a second time: it links a copy of
+#       librecaulk-objc.a's members whose ___recaulk_ names are hidden, as recaulk_hide_internal hides them, all but
+#       the roots
+recaulk_archive "$OW/librecaulk-objc-roots.a" "$W/objc-companion/objects"/*.o
+(cd "$OW" && "$NM" -gU librecaulk-objc-roots.a) \
+  | awk 'NF >= 3 && $NF ~ /^___recaulk_/ && $NF !~ /^___recaulk_objc_activate/ { print $NF }' | LC_ALL=C sort -u \
+  > "$OW/internal-names"
+ZERO_AR_DATE=1 "$NMEDIT" -p -R "$OW/internal-names" "$OW/librecaulk-objc-roots.a" \
+  || { echo "build-tree: $NMEDIT could not hide the dylib archive's internal names" >&2; exit 1; }
 # shellcheck disable=SC2046
 recaulk_with "$LINK_FLAGS" recaulk_cc -dynamiclib -fno-objc-arc \
-  -o "$T/lib/libRecaulkObjC.dylib" "$OW"/objects/*.o "$T/lib/librecaulk-objc.a" $(cat "$OW/roots" "$OW/aliases") \
+  -o "$T/lib/libRecaulkObjC.dylib" "$OW"/objects/*.o "$OW/librecaulk-objc-roots.a" $(cat "$OW/roots" "$OW/aliases") \
   -Wl,-reexport_library,"$T/lib/libRecaulkSystem.dylib" -Wl,-reexport_library,"$T/lib/stand-in/$LIB" \
   -Wl,-rpath,@loader_path/. -Wl,-rpath,@loader_path/stand-in \
   -install_name @rpath/libRecaulkObjC.dylib -compatibility_version 1.0.0 -current_version 1.0.0 \
