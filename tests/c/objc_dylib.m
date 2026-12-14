@@ -63,7 +63,37 @@
 @interface NSWorkspaceOpenConfiguration : NSObject
 + (instancetype)configuration;
 @property BOOL activates, promptsUserIfNeeded, addsToRecentItems, hides;
+@property (getter=isForPrinting) BOOL forPrinting;
 @property (copy) NSArray *arguments;
+@end
+/* a workspace whose launch call records how the open configuration reached it, and on which thread */
+@interface RecaulkTestWorkspace : NSWorkspace {
+@public
+	NSWorkspaceLaunchOptions options;
+	int launches, on_main;
+}
+@end
+@implementation RecaulkTestWorkspace
+- (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url options:(NSWorkspaceLaunchOptions)o
+                                   configuration:(NSDictionary *)configuration error:(NSError **)error {
+	(void)url;
+	(void)configuration;
+	options = o;
+	launches++;
+	on_main = [NSThread isMainThread];
+	if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+	return nil;
+}
+@end
+/* counts its deallocations, to see what a handler captured is freed */
+static int trackers_freed;
+@interface RecaulkTestTracker : NSObject
+@end
+@implementation RecaulkTestTracker
+- (void)dealloc {
+	trackers_freed++;
+	[super dealloc];
+}
 @end
 /* subclasses, as JavaFX's glass subclasses CAMetalLayer and NSAccessibilityElement: each binds its superclass by
    the later class's name */
@@ -99,6 +129,23 @@ extern BOOL objc_opt_isKindOfClass(id, Class), objc_opt_respondsToSelector(id, S
 typedef struct { uint32_t platform, version; } test_build_version;
 extern bool _availability_version_check(uint32_t, test_build_version *);
 #endif
+/* records whether NSApp's delegate was cleared off the main thread */
+@interface RecaulkTestDelegateWatcher : NSObject {
+@public
+	int cleared, cleared_off_main;
+}
+@end
+@implementation RecaulkTestDelegateWatcher
+- (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)change context:(void *)x {
+	(void)k;
+	(void)o;
+	(void)x;
+	id d = [change objectForKey:NSKeyValueChangeNewKey];
+	if (d && d != [NSNull null]) return;
+	cleared++;
+	if (![NSThread isMainThread]) cleared_off_main++;
+}
+@end
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL: " __VA_ARGS__); printf("\n"); failures++; } } while (0)
@@ -139,6 +186,9 @@ static void selectors(void) {
 	CHECK(![[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceTransparency], "transparency is reduced");
 	NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 50, 50) styleMask:NSTitledWindowMask
 	                                            backing:NSBackingStoreBuffered defer:YES];
+	/* platform: 10.9 always draws the title and the expanded toolbar, and has no window tabs; nothing a program can
+	 * read on 10.9 changes with these setters, so what is observable is that each getter answers the constant 10.9
+	 * shows whatever was set, and that sending them raises nothing */
 	[w setTitleVisibility:1];
 	CHECK([w titleVisibility] == 0, "titleVisibility is %ld, not NSWindowTitleVisible", (long)[w titleVisibility]);
 	[w setToolbarStyle:3];
@@ -146,7 +196,9 @@ static void selectors(void) {
 	NSRect before = [w frame];
 	NSEvent *down = [NSEvent mouseEventWithType:NSLeftMouseDown location:NSMakePoint(10, 10) modifierFlags:0
 	                                  timestamp:0 windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:1];
-	/* no button is down, so the stale event starts no drag: the call returns, and the window stays put */
+	/* no button is down, so the stale event starts no drag: the call returns, and the window stays put. platform: the
+	 * drag itself needs the left button really held down ([NSEvent pressedMouseButtons]), which no headless test can
+	 * do; posting synthetic mouse events needs the accessibility permission a test run lacks */
 	[w performWindowDragWithEvent:down];
 	CHECK(NSEqualRects(before, [w frame]), "a drag with no button down moved the window");
 	[NSWindow setAllowsAutomaticWindowTabbing:YES];
@@ -199,17 +251,64 @@ static void selectors(void) {
 	      "openApplicationAtURL's handler was not called");
 	CHECK(calls == 1 && failed, "opening a missing application did not fail through the handler once");
 	dispatch_release(done);
+
+	/* the configuration reaches 10.9's launch call as its options, off the caller's (main) thread, and never asks
+	 * for an error alert, which off the main thread would be AppKit drawing on a background thread */
+	RecaulkTestWorkspace *tw = [[RecaulkTestWorkspace alloc] init];
+	NSWorkspaceOpenConfiguration *oc = [NSWorkspaceOpenConfiguration configuration];
+	oc.activates = NO;
+	oc.hides = YES;
+	oc.forPrinting = YES;
+	oc.addsToRecentItems = NO;
+	dispatch_semaphore_t done3 = dispatch_semaphore_create(0);
+	__block int calls3 = 0;
+	[tw openApplicationAtURL:[NSURL fileURLWithPath:@"/nonexistent/Recaulk Test.app"] configuration:oc
+	       completionHandler:^(NSRunningApplication *a, NSError *e) {
+		(void)a;
+		(void)e;
+		calls3++;
+		dispatch_semaphore_signal(done3);
+	}];
+	CHECK(dispatch_semaphore_wait(done3, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0,
+	      "the test workspace's handler was not called");
+	CHECK(calls3 == 1 && tw->launches == 1, "the launch ran %d times and the handler %d", tw->launches, calls3);
+	CHECK(!tw->on_main, "the launch ran on the caller's main thread: the open is synchronous");
+	CHECK(!(tw->options & NSWorkspaceLaunchWithErrorPresentation), "the launch asks for an error alert");
+	NSWorkspaceLaunchOptions want = NSWorkspaceLaunchAsync | NSWorkspaceLaunchWithoutActivation | NSWorkspaceLaunchAndHide |
+	                                NSWorkspaceLaunchAndPrint | NSWorkspaceLaunchWithoutAddingToRecents;
+	CHECK((tw->options & want) == want, "the configuration did not reach the launch options (0x%lx)",
+	      (unsigned long)tw->options);
+	dispatch_release(done3);
+	[tw release];
 }
 
 static void symbols(void) {
 	CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB), gray = CGColorSpaceCreateDeviceGray();
-	CGFloat c[4] = { 1, 0.5, 0, 1 };
+	CGFloat c[4] = { 1, 0.5, 0, 0.5 };
 	CGColorRef red = CGColorCreate(rgb, c);
 	CGColorRef same = CGColorCreateCopyByMatchingToColorSpace(rgb, kCGRenderingIntentDefault, red, NULL);
 	CHECK(same && CGColorEqualToColor(same, red), "matching to the color's own space is not a copy");
 	CGColorRef g = CGColorCreateCopyByMatchingToColorSpace(gray, kCGRenderingIntentDefault, red, NULL);
 	CHECK(g && CFEqual(CGColorGetColorSpace(g), gray) && CGColorGetNumberOfComponents(g) == 2,
 	      "matching sRGB to gray did not give a gray color");
+	/* the gray of orange (1, 0.5, 0) lies strictly between black and white, and the alpha is kept */
+	if (g) {
+		const CGFloat *v = CGColorGetComponents(g);
+		CHECK(v[0] > 0.2 && v[0] < 0.9, "orange's gray is %g", (double)v[0]);
+		CHECK(fabs(v[1] - 0.5) < 0.001, "the gray kept alpha %g, not 0.5", (double)v[1]);
+	}
+	CGFloat gc[2] = { 0.5, 0.25 };
+	CGColorRef mid = CGColorCreate(gray, gc);
+	CGColorRef back = CGColorCreateCopyByMatchingToColorSpace(rgb, kCGRenderingIntentDefault, mid, NULL);
+	CHECK(back && CGColorGetNumberOfComponents(back) == 4, "matching gray to sRGB did not give an RGB color");
+	if (back) {
+		const CGFloat *v = CGColorGetComponents(back);
+		CHECK(fabs(v[0] - v[1]) < 0.02 && fabs(v[1] - v[2]) < 0.02 && v[0] > 0.2 && v[0] < 0.9,
+		      "mid gray became %g %g %g in sRGB", (double)v[0], (double)v[1], (double)v[2]);
+		CHECK(fabs(v[3] - 0.25) < 0.001, "the RGB color kept alpha %g, not 0.25", (double)v[3]);
+		CGColorRelease(back);
+	}
+	CGColorRelease(mid);
 	CHECK(!CGColorCreateCopyByMatchingToColorSpace(NULL, kCGRenderingIntentDefault, red, NULL) &&
 	      !CGColorCreateCopyByMatchingToColorSpace(rgb, kCGRenderingIntentDefault, NULL, NULL),
 	      "a NULL space or color does not give NULL");
@@ -249,6 +348,70 @@ static void symbols(void) {
 	dispatch_release(cancelled);
 	dispatch_release(q);
 	CHECK(!nw_path_is_expensive(NULL) && !nw_path_is_constrained(NULL), "a path is expensive or constrained");
+
+	/* a handler that captures its monitor (and a tracker) is freed once the monitor is cancelled and released */
+	{
+		id mon = (id)nw_path_monitor_create();
+		RecaulkTestTracker *tracker = [[RecaulkTestTracker alloc] init];
+		dispatch_queue_t q2 = dispatch_queue_create("recaulk.test.path2", NULL);
+		dispatch_semaphore_t done2 = dispatch_semaphore_create(0);
+		int before = trackers_freed;
+		nw_path_monitor_set_queue(mon, q2);
+		nw_path_monitor_set_update_handler(mon, ^(void *path) { (void)path; [mon self]; [tracker self]; });
+		nw_path_monitor_set_cancel_handler(mon, ^{ [mon self]; dispatch_semaphore_signal(done2); });
+		[tracker release];
+		nw_path_monitor_start(mon);
+		nw_path_monitor_cancel(mon);
+		CHECK(dispatch_semaphore_wait(done2, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0,
+		      "the capturing monitor's cancel handler did not run");
+		dispatch_sync(q2, ^{});
+		nw_release(mon);
+		CHECK(trackers_freed == before + 1, "a cancelled, released monitor's handlers were never freed");
+		dispatch_release(done2);
+		dispatch_release(q2);
+	}
+
+	/* spec: MacOSX11.3.sdk NSWorkspace.h -- NSWorkspaceOpenConfiguration's properties as the SDK declares them: each
+	 * the stand-in has, with the SDK's getter and setter names and their x86_64 type encodings */
+	static const struct { const char *name, *getter, *setter, *type; } props[] = {
+		{ "promptsUserIfNeeded", "promptsUserIfNeeded", "setPromptsUserIfNeeded:", "c" },
+		{ "addsToRecentItems", "addsToRecentItems", "setAddsToRecentItems:", "c" },
+		{ "activates", "activates", "setActivates:", "c" },
+		{ "hides", "hides", "setHides:", "c" },
+		{ "hidesOthers", "hidesOthers", "setHidesOthers:", "c" },
+		{ "forPrinting", "isForPrinting", "setForPrinting:", "c" },
+		{ "createsNewApplicationInstance", "createsNewApplicationInstance", "setCreatesNewApplicationInstance:", "c" },
+		{ "allowsRunningApplicationSubstitution", "allowsRunningApplicationSubstitution",
+		  "setAllowsRunningApplicationSubstitution:", "c" },
+		{ "arguments", "arguments", "setArguments:", "@" },
+		{ "environment", "environment", "setEnvironment:", "@" },
+		{ "appleEvent", "appleEvent", "setAppleEvent:", "@" },
+		{ "architecture", "architecture", "setArchitecture:", "i" },
+		{ "requiresUniversalLinks", "requiresUniversalLinks", "setRequiresUniversalLinks:", "c" },
+	};
+	Class oc = [NSWorkspaceOpenConfiguration class];
+	for (unsigned i = 0; i < sizeof props / sizeof *props; i++) {
+		char want_get[32], want_set[32];
+		snprintf(want_get, sizeof want_get, "%s16@0:8", props[i].type);
+		snprintf(want_set, sizeof want_set, "v%d@0:8%s16", *props[i].type == '@' ? 24 : 20, props[i].type);
+		Method g = class_getInstanceMethod(oc, sel_registerName(props[i].getter));
+		Method st = class_getInstanceMethod(oc, sel_registerName(props[i].setter));
+		CHECK(g && !strcmp(method_getTypeEncoding(g), want_get), "the configuration's -%s is missing or not %s",
+		      props[i].getter, want_get);
+		CHECK(st && !strcmp(method_getTypeEncoding(st), want_set), "the configuration's -%s is missing or not %s",
+		      props[i].setter, want_set);
+		objc_property_t pr = class_getProperty(oc, props[i].name);
+		CHECK(pr != NULL, "the configuration has no %s property", props[i].name);
+		if (pr && strcmp(props[i].name, props[i].getter)) {
+			char *attr = property_copyAttributeValue(pr, "G");
+			CHECK(attr && !strcmp(attr, props[i].getter), "the %s property's getter is not %s", props[i].name,
+			      props[i].getter);
+			free(attr);
+		}
+	}
+	NSWorkspaceOpenConfiguration *pc = [NSWorkspaceOpenConfiguration configuration];
+	pc.forPrinting = YES;
+	CHECK(pc.forPrinting, "forPrinting does not keep YES");
 
 	CHECK([CAMetalLayer superclass] == [CALayer class], "CAMetalLayer is not a CALayer");
 	CHECK([[RecaulkTestMetalLayer layer] isKindOfClass:[CALayer class]], "a CAMetalLayer subclass is not a layer");
@@ -297,6 +460,25 @@ static void delegate_zeroes(int zeroes) {
 		[e release];
 		CHECK([NSApp delegate] == nil, "NSApp's second released delegate was not zeroed");
 	} else [NSApp setDelegate:nil];
+	if (!zeroes) return;
+	/* a delegate released off the main thread is cleared on the main thread, soon after */
+	RecaulkTestDelegateWatcher *watcher = [[RecaulkTestDelegateWatcher alloc] init];
+	[NSApp addObserver:watcher forKeyPath:@"delegate" options:NSKeyValueObservingOptionNew context:NULL];
+	NSObject *f = [[NSObject alloc] init];
+	[NSApp setDelegate:(id)f];
+	dispatch_semaphore_t released = dispatch_semaphore_create(0);
+	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+		[f release];
+		dispatch_semaphore_signal(released);
+	});
+	dispatch_semaphore_wait(released, DISPATCH_TIME_FOREVER);
+	dispatch_release(released);
+	for (int i = 0; i < 100 && [NSApp delegate]; i++)
+		[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+	CHECK([NSApp delegate] == nil, "a delegate released off the main thread was not zeroed");
+	CHECK(watcher->cleared >= 1 && watcher->cleared_off_main == 0, "the delegate was cleared off the main thread");
+	[NSApp removeObserver:watcher forKeyPath:@"delegate"];
+	[watcher release];
 }
 
 int main(int argc, char **argv) {

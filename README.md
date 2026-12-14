@@ -306,8 +306,10 @@ Twenty-three groups each have a root of their own, nine of class methods and fou
 - `___recaulk_objc_activate_workspace_open` (AppKit): `NSWorkspace`'s `openApplicationAtURL:`, `openURL:` and
   `openURLs:withApplicationAtURL:` with `configuration:completionHandler:` (10.15), over 10.9's
   `launchApplicationAtURL:options:configuration:error:`. The configuration is `libRecaulkObjC.dylib`'s
-  `NSWorkspaceOpenConfiguration` (below), whose properties become 10.9's launch options and dictionary; the handler
-  runs once, on a global queue, with the application or the error.
+  `NSWorkspaceOpenConfiguration` (below), whose properties become 10.9's launch options and dictionary. The launch
+  runs on a global queue, as Apple's opens are asynchronous, and the handler runs once there, with the application or
+  the error. `promptsUserIfNeeded` asks for no alert: one off the main thread would be AppKit drawing on a background
+  thread, so the error goes to the handler.
 
 A group is added whole or not at all: if its class already has any of its methods, none of them is added.
 
@@ -316,7 +318,8 @@ the delegate deallocates, as 10.12's weak `delegate` does; before 10.12 it is as
 check then messages freed memory. It observes `NSApp`'s `delegate` key (from
 `NSApplicationWillFinishLaunchingNotification`, or at once if `NSApp` exists), whose notifications AppKit's own setter
 posts, and hangs an associated object on each new delegate; that object's `dealloc` sets the delegate to nil if `NSApp`
-still names the deallocating one. It replaces no method, and does nothing on 10.12 and later.
+still names the deallocating one. A delegate released off the main thread is cleared on the main queue, so until that
+runs `NSApp` still names freed memory. It replaces no method, and does nothing on 10.12 and later.
 
 #### libRecaulkObjC.dylib
 
@@ -338,6 +341,19 @@ frameworks lack outright, for a binary built against a later SDK:
 - `nw_path_monitor_create` and the rest of a path monitor that never reports a path, cancels once and is safe to
   release, and `nw_path_is_expensive` and `nw_path_is_constrained`, false;
 - `matrix_identity_float4x4`.
+
+It exports every group's activation root too, so a source build that defines a recipe's
+`RECAULK_OBJC_PROVIDER_<group>` gate and links `-lRecaulkObjC` needs nothing more: link it instead of
+`librecaulk-objc.a`, not with it, or each group's classes are defined twice.
+
+Loading the dylib turns on every group, the older ones included. Code that feature-tests with `respondsToSelector:`
+takes the newer path for every selector a group adds, and on 10.9 to 10.11 `NSApp` is a key-value observing subclass
+of `NSApplication` (the delegate root below). `NSWindow`'s `performWindowDragWithEvent:` tracks the mouse in its own
+event loop, so timers in the default run loop mode wait until the drag ends.
+
+A binary rewritten to bind Apple's classes and functions (`CAMetalLayer`, Network's, Metal's) to the dylib gets the
+stand-ins on every macOS, not only 10.9's: a rewritten binary is for 10.9 alone, or its redirects depend on the
+macOS version, which is binary-backports' to decide.
 
 It re-exports `libRecaulkSystem.dylib` and the stand-in `libRecaulkAppKit.dylib`, so one dylib gives a binary
 `objc_alloc_init`, the `objc_opt_` sends, `__availability_version_check` and `___chkstk_darwin` too. Its install name
