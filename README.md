@@ -146,8 +146,9 @@ Copies in one process share the state that has to be one per process, through th
 - `mach_continuous_time`, `mach_continuous_approximate_time` and the `clock_gettime` and `clock_gettime_nsec_np`
   clocks built on them (`CLOCK_MONOTONIC`, `CLOCK_MONOTONIC_RAW`, `CLOCK_MONOTONIC_RAW_APPROX`): the sleep offset
   they add to `mach_absolute_time` is measured once per process, by the first copy to read the clock, so a module
-  loaded after the machine slept reports the same continuous time as the program
-  (`tests/share-continuous-time-test.sh`).
+  loaded after the machine slept reports the same continuous time as the program, when every copy is from the
+  release that made this so or later (`tests/share-continuous-time-test.sh`). Each copy's first read of a continuous
+  clock may take a lock while it finds the shared block and measures, so do not make it from a signal handler.
 
 The rest stays one per copy, which is right: a cache of a fact about the system that every copy finds alike (the OS
 version, a function's address in libSystem), or a helper each copy runs for itself (see below). A close that
@@ -271,11 +272,12 @@ Ten groups each have a root of their own, three of class methods and seven of in
 - `___recaulk_objc_activate_status_item` (AppKit): `-[NSStatusItem button]` (10.10). 10.9 has no
   `NSStatusBarButton`: the item draws itself and answers `setToolTip:`, `setImage:`, `setTitle:`, `setTarget:`,
   `setAction:` and the rest, which later SDKs say forward to the button. So the button is the item itself, and
-  `item.button.toolTip = tip` sets the item's tool tip. It is not an `NSButton` or an `NSView`: a message only a
-  button or view answers (`addSubview:`, `setImagePosition:`) raises on 10.9.
+  `item.button.toolTip = tip` sets the item's tool tip. It is not an `NSButton` or an `NSView`, so the recipe declares
+  it an `NSStatusItem *`: a message only a button or view answers (`bounds`, `performClick:`) fails to compile.
 - `___recaulk_objc_activate_application_windows` (AppKit): `-[NSApplication enumerateWindowsWithOptions:usingBlock:]`
-  (10.12), over `-windows`, or with `NSWindowListOrderedFrontToBack` over `-orderedWindows`, front to back; the block
-  may set `*stop`, and may open or close windows, as the walk is over a copy.
+  (10.12), over `-windows`, or with `NSWindowListOrderedFrontToBack` over the app's onscreen windows front to back,
+  panels included, as the window server lists them (`+[NSWindow windowNumbersWithOptions:]`; `-orderedWindows` leaves
+  panels out); the block may set `*stop`, and may open or close windows, as the walk is over a copy.
 - `___recaulk_objc_activate_touch` (AppKit): `-[NSTouch type]` (10.12.2), always `NSTouchTypeIndirect`: every 10.9
   touch is a trackpad's.
 
@@ -1189,11 +1191,12 @@ availability, as `librecaulk-objc.a`'s AppKit root provides it; it is gated (see
 
 `appkit-statusitem-v1`, `appkit-application-v3` (`appkit-application-v1` plus it; `appkit-application-v4`, the
 `swift-appkit` profile's, is v3 with that profile's declarations) and `appkit-touch-v1` declare
-`NSStatusItem`'s `button` (with 10.10's `NSStatusBarButton`, an `NSButton` subclass, declared in `NSStatusItem.h`
-as 10.9 has no such header or class), `NSApplication`'s `enumerateWindowsWithOptions:usingBlock:` (with
+`NSStatusItem`'s `button` (typed `NSStatusItem *`, what it is on 10.9, where 10.10 types it `NSStatusBarButton *`,
+a class 10.9 lacks), `NSApplication`'s `enumerateWindowsWithOptions:usingBlock:` (with
 `NSWindowListOptions` and `NSWindowListOrderedFrontToBack`) and `NSTouch`'s `type` (with `NSTouchType`). Each
-method is gated in its group (see Objective-C methods). A program must not use `NSStatusBarButton` as a class on
-10.9 (`[NSStatusBarButton class]` is nil there).
+method is gated in its group (see Objective-C methods). A probe's `// reject: DECLARATION` line is code its recipe
+must refuse: `appkit-statusitem-v1`'s proves that `item.button.bounds` and `[item.button performClick:nil]` fail to
+compile.
 
 `coreaudio-types-v1` adds `kAudioChannelLayoutTag_WAVE_6_1` (`(188U<<16) | 7`) and `kAudioChannelLayoutTag_WAVE_7_1`
 (`(189U<<16) | 8`) to `CoreAudioTypes.h`, and `iokit-hidkeys-v1` adds `kIOHIDTransportUSBValue`,
