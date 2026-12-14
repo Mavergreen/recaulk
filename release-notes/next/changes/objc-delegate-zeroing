@@ -1,0 +1,1 @@
+NSApp's delegate is zeroed when it deallocates before 10.12, so AppKit's last-window-closed check no longer messages freed memory.

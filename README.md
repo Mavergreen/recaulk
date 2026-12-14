@@ -311,6 +311,13 @@ Twenty-three groups each have a root of their own, nine of class methods and fou
 
 A group is added whole or not at all: if its class already has any of its methods, none of them is added.
 
+One more root adds no method: `___recaulk_objc_activate_application_delegate` (AppKit) zeroes `NSApp`'s delegate when
+the delegate deallocates, as 10.12's weak `delegate` does; before 10.12 it is assign, and AppKit's last-window-closed
+check then messages freed memory. It observes `NSApp`'s `delegate` key (from
+`NSApplicationWillFinishLaunchingNotification`, or at once if `NSApp` exists), whose notifications AppKit's own setter
+posts, and hangs an associated object on each new delegate; that object's `dealloc` sets the delegate to nil if `NSApp`
+still names the deallocating one. It replaces no method, and does nothing on 10.12 and later.
+
 #### libRecaulkObjC.dylib
 
 `lib/libRecaulkObjC.dylib` is `librecaulk-objc.a` for binaries: it links every group's root, so each group is added

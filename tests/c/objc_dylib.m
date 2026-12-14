@@ -275,6 +275,30 @@ static void symbols(void) {
 }
 #endif
 
+/* spec: README.md "libRecaulkObjC.dylib" -- before 10.12 NSApp's delegate is assign: released, it stays a dangling
+ * pointer (bare); with the dylib it becomes nil. The delegate is compared as a pointer, never messaged. Launching posts
+ * NSApplicationWillFinishLaunchingNotification, which is when the dylib starts observing NSApp. */
+static void delegate_zeroes(int zeroes) {
+	if (NSAppKitVersionNumber >= 1504) return;
+	[NSApplication sharedApplication];
+	[[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillFinishLaunchingNotification object:NSApp];
+	NSObject *d = [[NSObject alloc] init];
+	[NSApp setDelegate:(id)d];
+	CHECK([NSApp delegate] == (id)d, "NSApp did not take the delegate");
+	uintptr_t was = (uintptr_t)d;
+	[d release];
+	uintptr_t now = (uintptr_t)[NSApp delegate];
+	if (zeroes) CHECK(now == 0, "NSApp's released delegate was not zeroed");
+	else CHECK(now == was, "10.9's NSApp no longer names its released delegate (the bare case changed)");
+	/* a second delegate, set after observing began, is zeroed too */
+	if (zeroes) {
+		NSObject *e = [[NSObject alloc] init];
+		[NSApp setDelegate:(id)e];
+		[e release];
+		CHECK([NSApp delegate] == nil, "NSApp's second released delegate was not zeroed");
+	} else [NSApp setDelegate:nil];
+}
+
 int main(int argc, char **argv) {
 	@autoreleasepool {
 		if (argc != 2) { puts("usage: objc_dylib bare|dylib"); return 2; }
@@ -291,6 +315,7 @@ int main(int argc, char **argv) {
 			@try { selectors(); } @catch (NSException *e) { CHECK(0, "selectors raised %s", [[e reason] UTF8String]); }
 		}
 #endif
+		delegate_zeroes(!strcmp(argv[1], "dylib"));
 		(void)have;
 	}
 	if (!failures) puts("ok");

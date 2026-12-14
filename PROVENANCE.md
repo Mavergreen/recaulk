@@ -717,3 +717,4 @@ The recipes `appkit-application-v5`, `appkit-window-v9`, `appkit-color-v5`, `app
 | `MTLCreateSystemDefaultDevice`, `MTLCopyAllDevices` | nil; an empty array, both returned retained | `Metal.framework/Headers/MTLDevice.h` |
 | `nw_path_monitor_*`, `nw_path_is_expensive`, `nw_path_is_constrained` | a monitor that never reports; false | `Network.framework/Headers/path_monitor.h`, `path.h` |
 | `matrix_identity_float4x4` | four 16-byte columns of the identity | `simd/matrix.h` |
+| `NSApplication`'s `delegate` | `weak` from 10.12 (AppKit 1504), assign before; zeroed by the application-delegate root | `NSApplication.h`, `@property (nullable, weak)`; `NSAppKitVersionNumber10_12` in `NSApplication.h` |

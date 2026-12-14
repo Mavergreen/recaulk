@@ -45,6 +45,7 @@ void __recaulk_objc_application_enumerate_windows(NSApplication *, SEL, NSIntege
 void __recaulk_objc_activate_application_windows(void);
 NSInteger __recaulk_objc_touch_type(NSTouch *, SEL);
 void __recaulk_objc_activate_touch(void);
+void __recaulk_objc_activate_application_delegate(void);
 NSAppearance *__recaulk_objc_application_effective_appearance(NSApplication *, SEL);
 void __recaulk_objc_activate_appearance(void);
 BOOL __recaulk_objc_workspace_should_reduce_transparency(NSWorkspace *, SEL);
