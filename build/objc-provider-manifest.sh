@@ -148,7 +148,81 @@ groups() {
     'enumerateWindowsWithOptions:usingBlock:' 'v32@0:8q16@?24' __recaulk_objc_application_enumerate_windows \
     __recaulk_objc_activate_application_windows AppKit \
     TOUCH_TYPE recaulk.nstouch.type.v1 NSTouch - type 'q16@0:8' __recaulk_objc_touch_type __recaulk_objc_activate_touch \
-    AppKit
+    AppKit \
+    APPLICATION_EFFECTIVE_APPEARANCE recaulk.nsapplication.effective-appearance.v1 NSApplication - 'effectiveAppearance' '@16@0:8' \
+    __recaulk_objc_application_effective_appearance __recaulk_objc_activate_appearance AppKit \
+    WORKSPACE_REDUCE_TRANSPARENCY recaulk.nsworkspace.reduce-transparency.v1 NSWorkspace - 'accessibilityDisplayShouldReduceTransparency' 'c16@0:8' \
+    __recaulk_objc_workspace_should_reduce_transparency __recaulk_objc_activate_reduce_transparency AppKit \
+    WINDOW_TITLE_VISIBILITY recaulk.nswindow.title-visibility.v1 NSWindow - 'titleVisibility' 'q16@0:8' \
+    __recaulk_objc_window_title_visibility __recaulk_objc_activate_window_title AppKit \
+    WINDOW_SET_TITLE_VISIBILITY recaulk.nswindow.title-visibility.v1 NSWindow - 'setTitleVisibility:' 'v24@0:8q16' \
+    __recaulk_objc_window_set_title_visibility __recaulk_objc_activate_window_title AppKit \
+    WINDOW_TOOLBAR_STYLE recaulk.nswindow.toolbar-style.v1 NSWindow - 'toolbarStyle' 'q16@0:8' \
+    __recaulk_objc_window_toolbar_style __recaulk_objc_activate_window_toolbar_style AppKit \
+    WINDOW_SET_TOOLBAR_STYLE recaulk.nswindow.toolbar-style.v1 NSWindow - 'setToolbarStyle:' 'v24@0:8q16' \
+    __recaulk_objc_window_set_toolbar_style __recaulk_objc_activate_window_toolbar_style AppKit \
+    WINDOW_PERFORM_DRAG recaulk.nswindow.window-drag.v1 NSWindow - 'performWindowDragWithEvent:' 'v24@0:8@16' \
+    __recaulk_objc_window_perform_drag __recaulk_objc_activate_window_drag AppKit \
+    WINDOW_ALLOWS_TABBING recaulk.nswindow.automatic-tabbing.v1 NSWindow + 'allowsAutomaticWindowTabbing' 'c16@0:8' \
+    __recaulk_objc_window_allows_automatic_tabbing __recaulk_objc_activate_window_tabbing AppKit \
+    WINDOW_SET_ALLOWS_TABBING recaulk.nswindow.automatic-tabbing.v1 NSWindow + 'setAllowsAutomaticWindowTabbing:' 'v20@0:8c16' \
+    __recaulk_objc_window_set_allows_automatic_tabbing __recaulk_objc_activate_window_tabbing AppKit \
+    OPENGL_LAYER_COLORSPACE recaulk.caopengllayer.colorspace.v1 CAOpenGLLayer - 'colorspace' '^{CGColorSpace=}16@0:8' \
+    __recaulk_objc_opengl_layer_colorspace __recaulk_objc_activate_opengl_layer QuartzCore \
+    OPENGL_LAYER_SET_COLORSPACE recaulk.caopengllayer.colorspace.v1 CAOpenGLLayer - 'setColorspace:' 'v24@0:8^{CGColorSpace=}16' \
+    __recaulk_objc_opengl_layer_set_colorspace __recaulk_objc_activate_opengl_layer QuartzCore \
+    COLOR_SECONDARY_LABEL recaulk.nscolor.system-colors.v1 NSColor + 'secondaryLabelColor' '@16@0:8' \
+    __recaulk_objc_color_secondary_label_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_TERTIARY_LABEL recaulk.nscolor.system-colors.v1 NSColor + 'tertiaryLabelColor' '@16@0:8' \
+    __recaulk_objc_color_tertiary_label_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_QUATERNARY_LABEL recaulk.nscolor.system-colors.v1 NSColor + 'quaternaryLabelColor' '@16@0:8' \
+    __recaulk_objc_color_quaternary_label_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_PLACEHOLDER_TEXT recaulk.nscolor.system-colors.v1 NSColor + 'placeholderTextColor' '@16@0:8' \
+    __recaulk_objc_color_placeholder_text_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_SYSTEM_BLUE recaulk.nscolor.system-colors.v1 NSColor + 'systemBlueColor' '@16@0:8' \
+    __recaulk_objc_color_system_blue_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_SYSTEM_BROWN recaulk.nscolor.system-colors.v1 NSColor + 'systemBrownColor' '@16@0:8' \
+    __recaulk_objc_color_system_brown_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_SYSTEM_GRAY recaulk.nscolor.system-colors.v1 NSColor + 'systemGrayColor' '@16@0:8' \
+    __recaulk_objc_color_system_gray_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_SYSTEM_GREEN recaulk.nscolor.system-colors.v1 NSColor + 'systemGreenColor' '@16@0:8' \
+    __recaulk_objc_color_system_green_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_SYSTEM_ORANGE recaulk.nscolor.system-colors.v1 NSColor + 'systemOrangeColor' '@16@0:8' \
+    __recaulk_objc_color_system_orange_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_SYSTEM_PINK recaulk.nscolor.system-colors.v1 NSColor + 'systemPinkColor' '@16@0:8' \
+    __recaulk_objc_color_system_pink_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_SYSTEM_PURPLE recaulk.nscolor.system-colors.v1 NSColor + 'systemPurpleColor' '@16@0:8' \
+    __recaulk_objc_color_system_purple_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_SYSTEM_RED recaulk.nscolor.system-colors.v1 NSColor + 'systemRedColor' '@16@0:8' \
+    __recaulk_objc_color_system_red_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_SYSTEM_YELLOW recaulk.nscolor.system-colors.v1 NSColor + 'systemYellowColor' '@16@0:8' \
+    __recaulk_objc_color_system_yellow_color __recaulk_objc_activate_color_system AppKit \
+    COLOR_SYSTEM_TEAL recaulk.nscolor.system-teal.v1 NSColor + 'systemTealColor' '@16@0:8' \
+    __recaulk_objc_color_system_teal_color __recaulk_objc_activate_color_teal AppKit \
+    COLOR_FIND_HIGHLIGHT recaulk.nscolor.find-highlight.v1 NSColor + 'findHighlightColor' '@16@0:8' \
+    __recaulk_objc_color_find_highlight_color __recaulk_objc_activate_color_find AppKit \
+    COLOR_UNEMPHASIZED_SELECTED_TEXT recaulk.nscolor.content-colors.v1 NSColor + 'unemphasizedSelectedTextColor' '@16@0:8' \
+    __recaulk_objc_color_unemphasized_selected_text_color __recaulk_objc_activate_color_content AppKit \
+    COLOR_UNEMPHASIZED_SELECTED_TEXT_BACKGROUND recaulk.nscolor.content-colors.v1 NSColor + 'unemphasizedSelectedTextBackgroundColor' '@16@0:8' \
+    __recaulk_objc_color_unemphasized_selected_text_background_color __recaulk_objc_activate_color_content AppKit \
+    COLOR_UNEMPHASIZED_SELECTED_CONTENT_BACKGROUND recaulk.nscolor.content-colors.v1 NSColor + 'unemphasizedSelectedContentBackgroundColor' '@16@0:8' \
+    __recaulk_objc_color_unemphasized_selected_content_background_color __recaulk_objc_activate_color_content AppKit \
+    COLOR_SELECTED_CONTENT_BACKGROUND recaulk.nscolor.content-colors.v1 NSColor + 'selectedContentBackgroundColor' '@16@0:8' \
+    __recaulk_objc_color_selected_content_background_color __recaulk_objc_activate_color_content AppKit \
+    COLOR_SEPARATOR recaulk.nscolor.content-colors.v1 NSColor + 'separatorColor' '@16@0:8' \
+    __recaulk_objc_color_separator_color __recaulk_objc_activate_color_content AppKit \
+    COLOR_ALTERNATING_CONTENT_BACKGROUNDS recaulk.nscolor.content-colors.v1 NSColor + 'alternatingContentBackgroundColors' '@16@0:8' \
+    __recaulk_objc_color_alternating_content_background_colors __recaulk_objc_activate_color_content AppKit \
+    COLOR_CONTROL_ACCENT recaulk.nscolor.content-colors.v1 NSColor + 'controlAccentColor' '@16@0:8' \
+    __recaulk_objc_color_control_accent_color __recaulk_objc_activate_color_content AppKit \
+    COLOR_SYSTEM_INDIGO recaulk.nscolor.system-indigo.v1 NSColor + 'systemIndigoColor' '@16@0:8' \
+    __recaulk_objc_color_system_indigo_color __recaulk_objc_activate_color_indigo AppKit \
+    WORKSPACE_OPEN_APPLICATION recaulk.nsworkspace.open-configuration.v1 NSWorkspace - 'openApplicationAtURL:configuration:completionHandler:' 'v40@0:8@16@24@?32' \
+    __recaulk_objc_workspace_open_application __recaulk_objc_activate_workspace_open AppKit \
+    WORKSPACE_OPEN_URLS_WITH_APPLICATION recaulk.nsworkspace.open-configuration.v1 NSWorkspace - 'openURLs:withApplicationAtURL:configuration:completionHandler:' 'v48@0:8@16@24@32@?40' \
+    __recaulk_objc_workspace_open_urls_with_application __recaulk_objc_activate_workspace_open AppKit \
+    WORKSPACE_OPEN_URL recaulk.nsworkspace.open-configuration.v1 NSWorkspace - 'openURL:configuration:completionHandler:' 'v40@0:8@16@24@?32' \
+    __recaulk_objc_workspace_open_url __recaulk_objc_activate_workspace_open AppKit
 }
 # spec: README.md "Objective-C methods" -- each own-absent group (a bridge an app calls on a class of its own), one
 #       row per member: id root class_table frameworks selector encoding(10.9's) implementation declaration. Every
@@ -695,6 +769,406 @@ EOF
 @end
 @implementation RecaulkProviderEncoding
 - (void)setTitle:(NSString *)title { (void)title; }
+@end
+EOF
+    ;;
+    recaulk.nsapplication.effective-appearance.v1:effectiveAppearance) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSAppearance;
+@interface RecaulkProviderEncoding : NSObject
+- (NSAppearance *)effectiveAppearance;
+@end
+@implementation RecaulkProviderEncoding
+- (NSAppearance *)effectiveAppearance { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nsworkspace.reduce-transparency.v1:accessibilityDisplayShouldReduceTransparency) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (BOOL)accessibilityDisplayShouldReduceTransparency;
+@end
+@implementation RecaulkProviderEncoding
+- (BOOL)accessibilityDisplayShouldReduceTransparency { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nswindow.title-visibility.v1:titleVisibility) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (NSInteger)titleVisibility;
+@end
+@implementation RecaulkProviderEncoding
+- (NSInteger)titleVisibility { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nswindow.title-visibility.v1:setTitleVisibility:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (void)setTitleVisibility:(NSInteger)visibility;
+@end
+@implementation RecaulkProviderEncoding
+- (void)setTitleVisibility:(NSInteger)visibility { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nswindow.toolbar-style.v1:toolbarStyle) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (NSInteger)toolbarStyle;
+@end
+@implementation RecaulkProviderEncoding
+- (NSInteger)toolbarStyle { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nswindow.toolbar-style.v1:setToolbarStyle:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
+- (void)setToolbarStyle:(NSInteger)style;
+@end
+@implementation RecaulkProviderEncoding
+- (void)setToolbarStyle:(NSInteger)style { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nswindow.window-drag.v1:performWindowDragWithEvent:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSEvent;
+@interface RecaulkProviderEncoding : NSObject
+- (void)performWindowDragWithEvent:(NSEvent *)event;
+@end
+@implementation RecaulkProviderEncoding
+- (void)performWindowDragWithEvent:(NSEvent *)event { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nswindow.automatic-tabbing.v1:allowsAutomaticWindowTabbing) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
++ (BOOL)allowsAutomaticWindowTabbing;
+@end
+@implementation RecaulkProviderEncoding
++ (BOOL)allowsAutomaticWindowTabbing { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nswindow.automatic-tabbing.v1:setAllowsAutomaticWindowTabbing:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@interface RecaulkProviderEncoding : NSObject
++ (void)setAllowsAutomaticWindowTabbing:(BOOL)allows;
+@end
+@implementation RecaulkProviderEncoding
++ (void)setAllowsAutomaticWindowTabbing:(BOOL)allows { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.caopengllayer.colorspace.v1:colorspace) cat <<'EOF'
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+@interface RecaulkProviderEncoding : NSObject
+- (CGColorSpaceRef)colorspace;
+@end
+@implementation RecaulkProviderEncoding
+- (CGColorSpaceRef)colorspace { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.caopengllayer.colorspace.v1:setColorspace:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+@interface RecaulkProviderEncoding : NSObject
+- (void)setColorspace:(CGColorSpaceRef)space;
+@end
+@implementation RecaulkProviderEncoding
+- (void)setColorspace:(CGColorSpaceRef)space { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:secondaryLabelColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)secondaryLabelColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)secondaryLabelColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:tertiaryLabelColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)tertiaryLabelColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)tertiaryLabelColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:quaternaryLabelColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)quaternaryLabelColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)quaternaryLabelColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:placeholderTextColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)placeholderTextColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)placeholderTextColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:systemBlueColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)systemBlueColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)systemBlueColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:systemBrownColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)systemBrownColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)systemBrownColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:systemGrayColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)systemGrayColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)systemGrayColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:systemGreenColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)systemGreenColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)systemGreenColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:systemOrangeColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)systemOrangeColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)systemOrangeColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:systemPinkColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)systemPinkColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)systemPinkColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:systemPurpleColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)systemPurpleColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)systemPurpleColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:systemRedColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)systemRedColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)systemRedColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-colors.v1:systemYellowColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)systemYellowColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)systemYellowColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-teal.v1:systemTealColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)systemTealColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)systemTealColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.find-highlight.v1:findHighlightColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)findHighlightColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)findHighlightColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.content-colors.v1:unemphasizedSelectedTextColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)unemphasizedSelectedTextColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)unemphasizedSelectedTextColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.content-colors.v1:unemphasizedSelectedTextBackgroundColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)unemphasizedSelectedTextBackgroundColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)unemphasizedSelectedTextBackgroundColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.content-colors.v1:unemphasizedSelectedContentBackgroundColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)unemphasizedSelectedContentBackgroundColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)unemphasizedSelectedContentBackgroundColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.content-colors.v1:selectedContentBackgroundColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)selectedContentBackgroundColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)selectedContentBackgroundColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.content-colors.v1:separatorColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)separatorColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)separatorColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.content-colors.v1:alternatingContentBackgroundColors) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSArray *)alternatingContentBackgroundColors;
+@end
+@implementation RecaulkProviderEncoding
++ (NSArray *)alternatingContentBackgroundColors { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.content-colors.v1:controlAccentColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)controlAccentColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)controlAccentColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.system-indigo.v1:systemIndigoColor) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)systemIndigoColor;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)systemIndigoColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nsworkspace.open-configuration.v1:openApplicationAtURL:configuration:completionHandler:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSURL, NSArray, NSRunningApplication, NSError;
+@interface RecaulkProviderEncoding : NSObject
+- (void)openApplicationAtURL:(NSURL *)url configuration:(id)configuration completionHandler:(void (^)(NSRunningApplication *app, NSError *error))handler;
+@end
+@implementation RecaulkProviderEncoding
+- (void)openApplicationAtURL:(NSURL *)url configuration:(id)configuration completionHandler:(void (^)(NSRunningApplication *app, NSError *error))handler { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nsworkspace.open-configuration.v1:openURLs:withApplicationAtURL:configuration:completionHandler:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSURL, NSArray, NSRunningApplication, NSError;
+@interface RecaulkProviderEncoding : NSObject
+- (void)openURLs:(NSArray *)urls withApplicationAtURL:(NSURL *)application configuration:(id)configuration completionHandler:(void (^)(NSRunningApplication *app, NSError *error))handler;
+@end
+@implementation RecaulkProviderEncoding
+- (void)openURLs:(NSArray *)urls withApplicationAtURL:(NSURL *)application configuration:(id)configuration completionHandler:(void (^)(NSRunningApplication *app, NSError *error))handler { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nsworkspace.open-configuration.v1:openURL:configuration:completionHandler:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSURL, NSArray, NSRunningApplication, NSError;
+@interface RecaulkProviderEncoding : NSObject
+- (void)openURL:(NSURL *)url configuration:(id)configuration completionHandler:(void (^)(NSRunningApplication *app, NSError *error))handler;
+@end
+@implementation RecaulkProviderEncoding
+- (void)openURL:(NSURL *)url configuration:(id)configuration completionHandler:(void (^)(NSRunningApplication *app, NSError *error))handler { __builtin_trap(); }
 @end
 EOF
     ;;

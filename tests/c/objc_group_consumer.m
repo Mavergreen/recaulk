@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <recaulk/accessibility.h>
 
 /* A consumer of the groups, for tests/objc-provider-groups.sh: one send of each member, which 10.9 lacks,
@@ -32,6 +33,53 @@
 @end
 @interface NSApplication (RecaulkGroupConsumer)
 - (void)enumerateWindowsWithOptions:(NSInteger)options usingBlock:(void (^)(NSWindow *window, BOOL *stop))block;
+@end
+@interface NSApplication (RecaulkGroupConsumerLater)
+- (NSAppearance *)effectiveAppearance;
+@end
+@interface NSWorkspace (RecaulkGroupConsumerLater)
+- (BOOL)accessibilityDisplayShouldReduceTransparency;
+- (void)openApplicationAtURL:(NSURL *)url configuration:(id)configuration completionHandler:(void (^)(NSRunningApplication *app, NSError *error))handler;
+- (void)openURLs:(NSArray *)urls withApplicationAtURL:(NSURL *)application configuration:(id)configuration completionHandler:(void (^)(NSRunningApplication *app, NSError *error))handler;
+- (void)openURL:(NSURL *)url configuration:(id)configuration completionHandler:(void (^)(NSRunningApplication *app, NSError *error))handler;
+@end
+@interface NSWindow (RecaulkGroupConsumerLater)
+- (NSInteger)titleVisibility;
+- (void)setTitleVisibility:(NSInteger)visibility;
+- (NSInteger)toolbarStyle;
+- (void)setToolbarStyle:(NSInteger)style;
+- (void)performWindowDragWithEvent:(NSEvent *)event;
++ (BOOL)allowsAutomaticWindowTabbing;
++ (void)setAllowsAutomaticWindowTabbing:(BOOL)allows;
+@end
+@interface CAOpenGLLayer (RecaulkGroupConsumerLater)
+- (CGColorSpaceRef)colorspace;
+- (void)setColorspace:(CGColorSpaceRef)space;
+@end
+@interface NSColor (RecaulkGroupConsumerLater)
++ (NSColor *)secondaryLabelColor;
++ (NSColor *)tertiaryLabelColor;
++ (NSColor *)quaternaryLabelColor;
++ (NSColor *)placeholderTextColor;
++ (NSColor *)systemBlueColor;
++ (NSColor *)systemBrownColor;
++ (NSColor *)systemGrayColor;
++ (NSColor *)systemGreenColor;
++ (NSColor *)systemOrangeColor;
++ (NSColor *)systemPinkColor;
++ (NSColor *)systemPurpleColor;
++ (NSColor *)systemRedColor;
++ (NSColor *)systemYellowColor;
++ (NSColor *)systemTealColor;
++ (NSColor *)findHighlightColor;
++ (NSColor *)unemphasizedSelectedTextColor;
++ (NSColor *)unemphasizedSelectedTextBackgroundColor;
++ (NSColor *)unemphasizedSelectedContentBackgroundColor;
++ (NSColor *)selectedContentBackgroundColor;
++ (NSColor *)separatorColor;
++ (NSArray *)alternatingContentBackgroundColors;
++ (NSColor *)controlAccentColor;
++ (NSColor *)systemIndigoColor;
 @end
 @interface NSViewController (RecaulkGroupConsumer)
 - (void)viewDidLoad;
@@ -109,6 +157,43 @@ int main(int argc, char **argv) {
 			(void)w;
 			(void)stop;
 		}];
+		NSWindow *window = [[NSApplication sharedApplication] mainWindow];
+		NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+		(void)[[NSApplication sharedApplication] effectiveAppearance];
+		(void)[workspace accessibilityDisplayShouldReduceTransparency];
+		[window setTitleVisibility:1];
+		(void)[window titleVisibility];
+		[window setToolbarStyle:3];
+		(void)[window toolbarStyle];
+		[window performWindowDragWithEvent:[NSApp currentEvent]];
+		[NSWindow setAllowsAutomaticWindowTabbing:NO];
+		(void)[NSWindow allowsAutomaticWindowTabbing];
+		(void)[NSColor secondaryLabelColor];
+		(void)[NSColor tertiaryLabelColor];
+		(void)[NSColor quaternaryLabelColor];
+		(void)[NSColor placeholderTextColor];
+		(void)[NSColor systemBlueColor];
+		(void)[NSColor systemBrownColor];
+		(void)[NSColor systemGrayColor];
+		(void)[NSColor systemGreenColor];
+		(void)[NSColor systemOrangeColor];
+		(void)[NSColor systemPinkColor];
+		(void)[NSColor systemPurpleColor];
+		(void)[NSColor systemRedColor];
+		(void)[NSColor systemYellowColor];
+		(void)[NSColor systemTealColor];
+		(void)[NSColor findHighlightColor];
+		(void)[NSColor unemphasizedSelectedTextColor];
+		(void)[NSColor unemphasizedSelectedTextBackgroundColor];
+		(void)[NSColor unemphasizedSelectedContentBackgroundColor];
+		(void)[NSColor selectedContentBackgroundColor];
+		(void)[NSColor separatorColor];
+		(void)[NSColor alternatingContentBackgroundColors];
+		(void)[NSColor controlAccentColor];
+		(void)[NSColor systemIndigoColor];
+		[workspace openApplicationAtURL:nil configuration:nil completionHandler:nil];
+		[workspace openURLs:nil withApplicationAtURL:nil configuration:nil completionHandler:nil];
+		[workspace openURL:nil configuration:nil completionHandler:nil];
 	}
 	return 0;
 }

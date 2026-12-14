@@ -2,8 +2,10 @@
 # platform: macOS-only -- Drydock's strict Objective-C analyzer (drydock-objc analyze) runs on macOS only; elsewhere this skips
 # spec: README.md "Objective-C methods" -- objc-providers.json is schema 2, and Recaulk's pinned Drydock (0.8.0 or
 #       later) credits each group (the class methods, NSView's and NSCell's accessibility, NSViewController's
-#       lifecycle, NSView's menu events, NSStatusItem's button, NSApplication's window walk, NSTouch's type, and the
-#       accessibility bridge a consumer calls on its own class) whole: a consumer
+#       lifecycle, NSView's menu events, NSStatusItem's button, NSApplication's window walk, NSTouch's type, the
+#       JavaFX groups (appearance, reduce transparency, NSWindow's title, toolbar style, drag and tabbing,
+#       CAOpenGLLayer's colorspace, the newer NSColors, the workspace opens), and the accessibility bridge a consumer
+#       calls on its own class) whole: a consumer
 #       linked as `drydock-objc link-args` says, with build evidence, has every member's send provided and every group
 #       active. Nothing built here is executed.
 # inputs: tests/objc-provider-groups.sh tests/helpers/built.sh tests/c/objc_group_consumer.m build/** components/**
@@ -30,7 +32,8 @@ REF="$DRYDOCK/share/drydock/objc/reference"
 X="$DRYDOCK/bin/drydock-objc"
 GIDS="recaulk.nstimer.block-timers.v1 recaulk.nscolor.label-colors.v1 recaulk.nsgraphicscontext.cgcontext.v1
 recaulk.nsview.accessibility.v1 recaulk.nscell.accessibility.v1 recaulk.nsviewcontroller.lifecycle.v1 recaulk.nsview.menu-events.v1
-recaulk.nsstatusitem.button.v1 recaulk.nsapplication.enumerate-windows.v1 recaulk.nstouch.type.v1"
+recaulk.nsstatusitem.button.v1 recaulk.nsapplication.enumerate-windows.v1 recaulk.nstouch.type.v1
+recaulk.nsapplication.effective-appearance.v1 recaulk.nsworkspace.reduce-transparency.v1 recaulk.nswindow.title-visibility.v1 recaulk.nswindow.toolbar-style.v1 recaulk.nswindow.window-drag.v1 recaulk.nswindow.automatic-tabbing.v1 recaulk.caopengllayer.colorspace.v1 recaulk.nscolor.system-colors.v1 recaulk.nscolor.system-teal.v1 recaulk.nscolor.find-highlight.v1 recaulk.nscolor.content-colors.v1 recaulk.nscolor.system-indigo.v1 recaulk.nsworkspace.open-configuration.v1"
 set --
 for g in $GIDS; do set -- "$@" --provider "$g"; done
 "$X" link-args --prefix "$T" --link-map "$d/root/consumer.map" "$@" > "$d/args" 2> "$d/err" \
@@ -58,7 +61,16 @@ for sel in scheduledTimerWithTimeInterval:repeats:block: timerWithTimeInterval:r
   accessibilityRole setAccessibilityChildren: accessibilityChildren setAccessibilitySelectedTextRange: \
   accessibilitySelectedTextRange accessibilityFrame willOpenMenu:withEvent: didCloseMenu:withEvent: \
   viewDidLoad viewWillAppear viewDidAppear viewWillDisappear viewDidDisappear viewWillLayout viewDidLayout button \
-  enumerateWindowsWithOptions:usingBlock:; do
+  enumerateWindowsWithOptions:usingBlock: \
+  effectiveAppearance accessibilityDisplayShouldReduceTransparency titleVisibility setTitleVisibility: toolbarStyle \
+  setToolbarStyle: performWindowDragWithEvent: allowsAutomaticWindowTabbing setAllowsAutomaticWindowTabbing: \
+  secondaryLabelColor tertiaryLabelColor quaternaryLabelColor placeholderTextColor systemBlueColor systemBrownColor \
+  systemGrayColor systemGreenColor systemOrangeColor systemPinkColor systemPurpleColor systemRedColor \
+  systemYellowColor systemTealColor findHighlightColor unemphasizedSelectedTextColor \
+  unemphasizedSelectedTextBackgroundColor unemphasizedSelectedContentBackgroundColor selectedContentBackgroundColor \
+  separatorColor alternatingContentBackgroundColors controlAccentColor systemIndigoColor \
+  openApplicationAtURL:configuration:completionHandler: \
+  openURLs:withApplicationAtURL:configuration:completionHandler: openURL:configuration:completionHandler:; do
   v=$(grep "\"selector\": \"$sel\"" "$d/report" | grep '"function": "_main"' | sed -n 's/.*"verdict": "\([^"]*\)".*/\1/p' | sort -u | tr '\n' ' ')
   [ "$v" = "provided " ] || bad "$sel is '${v:-no finding}', not provided (analyze exit $rc)"
 done

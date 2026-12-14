@@ -540,6 +540,384 @@
       ]
     },
     {
+      "provider_id": "recaulk.nsapplication.effective-appearance.v1",
+      "class": "NSApplication",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_appearance",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "effectiveAppearance",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_application_effective_appearance"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nsworkspace.reduce-transparency.v1",
+      "class": "NSWorkspace",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_reduce_transparency",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "accessibilityDisplayShouldReduceTransparency",
+          "encoding": "c16@0:8",
+          "implementation_symbol": "__recaulk_objc_workspace_should_reduce_transparency"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nswindow.title-visibility.v1",
+      "class": "NSWindow",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_window_title",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "titleVisibility",
+          "encoding": "q16@0:8",
+          "implementation_symbol": "__recaulk_objc_window_title_visibility"
+        },
+        {
+          "kind": "-",
+          "selector": "setTitleVisibility:",
+          "encoding": "v24@0:8q16",
+          "implementation_symbol": "__recaulk_objc_window_set_title_visibility"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nswindow.toolbar-style.v1",
+      "class": "NSWindow",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_window_toolbar_style",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "toolbarStyle",
+          "encoding": "q16@0:8",
+          "implementation_symbol": "__recaulk_objc_window_toolbar_style"
+        },
+        {
+          "kind": "-",
+          "selector": "setToolbarStyle:",
+          "encoding": "v24@0:8q16",
+          "implementation_symbol": "__recaulk_objc_window_set_toolbar_style"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nswindow.window-drag.v1",
+      "class": "NSWindow",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_window_drag",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "performWindowDragWithEvent:",
+          "encoding": "v24@0:8@16",
+          "implementation_symbol": "__recaulk_objc_window_perform_drag"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nswindow.automatic-tabbing.v1",
+      "class": "NSWindow",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_window_tabbing",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "+",
+          "selector": "allowsAutomaticWindowTabbing",
+          "encoding": "c16@0:8",
+          "implementation_symbol": "__recaulk_objc_window_allows_automatic_tabbing"
+        },
+        {
+          "kind": "+",
+          "selector": "setAllowsAutomaticWindowTabbing:",
+          "encoding": "v20@0:8c16",
+          "implementation_symbol": "__recaulk_objc_window_set_allows_automatic_tabbing"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.caopengllayer.colorspace.v1",
+      "class": "CAOpenGLLayer",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_opengl_layer",
+      "required_frameworks": [
+        "QuartzCore"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "colorspace",
+          "encoding": "^{CGColorSpace=}16@0:8",
+          "implementation_symbol": "__recaulk_objc_opengl_layer_colorspace"
+        },
+        {
+          "kind": "-",
+          "selector": "setColorspace:",
+          "encoding": "v24@0:8^{CGColorSpace=}16",
+          "implementation_symbol": "__recaulk_objc_opengl_layer_set_colorspace"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nscolor.system-colors.v1",
+      "class": "NSColor",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_color_system",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "+",
+          "selector": "secondaryLabelColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_secondary_label_color"
+        },
+        {
+          "kind": "+",
+          "selector": "tertiaryLabelColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_tertiary_label_color"
+        },
+        {
+          "kind": "+",
+          "selector": "quaternaryLabelColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_quaternary_label_color"
+        },
+        {
+          "kind": "+",
+          "selector": "placeholderTextColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_placeholder_text_color"
+        },
+        {
+          "kind": "+",
+          "selector": "systemBlueColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_system_blue_color"
+        },
+        {
+          "kind": "+",
+          "selector": "systemBrownColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_system_brown_color"
+        },
+        {
+          "kind": "+",
+          "selector": "systemGrayColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_system_gray_color"
+        },
+        {
+          "kind": "+",
+          "selector": "systemGreenColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_system_green_color"
+        },
+        {
+          "kind": "+",
+          "selector": "systemOrangeColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_system_orange_color"
+        },
+        {
+          "kind": "+",
+          "selector": "systemPinkColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_system_pink_color"
+        },
+        {
+          "kind": "+",
+          "selector": "systemPurpleColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_system_purple_color"
+        },
+        {
+          "kind": "+",
+          "selector": "systemRedColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_system_red_color"
+        },
+        {
+          "kind": "+",
+          "selector": "systemYellowColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_system_yellow_color"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nscolor.system-teal.v1",
+      "class": "NSColor",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_color_teal",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "+",
+          "selector": "systemTealColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_system_teal_color"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nscolor.find-highlight.v1",
+      "class": "NSColor",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_color_find",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "+",
+          "selector": "findHighlightColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_find_highlight_color"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nscolor.content-colors.v1",
+      "class": "NSColor",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_color_content",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "+",
+          "selector": "unemphasizedSelectedTextColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_unemphasized_selected_text_color"
+        },
+        {
+          "kind": "+",
+          "selector": "unemphasizedSelectedTextBackgroundColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_unemphasized_selected_text_background_color"
+        },
+        {
+          "kind": "+",
+          "selector": "unemphasizedSelectedContentBackgroundColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_unemphasized_selected_content_background_color"
+        },
+        {
+          "kind": "+",
+          "selector": "selectedContentBackgroundColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_selected_content_background_color"
+        },
+        {
+          "kind": "+",
+          "selector": "separatorColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_separator_color"
+        },
+        {
+          "kind": "+",
+          "selector": "alternatingContentBackgroundColors",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_alternating_content_background_colors"
+        },
+        {
+          "kind": "+",
+          "selector": "controlAccentColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_control_accent_color"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nscolor.system-indigo.v1",
+      "class": "NSColor",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_color_indigo",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "+",
+          "selector": "systemIndigoColor",
+          "encoding": "@16@0:8",
+          "implementation_symbol": "__recaulk_objc_color_system_indigo_color"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nsworkspace.open-configuration.v1",
+      "class": "NSWorkspace",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_workspace_open",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "openApplicationAtURL:configuration:completionHandler:",
+          "encoding": "v40@0:8@16@24@?32",
+          "implementation_symbol": "__recaulk_objc_workspace_open_application"
+        },
+        {
+          "kind": "-",
+          "selector": "openURLs:withApplicationAtURL:configuration:completionHandler:",
+          "encoding": "v48@0:8@16@24@32@?40",
+          "implementation_symbol": "__recaulk_objc_workspace_open_urls_with_application"
+        },
+        {
+          "kind": "-",
+          "selector": "openURL:configuration:completionHandler:",
+          "encoding": "v40@0:8@16@24@?32",
+          "implementation_symbol": "__recaulk_objc_workspace_open_url"
+        }
+      ]
+    },
+    {
       "provider_id": "recaulk.accessibility.bridge.v1",
       "guard": "own-absent",
       "activation_root": "recaulk_accessibility_bridge",
