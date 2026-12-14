@@ -22,8 +22,7 @@ if compiling; then
     -framework Foundation -o "$(tbin timer-hidden.dylib)"
   cc -bundle -DOWN_CLASS "$src" -framework Foundation -o "$(tbin objc.bundle)"
   cc -bundle -DPLAIN_C -x c "$src" -o "$(tbin c.bundle)"
-  check_loads "$(tbin host)" "$(tbin timer.bundle)" "$(tbin timer.dylib)" "$(tbin timer-hidden.dylib)" \
-    "$(tbin objc.bundle)" "$(tbin c.bundle)"
+  for i in host timer.bundle timer.dylib timer-hidden.dylib objc.bundle c.bundle; do check_loads "$(tbin "$i")"; done
 fi
 runtime_half
 h="$(tbin host)"
