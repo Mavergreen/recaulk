@@ -19,12 +19,18 @@ static char observing_key;
     __unsafe_unretained id watched;
 }
 @end
-@implementation RecaulkApplicationDelegateSentinel
-/* platform: runs while the delegate deallocates (objc_destructInstance releases its associated objects): the
- * delegate is compared as a pointer and never messaged */
-- (void)dealloc {
+/* clears NSApp's delegate if it is still the given pointer; the pointer is compared, never messaged */
+static void clear_if_still(void *gone) {
     NSApplication *app = NSApp;
-    if (app && [app delegate] == watched) [app setDelegate:nil];
+    if (app && (void *)[app delegate] == gone) [app setDelegate:nil];
+}
+@implementation RecaulkApplicationDelegateSentinel
+/* platform: runs while the delegate deallocates (objc_destructInstance releases its associated objects), on the thread
+ * that released it. AppKit's delegate is the main thread's, so off it the clear is sent to the main queue with the
+ * saved pointer: until it runs, NSApp names freed memory, a window README.md "libRecaulkObjC.dylib" notes */
+- (void)dealloc {
+    if ([NSThread isMainThread]) clear_if_still((void *)watched);
+    else dispatch_async_f(dispatch_get_main_queue(), (void *)watched, clear_if_still);
     [super dealloc];
 }
 @end
