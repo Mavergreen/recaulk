@@ -1674,6 +1674,27 @@ macOS-only test runs in `build/pre-release-check.sh` (below), because it needs A
 on a modern Mac (the native-launch oracles, which 10.9 lacks); `tests/macos-only-placement.sh` holds that each is
 in exactly one of those places.
 
+### Comparing path monitor callbacks
+
+On Mavericks, `make test` runs `tests/c/path_monitor.c` against the current stand-in.
+One client waits up to two seconds for an initial update. The other suspends its
+serial queue, starts the monitor, cancels twice and resumes the queue. Both check
+for zero updates and one cancellation on the requested queue.
+
+To collect a reference on a modern Mac with Network.framework, run from the checkout
+in a clean build environment with Apple's Command Line Tools.
+
+```sh
+mkdir -p obj
+xcrun clang -fblocks tests/c/path_monitor.c -framework Network -o obj/path-reference
+sw_vers
+obj/path-reference
+```
+
+The reference reports both observations without asserting the stand-in's behavior.
+A creation failure or cancellation timeout exits with status 2. The initial wait
+is a sampling window. It cannot establish whether a later update would arrive.
+
 ## Releasing
 
 Before every `cut-release`, run `sh build/pre-release-check.sh` on the 10.9 box that has Apple's command-line

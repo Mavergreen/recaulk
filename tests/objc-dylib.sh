@@ -51,9 +51,12 @@ if compiling; then
   "$CC" $FLAGS "$(tbin dylib.o)" "$(tbin roots.o)" -L"$T/lib" -L"$T/lib/stand-in" -lRecaulkObjC -Wl,-rpath,"$T/lib" $DYLIB_RPATH -framework AppKit \
     -framework QuartzCore -o "$(tbin gated)"
   "$NM" -m "$(tbin gated)" | grep -q 'OBJC_CLASS_\$_Recaulk.*(__DATA' && bad "the gated program defines a Recaulk class itself"
-  check_loads "$(tbin bare)" "$(tbin dylib)" "$(tbin gated)"
+  "$CC" $FLAGS -fblocks -Wall -Werror -DWITH_DYLIB tests/c/path_monitor.c -L"$T/lib" -L"$T/lib/stand-in" \
+    -lRecaulkObjC -Wl,-rpath,"$T/lib" $DYLIB_RPATH -o "$(tbin monitor)"
+  check_loads "$(tbin monitor)" "$(tbin bare)" "$(tbin dylib)" "$(tbin gated)"
 fi
 runtime_half
+"$(tbin monitor)" || fail=1
 "$(tbin bare)" bare || fail=1
 "$(tbin dylib)" dylib || fail=1
 # spec: README.md "libRecaulkObjC.dylib" -- a gated program linked with -lRecaulkObjC has each class once
