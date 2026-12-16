@@ -1,1 +1,1 @@
-Network path monitors now deliver an initial update before cancellation, including when the delivery queue was suspended at startup.
+Apps that wait for an initial network path update now receive one on Mavericks.
