@@ -2,6 +2,8 @@
 #import <CoreVideo/CoreVideo.h>
 #include <assert.h>
 #include <math.h>
+#include <limits.h>
+#include <string.h>
 #include <stdio.h>
 
 static void insets(void) {
@@ -39,9 +41,61 @@ static void attachments(void) {
     CFRelease(second);
 }
 
+/* spec: PROVENANCE.md "CoreVideo color metadata" -- observed on macOS 15.8.3. */
+static void color_values(void) {
+    assert(CFEqual(kCVImageBufferColorPrimaries_ITU_R_2020, CFSTR("ITU_R_2020")));
+    assert(CFEqual(kCVImageBufferTransferFunction_ITU_R_2020, CFSTR("ITU_R_2020")));
+    assert(CFEqual(kCVImageBufferTransferFunction_ITU_R_2100_HLG, CFSTR("ITU_R_2100_HLG")));
+    assert(CFEqual(kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, CFSTR("SMPTE_ST_2084_PQ")));
+    assert(CFEqual(kCVImageBufferTransferFunction_SMPTE_ST_428_1, CFSTR("SMPTE_ST_428_1")));
+    assert(CFEqual(kCVImageBufferYCbCrMatrix_ITU_R_2020, CFSTR("ITU_R_2020")));
+    assert(CFEqual(kCVPixelBufferMetalCompatibilityKey, CFSTR("MetalCompatibility")));
+
+    const struct { int code; const char *primaries, *transfer, *matrix; } known[] = {
+        {1, "ITU_R_709_2", "ITU_R_709_2", "ITU_R_709_2"},
+        {5, "EBU_3213", NULL, NULL},
+        {6, "SMPTE_C", "ITU_R_709_2", "ITU_R_601_4"},
+        {7, NULL, "SMPTE_240M_1995", "SMPTE_240M_1995"},
+        {8, NULL, "Linear", NULL},
+        {9, "ITU_R_2020", NULL, "ITU_R_2020"},
+        {11, "DCI_P3", NULL, NULL},
+        {12, "P3_D65", NULL, NULL},
+        {13, NULL, "IEC_sRGB", NULL},
+        {14, NULL, "ITU_R_709_2", "ITU_R_2100_ICtCp"},
+        {15, NULL, "ITU_R_709_2", "IPT_C2"},
+        {16, NULL, "SMPTE_ST_2084_PQ", NULL},
+        {17, NULL, "SMPTE_ST_428_1", NULL},
+        {18, NULL, "ITU_R_2100_HLG", NULL},
+        {22, "P22", NULL, NULL},
+        {248, NULL, NULL, "IPT"}
+    };
+    const char *prefix[] = {"ColorPrimaries", "TransferFunction", "YCbCrMatrix"};
+    for (int i = -3; i <= 256; ++i) {
+        int code = i == -3 ? INT_MIN : i == -2 ? INT_MAX : i;
+        const char *expected[3] = {NULL, NULL, NULL};
+        for (size_t k = 0; k < sizeof known / sizeof *known; ++k) {
+            if (known[k].code != code) continue;
+            expected[0] = known[k].primaries;
+            expected[1] = known[k].transfer;
+            expected[2] = known[k].matrix;
+        }
+        CFStringRef values[] = {CVColorPrimariesGetStringForIntegerCodePoint(code),
+                                CVTransferFunctionGetStringForIntegerCodePoint(code),
+                                CVYCbCrMatrixGetStringForIntegerCodePoint(code)};
+        for (int j = 0; j < 3; ++j) {
+            if (code == 0 || code == 2) { assert(!values[j]); continue; }
+            char fallback[64], actual[64];
+            snprintf(fallback, sizeof fallback, "%s#%d", prefix[j], code);
+            assert(values[j] && CFStringGetCString(values[j], actual, sizeof actual, kCFStringEncodingUTF8));
+            assert(strcmp(actual, expected[j] ? expected[j] : fallback) == 0);
+        }
+    }
+}
+
 int main(void) {
     insets();
     attachments();
+    @autoreleasepool { color_values(); }
     puts("framework values OK");
     return 0;
 }
