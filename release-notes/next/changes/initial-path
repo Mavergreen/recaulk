@@ -1,0 +1,1 @@
+Network path monitors now deliver an initial update before cancellation, including when the delivery queue was suspended at startup.

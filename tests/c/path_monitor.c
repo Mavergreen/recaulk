@@ -61,15 +61,49 @@ static int observe(int suspended) {
     dispatch_release(initial);
     dispatch_release(q);
 #ifdef WITH_DYLIB
-    /* README.md describes the current no-path stand-in. */
-    return updates || cancels != 1 || wrong_queue || late || missing;
+    return updates != 1 || (!suspended && !received) || cancels != 1 || wrong_queue || late || missing;
 #else
     return 0;
 #endif
 }
 
+#ifdef WITH_DYLIB
+/* A concurrent queue must not let cancellation overtake an update that cancels itself. */
+static int cancel_in_update(void) {
+    nw_path_monitor_t m = nw_path_monitor_create();
+    dispatch_queue_t q = dispatch_queue_create("recaulk.reentrant", DISPATCH_QUEUE_CONCURRENT);
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_semaphore_t updated = dispatch_semaphore_create(0);
+    __block int early = 0;
+    nw_path_monitor_set_queue(m, q);
+    nw_path_monitor_set_update_handler(m, ^(nw_path_t path) {
+        (void)path;
+        nw_path_monitor_cancel(m);
+        early = !dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC));
+        if (early) dispatch_semaphore_signal(done);
+        dispatch_semaphore_signal(updated);
+    });
+    nw_path_monitor_set_cancel_handler(m, ^{ dispatch_semaphore_signal(done); });
+    nw_path_monitor_start(m);
+    if (dispatch_semaphore_wait(updated, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) ||
+        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) return 2;
+    dispatch_release(updated);
+    dispatch_barrier_sync(q, ^{});
+    nw_release(m);
+    dispatch_release(done);
+    dispatch_release(q);
+    if (early) fprintf(stderr, "cancel handler ran during the update\n");
+    return early;
+}
+#endif
+
 int main(void) {
     int waiting = observe(0);
     int suspended = observe(1);
-    return waiting > suspended ? waiting : suspended;
+    int result = waiting > suspended ? waiting : suspended;
+#ifdef WITH_DYLIB
+    int reentrant = cancel_in_update();
+    if (reentrant > result) result = reentrant;
+#endif
+    return result;
 }
