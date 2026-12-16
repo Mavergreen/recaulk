@@ -746,3 +746,14 @@ clang -arch x86_64 -fblocks -DIMPORTS obj/strong.m -L"$RECAULK_TREE/lib" -lRecau
 With Apple's clang on the same host, ld listed both class symbols under
 `Undefined symbols for architecture x86_64` and clang exited 1. This is a
 characterization. A future provider should require both bindings in the test.
+
+## Framework values
+
+Wowfunhappy's Mavericks-Porting-Resources at efc6b84 identified these gaps in
+`framework-stubs/FoundationWrapper.m` and `framework-stubs/CoreVideoWrapper.m`.
+The declarations follow MacOSX11.3.sdk NSGeometry.h and MacOSX26.1.sdk CVBuffer.h.
+The [native comparison](https://github.com/Mavergreen/recaulk/actions/runs/49877831745)
+ran `./compare` on arm64 macOS 15.8.3. Each changed field compared unequal, signed
+zeros compared equal and NaNs compared unequal. An empty buffer produced a non-null
+empty dictionary. Both propagation modes retained only their original entries after
+replacement, removal and buffer release. Concurrent mutation remains unverified.

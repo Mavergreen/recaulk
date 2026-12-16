@@ -8,7 +8,7 @@
 #          every build/image-local-backfills.txt name and every name whose _NAME a system-overrides.txt line
 #          ("<member> <symbol>") lists. A name ARCHIVE (librecaulk.a) does not define fails the run, naming it.
 #          A name's group is by the frameworks of the member that defines it, by precedence Security,
-#          CoreServices, CoreGraphics, CoreFoundation; a member with none is "system". A back-fill's frameworks are
+#          CoreVideo, CoreServices, CoreGraphics, CoreFoundation; a member with none is "system". A back-fill's frameworks are
 #          its LINK_OPTIONS_DIR/<member>.h; another member (MacPorts' mp-*) is measured from its object with
 #          member-link-options.sh and LINK_OPTIONS_MAP (build-tree.sh's $W/link-options.map), "system" without one.
 #          NM and AR default to nm and ar.
@@ -71,7 +71,7 @@ while read -r m; do
   fi
   g=system
   # spec: build/dlsym-backfills.sh header -- lowest precedence first, so the last match is the group
-  for fw in CoreFoundation CoreGraphics CoreServices Security; do
+  for fw in CoreFoundation CoreGraphics CoreServices CoreVideo Security; do
     ! printf '%s\n' "$opts" | grep -qx -e "-framework $fw" || g="$fw"
   done
   echo "$m $g" >> "$D/groups"

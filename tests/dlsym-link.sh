@@ -161,7 +161,8 @@ X
   for g in $groups; do
     # platform: 10.9's linker (a plain build's) adds no framework an archive member names, so the link names the group's
     case "$g" in corefoundation) fw="-framework CoreFoundation" ;; security) fw="-framework Security" ;;
-      coreservices) fw="-framework CoreServices" ;; coregraphics) fw="-framework CoreGraphics" ;; *) fw= ;; esac
+      coreservices) fw="-framework CoreServices" ;; coregraphics) fw="-framework CoreGraphics" ;;
+      corevideo) fw="-framework CoreVideo -framework CoreFoundation" ;; *) fw= ;; esac
     # spec: 2026-12-09-dlsym-backfills-design.md section 1 (revised) -- the archive by path or -l, before or after
     #       librecaulk.a, with or without dead stripping
     for form in path path-dead-strip after-librecaulk dash-l; do
