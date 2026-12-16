@@ -1510,7 +1510,8 @@ byte bumps the format (`tests/materialize-publish.sh` holds a golden tree).
 
 ## Building from a clone
 
-On 10.9 with the Command Line Tools, and nothing else installed:
+On 10.9 the Command Line Tools suffice to build. For the tests, also put `python3` on `PATH`
+(`tests/objc-provider-gate-unit.sh` runs `python3 -I`).
 
 ```sh
 make          # builds the library tree into out/
