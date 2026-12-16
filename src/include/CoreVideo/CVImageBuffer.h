@@ -2,6 +2,7 @@
 #define RECAULK_COREVIDEO_CVIMAGEBUFFER_H
 
 #include_next <CoreVideo/CVImageBuffer.h>
+#include <CoreVideo/CVBase.h>
 
 /* spec: MacOSX11.3.sdk CoreVideo/CVImageBuffer.h */
 CF_EXTERN_C_BEGIN

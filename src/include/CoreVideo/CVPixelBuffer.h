@@ -2,6 +2,7 @@
 #define RECAULK_COREVIDEO_CVPIXELBUFFER_H
 
 #include_next <CoreVideo/CVPixelBuffer.h>
+#include <CoreVideo/CVBase.h>
 
 /* spec: MacOSX11.3.sdk CoreVideo/CVPixelBuffer.h */
 CF_EXTERN_C_BEGIN
