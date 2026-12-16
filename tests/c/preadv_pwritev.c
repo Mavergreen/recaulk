@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
@@ -64,6 +65,23 @@ int main(void) {
         CHECK(memcmp(p, "onal", 4) == 0 && memcmp(q, " world", 6) == 0 && q[6] == 'Q');
         CHECK(preadv(fd, s, 2, 123) == 0);
         CHECK(preadv(fd, s, 2, 9999) == 0);
+    }
+
+    /* Stop inside the second iovec and verify only the reported bytes reached disk. */
+    {
+        struct rlimit original, limit;
+        char a[] = "abcd", b[] = "efgh", result[8] = {0};
+        struct iovec w[2] = {{a, 4}, {b, 4}};
+        off_t at = 4096;
+        if (getrlimit(RLIMIT_FSIZE, &original) != 0) { perror("getrlimit"); return 1; }
+        limit = original;
+        limit.rlim_cur = at + 6;
+        if (setrlimit(RLIMIT_FSIZE, &limit) != 0) { perror("setrlimit"); return 1; }
+        CHECK(pwritev(fd, w, 2, at) == 6);
+        CHECK(setrlimit(RLIMIT_FSIZE, &original) == 0);
+        CHECK(lseek(fd, 0, SEEK_CUR) == 3);
+        CHECK(pread(fd, result, sizeof result, at) == 6);
+        CHECK(memcmp(result, "abcdef", 6) == 0);
     }
 
     /* One iovec, many iovecs, and a transfer large enough to exceed any bounce buffer. */
