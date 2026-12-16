@@ -25,6 +25,7 @@ tests/dlsym-backfills-test.sh
 tests/dlsym-internal-rename.sh
 tests/dlsym-link.sh
 tests/dlsym-link-ld64.sh
+tests/dotnet-probes.sh
 tests/dylib-absolute-load.sh
 tests/empty-collections-test.sh
 tests/fdopendir-permissions-test.sh
