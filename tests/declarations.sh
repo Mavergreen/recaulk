@@ -35,7 +35,7 @@ grep -v -e '^#' -e '^[[:space:]]*$' "$list" | awk '$2 == "-" && NF < 3 { print "
 
 # platform: clang reports a name no header declares as "use of undeclared identifier", so one translation
 #           unit per header (and language) takes each listed name's address.
-grep -v -e '^#' -e '^[[:space:]]*$' "$list" | awk '$2 != "-" { print $2, ($3 == "c++" ? "cpp" : "c"), ($3 == "c++" ? $4 : $1) }' \
+grep -v -e '^#' -e '^[[:space:]]*$' "$list" | awk '$2 != "-" { print $2, ($3 == "c++" ? "cpp" : $3 == "objc" ? "m" : "c"), ($3 == "c++" ? $4 : $1) }' \
   | LC_ALL=C sort > "$d/byheader"
 for hl in $(awk '{ print $1 "|" $2 }' "$d/byheader" | uniq); do
   h="${hl%|*}"; lang="${hl#*|}"; src="$d/$(echo "$h" | tr '/.' '__').$lang"

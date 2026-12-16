@@ -36,6 +36,7 @@ tests/forward-dylib.sh
 tests/plain-nm.sh
 tests/forward-runtime.sh
 tests/foundation-os-version-test.sh
+tests/framework-values.sh
 tests/getaddrinfo-numeric-zero-test.sh
 tests/getsegmentdata-test.sh
 tests/half-float-own-builtins.sh

@@ -64,11 +64,11 @@ Spelled out for the pkg's tree, with 10.9's own compiler and linker (`/usr/bin/c
 ```
 
 Each member of `librecaulk.a` names the frameworks and libraries it needs (CoreFoundation, Security,
-CoreServices, CoreGraphics, `-lobjc`, `-lc++abi`) in its own object file. Mavergreen's clang22 linker (`ld64.lld`)
+CoreServices, CoreGraphics, CoreVideo, `-lobjc`, `-lc++abi`) in its own object file. Mavergreen's clang22 linker (`ld64.lld`)
 adds them when it uses that member, so with it the link needs no flags for Recaulk's sake: a program gains only
 what the members it uses need. 10.9's ld64-241 adds them only from a member it force-loads, not from one it loads
 to resolve a name, so with it name them yourself: `-framework CoreFoundation -lobjc -lc++abi` covers every member
-but those that back-fill a CoreGraphics, Security or CoreServices function, which need that framework too, as a
+but those that back-fill a CoreGraphics, CoreVideo, Security or CoreServices function, which need that framework too, as a
 program calling the function links it anyway. The flag-free way with either linker is to force-load the whole
 archive (`-Wl,-force_load,/usr/local/mavergreen/recaulk/lib/librecaulk.a`), which gets everything any member needs.
 `tests/system-linker.sh` links and runs both ways with 10.9's linker.
@@ -542,6 +542,7 @@ answer. It is opt-in, because it replaces `dlsym` in the image that links it. To
 | `___recaulk_dlsym_corefoundation` | CoreFoundation's |
 | `___recaulk_dlsym_coregraphics` | CoreGraphics's |
 | `___recaulk_dlsym_coreservices` | CoreServices's |
+| `___recaulk_dlsym_corevideo` | CoreVideo’s |
 | `___recaulk_dlsym_security` | Security's |
 
 `share/recaulk/dlsym-backfills.txt` lists every name in each group. A group's table holds only its own names, so a
@@ -647,7 +648,7 @@ rename.
 ## Declarations
 
 Every public function `librecaulk.a` defines is declared by Recaulk's headers, in the header and under
-the condition the 11.3 SDK (shipyard's `fetch_sdk.sh --arch arm64`) declares it, or in a header of
+the condition of its SDK declaration, using 11.3 as the baseline and later SDKs for newer APIs, or in a header of
 Recaulk's own where no Apple SDK has it. A definition without a declaration is a trap: an autoconf link
 test finds the function, the program drops its own fallback, and a C99 compiler then refuses the call
 (LibreSSL's `timingsafe_bcmp`). Two kinds stay undeclared, each listed with its reason: an entry point no
@@ -729,6 +730,17 @@ its own name as a string, as AppKit's are. 10.9 has none of those appearances, s
 appearanceNamed:]` still returns nil for each: a program can compare names with them, not draw with them.
 `<AppKit/NSAppearance.h>` declares them. And it defines `NSEdgeInsetsZero` (10.10, Foundation's there), which
 `<AppKit/NSLayoutConstraint.h>`, the 10.9 home of `NSEdgeInsets`, declares.
+
+## Framework values
+
+With `include/recaulk` on the header search path for the 10.9 SDK, import AppKit for
+`NSEdgeInsetsEqual` and CoreVideo for `CVBufferCopyAttachments`. Both functions are
+available in the archive and in `libRecaulkSystem.dylib`.
+
+The inset comparison uses floating-point equality on each field. A copied attachment
+dictionary contains the entries for the requested propagation mode. Release it with
+`CFRelease`. Later replacements and removals on the buffer leave the snapshot intact.
+The copy is shallow. Synchronize access if another thread can mutate the buffer.
 
 ## Empty collection literals
 

@@ -7,6 +7,7 @@
    NSGeometry.h and declared it there. */
 #if !defined(__MAC_OS_X_VERSION_MAX_ALLOWED) || __MAC_OS_X_VERSION_MAX_ALLOWED < 101000
 APPKIT_EXTERN const NSEdgeInsets NSEdgeInsetsZero;
+APPKIT_EXTERN BOOL NSEdgeInsetsEqual(NSEdgeInsets a, NSEdgeInsets b);
 #endif
 
 #endif
