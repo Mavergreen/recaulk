@@ -715,9 +715,22 @@ The recipes `appkit-application-v5`, `appkit-window-v9`, `appkit-color-v5`, `app
 | `NSPasteboardTypeURL`, `NSPasteboardTypeFileURL` | `public.url`, `public.file-url` | `NSPasteboard.h`: "Equivalent to kUTTypeURL", `kUTTypeFileURL` |
 | `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification` | its own name | `NSAccessibility.h` |
 | `MTLCreateSystemDefaultDevice`, `MTLCopyAllDevices` | nil; an empty array, both returned retained | `Metal.framework/Headers/MTLDevice.h` |
-| `nw_path_monitor_*`, `nw_path_is_expensive`, `nw_path_is_constrained` | a monitor that never reports; false | `Network.framework/Headers/path_monitor.h`, `path.h` |
+| `nw_path_monitor_*`, `nw_path_is_expensive`, `nw_path_is_constrained` | one initial callback with both cost flags false | `Network.framework/Headers/path_monitor.h`, `path.h` |
 | `matrix_identity_float4x4` | four 16-byte columns of the identity | `simd/matrix.h` |
 | `NSApplication`'s `delegate` | `weak` from 10.12 (AppKit 1504), assign before; zeroed by the application-delegate root | `NSApplication.h`, `@property (nullable, weak)`; `NSAppKitVersionNumber10_12` in `NSApplication.h` |
+
+## Initial path delivery
+
+The [macOS 15.8.3 arm64 comparison](https://github.com/Mavergreen/recaulk/actions/runs/49877831745)
+ran `./monitor` three times. Each waiting and suspended case recorded one update,
+one cancellation, no wrong queue, no late callback and no null path. Delivery on the
+suspended queue survived cancellation before resume. Other OS versions and subsequent
+route changes remain unverified.
+
+Mavericks-Porting-Resources efc6b84's NetworkStub.m motivated the initial callback.
+[JavaFX PlatformSupport](https://github.com/openjdk/jfx/blob/88b3f2ef5ca6fa25c9721aa13eaa7e98eaa1a629/modules/javafx.graphics/src/main/native-glass/mac/PlatformSupport.m#L129-L137)
+reads both cost flags and refreshes preferences. Recaulk keeps its existing constant
+answers. A JavaFX application run remains unverified.
 
 ## Dispatch class imports
 

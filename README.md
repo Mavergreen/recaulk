@@ -338,8 +338,11 @@ frameworks lack outright, for a binary built against a later SDK:
 - `NSPasteboardTypeURL` (`public.url`), `NSPasteboardTypeFileURL` (`public.file-url`) and
   `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification`, which 10.9 never posts;
 - `MTLCreateSystemDefaultDevice`, nil, and `MTLCopyAllDevices`, empty: 10.9 has no Metal, so a program falls back;
-- `nw_path_monitor_create` and the rest of a path monitor that never reports a path, cancels once and is safe to
-  release, and `nw_path_is_expensive` and `nw_path_is_constrained`, false;
+- `nw_path_monitor_create` and the rest of a path monitor that delivers one initial update on
+  the requested queue. The path is borrowed for the callback and can be retained with
+  `nw_retain`. Both `nw_path_is_expensive` and `nw_path_is_constrained` return false.
+  Cancellation completes once after delivery. There are no route or interface queries
+  and no later change notifications;
 - `matrix_identity_float4x4`.
 
 It exports every group's activation root too, so a source build that defines a recipe's
@@ -1718,7 +1721,8 @@ in exactly one of those places.
 On Mavericks, `make test` runs `tests/c/path_monitor.c` against the current stand-in.
 One client waits up to two seconds for an initial update. The other suspends its
 serial queue, starts the monitor, cancels twice and resumes the queue. Both check
-for zero updates and one cancellation on the requested queue.
+for one update before one cancellation on the requested queue. A third Recaulk test
+cancels from inside the update on a concurrent queue.
 
 To collect a reference on a modern Mac with Network.framework, run from the checkout
 in a clean build environment with Apple's Command Line Tools.

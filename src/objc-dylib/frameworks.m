@@ -38,20 +38,20 @@ typedef struct { recaulk_float4 columns[4]; } recaulk_float4x4;
 EXPORT const recaulk_float4x4 matrix_identity_float4x4 = {
     { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } } };
 
-/* Network's path monitor (MacOSX11.3.sdk Network/path_monitor.h, 10.14): one that never reports a path, as 10.9 has
- * no Network framework to watch with. The monitor is an Objective-C object, as Network's are (OS_OBJECT), so ARC's
- * objc_release and nw_release both free it. The queue and handlers it is given are kept until it is freed; cancel calls
- * the cancel handler on the queue, as Network's does once cancellation completes, and the update handler never runs. */
+/* spec: PROVENANCE.md "Initial path delivery" -- one cost snapshot, queued before
+ * cancellation. The caller sets the queue and handlers before starting. */
 @interface RecaulkPathMonitor : NSObject {
 @public
     dispatch_queue_t queue;
     void (^cancelHandler)(void);
-    id updateHandler;
+    void (^updateHandler)(void *);
+    dispatch_group_t delivery;
     BOOL cancelled;
 }
 @end
 @implementation RecaulkPathMonitor
 - (void)dealloc {
+    if (delivery) dispatch_release(delivery);
     if (queue) dispatch_release(queue);
     [cancelHandler release];
     [updateHandler release];
@@ -70,7 +70,7 @@ EXPORT void nw_path_monitor_set_queue(void *m, dispatch_queue_t q) {
     if (p->queue) dispatch_release(p->queue);
     p->queue = q;
 }
-EXPORT void nw_path_monitor_set_update_handler(void *m, id handler) {
+EXPORT void nw_path_monitor_set_update_handler(void *m, void (^handler)(void *)) {
     RecaulkPathMonitor *p = monitor(m);
     if (!p) return;
     id copy = [handler copy];
@@ -84,21 +84,44 @@ EXPORT void nw_path_monitor_set_cancel_handler(void *m, void (^handler)(void)) {
     [p->cancelHandler release];
     p->cancelHandler = copy;
 }
-EXPORT void nw_path_monitor_start(void *m) { (void)m; }
-EXPORT void nw_path_monitor_cancel(void *m) {
-    RecaulkPathMonitor *p = monitor(m);
-    if (!p || p->cancelled) return;
-    p->cancelled = YES;
-    if (p->cancelHandler && p->queue) dispatch_async(p->queue, p->cancelHandler);
-    /* the handlers go now, not at the monitor's dealloc: one that captures the monitor would otherwise keep it, and
-     * itself, forever (dispatch_async holds its own copy of the cancel handler until it has run) */
-    [p->cancelHandler release];
-    p->cancelHandler = nil;
-    [p->updateHandler release];
-    p->updateHandler = nil;
+EXPORT void nw_path_monitor_start(void *m) {
+    RecaulkPathMonitor *p = [monitor(m) retain];
+    if (!p) return;
+    @synchronized (p) {
+        if (!p->cancelled && !p->delivery && p->queue && p->updateHandler) {
+            p->delivery = dispatch_group_create();
+            void (^update)(void *) = p->updateHandler;
+            dispatch_group_async(p->delivery, p->queue, ^{
+                /* The handler borrows a retainable object. Both supported cost flags are constant. */
+                NSObject *path = [[NSObject alloc] init];
+                update(path);
+                [path release];
+            });
+            [p->updateHandler release];
+            p->updateHandler = nil;
+        }
+    }
+    [p release];
 }
-/* spec: MacOSX11.3.sdk Network/path.h -- a path is never handed out, so these answer for none: not expensive, not
- * constrained; Network/nw_object.h's retain and release, for a caller managing the monitor by hand */
+EXPORT void nw_path_monitor_cancel(void *m) {
+    RecaulkPathMonitor *p = [monitor(m) retain];
+    if (!p) return;
+    @synchronized (p) {
+        if (!p->cancelled) {
+            p->cancelled = YES;
+            if (p->cancelHandler && p->queue) {
+                /* Even on a concurrent queue cancellation waits for the callback to return. */
+                if (p->delivery) dispatch_group_notify(p->delivery, p->queue, p->cancelHandler);
+                else dispatch_async(p->queue, p->cancelHandler);
+            }
+            [p->cancelHandler release];
+            p->cancelHandler = nil;
+            [p->updateHandler release];
+            p->updateHandler = nil;
+        }
+    }
+    [p release];
+}
 EXPORT bool nw_path_is_expensive(void *path) { (void)path; return false; }
 EXPORT bool nw_path_is_constrained(void *path) { (void)path; return false; }
 EXPORT void *nw_retain(void *obj) { return [(id)obj retain]; }

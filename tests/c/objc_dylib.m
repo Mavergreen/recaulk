@@ -334,8 +334,9 @@ static void symbols(void) {
 	dispatch_queue_t q = dispatch_queue_create("recaulk.test.path", NULL);
 	dispatch_semaphore_t cancelled = dispatch_semaphore_create(0);
 	__block int updates = 0;
+	__block void *snapshot = NULL;
 	nw_path_monitor_set_queue(m, q);
-	nw_path_monitor_set_update_handler(m, ^(void *path) { (void)path; updates++; });
+	nw_path_monitor_set_update_handler(m, ^(void *path) { snapshot = nw_retain(path); updates++; });
 	nw_path_monitor_set_cancel_handler(m, ^{ dispatch_semaphore_signal(cancelled); });
 	nw_path_monitor_start(m);
 	nw_retain(m);
@@ -343,8 +344,10 @@ static void symbols(void) {
 	nw_path_monitor_cancel(m);
 	CHECK(dispatch_semaphore_wait(cancelled, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0,
 	      "cancel did not call the cancel handler on the queue");
-	CHECK(updates == 0, "the monitor reported a path");
 	nw_release(m);
+	CHECK(updates == 1 && snapshot, "expected one initial path before cancellation");
+	CHECK(!nw_path_is_expensive(snapshot) && !nw_path_is_constrained(snapshot), "unexpected path cost");
+	nw_release(snapshot);
 	dispatch_release(cancelled);
 	dispatch_release(q);
 	CHECK(!nw_path_is_expensive(NULL) && !nw_path_is_constrained(NULL), "a path is expensive or constrained");
