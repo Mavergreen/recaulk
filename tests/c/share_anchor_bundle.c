@@ -22,7 +22,7 @@ struct share_test_block { int value; };
 #ifdef RECAULK_SHARE_TEST_FOREIGN
 /* One object in the section, so the linker cannot reorder its parts: a record of ABI 2, longer than an ABI 1 record,
  * that a v1 reader must step over by its record_size, and then this copy's ABI 1 record of the first block. */
-static struct share_test_block test_block = { 0 };
+static struct share_test_block test_block = { .value = 0 };
 static struct {
     uint32_t magic, abi, record_size, later[9];
     struct __recaulk_share_record v1;
@@ -35,9 +35,9 @@ static struct share_test_block *test_block_shared(void) {
     return __recaulk_share_block(TEST_ID, RECAULK_SHARE_TEST_V, sizeof test_block, &test_block);
 }
 #else
-RECAULK_SHARE_DEFINE(TEST_ID, RECAULK_SHARE_TEST_V, struct share_test_block, test_block) = { 0 };
+RECAULK_SHARE_DEFINE(TEST_ID, RECAULK_SHARE_TEST_V, struct share_test_block, test_block) = { .value = 0 };
 #endif
-RECAULK_SHARE_DEFINE(TEST_ID + 1, 1, struct share_test_block, test_block2) = { 0 };
+RECAULK_SHARE_DEFINE(TEST_ID + 1, 1, struct share_test_block, test_block2) = { .value = 0 };
 
 /* probe_block(0, k): this copy's own block k (1 or 2). probe_block(TEST_ID or TEST_ID + 1, version):
  * the block this copy uses, through the cached accessor at the version the copy carries, and through
