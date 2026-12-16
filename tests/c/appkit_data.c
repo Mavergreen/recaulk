@@ -9,6 +9,8 @@ extern const CFStringRef NSAppearanceNameVibrantDark, NSAppearanceNameVibrantLig
 /* Foundation's NSEdgeInsets (AppKit's on 10.9), field for field. */
 extern const struct { CGFloat top, left, bottom, right; } NSEdgeInsetsZero;
 
+extern const CFStringRef NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification;
+
 static int failures;
 static void name(const char *label, CFStringRef got) {
 	CFStringRef want = CFStringCreateWithCString(NULL, label, kCFStringEncodingUTF8);
@@ -18,6 +20,7 @@ static void name(const char *label, CFStringRef got) {
 #define NAME(n) name(#n, n)
 
 int main(void) {
+	NAME(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification);
 	NAME(NSAppearanceNameVibrantDark);
 	NAME(NSAppearanceNameVibrantLight);
 	NAME(NSAppearanceNameDarkAqua);
