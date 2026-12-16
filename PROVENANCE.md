@@ -757,3 +757,15 @@ ran `./compare` on arm64 macOS 15.8.3. Each changed field compared unequal, sign
 zeros compared equal and NaNs compared unequal. An empty buffer produced a non-null
 empty dictionary. Both propagation modes retained only their original entries after
 replacement, removal and buffer release. Concurrent mutation remains unverified.
+
+## CoreVideo color metadata
+
+Mavericks-Porting-Resources efc6b84's CoreVideoWrapper.m identifies the symbols.
+The [reference run](https://github.com/Mavergreen/recaulk/actions/runs/49899111870/attempts/2)
+compiled reference.m with `xcrun clang reference.m -framework Cocoa -framework CoreVideo -o reference`
+and ran `./reference` on arm64 macOS 15.8.3. The three functions were sampled for
+every integer from -1 through 256 and both signed int limits. Only 0 and 2 returned
+NULL. The remaining values matched the table and decimal fallbacks in
+`tests/c/framework_values.m`. Other integers follow the same pattern by inference.
+The seven key and color strings matched the values in the test. Compare strings by
+value. Pointer identity and behavior on other Apple releases remain unverified.

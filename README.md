@@ -742,6 +742,17 @@ dictionary contains the entries for the requested propagation mode. Release it w
 `CFRelease`. Later replacements and removals on the buffer leave the snapshot intact.
 The copy is shallow. Synchronize access if another thread can mutate the buffer.
 
+### CoreVideo color metadata
+
+The CoreVideo headers also declare the later image buffer constants for Rec. 2020,
+HLG, PQ and SMPTE ST 428-1, and the pixel buffer Metal compatibility key. These
+describe metadata only. They do not enable HDR rendering or Metal on Mavericks.
+
+`CVColorPrimariesGetStringForIntegerCodePoint`, `CVTransferFunctionGetStringForIntegerCodePoint`
+and `CVYCbCrMatrixGetStringForIntegerCodePoint` return borrowed strings. Codes 0 and 2
+give NULL. For an unrecognized code the result includes the field name and decimal
+value. Use an autorelease pool and retain a string if you need it beyond the pool.
+
 ## Empty collection literals
 
 A newer SDK's clang compiles `@{}` and `@[]` to the address of CoreFoundation's shared empty collections,

@@ -13,6 +13,9 @@ clock_gettime time.h
 clock_gettime_nsec_np time.h
 clock_settime time.h
 CVBufferCopyAttachments CoreVideo/CVBuffer.h
+CVColorPrimariesGetStringForIntegerCodePoint CoreVideo/CVImageBuffer.h
+CVTransferFunctionGetStringForIntegerCodePoint CoreVideo/CVImageBuffer.h
+CVYCbCrMatrixGetStringForIntegerCodePoint CoreVideo/CVImageBuffer.h
 clonefile sys/clonefile.h
 clonefileat sys/clonefile.h
 fclonefileat sys/clonefile.h
