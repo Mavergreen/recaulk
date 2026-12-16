@@ -718,3 +718,31 @@ The recipes `appkit-application-v5`, `appkit-window-v9`, `appkit-color-v5`, `app
 | `nw_path_monitor_*`, `nw_path_is_expensive`, `nw_path_is_constrained` | a monitor that never reports; false | `Network.framework/Headers/path_monitor.h`, `path.h` |
 | `matrix_identity_float4x4` | four 16-byte columns of the identity | `simd/matrix.h` |
 | `NSApplication`'s `delegate` | `weak` from 10.12 (AppKit 1504), assign before; zeroed by the application-delegate root | `NSApplication.h`, `@property (nullable, weak)`; `NSAppKitVersionNumber10_12` in `NSApplication.h` |
+
+## Dispatch class imports
+
+`tests/c/dispatch_binary_imports.m` independently tests two binary imports requested
+by the Mavericks Porting Resources libSystem wrapper. The Swift declaration test
+covers a separate question. A temporary link stub gives the executable and bundle
+weak class imports so they can exercise real dispatch objects even on a system
+missing both exports. An absent binding is reported. Any binding must agree with
+the provider and the registered class, and the class chains must match a clean
+process before and after loading the bundle.
+
+On 10.9.5 at 3c62379 with the plain build, `sh tests/dispatch-binary-imports.sh`
+reported `OBJC_CLASS_$_OS_dispatch_queue unavailable` and
+`OBJC_CLASS_$_OS_dispatch_source unavailable`. With Apple's tools,
+`nm -m obj/test-bin/dispatch-binary-imports/linked` showed both as
+`(undefined) weak external` from libRecaulkSystem. This leaves clients requiring
+strong imports unsupported. No substitute classes ship with this test.
+
+To repeat the strong control with the plain tree in `$RECAULK_TREE`, run
+
+```sh
+sed 's/__attribute__((weak_import))//g' tests/c/dispatch_binary_imports.m >obj/strong.m
+clang -arch x86_64 -fblocks -DIMPORTS obj/strong.m -L"$RECAULK_TREE/lib" -lRecaulkSystem -framework Foundation -o obj/strong
+```
+
+With Apple's clang on the same host, ld listed both class symbols under
+`Undefined symbols for architecture x86_64` and clang exited 1. This is a
+characterization. A future provider should require both bindings in the test.
