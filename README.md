@@ -1242,6 +1242,18 @@ code compiled is the same:
 - `appkit-buttoncell-names-v1`: `NSButtonType*` and `NSBezelStyle*`, as members of their enumerations, so
   they keep the enumeration's type.
 
+For Objective-C and Objective-C++ ports that use the later names for PNG output,
+OpenGL window settings or the right Command key, select any of these recipes with
+`recaulk-materialize --recipe`. Each adds only compile-time constants. Remove any local
+macros for the names you select before including the edited headers. A preprocessor
+guard such as `#ifndef kVK_RightCommand` cannot detect an enum member.
+
+| Recipe | Names |
+| --- | --- |
+| `appkit-bitmap-file-type-v1` | `NSBitmapImageFileTypePNG` |
+| `appkit-opengl-parameters-v1` | `NSOpenGLContextParameterSwapInterval`, `NSOpenGLContextParameterSurfaceOpacity` |
+| `carbon-right-command-v1` | `kVK_RightCommand` |
+
 Each later version edits the same header as the ones before it and includes them, so a target selects one.
 
 `appkit-accessibility-protocols-v1` declares the 10.10 role protocols (`NSAccessibilityElement`,
