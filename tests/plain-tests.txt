@@ -17,6 +17,7 @@ tests/cgcolor-srgb-test.sh
 tests/cxxabi-exports.sh
 tests/cxxabi.sh
 tests/dispatch-assert-queue-test.sh
+tests/dispatch-binary-imports.sh
 tests/dispatch-block-wait-test.sh
 tests/dispatch-inactive-imports.sh
 tests/dispatch-modern-test.sh
