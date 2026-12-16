@@ -16,7 +16,7 @@ trap 'rm -rf "$d"' EXIT
 inc="$T/include/recaulk"
 layer=_recaulk_macports
 cxx_only=cxxabi.h
-objc_only='AppKit/NSAppearance.h AppKit/NSLayoutConstraint.h AppKit/NSPasteboard.h recaulk/accessibility-element.h'
+objc_only='AppKit/NSAccessibility.h AppKit/NSAppearance.h AppKit/NSLayoutConstraint.h AppKit/NSPasteboard.h recaulk/accessibility-element.h'
 {
   echo '#include <MacportsLegacySupport.h>'
   echo '#include <os/lock.h>'
@@ -224,7 +224,8 @@ probe appkitdata m '#import <AppKit/AppKit.h>' \
   -Wall -Werror -isystem "$inc" -fsyntax-only "$d/appkitdata.m" \
   || bad "with the 11.3 SDK, which declares the appearance names and NSEdgeInsetsZero itself, <AppKit/AppKit.h> through include/recaulk does not compile"
 
-probe pbfileurl m '#import <AppKit/AppKit.h>' 'NSString *recaulk_probe(void) { return NSPasteboardTypeFileURL; }'
+probe pbfileurl m '#import <AppKit/AppKit.h>' 'NSString *recaulk_probe(void) { return NSPasteboardTypeFileURL ?: NSPasteboardTypeURL; }' \
+  'NSString *recaulk_notice(void) { return NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification; }'
 "$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -fsyntax-only "$d/pbfileurl.m" \
   || bad "<AppKit/NSPasteboard.h> through include/recaulk does not declare NSPasteboardTypeFileURL"
 [ "$run113" = no ] || cc113 \

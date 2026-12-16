@@ -320,7 +320,7 @@ static void symbols(void) {
 
 	CHECK([NSPasteboardTypeURL isEqualToString:@"public.url"], "NSPasteboardTypeURL is %s", [NSPasteboardTypeURL UTF8String]);
 	CHECK([NSPasteboardTypeFileURL isEqualToString:@"public.file-url"], "NSPasteboardTypeFileURL is wrong");
-	CHECK([NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification length] > 0, "the notification has no name");
+	CHECK([NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification isEqualToString:@"NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"], "unexpected display notification name");
 	CHECK(MTLCreateSystemDefaultDevice() == nil, "10.9 has a Metal device");
 	NSArray *devices = MTLCopyAllDevices();
 	CHECK(devices && [devices count] == 0, "10.9 lists Metal devices");

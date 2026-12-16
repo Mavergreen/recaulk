@@ -717,12 +717,16 @@ but not declared, like the ALPN stubs. Newer macOS uses its own implementations.
 
 ## AppKit data
 
-`librecaulk.a` defines `NSPasteboardTypeFileURL` (AppKit, 10.13) as `"public.file-url"`, the string
-`kUTTypeFileURL` names on 10.9, using CoreFoundation only (which 10.9's linker needs named, as in "How to use"):
-linking it never loads AppKit. It is a data
-symbol, so it is not forwarded: on 10.13 and later a program still gets Recaulk's copy, an equal string at
-a different address from AppKit's. Compare it with `isEqual:` (or `CFEqual`), never `==`. Through
-`include/recaulk`, `<AppKit/NSPasteboard.h>` declares it where the SDK does not.
+`librecaulk.a` and `libRecaulkSystem.dylib` define `NSPasteboardTypeURL` and
+`NSPasteboardTypeFileURL` as `public.url` and `public.file-url`. They also provide
+`NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification` as a string of the same
+name. This supplies the name only. It does not post notifications.
+`libRecaulkObjC.dylib` re-exports all three through `libRecaulkSystem.dylib`.
+
+Linking these archive members requires only CoreFoundation. Through `include/recaulk`,
+`<AppKit/NSPasteboard.h>` and `<AppKit/NSAccessibility.h>` declare the names where the
+SDK lacks them. Compare strings with `isEqual:` or `CFEqual`. A later system may supply
+an equal string at a different address.
 
 The same way, it defines the appearance names `NSAppearanceNameVibrantDark` and `NSAppearanceNameVibrantLight`
 (10.10), `NSAppearanceNameDarkAqua` and the four `NSAppearanceNameAccessibilityHighContrast` names (10.14), each

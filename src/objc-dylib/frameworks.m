@@ -27,16 +27,6 @@ EXPORT CGColorRef CGColorCreateCopyByMatchingToColorSpace(CGColorSpaceRef space,
     return out;
 }
 
-/* spec: MacOSX11.3.sdk NSPasteboard.h (10.13) -- "Equivalent to kUTTypeURL" and kUTTypeFileURL, the UTIs 10.9's
- * pasteboard already carries URLs under (an NSURL written to a 10.9 pasteboard is public.url) */
-EXPORT NSString *const NSPasteboardTypeURL = @"public.url";
-EXPORT NSString *const NSPasteboardTypeFileURL = @"public.file-url";
-/* spec: MacOSX11.3.sdk NSAccessibility.h (10.10), posted on NSWorkspace's notification center when a display option
- * changes. platform: 10.9 has none of those options (reduce transparency, increase contrast and differentiate without
- * color came with 10.10), so nothing posts it; the name is the notification's own, as AppKit names its notifications. */
-EXPORT NSString *const NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification =
-    @"NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification";
-
 /* spec: MacOSX11.3.sdk MTLDevice.h (10.11) -- nil, and an empty list, as on a Mac with no Metal device: 10.9 has no
  * Metal. Both are NS_RETURNS_RETAINED. */
 EXPORT id MTLCreateSystemDefaultDevice(void) { return nil; }
