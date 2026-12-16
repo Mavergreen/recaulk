@@ -19660,6 +19660,50 @@
           "new": "APPKIT_EXTERN NSNotificationName const NSWindowDidChangeOcclusionStateNotification NS_AVAILABLE_MAC(10_9);"
         }
       ]
+    },
+    {
+      "id": "appkit-bitmap-file-type-v1",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSBitmapImageRep.h",
+      "sha256": "0e54224d26872ac8d10b3144d574bfd2afce4c833b85ea2fd901634e447fa347",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSBitmapImageRep.h"
+      ],
+      "replacements": [
+        {
+          "old": "typedef NSUInteger NSBitmapImageFileType;",
+          "new": "typedef NSUInteger NSBitmapImageFileType;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\nenum { NSBitmapImageFileTypePNG = NSPNGFileType };"
+        }
+      ]
+    },
+    {
+      "id": "appkit-opengl-parameters-v1",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSOpenGL.h",
+      "sha256": "112ab1b6fb11f94b64ca2dbf1fd1529ed97a4400df625ee0ee951899d3f0d2bc",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSOpenGL.h"
+      ],
+      "replacements": [
+        {
+          "old": "} NSOpenGLContextParameter;",
+          "new": "    /* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n    NSOpenGLContextParameterSwapInterval = NSOpenGLCPSwapInterval,\n    NSOpenGLContextParameterSurfaceOpacity = NSOpenGLCPSurfaceOpacity,\n} NSOpenGLContextParameter;"
+        }
+      ]
+    },
+    {
+      "id": "carbon-right-command-v1",
+      "header": "System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Versions/A/Headers/Events.h",
+      "sha256": "a411ae86e28c087d4963b2205254e84c2eb1091be0fce84a8f056e38992e9351",
+      "aliases": [
+        "System/Library/Frameworks/Carbon.framework/Frameworks/HIToolbox.framework/Headers/Events.h",
+        "System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Headers/Events.h",
+        "System/Library/Frameworks/Carbon.framework/Frameworks/HIToolbox.framework/Versions/A/Headers/Events.h"
+      ],
+      "replacements": [
+        {
+          "old": "  kVK_Command                   = 0x37,",
+          "new": "  kVK_Command                   = 0x37,\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n  kVK_RightCommand              = 0x36,"
+        }
+      ]
     }
   ]
 }
