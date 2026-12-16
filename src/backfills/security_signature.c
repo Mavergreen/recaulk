@@ -29,7 +29,7 @@ static const uint8_t di_sha512[] = {0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x
 
 /* spec: PROVENANCE.md, "SecKeyCreateSignature", lists what is supported and what is refused */
 static const struct recaulk_sig_algorithm *find_algorithm(CFTypeRef name) {
-	static struct recaulk_sig_algorithm table[] = {
+	static const struct recaulk_sig_algorithm table[] = {
 		RSA_ALG("SHA1", 20, di_sha1),
 		RSA_ALG("SHA224", 28, di_sha224),
 		RSA_ALG("SHA256", 32, di_sha256),

@@ -28,6 +28,11 @@ state() {
       # platform: llvm-nm -A heads a member line "archive.a:member.o:", and in a universal archive
       #           "(for architecture A):archive.a:member.o:"
       m = $0; sub(/:[ \t].*$/, "", m); sub(/^.*\.a:/, "", m)
+      # spec: src/backfills/cxxabi_typeinfo.c declares exactly these weak const
+      #       type_info records. nm -m -A on the clang 6 archive shows them
+      #       in __datacoal_nt. Keep other members, sections and names visible.
+      if (m == "recaulk-cxxabi_typeinfo.o" && /\(__DATA,__datacoal_nt\) weak external / &&
+          $NF ~ /^__ZTI(PK?)?(Dh|Du|g|n|o)$/) next
       print m, $NF
     }' "$tmp/nm" | LC_ALL=C sort -u
 }
