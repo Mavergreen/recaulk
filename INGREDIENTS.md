@@ -76,3 +76,7 @@ A MacPorts bump dispatches that repackage by itself once it lands on `main`, whi
 pins bot has filled `TARBALL_SHA256` on Renovate's branch. A clang22, cctools or drydock bump does not
 (`release-input`, above): a clang22 bump lands on `main` once the pins bot has filled
 `components/clang22/linux-sha256`.
+
+## Contributor build
+
+- standalone-build: make

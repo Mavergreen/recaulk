@@ -18,8 +18,20 @@ if compiling; then
   cc tests/c/objc_dlclose_host.m -framework Foundation -o "$(tbin host)"
   cc -bundle "$src" "$A" $ROOT -framework Foundation -o "$(tbin timer.bundle)"
   cc -dynamiclib -install_name @loader_path/timer.dylib "$src" "$A" $ROOT -framework Foundation -o "$(tbin timer.dylib)"
-  cc -dynamiclib -install_name @loader_path/timer-hidden.dylib "$src" -L"$T/lib" -Wl,-hidden-lrecaulk-objc $ROOT \
-    -framework Foundation -o "$(tbin timer-hidden.dylib)"
+  hidden="$(tbin timer-hidden.dylib)"
+  if cc -dynamiclib -install_name @loader_path/timer-hidden.dylib "$src" -L"$T/lib" -Wl,-hidden-lrecaulk-objc $ROOT \
+      -framework Foundation -o "$hidden" 2>"$(tbin hidden.log)"; then
+    :
+  elif grep -Fq 'unknown option: -hidden-lrecaulk-objc' "$(tbin hidden.log)"; then
+    cc -dynamiclib -install_name @loader_path/timer-hidden.dylib "$src" "$A" $ROOT \
+      -Wl,-exported_symbol,_image_marker -framework Foundation -o "$hidden"
+  else
+    cat "$(tbin hidden.log)" >&2
+    exit 1
+  fi
+  "$NM" -gU "$hidden" > "$(tbin hidden.nm)"
+  [ "$(awk 'NF >= 3 { print $NF }' "$(tbin hidden.nm)")" = _image_marker ] \
+    || { echo "FAIL: expected only _image_marker from $hidden"; cat "$(tbin hidden.nm)"; exit 1; }
   cc -bundle -DOWN_CLASS "$src" -framework Foundation -o "$(tbin objc.bundle)"
   cc -bundle -DPLAIN_C -x c "$src" -o "$(tbin c.bundle)"
   for i in host timer.bundle timer.dylib timer-hidden.dylib objc.bundle c.bundle; do check_loads "$(tbin "$i")"; done
