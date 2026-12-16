@@ -31,6 +31,7 @@ tests/fdopendir-permissions-test.sh
 tests/force-load-link.sh
 tests/forward-derivation.sh
 tests/forward-dylib.sh
+tests/plain-nm.sh
 tests/forward-runtime.sh
 tests/foundation-os-version-test.sh
 tests/getaddrinfo-numeric-zero-test.sh

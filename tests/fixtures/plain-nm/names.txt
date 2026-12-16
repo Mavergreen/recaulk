@@ -1,0 +1,9 @@
+names.a:names.o: 00000000000000a8 (__TEXT,__eh_frame) non-external EH_frame0
+names.a:names.o: 0000000000000020 (__TEXT,__textcoal_nt) weak external _coalesced
+names.a:names.o: 00000000000000c0 (__TEXT,__eh_frame) weak external _coalesced.eh
+names.a:names.o: 0000000000000000 (__TEXT,__text) non-external _local
+names.a:names.o: 00000000000000e8 (__TEXT,__eh_frame) non-external _local.eh
+names.a:names.o: 0000000000000010 (__TEXT,__text) external _ordinary
+names.a:names.o: 0000000000000110 (__TEXT,__eh_frame) external _ordinary.eh
+names.a:names.o:                  (undefined) external _pending
+names.a:names.o: 0000000000000138 (__DATA,__common) external _table

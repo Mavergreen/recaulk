@@ -16,15 +16,15 @@ names="os_system_version_get_current_version qos_class_self"
 if compiling; then
   # platform: nm names the archive in what it prints, and a path holding a space would split its fields, so it reads
   #           the archive from the archive's own directory
-  (cd "$T/lib" && "$NM" -A librecaulk.a) > "$D/archive.nm" || { echo "FAIL: nm -A could not read librecaulk.a"; exit 1; }
+  (cd "$T/lib" && "$NM" -A -m librecaulk.a) > "$D/archive.nm" || { echo "FAIL: nm -A could not read librecaulk.a"; exit 1; }
   # spec: src/dlsym/system_dlsym_default.c -- fwd-resolve.o looks up through ___recaulk_system_dlsym, which the
   #       default member defines
   want="___recaulk_resolve ___recaulk_system_dlsym"
   for n in $names; do want="$want _$n ___recaulk_impl_$n"; done
   mkdir "$D/members"
   for s in $want; do
-    m="$(awk -v s="$s" '$NF == s && $(NF-1) == "T" { sub(/^.*\.a:/, "", $1); sub(/:$/, "", $1); print $1 }' "$D/archive.nm")"
-    [ "$(printf '%s\n' "$m" | grep -c .)" = 1 ] || { echo "FAIL: librecaulk.a defines $s in ${m:-no member} (want exactly one)"; exit 1; }
+    m="$(awk -v s="$s" -f tests/helpers/text-provider.awk "$D/archive.nm")" \
+      || { echo "FAIL: expected exactly one text provider for $s in librecaulk.a"; exit 1; }
     (cd "$D/members" && "$AR" -x "$T/lib/librecaulk.a" "$m")
   done
   recaulk_archive "$D/librecaulk-subset.a" "$D"/members/*.o
