@@ -476,6 +476,7 @@ ZERO_AR_DATE=1 "$NMEDIT" -p -R "$OW/internal-names" "$OW/librecaulk-objc-roots.a
 # shellcheck disable=SC2046
 recaulk_with "$LINK_FLAGS" recaulk_cc -dynamiclib -fno-objc-arc \
   -o "$T/lib/libRecaulkObjC.dylib" "$OW"/objects/*.o "$OW/librecaulk-objc-roots.a" $(cat "$OW/roots" "$OW/aliases") \
+  -Wl,-u,_NSAccessibilityFrameInView \
   -Wl,-reexport_library,"$T/lib/libRecaulkSystem.dylib" -Wl,-reexport_library,"$T/lib/stand-in/$LIB" \
   -Wl,-rpath,@loader_path/. -Wl,-rpath,@loader_path/stand-in \
   -install_name @rpath/libRecaulkObjC.dylib -compatibility_version 1.0.0 -current_version 1.0.0 \

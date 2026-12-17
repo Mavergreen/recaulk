@@ -12,6 +12,7 @@
 
 tests/aligned-alloc-contract-test.sh
 tests/appkit-data-test.sh
+tests/accessibility-frame.sh
 tests/archive-globals.sh
 tests/cgcolor-srgb-test.sh
 tests/cxxabi-exports.sh

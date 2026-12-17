@@ -726,6 +726,12 @@ but not declared, like the ALPN stubs. Newer macOS uses its own implementations.
 
 ## AppKit data
 
+Link `librecaulk-objc.a` and AppKit, or use `libRecaulkObjC.dylib`, for
+`NSAccessibilityFrameInView`. Import `<AppKit/NSAccessibility.h>`. The function
+converts the rectangle to window coordinates and then to screen coordinates.
+For a detached view it stops at the first conversion. With a nil view it
+returns the input rectangle. See the measured cases in `tests/c/accessibility_frame.m`.
+
 `librecaulk.a` and `libRecaulkSystem.dylib` define `NSPasteboardTypeURL` and
 `NSPasteboardTypeFileURL` as `public.url` and `public.file-url`. They also provide
 `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification` as a string of the same
