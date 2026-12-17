@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: host-agnostic -- compiles x86_64 consumers and runs them on Mavericks
+# platform: host-agnostic -- compiles x86_64 consumers and runs them on Mavericks (RECAULK_TEST_PHASE)
 # spec: README.md "Objective-C methods" -- the bitmap port and constructor roots are independent
 set -eu
 cd "$(dirname "$0")/.."
