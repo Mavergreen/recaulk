@@ -238,7 +238,7 @@ cc myprogram.m /usr/local/mavergreen/recaulk/lib/librecaulk-objc.a \
    -Wl,-u,___recaulk_objc_activate_foundation -framework Foundation
 ```
 
-Twenty-three groups each have a root of their own, nine of class methods and fourteen of instance methods:
+Twenty-four groups each have a root of their own, nine of class methods and fifteen of instance methods:
 
 - `___recaulk_objc_activate_timer` (Foundation): `NSTimer`'s `scheduledTimerWithTimeInterval:repeats:block:` and
   `timerWithTimeInterval:repeats:block:` (10.12), as 10.9's `CFRunLoopTimerCreateWithHandler` timers, which are
@@ -248,6 +248,12 @@ Twenty-three groups each have a root of their own, nine of class methods and fou
   `controlTextColor`, and `linkColor` (10.10), sRGB 0, 0.408, 0.855.
 - `___recaulk_objc_activate_graphics_context` (AppKit): `NSGraphicsContext`'s
   `graphicsContextWithCGContext:flipped:` (10.10), through 10.9's `graphicsContextWithGraphicsPort:flipped:`.
+- `___recaulk_objc_activate_graphics_port` (AppKit) adds `-[NSGraphicsContext CGContext]`
+  when absent. It returns the context's existing graphics port without transferring ownership.
+  Keep this root with `-Wl,-u,___recaulk_objc_activate_graphics_port` and declare
+  `- (CGContextRef)CGContext` in a category when using the 10.9 SDK. The constructor above remains independent. The [Intel reference probe](https://github.com/Mavergreen/recaulk/actions/runs/50117254742)
+  compiled with `xcrun clang -fobjc-arc accessors.m -framework Cocoa -framework CoreServices -o accessors`.
+  Running `./accessors` on macOS 15.8.3 printed `bitmap=1 same=1` for a bitmap context.
 - `___recaulk_objc_activate_view_accessibility` and `___recaulk_objc_activate_cell_accessibility` (AppKit):
   `NSView`'s and `NSCell`'s 10.10 accessibility properties `accessibilityLabel`, `accessibilityRole`,
   `accessibilityChildren` and `accessibilitySelectedTextRange` (each getter and setter) and `accessibilityFrame`.

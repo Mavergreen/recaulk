@@ -30,7 +30,7 @@ printf 'v%s\n' "$(tr -d ' \t\n' < components/drydock/version)" > "$d/pin/version
 DRYDOCK="$(sh "$SHIPYARD_SCRIPTS/fetch_drydock.sh" "$d/pin" | tail -1)"
 REF="$DRYDOCK/share/drydock/objc/reference"
 X="$DRYDOCK/bin/drydock-objc"
-GIDS="recaulk.nstimer.block-timers.v1 recaulk.nscolor.label-colors.v1 recaulk.nsgraphicscontext.cgcontext.v1
+GIDS="recaulk.nstimer.block-timers.v1 recaulk.nscolor.label-colors.v1 recaulk.nsgraphicscontext.cgcontext.v1 recaulk.nsgraphicscontext.graphics-port.v1
 recaulk.nsview.accessibility.v1 recaulk.nscell.accessibility.v1 recaulk.nsviewcontroller.lifecycle.v1 recaulk.nsview.menu-events.v1
 recaulk.nsstatusitem.button.v1 recaulk.nsapplication.enumerate-windows.v1 recaulk.nstouch.type.v1
 recaulk.nsapplication.effective-appearance.v1 recaulk.nsworkspace.reduce-transparency.v1 recaulk.nswindow.title-visibility.v1 recaulk.nswindow.toolbar-style.v1 recaulk.nswindow.window-drag.v1 recaulk.nswindow.automatic-tabbing.v1 recaulk.caopengllayer.colorspace.v1 recaulk.nscolor.system-colors.v1 recaulk.nscolor.system-teal.v1 recaulk.nscolor.find-highlight.v1 recaulk.nscolor.content-colors.v1 recaulk.nscolor.system-indigo.v1 recaulk.nsworkspace.open-configuration.v1"
@@ -57,7 +57,7 @@ rc=0
 # spec: README.md "Objective-C methods" -- each group member the consumer's own main sends is provided; the bridge IMPs'
 #       sends of the same selectors take their own verdicts (guarded, floor-supported), which the open-send check covers
 for sel in scheduledTimerWithTimeInterval:repeats:block: timerWithTimeInterval:repeats:block: labelColor linkColor \
-  graphicsContextWithCGContext:flipped: setAccessibilityLabel: accessibilityLabel setAccessibilityRole: \
+  graphicsContextWithCGContext:flipped: CGContext setAccessibilityLabel: accessibilityLabel setAccessibilityRole: \
   accessibilityRole setAccessibilityChildren: accessibilityChildren setAccessibilitySelectedTextRange: \
   accessibilitySelectedTextRange accessibilityFrame willOpenMenu:withEvent: didCloseMenu:withEvent: \
   viewDidLoad viewWillAppear viewDidAppear viewWillDisappear viewDidDisappear viewWillLayout viewDidLayout button \

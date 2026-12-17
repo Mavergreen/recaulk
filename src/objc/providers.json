@@ -354,6 +354,24 @@
       ]
     },
     {
+      "provider_id": "recaulk.nsgraphicscontext.graphics-port.v1",
+      "class": "NSGraphicsContext",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_graphics_port",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "CGContext",
+          "encoding": "^{CGContext=}16@0:8",
+          "implementation_symbol": "__recaulk_objc_graphics_port"
+        }
+      ]
+    },
+    {
       "provider_id": "recaulk.nsview.accessibility.v1",
       "class": "NSView",
       "guard": "absent-only",

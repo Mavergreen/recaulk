@@ -106,6 +106,8 @@ void __recaulk_objc_viewcontroller_did_layout(NSViewController *, SEL);
 void __recaulk_objc_activate_viewcontroller(void);
 NSGraphicsContext *__recaulk_objc_graphics_context_with_cgcontext(Class, SEL, CGContextRef, BOOL);
 void __recaulk_objc_activate_graphics_context(void);
+CGContextRef __recaulk_objc_graphics_port(NSGraphicsContext *, SEL);
+void __recaulk_objc_activate_graphics_port(void);
 void __recaulk_objc_ax_view_set(NSView *, id, NSString *);
 void __recaulk_objc_ax_cell_set(NSCell *, id, NSString *);
 id __recaulk_objc_ax_view_value(NSView *, NSString *);

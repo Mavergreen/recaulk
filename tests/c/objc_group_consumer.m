@@ -14,6 +14,7 @@
 @end
 @interface NSGraphicsContext (RecaulkGroupConsumer)
 + (NSGraphicsContext *)graphicsContextWithCGContext:(CGContextRef)graphicsPort flipped:(BOOL)initialFlippedState;
+- (CGContextRef)CGContext;
 @end
 @interface NSView (RecaulkGroupConsumer)
 - (void)setAccessibilityLabel:(NSString *)label;
@@ -119,6 +120,7 @@ int main(int argc, char **argv) {
 		[NSTimer timerWithTimeInterval:1 repeats:NO block:^(NSTimer *t) { (void)t; }];
 		[NSColor labelColor];
 		[NSColor linkColor];
+		[[NSGraphicsContext currentContext] CGContext];
 		[NSGraphicsContext graphicsContextWithCGContext:NULL flipped:NO];
 		/* receivers from sends the 10.9 SDK types with the class (Drydock's floor-signatures.tsv): alloc,
 		   -[NSWindow contentView] and -[NSControl cell] return id there, which leaves every send after it unresolved */

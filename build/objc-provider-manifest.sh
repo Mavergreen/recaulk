@@ -88,6 +88,8 @@ groups() {
     GRAPHICS_CONTEXT_CGCONTEXT recaulk.nsgraphicscontext.cgcontext.v1 NSGraphicsContext + \
     'graphicsContextWithCGContext:flipped:' '@28@0:8^{CGContext=}16c24' \
     __recaulk_objc_graphics_context_with_cgcontext __recaulk_objc_activate_graphics_context AppKit \
+    GRAPHICS_PORT recaulk.nsgraphicscontext.graphics-port.v1 NSGraphicsContext - \
+    CGContext '^{CGContext=}16@0:8' __recaulk_objc_graphics_port __recaulk_objc_activate_graphics_port AppKit \
     VIEW_SET_AX_LABEL recaulk.nsview.accessibility.v1 NSView - setAccessibilityLabel: \
     'v24@0:8@16' __recaulk_objc_view_set_accessibility_label \
     __recaulk_objc_activate_view_accessibility AppKit \
@@ -438,6 +440,17 @@ EOF
 @end
 @implementation RecaulkProviderEncoding
 + (NSGraphicsContext *)graphicsContextWithCGContext:(CGContextRef)graphicsPort flipped:(BOOL)initialFlippedState { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nsgraphicscontext.graphics-port.v1:CGContext) cat <<'EOF'
+#import <Foundation/Foundation.h>
+#import <ApplicationServices/ApplicationServices.h>
+@interface RecaulkProviderEncoding : NSObject
+- (CGContextRef)CGContext;
+@end
+@implementation RecaulkProviderEncoding
+- (CGContextRef)CGContext { return NULL; }
 @end
 EOF
     ;;
