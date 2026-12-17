@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check stdout from a single tests/run.sh invocation and its captured shell status.
+# platform: host-agnostic
 set -eu
 if [ "$#" -ne 2 ]; then
     echo 'usage: sh check-suite.sh LOG STATUS' >&2

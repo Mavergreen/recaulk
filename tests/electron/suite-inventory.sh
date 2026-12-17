@@ -1,5 +1,5 @@
 #!/bin/sh
-# Print the pinned module IDs and display names without loading the application.
+# platform: host-agnostic
 set -eu
 cd "$(dirname "$0")/../.."
 export GIT_NO_REPLACE_OBJECTS=1
