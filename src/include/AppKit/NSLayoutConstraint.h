@@ -10,4 +10,9 @@ APPKIT_EXTERN const NSEdgeInsets NSEdgeInsetsZero;
 APPKIT_EXTERN BOOL NSEdgeInsetsEqual(NSEdgeInsets a, NSEdgeInsets b);
 #endif
 
+/* spec: README.md "AppKit data" */
+#if !defined(__MAC_OS_X_VERSION_MAX_ALLOWED) || __MAC_OS_X_VERSION_MAX_ALLOWED < 101100
+APPKIT_EXTERN const CGFloat NSViewNoIntrinsicMetric;
+#endif
+
 #endif

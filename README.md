@@ -738,6 +738,14 @@ appearanceNamed:]` still returns nil for each: a program can compare names with 
 `<AppKit/NSAppearance.h>` declares them. And it defines `NSEdgeInsetsZero` (10.10, Foundation's there), which
 `<AppKit/NSLayoutConstraint.h>`, the 10.9 home of `NSEdgeInsets`, declares.
 
+For font selection, import `<AppKit/NSFontDescriptor.h>` for `NSFontWeight` and
+the UltraLight, Light, Regular, Medium, Semibold and Bold weights. For layout,
+`<AppKit/NSLayoutConstraint.h>` declares `NSViewNoIntrinsicMetric` and
+`<AppKit/NSSplitView.h>` declares `NSSplitViewItemUnspecifiedDimension`.
+Both layout constants are `-1`. The archive and `libRecaulkSystem.dylib` supply
+all eight values. See `appkit_metrics` in `tests/c/framework_values.m` for
+the measured values and the reference run.
+
 ## Framework values
 
 With `include/recaulk` on the header search path for the 10.9 SDK, import AppKit for

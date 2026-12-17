@@ -6,6 +6,24 @@
 #include <string.h>
 #include <stdio.h>
 
+/* xcrun clang metrics.m -framework Cocoa -framework CoreServices -o metrics && ./metrics on macOS 15.8.3
+ * printed these eight-byte values with %a (Mavergreen/recaulk Actions run 50081003850). */
+static void appkit_metrics(void) {
+    const CGFloat *metrics[] = {
+        &NSFontWeightUltraLight, &NSFontWeightLight, &NSFontWeightRegular,
+        &NSFontWeightMedium, &NSFontWeightSemibold, &NSFontWeightBold,
+        &NSViewNoIntrinsicMetric, &NSSplitViewItemUnspecifiedDimension
+    };
+    const CGFloat expected[] = {
+        -0x1.99999ap-1, -0x1.99999ap-2, 0x0p+0,
+        0x1.d70a3ep-3, 0x1.333334p-2, 0x1.99999ap-2,
+        -0x1p+0, -0x1p+0
+    };
+    assert(sizeof metrics / sizeof *metrics == sizeof expected / sizeof *expected);
+    for (size_t i = 0; i < sizeof metrics / sizeof *metrics; ++i)
+        assert(*metrics[i] == expected[i]);
+}
+
 static void insets(void) {
     NSEdgeInsets a = {1, 2, 3, 4}, b = a;
     assert(NSEdgeInsetsEqual(a, b));
@@ -93,6 +111,7 @@ static void color_values(void) {
 }
 
 int main(void) {
+    appkit_metrics();
     insets();
     attachments();
     @autoreleasepool { color_values(); }
