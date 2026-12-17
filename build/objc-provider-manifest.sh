@@ -90,6 +90,36 @@ groups() {
     __recaulk_objc_graphics_context_with_cgcontext __recaulk_objc_activate_graphics_context AppKit \
     GRAPHICS_PORT recaulk.nsgraphicscontext.graphics-port.v1 NSGraphicsContext - \
     CGContext '^{CGContext=}16@0:8' __recaulk_objc_graphics_port __recaulk_objc_activate_graphics_port AppKit \
+    TEXT_FIELD_LABEL recaulk.nstextfield.factories.v1 NSTextField + \
+    'labelWithString:' '@24@0:8@16' \
+    __recaulk_objc_text_field_label __recaulk_objc_activate_text_field_factories AppKit \
+    TEXT_FIELD_WRAPPING_LABEL recaulk.nstextfield.factories.v1 NSTextField + \
+    'wrappingLabelWithString:' '@24@0:8@16' \
+    __recaulk_objc_text_field_wrapping_label __recaulk_objc_activate_text_field_factories AppKit \
+    TEXT_FIELD_ATTRIBUTED_LABEL recaulk.nstextfield.factories.v1 NSTextField + \
+    'labelWithAttributedString:' '@24@0:8@16' \
+    __recaulk_objc_text_field_attributed_label __recaulk_objc_activate_text_field_factories AppKit \
+    TEXT_FIELD_EDITABLE recaulk.nstextfield.factories.v1 NSTextField + \
+    'textFieldWithString:' '@24@0:8@16' \
+    __recaulk_objc_text_field_editable __recaulk_objc_activate_text_field_factories AppKit \
+    BUTTON_TITLE recaulk.nsbutton.factories.v1 NSButton + \
+    'buttonWithTitle:target:action:' '@40@0:8@16@24:32' \
+    __recaulk_objc_button_title __recaulk_objc_activate_button_factories AppKit \
+    BUTTON_IMAGE recaulk.nsbutton.factories.v1 NSButton + \
+    'buttonWithImage:target:action:' '@40@0:8@16@24:32' \
+    __recaulk_objc_button_image __recaulk_objc_activate_button_factories AppKit \
+    BUTTON_TITLE_IMAGE recaulk.nsbutton.factories.v1 NSButton + \
+    'buttonWithTitle:image:target:action:' '@48@0:8@16@24@32:40' \
+    __recaulk_objc_button_title_image __recaulk_objc_activate_button_factories AppKit \
+    BUTTON_CHECKBOX recaulk.nsbutton.factories.v1 NSButton + \
+    'checkboxWithTitle:target:action:' '@40@0:8@16@24:32' \
+    __recaulk_objc_button_checkbox __recaulk_objc_activate_button_factories AppKit \
+    BUTTON_RADIO recaulk.nsbutton.factories.v1 NSButton + \
+    'radioButtonWithTitle:target:action:' '@40@0:8@16@24:32' \
+    __recaulk_objc_button_radio __recaulk_objc_activate_button_factories AppKit \
+    IMAGE_VIEW_IMAGE recaulk.nsimageview.factories.v1 NSImageView + \
+    'imageViewWithImage:' '@24@0:8@16' \
+    __recaulk_objc_image_view_image __recaulk_objc_activate_image_view_factories AppKit \
     VIEW_SET_AX_LABEL recaulk.nsview.accessibility.v1 NSView - setAccessibilityLabel: \
     'v24@0:8@16' __recaulk_objc_view_set_accessibility_label \
     __recaulk_objc_activate_view_accessibility AppKit \
@@ -451,6 +481,116 @@ EOF
 @end
 @implementation RecaulkProviderEncoding
 - (CGContextRef)CGContext { return NULL; }
+@end
+EOF
+    ;;
+    recaulk.nstextfield.factories.v1:labelWithString:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSImage;
+@interface RecaulkProviderEncoding : NSObject
++ (instancetype)labelWithString:(NSString *)s;
+@end
+@implementation RecaulkProviderEncoding
++ (instancetype)labelWithString:(NSString *)s { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nstextfield.factories.v1:wrappingLabelWithString:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSImage;
+@interface RecaulkProviderEncoding : NSObject
++ (instancetype)wrappingLabelWithString:(NSString *)s;
+@end
+@implementation RecaulkProviderEncoding
++ (instancetype)wrappingLabelWithString:(NSString *)s { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nstextfield.factories.v1:labelWithAttributedString:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSImage;
+@interface RecaulkProviderEncoding : NSObject
++ (instancetype)labelWithAttributedString:(NSAttributedString *)s;
+@end
+@implementation RecaulkProviderEncoding
++ (instancetype)labelWithAttributedString:(NSAttributedString *)s { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nstextfield.factories.v1:textFieldWithString:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSImage;
+@interface RecaulkProviderEncoding : NSObject
++ (instancetype)textFieldWithString:(NSString *)s;
+@end
+@implementation RecaulkProviderEncoding
++ (instancetype)textFieldWithString:(NSString *)s { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nsbutton.factories.v1:buttonWithTitle:target:action:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSImage;
+@interface RecaulkProviderEncoding : NSObject
++ (instancetype)buttonWithTitle:(NSString *)s target:(id)t action:(SEL)a;
+@end
+@implementation RecaulkProviderEncoding
++ (instancetype)buttonWithTitle:(NSString *)s target:(id)t action:(SEL)a { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nsbutton.factories.v1:buttonWithImage:target:action:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSImage;
+@interface RecaulkProviderEncoding : NSObject
++ (instancetype)buttonWithImage:(NSImage *)im target:(id)t action:(SEL)a;
+@end
+@implementation RecaulkProviderEncoding
++ (instancetype)buttonWithImage:(NSImage *)im target:(id)t action:(SEL)a { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nsbutton.factories.v1:buttonWithTitle:image:target:action:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSImage;
+@interface RecaulkProviderEncoding : NSObject
++ (instancetype)buttonWithTitle:(NSString *)s image:(NSImage *)im target:(id)t action:(SEL)a;
+@end
+@implementation RecaulkProviderEncoding
++ (instancetype)buttonWithTitle:(NSString *)s image:(NSImage *)im target:(id)t action:(SEL)a { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nsbutton.factories.v1:checkboxWithTitle:target:action:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSImage;
+@interface RecaulkProviderEncoding : NSObject
++ (instancetype)checkboxWithTitle:(NSString *)s target:(id)t action:(SEL)a;
+@end
+@implementation RecaulkProviderEncoding
++ (instancetype)checkboxWithTitle:(NSString *)s target:(id)t action:(SEL)a { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nsbutton.factories.v1:radioButtonWithTitle:target:action:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSImage;
+@interface RecaulkProviderEncoding : NSObject
++ (instancetype)radioButtonWithTitle:(NSString *)s target:(id)t action:(SEL)a;
+@end
+@implementation RecaulkProviderEncoding
++ (instancetype)radioButtonWithTitle:(NSString *)s target:(id)t action:(SEL)a { return nil; }
+@end
+EOF
+    ;;
+    recaulk.nsimageview.factories.v1:imageViewWithImage:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSImage;
+@interface RecaulkProviderEncoding : NSObject
++ (instancetype)imageViewWithImage:(NSImage *)im;
+@end
+@implementation RecaulkProviderEncoding
++ (instancetype)imageViewWithImage:(NSImage *)im { return nil; }
 @end
 EOF
     ;;

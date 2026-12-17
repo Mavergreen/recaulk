@@ -372,6 +372,102 @@
       ]
     },
     {
+      "provider_id": "recaulk.nstextfield.factories.v1",
+      "class": "NSTextField",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_text_field_factories",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "+",
+          "selector": "labelWithString:",
+          "encoding": "@24@0:8@16",
+          "implementation_symbol": "__recaulk_objc_text_field_label"
+        },
+        {
+          "kind": "+",
+          "selector": "wrappingLabelWithString:",
+          "encoding": "@24@0:8@16",
+          "implementation_symbol": "__recaulk_objc_text_field_wrapping_label"
+        },
+        {
+          "kind": "+",
+          "selector": "labelWithAttributedString:",
+          "encoding": "@24@0:8@16",
+          "implementation_symbol": "__recaulk_objc_text_field_attributed_label"
+        },
+        {
+          "kind": "+",
+          "selector": "textFieldWithString:",
+          "encoding": "@24@0:8@16",
+          "implementation_symbol": "__recaulk_objc_text_field_editable"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nsbutton.factories.v1",
+      "class": "NSButton",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_button_factories",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "+",
+          "selector": "buttonWithTitle:target:action:",
+          "encoding": "@40@0:8@16@24:32",
+          "implementation_symbol": "__recaulk_objc_button_title"
+        },
+        {
+          "kind": "+",
+          "selector": "buttonWithImage:target:action:",
+          "encoding": "@40@0:8@16@24:32",
+          "implementation_symbol": "__recaulk_objc_button_image"
+        },
+        {
+          "kind": "+",
+          "selector": "buttonWithTitle:image:target:action:",
+          "encoding": "@48@0:8@16@24@32:40",
+          "implementation_symbol": "__recaulk_objc_button_title_image"
+        },
+        {
+          "kind": "+",
+          "selector": "checkboxWithTitle:target:action:",
+          "encoding": "@40@0:8@16@24:32",
+          "implementation_symbol": "__recaulk_objc_button_checkbox"
+        },
+        {
+          "kind": "+",
+          "selector": "radioButtonWithTitle:target:action:",
+          "encoding": "@40@0:8@16@24:32",
+          "implementation_symbol": "__recaulk_objc_button_radio"
+        }
+      ]
+    },
+    {
+      "provider_id": "recaulk.nsimageview.factories.v1",
+      "class": "NSImageView",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_image_view_factories",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "+",
+          "selector": "imageViewWithImage:",
+          "encoding": "@24@0:8@16",
+          "implementation_symbol": "__recaulk_objc_image_view_image"
+        }
+      ]
+    },
+    {
       "provider_id": "recaulk.nsview.accessibility.v1",
       "class": "NSView",
       "guard": "absent-only",

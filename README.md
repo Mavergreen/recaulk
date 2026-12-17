@@ -238,7 +238,24 @@ cc myprogram.m /usr/local/mavergreen/recaulk/lib/librecaulk-objc.a \
    -Wl,-u,___recaulk_objc_activate_foundation -framework Foundation
 ```
 
-Twenty-four groups each have a root of their own, nine of class methods and fifteen of instance methods:
+For the three AppKit factory groups, declare the methods in categories as in
+`tests/c/objc_factories.m` when using the 10.9 SDK. Each group leaves its class
+alone if any of its constructors already exists. The [Intel reference run](https://github.com/Mavergreen/recaulk/actions/runs/50173950717)
+compiled `factories.m` with `xcrun clang -fobjc-arc factories.m -framework Cocoa -framework ApplicationServices -o factories`.
+On macOS 15.8.3, `./factories` reported a zero initial image view frame and
+a 29 by 17 intrinsic size for a 29 by 17 image. All ten constructors returned
+instances of the receiving subclass. Use intrinsic sizing for controls whose
+metrics vary by system font. The implementation uses `NSImageLeft` for a button
+with both a title and an image. Right-to-left layout is unverified.
+
+These constructors send `alloc` to the receiving class so subclasses can customize
+allocation. With Drydock 0.14.0, `RECAULK_KEEP=1 sh tests/objc-provider-groups.sh`
+reported `provided` for all ten client calls in the saved report. The strict
+analyzer left the internal `alloc` sends unresolved because the receiver is
+typed `Class`. A build requiring every send to be resolved will need to account
+for this limitation before selecting these groups.
+
+Twenty-seven groups each have a root of their own, twelve of class methods and fifteen of instance methods:
 
 - `___recaulk_objc_activate_timer` (Foundation): `NSTimer`'s `scheduledTimerWithTimeInterval:repeats:block:` and
   `timerWithTimeInterval:repeats:block:` (10.12), as 10.9's `CFRunLoopTimerCreateWithHandler` timers, which are
@@ -254,6 +271,18 @@ Twenty-four groups each have a root of their own, nine of class methods and fift
   `- (CGContextRef)CGContext` in a category when using the 10.9 SDK. The constructor above remains independent. The [Intel reference probe](https://github.com/Mavergreen/recaulk/actions/runs/50117254742)
   compiled with `xcrun clang -fobjc-arc accessors.m -framework Cocoa -framework CoreServices -o accessors`.
   Running `./accessors` on macOS 15.8.3 printed `bitmap=1 same=1` for a bitmap context.
+- `___recaulk_objc_activate_text_field_factories` (AppKit) adds `NSTextField`'s
+  `labelWithString:`, `wrappingLabelWithString:`, `labelWithAttributedString:` and
+  `textFieldWithString:`. Labels use Mavericks' control text color. The editable
+  field scrolls horizontally.
+- `___recaulk_objc_activate_button_factories` (AppKit) adds `NSButton`'s
+  `buttonWithTitle:target:action:`, `buttonWithImage:target:action:`,
+  `buttonWithTitle:image:target:action:`, `checkboxWithTitle:target:action:` and
+  `radioButtonWithTitle:target:action:`. Mavericks uses rounded push buttons and
+  places the image to the left of a title.
+- `___recaulk_objc_activate_image_view_factories` (AppKit) adds `NSImageView`'s
+  `imageViewWithImage:`. The initial frame is zero. Use the intrinsic size or
+  provide a frame when laying out the view.
 - `___recaulk_objc_activate_view_accessibility` and `___recaulk_objc_activate_cell_accessibility` (AppKit):
   `NSView`'s and `NSCell`'s 10.10 accessibility properties `accessibilityLabel`, `accessibilityRole`,
   `accessibilityChildren` and `accessibilitySelectedTextRange` (each getter and setter) and `accessibilityFrame`.
@@ -404,7 +433,8 @@ the roots itself, for example `-Wl,-u,___recaulk_objc_activate`.
 | `application_windows` | `___recaulk_objc_activate_application_windows` | `NSApplication`'s `enumerateWindowsWithOptions:usingBlock:` |
 | `touch` | `___recaulk_objc_activate_touch` | `NSTouch`'s `type` |
 
-The other groups (`foundation`, `view_accessibility`, `cell_accessibility`) have no gated declaration: what they
+The graphics port and the three control factory groups have no SDK gate. The
+other groups (`foundation`, `view_accessibility`, `cell_accessibility`) have no gated declaration: what they
 provide is declared with 10.10 or later availability, which clang checks, and a call guarded by `@available` or
 `respondsToSelector:` works with or without the provider (without it, the check says no).
 

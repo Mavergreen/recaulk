@@ -16,6 +16,22 @@
 + (NSGraphicsContext *)graphicsContextWithCGContext:(CGContextRef)graphicsPort flipped:(BOOL)initialFlippedState;
 - (CGContextRef)CGContext;
 @end
+@interface NSTextField (RecaulkGroupConsumer)
++ (instancetype)labelWithString:(NSString *)s;
++ (instancetype)wrappingLabelWithString:(NSString *)s;
++ (instancetype)labelWithAttributedString:(NSAttributedString *)s;
++ (instancetype)textFieldWithString:(NSString *)s;
+@end
+@interface NSButton (RecaulkGroupConsumer)
++ (instancetype)buttonWithTitle:(NSString *)s target:(id)t action:(SEL)a;
++ (instancetype)buttonWithImage:(NSImage *)im target:(id)t action:(SEL)a;
++ (instancetype)buttonWithTitle:(NSString *)s image:(NSImage *)im target:(id)t action:(SEL)a;
++ (instancetype)checkboxWithTitle:(NSString *)s target:(id)t action:(SEL)a;
++ (instancetype)radioButtonWithTitle:(NSString *)s target:(id)t action:(SEL)a;
+@end
+@interface NSImageView (RecaulkGroupConsumer)
++ (instancetype)imageViewWithImage:(NSImage *)im;
+@end
 @interface NSView (RecaulkGroupConsumer)
 - (void)setAccessibilityLabel:(NSString *)label;
 - (NSString *)accessibilityLabel;
@@ -121,6 +137,16 @@ int main(int argc, char **argv) {
 		[NSColor labelColor];
 		[NSColor linkColor];
 		[[NSGraphicsContext currentContext] CGContext];
+		[NSTextField labelWithString:@"Hi"];
+		[NSTextField wrappingLabelWithString:@"Hi"];
+		[NSTextField labelWithAttributedString:nil];
+		[NSTextField textFieldWithString:@"Hi"];
+		[NSButton buttonWithTitle:@"Hi" target:nil action:NULL];
+		[NSButton buttonWithImage:nil target:nil action:NULL];
+		[NSButton buttonWithTitle:@"Hi" image:nil target:nil action:NULL];
+		[NSButton checkboxWithTitle:@"Hi" target:nil action:NULL];
+		[NSButton radioButtonWithTitle:@"Hi" target:nil action:NULL];
+		[NSImageView imageViewWithImage:nil];
 		[NSGraphicsContext graphicsContextWithCGContext:NULL flipped:NO];
 		/* receivers from sends the 10.9 SDK types with the class (Drydock's floor-signatures.tsv): alloc,
 		   -[NSWindow contentView] and -[NSControl cell] return id there, which leaves every send after it unresolved */
