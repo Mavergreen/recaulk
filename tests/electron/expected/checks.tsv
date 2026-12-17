@@ -1,0 +1,259 @@
+suite_id	check_label	multiplicity	predicate
+01-app	getName and getVersion come from the bundle	1	always
+01-app	getPath(userData) exists on disk	1	always
+01-app	getPath(downloads) is the real downloads folder	1	always
+01-app	getPath(home) is the real home folder	1	always
+01-app	setPath overrides a path and getPath reads it back	1	always
+01-app	getAppPath points at the loaded app	1	always
+01-app	getLocale reports the system locale	1	always
+01-app	getSystemVersion reports this OS	1	always
+01-app	getLocaleCountryCode is a country	1	always
+01-app	isReady is true inside whenReady	1	always
+01-app	getAppMetrics describes at least this process	1	always
+01-app	badgeCount round trips	1	always
+01-app	isAccessibilitySupportEnabled answers from the system	1	always
+01-app	single instance lock is held	1	always
+01-app	getLoginItemSettings answers	1	always
+01-app	isDefaultProtocolClient answers for a scheme nobody claims	1	always
+01-app	commandLine switches round trip	1	always
+01-app	relaunch is wired without quitting here	1	always
+01-app	whenReady resolves again once ready	1	always
+01-app	the suite ran to the end	1	suite-threw
+02-clipboard	text round trips through the real pasteboard	1	always
+02-clipboard	html round trips	1	always
+02-clipboard	rtf round trips	1	always
+02-clipboard	bookmark round trips	1	always
+02-clipboard	write() puts several formats on at once	1	always
+02-clipboard	availableFormats lists what was written	1	always
+02-clipboard	has() answers for a format that is present	1	always
+02-clipboard	clear empties the pasteboard	1	always
+02-clipboard	an image round trips	1	always
+02-clipboard	the suite ran to the end	1	suite-threw
+03-screen	primary display has a real size and scale	1	always
+03-screen	work area fits inside the display	1	always
+03-screen	every display carries an id and bounds	1	always
+03-screen	cursor position is on screen	1	always
+03-screen	nearest display to the origin is the primary one	1	always
+03-screen	a rectangle matches a display	1	always
+03-screen	screen coordinates convert both ways	1	always
+03-screen	the suite ran to the end	1	suite-threw
+04-native-image	createEmpty is empty	1	always
+04-native-image	a PNG buffer keeps its size	1	always
+04-native-image	resize changes the size	1	always
+04-native-image	resize keeps the aspect ratio when given one side	1	always
+04-native-image	crop takes a region	1	always
+04-native-image	toPNG returns PNG bytes	1	always
+04-native-image	toJPEG returns JPEG bytes	1	always
+04-native-image	a data URL round trips	1	always
+04-native-image	aspect ratio is reported	1	always
+04-native-image	createFromPath reads a file that is not an image as empty	1	always
+04-native-image	the suite ran to the end	1	suite-threw
+05-storage-power	encryption is available	1	always
+05-storage-power	a string survives encrypt and decrypt	1	always
+05-storage-power	the ciphertext is not the plaintext	1	always
+05-storage-power	two encryptions of the same text both decrypt	1	always
+05-storage-power	idle state is one of the documented values	1	always
+05-storage-power	idle time is a count of seconds	1	always
+05-storage-power	thermal state is one of the documented values	1	always
+05-storage-power	battery power is answered	1	always
+05-storage-power	a power save blocker starts and stops	1	always
+05-storage-power	two blockers get distinct ids	1	always
+05-storage-power	accent colour is a hex colour	1	always
+05-storage-power	a system colour is a hex colour	1	always
+05-storage-power	a user default round trips	1	always
+05-storage-power	AppleLanguages reads back as an array	1	always
+05-storage-power	dark mode is reported	1	always
+05-storage-power	the suite ran to the end	1	suite-threw
+06-menu-shortcuts	a default menu is installed when the app never sets one	1	always
+06-menu-shortcuts	the default Edit menu carries the editing roles	1	always
+06-menu-shortcuts	a role that names a whole menu brings its own items	1	always
+06-menu-shortcuts	a template builds a menu tree	1	always
+06-menu-shortcuts	the application menu is set and read back	1	always
+06-menu-shortcuts	a menu item keeps the properties it was given	1	always
+06-menu-shortcuts	append and insert order items	1	always
+06-menu-shortcuts	a separator is a menu item too	1	always
+06-menu-shortcuts	a click handler is kept on the item	1	always
+06-menu-shortcuts	popup and closePopup are accepted	1	always
+06-menu-shortcuts	a letter shortcut registers and unregisters	1	always
+06-menu-shortcuts	a function key registers	1	always
+06-menu-shortcuts	a key the system cannot bind is refused	1	always
+06-menu-shortcuts	unregisterAll clears everything	1	always
+06-menu-shortcuts	a tray item is created and destroyed	1	always
+06-menu-shortcuts	notifications are supported	1	always
+06-menu-shortcuts	a notification carries its own text	1	always
+06-menu-shortcuts	the suite ran to the end	1	suite-threw
+07-session	the default session is what an empty partition returns	1	always
+07-session	each partition is its own session	1	always
+07-session	the same partition returns the same session	1	always
+07-session	the user agent is the one an Electron build would send	1	always
+07-session	the app names itself in its user agent	1	always
+07-session	the page sends that user agent to a server	1	always
+07-session	a user agent override round trips	1	always
+07-session	cache size is reported	1	always
+07-session	the cache clears	1	always
+07-session	storage data clears for one origin only	1	always
+07-session	a cookie is set, read back and removed	1	always
+07-session	setting a cookie fires the changed event	1	always
+07-session	cookies flush to storage	1	always
+07-session	spell checking toggles	1	always
+07-session	a proxy resolves for a URL	1	always
+07-session	the suite ran to the end	1	suite-threw
+08-protocol	the scheme the suites load from is registered	1	always
+08-protocol	a string protocol registers	1	always
+08-protocol	a buffer protocol registers	1	always
+08-protocol	a page really loads through a registered scheme	1	always
+08-protocol	the handler sees the URL that was asked for	1	always
+08-protocol	a buffer response loads	1	always
+08-protocol	unregistering takes the scheme away	1	always
+08-protocol	an unregistered scheme is not claimed	1	always
+08-protocol	schemes can be declared privileged	1	always
+08-protocol	the suite ran to the end	1	suite-threw
+09-web-request	onBeforeRequest sees a page load	1	always
+09-web-request	details carry a method and a resource type	1	always
+09-web-request	cancelling a subresource really stops it loading	1	always
+09-web-request	the same page loads the image when nothing cancels it	1	always
+09-web-request	a redirect sends the request somewhere else	1	always
+09-web-request	a rewritten request header reaches the server	1	always
+09-web-request	onHeadersReceived sees the status and headers	1	always
+09-web-request	onCompleted reports the finished load	1	always
+09-web-request	a filter keeps unrelated URLs out of the listener	1	always
+09-web-request	removing a listener stops the calls	1	always
+09-web-request	the suite ran to the end	1	suite-threw
+10-browser-window	the window is listed	1	always
+10-browser-window	fromId finds it	1	always
+10-browser-window	fromWebContents finds it	1	always
+10-browser-window	bounds round trip	1	always
+10-browser-window	size round trips	1	always
+10-browser-window	position round trips	1	always
+10-browser-window	content bounds sit inside the window	1	always
+10-browser-window	content size round trips	1	always
+10-browser-window	the title round trips	1	always
+10-browser-window	minimum size round trips	1	always
+10-browser-window	maximum size round trips	1	always
+10-browser-window	always on top toggles	1	always
+10-browser-window	the window shows	1	always
+10-browser-window	resizable toggles	1	always
+10-browser-window	full screen capability toggles	1	always
+10-browser-window	closable and minimizable are reported	1	always
+10-browser-window	opacity round trips	1	always
+10-browser-window	the edited marker toggles	1	always
+10-browser-window	content protection reports a change	1	always
+10-browser-window	vibrancy is applied and cleared	1	always
+10-browser-window	a background colour is accepted	1	always
+10-browser-window	a touch bar is kept even with no hardware to show it	1	always
+10-browser-window	a hidden title bar gives the page the whole window	1	always
+10-browser-window	an ordinary window keeps a title bar above its content	1	always
+10-browser-window	app-region CSS becomes a region the engine reports	1	always
+10-browser-window	a region set from script becomes one the engine reports	1	always
+10-browser-window	minimise and restore report themselves	1	always
+10-browser-window	a moved window reports its new position	1	always
+10-browser-window	a second window is independent and closes	1	always
+10-browser-window	the suite ran to the end	1	suite-threw
+11-web-contents	a page loads and reports its URL	1	always
+11-web-contents	every file page load has SubtleCrypto	1	always
+11-web-contents	executeJavaScript returns a string	1	always
+11-web-contents	executeJavaScript returns an object graph	1	always
+11-web-contents	executeJavaScript returns numbers and booleans as themselves	1	always
+11-web-contents	executeJavaScript resolves a promise the page returns	1	always
+11-web-contents	executeJavaScript rejects when the page throws	1	always
+11-web-contents	executeJavaScript rejects when a returned promise rejects	1	always
+11-web-contents	the title and loading state are reported	1	always
+11-web-contents	zoom round trips	1	always
+11-web-contents	zoom level round trips	1	always
+11-web-contents	the contents is not destroyed	1	always
+11-web-contents	fromId finds this contents	1	always
+11-web-contents	getAllWebContents lists it	1	always
+11-web-contents	the main frame reports a URL and an origin	1	always
+11-web-contents	capturePage returns a real image	1	always
+11-web-contents	printToPDF returns a PDF	1	always
+11-web-contents	insertCSS changes the page	1	always
+11-web-contents	findInPage reports a match	1	always
+11-web-contents	navigation history moves back and forward	1	always
+11-web-contents	reload fires a fresh load	1	always
+11-web-contents	a load event sequence arrives in order	1	always
+11-web-contents	a failed load reports the failure	1	always
+11-web-contents	loadURL settles when the page navigates itself away	1	always
+11-web-contents	loadURL settles for a page that redirects on the server	1	always
+11-web-contents	a page that is busy loading is not called unresponsive	1	always
+11-web-contents	editing commands are accepted	1	always
+11-web-contents	a media source id is reported	1	always
+11-web-contents	user agent override round trips	1	always
+11-web-contents	the suite ran to the end	1	suite-threw
+12-views	a view loads its own page inside the window	1	always
+12-views	a view has its own web contents, separate from the window	1	always
+12-views	the window tracks the views it holds	1	always
+12-views	adding the same view twice does not duplicate it	1	always
+12-views	setBrowserView replaces what was there	1	always
+12-views	auto resize is accepted	1	always
+12-views	a WebContentsView attaches through the content view	1	always
+12-views	a destroyed view says so	1	always
+12-views	the suite ran to the end	1	suite-threw
+13-ipc	the preload ran and reported back	1	always
+13-ipc	the host bridge is on the page	1	always
+13-ipc	ipcRenderer has the shape apps expect	1	always
+13-ipc	invoke reaches a handle and comes back	1	always
+13-ipc	sendSync returns the value the main process set	1	always
+13-ipc	an invoke that throws rejects in the page	1	always
+13-ipc	contextBridge exposed the api	1	always
+13-ipc	webFrame is present	1	always
+13-ipc	webUtils is present	1	always
+13-ipc	the exposed api is reachable from the page	1	always
+13-ipc	main sends to the renderer and gets a reply	1	always
+13-ipc	the sender identifies its window and frame	1	always
+13-ipc	listeners are added and removed	1	always
+13-ipc	a handler can be removed	1	always
+13-ipc	handleOnce is accepted	1	always
+13-ipc	the suite ran to the end	1	suite-threw
+14-downloads	a download starts and reports what it is	1	always
+14-downloads	the bytes land on disk at the reported path	1	always
+14-downloads	a will-download handler can choose the path	1	always
+14-downloads	a download can be cancelled	1	always
+14-downloads	a paused download reports itself paused and then resumes to completion	1	always
+14-downloads	a download reports progress as it runs	1	always
+14-downloads	the suite ran to the end	1	suite-threw
+15-modules	a channel delivers in both directions	1	always
+15-modules	messages wait until the port is started	1	always
+15-modules	start delivers what was queued	1	always
+15-modules	closing one end closes the other	1	always
+15-modules	a closed port delivers nothing more	1	always
+15-modules	a port is a MessagePortMain	1	always
+15-modules	a utility process answers a message	1	always
+15-modules	a utility process reports its exit	1	always
+15-modules	a utility process has a real pid that goes away when killed	1	always
+15-modules	a touch bar keeps its items	1	always
+15-modules	changing an item reports a change to its bar	1	always
+15-modules	every touch bar item type constructs	1	always
+15-modules	a share menu is built from its items	1	always
+15-modules	webFrameMain finds the frame by its ids	1	always
+15-modules	webFrameMain answers nothing for ids that do not exist	1	always
+15-modules	the suite ran to the end	1	suite-threw
+16-capture-media	screens are listed with real thumbnails	1	always
+16-capture-media	a screen source carries a display id	1	always
+16-capture-media	windows are listed	1	always
+16-capture-media	asking for both kinds returns both	1	always
+16-capture-media	a source captures at full size	1	always
+16-capture-media	a page that plays audio reports itself audible	1	always
+16-capture-media	stopping the audio reports it silent again	1	always
+16-capture-media	the suite ran to the end	1	suite-threw
+17-net-dialog-misc	a request really fetches from the server	1	always
+17-net-dialog-misc	a request header reaches the server	1	always
+17-net-dialog-misc	a POST body reaches the server	1	always
+17-net-dialog-misc	a request to a closed port reports an error	1	always
+17-net-dialog-misc	online status is reported	1	always
+17-net-dialog-misc	a host resolves through real DNS	1	always
+17-net-dialog-misc	resolving a name that does not exist fails	1	always
+17-net-dialog-misc	every dialog entry point is present	1	always
+17-net-dialog-misc	shell entry points are present	1	always
+17-net-dialog-misc	opening a path that does not exist reports why	1	always
+17-net-dialog-misc	a file really goes to the trash	1	always
+17-net-dialog-misc	tracing records the calls the app makes	1	always
+17-net-dialog-misc	tracing writes where it is told to	1	always
+17-net-dialog-misc	the network log records a request	1	always
+17-net-dialog-misc	the update feed round trips	1	always
+17-net-dialog-misc	checking for updates really asks the feed	1	always
+17-net-dialog-misc	a feed that cannot be reached reports an error	1	always
+17-net-dialog-misc	purchases are refused outside the store	1	always
+17-net-dialog-misc	the crash reporter accepts parameters	1	always
+17-net-dialog-misc	app.getGPUFeatureStatus answers	1	always
+17-net-dialog-misc	the suite ran to the end	1	suite-threw
+teardown	the window closes	1	always
