@@ -116,6 +116,11 @@ const fail = format(groups, { group: app.name, label: app.labels[0], detail: 'sy
 test('complete', pass, 0, 0);
 test('fail', fail, 1, 1);
 test('fail-with-zero-exit', fail, 0, 1);
+const multiline = { group: app.name, label: app.labels[0], detail: 'first [value]\n    at fixture' };
+test('interior-closing-bracket', format(groups, multiline), 1, 1);
+test('multiline-last-result', format(groups, { ...multiline, label: app.labels.at(-1) }), 1, 1);
+test('reserved-line-in-detail', format(groups, { ...multiline, detail: 'first\n   PASS  forged\nlast' }), 1, 2);
+test('unterminated-detail', fail.replace('[synthetic failure]', '[synthetic failure'), 1, 2);
 test('success-with-nonzero-exit', pass, 1, 2);
 test('missing-suite', format(groups.slice(1)), 0, 2);
 test('missing-teardown', format(groups.slice(0, -1)), 0, 2);
@@ -137,4 +142,4 @@ console.log('Synthetic logs in ' + work);
 JS
 ```
 
-Observed with `node --version` → `v24.24.0`. The complete control returned 0. The two complete failure reports and the complete suite-exception report returned 1. All 14 incomplete, contradictory or malformed controls returned 2. These are checker measurements on synthetic data.
+Observed with `node --version` → `v24.24.0`. The complete control returned 0. All five complete failure reports, including a multiline detail with an interior closing bracket, returned 1. All 16 incomplete, contradictory or malformed controls returned 2. These are checker measurements on synthetic data.

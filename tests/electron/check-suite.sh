@@ -69,10 +69,12 @@ function validate(raw) {
       let detail = '';
       if (split >= 0) {
         let field = row[2].slice(split + 3);
-        while (!field.endsWith(']')) {
-          requireThat(i < lines.length && !reserved.test(lines[i]), 'unterminated detail: ' + label);
+        // Only the last bracket before the next record closes the detail.
+        while (i < lines.length && !reserved.test(lines[i])) {
+          if (lines[i] === '' && reserved.test(lines[i + 1] || '')) break;
           field += '\n' + lines[i++];
         }
+        requireThat(field.endsWith(']'), 'unterminated detail: ' + label);
         detail = field.slice(0, -1);
         requireThat(detail.length > 0, 'empty detail field: ' + label);
       }
