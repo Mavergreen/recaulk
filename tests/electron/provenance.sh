@@ -2,6 +2,7 @@
 # platform: host-agnostic
 # Verify the permanent import and the phase-1 ownership split in a full clone.
 set -eu
+export GIT_NO_REPLACE_OBJECTS=1
 cd "$(dirname "$0")/../.."
 base=3c6237960c76453905b3ef990386c1467047d54e
 merge=ad31b81a2b6d75ca262c6a4c09775b5fccc0997f
@@ -38,7 +39,14 @@ diff -u "$work/expected" "$work/actual" || fail 'phase-1 retained paths, modes o
 
 dest="$work/complete reference"
 exporter=tests/electron/export-reference.sh
-sh "$exporter" "$dest"
+# Exercise the standalone exporter with a local replacement for the pin.
+git clone -q --bare --shared . "$work/replaced.git"
+git --git-dir="$work/replaced.git" replace "$pin" "$initial"
+(
+    unset GIT_NO_REPLACE_OBJECTS
+    export GIT_DIR="$work/replaced.git"
+    exec sh "$exporter" "$dest"
+) || fail 'reference export with a local replacement'
 test -x "$dest/bin/electron-convert" && test -x "$dest/tests/run.sh" ||
     fail 'reference is missing an executable from one side of the split'
 test "$(git hash-object --no-filters "$dest/.gitignore")" = "$(git rev-parse "$pin:.gitignore")" ||
