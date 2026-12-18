@@ -92,6 +92,8 @@ NSColor *__recaulk_objc_color_control_accent_color(Class, SEL);
 void __recaulk_objc_activate_color_content(void);
 NSColor *__recaulk_objc_color_system_indigo_color(Class, SEL);
 void __recaulk_objc_activate_color_indigo(void);
+NSColor *__recaulk_objc_color_hsb(Class, SEL, NSColorSpace *, CGFloat, CGFloat, CGFloat, CGFloat);
+void __recaulk_objc_activate_color_hsb(void);
 void __recaulk_objc_workspace_open_application(NSWorkspace *, SEL, NSURL *, id, void (^)(NSRunningApplication *, NSError *));
 void __recaulk_objc_workspace_open_urls_with_application(NSWorkspace *, SEL, NSArray *, NSURL *, id, void (^)(NSRunningApplication *, NSError *));
 void __recaulk_objc_workspace_open_url(NSWorkspace *, SEL, NSURL *, id, void (^)(NSRunningApplication *, NSError *));

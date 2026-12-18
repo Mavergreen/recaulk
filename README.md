@@ -260,7 +260,7 @@ analyzer left the internal `alloc` sends unresolved because the receiver is
 typed `Class`. A build requiring every send to be resolved will need to account
 for this limitation before selecting these groups.
 
-Twenty-seven groups each have a root of their own, twelve of class methods and fifteen of instance methods:
+Twenty-eight groups each have a root of their own, thirteen of class methods and fifteen of instance methods:
 
 - `___recaulk_objc_activate_timer` (Foundation): `NSTimer`'s `scheduledTimerWithTimeInterval:repeats:block:` and
   `timerWithTimeInterval:repeats:block:` (10.12), as 10.9's `CFRunLoopTimerCreateWithHandler` timers, which are
@@ -343,6 +343,11 @@ Twenty-seven groups each have a root of their own, twelve of class methods and f
   the sRGB values of Apple's Human Interface Guidelines (`systemBlueColor` 0, 122, 255 of 255, and so on, listed in
   `PROVENANCE.md`); `findHighlightColor` is `yellowColor`; the content colors are 10.9's nearest (`separatorColor`
   is `gridColor`, `controlAccentColor` the current control tint's color).
+- `___recaulk_objc_activate_color_hsb` (AppKit, class method) adds
+  `+[NSColor colorWithColorSpace:hue:saturation:brightness:alpha:]` (10.12).
+  The RGB components belong to the requested space. Extended components and alpha
+  are preserved. A nil or non-RGB space raises `NSInvalidArgumentException`.
+  Declare the method as in `tests/c/objc_color_hsb.m` with the 10.9 SDK.
 - `___recaulk_objc_activate_workspace_open` (AppKit): `NSWorkspace`'s `openApplicationAtURL:`, `openURL:` and
   `openURLs:withApplicationAtURL:` with `configuration:completionHandler:` (10.15), over 10.9's
   `launchApplicationAtURL:options:configuration:error:`. The configuration is `libRecaulkObjC.dylib`'s

@@ -249,6 +249,8 @@ groups() {
     __recaulk_objc_color_control_accent_color __recaulk_objc_activate_color_content AppKit \
     COLOR_SYSTEM_INDIGO recaulk.nscolor.system-indigo.v1 NSColor + 'systemIndigoColor' '@16@0:8' \
     __recaulk_objc_color_system_indigo_color __recaulk_objc_activate_color_indigo AppKit \
+    COLOR_HSB recaulk.nscolor.hsb.v1 NSColor + 'colorWithColorSpace:hue:saturation:brightness:alpha:' '@56@0:8@16d24d32d40d48' \
+    __recaulk_objc_color_hsb __recaulk_objc_activate_color_hsb AppKit \
     WORKSPACE_OPEN_APPLICATION recaulk.nsworkspace.open-configuration.v1 NSWorkspace - 'openApplicationAtURL:configuration:completionHandler:' 'v40@0:8@16@24@?32' \
     __recaulk_objc_workspace_open_application __recaulk_objc_activate_workspace_open AppKit \
     WORKSPACE_OPEN_URLS_WITH_APPLICATION recaulk.nsworkspace.open-configuration.v1 NSWorkspace - 'openURLs:withApplicationAtURL:configuration:completionHandler:' 'v48@0:8@16@24@32@?40' \
@@ -1289,6 +1291,17 @@ EOF
 @end
 @implementation RecaulkProviderEncoding
 + (NSColor *)systemIndigoColor { __builtin_trap(); }
+@end
+EOF
+    ;;
+    recaulk.nscolor.hsb.v1:colorWithColorSpace:hue:saturation:brightness:alpha:) cat <<'EOF'
+#import <Foundation/Foundation.h>
+@class NSColor, NSColorSpace;
+@interface RecaulkProviderEncoding : NSObject
++ (NSColor *)colorWithColorSpace:(NSColorSpace *)space hue:(CGFloat)h saturation:(CGFloat)s brightness:(CGFloat)v alpha:(CGFloat)a;
+@end
+@implementation RecaulkProviderEncoding
++ (NSColor *)colorWithColorSpace:(NSColorSpace *)space hue:(CGFloat)h saturation:(CGFloat)s brightness:(CGFloat)v alpha:(CGFloat)a { __builtin_trap(); }
 @end
 EOF
     ;;

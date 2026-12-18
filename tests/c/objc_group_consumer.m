@@ -97,6 +97,7 @@
 + (NSArray *)alternatingContentBackgroundColors;
 + (NSColor *)controlAccentColor;
 + (NSColor *)systemIndigoColor;
++ (NSColor *)colorWithColorSpace:(NSColorSpace *)space hue:(CGFloat)h saturation:(CGFloat)s brightness:(CGFloat)v alpha:(CGFloat)a;
 @end
 @interface NSViewController (RecaulkGroupConsumer)
 - (void)viewDidLoad;
@@ -219,6 +220,7 @@ int main(int argc, char **argv) {
 		(void)[NSColor alternatingContentBackgroundColors];
 		(void)[NSColor controlAccentColor];
 		(void)[NSColor systemIndigoColor];
+		(void)[NSColor colorWithColorSpace:[NSColorSpace sRGBColorSpace] hue:0.1 saturation:0.8 brightness:0.9 alpha:1];
 		[workspace openApplicationAtURL:nil configuration:nil completionHandler:nil];
 		[workspace openURLs:nil withApplicationAtURL:nil configuration:nil completionHandler:nil];
 		[workspace openURL:nil configuration:nil completionHandler:nil];

@@ -36,7 +36,7 @@ recaulk.nsbutton.factories.v1
 recaulk.nsimageview.factories.v1
 recaulk.nsview.accessibility.v1 recaulk.nscell.accessibility.v1 recaulk.nsviewcontroller.lifecycle.v1 recaulk.nsview.menu-events.v1
 recaulk.nsstatusitem.button.v1 recaulk.nsapplication.enumerate-windows.v1 recaulk.nstouch.type.v1
-recaulk.nsapplication.effective-appearance.v1 recaulk.nsworkspace.reduce-transparency.v1 recaulk.nswindow.title-visibility.v1 recaulk.nswindow.toolbar-style.v1 recaulk.nswindow.window-drag.v1 recaulk.nswindow.automatic-tabbing.v1 recaulk.caopengllayer.colorspace.v1 recaulk.nscolor.system-colors.v1 recaulk.nscolor.system-teal.v1 recaulk.nscolor.find-highlight.v1 recaulk.nscolor.content-colors.v1 recaulk.nscolor.system-indigo.v1 recaulk.nsworkspace.open-configuration.v1"
+recaulk.nsapplication.effective-appearance.v1 recaulk.nsworkspace.reduce-transparency.v1 recaulk.nswindow.title-visibility.v1 recaulk.nswindow.toolbar-style.v1 recaulk.nswindow.window-drag.v1 recaulk.nswindow.automatic-tabbing.v1 recaulk.caopengllayer.colorspace.v1 recaulk.nscolor.system-colors.v1 recaulk.nscolor.system-teal.v1 recaulk.nscolor.find-highlight.v1 recaulk.nscolor.content-colors.v1 recaulk.nscolor.system-indigo.v1 recaulk.nscolor.hsb.v1 recaulk.nsworkspace.open-configuration.v1"
 set --
 for g in $GIDS; do set -- "$@" --provider "$g"; done
 "$X" link-args --prefix "$T" --link-map "$d/root/consumer.map" "$@" > "$d/args" 2> "$d/err" \
@@ -74,7 +74,7 @@ for sel in scheduledTimerWithTimeInterval:repeats:block: timerWithTimeInterval:r
   systemGrayColor systemGreenColor systemOrangeColor systemPinkColor systemPurpleColor systemRedColor \
   systemYellowColor systemTealColor findHighlightColor unemphasizedSelectedTextColor \
   unemphasizedSelectedTextBackgroundColor unemphasizedSelectedContentBackgroundColor selectedContentBackgroundColor \
-  separatorColor alternatingContentBackgroundColors controlAccentColor systemIndigoColor \
+  separatorColor alternatingContentBackgroundColors controlAccentColor systemIndigoColor colorWithColorSpace:hue:saturation:brightness:alpha: \
   openApplicationAtURL:configuration:completionHandler: \
   openURLs:withApplicationAtURL:configuration:completionHandler: openURL:configuration:completionHandler:; do
   v=$(grep "\"selector\": \"$sel\"" "$d/report" | grep '"function": "_main"' | sed -n 's/.*"verdict": "\([^"]*\)".*/\1/p' | sort -u | tr '\n' ' ')

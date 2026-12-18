@@ -1002,6 +1002,24 @@
       ]
     },
     {
+      "provider_id": "recaulk.nscolor.hsb.v1",
+      "class": "NSColor",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_color_hsb",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "+",
+          "selector": "colorWithColorSpace:hue:saturation:brightness:alpha:",
+          "encoding": "@56@0:8@16d24d32d40d48",
+          "implementation_symbol": "__recaulk_objc_color_hsb"
+        }
+      ]
+    },
+    {
       "provider_id": "recaulk.nsworkspace.open-configuration.v1",
       "class": "NSWorkspace",
       "guard": "absent-only",
