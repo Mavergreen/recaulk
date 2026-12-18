@@ -1,0 +1,17 @@
+name: Measure framework strings
+on:
+  push:
+    branches: [probe/framework-values-1217]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sw_vers
+          uname -m
+          xcrun --show-sdk-version
+          xcrun clang values.m -framework Cocoa -framework AVFoundation -o values
+          ./values
