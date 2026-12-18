@@ -13,5 +13,5 @@ jobs:
           sw_vers
           uname -m
           xcrun --show-sdk-version
-          xcrun clang -fobjc-arc edge.m -framework Cocoa -o edge
+          xcrun clang -fobjc-arc transfer.m -framework Cocoa -o edge
           ./edge
