@@ -13,7 +13,7 @@ jobs:
           sw_vers
           uname -m
           xcrun --show-sdk-version
-          xcrun clang -fobjc-arc automatic.m -framework Cocoa -o combined
-          ./combined
-          xcrun clang -fobjc-arc direct.m -framework Cocoa -o edge
-          ./edge
+          xcrun clang -fobjc-arc render.m -framework Cocoa -o render
+          for name in size color image scroll stack; do
+            ./render "$name"
+          done
