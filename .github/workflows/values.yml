@@ -13,5 +13,5 @@ jobs:
           sw_vers
           uname -m
           xcrun --show-sdk-version
-          xcrun clang -fobjc-arc image.m -framework Cocoa -o image
+          xcrun clang -fobjc-arc strip.m -framework Cocoa -o image
           ./image
