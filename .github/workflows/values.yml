@@ -13,7 +13,5 @@ jobs:
           sw_vers
           uname -m
           xcrun --show-sdk-version
-          xcrun clang -fobjc-arc pixels.m -framework Cocoa -o pixels
-          ./pixels image
-          xcrun clang -fobjc-arc colors.m -framework Cocoa -o colors
-          ./colors
+          xcrun clang -fobjc-arc boundary.m -framework Cocoa -o boundary
+          ./boundary
