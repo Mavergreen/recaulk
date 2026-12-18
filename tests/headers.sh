@@ -16,7 +16,7 @@ trap 'rm -rf "$d"' EXIT
 inc="$T/include/recaulk"
 layer=_recaulk_macports
 cxx_only=cxxabi.h
-objc_only='AppKit/NSAccessibility.h AppKit/NSAppearance.h AppKit/NSFontDescriptor.h AppKit/NSLayoutConstraint.h AppKit/NSPasteboard.h AppKit/NSSplitView.h recaulk/accessibility-element.h'
+objc_only='AVFoundation/AVFoundation.h AppKit/AppKit.h AppKit/NSAccessibility.h AppKit/NSAppearance.h AppKit/NSFontDescriptor.h AppKit/NSLayoutConstraint.h AppKit/NSPasteboard.h AppKit/NSSplitView.h recaulk/accessibility-element.h'
 {
   echo '#include <MacportsLegacySupport.h>'
   echo '#include <os/lock.h>'

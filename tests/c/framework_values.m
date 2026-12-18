@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <CoreVideo/CoreVideo.h>
 #include <assert.h>
 #include <math.h>
@@ -22,6 +23,45 @@ static void appkit_metrics(void) {
     assert(sizeof metrics / sizeof *metrics == sizeof expected / sizeof *expected);
     for (size_t i = 0; i < sizeof metrics / sizeof *metrics; ++i)
         assert(*metrics[i] == expected[i]);
+}
+
+/* xcrun clang values.m -framework Cocoa -framework AVFoundation -o values && ./values
+ * printed the NSString at each dlsym address on Intel macOS 15.8.3, SDK 15.5.
+ * Reference client and output in Mavergreen/recaulk Actions run 50207399507. */
+static void framework_strings(void) {
+    const struct { NSString *const *slot; CFStringRef expected; } cases[] = {
+        { &NSCollectionElementKindSectionFooter, CFSTR("UICollectionElementKindSectionFooter") },
+        { &NSCollectionElementKindSectionHeader, CFSTR("UICollectionElementKindSectionHeader") },
+        { &NSImageNameTouchBarCommunicationAudioTemplate, CFSTR("NSTouchBarCommunicationAudioTemplate") },
+        { &NSImageNameTouchBarCommunicationVideoTemplate, CFSTR("NSTouchBarCommunicationVideoTemplate") },
+        { &NSImageNameTouchBarPauseTemplate, CFSTR("NSTouchBarPauseTemplate") },
+        { &NSImageNameTouchBarPlayTemplate, CFSTR("NSTouchBarPlayTemplate") },
+        { &NSImageNameTouchBarRecordStopTemplate, CFSTR("NSTouchBarRecordStopTemplate") },
+        { &NSImageNameTouchBarSearchTemplate, CFSTR("NSTouchBarSearchTemplate") },
+        { &NSTextListMarkerDecimal, CFSTR("{decimal}") },
+        { &NSTextListMarkerDisc, CFSTR("{disc}") },
+        { &NSTouchBarItemIdentifierFlexibleSpace, CFSTR("NSTouchBarItemIdentifierFlexibleSpace") },
+        { &NSTouchBarItemIdentifierOtherItemsProxy, CFSTR("NSTouchBarItemIdentifierOtherItemsProxy") },
+        { &AVAudioApplicationInputMuteStateChangeNotification, CFSTR("AVAudioApplicationInputMuteStateChangeNotification") },
+        { &AVCaptureDeviceTypeBuiltInWideAngleCamera, CFSTR("AVCaptureDeviceTypeBuiltInWideAngleCamera") },
+        { &AVCaptureDeviceTypeContinuityCamera, CFSTR("AVCaptureDeviceTypeContinuityCamera") },
+        { &AVCaptureDeviceTypeDeskViewCamera, CFSTR("AVCaptureDeviceTypeDeskViewCamera") },
+        { &AVCaptureDeviceTypeExternal, CFSTR("AVCaptureDeviceTypeExternal") },
+        { &AVCaptureDeviceTypeExternalUnknown, CFSTR("AVCaptureDeviceTypeExternal") },
+        { &AVCaptureSessionInterruptionEndedNotification, CFSTR("AVCaptureSessionInterruptionEndedNotification") },
+        { &AVCaptureSessionWasInterruptedNotification, CFSTR("AVCaptureSessionWasInterruptedNotification") },
+        { &AVVideoAllowFrameReorderingKey, CFSTR("AllowFrameReordering") },
+        { &AVVideoCodecTypeH264, CFSTR("avc1") },
+        { &AVVideoCodecTypeHEVC, CFSTR("hvc1") },
+        { &AVVideoExpectedSourceFrameRateKey, CFSTR("ExpectedFrameRate") },
+        { &AVVideoH264EntropyModeCABAC, CFSTR("CABAC") },
+        { &AVVideoH264EntropyModeKey, CFSTR("H264EntropyMode") },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        CFStringRef value = (CFStringRef)*cases[i].slot;
+        assert(value && CFGetTypeID(value) == CFStringGetTypeID());
+        assert(CFEqual(value, cases[i].expected));
+    }
 }
 
 static void insets(void) {
@@ -111,6 +151,7 @@ static void color_values(void) {
 }
 
 int main(void) {
+    framework_strings();
     appkit_metrics();
     insets();
     attachments();

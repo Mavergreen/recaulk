@@ -788,6 +788,21 @@ Both layout constants are `-1`. The archive and `libRecaulkSystem.dylib` supply
 all eight values. See `appkit_metrics` in `tests/c/framework_values.m` for
 the measured values and the reference run.
 
+## Framework strings
+
+With the 10.9 SDK, use the umbrella headers `<AppKit/AppKit.h>` and
+`<AVFoundation/AVFoundation.h>` through `include/recaulk`. The archive and
+`libRecaulkSystem.dylib` supply collection section kinds, list markers,
+Touch Bar image names and item identifiers, capture device types, notification
+names, codecs and video settings keys. Each string has its own archive member.
+Compare by value. For example, the decimal marker is `{decimal}`, and
+`AVCaptureDeviceTypeExternalUnknown` and `AVCaptureDeviceTypeExternal` both
+name `AVCaptureDeviceTypeExternal`. See `framework_strings` in
+`tests/c/framework_values.m` for the full list and native measurements.
+
+These constants provide vocabulary for callers. They do not install images,
+post notifications or enable hardware or codec support.
+
 ## Framework values
 
 With `include/recaulk` on the header search path for the 10.9 SDK, import AppKit for
