@@ -1,0 +1,19 @@
+name: Measure framework names and layout
+on:
+  push:
+    branches: [probe/framework-layout-1218]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sw_vers
+          uname -m
+          xcrun --show-sdk-version
+          xcrun clang names.m -framework Cocoa -o names
+          ./names
+          xcrun clang -fobjc-arc layout.m -framework Cocoa -o layout
+          ./layout
