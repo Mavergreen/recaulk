@@ -17,3 +17,5 @@ jobs:
           ./names
           xcrun clang -fobjc-arc layout.m -framework Cocoa -o layout
           ./layout
+          xcrun clang -fobjc-arc fields.m -framework Cocoa -o fields
+          ./fields
