@@ -17,9 +17,17 @@ if compiling; then
   "$CC" $FLAGS "$(tbin line-break.o)" "$A" -framework AppKit -framework Carbon -o "$(tbin unrooted)"
   "$CC" $FLAGS "$(tbin line-break.o)" "$A" -Wl,-u,___recaulk_objc_activate -framework AppKit -framework Carbon \
     -o "$(tbin rooted)"
-  check_loads "$(tbin unrooted)" "$(tbin rooted)"
+  "$CC" $FLAGS "$(tbin line-break.o)" "$A" -Wl,-u,___recaulk_objc_activate_control -framework AppKit \
+    -o "$(tbin control)"
+  "$NM" "$(tbin control)" > "$(tbin control.nm)"
+  if grep -q ' ___recaulk_objc_activate$' "$(tbin control.nm)"; then
+    echo "FAIL: control-only link pulled in the full AppKit root"
+    exit 1
+  fi
+  check_loads "$(tbin unrooted)" "$(tbin rooted)" "$(tbin control)"
 fi
 runtime_half
 "$(tbin unrooted)" unrooted
 "$(tbin rooted)" rooted
+"$(tbin control)" rooted
 echo "objc-control-line-break OK"
