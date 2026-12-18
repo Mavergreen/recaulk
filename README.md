@@ -803,6 +803,15 @@ name `AVCaptureDeviceTypeExternal`. See `framework_strings` in
 These constants provide vocabulary for callers. They do not install images,
 post notifications or enable hardware or codec support.
 
+For additional 10.9 declarations include `<recaulk/framework-strings.h>`.
+It declares the presentation intent key, corner curves, divide blend mode,
+four VideoToolbox keys, two notification actions and three credential
+preferences. The archive and system dylib also supply the binary import
+`NSFileProtectionComplete`. The 10.9 SDK marks that name unavailable to
+macOS source. See `additional_strings` for the measured values. The strings
+alone provide no file protection, authentication, notification delivery,
+rendering or encoding capability.
+
 ## Framework values
 
 With `include/recaulk` on the header search path for the 10.9 SDK, import AppKit for

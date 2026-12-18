@@ -1,6 +1,15 @@
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreVideo/CoreVideo.h>
+#import <QuartzCore/QuartzCore.h>
+#import <VideoToolbox/VideoToolbox.h>
+#import <recaulk/framework-strings.h>
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 101400
+#import <UserNotifications/UserNotifications.h>
+#endif
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 120000
+#import <AuthenticationServices/AuthenticationServices.h>
+#endif
 #include <assert.h>
 #include <math.h>
 #include <limits.h>
@@ -61,6 +70,34 @@ static void framework_strings(void) {
         CFStringRef value = (CFStringRef)*cases[i].slot;
         assert(value && CFGetTypeID(value) == CFStringGetTypeID());
         assert(CFEqual(value, cases[i].expected));
+    }
+}
+
+/* xcrun clang names.m -framework Cocoa -o names && ./names on Intel macOS
+ * 15.8.3 printed these values (Mavergreen/recaulk Actions run 50256365601).
+ * Exercise the binary import too. The 10.9 Foundation header marks its
+ * NSFileProtectionComplete declaration unavailable to macOS source. */
+extern const CFStringRef protectionComplete __asm__("_NSFileProtectionComplete");
+static void additional_strings(void) {
+    const struct { CFStringRef actual, expected; } cases[] = {
+        { (CFStringRef)protectionComplete, CFSTR("NSFileProtectionComplete") },
+        { (CFStringRef)NSPresentationIntentAttributeName, CFSTR("NSPresentationIntent") },
+        { (CFStringRef)kCACornerCurveCircular, CFSTR("circular") },
+        { (CFStringRef)kCACornerCurveContinuous, CFSTR("continuous") },
+        { (CFStringRef)kCAFilterDivideBlendMode, CFSTR("divideBlendMode") },
+        { (CFStringRef)kVTCompressionPropertyKey_BaseLayerFrameRateFraction, CFSTR("BaseLayerFrameRateFraction") },
+        { (CFStringRef)kVTCompressionPropertyKey_MaxAllowedFrameQP, CFSTR("MaxAllowedFrameQP") },
+        { (CFStringRef)kVTEncodeFrameOptionKey_BaseFrameQP, CFSTR("BaseFrameQP") },
+        { (CFStringRef)kVTVideoEncoderSpecification_EnableLowLatencyRateControl, CFSTR("EnableLowLatencyRateControl") },
+        { (CFStringRef)UNNotificationDefaultActionIdentifier, CFSTR("com.apple.UNNotificationDefaultActionIdentifier") },
+        { (CFStringRef)UNNotificationDismissActionIdentifier, CFSTR("com.apple.UNNotificationDismissActionIdentifier") },
+        { (CFStringRef)ASAuthorizationPublicKeyCredentialAttestationKindDirect, CFSTR("direct") },
+        { (CFStringRef)ASAuthorizationPublicKeyCredentialResidentKeyPreferenceRequired, CFSTR("required") },
+        { (CFStringRef)ASAuthorizationPublicKeyCredentialUserVerificationPreferenceRequired, CFSTR("required") },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        assert(cases[i].actual && CFGetTypeID(cases[i].actual) == CFStringGetTypeID());
+        assert(CFEqual(cases[i].actual, cases[i].expected));
     }
 }
 
@@ -152,6 +189,7 @@ static void color_values(void) {
 
 int main(void) {
     framework_strings();
+    additional_strings();
     appkit_metrics();
     insets();
     attachments();
