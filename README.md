@@ -211,7 +211,8 @@ For `import redirect`, end the line with `@rpath/libRecaulkSystem.dylib` and add
 state VoiceOver records (`voiceOverOnOffKey` in `com.apple.universalaccess`) each time it is asked; unlike
 Apple's 10.13 property, it posts no key-value observing change when VoiceOver turns on or off.
 `accessibilityDisplayShouldReduceMotion` answers NO: 10.9 has no reduce-motion setting (it arrived in 10.12).
-Archive consumers can select just these four methods with `-Wl,-u,___recaulk_objc_activate_control` and AppKit.
+
+Archive consumers can select only the four `NSControl` methods below with `-Wl,-u,___recaulk_objc_activate_control` and AppKit.
 Subclasses inherit them unless they supply their own. Existing methods win. The provider metadata continues to
 describe the full AppKit root.
 
