@@ -13,9 +13,5 @@ jobs:
           sw_vers
           uname -m
           xcrun --show-sdk-version
-          xcrun clang names.m -framework Cocoa -o names
-          ./names
-          xcrun clang -fobjc-arc layout.m -framework Cocoa -o layout
-          ./layout
-          xcrun clang -fobjc-arc fields.m -framework Cocoa -o fields
-          ./fields
+          xcrun clang -fobjc-arc edge.m -framework Cocoa -o edge
+          ./edge
