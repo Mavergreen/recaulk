@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 int main(void) { @autoreleasepool {
+if (![NSImage class] || ![AVAsset class]) return 1;
     for (NSString *name in @[
         @"NSCollectionElementKindSectionFooter",
         @"NSCollectionElementKindSectionHeader",
