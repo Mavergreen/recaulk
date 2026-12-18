@@ -93,6 +93,19 @@ probe() {
   _pr_name="$1"; _pr_lang="$2"; shift 2
   printf '%s\n' "$@" > "$d/$_pr_name.$_pr_lang"
 }
+# spec: README.md "Declarations" -- use the SDK prototype when MacPorts passes through os/lock.h.
+probe lock c '#include <os/lock.h>' 'void check(os_unfair_lock_t lock) { os_unfair_lock_assert_owner(lock); }'
+"$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -fsyntax-only "$d/lock.c" \
+  || bad "missing owner assertion on the 10.9 SDK"
+mkdir -p "$d/native/os"
+cat > "$d/native/os/_recaulk_macports_lock.h" <<'EOF'
+#define __MPLS_SDK_SUPPORT_OS_UNFAIR_LOCK__ 0
+typedef struct lock *os_unfair_lock_t;
+void os_unfair_lock_assert_owner(const struct lock *);
+EOF
+"$CC" $FLAGS -arch x86_64 -Wall -Werror -I"$d/native" -isystem "$inc" -fsyntax-only "$d/lock.c" \
+  || bad "os/lock.h redeclares the SDK owner assertion with a different type"
+
 use='void *(*recaulk_probe)(size_t, size_t) = aligned_alloc;'
 
 probe std c '#include <stdlib.h>' "$use"
