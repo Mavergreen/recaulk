@@ -35,20 +35,16 @@ int main(int argc, char **argv) { @autoreleasepool {
     @autoreleasepool { held=[a widthAnchor]; }
     printf("EDGE cached=%d\n",held!=nil);
     [a addLayoutGuide:g];
-    @try { [b removeLayoutGuide:g]; printf("EDGE wrong-owner=%d\n",[g owningView]==a); }
-    @catch (NSException *ex) { printf("EDGE wrong exception=%s\n",ex.name.UTF8String); }
-    [a addLayoutGuide:g];
-    NSLayoutConstraint *gc=[[g widthAnchor] constraintEqualToConstant:15];
-    [gc setActive:YES];
-    @try { [b addLayoutGuide:g]; printf("EDGE transfer a=%lu b=%lu owned=%d active=%d\n",(unsigned long)[a layoutGuides].count,(unsigned long)[b layoutGuides].count,[g owningView]==b,[gc isActive]); }
-    @catch (NSException *ex) { printf("EDGE transfer exception=%s\n",ex.name.UTF8String); }
-    @try { [g setOwningView:a]; printf("EDGE setter a=%lu b=%lu owned=%d\n",(unsigned long)[a layoutGuides].count,(unsigned long)[b layoutGuides].count,[g owningView]==a); }
-    @catch (NSException *ex) { printf("EDGE setter exception=%s\n",ex.name.UTF8String); }
-    [a removeLayoutGuide:g]; [b removeLayoutGuide:g];
-    @try { [a addLayoutGuide:g]; [gc setActive:YES]; printf("EDGE reattach active=%d host=%d\n",[gc isActive],has(a,gc)); }
-    @catch (NSException *ex) { printf("EDGE reattach exception=%s\n",ex.name.UTF8String); }
     __weak NSView *weakView;
     id anchor;
     @autoreleasepool { NSView *v=[NSView new]; weakView=v; anchor=[v widthAnchor]; }
     printf("EDGE anchor-retains=%d anchor=%d\n",weakView!=nil,anchor!=nil);
+    NSLayoutConstraint *gc=[[g widthAnchor] constraintEqualToConstant:15];
+    [gc setActive:YES];
+    [a removeLayoutGuide:g]; [b addLayoutGuide:g];
+    printf("EDGE moved a=%lu b=%lu owned=%d active=%d\n",(unsigned long)[a layoutGuides].count,(unsigned long)[b layoutGuides].count,[g owningView]==b,[gc isActive]);
+    [gc setActive:YES];
+    printf("EDGE reactivate=%d host=%d\n",[gc isActive],has(b,gc));
+    [g setOwningView:a];
+    printf("EDGE setter a=%lu b=%lu owned=%d active=%d\n",(unsigned long)[a layoutGuides].count,(unsigned long)[b layoutGuides].count,[g owningView]==a,[gc isActive]);
 } }
