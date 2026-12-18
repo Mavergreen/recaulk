@@ -13,5 +13,5 @@ jobs:
           sw_vers
           uname -m
           xcrun --show-sdk-version
-          xcrun clang -fobjc-arc boundary.m -framework Cocoa -o boundary
-          ./boundary
+          xcrun clang -fobjc-arc title.m -framework Cocoa -o title
+          ./title
