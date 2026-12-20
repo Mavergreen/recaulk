@@ -87,6 +87,7 @@ tests/objc-workspace-sentinels.sh
 tests/objc-workspace-voiceover.sh
 tests/os-log-handles-test.sh
 tests/os-system-version.sh
+tests/osproductversion-test.sh
 tests/parity.sh
 tests/pasteboard-file-url-test.sh
 tests/posix-spawn-chdir-test.sh
@@ -116,6 +117,7 @@ tests/ssl-session-tickets-test.sh
 tests/state-inventory.sh
 tests/strtonum-contract-test.sh
 tests/system-linker.sh
+tests/task-vm-info-test.sh
 tests/udp-wait-test.sh
 tests/unexported-symbols.sh
 tests/zlib-const-test.sh

@@ -749,6 +749,29 @@ declared by `<os/system_version.h>` through `include/recaulk`. On 10.9 it reads 
 `/System/Library/CoreServices/SystemVersion.plist` and returns 0. If it cannot read that file it returns
 an `errno` and leaves the version untouched, as it does when the file holds no version it can read. Newer macOS uses its own.
 
+`libRecaulkSystem.dylib`'s `sysctlbyname` answers `kern.osproductversion`, which 10.9's kernel does not have (it fails
+with `ENOENT`), with `10.9.5` on 10.9, the version Recaulk installs on, without asking the kernel: inside a sandbox that denies
+it, asking starts `sandboxd`. A program built against a later SDK reads the macOS version there: Bun's crash report
+otherwise says `macOS v`. It answers as 10.9's kernel answers its own read-only strings (measured with
+`kern.osrelease`): a size query gets the length with its NUL, a buffer too short gets nothing and a length of 0, a write
+is `EPERM`, a buffer with no length is `ENOMEM`. Every other name is the system's, and so is every name on 10.10 and
+later. `sysctlnametomib` and `sysctl` still do not know the name, and `librecaulk.a` has no copy: the override needs a
+constructor, which `librecaulk.a` may not have (`tests/osproductversion-test.sh`).
+
+## Memory footprint
+
+`libRecaulkSystem.dylib`'s `task_info` answers `TASK_VM_INFO`'s `phys_footprint`, which 10.9's kernel does not count:
+asked with a later SDK's count, it returns the 10.9 SDK's 36 words and success, so a program that reads
+`phys_footprint` without checking the count reads 0, as Bun's `process.memoryUsage().rss` and its crash report's
+`RSS` and `Peak` do. When the kernel stops at 36 words and the caller has room, Recaulk fills `phys_footprint` in as
+`internal` plus `compressed`, the task's anonymous memory in RAM and in the compressor, and returns a count of 38. This
+approximates a later kernel's figure, which also counts IOKit mappings and page tables and leaves out volatile
+purgeable memory, so it can be lower or higher. When the caller has room for `ledger_phys_footprint_peak` as well, it is filled in past the count, as
+`max(phys_footprint, internal_peak)`, an estimate of the peak never below the footprint: a caller that checks the count never reads it, and Bun,
+which does not, gets a peak. `min_address` and `max_address`, between the two, are left as the caller had them.
+`TASK_VM_INFO_PURGEABLE` gets the same; every other flavor, the 10.9 SDK's count and every failure are the system's;
+`librecaulk.a` has no copy, since the override needs a constructor (`tests/task-vm-info-test.sh`).
+
 ## Security
 
 `SecKeyCreateSignature` takes Apple's `SecKeyAlgorithm` constants and signs on 10.9 with RSA
