@@ -258,6 +258,13 @@ groups() {
     WORKSPACE_OPEN_URL recaulk.nsworkspace.open-configuration.v1 NSWorkspace - 'openURL:configuration:completionHandler:' 'v40@0:8@16@24@?32' \
     __recaulk_objc_workspace_open_url __recaulk_objc_activate_workspace_open AppKit
 }
+# spec: README.md "Objective-C methods" -- each adds-nothing group (Drydock objc-C, 2026-12-21): a root that registers no
+#       method, declared so Drydock verifies its code and the source receipt closes its sends. One row each: id root
+#       frameworks(comma-separated).
+inert() {
+  printf '%s\t%s\t%s\n' \
+    recaulk.application-delegate.activation.v1 __recaulk_objc_activate_application_delegate AppKit
+}
 # spec: README.md "Objective-C methods" -- each own-absent group (a bridge an app calls on a class of its own), one
 #       row per member: id root class_table frameworks selector encoding(10.9's) implementation declaration. Every
 #       member super-sends its own selector, so each has a super_fallbacks record. The declaration is what its encoding
@@ -1366,7 +1373,12 @@ bridged=$(bridges | awk -F'\t' '
   { printf "%s{\"kind\":\"-\",\"selector\":\"%s\",\"encoding\":\"%s\",\"implementation_symbol\":\"%s\"}", (n ? "," : ""), $5, $6, $7
     fb = fb (n++ ? "," : "") "{\"implementation_symbol\":\"" $7 "\",\"selector\":\"" $5 "\"}" }
   END { if (NR) close_group() }') || die "InvalidDeclaration: build/objc-provider-manifest.sh's bridges are malformed"
-expected="{\"schema\":2,\"legacy_providers\":[$legacy],\"providers\":[$grouped${bridged:+,$bridged}]}"
+inerted=$(inert | awk -F'\t' '
+  seen[$1]++ { print "adds-nothing group " $1 " is listed twice" > "/dev/stderr"; exit 1 }
+  { split($3, f, ","); fw = ""; for (i = 1; i in f; i++) fw = fw (i > 1 ? "," : "") "\"" f[i] "\""
+    printf "%s{\"provider_id\":\"%s\",\"guard\":\"adds-nothing\",\"activation_root\":\"%s\",\"required_frameworks\":[%s],\"framework_policy\":\"strong-linked-before-root\",\"methods\":[]}", (NR > 1 ? "," : ""), $1, $2, fw }') \
+  || die "InvalidDeclaration: build/objc-provider-manifest.sh's adds-nothing groups are malformed"
+expected="{\"schema\":2,\"legacy_providers\":[$legacy],\"providers\":[$grouped${inerted:+,$inerted}${bridged:+,$bridged}]}"
 [ -f "$decl" ] || die "InvalidDeclaration: $decl is missing"
 [ "$(tr -d ' \t\r\n' < "$decl")" = "$expected" ] \
   || die "InvalidDeclaration: $decl is not the providers Recaulk ships (schema 2; build/objc-provider-manifest.sh lists them, each strong-linked-before-root)"
@@ -1394,6 +1406,7 @@ while IFS='	' read -r macro id class kind selector encoding impl root frameworks
   [ "$compiled" = "$encoding" ] \
     || die "InvalidDeclaration: $id:$selector's declared encoding $encoding is not the compiled one, '$compiled'"
 done < "$probe/groups.tsv"
+inert > "$probe/inert.tsv"
 bridges > "$probe/bridges.tsv"
 while IFS='	' read -r id root table frameworks selector encoding impl declaration; do
   n=$((n + 1))
@@ -1485,6 +1498,19 @@ case "$mode:$#" in
         printf '          "encoding" : "%s",\n          "implementation_symbol" : "%s"\n        }' "$encoding" "$impl"
       done < "$probe/groups.tsv"
       [ -z "$gid" ] || printf '\n      ]\n    }'
+      iid=
+      while IFS='	' read -r id root frameworks; do
+        [ -z "$gid$iid" ] || printf ',\n'
+        iid=$id
+        printf '    {\n      "provider_id" : "%s",\n      "guard" : "adds-nothing",\n' "$id"
+        printf '      "activation_root" : "%s",\n' "$root"
+        printf '      "required_frameworks" : [\n'
+        printf '%s\n' "$frameworks" | tr ',' '\n' | awk '{ printf "%s        \"%s\"", (NR > 1 ? ",\n" : ""), $0 } END { print "" }'
+        printf '      ],\n'
+        printf '      "framework_policy" : "strong-linked-before-root",\n'
+        printf '      "methods" : []\n    }'
+      done < "$probe/inert.tsv"
+      gid=$gid$iid
       bid=
       while IFS='	' read -r id root table frameworks selector encoding impl declaration; do
         if [ "$id" != "$bid" ]; then

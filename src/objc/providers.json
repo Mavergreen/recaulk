@@ -1050,6 +1050,16 @@
       ]
     },
     {
+      "provider_id": "recaulk.application-delegate.activation.v1",
+      "guard": "adds-nothing",
+      "activation_root": "__recaulk_objc_activate_application_delegate",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": []
+    },
+    {
       "provider_id": "recaulk.accessibility.bridge.v1",
       "guard": "own-absent",
       "activation_root": "recaulk_accessibility_bridge",
