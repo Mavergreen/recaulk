@@ -3,7 +3,8 @@
 # spec: README.md "The kernel back-fill kext" -- on 10.9, with the pkg's /Library/Extensions/RecaulkKPI.kext:
 #       a cold load through a dependent kext, twice (the second after kextcache -system-caches); vnode_notify
 #       forwarded and delivered to kqueue (decision E's reconciliation, 50 trials); the *_range calls read the
-#       file's bytes; the _chk copies; unload in dependency order; a build gated to Darwin 14 refuses with its
+#       file's bytes; the _chk copies; the getattr wrapper gives / parent ID 1 and leaves a file, a failed call,
+#       next's own answer and an unasked va_parentid alone; unload in dependency order; a build gated to Darwin 14 refuses with its
 #       line; a build pointed at a file that is not the kernel logs FALLBACK, still loads, and delivers nothing, and
 #       so does one pointed at /mach_kernel with its UUID changed (an update awaiting reboot). The cold round's first
 #       vnode_notify comes from a process the sandbox denies /mach_kernel: resolution is the kernel's, not the caller's.
@@ -86,6 +87,14 @@ for round in cold cached; do
   [ "$(sysctl -n debug.recaulk_kpi_probe.upl_bytes)" = recaulk-probe-01 ] || bad "$round: ubc_upl_map_range read '$(sysctl -n debug.recaulk_kpi_probe.upl_bytes)'"
   [ "$(sysctl -n debug.recaulk_kpi_probe.buf_bytes)" = recaulk-probe-01 ] || bad "$round: buf_map_range read '$(sysctl -n debug.recaulk_kpi_probe.buf_bytes)'"
   [ "$(sysctl -n debug.recaulk_kpi_probe.chk)" = 1 ] || bad "$round: __memcpy_chk or __strncpy_chk copied wrong"
+  # spec: tests/kext/probe/probe.c (getattr) -- each case is rc,supported,value,calls: next leaves va_parentid out; next fails EIO (5); next answers 77; not asked
+  for p in "/ 0,1,1,1" "$d/file 0,0,0,1"; do
+    sudo -n sysctl -w debug.recaulk_kpi_probe.getattr="${p% *}" >/dev/null || bad "$round: the getattr sysctl failed on ${p% *}"
+    [ "$(sysctl -n debug.recaulk_kpi_probe.error)" = 0 ] || bad "$round: the getattr probe on ${p% *} failed, errno $(sysctl -n debug.recaulk_kpi_probe.error)"
+    got="$(sysctl -n debug.recaulk_kpi_probe.getattr_cases)"
+    [ "$got" = "${p##* } 5,0,0,1 0,1,77,1 0,0,0,1" ] \
+      || bad "$round: recaulk_vnop_getattr_root_parentid on ${p% *}: got '$got', want '${p##* } 5,0,0,1 0,1,77,1 0,0,0,1'"
+  done
   sudo -n kextunload -b dev.mavergreen.recaulk.kpi >/dev/null 2>&1 && bad "$round: RecaulkKPI unloaded while the probe depends on it"
   sudo -n kextunload -b dev.mavergreen.recaulk.test.kpi-probe || bad "$round: the probe would not unload"
   sudo -n kextunload -b dev.mavergreen.recaulk.kpi || bad "$round: RecaulkKPI would not unload after the probe"

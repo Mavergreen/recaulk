@@ -1,9 +1,13 @@
 /* spec: tests/kext-runtime-test.sh -- dev.mavergreen.recaulk.test.kpi-probe imports all 7 of RecaulkKPI's names, as
-   macFUSE's kext does, and calls each from a sysctl under debug.recaulk_kpi_probe on a file the test names:
+   macFUSE's kext does, and its vnode-operation wrapper, and calls each from a sysctl under debug.recaulk_kpi_probe
+   on a file the test names:
      notify (write a path)  vfs_get_notify_attributes, vnode_getattr, then vnode_notify(vp, 0xe, &va)
      range  (write a path)  ubc_upl_map_range over the file's first page, when it is resident (else EAGAIN), then buf_map_range on buf_bread's
                             block 0; each copies the file's first bytes into upl_bytes and buf_bytes
      chk    (read)          __memcpy_chk and __strncpy_chk within bounds: 1 when both copied right
+     getattr (write a path) recaulk_vnop_getattr_root_parentid on the path's vnode over a fake next, four ways: next
+                            succeeds leaving va_parentid out; next fails EIO; next answers 77; va_parentid not asked
+                            for. Each case's "rc,supported,value,calls" goes into getattr_cases, space-separated.
    and error, the errno of the last write (0 for success). Never loaded outside a 10.9 test. */
 #include <mach/mach_types.h>
 #include <mach/kmod.h>
@@ -16,6 +20,7 @@
 #include <sys/ubc.h>
 #include <sys/vnode.h>
 #include <string.h>
+#include <libkern/libkern.h>
 
 extern int printf(const char *, ...);
 /* the 7, declared as macFUSE 5.5.0's kext declares them (xnu-8019.41.5's prototypes) */
@@ -26,12 +31,15 @@ errno_t buf_map_range(buf_t bp, caddr_t *io_addr);
 errno_t buf_unmap_range(buf_t bp);
 int vfs_get_notify_attributes(struct vnode_attr *vap);
 int vnode_notify(vnode_t vp, uint32_t events, struct vnode_attr *vap);
+/* the wrapper, as a Drydock stub calls it */
+int recaulk_vnop_getattr_root_parentid(struct vnop_getattr_args *ap, int (*next)(struct vnop_getattr_args *));
 
 #define PROBE_BYTES 16
 static int last_error;
 static char path[1024];
 static char upl_bytes[PROBE_BYTES + 1];
 static char buf_bytes[PROBE_BYTES + 1];
+static char getattr_cases[128];
 
 static void
 copy_bytes(char *to, const char *from)
@@ -121,10 +129,53 @@ do_range(vnode_t vp, vfs_context_t ctx)
 	return err;
 }
 
+static int fake_rc, fake_answer, fake_calls;
+
+static int
+fake_getattr(struct vnop_getattr_args *ap)
+{
+	fake_calls++;
+	if (fake_answer) {
+		VATTR_RETURN(ap->a_vap, va_parentid, 77);
+	}
+	return fake_rc;
+}
+
+static int
+do_getattr(vnode_t vp, vfs_context_t ctx)
+{
+	static const struct { int rc, answer, ask; } cases[] = { { 0, 0, 1 }, { EIO, 0, 1 }, { 0, 1, 1 }, { 0, 0, 0 } };
+	struct vnode_attr va;
+	struct vnop_getattr_args a;
+	unsigned i;
+	size_t at = 0;
+	int rc;
+
+	getattr_cases[0] = '\0';
+	for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+		VATTR_INIT(&va);
+		if (cases[i].ask) {
+			VATTR_WANTED(&va, va_parentid);
+		}
+		a.a_desc = &vnop_getattr_desc;
+		a.a_vp = vp;
+		a.a_vap = &va;
+		a.a_context = ctx;
+		fake_rc = cases[i].rc;
+		fake_answer = cases[i].answer;
+		fake_calls = 0;
+		rc = recaulk_vnop_getattr_root_parentid(&a, fake_getattr);
+		at += snprintf(getattr_cases + at, sizeof getattr_cases - at, "%s%d,%d,%llu,%d", i ? " " : "", rc,
+		    VATTR_IS_SUPPORTED(&va, va_parentid) ? 1 : 0,
+		    VATTR_IS_SUPPORTED(&va, va_parentid) ? (unsigned long long)va.va_parentid : 0ULL, fake_calls);
+	}
+	return 0;
+}
+
 static int
 sysctl_path_op(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req)
 {
-	int (*fn)(vnode_t, vfs_context_t) = arg2 == 0 ? do_notify : do_range;
+	int (*fn)(vnode_t, vfs_context_t) = arg2 == 0 ? do_notify : arg2 == 1 ? do_range : do_getattr;
 	int err;
 
 	(void)oidp;
@@ -159,16 +210,20 @@ SYSCTL_PROC(_debug_recaulk_kpi_probe, OID_AUTO, notify, CTLTYPE_STRING | CTLFLAG
     sysctl_path_op, "A", "vnode_notify(path, 0xe)");
 SYSCTL_PROC(_debug_recaulk_kpi_probe, OID_AUTO, range, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 1,
     sysctl_path_op, "A", "map path's first page through the *_range calls");
+SYSCTL_PROC(_debug_recaulk_kpi_probe, OID_AUTO, getattr, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 2,
+    sysctl_path_op, "A", "the getattr wrapper on path's vnode, four ways");
 SYSCTL_PROC(_debug_recaulk_kpi_probe, OID_AUTO, chk, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_chk, "I", "the _chk copies, within bounds");
 SYSCTL_INT(_debug_recaulk_kpi_probe, OID_AUTO, error, CTLFLAG_RD | CTLFLAG_LOCKED, &last_error, 0, "the last write's errno");
 SYSCTL_STRING(_debug_recaulk_kpi_probe, OID_AUTO, upl_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, upl_bytes, 0, "");
 SYSCTL_STRING(_debug_recaulk_kpi_probe, OID_AUTO, buf_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, buf_bytes, 0, "");
+SYSCTL_STRING(_debug_recaulk_kpi_probe, OID_AUTO, getattr_cases, CTLFLAG_RD | CTLFLAG_LOCKED, getattr_cases, 0, "");
 
 static struct sysctl_oid *oids[] = {
 	&sysctl__debug_recaulk_kpi_probe, &sysctl__debug_recaulk_kpi_probe_notify, &sysctl__debug_recaulk_kpi_probe_range,
-	&sysctl__debug_recaulk_kpi_probe_chk, &sysctl__debug_recaulk_kpi_probe_error,
+	&sysctl__debug_recaulk_kpi_probe_getattr, &sysctl__debug_recaulk_kpi_probe_chk, &sysctl__debug_recaulk_kpi_probe_error,
 	&sysctl__debug_recaulk_kpi_probe_upl_bytes, &sysctl__debug_recaulk_kpi_probe_buf_bytes,
+	&sysctl__debug_recaulk_kpi_probe_getattr_cases,
 };
 #define NOIDS (sizeof oids / sizeof oids[0])
 

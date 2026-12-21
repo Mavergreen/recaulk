@@ -1092,6 +1092,19 @@ functions macFUSE 5.5.0's kext imports and 10.9's public KPIs lack:
   kernel's UUID matches the file's. If any check fails, it delivers nothing and returns 0, so kqueue and
   FSEvents see no change.
 
+It also supplies one vnode-operation wrapper, for a consumer's kext to reach through Drydock's
+`vnodeop wrap _vnop_getattr_desc _recaulk_vnop_getattr_root_parentid`, which wraps every
+table's getattr entry (vnode, biglock, spec and fifo), so the wrapper passes every vnode but a root through:
+
+- `int recaulk_vnop_getattr_root_parentid(struct vnop_getattr_args *ap, int (*next)(struct vnop_getattr_args *))`
+  calls `next`, the kext's own getattr. When that succeeds on a volume's root, and the caller asked for
+  `va_parentid` but `next` left it out, it reports 1, as HFS+ does. Anything else is left as `next` returned it.
+  macFUSE 5.5.0 never reports a root's parent, and 10.9's `getattrlist` then fails `ATTR_CMN_PAROBJID` with
+  `EINVAL`, so a Finder copy onto the volume fails with error -50 (measured by linuxfs on 10.9 on 2026-12-21, in
+  its `finder-copy-fix-design.md`).
+  1 is also what macFUSE reports as the parent of the root's children. Where the root's own object ID is 1
+  (linuxfs measured that on btrfs; ext4's root is 2), the root is reported as its own parent.
+
 Its log lines, through the kernel's `printf`, begin `RecaulkKPI: `. A consumer may test for them:
 
 - `vnode_notify: forwarding to kernel ...` once the first call has resolved the kernel's function;
@@ -1101,9 +1114,11 @@ Its log lines, through the kernel's `printf`, begin `RecaulkKPI: `. A consumer m
 The kext starts only on Darwin 13 (10.9). Elsewhere it refuses to start, because macOS 12 and later export these
 functions themselves. `debug.recaulk_kpi.vnode_notify_forwarded` counts forwarded calls.
 
-What a consumer relies on is the bundle id, `OSBundleCompatibleVersion` 1.0.0 (kept while the 7 signatures
-hold) and its dependence only on `com.apple.kpi.bsd`, `com.apple.kpi.libkern` and `com.apple.kpi.mach` 13.0.0. `CFBundleVersion`
-is the release, as `YYMM.DD.N`: `OSKext` parses at most 4, 2 and 2 digits, and that order matches the releases'.
+What a consumer relies on is the bundle id, `OSBundleCompatibleVersion` 1.0.0 (kept while every exported
+signature holds) and its dependence only on `com.apple.kpi.bsd`, `com.apple.kpi.libkern` and `com.apple.kpi.mach` 13.0.0. `CFBundleVersion`
+is the release, as `YYMM.DD.N`: `OSKext` parses at most 4, 2 and 2 digits, and that order matches the releases'. A consumer that needs a name added
+after 1.0.0, such as the getattr wrapper, names the `CFBundleVersion` of the release that added it in its
+`OSBundleLibraries`, so an older RecaulkKPI fails the dependency check instead of half-loading it.
 
 Recaulk's pkg installs it at `/Library/Extensions/RecaulkKPI.kext`, root:wheel, and its postinstall runs
 `kextcache -system-caches` on the boot volume, so a consumer's first load is immediate. Uninstalling Recaulk
