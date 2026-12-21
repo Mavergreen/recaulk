@@ -1,21 +1,21 @@
 #!/bin/sh
-# platform: macOS-only -- Drydock's strict Objective-C analyzer (drydock-objc analyze) runs on macOS only; elsewhere this skips
+# platform: host-agnostic
 # spec: README.md "Objective-C methods" -- objc-providers.json is schema 2, and Recaulk's pinned Drydock (0.8.0 or
-#       later) credits each group (the class methods, NSView's and NSCell's accessibility, NSViewController's
-#       lifecycle, NSView's menu events, NSStatusItem's button, NSApplication's window walk, NSTouch's type, the
-#       JavaFX groups (appearance, reduce transparency, NSWindow's title, toolbar style, drag and tabbing,
-#       CAOpenGLLayer's colorspace, the newer NSColors, the workspace opens), and the accessibility bridge a consumer
-#       calls on its own class) whole: a consumer
-#       linked as `drydock-objc link-args` says, with build evidence, has every member's send provided and every group
-#       active. Nothing built here is executed.
-# inputs: tests/objc-provider-groups.sh tests/helpers/built.sh tests/c/objc_group_consumer.m build/** components/**
+#       later) credits each group whole: a consumer linked as `drydock-objc link-args` says, with every group
+#       src/objc/providers.json declares (legacy_providers included) and every other activation root in
+#       librecaulk-objc.a (the application delegate's), with build evidence, has every member's send provided and every
+#       group active. Nothing built here is executed.
+# spec: shipyard QUEUE 334, 2026-12-21 -- strict is what a consumer's guard runs, so every send in Recaulk's own code is closed:
+#       none is unresolved or unsupported unless tests/objc-strict-exceptions names it, with the Drydock item that
+#       retires it and its revisit trigger. Recaulk 20261220.1 shipped open sends a consumer's guard refused
+#       (codex-cli issue 52) while this test accepted them.
+# inputs: tests/objc-provider-groups.sh tests/helpers/built.sh tests/c/objc_group_consumer.m build/** components/** tests/objc-strict-exceptions src/objc/providers.json
 # inputs: $RECAULK_BUILD/stage/** $RECAULK_BUILD/build-tools.txt $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
 # inputs: $RECAULK_PASS_CLEAN/test.sh
 set -eu
 cd "$(dirname "$0")/.."
 RECAULK_TEST_PHASE=build
 . tests/helpers/built.sh
-[ "$(uname -s)" = Darwin ] || { echo "SKIP: the strict analyzer runs on macOS only"; exit 77; }
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 d="$(mktemp -d "${TMPDIR:-/tmp}/objc-provider-groups.XXXXXX")"
@@ -30,19 +30,25 @@ printf 'v%s\n' "$(tr -d ' \t\n' < components/drydock/version)" > "$d/pin/version
 DRYDOCK="$(sh "$SHIPYARD_SCRIPTS/fetch_drydock.sh" "$d/pin" | tail -1)"
 REF="$DRYDOCK/share/drydock/objc/reference"
 X="$DRYDOCK/bin/drydock-objc"
-GIDS="recaulk.nstimer.block-timers.v1 recaulk.nscolor.label-colors.v1 recaulk.nsgraphicscontext.cgcontext.v1 recaulk.nsgraphicscontext.graphics-port.v1
-recaulk.nstextfield.factories.v1
-recaulk.nsbutton.factories.v1
-recaulk.nsimageview.factories.v1
-recaulk.nsview.accessibility.v1 recaulk.nscell.accessibility.v1 recaulk.nsviewcontroller.lifecycle.v1 recaulk.nsview.menu-events.v1
-recaulk.nsstatusitem.button.v1 recaulk.nsapplication.enumerate-windows.v1 recaulk.nstouch.type.v1
-recaulk.nsapplication.effective-appearance.v1 recaulk.nsworkspace.reduce-transparency.v1 recaulk.nswindow.title-visibility.v1 recaulk.nswindow.toolbar-style.v1 recaulk.nswindow.window-drag.v1 recaulk.nswindow.automatic-tabbing.v1 recaulk.caopengllayer.colorspace.v1 recaulk.nscolor.system-colors.v1 recaulk.nscolor.system-teal.v1 recaulk.nscolor.find-highlight.v1 recaulk.nscolor.content-colors.v1 recaulk.nscolor.system-indigo.v1 recaulk.nscolor.hsb.v1 recaulk.nsworkspace.open-configuration.v1"
+# spec: src/objc/providers.json -- every group it declares, so a new one is checked the day it lands; the bridge is
+#       own-absent, rooted by the consumer's own call rather than link-args
+GIDS="$(python3 -I -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+print(" ".join(p["provider_id"] for k in ("legacy_providers","providers") for p in d[k] if p["provider_id"]!="recaulk.accessibility.bridge.v1"))' src/objc/providers.json)"
 set --
 for g in $GIDS; do set -- "$@" --provider "$g"; done
 "$X" link-args --prefix "$T" --link-map "$d/root/consumer.map" "$@" > "$d/args" 2> "$d/err" \
   || { echo "FAIL: link-args refused the groups: $(cat "$d/err")"; exit 1; }
 set --
 while IFS= read -r l; do set -- "$@" "$l"; done < "$d/args"
+# spec: README.md "Objective-C methods" -- a root that adds no method (the application delegate's) is no group, so
+#       link-args names none: every activation root the archive defines is linked, so its code is analyzed too
+roots="$("$NM" -g -j --defined-only "$T/lib/librecaulk-objc.a")" || { echo "FAIL: $NM cannot read librecaulk-objc.a"; exit 1; }
+roots="$(printf '%s\n' "$roots" | grep '^___recaulk_objc_activate' | sort -u)"
+[ -n "$roots" ] || { echo "FAIL: librecaulk-objc.a defines no ___recaulk_objc_activate root"; exit 1; }
+for r in $roots; do
+  grep -qx -- "-Wl,-u,$r" "$d/args" || set -- "$@" "-Wl,-u,$r"
+done
 cp tests/c/objc_group_consumer.m "$d/src/"
 "$CC" $FLAGS -fno-objc-arc -fblocks -O1 -isystem "$T/include/recaulk" "$d/src/objc_group_consumer.m" "$@" -o "$d/root/consumer"
 "$X" evidence --artifact "$d/root/consumer" --prestrip "$d/root/consumer" --source-root "$d/src" \
@@ -97,10 +103,42 @@ def walk(o):
     elif isinstance(o,list):
         for v in o: walk(v)
 walk(r)' "$d/report" > "$d/unused" || bad "the bridge has unused super_fallbacks records: $(cat "$d/unused")"
-# spec: README.md "Objective-C methods" -- the only open sends left are the providers' own bodies', which strict
-#       never exempts, so strict passes exactly when none is left
-if grep -Eq '"verdict": "(unsupported|unresolved)"' "$d/report"; then [ "$rc" = 1 ] || bad "analyze exit $rc with open sends, not 1"
-else [ "$rc" = 0 ] || bad "analyze exit $rc with every send closed"; fi
+# spec: shipyard QUEUE 334, 2026-12-21 -- no open send in Recaulk's own code (an atom the link map places from a librecaulk
+#       archive) but one tests/objc-strict-exceptions names; an exception nothing matches is stale and fails too
+python3 -I - "$d/report" "$d/root/consumer.map" tests/objc-strict-exceptions > "$d/open" <<'PY' || bad "open sends in Recaulk's code:$(printf '\n'; cat "$d/open")"
+import fnmatch, json, re, sys
+report, linkmap, exceptions = sys.argv[1:4]
+objs, syms, in_syms = {}, [], False
+for line in open(linkmap, errors="replace"):
+    if line.startswith("# Symbols:"): in_syms = True; continue
+    if line.startswith("# Dead Stripped"): break
+    m = re.match(r"\[\s*(\d+)\]\s+(.*)$", line.rstrip("\n"))
+    if m and not in_syms: objs[int(m.group(1))] = m.group(2)
+    m = re.match(r"0x([0-9A-Fa-f]+)\s+0x([0-9A-Fa-f]+)\s+\[\s*(\d+)\]\s+(\S.*)$", line.rstrip("\n"))
+    if m and in_syms: syms.append((int(m.group(1), 16), int(m.group(2), 16), int(m.group(3))))
+if not syms: print("the link map places no symbols"); sys.exit(1)
+def ours(site):
+    for start, size, o in syms:
+        if start <= site < start + size: return "/librecaulk" in objs.get(o, "")
+    return False
+rules = []
+for n, line in enumerate(open(exceptions), 1):
+    if not line.strip() or line.startswith("#"): continue
+    m = re.match(r"(\S+) (\S+): (.+; drydock: .+; revisit: .+)$", line.rstrip("\n"))
+    if not m: print(f"{exceptions}:{n}: want 'FUNCTION SELECTOR: reason; drydock: item; revisit: trigger'"); sys.exit(1)
+    rules.append([m.group(1), m.group(2), n, 0])
+bad = []
+for f in json.load(open(report))["findings"]:
+    if f["verdict"] not in ("unresolved", "unsupported") or not ours(int(f["site"], 16)): continue
+    fn, sel = f.get("function") or "-", f.get("selector") or "-"
+    hit = [r for r in rules if fnmatch.fnmatchcase(fn, r[0]) and fnmatch.fnmatchcase(sel, r[1])]
+    for r in hit: r[3] += 1
+    if not hit: bad.append(f"{f['site']} {fn} {sel}: {f['verdict']}: {(f.get('proof') or '')[:160]}")
+for r in rules:
+    if not r[3]: bad.append(f"{exceptions}:{r[2]}: {r[0]} {r[1]} excuses nothing: remove it")
+print("\n".join(bad))
+sys.exit(1 if bad else 0)
+PY
 if grep -q '"code": ' "$d/report"; then bad "the analysis reports errors:"; grep '"code": ' "$d/report" | head -10; fi
 [ "$fail" = 0 ] || { tail -5 "$d/err"; exit 1; }
 echo "objc-provider-groups OK"

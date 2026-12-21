@@ -23,7 +23,7 @@ MAVERICKS_ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 cd "$MAVERICKS_ROOT"
 recaulk_test_env "$_t_env"
 tdir="${RECAULK_MACOS_TIER_TESTS:-$MAVERICKS_ROOT/tests}"
-names="sdk-metadata-compile objc-provider-gate objc-provider-audit objc-provider-groups strict-guard-consumer
+names="sdk-metadata-compile objc-provider-gate objc-provider-audit strict-guard-consumer
 swift-appkit-availability swift-appkit-facts swift-foundation-facts share-bundle-link objc-workspace-report-safety
 fetch-drydock locale-collation"
 n=0

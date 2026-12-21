@@ -19,6 +19,7 @@
  * looked up before any is added. */
 #import "workspace-private.h"
 #import <objc/runtime.h>
+#include <Block.h>
 #include <mach/machine.h>
 #include <stdlib.h>
 #include "providers-generated.h"
@@ -156,7 +157,7 @@ static void run_open(void *context) {
     [k->application release];
     [k->urls release];
     [k->configuration release];
-    [k->handler release];
+    Block_release(k->handler);
     free(k);
 }
 static void open_async(NSWorkspace *workspace, SEL cmd, NSURL *application, NSArray *urls, id configuration,
@@ -170,7 +171,7 @@ static void open_async(NSWorkspace *workspace, SEL cmd, NSURL *application, NSAr
     k->urls = [urls copy];
     k->options = launch_options(c);
     k->configuration = [launch_configuration(c) copy];
-    k->handler = [handler copy];
+    k->handler = Block_copy(handler);
     dispatch_async_f(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), k, run_open);
 }
 /* a failure found before any launch, reported as the launch's would be: once, on a global queue */
@@ -181,7 +182,7 @@ struct failure {
 static void run_failure(void *context) {
     struct failure *k = context;
     k->handler(nil, k->error);
-    [k->handler release];
+    Block_release(k->handler);
     [k->error release];
     free(k);
 }
@@ -189,7 +190,7 @@ static void fail_async(void (^handler)(NSRunningApplication *, NSError *), NSErr
     if (!handler) return;
     struct failure *k = malloc(sizeof *k);
     if (!k) return;
-    k->handler = [handler copy];
+    k->handler = Block_copy(handler);
     k->error = [error retain];
     dispatch_async_f(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), k, run_failure);
 }

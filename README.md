@@ -257,8 +257,9 @@ These constructors send `alloc` to the receiving class so subclasses can customi
 allocation. With Drydock 0.14.0, `RECAULK_KEEP=1 sh tests/objc-provider-groups.sh`
 reported `provided` for all ten client calls in the saved report. The strict
 analyzer left the internal `alloc` sends unresolved because the receiver is
-typed `Class`. A build requiring every send to be resolved will need to account
-for this limitation before selecting these groups.
+typed `Class`. `tests/objc-provider-groups.sh` links every group and fails on any
+open send in Recaulk's own code except those `tests/objc-strict-exceptions` names,
+each with the Drydock change that retires it; these three `alloc` sends are among them.
 
 Twenty-eight groups each have a root of their own, thirteen of class methods and fifteen of instance methods:
 
