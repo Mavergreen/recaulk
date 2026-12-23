@@ -10,6 +10,8 @@ Recaulk supplies them:
 - `librecaulk-cxxabi-exports.a` for one consumer only, libcxx22's `libc++abi.1.dylib` (see C++ exceptions)
 - `librecaulk-objc.a` for Objective-C methods 10.9's frameworks lack (see Objective-C methods)
 - `libRecaulkObjC.dylib` for binaries that need those methods, or framework classes and symbols 10.9 lacks
+- `librecaulk-libsystem.a` and `librecaulk-rest.a`, the same members as `librecaulk.a` split in two, for a toolchain
+  that links Recaulk by default (see The libSystem pair)
 - `librecaulk-dlsym.a`, opt-in, so that `dlsym` finds `librecaulk.a`'s back-fills, with
   `-Wl,-u,___recaulk_dlsym_<group>` for each group wanted
 
@@ -698,6 +700,24 @@ headers (a prebuilt object), and C++ that
 reaches `fmal` or `truncl` through libc++'s `long double` overloads, which call the compiler builtin and
 so the plain name. The C++ exception rules are vtables the compiler references, which no header can
 rename.
+
+### The libSystem pair
+
+`librecaulk-libsystem.a` holds the members of `librecaulk.a` that define a name 10.9's libSystem exports (its
+`pthread_get_stacksize_np`, `sysconf`, `close`, `pselect`, `posix_spawn` and the rest).
+`share/recaulk/libsystem-overrides.txt` lists those names. `librecaulk-rest.a` holds every other member. The two
+archives hold exactly `librecaulk.a`'s members, byte for byte, and no member is in both.
+
+The pair is for a toolchain that links Recaulk into every program, as clang22's `clang.cfg` does.
+`librecaulk-libsystem.a` goes ahead of the program's inputs. A link that names `-lSystem` first, as rustc's does,
+then still binds Recaulk's fixes: ld64.lld binds a name to whichever archive or dylib it reaches first.
+`librecaulk-rest.a` goes at the tail, so a program's own definitions win. Because no member is in both, such a link
+also works under `-Wl,-all_load` and `-ObjC`.
+
+A link names `librecaulk.a` itself, or relies on clang22's default, but not both. Without `-all_load`, naming
+`librecaulk.a` beside the pair binds each override to the same member as before, so it is harmless. Under
+`-Wl,-all_load` it loads every member twice and fails with duplicate symbols. `tests/libsystem-pair.sh` holds all
+of this.
 
 ## Declarations
 

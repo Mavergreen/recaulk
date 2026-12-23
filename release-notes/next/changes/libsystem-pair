@@ -1,0 +1,1 @@
+Recaulk now also ships librecaulk-libsystem.a and librecaulk-rest.a, which split librecaulk.a so that a toolchain linking Recaulk by default works under -all_load.

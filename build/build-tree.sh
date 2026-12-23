@@ -66,7 +66,7 @@ refuse_overlap() {
 # spec: README.md "Building from a clone" -- out_paths: the paths a build writes in OUT, relative to it, which the
 #       next build and make clean remove; nothing else in OUT is make's. The copy into OUT below holds to this list.
 out_paths() {
-  echo lib/librecaulk.a lib/librecaulk-objc.a lib/librecaulk-cxxabi-exports.a lib/libRecaulkSystem.dylib \
+  echo lib/librecaulk.a lib/librecaulk-libsystem.a lib/librecaulk-rest.a lib/librecaulk-objc.a lib/librecaulk-cxxabi-exports.a lib/libRecaulkSystem.dylib \
     lib/libRecaulkObjC.dylib lib/stand-in \
     lib/librecaulk-dlsym.a include/recaulk share/recaulk share/sdk-metadata bin/recaulk-config
 }
@@ -373,6 +373,29 @@ sdk_exports "$SDK" > "$W/sdk-exports.txt"
     | awk '$NF !~ /\.eh$/ { m = $1; sub(/^.*\.a:/, "", m); sub(/:$/, "", m); print m, $NF }' \
     | while read -r m s; do grep -qxF -- "$s" "$W/sdk-exports.txt" && echo "$m $s"; done | LC_ALL=C sort -u
 } > "$T/share/recaulk/system-overrides.txt"
+# spec: README.md "The libSystem pair" -- librecaulk-libsystem.a holds the members of librecaulk.a that define a name
+#       10.9's libSystem exports, librecaulk-rest.a every other member, byte for byte and in librecaulk.a's order, so the
+#       two hold exactly its members and none twice; libsystem-overrides.txt lists the names those members define
+sdk_libsystem_exports "$SDK" > "$W/libsystem-exports.txt"
+LP="$W/libsystem-pair"
+rm -rf "$LP"
+mkdir -p "$LP/members"
+(cd "$T/lib" && "$NM" -gU -A librecaulk.a) \
+  | awk 'NF >= 3 { m = $1; sub(/^.*\.a:/, "", m); sub(/:$/, "", m); print m, $NF }' \
+  | awk 'NR == FNR { sys[$1] = 1; next } ($2 in sys) { print }' "$W/libsystem-exports.txt" - | LC_ALL=C sort -u > "$LP/overrides"
+awk '{ print $2 }' "$LP/overrides" | LC_ALL=C sort -u > "$T/share/recaulk/libsystem-overrides.txt"
+grep -qx '_pthread_get_stacksize_np' "$T/share/recaulk/libsystem-overrides.txt" \
+  || { echo "build-tree: no librecaulk.a member overrides libSystem's pthread_get_stacksize_np, the reason the pair exists" >&2; exit 1; }
+(cd "$T/lib" && "$AR" -t librecaulk.a) | grep -v '^__\.SYMDEF' > "$LP/order"
+dups="$(LC_ALL=C sort "$LP/order" | uniq -d | tr '\n' ' ')"
+[ -z "$dups" ] || { echo "build-tree: librecaulk.a has members sharing a name, which ar -x would overwrite: $dups" >&2; exit 1; }
+(cd "$LP/members" && "$AR" -x "$T/lib/librecaulk.a") || exit 1
+awk '{ print $1 }' "$LP/overrides" | LC_ALL=C sort -u > "$LP/libsystem-members"
+awk 'NR == FNR { ls[$1] = 1; next } ($1 in ls) { print }' "$LP/libsystem-members" "$LP/order" > "$LP/libsystem-order"
+awk 'NR == FNR { ls[$1] = 1; next } !($1 in ls) { print }' "$LP/libsystem-members" "$LP/order" > "$LP/rest-order"
+rm -f "$T/lib/librecaulk-libsystem.a" "$T/lib/librecaulk-rest.a"
+(cd "$LP/members" && xargs "$AR" $ARFLAGS "$T/lib/librecaulk-libsystem.a" < "$LP/libsystem-order") || exit 1
+(cd "$LP/members" && xargs "$AR" $ARFLAGS "$T/lib/librecaulk-rest.a" < "$LP/rest-order") || exit 1
 # spec: .superpowers/specs/2026-12-09-dlsym-backfills-design.md section 3 -- the names dlsym answers, by the framework
 #       group of the member that defines each, for the dlsym override's opt-in groups
 NM="$NM" AR="$AR" sh "$SELF/dlsym-backfills.sh" "$SELF/declarations.txt" "$SELF/image-local-backfills.txt" \

@@ -15,6 +15,14 @@ sdk_stub_exports() {
   done
 }
 
+# spec: README.md "The libSystem pair" -- the names 10.9's libSystem exports: libSystem.B and its usr/lib/system libraries
+# platform: libsystem_platform's memcpy, bzero and kin are indirect symbols, which nm prints as "I _name (indirect for ...)"
+sdk_libsystem_exports() {
+  for _sl_f in "$1/usr/lib/libSystem.B.dylib" "$1/usr/lib/libSystem.B.tbd" "$1"/usr/lib/system/*.dylib "$1"/usr/lib/system/*.tbd; do
+    [ -f "$_sl_f" ] && "${NM:-nm}" -gU "$_sl_f"
+  done | awk 'NF == 3 && $2 ~ /^[A-Za-z]$/ { print $3 } $1 == "I" && NF >= 2 { print $2 }' | LC_ALL=C sort -u
+}
+
 sdk_exports() {
   _se_sdk="$1"
   _se_fw="$_se_sdk/System/Library/Frameworks"
