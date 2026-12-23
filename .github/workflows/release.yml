@@ -15,6 +15,10 @@ on:
         description: "Set by the nightly reconcile backstop; decided like a push (release-decision.sh)"
         type: boolean
         default: false
+      retry_of:
+        description: run id of the person-dispatched cut this run retries (set by retry-release)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -55,6 +59,7 @@ jobs:
         env:
           LOCAL_RELEASE: ${{ inputs.repackage }}
           GH_TOKEN: ${{ github.token }}
+          RETRY_OF: ${{ inputs.retry_of }}
         run: |
           set -eu
           # spec: SKILL.md "A release is a declared state, not an event" -- one decision for push, dispatch
