@@ -132,6 +132,7 @@ tests/asm-rename.sh
 tests/rename-maps.sh
 tests/kext-libraries.sh
 tests/macports-own-verdict.sh
+tests/electron-vendored.sh
 tests/macports-vendored.sh
 tests/objc-literal-selectors.sh
 tests/objc-workspace-reference-discovery.sh
