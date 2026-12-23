@@ -9,6 +9,9 @@ pin=50646792971a554743669c2276d9c23ee8758b52
 initial=a8c8bfc4359d3e0cdc9b4286b57ab7989351eee1
 prefix=electron/upstream
 
+test "$(sed -n "s/^DIGEST=//p" components/electron-converter/version)" = "$pin" ||
+    { echo "provenance: components/electron-converter/version DIGEST is not the pin $pin" >&2; exit 1; }
+
 fail() { echo "provenance: $*" >&2; exit 1; }
 git cat-file -e "$pin^{commit}" 2>/dev/null ||
     fail "missing prerequisite: full clone containing upstream commit $pin"

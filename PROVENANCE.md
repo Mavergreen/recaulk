@@ -816,10 +816,13 @@ A checkout missing the pin requires a full clone containing the import.
 Reconstruction does not run the converter or the inherited suite.
 
 The provenance test verifies the merge parents, ancestry, imported tree and
-license, and compares each retained path, blob and Git mode at HEAD. When
-adaptations begin, replace the retained-tree equality check with expectations
-for the adapted paths and their regression tests. Keep the historical merge
-and full-reference checks tied to the original IDs.
+license, and compares each retained path, blob and Git mode at HEAD.
+`electron/upstream` is a vendored tree (`INGREDIENTS.md`, `vendored:`): its
+files are never edited. `components/electron-converter/version` pins its
+`DIGEST` and `TREE_SHA256`, `sh build/update-electron-converter.sh` is the only
+writer, and `tests/electron-vendored.sh` checks the hash in the suite.
+Adaptations live outside it, as patches applied at build time or as Recaulk's
+own code.
 
 Recaulk retains 55 upstream files. On the verification host,
 `git ls-files electron/upstream | wc -l` returned `55`.

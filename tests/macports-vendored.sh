@@ -12,7 +12,7 @@ trap 'rm -rf "${D:?}"' EXIT
 want="$(sed -n 's/^TREE_SHA256=//p' components/macports-legacy-support/version)"
 [ -n "$want" ] || bad "components/macports-legacy-support/version has no TREE_SHA256"
 [ -d "$V" ] || { bad "$V does not exist"; exit 1; }
-got="$(sh build/macports-tree-hash.sh "$V")"
+got="$(sh build/vendored-tree-hash.sh "$V")"
 [ "$got" = "$want" ] || bad "$V hashes to $got, TREE_SHA256 is $want"
 
 [ -z "$(find vendor ! -type f ! -type d -print | head -1)" ] || bad "vendor/ holds a symlink or special file: $(find vendor ! -type f ! -type d -print | head -3)"
@@ -23,7 +23,7 @@ fi
 
 cp -R "$V" "$D/copy"
 printf 'x' >> "$D/copy/src/atcalls.c"
-[ "$(sh build/macports-tree-hash.sh "$D/copy")" != "$want" ] || bad "a changed byte in src/atcalls.c did not change the hash"
+[ "$(sh build/vendored-tree-hash.sh "$D/copy")" != "$want" ] || bad "a changed byte in src/atcalls.c did not change the hash"
 
 [ "$fail" = 0 ] && echo "macports-vendored OK"
 exit $fail

@@ -23,7 +23,7 @@ find "$T/src" -type l -exec rm -f {} +
 if [ -n "$(find "$T/src" ! -type f ! -type d -print | head -1)" ]; then
   echo "update-macports: the tarball holds a special file; the vendored tree is regular files only" >&2; exit 1
 fi
-tree="$(sh "$SELF/macports-tree-hash.sh" "$T/src")"
+tree="$(sh "$SELF/vendored-tree-hash.sh" "$T/src")"
 # platform: staged beside DEST, then renamed in, so a failure leaves the old tree
 if [ -e "$DEST" ]; then mv "$DEST" "$T/old"; fi
 mv "$T/src" "$DEST"
