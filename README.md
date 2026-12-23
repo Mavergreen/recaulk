@@ -510,7 +510,11 @@ the groups under `providers`. The groups include the accessibility bridge's own-
 older Drydock refuses the whole file rather than skip a group it doesn't know. The source receipt
 (`share/recaulk/objc-source.receipt`) records the bridge's explicit super sends, which Drydock writes from 0.8.1, and
 a receipt is read only by the Drydock that wrote it, so verifying against this release takes Drydock 0.8.1, which
-shipyard pins from 1.0.941. Drydock credits a group only from a root that registers its
+shipyard pins from 1.0.941. The application delegate's root, which registers no method, is declared as an
+`adds-nothing` group (`recaulk.application-delegate.activation.v1`, `"methods": []`) so that Drydock verifies its
+code and the source receipt closes its sends. Only Drydock 0.15.0 and later reads that group, so reading the file
+takes Drydock 0.15.0, which shipyard pins from 1.0.1193; on Drydock 0.14.1, `objc-provider-link-args.sh` refuses
+the whole file (`malformed-provider`, exit 4). Drydock credits a group only from a root that registers its
 members and nothing else, every member looked up before any is added, which is why each group has its own root.
 
 #### Stand-in classes
