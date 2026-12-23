@@ -1,1 +1,0 @@
-Code that uses os_log now gets a usable placeholder handle, never an empty one, from os_log_create and OS_LOG_DEFAULT, as on newer macOS; logging stays off.

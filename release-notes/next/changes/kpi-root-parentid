@@ -1,1 +1,0 @@
-A macFUSE file system extension adapted with Drydock can now give its volume's root folder a parent, so Finder copies onto it no longer fail with error -50.

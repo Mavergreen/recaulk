@@ -1,1 +1,0 @@
-A program can now opt in to Recaulk's back-fills answering dlsym lookups when the system has none, by linking librecaulk-dlsym.a and naming the groups wanted; other programs are unchanged.

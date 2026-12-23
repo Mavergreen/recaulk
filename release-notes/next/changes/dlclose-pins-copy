@@ -1,1 +1,0 @@
-A plugin that closed a socket, called pselect or made a dispatch block now stays loaded after dlclose, so the process no longer crashes calling into unloaded code.

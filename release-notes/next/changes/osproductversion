@@ -1,1 +1,0 @@
-Programs built for newer macOS can now read the macOS version from kern.osproductversion on Mavericks, so a Claude Code crash report names the version.

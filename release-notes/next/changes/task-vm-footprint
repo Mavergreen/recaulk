@@ -1,1 +1,0 @@
-Programs built for newer macOS now see their memory footprint on Mavericks, so Claude Code reports real memory use instead of zero.

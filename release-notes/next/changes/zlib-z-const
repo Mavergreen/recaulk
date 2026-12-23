@@ -1,1 +1,0 @@
-Code written for newer zlib that uses z_const or z_crc_t, such as the libssh2 that Rust's cargo bundles, now compiles against the 10.9 SDK's zlib.

@@ -1,1 +1,0 @@
-A program that uses NSWorkspace's openURL:configuration:completionHandler: and related methods no longer has their completion-handler copies reported as unresolved by Drydock's strict Objective-C check.
