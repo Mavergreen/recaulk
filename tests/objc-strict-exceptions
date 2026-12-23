@@ -2,12 +2,3 @@
 #   FUNCTION SELECTOR: reason; drydock: item; revisit: trigger
 # FUNCTION and SELECTOR are the report's, as shell globs (? for a space; * where a name begins with [). An entry that
 # excuses nothing fails the test.
-___recaulk_objc_axb_* *: the accessibility bridge's sends, each under respondsToSelector: of its own literal selector, are not measured as guarded, and its action table's selectors are not recovered; drydock: own-absent bridge guard measurement (Recaulk ask D, 2026-12-21); revisit: the first consumer that calls recaulk_accessibility_bridge
-*RecaulkWorkspaceOpenConfiguration?init? init: a super send in a method of a class the artifact defines; drydock: model the enclosing class of an artifact-defined method (Recaulk ask A, 2026-12-21); revisit: Drydock models it
-*RecaulkWorkspaceOpenConfiguration?dealloc? dealloc: a super send in a method of a class the artifact defines; drydock: model the enclosing class of an artifact-defined method (Recaulk ask A, 2026-12-21); revisit: Drydock models it
-_button alloc: alloc to self, the receiving class, in a class method a group adds; drydock: self of a group's class-method IMP is its declared class (Recaulk ask B, 2026-12-21); revisit: Drydock models it
-_field alloc: alloc to self, the receiving class, in a class method a group adds; drydock: self of a group's class-method IMP is its declared class (Recaulk ask B, 2026-12-21); revisit: Drydock models it
-___recaulk_objc_image_view_image alloc: alloc to self, the receiving class, in a class method a group adds; drydock: self of a group's class-method IMP is its declared class (Recaulk ask B, 2026-12-21); revisit: Drydock models it
-*RecaulkApplicationDelegate* *: the application delegate's root adds no method, so no group verifies its atoms and the source receipt closes none of its sends; drydock: receipt coverage for a root that adds no method (Recaulk ask C, 2026-12-21); revisit: Drydock covers it
-_clear_if_still *: the application delegate's root adds no method, so no group verifies its atoms and the source receipt closes none of its sends; drydock: receipt coverage for a root that adds no method (Recaulk ask C, 2026-12-21); revisit: Drydock covers it
-___recaulk_objc_activate_application_delegate *: the application delegate's root adds no method, so no group verifies its atoms and the source receipt closes none of its sends; drydock: receipt coverage for a root that adds no method (Recaulk ask C, 2026-12-21); revisit: Drydock covers it
