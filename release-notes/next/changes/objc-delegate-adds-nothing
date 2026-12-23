@@ -1,0 +1,1 @@
+Drydock's strict Objective-C check now verifies the sends in Recaulk's application delegate activation code, because share/recaulk/objc-providers.json declares that group as adding no methods.
