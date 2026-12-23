@@ -1,0 +1,17 @@
+01-app	app
+02-clipboard	clipboard
+03-screen	screen
+04-native-image	nativeImage
+05-storage-power	safeStorage, power, systemPreferences
+06-menu-shortcuts	Menu, globalShortcut, Tray
+07-session	session and cookies
+08-protocol	protocol
+09-web-request	session.webRequest
+10-browser-window	BrowserWindow
+11-web-contents	webContents
+12-views	BrowserView and WebContentsView
+13-ipc	IPC and the preload
+14-downloads	downloads
+15-modules	MessageChannel, utilityProcess, TouchBar, webFrameMain
+16-capture-media	desktopCapturer and media state
+17-net-dialog-misc	net, dialog, shell, tracing and updates
