@@ -1,6 +1,7 @@
 // spec: report.h
 #import "report.h"
 #import <mach-o/dyld.h>
+#import <mach-o/loader.h>
 #import <stdio.h>
 #import <unistd.h>
 
@@ -23,6 +24,21 @@ void reportCheck(NSString *name, id value, id control) {
     }
 }
 
+// Read from the header dyld mapped, not from the file at the image's path: a shared cache can still serve the
+// build an install has since replaced.
+static id mappedCurrentVersion(const struct mach_header *header) {
+    if (header->magic != MH_MAGIC_64) return [NSNull null];
+    const struct load_command *command = (const void *)((const struct mach_header_64 *)header + 1);
+    for (uint32_t i = 0; i < header->ncmds; i++) {
+        if (command->cmd == LC_ID_DYLIB) {
+            uint32_t v = ((const struct dylib_command *)command)->dylib.current_version;
+            return [NSString stringWithFormat:@"%u.%u.%u", v >> 16, (v >> 8) & 0xff, v & 0xff];
+        }
+        command = (const void *)((const char *)command + command->cmdsize);
+    }
+    return [NSNull null];
+}
+
 // The WebKit mapped into this process, which is not necessarily the one installed where the link names it.
 NSDictionary *loadedWebKit(void) {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
@@ -31,9 +47,10 @@ NSDictionary *loadedWebKit(void) {
         NSString *plist = [[image stringByDeletingLastPathComponent]
             stringByAppendingPathComponent:@"Resources/Info.plist"];
         id version = [[NSDictionary dictionaryWithContentsOfFile:plist] objectForKey:@"CFBundleVersion"];
-        return @{@"version": version ? version : [NSNull null], @"path": image};
+        return @{@"version": version ? version : [NSNull null], @"path": image,
+                 @"mapped_current_version": mappedCurrentVersion(_dyld_get_image_header(i))};
     }
-    return @{@"version": [NSNull null], @"path": [NSNull null]};
+    return @{@"version": [NSNull null], @"path": [NSNull null], @"mapped_current_version": [NSNull null]};
 }
 
 void reportFinish(NSString *status, NSString *reason) {

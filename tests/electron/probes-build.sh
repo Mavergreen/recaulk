@@ -53,6 +53,19 @@ if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then
   cat "$D/verdicts"
   grep -qx 'selftest: PASS' "$D/verdicts" || bad "the built probe's selftest does not pass"
   grep -qx 'server: PASS' "$D/verdicts" || bad "server.py did not last the run"
+  webkit=/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit
+  mapped="$("$CL/bin/llvm-otool" -L "$webkit" | sed -n "s|^.$webkit (.*current version \([0-9.]*\))\$|\1|p")"
+  [ -n "$mapped" ] && grep -q "\"mapped_current_version\":\"$mapped\"" "$D/log" ||
+    bad "wkprobe does not report the mapped WebKit's current version, $mapped"
+  # spec: electron/tests/probes/probe.m "restart_needed" -- here the session holds and WebKit is not the pin,
+  #       so the installer's request is what decides
+  if ! grep -q "\"version\":\"9625.2.8.11.9.1\"" "$D/log"; then
+    for printed in 1:true 0:false; do
+      ELECTRON_RESTART_PRINTED="${printed%:*}" sh "$D/out/probes/run-probes.sh" session > "$D/restart" || bad "run-probes.sh exited $?"
+      grep -q "\"restart_needed\":{\"value\":${printed#*:}}" "$D/restart" ||
+        bad "with ELECTRON_RESTART_PRINTED=${printed%:*}, restart_needed is not ${printed#*:}"
+    done
+  fi
   status=0
   "$P" --mode no-such-mode --origin-a http://127.0.0.1:1 --origin-b http://127.0.0.1:2 --out "$D/none" 2>/dev/null || status=$?
   [ "$status" = 2 ] && [ ! -e "$D/none" ] || bad "wkprobe accepted a mode its table does not list (exit $status)"

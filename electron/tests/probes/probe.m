@@ -37,6 +37,14 @@ static BOOL onScreen(NSWindow *window) {
     return found;
 }
 
+// spec: verify.py pinned_webkit -- the same three tests, and the same two versions
+static BOOL pinnedWebKit(NSDictionary *webkit) {
+    return [[webkit objectForKey:@"path"] isKindOfClass:[NSString class]] &&
+        [[webkit objectForKey:@"path"] hasPrefix:@"/System/Library/Frameworks/WebKit.framework/"] &&
+        [[webkit objectForKey:@"mapped_current_version"] isEqual:@"625.2.8"] &&
+        [[webkit objectForKey:@"version"] isEqual:@"9625.2.8.11.9.1"];
+}
+
 // What the session mode needs before anything else is worth measuring: an Aqua session with a window on
 // screen, the pinned WebKit mapped, and a WKWebView that loads origin A in its own WebContent process. Its
 // page posts to a page-world message handler, which no other mode may have.
@@ -102,11 +110,10 @@ static BOOL onScreen(NSWindow *window) {
     reportCheck(@"page_loaded", loaded ? @YES : @NO, nil);
     reportCheck(@"renderer", renderer, nil);
     // guest-run.sh sets this when the WebKit install asked for a restart. A restart is what is missing only
-    // if the session then does not hold.
+    // when the Aqua session is there and the pinned WebKit still is not: a missing session is no such symptom.
     const char *asked = getenv("ELECTRON_RESTART_PRINTED");
-    BOOL holds = [aqua isEqual:@"Aqua"] && visible &&
-        [[webkit objectForKey:@"version"] isEqual:@"9625.2.8.11.9.1"];
-    reportCheck(@"restart_needed", asked && strcmp(asked, "1") == 0 && !holds ? @YES : @NO, nil);
+    BOOL restart = asked && strcmp(asked, "1") == 0 && [aqua isEqual:@"Aqua"] && visible && !pinnedWebKit(webkit);
+    reportCheck(@"restart_needed", restart ? @YES : @NO, nil);
 
     [controller removeScriptMessageHandlerForName:@"probe"];
     if ([view respondsToSelector:@selector(_close)]) [view _close];

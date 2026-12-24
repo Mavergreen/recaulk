@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: macOS-only -- the disposable 10.9.5 CI guest: it installs system frameworks, swaps the default
 #           keychain and filters the network; POSIX sh and /usr/bin/python 2.7, with no developer tools
-# spec: verify.py -- runs the Electron runtime's stage-0 probes in the lane they are judged in
+# spec: electron/tests/probes/verify.py -- runs the Electron runtime's stage-0 probes in the lane they are judged in
 #   usage: guest-run.sh INPUTS [MODE...]
 #          INPUTS holds Aqua.WebKit.dmg (build/fetch-electron-probe-inputs.sh). Installs its frameworks, makes
 #          a temporary default keychain, filters the network to loopback and SSH (guest.pf), runs each MODE
@@ -18,7 +18,7 @@ AQUA="${GUEST_AQUA:-/usr/local/bin/guest-macosx-aqua}"
 MARKER="${GUEST_MARKER:-/usr/local/sbin/guest-macosx-shutdown}"
 MIP="${MIP_DIR:-/usr/share/mip}"
 PYTHON="${PYTHON:-/usr/bin/python}"
-# only a mavericks-vm guest has the marker, and nothing below is safe on a machine someone keeps
+# spec: electron/tests/probes/test_guest_run.py -- only a mavericks-vm guest has the marker, and nothing below is safe on a machine someone keeps
 [ -x "$MARKER" ] || { say "no $MARKER: not a disposable mavericks-vm guest, so nothing was changed"; exit 0; }
 [ $# -gt 0 ] || set -- $(PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -c \
   'import sys; sys.path.insert(0, sys.argv[1]); import verify; print(" ".join(verify.RULES))' "$HERE")
@@ -39,7 +39,7 @@ restore() {
   if [ -n "$filtered" ]; then
     sudo -n pfctl -f /etc/pf.conf || say "could not reload /etc/pf.conf"
     [ -z "$pf_token" ] || sudo -n pfctl -X "$pf_token" || say "could not release the pfctl -E token"
-    # -X leaves PF enabled when something else holds a reference; it was off before, so turn it off
+    # platform: pfctl -X leaves PF enabled while another pf enable reference is held
     [ "$pf_was" != Disabled ] || sudo -n pfctl -d 2>/dev/null || :
   fi
   [ -z "$mounted" ] || hdiutil detach -quiet "$mounted" || say "could not detach $mounted"
@@ -49,7 +49,8 @@ restore() {
 trap restore EXIT
 trap 'exit 0' HUP INT TERM
 
-# The frameworks only, as Drydock's runner-check/prepare.sh (bcf7d20): choices 2 to 4 are deselected.
+# spec: .superpowers/plans/2026-12-24-electron-stage0.md "Global Constraints" -- the frameworks only, as
+#       Drydock's runner-check/prepare.sh (bcf7d20): choices 2 to 4 are deselected
 restart=0
 mkdir "$D/dmg"
 if hdiutil attach -nobrowse -quiet -readonly -mountpoint "$D/dmg" "$INPUTS/Aqua.WebKit.dmg"; then
@@ -69,7 +70,8 @@ else
   say "could not attach $INPUTS/Aqua.WebKit.dmg"
 fi
 
-# A default keychain of the run's own, in the Aqua session, whose securityd is the one the probes reach.
+# spec: .superpowers/specs/2026-12-24-electron-runtime-design.md "Stages" -- a default keychain of the run's own,
+#       in the Aqua session, whose securityd is the one the probes reach
 old_keychain="$("$AQUA" security default-keychain | sed -n 's/^ *"\(.*\)" *$/\1/p')"
 kc="$D/electron-probes.keychain"
 pw="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"

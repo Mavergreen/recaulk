@@ -47,7 +47,8 @@ def lane(**changes):
 
 LANE = lane()
 SERVER = {"mode": "server", "alive": True, "hits": []}
-WEBKIT = {"version": "9625.2.8.11.9.1", "path": "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit"}
+# what the pinned package's WebKit binary and its Info.plist say
+WEBKIT = {"version": "9625.2.8.11.9.1", "mapped_current_version": "625.2.8", "path": "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit"}
 
 
 def session(**changes):
@@ -144,7 +145,7 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_session_stock_webkit_stops_run(self):
-        stock = dict(WEBKIT, version="9537.78.2")
+        stock = dict(WEBKIT, version="9537.78.2", mapped_current_version="537.78.2")
         for later in ([report("later", {"ok": {"value": True}})], []):
             reports = [ALIVE, session(webkit_version=stock)] + later
             self.assert_verdict(reports, "later: INCOMPLETE session failed", "FAIL", rules=LATER_RULES)
@@ -163,6 +164,15 @@ class VerifyTest(unittest.TestCase):
             code, out = self.verify([ALIVE, session(**{name: value})], toy=False)
             self.assertIn("session: FAIL %s: value %s" % (name, json.dumps(value)), out)
             self.assertEqual(code, 1)
+
+    def test_session_webkit_needs_the_mapped_image_and_the_plist(self):
+        unmapped = dict((k, v) for k, v in WEBKIT.items() if k != "mapped_current_version")
+        for webkit in (dict(WEBKIT, mapped_current_version="537.78.2"),  # a stale image under the new plist
+                       dict(WEBKIT, mapped_current_version=None), unmapped,
+                       dict(WEBKIT, version="9625.2.8.11.9.3")):
+            code, out = self.verify([ALIVE, session(webkit_version=webkit)], toy=False)
+            self.assertEqual(code, 1)
+            self.assertTrue([l for l in out if l.startswith("session: FAIL webkit_version: ")], out)
 
     def test_lane_mip_active_noncomparable(self):
         mip = {"installed": True, "disabled": False, "plugins": ["DarkMode.bundle"]}

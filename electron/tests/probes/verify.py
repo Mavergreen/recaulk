@@ -16,11 +16,17 @@ import sys
 MARK = "ELECTRON-PROBE "
 
 AQUA_WEBKIT = "9625.2.8.11.9.1"
+# LC_ID_DYLIB's current_version holds three parts (16.8.8 bits), and WebKit writes there its CFBundleVersion's
+# first three without the leading platform digit 9: otool -L of the pinned package's WebKit says 625.2.8 beside
+# a plist of 9625.2.8.11.9.1. It cannot tell .1 from another 625.2.8 build, which the plist does; a stale stock
+# image would differ here, under a new plist.
+AQUA_WEBKIT_MAPPED = "625.2.8"
 WEBCONTENT = "/com.apple.WebKit.WebContent.xpc/"
 
 
 def pinned_webkit(value):
-    return value["version"] == AQUA_WEBKIT and value["path"].startswith("/System/Library/Frameworks/WebKit.framework/")
+    return (value["path"].startswith("/System/Library/Frameworks/WebKit.framework/")
+            and value["mapped_current_version"] == AQUA_WEBKIT_MAPPED and value["version"] == AQUA_WEBKIT)
 
 
 def true(value):
