@@ -1503,6 +1503,30 @@ static NSString *newFile(NSString *template) {
     return [NSString stringWithUTF8String:path];
 }
 
+// The file in HOME's Library/Keychains to ask about, and in *SOURCE how it was come by: login.keychain where there
+// is one ("login"), else the first regular file there by name ("found"), else a new empty one ("created"), also
+// given in *CREATED, with the directories made for it added to MADE, outermost first. Nothing is opened but the
+// new file. nil when none could be had.
+static NSString *keychainToAsk(NSString *home, NSMutableArray *made, NSString **created, NSString **source) {
+    NSString *library = [home stringByAppendingPathComponent:@"Library"];
+    NSString *directory = [library stringByAppendingPathComponent:@"Keychains"];
+    NSString *login = [directory stringByAppendingPathComponent:@"login.keychain"];
+    struct stat found;
+    *source = @"login";
+    if (stat([login fileSystemRepresentation], &found) == 0) return login;
+    *source = @"found";
+    for (NSString *name in [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:directory error:NULL]
+             sortedArrayUsingSelector:@selector(compare:)]) {
+        NSString *file = [directory stringByAppendingPathComponent:name];
+        if (lstat([file fileSystemRepresentation], &found) == 0 && S_ISREG(found.st_mode)) return file;
+    }
+    *source = @"created";
+    for (NSString *missing in @[library, directory])
+        if (mkdir([missing fileSystemRepresentation], 0700) == 0) [made addObject:missing];
+    *created = newFile([directory stringByAppendingPathComponent:@"recaulk-probe.XXXXXX"]);
+    return *created;
+}
+
 // What the bundle of the WebContent executable at RENDERER says about its sandbox, and the profiles beside the
 // mapped WebKit, as text.
 static NSDictionary *sandboxProfile(NSString *renderer, NSString *webkit) {
@@ -1523,8 +1547,8 @@ static NSDictionary *sandboxProfile(NSString *renderer, NSString *webkit) {
 // Whether the WebContent process of a loaded page is sandboxed, by what libsystem_sandbox says it may do. Each
 // denial's control asks the same of the probe's own process, which must be allowed, and asks whether WebContent
 // may read the mapped WebKit, which it must be: an answer that denies everything shows nothing. The files asked
-// about are made here and removed at once, but for the login keychain, which is only named. The view's data store
-// is non-persistent, so the page leaves nothing on this machine.
+// about are made here and removed at once, but for a keychain already there, which is only named. The view's data
+// store is non-persistent, so the page leaves nothing on this machine.
 @interface SandboxProbe : NSObject {
 @public
     NSURL *origin;
@@ -1558,14 +1582,21 @@ static NSDictionary *sandboxProfile(NSString *renderer, NSString *webkit) {
     NSString *renderer = rendererOfView(view, &pid);
     if (!renderer) reportFinish(@"incomplete", @"WebKit named no WebContent process");
     NSString *webkit = [loadedWebKit() objectForKey:@"path"];
-    NSDictionary *profile = sandboxProfile(renderer, webkit);
+    // loadedWebKit answers NSNull when it finds no image; a query of no path would be the unfiltered one
+    if (![webkit isKindOfClass:[NSString class]]) reportFinish(@"incomplete", @"no mapped WebKit to ask about");
+    NSMutableDictionary *profile = [NSMutableDictionary dictionaryWithDictionary:sandboxProfile(renderer, webkit)];
 
-    NSString *keychain = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Keychains/login.keychain"];
     NSString *sandboxed, *selfSandboxed, *keychainRead, *homeRead, *homeWrite, *tmpWrite, *exec, *network;
     BOOL reads, readControl, writeControl, execControl;
     // an exception, which AppKit would swallow, must not leave the files behind
-    NSString *homeFile = nil, *tmpFile = nil;
+    NSString *homeFile = nil, *tmpFile = nil, *newKeychain = nil, *keychainSource = nil;
+    NSMutableArray *madeDirectories = [NSMutableArray array];
     @try {
+        NSString *asked = keychainToAsk(NSHomeDirectory(), madeDirectories, &newKeychain, &keychainSource);
+        NSString *keychain = asked ? asked : @"";
+        [profile setObject:@{@"path": homeless(keychain), @"source": keychainSource} forKey:@"keychain"];
+        fprintf(stderr, "wkprobe: sandbox: keychain %s: %s\n", [keychainSource UTF8String],
+                [homeless(keychain) UTF8String]);
         homeFile = newFile([NSHomeDirectory() stringByAppendingPathComponent:@".recaulk-probe.XXXXXX"]);
         tmpFile = newFile(@"/tmp/recaulk-probe.XXXXXX");
         // a path that was not made is asked about as one that is not there
@@ -1588,6 +1619,8 @@ static NSDictionary *sandboxProfile(NSString *renderer, NSString *webkit) {
     } @finally {
         if (homeFile) unlink([homeFile fileSystemRepresentation]);
         if (tmpFile) unlink([tmpFile fileSystemRepresentation]);
+        if (newKeychain) unlink([newKeychain fileSystemRepresentation]);
+        for (NSString *made in [madeDirectories reverseObjectEnumerator]) rmdir([made fileSystemRepresentation]);
     }
 
     // sandbox_check answers "denied" for a process that has gone

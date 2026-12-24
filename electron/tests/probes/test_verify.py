@@ -218,7 +218,8 @@ SANDBOX = {
     "network_outbound": ("allowed", None),
     "process_exec_denied": ({"bin_sh": "denied"}, True),
     "profile": ({"renderer": "/x/com.apple.WebKit.WebContent.xpc/y", "info_plist": "{}", "entitlements": "none",
-                 "sb_files": ["com.apple.WebProcess.sb"]}, None),
+                 "sb_files": ["com.apple.WebProcess.sb"],
+                 "keychain": {"path": "~/Library/Keychains/login.keychain", "source": "login"}}, None),
 }
 
 
@@ -733,6 +734,17 @@ class VerifyTest(unittest.TestCase):
     def test_sandbox_network_is_recorded_not_judged(self):
         for answer in ("allowed", "denied", "error"):
             self.assertEqual(self.sandbox_verdict(network_outbound=(answer, None)), "sandbox: PASS")
+
+    def test_sandbox_profile_records_which_keychain_was_asked(self):
+        for source in ("login", "found", "created"):
+            value = sandbox_changed("profile", keychain={"path": "~/Library/Keychains/x", "source": source})
+            self.assertEqual(self.sandbox_verdict(profile=value), "sandbox: PASS")
+        unrecorded = dict(SANDBOX["profile"][0])
+        del unrecorded["keychain"]
+        for value in (unrecorded, dict(unrecorded, keychain={"path": "x", "source": "elsewhere"}),
+                      dict(unrecorded, keychain={"source": "login"})):
+            verdict = self.sandbox_verdict(profile=(value, None))
+            self.assertTrue(verdict.startswith("sandbox: FAIL profile:"), verdict)
 
     def test_sandbox_each_check_missing_is_incomplete(self):
         for name in SANDBOX:

@@ -157,9 +157,12 @@ def outbound(value):
 
 
 def profile(value):
-    """What WebContent's bundle says about its sandbox; recorded, not judged."""
-    return (sorted(value) == ["entitlements", "info_plist", "renderer", "sb_files"]
-            and WEBCONTENT in value["renderer"] and isinstance(value["sb_files"], list))
+    """What WebContent's bundle says about its sandbox, and which keychain file file_read_home_denied asked
+    about; recorded, not judged."""
+    return (sorted(value) == ["entitlements", "info_plist", "keychain", "renderer", "sb_files"]
+            and WEBCONTENT in value["renderer"] and isinstance(value["sb_files"], list)
+            and sorted(value["keychain"]) == ["path", "source"]
+            and value["keychain"]["source"] in ("login", "found", "created"))
 
 
 class Candidates(object):
