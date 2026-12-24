@@ -25,6 +25,16 @@
 - (void)setWebsiteDataStore:(id)store;
 // WKWebsiteDataStore.h
 + (id)nonPersistentDataStore;
++ (id)defaultDataStore;
+// WKWebsiteDataStorePrivate.h
+- (instancetype)_initWithConfiguration:(id)configuration;
+// _WKWebsiteDataStoreConfiguration.h
+- (instancetype)initWithDirectory:(NSURL *)directory;
+// WKWebViewConfiguration.h
+- (id)websiteDataStore;
+- (id)preferences;
+// WKPreferences.h
+- (void)setJavaScriptCanOpenWindowsAutomatically:(BOOL)can;
 // WKContentWorld.h
 + (id)worldWithName:(NSString *)name;
 + (id)pageWorld;

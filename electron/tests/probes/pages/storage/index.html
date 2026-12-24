@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<!-- spec: probe.m "storage" -- what one view's data store holds for this origin. The host calls
+     probeRun(op, value) and polls window.probeDone, which the op sets when it has finished. Ops: "write" puts
+     value in a cookie, localStorage and IndexedDB and reads them back; "read" reads all three; "clean" removes
+     them. Each result is the string found, null when there is none, or "error: ..." -->
+<meta charset="utf-8">
+<title>storage</title>
+<script>
+var NAME = 'recaulk_probe';
+
+function cookie() {
+  var found = document.cookie.match(new RegExp('(?:^|; )' + NAME + '=([^;]*)'));
+  return found ? found[1] : null;
+}
+
+function local() {
+  try { return window.localStorage.getItem(NAME); } catch (e) { return 'error: ' + e.name; }
+}
+
+// done(value) once the transaction has committed
+function indexed(value, done) {
+  function failed(what) { done('error: ' + what); }
+  try {
+    var open = window.indexedDB.open(NAME, 1);
+    open.onupgradeneeded = function () { open.result.createObjectStore('values'); };
+    open.onerror = function () { failed('open'); };
+    open.onsuccess = function () {
+      var db = open.result;
+      var transaction = db.transaction(['values'], value === undefined ? 'readonly' : 'readwrite');
+      var values = transaction.objectStore('values');
+      if (value !== undefined) values.put(value, 'k');
+      var got = values.get('k');
+      transaction.oncomplete = function () {
+        db.close();
+        done(got.result === undefined ? null : got.result);
+      };
+      transaction.onabort = function () { db.close(); failed('abort'); };
+    };
+  } catch (e) { failed(e.name); }
+}
+
+function probeRun(op, value) {
+  window.probeDone = null;
+  function finish(idb) { window.probeDone = {cookie: cookie(), local_storage: local(), indexed_db: idb}; }
+  if (op === 'write') {
+    document.cookie = NAME + '=' + value + '; max-age=3600; path=/';
+    try { window.localStorage.setItem(NAME, value); } catch (e) {}
+    indexed(value, finish);
+  } else if (op === 'clean') {
+    document.cookie = NAME + '=; max-age=0; path=/';
+    try { window.localStorage.removeItem(NAME); } catch (e) {}
+    var removal = window.indexedDB.deleteDatabase(NAME);
+    removal.onsuccess = function () { finish(null); };
+    removal.onerror = removal.onblocked = function () { finish('error: delete'); };
+  } else {
+    indexed(undefined, finish);
+  }
+}
+</script>

@@ -19,7 +19,9 @@ for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/p
          probes/pages/context-bridge/index.html probes/pages/context-bridge/bridge.js \
          probes/pages/context-bridge/attack.js probes/pages/context-bridge/late.html probes/pages/sync-path/index.html \
          probes/pages/sync-path/preload.js probes/pages/sync-path/attack.js probes/pages/sync-path/frame.html \
-         probes/pages/sync-path/second.html probes/pages/sync-path/blank.txt probes/guest-run.sh probes/guest.pf; do
+         probes/pages/sync-path/second.html probes/pages/sync-path/blank.txt probes/pages/storage/index.html \
+         probes/pages/storage/popup.html wkprobe-a.app/Contents/Info.plist wkprobe-b.app/Contents/Info.plist \
+         probes/guest-run.sh probes/guest.pf; do
   [ -f "$D/out/$f" ] || bad "the build has no $f"
 done
 
@@ -34,6 +36,15 @@ foreign="$(grep -v -e '^/usr/lib/' -e '^/System/Library/Frameworks/' "$D/dylibs"
 grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkprobe does not link WebKit"
 grep -q -e '^/System/Library/Frameworks/Cocoa\.framework/' -e '^/System/Library/Frameworks/AppKit\.framework/' "$D/dylibs" ||
   bad "wkprobe links neither Cocoa nor AppKit"
+
+# spec: electron/tests/probes/verify.py apart_by_app -- one executable in two bundles that differ in identifier
+for app in a b; do
+  cmp -s "$P" "$D/out/wkprobe-$app.app/Contents/MacOS/wkprobe" || bad "wkprobe-$app.app does not hold wkprobe"
+  grep -q "<key>CFBundleIdentifier</key><string>dev\.mavergreen\.recaulk\.probe\.$app</string>" \
+    "$D/out/wkprobe-$app.app/Contents/Info.plist" || bad "wkprobe-$app.app is not dev.mavergreen.recaulk.probe.$app"
+done
+grep -q 'wkprobe wkprobe-a\.app wkprobe-b\.app probes' .github/workflows/release.yml ||
+  bad "release.yml's electron-probes artifact does not carry both bundles"
 
 # spec: electron/tests/probes/probe.m "modes begin" -- the table wkprobe dispatches from is the set it accepts
 sed -n '/^\/\/ modes begin/,/^\/\/ modes end/s/^ *{@"\([^"]*\)".*/\1/p' electron/tests/probes/probe.m | sort > "$D/modes"

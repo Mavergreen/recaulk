@@ -177,6 +177,32 @@ RULES["later"] = [("ok", lambda v: v is True, False)]
 REFUSED = report("session", {"unreachable": {"value": False, "control": True}})
 
 
+# what probe.m "storage" reports when every store keeps to itself
+ABSENT = {"cookie": "absent", "local_storage": "absent", "indexed_db": "absent"}
+STORAGE = {
+    "memory_partitions_isolated": ({"cookie": "absent", "local_storage": "absent"}, True),
+    "persistent_named_available": ({"configuration_class": True, "store": True, "second_view": True,
+                                    "relaunch": True, "on_disk": True, "spi": ["_close"]}, None),
+    "persistent_named_isolated": (ABSENT, True),
+    "default_store_per_app": (dict(ABSENT, bundle_a="dev.mavergreen.recaulk.probe.a",
+                                   bundle_b="dev.mavergreen.recaulk.probe.b", paths={}), True),
+    "renderer_per_partition": ({"pids": {"memory_1": 11, "memory_2": 12, "default": 13}, "shared": False}, None),
+    "popup_configuration": ({"asked": True, "denied": True, "data_store_is_openers": True}, True),
+}
+
+
+def storage(**changes):
+    checks = {}
+    for name, (value, control) in dict(STORAGE, **changes).items():
+        if value is not DROP:
+            checks[name] = {"value": value} if control is None else {"value": value, "control": control}
+    return report("storage", checks)
+
+
+def storage_changed(name, **fields):
+    return (dict(STORAGE[name][0], **fields), STORAGE[name][1])
+
+
 class VerifyTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="test-verify.")
@@ -240,14 +266,14 @@ class VerifyTest(unittest.TestCase):
                             "selftest: FAIL alive: value false", "FAIL")
 
     def test_all_pass(self):
-        code, out = self.verify([ALIVE, session(), bridge(), context(), sync()], toy=False)
+        code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage()], toy=False)
         self.assertEqual(out, ["selftest: PASS", "session: PASS", "bridge-world: PASS", "context-bridge: PASS",
-                               "sync-path: PASS (scheme: PASS; prompt: PASS)", "lane: PASS", "server: PASS",
+                               "sync-path: PASS (scheme: PASS; prompt: PASS)", "storage: PASS", "lane: PASS", "server: PASS",
                                "stage0: PASS"])
         self.assertEqual(code, 0)
 
     def test_session_pass(self):
-        code, out = self.verify([ALIVE, session(), bridge(), context(), sync(),
+        code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(),
                                  report("later", {"ok": {"value": True}})],
                                 rules=LATER_RULES)
         self.assertIn("session: PASS", out)
@@ -516,6 +542,73 @@ class VerifyTest(unittest.TestCase):
         self.assert_sync_fails("prompt_blocks", sync_changed("prompt_blocks", panel_shown=True)[0])
         self.assert_sync_fails("prompt_page_refused", sync_changed("prompt_page_refused", panel_shown=True)[0])
         self.assert_sync_fails("prompt_frames_separate", sync_changed("prompt_frames_separate", frame_is_main=True)[0])
+
+    def storage_verdict(self, **changes):
+        _, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(**changes)], toy=False)
+        return [l for l in out if l.startswith("storage: ")][0]
+
+    def assert_storage_fails(self, name, value):
+        self.assertEqual(self.storage_verdict(**{name: (value, STORAGE[name][1])}),
+                         "storage: FAIL %s: value %s" % (name, json.dumps(value)))
+
+    def test_storage_pass(self):
+        self.assertEqual(self.storage_verdict(), "storage: PASS")
+
+    def test_storage_each_check_can_fail(self):
+        for item in ("cookie", "local_storage"):
+            for seen in ("present", "error: nothing"):
+                self.assert_storage_fails("memory_partitions_isolated",
+                                          storage_changed("memory_partitions_isolated", **{item: seen})[0])
+        for item in ("cookie", "local_storage", "indexed_db"):
+            self.assert_storage_fails("default_store_per_app",
+                                      storage_changed("default_store_per_app", **{item: "present"})[0])
+        # the same binary twice would show nothing about two apps
+        for fields in ({"bundle_b": "dev.mavergreen.recaulk.probe.a"}, {"bundle_a": None}):
+            self.assert_storage_fails("default_store_per_app",
+                                      storage_changed("default_store_per_app", **fields)[0])
+        for fields in ({"asked": False}, {"denied": False}, {"data_store_is_openers": None}):
+            self.assert_storage_fails("popup_configuration", storage_changed("popup_configuration", **fields)[0])
+        for fields in ({"pids": {}}, {"pids": {"memory_1": 11}}, {"pids": {"memory_1": 0, "memory_2": 12}},
+                       {"shared": None}):
+            self.assert_storage_fails("renderer_per_partition",
+                                      storage_changed("renderer_per_partition", **fields)[0])
+
+    def test_storage_shared_renderer_and_popup_store_are_records(self):
+        self.assertEqual(self.storage_verdict(
+            renderer_per_partition=storage_changed("renderer_per_partition", shared=True),
+            popup_configuration=storage_changed("popup_configuration", data_store_is_openers=False)), "storage: PASS")
+
+    def test_storage_persistent_named_is_unavailable_not_failed(self):
+        for key in ("configuration_class", "store", "second_view", "relaunch", "on_disk"):
+            value = storage_changed("persistent_named_available", **{key: False})
+            self.assertEqual(self.storage_verdict(persistent_named_available=value),
+                             "storage: PASS (persistent_named_available: unavailable, value %s)" % json.dumps(value[0]))
+        shared = storage_changed("persistent_named_isolated", cookie="present")
+        self.assertEqual(self.storage_verdict(persistent_named_isolated=shared),
+                         "storage: PASS (persistent_named_isolated: unavailable, value %s)" % json.dumps(shared[0]))
+        self.assertEqual(self.storage_verdict(persistent_named_isolated=(ABSENT, False)),
+                         "storage: PASS (persistent_named_isolated: unavailable, positive control did not hold)")
+        # an unavailable record hides no other failure
+        verdict = self.storage_verdict(persistent_named_isolated=shared,
+                                       popup_configuration=storage_changed("popup_configuration", denied=False))
+        self.assertTrue(verdict.startswith("storage: FAIL popup_configuration"), verdict)
+
+    def test_storage_unmeasured_persistent_named_is_incomplete(self):
+        for name in STORAGE:
+            report_ = storage()
+            del report_["checks"][name]
+            _, out = self.verify([ALIVE, session(), bridge(), context(), sync(), report_], toy=False)
+            self.assertIn("storage: INCOMPLETE %s: missing" % name, out)
+        self.assertEqual(self.storage_verdict(persistent_named_isolated=(ABSENT, None)),
+                         "storage: INCOMPLETE persistent_named_isolated: no positive control")
+
+    def test_storage_negatives_need_their_controls(self):
+        for name in ("memory_partitions_isolated", "default_store_per_app", "popup_configuration"):
+            value = STORAGE[name][0]
+            self.assertEqual(self.storage_verdict(**{name: (value, False)}),
+                             "storage: INCOMPLETE %s: positive control did not hold" % name)
+            self.assertEqual(self.storage_verdict(**{name: (value, None)}),
+                             "storage: INCOMPLETE %s: no positive control" % name)
 
     def test_sync_frame_info_is_recorded_per_candidate(self):
         # the scheme candidate passes on the token alone, as it has no frame info; the prompt one must have it

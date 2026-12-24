@@ -1,5 +1,5 @@
 // spec: run-probes.sh -- wkprobe --mode NAME --origin-a URL --origin-b URL --out FILE runs one mode in its own
-//       process and writes its report to FILE; exit 0 whenever it wrote one, 2 on a usage error or a mode the
+//       process (mode storage, one leg of it: --leg and --state too) and writes its report to FILE; exit 0 whenever it wrote one, 2 on a usage error or a mode the
 //       table below does not list. A mode still running after 40 s is reported incomplete.
 #import <Cocoa/Cocoa.h>
 #import <libproc.h>
@@ -1009,6 +1009,424 @@ static void syncPath(NSURL *originA, NSURL *originB) {
     [probe start];
 }
 
+// Which leg of mode storage this process is, and the directory its three legs share.
+static NSString *storageLeg, *storageState;
+
+// The SPI selectors mode storage sent, as "-[Class selector]", for the probe line and the SPI inventory.
+static NSMutableSet *spiUsed;
+
+// Whether TARGET takes the SPI SELECTOR, recorded as used when it does; callers send it only then.
+static BOOL takesSPI(id target, NSString *class, NSString *selector) {
+    if (![target respondsToSelector:NSSelectorFromString(selector)]) return NO;
+    [spiUsed addObject:[NSString stringWithFormat:@"-[%@ %@]", class, selector]];
+    return YES;
+}
+
+// Runs the main run loop until CONDITION or for SECONDS; answers CONDITION.
+static BOOL spinUntil(NSTimeInterval seconds, BOOL (^condition)(void)) {
+    CFAbsoluteTime end = CFAbsoluteTimeGetCurrent() + seconds;
+    while (!condition() && CFAbsoluteTimeGetCurrent() < end)
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    return condition();
+}
+
+// What SCRIPT evaluates to in VIEW's page world, or nil when it cannot be sent or gives nothing within 3 s.
+static id evaluated(id view, NSString *script) {
+    if (![view respondsToSelector:@selector(evaluateJavaScript:completionHandler:)]) return nil;
+    __block BOOL answered = NO;
+    __block id result = nil;
+    [view evaluateJavaScript:script completionHandler:^(id value, NSError *error) {
+        result = [value retain];
+        answered = YES;
+    }];
+    spinUntil(3, ^{ return answered; });
+    return [result autorelease];
+}
+
+// pages/storage/index.html's probeRun(OP, NONCE) in VIEW: what it then found, or nil when it did not finish.
+static NSDictionary *ran(id view, NSString *op, NSString *nonce) {
+    if (!view) return nil;
+    evaluated(view, [NSString stringWithFormat:@"probeRun('%@', '%@'); true", op, nonce]);
+    __block id found = nil;
+    spinUntil(5, ^BOOL {
+        found = evaluated(view, @"window.probeDone || null");
+        return [found isKindOfClass:[NSDictionary class]];
+    });
+    return [found isKindOfClass:[NSDictionary class]] ? found : nil;
+}
+
+static NSString *const storageItems[] = {@"cookie", @"local_storage", @"indexed_db"};
+
+// For each of the first COUNT storageItems, what RESULT shows of NONCE: "present", "absent" or "error: ...".
+static NSDictionary *seenOf(NSDictionary *result, NSString *nonce, size_t count) {
+    NSMutableDictionary *seen = [NSMutableDictionary dictionary];
+    for (size_t i = 0; i < count; i++) {
+        id value = [result objectForKey:storageItems[i]];
+        [seen setObject:!value ? @"error: no answer" : value == [NSNull null] ? @"absent" :
+                        [value isEqual:nonce] ? @"present" : [NSString stringWithFormat:@"error: %@", value]
+                 forKey:storageItems[i]];
+    }
+    return seen;
+}
+
+static BOOL allPresent(NSDictionary *result, NSString *nonce, size_t count) {
+    for (NSString *seen in [seenOf(result, nonce, count) allValues])
+        if (![seen isEqual:@"present"]) return NO;
+    return YES;
+}
+
+// PATH with the home directory written "~".
+static NSString *homeless(NSString *path) {
+    NSString *home = NSHomeDirectory();
+    return [path hasPrefix:home] ? [@"~" stringByAppendingString:[path substringFromIndex:[home length]]] : path;
+}
+
+// The files under ROOTS that hold NONCE, as ASCII (cookies, IndexedDB) or UTF-16 (localStorage): where WebKit
+// put what a page wrote.
+static NSArray *holding(NSArray *roots, NSString *nonce) {
+    NSFileManager *files = [NSFileManager defaultManager];
+    NSData *ascii = [nonce dataUsingEncoding:NSASCIIStringEncoding];
+    NSData *wide = [nonce dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSString *root in roots)
+        for (NSString *name in [files enumeratorAtPath:root]) {
+            NSString *path = [root stringByAppendingPathComponent:name];
+            NSDictionary *attributes = [files attributesOfItemAtPath:path error:NULL];
+            if (![[attributes fileType] isEqual:NSFileTypeRegular] || [attributes fileSize] > 16 << 20) continue;
+            @autoreleasepool {
+                NSData *data = [NSData dataWithContentsOfFile:path];
+                NSRange all = NSMakeRange(0, [data length]);
+                if ([data rangeOfData:ascii options:0 range:all].location != NSNotFound ||
+                    [data rangeOfData:wide options:0 range:all].location != NSNotFound)
+                    [found addObject:homeless(path)];
+            }
+        }
+    return [found sortedArrayUsingSelector:@selector(compare:)];
+}
+
+// Where STORE says it keeps its data.
+static NSDictionary *configuredPaths(id store) {
+    NSMutableDictionary *paths = [NSMutableDictionary dictionary];
+    if (!takesSPI(store, @"WKWebsiteDataStore", @"_configuration")) return paths;
+    id configuration = [store performSelector:NSSelectorFromString(@"_configuration")];
+    for (NSString *name in @[@"_cookieStorageFile", @"_webStorageDirectory", @"_indexedDBDatabaseDirectory",
+                             @"generalStorageDirectory", @"networkCacheDirectory"]) {
+        if (!takesSPI(configuration, @"_WKWebsiteDataStoreConfiguration", name)) continue;
+        id value = [configuration performSelector:NSSelectorFromString(name)];
+        if ([value isKindOfClass:[NSURL class]]) value = [value path];
+        if ([value isKindOfClass:[NSString class]]) [paths setObject:homeless(value) forKey:name];
+    }
+    return paths;
+}
+
+static id defaultStore(void) {
+    Class store = NSClassFromString(@"WKWebsiteDataStore");
+    return [store respondsToSelector:@selector(defaultDataStore)] ? [store defaultDataStore] : nil;
+}
+
+static id memoryStore(void) {
+    Class store = NSClassFromString(@"WKWebsiteDataStore");
+    return [store respondsToSelector:@selector(nonPersistentDataStore)] ? [store nonPersistentDataStore] : nil;
+}
+
+// A persistent store of its own, everything under DIRECTORY, or nil when WebKit cannot make one.
+static id namedStore(NSString *directory) {
+    Class configurationClass = NSClassFromString(@"_WKWebsiteDataStoreConfiguration");
+    Class storeClass = NSClassFromString(@"WKWebsiteDataStore");
+    id configuration = [configurationClass alloc];
+    if (!takesSPI(configuration, @"_WKWebsiteDataStoreConfiguration", @"initWithDirectory:")) return nil;
+    [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil
+                                                    error:NULL];
+    @try {
+        configuration = [[configuration initWithDirectory:[NSURL fileURLWithPath:directory isDirectory:YES]]
+            autorelease];
+        id store = [storeClass alloc];
+        if (!takesSPI(store, @"WKWebsiteDataStore", @"_initWithConfiguration:")) return nil;
+        return [[store _initWithConfiguration:configuration] autorelease];
+    } @catch (NSException *refused) {
+        fprintf(stderr, "wkprobe: storage: named store: %s\n", [[refused reason] UTF8String]);
+        return nil;
+    }
+}
+
+// Partitions, per-app stores and popups, in three processes run-probes.sh starts in turn: "write-a" (bundle A)
+// judges in-memory and named stores, processes and popups and writes bundle A's default store; "read-b" (bundle
+// B) reads its own default store; "reread-a" (bundle A again) reads A's default and named stores after the
+// relaunch, removes what was written and reports for all three. Each hands the next its findings in a plist in
+// the state directory. A page is pages/storage/index.html at origin A; a value is this run's nonce, so nothing an
+// earlier run left can pass for it.
+@interface StorageProbe : NSObject {
+@public
+    NSURL *origin;
+    NSWindow *window;
+    NSMutableArray *views;
+    id openerStore, child;
+    BOOL allowPopup, asked, storeIsOpeners;
+}
+- (void)run;
+@end
+
+@implementation StorageProbe
+
+// A view on STORE with origin A's storage page loaded, or nil.
+- (id)open:(id)store preferences:(BOOL)popups {
+    Class viewClass = NSClassFromString(@"WKWebView");
+    id configuration = [[NSClassFromString(@"WKWebViewConfiguration") new] autorelease];
+    if (!viewClass || !store || ![configuration respondsToSelector:@selector(setWebsiteDataStore:)]) return nil;
+    [configuration setWebsiteDataStore:store];
+    if (popups && [configuration respondsToSelector:@selector(preferences)] &&
+        [[configuration preferences] respondsToSelector:@selector(setJavaScriptCanOpenWindowsAutomatically:)])
+        [[configuration preferences] setJavaScriptCanOpenWindowsAutomatically:YES];
+    id view = [[[viewClass alloc] initWithFrame:NSMakeRect(0, 0, 400, 300) configuration:configuration] autorelease];
+    [[window contentView] addSubview:view];
+    [views addObject:view];
+    [view loadRequest:[NSURLRequest requestWithURL:[[NSURL URLWithString:@"/storage/" relativeToURL:origin]
+                                                       absoluteURL]]];
+    BOOL loaded = spinUntil(8, ^BOOL {
+        return [evaluated(view, @"typeof probeRun") isEqual:@"function"];
+    });
+    return loaded ? view : nil;
+}
+
+- (NSDictionary *)rendererOf:(id)view {
+    if (!view || !takesSPI(view, @"WKWebView", @"_webProcessIdentifier")) return nil;
+    return @{@"pid": @([view _webProcessIdentifier])};
+}
+
+- (void)closeViews {
+    for (id view in views) {
+        if ([view respondsToSelector:@selector(setUIDelegate:)]) [view setUIDelegate:nil];
+        if (takesSPI(view, @"WKWebView", @"_close")) [view _close];
+        [view removeFromSuperview];
+    }
+    [views removeAllObjects];
+    child = nil;
+}
+
+// platform: Aqua WebKit -- what a page wrote reaches disk some time after its view closes; UNVERIFIED how long
+//           it needs, so the process stays this long before it exits
+- (void)settle {
+    [self closeViews];
+    spinUntil(3, ^{ return NO; });
+}
+
+// WKUIDelegate.h
+- (id)webView:(id)webView createWebViewWithConfiguration:(id)configuration
+    forNavigationAction:(id)action windowFeatures:(id)features {
+    asked = YES;
+    if ([configuration respondsToSelector:@selector(websiteDataStore)])
+        storeIsOpeners = [configuration websiteDataStore] == openerStore;
+    if (!allowPopup) return nil;
+    child = [[[NSClassFromString(@"WKWebView") alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)
+                                                       configuration:configuration] autorelease];
+    [[window contentView] addSubview:child];
+    [views addObject:child];
+    return child;
+}
+
+- (NSString *)bundle {
+    NSString *identifier = [[NSBundle mainBundle] bundleIdentifier];
+    return identifier ? identifier : @"none";
+}
+
+- (NSArray *)libraryRoots {
+    NSString *library = [NSHomeDirectory() stringByAppendingPathComponent:@"Library"];
+    return @[[library stringByAppendingPathComponent:@"WebKit"], [library stringByAppendingPathComponent:@"Cookies"],
+             [library stringByAppendingPathComponent:[@"Caches/" stringByAppendingString:[self bundle]]],
+             [library stringByAppendingPathComponent:[@"Application Support/" stringByAppendingString:[self bundle]]]];
+}
+
+- (NSString *)named:(NSString *)name {
+    return [[storageState stringByAppendingPathComponent:@"named"] stringByAppendingPathComponent:name];
+}
+
+- (void)save:(NSMutableDictionary *)found {
+    [found setObject:[self bundle] forKey:@"bundle"];
+    [found setObject:[spiUsed allObjects] forKey:@"spi"];
+    if (![found writeToFile:[storageState stringByAppendingPathComponent:storageLeg] atomically:YES])
+        reportFinish(@"incomplete", @"the leg's findings could not be saved");
+}
+
+- (NSDictionary *)saved:(NSString *)leg {
+    NSDictionary *found = [NSDictionary dictionaryWithContentsOfFile:[storageState stringByAppendingPathComponent:leg]];
+    if (!found) reportFinish(@"incomplete", [NSString stringWithFormat:@"no findings from leg %@", leg]);
+    return found;
+}
+
+- (void)run {
+    window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 300) styleMask:NSTitledWindowMask
+                                           backing:NSBackingStoreBuffered defer:NO];
+    [window setReleasedWhenClosed:NO];
+    [window makeKeyAndOrderFront:nil];
+    views = [NSMutableArray new];
+    if ([storageLeg isEqual:@"write-a"])
+        [self writeA];
+    else if ([storageLeg isEqual:@"read-b"])
+        [self readB];
+    else
+        [self rereadA];
+    [window close];
+    reportFinish(@"ok", nil);
+}
+
+- (void)writeA {
+    uint8_t random[16];
+    arc4random_buf(random, sizeof random);
+    NSMutableString *nonce = [NSMutableString string];
+    for (size_t i = 0; i < sizeof random; i++) [nonce appendFormat:@"%02x", random[i]];
+    NSMutableDictionary *found = [NSMutableDictionary dictionaryWithObject:nonce forKey:@"nonce"];
+    NSMutableDictionary *pids = [NSMutableDictionary dictionary];
+    void (^renderer)(NSString *, id) = ^(NSString *name, id view) {
+        NSDictionary *process = [self rendererOf:view];
+        if (process) [pids setObject:[process objectForKey:@"pid"] forKey:name];
+    };
+
+    // the default store first: its page is what says whether pages load here at all
+    id defaultView = [self open:defaultStore() preferences:NO];
+    // verify.py --unfinished may excuse this reason: no page ran
+    if (!defaultView) reportFinish(@"incomplete", @"page did not load");
+    renderer(@"default", defaultView);
+    [found setObject:[NSNumber numberWithBool:allPresent(ran(defaultView, @"write", nonce), nonce, 3)]
+              forKey:@"default_wrote"];
+    [found setObject:configuredPaths(defaultStore()) forKey:@"configured"];
+
+    // in-memory partitions
+    id first = memoryStore(), second = memoryStore();
+    id writer = [self open:first preferences:NO], again = [self open:first preferences:NO];
+    id other = [self open:second preferences:NO];
+    renderer(@"memory_1", writer);
+    renderer(@"memory_1_again", again);
+    renderer(@"memory_2", other);
+    if (writer && again && other) {
+        BOOL wrote = allPresent(ran(writer, @"write", nonce), nonce, 2);
+        BOOL shared = allPresent(ran(again, @"read", nonce), nonce, 2);
+        [found setObject:seenOf(ran(other, @"read", nonce), nonce, 2) forKey:@"memory"];
+        [found setObject:[NSNumber numberWithBool:wrote && shared] forKey:@"memory_control"];
+    }
+
+    // named persistent stores
+    id one = namedStore([self named:@"one"]), two = namedStore([self named:@"two"]);
+    id namedWriter = [self open:one preferences:NO], namedAgain = [self open:one preferences:NO];
+    id namedOther = [self open:two preferences:NO];
+    renderer(@"named_1", namedWriter);
+    renderer(@"named_1_again", namedAgain);
+    renderer(@"named_2", namedOther);
+    [found setObject:[NSNumber numberWithBool:one && two] forKey:@"named_store"];
+    BOOL namedWrote = allPresent(ran(namedWriter, @"write", nonce), nonce, 3);
+    BOOL secondView = allPresent(ran(namedAgain, @"read", nonce), nonce, 3);
+    [found setObject:[NSNumber numberWithBool:namedWrote && secondView] forKey:@"named_second_view"];
+    if (namedOther) [found setObject:seenOf(ran(namedOther, @"read", nonce), nonce, 3) forKey:@"named_other"];
+
+    BOOL acrossStores = NO;
+    for (NSString *a in pids)
+        for (NSString *b in pids) {
+            // names are STORE or STORE_again
+            NSString *storeA = [a stringByReplacingOccurrencesOfString:@"_again" withString:@""];
+            NSString *storeB = [b stringByReplacingOccurrencesOfString:@"_again" withString:@""];
+            if (![storeA isEqual:storeB] && [[pids objectForKey:a] isEqual:[pids objectForKey:b]]) acrossStores = YES;
+        }
+    [found setObject:pids forKey:@"pids"];
+    [found setObject:[NSNumber numberWithBool:acrossStores] forKey:@"pids_shared"];
+
+    // window.open: the delegate answers nil, then a view
+    openerStore = [memoryStore() retain];
+    id opener = [self open:openerStore preferences:YES];
+    if (opener && [opener respondsToSelector:@selector(setUIDelegate:)]) {
+        [opener setUIDelegate:self];
+        NSString *const attempt = @"window.open('/storage/popup.html') === null";
+        id denied = evaluated(opener, attempt);
+        BOOL wasAsked = asked;
+        allowPopup = YES;
+        asked = NO;
+        id allowed = evaluated(opener, attempt);
+        if (denied && allowed) {
+            [found setObject:@{@"asked": boolean(wasAsked), @"denied": denied,
+                               @"data_store_is_openers": boolean(storeIsOpeners)} forKey:@"popup"];
+            [found setObject:boolean(asked && child && [allowed isEqual:@NO]) forKey:@"popup_control"];
+        }
+    }
+
+    [self settle];
+    [found setObject:holding([self libraryRoots], nonce) forKey:@"holding"];
+    [found setObject:holding(@[[self named:@"one"]], nonce) forKey:@"named_holding"];
+    [self save:found];
+}
+
+- (void)readB {
+    NSString *nonce = [[self saved:@"write-a"] objectForKey:@"nonce"];
+    id view = [self open:defaultStore() preferences:NO];
+    if (!view) reportFinish(@"incomplete", @"page did not load");
+    NSDictionary *seen = seenOf(ran(view, @"read", nonce), nonce, 3);
+    NSDictionary *configured = configuredPaths(defaultStore());
+    [self closeViews];
+    [self save:[NSMutableDictionary dictionaryWithDictionary:@{@"seen": seen, @"configured": configured}]];
+}
+
+- (void)rereadA {
+    NSDictionary *a = [self saved:@"write-a"], *b = [self saved:@"read-b"];
+    NSString *nonce = [a objectForKey:@"nonce"];
+    id view = [self open:defaultStore() preferences:NO];
+    if (!view) reportFinish(@"incomplete", @"page did not load");
+    NSDictionary *again = ran(view, @"read", nonce);
+    BOOL kept = [[a objectForKey:@"default_wrote"] boolValue] && [[a objectForKey:@"bundle"] isEqual:[self bundle]] &&
+        allPresent(again, nonce, 3);
+    fprintf(stderr, "wkprobe: storage: bundle A's default store after relaunch: %s\n",
+            [[seenOf(again, nonce, 3) description] UTF8String]);
+    // the default store outlives this run, so what was written to it is removed
+    if (!ran(view, @"clean", nonce)) fprintf(stderr, "wkprobe: storage: the default store was not cleaned\n");
+
+    NSDictionary *relaunched = ran([self open:namedStore([self named:@"one"]) preferences:NO], @"read", nonce);
+    BOOL relaunch = allPresent(relaunched, nonce, 3);
+    fprintf(stderr, "wkprobe: storage: the named store after relaunch: %s\n",
+            [[seenOf(relaunched, nonce, 3) description] UTF8String]);
+    [self settle];
+    [[NSFileManager defaultManager] removeItemAtPath:[storageState stringByAppendingPathComponent:@"named"]
+                                               error:NULL];
+
+    if ([a objectForKey:@"memory"])
+        reportCheck(@"memory_partitions_isolated", [a objectForKey:@"memory"], [a objectForKey:@"memory_control"]);
+    BOOL secondView = [[a objectForKey:@"named_second_view"] boolValue];
+    NSMutableSet *spi = [NSMutableSet setWithSet:spiUsed];
+    [spi addObjectsFromArray:[a objectForKey:@"spi"]];
+    [spi addObjectsFromArray:[b objectForKey:@"spi"]];
+    reportCheck(@"persistent_named_available",
+                @{@"configuration_class": boolean(NSClassFromString(@"_WKWebsiteDataStoreConfiguration") != Nil),
+                  @"store": boolean([[a objectForKey:@"named_store"] boolValue]),
+                  @"second_view": boolean(secondView), @"relaunch": boolean(relaunch),
+                  @"on_disk": boolean([[a objectForKey:@"named_holding"] count] > 0),
+                  @"spi": [[spi allObjects] sortedArrayUsingSelector:@selector(compare:)]}, nil);
+    NSDictionary *other = [a objectForKey:@"named_other"];
+    reportCheck(@"persistent_named_isolated",
+                other ? other : @{@"cookie": @"unmeasured", @"local_storage": @"unmeasured", @"indexed_db": @"unmeasured"},
+                boolean(secondView && relaunch));
+    NSMutableDictionary *apart = [NSMutableDictionary dictionaryWithDictionary:[b objectForKey:@"seen"]];
+    [apart setObject:[a objectForKey:@"bundle"] forKey:@"bundle_a"];
+    [apart setObject:[b objectForKey:@"bundle"] forKey:@"bundle_b"];
+    [apart setObject:@{@"a_configured": [a objectForKey:@"configured"], @"a_holding": [a objectForKey:@"holding"],
+                       @"named_holding": [a objectForKey:@"named_holding"],
+                       @"b_configured": [b objectForKey:@"configured"]} forKey:@"paths"];
+    reportCheck(@"default_store_per_app", apart, boolean(kept));
+    reportCheck(@"renderer_per_partition", @{@"pids": [a objectForKey:@"pids"],
+                                             @"shared": boolean([[a objectForKey:@"pids_shared"] boolValue])}, nil);
+    if ([a objectForKey:@"popup"]) {
+        // a plist gives numbers back as numbers; verify.py wants booleans
+        NSDictionary *popup = [a objectForKey:@"popup"];
+        NSMutableDictionary *value = [NSMutableDictionary dictionary];
+        for (NSString *key in popup) [value setObject:boolean([[popup objectForKey:key] boolValue]) forKey:key];
+        reportCheck(@"popup_configuration", value, boolean([[a objectForKey:@"popup_control"] boolValue]));
+    }
+}
+
+@end
+
+static void storage(NSURL *originA, NSURL *originB) {
+    spiUsed = [NSMutableSet new];
+    StorageProbe *probe = [StorageProbe new];  // lives as long as the process
+    probe->origin = [originA retain];
+    // Not from the main queue's own block, which would keep that queue from draining while the leg waits.
+    [probe performSelector:@selector(run) withObject:nil afterDelay:0];
+}
+
 // Each mode ends in reportFinish. tests/electron/probes-build.sh reads the names between the two markers.
 static const struct {
     NSString *name;
@@ -1020,11 +1438,13 @@ static const struct {
     {@"bridge-world", bridgeWorld},
     {@"context-bridge", contextBridge},
     {@"sync-path", syncPath},
+    {@"storage", storage},
 // modes end
 };
 
 static int usage(void) {
-    fprintf(stderr, "usage: wkprobe --mode NAME --origin-a URL --origin-b URL --out FILE\n");
+    fprintf(stderr, "usage: wkprobe --mode NAME --origin-a URL --origin-b URL --out FILE\n"
+                    "       wkprobe --mode storage --leg write-a|read-b|reread-a --state DIR, and the rest\n");
     return 2;
 }
 
@@ -1036,7 +1456,12 @@ int main(int argc, const char **argv) {
                      forKey:[NSString stringWithUTF8String:argv[i]]];
         NSString *mode = [args objectForKey:@"--mode"], *out = [args objectForKey:@"--out"];
         NSString *a = [args objectForKey:@"--origin-a"], *b = [args objectForKey:@"--origin-b"];
-        if (argc != 9 || !mode || !out || !a || !b) return usage();
+        storageLeg = [[args objectForKey:@"--leg"] retain];
+        storageState = [[args objectForKey:@"--state"] retain];
+        BOOL legs = [mode isEqual:@"storage"];
+        if (argc != (legs ? 13 : 9) || !mode || !out || !a || !b) return usage();
+        if (legs && (![@[@"write-a", @"read-b", @"reread-a"] containsObject:storageLeg] || !storageState))
+            return usage();
         size_t m = 0;
         while (m < sizeof modes / sizeof modes[0] && ![modes[m].name isEqualToString:mode]) m++;
         if (m == sizeof modes / sizeof modes[0]) return usage();

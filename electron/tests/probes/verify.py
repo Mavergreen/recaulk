@@ -83,6 +83,47 @@ def at_least_64_kib(value):
     return type(value) is int and value >= 65536
 
 
+def inventory(predicate):
+    """Marks a check that is measured for the inventory: where it does not hold, or its positive control does not,
+    the mode's verdict records it unavailable instead of failing. Unreported, or reported with no control where one
+    is needed, it is incomplete like any other."""
+    def held(value):
+        return predicate(value)
+    held.inventory = True
+    return held
+
+
+def named_works(value):
+    """A store made from _WKWebsiteDataStoreConfiguration kept what was written, for a second view and after a
+    relaunch, under its own directory. "spi" lists the SPI selectors the mode sent; it is recorded, not judged."""
+    return (sorted(value) == ["configuration_class", "on_disk", "relaunch", "second_view", "spi", "store"]
+            and all(value[k] is True for k in ("configuration_class", "on_disk", "relaunch", "second_view", "store"))
+            and isinstance(value["spi"], list))
+
+
+PROBE_BUNDLES = ("dev.mavergreen.recaulk.probe.a", "dev.mavergreen.recaulk.probe.b")
+
+
+def apart_by_app(value):
+    """Bundle B's default store saw none of what bundle A wrote. "paths" records where WebKit kept it."""
+    return (sorted(value) == ["bundle_a", "bundle_b", "cookie", "indexed_db", "local_storage", "paths"]
+            and (value["bundle_a"], value["bundle_b"]) == PROBE_BUNDLES
+            and all(value[k] == "absent" for k in ("cookie", "local_storage", "indexed_db")))
+
+
+def renderers(value):
+    """The WebContent PID of each view; whether stores shared one is recorded, not judged."""
+    return (sorted(value) == ["pids", "shared"] and isinstance(value["shared"], bool) and len(value["pids"]) >= 2
+            and all(type(pid) is int and pid > 0 for pid in value["pids"].values()))
+
+
+def popup(value):
+    """WebKit asked the UI delegate, and nil from it denied the popup. Whether the configuration it passed had the
+    opener's data store is recorded, not judged."""
+    return (sorted(value) == ["asked", "data_store_is_openers", "denied"] and value["asked"] is True
+            and value["denied"] is True and isinstance(value["data_store_is_openers"], bool))
+
+
 class Candidates(object):
     """A mode with candidate mechanisms: it passes when one candidate passes every one of its checks, each named
     CANDIDATE_CHECK, and its verdict records every candidate's."""
@@ -178,6 +219,20 @@ RULES = collections.OrderedDict([
                        fields(panel_shown=False, **REFUSED_TRIES),
                        fields(attributed="iframe", frame_info=True, frame_is_main=False, replay="refused")),
     )),
+    # spec: probe.m "storage" -- what each value holds; every negative carries its positive control
+    ("storage", [
+        # control: a second view on the same store reads both
+        ("memory_partitions_isolated", fields(cookie="absent", local_storage="absent"), True),
+        ("persistent_named_available", inventory(named_works), False),
+        # control: the same named store reads all three in a second view, and again after a relaunch
+        ("persistent_named_isolated",
+         inventory(fields(cookie="absent", local_storage="absent", indexed_db="absent")), True),
+        # control: bundle A reads all three of its own on relaunch
+        ("default_store_per_app", apart_by_app, True),
+        ("renderer_per_partition", renderers, False),
+        # control: a view from the delegate allows the popup
+        ("popup_configuration", popup, True),
+    ]),
 ])
 
 # lines that are records about the run, not a probe mode's report
@@ -289,7 +344,7 @@ def judge(found, rules):
 
 def judge_checks(checks, rules):
     """The verdict of RULES on CHECKS, whose names are all known."""
-    incomplete = None
+    incomplete, unavailable = None, []
     for name, predicate, needs_control in rules:
         check = checks.get(name)
         if not isinstance(check, dict) or "value" not in check:
@@ -297,15 +352,22 @@ def judge_checks(checks, rules):
         elif needs_control and check.get("control") is None:
             incomplete = incomplete or "INCOMPLETE %s: no positive control" % name
         elif needs_control and not check["control"]:
-            incomplete = incomplete or "INCOMPLETE %s: positive control did not hold" % name
+            if getattr(predicate, "inventory", False):
+                unavailable.append("%s: unavailable, positive control did not hold" % name)
+            else:
+                incomplete = incomplete or "INCOMPLETE %s: positive control did not hold" % name
         else:
             try:
                 held = predicate(check["value"])
             except Exception as error:
                 return "FAIL %s: %r" % (name, error)
-            if not held:
+            if not held and getattr(predicate, "inventory", False):
+                unavailable.append("%s: unavailable, value %s" % (name, json.dumps(check["value"])))
+            elif not held:
                 return "FAIL %s: value %s" % (name, json.dumps(check["value"]))
-    return incomplete or "PASS"
+    if incomplete:
+        return incomplete
+    return "PASS (%s)" % "; ".join(unavailable) if unavailable else "PASS"
 
 
 def unfinished(reports, bad):

@@ -222,7 +222,7 @@ steps() {
 [ "$(job build | steps 'electron-probes|build-electron-probes' | tr '\n' ' ')" = 'gated gated ' ] \
   || { echo "the build job must build the probes and upload artifact electron-probes, each only when asked"; exit 1; }
 job build | grep -qxF '          sh build/build-electron-probes.sh "$RUNNER_TEMP/electron-probes"' \
-  && job build | grep -qxF '          (cd "$RUNNER_TEMP/electron-probes" && tar -czf "$RUNNER_TEMP/electron-probes.tgz" wkprobe probes)' \
+  && job build | grep -qxF '          (cd "$RUNNER_TEMP/electron-probes" && tar -czf "$RUNNER_TEMP/electron-probes.tgz" wkprobe wkprobe-a.app wkprobe-b.app probes)' \
   && job build | grep -qxF '          name: electron-probes' \
   || { echo "the probes travel as artifact electron-probes, a tarball"; exit 1; }
 # spec: tests/electron/probes-build.sh -- run-repo-tests.sh takes only the top level of tests/, so nothing else runs it
