@@ -1,25 +1,28 @@
-// spec: probe.m "context-bridge" -- the preload script, injected at document start, main frame only, into the
-//       world "preload". It exposes `api` to the page world the way Electron's contextBridge.exposeInMainWorld
-//       does, over a synchronous DOM channel:
-//   - the preload world creates a detached element, the channel node, held only in closures;
-//   - it asks the host (the reply handler "bridge") to evaluate side('page', ...) in the page world; that
-//     script gets the node in a handshake (a "hello" event on document named by a nonce, answered at once by a
-//     MouseEvent whose relatedTarget is the node), and installs one stub per exposed function;
+// spec: probe.m "context-bridge" -- the two halves of a contextBridge, one file. The host evaluates it as the body
+//       of `function (recaulkRole, recaulkNonce)`, with a nonce of its own making:
+//   - role "preload": injected at document start, main frame only, into the world "preload". It creates a
+//     detached element, the channel node, held only in closures, and waits for one handshake;
+//   - role "page": injected right after it, at document start, main frame only, into the page world, so before
+//     any page script; or, where that is unavailable, evaluated by the host in the page world when the
+//     preload's "expose" message arrives (in the late control view, its "parsed" message). It sends a "hello" event on document named by
+//     the nonce; the preload answers at once with a MouseEvent whose relatedTarget is the node, after writing the
+//     exposed keys and function names into the node's attribute k. The page half installs one stub per function.
 //   - a call writes its JSON request into the node's attribute q-<receiver> and dispatches "to-<receiver>" on
 //     the node, which is synchronous; the receiver's listener writes its JSON reply into r-<receiver> before
 //     dispatchEvent returns. Functions and promises cross as ids in the sender's table; a promise settles by a
 //     later "settle" request.
 // The page-world half captures every built-in it uses when it is installed, and calls them with the captured
-// Reflect.apply, so that later page tampering with prototypes, JSON or Function.prototype.call never runs in a
-// call. It calls page functions inside a dispatch on a throwaway element, so that window.event, which a page
-// callback can read, is never the channel's event. Both halves are strict, so a page function's .caller is null.
+// Reflect.apply, so that page tampering after that never runs in a call. Installed before any page script, no
+// page tampering comes before it. It calls page functions inside a dispatch on a throwaway element, so that
+// window.event, which a page callback can read, is never the channel's event. Both halves are strict, so a page
+// function's .caller is null.
 // platform: measured on this box's Aqua WebKit 9625.2.8.11.9.3 only (Task 4 report's mutants): a page callback's
 //   window.event is the throwaway's event; without the throwaway it is the channel's, and the page forges calls.
 //   UNVERIFIED on the pinned 9625.2.8.11.9.1 until the guest runs this mode.
 (function () {
   'use strict';
 
-  function side(role, nonce, keys, exposed) {
+  function side(role, nonce, exposed, noted) {
     'use strict';
     var apply = Reflect.apply, gopd = Object.getOwnPropertyDescriptor, getProto = Object.getPrototypeOf;
     var defineProperty = Object.defineProperty, keysOf = Object.keys, freeze = Object.freeze;
@@ -27,7 +30,7 @@
     var toStr = Object.prototype.toString, stringify = JSON.stringify, parse = JSON.parse;
     var ET = EventTarget.prototype, El = Element.prototype;
     var dispatch = ET.dispatchEvent, listen = ET.addEventListener, unlisten = ET.removeEventListener;
-    var setAttr = El.setAttribute, getAttr = El.getAttribute, delAttr = El.removeAttribute;
+    var setAttr = El.setAttribute, getAttr = El.getAttribute, delAttr = El.removeAttribute, hasAttr = El.hasAttribute;
     var create = Document.prototype.createElement, doc = document, win = window;
     var Ev = Event, MouseEv = MouseEvent, relatedTarget = gopd(MouseEvent.prototype, 'relatedTarget').get;
     var DateC = Date, getTime = Date.prototype.getTime, ErrorC = Error, TypeErrorC = TypeError;
@@ -182,43 +185,74 @@
     }
 
     var hello = 'recaulk-hello-' + nonce, give = 'recaulk-give-' + nonce;
+    // The two halves' document-start scripts run in no fixed order (measured: Task 4 report), so whichever comes
+    // second completes the handshake: the preload offers the node at once and again on each hello, until the
+    // page half has taken it (and removed k).
     if (role === 'preload') {
       node = apply(create, doc, ['span']);
       apply(listen, node, ['to-preload', answer]);
+      var offer = function () {
+        var names = {}, ks = keysOf(exposed), k;
+        for (k = 0; k < ks.length; k++) names[ks[k]] = keysOf(exposed[ks[k]]);
+        apply(setAttr, node, ['k', stringify(names)]);
+        apply(dispatch, doc, [new MouseEv(give, {relatedTarget: node})]);
+        return !apply(hasAttr, node, ['k']);
+      };
       // One handshake, then the nonce opens nothing.
       var onHello = function () {
+        if (!offer()) return;
         apply(unlisten, doc, [hello, onHello, true]);
-        apply(dispatch, doc, [new MouseEv(give, {relatedTarget: node})]);
+        noted('handshake');
       };
-      apply(listen, doc, [hello, onHello, true]);
+      if (offer()) noted('page-half-first');
+      else apply(listen, doc, [hello, onHello, true]);
       return;
     }
-    var onGive = function (e) { node = apply(relatedTarget, e, []); };
+    var onGive = function (e) {
+      if (node) return;
+      node = apply(relatedTarget, e, []);
+      if (!node) return;
+      apply(unlisten, doc, [give, onGive, true]);
+      expose();
+    };
     apply(listen, doc, [give, onGive, true]);
     apply(dispatch, doc, [new Ev(hello)]);
-    apply(unlisten, doc, [give, onGive, true]);
-    if (!node) return 'no channel node';
-    apply(listen, node, ['to-page', shielded]);
-    var ks = keysOf(keys), k, j;
-    for (k = 0; k < ks.length; k++) {
-      var api = {}, names = keys[ks[k]];
-      for (j = 0; j < names.length; j++) {
-        own(api, names[j], (function (key, name) {
-          return function () {
-            return request('{"op":"call","key":' + str(key) + ',"name":' + str(name) + ',"args":' +
-                           encArgs(arguments) + '}');
-          };
-        })(ks[k], names[j]));
+    return node ? 'installed' : 'waiting for the preload';
+
+    // Installs one stub per exposed function, from the keys the preload wrote into k.
+    function expose() {
+      var keys = parse(apply(getAttr, node, ['k']));
+      apply(delAttr, node, ['k']);
+      apply(listen, node, ['to-page', shielded]);
+      var ks = keysOf(keys), k, j;
+      for (k = 0; k < ks.length; k++) {
+        var api = {}, names = keys[ks[k]];
+        for (j = 0; j < names.length; j++) {
+          own(api, names[j], (function (key, name) {
+            return function () {
+              return request('{"op":"call","key":' + str(key) + ',"name":' + str(name) + ',"args":' +
+                             encArgs(arguments) + '}');
+            };
+          })(ks[k], names[j]));
+        }
+        // writable and configurable, as electron/upstream/runtime/js/renderer.js:123-128 leaves them
+        defineProperty(win, ks[k], {__proto__: null, value: freeze(api), writable: true, enumerable: true,
+                                    configurable: true});
       }
-      // writable and configurable, as electron/upstream/runtime/js/renderer.js:123-128 leaves them
-      defineProperty(win, ks[k], {__proto__: null, value: freeze(api), writable: true, enumerable: true,
-                                  configurable: true});
     }
-    return 'installed';
   }
 
-  // The preload: what the probe's page calls, and what it records of what arrived here.
-  var facts = {sentinel_calls: 0, kinds: {}, page_promise: false, polluted: false};
+  if (recaulkRole === 'page') return side('page', recaulkNonce, null, null);
+
+  // The preload: what the probe's page calls, and what it records of what arrived here. order is what it saw
+  // happen, first to last; sentinel counts every call of sentinel(tag), all of them and by tag.
+  var facts = {sentinel_calls: 0, sentinel_tags: {}, kinds: {}, page_promise: false, polluted: false, order: [],
+               handshakes: 0};
+  function noted(step) {
+    if (step === 'handshake' || step === 'page-half-first') facts.handshakes++;
+    facts.order.push(step);
+  }
+  noted('preload');
   var held = null;
   function kindOf(x, want) {
     if (x instanceof Date) return x.getTime() === want.getTime() ? 'Date' : 'Date:wrong';
@@ -258,19 +292,28 @@
       return true;
     },
     inspect: function (x) { notePollution(x); return true; },
-    sentinel: function () { facts.sentinel_calls++; return 'sentinel'; },
+    sentinel: function (tag) {
+      facts.sentinel_calls++;
+      tag = String(tag);
+      facts.sentinel_tags[tag] = (facts.sentinel_tags[tag] || 0) + 1;
+      return 'sentinel';
+    },
+    mark: function (step) { noted(String(step)); return true; },
     finish: function () {
       window.webkit.messageHandlers.bridge.postMessage({kind: 'done', facts: facts}).catch(function () {});
       return true;
     },
   };
 
-  var random = new Uint8Array(16);
-  crypto.getRandomValues(random);
-  var nonce = Array.prototype.map.call(random, function (b) { return (b + 256).toString(16).slice(1); }).join('');
-  var names = Object.keys(exposed);
-  side('preload', nonce, null, {api: exposed});
-  var script = '(' + side.toString() + ')("page", ' + JSON.stringify(nonce) + ', ' +
-      JSON.stringify({api: names}) + ', null)';
-  window.webkit.messageHandlers.bridge.postMessage({kind: 'expose', script: script}).catch(function () {});
+  side('preload', recaulkNonce, {api: exposed}, noted);
+  // After this script's turn: the host installs the page half now only where it could not at document start.
+  Promise.resolve().then(function () {
+    noted('preload-microtask');
+    window.webkit.messageHandlers.bridge.postMessage({kind: 'expose'}).catch(function () {});
+  });
+  // After every script the parser ran: the late control view's install waits for this, so that it is late.
+  document.addEventListener('DOMContentLoaded', function () {
+    noted('parsed');
+    window.webkit.messageHandlers.bridge.postMessage({kind: 'parsed'}).catch(function () {});
+  });
 })();

@@ -54,10 +54,16 @@ def refused(value):
 
 
 def stubs_installed(value):
-    """Installed through the page world, by the frame-aware evaluate or the main-frame one. Whether that was
-    before the page's first script is recorded, not judged; that Electron's exposeInMainWorld is is UNVERIFIED."""
-    return (sorted(value) == ["before_page_scripts", "installed", "via"] and value["installed"] is True
-            and value["via"] in ("inFrame", "mainFrame") and type(value["before_page_scripts"]) is bool)
+    """Installed by the page-world user script at document start. The host's evaluate ("inFrame", "mainFrame")
+    is the recorded fallback where the page world takes no user script; it fails here, as nothing then puts the
+    install before the page's first script. The order the preload saw is recorded, not judged."""
+    return (sorted(value) == ["installed", "order", "via"] and value["installed"] is True
+            and value["via"] == "userScript" and isinstance(value["order"], list)
+            and all(isinstance(step, str) for step in value["order"]))
+
+
+def five(value):
+    return type(value) is int and value == 5
 
 
 # RULES = {mode: [(check, predicate, needs_control)]}; a mode wkprobe accepts has a key here, and no other
@@ -93,7 +99,11 @@ RULES = collections.OrderedDict([
         ("isolated_world_exists", fields(**{"class": True, "worldWithName": True, "replyHandlerInWorld": True,
                                             "userScriptInWorld": True}), False),
         ("stubs_installed", stubs_installed, False),
-        ("sync_return", lambda value: type(value) is int and value == 5, False),
+        # the page's first inline script calls window.api.add(2, 3) at top level
+        ("before_page_scripts", five, False),
+        # control: the same attacker forges against a late install, in a second view of the same run
+        ("early_tamper_refused", fields(node_captured=False, forged_calls=0), True),
+        ("sync_return", five, False),
         # spec: Electron docs/api/context-bridge.md -- "all other values are copied and frozen"; Date and
         #       ArrayBuffer are among the cloneable types; thrown Errors are copied; nested Objects and Arrays
         #       copy their values. "preload/page": what the preload saw, then what came back to the page.

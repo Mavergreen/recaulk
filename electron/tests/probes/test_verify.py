@@ -89,7 +89,11 @@ def changed(name, **fields):
 # what mode context-bridge reports when the mechanism holds; (value, control) as in BRIDGE
 CONTEXT = {
     "isolated_world_exists": (BRIDGE["isolated_world_exists"][0], None),
-    "stubs_installed": ({"installed": True, "via": "inFrame", "before_page_scripts": False}, None),
+    # order: what the preload saw happen, first to last; recorded, not judged
+    "stubs_installed": ({"installed": True, "via": "userScript",
+                         "order": ["preload", "handshake", "page-first-script", "preload-microtask"]}, None),
+    "before_page_scripts": (5, None),
+    "early_tamper_refused": ({"node_captured": False, "forged_calls": 0}, True),
     "sync_return": (5, None),
     # spec: Electron docs/api/context-bridge.md -- values are copied and frozen; Date, ArrayBuffer and Error
     #       are cloneable types; nested objects and arrays copy their values
@@ -311,11 +315,21 @@ class VerifyTest(unittest.TestCase):
                                       context_changed("isolated_world_exists", **{key: False})[0])
 
     def test_context_stubs_installed(self):
-        # before_page_scripts is a fact recorded either way; the stubs must be installed through the page world
-        self.assertEqual(self.context_verdict(stubs_installed=context_changed(
-            "stubs_installed", via="mainFrame", before_page_scripts=True)), "context-bridge: PASS")
-        for fields in ({"installed": False}, {"via": "script element"}, {"before_page_scripts": None}):
+        # the order is recorded, not judged; the host's evaluate is a recorded fallback that fails the mode, as
+        # nothing then puts the install before the page's first script
+        self.assertEqual(self.context_verdict(stubs_installed=context_changed("stubs_installed", order=[])),
+                         "context-bridge: PASS")
+        for fields in ({"installed": False}, {"via": "inFrame"}, {"via": "mainFrame"}, {"via": "script element"},
+                       {"order": None}, {"order": [1]}):
             self.assert_context_fails("stubs_installed", context_changed("stubs_installed", **fields)[0])
+
+    def test_context_before_page_scripts(self):
+        for value in ("threw TypeError: undefined is not an object", "undefined", 4, None):
+            self.assert_context_fails("before_page_scripts", value)
+
+    def test_context_early_tamper_refused(self):
+        for fields in ({"node_captured": True}, {"forged_calls": 1}, {"forged_calls": None}):
+            self.assert_context_fails("early_tamper_refused", context_changed("early_tamper_refused", **fields)[0])
 
     def test_context_sync_return(self):
         for value in (4, "object", "undefined", 5.5, None, True):
@@ -351,7 +365,7 @@ class VerifyTest(unittest.TestCase):
             self.assert_context_fails("tamper_isolated", context_changed("tamper_isolated", **fields)[0])
 
     def test_context_negatives_need_their_controls(self):
-        for name in ("no_forge", "no_observe", "tamper_isolated"):
+        for name in ("no_forge", "no_observe", "tamper_isolated", "early_tamper_refused"):
             value = CONTEXT[name][0]
             self.assertEqual(self.context_verdict(**{name: (value, False)}),
                              "context-bridge: INCOMPLETE %s: positive control did not hold" % name)

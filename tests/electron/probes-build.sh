@@ -16,7 +16,8 @@ CL="$(sh build/fetch-clang22.sh)"
 P="$D/out/wkprobe"
 for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/pages/selftest/index.html probes/pages/session/index.html \
          probes/pages/bridge-world/index.html probes/pages/bridge-world/frame.html \
-         probes/pages/context-bridge/index.html probes/pages/context-bridge/bridge.js probes/guest-run.sh probes/guest.pf; do
+         probes/pages/context-bridge/index.html probes/pages/context-bridge/bridge.js \
+         probes/pages/context-bridge/attack.js probes/pages/context-bridge/late.html probes/guest-run.sh probes/guest.pf; do
   [ -f "$D/out/$f" ] || bad "the build has no $f"
 done
 

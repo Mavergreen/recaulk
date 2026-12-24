@@ -176,8 +176,8 @@ static BOOL isolatedWorldUsable(NSDictionary *presence) {
 }
 
 // A window showing a WKWebView whose reply handler NAME is registered in the world "preload" alone, with each of
-// SCRIPTS (@[source, @(main frame only)]) injected in that world at document start, in order. Only once
-// isolatedWorldUsable.
+// SCRIPTS (@[source, @(main frame only)], or @[source, @(main frame only), page world]) injected at document
+// start, in order, in that world or the page world given. Only once isolatedWorldUsable.
 static id openIsolatedView(id handler, NSString *name, NSArray *scripts, NSWindow **window, id *controller,
                            id *world) {
     *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 300) styleMask:NSTitledWindowMask
@@ -191,7 +191,8 @@ static id openIsolatedView(id handler, NSString *name, NSArray *scripts, NSWindo
     for (NSArray *script in scripts) {
         id user = [[[NSClassFromString(@"WKUserScript") alloc] initWithSource:[script objectAtIndex:0]
             injectionTime:0  // at document start
-            forMainFrameOnly:[[script objectAtIndex:1] boolValue] inContentWorld:*world] autorelease];
+            forMainFrameOnly:[[script objectAtIndex:1] boolValue]
+              inContentWorld:[script count] > 2 ? [script objectAtIndex:2] : *world] autorelease];
         [*controller addUserScript:user];
     }
     id view = [[NSClassFromString(@"WKWebView") alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)
@@ -356,44 +357,71 @@ static void bridgeWorld(NSURL *originA, NSURL *originB) {
     [probe start];
 }
 
+static id orNull(id value) {
+    return value ? value : [NSNull null];
+}
+
 // Whether a preload can expose functions to the page across worlds, as Electron's contextBridge does. The
-// mechanism is pages/context-bridge/bridge.js, the preload (main frame only, world "preload"): it asks the host
-// in one message to evaluate a script in the page world that installs window.api, and the two worlds then talk
-// over a detached element only they hold (bridge.js says how). The page (pages/context-bridge/index.html) uses
-// window.api and attacks the channel; the preload's own record of what arrived comes in its "done" message, the
-// page's from window.probeSeen(). The host evaluates nothing but what the preload world asked for and the
-// probeSeen() call; every message is answered as it arrives.
+// mechanism is pages/context-bridge/bridge.js (it says how): its preload half in the world "preload" and its page
+// half in the page world, both user scripts at document start, main frame only, the page half second, so it is
+// installed before any page script. The page (pages/context-bridge/index.html) uses window.api from its first
+// inline script and attacks the channel; the preload's own record of what arrived comes in its "done" message,
+// the page's from window.probeSeen(). A second view (late.html) is early_tamper_refused's control: there the page
+// half comes late, by the host's evaluate on the preload's "expose" message, after the page's attacker ran. The
+// host evaluates nothing but the page half and the probeSeen() call; every message is answered as it arrives.
 @interface ContextBridgeProbe : NSObject {
 @public
     NSURL *originA;
+    NSString *bridge, *pageHalf, *via;
+    BOOL late, pageScripted;
+    void (^lateDone)(NSDictionary *facts, id seen);  // the late view's, which reports nothing itself
     NSWindow *window;
     id view, controller, world;
     NSDictionary *facts;
-    NSString *via;
-    id installed;
     BOOL heard, exposed, concluding, done;
 }
 - (void)start;
-- (void)install:(NSString *)script inFrame:(id)frame;
+- (void)install:(id)frame;
 - (void)conclude;
 - (void)finish:(id)seen;
 @end
 
+// bridge.js as the body of function (recaulkRole, recaulkNonce), called with ROLE and NONCE.
+static NSString *bridgeHalf(NSString *bridge, NSString *role, NSString *nonce) {
+    return [NSString stringWithFormat:@"(function (recaulkRole, recaulkNonce) {\n%@\n})(\"%@\", \"%@\");", bridge,
+                                      role, nonce];
+}
+
 @implementation ContextBridgeProbe
 
 - (void)start {
-    NSDictionary *presence = isolatedWorldPresence();
-    reportCheck(@"isolated_world_exists", presence, nil);
-    // Without these the rest cannot be tried; the checks left out are what fails the mode closed.
-    if (!isolatedWorldUsable(presence)) reportFinish(@"ok", nil);
-    NSURL *source = [[NSURL URLWithString:@"/context-bridge/bridge.js" relativeToURL:originA] absoluteURL];
-    NSString *bridge = [NSString stringWithContentsOfURL:source encoding:NSUTF8StringEncoding error:NULL];
-    if (!bridge) reportFinish(@"incomplete", @"bridge.js not served");
-    view = openIsolatedView(self, @"bridge", @[@[bridge, @YES]], &window, &controller, &world);
-    NSURL *page = [[NSURL URLWithString:@"/context-bridge/" relativeToURL:originA] absoluteURL];
-    [view loadRequest:[NSURLRequest requestWithURL:page]];
-    // For whatever has not arrived by then.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(),
+    if (!late) {
+        NSDictionary *presence = isolatedWorldPresence();
+        reportCheck(@"isolated_world_exists", presence, nil);
+        // Without these the rest cannot be tried; the checks left out are what fails the mode closed.
+        if (!isolatedWorldUsable(presence)) reportFinish(@"ok", nil);
+        NSURL *source = [[NSURL URLWithString:@"/context-bridge/bridge.js" relativeToURL:originA] absoluteURL];
+        bridge = [[NSString stringWithContentsOfURL:source encoding:NSUTF8StringEncoding error:NULL] retain];
+        if (!bridge) reportFinish(@"incomplete", @"bridge.js not served");
+    }
+    uint8_t random[16];
+    arc4random_buf(random, sizeof random);
+    NSMutableString *nonce = [NSMutableString string];
+    for (size_t i = 0; i < sizeof random; i++) [nonce appendFormat:@"%02x", random[i]];
+    pageHalf = [bridgeHalf(bridge, @"page", nonce) retain];
+    NSMutableArray *scripts = [NSMutableArray arrayWithObject:@[bridgeHalf(bridge, @"preload", nonce), @YES]];
+    // WKContentWorld.h; without it the page half can only come late, which before_page_scripts then fails
+    Class worldClass = NSClassFromString(@"WKContentWorld");
+    if (!late && [worldClass respondsToSelector:@selector(pageWorld)]) {
+        [scripts addObject:@[pageHalf, @YES, [worldClass pageWorld]]];
+        pageScripted = YES;
+        via = @"userScript";
+    }
+    view = openIsolatedView(self, @"bridge", scripts, &window, &controller, &world);
+    NSString *path = late ? @"/context-bridge/late.html" : @"/context-bridge/";
+    [view loadRequest:[NSURLRequest requestWithURL:[[NSURL URLWithString:path relativeToURL:originA] absoluteURL]]];
+    // For whatever has not arrived by then; the two views and their evaluates stay within the 40 s bound.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (late ? 10 : 12) * NSEC_PER_SEC), dispatch_get_main_queue(),
                    ^{ [self conclude]; });
 }
 
@@ -409,10 +437,12 @@ static void bridgeWorld(NSURL *originA, NSURL *originB) {
         return;
     }
     NSString *kind = [body objectForKey:@"kind"];
-    id script = [body objectForKey:@"script"], said = [body objectForKey:@"facts"];
-    if ([kind isEqual:@"expose"] && !exposed && [script isKindOfClass:[NSString class]]) {
+    id said = [body objectForKey:@"facts"];
+    // The late view installs once the parser has run the page's scripts, the attacker's among them; where the
+    // page world takes no user script, the install comes as soon as the preload asks.
+    if ([kind isEqual:late ? @"parsed" : @"expose"] && !exposed) {
         exposed = YES;
-        [self install:script inFrame:frame];
+        if (!pageScripted) [self install:frame];
     } else if ([kind isEqual:@"done"] && !facts && [said isKindOfClass:[NSDictionary class]]) {
         facts = [said copy];
         // Off WebKit's own call, so the teardown does not run inside it.
@@ -421,21 +451,19 @@ static void bridgeWorld(NSURL *originA, NSURL *originB) {
     reply(@"ok", nil);
 }
 
-// Evaluates the preload's install script in the page world of the frame that asked: through the frame-aware
+// The late install: evaluates the page half in the page world of the frame that asked, through the frame-aware
 // evaluate where WebKit has it, else in the main frame, which is the only frame the preload runs in.
-- (void)install:(NSString *)script inFrame:(id)frame {
-    void (^installed_)(id, NSError *) = ^(id result, NSError *error) {
-        if (!installed) installed = [(result ? result : [NSNull null]) copy];
-    };
+- (void)install:(id)frame {
+    void (^ignored)(id, NSError *) = ^(id result, NSError *error) {};
     Class worldClass = NSClassFromString(@"WKContentWorld");
     SEL inFrame = NSSelectorFromString(@"evaluateJavaScript:inFrame:inContentWorld:completionHandler:");
     if ([view respondsToSelector:inFrame] && [worldClass respondsToSelector:@selector(pageWorld)]) {
         via = @"inFrame";
-        [view evaluateJavaScript:script inFrame:frame inContentWorld:[worldClass pageWorld]
-               completionHandler:installed_];
+        [view evaluateJavaScript:pageHalf inFrame:frame inContentWorld:[worldClass pageWorld]
+               completionHandler:ignored];
     } else if ([view respondsToSelector:@selector(evaluateJavaScript:completionHandler:)]) {
         via = @"mainFrame";
-        [view evaluateJavaScript:script completionHandler:installed_];
+        [view evaluateJavaScript:pageHalf completionHandler:ignored];
     }
 }
 
@@ -448,56 +476,87 @@ static void bridgeWorld(NSURL *originA, NSURL *originB) {
 - (void)finish:(id)seen {
     if (done) return;
     done = YES;
-    BOOL loaded = [seen isKindOfClass:[NSDictionary class]];
-    if (loaded) {
-        id error = [seen objectForKey:@"error"];
-        if (error) fprintf(stderr, "wkprobe: the page stopped: %s\n", [[error description] UTF8String]);
-        reportCheck(@"stubs_installed",
-                    @{@"installed": boolean([installed isEqual:@"installed"]), @"via": via ? via : [NSNull null],
-                      @"before_page_scripts": boolean([[seen objectForKey:@"early"] isEqual:@"object"])}, nil);
-        id sync = [seen objectForKey:@"sync"];
-        if (sync) reportCheck(@"sync_return", sync, nil);
-        BOOL syncHeld = [sync isKindOfClass:[NSNumber class]] && [sync isEqual:@5];
-        NSDictionary *copy = [seen objectForKey:@"copy"], *kinds = [seen objectForKey:@"kinds"];
-        NSDictionary *arrived = [facts objectForKey:@"kinds"];
-        if (copy && kinds && facts) {
-            NSMutableDictionary *semantics = [NSMutableDictionary dictionary];
-            [semantics setObject:boolean([[copy objectForKey:@"object_copied"] isEqual:@YES]) forKey:@"object_copied"];
-            [semantics setObject:boolean([[copy objectForKey:@"frozen"] isEqual:@YES] &&
-                                         [[facts objectForKey:@"frozen"] isEqual:@YES]) forKey:@"frozen"];
-            for (NSString *name in @[@"date", @"error", @"array_buffer", @"nested"]) {
-                id here = [arrived objectForKey:name], back = [kinds objectForKey:name];
-                [semantics setObject:[NSString stringWithFormat:@"%@/%@", here ? here : @"none", back ? back : @"none"]
-                              forKey:name];
-            }
-            id thrown = [seen objectForKey:@"thrown"];
-            [semantics setObject:thrown ? thrown : @"none" forKey:@"thrown"];
-            reportCheck(@"copy_semantics", semantics, nil);
-        }
-        id functions = [seen objectForKey:@"functions"];
-        if (functions) reportCheck(@"functions_both_ways", functions, nil);
-        id promised = [[seen objectForKey:@"promises"] objectForKey:@"preload_to_page"];
-        if (promised && facts)
-            reportCheck(@"promises_both_ways", @{@"preload_to_page": promised,
-                                                 @"page_to_preload": [facts objectForKey:@"page_promise"]}, nil);
-        id found = [seen objectForKey:@"handle_found"], forged = [facts objectForKey:@"sentinel_calls"];
-        if (found && forged)
-            reportCheck(@"no_forge", @{@"forged_calls": forged, @"handle_found": found}, boolean(syncHeld));
-        id observed = [seen objectForKey:@"observed"];
-        if (observed)
-            reportCheck(@"no_observe", observed, boolean([[seen objectForKey:@"observe_control"] isEqual:@YES]));
-        NSDictionary *tamper = [seen objectForKey:@"tamper"];
-        if (tamper && facts)
-            reportCheck(@"tamper_isolated",
-                        @{@"sync_return": [tamper objectForKey:@"sync_return"],
-                          @"hooks_during_call": [tamper objectForKey:@"hooks_during_call"],
-                          @"preload_polluted": [facts objectForKey:@"polluted"]},
-                        boolean([[tamper objectForKey:@"took_effect"] isEqual:@YES]));
-    }
     closeIsolatedView(view, window, controller, world, @"bridge");
-    if (loaded) reportFinish(@"ok", nil);
+    if (late) {
+        lateDone(facts, seen);
+        return;
+    }
+    BOOL loaded = [seen isKindOfClass:[NSDictionary class]];
     // verify.py --unfinished may excuse the first reason, never the second: a message shows that a page ran.
-    reportFinish(@"incomplete", heard ? @"page world did not answer" : @"page did not load");
+    if (!loaded) reportFinish(@"incomplete", heard ? @"page world did not answer" : @"page did not load");
+    id error = [seen objectForKey:@"error"];
+    if (error) fprintf(stderr, "wkprobe: the page stopped: %s\n", [[error description] UTF8String]);
+    NSArray *order = [facts objectForKey:@"order"];
+    if (facts)
+        reportCheck(@"stubs_installed", @{@"installed": boolean([[facts objectForKey:@"handshakes"] isEqual:@1]),
+                                          @"via": orNull(via), @"order": orNull(order)}, nil);
+    fprintf(stderr, "wkprobe: context-bridge order %s\n", [[order componentsJoinedByString:@","] UTF8String]);
+    id early = [seen objectForKey:@"early"];
+    if (early) reportCheck(@"before_page_scripts", early, nil);
+    id sync = [seen objectForKey:@"sync"];
+    if (sync) reportCheck(@"sync_return", sync, nil);
+    BOOL syncHeld = [sync isKindOfClass:[NSNumber class]] && [sync isEqual:@5];
+    NSDictionary *copy = [seen objectForKey:@"copy"], *kinds = [seen objectForKey:@"kinds"];
+    NSDictionary *arrived = [facts objectForKey:@"kinds"], *tags = [facts objectForKey:@"sentinel_tags"];
+    if (copy && kinds && facts) {
+        NSMutableDictionary *semantics = [NSMutableDictionary dictionary];
+        [semantics setObject:boolean([[copy objectForKey:@"object_copied"] isEqual:@YES]) forKey:@"object_copied"];
+        [semantics setObject:boolean([[copy objectForKey:@"frozen"] isEqual:@YES] &&
+                                     [[facts objectForKey:@"frozen"] isEqual:@YES]) forKey:@"frozen"];
+        for (NSString *name in @[@"date", @"error", @"array_buffer", @"nested"]) {
+            id here = [arrived objectForKey:name], back = [kinds objectForKey:name];
+            [semantics setObject:[NSString stringWithFormat:@"%@/%@", here ? here : @"none", back ? back : @"none"]
+                          forKey:name];
+        }
+        id thrown = [seen objectForKey:@"thrown"];
+        [semantics setObject:thrown ? thrown : @"none" forKey:@"thrown"];
+        reportCheck(@"copy_semantics", semantics, nil);
+    }
+    id functions = [seen objectForKey:@"functions"];
+    if (functions) reportCheck(@"functions_both_ways", functions, nil);
+    id promised = [[seen objectForKey:@"promises"] objectForKey:@"preload_to_page"];
+    if (promised && facts)
+        reportCheck(@"promises_both_ways", @{@"preload_to_page": promised,
+                                             @"page_to_preload": orNull([facts objectForKey:@"page_promise"])}, nil);
+    // Every sentinel call but the page's legitimate one is forged; the control is that the preload counted that
+    // one call, so then this is the total less one.
+    id found = [seen objectForKey:@"handle_found"], calls = [facts objectForKey:@"sentinel_calls"];
+    if (found && [calls isKindOfClass:[NSNumber class]])
+        reportCheck(@"no_forge", @{@"forged_calls": @([calls integerValue] - [[tags objectForKey:@"legit"] integerValue]),
+                                   @"handle_found": found},
+                    boolean(syncHeld && [[seen objectForKey:@"legit_sentinel"] isEqual:@YES] &&
+                            [[tags objectForKey:@"legit"] isEqual:@1]));
+    id observed = [seen objectForKey:@"observed"];
+    if (observed)
+        reportCheck(@"no_observe", observed, boolean([[seen objectForKey:@"observe_control"] isEqual:@YES]));
+    NSDictionary *tamper = [seen objectForKey:@"tamper"];
+    if (tamper && facts)
+        reportCheck(@"tamper_isolated",
+                    @{@"sync_return": orNull([tamper objectForKey:@"sync_return"]),
+                      @"hooks_during_call": orNull([tamper objectForKey:@"hooks_during_call"]),
+                      @"preload_polluted": orNull([facts objectForKey:@"polluted"])},
+                    boolean([[tamper objectForKey:@"took_effect"] isEqual:@YES]));
+    id captured = [seen objectForKey:@"early_captured"];
+    NSDictionary *refused = nil;
+    if (captured && tags)
+        refused = @{@"node_captured": captured, @"forged_calls": @([[tags objectForKey:@"early"] integerValue])};
+    // The control: the same attacker against a late install, in a second view.
+    ContextBridgeProbe *control = [ContextBridgeProbe new];  // lives as long as the process
+    control->originA = [originA retain];
+    control->bridge = [bridge retain];
+    control->late = YES;
+    control->lateDone = [^(NSDictionary *lateFacts, id lateSeen) {
+        id lateCaptured = [lateSeen isKindOfClass:[NSDictionary class]] ? [lateSeen objectForKey:@"early_captured"] : nil;
+        id lateTags = [lateFacts objectForKey:@"sentinel_tags"];
+        id held = lateCaptured && lateTags ?
+            boolean([lateCaptured isEqual:@YES] && [[lateTags objectForKey:@"early"] integerValue] >= 1) : nil;
+        fprintf(stderr, "wkprobe: context-bridge late control: captured %s, order %s\n",
+                [[lateCaptured description] UTF8String],
+                [[[lateFacts objectForKey:@"order"] componentsJoinedByString:@","] UTF8String]);
+        if (refused) reportCheck(@"early_tamper_refused", refused, held);
+        reportFinish(@"ok", nil);
+    } copy];
+    [control start];
 }
 
 @end

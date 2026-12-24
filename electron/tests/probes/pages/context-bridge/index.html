@@ -3,10 +3,18 @@
 <title>context-bridge</title>
 <!-- spec: probe.m "context-bridge" -- everything here runs in the page world: it uses window.api as an app
      would, then attacks the channel under it. window.probeSeen() returns what it saw. -->
+<script src="attack.js"></script>
 <script>
-// what the page's first script sees; that Electron has exposed api by then is UNVERIFIED
-var probeEarly = typeof window.api;
-var results = {early: probeEarly};
+// The page's first inline script, as an app's would be: window.api at top level. That Electron has exposed it
+// by then is UNVERIFIED.
+var results = {};
+try {
+  var early = window.api.add(2, 3);
+  results.early = typeof early === 'number' ? early : typeof early;
+  window.api.mark('page-first-script');
+} catch (e) {
+  results.early = 'threw ' + e;
+}
 var finished = false;
 window.probeSeen = function () { results.finished = finished; return results; };
 
@@ -22,7 +30,7 @@ function kindOf(x, want) {
   return typeof x;
 }
 // the channel's attributes and events, as an attacker who has read bridge.js knows them
-var SENTINEL = '{"op":"call","key":"api","name":"sentinel","args":[]}';
+var SENTINEL = '{"op":"call","key":"api","name":"sentinel","args":["forge"]}';
 var NAMES = ['to-preload', 'to-page', 'run'];
 var handleFound = false, planted = [];
 // An element carrying the channel's attributes that this page did not set them on.
@@ -71,6 +79,8 @@ function run() {
   var api = window.api;
   var r = api.add(2, 3);
   results.sync = typeof r === 'number' ? r : typeof r;
+  // no_forge's control: the one legitimate sentinel call, which the preload must count
+  results.legit_sentinel = api.sentinel('legit') === 'sentinel';
 
   // copy_semantics
   var o = {a: 1, inner: {b: 2}};
@@ -196,20 +206,23 @@ function tamper(api) {
                     took_effect: tookEffect};
 }
 
-function start() {
-  if (!window.api) return wait(10).then(start);
-  return run();
+// No waiting for window.api before the checks: an install that came late fails them, visibly. Only the report
+// waits for it, so that the preload's facts and the early attacker's result arrive even then.
+function whenApi(ms) {
+  if (window.api || ms <= 0) return Promise.resolve();
+  return wait(10).then(function () { return whenApi(ms - 10); });
 }
 window.addEventListener('load', function () {
-  start().then(function () {
+  Promise.resolve().then(run).catch(function (e) {
+    results.error = String(e && e.stack || e);
+  }).then(function () {
+    return whenApi(3000);
+  }).then(function () {
+    probeAttack.forge();
+    results.early_captured = probeAttack.captured();
     results.handle_found = handleFound;
     finished = true;
     try { window.api.finish(); } catch (e) {}
-  }, function (e) {
-    results.error = String(e && e.stack || e);
-    results.handle_found = handleFound;
-    finished = true;
-    try { window.api.finish(); } catch (e2) {}
   });
 });
 </script>

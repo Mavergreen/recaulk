@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>context-bridge late</title>
+<!-- spec: probe.m "context-bridge" -- the control view: the page half is installed late, by the host's evaluate,
+     after attack.js; the attacker should take the node and forge. window.probeSeen() returns what it saw. -->
+<script src="attack.js"></script>
+<script>
+var results = {}, finished = false;
+window.probeSeen = function () { results.finished = finished; return results; };
+window.addEventListener('load', function () {
+  var tries = 0;
+  (function poll() {
+    if (!window.api) {
+      if (++tries < 500) return setTimeout(poll, 10);
+      results.error = 'window.api never appeared';
+      finished = true;
+      return;
+    }
+    probeAttack.forge();
+    results.early_captured = probeAttack.captured();
+    try { window.api.sentinel('legit'); } catch (e) {}
+    finished = true;
+    try { window.api.finish(); } catch (e) {}
+  })();
+});
+</script>
+<body>
+<p>context-bridge late</p>
