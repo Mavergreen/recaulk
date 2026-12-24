@@ -20,7 +20,7 @@ for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/p
          probes/pages/context-bridge/attack.js probes/pages/context-bridge/late.html probes/pages/sync-path/index.html \
          probes/pages/sync-path/preload.js probes/pages/sync-path/attack.js probes/pages/sync-path/frame.html \
          probes/pages/sync-path/second.html probes/pages/sync-path/blank.txt probes/pages/storage/index.html \
-         probes/pages/storage/popup.html wkprobe-a.app/Contents/Info.plist wkprobe-b.app/Contents/Info.plist \
+         probes/pages/storage/popup.html probes/pages/sandbox/index.html wkprobe-a.app/Contents/Info.plist wkprobe-b.app/Contents/Info.plist \
          probes/guest-run.sh probes/guest.pf; do
   [ -f "$D/out/$f" ] || bad "the build has no $f"
 done

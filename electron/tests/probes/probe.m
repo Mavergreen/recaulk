@@ -2,10 +2,13 @@
 //       process (mode storage, one leg of it: --leg and --state too) and writes its report to FILE; exit 0 whenever it wrote one, 2 on a usage error or a mode the
 //       table below does not list. A mode still running after 40 s is reported incomplete.
 #import <Cocoa/Cocoa.h>
+#import <dlfcn.h>
 #import <libproc.h>
 #import <objc/runtime.h>
 #import <stdio.h>
 #import <stdlib.h>
+#import <sys/stat.h>
+#import <unistd.h>
 #import "report.h"
 #import "wk.h"
 
@@ -15,17 +18,31 @@ static void selftest(NSURL *originA, NSURL *originB) {
     reportFinish(@"ok", nil);
 }
 
-static NSString *launchdSession(void) {
+// What the program at PATH says on stdout, and on stderr too when BOTH, trimmed.
+static NSString *outputOf(NSString *path, NSArray *arguments, BOOL both) {
     NSTask *task = [[[NSTask alloc] init] autorelease];
     NSPipe *pipe = [NSPipe pipe];
-    [task setLaunchPath:@"/bin/launchctl"];
-    [task setArguments:@[@"managername"]];
+    [task setLaunchPath:path];
+    [task setArguments:arguments];
     [task setStandardOutput:pipe];
+    if (both) [task setStandardError:pipe];
     [task launch];
     NSData *data = [[pipe fileHandleForReading] readDataToEndOfFile];
     [task waitUntilExit];
     NSString *said = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
     return [said stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
+static NSString *launchdSession(void) {
+    return outputOf(@"/bin/launchctl", @[@"managername"], NO);
+}
+
+// VIEW's WebContent process: its executable's path, and its PID in *PID; nil when WebKit cannot say.
+static NSString *rendererOfView(id view, pid_t *pid) {
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    *pid = [view respondsToSelector:@selector(_webProcessIdentifier)] ? [view _webProcessIdentifier] : 0;
+    if (*pid <= 0 || proc_pidpath(*pid, path, sizeof path) <= 0) return nil;
+    return [NSString stringWithUTF8String:path];
 }
 
 // Whether the window server lists the window as on screen, which -isVisible alone does not say.
@@ -99,12 +116,9 @@ static BOOL pinnedWebKit(NSDictionary *webkit) {
     NSString *aqua = launchdSession();
     BOOL visible = onScreen(window);
     NSDictionary *webkit = loadedWebKit();
-    id renderer = [NSNull null];
-    if ([view respondsToSelector:@selector(_webProcessIdentifier)]) {
-        char path[PROC_PIDPATHINFO_MAXSIZE];
-        pid_t pid = [view _webProcessIdentifier];
-        if (pid > 0 && proc_pidpath(pid, path, sizeof path) > 0) renderer = [NSString stringWithUTF8String:path];
-    }
+    pid_t pid;
+    NSString *path = rendererOfView(view, &pid);
+    id renderer = path ? (id)path : [NSNull null];
     reportCheck(@"aqua", aqua, nil);
     reportCheck(@"appkit_visible", visible ? @YES : @NO, nil);
     reportCheck(@"webkit_version", webkit, nil);
@@ -1455,6 +1469,156 @@ static void storage(NSURL *originA, NSURL *originB) {
     [probe performSelector:@selector(run) withObject:nil afterDelay:0];
 }
 
+// spec: WebKit Source/WTF/wtf/spi/darwin/SandboxSPI.h -- int sandbox_check(pid_t, const char *operation,
+//       enum sandbox_filter_type, ...), where SANDBOX_FILTER_NONE is 0 and SANDBOX_FILTER_PATH 1
+// platform: macOS 10.9.5 (13F1911), measured against processes under sandbox-exec -- libsystem_sandbox.dylib exports
+//           it; with no operation it answers 1 for a sandboxed process and 0 for another; with a path, 0 allows and
+//           1 denies the operation; an operation it does not know gives -1, EINVAL. It answers 1 for a PID that
+//           does not exist, and file-read-data and file-write-data answered 1 for a path that did not exist under
+//           "(allow default)": neither is a denial of anything.
+typedef int (*SandboxCheck)(pid_t pid, const char *operation, int filter, ...);
+enum { SandboxFilterNone = 0, SandboxFilterPath = 1 };
+
+// What QUERY says PID may do: "allowed", "denied" or "error"; of PATH when not nil, and "absent" when there is no
+// such file to ask about. Nothing is opened.
+static NSString *sandboxAnswer(SandboxCheck query, pid_t pid, const char *operation, NSString *path) {
+    struct stat found;
+    // -fileSystemRepresentation raises on an empty string
+    if (path && (![path length] || stat([path fileSystemRepresentation], &found) != 0)) return @"absent";
+    errno = 0;
+    int answer = path ? query(pid, operation, SandboxFilterPath, [path fileSystemRepresentation])
+                      : query(pid, operation, SandboxFilterNone);
+    fprintf(stderr, "wkprobe: sandbox: pid %d %s %s: %d (errno %d)\n", pid, operation ? operation : "(sandboxed)",
+            path ? [homeless(path) UTF8String] : "", answer, answer < 0 ? errno : 0);
+    return answer == 0 ? @"allowed" : answer == 1 ? @"denied" : @"error";
+}
+
+// A new empty file named after TEMPLATE, which ends in XXXXXX, or nil.
+static NSString *newFile(NSString *template) {
+    char path[PATH_MAX];
+    if (![template getFileSystemRepresentation:path maxLength:sizeof path]) return nil;
+    int fd = mkstemp(path);
+    if (fd < 0) return nil;
+    close(fd);
+    return [NSString stringWithUTF8String:path];
+}
+
+// What the bundle of the WebContent executable at RENDERER says about its sandbox, and the profiles beside the
+// mapped WebKit, as text.
+static NSDictionary *sandboxProfile(NSString *renderer, NSString *webkit) {
+    NSRange xpc = [renderer rangeOfString:@".xpc/"];
+    NSString *bundle = xpc.location == NSNotFound ? nil : [renderer substringToIndex:NSMaxRange(xpc) - 1];
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
+        [bundle stringByAppendingPathComponent:@"Contents/Info.plist"]];
+    NSString *entitlements = bundle
+        ? outputOf(@"/usr/bin/codesign", @[@"-d", @"--entitlements", @"-", bundle], YES) : nil;
+    NSString *resources = [[webkit stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"Resources"];
+    NSArray *profiles = [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:resources error:NULL]
+        filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self ENDSWITH '.sb'"]];
+    return @{@"renderer": renderer, @"info_plist": info ? [info description] : @"unreadable",
+             @"entitlements": entitlements ? entitlements : @"unreadable",
+             @"sb_files": profiles ? [profiles sortedArrayUsingSelector:@selector(compare:)] : @[]};
+}
+
+// Whether the WebContent process of a loaded page is sandboxed, by what libsystem_sandbox says it may do. Each
+// denial's control asks the same of the probe's own process, which must be allowed, and asks whether WebContent
+// may read the mapped WebKit, which it must be: an answer that denies everything shows nothing. The files asked
+// about are made here and removed at once, but for the login keychain, which is only named. The view's data store
+// is non-persistent, so the page leaves nothing on this machine.
+@interface SandboxProbe : NSObject {
+@public
+    NSURL *origin;
+}
+- (void)run;
+@end
+
+@implementation SandboxProbe
+
+- (void)run {
+    SandboxCheck query = (SandboxCheck)dlsym(RTLD_DEFAULT, "sandbox_check");
+    if (!query) reportFinish(@"incomplete", @"sandbox_check not found");
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 300)
+                                                   styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    [window setReleasedWhenClosed:NO];
+    [window makeKeyAndOrderFront:nil];
+    Class viewClass = NSClassFromString(@"WKWebView");
+    id configuration = [[NSClassFromString(@"WKWebViewConfiguration") new] autorelease], store = memoryStore();
+    if (!viewClass || !store || ![configuration respondsToSelector:@selector(setWebsiteDataStore:)])
+        reportFinish(@"incomplete", @"no WKWebView with a non-persistent data store");
+    [configuration setWebsiteDataStore:store];
+    id view = [[viewClass alloc] initWithFrame:NSMakeRect(0, 0, 400, 300) configuration:configuration];
+    [window setContentView:view];
+    [view loadRequest:[NSURLRequest requestWithURL:[[NSURL URLWithString:@"/sandbox/" relativeToURL:origin]
+                                                       absoluteURL]]];
+    // verify.py --unfinished may excuse this reason: no page ran
+    if (!spinUntil(12, ^BOOL { return [evaluated(view, @"window.probeLoaded === true") isEqual:@YES]; }))
+        reportFinish(@"incomplete", @"page did not load");
+    pid_t pid, self_ = getpid();
+    NSString *renderer = rendererOfView(view, &pid);
+    if (!renderer) reportFinish(@"incomplete", @"WebKit named no WebContent process");
+    NSString *webkit = [loadedWebKit() objectForKey:@"path"];
+    NSDictionary *profile = sandboxProfile(renderer, webkit);
+
+    NSString *keychain = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Keychains/login.keychain"];
+    NSString *sandboxed, *selfSandboxed, *keychainRead, *homeRead, *homeWrite, *tmpWrite, *exec, *network;
+    BOOL reads, readControl, writeControl, execControl;
+    // an exception, which AppKit would swallow, must not leave the files behind
+    NSString *homeFile = nil, *tmpFile = nil;
+    @try {
+        homeFile = newFile([NSHomeDirectory() stringByAppendingPathComponent:@".recaulk-probe.XXXXXX"]);
+        tmpFile = newFile(@"/tmp/recaulk-probe.XXXXXX");
+        // a path that was not made is asked about as one that is not there
+        NSString *home = homeFile ? homeFile : @"", *tmp = tmpFile ? tmpFile : @"";
+        sandboxed = sandboxAnswer(query, pid, NULL, nil);
+        selfSandboxed = sandboxAnswer(query, self_, NULL, nil);
+        reads = [sandboxAnswer(query, pid, "file-read-data", webkit) isEqual:@"allowed"];
+        keychainRead = sandboxAnswer(query, pid, "file-read-data", keychain);
+        homeRead = sandboxAnswer(query, pid, "file-read-data", home);
+        homeWrite = sandboxAnswer(query, pid, "file-write-data", home);
+        tmpWrite = sandboxAnswer(query, pid, "file-write-data", tmp);
+        exec = sandboxAnswer(query, pid, "process-exec", @"/bin/sh");
+        network = sandboxAnswer(query, pid, "network-outbound", nil);
+        NSString *ownKeychainRead = sandboxAnswer(query, self_, "file-read-data", keychain);
+        readControl = reads && ![ownKeychainRead isEqual:@"denied"] && ![ownKeychainRead isEqual:@"error"] &&
+            [sandboxAnswer(query, self_, "file-read-data", home) isEqual:@"allowed"];
+        writeControl = reads && [sandboxAnswer(query, self_, "file-write-data", home) isEqual:@"allowed"] &&
+            [sandboxAnswer(query, self_, "file-write-data", tmp) isEqual:@"allowed"];
+        execControl = reads && [sandboxAnswer(query, self_, "process-exec", @"/bin/sh") isEqual:@"allowed"];
+    } @finally {
+        if (homeFile) unlink([homeFile fileSystemRepresentation]);
+        if (tmpFile) unlink([tmpFile fileSystemRepresentation]);
+    }
+
+    // sandbox_check answers "denied" for a process that has gone
+    pid_t after;
+    if (![rendererOfView(view, &after) isEqual:renderer] || after != pid)
+        reportFinish(@"incomplete", @"the WebContent process did not last the questions");
+    if ([view respondsToSelector:@selector(_close)]) [view _close];
+    [view removeFromSuperview];
+    [window close];
+    [view release];
+
+    if (![sandboxed isEqual:@"error"])
+        reportCheck(@"sandboxed", boolean([sandboxed isEqual:@"denied"]),
+                    boolean([selfSandboxed isEqual:@"allowed"]));
+    reportCheck(@"file_read_home_denied", @{@"keychain": keychainRead, @"home_file": homeRead}, boolean(readControl));
+    reportCheck(@"file_write_denied", @{@"home": homeWrite, @"tmp": tmpWrite}, boolean(writeControl));
+    reportCheck(@"network_outbound", network, nil);
+    reportCheck(@"process_exec_denied", @{@"bin_sh": exec}, boolean(execControl));
+    reportCheck(@"profile", profile, nil);
+    reportFinish(@"ok", nil);
+}
+
+@end
+
+static void sandbox(NSURL *originA, NSURL *originB) {
+    SandboxProbe *probe = [SandboxProbe new];  // lives as long as the process
+    probe->origin = [originA retain];
+    // Not from the main queue's own block, which would keep that queue from draining while the mode waits.
+    [probe performSelector:@selector(run) withObject:nil afterDelay:0];
+}
+
 // Each mode ends in reportFinish. tests/electron/probes-build.sh reads the names between the two markers.
 static const struct {
     NSString *name;
@@ -1467,6 +1631,7 @@ static const struct {
     {@"context-bridge", contextBridge},
     {@"sync-path", syncPath},
     {@"storage", storage},
+    {@"sandbox", sandbox},
 // modes end
 };
 

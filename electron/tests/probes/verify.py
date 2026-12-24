@@ -140,6 +140,28 @@ def popup(value):
             and value["denied"] is True and isinstance(value["data_store_is_openers"], bool))
 
 
+def denied(*paths):
+    """sandbox_check's answer for each of PATHS was "denied". An "allowed" among them fails; "absent" or "error"
+    is no answer, so the check is incomplete."""
+    def held(value):
+        return (sorted(value) == sorted(paths)
+                and all(answer in ("denied", "absent", "error") for answer in value.values()))
+    held.premise = (lambda value: all(answer == "denied" for answer in value.values()),
+                    "a file was not there to be asked about, or sandbox_check failed")
+    return held
+
+
+def outbound(value):
+    """Recorded, not judged: WebContent may leave the network to the NetworkProcess."""
+    return value in ("allowed", "denied", "error")
+
+
+def profile(value):
+    """What WebContent's bundle says about its sandbox; recorded, not judged."""
+    return (sorted(value) == ["entitlements", "info_plist", "renderer", "sb_files"]
+            and WEBCONTENT in value["renderer"] and isinstance(value["sb_files"], list))
+
+
 class Candidates(object):
     """A mode with candidate mechanisms: it passes when one candidate passes every one of its checks, each named
     CANDIDATE_CHECK, and its verdict records every candidate's."""
@@ -248,6 +270,18 @@ RULES = collections.OrderedDict([
         ("renderer_per_partition", renderers, False),
         # control: a view from the delegate allows the popup
         ("popup_configuration", popup, True),
+    ]),
+    # spec: probe.m "sandbox" -- what each value holds; every negative carries its positive control
+    ("sandbox", [
+        # control: the probe's own process answers unsandboxed
+        ("sandboxed", true, True),
+        # control, for this and the two like it: sandbox_check allows the probe's own process what it denies
+        #          WebContent, and allows WebContent to read a file it has to
+        ("file_read_home_denied", denied("keychain", "home_file"), True),
+        ("file_write_denied", denied("home", "tmp"), True),
+        ("network_outbound", outbound, False),
+        ("process_exec_denied", denied("bin_sh"), True),
+        ("profile", profile, False),
     ]),
 ])
 

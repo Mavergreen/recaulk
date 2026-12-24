@@ -210,6 +210,30 @@ def storage_changed(name, **fields):
     return (dict(STORAGE[name][0], **fields), STORAGE[name][1])
 
 
+# what probe.m "sandbox" reports when WebContent is confined; (value, control) as in BRIDGE
+SANDBOX = {
+    "sandboxed": (True, True),
+    "file_read_home_denied": ({"keychain": "denied", "home_file": "denied"}, True),
+    "file_write_denied": ({"home": "denied", "tmp": "denied"}, True),
+    "network_outbound": ("allowed", None),
+    "process_exec_denied": ({"bin_sh": "denied"}, True),
+    "profile": ({"renderer": "/x/com.apple.WebKit.WebContent.xpc/y", "info_plist": "{}", "entitlements": "none",
+                 "sb_files": ["com.apple.WebProcess.sb"]}, None),
+}
+
+
+def sandbox(**changes):
+    checks = {}
+    for name, (value, control) in dict(SANDBOX, **changes).items():
+        if value is not DROP:
+            checks[name] = {"value": value} if control is None else {"value": value, "control": control}
+    return report("sandbox", checks)
+
+
+def sandbox_changed(name, **fields):
+    return (dict(SANDBOX[name][0], **fields), SANDBOX[name][1])
+
+
 class VerifyTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="test-verify.")
@@ -273,14 +297,14 @@ class VerifyTest(unittest.TestCase):
                             "selftest: FAIL alive: value false", "FAIL")
 
     def test_all_pass(self):
-        code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage()], toy=False)
+        code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox()], toy=False)
         self.assertEqual(out, ["selftest: PASS", "session: PASS", "bridge-world: PASS", "context-bridge: PASS",
-                               "sync-path: PASS (scheme: PASS; prompt: PASS)", "storage: PASS", "lane: PASS", "server: PASS",
+                               "sync-path: PASS (scheme: PASS; prompt: PASS)", "storage: PASS", "sandbox: PASS", "lane: PASS", "server: PASS",
                                "stage0: PASS"])
         self.assertEqual(code, 0)
 
     def test_session_pass(self):
-        code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(),
+        code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox(),
                                  report("later", {"ok": {"value": True}})],
                                 rules=LATER_RULES)
         self.assertIn("session: PASS", out)
@@ -672,6 +696,48 @@ class VerifyTest(unittest.TestCase):
         no_page = {"mode": "sync-path", "status": "incomplete", "reason": "page did not load"}
         self.assertEqual(self.unfinished([ALIVE, session(page_loaded=False), no_page]), [])
         self.assertEqual(self.unfinished([ALIVE, session(), no_page]), ["sync-path: page did not load"])
+
+    def sandbox_verdict(self, **changes):
+        _, out = self.verify([ALIVE, session(), sandbox(**changes)], toy=False)
+        return [line for line in out if line.startswith("sandbox: ")][0]
+
+    def test_sandbox_pass(self):
+        self.assertEqual(self.sandbox_verdict(), "sandbox: PASS")
+
+    def test_sandbox_each_denial_can_fail(self):
+        self.assertTrue(self.sandbox_verdict(sandboxed=(False, True)).startswith("sandbox: FAIL sandboxed:"))
+        for name in ("file_read_home_denied", "file_write_denied", "process_exec_denied"):
+            for path in SANDBOX[name][0]:
+                verdict = self.sandbox_verdict(**{name: sandbox_changed(name, **{path: "allowed"})})
+                self.assertTrue(verdict.startswith("sandbox: FAIL %s:" % name), verdict)
+
+    def test_sandbox_denial_not_asked_about_a_real_file_is_incomplete(self):
+        for name in ("file_read_home_denied", "file_write_denied", "process_exec_denied"):
+            for path in SANDBOX[name][0]:
+                for answer in ("absent", "error"):
+                    verdict = self.sandbox_verdict(**{name: sandbox_changed(name, **{path: answer})})
+                    self.assertTrue(verdict.startswith("sandbox: INCOMPLETE %s:" % name), verdict)
+
+    def test_sandbox_allowed_beside_an_unanswered_path_still_fails(self):
+        value = sandbox_changed("file_read_home_denied", keychain="absent", home_file="allowed")
+        verdict = self.sandbox_verdict(file_read_home_denied=value)
+        self.assertTrue(verdict.startswith("sandbox: FAIL file_read_home_denied:"), verdict)
+
+    def test_sandbox_negatives_need_their_controls(self):
+        for name in ("sandboxed", "file_read_home_denied", "file_write_denied", "process_exec_denied"):
+            value = SANDBOX[name][0]
+            for control, why in ((False, "positive control did not hold"), (None, "no positive control")):
+                self.assertEqual(self.sandbox_verdict(**{name: (value, control)}),
+                                 "sandbox: INCOMPLETE %s: %s" % (name, why))
+
+    def test_sandbox_network_is_recorded_not_judged(self):
+        for answer in ("allowed", "denied", "error"):
+            self.assertEqual(self.sandbox_verdict(network_outbound=(answer, None)), "sandbox: PASS")
+
+    def test_sandbox_each_check_missing_is_incomplete(self):
+        for name in SANDBOX:
+            self.assertEqual(self.sandbox_verdict(**{name: (DROP, None)}),
+                             "sandbox: INCOMPLETE %s: missing" % name)
 
     def unfinished(self, reports):
         log = "".join("ELECTRON-PROBE %s\n" % json.dumps(r) for r in reports)
