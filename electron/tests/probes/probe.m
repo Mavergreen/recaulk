@@ -159,6 +159,73 @@ static BOOL sameOrigin(WKSecurityOrigin *from, NSURL *origin) {
         [from port] == [[origin port] integerValue];
 }
 
+// What a mode with an isolated preload world cannot run without, as its isolated_world_exists check reports it.
+static NSDictionary *isolatedWorldPresence(void) {
+    Class worldClass = NSClassFromString(@"WKContentWorld");
+    return @{@"class": boolean(worldClass != Nil),
+             @"worldWithName": boolean([worldClass respondsToSelector:@selector(worldWithName:)]),
+             @"replyHandlerInWorld": boolean([NSClassFromString(@"WKUserContentController") instancesRespondToSelector:
+                 @selector(addScriptMessageHandlerWithReply:contentWorld:name:)]),
+             @"userScriptInWorld": boolean([NSClassFromString(@"WKUserScript") instancesRespondToSelector:
+                 @selector(initWithSource:injectionTime:forMainFrameOnly:inContentWorld:)])};
+}
+
+static BOOL isolatedWorldUsable(NSDictionary *presence) {
+    return NSClassFromString(@"WKWebView") && [[presence objectForKey:@"worldWithName"] boolValue] &&
+        [[presence objectForKey:@"replyHandlerInWorld"] boolValue] && [[presence objectForKey:@"userScriptInWorld"] boolValue];
+}
+
+// A window showing a WKWebView whose reply handler NAME is registered in the world "preload" alone, with each of
+// SCRIPTS (@[source, @(main frame only)]) injected in that world at document start, in order. Only once
+// isolatedWorldUsable.
+static id openIsolatedView(id handler, NSString *name, NSArray *scripts, NSWindow **window, id *controller,
+                           id *world) {
+    *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 300) styleMask:NSTitledWindowMask
+                                            backing:NSBackingStoreBuffered defer:NO];
+    [*window setReleasedWhenClosed:NO];
+    [*window makeKeyAndOrderFront:nil];
+    id configuration = [[NSClassFromString(@"WKWebViewConfiguration") new] autorelease];
+    *controller = [[configuration userContentController] retain];
+    *world = [[NSClassFromString(@"WKContentWorld") worldWithName:@"preload"] retain];
+    [*controller addScriptMessageHandlerWithReply:handler contentWorld:*world name:name];
+    for (NSArray *script in scripts) {
+        id user = [[[NSClassFromString(@"WKUserScript") alloc] initWithSource:[script objectAtIndex:0]
+            injectionTime:0  // at document start
+            forMainFrameOnly:[[script objectAtIndex:1] boolValue] inContentWorld:*world] autorelease];
+        [*controller addUserScript:user];
+    }
+    id view = [[NSClassFromString(@"WKWebView") alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)
+                                                        configuration:configuration];
+    [*window setContentView:view];
+    return view;
+}
+
+// The teardown the six rules ask for: the handler first, then _close, then release; a selector WebKit lacks is
+// skipped, not sent.
+static void closeIsolatedView(id view, NSWindow *window, id controller, id world, NSString *name) {
+    if ([controller respondsToSelector:@selector(removeScriptMessageHandlerForName:contentWorld:)])
+        [controller removeScriptMessageHandlerForName:name contentWorld:world];
+    if ([view respondsToSelector:@selector(_close)]) [view _close];
+    [view removeFromSuperview];
+    [window close];
+    [view release];
+}
+
+// The world a message came from, or nil when WKScriptMessage cannot say.
+static id messageWorld(id message) {
+    return [message respondsToSelector:@selector(world)] ? [message world] : nil;
+}
+
+// Asks the main frame's page world for window.probeSeen(), then calls DONE with it, or with nil when the
+// evaluate cannot be sent or gives nothing within 5 s. DONE may be called twice; the caller keeps the first.
+static void askPageWorld(id view, void (^done)(id seen)) {
+    if ([view respondsToSelector:@selector(evaluateJavaScript:completionHandler:)])
+        [view evaluateJavaScript:@"window.probeSeen && window.probeSeen()" completionHandler:^(id seen, NSError *error) {
+            done(seen);
+        }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ done(nil); });
+}
+
 @interface BridgeWorldProbe : NSObject {
 @public
     NSURL *originA, *originB;
@@ -177,40 +244,19 @@ static BOOL sameOrigin(WKSecurityOrigin *from, NSURL *origin) {
 @implementation BridgeWorldProbe
 
 - (void)start {
-    Class worldClass = NSClassFromString(@"WKContentWorld"), viewClass = NSClassFromString(@"WKWebView");
-    Class controllerClass = NSClassFromString(@"WKUserContentController");
-    Class scriptClass = NSClassFromString(@"WKUserScript");
-    BOOL named = [worldClass respondsToSelector:@selector(worldWithName:)];
-    BOOL handles = [controllerClass instancesRespondToSelector:
-        @selector(addScriptMessageHandlerWithReply:contentWorld:name:)];
-    BOOL injects = [scriptClass instancesRespondToSelector:
-        @selector(initWithSource:injectionTime:forMainFrameOnly:inContentWorld:)];
+    Class viewClass = NSClassFromString(@"WKWebView");
+    NSDictionary *presence = isolatedWorldPresence();
     // WKWebView.h; this mode does not send it, so it is a check of its own and gates nothing
     BOOL evaluates = [viewClass instancesRespondToSelector:
         NSSelectorFromString(@"evaluateJavaScript:inFrame:inContentWorld:completionHandler:")];
-    reportCheck(@"isolated_world_exists", @{@"class": boolean(worldClass != Nil), @"worldWithName": boolean(named),
-                                            @"replyHandlerInWorld": boolean(handles),
-                                            @"userScriptInWorld": boolean(injects)}, nil);
+    reportCheck(@"isolated_world_exists", presence, nil);
     reportCheck(@"evaluate_in_frame_present", boolean(evaluates), nil);
     // Without these the rest cannot be tried; the checks left out are what fails the mode closed.
-    if (!viewClass || !named || !handles || !injects) reportFinish(@"ok", nil);
+    if (!isolatedWorldUsable(presence)) reportFinish(@"ok", nil);
 
-    window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 300) styleMask:NSTitledWindowMask
-                                           backing:NSBackingStoreBuffered defer:NO];
-    [window setReleasedWhenClosed:NO];
-    [window makeKeyAndOrderFront:nil];
-    id configuration = [[NSClassFromString(@"WKWebViewConfiguration") new] autorelease];
-    controller = [[configuration userContentController] retain];
-    world = [[worldClass worldWithName:@"preload"] retain];
-    [controller addScriptMessageHandlerWithReply:self contentWorld:world name:@"bridge"];
     // the preload first, so that the frame script sees what it defined in the main frame
-    for (NSString *source in @[preloadScript, frameScript]) {
-        id script = [[[scriptClass alloc] initWithSource:source injectionTime:0  // at document start
-                                        forMainFrameOnly:source == preloadScript inContentWorld:world] autorelease];
-        [controller addUserScript:script];
-    }
-    view = [[viewClass alloc] initWithFrame:NSMakeRect(0, 0, 400, 300) configuration:configuration];
-    [window setContentView:view];
+    view = openIsolatedView(self, @"bridge", @[@[preloadScript, @YES], @[frameScript, @NO]], &window, &controller,
+                            &world);
     NSString *path = [@"/bridge-world/#b=" stringByAppendingString:[originB absoluteString]];
     [view loadRequest:[NSURLRequest requestWithURL:[[NSURL URLWithString:path relativeToURL:originA] absoluteURL]]];
     // For whatever has not arrived by then.
@@ -241,7 +287,7 @@ static BOOL sameOrigin(WKSecurityOrigin *from, NSURL *origin) {
         reply(nil, @"refused");
     } else {
         if (claimsB) acceptedB++;
-        if (![[message world] isEqual:world]) foreignWorld = YES;
+        if (![messageWorld(message) isEqual:world]) foreignWorld = YES;
         NSString *kind = [body objectForKey:@"kind"];
         BOOL isMain = [frame isMainFrame];
         if ([kind isEqual:@"hello"]) {
@@ -266,11 +312,7 @@ static BOOL sameOrigin(WKSecurityOrigin *from, NSURL *origin) {
 - (void)conclude {
     if (concluding) return;
     concluding = YES;
-    [view evaluateJavaScript:@"window.probeSeen && window.probeSeen()" completionHandler:^(id seen, NSError *error) {
-        [self finish:seen];
-    }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(),
-                   ^{ [self finish:nil]; });
+    askPageWorld(view, ^(id seen) { [self finish:seen]; });
 }
 
 - (void)finish:(id)seen {
@@ -299,11 +341,7 @@ static BOOL sameOrigin(WKSecurityOrigin *from, NSURL *origin) {
                         boolean([[seen objectForKey:@"polluted"] boolValue] &&
                                 [[seen objectForKey:@"tampered"] boolValue]));
     }
-    [controller removeScriptMessageHandlerForName:@"bridge" contentWorld:world];
-    if ([view respondsToSelector:@selector(_close)]) [view _close];
-    [view removeFromSuperview];
-    [window close];
-    [view release];
+    closeIsolatedView(view, window, controller, world, @"bridge");
     if (loaded) reportFinish(@"ok", nil);
     // verify.py --unfinished may excuse the first reason, never the second: a message shows that a page ran.
     reportFinish(@"incomplete", heard ? @"page world did not answer" : @"page did not load");
@@ -318,6 +356,158 @@ static void bridgeWorld(NSURL *originA, NSURL *originB) {
     [probe start];
 }
 
+// Whether a preload can expose functions to the page across worlds, as Electron's contextBridge does. The
+// mechanism is pages/context-bridge/bridge.js, the preload (main frame only, world "preload"): it asks the host
+// in one message to evaluate a script in the page world that installs window.api, and the two worlds then talk
+// over a detached element only they hold (bridge.js says how). The page (pages/context-bridge/index.html) uses
+// window.api and attacks the channel; the preload's own record of what arrived comes in its "done" message, the
+// page's from window.probeSeen(). The host evaluates nothing but what the preload world asked for and the
+// probeSeen() call; every message is answered as it arrives.
+@interface ContextBridgeProbe : NSObject {
+@public
+    NSURL *originA;
+    NSWindow *window;
+    id view, controller, world;
+    NSDictionary *facts;
+    NSString *via;
+    id installed;
+    BOOL heard, exposed, concluding, done;
+}
+- (void)start;
+- (void)install:(NSString *)script inFrame:(id)frame;
+- (void)conclude;
+- (void)finish:(id)seen;
+@end
+
+@implementation ContextBridgeProbe
+
+- (void)start {
+    NSDictionary *presence = isolatedWorldPresence();
+    reportCheck(@"isolated_world_exists", presence, nil);
+    // Without these the rest cannot be tried; the checks left out are what fails the mode closed.
+    if (!isolatedWorldUsable(presence)) reportFinish(@"ok", nil);
+    NSURL *source = [[NSURL URLWithString:@"/context-bridge/bridge.js" relativeToURL:originA] absoluteURL];
+    NSString *bridge = [NSString stringWithContentsOfURL:source encoding:NSUTF8StringEncoding error:NULL];
+    if (!bridge) reportFinish(@"incomplete", @"bridge.js not served");
+    view = openIsolatedView(self, @"bridge", @[@[bridge, @YES]], &window, &controller, &world);
+    NSURL *page = [[NSURL URLWithString:@"/context-bridge/" relativeToURL:originA] absoluteURL];
+    [view loadRequest:[NSURLRequest requestWithURL:page]];
+    // For whatever has not arrived by then.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(),
+                   ^{ [self conclude]; });
+}
+
+// WKScriptMessageHandlerWithReply.h
+- (void)userContentController:(id)sender didReceiveScriptMessage:(id)message
+                 replyHandler:(void (^)(id reply, NSString *error))reply {
+    heard = YES;
+    id body = [message body], frame = [message frameInfo];
+    // frameInfo and the world alone authorize: the main frame of origin A, in the world "preload"
+    if (done || ![body isKindOfClass:[NSDictionary class]] || ![frame isMainFrame] ||
+        !sameOrigin([frame securityOrigin], originA) || ![messageWorld(message) isEqual:world]) {
+        reply(nil, @"refused");
+        return;
+    }
+    NSString *kind = [body objectForKey:@"kind"];
+    id script = [body objectForKey:@"script"], said = [body objectForKey:@"facts"];
+    if ([kind isEqual:@"expose"] && !exposed && [script isKindOfClass:[NSString class]]) {
+        exposed = YES;
+        [self install:script inFrame:frame];
+    } else if ([kind isEqual:@"done"] && !facts && [said isKindOfClass:[NSDictionary class]]) {
+        facts = [said copy];
+        // Off WebKit's own call, so the teardown does not run inside it.
+        dispatch_async(dispatch_get_main_queue(), ^{ [self conclude]; });
+    }
+    reply(@"ok", nil);
+}
+
+// Evaluates the preload's install script in the page world of the frame that asked: through the frame-aware
+// evaluate where WebKit has it, else in the main frame, which is the only frame the preload runs in.
+- (void)install:(NSString *)script inFrame:(id)frame {
+    void (^installed_)(id, NSError *) = ^(id result, NSError *error) {
+        if (!installed) installed = [(result ? result : [NSNull null]) copy];
+    };
+    Class worldClass = NSClassFromString(@"WKContentWorld");
+    SEL inFrame = NSSelectorFromString(@"evaluateJavaScript:inFrame:inContentWorld:completionHandler:");
+    if ([view respondsToSelector:inFrame] && [worldClass respondsToSelector:@selector(pageWorld)]) {
+        via = @"inFrame";
+        [view evaluateJavaScript:script inFrame:frame inContentWorld:[worldClass pageWorld]
+               completionHandler:installed_];
+    } else if ([view respondsToSelector:@selector(evaluateJavaScript:completionHandler:)]) {
+        via = @"mainFrame";
+        [view evaluateJavaScript:script completionHandler:installed_];
+    }
+}
+
+- (void)conclude {
+    if (concluding) return;
+    concluding = YES;
+    askPageWorld(view, ^(id seen) { [self finish:seen]; });
+}
+
+- (void)finish:(id)seen {
+    if (done) return;
+    done = YES;
+    BOOL loaded = [seen isKindOfClass:[NSDictionary class]];
+    if (loaded) {
+        id error = [seen objectForKey:@"error"];
+        if (error) fprintf(stderr, "wkprobe: the page stopped: %s\n", [[error description] UTF8String]);
+        reportCheck(@"stubs_installed",
+                    @{@"installed": boolean([installed isEqual:@"installed"]), @"via": via ? via : [NSNull null],
+                      @"before_page_scripts": boolean([[seen objectForKey:@"early"] isEqual:@"object"])}, nil);
+        id sync = [seen objectForKey:@"sync"];
+        if (sync) reportCheck(@"sync_return", sync, nil);
+        BOOL syncHeld = [sync isKindOfClass:[NSNumber class]] && [sync isEqual:@5];
+        NSDictionary *copy = [seen objectForKey:@"copy"], *kinds = [seen objectForKey:@"kinds"];
+        NSDictionary *arrived = [facts objectForKey:@"kinds"];
+        if (copy && kinds && facts) {
+            NSMutableDictionary *semantics = [NSMutableDictionary dictionary];
+            [semantics setObject:boolean([[copy objectForKey:@"object_copied"] isEqual:@YES]) forKey:@"object_copied"];
+            [semantics setObject:boolean([[copy objectForKey:@"frozen"] isEqual:@YES] &&
+                                         [[facts objectForKey:@"frozen"] isEqual:@YES]) forKey:@"frozen"];
+            for (NSString *name in @[@"date", @"error", @"array_buffer", @"nested"]) {
+                id here = [arrived objectForKey:name], back = [kinds objectForKey:name];
+                [semantics setObject:[NSString stringWithFormat:@"%@/%@", here ? here : @"none", back ? back : @"none"]
+                              forKey:name];
+            }
+            id thrown = [seen objectForKey:@"thrown"];
+            [semantics setObject:thrown ? thrown : @"none" forKey:@"thrown"];
+            reportCheck(@"copy_semantics", semantics, nil);
+        }
+        id functions = [seen objectForKey:@"functions"];
+        if (functions) reportCheck(@"functions_both_ways", functions, nil);
+        id promised = [[seen objectForKey:@"promises"] objectForKey:@"preload_to_page"];
+        if (promised && facts)
+            reportCheck(@"promises_both_ways", @{@"preload_to_page": promised,
+                                                 @"page_to_preload": [facts objectForKey:@"page_promise"]}, nil);
+        id found = [seen objectForKey:@"handle_found"], forged = [facts objectForKey:@"sentinel_calls"];
+        if (found && forged)
+            reportCheck(@"no_forge", @{@"forged_calls": forged, @"handle_found": found}, boolean(syncHeld));
+        id observed = [seen objectForKey:@"observed"];
+        if (observed)
+            reportCheck(@"no_observe", observed, boolean([[seen objectForKey:@"observe_control"] isEqual:@YES]));
+        NSDictionary *tamper = [seen objectForKey:@"tamper"];
+        if (tamper && facts)
+            reportCheck(@"tamper_isolated",
+                        @{@"sync_return": [tamper objectForKey:@"sync_return"],
+                          @"hooks_during_call": [tamper objectForKey:@"hooks_during_call"],
+                          @"preload_polluted": [facts objectForKey:@"polluted"]},
+                        boolean([[tamper objectForKey:@"took_effect"] isEqual:@YES]));
+    }
+    closeIsolatedView(view, window, controller, world, @"bridge");
+    if (loaded) reportFinish(@"ok", nil);
+    // verify.py --unfinished may excuse the first reason, never the second: a message shows that a page ran.
+    reportFinish(@"incomplete", heard ? @"page world did not answer" : @"page did not load");
+}
+
+@end
+
+static void contextBridge(NSURL *originA, NSURL *originB) {
+    ContextBridgeProbe *probe = [ContextBridgeProbe new];  // lives as long as the process
+    probe->originA = [originA retain];
+    [probe start];
+}
+
 // Each mode ends in reportFinish. tests/electron/probes-build.sh reads the names between the two markers.
 static const struct {
     NSString *name;
@@ -327,6 +517,7 @@ static const struct {
     {@"selftest", selftest},
     {@"session", session},
     {@"bridge-world", bridgeWorld},
+    {@"context-bridge", contextBridge},
 // modes end
 };
 

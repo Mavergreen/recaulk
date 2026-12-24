@@ -53,6 +53,13 @@ def refused(value):
             and value["accepted"] == 0 and value["origin_is_b"] is True)
 
 
+def stubs_installed(value):
+    """Installed through the page world, by the frame-aware evaluate or the main-frame one. Whether that was
+    before the page's first script is recorded, not judged; that Electron's exposeInMainWorld is is UNVERIFIED."""
+    return (sorted(value) == ["before_page_scripts", "installed", "via"] and value["installed"] is True
+            and value["via"] in ("inFrame", "mainFrame") and type(value["before_page_scripts"]) is bool)
+
+
 # RULES = {mode: [(check, predicate, needs_control)]}; a mode wkprobe accepts has a key here, and no other
 # (tests/electron/probes-build.sh). The order is the order guest-run.sh runs them in: a mode after session
 # counts only if session passed. Ordered for the guest's Python 2.7, too.
@@ -80,6 +87,25 @@ RULES = collections.OrderedDict([
         ("prototype_tamper_isolated", fields(polluted_seen=False, stringify_intact=True), True),
         # a fact the contextBridge probe relies on; this mode does not send the selector
         ("evaluate_in_frame_present", true, False),
+    ]),
+    # spec: probe.m "context-bridge" -- what each value holds; every negative carries its positive control
+    ("context-bridge", [
+        ("isolated_world_exists", fields(**{"class": True, "worldWithName": True, "replyHandlerInWorld": True,
+                                            "userScriptInWorld": True}), False),
+        ("stubs_installed", stubs_installed, False),
+        ("sync_return", lambda value: type(value) is int and value == 5, False),
+        # spec: Electron docs/api/context-bridge.md -- "all other values are copied and frozen"; Date and
+        #       ArrayBuffer are among the cloneable types; thrown Errors are copied; nested Objects and Arrays
+        #       copy their values. "preload/page": what the preload saw, then what came back to the page.
+        ("copy_semantics", fields(object_copied=True, frozen=True, date="Date/Date", error="Error/Error",
+                                  array_buffer="ArrayBuffer/ArrayBuffer", nested="equal/equal", thrown="Error"),
+         False),
+        ("functions_both_ways", fields(callback_received=True, callback_result_returned=True,
+                                       returned_function_works=True), False),
+        ("promises_both_ways", fields(preload_to_page=True, page_to_preload=True), False),
+        ("no_forge", fields(forged_calls=0, handle_found=False), True),
+        ("no_observe", fields(mutations=0, events=0), True),
+        ("tamper_isolated", fields(sync_return=5, hooks_during_call=0, preload_polluted=False), True),
     ]),
 ])
 

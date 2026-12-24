@@ -86,6 +86,36 @@ def changed(name, **fields):
     return (dict(BRIDGE[name][0], **fields), BRIDGE[name][1])
 
 
+# what mode context-bridge reports when the mechanism holds; (value, control) as in BRIDGE
+CONTEXT = {
+    "isolated_world_exists": (BRIDGE["isolated_world_exists"][0], None),
+    "stubs_installed": ({"installed": True, "via": "inFrame", "before_page_scripts": False}, None),
+    "sync_return": (5, None),
+    # spec: Electron docs/api/context-bridge.md -- values are copied and frozen; Date, ArrayBuffer and Error
+    #       are cloneable types; nested objects and arrays copy their values
+    "copy_semantics": ({"object_copied": True, "frozen": True, "date": "Date/Date", "error": "Error/Error",
+                        "array_buffer": "ArrayBuffer/ArrayBuffer", "nested": "equal/equal", "thrown": "Error"},
+                       None),
+    "functions_both_ways": ({"callback_received": True, "callback_result_returned": True,
+                             "returned_function_works": True}, None),
+    "promises_both_ways": ({"preload_to_page": True, "page_to_preload": True}, None),
+    "no_forge": ({"forged_calls": 0, "handle_found": False}, True),
+    "no_observe": ({"mutations": 0, "events": 0}, True),
+    "tamper_isolated": ({"sync_return": 5, "hooks_during_call": 0, "preload_polluted": False}, True),
+}
+
+
+def context(**changes):
+    checks = {}
+    for name, (value, control) in dict(CONTEXT, **changes).items():
+        checks[name] = {"value": value} if control is None else {"value": value, "control": control}
+    return report("context-bridge", checks)
+
+
+def context_changed(name, **fields):
+    return (dict(CONTEXT[name][0], **fields), CONTEXT[name][1])
+
+
 # the real table, with one mode after session
 LATER_RULES = """
 import sys
@@ -160,13 +190,13 @@ class VerifyTest(unittest.TestCase):
                             "selftest: FAIL alive: value false", "FAIL")
 
     def test_all_pass(self):
-        code, out = self.verify([ALIVE, session(), bridge()], toy=False)
-        self.assertEqual(out, ["selftest: PASS", "session: PASS", "bridge-world: PASS", "lane: PASS",
-                               "server: PASS", "stage0: PASS"])
+        code, out = self.verify([ALIVE, session(), bridge(), context()], toy=False)
+        self.assertEqual(out, ["selftest: PASS", "session: PASS", "bridge-world: PASS", "context-bridge: PASS",
+                               "lane: PASS", "server: PASS", "stage0: PASS"])
         self.assertEqual(code, 0)
 
     def test_session_pass(self):
-        code, out = self.verify([ALIVE, session(), bridge(), report("later", {"ok": {"value": True}})],
+        code, out = self.verify([ALIVE, session(), bridge(), context(), report("later", {"ok": {"value": True}})],
                                 rules=LATER_RULES)
         self.assertIn("session: PASS", out)
         self.assertIn("later: PASS", out)
@@ -263,6 +293,82 @@ class VerifyTest(unittest.TestCase):
         del report_["checks"]["evaluate_in_frame_present"]
         _, out = self.verify([ALIVE, session(), report_], toy=False)
         self.assertIn("bridge-world: INCOMPLETE evaluate_in_frame_present: missing", out)
+
+    def context_verdict(self, **changes):
+        _, out = self.verify([ALIVE, session(), bridge(), context(**changes)], toy=False)
+        return [l for l in out if l.startswith("context-bridge: ")][0]
+
+    def assert_context_fails(self, name, value):
+        self.assertEqual(self.context_verdict(**{name: (value, CONTEXT[name][1])}),
+                         "context-bridge: FAIL %s: value %s" % (name, json.dumps(value)))
+
+    def test_context_pass(self):
+        self.assertEqual(self.context_verdict(), "context-bridge: PASS")
+
+    def test_context_isolated_world_exists(self):
+        for key in CONTEXT["isolated_world_exists"][0]:
+            self.assert_context_fails("isolated_world_exists",
+                                      context_changed("isolated_world_exists", **{key: False})[0])
+
+    def test_context_stubs_installed(self):
+        # before_page_scripts is a fact recorded either way; the stubs must be installed through the page world
+        self.assertEqual(self.context_verdict(stubs_installed=context_changed(
+            "stubs_installed", via="mainFrame", before_page_scripts=True)), "context-bridge: PASS")
+        for fields in ({"installed": False}, {"via": "script element"}, {"before_page_scripts": None}):
+            self.assert_context_fails("stubs_installed", context_changed("stubs_installed", **fields)[0])
+
+    def test_context_sync_return(self):
+        for value in (4, "object", "undefined", 5.5, None, True):
+            self.assert_context_fails("sync_return", value)
+
+    def test_context_copy_semantics(self):
+        for fields in ({"object_copied": False}, {"frozen": False}, {"date": "Date/string"},
+                       {"date": "string/string"}, {"error": "Object/Object"},
+                       {"array_buffer": "Object/ArrayBuffer"}, {"nested": "equal/different"}, {"thrown": "string"}):
+            self.assert_context_fails("copy_semantics", context_changed("copy_semantics", **fields)[0])
+        self.assert_context_fails("copy_semantics", {"object_copied": True})
+
+    def test_context_functions_both_ways(self):
+        for key in CONTEXT["functions_both_ways"][0]:
+            self.assert_context_fails("functions_both_ways",
+                                      context_changed("functions_both_ways", **{key: False})[0])
+
+    def test_context_promises_both_ways(self):
+        for key in CONTEXT["promises_both_ways"][0]:
+            self.assert_context_fails("promises_both_ways",
+                                      context_changed("promises_both_ways", **{key: False})[0])
+
+    def test_context_no_forge(self):
+        for fields in ({"forged_calls": 1}, {"handle_found": True}, {"forged_calls": None}):
+            self.assert_context_fails("no_forge", context_changed("no_forge", **fields)[0])
+
+    def test_context_no_observe(self):
+        for fields in ({"mutations": 1}, {"events": 2}, {"events": None}):
+            self.assert_context_fails("no_observe", context_changed("no_observe", **fields)[0])
+
+    def test_context_tamper_isolated(self):
+        for fields in ({"sync_return": "tampered"}, {"hooks_during_call": 1}, {"preload_polluted": True}):
+            self.assert_context_fails("tamper_isolated", context_changed("tamper_isolated", **fields)[0])
+
+    def test_context_negatives_need_their_controls(self):
+        for name in ("no_forge", "no_observe", "tamper_isolated"):
+            value = CONTEXT[name][0]
+            self.assertEqual(self.context_verdict(**{name: (value, False)}),
+                             "context-bridge: INCOMPLETE %s: positive control did not hold" % name)
+            self.assertEqual(self.context_verdict(**{name: (value, None)}),
+                             "context-bridge: INCOMPLETE %s: no positive control" % name)
+
+    def test_context_each_check_missing_is_incomplete(self):
+        for name in CONTEXT:
+            report_ = context()
+            del report_["checks"][name]
+            _, out = self.verify([ALIVE, session(), bridge(), report_], toy=False)
+            self.assertIn("context-bridge: INCOMPLETE %s: missing" % name, out)
+
+    def test_context_unloaded_page_is_excused_like_bridge_world(self):
+        no_page = {"mode": "context-bridge", "status": "incomplete", "reason": "page did not load"}
+        self.assertEqual(self.unfinished([ALIVE, session(page_loaded=False), no_page]), [])
+        self.assertEqual(self.unfinished([ALIVE, session(), no_page]), ["context-bridge: page did not load"])
 
     def unfinished(self, reports):
         log = "".join("ELECTRON-PROBE %s\n" % json.dumps(r) for r in reports)

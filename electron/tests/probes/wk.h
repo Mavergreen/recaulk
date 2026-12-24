@@ -15,6 +15,7 @@
 - (id)userContentController;
 // WKContentWorld.h
 + (id)worldWithName:(NSString *)name;
++ (id)pageWorld;
 // WKUserScript.h; injectionTime is its WKUserScriptInjectionTime, an NSInteger
 - (instancetype)initWithSource:(NSString *)source injectionTime:(NSInteger)time forMainFrameOnly:(BOOL)mainOnly
                 inContentWorld:(id)world;
@@ -35,6 +36,8 @@
 - (instancetype)initWithFrame:(NSRect)frame configuration:(id)configuration;
 - (id)loadRequest:(NSURLRequest *)request;
 - (void)evaluateJavaScript:(NSString *)script completionHandler:(void (^)(id result, NSError *error))handler;
+- (void)evaluateJavaScript:(NSString *)script inFrame:(id)frame inContentWorld:(id)world
+         completionHandler:(void (^)(id result, NSError *error))handler;
 // WKWebViewPrivate.h
 - (pid_t)_webProcessIdentifier;
 - (void)_close;
