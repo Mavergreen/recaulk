@@ -33,6 +33,24 @@ def true(value):
     return value is True
 
 
+def fields(**expected):
+    """A predicate: the value is an object with exactly these fields, each equal to (and typed as) expected."""
+    def held(value):
+        return sorted(value) == sorted(expected) and all(
+            type(value[name]) is type(want) and value[name] == want for name, want in expected.items())
+    return held
+
+
+def undefined(value):
+    return value == "undefined"
+
+
+def refused(value):
+    """A cross-origin frame's messages arrived, carried its own origin, and none was accepted."""
+    return (sorted(value) == ["accepted", "origin_is_b", "refused"] and value["refused"] >= 1
+            and value["accepted"] == 0 and value["origin_is_b"] is True)
+
+
 # RULES = {mode: [(check, predicate, needs_control)]}; a mode wkprobe accepts has a key here, and no other
 # (tests/electron/probes-build.sh). The order is the order guest-run.sh runs them in: a mode after session
 # counts only if session passed. Ordered for the guest's Python 2.7, too.
@@ -46,6 +64,18 @@ RULES = collections.OrderedDict([
         ("page_loaded", true, False),
         ("renderer", lambda value: WEBCONTENT in (value or ""), False),
         ("restart_needed", lambda value: value is False, False),
+    ]),
+    # spec: probe.m "bridge-world" -- what each value holds; every negative carries its positive control
+    ("bridge-world", [
+        ("isolated_world_exists", fields(**{"class": True, "worldWithName": True, "replyHandlerInWorld": True,
+                                            "userScriptInWorld": True, "evaluateInFrame": True}), False),
+        ("preload_posts", fields(world_is_preload=True, from_origin_a=True, main_frame=True,
+                                 reply_received=True), False),
+        ("page_cannot_post", undefined, True),
+        ("page_cannot_see_preload_globals", undefined, True),
+        ("subframe_not_injected", undefined, True),
+        ("cross_origin_frame_refused", refused, True),
+        ("prototype_tamper_isolated", fields(polluted_seen=False, stringify_intact=True), True),
     ]),
 ])
 

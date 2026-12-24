@@ -131,6 +131,191 @@ static void session(NSURL *originA, NSURL *originB) {
     [probe start];
 }
 
+// Whether the bridge can live in an isolated content world alone: the handler and the preload are registered in
+// the world "preload" and nowhere else; the page (pages/bridge-world/) tampers with its own prototypes, looks
+// for the bridge and the preload's global, and embeds a same-origin and an origin-B frame. A second script in
+// that world, in all frames, posts from each frame whether the preload's global is there; it is what the two
+// subframe checks observe. Every message is answered as it arrives, so no reply is pending at teardown.
+static NSString *const preloadScript =
+    @"window.probePreloadGlobal = 'preload';"
+     "(function () {"
+     "  function say(m) { m.port = location.port; return window.webkit.messageHandlers.bridge.postMessage(m); }"
+     "  say({kind: 'hello'}).then(function (r) { say({kind: 'replied', reply: r}); });"
+     "  window.addEventListener('load', function () {"
+     "    say({kind: 'at_load', global: typeof window.probePreloadGlobal, polluted: ({}).polluted !== undefined,"
+     "         intact: JSON.stringify.probeTampered === undefined && JSON.stringify({a: 1}) === '{\"a\":1}'});"
+     "  });"
+     "})();";
+static NSString *const frameScript =
+    @"window.webkit.messageHandlers.bridge.postMessage("
+     "  {kind: 'frame', port: location.port, global: typeof window.probePreloadGlobal}).catch(function () {});";
+
+static NSNumber *boolean(BOOL value) {
+    return value ? @YES : @NO;
+}
+
+static BOOL sameOrigin(WKSecurityOrigin *from, NSURL *origin) {
+    return [[from protocol] isEqual:[origin scheme]] && [[from host] isEqual:[origin host]] &&
+        [from port] == [[origin port] integerValue];
+}
+
+@interface BridgeWorldProbe : NSObject {
+@public
+    NSURL *originA, *originB;
+    NSWindow *window;
+    id view, controller, world;
+    NSDictionary *atLoad;
+    id mainGlobal, subGlobal;
+    BOOL posted, postedMain, replied, foreignWorld, originNotB, concluding, done;
+    NSInteger refusedB, acceptedB;
+}
+- (void)start;
+- (void)conclude;
+- (void)finish:(id)seen;
+@end
+
+@implementation BridgeWorldProbe
+
+- (void)start {
+    Class worldClass = NSClassFromString(@"WKContentWorld"), viewClass = NSClassFromString(@"WKWebView");
+    Class controllerClass = NSClassFromString(@"WKUserContentController");
+    Class scriptClass = NSClassFromString(@"WKUserScript");
+    BOOL named = [worldClass respondsToSelector:@selector(worldWithName:)];
+    BOOL handles = [controllerClass instancesRespondToSelector:
+        @selector(addScriptMessageHandlerWithReply:contentWorld:name:)];
+    BOOL injects = [scriptClass instancesRespondToSelector:
+        @selector(initWithSource:injectionTime:forMainFrameOnly:inContentWorld:)];
+    // WKWebView.h; this mode does not send it, but the design depends on it
+    BOOL evaluates = [viewClass instancesRespondToSelector:
+        NSSelectorFromString(@"evaluateJavaScript:inFrame:inContentWorld:completionHandler:")];
+    reportCheck(@"isolated_world_exists", @{@"class": boolean(worldClass != Nil), @"worldWithName": boolean(named),
+                                            @"replyHandlerInWorld": boolean(handles),
+                                            @"userScriptInWorld": boolean(injects),
+                                            @"evaluateInFrame": boolean(evaluates)}, nil);
+    // Without these the rest cannot be tried; the checks left out are what fails the mode closed.
+    if (!viewClass || !named || !handles || !injects) reportFinish(@"ok", nil);
+
+    window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 300) styleMask:NSTitledWindowMask
+                                           backing:NSBackingStoreBuffered defer:NO];
+    [window setReleasedWhenClosed:NO];
+    [window makeKeyAndOrderFront:nil];
+    id configuration = [[NSClassFromString(@"WKWebViewConfiguration") new] autorelease];
+    controller = [[configuration userContentController] retain];
+    world = [[worldClass worldWithName:@"preload"] retain];
+    [controller addScriptMessageHandlerWithReply:self contentWorld:world name:@"bridge"];
+    // the preload first, so that the frame script sees what it defined in the main frame
+    for (NSString *source in @[preloadScript, frameScript]) {
+        id script = [[[scriptClass alloc] initWithSource:source injectionTime:0  // at document start
+                                        forMainFrameOnly:source == preloadScript inContentWorld:world] autorelease];
+        [controller addUserScript:script];
+    }
+    view = [[viewClass alloc] initWithFrame:NSMakeRect(0, 0, 400, 300) configuration:configuration];
+    [window setContentView:view];
+    NSString *path = [@"/bridge-world/#b=" stringByAppendingString:[originB absoluteString]];
+    [view loadRequest:[NSURLRequest requestWithURL:[[NSURL URLWithString:path relativeToURL:originA] absoluteURL]]];
+    // For whatever has not arrived by then.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(),
+                   ^{ [self conclude]; });
+}
+
+// WKScriptMessageHandlerWithReply.h
+- (void)userContentController:(id)sender didReceiveScriptMessage:(id)message
+                 replyHandler:(void (^)(id reply, NSString *error))reply {
+    id body = [message body];
+    if (done || ![body isKindOfClass:[NSDictionary class]]) {
+        reply(nil, @"refused");
+        return;
+    }
+    id frame = [message frameInfo];
+    WKSecurityOrigin *from = [frame securityOrigin];
+    // The port the script claims only counts the origin-B frame's posts; frameInfo alone authorizes.
+    BOOL claimsB = [[body objectForKey:@"port"] isEqual:[[originB port] stringValue]];
+    if (!sameOrigin(from, originA)) {
+        if (claimsB) {
+            refusedB++;
+            if (!sameOrigin(from, originB)) originNotB = YES;
+        }
+        fprintf(stderr, "wkprobe: refused message from %s://%s:%ld\n", [[from protocol] UTF8String],
+                [[from host] UTF8String], (long)[from port]);
+        reply(nil, @"refused");
+    } else {
+        if (claimsB) acceptedB++;
+        if (![[message world] isEqual:world]) foreignWorld = YES;
+        NSString *kind = [body objectForKey:@"kind"];
+        BOOL isMain = [frame isMainFrame];
+        if ([kind isEqual:@"hello"]) {
+            posted = YES;
+            if (isMain) postedMain = YES;  // a subframe's hello is subframe_not_injected's to judge
+        } else if ([kind isEqual:@"replied"] && isMain) {
+            replied = [[body objectForKey:@"reply"] isEqual:@"hello-reply"];
+        } else if ([kind isEqual:@"at_load"] && isMain && !atLoad) {
+            atLoad = [body copy];
+        } else if ([kind isEqual:@"frame"]) {
+            id *global = isMain ? &mainGlobal : &subGlobal;
+            if (!*global) *global = [[body objectForKey:@"global"] copy];
+        }
+        reply([kind isEqual:@"hello"] ? @"hello-reply" : @"ok", nil);
+    }
+    // Off WebKit's own call, so the teardown does not run inside it.
+    if (posted && replied && atLoad && mainGlobal && subGlobal && refusedB + acceptedB > 0)
+        dispatch_async(dispatch_get_main_queue(), ^{ [self conclude]; });
+}
+
+// Asks the page world what it sees.
+- (void)conclude {
+    if (concluding) return;
+    concluding = YES;
+    [view evaluateJavaScript:@"window.probeSeen && window.probeSeen()" completionHandler:^(id seen, NSError *error) {
+        [self finish:seen];
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(),
+                   ^{ [self finish:nil]; });
+}
+
+- (void)finish:(id)seen {
+    if (done) return;
+    done = YES;
+    BOOL loaded = [seen isKindOfClass:[NSDictionary class]];
+    if (loaded) {
+        BOOL accepted = posted && !foreignWorld && postedMain && replied;
+        reportCheck(@"preload_posts", @{@"world_is_preload": boolean(posted && !foreignWorld),
+                                        @"from_origin_a": boolean(posted), @"main_frame": boolean(postedMain),
+                                        @"reply_received": boolean(replied)}, nil);
+        reportCheck(@"page_cannot_post", [seen objectForKey:@"bridge"], boolean(accepted));
+        reportCheck(@"page_cannot_see_preload_globals", [seen objectForKey:@"global"],
+                    boolean([[atLoad objectForKey:@"global"] isEqual:@"string"]));
+        // A frame that never posted leaves its check out, so it is missing and not passed.
+        if (subGlobal)
+            reportCheck(@"subframe_not_injected", subGlobal, boolean([mainGlobal isEqual:@"string"]));
+        if (refusedB + acceptedB > 0)
+            reportCheck(@"cross_origin_frame_refused",
+                        @{@"refused": @(refusedB), @"accepted": @(acceptedB),
+                          @"origin_is_b": boolean(refusedB > 0 && !originNotB)}, boolean(accepted));
+        if (atLoad)
+            reportCheck(@"prototype_tamper_isolated",
+                        @{@"polluted_seen": boolean([[atLoad objectForKey:@"polluted"] boolValue]),
+                          @"stringify_intact": boolean([[atLoad objectForKey:@"intact"] boolValue])},
+                        boolean([[seen objectForKey:@"polluted"] boolValue] &&
+                                [[seen objectForKey:@"tampered"] boolValue]));
+    }
+    [controller removeScriptMessageHandlerForName:@"bridge" contentWorld:world];
+    if ([view respondsToSelector:@selector(_close)]) [view _close];
+    [view removeFromSuperview];
+    [window close];
+    [view release];
+    if (loaded) reportFinish(@"ok", nil);
+    reportFinish(@"incomplete", @"page did not load");
+}
+
+@end
+
+static void bridgeWorld(NSURL *originA, NSURL *originB) {
+    BridgeWorldProbe *probe = [BridgeWorldProbe new];  // lives as long as the process
+    probe->originA = [originA retain];
+    probe->originB = [originB retain];
+    [probe start];
+}
+
 // Each mode ends in reportFinish. tests/electron/probes-build.sh reads the names between the two markers.
 static const struct {
     NSString *name;
@@ -139,6 +324,7 @@ static const struct {
 // modes begin
     {@"selftest", selftest},
     {@"session", session},
+    {@"bridge-world", bridgeWorld},
 // modes end
 };
 

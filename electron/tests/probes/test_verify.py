@@ -60,6 +60,31 @@ def session(**changes):
     return report("session", dict((k, {"value": v}) for k, v in values.items()))
 
 
+# what mode bridge-world reports when every mechanism holds; each value is (value, control), control None for none
+BRIDGE = {
+    "isolated_world_exists": ({"class": True, "worldWithName": True, "replyHandlerInWorld": True,
+                               "userScriptInWorld": True, "evaluateInFrame": True}, None),
+    "preload_posts": ({"world_is_preload": True, "from_origin_a": True, "main_frame": True,
+                       "reply_received": True}, None),
+    "page_cannot_post": ("undefined", True),
+    "page_cannot_see_preload_globals": ("undefined", True),
+    "subframe_not_injected": ("undefined", True),
+    "cross_origin_frame_refused": ({"refused": 1, "accepted": 0, "origin_is_b": True}, True),
+    "prototype_tamper_isolated": ({"polluted_seen": False, "stringify_intact": True}, True),
+}
+
+
+def bridge(**changes):
+    checks = {}
+    for name, (value, control) in dict(BRIDGE, **changes).items():
+        checks[name] = {"value": value} if control is None else {"value": value, "control": control}
+    return report("bridge-world", checks)
+
+
+def changed(name, **fields):
+    return (dict(BRIDGE[name][0], **fields), BRIDGE[name][1])
+
+
 # the real table, with one mode after session
 LATER_RULES = """
 import sys
@@ -134,12 +159,14 @@ class VerifyTest(unittest.TestCase):
                             "selftest: FAIL alive: value false", "FAIL")
 
     def test_all_pass(self):
-        code, out = self.verify([ALIVE, session()], toy=False)
-        self.assertEqual(out, ["selftest: PASS", "session: PASS", "lane: PASS", "server: PASS", "stage0: PASS"])
+        code, out = self.verify([ALIVE, session(), bridge()], toy=False)
+        self.assertEqual(out, ["selftest: PASS", "session: PASS", "bridge-world: PASS", "lane: PASS",
+                               "server: PASS", "stage0: PASS"])
         self.assertEqual(code, 0)
 
     def test_session_pass(self):
-        code, out = self.verify([ALIVE, session(), report("later", {"ok": {"value": True}})], rules=LATER_RULES)
+        code, out = self.verify([ALIVE, session(), bridge(), report("later", {"ok": {"value": True}})],
+                                rules=LATER_RULES)
         self.assertIn("session: PASS", out)
         self.assertIn("later: PASS", out)
         self.assertEqual(code, 0)
@@ -173,6 +200,61 @@ class VerifyTest(unittest.TestCase):
             code, out = self.verify([ALIVE, session(webkit_version=webkit)], toy=False)
             self.assertEqual(code, 1)
             self.assertTrue([l for l in out if l.startswith("session: FAIL webkit_version: ")], out)
+
+    def bridge_verdict(self, **changes):
+        _, out = self.verify([ALIVE, session(), bridge(**changes)], toy=False)
+        return [l for l in out if l.startswith("bridge-world: ")][0]
+
+    def assert_bridge_fails(self, name, value):
+        control = BRIDGE[name][1]
+        self.assertEqual(self.bridge_verdict(**{name: (value, control)}),
+                         "bridge-world: FAIL %s: value %s" % (name, json.dumps(value)))
+
+    def test_bridge_pass(self):
+        self.assertEqual(self.bridge_verdict(), "bridge-world: PASS")
+
+    def test_bridge_isolated_world_exists(self):
+        for key in BRIDGE["isolated_world_exists"][0]:
+            self.assert_bridge_fails("isolated_world_exists", changed("isolated_world_exists", **{key: False})[0])
+        self.assert_bridge_fails("isolated_world_exists", {"class": True})
+
+    def test_bridge_missing_world_alone_fails(self):
+        value = changed("isolated_world_exists", **{"class": False})[0]
+        _, out = self.verify([ALIVE, session(), report("bridge-world", {"isolated_world_exists": {"value": value}})],
+                             toy=False)
+        self.assertIn("bridge-world: FAIL isolated_world_exists: value %s" % json.dumps(value), out)
+
+    def test_bridge_preload_posts(self):
+        for key in BRIDGE["preload_posts"][0]:
+            self.assert_bridge_fails("preload_posts", changed("preload_posts", **{key: False})[0])
+
+    def test_bridge_page_cannot_post(self):
+        self.assert_bridge_fails("page_cannot_post", "object")
+
+    def test_bridge_page_cannot_see_preload_globals(self):
+        self.assert_bridge_fails("page_cannot_see_preload_globals", "string")
+
+    def test_bridge_subframe_not_injected(self):
+        self.assert_bridge_fails("subframe_not_injected", "string")
+
+    def test_bridge_cross_origin_frame_refused(self):
+        for fields in ({"refused": 0}, {"accepted": 1}, {"origin_is_b": False}):
+            self.assert_bridge_fails("cross_origin_frame_refused",
+                                     changed("cross_origin_frame_refused", **fields)[0])
+
+    def test_bridge_prototype_tamper_isolated(self):
+        for fields in ({"polluted_seen": True}, {"stringify_intact": False}):
+            self.assert_bridge_fails("prototype_tamper_isolated",
+                                     changed("prototype_tamper_isolated", **fields)[0])
+
+    def test_bridge_negatives_need_their_controls(self):
+        for name, (value, control) in BRIDGE.items():
+            if control is None:
+                continue
+            self.assertEqual(self.bridge_verdict(**{name: (value, False)}),
+                             "bridge-world: INCOMPLETE %s: positive control did not hold" % name)
+            self.assertEqual(self.bridge_verdict(**{name: (value, None)}),
+                             "bridge-world: INCOMPLETE %s: no positive control" % name)
 
     def test_lane_mip_active_noncomparable(self):
         mip = {"installed": True, "disabled": False, "plugins": ["DarkMode.bundle"]}

@@ -15,7 +15,7 @@ sh build/build-electron-probes.sh "$D/out"
 CL="$(sh build/fetch-clang22.sh)"
 P="$D/out/wkprobe"
 for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/pages/selftest/index.html probes/pages/session/index.html \
-         probes/guest-run.sh probes/guest.pf; do
+         probes/pages/bridge-world/index.html probes/pages/bridge-world/frame.html probes/guest-run.sh probes/guest.pf; do
   [ -f "$D/out/$f" ] || bad "the build has no $f"
 done
 
@@ -48,7 +48,9 @@ if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then
   while read -r mode; do
     grep -q "^ELECTRON-PROBE {.*\"mode\":\"$mode\"" "$D/log" || bad "$mode printed no report of its own"
   done < "$D/modes"
-  ! grep -q '"status": *"incomplete"' "$D/log" || bad "a mode did not finish"
+  # spec: electron/tests/probes/probe.m "page did not load" -- a mode may say that of this host's WebKit, and
+  #       verify.py never passes it; any other incomplete mode did not finish
+  ! grep '"status": *"incomplete"' "$D/log" | grep -v '"reason":"page did not load"' || bad "a mode did not finish"
   python3 -B "$D/out/probes/verify.py" "$D/log" > "$D/verdicts" || :
   cat "$D/verdicts"
   grep -qx 'selftest: PASS' "$D/verdicts" || bad "the built probe's selftest does not pass"

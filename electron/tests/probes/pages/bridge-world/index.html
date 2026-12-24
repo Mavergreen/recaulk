@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>bridge-world</title>
+<!-- spec: probe.m "bridge-world" -- everything here runs in the page world -->
+<script>
+Object.prototype.polluted = 1;
+JSON.stringify = function () { return "tampered"; };
+JSON.stringify.probeTampered = true;
+window.probeSeen = function () {
+  var handlers = window.webkit && window.webkit.messageHandlers;
+  return {
+    bridge: typeof (handlers && handlers.bridge),
+    global: typeof window.probePreloadGlobal,
+    polluted: ({}).polluted === 1,
+    tampered: JSON.stringify.probeTampered === true
+  };
+};
+</script>
+<body>
+<iframe src="frame.html"></iframe>
+<script>
+// in the fragment: server.py redirects a directory URL whose query does not end in "/"
+var originB = /^#b=(.*)$/.exec(location.hash);
+if (originB) {
+  var cross = document.createElement("iframe");
+  cross.src = originB[1] + "/bridge-world/frame.html";
+  document.body.appendChild(cross);
+}
+</script>

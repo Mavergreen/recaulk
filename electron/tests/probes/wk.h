@@ -13,18 +13,28 @@
 @interface NSObject (WKProbe)
 // WKWebViewConfiguration.h
 - (id)userContentController;
+// WKContentWorld.h
++ (id)worldWithName:(NSString *)name;
+// WKUserScript.h; injectionTime is its WKUserScriptInjectionTime, an NSInteger
+- (instancetype)initWithSource:(NSString *)source injectionTime:(NSInteger)time forMainFrameOnly:(BOOL)mainOnly
+                inContentWorld:(id)world;
 // WKUserContentController.h
+- (void)addUserScript:(id)script;
+- (void)addScriptMessageHandlerWithReply:(id)handler contentWorld:(id)world name:(NSString *)name;
+- (void)removeScriptMessageHandlerForName:(NSString *)name contentWorld:(id)world;
 - (void)addScriptMessageHandler:(id)handler name:(NSString *)name;
 - (void)removeScriptMessageHandlerForName:(NSString *)name;
 // WKScriptMessage.h
 - (id)body;
 - (id)frameInfo;
+- (id)world;
 // WKFrameInfo.h
 - (BOOL)isMainFrame;
 - (id)securityOrigin;
 // WKWebView.h
 - (instancetype)initWithFrame:(NSRect)frame configuration:(id)configuration;
 - (id)loadRequest:(NSURLRequest *)request;
+- (void)evaluateJavaScript:(NSString *)script completionHandler:(void (^)(id result, NSError *error))handler;
 // WKWebViewPrivate.h
 - (pid_t)_webProcessIdentifier;
 - (void)_close;
