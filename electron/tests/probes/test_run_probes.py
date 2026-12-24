@@ -11,6 +11,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUN = os.path.join(HERE, "run-probes.sh")
+IDS = ("dev.mavergreen.recaulk.probe.a", "dev.mavergreen.recaulk.probe.b")
 
 FAKE = """#!/bin/sh
 mode= a= out= leg= state=
@@ -21,6 +22,13 @@ done
 case "$mode" in
   storage) echo "${0##*/} $leg $a" >> "$LEGS"
         [ -d "$state" ] || exit 8
+        jar="$HOME/Library/Cookies/Cookies.binarycookies"
+        case $leg in
+          write-a) mkdir -p "$HOME/Library/Cookies" "$HOME/Library/WebKit/$A_ID" "$HOME/Library/Caches/$A_ID" "$PROBE_USER_TEMP/$A_ID"
+                   echo recaulk_probe > "$jar" ;;
+          read-b) mkdir -p "$HOME/Library/WebKit/$B_ID" "$HOME/Library/Caches/$B_ID" "$PROBE_USER_TEMP/$B_ID" ;;
+          clean) [ "$FAIL_LEG" = "crash:clean" ] || [ -n "$JAR_KEEPS" ] || [ ! -f "$jar" ] || : > "$jar" ;;
+        esac
         case "$FAIL_LEG" in
           "crash:$leg") kill -SEGV $$ ;;
           "incomplete:$leg") printf '{"mode":"storage","status":"incomplete","reason":"page did not load","checks":{}}' > "$out" ;;
@@ -53,6 +61,8 @@ class RunProbesTest(unittest.TestCase):
         for bundle in self.bundles:
             shutil.copy(self.fake, bundle)
         self.legs = os.path.join(self.dir, "legs")
+        self.home = os.path.join(self.dir, "home")
+        self.usertemp = os.path.join(self.dir, "usertemp")
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -61,7 +71,9 @@ class RunProbesTest(unittest.TestCase):
         env = dict(os.environ, WKPROBE=self.fake, PYTHON=how.get("python", sys.executable),
                    SERVER_PID=os.path.join(self.dir, "server-pid"), PROBE_WATCHDOG="3",
                    TMPDIR=self.dir, PYTHONDONTWRITEBYTECODE="1", WKPROBE_A=self.bundles[0],
-                   WKPROBE_B=self.bundles[1], LEGS=self.legs, FAIL_LEG=how.get("fail", ":"))
+                   WKPROBE_B=self.bundles[1], LEGS=self.legs, FAIL_LEG=how.get("fail", ":"),
+                   HOME=self.home, PROBE_USER_TEMP=self.usertemp, JAR_KEEPS=how.get("jar_keeps", ""),
+                   A_ID=IDS[0], B_ID=IDS[1])
         out = subprocess.check_output(["sh", RUN] + list(modes), env=env, universal_newlines=True,
                                       stderr=subprocess.PIPE)
         lines = out.splitlines()
@@ -81,36 +93,75 @@ class RunProbesTest(unittest.TestCase):
         self.assertEqual(server["hits"], [{"origin": "A", "method": "GET", "path": "/selftest/index.html"}])
         self.assertEqual(sorted(os.listdir(self.dir)), ["fake probe", "probe-a", "probe-b"])
 
-    def ran_legs(self):
-        with open(self.legs) as f:
-            return [line.split() for line in f]
+    def left_behind(self):
+        """Every path under the fake home and user temp directory."""
+        return sorted(os.path.relpath(os.path.join(top, name), self.dir)
+                      for root in (self.home, self.usertemp)
+                      for top, dirs, files in os.walk(root) for name in dirs + files)
 
-    def test_storage_runs_both_bundles_in_turn_and_prints_one_line(self):
+    def plant_neighbours(self):
+        for path in ("home/Library/WebKit/other", "home/Library/Caches/dev.mavergreen.recaulk.probe.c",
+                     "home/Library/Preferences/" + IDS[0], "usertemp/other"):
+            os.makedirs(os.path.join(self.dir, path))
+        return self.left_behind()
+
+    def assert_only_neighbours_and_the_jar_are_left(self, before):
+        jar = "home/Library/Cookies"
+        self.assertEqual([p for p in self.left_behind() if not p.startswith(jar)],
+                         [p for p in before if not p.startswith(jar)])
+
+    def test_storage_runs_both_bundles_in_turn_cleans_and_prints_one_line(self):
+        before = self.plant_neighbours()
         line, _ = self.run_probes("storage")
-        self.assertEqual(line, {"mode": "storage", "status": "ok", "checks": {"reread-a": {"value": 1}}})
+        self.assertEqual(line, {"mode": "storage", "status": "ok", "cleaned": True, "left": [],
+                                "checks": {"reread-a": {"value": 1}}})
         ran = self.ran_legs()
         self.assertEqual([leg[:2] for leg in ran], [["probe-a", "write-a"], ["probe-b", "read-b"],
-                                                    ["probe-a", "reread-a"]])
-        self.assertEqual(len(set(leg[2] for leg in ran)), 1)  # one origin for all three
+                                                    ["probe-a", "reread-a"], ["probe-a", "clean"]])
+        self.assertEqual(len(set(leg[2] for leg in ran)), 1)  # one origin for all
+        self.assert_only_neighbours_and_the_jar_are_left(before)
 
-    def test_storage_stops_at_a_leg_that_did_not_finish(self):
+    def test_storage_cleans_after_a_leg_that_did_not_finish(self):
         for leg, legs in (("write-a", 1), ("read-b", 2), ("reread-a", 3)):
             line, _ = self.run_probes("storage", fail="crash:" + leg)
-            self.assertEqual(line, {"mode": "storage", "status": "incomplete",
+            self.assertEqual(line, {"mode": "storage", "status": "incomplete", "cleaned": True, "left": [],
                                     "reason": "crashed: SEGV (leg %s)" % leg})
-            self.assertEqual(len(self.ran_legs()), legs)
+            self.assertEqual([ran[1] for ran in self.ran_legs()][legs:], ["clean"])
+            self.assertFalse([p for p in self.left_behind() if "recaulk.probe" in p])
             os.remove(self.legs)
         # a leg's own reason stays as it is, which verify.py --unfinished reads
         line, _ = self.run_probes("storage", fail="incomplete:read-b")
-        self.assertEqual(line, {"mode": "storage", "status": "incomplete", "reason": "page did not load", "checks": {}})
-        self.assertEqual(len(self.ran_legs()), 2)
+        self.assertEqual(line, {"mode": "storage", "status": "incomplete", "cleaned": True, "left": [],
+                                "reason": "page did not load", "checks": {}})
+        self.assertEqual([ran[1] for ran in self.ran_legs()], ["write-a", "read-b", "clean"])
+
+    def test_storage_says_what_it_could_not_clean(self):
+        jar = "~/Library/Cookies/Cookies.binarycookies"
+        line, _ = self.run_probes("storage", jar_keeps="1")
+        self.assertEqual((line["status"], line["cleaned"], line["left"]), ("ok", False, [jar]))
+        line, _ = self.run_probes("storage", fail="crash:clean")
+        self.assertEqual((line["status"], line["cleaned"]), ("ok", False))
+        self.assertEqual(line["left"], ["the clean leg did not finish: crashed: SEGV", jar])
+        # the bundles' directories are removed all the same
+        self.assertFalse([p for p in self.left_behind() if "recaulk.probe" in p])
+
+    def test_storage_cleans_when_the_run_is_interrupted(self):
+        with open(self.bundles[1], "w") as f:  # read-b stands still while run-probes.sh is terminated
+            f.write('#!/bin/sh\nmkdir -p "$HOME/Library/WebKit/$B_ID"\nkill -TERM $PPID\nexec sleep 30\n')
+        self.assertRaises(subprocess.CalledProcessError, self.run_probes, "storage")
+        self.assertEqual([ran[1] for ran in self.ran_legs()], ["write-a", "clean"])
+        self.assertFalse([p for p in self.left_behind() if "recaulk.probe" in p])
 
     def test_storage_without_both_bundles_is_incomplete(self):
         os.remove(self.bundles[1])
         line, _ = self.run_probes("storage")
         self.assertEqual(line["status"], "incomplete")
         self.assertIn("no probe bundle", line["reason"])
-        self.assertFalse(os.path.exists(self.legs))
+        self.assertEqual([ran[1] for ran in self.ran_legs()], ["clean"])
+
+    def ran_legs(self):
+        with open(self.legs) as f:
+            return [line.split() for line in f]
 
     def test_a_server_that_died_is_not_alive(self):
         # PYTHON stands for the interpreter that runs server.py, so it can leave the server's pid behind

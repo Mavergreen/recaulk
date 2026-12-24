@@ -7,7 +7,10 @@
 #          reads again -- over one state directory and one pair of origins; its line is the last one's report, or
 #          says which of them did not finish. WKPROBE names the probe binary (default: wkprobe beside this
 #          directory), WKPROBE_A and WKPROBE_B the two bundles' (default: in wkprobe-a.app and wkprobe-b.app
-#          there),
+#          there). Whatever became of those three, a fourth, "clean", then removes from bundle A's default store
+#          what was written to it, and both bundles' directories under ~/Library/WebKit, ~/Library/Caches and
+#          the user's temporary directory (PROBE_USER_TEMP replaces that one) are removed; the line's "cleaned"
+#          and "left" say whether anything stayed,
 #          PYTHON the interpreter for server.py (default: /usr/bin/python), PROBE_WATCHDOG the seconds after
 #          which a probe is killed (default: 45; wkprobe bounds itself at 40).
 set -eu
@@ -21,7 +24,21 @@ WATCHDOG="${PROBE_WATCHDOG:-45}"
 [ -x "$WKPROBE" ] || { echo "run-probes: no probe binary at $WKPROBE" >&2; exit 1; }
 D="$(mktemp -d "${TMPDIR:-/tmp}/run-probes.XXXXXX")"
 server=
-trap '[ -z "$server" ] || kill "$server" 2>/dev/null || :; rm -rf "${D:?}"' EXIT
+probe=
+watchdog=
+unclean=
+# spec: electron/tests/probes/test_run_probes.py -- an interrupted run still cleans up, while the server it needs is up
+finish() {
+  if [ -n "$unclean" ]; then
+    [ -z "$watchdog" ] || kill "$watchdog" 2>/dev/null || :
+    [ -z "$probe" ] || kill -9 "$probe" 2>/dev/null || :
+    clean_storage
+    [ -z "$left" ] || echo "run-probes: storage left: $left" >&2
+  fi
+  [ -z "$server" ] || kill "$server" 2>/dev/null || :
+  rm -rf "${D:?}"
+}
+trap finish EXIT
 trap 'exit 1' HUP INT TERM
 : > "$D/hits"
 "$PYTHON" "$HERE/server.py" "$HERE/pages" "$D/ports" "$D/hits" >&2 &
@@ -70,19 +87,82 @@ run_one() {
 line() {
   printf 'ELECTRON-PROBE %s\n' "$(tr -d '\n' < "$D/report")"
 }
-storage() {
+# spec: electron/tests/probes/probe.m "storage" -- the two bundle ids, whose default stores are on this machine's disk
+probe_ids="dev.mavergreen.recaulk.probe.a dev.mavergreen.recaulk.probe.b"
+if [ -n "${PROBE_USER_TEMP+set}" ]; then
+  user_temp=$PROBE_USER_TEMP
+else
+  user_temp="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)" || user_temp=
+fi
+# spec: electron/tests/probes/test_run_probes.py -- adds PATH, the home directory written "~", to $left, a list of JSON strings
+leave() {
+  case $1 in "$HOME"/*) set -- "~${1#"$HOME"}" ;; esac
+  left="$left${left:+, }\"$1\""
+}
+probe_dirs() {
+  for id in $probe_ids; do
+    printf '%s\n' "$HOME/Library/WebKit/$id" "$HOME/Library/Caches/$id"
+    [ -z "$user_temp" ] || printf '%s\n' "${user_temp%/}/$id"
+  done
+}
+# spec: electron/tests/probes/test_run_probes.py -- removes what the legs wrote to this machine, and leaves in $left what stayed
+clean_storage() {
+  left=
+  : "${HOME:?}"
+  if [ -x "$WKPROBE_A" ]; then
+    mkdir -p "$D/state"
+    if ! run_one "$WKPROBE_A" --mode storage --leg clean --state "$D/state"; then
+      leave "the clean leg did not finish: $why"
+    elif ! grep -q '"status" *: *"ok"' "$D/report"; then
+      leave "the clean leg did not finish: $(sed -n 's/.*"reason" *: *"\([^"]*\)".*/\1/p' "$D/report")"
+    fi
+  fi
+  # spec: electron/tests/probes/test_run_probes.py -- the default store's cookies are in the jar every unsandboxed app shares, never removed
+  jar="$HOME/Library/Cookies/Cookies.binarycookies"
+  n=0
+  while :; do
+    probe_dirs | while read -r dir; do rm -rf "${dir:?}"; done
+    stayed="$(probe_dirs | while read -r dir; do [ ! -e "$dir" ] || printf '%s\n' "$dir"; done)"
+    held=
+    ! grep -q recaulk_probe "$jar" 2>/dev/null || held=1
+    # platform: WebKit's processes outlive the probe's and write after it has gone, so look again a little later
+    n=$((n + 1))
+    [ -n "$stayed$held" ] && [ "$n" -lt 5 ] || break
+    sleep 1
+  done
+  if [ -n "$stayed" ]; then
+    while read -r dir; do leave "$dir"; done <<EOF
+$stayed
+EOF
+  fi
+  [ -z "$held" ] || leave "$jar"
+  unclean=
+}
+# spec: electron/tests/probes/test_run_probes.py -- leaves in $D/line the report of the last leg that ran, or one naming the unfinished one
+storage_legs() {
+  unfinished() {
+    printf '{"mode": "storage", "status": "incomplete", "reason": "%s"}' "$1" > "$D/line"
+  }
   for bundle in "$WKPROBE_A" "$WKPROBE_B"; do
-    [ -x "$bundle" ] || { incomplete storage "no probe bundle at $bundle"; return; }
+    [ -x "$bundle" ] || { unfinished "no probe bundle at $bundle"; return; }
   done
   rm -rf "$D/state"
   mkdir "$D/state"
   for leg in write-a read-b reread-a; do
     case $leg in *-b) binary=$WKPROBE_B ;; *) binary=$WKPROBE_A ;; esac
-    run_one "$binary" --mode storage --leg "$leg" --state "$D/state" || { incomplete storage "$why (leg $leg)"; return; }
+    run_one "$binary" --mode storage --leg "$leg" --state "$D/state" || { unfinished "$why (leg $leg)"; return; }
     # spec: electron/tests/probes/verify.py unfinished -- a leg that reports itself unfinished gives the mode its line, with its own reason
     grep -q '"status" *: *"ok"' "$D/report" || break
   done
-  line
+  cp "$D/report" "$D/line"
+}
+storage() {
+  unclean=1
+  storage_legs
+  clean_storage
+  cleaned=true
+  [ -z "$left" ] || cleaned=false
+  printf 'ELECTRON-PROBE {"cleaned": %s, "left": [%s], %s\n' "$cleaned" "$left" "$(tr -d '\n' < "$D/line" | sed 's/^{//')"
 }
 for mode in "$@"; do
   if [ "$mode" = storage ]; then

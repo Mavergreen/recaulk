@@ -1104,6 +1104,17 @@ static NSArray *holding(NSArray *roots, NSString *nonce) {
     return [found sortedArrayUsingSelector:@selector(compare:)];
 }
 
+// Whether PATHS name a cookie jar, a localStorage file and an IndexedDB file.
+static BOOL allKindsIn(NSArray *paths) {
+    BOOL cookie = NO, local = NO, indexed = NO;
+    for (NSString *path in paths) {
+        cookie |= [path hasSuffix:@".binarycookies"];
+        local |= [path rangeOfString:@"/LocalStorage/"].location != NSNotFound;
+        indexed |= [path rangeOfString:@"/IndexedDB/"].location != NSNotFound;
+    }
+    return cookie && local && indexed;
+}
+
 // Where STORE says it keeps its data.
 static NSDictionary *configuredPaths(id store) {
     NSMutableDictionary *paths = [NSMutableDictionary dictionary];
@@ -1152,7 +1163,8 @@ static id namedStore(NSString *directory) {
 // Partitions, per-app stores and popups, in three processes run-probes.sh starts in turn: "write-a" (bundle A)
 // judges in-memory and named stores, processes and popups and writes bundle A's default store; "read-b" (bundle
 // B) reads its own default store; "reread-a" (bundle A again) reads A's default and named stores after the
-// relaunch, removes what was written and reports for all three. Each hands the next its findings in a plist in
+// relaunch and reports for all three. A fourth, "clean", run whatever became of those, removes what was written to
+// bundle A's default store. Each hands the next its findings in a plist in
 // the state directory. A page is pages/storage/index.html at origin A; a value is this run's nonce, so nothing an
 // earlier run left can pass for it.
 @interface StorageProbe : NSObject {
@@ -1263,10 +1275,22 @@ static id namedStore(NSString *directory) {
         [self writeA];
     else if ([storageLeg isEqual:@"read-b"])
         [self readB];
-    else
+    else if ([storageLeg isEqual:@"reread-a"])
         [self rereadA];
+    else
+        [self clean];
     [window close];
     reportFinish(@"ok", nil);
+}
+
+- (void)clean {
+    id view = [self open:defaultStore() preferences:NO];
+    if (!view) reportFinish(@"incomplete", @"page did not load");
+    NSDictionary *after = ran(view, @"clean", @"");
+    [self settle];
+    for (size_t i = 0; i < 3; i++)
+        if ([after objectForKey:storageItems[i]] != [NSNull null])
+            reportFinish(@"incomplete", @"the default store was not cleaned");
 }
 
 - (void)writeA {
@@ -1347,7 +1371,14 @@ static id namedStore(NSString *directory) {
     }
 
     [self settle];
-    [found setObject:holding([self libraryRoots], nonce) forKey:@"holding"];
+    // spec: electron/tests/probes/verify.py a_was_on_disk -- B's "absent" counts only with all three on disk, so
+    //       look until they are there, for a few seconds more
+    NSArray *onDisk = holding([self libraryRoots], nonce);
+    for (int tries = 0; tries < 8 && !allKindsIn(onDisk); tries++) {
+        spinUntil(1, ^{ return NO; });
+        onDisk = holding([self libraryRoots], nonce);
+    }
+    [found setObject:onDisk forKey:@"holding"];
     [found setObject:holding(@[[self named:@"one"]], nonce) forKey:@"named_holding"];
     [self save:found];
 }
@@ -1372,9 +1403,6 @@ static id namedStore(NSString *directory) {
         allPresent(again, nonce, 3);
     fprintf(stderr, "wkprobe: storage: bundle A's default store after relaunch: %s\n",
             [[seenOf(again, nonce, 3) description] UTF8String]);
-    // the default store outlives this run, so what was written to it is removed
-    if (!ran(view, @"clean", nonce)) fprintf(stderr, "wkprobe: storage: the default store was not cleaned\n");
-
     NSDictionary *relaunched = ran([self open:namedStore([self named:@"one"]) preferences:NO], @"read", nonce);
     BOOL relaunch = allPresent(relaunched, nonce, 3);
     fprintf(stderr, "wkprobe: storage: the named store after relaunch: %s\n",
@@ -1444,7 +1472,7 @@ static const struct {
 
 static int usage(void) {
     fprintf(stderr, "usage: wkprobe --mode NAME --origin-a URL --origin-b URL --out FILE\n"
-                    "       wkprobe --mode storage --leg write-a|read-b|reread-a --state DIR, and the rest\n");
+                    "       wkprobe --mode storage --leg write-a|read-b|reread-a|clean --state DIR, and the rest\n");
     return 2;
 }
 
@@ -1460,7 +1488,7 @@ int main(int argc, const char **argv) {
         storageState = [[args objectForKey:@"--state"] retain];
         BOOL legs = [mode isEqual:@"storage"];
         if (argc != (legs ? 13 : 9) || !mode || !out || !a || !b) return usage();
-        if (legs && (![@[@"write-a", @"read-b", @"reread-a"] containsObject:storageLeg] || !storageState))
+        if (legs && (![@[@"write-a", @"read-b", @"reread-a", @"clean"] containsObject:storageLeg] || !storageState))
             return usage();
         size_t m = 0;
         while (m < sizeof modes / sizeof modes[0] && ![modes[m].name isEqualToString:mode]) m++;

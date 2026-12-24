@@ -191,6 +191,13 @@ STORAGE = {
 }
 
 
+A_DIR = "~/Library/WebKit/dev.mavergreen.recaulk.probe.a/WebsiteData/Default/x/x/"
+# what was on disk, holding the nonce, before bundle B ran
+A_HOLDING = ["~/Library/Cookies/Cookies.binarycookies", A_DIR + "IndexedDB/y/IndexedDB.sqlite3",
+             A_DIR + "LocalStorage/localstorage.sqlite3"]
+STORAGE["default_store_per_app"][0]["paths"] = {"a_holding": A_HOLDING}
+
+
 def storage(**changes):
     checks = {}
     for name, (value, control) in dict(STORAGE, **changes).items():
@@ -601,6 +608,20 @@ class VerifyTest(unittest.TestCase):
             self.assertIn("storage: INCOMPLETE %s: missing" % name, out)
         self.assertEqual(self.storage_verdict(persistent_named_isolated=(ABSENT, None)),
                          "storage: INCOMPLETE persistent_named_isolated: no positive control")
+
+    def test_storage_absent_counts_only_with_all_of_a_on_disk_before_b(self):
+        incomplete = "storage: INCOMPLETE default_store_per_app: bundle A's data was not on disk before B ran"
+        for paths in ({}, {"a_holding": []}, {"a_holding": None},
+                      {"a_holding": A_HOLDING[1:]}, {"a_holding": [A_HOLDING[0], A_HOLDING[2]]},
+                      {"a_holding": A_HOLDING[:2]},
+                      # another bundle's storage is not A's
+                      {"a_holding": [p.replace("probe.a/", "probe.b/") for p in A_HOLDING]}):
+            value = storage_changed("default_store_per_app", paths=paths)
+            self.assertEqual(self.storage_verdict(default_store_per_app=value), incomplete, paths)
+        # what B did see needs no such premise
+        seen = storage_changed("default_store_per_app", paths={}, cookie="present")
+        self.assertTrue(self.storage_verdict(default_store_per_app=seen).startswith(
+            "storage: FAIL default_store_per_app"))
 
     def test_storage_negatives_need_their_controls(self):
         for name in ("memory_partitions_isolated", "default_store_per_app", "popup_configuration"):

@@ -111,6 +111,22 @@ def apart_by_app(value):
             and all(value[k] == "absent" for k in ("cookie", "local_storage", "indexed_db")))
 
 
+def a_was_on_disk(value):
+    """B's "absent" counts only if what it did not see was there to be seen: before B ran, files under ~/Library
+    held bundle A's nonce in a cookie jar, in bundle A's localStorage and in its IndexedDB. The control, A reading
+    its data after B, shows only that it reached disk at some time."""
+    paths = value.get("paths")
+    holding = paths.get("a_holding") if isinstance(paths, dict) else None
+    if not isinstance(holding, list):
+        return False
+    own = [path for path in holding if "/%s/" % PROBE_BUNDLES[0] in path]
+    return (any(path.endswith(".binarycookies") for path in holding)
+            and any("/LocalStorage/" in path for path in own) and any("/IndexedDB/" in path for path in own))
+
+
+apart_by_app.premise = (a_was_on_disk, "bundle A's data was not on disk before B ran")
+
+
 def renderers(value):
     """The WebContent PID of each view; whether stores shared one is recorded, not judged."""
     return (sorted(value) == ["pids", "shared"] and isinstance(value["shared"], bool) and len(value["pids"]) >= 2
@@ -365,6 +381,9 @@ def judge_checks(checks, rules):
                 unavailable.append("%s: unavailable, value %s" % (name, json.dumps(check["value"])))
             elif not held:
                 return "FAIL %s: value %s" % (name, json.dumps(check["value"]))
+            # what the predicate's "held" rests on, where it has such a premise
+            elif hasattr(predicate, "premise") and not predicate.premise[0](check["value"]):
+                incomplete = incomplete or "INCOMPLETE %s: %s" % (name, predicate.premise[1])
     if incomplete:
         return incomplete
     return "PASS (%s)" % "; ".join(unavailable) if unavailable else "PASS"
