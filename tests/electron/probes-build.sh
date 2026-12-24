@@ -48,9 +48,9 @@ if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then
   while read -r mode; do
     grep -q "^ELECTRON-PROBE {.*\"mode\":\"$mode\"" "$D/log" || bad "$mode printed no report of its own"
   done < "$D/modes"
-  # spec: electron/tests/probes/probe.m "page did not load" -- a mode may say that of this host's WebKit, and
-  #       verify.py never passes it; any other incomplete mode did not finish
-  ! grep '"status": *"incomplete"' "$D/log" | grep -v '"reason":"page did not load"' || bad "a mode did not finish"
+  # spec: electron/tests/probes/verify.py unfinished -- "page did not load" is excused only when session in the
+  #       same run loaded no page either
+  python3 -B "$D/out/probes/verify.py" "$D/log" --unfinished || bad "a mode did not finish"
   python3 -B "$D/out/probes/verify.py" "$D/log" > "$D/verdicts" || :
   cat "$D/verdicts"
   grep -qx 'selftest: PASS' "$D/verdicts" || bad "the built probe's selftest does not pass"

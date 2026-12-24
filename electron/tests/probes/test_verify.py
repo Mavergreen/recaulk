@@ -63,7 +63,8 @@ def session(**changes):
 # what mode bridge-world reports when every mechanism holds; each value is (value, control), control None for none
 BRIDGE = {
     "isolated_world_exists": ({"class": True, "worldWithName": True, "replyHandlerInWorld": True,
-                               "userScriptInWorld": True, "evaluateInFrame": True}, None),
+                               "userScriptInWorld": True}, None),
+    "evaluate_in_frame_present": (True, None),
     "preload_posts": ({"world_is_preload": True, "from_origin_a": True, "main_frame": True,
                        "reply_received": True}, None),
     "page_cannot_post": ("undefined", True),
@@ -255,6 +256,36 @@ class VerifyTest(unittest.TestCase):
                              "bridge-world: INCOMPLETE %s: positive control did not hold" % name)
             self.assertEqual(self.bridge_verdict(**{name: (value, None)}),
                              "bridge-world: INCOMPLETE %s: no positive control" % name)
+
+    def test_bridge_evaluate_in_frame_present(self):
+        self.assert_bridge_fails("evaluate_in_frame_present", False)
+        report_ = bridge()
+        del report_["checks"]["evaluate_in_frame_present"]
+        _, out = self.verify([ALIVE, session(), report_], toy=False)
+        self.assertIn("bridge-world: INCOMPLETE evaluate_in_frame_present: missing", out)
+
+    def unfinished(self, reports):
+        log = "".join("ELECTRON-PROBE %s\n" % json.dumps(r) for r in reports)
+        p = subprocess.Popen([sys.executable, "-B", VERIFY, self.write("log", log), "--unfinished"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        out, err = p.communicate()
+        self.assertEqual(err, "")
+        self.assertEqual(p.returncode, 1 if out else 0)
+        return out.splitlines()
+
+    def test_unfinished_tolerates_no_page_only_when_session_loaded_none(self):
+        no_page = {"mode": "bridge-world", "status": "incomplete", "reason": "page did not load"}
+        self.assertEqual(self.unfinished([ALIVE, session(page_loaded=False), no_page, LANE, SERVER]), [])
+        refused_ = ["bridge-world: page did not load"]
+        self.assertEqual(self.unfinished([ALIVE, session(), no_page]), refused_)
+        for other in ([], [{"mode": "session", "status": "incomplete", "reason": "page did not load"}],
+                      [session(page_loaded=False), session(page_loaded=False)]):
+            self.assertIn(refused_[0], self.unfinished([ALIVE, no_page] + other))
+
+    def test_unfinished_refuses_every_other_reason(self):
+        for reason in ("page world did not answer", "timeout", "crashed: SEGV"):
+            stopped = {"mode": "bridge-world", "status": "incomplete", "reason": reason}
+            self.assertEqual(self.unfinished([session(page_loaded=False), stopped]), ["bridge-world: " + reason])
 
     def test_lane_mip_active_noncomparable(self):
         mip = {"installed": True, "disabled": False, "plugins": ["DarkMode.bundle"]}

@@ -166,7 +166,7 @@ static BOOL sameOrigin(WKSecurityOrigin *from, NSURL *origin) {
     id view, controller, world;
     NSDictionary *atLoad;
     id mainGlobal, subGlobal;
-    BOOL posted, postedMain, replied, foreignWorld, originNotB, concluding, done;
+    BOOL heard, posted, postedMain, replied, foreignWorld, originNotB, concluding, done;
     NSInteger refusedB, acceptedB;
 }
 - (void)start;
@@ -185,13 +185,13 @@ static BOOL sameOrigin(WKSecurityOrigin *from, NSURL *origin) {
         @selector(addScriptMessageHandlerWithReply:contentWorld:name:)];
     BOOL injects = [scriptClass instancesRespondToSelector:
         @selector(initWithSource:injectionTime:forMainFrameOnly:inContentWorld:)];
-    // WKWebView.h; this mode does not send it, but the design depends on it
+    // WKWebView.h; this mode does not send it, so it is a check of its own and gates nothing
     BOOL evaluates = [viewClass instancesRespondToSelector:
         NSSelectorFromString(@"evaluateJavaScript:inFrame:inContentWorld:completionHandler:")];
     reportCheck(@"isolated_world_exists", @{@"class": boolean(worldClass != Nil), @"worldWithName": boolean(named),
                                             @"replyHandlerInWorld": boolean(handles),
-                                            @"userScriptInWorld": boolean(injects),
-                                            @"evaluateInFrame": boolean(evaluates)}, nil);
+                                            @"userScriptInWorld": boolean(injects)}, nil);
+    reportCheck(@"evaluate_in_frame_present", boolean(evaluates), nil);
     // Without these the rest cannot be tried; the checks left out are what fails the mode closed.
     if (!viewClass || !named || !handles || !injects) reportFinish(@"ok", nil);
 
@@ -221,6 +221,7 @@ static BOOL sameOrigin(WKSecurityOrigin *from, NSURL *origin) {
 // WKScriptMessageHandlerWithReply.h
 - (void)userContentController:(id)sender didReceiveScriptMessage:(id)message
                  replyHandler:(void (^)(id reply, NSString *error))reply {
+    heard = YES;
     id body = [message body];
     if (done || ![body isKindOfClass:[NSDictionary class]]) {
         reply(nil, @"refused");
@@ -304,7 +305,8 @@ static BOOL sameOrigin(WKSecurityOrigin *from, NSURL *origin) {
     [window close];
     [view release];
     if (loaded) reportFinish(@"ok", nil);
-    reportFinish(@"incomplete", @"page did not load");
+    // verify.py --unfinished may excuse the first reason, never the second: a message shows that a page ran.
+    reportFinish(@"incomplete", heard ? @"page world did not answer" : @"page did not load");
 }
 
 @end

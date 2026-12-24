@@ -2,10 +2,12 @@
 # platform: host-agnostic -- python3, off the guest
 # spec: tests/electron/probes-verify.sh -- turns a run's ELECTRON-PROBE lines into verdicts, failing closed:
 #       a mode or check that did not report, or a negative whose positive control did not hold, never passes
-"""usage: verify.py LOG [--rules RULES]
+"""usage: verify.py LOG [--rules RULES | --unfinished]
 
 LOG is a job log holding one run: the guest's lane line, one line per mode and the server's line. RULES is a Python file whose RULES replaces the table here.
 Prints one verdict per mode and then "stage0: PASS|FAIL|INCOMPLETE"; exit 0 only on PASS.
+--unfinished judges no check: it prints "MODE: REASON" for each mode that did not finish, and exits 1 if any did
+not (tests/electron/probes-build.sh, on a 10.9 host where the verdicts cannot all pass).
 """
 import argparse
 import collections
@@ -68,7 +70,7 @@ RULES = collections.OrderedDict([
     # spec: probe.m "bridge-world" -- what each value holds; every negative carries its positive control
     ("bridge-world", [
         ("isolated_world_exists", fields(**{"class": True, "worldWithName": True, "replyHandlerInWorld": True,
-                                            "userScriptInWorld": True, "evaluateInFrame": True}), False),
+                                            "userScriptInWorld": True}), False),
         ("preload_posts", fields(world_is_preload=True, from_origin_a=True, main_frame=True,
                                  reply_received=True), False),
         ("page_cannot_post", undefined, True),
@@ -76,6 +78,8 @@ RULES = collections.OrderedDict([
         ("subframe_not_injected", undefined, True),
         ("cross_origin_frame_refused", refused, True),
         ("prototype_tamper_isolated", fields(polluted_seen=False, stringify_intact=True), True),
+        # a fact the contextBridge probe relies on; this mode does not send the selector
+        ("evaluate_in_frame_present", true, False),
     ]),
 ])
 
@@ -195,11 +199,35 @@ def judge(found, rules):
     return incomplete or "PASS"
 
 
+def unfinished(reports, bad):
+    """The "MODE: REASON" of each mode that did not finish. "page did not load" is excused only when the same
+    log's session reported page_loaded false: then it is the host's WebKit that loads no page."""
+    session = reports.get("session", [])
+    checks = session[0].get("checks") if len(session) == 1 else None
+    host_loads_none = isinstance(checks, dict) and (checks.get("page_loaded") or {}).get("value") is False
+    stopped = []
+    for mode, found in sorted(reports.items()):
+        for report in found:
+            reason = report.get("reason", "status %s" % report.get("status"))
+            excused = reason == "page did not load" and host_loads_none
+            if mode not in NOT_MODES and report.get("status") != "ok" and not excused:
+                stopped.append("%s: %s" % (mode, reason))
+    if bad:
+        stopped.append("log: %d unreadable ELECTRON-PROBE lines" % bad)
+    return stopped
+
+
 def main():
     parser = argparse.ArgumentParser(description="Verdicts from a run's ELECTRON-PROBE lines.")
     parser.add_argument("log")
     parser.add_argument("--rules")
+    parser.add_argument("--unfinished", action="store_true")
     args = parser.parse_args()
+    if args.unfinished:
+        stopped = unfinished(*read_reports(args.log))
+        for line in stopped:
+            print(line)
+        return 1 if stopped else 0
     table = RULES
     if args.rules:
         scope = {}
