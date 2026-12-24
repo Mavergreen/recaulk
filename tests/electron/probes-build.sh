@@ -1,0 +1,53 @@
+#!/bin/sh
+# platform: host-agnostic -- builds wkprobe with clang22 on any host; also runs its selftest on 10.9
+# spec: build/build-electron-probes.sh -- wkprobe is an x86_64 program for 10.9 that loads only the system's
+#       dylibs, and the modes it accepts are the modes verify.py has rules for
+set -eu
+cd "$(dirname "$0")/../.."
+. build/msc.sh
+fail=0
+bad() { echo "FAIL: $*"; fail=1; }
+D="$(mktemp -d "${TMPDIR:-/tmp}/probes-build.XXXXXX")"
+trap 'rm -rf "${D:?}"' EXIT
+trap 'exit 1' HUP INT TERM
+
+sh build/build-electron-probes.sh "$D/out"
+CL="$(sh build/fetch-clang22.sh)"
+P="$D/out/wkprobe"
+for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/pages/selftest/index.html; do
+  [ -f "$D/out/$f" ] || bad "the build has no $f"
+done
+
+archs="$("$CL/bin/llvm-lipo" -info "$P" | sed -n 's/.*: //p' | xargs)"
+[ "$archs" = x86_64 ] || bad "wkprobe is $archs, not x86_64 only"
+"$CL/bin/llvm-otool" -l "$P" > "$D/load"
+floor="$(awk '$1 == "cmd" { min = ($2 == "LC_VERSION_MIN_MACOSX") } min && $1 == "version" { print $2 }' "$D/load")"
+[ "$floor" = 10.9 ] || bad "wkprobe's LC_VERSION_MIN_MACOSX is '$floor', not 10.9"
+awk '$1 == "cmd" { dylib = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") } dylib && $1 == "name" { print $2 }' "$D/load" > "$D/dylibs"
+foreign="$(grep -v -e '^/usr/lib/' -e '^/System/Library/Frameworks/' "$D/dylibs" || :)"
+[ -z "$foreign" ] || bad "wkprobe loads what 10.9 does not provide: $foreign"
+grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkprobe does not link WebKit"
+grep -q -e '^/System/Library/Frameworks/Cocoa\.framework/' -e '^/System/Library/Frameworks/AppKit\.framework/' "$D/dylibs" ||
+  bad "wkprobe links neither Cocoa nor AppKit"
+
+# spec: electron/tests/probes/probe.m "modes begin" -- the table wkprobe dispatches from is the set it accepts
+sed -n '/^\/\/ modes begin/,/^\/\/ modes end/s/^ *{@"\([^"]*\)".*/\1/p' electron/tests/probes/probe.m | sort > "$D/modes"
+[ -s "$D/modes" ] || bad "probe.m's mode table lists no mode"
+command -v python3 >/dev/null 2>&1 || { echo "FAIL: no python3 to read verify.py's RULES"; exit 1; }
+python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import verify; print("\n".join(sorted(verify.RULES)))' \
+  "$D/out/probes" > "$D/rules"
+cmp -s "$D/modes" "$D/rules" || bad "wkprobe accepts [$(tr '\n' ' ' < "$D/modes")] and verify.py has rules for [$(tr '\n' ' ' < "$D/rules")]"
+
+release="$(uname -r)"
+if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then
+  sh "$D/out/probes/run-probes.sh" $(cat "$D/modes") > "$D/log" || bad "run-probes.sh exited $?"
+  cat "$D/log"
+  python3 -B "$D/out/probes/verify.py" "$D/log" || bad "the built probe's run does not pass"
+  status=0
+  "$P" --mode no-such-mode --origin-a http://127.0.0.1:1 --origin-b http://127.0.0.1:2 --out "$D/none" 2>/dev/null || status=$?
+  [ "$status" = 2 ] && [ ! -e "$D/none" ] || bad "wkprobe accepted a mode its table does not list (exit $status)"
+else
+  echo "probes-build: not 10.9, so wkprobe was built and not run"
+fi
+[ "$fail" = 0 ] && echo 'probes-build OK'
+exit "$fail"

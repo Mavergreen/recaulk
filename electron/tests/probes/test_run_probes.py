@@ -1,0 +1,71 @@
+# platform: host-agnostic
+# spec: run-probes.sh -- every mode gets exactly one ELECTRON-PROBE line, and a probe that hangs, crashes or
+#       writes nothing is reported incomplete; a fake probe stands in for wkprobe (WKPROBE)
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RUN = os.path.join(HERE, "run-probes.sh")
+
+FAKE = """#!/bin/sh
+mode= a= out=
+while [ $# -gt 0 ]; do
+  case "$1" in --mode) mode=$2 ;; --origin-a) a=$2 ;; --out) out=$2 ;; esac
+  shift 2
+done
+case "$mode" in
+  good) "$PYTHON" -c 'import sys
+try:
+    from urllib2 import urlopen
+except ImportError:
+    from urllib.request import urlopen
+urlopen(sys.argv[1] + "/selftest/index.html").read()' "$a" || exit 3
+        printf '{"mode":"good","status":"ok","checks":{}}' > "$out" ;;
+  hang) exec sleep 30 ;;
+  crash) kill -SEGV $$ ;;
+  late-crash) printf '{"mode":"late-crash","status":"ok","checks":{}}' > "$out"; kill -SEGV $$ ;;
+  silent) exit 7 ;;
+esac
+"""
+
+
+class RunProbesTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="test-run-probes.")
+        self.fake = os.path.join(self.dir, "fake probe")
+        with open(self.fake, "w") as f:
+            f.write(FAKE)
+        os.chmod(self.fake, 0o755)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def run_probes(self, *modes):
+        env = dict(os.environ, WKPROBE=self.fake, PYTHON=sys.executable, PROBE_WATCHDOG="3",
+                   TMPDIR=self.dir, PYTHONDONTWRITEBYTECODE="1")
+        out = subprocess.check_output(["sh", RUN] + list(modes), env=env, universal_newlines=True,
+                                      stderr=subprocess.PIPE)
+        lines = out.splitlines()
+        for line in lines:
+            self.assertTrue(line.startswith("ELECTRON-PROBE {"), line)
+        return [json.loads(line[len("ELECTRON-PROBE "):]) for line in lines]
+
+    def test_each_mode_one_line_then_the_server_hits(self):
+        good, hang, crash, late, silent, server = self.run_probes("good", "hang", "crash", "late-crash", "silent")
+        self.assertEqual(good, {"mode": "good", "status": "ok", "checks": {}})
+        self.assertEqual(hang, {"mode": "hang", "status": "incomplete", "reason": "timeout"})
+        self.assertEqual(crash, {"mode": "crash", "status": "incomplete", "reason": "crashed: SEGV"})
+        self.assertEqual(late, {"mode": "late-crash", "status": "incomplete", "reason": "crashed: SEGV"})
+        self.assertEqual(silent, {"mode": "silent", "status": "incomplete", "reason": "no report: exit 7"})
+        self.assertEqual(server["mode"], "server")
+        self.assertEqual(server["hits"], [{"origin": "A", "method": "GET", "path": "/selftest/index.html"}])
+        self.assertEqual([n for n in os.listdir(self.dir) if n != "fake probe"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
