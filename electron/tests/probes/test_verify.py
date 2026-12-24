@@ -120,6 +120,48 @@ def context_changed(name, **fields):
     return (dict(CONTEXT[name][0], **fields), CONTEXT[name][1])
 
 
+# what mode sync-path reports when both candidates hold; (value, control) as in BRIDGE
+SYNC_SHARED = {
+    "available": (True, None),
+    "host_answers_while_busy": ({"answered": True, "host_spun_ms": 201, "page_waited_ms": 204}, None),
+    # arrived: whether the bridge message the answer needs reached the host before the call or while it waited
+    "reentrant": ({"completed": True, "used_async_value": True, "async_replied": True, "arrived": "during"}, None),
+    "token_unreadable": ({"global": False, "dom": False, "cookie": False, "storage": False, "hooks": False,
+                          "performance": False}, True),
+    "stale_token_refused": ({"stale": "refused", "rotated": True}, True),
+    "payload_limit": (8388608, None),
+}
+SYNC = {}
+for _name, _shared in SYNC_SHARED.items():
+    SYNC["scheme_" + _name] = SYNC["prompt_" + _name] = _shared
+SYNC.update({
+    "scheme_blocks": ({"answer": True, "timer_fired_during": False}, None),
+    "prompt_blocks": ({"answer": True, "timer_fired_during": False, "panel_shown": False}, None),
+    "scheme_page_refused": ({"none": "refused", "guessed": "refused", "early_none": "refused",
+                             "early_guessed": "refused", "page_got_answer": False}, True),
+    "prompt_page_refused": ({"none": "refused", "guessed": "refused", "early_none": "refused",
+                             "early_guessed": "refused", "page_got_answer": False, "panel_shown": False}, True),
+    # a URL scheme task carries no WKFrameInfo, so only the token attributes the call
+    "scheme_frames_separate": ({"attributed": "iframe", "frame_info": False, "frame_is_main": None}, None),
+    "prompt_frames_separate": ({"attributed": "iframe", "frame_info": True, "frame_is_main": False}, None),
+})
+
+# a check sync() leaves out
+DROP = object()
+
+
+def sync(**changes):
+    checks = {}
+    for name, (value, control) in dict(SYNC, **changes).items():
+        if value is not DROP:
+            checks[name] = {"value": value} if control is None else {"value": value, "control": control}
+    return report("sync-path", checks)
+
+
+def sync_changed(name, **fields):
+    return (dict(SYNC[name][0], **fields), SYNC[name][1])
+
+
 # the real table, with one mode after session
 LATER_RULES = """
 import sys
@@ -194,13 +236,15 @@ class VerifyTest(unittest.TestCase):
                             "selftest: FAIL alive: value false", "FAIL")
 
     def test_all_pass(self):
-        code, out = self.verify([ALIVE, session(), bridge(), context()], toy=False)
+        code, out = self.verify([ALIVE, session(), bridge(), context(), sync()], toy=False)
         self.assertEqual(out, ["selftest: PASS", "session: PASS", "bridge-world: PASS", "context-bridge: PASS",
-                               "lane: PASS", "server: PASS", "stage0: PASS"])
+                               "sync-path: PASS (scheme: PASS; prompt: PASS)", "lane: PASS", "server: PASS",
+                               "stage0: PASS"])
         self.assertEqual(code, 0)
 
     def test_session_pass(self):
-        code, out = self.verify([ALIVE, session(), bridge(), context(), report("later", {"ok": {"value": True}})],
+        code, out = self.verify([ALIVE, session(), bridge(), context(), sync(),
+                                 report("later", {"ok": {"value": True}})],
                                 rules=LATER_RULES)
         self.assertIn("session: PASS", out)
         self.assertIn("later: PASS", out)
@@ -383,6 +427,125 @@ class VerifyTest(unittest.TestCase):
         no_page = {"mode": "context-bridge", "status": "incomplete", "reason": "page did not load"}
         self.assertEqual(self.unfinished([ALIVE, session(page_loaded=False), no_page]), [])
         self.assertEqual(self.unfinished([ALIVE, session(), no_page]), ["context-bridge: page did not load"])
+
+    def sync_verdict(self, **changes):
+        _, out = self.verify([ALIVE, session(), bridge(), context(), sync(**changes)], toy=False)
+        return [l for l in out if l.startswith("sync-path: ")][0]
+
+    def sync_candidate(self, verdict, candidate):
+        """The verdict the mode's line gives CANDIDATE."""
+        inside = verdict.partition(" (")[2].rstrip(")")
+        return dict(part.split(": ", 1) for part in inside.split("; "))[candidate]
+
+    def assert_sync_fails(self, name, value, control=DROP):
+        """With NAME at VALUE its candidate fails, and the mode still passes on the other one."""
+        control = SYNC[name][1] if control is DROP else control
+        verdict = self.sync_verdict(**{name: (value, control)})
+        candidate = name.split("_")[0]
+        self.assertEqual(self.sync_candidate(verdict, candidate), "FAIL %s: value %s" % (name, json.dumps(value)))
+        self.assertTrue(verdict.startswith("sync-path: PASS ("), verdict)
+
+    def test_sync_pass(self):
+        self.assertEqual(self.sync_verdict(), "sync-path: PASS (scheme: PASS; prompt: PASS)")
+
+    def test_sync_one_candidate_passing_passes_and_both_are_recorded(self):
+        for failing, passing in (("scheme", "prompt"), ("prompt", "scheme")):
+            verdict = self.sync_verdict(**{failing + "_available": (False, None)})
+            self.assertEqual(self.sync_candidate(verdict, failing), "FAIL %s_available: value false" % failing)
+            self.assertEqual(self.sync_candidate(verdict, passing), "PASS")
+            self.assertTrue(verdict.startswith("sync-path: PASS ("), verdict)
+
+    def test_sync_unavailable_candidate_reports_nothing_else(self):
+        # what probe.m reports when 9625 lacks a candidate's API: _available false and none of its other checks
+        changes = dict((name, (DROP, None)) for name in SYNC if name.startswith("scheme_"))
+        changes["scheme_available"] = (False, None)
+        verdict = self.sync_verdict(**changes)
+        self.assertEqual(verdict, "sync-path: PASS (scheme: FAIL scheme_available: value false; prompt: PASS)")
+
+    def test_sync_no_candidate_passing(self):
+        verdict = self.sync_verdict(scheme_blocks=(sync_changed("scheme_blocks", answer=False)[0], None),
+                                    prompt_payload_limit=(1024, None))
+        self.assertTrue(verdict.startswith("sync-path: FAIL ("), verdict)
+        self.assertIn("scheme: FAIL scheme_blocks", verdict)
+        self.assertIn("prompt: FAIL prompt_payload_limit: value 1024", verdict)
+        code, out = self.verify([ALIVE, session(), bridge(), context(),
+                                 sync(scheme_payload_limit=(0, None), prompt_payload_limit=(0, None))], toy=False)
+        self.assertEqual(out[-1], "stage0: FAIL")
+        # one failing and one incomplete is a failure; both incomplete is incomplete
+        verdict = self.sync_verdict(scheme_payload_limit=(0, None), prompt_payload_limit=(DROP, None))
+        self.assertTrue(verdict.startswith("sync-path: FAIL ("), verdict)
+        self.assertIn("prompt: INCOMPLETE prompt_payload_limit: missing", verdict)
+        verdict = self.sync_verdict(scheme_payload_limit=(DROP, None), prompt_payload_limit=(DROP, None))
+        self.assertTrue(verdict.startswith("sync-path: INCOMPLETE ("), verdict)
+
+    def test_sync_each_check_can_fail(self):
+        for candidate in ("scheme", "prompt"):
+            name = lambda check: candidate + "_" + check
+            self.assert_sync_fails(name("available"), False)
+            self.assert_sync_fails(name("blocks"), sync_changed(name("blocks"), answer=False)[0])
+            self.assert_sync_fails(name("blocks"), sync_changed(name("blocks"), timer_fired_during=True)[0])
+            busy = name("host_answers_while_busy")
+            for fields in ({"answered": False}, {"host_spun_ms": 150}, {"page_waited_ms": 3}, {"page_waited_ms": None}):
+                self.assert_sync_fails(busy, sync_changed(busy, **fields)[0])
+            reentrant = name("reentrant")
+            for fields in ({"completed": False}, {"used_async_value": False}, {"async_replied": False},
+                           {"arrived": "never"}):
+                self.assert_sync_fails(reentrant, sync_changed(reentrant, **fields)[0])
+            refused = name("page_refused")
+            for key in ("none", "guessed", "early_none", "early_guessed"):
+                for outcome in ("accepted", "not-arrived"):
+                    self.assert_sync_fails(refused, sync_changed(refused, **{key: outcome})[0])
+            self.assert_sync_fails(refused, sync_changed(refused, page_got_answer=True)[0])
+            unreadable = name("token_unreadable")
+            for key in SYNC[unreadable][0]:
+                self.assert_sync_fails(unreadable, sync_changed(unreadable, **{key: True})[0])
+            stale = name("stale_token_refused")
+            for fields in ({"stale": "accepted"}, {"stale": "not-arrived"}, {"rotated": False}):
+                self.assert_sync_fails(stale, sync_changed(stale, **fields)[0])
+            frames = name("frames_separate")
+            for fields in ({"attributed": "main"}, {"attributed": "none"}):
+                self.assert_sync_fails(frames, sync_changed(frames, **fields)[0])
+            for value in (1024, 0, 65535, None, "65536"):
+                self.assert_sync_fails(name("payload_limit"), value)
+        self.assert_sync_fails("prompt_blocks", sync_changed("prompt_blocks", panel_shown=True)[0])
+        self.assert_sync_fails("prompt_page_refused", sync_changed("prompt_page_refused", panel_shown=True)[0])
+        self.assert_sync_fails("prompt_frames_separate", sync_changed("prompt_frames_separate", frame_is_main=True)[0])
+
+    def test_sync_frame_info_is_recorded_per_candidate(self):
+        # the scheme candidate passes on the token alone, as it has no frame info; the prompt one must have it
+        self.assert_sync_fails("prompt_frames_separate", SYNC["scheme_frames_separate"][0])
+        self.assert_sync_fails("scheme_frames_separate", SYNC["prompt_frames_separate"][0])
+
+    def test_sync_payload_limit_passes_from_64_kib(self):
+        for value in (65536, 1048576):
+            self.assertEqual(self.sync_verdict(scheme_payload_limit=(value, None)),
+                             "sync-path: PASS (scheme: PASS; prompt: PASS)")
+
+    def test_sync_negatives_need_their_controls(self):
+        for candidate in ("scheme", "prompt"):
+            for check in ("page_refused", "token_unreadable", "stale_token_refused"):
+                name = candidate + "_" + check
+                value = SYNC[name][0]
+                for control, why in ((False, "positive control did not hold"), (None, "no positive control")):
+                    verdict = self.sync_verdict(**{name: (value, control)})
+                    self.assertEqual(self.sync_candidate(verdict, candidate), "INCOMPLETE %s: %s" % (name, why))
+
+    def test_sync_each_check_missing_is_incomplete(self):
+        for name in SYNC:
+            verdict = self.sync_verdict(**{name: (DROP, None)})
+            self.assertEqual(self.sync_candidate(verdict, name.split("_")[0]), "INCOMPLETE %s: missing" % name)
+
+    def test_sync_unknown_check_fails(self):
+        for name in ("scheme_extra", "extra", "blocks"):
+            self.assertEqual(self.sync_verdict(**{name: (True, None)}), "sync-path: FAIL %s: unknown check" % name)
+
+    def test_sync_unfinished_is_incomplete(self):
+        stopped = {"mode": "sync-path", "status": "incomplete", "reason": "timeout"}
+        _, out = self.verify([ALIVE, session(), bridge(), context(), stopped], toy=False)
+        self.assertIn("sync-path: INCOMPLETE timeout", out)
+        no_page = {"mode": "sync-path", "status": "incomplete", "reason": "page did not load"}
+        self.assertEqual(self.unfinished([ALIVE, session(page_loaded=False), no_page]), [])
+        self.assertEqual(self.unfinished([ALIVE, session(), no_page]), ["sync-path: page did not load"])
 
     def unfinished(self, reports):
         log = "".join("ELECTRON-PROBE %s\n" % json.dumps(r) for r in reports)

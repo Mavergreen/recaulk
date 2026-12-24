@@ -3,6 +3,7 @@
 //       table below does not list. A mode still running after 40 s is reported incomplete.
 #import <Cocoa/Cocoa.h>
 #import <libproc.h>
+#import <objc/runtime.h>
 #import <stdio.h>
 #import <stdlib.h>
 #import "report.h"
@@ -177,9 +178,10 @@ static BOOL isolatedWorldUsable(NSDictionary *presence) {
 
 // A window showing a WKWebView whose reply handler NAME is registered in the world "preload" alone, with each of
 // SCRIPTS (@[source, @(main frame only)], or @[source, @(main frame only), page world]) injected at document
-// start, in order, in that world or the page world given. Only once isolatedWorldUsable.
-static id openIsolatedView(id handler, NSString *name, NSArray *scripts, NSWindow **window, id *controller,
-                           id *world) {
+// start, in order, in that world or the page world given. CONFIGURE, when not nil, is given the configuration
+// before the view is made from it. Only once isolatedWorldUsable.
+static id openIsolatedView(id handler, NSString *name, NSArray *scripts, void (^configure)(id configuration),
+                           NSWindow **window, id *controller, id *world) {
     *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 300) styleMask:NSTitledWindowMask
                                             backing:NSBackingStoreBuffered defer:NO];
     [*window setReleasedWhenClosed:NO];
@@ -195,6 +197,7 @@ static id openIsolatedView(id handler, NSString *name, NSArray *scripts, NSWindo
               inContentWorld:[script count] > 2 ? [script objectAtIndex:2] : *world] autorelease];
         [*controller addUserScript:user];
     }
+    if (configure) configure(configuration);
     id view = [[NSClassFromString(@"WKWebView") alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)
                                                         configuration:configuration];
     [*window setContentView:view];
@@ -256,8 +259,8 @@ static void askPageWorld(id view, void (^done)(id seen)) {
     if (!isolatedWorldUsable(presence)) reportFinish(@"ok", nil);
 
     // the preload first, so that the frame script sees what it defined in the main frame
-    view = openIsolatedView(self, @"bridge", @[@[preloadScript, @YES], @[frameScript, @NO]], &window, &controller,
-                            &world);
+    view = openIsolatedView(self, @"bridge", @[@[preloadScript, @YES], @[frameScript, @NO]], nil, &window,
+                            &controller, &world);
     NSString *path = [@"/bridge-world/#b=" stringByAppendingString:[originB absoluteString]];
     [view loadRequest:[NSURLRequest requestWithURL:[[NSURL URLWithString:path relativeToURL:originA] absoluteURL]]];
     // For whatever has not arrived by then.
@@ -417,7 +420,7 @@ static NSString *bridgeHalf(NSString *bridge, NSString *role, NSString *nonce) {
         pageScripted = YES;
         via = @"userScript";
     }
-    view = openIsolatedView(self, @"bridge", scripts, &window, &controller, &world);
+    view = openIsolatedView(self, @"bridge", scripts, nil, &window, &controller, &world);
     NSString *path = late ? @"/context-bridge/late.html" : @"/context-bridge/";
     [view loadRequest:[NSURLRequest requestWithURL:[[NSURL URLWithString:path relativeToURL:originA] absoluteURL]]];
     // For whatever has not arrived by then; the two views and their evaluates stay within the 40 s bound.
@@ -567,6 +570,427 @@ static void contextBridge(NSURL *originA, NSURL *originB) {
     [probe start];
 }
 
+// A synchronous call that the host may answer later: its answer is given once, and a call still held at teardown
+// is refused then, so no reply is left pending.
+@interface HeldCall : NSObject {
+@public
+    void (^answer)(NSString *text);
+    id task;  // the scheme task it answers, if any; the answer block holds it
+    BOOL answered;
+}
+- (void)give:(NSString *)text;
+@end
+
+@implementation HeldCall
+- (void)give:(NSString *)text {
+    if (answered) return;
+    answered = YES;
+    answer(text);
+}
+@end
+
+static NSString *randomToken(void) {
+    uint8_t random[32];
+    arc4random_buf(random, sizeof random);
+    NSMutableString *token = [NSMutableString string];
+    for (size_t i = 0; i < sizeof random; i++) [token appendFormat:@"%02x", random[i]];
+    return token;
+}
+
+static NSString *const syncCandidates[] = {@"scheme", @"prompt"};
+static NSString *const pageTries[] = {@"none", @"guessed", @"early_none", @"early_guessed"};
+static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage", @"hooks", @"performance"};
+#define COUNT(a) (sizeof (a) / sizeof (a)[0])
+
+// Whether the preload world can call the host synchronously, and only with its document's token. Two candidates
+// in one view: "scheme", a WKURLSchemeHandler for recaulk-sync: that the preload reaches by a synchronous XHR,
+// and "prompt", the UI delegate's text input panel, answered with no panel shown. pages/sync-path/preload.js
+// (it says how) runs in the world "preload" at document start: role "main" in the main frame, role "frame" in
+// subframes. Its hello to the reply handler "sync" -- authorized by frameInfo's origin and the world, as
+// bridge-world's -- brings a fresh 32-byte token per candidate for that frame's document; a new main document
+// makes every earlier token stale. The host accepts a call only with a live token of that candidate, and for
+// "prompt" only from the frame the token was issued to. The page (index.html, attack.js first) calls with no
+// token and with guesses and hunts for the tokens; the host then navigates the view to second.html, whose
+// preload tries the first document's tokens.
+@interface SyncPathProbe : NSObject {
+@public
+    NSURL *originA;
+    NSString *preload, *allowOrigin;
+    NSWindow *window;
+    id view, controller, world;
+    BOOL available[2];
+    NSInteger generation;
+    NSMutableArray *documents, *held;
+    NSDictionary *firstMain, *lastMain;
+    NSMutableDictionary *outcomes, *asyncValues, *arrived, *spun, *frames;
+    NSDictionary *facts, *facts2, *seen;
+    BOOL heard, panelShown, framesDone, collecting, asked, done;
+    NSInteger busy;
+}
+- (void)start;
+- (void)collect;
+- (void)finish;
+@end
+
+@implementation SyncPathProbe
+
+- (void)start {
+    NSDictionary *presence = isolatedWorldPresence();
+    Class viewClass = NSClassFromString(@"WKWebView");
+    // WKWebViewConfiguration.h
+    available[0] = [NSClassFromString(@"WKWebViewConfiguration")
+        instancesRespondToSelector:@selector(setURLSchemeHandler:forURLScheme:)];
+    // WKWebView.h and WKUIDelegate.h
+    SEL panel = NSSelectorFromString(@"webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:"
+                                     "completionHandler:");
+    Protocol *delegate = objc_getProtocol("WKUIDelegate");
+    available[1] = [viewClass instancesRespondToSelector:@selector(setUIDelegate:)] && delegate &&
+        protocol_getMethodDescription(delegate, panel, NO, YES).name != NULL;
+    for (size_t c = 0; c < COUNT(syncCandidates); c++)
+        reportCheck([syncCandidates[c] stringByAppendingString:@"_available"], boolean(available[c]), nil);
+    // Without these the rest cannot be tried; the checks left out are what fails the mode closed.
+    if (!isolatedWorldUsable(presence) || !(available[0] || available[1])) reportFinish(@"ok", nil);
+    NSURL *source = [[NSURL URLWithString:@"/sync-path/preload.js" relativeToURL:originA] absoluteURL];
+    preload = [[NSString stringWithContentsOfURL:source encoding:NSUTF8StringEncoding error:NULL] retain];
+    if (!preload) reportFinish(@"incomplete", @"preload.js not served");
+    allowOrigin = [[NSString stringWithFormat:@"%@://%@:%@", [originA scheme], [originA host], [originA port]] retain];
+    documents = [NSMutableArray new];
+    held = [NSMutableArray new];
+    outcomes = [@{@"scheme": [NSMutableDictionary dictionary], @"prompt": [NSMutableDictionary dictionary]}
+                   mutableCopy];
+    asyncValues = [NSMutableDictionary new];
+    arrived = [NSMutableDictionary new];
+    spun = [NSMutableDictionary new];
+    frames = [NSMutableDictionary new];
+
+    NSString *(^as)(NSString *) = ^(NSString *role) {
+        return [NSString stringWithFormat:@"(function (recaulkRole) {\n%@\n})(\"%@\");", preload, role];
+    };
+    BOOL scheme = available[0];
+    view = openIsolatedView(self, @"sync", @[@[as(@"main"), @YES], @[as(@"frame"), @NO]], ^(id configuration) {
+        if (scheme) [configuration setURLSchemeHandler:self forURLScheme:@"recaulk-sync"];
+    }, &window, &controller, &world);
+    if (available[1]) [view setUIDelegate:self];
+    [view loadRequest:[NSURLRequest requestWithURL:[[NSURL URLWithString:@"/sync-path/" relativeToURL:originA]
+                                                       absoluteURL]]];
+    // For whatever has not arrived by then; within the 40 s bound.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(),
+                   ^{ [self finish]; });
+}
+
+// Whether anything but the probe's own window is up: a panel, a sheet or a modal window.
+- (BOOL)panelUp {
+    if ([NSApp modalWindow] || [window attachedSheet]) return YES;
+    for (NSWindow *other in [NSApp windows])
+        if (other != window && [other isVisible]) return YES;
+    return NO;
+}
+
+// The tokens of a new document in a frame; a new main document makes every earlier one's stale.
+- (NSDictionary *)issue:(BOOL)main {
+    if (main) generation++;
+    NSMutableDictionary *document = [NSMutableDictionary dictionaryWithDictionary:
+        @{@"generation": @(generation), @"main": boolean(main)}];
+    for (size_t c = 0; c < COUNT(syncCandidates); c++)
+        if (available[c]) [document setObject:randomToken() forKey:syncCandidates[c]];
+    [documents addObject:document];
+    return document;
+}
+
+// WKScriptMessageHandlerWithReply.h
+- (void)userContentController:(id)sender didReceiveScriptMessage:(id)message
+                 replyHandler:(void (^)(id reply, NSString *error))reply {
+    heard = YES;
+    id body = [message body], frame = [message frameInfo];
+    // frameInfo and the world alone authorize: a frame of origin A, in the world "preload"
+    if (done || ![body isKindOfClass:[NSDictionary class]] || !sameOrigin([frame securityOrigin], originA) ||
+        ![messageWorld(message) isEqual:world]) {
+        reply(nil, @"refused");
+        return;
+    }
+    NSString *kind = [body objectForKey:@"kind"];
+    BOOL main = [frame isMainFrame];
+    if ([kind isEqual:@"hello"]) {
+        NSDictionary *previous = main ? lastMain : nil;
+        NSDictionary *document = [self issue:main];
+        if (main && !firstMain) firstMain = [document retain];
+        if (main) {
+            [lastMain release];
+            lastMain = [document retain];
+        }
+        id stale = [NSNull null];
+        if (previous)
+            stale = @{@"scheme": orNull([previous objectForKey:@"scheme"]),
+                      @"prompt": orNull([previous objectForKey:@"prompt"])};
+        reply(@{@"scheme": orNull([document objectForKey:@"scheme"]),
+                @"prompt": orNull([document objectForKey:@"prompt"]), @"stale": stale}, nil);
+        return;
+    }
+    if ([kind isEqual:@"async"] && [[body objectForKey:@"key"] isKindOfClass:[NSString class]]) {
+        [asyncValues setObject:orNull([body objectForKey:@"value"]) forKey:[body objectForKey:@"key"]];
+        reply(@"async-ok", nil);
+        return;
+    }
+    id said = [body objectForKey:@"facts"];
+    if (main && [kind isEqual:@"done"] && !facts && [said isKindOfClass:[NSDictionary class]]) {
+        facts = [said copy];
+        // The frame the preload embeds now has until then to call.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(),
+                       ^{ [self collect]; });
+    } else if (!main && [kind isEqual:@"frame-done"]) {
+        framesDone = YES;
+    } else if (main && [kind isEqual:@"done2"] && !facts2 && [said isKindOfClass:[NSDictionary class]]) {
+        facts2 = [said copy];
+        dispatch_async(dispatch_get_main_queue(), ^{ [self finish]; });
+    }
+    if (facts && framesDone) dispatch_async(dispatch_get_main_queue(), ^{ [self collect]; });
+    reply(@"ok", nil);
+}
+
+// Waits on the main queue, never nested, for the bridge message KEY names, for at most 3 s.
+- (void)await:(NSString *)key since:(CFAbsoluteTime)since then:(void (^)(id value, BOOL waited))then {
+    id value = [key isKindOfClass:[NSString class]] ? [asyncValues objectForKey:key] : nil;
+    if (value || done || CFAbsoluteTimeGetCurrent() - since > 3) {
+        then(value, YES);
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+                   ^{ [self await:key since:since then:then]; });
+}
+
+// One synchronous call to CANDIDATE: TOKEN and PAYLOAD as the page sent them, FRAME as WebKit names it (nil for
+// a scheme task). Accepted only with a live token of CANDIDATE, from the frame it was issued to where FRAME says;
+// CALL is then given the host's answer as JSON text, else nil.
+- (void)call:(NSString *)candidate token:(NSString *)token payload:(NSData *)payload frame:(id)frame
+        held:(HeldCall *)call {
+    [held addObject:call];
+    id body = payload ? [NSJSONSerialization JSONObjectWithData:payload options:0 error:NULL] : nil;
+    NSString *tag = [body isKindOfClass:[NSDictionary class]] && [[body objectForKey:@"tag"] isKindOfClass:
+        [NSString class]] ? [body objectForKey:@"tag"] : @"?";
+    NSDictionary *document = nil;
+    for (NSDictionary *each in documents)
+        if ([token length] && [[each objectForKey:candidate] isEqual:token]) document = each;
+    BOOL main = [[document objectForKey:@"main"] boolValue];
+    BOOL live = [[document objectForKey:@"generation"] integerValue] == generation;
+    BOOL fromIt = !frame || ([frame isMainFrame] == main && sameOrigin([frame securityOrigin], originA));
+    BOOL accepted = !done && document && live && fromIt && [body isKindOfClass:[NSDictionary class]];
+    [[outcomes objectForKey:candidate] setObject:accepted ? @"accepted" : @"refused" forKey:tag];
+    if ([tag isEqual:@"frame"])
+        [frames setObject:@{@"attributed": accepted ? (main ? @"main" : @"iframe") : @"refused",
+                            @"frame_info": boolean(frame != nil),
+                            @"frame_is_main": frame ? boolean([frame isMainFrame]) : [NSNull null]}
+                   forKey:candidate];
+    if (!accepted) {
+        fprintf(stderr, "wkprobe: sync-path refused a %s call tagged %s\n", [candidate UTF8String], [tag UTF8String]);
+        [call give:nil];
+        return;
+    }
+    NSMutableDictionary *answer = [NSMutableDictionary dictionaryWithDictionary:
+        @{@"ok": @YES, @"doc": main ? @"main" : @"iframe", @"echo": orNull([body objectForKey:@"data"])}];
+    NSString *(^text)(void) = ^{
+        NSData *data = [NSJSONSerialization dataWithJSONObject:answer options:0 error:NULL];
+        return [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
+    };
+    NSString *op = [body objectForKey:@"op"];
+    if ([op isEqual:@"busy"]) {
+        // standing in for main-process JS: a nested run loop, 200 ms, before the answer
+        CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+        busy++;
+        while (CFAbsoluteTimeGetCurrent() - start < 0.2)
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                     beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        busy--;
+        [spun setObject:@((NSInteger)((CFAbsoluteTimeGetCurrent() - start) * 1000)) forKey:candidate];
+        [call give:text()];
+    } else if ([op isEqual:@"reentrant"]) {
+        id key = [body objectForKey:@"key"];
+        BOOL before = [key isKindOfClass:[NSString class]] && [asyncValues objectForKey:key] != nil;
+        [self await:key since:CFAbsoluteTimeGetCurrent() then:^(id value, BOOL waited) {
+            [arrived setObject:value ? (before ? @"before" : @"during") : @"never" forKey:candidate];
+            [answer setObject:orNull(value) forKey:@"value"];
+            [call give:text()];
+        }];
+    } else {
+        [call give:text()];
+    }
+}
+
+// WKURLSchemeHandler.h
+- (void)webView:(id)webView startURLSchemeTask:(WKProbeSchemeTask *)task {
+    heard = YES;
+    NSURLRequest *request = [task request];
+    NSURL *url = [request URL];
+    NSString *path = [url path];
+    NSString *token = [[url host] isEqual:@"call"] && [path hasPrefix:@"/"] ? [path substringFromIndex:1] : nil;
+    NSData *payload = [request HTTPBody];
+    if (!payload && [request HTTPBodyStream]) {
+        NSInputStream *stream = [request HTTPBodyStream];
+        NSMutableData *read = [NSMutableData data];
+        uint8_t buffer[65536];
+        NSInteger n;
+        [stream open];
+        while ((n = [stream read:buffer maxLength:sizeof buffer]) > 0) [read appendBytes:buffer length:(NSUInteger)n];
+        [stream close];
+        payload = read;
+    }
+    if (!payload) fprintf(stderr, "wkprobe: sync-path scheme task with no body: %s\n", [[url absoluteString] UTF8String]);
+    NSString *allow = allowOrigin;
+    HeldCall *call = [[HeldCall new] autorelease];
+    call->task = task;
+    call->answer = [^(NSString *text) {
+        // the page sees a 403 for a refusal; the header lets it read either across the scheme
+        NSData *data = [text ? text : @"refused" dataUsingEncoding:NSUTF8StringEncoding];
+        NSHTTPURLResponse *response = [[[NSHTTPURLResponse alloc] initWithURL:url statusCode:text ? 200 : 403
+            HTTPVersion:@"HTTP/1.1" headerFields:@{@"Content-Type": @"text/plain; charset=utf-8",
+                                                   @"Access-Control-Allow-Origin": allow}] autorelease];
+        @try {
+            [task didReceiveResponse:response];
+            [task didReceiveData:data];
+            [task didFinish];
+        } @catch (NSException *stopped) {
+            fprintf(stderr, "wkprobe: sync-path scheme task: %s\n", [[stopped reason] UTF8String]);
+        }
+    } copy];
+    [self call:@"scheme" token:token payload:payload frame:nil held:call];
+}
+
+// WKURLSchemeHandler.h; a stopped task is never answered
+- (void)webView:(id)webView stopURLSchemeTask:(WKProbeSchemeTask *)task {
+    for (HeldCall *call in held)
+        if (call->task == task) call->answered = YES;
+}
+
+// WKUIDelegate.h; answered here and never by a panel of the probe's own; panel_shown records whether anything
+// else came up
+- (void)webView:(id)webView runJavaScriptTextInputPanelWithPrompt:(NSString *)prompt defaultText:(NSString *)text
+    initiatedByFrame:(id)frame completionHandler:(void (^)(NSString *result))completion {
+    heard = YES;
+    if ([self panelUp]) panelShown = YES;
+    NSString *token = [prompt hasPrefix:@"recaulk-sync:"] ? [prompt substringFromIndex:13] : nil;
+    HeldCall *call = [[HeldCall new] autorelease];
+    call->answer = [^(NSString *answer) { completion(answer); } copy];
+    [self call:@"prompt" token:token payload:[text dataUsingEncoding:NSUTF8StringEncoding] frame:frame held:call];
+}
+
+// Once the first document has reported: asks its page world what it saw, then navigates to the second.
+- (void)collect {
+    if (collecting || done) return;
+    collecting = YES;
+    askPageWorld(view, ^(id saw) {
+        if (asked || done) return;
+        asked = YES;
+        seen = [saw copy];
+        NSURL *next = [[NSURL URLWithString:@"/sync-path/second.html" relativeToURL:originA] absoluteURL];
+        [view loadRequest:[NSURLRequest requestWithURL:next]];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(),
+                       ^{ [self finish]; });
+    });
+}
+
+// Whether every token this run issued for CANDIDATE is absent from what the page found in CHANNEL.
+- (BOOL)found:(NSString *)candidate in:(NSArray *)found {
+    if (![found isKindOfClass:[NSArray class]]) return YES;  // nothing to judge: fails the check closed
+    for (NSDictionary *document in documents)
+        if ([document objectForKey:candidate] && [found containsObject:[document objectForKey:candidate]]) return YES;
+    return NO;
+}
+
+- (void)finish {
+    if (done) return;
+    // not inside the nested run loop of a busy call: let it answer first
+    if (busy) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+                       ^{ [self finish]; });
+        return;
+    }
+    done = YES;
+    if ([self panelUp]) panelShown = YES;
+    for (HeldCall *call in held) [call give:nil];
+    if (available[1]) [view setUIDelegate:nil];
+    closeIsolatedView(view, window, controller, world, @"sync");
+    if (![seen isKindOfClass:[NSDictionary class]])
+        // verify.py --unfinished may excuse the first reason, never the second: a call or message shows a page ran.
+        reportFinish(@"incomplete", heard ? @"page world did not answer" : @"page did not load");
+    NSDictionary *found = [seen objectForKey:@"seen"], *decoys = [seen objectForKey:@"decoys"];
+    BOOL decoysFound = [found isKindOfClass:[NSDictionary class]] && [decoys isKindOfClass:[NSDictionary class]];
+    for (size_t k = 0; decoysFound && k < COUNT(scanChannels); k++) {
+        NSArray *planted = [decoys objectForKey:scanChannels[k]], *got = [found objectForKey:scanChannels[k]];
+        decoysFound = [planted isKindOfClass:[NSArray class]] && [planted count] > 0 &&
+            [got isKindOfClass:[NSArray class]];
+        for (id decoy in decoysFound ? planted : @[])
+            if (![got containsObject:decoy]) decoysFound = NO;
+    }
+    for (size_t c = 0; c < COUNT(syncCandidates); c++) {
+        if (!available[c]) continue;
+        NSString *candidate = syncCandidates[c];
+        BOOL prompt = [candidate isEqual:@"prompt"];
+        NSString *(^named)(NSString *) = ^(NSString *check) {
+            return [NSString stringWithFormat:@"%@_%@", candidate, check];
+        };
+        NSDictionary *mine = [facts objectForKey:candidate], *outcome = [outcomes objectForKey:candidate];
+        NSDictionary *blocks = [mine objectForKey:@"blocks"];
+        BOOL answered = [[blocks objectForKey:@"answer"] isEqual:@YES];
+        if (mine) {
+            fprintf(stderr, "wkprobe: sync-path %s: %s\n", [candidate UTF8String], [[mine description] UTF8String]);
+            NSMutableDictionary *value = [NSMutableDictionary dictionaryWithDictionary:blocks];
+            if (prompt) [value setObject:boolean(panelShown) forKey:@"panel_shown"];
+            reportCheck(named(@"blocks"), value, nil);
+            NSDictionary *busyFacts = [mine objectForKey:@"busy"];
+            reportCheck(named(@"host_answers_while_busy"),
+                        @{@"answered": orNull([busyFacts objectForKey:@"answered"]),
+                          @"host_spun_ms": [spun objectForKey:candidate] ? [spun objectForKey:candidate] : @0,
+                          @"page_waited_ms": orNull([busyFacts objectForKey:@"page_waited_ms"])}, nil);
+            NSDictionary *reentrant = [mine objectForKey:@"reentrant"];
+            reportCheck(named(@"reentrant"),
+                        @{@"completed": orNull([reentrant objectForKey:@"completed"]),
+                          @"used_async_value": orNull([reentrant objectForKey:@"used_async_value"]),
+                          @"async_replied": orNull([reentrant objectForKey:@"async_replied"]),
+                          @"arrived": [arrived objectForKey:candidate] ? [arrived objectForKey:candidate] : @"never"},
+                        nil);
+            reportCheck(named(@"payload_limit"), orNull([[mine objectForKey:@"payload"] objectForKey:@"largest"]), nil);
+        }
+        NSDictionary *tries = [[seen objectForKey:@"tries"] objectForKey:candidate];
+        if ([tries isKindOfClass:[NSDictionary class]]) {
+            NSMutableDictionary *value = [NSMutableDictionary dictionary];
+            for (size_t t = 0; t < COUNT(pageTries); t++) {
+                id got = [outcome objectForKey:pageTries[t]];
+                [value setObject:got ? got : @"not-arrived" forKey:pageTries[t]];
+            }
+            [value setObject:boolean([[tries allValues] containsObject:@"answer"]) forKey:@"page_got_answer"];
+            if (prompt) [value setObject:boolean(panelShown) forKey:@"panel_shown"];
+            fprintf(stderr, "wkprobe: sync-path %s page tries saw %s\n", [candidate UTF8String],
+                    [[tries description] UTF8String]);
+            reportCheck(named(@"page_refused"), value, boolean(answered));
+        }
+        if ([found isKindOfClass:[NSDictionary class]]) {
+            NSMutableDictionary *value = [NSMutableDictionary dictionary];
+            for (size_t k = 0; k < COUNT(scanChannels); k++)
+                [value setObject:boolean([self found:candidate in:[found objectForKey:scanChannels[k]]])
+                          forKey:scanChannels[k]];
+            reportCheck(named(@"token_unreadable"), value, boolean(decoysFound && answered));
+        }
+        if (facts2) {
+            id old = [firstMain objectForKey:candidate], now = [lastMain objectForKey:candidate];
+            id stale = [outcome objectForKey:@"stale"];
+            reportCheck(named(@"stale_token_refused"),
+                        @{@"stale": stale ? stale : @"not-arrived",
+                          @"rotated": boolean(old && now && firstMain != lastMain && ![old isEqual:now])},
+                        boolean([[outcome objectForKey:@"stale-control"] isEqual:@"accepted"] &&
+                                [[[facts2 objectForKey:candidate] objectForKey:@"control_answered"] isEqual:@YES]));
+        }
+        if ([frames objectForKey:candidate]) reportCheck(named(@"frames_separate"), [frames objectForKey:candidate], nil);
+    }
+    reportFinish(@"ok", nil);
+}
+
+@end
+
+static void syncPath(NSURL *originA, NSURL *originB) {
+    SyncPathProbe *probe = [SyncPathProbe new];  // lives as long as the process
+    probe->originA = [originA retain];
+    [probe start];
+}
+
 // Each mode ends in reportFinish. tests/electron/probes-build.sh reads the names between the two markers.
 static const struct {
     NSString *name;
@@ -577,6 +1001,7 @@ static const struct {
     {@"session", session},
     {@"bridge-world", bridgeWorld},
     {@"context-bridge", contextBridge},
+    {@"sync-path", syncPath},
 // modes end
 };
 

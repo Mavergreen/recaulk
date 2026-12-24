@@ -66,7 +66,58 @@ def five(value):
     return type(value) is int and value == 5
 
 
-# RULES = {mode: [(check, predicate, needs_control)]}; a mode wkprobe accepts has a key here, and no other
+def busy_answered(value):
+    """The host answered after spinning its run loop 200 ms, and the page waited for it."""
+    return (sorted(value) == ["answered", "host_spun_ms", "page_waited_ms"] and value["answered"] is True
+            and all(type(value[k]) is int and value[k] >= 200 for k in ("host_spun_ms", "page_waited_ms")))
+
+
+def reentrant(value):
+    """The answer carried what a bridge message, answered first, brought; where it arrived is recorded."""
+    return (sorted(value) == ["arrived", "async_replied", "completed", "used_async_value"]
+            and value["completed"] is True and value["used_async_value"] is True and value["async_replied"] is True
+            and value["arrived"] in ("before", "during"))
+
+
+def at_least_64_kib(value):
+    """The largest payload of 1 KiB, 64 KiB, 1 MiB and 8 MiB that round-trips; 64 KiB is enough for stage 0."""
+    return type(value) is int and value >= 65536
+
+
+class Candidates(object):
+    """A mode with candidate mechanisms: it passes when one candidate passes every one of its checks, each named
+    CANDIDATE_CHECK, and its verdict records every candidate's."""
+    def __init__(self, *candidates):
+        self.candidates = collections.OrderedDict(candidates)
+
+    def names(self):
+        return [name for rules in self.candidates.values() for name, _, _ in rules]
+
+
+def sync_candidate(name, blocks, page_refused, frames):
+    """The checks Task 5 names for one sync-path candidate; the three negatives carry their positive controls."""
+    return (name, [
+        (name + "_available", true, False),
+        (name + "_blocks", blocks, False),
+        (name + "_host_answers_while_busy", busy_answered, False),
+        (name + "_reentrant", reentrant, False),
+        # control: the same call with the token, which _blocks makes
+        (name + "_page_refused", page_refused, True),
+        # control: the page's own scan and hooks find decoys it planted in each place
+        (name + "_token_unreadable", fields(**{"global": False, "dom": False, "cookie": False, "storage": False,
+                                               "hooks": False, "performance": False}), True),
+        # control: the new document's own token is accepted
+        (name + "_stale_token_refused", fields(stale="refused", rotated=True), True),
+        (name + "_frames_separate", frames, False),
+        (name + "_payload_limit", at_least_64_kib, False),
+    ])
+
+
+REFUSED_TRIES = dict(none="refused", guessed="refused", early_none="refused", early_guessed="refused",
+                     page_got_answer=False)
+
+
+# RULES = {mode: [(check, predicate, needs_control)] or Candidates}; a mode wkprobe accepts has a key here, and no other
 # (tests/electron/probes-build.sh). The order is the order guest-run.sh runs them in: a mode after session
 # counts only if session passed. Ordered for the guest's Python 2.7, too.
 RULES = collections.OrderedDict([
@@ -117,6 +168,16 @@ RULES = collections.OrderedDict([
         ("no_observe", fields(mutations=0, events=0), True),
         ("tamper_isolated", fields(sync_return=5, hooks_during_call=0, preload_polluted=False), True),
     ]),
+    # spec: probe.m "sync-path" -- what each value holds. A URL scheme task carries no WKFrameInfo, so the scheme
+    #       candidate records frame_info false and is attributed by its token alone; the prompt one must agree
+    #       with the frame WebKit names.
+    ("sync-path", Candidates(
+        sync_candidate("scheme", fields(answer=True, timer_fired_during=False), fields(**REFUSED_TRIES),
+                       fields(attributed="iframe", frame_info=False, frame_is_main=None)),
+        sync_candidate("prompt", fields(answer=True, timer_fired_during=False, panel_shown=False),
+                       fields(panel_shown=False, **REFUSED_TRIES),
+                       fields(attributed="iframe", frame_info=True, frame_is_main=False)),
+    )),
 ])
 
 # lines that are records about the run, not a probe mode's report
@@ -212,10 +273,22 @@ def judge(found, rules):
     checks = report.get("checks")
     if not isinstance(checks, dict):
         return "INCOMPLETE no checks"
-    known = [name for name, _, _ in rules]
+    # a RULES file that imports this module has its own Candidates class, so not isinstance
+    candidates = getattr(rules, "candidates", None)
+    known = rules.names() if candidates else [name for name, _, _ in rules]
     for name in checks:
         if name not in known:
             return "FAIL %s: unknown check" % name
+    if not candidates:
+        return judge_checks(checks, rules)
+    each = [(candidate, judge_checks(checks, table)) for candidate, table in candidates.items()]
+    kinds = [verdict.split()[0] for _, verdict in each]
+    kind = "PASS" if "PASS" in kinds else "FAIL" if "FAIL" in kinds else "INCOMPLETE"
+    return "%s (%s)" % (kind, "; ".join("%s: %s" % pair for pair in each))
+
+
+def judge_checks(checks, rules):
+    """The verdict of RULES on CHECKS, whose names are all known."""
     incomplete = None
     for name, predicate, needs_control in rules:
         check = checks.get(name)

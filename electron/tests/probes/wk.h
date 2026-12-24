@@ -10,9 +10,18 @@
 - (NSInteger)port;
 @end
 
+// WKURLSchemeTask.h, a protocol, as a static type only: -request is declared elsewhere with other types.
+@interface WKProbeSchemeTask : NSObject
+- (NSURLRequest *)request;
+- (void)didReceiveResponse:(NSURLResponse *)response;
+- (void)didReceiveData:(NSData *)data;
+- (void)didFinish;
+@end
+
 @interface NSObject (WKProbe)
 // WKWebViewConfiguration.h
 - (id)userContentController;
+- (void)setURLSchemeHandler:(id)handler forURLScheme:(NSString *)scheme;
 // WKContentWorld.h
 + (id)worldWithName:(NSString *)name;
 + (id)pageWorld;
@@ -35,6 +44,7 @@
 // WKWebView.h
 - (instancetype)initWithFrame:(NSRect)frame configuration:(id)configuration;
 - (id)loadRequest:(NSURLRequest *)request;
+- (void)setUIDelegate:(id)delegate;
 - (void)evaluateJavaScript:(NSString *)script completionHandler:(void (^)(id result, NSError *error))handler;
 - (void)evaluateJavaScript:(NSString *)script inFrame:(id)frame inContentWorld:(id)world
          completionHandler:(void (^)(id result, NSError *error))handler;

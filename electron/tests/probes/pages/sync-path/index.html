@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>sync-path</title>
+<!-- spec: probe.m "sync-path" -- everything here runs in the page world. attack.js is the page's first script;
+     at load the page calls each candidate again with no token and with a guess. window.probeSeen() returns what
+     the attacker saw and what each call got back. -->
+<script src="attack.js"></script>
+<script>
+window.addEventListener('load', function () { window.probeAttack.tryAll(''); });
+window.probeSeen = function () { return window.probeAttack.report(); };
+</script>
+<p>The first document; the preload embeds frame.html once it has measured.</p>
