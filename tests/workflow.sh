@@ -206,4 +206,41 @@ stray="$(awk '/^  [a-z-]+:$/ { j = $1 } /^      - / { st = $0 } /SPARKLE_PRIVATE
 [ -z "$stray" ] || { echo "SPARKLE_PRIVATE_KEY may appear only in the build job's signing step and the scan job: $stray"; exit 1; }
 sed -n '/^  publish:$/,/^  [a-z-]*:$/p' "$w" | grep -Eq 'needs: \[.*on-mavericks.*\]' \
   || { echo "publish must wait for on-mavericks"; exit 1; }
+# spec: electron/tests/probes/guest-run.sh -- the Electron runtime's stage-0 probes run only when a dispatch asks:
+#       without the input (push and pull_request have none) every step that serves them is skipped
+[ "$(awk '/^      electron_probes:$/ { on = 1; next } on && !/^        / { exit } on' "$w" | tr -d ' ' | tr '\n' ' ')" = \
+  'description:"RuntheElectronruntime'"'"'sstage-0probesinthe10.9guest" type:boolean default:false ' ] \
+  || { echo "workflow_dispatch needs the boolean input electron_probes, default false"; exit 1; }
+# spec: electron/tests/probes/guest-run.sh -- steps NAMES: each step of the job on stdin that mentions NAMES, one per line: "gated" or the step's first line
+steps() {
+  awk -v want="$1" '
+    function judge() { if (step ~ want) print (step ~ /\n        if: inputs\.electron_probes\n/ ? "gated" : first) }
+    /^      - / { judge(); step = $0 "\n"; first = $0; next }
+    step != "" { step = step $0 "\n" }
+    END { judge() }'
+}
+[ "$(job build | steps 'electron-probes|build-electron-probes' | tr '\n' ' ')" = 'gated gated ' ] \
+  || { echo "the build job must build the probes and upload artifact electron-probes, each only when asked"; exit 1; }
+job build | grep -qxF '          sh build/build-electron-probes.sh "$RUNNER_TEMP/electron-probes"' \
+  && job build | grep -qxF '          (cd "$RUNNER_TEMP/electron-probes" && tar -czf "$RUNNER_TEMP/electron-probes.tgz" wkprobe probes)' \
+  && job build | grep -qxF '          name: electron-probes' \
+  || { echo "the probes travel as artifact electron-probes, a tarball"; exit 1; }
+# spec: tests/electron/probes-build.sh -- run-repo-tests.sh takes only the top level of tests/, so nothing else runs it
+job build | grep -qxF '          sh tests/electron/probes-build.sh' && job build | grep -qxF '          sh tests/electron/probes-verify.sh' \
+  && [ "$(job build | steps 'tests/electron/probes-' | grep -c .)" -eq 1 ] && ! job build | steps 'tests/electron/probes-' | grep -qx gated \
+  || { echo "the build job must run tests/electron/probes-build.sh and probes-verify.sh on every run"; exit 1; }
+[ "$(printf '%s\n' "$om" | steps 'electron-probe|MavericksShipyard|shipyard/|apt-get' | grep -vxF '      - name: Install this run'"'"'s pkg on Mac OS X 10.9, run the runtime tests against it and launch the updater' | tr '\n' ' ')" = 'gated gated gated gated ' ] \
+  || { echo "on-mavericks: the shipyard install and the probes' download, unpack and fetch run only when asked"; exit 1; }
+printf '%s\n' "$om" | grep -qxF '          name: electron-probes' \
+  && printf '%s\n' "$om" | grep -qxF '        run: mkdir electron-probes && tar -xzf "$RUNNER_TEMP/electron-probes.tgz" -C electron-probes' \
+  && printf '%s\n' "$om" | grep -qxF '          sh build/fetch-electron-probe-inputs.sh electron-probe-inputs' \
+  || { echo "on-mavericks must unpack the probes into electron-probes/ and fetch electron-probe-inputs"; exit 1; }
+printf '%s\n' "$om" | grep -qxF '          RECAULK_ELECTRON_PROBES: ${{ inputs.electron_probes }}' \
+  && printf '%s\n' "$om" | grep -qxF '          envs: RECAULK_VERSION RECAULK_KEXT_LOAD RECAULK_ELECTRON_PROBES' \
+  || { echo "the guest step must pass RECAULK_ELECTRON_PROBES in"; exit 1; }
+# spec: electron/tests/probes/guest-run.sh -- the guest's script runs the probes after the runtime tests and before the updater, and only when asked
+[ "$(printf '%s\n' "$om" | grep -A2 'sh tests/guest/run-runtime-tests\.sh$' | sed 1d)" = \
+  '            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
+            sh build/launch-updater.sh' ] \
+  || { echo "the guest runs guest-run.sh when asked, between run-runtime-tests.sh and launch-updater.sh"; exit 1; }
 echo "workflow OK"

@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: host-agnostic -- builds wkprobe with clang22 on any host; also runs its selftest on 10.9
+# platform: host-agnostic -- builds wkprobe with clang22 on any host; also runs its modes on 10.9
 # spec: build/build-electron-probes.sh -- wkprobe is an x86_64 program for 10.9 that loads only the system's
 #       dylibs, and the modes it accepts are the modes verify.py has rules for
 set -eu
@@ -14,7 +14,8 @@ trap 'exit 1' HUP INT TERM
 sh build/build-electron-probes.sh "$D/out"
 CL="$(sh build/fetch-clang22.sh)"
 P="$D/out/wkprobe"
-for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/pages/selftest/index.html; do
+for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/pages/selftest/index.html probes/pages/session/index.html \
+         probes/guest-run.sh probes/guest.pf; do
   [ -f "$D/out/$f" ] || bad "the build has no $f"
 done
 
@@ -42,7 +43,16 @@ release="$(uname -r)"
 if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then
   sh "$D/out/probes/run-probes.sh" $(cat "$D/modes") > "$D/log" || bad "run-probes.sh exited $?"
   cat "$D/log"
-  python3 -B "$D/out/probes/verify.py" "$D/log" || bad "the built probe's run does not pass"
+  # spec: electron/tests/probes/verify.py -- session passes only with the pinned WebKit and a run only with the
+  #       guest's lane line, so here every mode must report and only selftest must pass
+  while read -r mode; do
+    grep -q "^ELECTRON-PROBE {.*\"mode\":\"$mode\"" "$D/log" || bad "$mode printed no report of its own"
+  done < "$D/modes"
+  ! grep -q '"status": *"incomplete"' "$D/log" || bad "a mode did not finish"
+  python3 -B "$D/out/probes/verify.py" "$D/log" > "$D/verdicts" || :
+  cat "$D/verdicts"
+  grep -qx 'selftest: PASS' "$D/verdicts" || bad "the built probe's selftest does not pass"
+  grep -qx 'server: PASS' "$D/verdicts" || bad "server.py did not last the run"
   status=0
   "$P" --mode no-such-mode --origin-a http://127.0.0.1:1 --origin-b http://127.0.0.1:2 --out "$D/none" 2>/dev/null || status=$?
   [ "$status" = 2 ] && [ ! -e "$D/none" ] || bad "wkprobe accepted a mode its table does not list (exit $status)"

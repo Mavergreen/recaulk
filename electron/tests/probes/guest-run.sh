@@ -1,0 +1,126 @@
+#!/bin/sh
+# platform: macOS-only -- the disposable 10.9.5 CI guest: it installs system frameworks, swaps the default
+#           keychain and filters the network; POSIX sh and /usr/bin/python 2.7, with no developer tools
+# spec: verify.py -- runs the Electron runtime's stage-0 probes in the lane they are judged in
+#   usage: guest-run.sh INPUTS [MODE...]
+#          INPUTS holds Aqua.WebKit.dmg (build/fetch-electron-probe-inputs.sh). Installs its frameworks, makes
+#          a temporary default keychain, filters the network to loopback and SSH (guest.pf), runs each MODE
+#          (default: every mode verify.py has rules for, in its order) in the Aqua session, prints a
+#          ELECTRON-PROBE lane line, and puts the keychain and the packet filter back. It always exits 0: the
+#          verdict is verify.py's, on the job's log. GUEST_AQUA, GUEST_MARKER, MIP_DIR and PYTHON replace the
+#          guest's paths (test_guest_run.py).
+set -u
+say() { echo "electron guest-run: $*"; }
+HERE="$(cd "$(dirname "$0")" && pwd)"
+[ $# -ge 1 ] && INPUTS="$(cd "$1" 2>/dev/null && pwd)" || { say "usage: guest-run.sh INPUTS [MODE...]"; exit 0; }
+shift
+AQUA="${GUEST_AQUA:-/usr/local/bin/guest-macosx-aqua}"
+MARKER="${GUEST_MARKER:-/usr/local/sbin/guest-macosx-shutdown}"
+MIP="${MIP_DIR:-/usr/share/mip}"
+PYTHON="${PYTHON:-/usr/bin/python}"
+# only a mavericks-vm guest has the marker, and nothing below is safe on a machine someone keeps
+[ -x "$MARKER" ] || { say "no $MARKER: not a disposable mavericks-vm guest, so nothing was changed"; exit 0; }
+[ $# -gt 0 ] || set -- $(PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -c \
+  'import sys; sys.path.insert(0, sys.argv[1]); import verify; print(" ".join(verify.RULES))' "$HERE")
+[ $# -gt 0 ] || { say "no modes to run"; exit 0; }
+D="$(mktemp -d "${TMPDIR:-/tmp}/guest-run.XXXXXX")" || { say "mktemp failed"; exit 0; }
+
+mounted=
+keychain=
+old_keychain=
+filtered=
+pf_was=
+pf_token=
+restore() {
+  if [ -n "$keychain" ]; then
+    [ -z "$old_keychain" ] || "$AQUA" security default-keychain -s "$old_keychain" || say "could not restore the default keychain $old_keychain"
+    "$AQUA" security delete-keychain "$keychain" || say "could not delete $keychain"
+  fi
+  if [ -n "$filtered" ]; then
+    sudo -n pfctl -f /etc/pf.conf || say "could not reload /etc/pf.conf"
+    [ -z "$pf_token" ] || sudo -n pfctl -X "$pf_token" || say "could not release the pfctl -E token"
+    # -X leaves PF enabled when something else holds a reference; it was off before, so turn it off
+    [ "$pf_was" != Disabled ] || sudo -n pfctl -d 2>/dev/null || :
+  fi
+  [ -z "$mounted" ] || hdiutil detach -quiet "$mounted" || say "could not detach $mounted"
+  rm -rf "${D:?}"
+  exit 0
+}
+trap restore EXIT
+trap 'exit 0' HUP INT TERM
+
+# The frameworks only, as Drydock's runner-check/prepare.sh (bcf7d20): choices 2 to 4 are deselected.
+restart=0
+mkdir "$D/dmg"
+if hdiutil attach -nobrowse -quiet -readonly -mountpoint "$D/dmg" "$INPUTS/Aqua.WebKit.dmg"; then
+  mounted="$D/dmg"
+  {
+    echo '<plist version="1.0"><array>'
+    for choice in 2 3 4; do
+      echo "<dict><key>choiceIdentifier</key><string>installer_choice_$choice</string><key>choiceAttribute</key><string>selected</string><key>attributeSetting</key><integer>0</integer></dict>"
+    done
+    echo '</array></plist>'
+  } > "$D/choices.plist"
+  sudo -n installer -pkg "$D/dmg/Install Aqua WebKit.pkg" -target / -applyChoiceChangesXML "$D/choices.plist" \
+    > "$D/installer" 2>&1 || say "the Aqua WebKit install failed"
+  cat "$D/installer"
+  ! grep -qi 'requires restarting' "$D/installer" || restart=1
+else
+  say "could not attach $INPUTS/Aqua.WebKit.dmg"
+fi
+
+# A default keychain of the run's own, in the Aqua session, whose securityd is the one the probes reach.
+old_keychain="$("$AQUA" security default-keychain | sed -n 's/^ *"\(.*\)" *$/\1/p')"
+kc="$D/electron-probes.keychain"
+pw="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+if "$AQUA" security create-keychain -p "$pw" "$kc"; then
+  keychain="$kc"
+  "$AQUA" security set-keychain-settings "$kc" && "$AQUA" security unlock-keychain -p "$pw" "$kc" &&
+    "$AQUA" security default-keychain -s "$kc" || { say "could not make $kc the default"; kc=; }
+else
+  say "could not create $kc"
+  kc=
+fi
+
+snapshot() {
+  sudo -n pfctl -si > "$D/$1.si" 2>/dev/null || :
+  sudo -n pfctl -vvs rules > "$D/$1.rules" 2>/dev/null || :
+}
+pf_was="$(sudo -n pfctl -si 2>/dev/null | sed -n 's/^Status: \([A-Za-z]*\).*/\1/p')"
+filtered=1
+sudo -n pfctl -f "$HERE/guest.pf" || say "could not load guest.pf"
+sudo -n pfctl -E > "$D/pfctl" 2>&1 || say "could not enable PF"
+cat "$D/pfctl"
+pf_token="$(sed -n 's/^Token *: *\([0-9][0-9]*\).*/\1/p' "$D/pfctl")"
+
+snapshot pf_before
+"$AQUA" env ELECTRON_RESTART_PRINTED="$restart" sh "$HERE/run-probes.sh" "$@" || say "run-probes.sh exited $?"
+snapshot pf_after
+
+"$PYTHON" - "$D" "$MIP" "$kc" <<'PY' || say "could not write the lane line"
+import json
+import os
+import sys
+
+directory, mip, keychain = sys.argv[1:4]
+
+
+def lines(name):
+    try:
+        with open(os.path.join(directory, name)) as dump:
+            return dump.read().splitlines()
+    except IOError:
+        return []
+
+
+def pf(when):
+    return {"enabled": any(line.startswith("Status: Enabled") for line in lines(when + ".si")),
+            "rules": lines(when + ".rules")}
+
+
+bundles = os.path.join(mip, "Bundles")
+lane = {"mode": "lane", "pf_before": pf("pf_before"), "pf_after": pf("pf_after"), "keychain": keychain or None,
+        "mip": {"installed": os.path.isdir(mip), "disabled": os.path.exists(os.path.join(mip, "disabled")),
+                "plugins": sorted(os.listdir(bundles)) if os.path.isdir(bundles) else []}}
+sys.stdout.write("ELECTRON-PROBE %s\n" % json.dumps(lane, sort_keys=True))
+PY

@@ -19,5 +19,5 @@ rm -rf "$OUT/probes"
 mkdir -p "$OUT/probes"
 "$CC" $CFLAGS -fblocks -fno-objc-arc -O1 -Wall -Wextra -Werror -Wno-unused-parameter \
   "$S/probe.m" "$S/report.m" -framework Cocoa -framework WebKit -o "$OUT/wkprobe"
-cp "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$OUT/probes/"
+cp "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$S/guest-run.sh" "$S/guest.pf" "$OUT/probes/"
 cp -R "$S/pages" "$OUT/probes/pages"

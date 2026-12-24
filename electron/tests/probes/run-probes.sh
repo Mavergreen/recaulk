@@ -2,7 +2,7 @@
 # platform: host-agnostic -- runs in the 10.9 guest; wkprobe itself runs only on a Mac
 #   usage: run-probes.sh MODE...
 #          Starts server.py, runs each MODE in its own wkprobe process and prints one "ELECTRON-PROBE <json>"
-#          line for it, then one with the server's hits. A probe that writes no report, or does not exit 0, is
+#          line for it, then one with the server's hits and whether it was still alive. A probe that writes no report, or does not exit 0, is
 #          reported incomplete. WKPROBE names the probe binary (default: wkprobe beside this directory),
 #          PYTHON the interpreter for server.py (default: /usr/bin/python), PROBE_WATCHDOG the seconds after
 #          which a probe is killed (default: 45; wkprobe bounds itself at 40).
@@ -56,4 +56,9 @@ for mode in "$@"; do
     incomplete "$mode" "no report: exit $status"
   fi
 done
-printf 'ELECTRON-PROBE {"mode": "server", "hits": [%s]}\n' "$(tr '\n' ',' < "$D/hits" | sed 's/,$//')"
+# platform: kill -0 also succeeds on a child that exited and was not yet reaped, whose state is Z
+alive=false
+if kill -0 "$server" 2>/dev/null; then
+  case "$(ps -o stat= -p "$server" 2>/dev/null)" in ''|*Z*) ;; *) alive=true ;; esac
+fi
+printf 'ELECTRON-PROBE {"mode": "server", "alive": %s, "hits": [%s]}\n' "$alive" "$(tr '\n' ',' < "$D/hits" | sed 's/,$//')"

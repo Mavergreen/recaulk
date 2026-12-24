@@ -1,0 +1,125 @@
+# platform: host-agnostic
+# spec: guest-run.sh -- it never fails the job, puts the keychain and the packet filter back even when a probe
+#       fails, records the lane, and changes nothing outside a disposable guest; stubs stand for every command
+#       that would touch a system
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# every stub logs "name args" to $LOG, then does what the guest's command would say
+STUBS = {
+    "sudo": '[ "$1" != -n ] || shift\nexec "$@"',
+    "hdiutil": "exit ${HDIUTIL_STATUS:-0}",
+    "installer": 'echo "installer: The install was successful."; echo "installer: The install requires restarting now."',
+    "security": '[ "$*" != default-keychain ] || echo \'    "/Users/vagrant/Library/Keychains/login.keychain"\'',
+    "pfctl": '''case "$*" in
+  -si) echo "Status: $(cat "$STATE" 2>/dev/null || echo Disabled) for 0 days" ;;
+  "-vvs rules") echo "@0 block drop all"; echo "  [ Evaluations: 1 ]" ;;
+  -E*) echo Enabled > "$STATE"; echo "Token : 4242" >&2 ;;
+  -d|"-X 4242") echo Disabled > "$STATE" ;;
+esac''',
+    "guest-macosx-aqua": 'exec "$@"',
+}
+
+RUN_PROBES = """#!/bin/sh
+echo "run-probes $* restart=${ELECTRON_RESTART_PRINTED:-}" >> "$LOG"
+echo 'ELECTRON-PROBE {"mode": "server", "alive": true, "hits": []}'
+exit ${PROBES_STATUS:-0}
+"""
+
+
+class GuestRunTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="test-guest-run.")
+        self.log = os.path.join(self.dir, "log")
+        self.probes = os.path.join(self.dir, "probes")
+        os.mkdir(self.probes)
+        for name in ("guest-run.sh", "guest.pf", "verify.py"):
+            shutil.copy(os.path.join(HERE, name), self.probes)
+        self.write(os.path.join(self.probes, "run-probes.sh"), RUN_PROBES)
+        bin = os.path.join(self.dir, "bin")
+        os.mkdir(bin)
+        for name, body in STUBS.items():
+            self.write(os.path.join(bin, name), '#!/bin/sh\necho "%s $*" >> "$LOG"\n%s\n' % (name, body))
+        os.makedirs(os.path.join(self.dir, "mip", "Bundles", "DarkMode.bundle"))
+        os.mkdir(os.path.join(self.dir, "inputs"))
+        os.mkdir(os.path.join(self.dir, "tmp"))
+        self.marker = os.path.join(self.dir, "marker")
+        self.write(self.marker, "#!/bin/sh\n")
+        self.env = dict(os.environ, LOG=self.log, STATE=os.path.join(self.dir, "pf-state"),
+                        PATH=bin + os.pathsep + os.environ["PATH"], TMPDIR=os.path.join(self.dir, "tmp"),
+                        GUEST_AQUA=os.path.join(bin, "guest-macosx-aqua"), GUEST_MARKER=self.marker,
+                        MIP_DIR=os.path.join(self.dir, "mip"), PYTHON=sys.executable)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def write(self, path, text):
+        with open(path, "w") as f:
+            f.write(text)
+        os.chmod(path, 0o755)
+
+    def run_guest(self, *args, **env):
+        p = subprocess.Popen(["sh", os.path.join(self.probes, "guest-run.sh")] + list(args), cwd=self.dir,
+                             env=dict(self.env, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             universal_newlines=True)
+        out, err = p.communicate()
+        self.assertEqual(p.returncode, 0, out + err)
+        log = []
+        if os.path.exists(self.log):
+            with open(self.log) as f:
+                log = f.read().splitlines()
+        lanes = [json.loads(l[len("ELECTRON-PROBE "):]) for l in out.splitlines()
+                 if l.startswith('ELECTRON-PROBE {') and '"lane"' in l]
+        return out, log, lanes
+
+    def index(self, log, start):
+        found = [i for i, line in enumerate(log) if line.startswith(start)]
+        self.assertTrue(found, "no %r in %r" % (start, log))
+        return found[0]
+
+    def test_installs_filters_runs_and_restores(self):
+        out, log, lanes = self.run_guest("inputs")
+        install = self.index(log, "installer -pkg ")
+        self.assertIn("-applyChoiceChangesXML", log[install])
+        run = self.index(log, "run-probes selftest session restart=1")
+        self.assertLess(install, run)
+        load = self.index(log, "pfctl -f " + os.path.join(self.probes, "guest.pf"))
+        self.assertLess(load, self.index(log, "pfctl -E"))
+        self.assertLess(self.index(log, "pfctl -E"), run)
+        self.assertLess(self.index(log, "security default-keychain -s "), run)
+        restored = self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain")
+        self.assertLess(run, restored)
+        self.assertLess(restored, self.index(log, "security delete-keychain "))
+        self.assertLess(run, self.index(log, "pfctl -f /etc/pf.conf"))
+        self.assertLess(run, self.index(log, "pfctl -X 4242"))
+        lane, = lanes
+        self.assertEqual(lane["pf_before"], {"enabled": True, "rules": ["@0 block drop all",
+                                                                       "  [ Evaluations: 1 ]"]})
+        self.assertEqual(lane["pf_after"], lane["pf_before"])
+        self.assertEqual(lane["mip"], {"installed": True, "disabled": False, "plugins": ["DarkMode.bundle"]})
+        self.assertTrue(lane["keychain"].endswith(".keychain"), lane)
+        self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
+
+    def test_failures_still_restore_and_never_fail_the_job(self):
+        _, log, lanes = self.run_guest("inputs", "session", PROBES_STATUS="3", HDIUTIL_STATUS="1")
+        self.index(log, "run-probes session restart=0")
+        self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain")
+        self.index(log, "pfctl -X 4242")
+        self.assertFalse([l for l in log if l.startswith("installer ")])
+        self.assertEqual(len(lanes), 1)
+
+    def test_changes_nothing_outside_a_disposable_guest(self):
+        out, log, lanes = self.run_guest("inputs", GUEST_MARKER=os.path.join(self.dir, "absent"))
+        self.assertEqual((log, lanes), ([], []))
+        self.assertIn("not a disposable", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

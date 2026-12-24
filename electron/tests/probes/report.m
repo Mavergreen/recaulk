@@ -24,7 +24,7 @@ void reportCheck(NSString *name, id value, id control) {
 }
 
 // The WebKit mapped into this process, which is not necessarily the one installed where the link names it.
-static NSDictionary *loadedWebKit(void) {
+NSDictionary *loadedWebKit(void) {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         NSString *image = [NSString stringWithUTF8String:_dyld_get_image_name(i)];
         if (![image hasSuffix:@"/WebKit.framework/Versions/A/WebKit"]) continue;

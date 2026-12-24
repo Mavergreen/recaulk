@@ -6,6 +6,10 @@ void reportBegin(NSString *mode, NSString *outPath);
 // control, when the check has a positive control, is what the legitimate path showed; nil when it has none.
 void reportCheck(NSString *name, id value, id control);
 
+// The WebKit image mapped into this process: {"version": CFBundleVersion, "path": image path}, each NSNull
+// when unknown.
+NSDictionary *loadedWebKit(void);
+
 // Writes the report and ends the process: status 0 once it is written. status is "ok" or "incomplete"; reason
 // is nil for "ok". Safe from any thread: the first caller's report is the one written.
 void reportFinish(NSString *status, NSString *reason) __attribute__((noreturn));

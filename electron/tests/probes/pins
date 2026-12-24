@@ -1,0 +1,7 @@
+# spec: build/fetch-electron-probe-inputs.sh -- what the Electron runtime's stage-0 probes install in the 10.9
+#       guest, sourced by sh
+AQUA_WEBKIT_URL=https://github.com/Wowfunhappy/WebKit/releases/download/9625.2.8.11.9.1/Aqua.WebKit.dmg
+AQUA_WEBKIT_SHA256=543fc85690db01229260ecdf1d76dba3a6571e824986e4148d1fe616e90b5b71
+# the Mavergreen/nodejs-24 release the upstream suites' baseline was measured with, and its bin/node
+NODE24_TAG=24.24.0-mavericks.6
+NODE24_NODE_SHA256=cdf808c7c310be2acabbd7936bc37d44666f6dcb570f079f48d5bdfd24fa106d

@@ -26,6 +26,47 @@ def report(mode, checks, status="ok", reason=None):
 
 
 ALIVE = report("selftest", {"alive": {"value": True}})
+# `pfctl -vvs rules` in the 10.9 guest under guest.pf, as Drydock's run 9 logged it
+PF_RULES = [
+    "@0 block drop all",
+    "  [ Evaluations: 101       Packets: 89        Bytes: 13344       States: 0     ]",
+    "@1 pass in quick inet proto tcp from any to any port = 22 no state",
+    "  [ Evaluations: 101       Packets: 6         Bytes: 240         States: 0     ]",
+    "@2 pass out quick inet proto tcp from any port = 22 to any flags A/SA no state",
+    "  [ Evaluations: 88        Packets: 7         Bytes: 892         States: 0     ]",
+]
+
+
+def lane(**changes):
+    r = {"mode": "lane", "pf_before": {"enabled": True, "rules": PF_RULES},
+         "pf_after": {"enabled": True, "rules": PF_RULES},
+         "mip": {"installed": False, "disabled": False, "plugins": []}, "keychain": "/tmp/k.keychain"}
+    r.update(changes)
+    return dict((k, v) for k, v in r.items() if v is not None)
+
+
+LANE = lane()
+SERVER = {"mode": "server", "alive": True, "hits": []}
+WEBKIT = {"version": "9625.2.8.11.9.1", "path": "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit"}
+
+
+def session(**changes):
+    values = {"aqua": "Aqua", "appkit_visible": True, "webkit_version": WEBKIT, "wkwebview_class": True,
+              "page_loaded": True, "restart_needed": False,
+              "renderer": "/S/L/F/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/"
+                          "Contents/MacOS/com.apple.WebKit.WebContent"}
+    values.update(changes)
+    return report("session", dict((k, {"value": v}) for k, v in values.items()))
+
+
+# the real table, with one mode after session
+LATER_RULES = """
+import sys
+sys.path.insert(0, %r)
+import verify
+RULES = dict(verify.RULES)
+RULES["later"] = [("ok", lambda v: v is True, False)]
+""" % os.path.dirname(VERIFY)
 REFUSED = report("session", {"unreachable": {"value": False, "control": True}})
 
 
@@ -42,20 +83,23 @@ class VerifyTest(unittest.TestCase):
             f.write(text)
         return path
 
-    def verify(self, reports, toy=True):
+    def verify(self, reports, toy=True, rules=None, around=True):
         # as `gh run view --log` prints a job: a prefix before each line, and other lines around them
+        if around:  # a whole run also has its lane and server lines
+            given = [r.get("mode") for r in reports]
+            reports = list(reports) + [r for r in (LANE, SERVER) if r["mode"] not in given]
         log = "job\tstep\t2026-12-24T00:00:00Z noise\n" + "".join(
             "job\tstep\t2026-12-24T00:00:00Z ELECTRON-PROBE %s\n" % json.dumps(r) for r in reports)
         cmd = [sys.executable, "-B", VERIFY, self.write("log", log)]
-        if toy:
-            cmd += ["--rules", self.write("rules.py", TOY_RULES)]
+        if toy or rules:
+            cmd += ["--rules", self.write("rules.py", rules or TOY_RULES)]
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         out, err = p.communicate()
         self.assertEqual(err, "")
         return p.returncode, out.splitlines()
 
-    def assert_verdict(self, reports, line, final):
-        code, out = self.verify(reports)
+    def assert_verdict(self, reports, line, final, **how):
+        code, out = self.verify(reports, **how)
         self.assertIn(line, out)
         self.assertEqual(out[-1], "stage0: " + final)
         self.assertEqual(code, 1)
@@ -89,9 +133,80 @@ class VerifyTest(unittest.TestCase):
                             "selftest: FAIL alive: value false", "FAIL")
 
     def test_all_pass(self):
-        code, out = self.verify([ALIVE, {"mode": "server", "hits": []}], toy=False)
-        self.assertEqual(out, ["selftest: PASS", "stage0: PASS"])
+        code, out = self.verify([ALIVE, session()], toy=False)
+        self.assertEqual(out, ["selftest: PASS", "session: PASS", "lane: PASS", "server: PASS", "stage0: PASS"])
         self.assertEqual(code, 0)
+
+    def test_session_pass(self):
+        code, out = self.verify([ALIVE, session(), report("later", {"ok": {"value": True}})], rules=LATER_RULES)
+        self.assertIn("session: PASS", out)
+        self.assertIn("later: PASS", out)
+        self.assertEqual(code, 0)
+
+    def test_session_stock_webkit_stops_run(self):
+        stock = dict(WEBKIT, version="9537.78.2")
+        for later in ([report("later", {"ok": {"value": True}})], []):
+            reports = [ALIVE, session(webkit_version=stock)] + later
+            self.assert_verdict(reports, "later: INCOMPLETE session failed", "FAIL", rules=LATER_RULES)
+            _, out = self.verify(reports, rules=LATER_RULES)
+            self.assertIn("selftest: PASS", out)
+            self.assertIn("session: FAIL webkit_version: value %s" % json.dumps(stock), out)
+
+    def test_session_missing_stops_run(self):
+        self.assert_verdict([ALIVE, report("later", {"ok": {"value": True}})],
+                            "later: INCOMPLETE session failed", "INCOMPLETE", rules=LATER_RULES)
+
+    def test_session_each_check_can_fail(self):
+        for name, value in (("aqua", "Background"), ("appkit_visible", False), ("wkwebview_class", False),
+                            ("webkit_version", dict(WEBKIT, path="/tmp/WebKit.framework/Versions/A/WebKit")),
+                            ("page_loaded", False), ("renderer", None), ("restart_needed", True)):
+            code, out = self.verify([ALIVE, session(**{name: value})], toy=False)
+            self.assertIn("session: FAIL %s: value %s" % (name, json.dumps(value)), out)
+            self.assertEqual(code, 1)
+
+    def test_lane_mip_active_noncomparable(self):
+        mip = {"installed": True, "disabled": False, "plugins": ["DarkMode.bundle"]}
+        self.assert_verdict([ALIVE, lane(mip=mip)],
+                            "lane: INCOMPLETE MIP active, so the run is not comparable: DarkMode.bundle",
+                            "INCOMPLETE")
+        code, out = self.verify([ALIVE, session(), lane(mip=dict(mip, disabled=True))], toy=False)
+        self.assertIn("lane: PASS", out)
+
+    def test_lane_missing_is_incomplete(self):
+        self.assert_verdict([ALIVE, SERVER], "lane: INCOMPLETE no report", "INCOMPLETE", around=False)
+        self.assert_verdict([ALIVE, lane(mip=None)], "lane: INCOMPLETE mip: missing", "INCOMPLETE")
+        self.assert_verdict([ALIVE, lane(keychain=None)],
+                            "lane: INCOMPLETE keychain: no temporary default keychain", "INCOMPLETE")
+
+    def test_lane_missing_pf_incomplete(self):
+        for when in ("pf_before", "pf_after"):
+            self.assert_verdict([ALIVE, lane(**{when: None})], "lane: INCOMPLETE %s: missing" % when,
+                                "INCOMPLETE")
+            self.assert_verdict([ALIVE, lane(**{when: {"enabled": True, "rules": []}})],
+                                "lane: INCOMPLETE %s: missing" % when, "INCOMPLETE")
+
+    def test_lane_nonloopback_pass_fails(self):
+        for extra in ("pass out all flags S/SA keep state", 'anchor "com.apple/*" all',
+                      "pass out quick inet proto tcp from any to any port = 22 flags S/SA keep state"):
+            pf = {"enabled": True, "rules": PF_RULES + ["@3 " + extra]}
+            self.assert_verdict([ALIVE, lane(pf_after=pf)], "lane: FAIL pf_after: non-loopback pass: " + extra,
+                                "FAIL")
+
+    def test_lane_pf_off_or_unblocked_fails(self):
+        self.assert_verdict([ALIVE, lane(pf_before={"enabled": False, "rules": PF_RULES})],
+                            "lane: FAIL pf_before: PF not enabled", "FAIL")
+        self.assert_verdict([ALIVE, lane(pf_before={"enabled": True, "rules": PF_RULES[2:]})],
+                            "lane: FAIL pf_before: no block drop all", "FAIL")
+
+    def test_server_line_missing_or_dead_is_incomplete(self):
+        self.assert_verdict([ALIVE, LANE], "server: INCOMPLETE no report", "INCOMPLETE", around=False)
+        for dead in ({"mode": "server", "alive": False, "hits": []}, {"mode": "server", "hits": []}):
+            self.assert_verdict([ALIVE, dead], "server: INCOMPLETE server.py was not alive at the end",
+                                "INCOMPLETE")
+
+    def test_mode_with_no_rules_is_incomplete(self):
+        self.assert_verdict([ALIVE, report("empty", {})], "empty: INCOMPLETE no rules", "INCOMPLETE",
+                            rules='RULES = {"selftest": [("alive", lambda v: v, False)], "empty": []}')
 
 
 if __name__ == "__main__":

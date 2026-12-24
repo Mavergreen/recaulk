@@ -30,6 +30,7 @@ urlopen(sys.argv[1] + "/selftest/index.html").read()' "$a" || exit 3
   crash) kill -SEGV $$ ;;
   late-crash) printf '{"mode":"late-crash","status":"ok","checks":{}}' > "$out"; kill -SEGV $$ ;;
   silent) exit 7 ;;
+  kill-server) kill "$(cat "$SERVER_PID")"; sleep 1; printf '{"mode":"kill-server","status":"ok","checks":{}}' > "$out" ;;
 esac
 """
 
@@ -45,8 +46,9 @@ class RunProbesTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.dir)
 
-    def run_probes(self, *modes):
-        env = dict(os.environ, WKPROBE=self.fake, PYTHON=sys.executable, PROBE_WATCHDOG="3",
+    def run_probes(self, *modes, **how):
+        env = dict(os.environ, WKPROBE=self.fake, PYTHON=how.get("python", sys.executable),
+                   SERVER_PID=os.path.join(self.dir, "server-pid"), PROBE_WATCHDOG="3",
                    TMPDIR=self.dir, PYTHONDONTWRITEBYTECODE="1")
         out = subprocess.check_output(["sh", RUN] + list(modes), env=env, universal_newlines=True,
                                       stderr=subprocess.PIPE)
@@ -63,8 +65,18 @@ class RunProbesTest(unittest.TestCase):
         self.assertEqual(late, {"mode": "late-crash", "status": "incomplete", "reason": "crashed: SEGV"})
         self.assertEqual(silent, {"mode": "silent", "status": "incomplete", "reason": "no report: exit 7"})
         self.assertEqual(server["mode"], "server")
+        self.assertIs(server["alive"], True)
         self.assertEqual(server["hits"], [{"origin": "A", "method": "GET", "path": "/selftest/index.html"}])
         self.assertEqual([n for n in os.listdir(self.dir) if n != "fake probe"], [])
+
+    def test_a_server_that_died_is_not_alive(self):
+        # PYTHON stands for the interpreter that runs server.py, so it can leave the server's pid behind
+        python = os.path.join(self.dir, "python")
+        with open(python, "w") as f:
+            f.write('#!/bin/sh\necho $$ > "$SERVER_PID"\nexec "%s" "$@"\n' % sys.executable)
+        os.chmod(python, 0o755)
+        _, server = self.run_probes("kill-server", python=python)
+        self.assertIs(server["alive"], False)
 
 
 if __name__ == "__main__":

@@ -4,27 +4,57 @@
 #       a mode or check that did not report, or a negative whose positive control did not hold, never passes
 """usage: verify.py LOG [--rules RULES]
 
-LOG is a job log. RULES is a Python file whose RULES replaces the table here.
+LOG is a job log holding one run: the guest's lane line, one line per mode and the server's line. RULES is a Python file whose RULES replaces the table here.
 Prints one verdict per mode and then "stage0: PASS|FAIL|INCOMPLETE"; exit 0 only on PASS.
 """
 import argparse
+import collections
 import json
+import re
 import sys
 
 MARK = "ELECTRON-PROBE "
 
+AQUA_WEBKIT = "9625.2.8.11.9.1"
+WEBCONTENT = "/com.apple.WebKit.WebContent.xpc/"
+
+
+def pinned_webkit(value):
+    return value["version"] == AQUA_WEBKIT and value["path"].startswith("/System/Library/Frameworks/WebKit.framework/")
+
+
+def true(value):
+    return value is True
+
+
 # RULES = {mode: [(check, predicate, needs_control)]}; a mode wkprobe accepts has a key here, and no other
-# (tests/electron/probes-build.sh)
-RULES = {
-    "selftest": [("alive", lambda value: value is True, False)],
-}
+# (tests/electron/probes-build.sh). The order is the order guest-run.sh runs them in: a mode after session
+# counts only if session passed. Ordered for the guest's Python 2.7, too.
+RULES = collections.OrderedDict([
+    ("selftest", [("alive", true, False)]),
+    ("session", [
+        ("aqua", lambda value: value == "Aqua", False),
+        ("appkit_visible", true, False),
+        ("webkit_version", pinned_webkit, False),
+        ("wkwebview_class", true, False),
+        ("page_loaded", true, False),
+        ("renderer", lambda value: WEBCONTENT in (value or ""), False),
+        ("restart_needed", lambda value: value is False, False),
+    ]),
+])
 
 # lines that are records about the run, not a probe mode's report
-NOT_MODES = ("server",)
+NOT_MODES = ("lane", "server")
+
+# guest.pf's two passes, as `pfctl -vvs rules` prints them; its `set skip on lo0` is not a rule
+SSH_PASSES = (
+    re.compile(r"^pass in quick inet proto tcp from any to any port = (22|ssh)( flags \S+)? no state$"),
+    re.compile(r"^pass out quick inet proto tcp from any port = (22|ssh) to any( flags \S+)? no state$"),
+)
 
 
 def read_reports(path):
-    """The log's reports by mode, in order of appearance, and the number of lines that are not one."""
+    """The log's reports by mode (lane and server among them), and the number of lines that are not one."""
     reports, bad = {}, 0
     with open(path, errors="replace") as log:
         for line in log:
@@ -40,17 +70,66 @@ def read_reports(path):
             except (ValueError, KeyError):
                 bad += 1
                 continue
-            if mode not in NOT_MODES:
-                reports.setdefault(mode, []).append(report)
+            reports.setdefault(mode, []).append(report)
     return reports, bad
 
 
-def judge(found, rules):
-    """One mode's verdict, "PASS", "FAIL ..." or "INCOMPLETE ...", from its reports."""
+def not_once(found):
     if not found:
         return "INCOMPLETE no report"
     if len(found) > 1:
         return "INCOMPLETE reported %d times" % len(found)
+    return None
+
+
+def judge_pf(when, block):
+    """The verdict on one dump of the guest's packet filter, or None when only loopback and SSH passed."""
+    lines = block.get("rules") if isinstance(block, dict) else None
+    rules = [re.sub(r"^@\d+ ", "", line) for line in lines or [] if line.startswith("@")]
+    if not rules:
+        return "INCOMPLETE %s: missing" % when
+    if block.get("enabled") is not True:
+        return "FAIL %s: PF not enabled" % when
+    for rule in rules:
+        if not rule.startswith("block ") and not any(ssh.match(rule) for ssh in SSH_PASSES):
+            return "FAIL %s: non-loopback pass: %s" % (when, rule)
+    if "block drop all" not in rules:
+        return "FAIL %s: no block drop all" % when
+    return None
+
+
+def judge_lane(found):
+    """The verdict on what guest-run.sh recorded about the network, MIP and the keychain."""
+    if not_once(found):
+        return not_once(found)
+    lane = found[0]
+    verdicts = [v for v in (judge_pf(when, lane.get(when)) for when in ("pf_before", "pf_after")) if v]
+    if verdicts:
+        return ([v for v in verdicts if v.startswith("FAIL")] or verdicts)[0]
+    mip = lane.get("mip")
+    if not isinstance(mip, dict) or "installed" not in mip or "disabled" not in mip:
+        return "INCOMPLETE mip: missing"
+    if mip["installed"] and not mip["disabled"]:
+        return "INCOMPLETE MIP active, so the run is not comparable: %s" % " ".join(mip.get("plugins") or [])
+    if not lane.get("keychain"):
+        return "INCOMPLETE keychain: no temporary default keychain"
+    return "PASS"
+
+
+def judge_server(found):
+    if not_once(found):
+        return not_once(found)
+    if found[0].get("alive") is not True:
+        return "INCOMPLETE server.py was not alive at the end"
+    return "PASS"
+
+
+def judge(found, rules):
+    """One mode's verdict, "PASS", "FAIL ..." or "INCOMPLETE ...", from its reports."""
+    if not rules:
+        return "INCOMPLETE no rules"
+    if not_once(found):
+        return not_once(found)
     report = found[0]
     if report.get("status") != "ok":
         return "INCOMPLETE %s" % report.get("reason", "status %s" % report.get("status"))
@@ -92,8 +171,17 @@ def main():
             exec(compile(source.read(), args.rules, "exec"), scope)
         table = scope["RULES"]
     reports, bad = read_reports(args.log)
-    verdicts = [(mode, judge(reports.get(mode, []), rules)) for mode, rules in table.items()]
-    verdicts += [(mode, "FAIL unknown mode") for mode in reports if mode not in table]
+    verdicts, session_failed = [], False
+    for mode, rules in table.items():
+        verdict = judge(reports.get(mode, []), rules)
+        if session_failed:
+            verdict = "INCOMPLETE session failed"
+        elif mode == "session":
+            session_failed = verdict != "PASS"
+        verdicts.append((mode, verdict))
+    verdicts += [(mode, "FAIL unknown mode") for mode in reports if mode not in table and mode not in NOT_MODES]
+    verdicts.append(("lane", judge_lane(reports.get("lane", []))))
+    verdicts.append(("server", judge_server(reports.get("server", []))))
     if bad:
         verdicts.append(("log", "INCOMPLETE %d unreadable ELECTRON-PROBE lines" % bad))
     for mode, verdict in verdicts:
