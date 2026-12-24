@@ -73,10 +73,9 @@ def busy_answered(value):
 
 
 def reentrant(value):
-    """The answer carried what a bridge message, answered first, brought; where it arrived is recorded."""
-    return (sorted(value) == ["arrived", "async_replied", "completed", "used_async_value"]
-            and value["completed"] is True and value["used_async_value"] is True and value["async_replied"] is True
-            and value["arrived"] in ("before", "during"))
+    """The host held the call and answered it with what a round-trip it began on the call's arrival brought back,
+    so no value that arrived before the call can pass."""
+    return fields(completed=True, used_round_trip_value=True, held=True, round_trip_during=True)(value)
 
 
 def at_least_64_kib(value):
@@ -170,13 +169,14 @@ RULES = collections.OrderedDict([
     ]),
     # spec: probe.m "sync-path" -- what each value holds. A URL scheme task carries no WKFrameInfo, so the scheme
     #       candidate records frame_info false and is attributed by its token alone; the prompt one must agree
-    #       with the frame WebKit names.
+    #       with the frame WebKit names. Either fails if the iframe's replay of the main frame's token is accepted:
+    #       the brief's "never the main frame's".
     ("sync-path", Candidates(
         sync_candidate("scheme", fields(answer=True, timer_fired_during=False), fields(**REFUSED_TRIES),
-                       fields(attributed="iframe", frame_info=False, frame_is_main=None)),
+                       fields(attributed="iframe", frame_info=False, frame_is_main=None, replay="refused")),
         sync_candidate("prompt", fields(answer=True, timer_fired_during=False, panel_shown=False),
                        fields(panel_shown=False, **REFUSED_TRIES),
-                       fields(attributed="iframe", frame_info=True, frame_is_main=False)),
+                       fields(attributed="iframe", frame_info=True, frame_is_main=False, replay="refused")),
     )),
 ])
 

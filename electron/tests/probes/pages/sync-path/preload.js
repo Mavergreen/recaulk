@@ -1,7 +1,8 @@
 // spec: probe.m "sync-path" -- the preload world's half, run as the body of function (recaulkRole) at document
 //       start in the world "preload": role "main" in the main frame only, role "frame" in every frame, where it
 //       acts only in a subframe. Its hello to the reply handler "sync" brings this document's tokens, one per
-//       candidate (null for a candidate the host lacks); in a new main document also the last one's, as "stale".
+//       candidate (null for a candidate the host lacks); in a new main document also the last one's, as "stale";
+//       in a subframe also the main frame's, as "replay".
 //       It reports what it saw in the messages "done" (first document) and "done2" (the next).
 'use strict';
 var handler = window.webkit.messageHandlers.sync;
@@ -56,12 +57,10 @@ function measure(candidate, token) {
   var started = Date.now();
   answer = call(candidate, token, 'busy', 'busy', 'busy');
   facts.busy = {answered: answer.ok === true && answer.echo === 'busy', page_waited_ms: Date.now() - started};
-  // _reentrant: the answer needs what this bridge message brings, posted just before the call
-  var key = candidate + '-' + hex(4), value = hex(8);
-  var asked = post({kind: 'async', key: key, value: value});
-  answer = call(candidate, token, 'reentrant', 'reentrant', '', key);
-  facts.reentrant = {completed: answer.ok === true, used_async_value: answer.value === value};
-  facts.replied = asked.then(function (reply) { return reply === 'async-ok'; }, function () { return false; });
+  // _reentrant: the host holds the call and answers with what a round-trip it starts on arrival brings back:
+  // blank.txt from origin A
+  answer = call(candidate, token, 'reentrant', 'reentrant', '');
+  facts.reentrant = {completed: answer.ok === true, used_round_trip_value: answer.value === 'blank\n'};
   // _payload_limit: the largest size that round-trips, trying each in turn until one does not
   facts.payload = {largest: 0};
   for (var i = 0; i < SIZES.length; i++) {
@@ -82,24 +81,17 @@ function whenLoaded(then) {
 }
 
 // The first document: after the page's own scripts (its attacker among them) have run, measure each candidate,
-// then embed a same-origin frame, whose own preload calls with its own tokens.
+// then embed a same-origin frame, whose own preload calls with its own tokens and then replays the main
+// frame's, which the host hands it as "replay" (a fixture: no page-world channel carries it).
 function first(tokens) {
   var facts = {};
   CANDIDATES.forEach(function (candidate) {
     if (tokens[candidate]) facts[candidate] = measure(candidate, tokens[candidate]);
   });
-  var replies = CANDIDATES.filter(function (c) { return facts[c]; }).map(function (candidate) {
-    return facts[candidate].replied.then(function (replied) {
-      facts[candidate].reentrant.async_replied = replied;
-      delete facts[candidate].replied;
-    });
-  });
-  Promise.all(replies).then(function () {
-    var frame = document.createElement('iframe');
-    frame.src = '/sync-path/frame.html';
-    document.body.appendChild(frame);
-    post({kind: 'done', facts: facts});
-  });
+  var frame = document.createElement('iframe');
+  frame.src = '/sync-path/frame.html';
+  document.body.appendChild(frame);
+  post({kind: 'done', facts: facts});
 }
 
 // The next document: the last document's tokens must be refused, this one's accepted.
@@ -123,6 +115,7 @@ if (recaulkRole === 'main') {
   post({kind: 'hello'}).then(function (tokens) {
     CANDIDATES.forEach(function (candidate) {
       if (tokens[candidate]) call(candidate, tokens[candidate], 'echo', 'frame', 'frame');
+      if (tokens.replay && tokens.replay[candidate]) call(candidate, tokens.replay[candidate], 'echo', 'replay', 'replay');
     });
     post({kind: 'frame-done'});
   });

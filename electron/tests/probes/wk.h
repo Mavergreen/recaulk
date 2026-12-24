@@ -22,6 +22,9 @@
 // WKWebViewConfiguration.h
 - (id)userContentController;
 - (void)setURLSchemeHandler:(id)handler forURLScheme:(NSString *)scheme;
+- (void)setWebsiteDataStore:(id)store;
+// WKWebsiteDataStore.h
++ (id)nonPersistentDataStore;
 // WKContentWorld.h
 + (id)worldWithName:(NSString *)name;
 + (id)pageWorld;

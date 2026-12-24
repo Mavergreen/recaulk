@@ -610,8 +610,9 @@ static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage
 // bridge-world's -- brings a fresh 32-byte token per candidate for that frame's document; a new main document
 // makes every earlier token stale. The host accepts a call only with a live token of that candidate, and for
 // "prompt" only from the frame the token was issued to. The page (index.html, attack.js first) calls with no
-// token and with guesses and hunts for the tokens; the host then navigates the view to second.html, whose
-// preload tries the first document's tokens.
+// token and with guesses and hunts for the tokens; the iframe the preload embeds calls with its own tokens and
+// then replays the main frame's, which the host hands it. The host then navigates the view to second.html, whose
+// preload tries the first document's tokens. The view's data store is non-persistent.
 @interface SyncPathProbe : NSObject {
 @public
     NSURL *originA;
@@ -622,7 +623,7 @@ static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage
     NSInteger generation;
     NSMutableArray *documents, *held;
     NSDictionary *firstMain, *lastMain;
-    NSMutableDictionary *outcomes, *asyncValues, *arrived, *spun, *frames;
+    NSMutableDictionary *outcomes, *roundTrips, *spun, *frames;
     NSDictionary *facts, *facts2, *seen;
     BOOL heard, panelShown, framesDone, collecting, asked, done;
     NSInteger busy;
@@ -658,8 +659,7 @@ static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage
     held = [NSMutableArray new];
     outcomes = [@{@"scheme": [NSMutableDictionary dictionary], @"prompt": [NSMutableDictionary dictionary]}
                    mutableCopy];
-    asyncValues = [NSMutableDictionary new];
-    arrived = [NSMutableDictionary new];
+    roundTrips = [NSMutableDictionary new];
     spun = [NSMutableDictionary new];
     frames = [NSMutableDictionary new];
 
@@ -669,6 +669,13 @@ static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage
     BOOL scheme = available[0];
     view = openIsolatedView(self, @"sync", @[@[as(@"main"), @YES], @[as(@"frame"), @NO]], ^(id configuration) {
         if (scheme) [configuration setURLSchemeHandler:self forURLScheme:@"recaulk-sync"];
+        // WKWebsiteDataStore.h; so that no cookie or storage outlives the run
+        Class store = NSClassFromString(@"WKWebsiteDataStore");
+        if ([store respondsToSelector:@selector(nonPersistentDataStore)] &&
+            [configuration respondsToSelector:@selector(setWebsiteDataStore:)])
+            [configuration setWebsiteDataStore:[store nonPersistentDataStore]];
+        else
+            fprintf(stderr, "wkprobe: sync-path has no non-persistent data store\n");
     }, &window, &controller, &world);
     if (available[1]) [view setUIDelegate:self];
     [view loadRequest:[NSURLRequest requestWithURL:[[NSURL URLWithString:@"/sync-path/" relativeToURL:originA]
@@ -718,17 +725,15 @@ static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage
             [lastMain release];
             lastMain = [document retain];
         }
-        id stale = [NSNull null];
-        if (previous)
-            stale = @{@"scheme": orNull([previous objectForKey:@"scheme"]),
-                      @"prompt": orNull([previous objectForKey:@"prompt"])};
+        // fixtures: a new main document gets the last one's tokens to replay, a subframe the main frame's
+        NSDictionary *other = main ? previous : lastMain;
+        id replayed = [NSNull null];
+        if (other)
+            replayed = @{@"scheme": orNull([other objectForKey:@"scheme"]),
+                         @"prompt": orNull([other objectForKey:@"prompt"])};
         reply(@{@"scheme": orNull([document objectForKey:@"scheme"]),
-                @"prompt": orNull([document objectForKey:@"prompt"]), @"stale": stale}, nil);
-        return;
-    }
-    if ([kind isEqual:@"async"] && [[body objectForKey:@"key"] isKindOfClass:[NSString class]]) {
-        [asyncValues setObject:orNull([body objectForKey:@"value"]) forKey:[body objectForKey:@"key"]];
-        reply(@"async-ok", nil);
+                @"prompt": orNull([document objectForKey:@"prompt"]),
+                @"stale": main ? replayed : [NSNull null], @"replay": main ? [NSNull null] : replayed}, nil);
         return;
     }
     id said = [body objectForKey:@"facts"];
@@ -745,17 +750,6 @@ static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage
     }
     if (facts && framesDone) dispatch_async(dispatch_get_main_queue(), ^{ [self collect]; });
     reply(@"ok", nil);
-}
-
-// Waits on the main queue, never nested, for the bridge message KEY names, for at most 3 s.
-- (void)await:(NSString *)key since:(CFAbsoluteTime)since then:(void (^)(id value, BOOL waited))then {
-    id value = [key isKindOfClass:[NSString class]] ? [asyncValues objectForKey:key] : nil;
-    if (value || done || CFAbsoluteTimeGetCurrent() - since > 3) {
-        then(value, YES);
-        return;
-    }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_main_queue(),
-                   ^{ [self await:key since:since then:then]; });
 }
 
 // One synchronous call to CANDIDATE: TOKEN and PAYLOAD as the page sent them, FRAME as WebKit names it (nil for
@@ -803,13 +797,30 @@ static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage
         [spun setObject:@((NSInteger)((CFAbsoluteTimeGetCurrent() - start) * 1000)) forKey:candidate];
         [call give:text()];
     } else if ([op isEqual:@"reentrant"]) {
-        id key = [body objectForKey:@"key"];
-        BOOL before = [key isKindOfClass:[NSString class]] && [asyncValues objectForKey:key] != nil;
-        [self await:key since:CFAbsoluteTimeGetCurrent() then:^(id value, BOOL waited) {
-            [arrived setObject:value ? (before ? @"before" : @"during") : @"never" forKey:candidate];
+        // The answer is what an asynchronous round-trip to origin A brings back, and that round-trip begins
+        // only now, so nothing that arrived before the call can satisfy it. The call is held meanwhile; at most
+        // 3 s, then it is answered with no value.
+        NSMutableDictionary *trip = [NSMutableDictionary dictionaryWithDictionary:
+            @{@"held": @NO, @"round_trip_during": @NO}];
+        [roundTrips setObject:trip forKey:candidate];
+        // FROMTRIP: given by the round-trip's own completion, not by the time bound
+        void (^settle)(NSString *value, BOOL fromTrip) = ^(NSString *value, BOOL fromTrip) {
+            if ([trip objectForKey:@"settled"]) return;
+            [trip setObject:@YES forKey:@"settled"];
+            [trip setObject:boolean(fromTrip && value && !call->answered) forKey:@"round_trip_during"];
             [answer setObject:orNull(value) forKey:@"value"];
             [call give:text()];
+        };
+        NSURL *url = [[NSURL URLWithString:[@"/sync-path/blank.txt?" stringByAppendingString:randomToken()]
+                             relativeToURL:originA] absoluteURL];
+        [NSURLConnection sendAsynchronousRequest:[NSURLRequest requestWithURL:url] queue:[NSOperationQueue mainQueue]
+                               completionHandler:^(NSURLResponse *response, NSData *data, NSError *error) {
+            settle(data ? [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease] : nil, YES);
         }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(),
+                       ^{ settle(nil, NO); });
+        // held: the delegate returns with the call still unanswered
+        [trip setObject:boolean(!call->answered) forKey:@"held"];
     } else {
         [call give:text()];
     }
@@ -941,11 +952,12 @@ static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage
                           @"host_spun_ms": [spun objectForKey:candidate] ? [spun objectForKey:candidate] : @0,
                           @"page_waited_ms": orNull([busyFacts objectForKey:@"page_waited_ms"])}, nil);
             NSDictionary *reentrant = [mine objectForKey:@"reentrant"];
+            NSDictionary *trip = [roundTrips objectForKey:candidate];
             reportCheck(named(@"reentrant"),
                         @{@"completed": orNull([reentrant objectForKey:@"completed"]),
-                          @"used_async_value": orNull([reentrant objectForKey:@"used_async_value"]),
-                          @"async_replied": orNull([reentrant objectForKey:@"async_replied"]),
-                          @"arrived": [arrived objectForKey:candidate] ? [arrived objectForKey:candidate] : @"never"},
+                          @"used_round_trip_value": orNull([reentrant objectForKey:@"used_round_trip_value"]),
+                          @"held": boolean([[trip objectForKey:@"held"] boolValue]),
+                          @"round_trip_during": boolean([[trip objectForKey:@"round_trip_during"] boolValue])},
                         nil);
             reportCheck(named(@"payload_limit"), orNull([[mine objectForKey:@"payload"] objectForKey:@"largest"]), nil);
         }
@@ -978,7 +990,13 @@ static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage
                         boolean([[outcome objectForKey:@"stale-control"] isEqual:@"accepted"] &&
                                 [[[facts2 objectForKey:candidate] objectForKey:@"control_answered"] isEqual:@YES]));
         }
-        if ([frames objectForKey:candidate]) reportCheck(named(@"frames_separate"), [frames objectForKey:candidate], nil);
+        // replay: the iframe's call with the main frame's token, which must be refused, never credited to main
+        if ([frames objectForKey:candidate]) {
+            NSMutableDictionary *value = [NSMutableDictionary dictionaryWithDictionary:[frames objectForKey:candidate]];
+            id replay = [outcome objectForKey:@"replay"];
+            [value setObject:replay ? replay : @"not-arrived" forKey:@"replay"];
+            reportCheck(named(@"frames_separate"), value, nil);
+        }
     }
     reportFinish(@"ok", nil);
 }

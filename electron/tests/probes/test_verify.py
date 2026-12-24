@@ -124,8 +124,9 @@ def context_changed(name, **fields):
 SYNC_SHARED = {
     "available": (True, None),
     "host_answers_while_busy": ({"answered": True, "host_spun_ms": 201, "page_waited_ms": 204}, None),
-    # arrived: whether the bridge message the answer needs reached the host before the call or while it waited
-    "reentrant": ({"completed": True, "used_async_value": True, "async_replied": True, "arrived": "during"}, None),
+    # the host held the call and answered with what a round-trip it began on the call's arrival brought back
+    "reentrant": ({"completed": True, "used_round_trip_value": True, "held": True, "round_trip_during": True},
+                  None),
     "token_unreadable": ({"global": False, "dom": False, "cookie": False, "storage": False, "hooks": False,
                           "performance": False}, True),
     "stale_token_refused": ({"stale": "refused", "rotated": True}, True),
@@ -142,8 +143,11 @@ SYNC.update({
     "prompt_page_refused": ({"none": "refused", "guessed": "refused", "early_none": "refused",
                              "early_guessed": "refused", "page_got_answer": False, "panel_shown": False}, True),
     # a URL scheme task carries no WKFrameInfo, so only the token attributes the call
-    "scheme_frames_separate": ({"attributed": "iframe", "frame_info": False, "frame_is_main": None}, None),
-    "prompt_frames_separate": ({"attributed": "iframe", "frame_info": True, "frame_is_main": False}, None),
+    # replay: the iframe's call with the main frame's token
+    "scheme_frames_separate": ({"attributed": "iframe", "frame_info": False, "frame_is_main": None,
+                                "replay": "refused"}, None),
+    "prompt_frames_separate": ({"attributed": "iframe", "frame_info": True, "frame_is_main": False,
+                                "replay": "refused"}, None),
 })
 
 # a check sync() leaves out
@@ -488,8 +492,9 @@ class VerifyTest(unittest.TestCase):
             for fields in ({"answered": False}, {"host_spun_ms": 150}, {"page_waited_ms": 3}, {"page_waited_ms": None}):
                 self.assert_sync_fails(busy, sync_changed(busy, **fields)[0])
             reentrant = name("reentrant")
-            for fields in ({"completed": False}, {"used_async_value": False}, {"async_replied": False},
-                           {"arrived": "never"}):
+            # a host that answers at once, from a value it already had, neither holds nor round-trips
+            for fields in ({"completed": False}, {"used_round_trip_value": False}, {"held": False},
+                           {"round_trip_during": False}, {"held": None}):
                 self.assert_sync_fails(reentrant, sync_changed(reentrant, **fields)[0])
             refused = name("page_refused")
             for key in ("none", "guessed", "early_none", "early_guessed"):
@@ -503,7 +508,8 @@ class VerifyTest(unittest.TestCase):
             for fields in ({"stale": "accepted"}, {"stale": "not-arrived"}, {"rotated": False}):
                 self.assert_sync_fails(stale, sync_changed(stale, **fields)[0])
             frames = name("frames_separate")
-            for fields in ({"attributed": "main"}, {"attributed": "none"}):
+            for fields in ({"attributed": "main"}, {"attributed": "none"}, {"replay": "accepted"},
+                           {"replay": "not-arrived"}):
                 self.assert_sync_fails(frames, sync_changed(frames, **fields)[0])
             for value in (1024, 0, 65535, None, "65536"):
                 self.assert_sync_fails(name("payload_limit"), value)
@@ -515,6 +521,12 @@ class VerifyTest(unittest.TestCase):
         # the scheme candidate passes on the token alone, as it has no frame info; the prompt one must have it
         self.assert_sync_fails("prompt_frames_separate", SYNC["scheme_frames_separate"][0])
         self.assert_sync_fails("scheme_frames_separate", SYNC["prompt_frames_separate"][0])
+
+    def test_sync_replay_accepted_fails_only_its_candidate(self):
+        # what is expected where a scheme task has no frame to check the main frame's token against
+        verdict = self.sync_verdict(scheme_frames_separate=sync_changed("scheme_frames_separate", replay="accepted"))
+        self.assertTrue(verdict.startswith("sync-path: PASS ("), verdict)
+        self.assertEqual(self.sync_candidate(verdict, "prompt"), "PASS")
 
     def test_sync_payload_limit_passes_from_64_kib(self):
         for value in (65536, 1048576):
