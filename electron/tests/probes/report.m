@@ -7,13 +7,32 @@
 
 static NSString *reportMode, *reportPath;
 static NSMutableDictionary *checks;
+static NSMutableArray *transients;
 static NSObject *lock;
 
 void reportBegin(NSString *mode, NSString *outPath) {
     reportMode = [mode copy];
     reportPath = [outPath copy];
     checks = [NSMutableDictionary new];
+    transients = [NSMutableArray new];
     lock = [NSObject new];
+}
+
+void reportTransient(NSString *path) {
+    @synchronized (lock) {
+        [transients addObject:path];
+    }
+}
+
+static void removeTransient(NSString *path) {
+    if (unlink([path fileSystemRepresentation]) != 0) rmdir([path fileSystemRepresentation]);
+}
+
+void reportRemoveTransient(NSString *path) {
+    @synchronized (lock) {
+        removeTransient(path);
+        [transients removeObject:path];
+    }
 }
 
 void reportCheck(NSString *name, id value, id control) {
@@ -58,6 +77,8 @@ void reportFinish(NSString *status, NSString *reason) {
         NSMutableDictionary *report = [NSMutableDictionary dictionaryWithDictionary:
             @{@"mode": reportMode, @"status": status, @"webkit": loadedWebKit(), @"checks": checks}];
         if (reason) [report setObject:reason forKey:@"reason"];
+        // what is made last goes first, so that each directory is empty when its turn comes
+        for (NSString *path in [transients reverseObjectEnumerator]) removeTransient(path);
         NSData *data = [NSJSONSerialization dataWithJSONObject:report options:0 error:NULL];
         if (![data writeToFile:reportPath atomically:YES]) {
             fprintf(stderr, "wkprobe: cannot write %s\n", [reportPath fileSystemRepresentation]);

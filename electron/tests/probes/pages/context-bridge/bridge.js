@@ -249,8 +249,12 @@
   var facts = {sentinel_calls: 0, sentinel_tags: {}, kinds: {}, page_promise: false, polluted: false, order: [],
                handshakes: 0};
   function noted(step) {
-    if (step === 'handshake' || step === 'page-half-first') facts.handshakes++;
     facts.order.push(step);
+  }
+  // Only the handshake itself counts one: the page may mark('handshake') into order, never into handshakes.
+  function handshook(step) {
+    facts.handshakes++;
+    noted(step);
   }
   noted('preload');
   var held = null;
@@ -298,14 +302,14 @@
       facts.sentinel_tags[tag] = (facts.sentinel_tags[tag] || 0) + 1;
       return 'sentinel';
     },
-    mark: function (step) { noted(String(step)); return true; },
+    mark: function (step) { noted(String(step)); return true; },  // order only
     finish: function () {
       window.webkit.messageHandlers.bridge.postMessage({kind: 'done', facts: facts}).catch(function () {});
       return true;
     },
   };
 
-  side('preload', recaulkNonce, {api: exposed}, noted);
+  side('preload', recaulkNonce, {api: exposed}, handshook);
   // After this script's turn: the host installs the page half now only where it could not at document start.
   Promise.resolve().then(function () {
     noted('preload-microtask');

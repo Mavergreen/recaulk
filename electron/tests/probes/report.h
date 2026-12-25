@@ -11,6 +11,13 @@ void reportCheck(NSString *name, id value, id control);
 // "path": image path}, each NSNull when unknown.
 NSDictionary *loadedWebKit(void);
 
+// PATH, a file or a directory this process made, is removed by reportFinish if it is still there: a self-timeout
+// ends the process from another thread, past any @finally. A directory is given before what is made in it.
+void reportTransient(NSString *path);
+
+// Removes PATH now, a file or else an empty directory, and forgets it.
+void reportRemoveTransient(NSString *path);
+
 // Writes the report and ends the process: status 0 once it is written. status is "ok" or "incomplete"; reason
 // is nil for "ok". Safe from any thread: the first caller's report is the one written.
 void reportFinish(NSString *status, NSString *reason) __attribute__((noreturn));

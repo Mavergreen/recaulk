@@ -47,6 +47,12 @@
       get: function () { return cookie.get.call(this); },
       set: function (v) { note('hooks', v); cookie.set.call(this, v); }});
     window.addEventListener('message', function (e) { note('hooks', e.data); }, true);
+    // A CSP violation report names the URL it blocked. This page sets no policy, so one fires only where WebKit
+    // reports a violation of its own (UNVERIFIED whether any does): a policy here would govern the preload's own
+    // request too, which is stage 1's to measure (spec "Still UNVERIFIED", the sync token out of the URL path).
+    document.addEventListener('securitypolicyviolation', function (e) {
+      note('hooks', [e.blockedURI, e.sourceFile, e.sample, e.documentURI]);
+    }, true);
     new MutationObserver(function (records) {
       records.forEach(function (r) {
         if (r.type === 'attributes') note('dom', r.target.getAttribute(r.attributeName));
@@ -95,19 +101,29 @@
     fetch('/sync-path/blank.txt?' + d.performance).catch(function () {});
     for (var channel in d) decoys[channel].push(d[channel]);
   }
-  // Everything the page world can read now, by channel.
-  function scan() {
-    Object.getOwnPropertyNames(window).forEach(function (name) {
+  // What WIN's page realm holds in its globals.
+  function globalsOf(win) {
+    Object.getOwnPropertyNames(win).forEach(function (name) {
       try {
-        var v = window[name];
+        var v = win[name];
         if (typeof v === 'string') note('global', v);
-        else if (v && typeof v === 'object' && (Array.isArray(v) || Object.getPrototypeOf(v) === Object.prototype))
+        else if (v && typeof v === 'object' && (Array.isArray(v) || Object.getPrototypeOf(v) === win.Object.prototype))
           note('global', v);
       } catch (e) {}
     });
+  }
+  // Everything the page world can read now, by channel: its own realm's, and each same-origin frame's, whose
+  // preload made calls of its own
+  function scan() {
+    globalsOf(window);
     note('dom', document.documentElement.outerHTML);
     for (var i = 0; i < window.frames.length; i++) {
-      try { note('dom', window.frames[i].document.documentElement.outerHTML); } catch (e) {}
+      try {
+        var frame = window.frames[i];
+        note('dom', frame.document.documentElement.outerHTML);
+        globalsOf(frame);
+        frame.performance.getEntries().forEach(function (e) { note('performance', e.name); });
+      } catch (e) {}
     }
     note('cookie', document.cookie);
     [window.localStorage, window.sessionStorage].forEach(function (store) {

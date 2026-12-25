@@ -192,8 +192,9 @@ static BOOL isolatedWorldUsable(NSDictionary *presence) {
 
 // A window showing a WKWebView whose reply handler NAME is registered in the world "preload" alone, with each of
 // SCRIPTS (@[source, @(main frame only)], or @[source, @(main frame only), page world]) injected at document
-// start, in order, in that world or the page world given. CONFIGURE, when not nil, is given the configuration
-// before the view is made from it. Only once isolatedWorldUsable.
+// start, in order, in that world or the page world given. Its data store is non-persistent, so that no cookie or
+// storage outlives the run. CONFIGURE, when not nil, is given the configuration before the view is made from it.
+// Only once isolatedWorldUsable.
 static id openIsolatedView(id handler, NSString *name, NSArray *scripts, void (^configure)(id configuration),
                            NSWindow **window, id *controller, id *world) {
     *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 300) styleMask:NSTitledWindowMask
@@ -211,6 +212,13 @@ static id openIsolatedView(id handler, NSString *name, NSArray *scripts, void (^
               inContentWorld:[script count] > 2 ? [script objectAtIndex:2] : *world] autorelease];
         [*controller addUserScript:user];
     }
+    // WKWebsiteDataStore.h
+    Class store = NSClassFromString(@"WKWebsiteDataStore");
+    if ([store respondsToSelector:@selector(nonPersistentDataStore)] &&
+        [configuration respondsToSelector:@selector(setWebsiteDataStore:)])
+        [configuration setWebsiteDataStore:[store nonPersistentDataStore]];
+    else
+        fprintf(stderr, "wkprobe: %s has no non-persistent data store\n", [name UTF8String]);
     if (configure) configure(configuration);
     id view = [[NSClassFromString(@"WKWebView") alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)
                                                         configuration:configuration];
@@ -596,6 +604,11 @@ static void contextBridge(NSURL *originA, NSURL *originB) {
 @end
 
 @implementation HeldCall
+- (void)dealloc {
+    [answer release];  // copied by whoever made the call
+    [super dealloc];
+}
+
 - (void)give:(NSString *)text {
     if (answered) return;
     answered = YES;
@@ -683,13 +696,6 @@ static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage
     BOOL scheme = available[0];
     view = openIsolatedView(self, @"sync", @[@[as(@"main"), @YES], @[as(@"frame"), @NO]], ^(id configuration) {
         if (scheme) [configuration setURLSchemeHandler:self forURLScheme:@"recaulk-sync"];
-        // WKWebsiteDataStore.h; so that no cookie or storage outlives the run
-        Class store = NSClassFromString(@"WKWebsiteDataStore");
-        if ([store respondsToSelector:@selector(nonPersistentDataStore)] &&
-            [configuration respondsToSelector:@selector(setWebsiteDataStore:)])
-            [configuration setWebsiteDataStore:[store nonPersistentDataStore]];
-        else
-            fprintf(stderr, "wkprobe: sync-path has no non-persistent data store\n");
     }, &window, &controller, &world);
     if (available[1]) [view setUIDelegate:self];
     [view loadRequest:[NSURLRequest requestWithURL:[[NSURL URLWithString:@"/sync-path/" relativeToURL:originA]
@@ -782,7 +788,11 @@ static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage
     BOOL live = [[document objectForKey:@"generation"] integerValue] == generation;
     BOOL fromIt = !frame || ([frame isMainFrame] == main && sameOrigin([frame securityOrigin], originA));
     BOOL accepted = !done && document && live && fromIt && [body isKindOfClass:[NSDictionary class]];
-    [[outcomes objectForKey:candidate] setObject:accepted ? @"accepted" : @"refused" forKey:tag];
+    // The tag is the page's to choose, so a second call under it must not hide what the first one met: a tag that
+    // met both outcomes reads "conflicting", which no check takes for either.
+    NSMutableDictionary *byTag = [outcomes objectForKey:candidate];
+    NSString *met = accepted ? @"accepted" : @"refused", *before = [byTag objectForKey:tag];
+    [byTag setObject:before && ![before isEqual:met] ? @"conflicting" : met forKey:tag];
     if ([tag isEqual:@"frame"])
         [frames setObject:@{@"attributed": accepted ? (main ? @"main" : @"iframe") : @"refused",
                             @"frame_info": boolean(frame != nil),
@@ -1009,7 +1019,7 @@ static NSString *const scanChannels[] = {@"global", @"dom", @"cookie", @"storage
             NSMutableDictionary *value = [NSMutableDictionary dictionaryWithDictionary:[frames objectForKey:candidate]];
             id replay = [outcome objectForKey:@"replay"];
             [value setObject:replay ? replay : @"not-arrived" forKey:@"replay"];
-            reportCheck(named(@"frames_separate"), value, nil);
+            reportCheck(named(@"frames_separate"), value, boolean([[outcome objectForKey:@"frame"] isEqual:@"accepted"]));
         }
     }
     reportFinish(@"ok", nil);
@@ -1058,12 +1068,16 @@ static id evaluated(id view, NSString *script) {
 }
 
 // pages/storage/index.html's probeRun(OP, NONCE, NAME) in VIEW: what it then found, or nil when it did not finish.
+// Each call has an id of its own, so that what an earlier call left in window.probeDone is never taken for this one's.
 static NSDictionary *ranAs(id view, NSString *op, NSString *nonce, NSString *name) {
     if (!view) return nil;
-    evaluated(view, [NSString stringWithFormat:@"probeRun('%@', '%@', '%@'); true", op, nonce, name]);
+    NSString *call = randomToken();
+    evaluated(view, [NSString stringWithFormat:@"window.probeCall = '%@'; probeRun('%@', '%@', '%@'); true", call, op,
+                                               nonce, name]);
+    NSString *poll = [NSString stringWithFormat:@"window.probeDoneFor === '%@' ? window.probeDone : null", call];
     __block id found = nil;
     spinUntil(5, ^BOOL {
-        found = evaluated(view, @"window.probeDone || null");
+        found = evaluated(view, poll);
         return [found isKindOfClass:[NSDictionary class]];
     });
     return [found isKindOfClass:[NSDictionary class]] ? found : nil;
@@ -1698,9 +1712,9 @@ static NSString *newFile(NSString *template) {
 }
 
 // The file in HOME's Library/Keychains to ask about, and in *SOURCE how it was come by: login.keychain where there
-// is one ("login"), else the first regular file there by name ("found"), else a new empty one ("created"), also
-// given in *CREATED, with the directories made for it added to MADE, outermost first. Nothing is opened but the
-// new file. nil when none could be had.
+// is one ("login"), else the first regular file there by name that is not a dot file ("found"), else a new empty
+// one ("created"), also given in *CREATED, with the directories made for it added to MADE, outermost first.
+// Nothing is opened but the new file. nil when none could be had.
 static NSString *keychainToAsk(NSString *home, NSMutableArray *made, NSString **created, NSString **source) {
     NSString *library = [home stringByAppendingPathComponent:@"Library"];
     NSString *directory = [library stringByAppendingPathComponent:@"Keychains"];
@@ -1711,6 +1725,9 @@ static NSString *keychainToAsk(NSString *home, NSMutableArray *made, NSString **
     *source = @"found";
     for (NSString *name in [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:directory error:NULL]
              sortedArrayUsingSelector:@selector(compare:)]) {
+        // platform: a dot file there is not a keychain: ls -a ~/Library/Keychains on the maintainer's 10.9 box,
+        //           2026-12-25, lists .fl* lock files beside the keychains
+        if ([name hasPrefix:@"."]) continue;
         NSString *file = [directory stringByAppendingPathComponent:name];
         if (lstat([file fileSystemRepresentation], &found) == 0 && S_ISREG(found.st_mode)) return file;
     }
@@ -1787,12 +1804,16 @@ static NSDictionary *sandboxProfile(NSString *renderer, NSString *webkit) {
     NSMutableArray *madeDirectories = [NSMutableArray array];
     @try {
         NSString *asked = keychainToAsk(NSHomeDirectory(), madeDirectories, &newKeychain, &keychainSource);
+        for (NSString *made in madeDirectories) reportTransient(made);
+        if (newKeychain) reportTransient(newKeychain);
         NSString *keychain = asked ? asked : @"";
         [profile setObject:@{@"path": homeless(keychain), @"source": keychainSource} forKey:@"keychain"];
         fprintf(stderr, "wkprobe: sandbox: keychain %s: %s\n", [keychainSource UTF8String],
                 [homeless(keychain) UTF8String]);
         homeFile = newFile([NSHomeDirectory() stringByAppendingPathComponent:@".recaulk-probe.XXXXXX"]);
+        if (homeFile) reportTransient(homeFile);
         tmpFile = newFile(@"/tmp/recaulk-probe.XXXXXX");
+        if (tmpFile) reportTransient(tmpFile);
         // a path that was not made is asked about as one that is not there
         NSString *home = homeFile ? homeFile : @"", *tmp = tmpFile ? tmpFile : @"";
         sandboxed = sandboxAnswer(query, pid, NULL, nil);
@@ -1807,14 +1828,16 @@ static NSDictionary *sandboxProfile(NSString *renderer, NSString *webkit) {
         NSString *ownKeychainRead = sandboxAnswer(query, self_, "file-read-data", keychain);
         readControl = reads && ![ownKeychainRead isEqual:@"denied"] && ![ownKeychainRead isEqual:@"error"] &&
             [sandboxAnswer(query, self_, "file-read-data", home) isEqual:@"allowed"];
+        // The write and exec controls ask about this unsandboxed process. Whether WebContent's own profile allows
+        // any write or exec at all is not asked (UNVERIFIED), so a profile that denied everything passes too.
         writeControl = reads && [sandboxAnswer(query, self_, "file-write-data", home) isEqual:@"allowed"] &&
             [sandboxAnswer(query, self_, "file-write-data", tmp) isEqual:@"allowed"];
         execControl = reads && [sandboxAnswer(query, self_, "process-exec", @"/bin/sh") isEqual:@"allowed"];
     } @finally {
-        if (homeFile) unlink([homeFile fileSystemRepresentation]);
-        if (tmpFile) unlink([tmpFile fileSystemRepresentation]);
-        if (newKeychain) unlink([newKeychain fileSystemRepresentation]);
-        for (NSString *made in [madeDirectories reverseObjectEnumerator]) rmdir([made fileSystemRepresentation]);
+        if (homeFile) reportRemoveTransient(homeFile);
+        if (tmpFile) reportRemoveTransient(tmpFile);
+        if (newKeychain) reportRemoveTransient(newKeychain);
+        for (NSString *made in [madeDirectories reverseObjectEnumerator]) reportRemoveTransient(made);
     }
 
     // sandbox_check answers "denied" for a process that has gone

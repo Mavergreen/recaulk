@@ -221,7 +221,8 @@ def denied(*paths):
 
 
 def outbound(value):
-    """Recorded, not judged: WebContent may leave the network to the NetworkProcess."""
+    """Recorded, not judged: WebContent may leave the network to the NetworkProcess (UNVERIFIED: no run measured
+    which process makes WebContent's connections)."""
     return value in ("allowed", "denied", "error")
 
 
@@ -258,7 +259,8 @@ def sync_candidate(name, blocks, page_refused, frames):
                                                "hooks": False, "performance": False}), True),
         # control: the new document's own token is accepted
         (name + "_stale_token_refused", fields(stale="refused", rotated=True), True),
-        (name + "_frames_separate", frames, False),
+        # control: the frame's call with its own token is accepted, so the replay's refusal is the token's doing
+        (name + "_frames_separate", frames, True),
         (name + "_payload_limit", at_least_64_kib, False),
     ])
 

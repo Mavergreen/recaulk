@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <!-- spec: probe.m "storage" -- what one view's data store holds for this origin. The host calls
-     probeRun(op, value, name) and polls window.probeDone, which the op sets when it has finished. name is the
+     probeRun(op, value, name) and polls window.probeDone, which the op sets when it has finished, with
+     window.probeDoneFor the window.probeCall the host set as it called: a late finish of an earlier op is not
+     this one's. name is the
      cookie's, localStorage key's and database's: stores that shared a jar would otherwise overwrite each other. Ops: "write" puts
      value in a cookie, localStorage and IndexedDB and reads them back; "read" reads all three; "clean" removes
      them. Each result is the string found, null when there is none, or "error: ..." -->
@@ -43,7 +45,11 @@ function indexed(value, done) {
 function probeRun(op, value, name) {
   NAME = name;
   window.probeDone = null;
-  function finish(idb) { window.probeDone = {cookie: cookie(), local_storage: local(), indexed_db: idb}; }
+  var call = window.probeCall;
+  function finish(idb) {
+    window.probeDone = {cookie: cookie(), local_storage: local(), indexed_db: idb};
+    window.probeDoneFor = call;
+  }
   if (op === 'write') {
     document.cookie = NAME + '=' + value + '; max-age=3600; path=/';
     try { window.localStorage.setItem(NAME, value); } catch (e) {}

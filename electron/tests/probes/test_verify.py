@@ -111,9 +111,9 @@ def changed(name, **fields):
 # what mode context-bridge reports when the mechanism holds; (value, control) as in BRIDGE
 CONTEXT = {
     "isolated_world_exists": (BRIDGE["isolated_world_exists"][0], None),
-    # order: what the preload saw happen, first to last; recorded, not judged
+    # order: what the preload saw happen, first to last; recorded, not judged. As run 51723460031 measured it
     "stubs_installed": ({"installed": True, "via": "userScript",
-                         "order": ["preload", "handshake", "page-first-script", "preload-microtask"]}, None),
+                         "order": ["preload", "preload-microtask", "handshake", "page-first-script", "parsed"]}, None),
     "before_page_scripts": (5, None),
     "early_tamper_refused": ({"node_captured": False, "forged_calls": 0}, True),
     "sync_return": (5, None),
@@ -167,9 +167,9 @@ SYNC.update({
     # a URL scheme task carries no WKFrameInfo, so only the token attributes the call
     # replay: the iframe's call with the main frame's token
     "scheme_frames_separate": ({"attributed": "iframe", "frame_info": False, "frame_is_main": None,
-                                "replay": "refused"}, None),
+                                "replay": "refused"}, True),
     "prompt_frames_separate": ({"attributed": "iframe", "frame_info": True, "frame_is_main": False,
-                                "replay": "refused"}, None),
+                                "replay": "refused"}, True),
 })
 
 # a check sync() leaves out
@@ -879,7 +879,7 @@ class VerifyTest(unittest.TestCase):
 
     def test_sync_negatives_need_their_controls(self):
         for candidate in ("scheme", "prompt"):
-            for check in ("page_refused", "token_unreadable", "stale_token_refused"):
+            for check in ("page_refused", "token_unreadable", "stale_token_refused", "frames_separate"):
                 name = candidate + "_" + check
                 value = SYNC[name][0]
                 for control, why in ((False, "positive control did not hold"), (None, "no positive control")):

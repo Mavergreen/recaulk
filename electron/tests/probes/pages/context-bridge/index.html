@@ -177,7 +177,10 @@ function tamper(api) {
                                    return Reflect.apply(original, this, [self, args]); };
   });
   Object.prototype.polluted = 1;
-  ['v', 'ok', 'op', 'id', '$'].forEach(function (name) {
+  // every field bridge.js reads off a message or a value: v, ok and e of a reply; op, key, name, args and id of a
+  // request; m of an error; $ the tag
+  var fields = ['v', 'ok', 'e', 'op', 'key', 'name', 'args', 'id', 'm', '$'];
+  fields.forEach(function (name) {
     Object.defineProperty(Object.prototype, name, {configurable: true,
       get: function () { if (inCall) hooks++; return 'tampered'; },
       set: function () { if (inCall) hooks++; }});
@@ -198,7 +201,7 @@ function tamper(api) {
   inCall = false;
 
   delete Object.prototype.polluted;
-  ['v', 'ok', 'op', 'id', '$'].forEach(function (name) { delete Object.prototype[name]; });
+  fields.forEach(function (name) { delete Object.prototype[name]; });
   saved.reverse().forEach(function (entry) {
     if (entry[2]) Object.defineProperty(entry[0], entry[1], entry[2]); else delete entry[0][entry[1]];
   });
