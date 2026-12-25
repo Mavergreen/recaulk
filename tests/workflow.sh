@@ -133,10 +133,18 @@ for want in 'needs: \[build\]' 'timeout-minutes: \$\{\{ inputs\.electron_probes 
     'got="\$\(/usr/libexec/PlistBuddy -c .Print :version. /usr/local/mavergreen/recaulk/mavergreen.plist\)"' \
     '/usr/local/bin/mavergreen check' \
     'aqua-session: true' \
-    'RECAULK_BUILD="\$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh' \
-    'sh build/launch-updater.sh'; do
+    'RECAULK_BUILD="\$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh \|\| late="\$late run-runtime-tests.sh"' \
+    'sh build/launch-updater.sh \|\| late="\$late launch-updater.sh"' \
+    'if \[ "\$\{RECAULK_ELECTRON_PROBES:-\}" = true \]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi'; do
   printf '%s\n' "$om" | grep -Eq "^ *(- )?$want\$" || { echo "the on-mavericks job lacks a line $want"; exit 1; }
 done
+# spec: electron/tests/probes/guest-run.sh -- a guest run is scarce, so what fails after the install does not stop the probes;
+#       it is told and fails the job when the script ends, however it ends
+[ "$(printf '%s\n' "$om" | sed -n '/^            late=$/,/launch-updater\.sh/p' | sed 's/^ *//')" = 'late=
+trap '\''[ -z "$late" ] || { echo "FAIL: after the pkg was installed, these failed:$late; see above"; exit 1; }'\'' EXIT
+RECAULK_BUILD="$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh || late="$late run-runtime-tests.sh"
+sh build/launch-updater.sh || late="$late launch-updater.sh"' ] && [ "$(printf '%s\n' "$om" | grep -c "^ *trap ")" -eq 1 ] \
+  || { echo "on-mavericks must keep a failure after the install for its end, and fail then"; exit 1; }
 [ "$(printf '%s\n' "$om" | grep -c '^    if:')" -eq 1 ] \
   && printf '%s\n' "$om" | grep -qxF "    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository" \
   || { echo "on-mavericks may be skipped only for a fork's pull request"; exit 1; }
@@ -254,8 +262,8 @@ printf '%s\n' "$om" | grep -qxF '          RECAULK_ELECTRON_PROBES: ${{ inputs.e
   || { echo "the guest step must pass RECAULK_ELECTRON_PROBES in"; exit 1; }
 # spec: electron/tests/probes/guest-run.sh -- the guest's script runs the probes only when asked, and last: after the
 #       runtime tests and the updater, so nothing the probes change in the guest reaches a check publish waits on
-[ "$(printf '%s\n' "$om" | grep -A2 'sh tests/guest/run-runtime-tests\.sh$' | sed 1d)" = \
-  '            sh build/launch-updater.sh
+[ "$(printf '%s\n' "$om" | grep -A2 'sh tests/guest/run-runtime-tests\.sh || late=' | sed 1d)" = \
+  '            sh build/launch-updater.sh || late="$late launch-updater.sh"
             if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi' ] \
   || { echo "the guest runs launch-updater.sh after run-runtime-tests.sh, then guest-run.sh when asked"; exit 1; }
 # spec: electron/tests/probes/guest-run.sh -- nothing else changes on a probes dispatch: every line of release.yml that

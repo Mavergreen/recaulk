@@ -366,7 +366,8 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     # spec: electron/tests/baseline/guest-baseline.sh -- a probes dispatch adds five runs of the upstream suites,
-    #       within a budget of 4500 s: 75 minutes at worst beside the job's own
+    #       within a budget of 4500 s: 75 minutes at worst beside the job's own. A stage-1 lane (electron/tests/probes/lane)
+    #       has 3600 s, and its five untraced runs 1500: 85 minutes
     timeout-minutes: ${{ inputs.electron_probes && 120 || 60 }}
     permissions:
       contents: read
@@ -434,8 +435,11 @@ jobs:
             got="$(/usr/libexec/PlistBuddy -c 'Print :version' /usr/local/mavergreen/recaulk/mavergreen.plist)"
             [ "$got" = "$RECAULK_VERSION" ] || { echo "the installed Recaulk is $got, not this run's $RECAULK_VERSION"; exit 1; }
             # platform: 10.9's ssh PATH lacks /usr/local/bin; the helper runs its command as this user inside Aqua (sudo -E)
-            RECAULK_BUILD="$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh
-            sh build/launch-updater.sh
+            # spec: tests/workflow.sh -- a failure of either still lets the probes report, and the job fails when they end
+            late=
+            trap '[ -z "$late" ] || { echo "FAIL: after the pkg was installed, these failed:$late; see above"; exit 1; }' EXIT
+            RECAULK_BUILD="$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh || late="$late run-runtime-tests.sh"
+            sh build/launch-updater.sh || late="$late launch-updater.sh"
             if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
 
   # spec: tests/guest/run-macos-tier.sh -- the macOS-only tests that need only family packages run on a pristine 10.9.5
