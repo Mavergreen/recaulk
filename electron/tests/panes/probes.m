@@ -392,7 +392,7 @@ static void p3(void) {
         double end = paneNow() + 4000, press = paneNow();
         for (int n = 0, step = 0; paneNow() < end; step++) {
             // over the marker's column, which is the page's and scrolls it
-            if (wheel) paneWheel(stage, 60, 300, step / 25 % 2 ? 12 : -12);
+            if (wheel) paneWheel(stage, 60, 300, step / 25 % 2 ? 4 : -4);
             if (paneNow() >= press) {
                 // near the moving edge, so that some presses find the guest where the element no longer is
                 double x = 140 + n % 90, y = ([kind isEqual:@"resize"] ? 380 : 420) + n % 40;
