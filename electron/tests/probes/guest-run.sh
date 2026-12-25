@@ -11,6 +11,10 @@
 #          the upstream suites, after the lane line, in the same filtered network. GUEST_AQUA, GUEST_MARKER, MIP_DIR and PYTHON replace the
 #          guest's paths (test_guest_run.py). Without RECAULK_ELECTRON_PROBES=true in the environment, which
 #          release.yml sets for a probes dispatch, it changes nothing.
+#          The file lane beside this one says what mode baseline does. stage0, or no such file: the above.
+#          stage1-before or stage1-final: baseline/guest-stage1.sh runs that lane first, then the untraced suites, each
+#          run under a shorter deadline and all in 1500 s, so that both fit in the job. In these two lanes this exits 1
+#          when guest-stage1.sh, run-probes.sh or the lane file failed, after everything has run.
 set -u
 say() { echo "electron guest-run: $*"; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -29,6 +33,8 @@ PYTHON="${PYTHON:-/usr/bin/python}"
 [ $# -gt 0 ] || { say "no modes to run"; exit 0; }
 D="$(mktemp -d "${TMPDIR:-/tmp}/guest-run.XXXXXX")" || { say "mktemp failed"; exit 0; }
 
+# spec: electron/tests/probes/test_guest_run.py -- the exit status, which stays 0 in lane stage0
+failed=0
 mounted=
 keychain=
 old_keychain=
@@ -48,7 +54,7 @@ restore() {
   fi
   [ -z "$mounted" ] || hdiutil detach -quiet "$mounted" || say "could not detach $mounted"
   rm -rf "${D:?}"
-  exit 0
+  exit "$failed"
 }
 trap restore EXIT
 trap 'exit 0' HUP INT TERM
@@ -58,6 +64,17 @@ baseline=
 for mode in "$@"; do
   if [ "$mode" = baseline ]; then baseline=1; else probes="$probes $mode"; fi
 done
+# spec: electron/tests/probes/test_guest_run.py -- lane says what mode baseline is; it runs nothing when baseline is not among the modes
+stage1=
+lane="$(cat "$HERE/lane" 2>/dev/null)" || lane=stage0
+case "$lane" in
+  stage0) ;;
+  stage1-before|stage1-final)
+    [ -z "$baseline" ] || stage1="$lane" ;;
+  *) say "probes/lane names no lane: $lane; running stage0"; failed=1 ;;
+esac
+# spec: electron/tests/probes/verify.py judge_stage1 -- said first, so that a log cut short after this is not taken for stage 0's
+[ -z "$stage1" ] || echo "ELECTRON-PROBE {\"lane\": \"$stage1\", \"mode\": \"stage1\", \"part\": \"lane\"}"
 suites() { GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" sh "$HERE/baseline/guest-baseline.sh" "$@" ||
   say "guest-baseline.sh exited $?"; }
 
@@ -120,7 +137,7 @@ pf_token="$(sed -n 's/^Token *: *\([0-9][0-9]*\).*/\1/p' "$D/pfctl")"
 
 snapshot pf_before
 # shellcheck disable=SC2086  # mode names hold no spaces
-[ -z "$probes" ] || "$AQUA" env ELECTRON_RESTART_PRINTED="$restart" sh "$HERE/run-probes.sh" $probes || say "run-probes.sh exited $?"
+[ -z "$probes" ] || "$AQUA" env ELECTRON_RESTART_PRINTED="$restart" sh "$HERE/run-probes.sh" $probes || { say "run-probes.sh exited $?"; [ -z "$stage1" ] || failed=1; }
 snapshot pf_after
 
 "$PYTHON" - "$D" "$MIP" "$kc" <<'PY' || say "could not write the lane line"
@@ -155,6 +172,12 @@ PY
 # spec: electron/tests/probes/test_guest_run.py -- the suites run last, with the filter still in force, so that the
 #       probes' lines and the lane's are already in the log however the suites end; the filter is logged again after
 if [ -n "$baseline" ]; then
+  if [ -n "$stage1" ]; then
+    # spec: .github/workflows/release.yml on-mavericks -- first, because what it records is what this lane is for
+    GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" sh "$HERE/baseline/guest-stage1.sh" "$stage1" \
+      "$D/baseline-prepared" || { say "guest-stage1.sh exited $?"; failed=1; }
+    export BASELINE_WATCHDOG=300 BASELINE_BUDGET=1500
+  fi
   suites run "$D/baseline-prepared"
   snapshot pf_suites
   cat "$D/pf_suites.si" "$D/pf_suites.rules" | sed 's/^/electron guest-run: after the suites: /'

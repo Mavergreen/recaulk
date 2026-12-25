@@ -61,8 +61,9 @@ def suite_report():
     return "\n".join(out)
 
 
-@unittest.skipUnless(shutil.which("node"), "check-suite.sh needs node")
-class GuestBaselineTest(unittest.TestCase):
+class Fixture(unittest.TestCase):
+    """A fake guest: guest-baseline.sh beside fake suites, with a stub for each command that would touch a system."""
+
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="test-guest-baseline.")
         self.log = os.path.join(self.dir, "log")
@@ -70,7 +71,7 @@ class GuestBaselineTest(unittest.TestCase):
         os.makedirs(os.path.join(here, "check"))
         os.makedirs(os.path.join(here, "upstream", "runtime", "js"))
         os.makedirs(os.path.join(here, "upstream", "tests", "app"))
-        for name in ("guest-baseline.sh", "assemble.sh"):
+        for name in ("guest-baseline.sh", "assemble.sh", "bound.py"):
             shutil.copy(os.path.join(BASELINE, name), here)
         shutil.copy(os.path.join(ROOT, "tests", "electron", "check-suite.sh"), os.path.join(here, "check"))
         shutil.copytree(EXPECTED, os.path.join(here, "check", "expected"))
@@ -90,7 +91,8 @@ class GuestBaselineTest(unittest.TestCase):
         # the installed node: any bytes, pinned by their SHA-256
         self.node = os.path.join(self.dir, "node24", "node")
         os.mkdir(os.path.dirname(self.node))
-        os.symlink(shutil.which("node"), self.node)
+        # small, because every run copies it into its bundle
+        self.write(self.node, '#!/bin/sh\nexec "%s" "$@"\n' % shutil.which("node"))
         sha = subprocess.check_output(["sh", "-c", 'shasum -a 256 < "$1"', "sh", self.node],
                                       universal_newlines=True).split()[0]
         self.write(os.path.join(here, "pins"), "NODE24_NODE_SHA256=%s\n" % sha)
@@ -105,7 +107,7 @@ class GuestBaselineTest(unittest.TestCase):
         self.write(self.marker, "#!/bin/sh\n")
         self.env = dict(os.environ, LOG=self.log, HOME=self.home, PATH=bin + os.pathsep + os.environ["PATH"],
                         TMPDIR=os.path.join(self.dir, "tmp"), GUEST_AQUA=os.path.join(bin, "guest-macosx-aqua"),
-                        GUEST_MARKER=self.marker, PYTHON=sys.executable, BASELINE_NODE=self.node,
+                        GUEST_MARKER=self.marker, PYTHON=os.environ.get("GUEST_PYTHON", sys.executable), BASELINE_NODE=self.node,
                         PLISTBUDDY=os.path.join(bin, "PlistBuddy"), API_TEST_SUITES="leaked",
                         RECAULK_ELECTRON_PROBES="true",
                         DARWIN=os.path.join(self.dir, "darwin"))
@@ -139,6 +141,9 @@ class GuestBaselineTest(unittest.TestCase):
     def launches(self, log):
         return len([l for l in log if l.startswith("host ")])
 
+
+@unittest.skipUnless(shutil.which("node"), "check-suite.sh needs node")
+class GuestBaselineTest(Fixture):
     def test_five_judged_runs_each_on_a_fresh_keychain(self):
         out, log, reports = self.run_guest()
         self.assertEqual([(r["run"], r["status"], r.get("exit")) for r in reports],

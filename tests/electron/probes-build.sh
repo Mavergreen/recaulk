@@ -33,7 +33,10 @@ for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/a
          probes/baseline/electron-runtime-host probes/baseline/libelectron-trace.dylib \
          probes/baseline/trace-hooks probes/baseline/trace-hooks-bare probes/baseline/trace_hooks.py \
          probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine \
-         probes/unit/run-unit.sh probes/unit/slow_server.py; do
+         probes/unit/run-unit.sh probes/unit/slow_server.py probes/lane probes/baseline/guest-stage1.sh \
+         probes/baseline/stage1.py probes/baseline/bound.py probes/baseline/trace_compare.py \
+         probes/baseline/check/expected/varying-lanes.txt probes/baseline/refactored/runtime/js/codec.js \
+         probes/baseline/refactored/tests/app/main.js; do
   [ -f "$OUT/$f" ] || bad "the build has no $f"
 done
 

@@ -11,8 +11,11 @@
 #                                  the upstream host built from electron/upstream, its JavaScript and test app,
 #                                  and the report checker; also electron-runtime-host, built from
 #                                  electron/runtime, and libelectron-trace.dylib, which traces either host,
-#                                  with its test, trace_hooks.py, and the two programs that runs
+#                                  with its test, trace_hooks.py, and the two programs that runs;
+#                                  and what a stage-1 lane adds: its driver, the trace comparer, and in refactored/
+#                                  electron/runtime's JavaScript beside the same test app
 #          OUTDIR/probes/unit/     the unit programs of electron/tests/unit, with run-unit.sh and slow_server.py
+#          OUTDIR/probes/lane      which of guest-run.sh's lanes the guest runs
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: sh build/build-electron-probes.sh OUTDIR" >&2; exit 2; }
@@ -26,7 +29,7 @@ eval "$env"
 S="$ROOT/electron/tests/probes"
 rm -rf "$OUT/probes"
 mkdir -p "$OUT/probes"
-cp "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$S/guest-run.sh" "$S/guest.pf" "$OUT/probes/"
+cp "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$S/guest-run.sh" "$S/guest.pf" "$S/lane" "$OUT/probes/"
 cp "$ROOT/components/aquawebkit/version" "$OUT/probes/aquawebkit-version"
 # spec: electron/tests/probes/verify.py pinned_webkit -- probe.m tests the two versions verify.py derives, so the
 #       pin has one reader
@@ -47,7 +50,6 @@ else SC="$(command -v shipyard-cmake || echo /usr/local/mavergreen/bin/shipyard-
 SY="$(dirname "$SHIPYARD_SCRIPTS")"
 B="$(mktemp -d "${TMPDIR:-/tmp}/electron-host.XXXXXX")"
 trap 'rm -rf "${B:?}"' EXIT
-# configure SOURCE BUILD
 configure() {
   "$SC" -S "$1" -B "$2" -DCMAKE_TOOLCHAIN_FILE="$SY/MavericksToolchain.cmake" \
     -DCMAKE_OSX_ARCHITECTURES=x86_64 \
@@ -64,7 +66,13 @@ cp "$B/electron-webkit-host" "$B/electron-runtime-host" "$B/libelectron-trace.dy
   "$ROOT/electron/tests/trace/trace_hooks.py" "$H/"
 cp -R "$ROOT/electron/upstream/runtime/js" "$H/upstream/runtime/js"
 cp -R "$ROOT/electron/upstream/tests/app" "$H/upstream/tests/app"
-cp "$ROOT/electron/tests/baseline/assemble.sh" "$ROOT/electron/tests/baseline/guest-baseline.sh" "$S/pins" "$H/"
+for f in assemble.sh guest-baseline.sh guest-stage1.sh stage1.py bound.py; do
+  cp "$ROOT/electron/tests/baseline/$f" "$H/"
+done
+cp "$ROOT/electron/tests/trace/trace_compare.py" "$S/pins" "$H/"
+mkdir -p "$H/refactored/runtime" "$H/refactored/tests"
+cp -R "$ROOT/electron/runtime/js" "$H/refactored/runtime/js"
+cp -R "$ROOT/electron/upstream/tests/app" "$H/refactored/tests/app"
 cp "$ROOT/tests/electron/check-suite.sh" "$H/check/"
 cp -R "$ROOT/tests/electron/expected" "$H/check/expected"
 # spec: tests/electron/suite-inventory.sh -- it prints expected/suites.txt after holding the sources to the pin with
