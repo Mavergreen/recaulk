@@ -67,7 +67,8 @@ static BOOL gDeciding;
 
 // platform: CFNetwork on 10.9 opens a temporary file for a download cancelled before it had a destination, and neither
 //       closes nor removes it. So those are what this process still has open, directly in the user's temporary directory,
-//       that did not exist when it started.
+//       that did not exist when it started. A child killed by the alarm or by a crash never gets here, and
+//       leaves its temporary files behind.
 static time_t gBegun;
 static _Noreturn void leave(int status) {
     char directory[PATH_MAX], real[PATH_MAX], path[PATH_MAX];
