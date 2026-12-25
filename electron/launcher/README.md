@@ -76,13 +76,14 @@ published bytes and not a rebuild. That Linux and 10.9 build the same bytes is U
 
 ## Tests
 
-- `tests/electron-launcher.sh` holds the bytes: two builds alike, their SHA-256 the reviewed one in `launcher.sha256`,
+- `tests/electron-launcher.sh` holds the bytes: two builds alike, their SHA-256 the reviewed one (below),
   and the load commands, undefined symbols and strings exactly those in this directory's `.txt` files.
 - `tests/electron-launcher-test.sh` runs the rules above on 10.9 (`electron/tests/launcher/run.py`), with ordinary apps
   at ordinary paths.
 - `tests/electron-launcher-guest-test.sh` runs the launches that can harm a machine someone uses, only on the disposable
   guest. A program at a path of 1018 bytes or more crashes 10.9.5's `taskgated`, whatever the program does (measured
-  2026-12-25), so nothing starts one.
+  2026-12-25), so nothing starts one. The case that comes near runs only when asked, with
+  `RECAULK_LAUNCHER_LONG_PATHS=1`: a crash there would take unrelated tests with it.
 - `electron/tests/launcher/guest-checklist.md` is what a person checks before `I = 1`.
 
 Both runtime tests start the published bytes with no runtime anywhere. Once a Recaulk pkg installs one, that case is
@@ -95,4 +96,7 @@ dialog program and its two time limits.
 environment, so reading a variable needs no `getenv` and leaves no string behind. `launcher.sha256` records which bytes
 were read. Before it, two checks catch the plain mistakes, and are tested against a launcher that makes them: the lines
 that touch the arguments or the environment are exactly the reviewed ones, and the time limits are 300 and 5 seconds.
-Changing the source, clang22 or the SDK can change the bytes: read `launcher.c` again, then record the new SHA-256.
+Each line of `launcher.sha256` is a SHA-256, the clang22 and the host (`uname -s`) that built it. A build by the same two
+must match. Any other clang22 or host may build other bytes, so there the test only says that they are unreviewed, and
+the checks of lines, limits, symbols and strings stand alone; a routine clang22 bump stays green. Before `I = 1`, read
+`launcher.c` again and record the bytes to be published. **At `I = 1` those stored bytes ship, never a rebuild.**

@@ -5,7 +5,8 @@
 #       undefined symbols and strings reviewed in electron/launcher/*.txt
 # spec: electron/launcher/README.md "Tests" -- an override needs no import and no string (main is handed the environment,
 #       and a comparison compiles into code), so the proof there is none is a review of the source; launcher.sha256 is
-#       the bytes that were reviewed, and this fails on any others
+#       the bytes that were reviewed, with the clang22 and the host that built them, and this fails on any others from
+#       the same two; another clang22 or host may build others, so there it only says that nobody reviewed them
 set -eu
 LC_ALL=C
 export LC_ALL
@@ -65,13 +66,26 @@ EOF
   limits="$(sed -n '/ (\*electron_main)(/,$p' "$D/expanded" | tr -s '\n ' ' ' |
     grep -oE '(ring_after|setitimer|alarm|sleep)\([^;{]*;|tv_u?sec = [^;]*;|giving up after " *"[0-9]+"' | tr '\n' ' ')"
   [ "$limits" = "$LIMITS" ] || echo "the time limits are not 300 and 5 seconds: $limits"
-  [ "$(sha256 "$2")" = "$(cat "$S/launcher.sha256")" ] ||
-    echo "SHA-256 $(sha256 "$2") is not the reviewed one; review launcher.c and what builds it, then record it in $S/launcher.sha256"
+}
+# spec: electron/launcher/README.md "Tests" -- bytes_as_reviewed BINARY CLANG22 HOST: fails when launcher.sha256 has a line
+#       for that clang22 and host and BINARY is not it
+bytes_as_reviewed() {
+  got="$(sha256 "$1")"
+  if grep -q "^$got " "$S/launcher.sha256"; then
+    echo "SHA-256 $got: the reviewed bytes"
+  elif grep -q " $2 $3\$" "$S/launcher.sha256"; then
+    echo "SHA-256 $got is not the reviewed one; review launcher.c and what builds it, then record it in $S/launcher.sha256"
+    return 1
+  else
+    echo "UNREVIEWED: SHA-256 $got, built by clang22 $2 on $3; $S/launcher.sha256 has no line for those"
+  fi
 }
 LIMITS='tv_sec = seconds; tv_sec = 1; tv_usec = timer.it_interval.tv_usec = 0; setitimer(0, &timer, ((void*)0)); ring_after(5); giving up after " "300" ring_after(300); '
 sha256() { "$PY" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"; }
 said="$(as_reviewed "$S/launcher.c" "$L")"
 [ -z "$said" ] || bad "$said"
+V="$(cat components/clang22/version)"
+bytes_as_reviewed "$L" "$V" "$(uname -s)" || fail=1
 awk '$1 == "cmd" { print $2 }' "$D/load" > "$D/load-commands.txt"
 exactly load-commands.txt "the load commands are not the reviewed ones"
 awk '$1 == "cmd" { v = ($2 == "LC_VERSION_MIN_MACOSX") } v && ($1 == "version" || $1 == "sdk") { print $1, $2 }' "$D/load" > "$D/version"
@@ -119,9 +133,13 @@ open(sys.argv[2], "w").write(s)
 EOF
 sh "$R/build/build-electron-launcher.sh" "$D/mutant"
 as_reviewed "$R/electron/launcher/launcher.c" "$D/mutant" > "$D/mutant.said"
-for want in 'touch the arguments or the environment' 'time limits are not 300 and 5' 'is not the reviewed one'; do
+read -r _ reviewed_with reviewed_on < "$S/launcher.sha256"
+! bytes_as_reviewed "$D/mutant" "$reviewed_with" "$reviewed_on" > /dev/null || bad "other bytes from the reviewed clang22 and host pass"
+case "$(bytes_as_reviewed "$D/mutant" 0.0.0 "$reviewed_on")" in UNREVIEWED:*) ;; *) bad "another clang22's bytes are not called unreviewed" ;; esac
+case "$(bytes_as_reviewed "$D/mutant" "$reviewed_with" Other)" in UNREVIEWED:*) ;; *) bad "another host's bytes are not called unreviewed" ;; esac
+for want in 'touch the arguments or the environment' 'time limits are not 300 and 5'; do
   grep -q "$want" "$D/mutant.said" || bad "a launcher with an override and wrong limits passes: nothing says '$want'"
 done
 
-[ "$fail" = 0 ] && echo "electron-launcher OK: SHA-256 $(sha256 "$L")"
+[ "$fail" = 0 ] && echo "electron-launcher OK"
 exit "$fail"

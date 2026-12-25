@@ -74,11 +74,23 @@ class Base(unittest.TestCase):
         shutil.copy(os.path.join(BIN, "dialog"), self.at("dialog"))
 
     def end_dialog(self):
-        """No fake dialog outlives its test, however the test ends."""
+        """No fake dialog outlives its test, however the test ends; one that would have fails it."""
         for pid in self.said("dialog.out").get("pid", []):
-            p = subprocess.Popen(["/bin/ps", "-o", "command=", "-p", pid], stdout=subprocess.PIPE)
-            if p.communicate()[0].startswith(b"./dialog"):
-                os.kill(int(pid), signal.SIGKILL)
+            deadline = time.time() + 2
+            while self.is_dialog(pid):
+                if time.time() > deadline:
+                    os.kill(int(pid), signal.SIGKILL)
+                    self.fail("the test left its dialog program running")
+                time.sleep(0.05)
+
+    def is_dialog(self, pid):
+        p = subprocess.Popen(["/bin/ps", "-o", "command=", "-p", pid], stdout=subprocess.PIPE)
+        return p.communicate()[0].startswith(b"./dialog")
+
+    def end_launcher(self, p):
+        if p.poll() is None:
+            p.kill()
+            p.wait()
 
     def at(self, *names):
         return os.path.join(self.dir, *names)
@@ -87,9 +99,8 @@ class Base(unittest.TestCase):
         exe = self.at(path, "Contents", "MacOS", name)
         os.makedirs(os.path.dirname(exe))
         shutil.copy(os.path.join(BIN, program), exe)
-        if not GUEST:
-            with open(self.at(path, "Contents", "Info.plist"), "w") as f:
-                f.write(PLIST % name)
+        with open(self.at(path, "Contents", "Info.plist"), "w") as f:
+            f.write(PLIST % name)
         return exe
 
     def put(self, runtime, where, raw=None):
@@ -130,6 +141,7 @@ class Base(unittest.TestCase):
                 first()
         started = time.time()
         p = subprocess.Popen(argv or [exe], executable=exe, env=full, cwd=cwd or self.dir, preexec_fn=before, **popen)
+        self.addCleanup(self.end_launcher, p)
         # platform: python 2.7's wait takes no timeout
         while p.poll() is None and time.time() - started < limit:
             time.sleep(0.02)
@@ -516,6 +528,9 @@ class Guest(Base):
         status = self.run_it(exe, env={"DYLD_LIBRARY_PATH": self.at("other")})
         self.assertRefused(status, self.at("recaulk-electron/runtime.dylib") + ": the entry is not defined in this file")
 
+    @unittest.skipUnless(os.environ.get("RECAULK_LAUNCHER_LONG_PATHS") == "1",
+                         "a path of about 1018 bytes crashes taskgated, which can kill the tests beside this one: "
+                         "set RECAULK_LAUNCHER_LONG_PATHS=1 on a guest that runs nothing else")
     def test_a_beside_too_long_to_open_is_named(self):
         # platform: 10.9 opens paths up to 1023 bytes; the program's own stays under the 1018 that crash taskgated
         parent = self.dir
