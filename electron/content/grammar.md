@@ -2,7 +2,7 @@
 
 Provisional until Recaulk's first Electron release. Recaulk owns these grammars and Drydock reviews them (interfaces design, "Conformance fixtures"). Phases 5 and 6 may replace them only by bumping to `I = 2` before any release. `C = 0` claims no support: every inventory entry in it is `unverified`, and no class in it is enforced.
 
-It answers Drydock's reviews of a619db2 (findings F1 to F20) and fb33efa (N1 to N16), cited here by number, and its amendment 3.
+It answers Drydock's reviews of a619db2 (findings F1 to F20), fb33efa (N1 to N16) and ed409dd (R1 to R6), cited here by number, and its amendment 3.
 
 The grammars use ABNF (RFC 5234) with RFC 7405's `%s"…"` for case-sensitive literals. Every id is case-sensitive ASCII and at most 128 bytes. A reader that meets an id the grammar does not produce, or that the pinned content does not define, refuses the whole document (interfaces design, "Unknowns fail closed"). So does one that meets an unknown field, an unknown constraint kind, or an array that should be a sorted set and is not.
 
@@ -18,7 +18,7 @@ A claim about Electron here was read from Electron's source or from its `electro
 | `inventory.json` | the inventory: entries, owners, and the Electron releases they come from |
 | `aliases.json` | which member gives an object of which class |
 | `preferences.json` | every `webPreferences` name, with its class: `constrained`, `isolation` or `inert` |
-| `constraints.json` | the constraint kinds, the kinds of creation, and the app-wide and handler records with their types |
+| `constraints.json` | the constraint kinds, the kinds of creation, the app-wide and handler records with their types, and the words for where a value came from |
 | `classes.json` | the configuration classes |
 | `runtime.json` | what the runtime requires and reports: the C++ runtime |
 | `defaults-table.json` | a stand-in for Drydock's defaults table, in the format `defaults-table.md` defines |
@@ -189,11 +189,14 @@ A finding names what the content defines, so that no receipt is refused for the 
 
 1. **A use whose owner, member and context are known** names that id.
 2. **A use whose owner and context are known and whose member the content does not have**, for the app's version and context, is `unresolved` and names the owner's own id. `app.noSuchThing()` and `app[name]()` both name `api:app`. If the owner is not in that context either, it names the first of the owner's own ids by code point.
+   - **If the app's version lacks the owner itself (R2)**, it names `cap:opaque-electron-use`, with the use's `member` or `event`. `utilityProcess.fork()` at 20.0.0 is one, and so is a module this content has never heard of. The analyzer recognized a use, so it is never dropped.
 3. **A use whose owner or context cannot be resolved** is `unresolved` with `candidates`: the sorted ids it could be, at the app's version.
    - With no owner, they are every event or member with that name. `contents.on('did-fail-load')` and `w.loadURL(u)` on an untyped receiver are both such uses.
    - With no context, because no known entry reaches the file, every context is tried. `ipcRenderer.send()` there has a candidate for each context `ipcRenderer` is in. With an owner whose member is unknown, the candidates are the owner's own ids.
-   - An empty list means that there is no finding, and only here: the name is known, every context that applies was tried, and nothing in Electron has it.
+   - An empty list means that there is no finding, and only here: the owner is unknown, the name is known, every context that applies was tried, and nothing in that Electron has it.
 4. **A use that names nothing**, such as `electron[name]()` or the module passed on whole, is `unresolved` and names `cap:opaque-electron-use`.
+
+**An app whose version is outside `releases` has no findings, and `findings` refuses it (R2).** 45.8.3 and 46.0.0-beta.1 are such versions in `C = 0`. An empty answer would read as an app that uses nothing.
 
 These rules start once the analyzer has decided that a receiver may be an Electron object. Many names, such as `close` and `send`, are not Electron's alone, so a receiver it can show is something else, like a socket, is not a use.
 
@@ -264,7 +267,7 @@ A boolean record takes `any`, `equals` or `none`, and a record of strings takes 
 
 `C = 0` allows `default` and `memory`, which stage 0 measured. It does not allow `persist`: an app would need a second identified store, and run 51723460031 measured only one identifier for each bundle (F9; `../sdk/evidence/run-51723460031.probe-lines`, line 8).
 
-**Handlers** are `any`, because a permission, navigation or window-open handler can only narrow what a page may do. With no permission handler, the runtime denies. That is the runtime design's rule, and differs from Electron, which approves every request then (`docs/tutorial/security.md` at v44.12.2). What a window-open handler creates is a creation of its own and is matched like any other.
+**Handlers.** `navigation` is a listener for `will-navigate`, `will-frame-navigate` or `will-redirect`. `permission` is any of `Session`'s permission handlers: `setPermissionRequestHandler`, `setPermissionCheckHandler`, `setDevicePermissionHandler`, `setDisplayMediaRequestHandler`, `setBluetoothPairingHandler` and `setUSBProtectedClassesHandler`. `window_open` is `setWindowOpenHandler` or a `new-window` listener. They are `any`, because a permission, navigation or window-open handler can only narrow what a page may do. With no permission handler, the runtime denies. That is the runtime design's rule, and differs from Electron, which approves every request then (`docs/tutorial/security.md` at v44.12.2). What a window-open handler creates is a creation of its own and is matched like any other.
 
 ### Every preference is classed (F4, amendment 3)
 
@@ -295,13 +298,15 @@ A configuration has every one of these, and all three handler records. One that 
 | `enable_sandbox` | boolean | `app.enableSandbox()` is called | `any`: it can only turn `sandbox` on |
 | `fuses` | strings | the original's fuses | `any`: the runtime honours them as recorded |
 | `remote_package` | boolean | the app requires `@electron/remote` | `none` |
-| `scheme_privileges` | strings | for each scheme given to `registerSchemesAsPrivileged`, its whole list of privileges | `subset` of nothing: the runtime enforces none yet |
+| `scheme_privileges` | strings | for each scheme given to `registerSchemesAsPrivileged`, or to one of the calls that 4.x had instead, its whole list of privileges | `subset` of nothing: the runtime enforces none yet |
 | `session_preloads` | boolean | `session.setPreloads` or `registerPreloadScript` is called | `none` |
 | `switches` | strings | the names given to `app.commandLine.appendSwitch` | `subset` of nothing: a switch is refused until it is listed |
 | `web_contents_created` | boolean | the app has a `web-contents-created` hook | `any`: the hook runs first, and the result is matched |
 | `will_attach_webview` | boolean | the app has a `will-attach-webview` hook | `any`, likewise |
 
-A switch or privilege that cannot be resolved to a name is unresolved.
+A switch or privilege that cannot be resolved to a name is unresolved. A switch that `appendArgument` is given, as text starting with `-`, counts as one (whether Chromium reads it is UNVERIFIED), and `removeSwitch` takes none away.
+
+Electron 4.x had `protocol.registerStandardSchemes` and `registerServiceWorkerSchemes`, and `webFrame.registerURLSchemeAsPrivileged` and `registerURLSchemeAsBypassingCSP` (`electron-api.json`, 4.0.0 to 4.2.12). A scheme's item is the union of what they give it.
 
 **Each scheme's privileges are compared whole.** One item of `scheme_privileges` is one scheme's list:
 
@@ -328,9 +333,47 @@ It is never `will-adapt`, because no adaptation may touch a configuration. Both 
 
 `utilityProcess` creations have no page and no class in `C = 0`, so they are `unsupported`.
 
-**The hook rule.** A `<webview>`'s guest is a creation of its own, and it is matched after `will-attach-webview` has run: attributes, then the embedder's values, then the hook. Where every path through the hook either cancels or assigns a literal to a preference, that literal is the guest's value, whatever the element said. Different literals make a set. A path that does not assign it leaves the value from before the hook, and `delete` leaves it unset. If every path cancels, there is no guest. If the object goes somewhere the analyzer cannot follow, nothing about it is known.
+**The hook rule (pending Drydock's amendment 5, Part A).** A `<webview>`'s guest is a creation of its own, and it is matched after `will-attach-webview` has run: attributes, then the embedder's values, then the hook. Where every path through the hook either cancels or assigns a value that the ordinary resolver resolves, that value is the guest's, whatever the element said. Different values make a set. A path that does not assign it leaves the value from before the hook. If every path cancels, there is no guest.
+
+It holds only under these conditions (R5), and otherwise the value is unresolved:
+
+1. The listener is on every contents whose `webviewTag` can be true, before it loads anything, and is never removed.
+2. Every listener is known. They run in order on one object, so the last assignment wins.
+3. Only what the listener does synchronously counts.
+4. Every exit counts. A throw that leaves the listener is a cancel, and one it catches is a path without the assignments it skipped.
+5. A cancel is a certain call of `event.preventDefault()`.
+6. The object is the hook's own `webPreferences`, not passed on, stored or aliased. Replacing the parameter changes nothing.
+7. `delete` leaves the preference unset, which gives the version's default and not the embedder's value.
+8. Nothing done to `params`, or learned from it, says anything about `webPreferences`.
+9. The hook settles `partition` only where the row's `partition` is `preferences`, which is from 20.0.0 (`defaults-table.md`, "Guests").
 
 The rule settles only what the hook assigns. A hook that sets no `isolation` preference, as Paseo's sets none, still leaves the guest `unresolved` when the element's `webpreferences` cannot be read.
+
+### Where a value came from
+
+A receipt records each preference, and each `<webview>` attribute, with where its value came from:
+
+```abnf
+provenance = %s"explicit" / %s"unresolved" / %s"enforced" / %s"default(" version ")"
+```
+
+- `explicit`: the app's code or its page decided it, at the creation or in a hook. A set has it if any of its values does.
+- `default(version)`: the defaults table did, for that version. This includes what the table inherits, forces, or sets from an app-wide record.
+- `unresolved`: the analyzer could not tell.
+- `enforced`: **pending Drydock's amendment 5, Part B, which the maintainer has not approved.** It is for a guest's attribute only, and only for one recorded as absent. Drydock's census of the embedder's code found no definite use of it, and the runtime makes that true.
+
+Nothing else can be said within `I = 1`, and nothing else is needed: a value comes from the app, from the table, or from neither, and in the last case it is unknown or enforced.
+
+**The attributes** are the ones the row's `webview` lists, and `webpreferences`. The receipt has every one of them. An absent one has the value null, a flag that is there has true, and any other has its text. Presence follows the attribute's `value` kind: a flag is present even when it is empty, as `plugins=""` is, and any other only when it is not empty.
+
+**What the runtime does with them**, for every guest and in every mode:
+
+1. It checks the request to attach and never the element, takes the request once, and applies exactly what it checked. The request is not trusted. Its keys are the attributes above and `allowpopups`, `httpreferrer`, `src` and `useragent`, its flags are booleans, and the rest are strings. Any other key or type refuses the guest.
+2. Before `will-attach-webview`, it refuses the guest if one of those attributes is present and the receipt records it as absent. The app sees a failure, and the runtime writes an observation that names the attribute, if it is in the list, and never its value. `check_guest_attributes` is the reference for these two.
+3. As the last listener returns, it copies the preferences, matches that copy as at every creation, and makes the guest from the same copy. An unknown key refuses.
+4. Each time the element is connected is a new attach, checked in full.
+
+`allowpopups`, `httpreferrer`, `src` and `useragent` set no preference, so having one is never a reason to refuse.
 
 ## Test references
 
@@ -347,16 +390,18 @@ lower-hex = DIGIT / %x61-66
 
 `path` is the test's file from its repository's root, and `slug` names the check in it. Each side resolves only its own ids, and checks the other's syntax. A test that runs in a lane outside CI carries the SHA-256 of its archived evidence.
 
-## The C++ runtime (amendment 3; its check pending amendment 4)
+## The C++ runtime (amendment 3; its check pending amendment 4, revision 3)
 
-**Pending:** amendment 3 says the runtime refuses when this "differs". The check below, the same product and at least `min_version`, is Drydock's draft amendment 4, which the maintainer has not approved. Until then it is a proposal.
+**Pending:** amendment 3 says the runtime refuses when this "differs". The check below, the same product and at least `min_version`, is Drydock's draft amendment 4 (revision 3), which the maintainer has not approved. Until then it is a proposal.
 
 A receipt's `requirements.node` has `cxx_runtime` for every addon that links a C++ runtime, whether or not it uses N-API. A pure-C addon has none.
 
 The identifier is a Mavergreen product's name, because the product is the library and its ABI: `libcxx22` is LLVM 22's `libc++.1.dylib` and `libc++abi.1.dylib`, with libc++'s ABI version 1. A library with another ABI would be another product. node24's `share/node/embedding.json` already gives it in this form.
 
 - **In the receipt**, `cxx_runtime` is `{"min_version": "<release>", "product": "libcxx22"}`, `embedding.json`'s object unchanged. `min_version` is the lowest release the addon may run on. An addon that links 10.9's own `/usr/lib/libc++.1.dylib` has `{"product": "system"}`.
-- **The runtime reports** `{"product": "libcxx22", "version": "<installed release>"}`.
+- **The runtime reports** `{"product": "libcxx22", "version": "<release as loaded>"}`. The library does not hold its release, so the runtime:
+  - finds the image that Node's own library is bound to, for example with `dladdr` on a libc++ symbol taken from there. It never looks for a file name, because WebKit loads a `libc++.1.dylib` of its own;
+  - reads `product` and `version` from the `mavergreen.plist` in the prefix that holds that image's real path. If that file is missing or unreadable, it refuses. It never reads a fixed path instead.
 - **The runtime refuses at launch** unless the products are the same and its `version` is at least `min_version`. It does not ask for equal versions: that would need a reconversion for each libcxx22 release.
 - A release is `X.Y.Z-mavericks.N`, exactly four numbers, compared number by number.
 

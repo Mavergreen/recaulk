@@ -250,6 +250,7 @@
     {
      "default": null,
      "name": "accessibleTitle",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "An alternative title string provided only to accessibility tools such as screen readers."
@@ -262,6 +263,7 @@
     {
      "default": null,
      "name": "additionalArguments",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "A list of strings that will be appended to `process.argv` in the renderer process of this app."
@@ -274,6 +276,7 @@
     {
      "default": null,
      "name": "affinity",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "When specified, web pages with the same `affinity` will run in the same renderer process."
@@ -286,6 +289,7 @@
     {
      "default": false,
      "name": "allowRunningInsecureContent",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `false`."
@@ -314,6 +318,7 @@
     {
      "default": "no-user-gesture-required",
      "name": "autoplayPolicy",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Defaults to `no-user-gesture-required`."
@@ -326,6 +331,7 @@
     {
      "default": true,
      "name": "backgroundThrottling",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Defaults to `true`."
@@ -338,6 +344,7 @@
     {
      "default": false,
      "name": "contextIsolation",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Defaults to `false`."
@@ -350,6 +357,7 @@
     {
      "default": "ISO-8859-1",
      "name": "defaultEncoding",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Defaults to `ISO-8859-1`."
@@ -362,6 +370,7 @@
     {
      "default": null,
      "name": "defaultFontFamily",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Sets the default font for the font-family."
@@ -374,6 +383,7 @@
     {
      "default": 16,
      "name": "defaultFontSize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Defaults to `16`."
@@ -386,6 +396,7 @@
     {
      "default": 13,
      "name": "defaultMonospaceFontSize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Defaults to `13`."
@@ -398,6 +409,7 @@
     {
      "default": true,
      "name": "devTools",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `true`."
@@ -410,6 +422,7 @@
     {
      "default": null,
      "name": "disableBlinkFeatures",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "A list of feature strings separated by `,`, like `CSSVariables,KeyboardEventKey` to disable."
@@ -422,6 +435,7 @@
     {
      "default": false,
      "name": "disableDialogs",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `false`."
@@ -434,6 +448,7 @@
     {
      "default": false,
      "name": "disableHtmlFullscreenWindowResize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `false`."
@@ -446,6 +461,7 @@
     {
      "default": null,
      "name": "enableBlinkFeatures",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "A list of feature strings separated by `,`, like `CSSVariables,KeyboardEventKey` to enable."
@@ -458,6 +474,7 @@
     {
      "default": true,
      "name": "enableRemoteModule",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `true`."
@@ -470,6 +487,7 @@
     {
      "default": true,
      "name": "enableWebSQL",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `true`."
@@ -482,6 +500,7 @@
     {
      "default": false,
      "name": "experimentalFeatures",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `false`."
@@ -494,6 +513,7 @@
     {
      "default": true,
      "name": "images",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `true`."
@@ -506,6 +526,7 @@
     {
      "default": true,
      "name": "javascript",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `true`."
@@ -518,6 +539,7 @@
     {
      "default": 0,
      "name": "minimumFontSize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Defaults to `0`."
@@ -530,6 +552,7 @@
     {
      "default": false,
      "name": "nativeWindowOpen",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Defaults to `false`."
@@ -542,6 +565,7 @@
     {
      "default": false,
      "name": "navigateOnDragDrop",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `false`."
@@ -554,6 +578,7 @@
     {
      "default": false,
      "name": "nodeIntegration",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `false`."
@@ -566,6 +591,7 @@
     {
      "default": false,
      "name": "nodeIntegrationInSubFrames",
+     "null": "unresolved",
      "source": {
       "document": "web_contents_preferences.cc@v9.4.4",
       "text": "SetDefaultBoolIfUndefined(options::kNodeIntegrationInSubFrames, false);"
@@ -578,6 +604,7 @@
     {
      "default": false,
      "name": "nodeIntegrationInWorker",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `false`."
@@ -590,6 +617,7 @@
     {
      "default": false,
      "name": "offscreen",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Defaults to `false`."
@@ -602,6 +630,7 @@
     {
      "default": null,
      "name": "partition",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Sets the session used by the page according to the session's partition string."
@@ -614,6 +643,7 @@
     {
      "default": false,
      "name": "plugins",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `false`."
@@ -626,6 +656,7 @@
     {
      "default": null,
      "name": "preload",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Specifies a script that will be loaded before other scripts run in the page."
@@ -638,6 +669,7 @@
     {
      "default": false,
      "name": "safeDialogs",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `false`."
@@ -650,6 +682,7 @@
     {
      "default": null,
      "name": "safeDialogsMessage",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "The message to display when consecutive dialog protection is triggered."
@@ -662,6 +695,7 @@
     {
      "default": false,
      "name": "sandbox",
+     "null": "unresolved",
      "source": {
       "document": "web_contents_preferences.cc@v9.4.4",
       "text": "SetDefaultBoolIfUndefined(options::kSandbox, false);"
@@ -674,6 +708,7 @@
     {
      "default": false,
      "name": "scrollBounce",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `false`."
@@ -686,6 +721,7 @@
     {
      "default": null,
      "name": "session",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Sets the session used by the page."
@@ -698,6 +734,7 @@
     {
      "default": true,
      "name": "spellcheck",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `true`."
@@ -710,6 +747,7 @@
     {
      "default": true,
      "name": "textAreasAreResizable",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `true`."
@@ -722,6 +760,7 @@
     {
      "default": null,
      "name": "v8CacheOptions",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Enforces the v8 code caching policy used by blink."
@@ -734,6 +773,7 @@
     {
      "default": true,
      "name": "webSecurity",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `true`."
@@ -746,6 +786,7 @@
     {
      "default": true,
      "name": "webgl",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `true`."
@@ -758,6 +799,7 @@
     {
      "default": false,
      "name": "webviewTag",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Defaults to `false`."
@@ -770,6 +812,7 @@
     {
      "default": false,
      "name": "worldSafeExecuteJavaScript",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "default is `false`."
@@ -782,6 +825,7 @@
     {
      "default": 1,
      "name": "zoomFactor",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Default is `1.0`."
@@ -844,7 +888,7 @@
      {
       "name": "preload",
       "preference": "preload",
-      "value": "text"
+      "value": "file-url"
      }
     ],
     "handlers": [
@@ -905,6 +949,14 @@
      {
       "document": "guest-view-manager@v9.4.4",
       "text": "type: 'webview',\n    partition: params.partition,"
+     },
+     {
+      "document": "web-view-attributes@v9.4.4",
+      "text": "if (protocol !== 'file:') {"
+     },
+     {
+      "document": "guest-view-manager@v9.4.4",
+      "text": "webPreferences.preloadURL = params.preload;"
      }
     ]
    },
@@ -1092,6 +1144,7 @@
     {
      "default": null,
      "name": "accessibleTitle",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "An alternative title string provided only to accessibility tools such as screen readers."
@@ -1104,6 +1157,7 @@
     {
      "default": null,
      "name": "additionalArguments",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "A list of strings that will be appended to `process.argv` in the renderer process of this app."
@@ -1116,6 +1170,7 @@
     {
      "default": false,
      "name": "allowRunningInsecureContent",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `false`."
@@ -1144,6 +1199,7 @@
     {
      "default": "no-user-gesture-required",
      "name": "autoplayPolicy",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Defaults to `no-user-gesture-required`."
@@ -1156,6 +1212,7 @@
     {
      "default": true,
      "name": "backgroundThrottling",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Defaults to `true`."
@@ -1168,6 +1225,7 @@
     {
      "default": true,
      "name": "contextIsolation",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Defaults to `true`."
@@ -1180,6 +1238,7 @@
     {
      "default": "ISO-8859-1",
      "name": "defaultEncoding",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Defaults to `ISO-8859-1`."
@@ -1192,6 +1251,7 @@
     {
      "default": null,
      "name": "defaultFontFamily",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Sets the default font for the font-family."
@@ -1204,6 +1264,7 @@
     {
      "default": 16,
      "name": "defaultFontSize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Defaults to `16`."
@@ -1216,6 +1277,7 @@
     {
      "default": 13,
      "name": "defaultMonospaceFontSize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Defaults to `13`."
@@ -1228,6 +1290,7 @@
     {
      "default": true,
      "name": "devTools",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `true`."
@@ -1240,6 +1303,7 @@
     {
      "default": null,
      "name": "disableBlinkFeatures",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "A list of feature strings separated by `,`, like `CSSVariables,KeyboardEventKey` to disable."
@@ -1252,6 +1316,7 @@
     {
      "default": false,
      "name": "disableDialogs",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `false`."
@@ -1264,6 +1329,7 @@
     {
      "default": false,
      "name": "disableHtmlFullscreenWindowResize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `false`."
@@ -1276,6 +1342,7 @@
     {
      "default": null,
      "name": "enableBlinkFeatures",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "A list of feature strings separated by `,`, like `CSSVariables,KeyboardEventKey` to enable."
@@ -1288,6 +1355,7 @@
     {
      "default": false,
      "name": "enablePreferredSizeMode",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `false`."
@@ -1300,6 +1368,7 @@
     {
      "default": true,
      "name": "enableWebSQL",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `true`."
@@ -1312,6 +1381,7 @@
     {
      "default": false,
      "name": "experimentalFeatures",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `false`."
@@ -1324,6 +1394,7 @@
     {
      "default": "animate",
      "name": "imageAnimationPolicy",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `animate`."
@@ -1336,6 +1407,7 @@
     {
      "default": true,
      "name": "images",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `true`."
@@ -1348,6 +1420,7 @@
     {
      "default": true,
      "name": "javascript",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `true`."
@@ -1360,6 +1433,7 @@
     {
      "default": 0,
      "name": "minimumFontSize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Defaults to `0`."
@@ -1372,6 +1446,7 @@
     {
      "default": false,
      "name": "navigateOnDragDrop",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `false`."
@@ -1384,6 +1459,7 @@
     {
      "default": false,
      "name": "nodeIntegration",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `false`."
@@ -1396,6 +1472,7 @@
     {
      "default": false,
      "name": "nodeIntegrationInSubFrames",
+     "null": "unresolved",
      "source": {
       "document": "web_contents_preferences.cc@v19.1.9",
       "text": "node_integration_in_sub_frames_ = false;"
@@ -1408,6 +1485,7 @@
     {
      "default": false,
      "name": "nodeIntegrationInWorker",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `false`."
@@ -1420,6 +1498,7 @@
     {
      "default": false,
      "name": "offscreen",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Defaults to `false`."
@@ -1432,6 +1511,7 @@
     {
      "default": null,
      "name": "partition",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Sets the session used by the page according to the session's partition string."
@@ -1444,6 +1524,7 @@
     {
      "default": false,
      "name": "plugins",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `false`."
@@ -1456,6 +1537,7 @@
     {
      "default": null,
      "name": "preload",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Specifies a script that will be loaded before other scripts run in the page."
@@ -1468,6 +1550,7 @@
     {
      "default": false,
      "name": "safeDialogs",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `false`."
@@ -1480,6 +1563,7 @@
     {
      "default": null,
      "name": "safeDialogsMessage",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "The message to display when consecutive dialog protection is triggered."
@@ -1492,6 +1576,7 @@
     {
      "default": false,
      "name": "sandbox",
+     "null": "unresolved",
      "source": {
       "document": "web_contents_preferences.cc@v19.1.9",
       "text": "node_integration_ || node_integration_in_worker_ || preload_path_ ||"
@@ -1532,6 +1617,7 @@
     {
      "default": false,
      "name": "scrollBounce",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `false`."
@@ -1544,6 +1630,7 @@
     {
      "default": null,
      "name": "session",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Sets the session used by the page."
@@ -1556,6 +1643,7 @@
     {
      "default": true,
      "name": "spellcheck",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `true`."
@@ -1568,6 +1656,7 @@
     {
      "default": true,
      "name": "textAreasAreResizable",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `true`."
@@ -1580,6 +1669,7 @@
     {
      "default": null,
      "name": "v8CacheOptions",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Enforces the v8 code caching policy used by blink."
@@ -1592,6 +1682,7 @@
     {
      "default": true,
      "name": "webSecurity",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `true`."
@@ -1604,6 +1695,7 @@
     {
      "default": true,
      "name": "webgl",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `true`."
@@ -1616,6 +1708,7 @@
     {
      "default": false,
      "name": "webviewTag",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Defaults to `false`."
@@ -1628,6 +1721,7 @@
     {
      "default": 1,
      "name": "zoomFactor",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Default is `1.0`."
@@ -1685,7 +1779,7 @@
      {
       "name": "preload",
       "preference": "preload",
-      "value": "text"
+      "value": "file-url"
      }
     ],
     "handlers": [
@@ -1734,6 +1828,14 @@
      {
       "document": "guest-view-manager@v19.1.9",
       "text": "type: 'webview',\n    partition: params.partition,"
+     },
+     {
+      "document": "web-view-attributes@v19.1.9",
+      "text": "if (protocol !== 'file:') {"
+     },
+     {
+      "document": "guest-view-manager@v19.1.9",
+      "text": "webPreferences.preload = netBinding.fileURLToFilePath(params.preload);"
      }
     ]
    },
@@ -1887,6 +1989,7 @@
     {
      "default": null,
      "name": "accessibleTitle",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "An alternative title string provided only to accessibility tools such as screen readers."
@@ -1899,6 +2002,7 @@
     {
      "default": null,
      "name": "additionalArguments",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "A list of strings that will be appended to `process.argv` in the renderer process of this app."
@@ -1911,6 +2015,7 @@
     {
      "default": false,
      "name": "allowRunningInsecureContent",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `false`."
@@ -1939,6 +2044,7 @@
     {
      "default": "no-user-gesture-required",
      "name": "autoplayPolicy",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Defaults to `no-user-gesture-required`."
@@ -1951,6 +2057,7 @@
     {
      "default": true,
      "name": "backgroundThrottling",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Defaults to `true`."
@@ -1963,6 +2070,7 @@
     {
      "default": true,
      "name": "contextIsolation",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Defaults to `true`."
@@ -1975,6 +2083,7 @@
     {
      "default": "ISO-8859-1",
      "name": "defaultEncoding",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Defaults to `ISO-8859-1`."
@@ -1987,6 +2096,7 @@
     {
      "default": null,
      "name": "defaultFontFamily",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Sets the default font for the font-family."
@@ -1999,6 +2109,7 @@
     {
      "default": 16,
      "name": "defaultFontSize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Defaults to `16`."
@@ -2011,6 +2122,7 @@
     {
      "default": 13,
      "name": "defaultMonospaceFontSize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Defaults to `13`."
@@ -2023,6 +2135,7 @@
     {
      "default": true,
      "name": "devTools",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `true`."
@@ -2035,6 +2148,7 @@
     {
      "default": null,
      "name": "disableBlinkFeatures",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "A list of feature strings separated by `,`, like `CSSVariables,KeyboardEventKey` to disable."
@@ -2047,6 +2161,7 @@
     {
      "default": false,
      "name": "disableDialogs",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `false`."
@@ -2059,6 +2174,7 @@
     {
      "default": false,
      "name": "disableHtmlFullscreenWindowResize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `false`."
@@ -2071,6 +2187,7 @@
     {
      "default": null,
      "name": "enableBlinkFeatures",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "A list of feature strings separated by `,`, like `CSSVariables,KeyboardEventKey` to enable."
@@ -2083,6 +2200,7 @@
     {
      "default": false,
      "name": "enablePreferredSizeMode",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `false`."
@@ -2095,6 +2213,7 @@
     {
      "default": true,
      "name": "enableWebSQL",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `true`."
@@ -2107,6 +2226,7 @@
     {
      "default": false,
      "name": "experimentalFeatures",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `false`."
@@ -2119,6 +2239,7 @@
     {
      "default": "animate",
      "name": "imageAnimationPolicy",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `animate`."
@@ -2131,6 +2252,7 @@
     {
      "default": true,
      "name": "images",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `true`."
@@ -2143,6 +2265,7 @@
     {
      "default": true,
      "name": "javascript",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `true`."
@@ -2155,6 +2278,7 @@
     {
      "default": 0,
      "name": "minimumFontSize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Defaults to `0`."
@@ -2167,6 +2291,7 @@
     {
      "default": false,
      "name": "navigateOnDragDrop",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `false`."
@@ -2179,6 +2304,7 @@
     {
      "default": false,
      "name": "nodeIntegration",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `false`."
@@ -2191,6 +2317,7 @@
     {
      "default": false,
      "name": "nodeIntegrationInSubFrames",
+     "null": "unresolved",
      "source": {
       "document": "web_contents_preferences.cc@v28.3.3",
       "text": "node_integration_in_sub_frames_ = false;"
@@ -2203,6 +2330,7 @@
     {
      "default": false,
      "name": "nodeIntegrationInWorker",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `false`."
@@ -2215,6 +2343,7 @@
     {
      "default": false,
      "name": "offscreen",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Defaults to `false`."
@@ -2227,6 +2356,7 @@
     {
      "default": null,
      "name": "partition",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Sets the session used by the page according to the session's partition string."
@@ -2239,6 +2369,7 @@
     {
      "default": false,
      "name": "plugins",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `false`."
@@ -2251,6 +2382,7 @@
     {
      "default": null,
      "name": "preload",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Specifies a script that will be loaded before other scripts run in the page."
@@ -2263,6 +2395,7 @@
     {
      "default": false,
      "name": "safeDialogs",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `false`."
@@ -2275,6 +2408,7 @@
     {
      "default": null,
      "name": "safeDialogsMessage",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "The message to display when consecutive dialog protection is triggered."
@@ -2287,6 +2421,7 @@
     {
      "default": true,
      "name": "sandbox",
+     "null": "unresolved",
      "source": {
       "document": "web_contents_preferences.cc@v28.3.3",
       "text": "bool sandbox_disabled_by_default =\n      node_integration_ || node_integration_in_worker_;"
@@ -2330,6 +2465,7 @@
     {
      "default": false,
      "name": "scrollBounce",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `false`."
@@ -2342,6 +2478,7 @@
     {
      "default": null,
      "name": "session",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Sets the session used by the page."
@@ -2354,6 +2491,7 @@
     {
      "default": true,
      "name": "spellcheck",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `true`."
@@ -2366,6 +2504,7 @@
     {
      "default": true,
      "name": "textAreasAreResizable",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `true`."
@@ -2378,6 +2517,7 @@
     {
      "default": null,
      "name": "v8CacheOptions",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Enforces the v8 code caching policy used by blink."
@@ -2390,6 +2530,7 @@
     {
      "default": true,
      "name": "webSecurity",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `true`."
@@ -2402,6 +2543,7 @@
     {
      "default": true,
      "name": "webgl",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `true`."
@@ -2414,6 +2556,7 @@
     {
      "default": false,
      "name": "webviewTag",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Defaults to `false`."
@@ -2426,6 +2569,7 @@
     {
      "default": 1,
      "name": "zoomFactor",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Default is `1.0`."
@@ -2483,7 +2627,7 @@
      {
       "name": "preload",
       "preference": "preload",
-      "value": "text"
+      "value": "file-url"
      }
     ],
     "handlers": [
@@ -2532,6 +2676,14 @@
      {
       "document": "guest-view-manager@v28.3.3",
       "text": "partition: params.partition,\n    ...parsedWebPreferences"
+     },
+     {
+      "document": "web-view-attributes@v28.3.3",
+      "text": "if (protocol !== 'file:') {"
+     },
+     {
+      "document": "guest-view-manager@v28.3.3",
+      "text": "webPreferences.preload = netBinding.fileURLToFilePath(params.preload);"
      }
     ]
    },
@@ -2709,6 +2861,7 @@
     {
      "default": null,
      "name": "accessibleTitle",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "An alternative title string provided only to accessibility tools such as screen readers."
@@ -2721,6 +2874,7 @@
     {
      "default": null,
      "name": "additionalArguments",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "A list of strings that will be appended to `process.argv` in the renderer process of this app."
@@ -2733,6 +2887,7 @@
     {
      "default": false,
      "name": "allowRunningInsecureContent",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `false`."
@@ -2761,6 +2916,7 @@
     {
      "default": "no-user-gesture-required",
      "name": "autoplayPolicy",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Defaults to `no-user-gesture-required`."
@@ -2773,6 +2929,7 @@
     {
      "default": true,
      "name": "backgroundThrottling",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Defaults to `true`."
@@ -2785,6 +2942,7 @@
     {
      "default": true,
      "name": "contextIsolation",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Defaults to `true`."
@@ -2797,6 +2955,7 @@
     {
      "default": "ISO-8859-1",
      "name": "defaultEncoding",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Defaults to `ISO-8859-1`."
@@ -2809,6 +2968,7 @@
     {
      "default": null,
      "name": "defaultFontFamily",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Sets the default font for the font-family."
@@ -2821,6 +2981,7 @@
     {
      "default": 16,
      "name": "defaultFontSize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Defaults to `16`."
@@ -2833,6 +2994,7 @@
     {
      "default": 13,
      "name": "defaultMonospaceFontSize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Defaults to `13`."
@@ -2845,6 +3007,7 @@
     {
      "default": true,
      "name": "devTools",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `true`."
@@ -2857,6 +3020,7 @@
     {
      "default": null,
      "name": "disableBlinkFeatures",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "A list of feature strings separated by `,`, like `CSSVariables,KeyboardEventKey` to disable."
@@ -2869,6 +3033,7 @@
     {
      "default": false,
      "name": "disableDialogs",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `false`."
@@ -2881,6 +3046,7 @@
     {
      "default": false,
      "name": "disableHtmlFullscreenWindowResize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `false`."
@@ -2893,6 +3059,7 @@
     {
      "default": null,
      "name": "enableBlinkFeatures",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "A list of feature strings separated by `,`, like `CSSVariables,KeyboardEventKey` to enable."
@@ -2905,6 +3072,7 @@
     {
      "default": false,
      "name": "enableDeprecatedPaste",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `false`."
@@ -2917,6 +3085,7 @@
     {
      "default": false,
      "name": "enablePreferredSizeMode",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `false`."
@@ -2929,6 +3098,7 @@
     {
      "default": false,
      "name": "experimentalFeatures",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `false`."
@@ -2941,6 +3111,7 @@
     {
      "default": true,
      "name": "focusOnNavigation",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `true`."
@@ -2953,6 +3124,7 @@
     {
      "default": "animate",
      "name": "imageAnimationPolicy",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `animate`."
@@ -2965,6 +3137,7 @@
     {
      "default": true,
      "name": "images",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `true`."
@@ -2977,6 +3150,7 @@
     {
      "default": true,
      "name": "javascript",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `true`."
@@ -2989,6 +3163,7 @@
     {
      "default": 0,
      "name": "minimumFontSize",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Defaults to `0`."
@@ -3001,6 +3176,7 @@
     {
      "default": false,
      "name": "navigateOnDragDrop",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `false`."
@@ -3013,6 +3189,7 @@
     {
      "default": false,
      "name": "nodeIntegration",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `false`."
@@ -3025,6 +3202,7 @@
     {
      "default": false,
      "name": "nodeIntegrationInSubFrames",
+     "null": "unresolved",
      "source": {
       "document": "web_contents_preferences.h@v44.12.2",
       "text": "bool node_integration_in_sub_frames = false;"
@@ -3037,6 +3215,7 @@
     {
      "default": false,
      "name": "nodeIntegrationInWorker",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `false`."
@@ -3049,6 +3228,7 @@
     {
      "default": false,
      "name": "offscreen",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Defaults to `false`."
@@ -3062,6 +3242,7 @@
     {
      "default": null,
      "name": "partition",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Sets the session used by the page according to the session's partition string."
@@ -3074,6 +3255,7 @@
     {
      "default": false,
      "name": "plugins",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `false`."
@@ -3086,6 +3268,7 @@
     {
      "default": null,
      "name": "preload",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Specifies a script that will be loaded before other scripts run in the page."
@@ -3098,6 +3281,7 @@
     {
      "default": false,
      "name": "safeDialogs",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `false`."
@@ -3110,6 +3294,7 @@
     {
      "default": null,
      "name": "safeDialogsMessage",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "The message to display when consecutive dialog protection is triggered."
@@ -3122,6 +3307,7 @@
     {
      "default": true,
      "name": "sandbox",
+     "null": "unresolved",
      "source": {
       "document": "web_contents_preferences.cc@v44.12.2",
       "text": "prefs.sandboxed = !(node_integration || node_integration_in_worker);"
@@ -3165,6 +3351,7 @@
     {
      "default": false,
      "name": "scrollBounce",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `false`."
@@ -3177,6 +3364,7 @@
     {
      "default": null,
      "name": "session",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Sets the session used by the page."
@@ -3189,6 +3377,7 @@
     {
      "default": true,
      "name": "spellcheck",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `true`."
@@ -3201,6 +3390,7 @@
     {
      "default": true,
      "name": "textAreasAreResizable",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `true`."
@@ -3213,6 +3403,7 @@
     {
      "default": false,
      "name": "transparent",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Whether to enable background transparency for the guest page."
@@ -3225,6 +3416,7 @@
     {
      "default": null,
      "name": "v8CacheOptions",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Enforces the v8 code caching policy used by blink."
@@ -3237,6 +3429,7 @@
     {
      "default": true,
      "name": "webSecurity",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `true`."
@@ -3249,6 +3442,7 @@
     {
      "default": true,
      "name": "webgl",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `true`."
@@ -3261,6 +3455,7 @@
     {
      "default": false,
      "name": "webviewTag",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Defaults to `false`."
@@ -3273,6 +3468,7 @@
     {
      "default": 1,
      "name": "zoomFactor",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `1.0`."
@@ -3285,6 +3481,7 @@
     {
      "default": "default",
      "name": "zoomMode",
+     "null": "unresolved",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Default is `'default'`."
@@ -3342,7 +3539,7 @@
      {
       "name": "preload",
       "preference": "preload",
-      "value": "text"
+      "value": "file-url"
      }
     ],
     "handlers": [
@@ -3391,6 +3588,14 @@
      {
       "document": "guest-view-manager@v44.12.2",
       "text": "partition: params.partition,\n    ...parsedWebPreferences"
+     },
+     {
+      "document": "web-view-attributes@v44.12.2",
+      "text": "if (protocol !== 'file:') {"
+     },
+     {
+      "document": "guest-view-manager@v44.12.2",
+      "text": "webPreferences.preload = netBinding.fileURLToFilePath(params.preload);"
      }
     ]
    },

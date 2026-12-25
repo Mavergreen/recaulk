@@ -61,5 +61,11 @@
    "kind": "subset",
    "meaning": "Every item the app uses is in values."
   }
+ ],
+ "provenance": [
+  "default",
+  "enforced",
+  "explicit",
+  "unresolved"
  ]
 }

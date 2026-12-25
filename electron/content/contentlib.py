@@ -12,6 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 C0 = os.path.join(HERE, "I1-C0")
 CONTEXTS = ("main", "node", "preload", "renderer", "service-worker", "utility", "worker")
 OPAQUE = "cap:opaque-electron-use"
+PROVENANCE = ("default", "enforced", "explicit", "unresolved")
 
 
 class ContentError(ValueError):
@@ -61,6 +62,14 @@ def strip_context(text):
 
 def parse_class_id(text):
     return _full(r"([AB])([1-9][0-9]*)-(%s)" % SLUG, text, "class id").groups()
+
+
+def parse_provenance(text):
+    """spec: grammar.md "Where a value came from" -- the word, and the version a default is for."""
+    m = _full(r"(enforced|explicit|unresolved)|(default)\((.*)\)", text, "provenance")
+    if m[2]:
+        version_key(m[3])
+    return m[1] or m[2], m[3]
 
 
 def parse_test_ref(text):
@@ -188,10 +197,12 @@ class Inventory:
         self.alias = {a["from"]: a["to"] for a in aliases["aliases"]}
         self.first, self.last = inventory["releases"][0], inventory["releases"][-1]
 
+    def _covers(self, version):
+        return version_key(self.first) <= version_key(version) <= version_key(self.last)
+
     def _defined(self, ident, version, context):
         contexts = self.owners[parse_id(ident).owner]["contexts"]
-        if context not in contexts or not \
-                version_key(self.first) <= version_key(version) <= version_key(self.last):
+        if context not in contexts or not self._covers(version):
             return None
         full = ident + ("" if context == self.owners[parse_id(ident).owner]["bare_context"] else "@" + context)
         return full if full in self.at and in_ranges(self.at[full], version) else None
@@ -239,6 +250,8 @@ class Inventory:
         """What to report for one use, as grammar.md "Findings" says. USE is {"owner", "member"} or {"owner", "event"},
         each None where the analyzer cannot tell; an owner's member has its separator, as in ".quit". CONTEXTS are those
         whose entries reach the file, and none means that no known entry does."""
+        if not self._covers(version):
+            raise ContentError("the inventory does not cover Electron %s, only %s to %s" % (version, self.first, self.last))
         kind, key = ("event", "event") if "event" in use else ("api", "member")
         owner, name = use["owner"], use[key]
         if owner is None:
@@ -251,10 +264,13 @@ class Inventory:
             full = ("#" if owner[0].isupper() else ".") + name
         elif name:
             name = name[1:]
+        # spec: grammar.md "Findings", rule 2 -- a use the analyzer recognized is never dropped (R2)
+        if owner not in self.owners or not self._own(owner, version, []):
+            return [{"id": OPAQUE, key: name, "resolved": False}]
         if not contexts:
             got = {self._of_owner(kind, owner, full, version, x) for x in CONTEXTS} if full else set()
             got = sorted(got - {None}) or self._own(owner, version, [])
-            return [{"candidates": got, key: name}] if got else []
+            return [{"candidates": got, key: name}]
         out = []
         for x in contexts:
             got = self._of_owner(kind, owner, full, version, x) if full else None
@@ -336,7 +352,9 @@ def check_disjoint(classes):
 
 def validate_classes(classes, constraints, preferences):
     fields(classes, ["classes", "content", "interface"], "classes.json")
-    fields(constraints, ["app", "content", "creations", "handlers", "interface", "kinds"], "constraints.json")
+    fields(constraints, ["app", "content", "creations", "handlers", "interface", "kinds", "provenance"], "constraints.json")
+    if constraints["provenance"] != list(PROVENANCE):
+        raise ContentError("constraints.json's provenance is not this reader's")
     kinds = [k["kind"] for k in constraints["kinds"]]
     check_set(kinds)
     if set(kinds) != set(CONSTRAINT_FIELDS):

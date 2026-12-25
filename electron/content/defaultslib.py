@@ -2,6 +2,8 @@
 # spec: electron/content/defaults-table.md, electron/content/grammar.md "Matching" -- a configuration's effective
 #       preferences, computed from the defaults table alone, and the class they fall in
 import itertools
+import re
+import urllib.parse
 
 import contentlib as c
 
@@ -43,6 +45,12 @@ TYPES = {
 # spec: electron lib/browser/guest-window-manager and guest-view-manager at v4.0.0, v9.4.4, v19.1.9, v28.3.3 and v44.12.2
 #       -- a child is given the opener's value only where it is the stricter one; every list has the first three
 STRICT_TRUE = ("contextIsolation", "nativeWindowOpen", "sandbox")
+GUEST_ATTRIBUTES = {
+    "blinkfeatures": ("enableBlinkFeatures", "text"), "disableblinkfeatures": ("disableBlinkFeatures", "text"),
+    "disablewebsecurity": ("webSecurity", "inverted-flag"), "enableremotemodule": ("enableRemoteModule", "unless-false"),
+    "nodeintegration": ("nodeIntegration", "flag"),
+    "nodeintegrationinsubframes": ("nodeIntegrationInSubFrames", "flag"), "partition": ("partition", "text"),
+    "plugins": ("plugins", "flag"), "preload": ("preload", "file-url")}
 ALWAYS_INHERITED = {"contextIsolation", "nodeIntegration", "sandbox"}
 
 
@@ -74,6 +82,10 @@ def _explicit(row, given):
             continue
         if isinstance(v, OneOf):
             raise c.ContentError("%s is a set: take each of its values in turn" % n)
+        if v is None and prefs[n]["null"] == "unset":
+            continue
+        if v is None and prefs[n]["null"] == "false":
+            v = False
         if v is not UNRESOLVED and not typed(v, prefs[n]["types"]):
             v = UNRESOLVED
         # spec: electron web_contents_preferences.cc -- "preload script must have absolute path.", and it is not used
@@ -130,7 +142,13 @@ def _values(row, explicit, app):
 def partition_kind(prefs):
     if prefs["session"] is UNRESOLVED or (prefs["session"] is None and prefs["partition"] is UNRESOLVED):
         return UNRESOLVED
-    p = prefs["session"]["partition"] if prefs["session"] is not None else prefs["partition"]
+    p = prefs["partition"]
+    if prefs["session"] is not None:
+        p = prefs["session"].get("partition", UNRESOLVED)
+        if isinstance(p, OneOf):
+            raise c.ContentError("a session's partition is a set: take each of its values in turn")
+        if p is not None and not isinstance(p, str):
+            return UNRESOLVED
     return "default" if not p else "persist" if p.startswith("persist:") else "memory"
 
 
@@ -202,9 +220,78 @@ def _hooked(before, paths, names):
     return out
 
 
-def guest(table, version, embedder, attributes, paths, app=None):
+def file_url(text, page):
+    """The path that a preload attribute's TEXT names on the embedder's PAGE, a URL: None where Electron blanks it, and
+    UNRESOLVED where this cannot tell. defaults-table.md "Guests" has the rule."""
+    if not text:
+        return None
+    text = re.sub(r"[\t\n\r]", "", text.strip("".join(map(chr, range(33)))))
+    text = re.split("[?#]", text)[0].replace("\\", "/")
+    scheme = re.match(r"([A-Za-z][A-Za-z0-9+.-]*):(.*)\Z", text, re.S)
+    if scheme and scheme[1].lower() != "file":
+        return None
+    rest, base = scheme[2] if scheme else text, "/"
+    if not (scheme and rest.startswith("/")):
+        if page is UNRESOLVED:
+            return UNRESOLVED
+        if page.lower().startswith("file:///"):
+            base = re.split("[?#]", page[7:])[0]
+        elif not scheme:
+            # platform: new URL() throws where the page's URL has no path to resolve against, as about:blank's has none
+            return None if "://" in page and not page.lower().startswith("file:") else UNRESOLVED
+    host = ""
+    if rest.startswith("//"):
+        host, _, rest = rest[2:].partition("/")
+        rest = "/" + rest
+    steps = (rest if rest.startswith("/") else base if not rest else base.rpartition("/")[0] + "/" + rest).split("/")[1:]
+    # platform: a drive letter and an encoded separator have rules of their own, in URLs and in net::FileURLToFilePath
+    if host.lower() not in ("", "localhost") or re.match("/?[A-Za-z][:|]", rest) or \
+            re.search("%(2f|5c|00)", "/".join(steps), re.I):
+        return UNRESOLVED
+    out = []
+    for n, step in enumerate(steps):
+        plain = re.sub("%2e", ".", step, flags=re.I)
+        if plain == "..":
+            del out[-1:]
+        elif plain != ".":
+            out.append(step)
+        if plain in (".", "..") and n + 1 == len(steps):
+            out.append("")
+    return urllib.parse.unquote("/" + "/".join(out))
+
+
+def guest_attributes(table, version):
+    """The attributes a receipt records for every <webview>: those that set a preference, and webpreferences."""
+    return sorted([a["name"] for a in version_row(table, version)["webview"]["attributes"]] + ["webpreferences"])
+
+
+def check_guest_attributes(table, version, recorded, request):
+    """spec: grammar.md "Where a value came from" -- what the runtime does before will-attach-webview. RECORDED is the
+    receipt's {attribute: {"provenance", "value"}}. REQUEST is the attach request's {attribute: value}, not trusted."""
+    names = guest_attributes(table, version)
+    c.fields(recorded, names, "a <webview>'s recorded attributes")
+    kinds = {n: "flag" if n in GUEST_ATTRIBUTES and GUEST_ATTRIBUTES[n][1] in ("flag", "inverted-flag") else "text"
+             for n in names}
+    kinds.update(allowpopups="flag", httpreferrer="text", src="text", useragent="text")
+
+    def present(n, v):
+        if n not in kinds or not typed(v, ["boolean" if kinds[n] == "flag" else "string"]):
+            raise c.ContentError("a <webview>'s attach request has %s, %r" % (n, v))
+        return v is True or (v is not False and v != "")
+
+    here = {n for n, v in request.items() if present(n, v)}
+    for n in names:
+        r = c.fields(recorded[n], ["provenance", "value"], n)
+        word = c.parse_provenance(r["provenance"])[0]
+        if word == "unresolved" or (word == "explicit") != (r["value"] is not None and present(n, r["value"])):
+            raise c.ContentError("%s is recorded as %r, %s" % (n, r["value"], word))
+        if r["value"] is None and n in here:
+            raise c.ContentError("this <webview> has %s, which its receipt records as absent" % n)
+
+
+def guest(table, version, embedder, attributes, paths, app=None, page=UNRESOLVED):
     """(preferences, whether it may have unknown keys) for a <webview>'s guest, or None where every path cancels.
-    ATTRIBUTES is {attribute: its text}, with webpreferences as {name: value}. PATHS has, for each path through the
+    ATTRIBUTES is {attribute: its text}, with webpreferences as {name: value}. PAGE is the embedder's URL. PATHS has, for each path through the
     app's will-attach-webview hook, the preferences it assigns, or None where it cancels."""
     row = version_row(table, version)
     w, parent = row["webview"], _values(row, _explicit(row, embedder), app or {})
@@ -223,13 +310,17 @@ def guest(table, version, embedder, attributes, paths, app=None):
         elif a["value"] == "text":
             if v:
                 prefs[a["preference"]] = v
+        elif a["value"] == "file-url":
+            path = file_url(v, page)
+            if path is not None:
+                prefs[a["preference"]] = path
         else:
             prefs[a["preference"]] = {"flag": v is not None, "inverted-flag": v is None, "unless-false": v != "false"}[
                 a["value"]]
     if text is UNRESOLVED:
         prefs, unknown = {n: UNRESOLVED for n in known}, True
     else:
-        if "preload" in text and attributes.get("preload"):
+        if "preload" in text and "preload" in prefs:
             text = dict(text, preload=UNRESOLVED)
         prefs.update((n, v) for n, v in text.items() if n not in ignored)
     _inherit(prefs, w["inherit"], parent)
@@ -280,7 +371,10 @@ def _against(cls, eff, plain, names, creation, app):
 
 
 def _each(record):
-    """RECORD once for each combination of its sets of values."""
+    """RECORD once for each combination of its sets of values, a session's partition included."""
+    session = record.get("session")
+    if isinstance(session, dict) and isinstance(session.get("partition"), OneOf):
+        record = dict(record, session=OneOf(dict(session, partition=p) for p in session["partition"]))
     sets = [n for n in record if isinstance(record[n], OneOf)]
     for combo in itertools.product(*(record[n] for n in sets)):
         yield dict(record, **dict(zip(sets, combo)))
@@ -356,7 +450,7 @@ class _Row:
                        "window_open"], "a version's row")
         self.row, self.source, self.w = row, source, "Electron %s" % row["electron"][0][0]
         for p in row["preferences"]:
-            c.fields(p, ["default", "name", "source", "types", "when"], "%s's %s" % (self.w, p.get("name")))
+            c.fields(p, ["default", "name", "null", "source", "types", "when"], "%s's %s" % (self.w, p.get("name")))
         self.prefs = {p["name"]: p for p in row["preferences"]}
         self.names(preferences)
         for p in row["preferences"]:
@@ -379,6 +473,7 @@ class _Row:
             raise c.ContentError("%s: remote names the wrong preference" % self.w)
         for how in ("link_open", "window_open"):
             self.opened(row[how], "%s's %s" % (self.w, how))
+        self.link(row["link_open"], row["window_open"])
         self.webview(row["webview"], self.w + "'s webview")
 
     def names(self, preferences):
@@ -410,6 +505,9 @@ class _Row:
         what = "%s's %s" % (self.w, p["name"])
         for t in c.check_set(p["types"]):
             c.one_of(t, TYPES, what + "'s type")
+        c.one_of(p["null"], ("false", "unresolved", "unset"), what + "'s null")
+        if p["null"] == "false" and "boolean" not in p["types"]:
+            raise c.ContentError("%s: null is false only for a boolean" % what)
         if not p["types"]:
             raise c.ContentError("%s has no type" % what)
         self.value(p["name"], p["default"], what, True)
@@ -465,25 +563,36 @@ class _Row:
             c.one_of(c.fields(h, ["name", "preferences"], what)["name"], ("new-window", "setWindowOpenHandler"), what)
             if not isinstance(h["preferences"], bool):
                 raise c.ContentError("%s: whether a hook sets preferences is a boolean" % what)
-        if not o["handlers"] or len({h["name"] for h in o["handlers"]}) != len(o["handlers"]):
-            raise c.ContentError("%s has no hook, or one twice" % what)
-        # spec: electron v28.3.3 web-contents.ts -new-window -- a link's window there inherits nothing at all
+        # spec: electron v12.2.3 to v21.4.4 -- setWindowOpenHandler runs first, and new-window from openGuestWindow
+        if [h["name"] for h in o["handlers"]] not in (["new-window"], ["setWindowOpenHandler"],
+                                                      ["setWindowOpenHandler", "new-window"]):
+            raise c.ContentError("%s's hooks are not Electron's, in its order" % what)
         if o["inherit"] or what.endswith("window_open"):
             self.inherited(o["inherit"], what)
+
+    def link(self, o, w):
+        """A link's window is a new BrowserWindow, or else it is opened as script opens one."""
+        what = self.w + "'s link_open"
+        if o["session"] == "opener" and any(o[f] != w[f] for f in ("base", "handlers", "inherit")):
+            raise c.ContentError("%s has the opener's session, and is not window_open" % what)
+        # spec: electron guest-window-manager.ts openGuestWindow -- it stopped using makeWebPreferences at v22.0.0
+        if not o["inherit"] and c.version_key(self.row["electron"][0][0]) < c.version_key("22.0.0"):
+            raise c.ContentError("%s inherits nothing, which no version before 22.0.0 does" % what)
 
     def webview(self, o, what):
         c.fields(o, ["attributes", "handlers", "inherit", "partition", "sources"], what)
         self.cited(o["sources"], what)
-        c.one_of(o["partition"], ("attribute", "preferences"), what)
+        # spec: electron guest-view-manager.ts createGuest -- v19.1.0 makes the guest before the hook, v20.0.0 after it
+        old = c.version_key(self.row["electron"][0][0]) < c.version_key("20.0.0")
+        c.one_of(o["partition"], ("attribute" if old else "preferences",), what + "'s partition")
         if o["handlers"] != ["will-attach-webview"]:
             raise c.ContentError("%s's only hook is will-attach-webview" % what)
         c.check_set([c.fields(a, ["name", "preference", "value"], what)["name"] for a in o["attributes"]])
-        for a in o["attributes"]:
-            c.one_of(a["value"], ("flag", "inverted-flag", "text", "unless-false"), what)
-            if a["preference"] not in self.prefs:
-                raise c.ContentError("%s: %s sets a name this version lacks" % (what, a["name"]))
-            if ("string" if a["value"] == "text" else "boolean") not in self.prefs[a["preference"]]["types"]:
-                raise c.ContentError("%s: %s is not of %s's type" % (what, a["name"], a["preference"]))
+        # spec: electron web-view-attributes and guest-view-manager, the last release of each major from 4 to 45 -- they
+        #       read these attributes and no other, each one while Electron has its preference
+        want = {n: x for n, x in GUEST_ATTRIBUTES.items() if x[0] in self.prefs}
+        if {a["name"]: (a["preference"], a["value"]) for a in o["attributes"]} != want:
+            raise c.ContentError("%s's attributes are not the ones that set a preference" % what)
         self.inherited(o["inherit"], what)
 
 

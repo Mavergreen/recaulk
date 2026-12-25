@@ -213,6 +213,30 @@ class Findings(unittest.TestCase):
         self.assertEqual(f, {"candidates": ["api:ipcRenderer@" + x for x in ("preload", "renderer", "service-worker")],
                              "member": None})
 
+    def test_known_owner_that_the_version_lacks(self):
+        # spec: Drydock's review of ed409dd, R2
+        def one(use, version, contexts):
+            f, = self.inv.findings(use, version, contexts)
+            return f
+        for contexts in (["main"], ["main", "preload"], []):
+            self.assertEqual(one({"owner": "utilityProcess", "member": ".fork"}, "20.0.0", contexts),
+                             {"id": "cap:opaque-electron-use", "member": "fork", "resolved": False})
+        self.assertEqual(one({"owner": "remote", "member": ".getCurrentWindow"}, "20.0.0", ["renderer"]),
+                         {"id": "cap:opaque-electron-use", "member": "getCurrentWindow", "resolved": False})
+        self.assertEqual(one({"owner": "BrowserView", "event": "x"}, "44.12.2", ["main"])["id"], "api:BrowserView")
+        self.assertEqual(one({"owner": "UtilityProcess", "event": "exit"}, "20.0.0", ["main"]),
+                         {"id": "cap:opaque-electron-use", "event": "exit", "resolved": False})
+        self.assertEqual(one({"owner": "noSuchModule", "member": None}, "44.12.2", ["main"]),
+                         {"id": "cap:opaque-electron-use", "member": None, "resolved": False})
+
+    def test_a_version_the_content_does_not_cover_refuses(self):
+        use = {"owner": "app", "member": ".quit"}
+        self.assertEqual(self.inv.findings(use, "45.8.2", ["main"]), [{"id": "api:app.quit", "resolved": True}])
+        for v in ("45.8.3", "46.0.0-beta.1", "3.1.13", "4.0.0-beta.1"):
+            for u in (use, {"owner": None, "member": "quit"}, {"owner": None, "member": None}):
+                with self.assertRaises(c.ContentError, msg=v):
+                    self.inv.findings(u, v, ["main"])
+
     def test_opaque(self):
         for x in ([], ["main"]):
             self.assertEqual(self.find(x, owner=None, member=None), [{"id": "cap:opaque-electron-use", "resolved": False}])
@@ -226,6 +250,15 @@ class Classes(unittest.TestCase):
             c.parse_class_id(x["id"])
             c.check_set(x["worlds"])
             self.assertEqual(x["fixtures"], {"negative": [], "positive": []})
+
+    def test_provenance(self):
+        # spec: grammar.md "Where a value came from"
+        self.assertEqual(c.load("constraints.json")["provenance"], ["default", "enforced", "explicit", "unresolved"])
+        for good in ("explicit", "unresolved", "enforced", "default(9.4.4)", "default(45.0.0-beta.1)"):
+            c.parse_provenance(good)
+        for bad in ("default", "default()", "default(9)", "Enforced", "enforced(9.4.4)", "inherited", "", None):
+            with self.assertRaises(c.ContentError, msg=repr(bad)):
+                c.parse_provenance(bad)
 
     def test_unknown_field_or_kind_refuses(self):
         import copy

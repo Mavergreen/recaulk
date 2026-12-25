@@ -35,10 +35,11 @@ A version no row covers has no defaults. Its configurations are refused.
 | `link_open` | what a window gets when a link opened it with no script, as a modifier-click does |
 | `webview` | what a `<webview>`'s guest gets |
 
-**A preference** is `{"default", "name", "source", "types", "when"}`.
+**A preference** is `{"default", "name", "null", "source", "types", "when"}`.
 
 - `types` is the sorted set of the types it takes: `boolean`, `list`, `number`, `object`, `string`. A session is an `object`.
 - `default` is a boolean, an integer or a string of one of its types. It is null for "no value", which no preference that takes a boolean may have.
+- `null` says what an explicit null or `undefined` does (R4): `unset` is as if the app had not set it, `false` is false and is for a boolean only, and `unresolved` is not known. The stand-in has `unresolved` everywhere, because none of this was run.
 - `when` is a list of conditional defaults, `{"default", "if", "source"}`, tried in order. The first that holds replaces `default`. No two have the same `if`.
 - An `if` is a set of `{"in", "name"}`, sorted by `name`, and holds when each named preference's value is one of its `in`. So "or" is two items of `when`. `in` is sorted by JSON text (`grammar.md`, "Arrays"), and each value is of the preference's types, or null for "not set". A condition reads the value after its own default, and conditions may not form a cycle.
 
@@ -54,12 +55,12 @@ In this order:
 
 1. Take each preference the app set explicitly.
    - An `ignored` name has no effect. Any other name the row lacks refuses.
-   - **A value that is not of the preference's types is unresolved**, null and `undefined` included (N7). What Electron does with one changed between versions: v9.4.4 uses the default for a boolean, and v28.3.3 converts the value, so `sandbox: undefined` is false there.
+   - **A value that is not of the preference's types is unresolved** (N7). For null and `undefined`, the preference's `null` decides. What Electron does with one changed between versions: v9.4.4 uses the default for a boolean, and v28.3.3 converts the value, so `sandbox: undefined` is false there.
    - A `preload` that is not an absolute path is not set. Electron logs an error and has no preload, at all four versions. The path here is the one the app computes at run time, as with `path.join(__dirname, …)`.
 2. Fill in each other one from its first `when` that holds, or else its `default`.
 3. Apply `after_defaults`.
 4. Apply `app` for each app-wide record that is set. **If the record is unresolved, what it sets is unresolved too**, unless it has that value already (N8).
-5. Derive `remote` and the partition's kind, as `grammar.md` says.
+5. Derive `remote` and the partition's kind, as `grammar.md` says. A `session` whose partition is not known makes the kind unresolved (R3).
 
 If a condition depends on an unresolved value, so does what it decides. A set of values stands for one configuration for each, app-wide records included. One of a set's values may be "not set", as in `flag ? {preload} : {}`.
 
@@ -87,7 +88,7 @@ A command-line switch can change these too. No row says how, because every class
    - `opener`: the child is in the opener's browser context, whatever a hook says about `partition` or `session` (N15).
    - `own`: the child has the session its preferences name. A `session` object that came from the opener is unresolved: v9.4.4 copies it field by field, and what that gives is UNVERIFIED.
 
-**Links.** At v9.4.4, v19.1.9 and v28.3.3, a link opened with no script makes a new `BrowserWindow`, so a hook's `partition` counts there. At v28.3.3 it also inherits nothing from its opener, so its `inherit` is empty, and it is the only row where that is allowed. v44.12.2 treats a link as script.
+**Links.** At v9.4.4, v19.1.9 and v28.3.3, a link opened with no script makes a new `BrowserWindow`, so a hook's `partition` counts there. At v28.3.3 it also inherits nothing from its opener, so its `inherit` is empty. v44.12.2 treats a link as script. The validator holds rows to that (R6): `inherit` may be empty only from 22.0.0, whose `openGuestWindow` no longer calls `makeWebPreferences`, and a link with the opener's `session` has `window_open`'s `base`, `handlers` and `inherit`.
 
 The child then goes through "Effective values" like any creation, with the kind `window-open`.
 
@@ -95,20 +96,33 @@ The child then goes through "Effective values" like any creation, with the kind 
 
 `webview` says what a `<webview>`'s guest gets. `guest` applies it in this order:
 
-1. `attributes` maps each attribute to a preference, `{"name", "preference", "value"}`, sorted by `name`. `value` is how to read it:
+1. `attributes` maps each attribute to a preference, `{"name", "preference", "value"}`, sorted by `name`. It has every attribute that sets a preference in that version, apart from `webpreferences`, and the validator requires them all (R6). A receipt uses it as its list (`grammar.md`, "Where a value came from"). `value` is how to read it:
 
    | `value` | The preference is |
    |---|---|
    | `flag` | true if the attribute is there, whatever its text, or else false |
    | `inverted-flag` | false if it is there, or else true |
+   | `file-url` | the path of the `file:` URL it names on the embedder's page (R1) |
    | `text` | its text, and not set where that is empty or missing |
    | `unless-false` | false if its text is `false`, or else true |
 
    So v9.4.4's `enableremotemodule` turns `remote` **on** for a bare `<webview>`, unless the embedder has it off.
+   **`file-url`** is `preload`'s, in every version (`web-view-attributes.ts`, `PreloadAttribute`). `file_url` is the reference:
+   - The text is resolved as a URL against the page's own (`location.href`), as the URL Standard says. An empty one is not set.
+   - If the result is not a `file:` URL, there is no preload. So a relative one on an `app://` page is none.
+   - Otherwise the preload is the URL's path, decoded, without its query. So `./x.js` on `file:///app/index.html` is `/app/x.js`.
+   - It is unresolved if the page's URL matters and is not known, or if the URL has a host, a drive letter, or an encoded separator. What Chromium's conversion does with those is UNVERIFIED.
+
+   The documentation calls two attributes `enableblinkfeatures` and `disableblinkfeatures`. Electron reads the first as `blinkfeatures`, so the documented name does nothing.
 2. The attribute `webpreferences` sets any preference, over the others. Its text is parsed as that version parses a feature string. If it names `preload` and there is a `preload` attribute too, the guest's preload is unresolved.
 3. `inherit` works as it does for windows, from the embedder's effective values. Its list has no `webviewTag`, so a guest does not get that from its embedder.
 4. `handlers` is always `will-attach-webview`. What it assigns goes over all of the above (`grammar.md`, "The hook rule").
-5. `partition` says what decides the guest's partition. `attribute`: the attribute alone, because the guest is created before the hook runs (v9.4.4, v19.1.9). `preferences`: what the steps above leave (v28.3.3, v44.12.2). A guest with none has the default session, not its embedder's.
+5. `partition` says what decides the guest's partition, and so whether a hook can settle it.
+   - `attribute`: the attribute alone. The guest is created before the hook runs, so the hook cannot (v9.4.4, v19.1.9).
+   - `preferences`: what the steps above leave, so the hook can (v28.3.3, v44.12.2).
+   - The change came in 20.0.0: `createGuest` makes the guest first at v19.1.0, and emits the event first at v20.0.0. The validator holds each row to that.
+
+   A guest with none has the default session, not its embedder's.
 
 Three things a guest has are left out, because no class can depend on them:
 

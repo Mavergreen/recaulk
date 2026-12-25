@@ -143,6 +143,29 @@ class Effective(Base):
         self.assertEqual(self.eff(PASEO, {"offscreen": {"a": 1}})["offscreen"], {"a": 1})
         self.assertIs(self.eff(PASEO, {"sandbox": d.ABSENT})["sandbox"], True)
 
+    def test_what_null_means_is_the_tables_to_say(self):
+        # spec: defaults-table.md "A version's row" -- null stands for null and undefined (Drydock's review of ed409dd, R4)
+        def set_null(name, value):
+            [p for p in self.table["versions"][-1]["preferences"] if p["name"] == name][0]["null"] = value
+        self.assertIs(self.eff(PASEO, {"preload": None})["preload"], d.UNRESOLVED)
+        set_null("preload", "unset")
+        set_null("sandbox", "false")
+        d.validate(self.table, self.prefs)
+        e = self.eff(PASEO, {"preload": None, "sandbox": None})
+        self.assertEqual((e["preload"], e["sandbox"]), (None, False))
+        self.assertIs(self.eff(PASEO, {"preload": 0})["preload"], d.UNRESOLVED)
+
+    def test_a_session_that_cannot_be_read(self):
+        # spec: Drydock's review of ed409dd, R3
+        for s in ({"partition": d.UNRESOLVED}, {}, {"other": 1}, {"partition": 7}):
+            self.assertIs(self.eff(PASEO, {"session": s})["partition"], d.UNRESOLVED, repr(s))
+        with self.assertRaises(c.ContentError):
+            self.eff(PASEO, {"session": {"partition": d.one_of("x", "y")}})
+        both = d.one_of("x", "persist:y")
+        self.assertEqual(self.judge(PASEO, dict(PRELOAD, session={"partition": both})), ("unsupported", ["partition"]))
+        self.assertEqual(self.judge(PASEO, dict(PRELOAD, session={"partition": d.one_of("x", None)})),
+                         ("supported", "A1-sandboxed"))
+
     def test_an_ignored_name_has_no_effect(self):
         # spec: defaults-table.md "A version's row" (N6)
         for v in (V19, V28, PASEO):
@@ -242,8 +265,8 @@ class Children(Base):
 class Guests(Base):
     """spec: electron lib/browser/guest-view-manager at v9.4.4 (.js), v19.1.9, v28.3.3 and v44.12.2 (.ts) (N2)"""
 
-    def guest(self, v, embedder, attributes=None, paths=None, **app):
-        return d.guest(self.table, v, embedder, attributes or {}, [{}] if paths is None else paths, app)
+    def guest(self, v, embedder, attributes=None, paths=None, page=d.UNRESOLVED, **app):
+        return d.guest(self.table, v, embedder, attributes or {}, [{}] if paths is None else paths, app, page)
 
     def test_drydocks_input(self):
         prefs, unknown = self.guest(V9, {"contextIsolation": True, "sandbox": True, "enableRemoteModule": False})
@@ -265,6 +288,73 @@ class Guests(Base):
                              (True, False, "persist", None), v)
         with self.assertRaises(c.ContentError):
             self.guest(PASEO, {}, {"enableremotemodule": "false"})
+
+    def test_a_preload_attribute_is_a_file_url(self):
+        # spec: electron web-view-attributes.ts PreloadAttribute.getValue at v9.4.4, v19.1.9, v28.3.3 and v44.12.2
+        page = "file:///app/index.html"
+        for v in ALL:
+            for text, want in (("./guest-preload.js", "/app/guest-preload.js"), ("file:///app/p.js", "/app/p.js"),
+                               ("/p.js", "/p.js"), ("https://x.invalid/p.js", None), ("", None)):
+                prefs = self.guest(v, {}, {"preload": text}, page=page)[0]
+                self.assertEqual(self.eff(v, prefs)["preload"], want, (v, text))
+            self.assertIsNone(self.eff(v, self.guest(v, {}, {}, page=page)[0])["preload"])
+            self.assertIs(self.guest(v, {}, {"preload": "./p.js"})[0]["preload"], d.UNRESOLVED)
+            self.assertIs(self.guest(v, {}, {"preload": d.UNRESOLVED}, page=page)[0]["preload"], d.UNRESOLVED)
+
+    def test_drydocks_relative_preload_is_not_the_class_without_one(self):
+        # spec: Drydock's review of ed409dd, R1
+        k = copy.deepcopy(self.enforced)
+        for x in k["classes"]:
+            x["creations"] = sorted(x["creations"] + ["webview"])
+        for text in ("./guest-preload.js", "file:///app/guest-preload.js"):
+            prefs = self.guest(PASEO, {"webviewTag": True}, {"preload": text}, page="file:///app/index.html")[0]
+            self.assertEqual(self.judge(PASEO, prefs, k, kind="webview"), ("supported", "A1-sandboxed"))
+
+    def test_file_url(self):
+        # spec: https://url.spec.whatwg.org/ -- compared with Node 24.24.0's URL for these inputs
+        page = "file:///app/sub/index.html?q=a/b"
+        for text, base, want in (
+                ("x.js", page, "/app/sub/x.js"), ("../x.js", page, "/app/x.js"), ("../../../x.js", page, "/x.js"),
+                (" x.js\n", page, "/app/sub/x.js"), ("a%20b.js", page, "/app/sub/a b.js"), ("a b.js", page, "/app/sub/a b.js"),
+                ("x.js?v=1#f", page, "/app/sub/x.js"), ("a\\x.js", page, "/app/sub/a/x.js"),
+                ("FILE:///a/../x.js", page, "/x.js"), ("file:/x.js", page, "/x.js"), ("file:x.js", page, "/app/sub/x.js"),
+                ("file://localhost/x.js", page, "/x.js"), ("%2e%2e/x.js", page, "/app/x.js"),
+                ("file:///x.js", d.UNRESOLVED, "/x.js"), ("file:///x.js", "https://x.invalid/", "/x.js"),
+                ("/x.js", "https://x.invalid/a", None), ("x.js", "app://bundle/index.html", None),
+                ("https://x.invalid/x.js", d.UNRESOLVED, None), ("data:text/javascript,1", page, None),
+                ("x.js", d.UNRESOLVED, d.UNRESOLVED), ("//host/x.js", page, d.UNRESOLVED), ("x.js", "about:blank", d.UNRESOLVED),
+                ("a%2fb.js", page, d.UNRESOLVED), ("file:x.js", d.UNRESOLVED, d.UNRESOLVED)):
+            got = d.file_url(text, base)
+            self.assertTrue(got is want or got == want, (text, base, got))
+
+    def test_the_runtime_refuses_an_attribute_recorded_as_absent(self):
+        # spec: grammar.md "Where a value came from" -- pending Drydock's amendment 5
+        for v in ALL:
+            names = d.guest_attributes(self.table, v)
+            self.assertIn("webpreferences", names)
+            self.assertEqual("enableremotemodule" in names, v == V9)
+            absent = {n: {"provenance": "enforced", "value": None} for n in names}
+            def check(recorded, **request):
+                d.check_guest_attributes(self.table, v, recorded, request)
+            check(absent, src="https://x.invalid/", useragent="x", httpreferrer="", allowpopups=True)
+            flags = {"plugins", "nodeintegration", "nodeintegrationinsubframes", "disablewebsecurity"}
+            for n in names:
+                on, off, wrong = (True, False, "") if n in flags else ("x", "", True)
+                check(absent, **{n: off})
+                for bad in (on, wrong, None):
+                    with self.assertRaises(c.ContentError, msg=(n, bad)):
+                        check(absent, **{n: bad})
+            for bad in ({"WebPreferences": "sandbox=no"}, {"noSuch": ""}, {"src": True}, {"allowpopups": ""}):
+                with self.assertRaises(c.ContentError, msg=repr(bad)):
+                    check(absent, **bad)
+            check(dict(absent, plugins={"provenance": "explicit", "value": True}), plugins=True)
+            for bad in ({"provenance": "enforced", "value": True}, {"provenance": "unresolved", "value": None},
+                        {"provenance": "guessed", "value": None}, {"value": None},
+                        {"provenance": "explicit", "value": ""}):
+                with self.assertRaises(c.ContentError, msg=repr(bad)):
+                    check(dict(absent, plugins=bad))
+            with self.assertRaises(c.ContentError):
+                check({k: x for k, x in absent.items() if k != "plugins"})
 
     def test_the_embedder_wins_over_the_page_and_the_hook_over_both(self):
         a = {"webpreferences": {"contextIsolation": False, "sandbox": False}, "nodeintegration": ""}
@@ -510,6 +600,20 @@ class Validator(Base):
             lambda t: last(t)["webview"]["attributes"].reverse(),
             lambda t: last(t)["webview"]["attributes"][0].update(value="number"),
             lambda t: [a.update(value="flag") for a in last(t)["webview"]["attributes"] if a["name"] == "partition"],
+            # spec: Drydock's review of ed409dd, R1, R4 and R6
+            lambda t: last(t)["webview"].update(attributes=[]),
+            lambda t: [a.update(value="text") for a in last(t)["webview"]["attributes"] if a["name"] == "preload"],
+            lambda t: [a.update(value="file-url") for a in last(t)["webview"]["attributes"] if a["name"] == "partition"],
+            lambda t: last(t)["webview"].update(
+                attributes=[a for a in last(t)["webview"]["attributes"] if a["name"] != "preload"]),
+            lambda t: last(t)["webview"].update(partition="attribute"),
+            lambda t: t["versions"][1]["webview"].update(partition="preferences"),
+            lambda t: t["versions"][1]["window_open"]["handlers"].reverse(),
+            lambda t: last(t)["link_open"].update(inherit=[]),
+            lambda t: t["versions"][0]["link_open"].update(inherit=[]),
+            lambda t: t["versions"][1]["link_open"].update(inherit=[]),
+            lambda t: pref(t, "sandbox").pop("null"), lambda t: pref(t, "sandbox").update(null="true"),
+            lambda t: pref(t, "preload").update(null="false"),
             lambda t: last(t)["ignored"].reverse(),
             lambda t: last(t)["ignored"].append({"name": "sandbox", "source": src}),
             lambda t: last(t).update(ignored=[i for i in last(t)["ignored"] if i["name"] != "enableWebSQL"])]
