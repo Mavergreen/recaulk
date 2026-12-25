@@ -25,7 +25,7 @@ A version no row covers has no defaults. Its configurations are refused.
 
 | Field | Meaning |
 |---|---|
-| `electron` | the ranges the row covers |
+| `electron` | the ranges the row covers, all on one side of each change below |
 | `preferences` | the `webPreferences` names that those versions read, sorted by `name` |
 | `ignored` | the names they do not read, `{"name", "source"}`, sorted by `name` |
 | `after_defaults` | what Electron changes once the defaults are filled in |
@@ -42,6 +42,9 @@ A version no row covers has no defaults. Its configurations are refused.
 - `null` says what an explicit null or `undefined` does (R4): `unset` is as if the app had not set it, `false` is false and is for a boolean only, and `unresolved` is not known. The stand-in has `unresolved` everywhere, because none of this was run.
 - `when` is a list of conditional defaults, `{"default", "if", "source"}`, tried in order. The first that holds replaces `default`. No two have the same `if`.
 - An `if` is a set of `{"in", "name"}`, sorted by `name`, and holds when each named preference's value is one of its `in`. So "or" is two items of `when`. `in` is sorted by JSON text (`grammar.md`, "Arrays"), and each value is of the preference's types, or null for "not set". A condition reads the value after its own default, and conditions may not form a cycle.
+  - **The `name` may also be a boolean app-wide record (S2)**, and `in` then has booleans. The names cannot collide: each such record's has an underscore, and no preference's does.
+
+**One row, one behaviour (S4).** Electron changed what a row must say at 16.0.0, 20.0.0 and 22.0.0. Each range of a row, from its start to its end, must be on the same side of all three. A range ends at such a release and never at a prerelease of one, so the rows before it cover its prereleases, as in `grammar.md`, "The inventory".
 
 **The names.** Every name that `preferences.json` has for the row's versions is in `preferences` or in `ignored`, and none may come or go inside a range.
 
@@ -50,6 +53,8 @@ A version no row covers has no defaults. Its configurations are refused.
 `after_defaults` items are `{"if", "set", "source"}`, and apply in order, over explicit values too. `app` items have a record's name as `if`. Format 1 has exactly one, `enable_sandbox`, and it sets `sandbox` to true.
 
 ## Effective values
+
+This needs the app-wide records `enable_sandbox` and `session_preloads`, each true, false or unresolved, for a window a page opened and for a guest as well. **One that is missing refuses (S2).** It is never read as "not used".
 
 In this order:
 
@@ -67,7 +72,9 @@ If a condition depends on an unresolved value, so does what it decides. A set of
 What the source says, for the stand-in's versions:
 
 - **`sandbox`** defaults to false at v9.4.4. At v28.3.3 and v44.12.2 it defaults to true, unless `nodeIntegration` *or* `nodeIntegrationInWorker` is true (`web_contents_preferences.cc`). Electron's documentation names only the first.
-  - **At v19.1.9 a preload turns it off as well (N10).** So does a session preload, which every class refuses. The row says it inverted: false, and true when both Node names are false and `preload` is null. Drydock read the same at v16.0.0, v16.2.8, v17.4.11 and v18.0.0. A row for those versions copied from 28's would accept an unsandboxed app.
+  - **At v19.1.9 a preload turns it off as well (N10).** So does a session preload (S2). The row says it inverted: false, and true when both Node names are false, `preload` is null and `session_preloads` is false. An explicit `sandbox: true` still wins.
+  - Drydock read `web_contents_preferences.cc` at all 239 tags from v15.0.0 to v20.3.12. Both preload terms are in every one from v16.0.0-alpha.1 to v20.0.0-beta.13, and in no other. So the validator requires both in a row from 16.0.0 up to 20.0.0, which covers 20.0.0's prereleases too. A row copied from 28's would accept an unsandboxed app.
+  - Electron asks the page's own session, and the record is for the whole app. Where only some sessions have a preload, the table refuses more than it must.
 - **`allowRunningInsecureContent`** defaults to true when `webSecurity` is false, in all four.
 - **`nativeWindowOpen`** is forced on by `sandbox` at v9.4.4, whatever the app set.
 - **`app.enableSandbox()`** turns `sandbox` on in all four, over an explicit false.
@@ -121,6 +128,7 @@ The child then goes through "Effective values" like any creation, with the kind 
    - `attribute`: the attribute alone. The guest is created before the hook runs, so the hook cannot (v9.4.4, v19.1.9).
    - `preferences`: what the steps above leave, so the hook can (v28.3.3, v44.12.2).
    - The change came in 20.0.0: `createGuest` makes the guest first at v19.1.0, and emits the event first at v20.0.0. The validator holds each row to that.
+   - 20.0.0's last two prereleases, beta.12 and beta.13, already emit the event first, and the row that covers them says `attribute` (`guest-view-manager.ts` at each tag). The runtime goes by the row, so what is matched is what is made. A hook's `partition` has no effect for an app built with one of those two.
 
    A guest with none has the default session, not its embedder's.
 

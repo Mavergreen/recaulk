@@ -1605,11 +1605,17 @@
           null
          ],
          "name": "preload"
+        },
+        {
+         "in": [
+          false
+         ],
+         "name": "session_preloads"
         }
        ],
        "source": {
         "document": "web_contents_preferences.cc@v19.1.9",
-        "text": "node_integration_ || node_integration_in_worker_ || preload_path_ ||"
+        "text": "node_integration_ || node_integration_in_worker_ || preload_path_ ||\n      !SessionPreferences::GetValidPreloads(web_contents_->GetBrowserContext())\n           .empty();"
        }
       }
      ]

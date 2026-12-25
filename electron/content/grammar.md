@@ -311,7 +311,7 @@ A configuration has every one of these, and all three handler records. One that 
 | `fuses` | strings | the original's fuses | `any`: the runtime honours them as recorded |
 | `remote_package` | boolean | the app requires `@electron/remote` | `none` |
 | `scheme_privileges` | strings | for each scheme given to `registerSchemesAsPrivileged`, or to one of the calls that 4.x had instead, its whole list of privileges | `subset` of nothing: the runtime enforces none yet |
-| `session_preloads` | boolean | `session.setPreloads` or `registerPreloadScript` is called | `none` |
+| `session_preloads` | boolean | a preload for frames is given to any session, by `session.setPreloads` or `registerPreloadScript`. One registered with `type: 'service-worker'` does not count; one whose `type` cannot be read is unresolved | `none` |
 | `switches` | strings | the names given to `app.commandLine.appendSwitch`, or to `appendArgument` as a switch | `subset` of nothing: a switch is refused until it is listed |
 | `web_contents_created` | boolean | the app has a `web-contents-created` hook | `any`: the hook runs first, and the result is matched |
 | `will_attach_webview` | boolean | the app has a `will-attach-webview` hook | `any`, likewise |
@@ -348,7 +348,9 @@ An app may take switch names from its environment, as Paseo does from `PASEO_ELE
 
 Matching is over **effective** values (F6): what Electron itself would have arrived at. `defaults-table.md` says how to compute them from the table alone. Both sides do it from the same pinned table, and `defaultslib.py` is the reference.
 
-A configuration falls in a class when its effective values meet every constraint of the class, its `app` section included; its preload is present or absent as the class says; every `isolation` preference has the value it would have had unset, and its kind is one the class covers. A `constrained` preference that the app's version does not have is met.
+A configuration falls in a class when its effective values meet every constraint of the class, its `app` section included; it has a preload or not, as the class says; every `isolation` preference has the value it would have had unset, and its kind is one the class covers. A `constrained` preference that the app's version does not have is met.
+
+**A page has a preload** if its effective `preload` is set, or if `session_preloads` is true (S3). If neither is certain and one is unresolved, so is this. The record is for the whole app, so a page whose own session has no preload counts as having one. `C = 0` still refuses every session preload, through the record.
 
 **Sets and unknowns (F8).** A value may be a bounded set, such as a ternary between two literals, or unresolved. A set stands for one configuration for each member, and with several sets, for each combination. A record is **`refused`** if its kind is always refused, whatever else it has. That word is the matcher's; the receipt's finding is the one for the kind's `unavailable` entry. Otherwise it is:
 
@@ -391,12 +393,18 @@ provenance = %s"explicit" / %s"unresolved" / %s"enforced" / %s"default(" version
 
 Nothing else can be said within `I = 1`, and nothing else is needed: a value comes from the app, from the table, or from neither, and in the last case it is unknown or enforced.
 
-**The attributes** are the ones the row's `webview` lists, and `webpreferences`. The receipt has every one of them. An absent one has the value null, a flag that is there has true, and any other has its text. Presence follows the attribute's `value` kind: a flag is present even when it is empty, as `plugins=""` is, and any other only when it is not empty.
+**The attributes** are the ones the row's `webview` lists, and `webpreferences`. The receipt has every one of them, with one of these values:
+
+- null for an absent one, true for a flag that is there, and any other's text;
+- **several known values** (S1): an array of them, at least two, sorted by their JSON text, with null in it if the attribute may be absent. Its provenance is `explicit`. The guest is worked out for each, and each preference then has a set;
+- **one that cannot be read** (S1): null, with the provenance `unresolved`. It says that neither its presence nor its text is known. Conversion blocks only if a guest preference is still unresolved after the hook, under a class that needs it resolved. Paseo's `partition`, which it computes, is an example.
+
+Presence follows the attribute's `value` kind: a flag is present even when it is empty, as `plugins=""` is, and any other only when it is not empty.
 
 **What the runtime does with them**, for every guest and in every mode:
 
 1. It checks the request to attach and never the element, takes the request once, and applies exactly what it checked. The request is not trusted. Its keys are the attributes above and `allowpopups`, `httpreferrer`, `src` and `useragent`, its flags are booleans, and the rest are strings. Any other key or type refuses the guest.
-2. Before `will-attach-webview`, it refuses the guest if one of those attributes is present and the receipt records it as absent. The app sees a failure, and the runtime writes an observation that names the attribute, if it is in the list, and never its value. `check_guest_attributes` is the reference for these two.
+2. Before `will-attach-webview`, it refuses the guest if one of those attributes is present and the receipt records it as absent. One that is `unresolved`, or has null among its values, may be there or not, and step 3 is what checks its effect. The app sees a failure, and the runtime writes an observation that names the attribute, if it is in the list, and never its value. `check_guest_attributes` is the reference for these two.
 3. As the last listener returns, it copies the preferences, matches that copy as at every creation, and makes the guest from the same copy. An unknown key refuses.
 4. Each time the element is connected is a new attach, checked in full.
 

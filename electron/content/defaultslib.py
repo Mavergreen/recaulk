@@ -47,6 +47,11 @@ TYPES = {
 # spec: electron lib/browser/guest-window-manager and guest-view-manager at v4.0.0, v9.4.4, v19.1.9, v28.3.3 and v44.12.2
 #       -- a child is given the opener's value only where it is the stricter one; every list has the first three
 STRICT_TRUE = ("contextIsolation", "nativeWindowOpen", "sandbox")
+# spec: defaults-table.md "Effective values" -- the records a preference can depend on, so no calculation may lack one
+APP_RECORDS = ("enable_sandbox", "session_preloads")
+# spec: electron, where a rule that a row holds changed: 16.0.0 and 20.0.0 web_contents_preferences.cc IsSandboxed,
+#       20.0.0 guest-view-manager.ts createGuest, 22.0.0 guest-window-manager.ts openGuestWindow
+CHANGES = ("16.0.0", "20.0.0", "22.0.0")
 GUEST_ATTRIBUTES = {
     "blinkfeatures": ("enableBlinkFeatures", "text"), "disableblinkfeatures": ("disableBlinkFeatures", "text"),
     "disablewebsecurity": ("webSecurity", "inverted-flag"), "enableremotemodule": ("enableRemoteModule", "unless-false"),
@@ -112,8 +117,13 @@ def _holds(conditions, value_of):
 def _values(row, explicit, app):
     """{name: value} for every preference of the row, from what _explicit returned."""
     prefs, out = {p["name"]: p for p in row["preferences"]}, {}
+    for name in APP_RECORDS:
+        if name not in app or not (app[name] is UNRESOLVED or isinstance(app[name], bool)):
+            raise c.ContentError("the app-wide record %s is missing, or neither a boolean nor unresolved" % name)
 
     def value_of(name):
+        if name not in prefs:
+            return app[name]
         if name not in out:
             if name in explicit:
                 out[name] = explicit[name]
@@ -136,7 +146,7 @@ def _values(row, explicit, app):
     for step in row["after_defaults"]:
         put(_holds(step["if"], value_of), step["set"])
     for step in row["app"]:
-        called = app.get(step["if"], False)
+        called = app[step["if"]]
         put(None if called is UNRESOLVED else called, step["set"])
     return out
 
@@ -154,10 +164,11 @@ def partition_kind(prefs):
     return "default" if not p else "persist" if p.startswith("persist:") else "memory"
 
 
-def effective(table, version, explicit, app=None):
-    """{name: value} for every preference of VERSION, with partition its kind and remote "available" or "unavailable"."""
+def effective(table, version, explicit, app):
+    """{name: value} for every preference of VERSION, with partition its kind and remote "available" or "unavailable".
+    APP has every app-wide record of APP_RECORDS, one value of each."""
     row = version_row(table, version)
-    out = _values(row, _explicit(row, explicit), app or {})
+    out = _values(row, _explicit(row, explicit), app)
     remote = row["remote"]["preference"]
     on = out[remote] if remote else False
     out["remote"] = UNRESOLVED if on is UNRESOLVED else "unavailable" if on is False else "available"
@@ -174,12 +185,12 @@ def _inherit(prefs, inherit, parent):
             prefs[i["name"]] = i["value"]
 
 
-def child(table, version, opener, features, overrides, how="window_open", opener_kind="browser-window", app=None):
+def child(table, version, opener, features, overrides, app, how="window_open", opener_kind="browser-window"):
     """The preferences of a window a page opened, as a creation that sets them: FEATURES from the page, OVERRIDES
-    {hook: preferences} from the app. HOW is window_open or link_open."""
+    {hook: preferences} from the app. APP is as for effective, and HOW is window_open or link_open."""
     row = version_row(table, version)
     w, opener = row[how], _explicit(row, opener)
-    parent = _values(row, opener, app or {})
+    parent = _values(row, opener, app)
     strange = set(overrides) - {h["name"] for h in w["handlers"]}
     if strange:
         raise c.ContentError("Electron %s has no %s" % (version, sorted(strange)))
@@ -284,19 +295,29 @@ def check_guest_attributes(table, version, recorded, request):
     here = {n for n, v in request.items() if present(n, v)}
     for n in names:
         r = c.fields(recorded[n], ["provenance", "value"], n)
-        word = c.parse_provenance(r["provenance"])[0]
-        if word == "unresolved" or (word == "explicit") != (r["value"] is not None and present(n, r["value"])):
-            raise c.ContentError("%s is recorded as %r, %s" % (n, r["value"], word))
-        if r["value"] is None and n in here:
+        word, value = c.parse_provenance(r["provenance"])[0], r["value"]
+        values = c.check_json_set(value) if isinstance(value, list) else [value]
+        if (word == "explicit") != (values != [None]) or (isinstance(value, list) and len(values) < 2) or \
+                not all(v is None or present(n, v) for v in values):
+            raise c.ContentError("%s is recorded as %r, %s" % (n, value, word))
+        # spec: grammar.md "Where a value came from" -- an unresolved one may be there or not; the hook's result is compared
+        if value is None and word != "unresolved" and n in here:
             raise c.ContentError("this <webview> has %s, which its receipt records as absent" % n)
 
 
-def guest(table, version, embedder, attributes, paths, app=None, page=UNRESOLVED):
+def guest(table, version, embedder, attributes, paths, app, page=UNRESOLVED):
     """(preferences, whether it may have unknown keys) for a <webview>'s guest, or None where every path cancels.
-    ATTRIBUTES is {attribute: its text}, with webpreferences as {name: value}. PAGE is the embedder's URL. PATHS has, for each path through the
-    app's will-attach-webview hook, the preferences it assigns, or None where it cancels."""
+    ATTRIBUTES is {attribute: its text}, with webpreferences as {name: value}, and None for one that is absent. APP is
+    as for effective. PAGE is the embedder's URL. PATHS has, for each path through the app's will-attach-webview hook, the
+    preferences it assigns, or None where it cancels."""
+    if any(isinstance(v, OneOf) for v in attributes.values()):
+        # spec: grammar.md "Where a value came from" -- a guest for each combination, and then each preference's values
+        each = [guest(table, version, embedder, a, paths, app, page) for a in _each(attributes)]
+        if each[0] is None:
+            return None
+        return _hooked({}, [p for p, _ in each], set().union(*(p for p, _ in each))), any(u for _, u in each)
     row = version_row(table, version)
-    w, parent = row["webview"], _values(row, _explicit(row, embedder), app or {})
+    w, parent = row["webview"], _values(row, _explicit(row, embedder), app)
     strange = set(attributes) - {a["name"] for a in w["attributes"]} - {"webpreferences"}
     if strange:
         raise c.ContentError("Electron %s's <webview> has no %s" % (version, sorted(strange)))
@@ -304,7 +325,7 @@ def guest(table, version, embedder, attributes, paths, app=None, page=UNRESOLVED
     if not paths:
         return None
     known, ignored = {p["name"] for p in row["preferences"]}, {i["name"] for i in row["ignored"]}
-    text, prefs, unknown = attributes.get("webpreferences", {}), {}, False
+    text, prefs, unknown = attributes.get("webpreferences") or {}, {}, False
     for a in w["attributes"]:
         v = attributes.get(a["name"])
         if v is UNRESOLVED:
@@ -365,8 +386,10 @@ def _against(cls, eff, plain, names, creation, app):
     checks += [(n, meets(k, app[n])) for n, k in cls["app"].items()]
     checks += [(n, meets(k, creation["handlers"][n])) for n, k in cls["handlers"].items()]
     checks += [("partition", meets(cls["partition"], eff["partition"])), ("remote", meets(cls["remote"], eff["remote"]))]
-    p = eff["preload"]
-    checks.append(("preload", None if p is UNRESOLVED else (p is None) == (cls["preload"] is None)))
+    # spec: grammar.md "Matching" -- a session preload for frames runs in the page as its own preload does
+    p, s = eff["preload"], app["session_preloads"]
+    has = True if s is True or p not in (None, UNRESOLVED) else None if UNRESOLVED in (p, s) else False
+    checks.append(("preload", None if has is None else has == (cls["preload"] is not None)))
     for n in names:
         unknown = any(x[n] is UNRESOLVED for x in (eff, plain))
         checks.append((n, None if unknown else same(eff[n], plain[n])))
@@ -445,7 +468,8 @@ def _acyclic(prefs):
             state[name] = 1
             for w in prefs[name]["when"]:
                 for k in w["if"]:
-                    visit(k["name"])
+                    if k["name"] in prefs:
+                        visit(k["name"])
             state[name] = 2
     for name in prefs:
         visit(name)
@@ -454,16 +478,20 @@ def _acyclic(prefs):
 class _Row:
     """One version's row under validation."""
 
-    def __init__(self, row, source, preferences):
+    def __init__(self, row, source, preferences, constraints):
         c.fields(row, ["after_defaults", "app", "electron", "ignored", "link_open", "preferences", "remote", "webview",
                        "window_open"], "a version's row")
         self.row, self.source, self.w = row, source, "Electron %s" % row["electron"][0][0]
+        # spec: defaults-table.md "A version's row" -- a boolean record's name has an underscore and no preference's does
+        self.records = {n for n, t in constraints["app"].items() if t == "boolean"}
+        self.one_side()
         for p in row["preferences"]:
             c.fields(p, ["default", "name", "null", "source", "types", "when"], "%s's %s" % (self.w, p.get("name")))
         self.prefs = {p["name"]: p for p in row["preferences"]}
         self.names(preferences)
         for p in row["preferences"]:
             self.preference(p)
+        self.sandbox()
         _acyclic(self.prefs)
         for s in row["after_defaults"]:
             c.fields(s, ["if", "set", "source"], self.w + "'s after_defaults")
@@ -484,6 +512,35 @@ class _Row:
             self.opened(row[how], "%s's %s" % (self.w, how))
         self.link(row["link_open"], row["window_open"])
         self.webview(row["webview"], self.w + "'s webview")
+
+    def since(self, change):
+        return c.version_key(self.row["electron"][0][0]) >= c.version_key(change)
+
+    def one_side(self):
+        """Every range of the row is on the same side of each change, so one row can be right about all it covers."""
+        for change in CHANGES:
+            edge = c.version_key(change)
+            for lo, hi in self.row["electron"]:
+                for end in (lo, hi):
+                    # spec: grammar.md "The inventory" -- a range that ends at a release covers that release's prereleases
+                    if end is not None and c.version_key(end)[:3] == edge[:3] and c.version_key(end) != edge:
+                        raise c.ContentError("%s begins or ends at %s, a prerelease of a change" % (self.w, end))
+                late = c.version_key(lo) >= edge
+                if late is not self.since(change) or (not late and (hi is None or c.version_key(hi) > edge)):
+                    raise c.ContentError("%s is on both sides of %s" % (self.w, change))
+
+    def sandbox(self):
+        """spec: electron web_contents_preferences.cc IsSandboxed -- Drydock read it: 16.0.0-alpha.1 to 20.0.0-beta.13
+        turn the sandbox off for a preload, the page's or its session's; 15.x and 20.0.0 do not (S2)"""
+        if not self.since("16.0.0") or self.since("20.0.0"):
+            return
+        p = self.prefs["sandbox"]
+        for w in p["when"]:
+            ifs = {k["name"]: k["in"] for k in w["if"]}
+            if w["default"] is True and (ifs.get("preload") != [None] or ifs.get("session_preloads") != [False]):
+                raise c.ContentError("%s's sandbox is on beside a preload" % self.w)
+        if p["default"] is not False:
+            raise c.ContentError("%s's sandbox is on by default, whatever preload there is" % self.w)
 
     def names(self, preferences):
         """Every documented name is a preference or ignored, and none comes or goes inside a range."""
@@ -533,10 +590,13 @@ class _Row:
             raise c.ContentError("%s has no condition" % what)
         c.check_set([c.fields(k, ["in", "name"], what)["name"] for k in ks])
         for k in ks:
-            if k["name"] not in self.prefs or not c.check_json_set(k["in"]):
+            if k["name"] not in self.prefs and k["name"] not in self.records or not c.check_json_set(k["in"]):
                 raise c.ContentError("%s: unknown condition %r" % (what, k))
             for v in k["in"]:
-                self.value(k["name"], v, what, True)
+                if k["name"] in self.prefs:
+                    self.value(k["name"], v, what, True)
+                elif not isinstance(v, bool):
+                    raise c.ContentError("%s: %r is not a value of %s" % (what, v, k["name"]))
 
     def sets(self, s, what):
         if not s:
@@ -585,15 +645,14 @@ class _Row:
         if o["session"] == "opener" and any(o[f] != w[f] for f in ("base", "handlers", "inherit")):
             raise c.ContentError("%s has the opener's session, and is not window_open" % what)
         # spec: electron guest-window-manager.ts openGuestWindow -- it stopped using makeWebPreferences at v22.0.0
-        if not o["inherit"] and c.version_key(self.row["electron"][0][0]) < c.version_key("22.0.0"):
+        if not o["inherit"] and not self.since("22.0.0"):
             raise c.ContentError("%s inherits nothing, which no version before 22.0.0 does" % what)
 
     def webview(self, o, what):
         c.fields(o, ["attributes", "handlers", "inherit", "partition", "sources"], what)
         self.cited(o["sources"], what)
         # spec: electron guest-view-manager.ts createGuest -- v19.1.0 makes the guest before the hook, v20.0.0 after it
-        old = c.version_key(self.row["electron"][0][0]) < c.version_key("20.0.0")
-        c.one_of(o["partition"], ("attribute" if old else "preferences",), what + "'s partition")
+        c.one_of(o["partition"], ("preferences" if self.since("20.0.0") else "attribute",), what + "'s partition")
         if o["handlers"] != ["will-attach-webview"]:
             raise c.ContentError("%s's only hook is will-attach-webview" % what)
         c.check_set([c.fields(a, ["name", "preference", "value"], what)["name"] for a in o["attributes"]])
@@ -605,7 +664,7 @@ class _Row:
         self.inherited(o["inherit"], what)
 
 
-def validate(table, preferences):
+def validate(table, preferences, constraints):
     c.fields(table, ["format", "sources", "stand_in", "versions"], "the defaults table")
     if not same(table["format"], 1) or not isinstance(table["stand_in"], bool) or not table["versions"]:
         raise c.ContentError("not a defaults table of format 1")
@@ -630,6 +689,6 @@ def validate(table, preferences):
         if a[1] is None or c.version_key(a[1]) > c.version_key(b[0]):
             raise c.ContentError("two rows cover Electron %s" % b[0])
     for row in table["versions"]:
-        _Row(row, source, preferences)
+        _Row(row, source, preferences, constraints)
     if used != set(table["sources"]):
         raise c.ContentError("sources nothing cites: %s" % sorted(set(table["sources"]) - used))

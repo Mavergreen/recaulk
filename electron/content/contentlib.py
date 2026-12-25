@@ -545,4 +545,4 @@ def validate_content(directory):
     fields(d["runtime.json"], ["content", "cxx_runtime", "interface"], "runtime.json")
     fields(d["runtime.json"]["cxx_runtime"], ["min_version", "product"], "runtime.json's cxx_runtime")
     product_key(d["runtime.json"]["cxx_runtime"]["min_version"])
-    defaultslib.validate(d["defaults-table.json"], d["preferences.json"])
+    defaultslib.validate(d["defaults-table.json"], d["preferences.json"], d["constraints.json"])

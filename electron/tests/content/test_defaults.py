@@ -18,6 +18,8 @@ PRELOAD = {"preload": "/app/preload.js"}
 A1_SET = dict(PRELOAD, contextIsolation=True, sandbox=True, enableRemoteModule=False)
 NO_APP = {"enable_sandbox": False, "fuses": [], "remote_package": False, "scheme_privileges": [], "session_preloads": False,
           "switches": [], "web_contents_created": False, "will_attach_webview": False}
+# spec: defaults-table.md "Effective values" -- the app-wide records that can change a preference; both are always given
+RECORDS = {"enable_sandbox": False, "session_preloads": False}
 NO_HANDLERS = {"navigation": False, "permission": False, "window_open": False}
 # spec: getpaseo/paseo v0.22.4 -- the app's own window, scheme and will-attach-webview hook
 PASEO_SCHEME = "codeCache+secure+standard+supportFetchAPI"
@@ -56,8 +58,16 @@ class Base(unittest.TestCase):
             x["fixtures"] = {"negative": ["recaulk:t#n"], "positive": ["recaulk:t#p"]}
         self.fixture = fixture_classes(self.enforced)
 
+    def any_session_preloads(self, *ids):
+        """spec: not approved for C = 0, whose classes take none; the format must be right for a later C that does"""
+        k = copy.deepcopy(self.enforced)
+        for x in k["classes"]:
+            if x["id"] in ids:
+                x["app"]["session_preloads"] = {"kind": "any"}
+        return k
+
     def eff(self, version, prefs, **app):
-        return d.effective(self.table, version, prefs, app)
+        return d.effective(self.table, version, prefs, app=dict(RECORDS, **app))
 
     def judge(self, version, prefs, classes=None, handlers=None, unknown_keys=False, kind="browser-window", **app):
         return d.classify(classes or self.enforced, self.constraints, self.prefs, self.table, version,
@@ -84,6 +94,44 @@ class Effective(Base):
             self.assertIs(self.eff(V19, p)["sandbox"], want, p)
         self.assertEqual(self.judge(V19, PRELOAD), ("unsupported", ["sandbox"]))
         self.assertEqual(self.judge(V19, dict(PRELOAD, sandbox=True)), ("supported", "A1-sandboxed"))
+
+    def test_a_session_preload_turns_the_sandbox_off_in_19(self):
+        # spec: electron v19.1.9 shell/browser/web_contents_preferences.cc IsSandboxed -- GetValidPreloads (S2)
+        for p, app, want in (({}, True, False), ({}, d.UNRESOLVED, d.UNRESOLVED), ({}, False, True),
+                             ({"sandbox": True}, True, True), ({"sandbox": True}, d.UNRESOLVED, True),
+                             (PRELOAD, d.UNRESOLVED, False)):
+            self.assertIs(self.eff(V19, p, session_preloads=app)["sandbox"], want, (p, app))
+        self.assertIs(self.eff(V19, {}, session_preloads=True, enable_sandbox=True)["sandbox"], True)
+        for v, want in ((V9, False), (V28, True), (PASEO, True)):
+            for app in (True, d.UNRESOLVED):
+                self.assertIs(self.eff(v, {}, session_preloads=app)["sandbox"], want)
+        # with every class at `any`, an unsandboxed page still matches none
+        k = self.any_session_preloads("A1-sandboxed", "A2-no-preload")
+        self.assertEqual(self.judge(V19, {}, k, session_preloads=True), ("unsupported", ["sandbox"]))
+        self.assertEqual(self.judge(V19, {}, k, session_preloads=d.UNRESOLVED)[0], "unresolved")
+        self.assertEqual(self.judge(V19, {}, k, session_preloads=d.one_of(True, False))[0], "unsupported")
+        self.assertEqual(self.judge(V19, {"sandbox": True}, k, session_preloads=True), ("supported", "A1-sandboxed"))
+        self.assertEqual(self.judge(V19, {}, k), ("supported", "A2-no-preload"))
+
+    def test_the_app_wide_records_are_never_assumed(self):
+        # spec: defaults-table.md "Effective values" (S2) -- a missing one would read as "not used"
+        for v in ALL:
+            for app in ({}, {"enable_sandbox": False}, {"session_preloads": False}, dict(RECORDS, session_preloads=None),
+                        dict(RECORDS, session_preloads=d.one_of(True, False))):
+                for f in (lambda: d.effective(self.table, v, {}, app=app),
+                          lambda: d.child(self.table, v, {}, {}, {}, app=app),
+                          lambda: d.guest(self.table, v, {}, {}, [{}], app=app)):
+                    with self.assertRaises(c.ContentError, msg=(v, app)):
+                        f()
+
+    def test_what_a_page_opens_in_19_sees_the_session_preload(self):
+        app = dict(RECORDS, session_preloads=True)
+        # spec: electron guest-window-manager and guest-view-manager -- the parent's sandbox is inherited where it is on
+        for opener, want in (({}, False), ({"sandbox": True}, True)):
+            self.assertIs(d.effective(self.table, V19, d.child(self.table, V19, opener, {}, {}, app=app), app=app)[
+                "sandbox"], want)
+            self.assertIs(d.effective(self.table, V19, d.guest(self.table, V19, opener, {}, [{}], app=app)[0], app=app)[
+                "sandbox"], want)
 
     def test_conditional_defaults(self):
         # spec: electron v28.3.3 shell/browser/web_contents_preferences.cc IsSandboxed
@@ -150,7 +198,7 @@ class Effective(Base):
         self.assertIs(self.eff(PASEO, {"preload": None})["preload"], d.UNRESOLVED)
         set_null("preload", "unset")
         set_null("sandbox", "false")
-        d.validate(self.table, self.prefs)
+        d.validate(self.table, self.prefs, self.constraints)
         e = self.eff(PASEO, {"preload": None, "sandbox": None})
         self.assertEqual((e["preload"], e["sandbox"]), (None, False))
         self.assertIs(self.eff(PASEO, {"preload": 0})["preload"], d.UNRESOLVED)
@@ -179,7 +227,7 @@ class Effective(Base):
 
 class Children(Base):
     def child(self, v, opener, features=None, overrides=None, **k):
-        got = d.child(self.table, v, opener, features or {}, overrides or {}, **k)
+        got = d.child(self.table, v, opener, features or {}, overrides or {}, app=RECORDS, **k)
         return self.eff(v, got)
 
     def test_security_preferences_are_inherited(self):
@@ -256,8 +304,8 @@ class Children(Base):
         # spec: electron v9.4.4 guest-window-manager.js mergeBrowserWindowOptions -- "Or only inherit webPreferences if it
         #       is a webview."
         opener = {"sandbox": True, "webSecurity": False}
-        plain = d.child(self.table, V9, opener, {}, {})
-        guest = d.child(self.table, V9, opener, {}, {}, opener_kind="webview")
+        plain = d.child(self.table, V9, opener, {}, {}, app=RECORDS)
+        guest = d.child(self.table, V9, opener, {}, {}, app=RECORDS, opener_kind="webview")
         self.assertNotIn("allowRunningInsecureContent", plain)
         self.assertIs(guest["allowRunningInsecureContent"], True)
 
@@ -266,7 +314,11 @@ class Guests(Base):
     """spec: electron lib/browser/guest-view-manager at v9.4.4 (.js), v19.1.9, v28.3.3 and v44.12.2 (.ts) (N2)"""
 
     def guest(self, v, embedder, attributes=None, paths=None, page=d.UNRESOLVED, **app):
-        return d.guest(self.table, v, embedder, attributes or {}, [{}] if paths is None else paths, app, page)
+        return d.guest(self.table, v, embedder, attributes or {}, [{}] if paths is None else paths,
+                       app=dict(RECORDS, **app), page=page)
+
+    def request(self, v, **given):
+        return given
 
     def test_drydocks_input(self):
         prefs, unknown = self.guest(V9, {"contextIsolation": True, "sandbox": True, "enableRemoteModule": False})
@@ -348,13 +400,49 @@ class Guests(Base):
                 with self.assertRaises(c.ContentError, msg=repr(bad)):
                     check(absent, **bad)
             check(dict(absent, plugins={"provenance": "explicit", "value": True}), plugins=True)
-            for bad in ({"provenance": "enforced", "value": True}, {"provenance": "unresolved", "value": None},
-                        {"provenance": "guessed", "value": None}, {"value": None},
+            for bad in ({"provenance": "enforced", "value": True}, {"provenance": "unresolved", "value": True},
+                        {"provenance": "guessed", "value": None}, {"value": None}, {"provenance": "explicit", "value": [True]},
+                        {"provenance": "explicit", "value": [None, False]}, {"provenance": "unresolved", "value": [None, True]},
                         {"provenance": "explicit", "value": ""}):
                 with self.assertRaises(c.ContentError, msg=repr(bad)):
                     check(dict(absent, plugins=bad))
             with self.assertRaises(c.ContentError):
                 check({k: x for k, x in absent.items() if k != "plugins"})
+
+    def test_an_attribute_that_cannot_be_read_can_be_recorded(self):
+        # spec: grammar.md "Where a value came from" (S1) -- Paseo's computed partition
+        for v in ALL:
+            def check(record, text, name="partition"):
+                r = {n: {"provenance": "enforced", "value": None} for n in d.guest_attributes(self.table, v)}
+                d.check_guest_attributes(self.table, v, dict(r, **{name: record}), self.request(v, **{name: text}))
+            unread = {"provenance": "unresolved", "value": None}
+            for text in ("persist:x", ""):
+                check(unread, text)
+                for value in (["a", "b"], ["a", None], ["persist:x", None]):
+                    check({"provenance": "explicit", "value": sorted(value, key=c.canonical)}, text)
+            for flag in (True, False):
+                check(unread, flag, "plugins")
+                check({"provenance": "explicit", "value": [None, True]}, flag, "plugins")
+            for bad in (["b", "a"], ["a"], [], ["a", "a"], ["", "a"], ["a", True], ["a", ["b"]]):
+                with self.assertRaises(c.ContentError, msg=repr(bad)):
+                    check({"provenance": "explicit", "value": bad}, "a")
+            # the text's type is still checked
+            with self.assertRaises(c.ContentError):
+                check(unread, True)
+
+    def test_an_attributes_set_of_values(self):
+        # spec: grammar.md "Where a value came from" (S1)
+        for v in ALL:
+            got = self.guest(v, {}, {"partition": d.one_of("persist:x", None), "plugins": d.one_of("", None),
+                                     "webpreferences": d.one_of({"images": False}, None)})[0]
+            self.assertEqual(sorted(got["plugins"]), [False, True])
+            self.assertEqual(set(got["partition"]), {"persist:x", d.ABSENT})
+            self.assertEqual(set(got["images"]), {False, d.ABSENT})
+            got, unknown = self.guest(v, {}, {"partition": d.one_of("persist:x", d.UNRESOLVED)})
+            self.assertEqual((got["partition"], unknown), (d.UNRESOLVED, False))
+            self.assertIs(self.guest(v, {}, {"webpreferences": d.one_of(None, d.UNRESOLVED)})[1], True)
+        self.assertEqual(self.guest(PASEO, {}, {"plugins": d.one_of("", None)}, [{"plugins": False}])[0]["plugins"], False)
+        self.assertIsNone(self.guest(PASEO, {}, {"plugins": d.one_of("", None)}, [None]))
 
     def test_the_embedder_wins_over_the_page_and_the_hook_over_both(self):
         a = {"webpreferences": {"contextIsolation": False, "sandbox": False}, "nodeintegration": ""}
@@ -410,7 +498,7 @@ class WebviewClasses(Base):
                 self.judge(PASEO, self.MAIN, self.fixture, scheme_privileges=[item])
 
     def guest(self, attributes, hook=PASEO_HOOK):
-        prefs, unknown = d.guest(self.table, PASEO, self.MAIN, attributes, [None, hook], {})
+        prefs, unknown = d.guest(self.table, PASEO, self.MAIN, attributes, [None, hook], app=RECORDS)
         return self.judge(PASEO, prefs, self.fixture, unknown_keys=unknown, kind="webview")
 
     def test_paseos_guest(self):
@@ -439,6 +527,22 @@ class Matching(Base):
                            (PASEO, dict(PRELOAD, partition="x", spellcheck=False, additionalArguments=["--a"]),
                             "A1-sandboxed")):
             self.assertEqual(self.judge(v, p, handlers=on), ("supported", want))
+
+    def test_a_session_preload_is_a_preload(self):
+        # spec: grammar.md "Matching" (S3)
+        k, on = self.any_session_preloads("A1-sandboxed"), dict(session_preloads=True)
+        self.assertEqual(self.judge(PASEO, {}, k, **on), ("supported", "A1-sandboxed"))
+        self.assertEqual(self.judge(PASEO, {}, k, kind="window-open", **on), ("supported", "A1-sandboxed"))
+        self.assertEqual(self.judge(PASEO, PRELOAD, k, **on), ("supported", "A1-sandboxed"))
+        self.assertEqual(self.judge(PASEO, {}, k), ("supported", "A2-no-preload"))
+        # one of the two is certain, and then the other does not matter
+        self.assertEqual(self.judge(PASEO, {"preload": d.UNRESOLVED}, k, **on), ("supported", "A1-sandboxed"))
+        self.assertEqual(self.judge(PASEO, PRELOAD, k, session_preloads=d.UNRESOLVED), ("supported", "A1-sandboxed"))
+        self.assertEqual(self.judge(PASEO, {}, k, session_preloads=d.UNRESOLVED)[0], "unresolved")
+        self.assertIn("preload", self.judge(PASEO, {}, k, session_preloads=d.UNRESOLVED)[1])
+        # C = 0's classes still refuse any session preload
+        for p in ({}, PRELOAD):
+            self.assertEqual(self.judge(PASEO, p, **on), ("unsupported", ["session_preloads"]))
 
     def test_the_creations_kind_must_be_the_classes(self):
         # spec: grammar.md "A class record" (N3)
@@ -645,9 +749,51 @@ class Matching(Base):
 
 class Validator(Base):
     def test_accepts_the_stand_in(self):
-        d.validate(self.table, self.prefs)
+        d.validate(self.table, self.prefs, self.constraints)
         self.assertIs(self.table["stand_in"], True)
         self.assertEqual([r["electron"][0][0] for r in self.table["versions"]], list(ALL))
+
+    def test_a_row_stays_on_one_side_of_each_change(self):
+        # spec: defaults-table.md "A version's row" (S2, S4)
+        def ranges(row, *electron):
+            t = copy.deepcopy(self.table)
+            t["versions"][row]["electron"] = [list(r) for r in electron]
+            if row == 1:
+                t["versions"] = t["versions"][:2]
+            else:
+                t["versions"] = [t["versions"][0], t["versions"][row]]
+            cited = json.dumps(t["versions"])
+            t["sources"] = {n: s for n, s in t["sources"].items() if json.dumps(n) in cited}
+            d.validate(t, self.prefs, self.constraints)
+        ranges(1, ("19.1.9", "19.1.10"))
+        ranges(1, ("18.3.15", "18.3.16"), ("19.1.9", "20.0.0"))
+        ranges(2, ("28.3.3", "28.3.4"))
+        for row, electron in ((1, [("19.1.9", "20.1.0")]), (1, [("19.1.9", "19.1.10"), ("21.0.0", "21.4.4")]),
+                              (1, [("19.1.9", "19.1.10"), ("22.1.0", "22.2.0")]), (1, [("19.1.9", "20.0.1")]),
+                              (1, [("15.5.7", "19.1.10")]), (1, [("15.5.7", "15.5.8"), ("19.1.9", "19.1.10")]),
+                              (1, [("19.1.9", "20.0.0-beta.12")]), (1, [("20.0.0-beta.12", "20.0.0")]),
+                              (2, [("21.4.4", "21.4.5"), ("28.3.3", "28.3.4")]), (2, [("21.4.4", "28.3.4")]),
+                              (2, [("22.0.0-alpha.1", "22.0.1")])):
+            with self.assertRaisesRegex(c.ContentError, "both sides|prerelease", msg=electron):
+                ranges(row, *electron)
+
+    def test_the_rows_of_16_to_19_say_what_a_preload_does(self):
+        # spec: electron 16.0.0 to 19.1.9 shell/browser/web_contents_preferences.cc IsSandboxed (S2)
+        def when(t):
+            return [p for p in t["versions"][1]["preferences"] if p["name"] == "sandbox"][0]
+        for n, f in enumerate((
+                lambda p: p["when"][0].update({"if": [k for k in p["when"][0]["if"] if k["name"] != "session_preloads"]}),
+                lambda p: p["when"][0].update({"if": [k for k in p["when"][0]["if"] if k["name"] != "preload"]}),
+                lambda p: [k.update({"in": [False, True]}) for k in p["when"][0]["if"] if k["name"] == "session_preloads"],
+                lambda p: [k.update({"in": [None]}) for k in p["when"][0]["if"] if k["name"] == "session_preloads"],
+                lambda p: [k.update({"in": ["no"]}) for k in p["when"][0]["if"] if k["name"] == "session_preloads"],
+                lambda p: [k.update(name="switches") for k in p["when"][0]["if"] if k["name"] == "session_preloads"],
+                lambda p: p.update(default=True))):
+            t = copy.deepcopy(self.table)
+            f(when(t))
+            self.assertNotEqual(json.dumps(t), json.dumps(self.table), n)
+            with self.assertRaises(c.ContentError, msg=n):
+                d.validate(t, self.prefs, self.constraints)
 
     def test_refuses(self):
         def pref(t, name, row=-1):
@@ -720,7 +866,7 @@ class Validator(Base):
             f(t)
             self.assertNotEqual(json.dumps(t), json.dumps(self.table), n)
             with self.assertRaises(c.ContentError, msg=n):
-                d.validate(t, self.prefs)
+                d.validate(t, self.prefs, self.constraints)
 
 
 if __name__ == "__main__":
