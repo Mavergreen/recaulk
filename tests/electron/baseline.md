@@ -1,6 +1,6 @@
 # Inherited Electron API suite
 
-The upstream suites' runtime baseline on Mac OS X 10.9.5 is run 51700863141: 240 checks passed in all five runs, one failed in all five, none differed. See [Measured results](#measured-results-run-51700863141). The sections up to it describe the pin and the checker, from source and synthetic controls.
+The upstream suites' runtime baseline on Mac OS X 10.9.5 is run 51700863141: 240 checks passed in all five runs, one failed in all five, none differed. See [Measured results](#measured-results-run-51700863141). The sections before it describe the pin and the checker from source and synthetic controls, and say where that run settles a point.
 
 ## What the pin contains
 
@@ -35,7 +35,7 @@ teardown 1
 | 1 | Complete report containing measured failures, captured status 0 or 1. Inspect the raw failed rows and details. |
 | 2 | Incomplete, filtered, malformed or contradictory evidence, unexpected status, or missing input. Preserve any individual failures for diagnosis. |
 
-`git show "${pin}:runtime/js/electron/app.js"` shows app.exit posting app.quit and calling process.exit in Node. `git show "${pin}:runtime/host/main.m"` shows posix_spawn, the AppKit run loop and return 0. `git show "${pin}:runtime/host/EHApp.m"` shows native termination on app.quit or channel disconnect. In run 51700863141 the host returned status 0 although a check failed, so the child's failure status did not reach the shell. The checker rejects a complete FAIL report even if the shell status is zero. The five reports of run 51700863141 parsed. Multiline details whose framing is ambiguous did not occur there, and their handling on real output is **UNVERIFIED**. Keep original bytes when evidence cannot be parsed.
+`git show "${pin}:runtime/js/electron/app.js"` shows app.exit posting app.quit and calling process.exit in Node. `git show "${pin}:runtime/host/main.m"` shows posix_spawn, the AppKit run loop and return 0. `git show "${pin}:runtime/host/EHApp.m"` shows native termination on app.quit or channel disconnect. `git show "${pin}:tests/app/main.js"` line 155 has the child exit 1 when a check failed. Run 51700863141's log shows only the host's status, 0, although a check failed; that the child exited 1 there was not logged. The checker rejects a complete FAIL report even if the shell status is zero. The five reports of run 51700863141 parsed. Multiline details whose framing is ambiguous did not occur there, and their handling on real output is **UNVERIFIED**. Keep original bytes when evidence cannot be parsed.
 
 ## Guest effects and prerequisites
 
@@ -146,7 +146,7 @@ Observed with `node --version` → `v24.24.0`. The complete control returned 0. 
 
 ## Measured results (run 51700863141)
 
-The baseline ran in [release.yml run 51700863141](https://github.com/Mavergreen/recaulk/actions/runs/51700863141), on `electron-stage0` at `cc5a866` with `electron_probes=true`. Everything in this section was read from that run's job log. `python3 -B electron/tests/probes/verify.py LOG` on it printed `baseline: PASS (stable=240, known-failing=1, flaky=0)`. Its overall `stage0: FAIL` comes from the stage-0 probes, not from the suites.
+The baseline ran in [release.yml run 51700863141](https://github.com/Mavergreen/recaulk/actions/runs/51700863141), on `electron-stage0` at `cc5a866` with `electron_probes=true`. The measurements in this section (results, times, reported versions, quoted lines, filter counters, directory listings) were read from that run's job log. What the harness and the checks do is described from source: `build/build-electron-probes.sh`, `electron/tests/baseline/guest-baseline.sh`, `electron/tests/probes/guest-run.sh` and `guest.pf`, and `electron/upstream/tests/app/`. `python3 -B electron/tests/probes/verify.py LOG` on it printed `baseline: PASS (stable=240, known-failing=1, flaky=0)`. Its overall `stage0: FAIL` comes from the stage-0 probes, not from the suites.
 
 All five runs reached the report with 241 checks, 240 passed, and shell status 0.
 
@@ -168,6 +168,7 @@ The host therefore returned status 0 with a failed check in all five (run 517008
 - Its requirements: openssl35 3.5.10-mavericks.15 and ca-certs 3.135.0-mavericks.8, at the SHA-256s in `electron/tests/probes/pins`. All three installed before the network was filtered.
 - Recaulk 20261225.1, the run's own pkg, was installed. The host was built by the run from `electron/upstream` with clang22 and `--no-default-config`, so it does not link Recaulk. Its hash was not logged (UNVERIFIED).
 - Each run had a new temporary default keychain, a newly assembled bundle and its own `TMPDIR`, with `API_TEST_SUITES` and `API_TEST_QUIET` unset (`electron/tests/baseline/guest-baseline.sh`).
+- Before each run, `forget()` in that script also deletes the app's data under `~/Library` (Application Support, WebKit, Caches, saved state and cookie file), its defaults domain, and the shared `~/Library/Cookies/Cookies.binarycookies`. The lack of differences between runs is a result with that reset in place.
 
 ### Known failing
 
@@ -178,7 +179,7 @@ The host therefore returned status 0 with a failed check in all five (run 517008
    webContents / a failed load reports the failure: no failure reported
 ```
 
-The check loads a `.invalid` host and waits 8 s for `did-fail-load`. Why none arrived is UNVERIFIED. The filter passes no DNS traffic, so a lookup still pending after 8 s is one possibility that was not measured.
+The check loads a `.invalid` host and waits 8 s for `did-fail-load` (`electron/upstream/tests/app/suites/11-web-contents.js`). Why none arrived is UNVERIFIED. The filter passes no DNS traffic, so a lookup still pending after 8 s is one possibility that was not measured.
 
 ### Flaky
 
@@ -194,9 +195,17 @@ None: no check differed between the five runs (run 51700863141).
 
 It shows that `net.resolveHost` answers for a local name. It shows nothing about DNS.
 
+`17-net-dialog-misc` / `resolving a name that does not exist fails` has the same weakness. It passes on any rejection from `net.resolveHost` of a `.invalid` name (`17-net-dialog-misc.js`, lines 79 to 86), and each run logged:
+
+```text
+   PASS  resolving a name that does not exist fails  [rejected rather than inventing an address]
+```
+
+With no DNS traffic passing, the rejection does not show that the name was found not to exist.
+
 ### Network filter
 
-The log's `electron guest-run: after the suites:` lines show PF still enabled with three rules: `block drop all`, and `pass in` and `pass out` for TCP port 22. `guest.pf` also skips `lo0`. The block rule's counter read 221 packets (14571 bytes), so packets that were neither SSH nor loopback were sent or received, and dropped. The counter runs from when the rules were loaded: the lane line, taken after the probes and before the suites, read 23. What sent the packets is UNVERIFIED. `verify.py` judges the lane line's two dumps, not this later one.
+The log's `electron guest-run: after the suites:` lines show PF still enabled with three rules: `block drop all`, and `pass in` and `pass out` for TCP port 22. `guest.pf` also skips `lo0`. The block rule's counter read 221 packets (14571 bytes), so packets that were neither SSH nor loopback were attempted in or out, and blocked. The counter runs from when the rules were loaded: the lane line, taken after the probes and before the suites, read 23. What sent the packets is UNVERIFIED. `verify.py` judges the lane line's two dumps, not this later one.
 
 ### Carry-over between runs
 
