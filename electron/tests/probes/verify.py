@@ -23,13 +23,37 @@ import sys
 
 MARK = "ELECTRON-PROBE "
 
-AQUA_WEBKIT = "9625.2.8.11.9.3"
-# LC_ID_DYLIB's current_version holds three parts (16.8.8 bits), and WebKit writes there its CFBundleVersion's
-# first three without the leading platform digit 9: llvm-otool -L of the installed 9625.2.8.11.9.3 on the
-# maintainer's 10.9 box says 625.2.8 beside that plist (2026-12-25), as runs 1 to 4 reported for 9625.2.8.11.9.1.
-# It cannot tell .3 from another 625.2.8 build, which the plist does; a stale stock image would differ here,
-# under a new plist.
-AQUA_WEBKIT_MAPPED = "625.2.8"
+
+def aqua_webkit_version(here=os.path.dirname(os.path.abspath(__file__))):
+    """components/aquawebkit/version's VERSION: beside this file where build-electron-probes.sh copies it, else in
+    the checkout. None when neither holds one, so that pinned_webkit fails closed; the guest imports this file only
+    for RULES."""
+    for path in (os.path.join(here, "aquawebkit-version"),
+                 os.path.join(here, os.pardir, os.pardir, os.pardir, "components", "aquawebkit", "version")):
+        if os.path.isfile(path):
+            with open(path) as pin:
+                for line in pin:
+                    if line.startswith("VERSION="):
+                        return line[len("VERSION="):].strip() or None
+    return None
+
+
+def mapped_current_version(version):
+    """LC_ID_DYLIB's current_version holds three parts (16.8.8 bits), and WebKit writes there its CFBundleVersion's
+    first three without the leading platform digit 9: llvm-otool -L of the installed 9625.2.8.11.9.3 on the
+    maintainer's 10.9 box says 625.2.8 beside that plist (2026-12-25), as runs 1 to 4 reported for 9625.2.8.11.9.1.
+    Measured for those two only; for another VERSION this rule is UNVERIFIED until a probes run reports it. It
+    cannot tell .3 from another 625.2.8 build, which the plist does; a stale stock image would differ here, under a
+    new plist."""
+    parts = version.split(".") if version else []
+    if len(parts) < 3 or not parts[0].startswith("9") or len(parts[0]) < 2:
+        return None
+    return ".".join([parts[0][1:]] + parts[1:3])
+
+
+AQUA_WEBKIT = aqua_webkit_version()
+AQUA_WEBKIT_MAPPED = mapped_current_version(AQUA_WEBKIT)
+
 WEBCONTENT = "/com.apple.WebKit.WebContent.xpc/"
 # where every run's renderer was: run 51660081497's session line, and the same in runs 2 to 4
 WEBKIT_FRAMEWORK = "/System/Library/Frameworks/WebKit.framework/"
@@ -41,7 +65,7 @@ def webcontent(path):
 
 
 def pinned_webkit(value):
-    return (value["path"].startswith(WEBKIT_FRAMEWORK)
+    return (AQUA_WEBKIT is not None and AQUA_WEBKIT_MAPPED is not None and value["path"].startswith(WEBKIT_FRAMEWORK)
             and value["mapped_current_version"] == AQUA_WEBKIT_MAPPED and value["version"] == AQUA_WEBKIT)
 
 

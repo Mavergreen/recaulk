@@ -19,7 +19,7 @@ OUT="${PROBES_BUILD_OUT:-$D/out}"
 sh build/build-electron-probes.sh "$OUT"
 CL="$(sh build/fetch-clang22.sh)"
 P="$OUT/wkprobe"
-for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/pages/selftest/index.html probes/pages/session/index.html \
+for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/aquawebkit-version probes/pages/selftest/index.html probes/pages/session/index.html \
          probes/pages/bridge-world/index.html probes/pages/bridge-world/frame.html \
          probes/pages/context-bridge/index.html probes/pages/context-bridge/bridge.js \
          probes/pages/context-bridge/attack.js probes/pages/context-bridge/late.html probes/pages/sync-path/index.html \
@@ -121,7 +121,8 @@ if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then
     bad "wkprobe does not report the mapped WebKit's current version, $mapped"
   # spec: electron/tests/probes/probe.m "restart_needed" -- here the session holds and WebKit is not the pin,
   #       so the installer's request is what decides
-  if ! grep -q "\"version\":\"9625.2.8.11.9.3\"" "$D/log"; then
+  aw="$(sed -n 's/^VERSION=//p' components/aquawebkit/version)"
+  if ! grep -qF "\"version\":\"$aw\"" "$D/log"; then
     for printed in 1:true 0:false; do
       ELECTRON_RESTART_PRINTED="${printed%:*}" sh "$OUT/probes/run-probes.sh" session > "$D/restart" || bad "run-probes.sh exited $?"
       grep -q "\"restart_needed\":{\"value\":${printed#*:}}" "$D/restart" ||

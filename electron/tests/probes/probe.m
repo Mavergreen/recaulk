@@ -55,12 +55,16 @@ static BOOL onScreen(NSWindow *window) {
     return found;
 }
 
-// spec: verify.py pinned_webkit -- the same three tests, and the same two versions
+// spec: verify.py pinned_webkit -- the same three tests, and the same two versions, which
+//       build/build-electron-probes.sh passes in from verify.py
+#if !defined(AQUA_WEBKIT) || !defined(AQUA_WEBKIT_MAPPED)
+#error "build/build-electron-probes.sh defines AQUA_WEBKIT and AQUA_WEBKIT_MAPPED from components/aquawebkit/version"
+#endif
 static BOOL pinnedWebKit(NSDictionary *webkit) {
     return [[webkit objectForKey:@"path"] isKindOfClass:[NSString class]] &&
         [[webkit objectForKey:@"path"] hasPrefix:@"/System/Library/Frameworks/WebKit.framework/"] &&
-        [[webkit objectForKey:@"mapped_current_version"] isEqual:@"625.2.8"] &&
-        [[webkit objectForKey:@"version"] isEqual:@"9625.2.8.11.9.3"];
+        [[webkit objectForKey:@"mapped_current_version"] isEqual:AQUA_WEBKIT_MAPPED] &&
+        [[webkit objectForKey:@"version"] isEqual:AQUA_WEBKIT];
 }
 
 // What the session mode needs before anything else is worth measuring: an Aqua session with a window on

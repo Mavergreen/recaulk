@@ -69,8 +69,11 @@ LANE = lane()
 LANE_SUITES = {"mode": "lane-suites", "pf_after_suites": {"enabled": True, "status": ["Status: Enabled"],
                                                           "rules": PF_RULES}}
 SERVER = {"mode": "server", "alive": True, "hits": []}
-# what the pinned package's WebKit binary and its Info.plist say
-WEBKIT = {"version": "9625.2.8.11.9.3", "mapped_current_version": "625.2.8", "path": "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit"}
+sys.path.insert(0, os.path.dirname(VERIFY))
+import verify  # noqa: E402
+# what the pinned package's WebKit binary and its Info.plist say, for the pin components/aquawebkit/version holds
+WEBKIT = {"version": verify.AQUA_WEBKIT, "mapped_current_version": verify.AQUA_WEBKIT_MAPPED,
+          "path": "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit"}
 
 
 def session(**changes):
@@ -1084,6 +1087,49 @@ class VerifyTest(unittest.TestCase):
     def test_mode_with_no_rules_is_incomplete(self):
         self.assert_verdict([ALIVE, report("empty", {})], "empty: INCOMPLETE no rules", "INCOMPLETE",
                             rules='RULES = {"selftest": [("alive", lambda v: v, False)], "empty": []}')
+
+
+class PinTest(unittest.TestCase):
+    """verify.py's Aqua WebKit comes from components/aquawebkit/version, and fails closed without it."""
+
+    def test_the_checkouts_pin(self):
+        here = os.path.dirname(VERIFY)
+        with open(os.path.join(here, "..", "..", "..", "components", "aquawebkit", "version")) as pin:
+            version = [l.strip()[len("VERSION="):] for l in pin if l.startswith("VERSION=")]
+        self.assertEqual([verify.AQUA_WEBKIT], version)
+        self.assertEqual(verify.AQUA_WEBKIT_MAPPED, verify.mapped_current_version(verify.AQUA_WEBKIT))
+
+    def test_mapped_current_version(self):
+        # spec: verify.py mapped_current_version -- the two releases a 10.9 WebKit was measured on
+        for version in ("9625.2.8.11.9.3", "9625.2.8.11.9.1"):
+            self.assertEqual(verify.mapped_current_version(version), "625.2.8")
+        for version in (None, "", "625.2.8.11.9.3", "9", "9625.2", "9.2.8"):
+            self.assertIsNone(verify.mapped_current_version(version), version)
+
+    def pin_beside(self, text):
+        d = tempfile.mkdtemp(prefix="test-verify-pin.")
+        self.addCleanup(shutil.rmtree, d)
+        shutil.copy(VERIFY, d)
+        if text is not None:
+            with open(os.path.join(d, "aquawebkit-version"), "w") as f:
+                f.write(text)
+        p = subprocess.Popen([sys.executable, "-B", "-c",
+                              "import sys; sys.path.insert(0, sys.argv[1]); import verify; "
+                              "print('%s %s' % (verify.AQUA_WEBKIT, verify.AQUA_WEBKIT_MAPPED)); "
+                              "print(verify.pinned_webkit(dict(path=verify.WEBKIT_FRAMEWORK + 'Versions/A/WebKit', "
+                              "version='9625.2.8.11.9.1', mapped_current_version='625.2.8')))", d],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        out, err = p.communicate()
+        self.assertEqual((p.returncode, err), (0, ""))
+        return out.splitlines()
+
+    def test_the_copy_beside_it_is_read(self):
+        self.assertEqual(self.pin_beside("VERSION=9625.2.8.11.9.1\nSHA256=0\n"), ["9625.2.8.11.9.1 625.2.8", "True"])
+
+    def test_no_pin_fails_closed(self):
+        # a temporary directory has no components/aquawebkit/version three levels up
+        for text in (None, "SHA256=0\n", "VERSION=\n"):
+            self.assertEqual(self.pin_beside(text), ["None None", "False"], text)
 
 
 if __name__ == "__main__":
