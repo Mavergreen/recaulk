@@ -286,6 +286,13 @@ CONSTRAINT_FIELDS = {"any": [], "equals": ["value"], "none": [], "one-of": ["val
 PARTITIONS = ("default", "memory", "persist")
 CREATIONS = ("browser-view", "browser-window", "utility-process", "web-contents-view", "webview", "window-open")
 RECORD_TYPES = ("boolean", "strings")
+# spec: grammar.md "Kinds that are always refused" -- the entries that make each kind; a browser-window is never refused
+REFUSABLE = {"browser-view": ("api:BrowserView",), "utility-process": ("api:utilityProcess", "api:utilityProcess.fork"),
+             "web-contents-view": ("api:WebContentsView",), "webview": ("api:WebviewTag@preload", "api:WebviewTag@renderer"),
+             "window-open": ("cap:window-open",)}
+# spec: grammar.md "Switches whose names cannot be read" -- only names are checked, and these take a list of anything
+VALUED_SWITCHES = ("blink-settings", "disable-blink-features", "disable-features", "enable-blink-features",
+                   "enable-features", "js-flags")
 
 
 def check_privileges(item):
@@ -350,8 +357,34 @@ def check_disjoint(classes):
                 raise ContentError("a configuration could fall in both %s and %s" % (a["id"], b["id"]))
 
 
+def check_refused_kinds(classes):
+    """spec: grammar.md "Kinds that are always refused" -- none that an enforced class covers."""
+    if not isinstance(classes["always_refused"], list):
+        raise ContentError("always_refused is not a list")
+    for kind in check_set(classes["always_refused"]):
+        one_of(kind, REFUSABLE, "an always refused kind")
+        for x in classes["classes"]:
+            if kind in x["creations"] and x["fixtures"]["negative"] and x["fixtures"]["positive"]:
+                raise ContentError("%s is always refused, and %s covers it" % (kind, x["id"]))
+
+
+def check_refused_entries(classes, inventory):
+    status = {e["id"]: e["status"] for e in inventory["entries"]}
+    for kind in classes["always_refused"]:
+        for i in REFUSABLE[kind]:
+            if status.get(i) != "unavailable":
+                raise ContentError("%s is always refused, and %s is %s" % (kind, i, status.get(i)))
+
+
+def check_switch(classes, ids, name):
+    """What the runtime does inside appendSwitch, before NAME takes effect. IDS are the classes the receipt's sites use."""
+    by = {x["id"]: x["app"]["switches"] for x in classes["classes"]}
+    if not ids or not all(i in by and (by[i]["kind"] == "any" or name in by[i].get("values", [])) for i in ids):
+        raise ContentError("the switch %r is not in the list of every class this app uses" % (name,))
+
+
 def validate_classes(classes, constraints, preferences):
-    fields(classes, ["classes", "content", "interface"], "classes.json")
+    fields(classes, ["always_refused", "classes", "content", "interface"], "classes.json")
     fields(constraints, ["app", "content", "creations", "handlers", "interface", "kinds", "provenance"], "constraints.json")
     if constraints["provenance"] != list(PROVENANCE):
         raise ContentError("constraints.json's provenance is not this reader's")
@@ -391,6 +424,9 @@ def validate_classes(classes, constraints, preferences):
                 one_of(k["kind"], ("any", "none", "subset") if strings else ("any", "equals", "none"), n + "'s constraint")
                 if k["kind"] == "equals" and not isinstance(k["value"], bool):
                     raise ContentError("%s's %s is a boolean" % (w, n))
+        for v in x["app"]["switches"].get("values", []):
+            if v in VALUED_SWITCHES:
+                raise ContentError("%s lists the switch %s, which some value makes harmful" % (w, v))
         for v in x["app"]["scheme_privileges"].get("values", []):
             check_privileges(v)
             if v == "built-in":
@@ -410,6 +446,7 @@ def validate_classes(classes, constraints, preferences):
             for t in check_set(f):
                 parse_test_ref(t)
     check_disjoint(classes["classes"])
+    check_refused_kinds(classes)
 
 
 def validate_inventory(inv, aliases):
@@ -496,6 +533,7 @@ def validate_content(directory):
     validate_inventory(d["inventory.json"], d["aliases.json"])
     validate_preferences(d["preferences.json"])
     validate_classes(d["classes.json"], d["constraints.json"], d["preferences.json"])
+    check_refused_entries(d["classes.json"], d["inventory.json"])
     fields(d["runtime.json"], ["content", "cxx_runtime", "interface"], "runtime.json")
     fields(d["runtime.json"]["cxx_runtime"], ["min_version", "product"], "runtime.json's cxx_runtime")
     product_key(d["runtime.json"]["cxx_runtime"]["min_version"])

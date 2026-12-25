@@ -19,7 +19,7 @@ A claim about Electron here was read from Electron's source or from its `electro
 | `aliases.json` | which member gives an object of which class |
 | `preferences.json` | every `webPreferences` name, with its class: `constrained`, `isolation` or `inert` |
 | `constraints.json` | the constraint kinds, the kinds of creation, the app-wide and handler records with their types, and the words for where a value came from |
-| `classes.json` | the configuration classes |
+| `classes.json` | the configuration classes, and the kinds of creation that are always refused |
 | `runtime.json` | what the runtime requires and reports: the C++ runtime |
 | `defaults-table.json` | a stand-in for Drydock's defaults table, in the format `defaults-table.md` defines |
 
@@ -248,6 +248,18 @@ Configurations a class does not name are refused, including `contextIsolation` f
 
 **No configuration can fall in two classes (N11).** The validator requires it: two classes must share no kind of creation, or differ in whether there is a preload, or have a constraint each that no value can meet both of.
 
+### Kinds that are always refused
+
+**Provisional:** this is Part C of Drydock's draft amendment 5, which the maintainer has not approved.
+
+`classes.json`'s `always_refused` is a sorted list of kinds of creation. The runtime refuses every creation of such a kind, before any hook, process or load. The app sees a failure, and the runtime writes an observation. It is empty in `C = 0`.
+
+- A kind in it may be in no enforced class's `creations`, and `browser-window` may never be in it.
+- **Its inventory entry must be `unavailable`**, so that only `no-strict` converts an app that uses it. The entries are `api:BrowserView`, `api:WebContentsView`, `api:utilityProcess` with `api:utilityProcess.fork`, `api:WebviewTag@preload` with `api:WebviewTag@renderer`, and `cap:window-open`.
+- A site of that kind needs no class, and nothing unresolved there blocks. It is still recorded in full, and Drydock reports the loss as a finding.
+- It exempts that kind alone. The embedder of a refused `<webview>` still needs an enforced class that takes `webviewTag: true`.
+- When a later `C` takes a kind off the list, its sites are matched like any other. A receipt whose record of one is unresolved, or in no enforced class, keeps having that creation refused until the app is converted again.
+
 ### Constraints (F5)
 
 A constraint is an object with a `kind`. A new kind needs a new `I`, so these are all of them:
@@ -317,13 +329,24 @@ privilege   = 1*ALPHA
 
 So a class accepts `codeCache+secure+standard+supportFetchAPI` as one thing, and an app that asked for less is not taken for it. `none` is a scheme with no privileges. `built-in` is any scheme that Chromium or WebKit already handles, such as `https` or `file`, whatever its privileges, and no class may list it. The scheme's own name is dropped: the app chose it.
 
+### Switches whose names cannot be read
+
+**Provisional:** this is Part D of Drydock's draft amendment 5, which the maintainer has not approved.
+
+An app may take switch names from its environment, as Paseo does from `PASEO_ELECTRON_FLAGS`. The `switches` record then has the names Drydock could read, and the provenance `enforced` for the rest. With no such provenance, a name that cannot be read is unresolved, and blocks.
+
+- **The runtime checks each name inside `appendSwitch`, before the switch takes effect.** The name must be in the `switches` list of every class that the receipt's sites use, spelled exactly so. For any other, the app terminates at that call with a message that names the switch, and an observation is written. `check_switch` is the reference.
+- The constraint stays `subset`, a list of what is allowed. There is no `not-in`: a list of what is not would let through a name that nobody thought of.
+- **A name may be listed only if every value of it is harmless**, because only names are checked. The validator refuses a few that are known not to be, such as `disable-features` and `js-flags`. It cannot know them all, so whoever adds a name must show this.
+- `enforced` is for `switches` and for no other app-wide record.
+
 ### Matching
 
 Matching is over **effective** values (F6): what Electron itself would have arrived at. `defaults-table.md` says how to compute them from the table alone. Both sides do it from the same pinned table, and `defaultslib.py` is the reference.
 
 A configuration falls in a class when its effective values meet every constraint of the class, its `app` section included; its preload is present or absent as the class says; every `isolation` preference has the value it would have had unset, and its kind is one the class covers. A `constrained` preference that the app's version does not have is met.
 
-**Sets and unknowns (F8).** A value may be a bounded set, such as a ternary between two literals, or unresolved. A set stands for one configuration for each member, and with several sets, for each combination. A record is:
+**Sets and unknowns (F8).** A value may be a bounded set, such as a ternary between two literals, or unresolved. A set stands for one configuration for each member, and with several sets, for each combination. A record is **`refused`** if its kind is always refused, whatever else it has. That word is the matcher's; the receipt's finding is the one for the kind's `unavailable` entry. Otherwise it is:
 
 1. **`unsupported`** if any combination matches no enforced class whatever its unresolved values turn out to be, or if two combinations fall in different classes. This wins over the next.
 2. **`unresolved`** if a constraint or an `isolation` preference depends on an unresolved value, or if the creation has keys that are not known, from a spread or a computed object. A key written after the last such spread is known. These rules cover the app-wide records as well: `if (flag) app.enableSandbox()` leaves `sandbox` unresolved, unless it is already true (N8).
@@ -360,7 +383,7 @@ provenance = %s"explicit" / %s"unresolved" / %s"enforced" / %s"default(" version
 - `explicit`: the app's code or its page decided it, at the creation or in a hook. A set has it if any of its values does.
 - `default(version)`: the defaults table did, for that version. This includes what the table inherits, forces, or sets from an app-wide record.
 - `unresolved`: the analyzer could not tell.
-- `enforced`: **pending Drydock's amendment 5, Part B, which the maintainer has not approved.** It is for a guest's attribute only, and only for one recorded as absent. Drydock's census of the embedder's code found no definite use of it, and the runtime makes that true.
+- `enforced`: **pending Drydock's amendment 5, Parts B and D, which the maintainer has not approved.** It is for a guest's attribute that is recorded as absent, and for switch names ("Switches whose names cannot be read", Part D), and for nothing else. For an attribute, Drydock's census of the embedder's code found no definite use of it, and the runtime makes that true.
 
 Nothing else can be said within `I = 1`, and nothing else is needed: a value comes from the app, from the table, or from neither, and in the last case it is unknown or enforced.
 

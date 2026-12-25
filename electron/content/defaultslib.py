@@ -23,6 +23,8 @@ class _Mark:
 
 
 UNRESOLVED = _Mark("UNRESOLVED")
+# spec: grammar.md "Switches whose names cannot be read" -- the names the runtime checks as appendSwitch is called
+ENFORCED = _Mark("ENFORCED")
 # spec: defaults-table.md "Effective values" -- in a set of values, the branch that does not set the preference
 ABSENT = _Mark("ABSENT")
 
@@ -349,6 +351,7 @@ def meets(k, value):
     if kind == "one-of":
         return any(same(value, v) for v in k["values"])
     if kind == "subset":
+        value = [v for v in value if v is not ENFORCED]
         if any(v is not UNRESOLVED and v not in k["values"] for v in value):
             return False
         return None if any(v is UNRESOLVED for v in value) else True
@@ -381,8 +384,10 @@ def _each(record):
 
 
 def classify(classes, constraints, preferences, table, version, creation, app):
-    """("supported", class id), ("unsupported", names) or ("unresolved", names). grammar.md "Matching" has the order."""
+    """("refused", [kind]), ("supported", class id), ("unsupported", names) or ("unresolved", names). grammar.md
+    "Matching" has the order."""
     c.check_disjoint(classes["classes"])
+    c.check_refused_kinds(classes)
     c.fields(creation, ["handlers", "kind", "preferences", "unknown_keys"], "a creation")
     c.one_of(creation["kind"], c.CREATIONS, "a creation's kind")
     for given, types, what in ((app, constraints["app"], "the app-wide records"),
@@ -390,7 +395,11 @@ def classify(classes, constraints, preferences, table, version, creation, app):
         c.fields(given, types, what)
         for n, v in given.items():
             for x in v if isinstance(v, OneOf) else (v,):
+                if n == "switches" and isinstance(x, list):
+                    x = [i for i in x if i is not ENFORCED]
                 c.check_record(n, types[n], x, (UNRESOLVED,))
+    if creation["kind"] in classes["always_refused"]:
+        return "refused", [creation["kind"]]
     row, given = version_row(table, version), creation["preferences"]
     here = {p["name"] for p in row["preferences"]}
     strange = set(given) - here - {i["name"] for i in row["ignored"]}

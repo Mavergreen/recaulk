@@ -468,6 +468,93 @@ class Matching(Base):
                   {"webgl": False}):
             self.assertEqual(self.judge(PASEO, dict(PRELOAD, **p))[0], "unsupported", p)
 
+    def refusing(self, *kinds):
+        k = copy.deepcopy(self.fixture)
+        k["always_refused"] = list(kinds)
+        k["classes"] = [x for x in k["classes"] if x["id"] != "A9-test-frames"]
+        return k
+
+    def test_a_kind_that_is_always_refused(self):
+        # spec: grammar.md "Kinds that are always refused" -- pending Drydock's amendment 5, Part C
+        k, app = self.refusing("webview"), dict(will_attach_webview=True)
+        self.assertEqual(self.judge(PASEO, {"sandbox": d.UNRESOLVED}, k, kind="webview", **app), ("refused", ["webview"]))
+        self.assertEqual(self.judge(PASEO, {}, k, kind="webview", unknown_keys=True, **app), ("refused", ["webview"]))
+        # its embedder still needs a class, and so does every other kind
+        main = dict(PRELOAD, webviewTag=True)
+        self.assertEqual(self.judge(PASEO, main, k, **app), ("supported", "A8-test-embedder"))
+        self.assertEqual(self.judge(PASEO, main, k, **dict(app, switches=["x"]))[0], "unsupported")
+        self.assertEqual(self.judge(PASEO, main, dict(self.enforced, always_refused=["webview"]), **app)[0], "unsupported")
+        self.assertEqual(self.judge(PASEO, {}, k, kind="utility-process"), ("unsupported", ["kind"]))
+        # once a later C lifts the mark, the same record needs a class again
+        self.assertEqual(self.judge(PASEO, {"sandbox": d.UNRESOLVED}, self.refusing(), kind="webview")[0], "unsupported")
+
+    def test_what_may_be_always_refused(self):
+        inv = c.load("inventory.json")
+        def status(value, *ids):
+            out = copy.deepcopy(inv)
+            for e in out["entries"]:
+                if e["id"] in ids:
+                    e["status"] = value
+            return out
+        guest = ("api:WebviewTag@preload", "api:WebviewTag@renderer")
+        def check(k, i):
+            c.validate_classes(k, self.constraints, self.prefs)
+            c.check_refused_entries(k, i)
+        check(self.refusing("webview"), status("unavailable", *guest))
+        check(self.refusing(), inv)
+        for i in (inv, status("unavailable", guest[0]), status("full", *guest)):
+            with self.assertRaises(c.ContentError):
+                check(self.refusing("webview"), i)
+        with self.assertRaises(c.ContentError):
+            check(self.refusing("browser-window"), status("unavailable", "api:BrowserWindow"))
+        for kinds in (["tray"], ["webview", "utility-process"], ["webview", "webview"], "webview"):
+            k = self.refusing()
+            k["always_refused"] = kinds
+            with self.assertRaises(c.ContentError, msg=repr(kinds)):
+                check(k, status("unavailable", *guest))
+        # an enforced class may not cover it, and one with no fixtures enforces nothing
+        k = copy.deepcopy(self.fixture)
+        k["always_refused"] = ["webview"]
+        with self.assertRaises(c.ContentError):
+            check(k, status("unavailable", *guest))
+        with self.assertRaises(c.ContentError):
+            self.judge(PASEO, PRELOAD, k)
+        for x in k["classes"]:
+            if "webview" in x["creations"]:
+                x["fixtures"] = {"negative": [], "positive": []}
+        check(k, status("unavailable", *guest))
+
+    def test_switches_that_the_runtime_checks(self):
+        # spec: grammar.md "Switches whose names cannot be read" -- pending Drydock's amendment 5, Part D
+        self.assertEqual(self.judge(PASEO, PRELOAD, switches=[d.ENFORCED]), ("supported", "A1-sandboxed"))
+        self.assertEqual(self.judge(PASEO, PRELOAD, switches=["no-sandbox", d.ENFORCED]), ("unsupported", ["switches"]))
+        self.assertEqual(self.judge(PASEO, PRELOAD, switches=[d.UNRESOLVED])[0], "unresolved")
+        self.assertEqual(self.judge(PASEO, PRELOAD, switches=[d.ENFORCED, d.UNRESOLVED])[0], "unresolved")
+        for bad in ({"scheme_privileges": [d.ENFORCED]}, {"fuses": [d.ENFORCED]}, {"switches": d.ENFORCED},
+                    {"remote_package": d.ENFORCED}):
+            with self.assertRaises(c.ContentError, msg=repr(bad)):
+                self.judge(PASEO, PRELOAD, **bad)
+
+    def test_the_runtime_checks_each_switch(self):
+        k = copy.deepcopy(self.enforced)
+        k["classes"][0]["app"]["switches"] = {"kind": "subset", "values": ["force-color-profile", "lang"]}
+        k["classes"][1]["app"]["switches"] = {"kind": "subset", "values": ["lang"]}
+        c.validate_classes(k, self.constraints, self.prefs)
+        c.check_switch(k, ["A1-sandboxed"], "force-color-profile")
+        c.check_switch(k, ["A1-sandboxed", "A2-no-preload"], "lang")
+        for ids, name in ((["A1-sandboxed", "A2-no-preload"], "force-color-profile"), (["A1-sandboxed"], "no-sandbox"),
+                          (["A1-sandboxed"], "--lang"), (["A1-sandboxed"], "Lang"), (["A1-sandboxed"], ""),
+                          (["A1-sandboxed"], None), ([], "lang"), (["A7-none"], "lang")):
+            with self.assertRaises(c.ContentError, msg=(ids, name)):
+                c.check_switch(k, ids, name)
+
+    def test_a_listed_switch_is_harmless_whatever_its_value(self):
+        for name in ("disable-features", "enable-blink-features", "js-flags"):
+            k = copy.deepcopy(self.enforced)
+            k["classes"][0]["app"]["switches"] = {"kind": "subset", "values": [name]}
+            with self.assertRaises(c.ContentError, msg=name):
+                c.validate_classes(k, self.constraints, self.prefs)
+
     def test_a_name_the_table_lacks_is_unresolved(self):
         # spec: electron v28.3.3 web_contents_preferences.cc reads commandLineSwitches, which its documentation omits
         self.assertEqual(self.judge(V28, dict(PRELOAD, commandLineSwitches=["no-sandbox"])),
