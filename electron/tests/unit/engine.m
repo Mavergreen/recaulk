@@ -8,6 +8,7 @@
 #import "EHIPCPayload+Wire.h"
 #import "EHWebKit1Bridge.h"
 #import "EHWebKit1Engine.h"
+#import "EHWindow.h"
 #import "WebKitLegacy.h"
 
 @interface WebPreferences (Engine)
@@ -48,6 +49,7 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     void (^onDialog)(id<EHEngineView> view, void (^decision)(BOOL));
     void (^onOpen)(id<EHEngineView> view);
     void (^onNavigate)(id<EHEngineView> view, void (^decision)(EHPolicy));
+    void (^onChoose)(id<EHEngineView> view, NSDictionary *options, void (^decision)(NSArray *));
 }
 - (NSUInteger)count:(NSString *)event;
 @end
@@ -64,6 +66,7 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     [events release]; [messages release]; [frames release]; [finishedURL release]; [failedURL release];
     [failure release]; [openURL release];
     [onFinish release]; [onSync release]; [onDialog release]; [onOpen release]; [onNavigate release];
+    [onChoose release];
     [super dealloc];
 }
 - (NSUInteger)count:(NSString *)event {
@@ -123,7 +126,7 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     if (onDialog) onDialog(view, decision); else decision(NO);
 }
 - (void)view:(id<EHEngineView>)view chooseFiles:(NSDictionary *)options decision:(void (^)(NSArray *paths))decision {
-    decision(nil);
+    if (onChoose) onChoose(view, options, decision); else decision(nil);
 }
 - (void)view:(id<EHEngineView>)view decidePermission:(NSString *)permission from:(EHFrameRef *)frame
     decision:(void (^)(BOOL allow))decision { decision(NO); }
@@ -141,7 +144,24 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
 - (void)ignore { [told appendString:@"ignore "]; }
 - (void)download { [told appendString:@"download "]; }
 @end
+// A file input's listener that only remembers what it was told. OneFileListener is the kind that takes one file at most.
+@interface OneFileListener : NSObject { @public NSMutableArray *told; }
+@end
+@implementation OneFileListener
+- (id)init { if ((self = [super init])) told = [[NSMutableArray alloc] init]; return self; }
+- (void)dealloc { [told release]; [super dealloc]; }
+- (void)cancel { [told addObject:@"cancel"]; }
+- (void)chooseFilename:(NSString *)path { [told addObject:path ?: @"nil"]; }
+@end
+@interface FilesListener : OneFileListener
+@end
+@implementation FilesListener
+- (void)chooseFilenames:(NSArray *)paths { [told addObject:paths]; }
+@end
 @interface NSObject (Engine)
+- (void)webView:(WebView *)sender runOpenPanelForFileButtonWithResultListener:(id)listener;
+- (void)webView:(WebView *)sender runOpenPanelForFileButtonWithResultListener:(id)listener
+    allowMultipleFiles:(BOOL)allowMultiple;
 - (void)webView:(WebView *)sender decidePolicyForNavigationAction:(NSDictionary *)action request:(NSURLRequest *)request
           frame:(WebFrame *)frame decisionListener:(id<WebPolicyDecisionListener>)listener;
 - (WebView *)webView:(WebView *)sender createWebViewWithRequest:(NSURLRequest *)request;
@@ -504,13 +524,151 @@ static void held_decision(void) {
     CHECK([told(1) isEqual:@"ignore "], @"%@", told(1));
 }
 
+// spec: EHWebKit1View.m ask:then: -- nobody would ever answer
+static void decision_without_delegate(void) {
+    id<EHEngineView> view = viewFor(nil, 1, nil);
+    Listener *listener = [[Listener new] autorelease];
+    [(id)view webView:(WebView *)[view view] decidePolicyForNavigationAction:@{}
+        request:[NSURLRequest requestWithURL:[NSURL URLWithString:@"about:blank"]]
+          frame:[(WebView *)[view view] mainFrame] decisionListener:listener];
+    CHECK([listener->told isEqual:@"ignore "], @"%@", listener->told);
+    [view close];
+    CHECK([listener->told isEqual:@"ignore "], @"%@", listener->told);
+}
+
+static void choose_files(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    __block NSArray *paths = nil;
+    __block id asked = nil;
+    host->onChoose = [^(id<EHEngineView> from, NSDictionary *options, void (^decision)(NSArray *)) {
+        asked = options[@"multiple"];
+        decision(paths);
+        decision(@[@"/again"]);
+    } copy];
+    NSArray *(^told)(Class, int) = ^NSArray *(Class kind, int multiple) {   // multiple -1: the older question
+        OneFileListener *listener = [[kind new] autorelease];
+        asked = nil;
+        if (multiple < 0) [(id)view webView:(WebView *)[view view] runOpenPanelForFileButtonWithResultListener:listener];
+        else [(id)view webView:(WebView *)[view view] runOpenPanelForFileButtonWithResultListener:listener
+                allowMultipleFiles:(BOOL)multiple];
+        CHECK([asked isEqual:@(multiple > 0)], @"%@", asked);
+        return listener->told;
+    };
+    Class one = [OneFileListener class], many = [FilesListener class];
+    for (int multiple = -1; multiple < 2; multiple++) CHECK([told(many, multiple) isEqual:@[@"cancel"]]);
+    paths = @[@"/a"];
+    CHECK([told(many, -1) isEqual:@[@"/a"]]);
+    CHECK([told(many, 0) isEqual:@[@"/a"]]);
+    CHECK([told(many, 1) isEqual:@[paths]]);
+    paths = @[@"/a", @"/b"];
+    CHECK([told(many, 1) isEqual:@[paths]]);
+    CHECK([told(one, 1) isEqual:@[@"/a"]]);
+
+    NSMutableArray *held = [NSMutableArray array];
+    [host->onChoose release];
+    host->onChoose = [^(id<EHEngineView> from, NSDictionary *options, void (^decision)(NSArray *)) {
+        [held addObject:[[decision copy] autorelease]];
+    } copy];
+    FilesListener *late = [[FilesListener new] autorelease], *never = [[FilesListener new] autorelease];
+    for (FilesListener *listener in @[late, never])
+        [(id)view webView:(WebView *)[view view] runOpenPanelForFileButtonWithResultListener:listener allowMultipleFiles:YES];
+    CHECK([late->told count] == 0);
+    ((void (^)(NSArray *))held[0])(paths);
+    ((void (^)(NSArray *))held[0])(nil);
+    CHECK([late->told isEqual:@[paths]], @"%@", late->told);
+    [view close];
+    ((void (^)(NSArray *))held[1])(paths);
+    CHECK([late->told isEqual:@[paths]] && [never->told isEqual:@[@"cancel"]], @"%@ %@", late->told, never->told);
+}
+
+#pragma mark - The host, on an engine that answers later
+
+@interface NSView (UntilTask8)   // EHWindow sets the resource load delegate itself
+- (void)setResourceLoadDelegate:(id)delegate;
+@end
+@implementation NSView (UntilTask8)
+- (void)setResourceLoadDelegate:(id)delegate {}
+@end
+@interface LateView : NSObject {
+@public
+    NSView *view;
+    NSString *script;
+    void (^completion)(EHIPCPayload *, NSError *);
+}
+@end
+@implementation LateView
+- (id)init { if ((self = [super init])) view = [[NSView alloc] init]; return self; }
+- (void)dealloc { [view release]; [script release]; [completion release]; [super dealloc]; }
+- (NSView *)view { return view; }
+- (void)close {}
+- (void)evaluate:(NSString *)source inFrame:(EHFrameRef *)frame world:(EHWorld)world
+      completion:(void (^)(EHIPCPayload *result, NSError *error))done {
+    script = [source copy];
+    completion = [done copy];
+}
+@end
+@interface LateEngine : NSObject { @public LateView *page; }
+@end
+@implementation LateEngine
+- (id)createViewWithConfiguration:(EHViewConfiguration *)configuration { return page; }
+@end
+
+// An open panel that is never shown, and gives these files
+static NSArray *gPanelURLs;
+@interface FakePanel : NSObject
+@end
+@implementation FakePanel
+- (void)setCanChooseFiles:(BOOL)flag {}
+- (void)setCanChooseDirectories:(BOOL)flag {}
+- (void)setAllowsMultipleSelection:(BOOL)flag {}
+- (NSInteger)runModal { return gPanelURLs ? NSFileHandlingPanelOKButton : NSFileHandlingPanelCancelButton; }
+- (NSArray *)URLs { return gPanelURLs; }
+@end
+@interface NSOpenPanel (Engine)
++ (id)engine_openPanel;
+@end
+@implementation NSOpenPanel (Engine)
++ (id)engine_openPanel { return [[FakePanel new] autorelease]; }
+@end
+
+// spec: EHWindow.m chooseFiles: -- the page's change event may run as soon as the panel is answered, and asks for the
+//       paths; so they are noted first, however late the engine runs that script
+static void files_are_noted_before_the_answer(void) {
+    LateEngine *engine = [[LateEngine new] autorelease];
+    engine->page = [[LateView new] autorelease];
+    EHWindow *window = [[[EHWindow alloc] initWithId:1 options:@{@"hostedInWindowId": @99} mainProcess:nil
+                                              engine:(id<EHEngine>)engine] autorelease];
+    __block int times = 0;
+    __block NSArray *answer = nil;
+    void (^decision)(NSArray *) = ^(NSArray *paths) { times++; answer = [[paths retain] autorelease]; };
+    Method real = class_getClassMethod([NSOpenPanel class], @selector(openPanel));
+    Method fake = class_getClassMethod([NSOpenPanel class], @selector(engine_openPanel));
+    method_exchangeImplementations(real, fake);
+    if ([[NSOpenPanel openPanel] isKindOfClass:[FakePanel class]]) {
+        gPanelURLs = nil;
+        [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
+        CHECK(times == 1 && !answer && !engine->page->script, @"cancelled: %d %@", times, answer);
+        gPanelURLs = @[];
+        [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
+        CHECK(times == 2 && [answer isEqual:@[]] && !engine->page->script, @"no file: %d %@", times, answer);
+        gPanelURLs = @[[NSURL fileURLWithPath:@"/etc/hosts"]];
+        [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
+        CHECK([engine->page->script rangeOfString:@"hosts"].location != NSNotFound, @"%@", engine->page->script);
+        CHECK(times == 2, @"answered before the script ran");
+        if (engine->page->completion) engine->page->completion(nil, nil);
+        CHECK(times == 3 && [answer isEqual:@[@"/etc/hosts"]], @"%d %@", times, answer);
+    } else CHECK(NO, @"the open panel was not replaced");
+    method_exchangeImplementations(real, fake);
+}
+
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(preload_before_page), CASE(message_in), CASE(sync_answer), CASE(sync_close_inside), CASE(push), CASE(evaluate),
     CASE(document_id_changes), CASE(push_to_old_document_is_dropped), CASE(delegate_per_view), CASE(view_object_is_stable),
     CASE(draws_background_by_default), CASE(event_order), CASE(close_inside_event), CASE(close_inside_open_requested),
     CASE(close_inside_dialog), CASE(close_twice), CASE(close_while_loading), CASE(released_unclosed),
-    CASE(held_decision),
+    CASE(held_decision), CASE(decision_without_delegate), CASE(choose_files), CASE(files_are_noted_before_the_answer),
 };
 
 int main(int argc, char **argv) {

@@ -9,6 +9,7 @@
 //   and checks "closed" before it sends another event; the host holds its own delegate object the same way.
 // - close: a call still inside its callback keeps the answer that callback gives. What is held past its callback is
 //   answered by close: a completion with an error or an empty result, a decision with cancel or no, a message with nil.
+//   One exception: a decision about a request. Its load is gone, so WebKit is given nil whatever the callback answers.
 // - Messages come in the order one document sent them, synchronous ones included.
 #import <Cocoa/Cocoa.h>
 

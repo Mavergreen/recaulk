@@ -162,7 +162,9 @@ static NSString *originOf(NSURL *url) {
         act(answer);
         [_held removeObjectForKey:key];
     } copy] autorelease];
-    question([self heldDelegate], once);
+    id<EHEngineViewDelegate> delegate = [self heldDelegate];
+    if (!delegate) { once(nil); return; }
+    question(delegate, once);
     if (answered) return;
     if (_closed) once(nil);
     else _held[key] = once;

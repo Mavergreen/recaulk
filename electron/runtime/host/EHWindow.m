@@ -868,8 +868,9 @@ didFailLoadingWithError:(NSError *)error
 // A File object carries no path, so the paths are captured where they enter:
 // a drop onto the page, and the panel behind a file input. The page is then
 // able to answer webUtils.getPathForFile by name.
-- (void)notePaths:(NSArray *)paths {
-    if (![paths count]) return;
+// done: called once the page knows them.
+- (void)notePaths:(NSArray *)paths then:(void (^)(void))done {
+    if (![paths count]) { done(); return; }
     NSMutableArray *entries = [NSMutableArray array];
     for (NSString *path in paths) {
         NSDictionary *attributes = [[NSFileManager defaultManager]
@@ -885,12 +886,12 @@ didFailLoadingWithError:(NSError *)error
                                                encoding:NSUTF8StringEncoding] autorelease];
     [_page evaluate:[NSString stringWithFormat:
         @"if(window.__electronNoteFilePaths)window.__electronNoteFilePaths(%@)", encoded]
-            inFrame:nil world:EHWorldPreload completion:^(EHIPCPayload *result, NSError *error) { }];
+            inFrame:nil world:EHWorldPreload completion:^(EHIPCPayload *result, NSError *error) { done(); }];
 }
 
 - (void)view:(id<EHEngineView>)view filesEntering:(NSArray *)paths {
     [[self retain] autorelease];
-    [self notePaths:paths];
+    [self notePaths:paths then:^{ }];
 }
 
 - (void)view:(id<EHEngineView>)view chooseFiles:(NSDictionary *)options decision:(void (^)(NSArray *paths))decision {
@@ -902,8 +903,7 @@ didFailLoadingWithError:(NSError *)error
     if ([panel runModal] != NSFileHandlingPanelOKButton) { decision(nil); return; }
     NSMutableArray *paths = [NSMutableArray array];
     for (NSURL *url in [panel URLs]) [paths addObject:[url path]];
-    [self notePaths:paths];
-    decision(paths);
+    [self notePaths:paths then:^{ decision(paths); }];
 }
 
 // Whether a press at this point in the window should move the window rather
