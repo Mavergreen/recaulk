@@ -430,6 +430,9 @@ jobs:
             if [ -e /usr/local/mavergreen/recaulk ] || pkgutil --pkg-info dev.mavergreen.recaulk >/dev/null 2>&1; then
               echo "a Recaulk the image carried survived its removal, so the tests could not prove this run's pkg installed"; exit 1
             fi
+            # spec: tests/guest-job-script.sh -- a failure here is kept for the last line, so the later suites still report
+            early=0
+            RECAULK_BUILD="$PWD/mm-build/recaulk" /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh --before-install || { early=$?; echo "FAIL: the tests before the install exited $early; going on, and this job will fail"; }
             sudo installer -pkg "dist/recaulk-$RECAULK_VERSION.pkg" -target /
             /usr/local/bin/mavergreen check
             got="$(/usr/libexec/PlistBuddy -c 'Print :version' /usr/local/mavergreen/recaulk/mavergreen.plist)"
@@ -441,6 +444,7 @@ jobs:
             RECAULK_BUILD="$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh || late="$late run-runtime-tests.sh"
             sh build/launch-updater.sh || late="$late launch-updater.sh"
             if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
+            [ "$early" = 0 ] || { echo "FAIL: the tests that ran before the pkg was installed exited $early; see above"; exit 1; }
 
   # spec: tests/guest/run-macos-tier.sh -- the macOS-only tests that need only family packages run on a pristine 10.9.5
   #       guest, at full depth and honestly, against the toolchain Recaulk pins (build/guest-toolchain.sh), which the

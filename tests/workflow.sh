@@ -145,6 +145,12 @@ trap '\''[ -z "$late" ] || { echo "FAIL: after the pkg was installed, these fail
 RECAULK_BUILD="$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh || late="$late run-runtime-tests.sh"
 sh build/launch-updater.sh || late="$late launch-updater.sh"' ] && [ "$(printf '%s\n' "$om" | grep -c "^ *trap ")" -eq 1 ] \
   || { echo "on-mavericks must keep a failure after the install for its end, and fail then"; exit 1; }
+# spec: tests/guest/run-runtime-tests.sh --before-install -- the tests that need a system without the pkg run right before
+#       it is installed, so after a Recaulk the image carried is gone
+[ "$(printf '%s\n' "$om" | grep -A1 'run-runtime-tests\.sh --before-install')" = \
+  '            RECAULK_BUILD="$PWD/mm-build/recaulk" /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh --before-install || { early=$?; echo "FAIL: the tests before the install exited $early; going on, and this job will fail"; }
+            sudo installer -pkg "dist/recaulk-$RECAULK_VERSION.pkg" -target /' ] \
+  || { echo "on-mavericks must run the tests marked (RECAULK_BEFORE_INSTALL) right before it installs the pkg"; exit 1; }
 [ "$(printf '%s\n' "$om" | grep -c '^    if:')" -eq 1 ] \
   && printf '%s\n' "$om" | grep -qxF "    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository" \
   || { echo "on-mavericks may be skipped only for a fork's pull request"; exit 1; }

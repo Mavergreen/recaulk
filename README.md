@@ -1963,6 +1963,8 @@ A test that runs an x86_64 program has two halves, and `RECAULK_TEST_PHASE` says
   `RECAULK_BUILD` names the build tree; `RECAULK_INSTALLED`, when set, names the installed Recaulk the
   tests use instead of the build tree's stage, whose libraries must be the same bytes. `tests/guest/run-runtime-tests.sh` runs every such test this
   way, each bounded at 300 s; a hang, a failure or a skip fails.
+  The few that need a system without the pkg are marked `(RECAULK_BEFORE_INSTALL)` on line 2, and the guest runs
+  them with `--before-install` before it installs the pkg.
 - `both`: both halves in one run, natively on a 10.9 machine with the Command Line Tools.
 
 Unset, it is `both` on 10.9 and `build` elsewhere. CI builds on Linux, installs the pkg on a real 10.9.5
