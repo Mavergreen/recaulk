@@ -943,26 +943,59 @@ writer to the same range can interleave with it.
 ## Renaming without replacing
 
 `renamex_np` and `renameatx_np` (10.12) rename without replacing on 10.9 too. With `RENAME_EXCL`, a new name that
-already exists, even as a symbolic link to nothing, fails the call with `EEXIST`, and nothing moves. With flags 0
-they are `rename` and `renameat`. `<stdio.h>` declares both, and `RENAME_SECLUDE`, `RENAME_SWAP` and `RENAME_EXCL`,
-as the 11.3 SDK does. macOS 10.12 and later use their own.
+already exists, even as a symbolic link to nothing or another hard link of the same file, fails the call with
+`EEXIST`, and nothing moves; the one exception is the old name's own entry, below. With flags 0 they are `rename`
+and `renameat`. `<stdio.h>` declares both, and `RENAME_SECLUDE`, `RENAME_SWAP` and `RENAME_EXCL`, as the 11.3 SDK
+does. macOS 10.12 and later use their own.
 
 On 10.9 they do less than on 10.12, and this is a declared deviation, not a defect: the 10.12 behaviour can't be had
-on 10.9's kernel, which has no exclusive rename. Where they cannot do what 10.12 does, they fail with `ENOTSUP` and
-change nothing, as Linux's `renameat2` refuses with `EINVAL` on a filesystem that lacks it:
+on 10.9's kernel, which has no exclusive rename. Where they cannot do what 10.12 does, they refuse with an error
+rather than guess, as Linux's `renameat2` refuses with `EINVAL` on a filesystem that lacks it. Above all,
+`RENAME_EXCL` never removes or replaces a file it did not create, outside the windows at the end of this list:
 
 - `RENAME_EXCL` links the new name to the file, then unlinks the old one. The link's `EEXIST` is the guarantee
-  that nothing is replaced, and for a moment both names exist. If the unlink fails, the new name is unlinked again
-  and the call fails with the unlink's error. Across volumes the link fails with `EXDEV`, as `rename` does.
-- `RENAME_EXCL` on a directory, or on a symbolic link, fails with `ENOTSUP`: 10.9's `link` follows a symbolic
-  link, and links a directory its owner names on HFS+. So does a volume without hard links (FAT, SMB, some FUSE
-  filesystems), whose `link` refuses with `EPERM` or `ENOTSUP`; an immutable file, which `link` refuses with
-  `EPERM`, gets `ENOTSUP` too. If another process replaces the old name with a symbolic link between Recaulk's
-  check and its link, the link is undone and the call fails with `ENOTSUP`.
+  that nothing is replaced, and for a moment both names exist. Across volumes the link fails with `EXDEV`, as
+  `rename` does.
+- A new name that is the old name's own entry (the same path, or one that differs only in case or Unicode
+  normalisation on a volume that ignores those) is renamed with `renameat`, as 10.12 does, when the file has one
+  link and both names are spelled in one directory: the same directory part and, unless that is absolute, the
+  same descriptor. Otherwise the call fails with `EEXIST`: with more links the entry can't be told from another
+  hard link of the same file, where `renameat` would report a rename it did not make, and through two
+  directories a directory between could change first; a refusal is safe, a false success isn't. 10.12's own
+  call (measured on macOS 27.3, APFS) fails with `EEXIST` for another hard link and renames a case-only change
+  of a file with two links.
+- A new name ending in a slash names a directory: `EEXIST` if one is there, else the lookup's error (`ENOENT`,
+  `ENOTDIR`), as 10.12 answers, and no link is made.
+- An immutable or append-only file fails with `EPERM`, as 10.12's does. A directory or a symbolic link fails
+  with `ENOTSUP`, unless it has one link and the new name is its own entry (a symbolic link can; a directory on
+  HFS+ or APFS has two or more links, so gets `EEXIST`): 10.9's `link` follows a symbolic link, and links a directory its owner
+  names on HFS+. So does a volume without hard links (FAT, SMB, some FUSE filesystems), whose `link` refuses
+  with `EPERM` or `ENOTSUP`; an immutable or append-only new directory, which `link` refuses with `EPERM` too,
+  gets `ENOTSUP` where 10.12 gives `EPERM`.
+- After the link the new name is checked. If it can't be, the call fails with that error and both names remain.
+  If it names another file, the call fails with `ENOTSUP` and touches nothing: either the old name became a
+  symbolic link before the link, which followed it, so the new name stays a hard link to what that pointed at,
+  or another process replaced the new name, and the two can't be told apart.
+- Before the unlink the old name is checked again: gone, or another file, and the file has moved; the call
+  succeeds and leaves the old name alone. Any other failure to check it fails the call with that error, and both
+  names remain. If the unlink fails, the call fails with the unlink's error, and the new name is unlinked again
+  only while it is still the file this call linked there; when it isn't, or that unlink fails too, both names
+  remain.
 - Every other flag, `RENAME_SWAP` and `RENAME_SECLUDE` among them, alone or with `RENAME_EXCL`, fails with
   `ENOTSUP`.
+- Each step looks its names up again, and 10.9 has neither an unlink of a name only while it is a given file nor
+  a rename that won't replace, so the checks narrow a race but don't close it. Another process's file can be
+  lost in these windows: (b) the old name replaced between its last check and its unlink, which unlinks theirs;
+  (c) after the old name's unlink failed, the new name replaced between the undo's check and its unlink, which
+  unlinks theirs; (d) for the old name's own entry, the one directory both names are spelled in swapped, between
+  the check and `renameat`, for one on a volume where the two names are separate entries, which replaces theirs.
+  (a), the new name replaced after the link, is closed: the check after the link never unlinks. The same holds
+  when a directory on a path moves, or the process changes its working directory, during the call (MacPorts'
+  `*at` calls switch the calling thread's directory, and with two descriptors look one up by its path).
 
-`tests/renamex-np-test.sh` holds each of these on 10.9, through both functions.
+`tests/renamex-np-test.sh` holds each of these on 10.9, through both functions, and checks after every case that
+no file but the old name was removed or changed; `tests/rename-excl-races-test.sh` makes each race happen at the
+step it names, (b) and (c) among them.
 
 ## System directories
 

@@ -845,14 +845,45 @@ name with `fstatat`, which follows a symbolic link, then called `renameat`, so a
 replaced, and it took `RENAME_SWAP` as a plain rename. `src/backfills/rename_excl.h`, Recaulk's own, replaces
 it, and `renamex_np` is the same with `AT_FDCWD`.
 
-This is the deviation record for both: partial semantics, by the coordinator's ruling of 2026-12-25, with no exit
+This is the deviation record for both: partial semantics, by the coordinator's rulings of 2026-12-25, with no exit
 but this one: the 10.12 behaviour can't be had on 10.9's kernel. `RENAME_EXCL` is `link` then `unlink`, whose
 `EEXIST` is the no-replace guarantee; the flags 10.9 cannot honour, a directory and a symbolic link fail with
 `ENOTSUP` (README "Renaming without replacing"). xnu-2422's `link` (`bsd/vfs/vfs_syscalls.c`, at
 `xnu-2422.115.4`) looks the old name up with `FOLLOW`, links a directory on a filesystem with
 `VFC_VFSDIRLINKS` for its owner, and checks the volume (`EXDEV`) before the new directory's permission. HFS+
 keeps a file's ID when it first gains a second link (`bsd/hfs/hfs_link.c`, `hfs_makelink`), so the identity
-check after the link holds there.
+checks after the link hold there.
+
+Where it differs from 10.12, measured with the real `renamex_np(RENAME_EXCL)` on macOS 27.3 (APFS, case
+insensitive):
+
+- Another hard link of the same file at the new name: 10.12 fails with `EEXIST`, and so does Recaulk.
+- The same path, or a case-only rename (`foo` to `FOO`), of a file with two links: 10.12 renames (returns 0).
+  Recaulk fails with `EEXIST`, by ruling: with more than one link it can't tell that entry from another hard
+  link, where `renameat` would report success having done nothing; a refusal is safe, a false success isn't.
+  With one link, by both names in one directory, it calls `renameat`, and matches 10.12 for the same
+  path, a case-only rename and an NFC-to-NFD one; by two directories, or two descriptors of one, it fails
+  with `EEXIST`, since a directory between could change before `renameat`, which would then replace.
+- An immutable or append-only new directory: 10.12 fails with `EPERM`; `link` gives `EPERM` too, which Recaulk
+  can't tell from a volume without hard links, so it fails with `ENOTSUP`. An immutable or append-only file
+  matches (`EPERM`, checked before the link).
+- A directory or a symbolic link: 10.12 renames; Recaulk fails with `ENOTSUP`, but renames a symbolic link (or a
+  directory where it has one link) by its own entry as above.
+- Another file at the new name after the link (the old name became a symbolic link, which the link followed,
+  or another process replaced the new name): Recaulk can't tell which, fails with `ENOTSUP` and touches
+  nothing, so in the first case the new name stays a hard link to what the symbolic link pointed at.
+- When unlinking the old name fails and undoing the link fails too, 10.12 has moved nothing; Recaulk fails with
+  the first unlink's `EPERM` and leaves both names (measured with an immutable old directory and an append-only
+  new one). The same when the new name can't be checked after the link.
+- The windows: the undo unlinks the new name only while `fstatat` finds the file it linked there, and the old
+  name is unlinked only while it is the file moved; where the check doesn't match, nothing is touched and the
+  original error stands. Each check narrows a race and doesn't close it, since a name can change between the
+  check and the unlink, so another process's file can be lost in windows (b), (c) and (d) of README
+  "Renaming without replacing"; (a), the new name replaced after the link, is closed, since the check after
+  the link never unlinks. `tests/c/rename_excl_races.c` makes (b) and (c) happen at the step named, and
+  shows (a) closed and the cases (d) was narrowed from refused. (d) needs a volume where the two names are separate
+  entries swapped in under one name, which the test can't make; a fresh-context review found it, with an
+  undo that unlinked another process's file after a symbolic-link swap, now removed.
 
 ## System directories
 
