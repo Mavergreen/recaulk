@@ -162,7 +162,8 @@ def store_apart(value):
 def own_unexplained(value):
     """Why B seeing nothing would show nothing, or None. A's cookie has to have been in A's own store's jar: B reads
     the shared one, so a cookie there that B did not see is unexplained. Before B ran, files under A's own store
-    held A's nonce in that jar, localStorage and IndexedDB. B's store then has to read back what B writes to it."""
+    held A's nonce in that jar, localStorage and IndexedDB. B's store then has to read back what B writes to it: in
+    the same view, so that shows B's store answers, not that what it holds reaches the disk (UNVERIFIED)."""
     jar = value.get("cookie_jar")
     if jar == "shared":
         return "A's cookie was in the jar every app shares, so B not seeing it is unexplained"
