@@ -1165,7 +1165,7 @@ static void download_events(void) {
     CHECK([fileAt(fetcher->path) isEqual:wholeFile()]);
 }
 
-// WebKit1 can't wait for the answer. The host hears that, not that a file it never got is finished.
+// WebKit1 can't wait for the answer. The host hears that, not that a file it didn't place is finished.
 static void download_decided_too_late(void) {
     Fetcher *fetcher = fetcherTo(@"late.bin");
     fetcher->holds = YES;
@@ -1250,7 +1250,7 @@ static void download_without_delegate(void) {
     CHECK([NSHomeDirectory() isEqual:gDirectory], @"%@", NSHomeDirectory());
     [[gEngine dataStoreForPartition:nil] downloadRequest:fetchRequest(@"slow.bin")];
     turn(1, nil);
-    CHECK([[[NSFileManager defaultManager] contentsOfDirectoryAtPath:downloads error:NULL] count] == 0);
+    CHECK(![[NSFileManager defaultManager] fileExistsAtPath:downloads]);
 }
 
 // Content the view cannot show: the engine starts the download, and names the view.

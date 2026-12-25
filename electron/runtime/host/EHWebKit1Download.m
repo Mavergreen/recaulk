@@ -112,8 +112,9 @@
         [download goTo:path overwrite:overwrite];
     }];
     if (decided) return;
-    // platform: 10.9's NSURLDownload drops every byte of a download that has no destination when this returns, and then
-    //       says that it finished. measured: engine.m download_decided_too_late, without the lines below
+    // platform: 10.9's NSURLDownload puts a download that has no destination when this returns in the user's temporary
+    //       directory, and then says that it finished. measured: engine.m download_decided_too_late, without the lines
+    //       below, left whole files there, under the server's name or, once that was taken, a random one
     decided = YES;
     [download goTo:nil overwrite:NO];
     [[download delegate] download:download didFailWithError:
