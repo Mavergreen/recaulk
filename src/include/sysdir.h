@@ -10,14 +10,30 @@
 
 /* spec: README.md "System directories" -- the 11.3 SDK's sysdir.h: its names, values and types, with
    os/base.h's OS_ENUM and OS_OPTIONS (which the 10.9 SDK lacks) spelled out under their own condition */
+/* platform: os/base.h (11.3 SDK) gives OS_OPTIONS __OS_ENUM_ATTR __OS_OPTIONS_ATTR under __has_attribute;
+   the test sits in its own #if because a preprocessor without __has_attribute can't parse the call */
+#define RECAULK_SYSDIR_ENUM_ATTR
+#define RECAULK_SYSDIR_OPTIONS_ATTR
+#ifdef __has_attribute
+#if __has_attribute(enum_extensibility)
+#undef RECAULK_SYSDIR_ENUM_ATTR
+#define RECAULK_SYSDIR_ENUM_ATTR __attribute__((enum_extensibility(open)))
+#endif
+#if __has_attribute(flag_enum)
+#undef RECAULK_SYSDIR_OPTIONS_ATTR
+#define RECAULK_SYSDIR_OPTIONS_ATTR __attribute__((flag_enum))
+#endif
+#endif
 #if __has_feature(objc_fixed_enum) || __has_extension(cxx_fixed_enum) || __has_extension(cxx_strong_enums)
 #define RECAULK_SYSDIR_ENUM(_name, _type) typedef enum : _type
 #define RECAULK_SYSDIR_OPTIONS(_name, _type) typedef enum : _type
 #define RECAULK_SYSDIR_ENUM_END(_name) _name##_t;
+#define RECAULK_SYSDIR_OPTIONS_END(_name) RECAULK_SYSDIR_ENUM_ATTR RECAULK_SYSDIR_OPTIONS_ATTR _name##_t;
 #else
 #define RECAULK_SYSDIR_ENUM(_name, _type) typedef _type _name##_t; enum
 #define RECAULK_SYSDIR_OPTIONS(_name, _type) typedef _type _name##_t; enum _name
 #define RECAULK_SYSDIR_ENUM_END(_name) ;
+#define RECAULK_SYSDIR_OPTIONS_END(_name) RECAULK_SYSDIR_ENUM_ATTR RECAULK_SYSDIR_OPTIONS_ATTR;
 #endif
 
 RECAULK_SYSDIR_ENUM(sysdir_search_path_directory, unsigned int) {
@@ -53,10 +69,13 @@ RECAULK_SYSDIR_OPTIONS(sysdir_search_path_domain_mask, unsigned int) {
     SYSDIR_DOMAIN_MASK_NETWORK              = ( 1UL << 2 ),
     SYSDIR_DOMAIN_MASK_SYSTEM               = ( 1UL << 3 ),
     SYSDIR_DOMAIN_MASK_ALL                  = 0x0ffff
-} RECAULK_SYSDIR_ENUM_END(sysdir_search_path_domain_mask)
+} RECAULK_SYSDIR_OPTIONS_END(sysdir_search_path_domain_mask)
 
 #undef RECAULK_SYSDIR_ENUM
 #undef RECAULK_SYSDIR_OPTIONS
+#undef RECAULK_SYSDIR_OPTIONS_END
+#undef RECAULK_SYSDIR_ENUM_ATTR
+#undef RECAULK_SYSDIR_OPTIONS_ATTR
 #undef RECAULK_SYSDIR_ENUM_END
 
 typedef unsigned int sysdir_search_path_enumeration_state;
