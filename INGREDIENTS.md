@@ -59,6 +59,7 @@ clang22 builds Recaulk on every host, so the Linux build and a native build on 1
 - self-upstream-exclude:electron/sdk/**: stage-0 draft of the SPI the runtime uses; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:electron/content/**: stage-0 draft of the interface grammar; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:build/build-electron-probes.sh: builds the stage-0 probes; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
+- self-upstream-exclude:build/build-electron-panes.sh: builds the browser-pane probes; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:build/fetch-electron-probe-inputs.sh: fetches what the stage-0 probes install in the guest; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:release-notes/**: release-note sources; not in the pkg
 - self-upstream-exclude:comment-reasons: the conventions gate's comment config; not in the pkg

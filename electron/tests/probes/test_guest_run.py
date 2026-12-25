@@ -46,6 +46,13 @@ echo "guest-baseline ran: $1"
 """
 
 
+PANES = """import os
+with open(os.environ["LOG"], "a") as log:
+    log.write("run_panes %s %s\\n" % (os.environ["RECAULK_ELECTRON_PROBES"], os.environ["GUEST_MARKER"]))
+raise SystemExit(int(os.environ.get("PANES_STATUS", "0")))
+"""
+
+
 class GuestRunTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="test-guest-run.")
@@ -57,6 +64,8 @@ class GuestRunTest(unittest.TestCase):
         self.write(os.path.join(self.probes, "run-probes.sh"), RUN_PROBES)
         os.mkdir(os.path.join(self.probes, "baseline"))
         self.write(os.path.join(self.probes, "baseline", "guest-baseline.sh"), BASELINE)
+        os.mkdir(os.path.join(self.probes, "panes"))
+        self.write(os.path.join(self.probes, "panes", "run_panes.py"), PANES)
         bin = os.path.join(self.dir, "bin")
         os.mkdir(bin)
         for name, body in STUBS.items():
@@ -121,6 +130,10 @@ class GuestRunTest(unittest.TestCase):
         self.assertLess(prepare, self.index(log, "pfctl -f " + os.path.join(self.probes, "guest.pf")))
         self.assertLess(prepare, self.index(log, "pfctl -E"))
         suites = self.index(log, "guest-baseline run ")
+        # the pane probes come between, under the filter, and are told where they are
+        panes = self.index(log, "run_panes true " + self.marker)
+        self.assertLess(run, panes)
+        self.assertLess(panes, suites)
         self.assertLess(run, suites)
         self.assertEqual(log[prepare].split()[-1], log[suites].split()[-1])
         lines = out.splitlines()
@@ -190,6 +203,14 @@ class GuestRunTest(unittest.TestCase):
         self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain")
         self.index(log, "pfctl -X 4242")
         self.assertFalse([l for l in log if l.startswith("installer ") or l.startswith("guest-baseline ")])
+        self.assertEqual(len(lanes), 1)
+
+    def test_panes_alone(self):
+        out, log, lanes = self.run_guest("inputs", "panes", PANES_STATUS="3")
+        self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline"))], log)
+        self.assertLess(self.index(log, "pfctl -E"), self.index(log, "run_panes "))
+        self.assertIn("electron guest-run: run_panes.py exited 3", out.splitlines())
+        self.index(log, "pfctl -f /etc/pf.conf")
         self.assertEqual(len(lanes), 1)
 
     def test_changes_nothing_outside_a_disposable_guest(self):

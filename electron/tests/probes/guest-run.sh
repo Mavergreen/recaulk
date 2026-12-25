@@ -5,9 +5,10 @@
 #   usage: guest-run.sh INPUTS [MODE...]
 #          INPUTS holds Aqua.WebKit.dmg (build/fetch-electron-probe-inputs.sh). Installs its frameworks, makes
 #          a temporary default keychain, filters the network to loopback and SSH (guest.pf), runs each MODE
-#          (default: every mode verify.py has rules for, in its order, then baseline) in the Aqua session, prints a
+#          (default: every mode verify.py has rules for, in its order, then panes and baseline) in the Aqua session, prints a
 #          ELECTRON-PROBE lane line, and puts the keychain and the packet filter back. It always exits 0: the
-#          verdict is verify.py's, on the job's log. Mode baseline is not wkprobe's: baseline/guest-baseline.sh runs
+#          verdict is verify.py's, on the job's log. Mode panes runs panes/run_panes.py, whose lines
+#          panes/verify_panes.py judges and verify.py ignores. Mode baseline is not wkprobe's: baseline/guest-baseline.sh runs
 #          the upstream suites, after the lane line, in the same filtered network. GUEST_AQUA, GUEST_MARKER, MIP_DIR and PYTHON replace the
 #          guest's paths (test_guest_run.py). Without RECAULK_ELECTRON_PROBES=true in the environment, which
 #          release.yml sets for a probes dispatch, it changes nothing.
@@ -25,7 +26,7 @@ PYTHON="${PYTHON:-/usr/bin/python}"
 # spec: electron/tests/probes/test_guest_run.py -- the second key: the marker alone would let any guest run this
 [ "${RECAULK_ELECTRON_PROBES:-}" = true ] || { say "RECAULK_ELECTRON_PROBES is not true: no probes run asked for this, so nothing was changed"; exit 0; }
 [ $# -gt 0 ] || set -- $(PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -c \
-  'import sys; sys.path.insert(0, sys.argv[1]); import verify; print(" ".join(list(verify.RULES) + ["baseline"]))' "$HERE")
+  'import sys; sys.path.insert(0, sys.argv[1]); import verify; print(" ".join(list(verify.RULES) + ["panes", "baseline"]))' "$HERE")
 [ $# -gt 0 ] || { say "no modes to run"; exit 0; }
 D="$(mktemp -d "${TMPDIR:-/tmp}/guest-run.XXXXXX")" || { say "mktemp failed"; exit 0; }
 
@@ -54,9 +55,10 @@ trap restore EXIT
 trap 'exit 0' HUP INT TERM
 
 probes=
+panes=
 baseline=
 for mode in "$@"; do
-  if [ "$mode" = baseline ]; then baseline=1; else probes="$probes $mode"; fi
+  if [ "$mode" = baseline ]; then baseline=1; elif [ "$mode" = panes ]; then panes=1; else probes="$probes $mode"; fi
 done
 suites() { GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" sh "$HERE/baseline/guest-baseline.sh" "$@" ||
   say "guest-baseline.sh exited $?"; }
@@ -121,6 +123,9 @@ pf_token="$(sed -n 's/^Token *: *\([0-9][0-9]*\).*/\1/p' "$D/pfctl")"
 snapshot pf_before
 # shellcheck disable=SC2086  # mode names hold no spaces
 [ -z "$probes" ] || "$AQUA" env ELECTRON_RESTART_PRINTED="$restart" sh "$HERE/run-probes.sh" $probes || say "run-probes.sh exited $?"
+# spec: electron/tests/panes/run_panes.py -- it checks for the guest itself, and keeps to its own budget
+[ -z "$panes" ] || "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" "$PYTHON" "$HERE/panes/run_panes.py" ||
+  say "run_panes.py exited $?"
 snapshot pf_after
 
 "$PYTHON" - "$D" "$MIP" "$kc" <<'PY' || say "could not write the lane line"

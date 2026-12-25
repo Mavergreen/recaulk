@@ -46,6 +46,7 @@ for_mavericks() {
   [ -z "$foreign" ] || bad "$name loads what 10.9 does not provide: $foreign"
 }
 for_mavericks "$OUT/probes/baseline/electron-webkit-host"
+for_mavericks "$OUT/probes/panes/panes.app/Contents/MacOS/panes.dylib"
 for_mavericks "$P"
 grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkprobe does not link WebKit"
 
@@ -80,6 +81,8 @@ else
 fi
 grep -q -e '^/System/Library/Frameworks/Cocoa\.framework/' -e '^/System/Library/Frameworks/AppKit\.framework/' "$D/dylibs" ||
   bad "wkprobe links neither Cocoa nor AppKit"
+
+sh tests/electron/panes-build.sh "$OUT/probes/panes" || bad "the browser-pane probes are not as the guest needs them"
 
 # spec: electron/tests/probes/verify.py apart_by_app -- one executable in two bundles that differ in identifier
 for app in a b; do
