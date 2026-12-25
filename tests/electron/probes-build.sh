@@ -51,10 +51,11 @@ grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkp
 #       config, so it defines nothing Recaulk's archives define
 set -- "$CL"/lib/librecaulk*.a
 [ -f "$1" ] || bad "clang22 at $CL has no librecaulk*.a to compare the host with"
-"$CL/bin/llvm-nm" -g --defined-only --just-symbol-name "$@" 2>/dev/null | grep -v -e '^$' -e ':$' | sort -u > "$D/recaulk"
+"$CL/bin/llvm-nm" -g --defined-only --just-symbol-name "$@" 2>/dev/null | grep -v -e '^$' -e ':$' | LC_ALL=C sort -u > "$D/recaulk"
 [ -s "$D/recaulk" ] || bad "llvm-nm read no symbol from $*"
-"$CL/bin/llvm-nm" -g --defined-only --just-symbol-name "$OUT/probes/baseline/electron-webkit-host" | sort -u > "$D/host"
-shared="$(comm -12 "$D/recaulk" "$D/host" | head -n 5 | xargs)"
+"$CL/bin/llvm-nm" -g --defined-only --just-symbol-name "$OUT/probes/baseline/electron-webkit-host" | LC_ALL=C sort -u > "$D/host"
+[ -s "$D/host" ] || bad "llvm-nm read no symbol from electron-webkit-host"
+shared="$(LC_ALL=C comm -12 "$D/recaulk" "$D/host" | head -n 5 | xargs)"
 [ -z "$shared" ] || bad "electron-webkit-host defines what Recaulk's archives define: $shared"
 
 # spec: tests/electron/suite-inventory.sh -- the guest's check-suite.sh reads expected/suites.txt through a stand-in,
