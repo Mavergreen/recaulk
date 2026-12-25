@@ -2,12 +2,16 @@
 # platform: host-agnostic -- builds the launcher with clang22 on any host and reads it; runs nothing it builds
 # spec: electron/launcher/README.md -- the bytes the interface artifact publishes: the same from any checkout, work
 #       directory and environment; x86_64 for 10.9, unsigned, on libSystem alone; and exactly the load commands,
-#       undefined symbols and strings reviewed in electron/launcher/*.txt, so no override can hide in them
+#       undefined symbols and strings reviewed in electron/launcher/*.txt
+# spec: electron/launcher/README.md "Tests" -- an override needs no import and no string (main is handed the environment,
+#       and a comparison compiles into code), so the proof there is none is a review of the source; launcher.sha256 is
+#       the bytes that were reviewed, and this fails on any others
 set -eu
 LC_ALL=C
 export LC_ALL
 cd "$(dirname "$0")/.."
 . build/msc.sh
+ROOT="$PWD"
 S=electron/launcher
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
@@ -43,6 +47,31 @@ done
 exactly() {
   diff -u "$S/$1" "$D/$1" || bad "$2; if the change is meant, review it and record it in $S/$1"
 }
+# spec: electron/launcher/README.md "Tests" -- as_reviewed SOURCE BINARY: says what is not as reviewed, and nothing when all is
+as_reviewed() {
+  # spec: electron/launcher/README.md "Finding the runtime" -- no variable or argument is consulted: these lines are all
+  #       that touch them, main handing them to the entry and the dialog's own
+  grep -E '(^|[^A-Za-z0-9_])(argc|argv|envp|environ|apple)([^A-Za-z0-9_]|$)' "$1" | sed 's/^ *//' > "$D/touching"
+  diff - "$D/touching" > "$D/touching.diff" <<'EOF' || { echo "other lines than the reviewed ones touch the arguments or the environment:"; cat "$D/touching.diff"; }
+typedef int (*electron_main)(int argc, char **argv, char **envp);
+char *argv[] = {program, flag, script, NULL}, *envp[] = {path, NULL};
+if (posix_spawn(&pid, DIALOG_PROGRAM, &files, &attr, argv, envp) == 0) dialog = pid;
+int main(int argc, char **argv, char **envp) {
+return entry(argc, argv, envp);
+EOF
+  # spec: electron/launcher/README.md "Refusing" -- the timers as the compiler gets them, every macro expanded
+  (eval "$(sh "$SHIPYARD_SCRIPTS/cc-env.sh" --sh --arch x86_64 "$ROOT/components/clang22")"
+   exec "$CC" --no-default-config --target=x86_64-apple-macos10.9 -isysroot "$SDKROOT" -E -P "$1") > "$D/expanded" || { echo "$1 could not be preprocessed"; return 0; }
+  limits="$(sed -n '/ (\*electron_main)(/,$p' "$D/expanded" | tr -s '\n ' ' ' |
+    grep -oE '(ring_after|setitimer|alarm|sleep)\([^;{]*;|tv_u?sec = [^;]*;|giving up after " *"[0-9]+"' | tr '\n' ' ')"
+  [ "$limits" = "$LIMITS" ] || echo "the time limits are not 300 and 5 seconds: $limits"
+  [ "$(sha256 "$2")" = "$(cat "$S/launcher.sha256")" ] ||
+    echo "SHA-256 $(sha256 "$2") is not the reviewed one; review launcher.c and what builds it, then record it in $S/launcher.sha256"
+}
+LIMITS='tv_sec = seconds; tv_sec = 1; tv_usec = timer.it_interval.tv_usec = 0; setitimer(0, &timer, ((void*)0)); ring_after(5); giving up after " "300" ring_after(300); '
+sha256() { "$PY" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"; }
+said="$(as_reviewed "$S/launcher.c" "$L")"
+[ -z "$said" ] || bad "$said"
 awk '$1 == "cmd" { print $2 }' "$D/load" > "$D/load-commands.txt"
 exactly load-commands.txt "the load commands are not the reviewed ones"
 awk '$1 == "cmd" { v = ($2 == "LC_VERSION_MIN_MACOSX") } v && ($1 == "version" || $1 == "sdk") { print $1, $2 }' "$D/load" > "$D/version"
@@ -53,7 +82,7 @@ sdk 10.9" ] || bad "it is not for 10.9 with the 10.9 SDK: $(cat "$D/version")"
 "$CL/bin/llvm-nm" -u --just-symbol-name "$L" | sort > "$D/undefined-symbols.txt"
 exactly undefined-symbols.txt "the undefined symbols are not the reviewed ones"
 [ "$("$CL/bin/llvm-nm" --defined-only --just-symbol-name "$L" | sort | xargs)" = '__mh_execute_header _main' ] ||
-  bad "it defines more than main: a back-fill or a local symbol came in"
+  bad "it exports more than main"
 
 # spec: electron/launcher/README.md "Signing" -- 16 bytes is LC_CODE_SIGNATURE's size
 used="$("$CL/bin/llvm-otool" -h "$L" | tail -n 1 | awk '{ print 32 + $7 }')"
@@ -66,10 +95,33 @@ sort "$S/strings.txt" > "$D/want-strings"
 diff -u "$D/want-strings" "$D/strings.txt" || bad "the strings are not the reviewed ones; if the change is meant, review it and record it in $S/strings.txt"
 sh build/build-electron-launcher.sh --test-variant "$D/test"
 "$PY" electron/tests/launcher/read_strings.py "$D/test" | sort > "$D/test-strings"
-[ "$(comm -13 "$D/strings.txt" "$D/test-strings" | xargs)" = './dialog ./installed/runtime.dylib' ] ||
-  bad "the test build differs from the published one in more than its two paths: $(comm -3 "$D/strings.txt" "$D/test-strings")"
+sed -e 's,^/usr/bin/osascript$,./dialog,' -e 's,^/usr/local/.*/runtime\.dylib$,./installed/runtime.dylib,' \
+  -e 's/ giving up after 300$/ giving up after 3/' "$S/strings.txt" | sort | diff - "$D/test-strings" ||
+  bad "the test build's strings differ from the published ones in more than its two paths and its limit"
 [ "$(grep -c RECAULK_LAUNCHER_TEST "$S/launcher.c")" = 2 ] && [ "$(grep -c '^#if' "$S/launcher.c")" = 1 ] ||
   bad "launcher.c has another conditional than the one block of settings"
 
-[ "$fail" = 0 ] && echo "electron-launcher OK: SHA-256 $("$PY" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$L")"
+# spec: electron/launcher/README.md "Tests" -- it must be able to fail: a launcher that takes its runtime from a variable
+#       and waits a hundred times as long has the reviewed load commands, undefined symbols and, but for the
+#       dialog's limit, strings
+"$PY" - "$S/launcher.c" "$R/electron/launcher/launcher.c" <<'EOF'
+import sys
+s = open(sys.argv[1]).read()
+for old, new in (("DIALOG_SECONDS 300\n", "DIALOG_SECONDS 30000\n"), ("STDERR_SECONDS 5\n", "STDERR_SECONDS 500\n"),
+                 ("    if (found != FOUND) refuse();\n",
+                  "    for (; *envp; envp++)\n"
+                  "        if ((*envp)[0] == 'R' && (*envp)[1] == 'X' && (*envp)[2] == '=') found = find_entry(*envp + 3, &entry);\n"
+                  "    if (found != FOUND) refuse();\n")):
+    if s.count(old) != 1:
+        sys.exit("the mutant has no place for %r" % old)
+    s = s.replace(old, new)
+open(sys.argv[2], "w").write(s)
+EOF
+sh "$R/build/build-electron-launcher.sh" "$D/mutant"
+as_reviewed "$R/electron/launcher/launcher.c" "$D/mutant" > "$D/mutant.said"
+for want in 'touch the arguments or the environment' 'time limits are not 300 and 5' 'is not the reviewed one'; do
+  grep -q "$want" "$D/mutant.said" || bad "a launcher with an override and wrong limits passes: nothing says '$want'"
+done
+
+[ "$fail" = 0 ] && echo "electron-launcher OK: SHA-256 $(sha256 "$L")"
 exit "$fail"

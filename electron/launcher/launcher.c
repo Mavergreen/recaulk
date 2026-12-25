@@ -31,11 +31,15 @@
 #endif
 
 #define SENTENCE "This app needs Recaulk's Electron runtime. Install Recaulk, then open the app again."
+/* the numeral of a macro's value */
+#define NUMERAL_OF(n) #n
+#define NUMERAL(n) NUMERAL_OF(n)
 
 typedef int (*electron_main)(int argc, char **argv, char **envp);
 
 enum outcome { NOT_LOADED, LOADED_UNUSABLE, FOUND };
 
+/* two paths, two reasons of 3000 bytes, and room to spare */
 static char tried[2 * PATH_MAX + 8192];
 
 static void note(const char *path, const char *why) {
@@ -52,16 +56,18 @@ static char *parent(char *path) {
 
 static int is_named(const char *name, const char *want) { return name && strcasecmp(name, want) == 0; }
 
-static int beside_app(char *runtime, size_t size) {
+/* RUNTIME, filled in with the path beside the app, or NULL when this program is in no app. */
+static const char *beside_app(char *runtime, size_t size) {
     static char unresolved[PATH_MAX], app[PATH_MAX];
     uint32_t room = sizeof unresolved;
     const char *name, *suffix;
-    if (_NSGetExecutablePath(unresolved, &room) != 0 || !realpath(unresolved, app)) return 0;
-    if (!parent(app) || !is_named(parent(app), "MacOS") || !is_named(parent(app), "Contents")) return 0;
+    if (_NSGetExecutablePath(unresolved, &room) != 0 || !realpath(unresolved, app)) return NULL;
+    if (!parent(app) || !is_named(parent(app), "MacOS") || !is_named(parent(app), "Contents")) return NULL;
     name = parent(app);
     suffix = name ? strrchr(name, '.') : NULL;
-    if (!is_named(suffix, ".app")) return 0;
-    return snprintf(runtime, size, "%s/recaulk-electron/runtime.dylib", app) < (int)size;
+    if (!is_named(suffix, ".app")) return NULL;
+    snprintf(runtime, size, "%s/recaulk-electron/runtime.dylib", app);
+    return runtime;
 }
 
 static int same_file(const char *a, const char *b) {
@@ -93,9 +99,10 @@ static enum outcome find_entry(const char *path, electron_main *entry) {
         note(path, dlerror());
         return LOADED_UNUSABLE;
     }
-    /* platform: 10.9's dyld tries DYLD_LIBRARY_PATH/runtime.dylib before the absolute path dlopen was given */
+    /* platform: 10.9's dyld tries DYLD_LIBRARY_PATH/runtime.dylib before the absolute path dlopen was given; and dlsym
+                 also finds what the file re-exports from another */
     if (!dladdr(symbol, &from) || !same_file(from.dli_fname, path)) {
-        note(path, "another file was loaded in its place");
+        note(path, "the entry is not defined in this file");
         return LOADED_UNUSABLE;
     }
     *entry = (electron_main)symbol;
@@ -143,9 +150,11 @@ static void write_stderr(const char *line, size_t left) {
     }
 }
 
-static void show_dialog(void) {
+/* The dialog has its own time limit as well, for when something kills this process first. */
+static void start_dialog(void) {
     static char program[] = DIALOG_PROGRAM, flag[] = "-e",
-        script[] = "display dialog \"" SENTENCE "\" buttons {\"OK\"} default button 1 with icon stop",
+        script[] = "display dialog \"" SENTENCE "\" buttons {\"OK\"} default button 1 with icon stop giving up after "
+            NUMERAL(DIALOG_SECONDS),
         path[] = "PATH=/usr/bin:/bin:/usr/sbin:/sbin";
     char *argv[] = {program, flag, script, NULL}, *envp[] = {path, NULL};
     posix_spawn_file_actions_t files;
@@ -161,9 +170,14 @@ static void show_dialog(void) {
     posix_spawnattr_setsigmask(&attr, &none);
     posix_spawnattr_setsigdefault(&attr, &all);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT);
-    if (posix_spawn(&pid, DIALOG_PROGRAM, &files, &attr, argv, envp) != 0) return;
-    dialog = pid;
-    while (waitpid(pid, NULL, 0) == -1 && errno == EINTR) {}
+    if (posix_spawn(&pid, DIALOG_PROGRAM, &files, &attr, argv, envp) == 0) dialog = pid;
+}
+
+static void wait_for_dialog(void) {
+    if (dialog <= 0) return;
+    while (waitpid(dialog, NULL, 0) == -1 && errno == EINTR) {}
+    /* its pid may now be another process's, and the timer still rings */
+    dialog = 0;
 }
 
 static void refuse(void) {
@@ -179,18 +193,23 @@ static void refuse(void) {
     line[length] = '\0';
     ring_after(DIALOG_SECONDS);
     giving_up = 1;
+    /* platform: syslog(3) can wait on a stuck syslogd, so the dialog is up first */
+    start_dialog();
     syslog(LOG_USER | LOG_ERR, "%s", line);
-    show_dialog();
+    wait_for_dialog();
     /* a library that loaded without being the runtime gets no say in how this process ends */
     _exit(EX_CONFIG);
 }
 
 int main(int argc, char **argv, char **envp) {
-    static char beside[PATH_MAX];
+    static char beside[PATH_MAX + sizeof "/recaulk-electron/runtime.dylib"];
+    /* the search order */
+    const char *candidates[] = {beside_app(beside, sizeof beside), INSTALLED_RUNTIME};
     electron_main entry = NULL;
     enum outcome found = NOT_LOADED;
-    if (beside_app(beside, sizeof beside)) found = find_entry(beside, &entry);
-    if (found == NOT_LOADED) found = find_entry(INSTALLED_RUNTIME, &entry);
+    size_t i;
+    for (i = 0; found == NOT_LOADED && i < sizeof candidates / sizeof *candidates; i++)
+        if (candidates[i]) found = find_entry(candidates[i], &entry);
     if (found != FOUND) refuse();
     return entry(argc, argv, envp);
 }

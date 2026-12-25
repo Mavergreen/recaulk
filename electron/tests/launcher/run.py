@@ -3,10 +3,14 @@
 #       in the dialog runs the test build, whose dialog program is a fake. The published bytes would run the real one,
 #       so every launcher here starts in a sandbox that cannot execute osascript, and a test proves the sandbox holds
 #       before any other runs: no mistake here can put a dialog on a screen
-#   usage: run.py PROGRAMS-DIR   (launcher, launcher-test, dialog, and the runtimes' dylibs)
+# platform: 10.9's taskgated crashes on a program at a path of 1018 bytes or more, and unrelated processes die with it
+#           (measured 2026-12-25), so a machine someone uses gets only ordinary apps at short, plain paths, which
+#           run_it enforces; awkward ones run where the mavericks-vm guest's marker is
+#   usage: run.py here|guest PROGRAMS-DIR   (launcher, launcher-test, dialog, and the runtimes' dylibs)
 from __future__ import print_function
 import ctypes
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -16,6 +20,9 @@ import time
 import unittest
 
 BIN = None
+GUEST = False
+# spec: electron/tests/probes/guest-run.sh -- only a disposable mavericks-vm guest has it
+MARKER = "/usr/local/sbin/guest-macosx-shutdown"
 SENTENCE = "This app needs Recaulk's Electron runtime. Install Recaulk, then open the app again."
 
 
@@ -37,18 +44,41 @@ def deny_osascript():
 
 
 def dialog_is_denied():
-    code = "import os; os.execv('%s', ['osascript', '-e', 'return 1'])" % OSASCRIPT
-    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    """Asked the way the launcher starts it; were it allowed, the script would only return a number."""
+    p = subprocess.Popen([os.path.join(BIN, "spawn-osascript")], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          preexec_fn=deny_osascript)
-    out, err = p.communicate()
-    return p.returncode == 1 and out == b"" and b"Operation not permitted" in err
+    return p.communicate() == (b"posix_spawn: Operation not permitted\n", b"") and p.returncode == 1
 
 
-class Launcher(unittest.TestCase):
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>%s</string>
+<key>CFBundleIdentifier</key><string>dev.mavergreen.test.some</string>
+<key>CFBundlePackageType</key><string>APPL</string></dict></plist>
+"""
+
+
+class Base(unittest.TestCase):
     def setUp(self):
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix="launcher."))
         self.addCleanup(shutil.rmtree, self.dir)
+        self.addCleanup(self.end_dialog)
         shutil.copy(os.path.join(BIN, "dialog"), self.at("dialog"))
+
+    def end_dialog(self):
+        """No fake dialog outlives its test, however the test ends."""
+        for pid in self.said("dialog.out").get("pid", []):
+            p = subprocess.Popen(["/bin/ps", "-o", "command=", "-p", pid], stdout=subprocess.PIPE)
+            if p.communicate()[0].startswith(b"./dialog"):
+                os.kill(int(pid), signal.SIGKILL)
 
     def at(self, *names):
         return os.path.join(self.dir, *names)
@@ -57,6 +87,9 @@ class Launcher(unittest.TestCase):
         exe = self.at(path, "Contents", "MacOS", name)
         os.makedirs(os.path.dirname(exe))
         shutil.copy(os.path.join(BIN, program), exe)
+        if not GUEST:
+            with open(self.at(path, "Contents", "Info.plist"), "w") as f:
+                f.write(PLIST % name)
         return exe
 
     def put(self, runtime, where, raw=None):
@@ -76,7 +109,10 @@ class Launcher(unittest.TestCase):
     def installed(self, runtime="installed"):
         return self.put(runtime, "installed")
 
-    def run_it(self, exe, argv=None, env=None, limit=20, cwd=None, **popen):
+    def run_it(self, exe, argv=None, env=None, limit=20, cwd=None, watch=None, **popen):
+        real = os.path.realpath(os.path.join(cwd or self.dir, exe))
+        if not GUEST and (len(real) > 400 or not re.match(r"[A-Za-z0-9 ._/+-]+\Z", real)):
+            self.fail("not a path to start a program from here, only on the guest: %r" % real)
         full = {"LAUNCHER_TEST_OUT": self.at("runtime.out"), "PATH": "/usr/bin:/bin"}
         full.update(env or {})
         for name in ("runtime.out", "dialog.out"):
@@ -97,6 +133,8 @@ class Launcher(unittest.TestCase):
         # platform: python 2.7's wait takes no timeout
         while p.poll() is None and time.time() - started < limit:
             time.sleep(0.02)
+            if watch:
+                watch(p)
         if p.returncode is None:
             p.kill()
             p.wait()
@@ -127,7 +165,7 @@ class Launcher(unittest.TestCase):
         self.assertEqual(78, status)
         self.assertNotIn("entered", self.said())
         self.assertEqual(["./dialog", "-e", 'display dialog "%s" buttons {"OK"} default button 1 with icon stop'
-                          % SENTENCE], self.said("dialog.out").get("argv"))
+                          ' giving up after 3' % SENTENCE], self.said("dialog.out").get("argv"))
         self.assertLine(self.stderr, *tried)
 
     def assertLine(self, said, *tried):
@@ -137,6 +175,8 @@ class Launcher(unittest.TestCase):
         for t in tried:
             self.assertIn(t, text)
 
+
+class Launcher(Base):
     # The published bytes.
 
     def test_published_hands_over_everything_unchanged(self):
@@ -157,23 +197,12 @@ class Launcher(unittest.TestCase):
                      ("sigusr1", "open"), ("stdio", "open open open ")):
             self.assertEqual([v], said[k], k)
 
-    def test_published_finds_the_runtime_beside_apps_with_awkward_paths(self):
-        for d in ("a dir/with spaces", "quo'te \"double\" $(x) `y` %s %n", "\xc3\xa9",
-                  "private/var/folders/zz/T/AppTranslocation/0F-1E/d", "Outer.app/Contents/MacOS"):
-            exe = self.app(d + "/My App's \"x\".app", "launcher", "My App's \"x\"")
+    def test_published_finds_the_runtime_beside_apps_with_ordinary_paths(self):
+        for d in ("a dir/with spaces", "private/var/folders/zz/T/AppTranslocation/0F-1E/d"):
+            exe = self.app(d + "/My App.app", "launcher", "My App")
             self.beside("beside", d)
             self.assertEqual(0, self.run_it(exe))
             self.assertEntered("beside")
-
-    def test_the_case_of_the_bundle_names_does_not_matter(self):
-        exe = self.at("odd.APP", "contents", "macos", "some")
-        os.makedirs(os.path.dirname(exe))
-        shutil.copy(os.path.join(BIN, "launcher"), exe)
-        self.beside("beside")
-        for typed in (exe, self.at("ODD.app", "Contents", "MacOS", "Some")):
-            if os.path.exists(typed):
-                self.assertEqual(0, self.run_it(typed))
-                self.assertEntered("beside")
 
     def test_published_started_through_links_and_relative_paths(self):
         exe = self.app("apps/Some.app", "launcher")
@@ -208,7 +237,10 @@ class Launcher(unittest.TestCase):
 
     def test_published_refuses(self):
         if os.path.exists(INSTALLED):
-            self.skipTest("a runtime is installed here, and the published bytes would start it")
+            why = "a runtime is installed, and the published bytes would start it"
+            if GUEST:
+                self.fail(why + ": run this before installing it")
+            self.skipTest(why)
         self.assertEqual(78, self.run_it(self.app(program="launcher")))
         self.assertLine(self.stderr, self.at("recaulk-electron/runtime.dylib") + ": No such file or directory; "
                         + INSTALLED + ": No such file or directory\n")
@@ -263,6 +295,13 @@ class Launcher(unittest.TestCase):
         self.assertEqual(0, self.run_it(exe))
         self.assertEntered("beside")
 
+    def test_a_program_outside_a_bundle_has_no_beside(self):
+        self.installed()
+        self.beside("beside")
+        shutil.copy(os.path.join(BIN, "launcher-test"), self.at("tool"))
+        self.assertEqual(0, self.run_it(self.at("tool")))
+        self.assertEntered("installed")
+
     def test_beside_means_the_real_app_not_the_link(self):
         exe = self.app("real/Some.app")
         os.makedirs(self.at("links"))
@@ -273,19 +312,6 @@ class Launcher(unittest.TestCase):
         self.assertEntered("installed")
         self.assertTrue(exe)
 
-    def test_only_an_app_bundle_has_a_beside(self):
-        self.installed()
-        for i, path in enumerate(("Some", "Some.bundle", "Some.app.old")):
-            self.beside("beside", str(i))
-            self.assertEqual(0, self.run_it(self.app("%d/%s" % (i, path))))
-            self.assertEntered("installed")
-        os.makedirs(self.at("loose/Some.app/Contents/Resources"))
-        self.beside("beside", "loose")
-        for loose in ("loose/tool", "loose/Some.app/Contents/Resources/tool", "loose/Some.app/tool"):
-            shutil.copy(os.path.join(BIN, "launcher-test"), self.at(loose))
-            self.assertEqual(0, self.run_it(self.at(loose)))
-            self.assertEntered("installed")
-
     def test_no_variable_names_a_runtime(self):
         exe = self.app()
         self.put("other", "other")
@@ -294,11 +320,15 @@ class Launcher(unittest.TestCase):
             where = self.at("home") if name == "HOME" else self.at("other")
             self.assertRefused(self.run_it(exe, env={name: where}), "No such file or directory")
             self.assertEqual({}, self.said())
-        self.beside("beside")
-        # platform: DYLD_LIBRARY_PATH makes 10.9's dyld load another file for an absolute path, before anything the
-        #           launcher can do; that file's initializers run, and the launcher never enters it
-        status = self.run_it(exe, env={"DYLD_LIBRARY_PATH": self.at("other")})
-        self.assertRefused(status, self.at("recaulk-electron/runtime.dylib") + ": another file was loaded in its place")
+
+    def test_the_entry_must_be_in_the_file_itself(self):
+        exe = self.app()
+        self.installed()
+        self.beside("reexport")
+        shutil.copy(os.path.join(BIN, "entry.dylib"), self.at("recaulk-electron", "entry.dylib"))
+        self.assertRefused(self.run_it(exe), self.at("recaulk-electron/runtime.dylib")
+                           + ": the entry is not defined in this file\n")
+        self.assertEqual(["entry"], self.said().get("loaded"))
 
     # Refusing.
 
@@ -314,10 +344,10 @@ class Launcher(unittest.TestCase):
         self.assertEqual(b"", self.stdout)
 
     def test_both_broken_names_both_on_one_line(self):
-        exe = self.app("new\nline \xc3\xa9 %s%n/Some.app")
-        self.beside(None, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(exe)))), b"junk")
+        exe = self.app()
+        self.beside(None, raw=b"junk")
         self.installed("unbound")
-        self.assertRefused(self.run_it(exe), "new line ", " %s%n/recaulk-electron/runtime.dylib: dlopen(",
+        self.assertRefused(self.run_it(exe), self.at("recaulk-electron/runtime.dylib") + ": dlopen(",
                            "; ./installed/runtime.dylib: dlopen(", "recaulk_test_symbol_nobody_defines")
 
     def test_a_library_that_is_not_the_runtime_ends_the_search(self):
@@ -362,18 +392,32 @@ class Launcher(unittest.TestCase):
             pid = int(self.said("dialog.out")["pid"][0])
             deadline = time.time() + 5
             while time.time() < deadline:
-                try:
-                    os.kill(pid, 0)
-                except OSError:
+                if not alive(pid):
                     break
                 time.sleep(0.05)
             else:
-                os.kill(pid, signal.SIGKILL)
                 self.fail("the dialog program outlived the launcher")
+
+    def test_the_dialog_of_a_killed_launcher_ends_itself(self):
+        with open(self.at("dialog.mode"), "w") as f:
+            f.write("wait")
+        status = self.run_it(self.app(), watch=lambda p: self.said("dialog.out") and p.terminate())
+        self.assertEqual(-signal.SIGTERM, status)
+        pid = int(self.said("dialog.out")["pid"][0])
+        self.assertTrue(alive(pid))
+        deadline = time.time() + 8
+        while alive(pid):
+            self.assertTrue(time.time() < deadline, "the dialog program has no limit of its own")
+            time.sleep(0.05)
+
+    def test_a_stuck_system_log_does_not_cost_the_dialog(self):
+        status = self.run_it(self.app(), env={"DYLD_INSERT_LIBRARIES": os.path.join(BIN, "stuck-syslog.dylib")})
+        self.assertRefused(status)
+        self.assertTrue(2.5 < self.took < 10, self.took)
 
     def test_closed_stdio(self):
         for closed in ((0, 1, 2), (0,), (1,), (2,)):
-            status = self.run_it(self.app("%s/Some.app" % (closed,)), close_fds=False,
+            status = self.run_it(self.app("closed-%s/Some.app" % "-".join(map(str, closed))), close_fds=False,
                                  preexec_fn=lambda: [os.close(fd) for fd in closed])
             self.assertEqual(78, status)
             self.assertEqual(["0:null 1:null 2:null "], self.said("dialog.out")["fds"])
@@ -402,15 +446,6 @@ class Launcher(unittest.TestCase):
         os.close(r)
         os.close(w)
 
-    def test_an_empty_argv(self):
-        exe = self.app()
-        launch = os.path.join(BIN, "empty-argv")
-        self.assertEqual(78, self.run_it(launch, ["empty-argv", exe]))
-        self.assertLine(self.stderr)
-        self.installed()
-        self.assertEqual(0, self.run_it(launch, ["empty-argv", exe]))
-        self.assertEqual((["0"], ["null"]), (self.said()["argc"], self.said()["argv-end"]))
-
     def test_the_system_log_has_the_line(self):
         exe = self.app("logged-%d/Some.app" % os.getpid())
         self.assertEqual(78, self.run_it(exe))
@@ -424,8 +459,80 @@ class Launcher(unittest.TestCase):
         self.fail("the system log lacks %r" % wanted)
 
 
+class Guest(Base):
+    """Launches no machine someone uses should see: see the top of this file."""
+
+    def test_published_finds_the_runtime_beside_apps_with_awkward_paths(self):
+        for d in ("a dir/with spaces", "quo'te \"double\" $(x) `y` %s %n", "\xc3\xa9",
+                  "Outer.app/Contents/MacOS"):
+            exe = self.app(d + "/My App's \"x\".app", "launcher", "My App's \"x\"")
+            self.beside("beside", d)
+            self.assertEqual(0, self.run_it(exe))
+            self.assertEntered("beside")
+
+    def test_the_case_of_the_bundle_names_does_not_matter(self):
+        exe = self.at("odd.APP", "contents", "macos", "some")
+        os.makedirs(os.path.dirname(exe))
+        shutil.copy(os.path.join(BIN, "launcher"), exe)
+        self.beside("beside")
+        for typed in (exe, self.at("ODD.app", "Contents", "MacOS", "Some")):
+            if os.path.exists(typed):
+                self.assertEqual(0, self.run_it(typed))
+                self.assertEntered("beside")
+
+    def test_only_an_app_bundle_has_a_beside(self):
+        self.installed()
+        for i, path in enumerate(("Some", "Some.bundle", "Some.app.old")):
+            self.beside("beside", str(i))
+            self.assertEqual(0, self.run_it(self.app("%d/%s" % (i, path))))
+            self.assertEntered("installed")
+        os.makedirs(self.at("loose/Some.app/Contents/Resources"))
+        self.beside("beside", "loose")
+        for loose in ("loose/Some.app/Contents/Resources/tool", "loose/Some.app/tool"):
+            shutil.copy(os.path.join(BIN, "launcher-test"), self.at(loose))
+            self.assertEqual(0, self.run_it(self.at(loose)))
+            self.assertEntered("installed")
+
+    def test_an_empty_argv(self):
+        exe = self.app()
+        launch = os.path.join(BIN, "empty-argv")
+        self.assertEqual(78, self.run_it(launch, ["empty-argv", exe]))
+        self.assertLine(self.stderr)
+        self.installed()
+        self.assertEqual(0, self.run_it(launch, ["empty-argv", exe]))
+        self.assertEqual((["0"], ["null"]), (self.said()["argc"], self.said()["argv-end"]))
+
+    def test_control_characters_in_a_path_stay_on_one_line(self):
+        exe = self.app("new\nline \xc3\xa9 %s%n/Some.app")
+        self.beside(None, "new\nline \xc3\xa9 %s%n", b"junk")
+        self.assertRefused(self.run_it(exe), "new line ", " %s%n/recaulk-electron/runtime.dylib: dlopen(")
+
+    def test_no_library_path_replaces_the_runtime(self):
+        exe = self.app()
+        self.put("other", "other")
+        self.beside("beside")
+        # platform: DYLD_LIBRARY_PATH makes 10.9's dyld load another file for an absolute path, before anything the
+        #           launcher can do; that file's initializers run, and the launcher never enters it
+        status = self.run_it(exe, env={"DYLD_LIBRARY_PATH": self.at("other")})
+        self.assertRefused(status, self.at("recaulk-electron/runtime.dylib") + ": the entry is not defined in this file")
+
+    def test_a_beside_too_long_to_open_is_named(self):
+        # platform: 10.9 opens paths up to 1023 bytes; the program's own stays under the 1018 that crash taskgated
+        parent = self.dir
+        while len(parent) < 993:
+            parent += "/" + "d" * min(200, 993 - len(parent) - 1 or 1)
+        exe = self.app(parent[len(self.dir) + 1:] + "/S.app", name="S")
+        self.assertTrue(len(exe) < 1018 and len(parent + "/recaulk-electron/runtime.dylib") > 1023)
+        self.assertRefused(self.run_it(exe), parent + "/recaulk-electron/runtime.dylib: File name too long; ")
+
+
 if __name__ == "__main__":
+    where = sys.argv.pop(1)
     BIN = os.path.realpath(sys.argv.pop(1))
+    GUEST = os.access(MARKER, os.X_OK)
+    if where == "guest" and not GUEST:
+        print("SKIP: no %s: these launches can harm a machine someone uses, so they run only on a disposable guest" % MARKER)
+        sys.exit(77)
     if not dialog_is_denied():
         sys.exit("FAIL: the sandbox does not stop osascript, so no launcher runs here")
-    unittest.main()
+    unittest.main(defaultTest={"here": "Launcher", "guest": "Guest"}[where])

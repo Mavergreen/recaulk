@@ -1,8 +1,10 @@
 /* spec: electron/tests/launcher/run.py -- stands in for osascript in a test build of the launcher: records in
-         ./dialog.out how it was started, then does what ./dialog.mode says (hang, fail, or by default succeed) */
+         ./dialog.out how it was started, then does what ./dialog.mode says (hang, fail, wait as long as
+         the script's "giving up after" says, or by default succeed) */
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -37,5 +39,10 @@ int main(int argc, char **argv, char **envp) {
         fclose(f);
     }
     if (strcmp(mode, "hang") == 0) for (;;) pause();
+    if (strcmp(mode, "wait") == 0) {
+        const char *limit = argc > 2 ? strstr(argv[2], " giving up after ") : NULL;
+        if (!limit) for (;;) pause();
+        sleep((unsigned)atoi(limit + strlen(" giving up after ")));
+    }
     return strcmp(mode, "fail") == 0;
 }

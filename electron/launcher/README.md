@@ -15,13 +15,16 @@ nothing ships it yet.
 - The app is found from the executable's real path, every symbolic link resolved. An app opened through a link is
   looked beside where it really is, not beside the link. `argv[0]` is never consulted.
 - Only an executable at `<name>.app/Contents/MacOS/<file>` has a "beside", whatever the case of those names. For a
-  nested bundle it is the innermost `.app`. At a volume's root it is `/recaulk-electron/runtime.dylib` of that volume.
+  nested bundle it is the innermost `.app`. A program whose real path can't be found out has none. At a volume's root it is `/recaulk-electron/runtime.dylib` of that volume.
 - A candidate is skipped, and the next one tried, when it is missing, is not a regular file (after links), or cannot
-  load. It loads with `RTLD_NOW | RTLD_LOCAL`, so an unbound symbol is a failure here and not a crash later. The
-  runtime can widen its own scope later; the launcher could never narrow it.
+  load. It loads with `RTLD_NOW | RTLD_LOCAL`, so an unbound symbol is a failure here and not a crash later.
+- `RTLD_LOCAL` is for good: on 10.9.5 the runtime can't make its own symbols global afterwards, with `dlopen` of its own
+  path and `RTLD_GLOBAL`, with or without `RTLD_NOLOAD` (measured 2026-12-25). It can open *another* library with
+  `RTLD_GLOBAL`, and addons then find that one's symbols. So what addons look up must live in such a library, never in
+  `runtime.dylib`.
 - **Once a library's code has run in the process, no other is tried.** A candidate that loads and lacks
   `recaulk_electron_main` ends the search in a refusal.
-- `recaulk_electron_main` must be defined by the candidate file itself. On 10.9.5, `dlopen` of an absolute path loads
+- `recaulk_electron_main` must be defined by the candidate file itself, never re-exported from another library. On 10.9.5, `dlopen` of an absolute path loads
   `$DYLD_LIBRARY_PATH/runtime.dylib` instead when there is one (measured 2026-12-25). That file's initializers run
   before the launcher can tell, but it is never entered: the launcher refuses. `DYLD_INSERT_LIBRARIES` works as it
   does for every program.
@@ -45,13 +48,17 @@ In this order:
 1. `SIGPIPE` is ignored and no signal is blocked, so a stderr nobody reads can't end the launcher.
 2. One line goes to stderr: `recaulk-electron: no usable runtime: PATH: REASON`, with `; PATH: REASON` for the second
    path when it was tried. The reason is `dlerror()`, or why the file could not be used. Control characters become
-   spaces. Writing stops after 5 seconds if nobody reads, and a
-   closed stderr is passed over.
-3. The same line goes to the system log, through `syslog(3)` at `LOG_USER | LOG_ERR`.
-4. `/usr/bin/osascript` shows the fixed sentence, with an OK button. It gets `/dev/null` for descriptors 0 to 2 and no
-   other, default signals, and only `PATH` in its environment. How it ends is ignored, and so is its absence.
-5. The launcher waits for the dialog, for 300 seconds at most, then kills it. Waiting keeps a program that restarts
-   the app from piling up dialogs.
+   spaces. A path of 1024 bytes or more can't be opened, and the reason says it is too long. Writing stops after 5
+   seconds if nobody reads, and a closed stderr is passed over.
+3. `/usr/bin/osascript` is started, to show the fixed sentence with an OK button. It gets `/dev/null` for descriptors 0
+   to 2 and no other, default signals, and only `PATH` in its environment. The script says `giving up after 300`, so
+   the dialog ends itself even when something kills the launcher first. That 10.9's `osascript` compiles this is
+   measured; that the dialog keeps to it is UNVERIFIED (`electron/tests/launcher/guest-checklist.md`).
+4. The same line goes to the system log, through `syslog(3)` at `LOG_USER | LOG_ERR`. The dialog comes first because
+   `syslog(3)` can wait on a stuck `syslogd`.
+5. The launcher waits for the dialog. How it ends is ignored, and so is its absence. 300 seconds after step 2 the
+   launcher kills it and exits, wherever it was in steps 3 to 5. Waiting keeps a program that restarts the app from
+   piling up dialogs.
 6. It exits 78 (`EX_CONFIG`), with `_exit`, so nothing a wrong library registered can change that.
 
 ## Signing
@@ -69,10 +76,23 @@ published bytes and not a rebuild. That Linux and 10.9 build the same bytes is U
 
 ## Tests
 
-- `tests/electron-launcher.sh` holds the bytes: two builds alike, and the load commands, undefined symbols and strings
-  exactly those in this directory's `.txt` files.
-- `tests/electron-launcher-test.sh` runs the rules above on 10.9 (`electron/tests/launcher/run.py`).
+- `tests/electron-launcher.sh` holds the bytes: two builds alike, their SHA-256 the reviewed one in `launcher.sha256`,
+  and the load commands, undefined symbols and strings exactly those in this directory's `.txt` files.
+- `tests/electron-launcher-test.sh` runs the rules above on 10.9 (`electron/tests/launcher/run.py`), with ordinary apps
+  at ordinary paths.
+- `tests/electron-launcher-guest-test.sh` runs the launches that can harm a machine someone uses, only on the disposable
+  guest. A program at a path of 1018 bytes or more crashes 10.9.5's `taskgated`, whatever the program does (measured
+  2026-12-25), so nothing starts one.
+- `electron/tests/launcher/guest-checklist.md` is what a person checks before `I = 1`.
+
+Both runtime tests start the published bytes with no runtime anywhere. Once a Recaulk pkg installs one, that case is
+skipped on a developer's machine and **fails** on the guest, where it must then run before the pkg is installed.
 
 The only build-time setting is one block at the top of `launcher.c`, for the test build: its installed runtime, its
-dialog program and its two time limits. `strings.txt` shows that the published bytes hold neither test path, and
-`undefined-symbols.txt` that they cannot read a variable: there is no `getenv`.
+dialog program and its two time limits.
+
+**That the published bytes have no override is shown by reading the source, and by nothing less.** `main` is handed the
+environment, so reading a variable needs no `getenv` and leaves no string behind. `launcher.sha256` records which bytes
+were read. Before it, two checks catch the plain mistakes, and are tested against a launcher that makes them: the lines
+that touch the arguments or the environment are exactly the reviewed ones, and the time limits are 300 and 5 seconds.
+Changing the source, clang22 or the SDK can change the bytes: read `launcher.c` again, then record the new SHA-256.
