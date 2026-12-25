@@ -88,6 +88,8 @@ prefix other-spacing; "$PY" -c 'import json, sys; d = json.load(open(sys.argv[1]
 accepted "release=$pinned" "libnode=$P/lib/libnode.137.dylib"
 
 P="$D/nothing"; mkdir "$P"; refused 'embedding.json: No such file or directory'
+prefix json-links-out; mv "$P/share/node/embedding.json" "$D/embedding.json"; ln -s "$D/embedding.json" "$P/share/node/"; refused 'embedding.json leaves the prefix'
+prefix json-is-a-pipe; rm "$P/share/node/embedding.json"; mkfifo "$P/share/node/embedding.json"; refused 'not a regular file'
 prefix schema-2; edit '"schema": 1' '"schema": 2'; refused 'schema is 2, not 1'
 prefix module-138; edit '"module_version": 137' '"module_version": 138'; refused 'module_version is 138, not 137'
 prefix module-text; edit '"module_version": 137' '"module_version": "137"'; refused 'module_version'
@@ -212,6 +214,12 @@ OVERRIDE="$D/other-cxx/lib"
 checked second-libcxx-by-variable "$N/node24" refused "$installed" "$D/core.dylib"
 OVERRIDE=
 
+# spec: electron/runtime/loader/EHNodeFacts.c -- libnode is on the wrong one here too, though the right one is mapped
+ln -s "$installed" "$D/right.dylib"
+OVERRIDE="$D/other-cxx/lib"; INSERT="$D/right.dylib"
+checked both-libcxx "$N/node24" refused "$D/other-cxx/lib/libc++.1.dylib is loaded as well" "$D/core.dylib"
+OVERRIDE=; INSERT=
+
 # spec: electron/runtime/loader/EHNodeFacts.c -- a core bound to another copy of libcxx22 than libnode's
 core core-elsewhere.dylib "$D/other-cxx/lib"
 checked core-on-another-libcxx "$N/node24" refused "$D/other-cxx/lib/libc++.1.dylib" "$D/core-elsewhere.dylib"
@@ -247,6 +255,14 @@ checked libcxx-too-old "$P" refused "$installed is libcxx22 $(sed -n '/<key>vers
 edit '99.0.0-mavericks.1' "$min"
 edit '"product": "libcxx22"' '"product": "libcxx23"'
 checked another-product "$P" refused "$installed is libcxx22, not libcxx23" "$D/core-asks.dylib"
+edit '"product": "libcxx23"' '"product": "libcxx22"'
+
+# spec: electron/runtime/loader/EHNodeFacts.c -- the same libnode on a libcxx22 whose version can't be read
+sed 's/22\.1\.8-mavericks\.[0-9]*/22/' "$N/libcxx22/mavergreen.plist" > "$D/other-cxx/mavergreen.plist"
+prefix no-version; rm "$P/lib/libnode.137.dylib"; cp "$N/node24/lib/libnode.137.dylib" "$P/lib/"
+"$CL/llvm-install-name-tool" -rpath /usr/local/mavergreen/libcxx22/lib "$D/other-cxx/lib" "$P/lib/libnode.137.dylib"
+core core-no-version.dylib "$D/other-cxx/lib" "$P/lib"
+checked libcxx-without-a-version "$P" refused "$D/other-cxx/lib/libc++.1.dylib has a version that isn't" "$D/core-no-version.dylib"
 
 # spec: electron/runtime/loader/EHNodeFacts.c -- two cores in C, which name no C++ library in their load commands, the first with libnode and the second without
 printf '%s\n' '#include "EHNodeFacts.h"' 'int node_facts_core(const char *prefix, char *why, size_t size) {' \
