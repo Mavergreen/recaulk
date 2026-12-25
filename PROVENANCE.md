@@ -47,7 +47,7 @@ below, his files differ in one way: `src/include/os/log.h` and `src/backfills/di
 | `mavericks-legacy-support/src/preadv_pwritev_nocancel.c` | `src/backfills/preadv_pwritev_nocancel.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/pthread_self_is_exiting.c` | `src/backfills/pthread_self_is_exiting.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/qos.c` | `src/backfills/qos.c` (rewritten to answer as Apple's libpthread does without kernel QoS) | ISC, Wowfunhappy |
-| `mavericks-legacy-support/src/renameatx_np.c` | `src/backfills/renameatx_np.c` | ISC, Wowfunhappy |
+| `mavericks-legacy-support/src/renameatx_np.c` | `src/backfills/renameatx_np.c` (rewritten; see Renaming without replacing) | ISC, Wowfunhappy; rewrite by Amitai Schleier |
 | `mavericks-legacy-support/src/signpost.c` | `src/backfills/signpost.c`, `src/backfills/signpost_enabled.c` (split) | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/syslog_extsn.c` | `src/backfills/syslog_extsn.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/thread_register_values.c` | `src/backfills/thread_register_values.c` | ISC, Wowfunhappy |
@@ -835,3 +835,30 @@ and counting regular files found 193 tests and zero Electron paths.
 
 These selector checks were run on Mac OS X 10.9.5 with Git 2.56.1. Packaging
 and installation were not run for this source-only split.
+
+## Renaming without replacing
+
+Rust 1.101.0's standard library calls `renamex_np(old, new, RENAME_EXCL)` for `fs::rename_noreplace`
+(`library/std/src/sys/fs/unix.rs` line 1931), and 10.9 has neither it nor `renameatx_np`. Its link of a 10.9
+program failed on `renamex_np` (Mavergreen/rust run 51718321161). Wowfunhappy's `renameatx_np` checked the new
+name with `fstatat`, which follows a symbolic link, then called `renameat`, so a name made in between was
+replaced, and it took `RENAME_SWAP` as a plain rename. `src/backfills/rename_excl.h`, Recaulk's own, replaces
+it, and `renamex_np` is the same with `AT_FDCWD`.
+
+This is the deviation record for both: partial semantics, by the coordinator's ruling of 2026-12-25, with no exit
+but this one: the 10.12 behaviour can't be had on 10.9's kernel. `RENAME_EXCL` is `link` then `unlink`, whose
+`EEXIST` is the no-replace guarantee; the flags 10.9 cannot honour, a directory and a symbolic link fail with
+`ENOTSUP` (README "Renaming without replacing"). xnu-2422's `link` (`bsd/vfs/vfs_syscalls.c`, at
+`xnu-2422.115.4`) looks the old name up with `FOLLOW`, links a directory on a filesystem with
+`VFC_VFSDIRLINKS` for its owner, and checks the volume (`EXDEV`) before the new directory's permission. HFS+
+keeps a file's ID when it first gains a second link (`bsd/hfs/hfs_link.c`, `hfs_makelink`), so the identity
+check after the link holds there.
+
+## System directories
+
+The 11.3 SDK's `sysdir.h` gives `sysdir_search_path_directory_t` and `sysdir_search_path_domain_mask_t` the
+values of the 10.9 SDK's `NSSystemDirectories.h` `NSSearchPathDirectory` and `NSSearchPathDomainMask`, name for
+name, and `sysdir_search_path_enumeration_state` its `NSSearchPathEnumerationState`, `unsigned int`. Rust
+1.101.0's `std::os::darwin::fs` calls both enumeration functions (`library/std/src/os/darwin/fs/dirs.rs` lines
+226 and 240). Recaulk's `sysdir.h` copies the names and values and spells out `os/base.h`'s `OS_ENUM` and
+`OS_OPTIONS`, which the 10.9 SDK lacks, under their condition; with a later SDK it is that SDK's.

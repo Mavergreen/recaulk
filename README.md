@@ -940,6 +940,37 @@ the system's. Newer macOS uses its own chdir actions.
 later, which use their own. On 10.9, a transfer of several buffers over 1 MiB is not atomic: another
 writer to the same range can interleave with it.
 
+## Renaming without replacing
+
+`renamex_np` and `renameatx_np` (10.12) rename without replacing on 10.9 too. With `RENAME_EXCL`, a new name that
+already exists, even as a symbolic link to nothing, fails the call with `EEXIST`, and nothing moves. With flags 0
+they are `rename` and `renameat`. `<stdio.h>` declares both, and `RENAME_SECLUDE`, `RENAME_SWAP` and `RENAME_EXCL`,
+as the 11.3 SDK does. macOS 10.12 and later use their own.
+
+On 10.9 they do less than on 10.12, and this is a declared deviation, not a defect: the 10.12 behaviour can't be had
+on 10.9's kernel, which has no exclusive rename. Where they cannot do what 10.12 does, they fail with `ENOTSUP` and
+change nothing, as Linux's `renameat2` refuses with `EINVAL` on a filesystem that lacks it:
+
+- `RENAME_EXCL` links the new name to the file, then unlinks the old one. The link's `EEXIST` is the guarantee
+  that nothing is replaced, and for a moment both names exist. If the unlink fails, the new name is unlinked again
+  and the call fails with the unlink's error. Across volumes the link fails with `EXDEV`, as `rename` does.
+- `RENAME_EXCL` on a directory, or on a symbolic link, fails with `ENOTSUP`: 10.9's `link` follows a symbolic
+  link, and links a directory its owner names on HFS+. So does a volume without hard links (FAT, SMB, some FUSE
+  filesystems), whose `link` refuses with `EPERM` or `ENOTSUP`; an immutable file, which `link` refuses with
+  `EPERM`, gets `ENOTSUP` too. If another process replaces the old name with a symbolic link between Recaulk's
+  check and its link, the link is undone and the call fails with `ENOTSUP`.
+- Every other flag, `RENAME_SWAP` and `RENAME_SECLUDE` among them, alone or with `RENAME_EXCL`, fails with
+  `ENOTSUP`.
+
+`tests/renamex-np-test.sh` holds each of these on 10.9, through both functions.
+
+## System directories
+
+`sysdir_start_search_path_enumeration` and `sysdir_get_next_search_path_enumeration` (10.12), which `<sysdir.h>`
+declares as the 11.3 SDK does, answer on 10.9 as its `NSStartSearchPathEnumeration` and
+`NSGetNextSearchPathEnumeration` do: 10.12 renamed those, keeping every directory and domain value.
+`tests/sysdir-test.sh` compares the two on 10.9 for every directory and every combination of domains.
+
 ## Waiting with pselect
 
 10.9's `pselect` sets the signal mask, calls `select`, then restores the mask, as three steps, so a signal
