@@ -452,10 +452,12 @@ The rule settles only what the hook assigns. A hook that sets no `isolation` pre
 At every creation the runtime works out the effective values, and accepts it only if an enforced class takes it **and** the receipt's recorded set has it (interfaces seam 5). `check_recorded` is the reference.
 
 1. **The class comes first, on the real values**, whatever was recorded. An unknown preference refuses there. The app-wide records are the receipt's.
+   - **The runtime refuses, at the call, a scheme's privileges, a session preload or a use of `@electron/remote` that the receipt doesn't record.** Otherwise a receipt that leaves one out would have the app judged as if it did not do it, and be accepted for more. A scheme's list is compared whole. A session preload recorded as unresolved may come. One registered with `type: 'service-worker'` is not in the record, so this check does not refuse it. `check_app_use` is the reference. Switches have their own check at the call ("Switches whose names cannot be read").
 2. **The creation then matches one record as a whole**, of the same kind, and never part of one and part of another. Each recorded value has its provenance ("Where a value came from"). Where a record holds several values for a preference, any of them will do. A branch that leaves a preference unset, as in `flag ? {plugins: false} : {}`, is a record of its own, so that the default there keeps its provenance.
 3. It compares every `constrained` and `isolation` preference that the app's version has. `inert` ones are not compared, and one that is `inert` by now is passed over in an older record.
 4. **A recorded unresolved value matches any value, if the class accepts it unresolved.** That is so for a preference or a partition with the constraint `any`, and for `preload` where the class has one and `session_preloads` is true. In any other class such a record matches nothing. "`session_preloads` is true" is about the receipt's app-wide record, and not the state at that moment, so a window opened before the app registers its session preload is treated like any other.
-   - **A value recorded as `default(…)` also matches where the table decides that preference at run time too (C2)**, whatever the table now says. So a later `C` may correct a default and no app has to be converted again. The class has already taken the real value. A value that the app, its page or a hook gives must equal the recorded one, and a record that says `explicit` is never met by a default that differs. This is not for `partition` and `preload`, which are always compared.
+   - **A value recorded as `default(…)` also matches where the table decides that preference at run time too (C2)**, whatever the table now says. So a later `C` may correct a default and no app has to be converted again. The class has already taken the real value. A value that the app, its page or a hook gives must equal the recorded one, and a record that says `explicit` is never met by a default that differs. This is not for `partition` and `preload`, which are always compared. Without that exception a `session` object would get through: it leaves `partition` itself unset, so its store would count as the table's.
+   - **C2 covers a corrected default, and not a corrected rule that overrides what the app set.** At 9.4.4 with `sandbox` true, `after_defaults` turns an app's `nativeWindowOpen: false` into true. If a later `C` adds or removes such a rule, an app that set the value is refused until it is converted again. It fails safe.
 5. **`partition` and `session` are one thing, the name of the store**: `""` for the default one, or the partition's exact text.
    - A `partition` of null or `undefined` is as if it were missing, so `""`.
    - The name belongs to the session object, however the app got hold of it. `contents.session` has the name of the store it came from.
@@ -473,7 +475,8 @@ A receipt records each preference, and each `<webview>` attribute, with where it
 provenance = %s"explicit" / %s"unresolved" / %s"enforced" / %s"default(" version ")"
 ```
 
-- `explicit`: the app's code or its page decided it, at the creation or in a hook. A set has it if any of its values does.
+- `explicit`: the app's code or its page decided it, at the creation or in a hook. Where a record holds several values for a preference, the app gives every one of them. A branch that leaves it to the table is a record of its own ("The recorded set", rule 2).
+  - A value that a popup copies from what the app set on its opener is `explicit` too. That is where `base` is `opener`, as at 9.4.4. A value that an `inherit` rule gives is the table's, whoever set it on the opener.
 - `default(version)`: the defaults table did, for that version. This includes what the table inherits, forces, or sets from an app-wide record.
 - `unresolved`: the analyzer could not tell.
 - `enforced` (Drydock's amendment 5, revision 8, Parts B, D and E): it is for a guest's attribute that is recorded as absent (B), for switches ("Switches whose names cannot be read", D), and for popups ("Popups whose features cannot be read", E), and for nothing else. For an attribute, Drydock's census of the embedder's code found no definite use of it, and the runtime makes that true.
@@ -483,7 +486,7 @@ Nothing else can be said within `I = 1`, and nothing else is needed: a value com
 **The attributes** are the ones the row's `webview` lists, and `webpreferences`. The receipt has every one of them, with one of these values:
 
 - null for an absent one, true for a flag that is there, and any other's text;
-- **several known values** (S1): an array of them, at least two, sorted by their JSON text, with null in it if the attribute may be absent. Its provenance is `explicit`. The guest is worked out for each, and each preference then has a set;
+- **several known values** (S1): an array of them, at least two, sorted by their JSON text, with null in it if the attribute may be absent. Its provenance is `explicit`. The guest is worked out for each value. Each combination has a record of its own, because a preference that one value sets can be the table's with another, as when the attribute is absent. So independent attributes multiply the records;
 - **one that cannot be read** (S1): null, with the provenance `unresolved`. It says that neither its presence nor its text is known. Conversion blocks only if a guest preference is still unresolved after the hook, under a class that needs it resolved. Paseo's `partition`, which it computes, is an example.
 
 Presence follows the attribute's `value` kind: a flag is present even when it is empty, as `plugins=""` is, and any other only when it is not empty.
@@ -541,3 +544,5 @@ Each app's default partition is a store of its own, from the public `+[WKWebsite
 - A class for `utilityProcess`.
 - **Not decided:** a class A4 for a guest whose preload runs in every frame, and which classes list the kind `webview`. The format holds them already: `test_defaults.py` has test-only ones, and `C = 0` has none.
 - **Not decided:** `partition` `any`, which Drydock will propose as its amendment 6.
+- **`session: null`.** Electron goes on to `partition`, as if `session` were missing (`electron_api_web_contents.cc` at all four of the table's versions). The table says `unresolved`, so no `C = 0` class takes such a window, and under `partition` `any` it would convert and then be refused at run time. A later `C` can say `unset`.
+- **`"persist:"` with no name** is Electron's default store (`Session::FromPartition`, at the same four versions). Here it is a store of its own, with the name `persist:`. A later `C` or amendment 6 settles it.

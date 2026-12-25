@@ -149,7 +149,7 @@ A quoted sentence of documentation says what Electron documents. Rows for `sandb
 
 ## Changes
 
-`format` is 1. **A change to this format, or to what a field means, needs a new `format` and a new `I`.** A corrected value, a new row and a new source need neither, only a new `C`. An app that was converted before is still accepted, as long as an enforced class takes what the table now decides (`grammar.md`, "The recorded set").
+`format` is 1. **A change to this format, or to what a field means, needs a new `format` and a new `I`.** A corrected value, a new row and a new source need neither, only a new `C`. An app that was converted before is still accepted, as long as an enforced class takes what the table now decides. That does not cover a corrected rule that overrides what the app itself set (`grammar.md`, "The recorded set", rule 4).
 
 ## Left to Drydock
 

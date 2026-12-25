@@ -936,18 +936,19 @@ class Recorded(Base):
     ROOTS = ("app.asar", "app.asar.unpacked")
     PRE = "/App/Contents/Resources/app.asar/p.js"
 
-    def check(self, records, prefs, kind="browser-window", classes=None, unknown_keys=False, decided=(), **app):
+    def check(self, records, prefs, kind="browser-window", classes=None, unknown_keys=False, decided=(), version=PASEO,
+              **app):
         return d.check_recorded(
-            classes or self.fixture, self.constraints, self.prefs, self.table, PASEO,
+            classes or self.fixture, self.constraints, self.prefs, self.table, version,
             {"handlers": NO_HANDLERS, "kind": kind, "preferences": prefs, "unknown_keys": unknown_keys},
             dict(NO_APP, **app), records,
             lambda p: d.payload_path(p, "/App/Contents/Resources", self.ROOTS, lambda p: p), decided)
 
-    def record(self, kind="browser-window", **values):
+    def record(self, kind="browser-window", version=PASEO, **values):
         """What Drydock records of a window with these values, everything else the table's."""
-        eff = d.effective(self.table, PASEO, {}, app=RECORDS)
+        eff = d.effective(self.table, version, {}, app=RECORDS)
         names = [p["name"] for p in self.prefs["preferences"] if p["class"] != "inert" and p["name"] in eff]
-        out = {n: {"provenance": "default(%s)" % PASEO, "value": eff[n]} for n in names if n != "session"}
+        out = {n: {"provenance": "default(%s)" % version, "value": eff[n]} for n in names if n != "session"}
         out["partition"]["value"] = ""
         for n, v in dict({"preload": "app.asar/p.js"}, **values).items():
             out[n] = {"provenance": "unresolved" if v is d.UNRESOLVED else "explicit", "value": v}
@@ -1022,6 +1023,53 @@ class Recorded(Base):
         self.check(old, own, decided={name})
         self.refuses(old, own)
         self.refuses([self.record(**{name: False})], own, decided={name})
+
+    def test_a_value_copied_from_the_opener_is_the_apps(self):
+        # spec: Drydock's re-review of ff01274, F2 -- a popup at 9.4.4 starts with what the app set on its opener
+        name, frames = "nodeIntegrationInSubFrames", self.fixture["classes"][-1]
+        frames["creations"].append("window-open")
+        enforce(frames)
+        strict = dict(contextIsolation=True, sandbox=True, enableRemoteModule=False, nodeIntegration=False, preload=self.PRE)
+        said = dict(strict, preload="app.asar/p.js")
+
+        def popup(opener, records):
+            decided = set()
+            prefs = d.child(self.table, V9, opener, {}, {}, app=RECORDS, decided=decided)
+            found = self.check(records, prefs, kind="window-open", decided=decided, version=V9)
+            return found, name in decided
+        plain = self.record("window-open", V9, **said)
+        copied = self.record("window-open", V9, **dict(said, **{name: True}))
+        self.assertEqual(plain["values"][name], {"provenance": "default(9.4.4)", "value": False})
+        self.assertEqual(popup(strict, [plain]), ("A1-sandboxed", True))
+        self.assertEqual(popup(dict(strict, **{name: True}), [copied]), ("A9-test-frames", False))
+        with self.assertRaisesRegex(c.ContentError, "recorded set"):
+            popup(dict(strict, **{name: True}), [plain])
+
+    def test_what_a_receipt_leaves_out_is_refused_at_the_call(self):
+        # spec: Drydock's re-review of ff01274, F1 -- the records are the receipt's, so a call it lacks must not pass
+        def runs(calls, prefs, **app):
+            for call in calls:
+                d.check_app_use(dict(NO_APP, **app), *call)
+            return self.check([self.record(preload="app.asar/p.js" if "preload" in prefs else None)], prefs, **app)
+        own, bypass = {"preload": self.PRE}, "bypassCSP+secure"
+        self.assertEqual(runs([], own), "A1-sandboxed")
+        self.assertEqual(runs([], {}), "A2-no-preload")
+        for call, prefs in ((("scheme_privileges", bypass), own), (("scheme_privileges", "none"), own),
+                            (("remote_package",), own), (("session_preloads",), {})):
+            with self.assertRaisesRegex(c.ContentError, "receipt does not record", msg=call):
+                runs([call], prefs)
+        # what is recorded passes the call, and the class then judges it; a scheme's list is compared whole
+        frames = dict(own, nodeIntegrationInSubFrames=True)
+        self.assertEqual(self.check([self.record(nodeIntegrationInSubFrames=True)], frames,
+                                    scheme_privileges=[PASEO_SCHEME]), "A9-test-frames")
+        d.check_app_use(dict(NO_APP, scheme_privileges=[PASEO_SCHEME]), "scheme_privileges", PASEO_SCHEME)
+        for part in ("secure", bypass, "none"):
+            with self.assertRaisesRegex(c.ContentError, "receipt does not record", msg=part):
+                d.check_app_use(dict(NO_APP, scheme_privileges=[PASEO_SCHEME]), "scheme_privileges", part)
+        with self.assertRaisesRegex(c.ContentError, "remote_package"):
+            runs([("remote_package",)], own, remote_package=True)
+        self.assertEqual(runs([("session_preloads",)], {}, session_preloads=True), "A1-sandboxed")
+        self.assertEqual(runs([("session_preloads",)], own, session_preloads=d.UNRESOLVED), "A1-sandboxed")
 
     def test_provenance_in_a_record(self):
         own = {"preload": self.PRE}

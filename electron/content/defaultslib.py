@@ -203,7 +203,8 @@ def child(table, version, opener, features, overrides, app, how="window_open", o
     prefs = {}
     if w["base"] == "opener":
         prefs = dict(opener if opener_kind in ("browser-window", "window-open") else parent)
-    ours = set(prefs) - set(features)
+    # spec: grammar.md "Where a value came from" -- what the app set on the opener is still the app's in the copy
+    ours = set(prefs) - set(features) - set(opener)
     prefs.update((n, v) for n, v in features.items() if n in w["features"])
     _inherit(prefs, w["inherit"], parent)
     ours |= {i["name"] for i in w["inherit"] if same(parent[i["name"]], i["value"])}
@@ -508,12 +509,27 @@ def _takes_unread(cls, name, app):
     return k is not None and meets(k, UNRESOLVED) is True
 
 
+def check_app_use(app, name, item=None):
+    """spec: grammar.md "The recorded set", rule 1 -- what the runtime does inside a call that the app-wide record NAME
+    is about, before the call takes effect. APP has the receipt's records. ITEM is the scheme's whole privilege list."""
+    c.one_of(name, ["remote_package", "scheme_privileges", "session_preloads"], "a use the receipt must record")
+    has = app[name]
+    if name == "scheme_privileges":
+        c.check_privileges(item)
+        known = isinstance(has, list) and item in has
+    else:
+        # a class with a preload of its own takes an unresolved session preload, so a receipt may hold one
+        known = has is True or (name == "session_preloads" and has is UNRESOLVED)
+    if not known:
+        raise c.ContentError("the receipt does not record %s" % (name if item is None else "%s %r" % (name, item)))
+
+
 def check_recorded(classes, constraints, preferences, table, version, creation, app, records, relative, decided=()):
     """spec: grammar.md "The recorded set" -- what the runtime does at a creation: the id of the class it falls in, or
-    ContentError. CREATION is classify's, as it really is, and APP has the receipt's app-wide records. RECORDS are the
-    receipt's, {"kind", "values"}, each value {"provenance", "value"}, with a partition's name and a preload's
-    payload-relative path. RELATIVE is payload_path for this app's payload. DECIDED has the names in CREATION that the
-    table decided, as child and guest give them."""
+    ContentError. CREATION is classify's, as it really is, and APP has the receipt's app-wide records:
+    check_app_use has refused any use they lack. RECORDS are the receipt's, {"kind", "values"}, each value {"provenance",
+    "value"}, with a partition's name and a preload's payload-relative path. RELATIVE is payload_path for this app's
+    payload. DECIDED has the names in CREATION that the table decided, as child and guest give them."""
     outcome, found = classify(classes, constraints, preferences, table, version, creation, app)
     if outcome != "supported":
         raise c.ContentError("this %s is %s: %s" % (creation["kind"], outcome, found))
@@ -554,7 +570,8 @@ def check_recorded(classes, constraints, preferences, table, version, creation, 
             return True
         if word == "unresolved":
             return _takes_unread(cls, n, app)
-        # a later C may correct what the table decides; a store and a preload are the app's to name, and always compared
+        # a later C may correct what the table decides. Not a store or a preload: a session object that the app gives leaves
+        # `partition` itself unset, so its store would count as the table's, and would match a record of the default one
         return word == "default" and n in tables and n not in ("partition", "preload")
 
     if not any([matches(r) for r in records]):

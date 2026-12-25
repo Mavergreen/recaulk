@@ -208,6 +208,20 @@ class Document(unittest.TestCase):
             self.assertIn(x, text)
         self.assertIn("needs a new `format` and a new `I`", " ".join(self.text.split()))
 
+    def test_the_words_of_the_ff01274_review(self):
+        # spec: Drydock's re-review of ff01274 -- the clauses that no code shows
+        text = self.section("The recorded set")
+        for x in ("refuses, at the call,", "`check_app_use` is the reference", "It fails safe"):
+            self.assertIn(x, text)
+        came = self.section("Where a value came from")
+        self.assertNotIn("A set has it if any of its values does", came)
+        self.assertNotIn("each preference then has a set", came)
+        for x in ("set on its opener", "Each combination has a record of its own"):
+            self.assertIn(x, came)
+        opened = self.text.split("\n## Open\n")[1]
+        self.assertIn("`session: null`", opened)
+        self.assertIn('`"persist:"`', opened)
+
     def test_counts(self):
         inv = c.load("inventory.json")
         for n, text in ((len(inv["entries"]), "whole surface (F3):** %d entries"), (len(inv["releases"]), "**The releases:** %d of"),
