@@ -10,7 +10,8 @@
 #          OUTDIR/probes/baseline/ what the upstream suites' baseline runs in the guest (electron/tests/baseline):
 #                                  the upstream host built from electron/upstream, its JavaScript and test app,
 #                                  and the report checker; also electron-runtime-host, built from
-#                                  electron/runtime, and libelectron-trace.dylib, which traces either host
+#                                  electron/runtime, and libelectron-trace.dylib, which traces either host,
+#                                  with its test, trace_hooks.py, and the two programs that runs
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: sh build/build-electron-probes.sh OUTDIR" >&2; exit 2; }
@@ -50,10 +51,12 @@ trap 'rm -rf "${B:?}"' EXIT
   -DCMAKE_OBJC_COMPILER="$CC" -DCMAKE_OBJC_COMPILER_TARGET=x86_64-apple-macos10.9 \
   -DCMAKE_OBJC_FLAGS=--no-default-config -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld --ld-path=$CL/bin/ld64.lld" \
   -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld --ld-path=$CL/bin/ld64.lld" >&2
-"$SC" --build "$B" --target electron-webkit-host --target electron-runtime-host --target electron-trace >&2
+"$SC" --build "$B" --target electron-webkit-host --target electron-runtime-host --target electron-trace \
+  --target trace-hooks --target trace-hooks-bare >&2
 H="$OUT/probes/baseline"
 mkdir -p "$H/upstream/runtime" "$H/upstream/tests" "$H/check"
-cp "$B/electron-webkit-host" "$B/electron-runtime-host" "$B/libelectron-trace.dylib" "$H/"
+cp "$B/electron-webkit-host" "$B/electron-runtime-host" "$B/libelectron-trace.dylib" "$B/trace-hooks" "$B/trace-hooks-bare" \
+  "$ROOT/electron/tests/trace/trace_hooks.py" "$H/"
 cp -R "$ROOT/electron/upstream/runtime/js" "$H/upstream/runtime/js"
 cp -R "$ROOT/electron/upstream/tests/app" "$H/upstream/tests/app"
 cp "$ROOT/electron/tests/baseline/assemble.sh" "$ROOT/electron/tests/baseline/guest-baseline.sh" "$S/pins" "$H/"

@@ -4,7 +4,9 @@
 //         bridge.jsonl      {"seq","dir","kind","view","text"}: what pages said to EHBridge, what it answered, and
 //                           every script run in a page. "view" numbers the bridges, and apart from them the web
 //                           views, by first use. A text that is no string is null, with its class in "class"
-//         crash.txt         the faulting thread's backtrace, on SIGSEGV, SIGBUS, SIGILL or SIGABRT
+//         crash.txt         the faulting thread's backtrace, on SIGSEGV, SIGBUS, SIGILL or SIGABRT. The process then
+//                           dies of that signal; of SIGALRM instead, with its first line alone in crash.txt, when
+//                           naming the frames hangs for 10 seconds
 //         error.txt         whatever kept it from recording all of that; the comparer passes no trace that has one
 //       Without the variable, or in a program that defines no class EHBridge, it does nothing: Node inherits both
 //       variables from the host (electron/upstream/runtime/host/main.m), and so do Node's children.
@@ -132,23 +134,25 @@ __attribute__((used, section("__DATA,__interpose"))) static const Interpose inte
 
 static unsigned long sequence, bridgesSeen, viewsSeen;
 
-// OBJECT's number, kept on it, so that another at the same address later has its own. Holds streamBridge's lock.
+// OBJECT's number, kept on it, so that another at the same address later has its own.
 static unsigned long numberOf(id object, unsigned long *seen) {
     static char key;
+    pthread_mutex_lock(&streamBridge.lock);
     CFNumberRef number = (CFNumberRef)objc_getAssociatedObject(object, &key);
     long value;
     if (number) {
         CFNumberGetValue(number, kCFNumberLongType, &value);
-        return (unsigned long)value;
+    } else {
+        value = (long)++*seen;
+        number = CFNumberCreate(NULL, kCFNumberLongType, &value);
+        objc_setAssociatedObject(object, &key, (id)number, OBJC_ASSOCIATION_RETAIN);
+        CFRelease(number);
     }
-    value = (long)++*seen;
-    number = CFNumberCreate(NULL, kCFNumberLongType, &value);
-    objc_setAssociatedObject(object, &key, (id)number, OBJC_ASSOCIATION_RETAIN);
-    CFRelease(number);
+    pthread_mutex_unlock(&streamBridge.lock);
     return (unsigned long)value;
 }
 
-static void record(const char *dir, const char *kind, id object, unsigned long *seen, id text) {
+static void record(const char *dir, const char *kind, unsigned long view, id text) {
     BOOL (*isKind)(id, SEL, Class) = (void *)objc_msgSend;
     BOOL isString = text && isKind(text, sel_registerName("isKindOfClass:"), objc_getClass("NSString"));
     CFIndex length = isString ? CFStringGetLength((CFStringRef)text) : 0;
@@ -162,7 +166,7 @@ static void record(const char *dir, const char *kind, id object, unsigned long *
         goto done;
     }
     used += (size_t)snprintf(line, room, "{\"seq\":%lu,\"dir\":\"%s\",\"kind\":\"%s\",\"view\":%lu,\"text\":", ++sequence,
-                             dir, kind, numberOf(object, seen));
+                             dir, kind, view);
     if (isString) {
         CFStringGetCharacters((CFStringRef)text, CFRangeMake(0, length), characters);
         line[used++] = '"';
@@ -189,29 +193,31 @@ static void (*realSend)(id, SEL, id), (*realLog)(id, SEL, id), (*realPreloadFail
 static id (*realSendSync)(id, SEL, id), (*realEvaluate)(id, SEL, id);
 
 static void traceSend(id self, SEL command, id text) {
-    record("in", "send", self, &bridgesSeen, text);
+    record("in", "send", numberOf(self, &bridgesSeen), text);
     realSend(self, command, text);
 }
 
 static id traceSendSync(id self, SEL command, id text) {
-    record("in", "sendSync", self, &bridgesSeen, text);
+    // spec: electron/tests/trace/trace_hooks.m -- the call may free the bridge, so nothing asks it anything afterwards
+    unsigned long view = numberOf(self, &bridgesSeen);
+    record("in", "sendSync", view, text);
     id reply = realSendSync(self, command, text);
-    record("out", "reply", self, &bridgesSeen, reply);
+    record("out", "reply", view, reply);
     return reply;
 }
 
 static void traceLog(id self, SEL command, id text) {
-    record("in", "log", self, &bridgesSeen, text);
+    record("in", "log", numberOf(self, &bridgesSeen), text);
     realLog(self, command, text);
 }
 
 static void tracePreloadFailed(id self, SEL command, id text) {
-    record("in", "preloadFailed", self, &bridgesSeen, text);
+    record("in", "preloadFailed", numberOf(self, &bridgesSeen), text);
     realPreloadFailed(self, command, text);
 }
 
 static id traceEvaluate(id self, SEL command, id text) {
-    record("out", "script", self, &viewsSeen, text);
+    record("out", "script", numberOf(self, &viewsSeen), text);
     return realEvaluate(self, command, text);
 }
 
@@ -278,7 +284,8 @@ static void crashed(int number, siginfo_t *info, void *context) {
     static volatile int busy;
     // another thread's crash waits here for the first one's to end the process
     while (!__sync_bool_compare_and_swap(&busy, 0, 1)) pause();
-    // naming the frames takes dyld's lock, which the crash may have left held
+    // naming the frames takes dyld's lock, which the crash may have left held; the process then ends as SIGALRM, not as
+    // the signal it crashed on, which crash.txt's first line still says
     signal(SIGALRM, SIG_DFL);
     alarm(10);
     void *frames[128];

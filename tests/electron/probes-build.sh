@@ -30,7 +30,8 @@ for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/a
          probes/baseline/guest-baseline.sh probes/baseline/pins probes/baseline/upstream/runtime/js/bootstrap.js \
          probes/baseline/upstream/tests/app/main.js probes/baseline/check/check-suite.sh \
          probes/baseline/check/suite-inventory.sh probes/baseline/check/expected/checks.tsv \
-         probes/baseline/electron-runtime-host probes/baseline/libelectron-trace.dylib; do
+         probes/baseline/electron-runtime-host probes/baseline/libelectron-trace.dylib \
+         probes/baseline/trace-hooks probes/baseline/trace-hooks-bare probes/baseline/trace_hooks.py; do
   [ -f "$OUT/$f" ] || bad "the build has no $f"
 done
 
@@ -54,6 +55,14 @@ for_mavericks "$OUT/probes/baseline/libelectron-trace.dylib"
 grep -q '^  sectname __interpose$' "$D/load" || bad "libelectron-trace.dylib has no __interpose section"
 ! grep -q -e '/AppKit\.framework/' -e '/Cocoa\.framework/' -e '/WebKit\.framework/' "$D/dylibs" ||
   bad "libelectron-trace.dylib loads $(grep -e AppKit -e Cocoa -e WebKit "$D/dylibs" | xargs)"
+# spec: electron/tests/trace/trace.m -- it sees the host's socket close, and dyld replaces that call, only where close
+#       is libSystem's: clang22's default config links Recaulk's own _close in (measured 2026-12-25)
+for f in electron-webkit-host electron-runtime-host libelectron-trace.dylib; do
+  "$CL/bin/llvm-nm" -u --just-symbol-name "$OUT/probes/baseline/$f" > "$D/undefined"
+  grep -qx _close "$D/undefined" || bad "$f does not take _close from libSystem"
+done
+for_mavericks "$OUT/probes/baseline/trace-hooks"
+for_mavericks "$OUT/probes/baseline/trace-hooks-bare"
 for_mavericks "$P"
 grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkprobe does not link WebKit"
 
@@ -109,6 +118,8 @@ cmp -s "$D/modes" "$D/rules" || bad "wkprobe accepts [$(tr '\n' ' ' < "$D/modes"
 
 release="$(uname -r)"
 if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then
+  # spec: electron/tests/trace/trace_hooks.py -- under the guest's Python
+  /usr/bin/python -B "$OUT/probes/baseline/trace_hooks.py" "$OUT/probes/baseline" || bad "trace_hooks.py exited $?"
   sh "$OUT/probes/run-probes.sh" $(cat "$D/modes") > "$D/log" || bad "run-probes.sh exited $?"
   cat "$D/log"
   # spec: electron/tests/probes/verify.py -- session passes only with the pinned WebKit and a run only with the

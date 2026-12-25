@@ -7,13 +7,13 @@
 #          guest-run.sh calls prepare before it filters the network and run while the filter holds. prepare
 #          installs ca-certs, openssl35 and node24 from the three pkgs in INPUTS
 #          (build/fetch-electron-probe-inputs.sh), checks the installed node and records "ok", or why not, in STATE.
-#          run then five times: assembles the test bundle (assemble.sh), makes a fresh default keychain, runs the
+#          run tests the trace library (trace_hooks.py; no suite runs if that fails), then five times: assembles the test bundle (assemble.sh), makes a fresh default keychain, runs the
 #          bundle in the Aqua session under a deadline, judges its report (check/check-suite.sh) and prints
 #          ELECTRON-PROBE {"mode": "baseline", "run": N, ...}, then the report itself. No run follows one that
 #          passed its deadline, nor starts unless its deadline fits in the budget; each is reported incomplete.
 #          Both always exit 0: the verdict is verify.py's, on the job's log. GUEST_AQUA, GUEST_MARKER, PYTHON and
 #          BASELINE_NODE replace the guest's paths, BASELINE_WATCHDOG the seconds each run may take (900),
-#          BASELINE_STEP_WATCHDOG the seconds each security, assemble.sh and check-suite.sh call may take (300; one
+#          BASELINE_STEP_WATCHDOG the seconds each security, trace_hooks.py, assemble.sh and check-suite.sh call may take (300; one
 #          that overruns is stopped, its run is incomplete and no run follows) and BASELINE_BUDGET the seconds all
 #          of them may take (4500). Without RECAULK_ELECTRON_PROBES=true in the
 #          environment, which release.yml sets for a probes dispatch, neither changes anything.
@@ -109,6 +109,13 @@ incomplete() {
   printf 'ELECTRON-PROBE {"mode": "baseline", "run": %s, "status": "incomplete", "reason": "%s"}\n' "$1" "$2"
 }
 prepared="$(cat "$state" 2>/dev/null)"
+# spec: electron/tests/trace/trace_hooks.py -- a trace library that misses something here would miss it in the suites, so
+#       none runs after it fails, and a scarce guest run says why
+if [ "$prepared" = ok ]; then
+  status=0
+  bounded "$PYTHON" "$HERE/trace_hooks.py" "$HERE" 2>&1 || status=$?
+  [ "$status" = 0 ] || prepared="trace_hooks.py exited $status"
+fi
 if [ "$prepared" != ok ]; then
   for n in 1 2 3 4 5; do incomplete "$n" "${prepared:-the baseline was not prepared}"; done
   exit 0

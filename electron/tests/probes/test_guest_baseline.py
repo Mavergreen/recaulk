@@ -80,6 +80,9 @@ class GuestBaselineTest(unittest.TestCase):
         self.write(os.path.join(here, "electron-webkit-host"),
                    '#!/bin/sh\necho "host $0 TMPDIR=$TMPDIR suites=${API_TEST_SUITES-unset}" >> "%s"\n'
                    'cat "%s"\nexit 1\n' % (self.log, os.path.join(self.dir, "report")))
+        self.write(os.path.join(here, "trace_hooks.py"),
+                   'import os, sys, time\nopen(os.environ["LOG"], "a").write("trace_hooks %s\\n" % sys.argv[1])\n'
+                   'time.sleep(float(os.environ.get("HOOKS_SLEEP", 0)))\nsys.exit(int(os.environ.get("HOOKS_STATUS", 0)))\n')
         bin = os.path.join(self.dir, "bin")
         os.mkdir(bin)
         for name, body in STUBS.items():
@@ -235,6 +238,20 @@ class GuestBaselineTest(unittest.TestCase):
         self.assertEqual([(r["run"], r["reason"]) for r in reports],
                          [(n, "security default-keychain exited 2") for n in range(1, 6)])
         self.assertFalse([l for l in log if l.startswith("security create-keychain ")], log)
+
+    def test_the_trace_hooks_are_tested_once_before_the_suites(self):
+        _, log, _ = self.run_guest()
+        tested = [n for n, l in enumerate(log) if l.startswith("trace_hooks ")]
+        self.assertEqual([log[n] for n in tested], ["trace_hooks " + self.here])
+        self.assertLess(tested[0], min(n for n, l in enumerate(log) if l.startswith("host ")))
+
+    def test_no_suite_runs_when_the_trace_hooks_fail(self):
+        for how, status in (({"HOOKS_STATUS": "1"}, 1), ({"HOOKS_SLEEP": "60", "BASELINE_STEP_WATCHDOG": "3"}, 124)):
+            self.write(self.log, "")
+            _, log, reports = self.run_guest(**how)
+            self.assertEqual([(r["run"], r["status"], r["reason"]) for r in reports],
+                             [(n, "incomplete", "trace_hooks.py exited %d" % status) for n in range(1, 6)])
+            self.assertEqual(self.launches(log), 0)
 
     def test_prepare_lists_the_family_launchd_agents(self):
         out = self.phase("prepare", self.inputs, self.state)
