@@ -42,17 +42,14 @@ else
   cc $strict "$U/node_facts.c" "$L/EHNodeFacts.c" -o "$D/node_facts"
 fi
 
-# --- the reader, on any host
 E="$N/node24/share/node/embedding.json"
-# prefix NAME: a node24 prefix made for one case, with the release's own embedding.json, a stand-in libnode and no snapshot
-prefix() {
+prefix() {   # prefix NAME: a node24 prefix made for one case, with the release's own embedding.json, a stand-in libnode and no snapshot
   P="$D/$1"
   mkdir -p "$P/share/node" "$P/lib/node" "$P/include/node"
   cp "$E" "$P/share/node/embedding.json"
   : > "$P/lib/libnode.137.dylib"
 }
-# edit OLD NEW: replaces the one OLD in P's embedding.json
-edit() {
+edit() {   # edit OLD NEW: replaces the one OLD in P's embedding.json
   "$PY" - "$P/share/node/embedding.json" "$1" "$2" <<'EOF'
 import sys
 path, old, new = sys.argv[1:]
@@ -62,8 +59,7 @@ if text.count(old) != 1:
 open(path, "w").write(text.replace(old, new))
 EOF
 }
-# refused WHY: the reader refuses P, and its reason holds WHY
-refused() {
+refused() {   # refused WHY: the reader refuses P, and its reason holds WHY
   count=$((count + 1))
   rc=0
   "$D/node_facts" read "$P" > "$D/said" 2>&1 || rc=$?
@@ -71,8 +67,7 @@ refused() {
   elif ! grep -qF -- "$1" "$D/said"; then bad "${P##*/} is refused without saying '$1': $(cat "$D/said")"
   else echo "ok: ${P##*/}: $(sed "s,$D/,,g" "$D/said")"; fi
 }
-# accepted FIELD=VALUE...: the reader accepts P and says each
-accepted() {
+accepted() {   # accepted FIELD=VALUE...: the reader accepts P and says each
   count=$((count + 1))
   if ! "$D/node_facts" read "$P" > "$D/said" 2>&1; then bad "${P##*/} is refused: $(cat "$D/said")"; return 0; fi
   for want in "$@"; do
@@ -137,8 +132,7 @@ prefix no-dylib; rm "$P/lib/libnode.137.dylib"; refused 'lib/libnode.137.dylib: 
 prefix dylib-directory; rm "$P/lib/libnode.137.dylib"; mkdir "$P/lib/libnode.137.dylib"; refused 'not a regular file'
 prefix other-name; edit '@rpath/libnode.137' '@rpath/libnode.138'; refused 'install_name'
 
-# at_least HAVE WANT ANSWER
-at_least() {
+at_least() {   # at_least HAVE WANT ANSWER
   count=$((count + 1))
   got="$("$D/node_facts" at-least "$1" "$2")"
   if [ "$got" = "$3" ]; then echo "ok: at-least '$1' '$2' is $3"; else bad "at-least '$1' '$2' is $got, not $3"; fi
@@ -155,15 +149,13 @@ for unreadable in '' 22.1.8 22.1-mavericks.1 22.1.8-mavericks. 22.1.8-mavericks.
   at_least 22.1.8-mavericks.5 "$unreadable" -1
 done
 
-# --- the core: compiled with what embedding.json says, read from the file, never from a copy of it here
 "$PY" -c 'import json, sys
 d = json.load(open(sys.argv[1]))
 print("\n".join(["-D" + x for x in d["defines"]] + d["cxxflags"]))' "$E" > "$D/flags"
 [ -s "$D/flags" ] || bad "embedding.json gives no flags"
 flags="$(tr '\n' ' ' < "$D/flags")"
-# core NAME LIBCXX-RPATH [LIBNODE-DIR]: a core that finds libc++ in LIBCXX-RPATH, and libnode in LIBNODE-DIR
 # shellcheck disable=SC2086
-core() {
+core() {   # core NAME LIBCXX-RPATH [LIBNODE-DIR]: a core that finds libc++ in LIBCXX-RPATH, and libnode in LIBNODE-DIR
   lib="${3:-$N/node24/lib}"
   "$CC" $apple -std=c99 -O1 -Wall -Wextra -Werror -pedantic -I"$L" -fvisibility=hidden -c "$L/EHNodeFacts.c" -o "$D/facts.o"
   "$CXX" $apple $flags -O1 -Wall -Wextra -Werror -fvisibility=hidden -isystem "$N/node24/include/node" -I"$L" \
@@ -191,9 +183,7 @@ if [ "$here" = no ]; then
   exit "$fail"
 fi
 
-# --- the images, on 10.9
-# checked NAME PREFIX EXPECT TEXT LIBRARY...: EXPECT is accepted or refused, and what is said holds TEXT
-checked() {
+checked() {   # checked NAME PREFIX EXPECT TEXT LIBRARY...: EXPECT is accepted or refused, and what is said holds TEXT
   name="$1"; want="$2 $3"; text="$4"; shift 4
   count=$((count + 1))
   rc=0
@@ -222,11 +212,11 @@ OVERRIDE="$D/other-cxx/lib"
 checked second-libcxx-by-variable "$N/node24" refused "$installed" "$D/core.dylib"
 OVERRIDE=
 
-# a core bound to another copy of libcxx22 than libnode's
+# spec: electron/runtime/loader/EHNodeFacts.c -- a core bound to another copy of libcxx22 than libnode's
 core core-elsewhere.dylib "$D/other-cxx/lib"
 checked core-on-another-libcxx "$N/node24" refused "$D/other-cxx/lib/libc++.1.dylib" "$D/core-elsewhere.dylib"
 
-# small libraries of our own, which carry a name and nothing else
+# spec: electron/runtime/loader/EHNodeFacts.c -- small libraries of our own, which carry a name and nothing else
 # shellcheck disable=SC2086
 small() { printf '%s\n' "$3" > "$D/small.c"; "$CC" $apple $lld -dynamiclib -install_name "$2" -o "$1" "$D/small.c"; }
 small "$D/libnode.115.dylib" '@rpath/libnode.115.dylib' 'int another_node;'
@@ -246,8 +236,8 @@ INSERT="$D/first/libc++.1.dylib"
 checked another-libcxx-first "$N/node24" accepted '' "$D/core.dylib"
 grep -qxF "operator new: $D/first/libc++.1.dylib" "$D/said" || bad "the planted operator new is not the one a search finds: $(cat "$D/said")"
 
-# The same libnode under a prefix of our own, whose embedding.json asks for what the installed libcxx22 is not. The reason
-# names the libc++ of libnode's load commands, though a search by symbol would name the other
+# spec: electron/runtime/loader/EHNodeFacts.c -- the same libnode under a prefix of our own, whose embedding.json asks for what the installed libcxx22 is not. The reason
+#       names the libc++ of libnode's load commands, though a search by symbol would name the other
 prefix asks; rm "$P/lib/libnode.137.dylib"
 ln "$N/node24/lib/libnode.137.dylib" "$P/lib/" 2>/dev/null || cp "$N/node24/lib/libnode.137.dylib" "$P/lib/"
 core core-asks.dylib /usr/local/mavergreen/libcxx22/lib "$P/lib"
@@ -258,7 +248,7 @@ edit '99.0.0-mavericks.1' "$min"
 edit '"product": "libcxx22"' '"product": "libcxx23"'
 checked another-product "$P" refused "$installed is libcxx22, not libcxx23" "$D/core-asks.dylib"
 
-# two cores in C, which name no C++ library in their load commands, the first with libnode and the second without
+# spec: electron/runtime/loader/EHNodeFacts.c -- two cores in C, which name no C++ library in their load commands, the first with libnode and the second without
 printf '%s\n' '#include "EHNodeFacts.h"' 'int node_facts_core(const char *prefix, char *why, size_t size) {' \
   '    EHNodeFacts facts;' '    return EHNodeFactsRead(prefix, &facts, why, size) || EHNodeImagesCheck(&facts, why, size);' '}' > "$D/c.c"
 # shellcheck disable=SC2086

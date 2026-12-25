@@ -26,7 +26,7 @@ env="$(sh "$SHIPYARD_SCRIPTS/cc-env.sh" --sh --arch x86_64 "$PWD/components/clan
 eval "$env"
 CL="$(dirname "$CC")"
 
-# A prefix of our own, because the snapshot belongs in it
+# spec: electron/runtime/loader/EHNodeFacts.c -- the snapshot must be inside the prefix, so this is one of our own
 P="$D/prefix"
 mkdir -p "$P/lib/node" "$P/share/node"
 ln "$N/node24/lib/libnode.137.dylib" "$P/lib/" 2>/dev/null || cp "$N/node24/lib/libnode.137.dylib" "$P/lib/"
@@ -77,10 +77,10 @@ fi
 
 mkdir "$D/other-node"
 ln "$P/lib/libnode.137.dylib" "$D/other-node/" 2>/dev/null || cp "$P/lib/libnode.137.dylib" "$D/other-node/"
-# As node24's postinstall makes it, with the pinned release's own node
-( cd "$D" && DYLD_LIBRARY_PATH="$P/lib" "$N/node24/bin/node" --snapshot-blob "$P/lib/node/startup.blob" \
-    --build-snapshot node:generate_default_snapshot ) > /dev/null
-# An ordinary node of the same release, for what must happen without the runtime's rules
+# platform: node24's pkg has no snapshot: its postinstall makes it, with this command
+DYLD_LIBRARY_PATH="$P/lib" "$N/node24/bin/node" --snapshot-blob "$P/lib/node/startup.blob" \
+  --build-snapshot node:generate_default_snapshot > /dev/null
+# spec: electron/tests/runasnode/run.py -- an ordinary node of the same release, for what must happen without the rules
 printf '#!/bin/sh\nDYLD_LIBRARY_PATH="%s" exec "%s" "$@"\n' "$P/lib" "$N/node24/bin/node" > "$D/node"
 chmod +x "$D/node"
 "$PY" "$T/run.py" "$D" "$D/node" "$@"
