@@ -38,7 +38,6 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     id<EHEngine> _engine;            // makes every window's page
     NSMutableDictionary *_windows;   // windowId -> EHWindow
     NSMutableArray *_pendingURLs;    // URLs that arrived before Node was ready
-    NSMutableDictionary *_cookieSnapshot;
     NSMutableDictionary *_powerBlockers;     // blockerId -> IOPMAssertionID
     NSInteger _nextBlockerId;
     NSMutableDictionary *_trays;             // trayId -> NSStatusItem
@@ -72,7 +71,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [_cookieSnapshot release];
+    [[self dataStore] setCookieObserver:nil];
     [_powerBlockers release];
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release];
@@ -221,6 +220,37 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     if ([method isEqualToString:@"window.print"]) {
         if (!page) { reply([NSNull null], nil); return YES; }
         [page printShowingPanel:![payload[@"silent"] boolValue] completion:^(BOOL printed) { reply([NSNull null], nil); }];
+        return YES;
+    }
+    if ([method isEqualToString:@"session.clearCache"]) {
+        [[self dataStore] clearCacheWithCompletion:^{ reply([NSNull null], nil); }];
+        return YES;
+    }
+    if ([method isEqualToString:@"session.getCacheSize"]) {
+        [[self dataStore] cacheSizeWithCompletion:^(unsigned long long bytes) { reply(@(bytes), nil); }];
+        return YES;
+    }
+    if ([method isEqualToString:@"session.clearAuthCache"]) {
+        [[self dataStore] clearCredentialsWithCompletion:^{ reply([NSNull null], nil); }];
+        return YES;
+    }
+    if ([method isEqualToString:@"session.clearStorageData"]) {
+        NSArray *types = payload[@"storages"];
+        [[self dataStore] clearData:[types isKindOfClass:[NSArray class]] ? types : nil origin:payload[@"origin"]
+                         completion:^{ reply([NSNull null], nil); }];
+        return YES;
+    }
+    if ([method isEqualToString:@"cookies.get"]) {
+        [[self dataStore] cookiesMatching:payload completion:^(NSArray *cookies) { reply(cookies, nil); }];
+        return YES;
+    }
+    if ([method isEqualToString:@"cookies.set"]) {
+        [[self dataStore] setCookie:payload completion:^(NSString *failure) { reply(@(failure == nil), nil); }];
+        return YES;
+    }
+    if ([method isEqualToString:@"cookies.remove"]) {
+        [[self dataStore] removeCookieNamed:payload[@"name"] url:payload[@"url"]
+                                 completion:^{ reply([NSNull null], nil); }];
         return YES;
     }
     // Pausing keeps the bytes already fetched so the transfer can pick up where
@@ -1504,55 +1534,6 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     }
 
     // --- session ---
-    if ([method isEqualToString:@"session.clearCache"]) {
-        [[NSURLCache sharedURLCache] removeAllCachedResponses];
-        return [NSNull null];
-    }
-    if ([method isEqualToString:@"session.getCacheSize"]) {
-        return @([[NSURLCache sharedURLCache] currentDiskUsage]);
-    }
-    if ([method isEqualToString:@"session.clearAuthCache"]) {
-        NSURLCredentialStorage *storage = [NSURLCredentialStorage sharedCredentialStorage];
-        NSDictionary *all = [storage allCredentials];
-        for (NSURLProtectionSpace *space in all) {
-            NSDictionary *credentials = all[space];
-            for (NSString *user in credentials)
-                [storage removeCredential:credentials[user] forProtectionSpace:space];
-        }
-        return [NSNull null];
-    }
-    if ([method isEqualToString:@"session.clearStorageData"]) {
-        NSArray *types = payload[@"storages"];
-        BOOL all = ![types isKindOfClass:[NSArray class]] || [types count] == 0;
-        // An origin narrows this to one site. Without one it clears everything,
-        // which is what the app asked for.
-        NSString *origin = payload[@"origin"];
-        NSString *originHost = [origin length] ? [[NSURL URLWithString:origin] host] : nil;
-        if (all || [types containsObject:@"cookies"]) {
-            NSHTTPCookieStorage *cookies = [NSHTTPCookieStorage sharedHTTPCookieStorage];
-            for (NSHTTPCookie *cookie in [[cookies cookies] copy]) {
-                if ([originHost length]) {
-                    NSString *domain = [[cookie domain] hasPrefix:@"."]
-                        ? [[cookie domain] substringFromIndex:1] : [cookie domain];
-                    if (![originHost isEqualToString:domain] &&
-                        ![originHost hasSuffix:[@"." stringByAppendingString:domain]]) continue;
-                }
-                [cookies deleteCookie:cookie];
-            }
-        }
-        if (all || [types containsObject:@"cachestorage"] || [types containsObject:@"filesystem"])
-            [[NSURLCache sharedURLCache] removeAllCachedResponses];
-        if (all || [types containsObject:@"localstorage"]) {
-            // WebKit1 keeps local storage as files under the app's Caches folder.
-            NSString *root = [NSSearchPathForDirectoriesInDomains(
-                NSCachesDirectory, NSUserDomainMask, YES) firstObject];
-            NSString *identifier = [[NSBundle mainBundle] bundleIdentifier] ?: @"";
-            NSString *storage = [[root stringByAppendingPathComponent:identifier]
-                stringByAppendingPathComponent:@"LocalStorage"];
-            [[NSFileManager defaultManager] removeItemAtPath:storage error:NULL];
-        }
-        return [NSNull null];
-    }
     if ([method isEqualToString:@"session.resolveProxy"]) {
         NSDictionary *settings = (NSDictionary *)CFBridgingRelease(CFNetworkCopySystemProxySettings());
         NSURL *url = [NSURL URLWithString:payload[@"url"] ?: @""];
@@ -1569,46 +1550,6 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return @"DIRECT";
     }
 
-    // --- cookies ---
-    // Backed by the shared cookie storage the WebViews already use, so what the
-    // app reads here is what the pages actually got.
-    if ([method isEqualToString:@"cookies.get"]) {
-        NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
-        NSArray *cookies = payload[@"url"] && [payload[@"url"] length]
-            ? [storage cookiesForURL:[NSURL URLWithString:payload[@"url"]]]
-            : [storage cookies];
-        NSMutableArray *out = [NSMutableArray array];
-        for (NSHTTPCookie *cookie in cookies) {
-            if (payload[@"name"] && ![[cookie name] isEqualToString:payload[@"name"]]) continue;
-            if (payload[@"domain"] && [[cookie domain] rangeOfString:payload[@"domain"]].location == NSNotFound)
-                continue;
-            [out addObject:[self describeCookie:cookie]];
-        }
-        return out;
-    }
-    if ([method isEqualToString:@"cookies.set"]) {
-        NSURL *url = [NSURL URLWithString:payload[@"url"] ?: @""];
-        NSMutableDictionary *properties = [NSMutableDictionary dictionary];
-        properties[NSHTTPCookieName] = payload[@"name"] ?: @"";
-        properties[NSHTTPCookieValue] = payload[@"value"] ?: @"";
-        properties[NSHTTPCookiePath] = payload[@"path"] ?: @"/";
-        properties[NSHTTPCookieDomain] = payload[@"domain"] ?: [url host] ?: @"";
-        if ([payload[@"secure"] boolValue]) properties[NSHTTPCookieSecure] = @"TRUE";
-        if (payload[@"expirationDate"])
-            properties[NSHTTPCookieExpires] =
-                [NSDate dateWithTimeIntervalSince1970:[payload[@"expirationDate"] doubleValue]];
-        NSHTTPCookie *cookie = [NSHTTPCookie cookieWithProperties:properties];
-        if (cookie) [[NSHTTPCookieStorage sharedHTTPCookieStorage] setCookie:cookie];
-        return @(cookie != nil);
-    }
-    if ([method isEqualToString:@"cookies.remove"]) {
-        NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
-        NSURL *url = [NSURL URLWithString:payload[@"url"] ?: @""];
-        for (NSHTTPCookie *cookie in [storage cookiesForURL:url]) {
-            if ([[cookie name] isEqualToString:payload[@"name"]]) [storage deleteCookie:cookie];
-        }
-        return [NSNull null];
-    }
     if ([method isEqualToString:@"cookies.flushStore"]) {
         // Shared storage persists on its own; nothing to force.
         return [NSNull null];
@@ -2340,66 +2281,11 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     [_downloads removeObjectForKey:key];
 }
 
-- (NSDictionary *)describeCookie:(NSHTTPCookie *)cookie {
-    NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithDictionary:@{
-        @"name": [cookie name] ?: @"", @"value": [cookie value] ?: @"",
-        @"domain": [cookie domain] ?: @"", @"path": [cookie path] ?: @"/",
-        @"secure": @([cookie isSecure]), @"httpOnly": @([cookie isHTTPOnly]),
-        @"session": @([cookie isSessionOnly])}];
-    if ([cookie expiresDate])
-        entry[@"expirationDate"] = @([[cookie expiresDate] timeIntervalSince1970]);
-    return entry;
-}
-
-// Apps wait on cookie changes to detect sign-in, so the shared storage's change
-// notification is translated into per-cookie events. The notification says only
-// that something changed, so the set is diffed to find what.
 - (void)startCookieMonitor {
-    _cookieSnapshot = [[NSMutableDictionary alloc] init];
-    [self snapshotCookies:nil];
-    [[NSNotificationCenter defaultCenter]
-        addObserver:self selector:@selector(cookiesChanged:)
-               name:NSHTTPCookieManagerCookiesChangedNotification
-             object:[NSHTTPCookieStorage sharedHTTPCookieStorage]];
-}
-
-- (NSString *)keyForCookie:(NSHTTPCookie *)cookie {
-    return [NSString stringWithFormat:@"%@\t%@\t%@",
-            [cookie name] ?: @"", [cookie domain] ?: @"", [cookie path] ?: @"/"];
-}
-
-- (void)snapshotCookies:(NSMutableDictionary *)into {
-    NSMutableDictionary *target = into ?: _cookieSnapshot;
-    for (NSHTTPCookie *cookie in [[NSHTTPCookieStorage sharedHTTPCookieStorage] cookies])
-        target[[self keyForCookie:cookie]] = [cookie value] ?: @"";
-}
-
-- (void)cookiesChanged:(NSNotification *)notification {
-    NSMutableDictionary *current = [NSMutableDictionary dictionary];
-    NSMutableDictionary *cookiesByKey = [NSMutableDictionary dictionary];
-    for (NSHTTPCookie *cookie in [[NSHTTPCookieStorage sharedHTTPCookieStorage] cookies]) {
-        NSString *key = [self keyForCookie:cookie];
-        current[key] = [cookie value] ?: @"";
-        cookiesByKey[key] = cookie;
-    }
-    for (NSString *key in current) {
-        NSString *previous = _cookieSnapshot[key];
-        if (previous && [previous isEqualToString:current[key]]) continue;
-        [_mainProcess emit:@"cookies.changed" payload:@{
-            @"cookie": [self describeCookie:cookiesByKey[key]],
-            @"cause": previous ? @"overwrite" : @"explicit",
-            @"removed": @NO}];
-    }
-    for (NSString *key in _cookieSnapshot) {
-        if (current[key]) continue;
-        NSArray *parts = [key componentsSeparatedByString:@"\t"];
-        [_mainProcess emit:@"cookies.changed" payload:@{
-            @"cookie": @{@"name": parts[0], @"domain": [parts count] > 1 ? parts[1] : @"",
-                         @"path": [parts count] > 2 ? parts[2] : @"/", @"value": @""},
-            @"cause": @"explicit", @"removed": @YES}];
-    }
-    [_cookieSnapshot release];
-    _cookieSnapshot = [current mutableCopy];
+    __block EHApp *app = self;   // which clears this before it goes
+    [[self dataStore] setCookieObserver:^(NSDictionary *change) {
+        [app->_mainProcess emit:@"cookies.changed" payload:change];
+    }];
 }
 
 - (NSString *)standardPathFor:(NSString *)name {

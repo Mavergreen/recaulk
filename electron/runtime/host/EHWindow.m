@@ -188,6 +188,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
     [configuration setViewId:windowId];
     [configuration setFrame:NSMakeRect(0, 0, width, height)];
+    [configuration setDataStore:[engine dataStoreForPartition:nil]];
     [configuration setWebPreferences:options[@"webPreferences"]];
     [configuration setReportsDragRegions:_hidesTitleBar];
     [configuration setDelegate:self];

@@ -122,13 +122,20 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 - (BOOL)registerScheme:(NSString *)scheme privileges:(NSSet *)privileges;            // Electron's names; NO if it can't be honoured
 - (void)unregisterScheme:(NSString *)scheme;
 - (BOOL)handlesScheme:(NSString *)scheme;
+// filter: "url", which an empty one leaves out, "name" and "domain", part of one; strings, all optional. A cookie: "name",
+// "value", "domain" and "path", strings; "secure", "httpOnly" and "session", NSNumbers; "expirationDate", in seconds, if it
+// has one.
 - (void)cookiesMatching:(NSDictionary *)filter completion:(void (^)(NSArray *cookies))completion;
+// details: as a cookie has them, and "url", whose host is the domain if none is given
 - (void)setCookie:(NSDictionary *)details completion:(void (^)(NSString *error))completion;
 - (void)removeCookieNamed:(NSString *)name url:(NSString *)url completion:(void (^)(void))completion;
+// change: "cookie"; "cause", "explicit" or "overwrite"; "removed", an NSNumber, and then the cookie has no value. nil: stop.
 - (void)setCookieObserver:(void (^)(NSDictionary *change))observer;
 - (void)clearCacheWithCompletion:(void (^)(void))completion;
 - (void)cacheSizeWithCompletion:(void (^)(unsigned long long bytes))completion;
 - (void)clearCredentialsWithCompletion:(void (^)(void))completion;
+// types: Electron's names; nil or empty: all. nil or empty origin: every one. WebKit1 clears "cookies", its one cache for
+// "cachestorage" or "filesystem", and "localstorage"; it narrows only the cookies to the origin.
 - (void)clearData:(NSArray *)types origin:(NSString *)origin completion:(void (^)(void))completion;
 - (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request;                   // the app started it
 - (id<EHEngineDownload>)resumeDownload:(NSData *)resumeData path:(NSString *)path;

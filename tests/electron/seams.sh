@@ -47,10 +47,14 @@ scan() {
   rule "$1" 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*'
   # The rest of the host knows its engine only as an id<EHEngine>; EHApp.m makes it.
   rule "$1" 'the WebKit1 engine' 'EHWebKit1|EHBridge' 'EHWebKit1*' 'EHApp.m'
-  # Until Task 8 moves the engine out of them, EHApp.m and EHWindow.* name WebKit1 too.
   rule "$1" 'WebKit1' \
     'WebView|WebFrame|WebScriptObject|WebPreferences|WebDataSource|WebBackForwardList|WebHistoryItem|WebKitLegacy[.]h|WebKit/' \
-    'WebKitLegacy.h' 'EHWebKit1*' 'EHProtocol.m' 'EHWebKitVersion.m' 'EHApp.m' 'EHWindow.*'
+    'WebKitLegacy.h' 'EHWebKit1*' 'EHProtocol.m' 'EHWebKitVersion.m'
+  # The rest of the host knows a download only as an id<EHEngineDownload>, and schemes, cookies and credentials only by a
+  # data store.
+  rule "$1" 'a WebKit1 download' 'NSURLDownload' 'EHWebKit1Download.*'
+  rule "$1" 'the scheme handler' 'EHProtocol' 'EHProtocol.*' 'EHWebKit1*'
+  rule "$1" 'the session' 'NSHTTPCookie|NSURLCredentialStorage' 'EHWebKit1DataStore.m'
 }
 
 found="$(scan "$H")"
@@ -58,12 +62,11 @@ found="$(scan "$H")"
 
 # spec: the rules above -- each sees a planted use, and none sees a comment
 mkdir "$D/host"
-cp "$H"/*.* "$D/host/"
 planted() {   # planted FILE WHAT TEXT: TEXT, added to FILE (or alone in it, if the host has none), is found as WHAT
+  [ ! -f "$H/$1" ] || cp "$H/$1" "$D/host/$1"
   printf '%s\n' "$3" >> "$D/host/$1"
   scan "$D/host" | grep -qF "$1 may not name $2" || bad "a use planted in $1 is not found: $3"
   rm "$D/host/$1"
-  [ ! -f "$H/$1" ] || cp "$H/$1" "$D/host/$1"
 }
 planted main.m 'the fd 3 channel' 'static EHChannel *planted;'
 planted EHWindow.m 'the fd 3 channel' '/* a comment */ @class EHChannel;'
@@ -77,6 +80,13 @@ planted main.m 'WebKit1' '#import "WebKitLegacy.h"'
 planted main.m 'WebKit1' '#import <WebKit/WebKit.h>'
 planted main.m 'WebKit1' 'static NSString *const url = @"http://x"; static WebView *planted;'
 planted EHProtocol.h 'WebKit1' '@class WebFrame;'
+planted EHApp.m 'WebKit1' 'static WebView *planted;'
+planted EHWindow.h 'WebKit1' '#import "WebKitLegacy.h"'
+planted EHApp.h 'a WebKit1 download' '@interface Planted : NSObject <NSURLDownloadDelegate>'
+planted EHWebKit1DataStore.m 'a WebKit1 download' 'static NSURLDownload *planted;'
+planted EHApp.m 'the scheme handler' '#import "EHProtocol.h"'
+planted EHApp.m 'the session' '[NSHTTPCookieStorage sharedHTTPCookieStorage];'
+cp "$H/main.m" "$D/host/main.m"
 scan "$D/host" > "$D/before"
 printf '%s\n' '// EHChannel, a WebView' '/* EHIPCPayload+Wire.h' '   WebFrame */' '@class WKWebView;' >> "$D/host/main.m"
 scan "$D/host" | cmp -s "$D/before" - || bad "a comment, or WKWebView, counts as a use"

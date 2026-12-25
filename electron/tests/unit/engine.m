@@ -1253,7 +1253,7 @@ static void download_without_delegate(void) {
     CHECK([[[NSFileManager defaultManager] contentsOfDirectoryAtPath:downloads error:NULL] count] == 0);
 }
 
-// Content the view cannot show: the engine starts the download, names the view, and goes on after the view has closed.
+// Content the view cannot show: the engine starts the download, and names the view.
 static void response_download(void) {
     Fetcher *fetcher = fetcherTo(@"response.bin");
     Owner *owner = [[Owner new] autorelease];
@@ -1263,10 +1263,29 @@ static void response_download(void) {
     host->forResponse = EHPolicyDownload;
     id<EHEngineView> view = viewFor(host, 1, nil);
     [view loadURL:served(@"whole.bin")];
-    fetcher->onDecide = [^(id<EHEngineDownload> download) { [view close]; } copy];
     CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%@ %@", host->events, fetcher->events);
-    CHECK([view closed] && owner->started == 1 && owner->from == view, @"%d", owner->started);
+    CHECK(owner->started == 1 && owner->from == view, @"%d", owner->started);
     CHECK([[owner->download url] isEqual:served(@"whole.bin")], @"%@", [owner->download url]);
+    CHECK([fileAt(fetcher->path) isEqual:wholeFile()], @"%@", fetcher->events);
+    [gEngine setDelegate:nil];
+}
+
+static void download_survives_close(void) {
+    Fetcher *fetcher = fetcherTo(@"survives.bin");
+    Owner *owner = [[Owner new] autorelease];
+    owner->fetcher = fetcher;
+    [gEngine setDelegate:owner];
+    Host *host = [[Host new] autorelease];
+    host->forResponse = EHPolicyDownload;
+    @autoreleasepool {
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        fetcher->onDecide = [^(id<EHEngineDownload> download) { [owner->from close]; } copy];
+        [view loadURL:served(@"whole.bin")];
+        CHECK(turn(10, ^BOOL { return [fetcher->events containsObject:@"decide"]; }), @"%@ %@", host->events, fetcher->events);
+        CHECK([view closed]);
+        [owner->from release]; owner->from = nil;
+    }
+    CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
     CHECK([fileAt(fetcher->path) isEqual:wholeFile()], @"%@", fetcher->events);
     [gEngine setDelegate:nil];
 }
@@ -1286,6 +1305,148 @@ static void webkit_download(void) {
     CHECK([[fetcher->events firstObject] isEqual:@"begin"] && [fileAt(fetcher->path) isEqual:wholeFile()], @"%@", fetcher->events);
     [view close];
     [gEngine setDelegate:nil];
+}
+
+#pragma mark - Cache and cookies
+
+static void cache(void) {   // main's, which is nobody else's
+    NSURLRequest *request = requestFor(kBase);
+    NSURLResponse *response = [[[NSURLResponse alloc] initWithURL:[request URL] MIMEType:@"text/plain"
+        expectedContentLength:1 textEncodingName:nil] autorelease];
+    [[NSURLCache sharedURLCache] setMemoryCapacity:1 << 20];
+    [[NSURLCache sharedURLCache] storeCachedResponse:[[[NSCachedURLResponse alloc] initWithResponse:response
+        data:[NSData dataWithBytes:"x" length:1]] autorelease] forRequest:request];
+    CHECK([[NSURLCache sharedURLCache] cachedResponseForRequest:request] != nil);
+    __block int times = 0;
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    [store cacheSizeWithCompletion:^(unsigned long long bytes) {
+        times++;
+        CHECK(bytes == [[NSURLCache sharedURLCache] currentDiskUsage], @"%llu", bytes);
+    }];
+    CHECK(turn(5, ^BOOL { return times > 0; }) && times == 1);
+    [store clearCacheWithCompletion:^{ times++; }];
+    CHECK(turn(5, ^BOOL { return times > 1; }) && times == 2);
+    CHECK([[NSURLCache sharedURLCache] cachedResponseForRequest:request] == nil);
+    [[NSURLCache sharedURLCache] setMemoryCapacity:0];
+}
+
+static NSArray *cookiesFor(NSDictionary *filter) {
+    __block NSArray *found = nil;
+    [[gEngine dataStoreForPartition:nil] cookiesMatching:filter completion:^(NSArray *cookies) { found = [cookies retain]; }];
+    CHECK(turn(5, ^BOOL { return found != nil; }));
+    return [found autorelease];
+}
+
+// Set, get by URL, name and domain, change, remove; and what the observer hears of each
+static void useCookies(void) {
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    NSMutableArray *changes = [NSMutableArray array];
+    __block int answered = 0;
+    __block NSString *failure = nil;
+    void (^set)(NSDictionary *) = ^(NSDictionary *details) {
+        int before = answered;
+        [store setCookie:details completion:^(NSString *error) { answered++; failure = [[error copy] autorelease]; }];
+        CHECK(turn(5, ^BOOL { return answered > before; }) && answered == before + 1);
+    };
+    // the one change that the observer is told of, once, since the last call
+    NSDictionary *(^change)(void) = ^NSDictionary * {
+        turn(5, ^BOOL { return [changes count] > 0; });
+        turn(0.2, nil);
+        CHECK([changes count] == 1, @"%@", changes);
+        NSDictionary *one = [[[changes firstObject] retain] autorelease];
+        [changes removeAllObjects];
+        return one;
+    };
+    [store setCookieObserver:^(NSDictionary *one) { [changes addObject:one]; }];
+    [store setCookieObserver:^(NSDictionary *one) { [changes addObject:one]; }];   // instead of the first, not as well
+    set(@{@"url": @"http://unit.invalid/", @"name": @"one", @"value": @"1"});
+    CHECK(!failure, @"%@", failure);
+    NSDictionary *told = change();
+    CHECK([told[@"cause"] isEqual:@"explicit"] && [told[@"removed"] isEqual:@NO] && [told[@"cookie"][@"value"] isEqual:@"1"],
+          @"%@", told);
+    set(@{@"url": @"http://unit.invalid/", @"name": @"one", @"value": @"2"});
+    told = change();
+    CHECK([told[@"cause"] isEqual:@"overwrite"] && [told[@"cookie"][@"value"] isEqual:@"2"], @"%@", told);
+    set(@{@"url": @"http://unit.invalid/", @"name": @"two", @"value": @"3", @"expirationDate": @4102444800});
+    change();
+    set(@{@"value": @"it names no site"});
+    CHECK(failure != nil && [changes count] == 0, @"%@", changes);
+
+    CHECK([cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 2, @"%@", cookiesFor(@{@"url": @"http://unit.invalid/"}));
+    CHECK([cookiesFor(@{@"url": @"http://other.invalid/"}) count] == 0);
+    CHECK([cookiesFor(@{@"domain": @"unit.inv"}) count] == 2);
+    NSArray *two = cookiesFor(@{@"url": @"http://unit.invalid/", @"name": @"two"});
+    CHECK([two count] == 1 && [two[0][@"domain"] isEqual:@"unit.invalid"] && [two[0][@"path"] isEqual:@"/"]
+          && [two[0][@"session"] isEqual:@NO] && [two[0][@"expirationDate"] isEqual:@4102444800], @"%@", two);
+
+    __block int removed = 0;
+    [store removeCookieNamed:@"one" url:@"http://unit.invalid/" completion:^{ removed++; }];
+    CHECK(turn(5, ^BOOL { return removed > 0; }) && removed == 1);
+    told = change();
+    CHECK([told[@"removed"] isEqual:@YES] && [told[@"cookie"][@"name"] isEqual:@"one"], @"%@", told);
+    CHECK([cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 1);
+    __block int cleared = 0;
+    [store clearData:@[@"cookies"] origin:@"http://other.invalid" completion:^{ cleared++; }];
+    CHECK(turn(5, ^BOOL { return cleared == 1; }) && [cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 1);
+    [store clearData:@[@"cookies"] origin:@"http://unit.invalid" completion:^{ cleared++; }];
+    CHECK(turn(5, ^BOOL { return cleared == 2; }) && [cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 0);
+    change();
+    [store setCookieObserver:^(NSDictionary *one) { [changes addObject:one]; [store setCookieObserver:nil]; }];
+    set(@{@"url": @"http://unit.invalid/", @"name": @"last", @"value": @"1"});
+    change();
+    [store removeCookieNamed:@"last" url:@"http://unit.invalid/" completion:^{}];
+    set(@{@"url": @"http://unit.invalid/", @"name": @"unheard", @"value": @"1"});
+    [store removeCookieNamed:@"unheard" url:@"http://unit.invalid/" completion:^{ removed++; }];
+    turn(0.3, nil);
+    CHECK(removed == 2 && [changes count] == 0, @"%@", changes);
+}
+
+// spec: this machine may be someone's desktop -- the session's own cookies are used only in the disposable guest
+static void cookies_round_trip(void) {
+    const char *asked = getenv("RECAULK_ELECTRON_PROBES");
+    if (asked && strcmp(asked, "true") == 0 && access("/usr/local/sbin/guest-macosx-shutdown", X_OK) == 0) useCookies();
+    else printf("  cookies_round_trip: NOTRUN not the guest\n");
+}
+
+// The same everywhere, on cookies that this program keeps to itself. It has only what EHWebKit1DataStore.m calls.
+@interface StandInJar : NSObject { @public NSMutableArray *kept; }
+@end
+@implementation StandInJar
+- (id)init { if ((self = [super init])) kept = [[NSMutableArray alloc] init]; return self; }
+- (void)dealloc { [kept release]; [super dealloc]; }
+- (NSArray *)cookies { return [[kept copy] autorelease]; }
+- (NSArray *)cookiesForURL:(NSURL *)url {
+    return [kept filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSHTTPCookie *cookie, NSDictionary *bindings) {
+        return [[cookie domain] isEqual:[url host]]; }]];
+}
+- (void)changed {
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSHTTPCookieManagerCookiesChangedNotification object:self];
+}
+- (void)setCookie:(NSHTTPCookie *)cookie {
+    for (NSHTTPCookie *old in [self cookies]) if ([[old name] isEqual:[cookie name]]) [kept removeObject:old];
+    [kept addObject:cookie];
+    [self changed];
+}
+- (void)deleteCookie:(NSHTTPCookie *)cookie { [kept removeObject:cookie]; [self changed]; }
+@end
+static StandInJar *gJar;
+@interface NSHTTPCookieStorage (Engine)
++ (id)engine_storage;
+@end
+@implementation NSHTTPCookieStorage (Engine)
++ (id)engine_storage { return gJar; }
+@end
+
+static void stand_in_cookies(void) {
+    gJar = [[StandInJar alloc] init];
+    Method real = class_getClassMethod([NSHTTPCookieStorage class], @selector(sharedHTTPCookieStorage));
+    Method fake = class_getClassMethod([NSHTTPCookieStorage class], @selector(engine_storage));
+    method_exchangeImplementations(real, fake);
+    if ((id)[NSHTTPCookieStorage sharedHTTPCookieStorage] == gJar) @try { useCookies(); } @catch (NSException *e) { CHECK(NO, @"%@", e); }
+    else CHECK(NO, @"the cookie storage was not replaced");
+    method_exchangeImplementations(real, fake);
+    [gJar release];
+    gJar = nil;
 }
 
 #pragma mark - The host, on an engine that answers later
@@ -1312,6 +1473,7 @@ static void webkit_download(void) {
 @end
 @implementation LateEngine
 - (id)createViewWithConfiguration:(EHViewConfiguration *)configuration { return page; }
+- (id)dataStoreForPartition:(NSString *)partition { return nil; }
 @end
 
 // An open panel that is never shown, and gives these files
@@ -1376,7 +1538,9 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(close_inside_headers_received), CASE(scheme_request),
     CASE(download_events), CASE(download_decided_too_late), CASE(download_overwrites_only_if_told),
     CASE(download_nil_path_cancels), CASE(download_cancelled_while_deciding), CASE(download_cancel_then_resume),
-    CASE(download_without_delegate), CASE(response_download), CASE(webkit_download),
+    CASE(download_without_delegate), CASE(response_download), CASE(download_survives_close),
+    CASE(webkit_download),
+    CASE(cache), CASE(cookies_round_trip), CASE(stand_in_cookies),
 };
 
 int main(int argc, char **argv) {
