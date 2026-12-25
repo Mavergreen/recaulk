@@ -793,8 +793,26 @@ macOS 27, does not), and a hand-written header would have to guess that for ever
 exception the caller allocated with the system's own `__cxa_throw`, which fills the header, signing what it
 signs, catches it, and leaves it with no references, without touching the object, which `make_exception_ptr`
 constructs only afterwards. `uncaught_exceptions()` and the exception a handler has caught are as they were,
-inside a handler too. The throw is a real one: where the body runs, each `make_exception_ptr` costs an
-unwind, and a debugger's breakpoint on C++ exceptions, or a crash reporter that hooks `__cxa_throw`, sees it.
+inside a handler too.
+
+The throw is a real one, and where the body runs it costs what the system's own function does not:
+
+- A debugger's breakpoint on C++ exceptions stops on it. A crash reporter or tracer that hooks `__cxa_throw`
+  sees an object that is not constructed yet: one that reads it, for example by calling `what()` on a type
+  derived from `std::exception`, crashes (SIGSEGV, shown with a hook calling `what()` on an object filled
+  with 0xA5).
+- One throw and catch per call: on macOS 27 on an M1, about 11.6 KB of stack (the system's own function uses
+  232 bytes) and about 17 µs (the system's own, 27 ns). A thread with a 16 KB stack, or a fiber or coroutine
+  with a small one, can overflow. Neither figure was measured on macOS 11 to 14, where the body runs.
+- New ways to end the process. `__cxa_throw` allocates the thread's exception globals on first use, and
+  aborts if that fails. If the search phase ever failed to find the body's own handler (unwind information
+  stripped, or an unwinder failure), the throw would go to `std::terminate`, whose default handler calls
+  `what()` on the unconstructed object and crashes with SIGSEGV instead of a clean abort. Neither could be
+  made to happen: the handler's unwind information survives a `-dead_strip` dylib link with
+  `-reexport-lc++abi`.
+- A signal handler that runs on the same thread during the call sees `uncaught_exceptions()` one higher, and
+  `current_exception()` returning the unconstructed object.
+
 `tests/arm64-cxxabi.sh` checks each step on an Apple Silicon Mac, and compares the header with the one the
 running system's own function writes.
 
