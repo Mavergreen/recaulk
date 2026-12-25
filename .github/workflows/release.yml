@@ -64,6 +64,7 @@ jobs:
           LOCAL_RELEASE: ${{ inputs.repackage }}
           GH_TOKEN: ${{ github.token }}
           RETRY_OF: ${{ inputs.retry_of }}
+          ELECTRON_PROBES: ${{ inputs.electron_probes }}
         run: |
           set -eu
           # spec: SKILL.md "A release is a declared state, not an event" -- one decision for push, dispatch
@@ -73,6 +74,11 @@ jobs:
           cat "$RUNNER_TEMP/decision"
           get() { sed -n "s/^$1=//p" "$RUNNER_TEMP/decision"; }
           ver="$(get version)"; pub="$(get publish)"; mode="$(get mode)"
+          # spec: electron/tests/probes/guest-run.sh -- the probes change the guest on-mavericks tests in, so a run
+          #       that publishes never carries them
+          if [ "$pub" = yes ] && [ "${ELECTRON_PROBES:-}" = true ]; then
+            echo "::error::electron_probes cannot run in a run that publishes: dispatch it from a branch other than main, or without electron_probes"; exit 1
+          fi
           sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product recaulk --version "$ver" --sha "$GITHUB_SHA" \
             --mode "$mode" --publishing "$pub"
           { echo "ver=$ver"; echo "publish=$pub"; echo "mode=$mode"; } >> "$GITHUB_OUTPUT"
@@ -419,8 +425,8 @@ jobs:
             [ "$got" = "$RECAULK_VERSION" ] || { echo "the installed Recaulk is $got, not this run's $RECAULK_VERSION"; exit 1; }
             # platform: 10.9's ssh PATH lacks /usr/local/bin; the helper runs its command as this user inside Aqua (sudo -E)
             RECAULK_BUILD="$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh
-            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
             sh build/launch-updater.sh
+            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
 
   # spec: tests/guest/run-macos-tier.sh -- the macOS-only tests that need only family packages run on a pristine 10.9.5
   #       guest, at full depth and honestly, against the toolchain Recaulk pins (build/guest-toolchain.sh), which the

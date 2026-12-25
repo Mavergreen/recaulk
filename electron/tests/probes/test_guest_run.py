@@ -63,7 +63,8 @@ class GuestRunTest(unittest.TestCase):
         self.env = dict(os.environ, LOG=self.log, STATE=os.path.join(self.dir, "pf-state"),
                         PATH=bin + os.pathsep + os.environ["PATH"], TMPDIR=os.path.join(self.dir, "tmp"),
                         GUEST_AQUA=os.path.join(bin, "guest-macosx-aqua"), GUEST_MARKER=self.marker,
-                        MIP_DIR=os.path.join(self.dir, "mip"), PYTHON=sys.executable)
+                        MIP_DIR=os.path.join(self.dir, "mip"), PYTHON=sys.executable,
+                        RECAULK_ELECTRON_PROBES="true")
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -100,6 +101,10 @@ class GuestRunTest(unittest.TestCase):
         self.assertLess(install, run)
         load = self.index(log, "pfctl -f " + os.path.join(self.probes, "guest.pf"))
         self.assertLess(load, self.index(log, "pfctl -E"))
+        # states made before the filter loaded would outlive it
+        flush = self.index(log, "pfctl -F states")
+        self.assertLess(load, flush)
+        self.assertLess(flush, run)
         self.assertLess(self.index(log, "pfctl -E"), run)
         self.assertLess(self.index(log, "security default-keychain -s "), run)
         restored = self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain")
@@ -141,6 +146,12 @@ class GuestRunTest(unittest.TestCase):
         out, log, lanes = self.run_guest("inputs", GUEST_MARKER=os.path.join(self.dir, "absent"))
         self.assertEqual((log, lanes), ([], []))
         self.assertIn("not a disposable", out)
+
+    def test_changes_nothing_unless_a_probes_run_asked(self):
+        for asked in ("", "false"):
+            out, log, lanes = self.run_guest("inputs", RECAULK_ELECTRON_PROBES=asked)
+            self.assertEqual((log, lanes), ([], []))
+            self.assertIn("RECAULK_ELECTRON_PROBES is not true", out)
 
 
 if __name__ == "__main__":

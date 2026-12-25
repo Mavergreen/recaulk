@@ -13,7 +13,8 @@
 #          passed its deadline, nor starts unless its deadline fits in the budget; each is reported incomplete.
 #          Both always exit 0: the verdict is verify.py's, on the job's log. GUEST_AQUA, GUEST_MARKER, PYTHON and
 #          BASELINE_NODE replace the guest's paths, BASELINE_WATCHDOG the seconds each run may take (900) and
-#          BASELINE_BUDGET the seconds all of them may take (4500).
+#          BASELINE_BUDGET the seconds all of them may take (4500). Without RECAULK_ELECTRON_PROBES=true in the
+#          environment, which release.yml sets for a probes dispatch, neither changes anything.
 set -u
 say() { echo "electron guest-baseline: $*"; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -33,6 +34,8 @@ WATCHDOG="${BASELINE_WATCHDOG:-900}"
 BUDGET="${BASELINE_BUDGET:-4500}"
 # spec: electron/tests/probes/test_guest_baseline.py -- only a mavericks-vm guest has the marker, and nothing below is safe on a machine someone keeps
 [ -x "$MARKER" ] || { say "no $MARKER: not a disposable mavericks-vm guest, so nothing was changed"; exit 0; }
+# spec: electron/tests/probes/test_guest_baseline.py -- the second key: the marker alone would let any guest run this
+[ "${RECAULK_ELECTRON_PROBES:-}" = true ] || { say "RECAULK_ELECTRON_PROBES is not true: no probes run asked for this, so nothing was changed"; exit 0; }
 : "${HOME:?}"
 if [ "$phase" = prepare ]; then
   refuse() { echo "$1" > "$state"; say "$1"; exit 0; }

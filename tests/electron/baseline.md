@@ -185,6 +185,22 @@ The check loads a `.invalid` host and waits 8 s for `did-fail-load` (`electron/u
 
 None: no check differed between the five runs (run 51700863141).
 
+#### Addendum: a crash in run 4 (51723460031)
+
+In [release.yml run 51723460031](https://github.com/Mavergreen/recaulk/actions/runs/51723460031), on `electron-stage0` at `96a9685`, baseline run 1 crashed. The job log's `guest-baseline: run` lines read:
+
+```text
+electron guest-baseline: run 1: status 139 after 90 s; check-suite: missing report banner
+electron guest-baseline: run 2: status 0 after 120 s; 240/241 checks passed
+electron guest-baseline: run 3: status 0 after 119 s; 240/241 checks passed
+electron guest-baseline: run 4: status 0 after 120 s; 240/241 checks passed
+electron guest-baseline: run 5: status 0 after 120 s; 240/241 checks passed
+```
+
+Status 139 is SIGSEGV. The last check run 1's stderr named was `downloads: a paused download reports itself paused and then resumes to completion`. No crash report was captured. Runs 2 to 5 each failed only the known-failing check above. The cause is UNVERIFIED.
+
+The maintainer's decision (2026-12-25): the baseline of record remains run 3 (51700863141), and the crash is a flaky entry to reproduce in stage 1.
+
 ### A label that says more than the check showed
 
 `17-net-dialog-misc` / `a host resolves through real DNS` passed in all five runs while the filter blocked everything but SSH and loopback. It resolves `localhost`, and each run logged:

@@ -12,8 +12,8 @@
 #          the user's temporary directory (PROBE_USER_TEMP replaces that one) are removed; the line's "cleaned"
 #          and "left" say whether anything stayed. Modes storage-named and storage-identified are run and cleaned
 #          up after the same way,
-#          PYTHON the interpreter for server.py (default: /usr/bin/python), PROBE_WATCHDOG the seconds after
-#          which a probe is killed (default: 45; wkprobe bounds itself at 40).
+#          PYTHON the interpreter for server.py (default: /usr/bin/python), PROBE_WATCHDOG the whole
+#          seconds after which a probe is killed (default: 45; wkprobe bounds itself at 40).
 set -eu
 [ $# -gt 0 ] || { echo "usage: run-probes.sh MODE..." >&2; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -128,7 +128,7 @@ clean_storage() {
   # spec: electron/tests/probes/test_run_probes.py -- the jars under ~/Library/Cookies, one of them shared by every unsandboxed app, are read and never removed
   n=0
   while :; do
-    probe_dirs | while read -r dir; do rm -rf "${dir:?}"; done
+    probe_dirs | while read -r dir; do rm -rf "${dir:?}" || :; done
     stayed="$(probe_dirs | while read -r dir; do [ ! -e "$dir" ] || printf '%s\n' "$dir"; done)"
     held="$(for jar in "$HOME"/Library/Cookies/*.binarycookies; do
       ! grep -q recaulk_probe "$jar" 2>/dev/null || printf '%s\n' "$jar"

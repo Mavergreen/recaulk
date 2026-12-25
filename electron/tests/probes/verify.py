@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# platform: host-agnostic -- python3, off the guest
+# platform: host-agnostic -- python3, off the guest; guest-run.sh also imports it in the guest, for the mode list,
+#           so it stays importable by python 2.7
 # spec: tests/electron/probes-verify.sh -- turns a run's ELECTRON-PROBE lines into verdicts, failing closed:
 #       a mode or check that did not report, or a negative whose positive control did not hold, never passes
 """usage: verify.py LOG [--rules RULES | --unfinished]

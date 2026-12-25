@@ -53,11 +53,13 @@ mkdir "$tmp/stubs" "$tmp/repo"
 printf '#!/bin/sh\n[ "$*" = "--product recaulk --repo Mavergreen/recaulk" ] || exit 9\nprintf "version=20261005.7\\npublish=%%s\\nmode=auto\\nreason=stub\\n" "$STUB_PUBLISH"\n' > "$tmp/stubs/release-decision.sh"
 printf '#!/bin/sh\necho "$*" > "%s/check-args"\n' "$tmp" > "$tmp/stubs/check-release-version.sh"
 printf '20261005\n' > "$tmp/repo/UPSTREAM_VERSION"
-ver_publish() {   # the publish release-decision.sh answers
+run_ver() {   # the ver step: $1 the publish release-decision.sh answers, $2 the electron_probes input
   rm -f "$tmp/out"
-  ( cd "$tmp/repo" && GITHUB_SHA=0123abc GITHUB_REPOSITORY=Mavergreen/recaulk STUB_PUBLISH="$1" RUNNER_TEMP="$tmp" \
-      SHIPYARD_SCRIPTS="$tmp/stubs" GITHUB_OUTPUT="$tmp/out" sh -c "git init -q . 2>/dev/null; sh \"$tmp/ver.sh\"" >/dev/null ) \
-    || { echo "the ver step's script failed for publish=$1"; exit 1; }
+  ( cd "$tmp/repo" && GITHUB_SHA=0123abc GITHUB_REPOSITORY=Mavergreen/recaulk STUB_PUBLISH="$1" ELECTRON_PROBES="$2" RUNNER_TEMP="$tmp" \
+      SHIPYARD_SCRIPTS="$tmp/stubs" GITHUB_OUTPUT="$tmp/out" sh -c "git init -q . 2>/dev/null; sh \"$tmp/ver.sh\"" >/dev/null )
+}
+ver_publish() {
+  run_ver "$1" false || { echo "the ver step's script failed for publish=$1"; exit 1; }
   # spec: the conventions SKILL.md "Versioning" -- the same step checks the version, publishing exactly when it publishes
   p="$(sed -n 's/^publish=//p' "$tmp/out")"
   grep -q -- "--product recaulk --version 20261005.7 .* --mode auto --publishing $p\$" "$tmp/check-args" \
@@ -69,6 +71,12 @@ for want in yes no; do
   [ "$got" = "$want" ] || { echo "release-decision.sh said publish=$want, the ver step said $got"; exit 1; }
 done
 [ "$(sed -n 's/^ver=//p' "$tmp/out")" = 20261005.7 ] || { echo "the ver step must take its version from release-decision.sh"; exit 1; }
+# spec: electron/tests/probes/guest-run.sh -- the probes change the guest (system frameworks, keychain, packet filter)
+#       before on-mavericks is done with it, so no run that publishes may carry them
+! run_ver yes true || { echo "version-check must refuse electron_probes in a run that publishes"; exit 1; }
+run_ver no true || { echo "version-check must accept electron_probes in a run that publishes nothing"; exit 1; }
+grep -qxF '          ELECTRON_PROBES: ${{ inputs.electron_probes }}' "$w" \
+  || { echo "the ver step must be given inputs.electron_probes"; exit 1; }
 ! grep -Eq 'release-(mode|needed)\.sh' "$w" || { echo "release.yml must decide only through release-decision.sh"; exit 1; }
 [ "$(sed -n '/^jobs:/,$p' "$w" | grep -c "github.ref == 'refs/heads/main'")" -eq 3 ] || { echo "scan, publish and modern-smoke must each require github.ref == 'refs/heads/main'"; exit 1; }
 # spec: shipyard QUEUE 278 -- the concurrency group is shipyard's own release.yml's, so pushes to main queue in one group
@@ -238,9 +246,10 @@ printf '%s\n' "$om" | grep -qxF '          name: electron-probes' \
 printf '%s\n' "$om" | grep -qxF '          RECAULK_ELECTRON_PROBES: ${{ inputs.electron_probes }}' \
   && printf '%s\n' "$om" | grep -qxF '          envs: RECAULK_VERSION RECAULK_KEXT_LOAD RECAULK_ELECTRON_PROBES' \
   || { echo "the guest step must pass RECAULK_ELECTRON_PROBES in"; exit 1; }
-# spec: electron/tests/probes/guest-run.sh -- the guest's script runs the probes after the runtime tests and before the updater, and only when asked
+# spec: electron/tests/probes/guest-run.sh -- the guest's script runs the probes only when asked, and last: after the
+#       runtime tests and the updater, so nothing the probes change in the guest reaches a check publish waits on
 [ "$(printf '%s\n' "$om" | grep -A2 'sh tests/guest/run-runtime-tests\.sh$' | sed 1d)" = \
-  '            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
-            sh build/launch-updater.sh' ] \
-  || { echo "the guest runs guest-run.sh when asked, between run-runtime-tests.sh and launch-updater.sh"; exit 1; }
+  '            sh build/launch-updater.sh
+            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi' ] \
+  || { echo "the guest runs launch-updater.sh after run-runtime-tests.sh, then guest-run.sh when asked"; exit 1; }
 echo "workflow OK"

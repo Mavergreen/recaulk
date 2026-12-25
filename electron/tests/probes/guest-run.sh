@@ -9,7 +9,8 @@
 #          ELECTRON-PROBE lane line, and puts the keychain and the packet filter back. It always exits 0: the
 #          verdict is verify.py's, on the job's log. Mode baseline is not wkprobe's: baseline/guest-baseline.sh runs
 #          the upstream suites, after the lane line, in the same filtered network. GUEST_AQUA, GUEST_MARKER, MIP_DIR and PYTHON replace the
-#          guest's paths (test_guest_run.py).
+#          guest's paths (test_guest_run.py). Without RECAULK_ELECTRON_PROBES=true in the environment, which
+#          release.yml sets for a probes dispatch, it changes nothing.
 set -u
 say() { echo "electron guest-run: $*"; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,6 +22,8 @@ MIP="${MIP_DIR:-/usr/share/mip}"
 PYTHON="${PYTHON:-/usr/bin/python}"
 # spec: electron/tests/probes/test_guest_run.py -- only a mavericks-vm guest has the marker, and nothing below is safe on a machine someone keeps
 [ -x "$MARKER" ] || { say "no $MARKER: not a disposable mavericks-vm guest, so nothing was changed"; exit 0; }
+# spec: electron/tests/probes/test_guest_run.py -- the second key: the marker alone would let any guest run this
+[ "${RECAULK_ELECTRON_PROBES:-}" = true ] || { say "RECAULK_ELECTRON_PROBES is not true: no probes run asked for this, so nothing was changed"; exit 0; }
 [ $# -gt 0 ] || set -- $(PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -c \
   'import sys; sys.path.insert(0, sys.argv[1]); import verify; print(" ".join(list(verify.RULES) + ["baseline"]))' "$HERE")
 [ $# -gt 0 ] || { say "no modes to run"; exit 0; }
@@ -40,7 +43,7 @@ restore() {
   if [ -n "$filtered" ]; then
     sudo -n pfctl -f /etc/pf.conf || say "could not reload /etc/pf.conf"
     [ -z "$pf_token" ] || sudo -n pfctl -X "$pf_token" || say "could not release the pfctl -E token"
-    # platform: pfctl -X leaves PF enabled while another pf enable reference is held
+    # platform: pfctl -X leaves PF enabled while another pf enable reference is held (UNVERIFIED)
     [ "$pf_was" != Disabled ] || sudo -n pfctl -d 2>/dev/null || :
   fi
   [ -z "$mounted" ] || hdiutil detach -quiet "$mounted" || say "could not detach $mounted"
@@ -103,6 +106,9 @@ snapshot() {
 pf_was="$(sudo -n pfctl -si 2>/dev/null | sed -n 's/^Status: \([A-Za-z]*\).*/\1/p')"
 filtered=1
 sudo -n pfctl -f "$HERE/guest.pf" || say "could not load guest.pf"
+# spec: electron/tests/probes/guest.pf -- a connection with a state could pass the new rules (UNVERIFIED); SSH's
+#       rules keep none
+sudo -n pfctl -F states || say "could not flush PF states"
 sudo -n pfctl -E > "$D/pfctl" 2>&1 || say "could not enable PF"
 cat "$D/pfctl"
 pf_token="$(sed -n 's/^Token *: *\([0-9][0-9]*\).*/\1/p' "$D/pfctl")"

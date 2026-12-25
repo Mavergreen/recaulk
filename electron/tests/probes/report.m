@@ -25,7 +25,7 @@ void reportCheck(NSString *name, id value, id control) {
 }
 
 // Read from the header dyld mapped, not from the file at the image's path: a shared cache can still serve the
-// build an install has since replaced.
+// build an install has since replaced (UNVERIFIED).
 static id mappedCurrentVersion(const struct mach_header *header) {
     if (header->magic != MH_MAGIC_64) return [NSNull null];
     const struct load_command *command = (const void *)((const struct mach_header_64 *)header + 1);

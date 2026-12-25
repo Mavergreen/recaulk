@@ -97,6 +97,7 @@ class GuestBaselineTest(unittest.TestCase):
                         TMPDIR=os.path.join(self.dir, "tmp"), GUEST_AQUA=os.path.join(bin, "guest-macosx-aqua"),
                         GUEST_MARKER=self.marker, PYTHON=sys.executable, BASELINE_NODE=self.node,
                         PLISTBUDDY=os.path.join(bin, "PlistBuddy"), API_TEST_SUITES="leaked",
+                        RECAULK_ELECTRON_PROBES="true",
                         DARWIN=os.path.join(self.dir, "darwin"))
         self.state = os.path.join(self.dir, "prepared")
 
@@ -213,6 +214,13 @@ class GuestBaselineTest(unittest.TestCase):
     def test_changes_nothing_outside_a_disposable_guest(self):
         _, log, reports = self.run_guest(GUEST_MARKER=os.path.join(self.dir, "absent"))
         self.assertEqual((log, reports), ([], []))
+        self.assertTrue(os.path.isdir(os.path.join(self.home, "Library", "Application Support", "api-test")))
+
+    def test_changes_nothing_unless_a_probes_run_asked(self):
+        for asked in ("", "false"):
+            out, log, reports = self.run_guest(RECAULK_ELECTRON_PROBES=asked)
+            self.assertEqual((log, reports), ([], []))
+            self.assertIn("RECAULK_ELECTRON_PROBES is not true", out)
         self.assertTrue(os.path.isdir(os.path.join(self.home, "Library", "Application Support", "api-test")))
 
 

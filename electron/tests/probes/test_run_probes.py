@@ -163,6 +163,23 @@ class RunProbesTest(unittest.TestCase):
         # the bundles' directories are removed all the same
         self.assertFalse([p for p in self.left_behind() if "recaulk.probe" in p])
 
+    def test_a_directory_that_cannot_be_removed_costs_no_line(self):
+        # rm refuses bundle A's WebKit directory, as it would one it may not write
+        bin = os.path.join(self.dir, "bin")
+        os.mkdir(bin)
+        with open(os.path.join(bin, "rm"), "w") as f:
+            f.write('#!/bin/sh\ncase "$*" in *Library/WebKit/%s) exit 1 ;; esac\nexec /bin/rm "$@"\n' % IDS[0])
+        os.chmod(os.path.join(bin, "rm"), 0o755)
+        path = os.environ["PATH"]
+        os.environ["PATH"] = bin + os.pathsep + path
+        try:
+            line, server = self.run_probes("storage")
+        finally:
+            os.environ["PATH"] = path
+        self.assertEqual((line["status"], line["cleaned"], line["left"]),
+                         ("ok", False, ["~/Library/WebKit/" + IDS[0]]))
+        self.assertEqual(server["mode"], "server")
+
     def test_storage_cleans_when_the_run_is_interrupted(self):
         with open(self.bundles[1], "w") as f:  # read-b stands still while run-probes.sh is terminated
             f.write('#!/bin/sh\nmkdir -p "$HOME/Library/WebKit/$B_ID"\nkill -TERM $PPID\nexec sleep 30\n')
