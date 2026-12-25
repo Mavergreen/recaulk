@@ -8,6 +8,9 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/macports-own.XXXXXX")"
 trap 'rm -rf "$D"' EXIT
 if compiling; then
   mp="$W/macports-legacy-support-$(macports_version)"
+  # spec: build/update-macports.sh -- the vendored tree leaves out the tarball's symlinks; test_chmodx includes
+  #       "filesec_internal.h", which MacPorts' test/ carries as a link to src/filesec_internal.h, so the build puts it back
+  [ -L "$mp/test/filesec_internal.h" ] || ln -s ../src/filesec_internal.h "$mp/test/filesec_internal.h"
   "$MAKE" -k -C "$mp" -f Makefile -f "$PWD/tests/helpers/macports-own.mk" CC="$CC" ARCHS=x86_64 TESTARCHS=x86_64 \
     CFLAGS="$FLAGS" LDFLAGS="$FLAGS" recaulk_static_progs > "$D/make.log" 2>&1 && rc=0 || rc=$?
   cat "$D/make.log"

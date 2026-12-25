@@ -48,7 +48,9 @@ done < "$out/own"
 "${AR:?apsl-notices: AR (llvm-ar) required}" t "${MP_ARCHIVE:-$mp/lib/libMacportsLegacySupport.a}" | sed -n 's/\.o$//p' | LC_ALL=C sort > "$out/members"
 while IFS= read -r stem; do
   c="src/$stem.c"
-  [ -f "$mp/$c" ] || { echo "apsl-notices: MacPorts member $stem.o has no $c, so whether it is Apple-derived cannot be read" >&2; exit 1; }
+  # platform: MacPorts legacy-support 1.6.0 builds a member from assembly, src/assembly.S
+  [ -f "$mp/$c" ] || c="src/$stem.S"
+  [ -f "$mp/$c" ] || { echo "apsl-notices: MacPorts member $stem.o has no src/$stem.c or src/$stem.S, so whether it is Apple-derived cannot be read" >&2; exit 1; }
   # platform: MP_CFLAGS is shell words, as make gives it to sh, so a quoted path in it stays one argument
   deps="$(cd "$mp" && eval "\"\$CC\" -Iinclude -arch \"\${MP_ARCH:-x86_64}\" -Os $MP_CFLAGS -M -MT x \"\$c\"")" \
     || { echo "apsl-notices: clang -M could not list what $c includes" >&2; exit 1; }
@@ -65,6 +67,7 @@ while IFS= read -r stem; do
 $(printf '%s\n' "$deps" | awk '{ sub(/\\$/, ""); gsub(/\\ /, "\037"); for (i = 1; i <= NF; i++) { f = $i; gsub(/\037/, " ", f); print f } }')
 EOF
   [ -n "$covered" ] || continue
+  case "$c" in *.S) echo "apsl-notices: $c (in $stem.o) reads Apple-licensed $covered, and an assembly member cannot take its notice as an -include'd C string; decide its notice before shipping it" >&2; exit 1 ;; esac
   m="mp-$stem.o"
   copy="$(for f in $covered; do sed -n 's/^[[:space:]*/]*\(Copyright.*Apple.*\)$/\1/p' "$mp/$f"; done \
     | awk '!seen[$0]++ { printf "%s%s", (n++ ? "; " : ""), $0 }')"

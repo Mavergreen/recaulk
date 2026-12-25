@@ -18,6 +18,10 @@
 fwd-*.o ___recaulk_slot_* per-copy a forwarded function's resolved address, the system's or the back-fill: every copy resolves the same one
 dlsym-*.o _recaulk_dlsym_table_* image-local a dlsym group's table of its back-fills' addresses in this image, which src/dlsym/dlsym.c reads from this image's own __DATA,__recaulk_dlsym
 fwd-resolve.o _on_floor.floor per-copy caches whether the kernel is 10.9's or older, a system fact
+mp-*.o ___recaulk_mpls_abortmsg per-copy MacPorts' MPLS_ABORT message (its private __mpls_abortmsg, renamed), a common every member that uses it carries and the link merges into one per copy: written only just before that copy calls abort, for a debugger to read
+mp-atfuncs.o _openat$NOCANCEL.os_open per-copy MacPorts' cache of the system's open$NOCANCEL, a system fact
+mp-readpassphrase.o _readpassphrase.os_readpassphrase per-copy MacPorts' cache of the system's readpassphrase, a system fact
+mp-readpassphrase.o _signo per-copy the signals MacPorts' readpassphrase caught during one call, set by the handler that call installs and read before it returns, both of the same copy
 mp-getentropy.o _getentropy.fd per-copy MacPorts' descriptor for /dev/urandom, opened once per copy: each reads the same device, so another copy's costs one descriptor
 mp-sysconf.o _sysconf.os_sysconf per-copy MacPorts' cache of the system's sysconf, a system fact
 mp-time.o _mach_mult per-copy MacPorts' cache of the mach timebase, a system fact
@@ -46,7 +50,6 @@ recaulk-dispatch_modern.o _state_key.key other-means caches the selector that ke
 recaulk-dispatch_modern.o _state_allocator.allocator other-means the allocator of the block state every copy finds through the selector key: one per copy, and its deallocator is the creating copy's code, so the first dispatch_block_create pins that copy (tests/share-pin-test.sh)
 recaulk-dispatch_modern.o _state_allocator.once other-means guards the creation of that copy's block state allocator above
 recaulk-fd_set_overflow.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
-recaulk-mkostemp.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
 recaulk-msg_x.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy
 recaulk-share.o _self_pin_tried per-copy whether this copy has tried to pin its own image (share.h __recaulk_pin_self), once it started something that runs its code later
 recaulk-signpost.o _dbg_on.g per-copy caches whether MAV_PATCH_DEBUG is set, the same in every copy

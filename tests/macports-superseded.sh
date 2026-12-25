@@ -15,10 +15,18 @@ grep -v '^#' build/macports-superseded.txt | awk 'NF' > "$B/superseded.list"
 [ -s "$B/superseded.list" ] || { echo "macports-superseded OK (none)"; exit 0; }
 while read -r m reason; do
   [ -n "$reason" ] || bad "build/macports-superseded.txt gives $m no reason"
-  syms="$("$NM" -gU -m "$mp" 2>/dev/null | awk -v m="$m" '/^$/ { next } /:$/ { cur = $0; sub(/:$/, "", cur); sub(/^.*\(/, "", cur); sub(/\)$/, "", cur); next } cur == m && / external / && !/private external/ { print $NF }')"
+  # platform: a common symbol (MacPorts 1.6.0's __mpls_abortmsg, one in each member that uses MPLS_ABORT) is a tentative
+  #           definition every such member carries and the link merges, so leaving one member out drops no global
+  syms="$("$NM" -gU -m "$mp" 2>/dev/null | awk -v m="$m" '/^$/ { next } /:$/ { cur = $0; sub(/:$/, "", cur); sub(/^.*\(/, "", cur); sub(/\)$/, "", cur); next } cur == m && / external / && !/private external/ && !/\(common\)/ { print $NF }')"
   [ -n "$syms" ] || { bad "MacPorts' archive has no member $m with globals"; continue; }
+  # spec: README.md "How to use" -- a back-fill's public name is its forwarding trampoline's
+  #       (fwd-*.o), and the member of Recaulk's own defines ___recaulk_impl_ and the name without its underscore
+  "$NM" -gU -m -A "$T/lib/librecaulk.a" > "$B/superseded.nm"
   for s in $syms; do
-    "$NM" -gU -m -A "$T/lib/librecaulk.a" | grep -q "recaulk-[^:]*: .* external $s\$" || bad "librecaulk.a no longer defines $s, which MacPorts' $m did"
+    grep -q "recaulk-[^:]*: .* external $s\$" "$B/superseded.nm" && continue
+    { grep -q "fwd-[^:]*: .* external $s\$" "$B/superseded.nm" \
+        && grep -q "recaulk-[^:]*: .* external ___recaulk_impl_${s#_}\$" "$B/superseded.nm"; } \
+      || bad "librecaulk.a no longer defines $s, which MacPorts' $m did"
   done
   "$NM" -A "$T/lib/librecaulk.a" | grep -q "mp-$m:" && bad "librecaulk.a still carries MacPorts' mp-$m"
 done < "$B/superseded.list"

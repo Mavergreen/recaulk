@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018 Chris Jones <jonesc@macports.org>
+ * Copyright (c) 2026 Frederick H. G. Wright II <fw@fwright.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -26,19 +27,14 @@
 /* Include the primary system sys/fcntl.h */
 #include_next <sys/fcntl.h>
 
-/* replace missing (<10.7) O_CLOEXEC definition with 0, which works
- * but does not replace the full function of that flag
- * this is the commonly done fix in MacPorts (see gtk3, for example)
- * FIXME - this could use a proper fix, if possible
- */
-
+/* Provide missing O_CLOEXEC definition for <10.7. */
 #ifndef O_CLOEXEC
-#define O_CLOEXEC 0
+#define O_CLOEXEC 0x1000000
 #endif
 
 #if __DARWIN_C_LEVEL >= 200809L
 
-/* atcalls */
+/* "at" functions */
 #if __MPLS_SDK_SUPPORT_ATCALLS__
 
 #define AT_FDCWD		-2  /*Descriptor value for the current working directory */
@@ -49,7 +45,12 @@
 
 __MP__BEGIN_DECLS
 
-extern int openat(int dirfd, const char *pathname, int flags, ...);
+/*
+ * Note: Avoids 'dirfd' as a parameter name due to 'shadowing' complaints from
+ * some compilers.
+ */
+
+extern int openat(int __dirfd, const char *pathname, int flags, ...);
 
 __MP__END_DECLS
 

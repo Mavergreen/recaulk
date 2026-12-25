@@ -99,9 +99,10 @@ and some come with the member that needs them: `dispatch_activate` is correct on
 
 Every global `librecaulk.a` and `librecaulk-cxxabi-exports.a` define, as `nm` lists them, is a named API or
 starts `___recaulk_`, so a consumer can pick members by the names it asks for. MacPorts' private helpers
-(the names `build/forward-exclude.txt` classes private, such as `___mpls_best_fchdir`) and clang's block
+(the names `build/forward-exclude.txt` classes private, such as `___mpls_opendir`) and clang's block
 helpers are renamed `___recaulk_<name>` in the archive. `libRecaulkSystem.dylib` still exports MacPorts'
-names unrenamed, as libSystemWrapper.dylib did.
+names unrenamed, as libSystemWrapper.dylib did, but for those `build/parity-exceptions.txt` names: helpers MacPorts
+has since dropped, each with the search that found no importer.
 
 (Recaulk fills in the C++ runtime entry points 10.9's libc++abi lacks; those members call the rest of it, and bring
 `-lc++abi` with them to clang22's linker. With 10.9's, pass `-lc++abi`, or link with `clang++`, whose `-lc++` re-exports
@@ -670,7 +671,14 @@ binary that imports one of these names from a system library has missed Recaulk'
 `pthread_get_stacksize_np` gives the main thread the stack the kernel gave it, which 10.9 reports as 512 KiB: the
 `LC_MAIN` stacksize rounded up to a page when the program carries one (Apple ld's `-stack_size`), otherwise
 `RLIMIT_STACK`'s soft limit rounded up to a page. It replaces MacPorts' fix, which returned the soft limit as is;
-`build/macports-superseded.txt` names each MacPorts member Recaulk leaves out for one of its own.
+`build/macports-superseded.txt` names each MacPorts member Recaulk leaves out for one of its own. MacPorts 1.6.0's
+x86_64 `___chkstk_darwin` only returns, so a function whose frame spans pages skips the guard page below the stack;
+Recaulk's touches each page, as clang's probe expects, and MacPorts' `assembly.o`, which on x86_64 defines nothing
+else, is left out until MacPorts' probes too. MacPorts' `aligned_alloc` leaves `errno` unset where 10.9's
+`posix_memalign` refuses, and its `mkostemps` reopens the file read-only to lock it; Recaulk's set `EINVAL`, and
+create the file read-write with every flag in one `open`.
+`build/macports-headers-excluded.txt` names the MacPorts headers `include/recaulk` leaves out: wrappers that change
+nothing with clang22 and the 10.9 SDK, and that, in front of an SDK module's own header, break `-fmodules`.
 
 `getsegmentdata` answers as modern libmacho's does: the segment's address, slid as `__TEXT` is, for every segment from
 `__TEXT` on, and its unslid `vmaddr` for one before it. So the main executable's `__PAGEZERO` is `NULL` with its 4 GB

@@ -1,5 +1,8 @@
 #include <Availability.h>
 #include <AvailabilityMacros.h>
+#include <CommonCrypto/CommonCryptor.h>
+#include <CommonCrypto/CommonDigest.h>
+#include <CommonCrypto/CommonRandom.h>
 #include <MacTypes.h>
 #include <TargetConditionals.h>
 #include <assert.h>
@@ -11,6 +14,7 @@
 #include <libkern/OSAtomic.h>
 #include <mach/mach_time.h>
 #include <mach/machine.h>
+#include <mach/port.h>
 #include <math.h>
 #include <net/if.h>
 #include <net/if_utun.h>
@@ -30,12 +34,14 @@
 #include <sys/mman.h>
 #include <sys/queue.h>
 #include <sys/random.h>
+#include <sys/signal.h>
 #include <sys/socket.h>
 #include <sys/spawn.h>
 #include <sys/stat.h>
 #include <sys/stdio.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <sys/ucontext.h>
 #include <sys/unistd.h>
 #include <time.h>
 #include <unistd.h>

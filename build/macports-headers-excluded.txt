@@ -1,0 +1,11 @@
+# MacPorts legacy-support headers Recaulk does not stage into include/recaulk, each a wrapper that changes nothing
+# with clang22 and the 10.9 SDK but, as a non-modular header in front of an SDK module's own, breaks -fmodules
+# (tests/headers.sh). One per line: <header, relative to MacPorts' include/LegacySupport> <reason>. The twin of
+# build/macports-superseded.txt for headers. tests/macports-headers-excluded.sh holds that MacPorts installs each,
+# include/recaulk lacks it, and a unit including it and its consumers preprocesses, tokens and public macros alike,
+# exactly as without it, so an exclusion never hides a fix. A line goes when MacPorts' wrapper is modular or does work.
+CoreFoundation/CFAvailability.h it only redefines CF_AVAILABLE and CF_ENUM_AVAILABLE where the compiler lacks availability attributes or is GCC 12 or later, which clang22 is not
+CoreFoundation/CFBase.h it only turns on CompilerProperties.h's CF availability and swift_name fixes, which hold for GCC 12 and later and Xcode 7's clang, not clang22
+CoreFoundation/CFString.h it declares CFStringCreateWithBytesNoCopy only for an SDK before 10.5
+sys/_types.h it declares __darwin_mcontext64_t only for an SDK before 10.5
+Frameworks/CarbonCore.framework/Headers/MacTypes.h it supplies its own MacTypes.h only for an SDK before 10.5, and otherwise does #include_next through <CoreServices/../Frameworks/...>, a spelling that with clang22 and the 10.9 SDK names no file; <MacTypes.h> and <CoreServices/CoreServices.h> never reach it, and staged it was a CarbonCore.framework directory conformance read as a bundle

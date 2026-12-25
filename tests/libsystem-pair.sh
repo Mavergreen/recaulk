@@ -88,11 +88,12 @@ bound() {
   "$CC" $FLAGS "$@" $ARCHIVE_LIBS -Wl,-map,"$D/map" -o "$D/refs" > "$D/link.log" 2>&1 \
     || { bad "binding: a link of the references failed: $(grep -m3 error "$D/link.log" | tr '\n' ' ')"; return 1; }
   # platform: ld64.lld's map numbers each input "[  N] path" under "# Object files:" and names it the same way on each
-  #           "0xADDR 0xSIZE [  N] name" line under "# Symbols:"
+  #           "0xADDR 0xSIZE [  N] name" line under "# Symbols:", except a C string's, "[  N] literal string: TEXT",
+  #           whose last word can spell a symbol (MacPorts 1.6.0's "lookup failed for _sysconf")
   awk 'function idx(l) { match(l, /\[ *[0-9]+\]/); x = substr(l, RSTART + 1, RLENGTH - 2); gsub(/ /, "", x); return x }
        /^# Object files:/ { o = 1; next } /^# Symbols:/ { o = 0; s = 1; next } /^# / { o = 0 }
        o && /^\[/ { k = idx($0); p = substr($0, RSTART + RLENGTH); sub(/^ +/, "", p); f[k] = p }
-       s && /^0x/ { print $NF, f[idx($0)] }' "$D/map" \
+       s && /^0x/ && !/\] literal string: / { print $NF, f[idx($0)] }' "$D/map" \
     | awk 'NR == FNR { w[$1] = 1; next } ($1 in w) { m = $2; sub(/^.*\//, "", m); print $1, m }' "$D/want-names" - \
     | LC_ALL=C sort
 }

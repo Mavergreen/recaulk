@@ -50,6 +50,14 @@ case "$out" in
   *"FAIL: _shadow is defined by more than one member: recaulk-hidden.o recaulk-public.o"*) ;;
   *) echo "FAIL: self-test: a hidden but strong _shadow beside a public one was not reported, though the two collide in libRecaulkSystem.dylib's link: $out"; fail=1 ;;
 esac
+printf 'char *mpls_abortmsg __asm__("___mpls_abortmsg") __attribute__((common));\nvoid use(char *m) { mpls_abortmsg = m; }\n' > "$tmp/fx/mp-comm.c"
+sed 's/use(/use2(/' "$tmp/fx/mp-comm.c" > "$tmp/fx/mp-comm2.c"
+for n in mp-comm mp-comm2; do
+  "$CC" $FLAGS -arch x86_64 -c "$tmp/fx/$n.c" -o "$tmp/fx/$n.o"
+done
+recaulk_archive "$tmp/fx/comm.a" "$tmp/fx/mp-comm.o" "$tmp/fx/mp-comm2.o" 2>/dev/null
+out="$(duplicate_report "$tmp/fx/comm.a")"
+[ -z "$out" ] || { echo "FAIL: self-test: a common ___mpls_abortmsg in two members read as a duplicate, though the link merges common copies: $out"; fail=1; }
 [ "$fail" = 0 ] || exit 1
 
 report="$(duplicate_report "$T/lib/librecaulk.a" "$W/librecaulk-overrides.a")"

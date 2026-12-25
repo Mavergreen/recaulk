@@ -3,3 +3,6 @@
 # exists in MacPorts' archive and that Recaulk defines every global it did. Each reason names the upstream report
 # that would let the line go (.superpowers/QUEUE.md "For the owner to file upstream").
 pthread_get_stacksize_np.o MacPorts 1.5.2 returns RLIMIT_STACK's soft limit unrounded and ignores an LC_MAIN stacksize; src/backfills/pthread_get_stacksize_np.c returns what the kernel gave
+aligned_alloc.o MacPorts 1.6.0's returns NULL with errno unset when posix_memalign refuses, as 10.9's does without setting it; src/backfills/aligned_alloc.c sets EINVAL, as C11, POSIX and glibc intend, and this line goes when MacPorts' sets errno
+mktemp.o MacPorts 1.6.0's mkostemps creates the file with mkstemps, then reopens it O_RDONLY to take O_SHLOCK or O_EXLOCK, unlocked in between; src/backfills/mkostemps.c creates it O_RDWR with every flag in one open, and this line goes when MacPorts' does
+assembly.o MacPorts 1.6.0's x86_64 ___chkstk_darwin only returns, so a large frame skips the guard page; src/backfills/chkstk_darwin.c touches each page as clang's probe expects, and this line goes when MacPorts' probes too

@@ -1,0 +1,5 @@
+# Names in tests/fixtures/libSystemWrapper-exports.txt that libRecaulkSystem.dylib no longer exports, each because the
+# code that defined it left MacPorts legacy-support and nothing outside it imports the name. One per line:
+# <symbol> <reason, with the measurement that found no importer>. tests/parity.sh holds that each named symbol is in
+# the fixture and is in fact missing, so a line goes when its symbol comes back.
+___mpls_best_fchdir a private helper of MacPorts' src/atcalls.h, never in an installed header, gone in 1.6.0 with atcalls.c; on 2026-12-25 llvm-nm found it imported only by MacPorts' own atcalls.o, fdopendir.o and statxx.o inside copies of librecaulk.a, and by nothing else in 13,633 Mach-O files and 517 ar archives: family pkgs, installs and caches on pet (~/sweep-307, ~/sweep-objc-52, ~/.cache/mavergreen*, /usr/local/mavergreen) and a modern Mac (/usr/local/mavergreen, ~/Library/Caches/mavergreen*)

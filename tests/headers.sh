@@ -62,9 +62,18 @@ beside() { _bs_d="$(dirname "$1")"; [ "$_bs_d" = . ] && _bs_d= || _bs_d="$_bs_d/
 [ -z "$(cd src/include && find . -name "$layer*")" ] || bad "src/include holds a $layer name, the staged MacPorts layer's; Recaulk's own headers cannot use it"
 # spec: README.md "How to use" -- a wrapped MacPorts header sits beside its wrapper, so its #include_next is in a
 #       file directly in a search directory: zig translate-c's aro continues an #include_next only from there
+# spec: shipyard's artifact-facts.sh -- a directory with a bundle's suffix is read as a bundle, and conformance's
+#       bundle-id fails one outside dev.mavergreen.*; headers are no bundles (MacPorts 1.6.0's CarbonCore.framework)
+bundles="$(find "$inc" -type d \( -name '*.app' -o -name '*.prefPane' -o -name '*.kext' -o -name '*.bundle' \
+  -o -name '*.plugin' -o -name '*.framework' -o -name '*.appex' -o -name '*.xpc' -o -name '*.jdk' \) | tr '\n' ' ')"
+[ -z "$bundles" ] || bad "include/recaulk holds bundle-shaped directories, which the pkg's conformance reads as bundles: $bundles"
 [ ! -e "$inc/$layer" ] || bad "include/recaulk/$layer/ exists: a MacPorts header there does #include_next from a directory no search path names"
+# spec: build/macports-headers-excluded.txt -- a header named there is not staged (tests/macports-headers-excluded.sh)
+excluded="$(grep -v '^#' build/macports-headers-excluded.txt | awk 'NF { print $1 }')"
 for h in $(cd "$mp" && find . -type f | sed 's|^\./||'); do
-  if [ -f "src/include/$h" ]; then
+  if printf '%s\n' "$excluded" | grep -qxF "$h"; then
+    [ ! -e "$inc/$h" ] || bad "include/recaulk stages $h, which build/macports-headers-excluded.txt leaves out"
+  elif [ -f "src/include/$h" ]; then
     staged="$(beside "$h")"
     cmp -s "$mp/$h" "$inc/$staged" || bad "MacPorts' $h is not staged unmodified at include/recaulk/$staged"
     # platform: MacPorts' sys/clonefile.h, sys/fsgetpath.h and sys/random.h use what they never include, so the
@@ -182,7 +191,13 @@ fi
 printf '#include <stdlib.h>\n.text\n' > "$d/asm.S"
 "$CC" $FLAGS -arch x86_64 -isystem "$inc" -E -x assembler-with-cpp "$d/asm.S" > "$d/asm.i" \
   || bad "assembly cannot preprocess <stdlib.h> through include/recaulk"
-! grep -q aligned_alloc "$d/asm.i" || bad "assembly preprocessed through include/recaulk sees an aligned_alloc declaration"
+# platform: MacPorts' own stdlib.h (1.6.0) declares aligned_alloc with no __ASSEMBLER__ guard, as the SDK's stdlib.h
+#           declares the rest of its functions; Recaulk's wrapper adds nothing for assembly
+"$CC" $FLAGS -arch x86_64 -isystem "$mp" -E -x assembler-with-cpp "$d/asm.S" > "$d/asm-mp.i" \
+  || bad "assembly cannot preprocess <stdlib.h> through MacPorts' own headers"
+n="$(grep -c aligned_alloc "$d/asm.i" || true)"
+nmp="$(grep -c aligned_alloc "$d/asm-mp.i" || true)"
+[ "$n" = "$nmp" ] || bad "assembly preprocessed through include/recaulk sees $n aligned_alloc declarations, through MacPorts' own headers $nmp: Recaulk's stdlib.h adds one"
 printf '.text\n.globl _recaulk_probe\n_recaulk_probe:\n  ret\n' > "$d/plain.s"
 "$CC" $FLAGS -arch x86_64 -isystem "$inc" -c "$d/plain.s" -o "$d/plain.o" \
   || bad "a plain .s does not assemble with include/recaulk on the path"
