@@ -137,6 +137,12 @@ for want in 'needs: \[build\]' 'timeout-minutes: \$\{\{ inputs\.electron_probes 
     'sh build/launch-updater.sh'; do
   printf '%s\n' "$om" | grep -Eq "^ *(- )?$want\$" || { echo "the on-mavericks job lacks a line $want"; exit 1; }
 done
+# spec: tests/guest/run-runtime-tests.sh --before-install -- the tests that need a system without the pkg run right before
+#       it is installed, so after a Recaulk the image carried is gone
+[ "$(printf '%s\n' "$om" | grep -A1 'run-runtime-tests\.sh --before-install$')" = \
+  '            RECAULK_BUILD="$PWD/mm-build/recaulk" /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh --before-install
+            sudo installer -pkg "dist/recaulk-$RECAULK_VERSION.pkg" -target /' ] \
+  || { echo "on-mavericks must run the tests marked (RECAULK_BEFORE_INSTALL) right before it installs the pkg"; exit 1; }
 [ "$(printf '%s\n' "$om" | grep -c '^    if:')" -eq 1 ] \
   && printf '%s\n' "$om" | grep -qxF "    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository" \
   || { echo "on-mavericks may be skipped only for a fork's pull request"; exit 1; }

@@ -429,6 +429,7 @@ jobs:
             if [ -e /usr/local/mavergreen/recaulk ] || pkgutil --pkg-info dev.mavergreen.recaulk >/dev/null 2>&1; then
               echo "a Recaulk the image carried survived its removal, so the tests could not prove this run's pkg installed"; exit 1
             fi
+            RECAULK_BUILD="$PWD/mm-build/recaulk" /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh --before-install
             sudo installer -pkg "dist/recaulk-$RECAULK_VERSION.pkg" -target /
             /usr/local/bin/mavergreen check
             got="$(/usr/libexec/PlistBuddy -c 'Print :version' /usr/local/mavergreen/recaulk/mavergreen.plist)"
