@@ -44,6 +44,16 @@ set +f
 grep -q -- '^- release-input:components/python315/\*: [^ ]' INGREDIENTS.md \
   || bad "INGREDIENTS.md does not declare components/python315/* a release-input deviation"
 
+# spec: INGREDIENTS.md "Aqua WebKit" -- only the Electron runtime's stage-0 probes install it, so its pin is no release
+#       input either
+set -f
+for d in $declared; do
+  case components/aquawebkit/version in ${d%%:*}) bad "the declared state names $d, which holds components/aquawebkit/version: an Aqua WebKit bump would cut a Recaulk release that changes no shipped byte" ;; esac
+done
+set +f
+grep -q -- '^- release-input:components/aquawebkit/\*: [^ ]' INGREDIENTS.md \
+  || bad "INGREDIENTS.md does not declare components/aquawebkit/* a release-input deviation"
+
 grep -qx -- '- self-upstream-exclude:components/clang22/linux-sha256: [^ ].*' INGREDIENTS.md \
   || bad "INGREDIENTS.md does not exclude components/clang22/linux-sha256 from own code, so the pins bot's digest commit would date a new Recaulk version"
 

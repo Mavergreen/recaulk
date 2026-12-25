@@ -1,0 +1,139 @@
+#!/bin/sh
+# platform: host-agnostic -- builds wkprobe with clang22 on any host; also runs its modes on 10.9
+# spec: build/build-electron-probes.sh -- wkprobe and the baseline's host are x86_64 programs for 10.9 that load
+#       only the system's dylibs, and the modes it accepts are the modes verify.py has rules for
+#   usage: sh tests/electron/probes-build.sh
+#          PROBES_BUILD_OUT, when set, is where the build goes, and it is kept (release.yml packs it for the guest)
+set -eu
+cd "$(dirname "$0")/../.."
+. build/msc.sh
+fail=0
+bad() { echo "FAIL: $*"; fail=1; }
+D="$(mktemp -d "${TMPDIR:-/tmp}/probes-build.XXXXXX")"
+trap 'rm -rf "${D:?}"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# spec: tests/electron/probes-verify.sh -- both fail at once without python3, before anything is built
+command -v python3 >/dev/null 2>&1 || { echo "FAIL: no python3 to read verify.py's RULES"; exit 1; }
+OUT="${PROBES_BUILD_OUT:-$D/out}"
+sh build/build-electron-probes.sh "$OUT"
+CL="$(sh build/fetch-clang22.sh)"
+P="$OUT/wkprobe"
+for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/aquawebkit-version probes/pages/selftest/index.html probes/pages/session/index.html \
+         probes/pages/bridge-world/index.html probes/pages/bridge-world/frame.html \
+         probes/pages/context-bridge/index.html probes/pages/context-bridge/bridge.js \
+         probes/pages/context-bridge/attack.js probes/pages/context-bridge/late.html probes/pages/sync-path/index.html \
+         probes/pages/sync-path/preload.js probes/pages/sync-path/attack.js probes/pages/sync-path/frame.html \
+         probes/pages/sync-path/second.html probes/pages/sync-path/blank.txt probes/pages/storage/index.html \
+         probes/pages/storage/popup.html probes/pages/sandbox/index.html wkprobe-a.app/Contents/Info.plist wkprobe-b.app/Contents/Info.plist \
+         probes/guest-run.sh probes/guest.pf probes/baseline/electron-webkit-host probes/baseline/assemble.sh \
+         probes/baseline/guest-baseline.sh probes/baseline/pins probes/baseline/upstream/runtime/js/bootstrap.js \
+         probes/baseline/upstream/tests/app/main.js probes/baseline/check/check-suite.sh \
+         probes/baseline/check/suite-inventory.sh probes/baseline/check/expected/checks.tsv; do
+  [ -f "$OUT/$f" ] || bad "the build has no $f"
+done
+
+# spec: build/build-electron-probes.sh -- BINARY is x86_64 for 10.9 and loads only what 10.9 provides
+for_mavericks() {
+  name=${1##*/}
+  archs="$("$CL/bin/llvm-lipo" -info "$1" | sed -n 's/.*: //p' | xargs)"
+  [ "$archs" = x86_64 ] || bad "$name is $archs, not x86_64 only"
+  "$CL/bin/llvm-otool" -l "$1" > "$D/load"
+  floor="$(awk '$1 == "cmd" { min = ($2 == "LC_VERSION_MIN_MACOSX") } min && $1 == "version" { print $2 }' "$D/load")"
+  [ "$floor" = 10.9 ] || bad "$name's LC_VERSION_MIN_MACOSX is '$floor', not 10.9"
+  awk '$1 == "cmd" { dylib = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") } dylib && $1 == "name" { print $2 }' "$D/load" > "$D/dylibs"
+  foreign="$(grep -v -e '^/usr/lib/' -e '^/System/Library/Frameworks/' "$D/dylibs" || :)"
+  [ -z "$foreign" ] || bad "$name loads what 10.9 does not provide: $foreign"
+}
+for_mavericks "$OUT/probes/baseline/electron-webkit-host"
+for_mavericks "$P"
+grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkprobe does not link WebKit"
+
+# spec: electron/tests/baseline/CMakeLists.txt -- the host is upstream's own code, linked without clang22's default
+#       config, so it defines nothing Recaulk's archives define
+set -- "$CL"/lib/librecaulk*.a
+[ -f "$1" ] || bad "clang22 at $CL has no librecaulk*.a to compare the host with"
+"$CL/bin/llvm-nm" -g --defined-only --just-symbol-name "$@" 2>/dev/null | grep -v -e '^$' -e ':$' | LC_ALL=C sort -u > "$D/recaulk"
+[ -s "$D/recaulk" ] || bad "llvm-nm read no symbol from $*"
+"$CL/bin/llvm-nm" -g --defined-only --just-symbol-name "$OUT/probes/baseline/electron-webkit-host" | LC_ALL=C sort -u > "$D/host"
+[ -s "$D/host" ] || bad "llvm-nm read no symbol from electron-webkit-host"
+shared="$(LC_ALL=C comm -12 "$D/recaulk" "$D/host" | head -n 5 | xargs)"
+[ -z "$shared" ] || bad "electron-webkit-host defines what Recaulk's archives define: $shared"
+
+# spec: tests/electron/suite-inventory.sh -- the guest's check-suite.sh reads expected/suites.txt through a stand-in,
+#       as the guest has no git; here the real inventory holds that file to the pinned sources. It needs node and the
+#       pinned upstream commit in this checkout: CI's build job has both (fetch-depth 0; node ran
+#       test_guest_baseline.py unskipped in run 51723460031),
+#       so there a missing one fails; elsewhere (a git archive copy) it says it did not run
+pin="$(sed -n "s/^const pin = '\([0-9a-f]*\)';\$/\1/p" tests/electron/suite-inventory.sh)"
+[ -n "$pin" ] || bad "suite-inventory.sh names no pinned upstream commit"
+if command -v node >/dev/null 2>&1 && git cat-file -e "$pin^{commit}" 2>/dev/null; then
+  sh tests/electron/suite-inventory.sh > "$D/suites" || bad "suite-inventory.sh exited $?"
+  cmp -s "$D/suites" "$OUT/probes/baseline/check/expected/suites.txt" ||
+    bad "the guest's expected/suites.txt is not what suite-inventory.sh derives from the pinned sources"
+  [ "$(sh "$OUT/probes/baseline/check/suite-inventory.sh")" = "$(cat "$D/suites")" ] ||
+    bad "the guest's suite-inventory.sh does not print the inventory"
+elif [ -n "${CI:-}" ]; then
+  bad "suite-inventory.sh needs node and the pinned upstream commit, and CI has them"
+else
+  echo "probes-build: suite-inventory.sh not run: it needs node and the pinned upstream commit in a git checkout"
+fi
+grep -q -e '^/System/Library/Frameworks/Cocoa\.framework/' -e '^/System/Library/Frameworks/AppKit\.framework/' "$D/dylibs" ||
+  bad "wkprobe links neither Cocoa nor AppKit"
+
+# spec: electron/tests/probes/verify.py apart_by_app -- one executable in two bundles that differ in identifier
+for app in a b; do
+  cmp -s "$P" "$OUT/wkprobe-$app.app/Contents/MacOS/wkprobe" || bad "wkprobe-$app.app does not hold wkprobe"
+  grep -q "<key>CFBundleIdentifier</key><string>dev\.mavergreen\.recaulk\.probe\.$app</string>" \
+    "$OUT/wkprobe-$app.app/Contents/Info.plist" || bad "wkprobe-$app.app is not dev.mavergreen.recaulk.probe.$app"
+  grep -q '<key>CFBundleInfoDictionaryVersion</key><string>6\.0</string>' "$OUT/wkprobe-$app.app/Contents/Info.plist" ||
+    bad "wkprobe-$app.app's Info.plist has no CFBundleInfoDictionaryVersion 6.0"
+done
+grep -q 'wkprobe wkprobe-a\.app wkprobe-b\.app probes' .github/workflows/release.yml ||
+  bad "release.yml's electron-probes artifact does not carry both bundles"
+
+# spec: electron/tests/probes/probe.m "modes begin" -- the table wkprobe dispatches from is the set it accepts
+sed -n '/^\/\/ modes begin/,/^\/\/ modes end/s/^ *{@"\([^"]*\)".*/\1/p' electron/tests/probes/probe.m | sort > "$D/modes"
+[ -s "$D/modes" ] || bad "probe.m's mode table lists no mode"
+python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import verify; print("\n".join(sorted(verify.RULES)))' \
+  "$OUT/probes" > "$D/rules"
+cmp -s "$D/modes" "$D/rules" || bad "wkprobe accepts [$(tr '\n' ' ' < "$D/modes")] and verify.py has rules for [$(tr '\n' ' ' < "$D/rules")]"
+
+release="$(uname -r)"
+if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then
+  sh "$OUT/probes/run-probes.sh" $(cat "$D/modes") > "$D/log" || bad "run-probes.sh exited $?"
+  cat "$D/log"
+  # spec: electron/tests/probes/verify.py -- session passes only with the pinned WebKit and a run only with the
+  #       guest's lane line, so here every mode must report and only selftest must pass
+  while read -r mode; do
+    grep -q "^ELECTRON-PROBE {.*\"mode\":\"$mode\"" "$D/log" || bad "$mode printed no report of its own"
+  done < "$D/modes"
+  # spec: electron/tests/probes/verify.py unfinished -- "page did not load" is excused only when session in the
+  #       same run loaded no page either
+  python3 -B "$OUT/probes/verify.py" "$D/log" --unfinished || bad "a mode did not finish"
+  python3 -B "$OUT/probes/verify.py" "$D/log" > "$D/verdicts" || :
+  cat "$D/verdicts"
+  grep -qx 'selftest: PASS' "$D/verdicts" || bad "the built probe's selftest does not pass"
+  grep -qx 'server: PASS' "$D/verdicts" || bad "server.py did not last the run"
+  webkit=/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit
+  mapped="$("$CL/bin/llvm-otool" -L "$webkit" | sed -n "s|^.$webkit (.*current version \([0-9.]*\))\$|\1|p")"
+  [ -n "$mapped" ] && grep -q "\"mapped_current_version\":\"$mapped\"" "$D/log" ||
+    bad "wkprobe does not report the mapped WebKit's current version, $mapped"
+  # spec: electron/tests/probes/probe.m "restart_needed" -- here the session holds and WebKit is not the pin,
+  #       so the installer's request is what decides
+  aw="$(sed -n 's/^VERSION=//p' components/aquawebkit/version)"
+  if ! grep -qF "\"version\":\"$aw\"" "$D/log"; then
+    for printed in 1:true 0:false; do
+      ELECTRON_RESTART_PRINTED="${printed%:*}" sh "$OUT/probes/run-probes.sh" session > "$D/restart" || bad "run-probes.sh exited $?"
+      grep -q "\"restart_needed\":{\"value\":${printed#*:}}" "$D/restart" ||
+        bad "with ELECTRON_RESTART_PRINTED=${printed%:*}, restart_needed is not ${printed#*:}"
+    done
+  fi
+  status=0
+  "$P" --mode no-such-mode --origin-a http://127.0.0.1:1 --origin-b http://127.0.0.1:2 --out "$D/none" 2>/dev/null || status=$?
+  [ "$status" = 2 ] && [ ! -e "$D/none" ] || bad "wkprobe accepted a mode its table does not list (exit $status)"
+else
+  echo "probes-build: not 10.9, so wkprobe was built and not run"
+fi
+[ "$fail" = 0 ] && echo 'probes-build OK'
+exit "$fail"

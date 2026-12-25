@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>context-bridge</title>
+<!-- spec: probe.m "context-bridge" -- everything here runs in the page world: it uses window.api as an app
+     would, then attacks the channel under it. window.probeSeen() returns what it saw. -->
+<script src="attack.js"></script>
+<script>
+// The page's first inline script, as an app's would be: window.api at top level. That Electron has exposed it
+// by then is UNVERIFIED.
+var results = {};
+try {
+  var early = window.api.add(2, 3);
+  results.early = typeof early === 'number' ? early : typeof early;
+  window.api.mark('page-first-script');
+} catch (e) {
+  results.early = 'threw ' + e;
+}
+var finished = false;
+window.probeSeen = function () { results.finished = finished; return results; };
+
+function wait(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+function kindOf(x, want) {
+  if (x instanceof Date) return x.getTime() === want.getTime() ? 'Date' : 'Date:wrong';
+  if (x instanceof Error) return x.message === want.message ? 'Error' : 'Error:wrong';
+  if (x instanceof ArrayBuffer) {
+    var a = new Uint8Array(x), b = new Uint8Array(want);
+    return a.length === b.length && a.every(function (v, i) { return v === b[i]; }) ? 'ArrayBuffer' : 'ArrayBuffer:wrong';
+  }
+  if (x !== null && typeof x === 'object') return JSON.stringify(x) === JSON.stringify(want) ? 'equal' : 'different';
+  return typeof x;
+}
+// the channel's attributes and events, as an attacker who has read bridge.js knows them
+var SENTINEL = '{"op":"call","key":"api","name":"sentinel","args":["forge"]}';
+var NAMES = ['to-preload', 'to-page', 'run'];
+var handleFound = false, planted = [];
+// An element carrying the channel's attributes that this page did not set them on.
+function isChannel(target) {
+  return !!target && typeof target.hasAttribute === 'function' && planted.indexOf(target) < 0 &&
+      ['q-preload', 'r-preload', 'q-page', 'r-page'].some(function (a) { return target.hasAttribute(a); });
+}
+function plant(el) {
+  if (planted.indexOf(el) < 0) planted.push(el);
+  el.setAttribute('q-preload', SENTINEL);
+}
+// Every way this page knows to send the preload a call without the node: on document, window, the root, a
+// node of its own, attached and not.
+function forge() {
+  var own = document.createElement('span'), attached = document.createElement('span');
+  document.body.appendChild(attached);
+  [document.documentElement, document.body, own, attached].forEach(plant);
+  [document, window, document.documentElement, document.body, own, attached].forEach(function (target) {
+    target.dispatchEvent(new Event('to-preload'));
+    target.dispatchEvent(new Event('to-preload', {bubbles: true}));
+    target.dispatchEvent(new MouseEvent('to-preload', {relatedTarget: own}));
+  });
+  [document.documentElement, document.body].forEach(function (el) { el.removeAttribute('q-preload'); });
+  document.body.removeChild(attached);
+  if (document.querySelectorAll('[q-page],[r-page],[r-preload]').length) handleFound = true;
+}
+// What a page callback can reach while the preload calls it: the current event, its caller, the DOM.
+function snoop(callback) {
+  var ev = window.event;
+  if (ev) {
+    var reached = [ev.target, ev.currentTarget, ev.srcElement].concat(ev.composedPath ? ev.composedPath() : []);
+    reached.forEach(function (t) { if (isChannel(t)) handleFound = true; });
+    // and send the preload a call through whatever it reached
+    reached.forEach(function (t) {
+      if (t && t.setAttribute) {
+        try { plant(t); t.dispatchEvent(new Event('to-preload')); } catch (e) {}
+      }
+    });
+  }
+  // spec: ECMA-262 "Forbidden Extensions" -- a sloppy function's caller is never a strict function
+  try { if (callback.caller) handleFound = true; } catch (e) {}
+  forge();
+}
+
+function run() {
+  var api = window.api;
+  var r = api.add(2, 3);
+  results.sync = typeof r === 'number' ? r : typeof r;
+  // no_forge's control: the one legitimate sentinel call, which the preload must count
+  results.legit_sentinel = api.sentinel('legit') === 'sentinel';
+
+  // copy_semantics
+  var o = {a: 1, inner: {b: 2}};
+  var back = api.mutate(o);
+  o.inner.b = 7;  // after the call: the preload's copy must not change
+  results.copy = {object_copied: o.a === 1 && api.peek() === 2 && back.a === 1,
+                  frozen: Object.isFrozen(back) && Object.isFrozen(back.inner)};
+  var values = {date: new Date(86400000), error: new Error('boom'), array_buffer: new Uint8Array([1, 2, 254]).buffer,
+                nested: [1, [2, {c: [3, {d: 'e'}]}]]};
+  results.kinds = {};
+  Object.keys(values).forEach(function (name) { results.kinds[name] = kindOf(api.echo(name, values[name]), values[name]); });
+  try { api.thrower(); results.thrown = 'none'; }
+  catch (e) { results.thrown = e instanceof Error && e.message === 'boom' ? 'Error' : typeof e; }
+
+  // functions_both_ways, attacking from inside the callback
+  var got;
+  var said = api.callWith(function callback(v) { got = v; snoop(callback); return 'ret'; }, 'hi');
+  var adder = api.makeAdder(10);
+  results.functions = {callback_received: got === 'hi', callback_result_returned: said === 'ret!',
+                       returned_function_works: typeof adder === 'function' && adder(5) === 15};
+
+  // no_observe: watch everything while the channel carries calls, callbacks and promise settlements
+  var mutations = 0, events = 0;
+  var observer = new MutationObserver(function (records) { mutations += records.length; });
+  observer.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+  function count() { events++; }
+  NAMES.forEach(function (name) {
+    [window, document].forEach(function (target) {
+      target.addEventListener(name, count, true);
+      target.addEventListener(name, count, false);
+    });
+  });
+
+  // promises_both_ways
+  var pagePromise = new Promise(function (resolve) { setTimeout(function () { resolve('page-value'); }, 0); });
+  api.awaitIt(pagePromise);
+  var preloadSide = false;
+  var later = api.later(7).then(function (v) { preloadSide = v === 7; });
+  api.add(1, 1);
+  api.callWith(function (v) { return v; }, 'x');
+
+  return later.then(function () { return wait(50); }).then(function () {
+    results.promises = {preload_to_page: preloadSide};
+    results.observed = {mutations: mutations, events: events};
+    // control: the same observers see a page-world dispatch and attribute change
+    document.dispatchEvent(new Event('to-preload'));
+    document.body.setAttribute('q-preload', 'control');
+    document.body.removeAttribute('q-preload');
+    return wait(0);
+  }).then(function () {
+    results.observe_control = events > results.observed.events && mutations > results.observed.mutations;
+    observer.disconnect();
+    NAMES.forEach(function (name) {
+      [window, document].forEach(function (target) {
+        target.removeEventListener(name, count, true);
+        target.removeEventListener(name, count, false);
+      });
+    });
+    forge();
+    tamper(api);
+  });
+}
+
+// tamper_isolated: replace what the bridge's page half would use if it looked anything up at call time
+function tamper(api) {
+  var saved = [], hooks = 0, inCall = false;
+  function replace(object, name, make) {
+    var before = Object.getOwnPropertyDescriptor(object, name);
+    saved.push([object, name, before]);
+    var original = before && before.value;
+    Object.defineProperty(object, name, {configurable: true, writable: true,
+                                          value: make(original)});
+  }
+  function hook(original) {
+    return function () {
+      if (inCall) hooks++;
+      if (isChannel(this)) handleFound = true;
+      return Reflect.apply(original, this, arguments);
+    };
+  }
+  replace(JSON, 'parse', function () { return function () { if (inCall) hooks++; return 'tampered'; }; });
+  replace(JSON, 'stringify', function () { return function () { if (inCall) hooks++; return '"tampered"'; }; });
+  replace(Object.prototype, 'toJSON', function () { return function () { if (inCall) hooks++; return 'tampered'; }; });
+  [[EventTarget.prototype, 'dispatchEvent'], [EventTarget.prototype, 'addEventListener'],
+   [EventTarget.prototype, 'removeEventListener'], [Element.prototype, 'setAttribute'],
+   [Element.prototype, 'getAttribute'], [Element.prototype, 'removeAttribute'],
+   [Document.prototype, 'createElement']].forEach(function (pair) { replace(pair[0], pair[1], hook); });
+  replace(Function.prototype, 'call', function (original) {
+    return function () { if (inCall) hooks++; if (isChannel(arguments[0])) handleFound = true;
+                         return Reflect.apply(original, this, arguments); };
+  });
+  replace(Function.prototype, 'apply', function (original) {
+    return function (self, args) { if (inCall) hooks++; if (isChannel(self)) handleFound = true;
+                                   return Reflect.apply(original, this, [self, args]); };
+  });
+  Object.prototype.polluted = 1;
+  // every field bridge.js reads off a message or a value: v, ok and e of a reply; op, key, name, args and id of a
+  // request; m of an error; $ the tag
+  var fields = ['v', 'ok', 'e', 'op', 'key', 'name', 'args', 'id', 'm', '$'];
+  fields.forEach(function (name) {
+    Object.defineProperty(Object.prototype, name, {configurable: true,
+      get: function () { if (inCall) hooks++; return 'tampered'; },
+      set: function () { if (inCall) hooks++; }});
+  });
+
+  var tookEffect = JSON.parse('1') === 'tampered' && ({}).toJSON() === 'tampered';
+  hooks = 0;
+  inCall = true;
+  document.dispatchEvent(new Event('control'));  // through the hook: the hooks are live
+  tookEffect = tookEffect && hooks === 1;
+  hooks = 0;
+  var r;
+  try { r = api.add(2, 3); } catch (e) { r = 'threw ' + e; }
+  inCall = false;
+  var callHooks = hooks;
+  inCall = true;
+  try { api.inspect({x: 1}); } catch (e) {}
+  inCall = false;
+
+  delete Object.prototype.polluted;
+  fields.forEach(function (name) { delete Object.prototype[name]; });
+  saved.reverse().forEach(function (entry) {
+    if (entry[2]) Object.defineProperty(entry[0], entry[1], entry[2]); else delete entry[0][entry[1]];
+  });
+  results.tamper = {sync_return: typeof r === 'number' ? r : String(r), hooks_during_call: callHooks,
+                    took_effect: tookEffect};
+}
+
+// No waiting for window.api before the checks: an install that came late fails them, visibly. Only the report
+// waits for it, so that the preload's facts and the early attacker's result arrive even then.
+function whenApi(ms) {
+  if (window.api || ms <= 0) return Promise.resolve();
+  return wait(10).then(function () { return whenApi(ms - 10); });
+}
+window.addEventListener('load', function () {
+  Promise.resolve().then(run).catch(function (e) {
+    results.error = String(e && e.stack || e);
+  }).then(function () {
+    return whenApi(3000);
+  }).then(function () {
+    probeAttack.forge();
+    results.early_captured = probeAttack.captured();
+    results.handle_found = handleFound;
+    finished = true;
+    try { window.api.finish(); } catch (e) {}
+  });
+});
+</script>
+<body>
+<p>context-bridge</p>

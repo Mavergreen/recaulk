@@ -19,6 +19,10 @@ on:
         description: run id of the person-dispatched cut this run retries (set by retry-release)
         required: false
         type: string
+      electron_probes:
+        description: "Run the Electron runtime's stage-0 probes in the 10.9 guest"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -60,6 +64,7 @@ jobs:
           LOCAL_RELEASE: ${{ inputs.repackage }}
           GH_TOKEN: ${{ github.token }}
           RETRY_OF: ${{ inputs.retry_of }}
+          ELECTRON_PROBES: ${{ inputs.electron_probes }}
         run: |
           set -eu
           # spec: SKILL.md "A release is a declared state, not an event" -- one decision for push, dispatch
@@ -69,6 +74,11 @@ jobs:
           cat "$RUNNER_TEMP/decision"
           get() { sed -n "s/^$1=//p" "$RUNNER_TEMP/decision"; }
           ver="$(get version)"; pub="$(get publish)"; mode="$(get mode)"
+          # spec: electron/tests/probes/guest-run.sh -- the probes change the guest on-mavericks tests in, so a run
+          #       that publishes never carries them
+          if [ "$pub" = yes ] && [ "${ELECTRON_PROBES:-}" = true ]; then
+            echo "::error::electron_probes cannot run in a run that publishes: dispatch it from a branch other than main, or without electron_probes"; exit 1
+          fi
           sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product recaulk --version "$ver" --sha "$GITHUB_SHA" \
             --mode "$mode" --publishing "$pub"
           { echo "ver=$ver"; echo "publish=$pub"; echo "mode=$mode"; } >> "$GITHUB_OUTPUT"
@@ -141,6 +151,39 @@ jobs:
             export SHIPYARD_TEST_DEPTH SHIPYARD_FIXTURE_HONESTY
           fi
           sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
+
+      # spec: electron/tests/probes/ -- run-repo-tests.sh runs only the top level of tests/, so these two run here
+      # spec: tests/electron/probes-build.sh -- it keeps the build it tested in PROBES_BUILD_OUT, which the next step packs
+      - name: The Electron runtime's probes build, and their verifier fails closed
+        env:
+          PROBES_BUILD_OUT: ${{ runner.temp }}/electron-probes
+        run: |
+          set -eu
+          sh tests/electron/probes-build.sh
+          sh tests/electron/probes-verify.sh
+
+      # spec: components/aquawebkit/version -- a Renovate bump moves VERSION alone, so each pull request checks that
+      #       SHA256 is that release's digest; otherwise the bump would merge green and fail the next probes run. A run
+      #       that publishes skips it, since Recaulk ships no byte of the dmg and its host being down must not stop a
+      #       release; a probes dispatch fetches and checks the same dmg in on-mavericks
+      - name: Aqua WebKit's pinned SHA256 is its pinned VERSION's
+        if: needs.version-check.outputs.publish != 'yes' && !inputs.electron_probes
+        run: sh build/fetch-electron-probe-inputs.sh --aqua-webkit "$RUNNER_TEMP/aqua-webkit"
+
+      # spec: electron/tests/probes/guest-run.sh -- the probes the guest runs when a dispatch asks, in an artifact
+      #       of their own: recaulk-tests is what every run tests. They are the build probes-build.sh just tested
+      - name: The Electron runtime's stage-0 probes, when a dispatch asks
+        if: inputs.electron_probes
+        run: |
+          set -eu
+          (cd "$RUNNER_TEMP/electron-probes" && tar -czf "$RUNNER_TEMP/electron-probes.tgz" wkprobe wkprobe-a.app wkprobe-b.app probes)
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.electron_probes
+        with:
+          name: electron-probes
+          if-no-files-found: error
+          path: ${{ runner.temp }}/electron-probes.tgz
 
       # platform: upload-artifact drops the executable bit, so the build tree travels as a tarball
       - name: The build tree the guest runs the tests from
@@ -322,7 +365,9 @@ jobs:
     needs: [build]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # spec: electron/tests/baseline/guest-baseline.sh -- a probes dispatch adds five runs of the upstream suites,
+    #       within a budget of 4500 s: 75 minutes at worst beside the job's own
+    timeout-minutes: ${{ inputs.electron_probes && 120 || 60 }}
     permissions:
       contents: read
       packages: write
@@ -340,15 +385,37 @@ jobs:
           path: dist
       - name: Unpack the build tree into the workspace the guest gets
         run: mkdir -p mm-build/recaulk && tar -xzf "$RUNNER_TEMP/recaulk-tests.tgz" -C mm-build/recaulk
+      # spec: build/fetch-electron-probe-inputs.sh -- the probes and what they install are fetched on the runner,
+      #       since the guest is filtered to loopback while they run
+      - name: Install mavericks-shipyard, for the probes' inputs
+        if: inputs.electron_probes
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+        with:
+          version: ${{ needs.build.outputs.shipyard_version }}
+      - uses: actions/download-artifact@v8
+        if: inputs.electron_probes
+        with:
+          name: electron-probes
+          path: ${{ runner.temp }}
+      - name: Unpack the probes into the workspace the guest gets
+        if: inputs.electron_probes
+        run: mkdir electron-probes && tar -xzf "$RUNNER_TEMP/electron-probes.tgz" -C electron-probes
+      - name: Fetch what the probes install in the guest
+        if: inputs.electron_probes
+        run: |
+          set -eu
+          command -v cpio || { sudo apt-get update -qq && sudo apt-get install -y -qq cpio; }
+          sh build/fetch-electron-probe-inputs.sh electron-probe-inputs
       - name: Install this run's pkg on Mac OS X 10.9, run the runtime tests against it and launch the updater
         uses: Mavergreen/mavericks-vm@v1
         env:
           RECAULK_VERSION: ${{ needs.build.outputs.ver }}
           # spec: tests/kext-runtime-test.sh -- this guest is disposable, so its runtime half may load kexts
           RECAULK_KEXT_LOAD: '1'
+          RECAULK_ELECTRON_PROBES: ${{ inputs.electron_probes }}
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
-          envs: RECAULK_VERSION RECAULK_KEXT_LOAD
+          envs: RECAULK_VERSION RECAULK_KEXT_LOAD RECAULK_ELECTRON_PROBES
           copyback: false
           debug-on-error: true
           # spec: README.md "Tests" -- the provider's real-delivery tests launch apps, which needs an Aqua session
@@ -369,6 +436,7 @@ jobs:
             # platform: 10.9's ssh PATH lacks /usr/local/bin; the helper runs its command as this user inside Aqua (sudo -E)
             RECAULK_BUILD="$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh
             sh build/launch-updater.sh
+            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
 
   # spec: tests/guest/run-macos-tier.sh -- the macOS-only tests that need only family packages run on a pristine 10.9.5
   #       guest, at full depth and honestly, against the toolchain Recaulk pins (build/guest-toolchain.sh), which the

@@ -53,11 +53,13 @@ mkdir "$tmp/stubs" "$tmp/repo"
 printf '#!/bin/sh\n[ "$*" = "--product recaulk --repo Mavergreen/recaulk" ] || exit 9\nprintf "version=20261005.7\\npublish=%%s\\nmode=auto\\nreason=stub\\n" "$STUB_PUBLISH"\n' > "$tmp/stubs/release-decision.sh"
 printf '#!/bin/sh\necho "$*" > "%s/check-args"\n' "$tmp" > "$tmp/stubs/check-release-version.sh"
 printf '20261005\n' > "$tmp/repo/UPSTREAM_VERSION"
-ver_publish() {   # the publish release-decision.sh answers
+run_ver() {   # the ver step: $1 the publish release-decision.sh answers, $2 the electron_probes input
   rm -f "$tmp/out"
-  ( cd "$tmp/repo" && GITHUB_SHA=0123abc GITHUB_REPOSITORY=Mavergreen/recaulk STUB_PUBLISH="$1" RUNNER_TEMP="$tmp" \
-      SHIPYARD_SCRIPTS="$tmp/stubs" GITHUB_OUTPUT="$tmp/out" sh -c "git init -q . 2>/dev/null; sh \"$tmp/ver.sh\"" >/dev/null ) \
-    || { echo "the ver step's script failed for publish=$1"; exit 1; }
+  ( cd "$tmp/repo" && GITHUB_SHA=0123abc GITHUB_REPOSITORY=Mavergreen/recaulk STUB_PUBLISH="$1" ELECTRON_PROBES="$2" RUNNER_TEMP="$tmp" \
+      SHIPYARD_SCRIPTS="$tmp/stubs" GITHUB_OUTPUT="$tmp/out" sh -c "git init -q . 2>/dev/null; sh \"$tmp/ver.sh\"" > "$tmp/ver-out" )
+}
+ver_publish() {
+  run_ver "$1" false || { echo "the ver step's script failed for publish=$1"; exit 1; }
   # spec: the conventions SKILL.md "Versioning" -- the same step checks the version, publishing exactly when it publishes
   p="$(sed -n 's/^publish=//p' "$tmp/out")"
   grep -q -- "--product recaulk --version 20261005.7 .* --mode auto --publishing $p\$" "$tmp/check-args" \
@@ -69,6 +71,13 @@ for want in yes no; do
   [ "$got" = "$want" ] || { echo "release-decision.sh said publish=$want, the ver step said $got"; exit 1; }
 done
 [ "$(sed -n 's/^ver=//p' "$tmp/out")" = 20261005.7 ] || { echo "the ver step must take its version from release-decision.sh"; exit 1; }
+# spec: electron/tests/probes/guest-run.sh -- the probes change the guest (system frameworks, keychain, packet filter)
+#       before on-mavericks is done with it, so no run that publishes may carry them
+! run_ver yes true && grep -qxF '::error::electron_probes cannot run in a run that publishes: dispatch it from a branch other than main, or without electron_probes' "$tmp/ver-out" \
+  || { echo "version-check must refuse electron_probes in a run that publishes, saying why"; exit 1; }
+run_ver no true || { echo "version-check must accept electron_probes in a run that publishes nothing"; exit 1; }
+grep -qxF '          ELECTRON_PROBES: ${{ inputs.electron_probes }}' "$w" \
+  || { echo "the ver step must be given inputs.electron_probes"; exit 1; }
 ! grep -Eq 'release-(mode|needed)\.sh' "$w" || { echo "release.yml must decide only through release-decision.sh"; exit 1; }
 [ "$(sed -n '/^jobs:/,$p' "$w" | grep -c "github.ref == 'refs/heads/main'")" -eq 3 ] || { echo "scan, publish and modern-smoke must each require github.ref == 'refs/heads/main'"; exit 1; }
 # spec: shipyard QUEUE 278 -- the concurrency group is shipyard's own release.yml's, so pushes to main queue in one group
@@ -117,7 +126,7 @@ grep -q 'name: recaulk-tests' "$w" || { echo "the build job must hand the guest 
 job() { sed -n "/^  $1:\$/,/^  [a-z-]*:\$/p" "$w" | sed '$d' | grep -v '^ *#'; }
 om="$(job on-mavericks)"
 [ -n "$om" ] || { echo "no on-mavericks job"; exit 1; }
-for want in 'needs: \[build\]' 'timeout-minutes: 60' 'uses: Mavergreen/mavericks-vm@v1' 'copyback: false' \
+for want in 'needs: \[build\]' 'timeout-minutes: \$\{\{ inputs\.electron_probes && 120 \|\| 60 \}\}' 'uses: Mavergreen/mavericks-vm@v1' 'copyback: false' \
     'image-key: \$\{\{ secrets.MAVERICKS_VM_KEY \}\}' \
     'sudo installer -pkg "dist/recaulk-\$RECAULK_VERSION.pkg" -target /' \
     'RECAULK_VERSION: \$\{\{ needs.build.outputs.ver \}\}' \
@@ -206,4 +215,86 @@ stray="$(awk '/^  [a-z-]+:$/ { j = $1 } /^      - / { st = $0 } /SPARKLE_PRIVATE
 [ -z "$stray" ] || { echo "SPARKLE_PRIVATE_KEY may appear only in the build job's signing step and the scan job: $stray"; exit 1; }
 sed -n '/^  publish:$/,/^  [a-z-]*:$/p' "$w" | grep -Eq 'needs: \[.*on-mavericks.*\]' \
   || { echo "publish must wait for on-mavericks"; exit 1; }
+# spec: electron/tests/probes/guest-run.sh -- the Electron runtime's stage-0 probes run only when a dispatch asks:
+#       without the input (push and pull_request have none) every step that serves them is skipped
+[ "$(awk '/^      electron_probes:$/ { on = 1; next } on && !/^        / { exit } on' "$w" | tr -d ' ' | tr '\n' ' ')" = \
+  'description:"RuntheElectronruntime'"'"'sstage-0probesinthe10.9guest" type:boolean default:false ' ] \
+  || { echo "workflow_dispatch needs the boolean input electron_probes, default false"; exit 1; }
+# spec: electron/tests/probes/guest-run.sh -- steps NAMES: each step of the job on stdin that mentions NAMES, one per line: "gated" or the step's first line
+steps() {
+  awk -v want="$1" '
+    function judge() { if (step ~ want) print (step ~ /\n        if: inputs\.electron_probes\n/ ? "gated" : first) }
+    /^      - / { judge(); step = $0 "\n"; first = $0; next }
+    step != "" { step = step $0 "\n" }
+    END { judge() }'
+}
+[ "$(job build | steps 'electron-probes\.tgz' | tr '\n' ' ')" = 'gated gated ' ] \
+  || { echo "the build job must pack the probes and upload artifact electron-probes, each only when asked"; exit 1; }
+# spec: tests/electron/probes-build.sh -- the probes the guest gets are the build probes-build.sh tested, built once
+! grep -q 'build-electron-probes\.sh' "$w" \
+  && job build | grep -qxF '          PROBES_BUILD_OUT: ${{ runner.temp }}/electron-probes' \
+  && [ "$(job build | steps 'PROBES_BUILD_OUT' | grep -c .)" -eq 1 ] \
+  && job build | steps 'PROBES_BUILD_OUT' | grep -qv gated \
+  || { echo "probes-build.sh builds the probes once, on every run, into \$RUNNER_TEMP/electron-probes"; exit 1; }
+job build | grep -qxF '          (cd "$RUNNER_TEMP/electron-probes" && tar -czf "$RUNNER_TEMP/electron-probes.tgz" wkprobe wkprobe-a.app wkprobe-b.app probes)' \
+  && job build | grep -qxF '          name: electron-probes' \
+  || { echo "the probes travel as artifact electron-probes, a tarball"; exit 1; }
+# spec: tests/electron/probes-build.sh -- run-repo-tests.sh takes only the top level of tests/, so nothing else runs it
+job build | grep -qxF '          sh tests/electron/probes-build.sh' && job build | grep -qxF '          sh tests/electron/probes-verify.sh' \
+  && [ "$(job build | steps 'tests/electron/probes-' | grep -c .)" -eq 1 ] && ! job build | steps 'tests/electron/probes-' | grep -qx gated \
+  || { echo "the build job must run tests/electron/probes-build.sh and probes-verify.sh on every run"; exit 1; }
+[ "$(printf '%s\n' "$om" | steps 'electron-probe|MavericksShipyard|shipyard/|apt-get' | grep -vxF '      - name: Install this run'"'"'s pkg on Mac OS X 10.9, run the runtime tests against it and launch the updater' | tr '\n' ' ')" = 'gated gated gated gated ' ] \
+  || { echo "on-mavericks: the shipyard install and the probes' download, unpack and fetch run only when asked"; exit 1; }
+printf '%s\n' "$om" | grep -qxF '          name: electron-probes' \
+  && printf '%s\n' "$om" | grep -qxF '        run: mkdir electron-probes && tar -xzf "$RUNNER_TEMP/electron-probes.tgz" -C electron-probes' \
+  && printf '%s\n' "$om" | grep -qxF '          sh build/fetch-electron-probe-inputs.sh electron-probe-inputs' \
+  || { echo "on-mavericks must unpack the probes into electron-probes/ and fetch electron-probe-inputs"; exit 1; }
+printf '%s\n' "$om" | grep -qxF '          RECAULK_ELECTRON_PROBES: ${{ inputs.electron_probes }}' \
+  && printf '%s\n' "$om" | grep -qxF '          envs: RECAULK_VERSION RECAULK_KEXT_LOAD RECAULK_ELECTRON_PROBES' \
+  || { echo "the guest step must pass RECAULK_ELECTRON_PROBES in"; exit 1; }
+# spec: electron/tests/probes/guest-run.sh -- the guest's script runs the probes only when asked, and last: after the
+#       runtime tests and the updater, so nothing the probes change in the guest reaches a check publish waits on
+[ "$(printf '%s\n' "$om" | grep -A2 'sh tests/guest/run-runtime-tests\.sh$' | sed 1d)" = \
+  '            sh build/launch-updater.sh
+            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi' ] \
+  || { echo "the guest runs launch-updater.sh after run-runtime-tests.sh, then guest-run.sh when asked"; exit 1; }
+# spec: electron/tests/probes/guest-run.sh -- nothing else changes on a probes dispatch: every line of release.yml that
+#       reads the input, or a variable it becomes, is one of these, so a use not reviewed here fails
+uses="$(grep -E 'electron_probes|ELECTRON_PROBES' "$w" | sed 's/^ *//' | LC_ALL=C sort | uniq -c | sed 's/^ *//')"
+[ "$uses" = '1 ELECTRON_PROBES: ${{ inputs.electron_probes }}
+1 RECAULK_ELECTRON_PROBES: ${{ inputs.electron_probes }}
+1 echo "::error::electron_probes cannot run in a run that publishes: dispatch it from a branch other than main, or without electron_probes"; exit 1
+1 electron_probes:
+1 envs: RECAULK_VERSION RECAULK_KEXT_LOAD RECAULK_ELECTRON_PROBES
+1 if [ "$pub" = yes ] && [ "${ELECTRON_PROBES:-}" = true ]; then
+1 if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
+6 if: inputs.electron_probes
+1 if: needs.version-check.outputs.publish != '"'"'yes'"'"' && !inputs.electron_probes
+1 timeout-minutes: ${{ inputs.electron_probes && 120 || 60 }}' ] \
+  || { echo "release.yml reads electron_probes where nothing reviewed it does:"; printf '%s\n' "$uses"; exit 1; }
+# spec: components/aquawebkit/version -- checks_pin FILE: FILE's build job checks the pinned dmg against its SHA256, by
+#       exactly this step, on every run that neither publishes nor runs the probes, so on every pull request; and the
+#       dmg's directory is named nowhere else, so no artifact carries it
+checks_pin() {
+  [ "$(awk '
+    function judge() { if (step ~ /--aqua-webkit/) printf "%s", step }
+    /^  [a-z-]*:$/ { judge(); step = ""; on = ($0 == "  build:"); next }
+    !on || /^ *#/ || /^ *$/ { next }
+    /^      - / { judge(); step = "" }
+    { step = step $0 "\n" }
+    END { judge() }' "$1")" = \
+  '      - name: Aqua WebKit'"'"'s pinned SHA256 is its pinned VERSION'"'"'s
+        if: needs.version-check.outputs.publish != '"'"'yes'"'"' && !inputs.electron_probes
+        run: sh build/fetch-electron-probe-inputs.sh --aqua-webkit "$RUNNER_TEMP/aqua-webkit"' ] \
+    && [ "$(grep -c 'aqua-webkit' "$1")" -eq 1 ]
+}
+checks_pin "$w" || { echo "the build job must check Aqua WebKit's pinned SHA256 on every run that neither publishes nor runs the probes"; exit 1; }
+# spec: components/aquawebkit/version -- the check above must see the step gone, and each condition that skips a pull request
+sed '/^      - name: Aqua WebKit/,/--aqua-webkit/d' "$w" > "$tmp/no-step.yml"
+sed "s/^\( *if: \)\(needs\.version-check\.outputs\.publish != 'yes' && !inputs\.electron_probes\)\$/\1github.event_name != 'pull_request' \&\& \2/" "$w" > "$tmp/no-pr.yml"
+sed "s/^\( *if: \)needs\.version-check\.outputs\.publish != 'yes' && !inputs\.electron_probes\$/\1inputs.electron_probes/" "$w" > "$tmp/probes-only.yml"
+for m in no-step no-pr probes-only; do
+  ! cmp -s "$w" "$tmp/$m.yml" || { echo "mutant $m changed nothing, so it tests nothing"; exit 1; }
+  ! checks_pin "$tmp/$m.yml" || { echo "the Aqua WebKit pin check accepts mutant $m"; exit 1; }
+done
 echo "workflow OK"

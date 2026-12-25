@@ -1,0 +1,10 @@
+# spec: build/build-electron-probes.sh -- the upstream suites' baseline host, built from electron/upstream unedited,
+#       with the target and frameworks of Drydock's runner-check/CMakeLists.txt (bcf7d20)
+cmake_minimum_required(VERSION 3.16)
+project(ElectronBaseline LANGUAGES OBJC)
+file(GLOB host_sources "${CMAKE_CURRENT_SOURCE_DIR}/../../upstream/runtime/host/*.m")
+add_executable(electron-webkit-host ${host_sources})
+target_compile_options(electron-webkit-host PRIVATE -fblocks)
+foreach(f Cocoa WebKit Security IOKit Carbon QuartzCore ApplicationServices CoreServices)
+  target_link_libraries(electron-webkit-host PRIVATE "-framework ${f}")
+endforeach()

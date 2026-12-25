@@ -1,0 +1,7 @@
+# Disposable VM only. Keep SSH management replies. No guest-initiated IP egress.
+# From Mavergreen/drydock at bcf7d20, runner-check/guest.pf, unchanged below this header; guest-run.sh loads
+# it for the probes and verify.py refuses a run whose rules pass anything else.
+set skip on lo0
+block drop all
+pass in quick inet proto tcp from any to any port 22 flags any no state
+pass out quick inet proto tcp from any port 22 to any flags A/SA no state
