@@ -50,6 +50,7 @@ tests/launchservices-bundle-urls-test.sh
 tests/libm-fixes-test.sh
 tests/load.sh
 tests/macports-own.sh
+tests/mkostemps-flags-test.sh
 tests/mman-anonymous-test.sh
 tests/mmap-hint-test.sh
 tests/objc-accessibility-providers.sh

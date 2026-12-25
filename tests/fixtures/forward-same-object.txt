@@ -1,4 +1,3 @@
-mp-mktemp.o _mkostemp -> _mkostemps
 recaulk-dispatch_assert_queue.o _dispatch_assert_queue_barrier -> _dispatch_assert_queue$V2
 recaulk-dispatch_modern.o _dispatch_block_create_with_qos_class -> _dispatch_block_create
 recaulk-ulock.o ___ulock_wait -> ___ulock_wait2

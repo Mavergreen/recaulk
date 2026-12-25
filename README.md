@@ -673,7 +673,9 @@ binary that imports one of these names from a system library has missed Recaulk'
 `build/macports-superseded.txt` names each MacPorts member Recaulk leaves out for one of its own. MacPorts 1.6.0's
 x86_64 `___chkstk_darwin` only returns, so a function whose frame spans pages skips the guard page below the stack;
 Recaulk's touches each page, as clang's probe expects, and MacPorts' `assembly.o`, which on x86_64 defines nothing
-else, is left out until MacPorts' probes too.
+else, is left out until MacPorts' probes too. MacPorts' `aligned_alloc` leaves `errno` unset where 10.9's
+`posix_memalign` refuses, and its `mkostemps` reopens the file read-only to lock it; Recaulk's set `EINVAL`, and
+create the file read-write with every flag in one `open`.
 
 `getsegmentdata` answers as modern libmacho's does: the segment's address, slid as `__TEXT` is, for every segment from
 `__TEXT` on, and its unslid `vmaddr` for one before it. So the main executable's `__PAGEZERO` is `NULL` with its 4 GB

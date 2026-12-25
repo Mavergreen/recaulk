@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: host-agnostic -- compiles against the 10.9 SDK
 # inputs: tests/headers.sh tests/helpers/built.sh tests/helpers/cxx.sh build/** components/** src/include/**
-# inputs: vendor/macports-legacy-support/src/aligned_alloc.c src/backfills/security.c src/backfills/security_signature.c
+# inputs: src/backfills/aligned_alloc.c src/backfills/security.c src/backfills/security_signature.c
 # inputs: $RECAULK_BUILD/stage/** $RECAULK_BUILD/build-tools.txt $RECAULK_BUILD/work/x86_64/mp-headers/**
 # inputs: $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
 # inputs: $RECAULK_PASS_CLEAN/test.sh
@@ -130,8 +130,8 @@ for f in cstd stdc; do
   [ "$n" = 1 ] || bad "aligned_alloc is declared $n times in C++, not once ($f.cpp)"
 done
 
-"$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -c vendor/macports-legacy-support/src/aligned_alloc.c -o "$d/aligned_alloc.o" \
-  || bad "MacPorts' src/aligned_alloc.c, which defines it, does not agree with the staged declaration"
+"$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -c src/backfills/aligned_alloc.c -o "$d/aligned_alloc.o" \
+  || bad "src/backfills/aligned_alloc.c does not agree with the staged declaration"
 
 probe strict c '#include <stdlib.h>'
 n="$(decls "$d/strict.c" -std=c99 -D_POSIX_C_SOURCE=200809L)"
