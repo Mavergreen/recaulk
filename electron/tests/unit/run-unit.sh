@@ -32,7 +32,7 @@ for name in "$@"; do
   d="$W/$name"
   mkdir "$d" "$d/scratch" || { notrun "$name" "no scratch directory"; continue; }
   case "$name" in
-    download_race)
+    download_race|window_race)
       start_server "$d"
       [ -n "$port" ] || { stop_server; notrun "$name" "slow_server.py did not start"; continue; }
       set -- "$port" "$d/scratch" ;;

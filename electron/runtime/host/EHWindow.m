@@ -896,11 +896,23 @@ static BOOL EHReflowsDuringLiveResize(void) {
     };
 }
 
+// A command that callSync: runs can close the window, or stop or replace the page's load. WebKit still goes on with the
+// request it is given, for a page that has gone; so the answer must then be nil.
+- (BOOL)hasLost:(WebDataSource *)source wasProvisional:(BOOL)provisional {
+    return ![_bridge owner] || (provisional && [[source webFrame] provisionalDataSource] != source);
+}
+
 - (NSURLRequest *)webView:(WebView *)sender
                  resource:(id)identifier
           willSendRequest:(NSURLRequest *)request
          redirectResponse:(NSURLResponse *)redirectResponse
            fromDataSource:(WebDataSource *)source {
+    // platform: Aqua WebKit 9625.2.8.11.9.3 -- once such a command has ended a redirected load, self and identifier
+    //           were seen freed here
+    [[self retain] autorelease];
+    [[identifier retain] autorelease];
+    [[source retain] autorelease];
+    BOOL provisional = [[source webFrame] provisionalDataSource] == source;
     EHApp *app = (EHApp *)[NSApp delegate];
     NSString *url = [[request URL] absoluteString] ?: @"";
 
@@ -909,7 +921,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
                                          details:[self describeRequest:request
                                                             dataSource:source
                                                             identifier:identifier]];
-        if (![_bridge owner]) return nil;   // closed meanwhile; WebKit would load into a page that has gone
+        if ([self hasLost:source wasProvisional:provisional]) return nil;
         if ([reply[@"cancel"] boolValue]) return [self cancelledRequest];
         NSString *redirect = reply[@"redirectURL"];
         if ([redirect length] && ![redirect isEqualToString:url]) {
@@ -925,7 +937,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
                                          details:[self describeRequest:request
                                                             dataSource:source
                                                             identifier:identifier]];
-        if (![_bridge owner]) return nil;   // closed meanwhile
+        if ([self hasLost:source wasProvisional:provisional]) return nil;
         if ([reply[@"cancel"] boolValue]) return [self cancelledRequest];
         NSDictionary *headers = reply[@"requestHeaders"];
         if ([headers isKindOfClass:[NSDictionary class]]) {

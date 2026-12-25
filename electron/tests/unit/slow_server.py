@@ -1,6 +1,6 @@
 # platform: host-agnostic -- Python 2.7: 10.9's /usr/bin/python runs this in the guest
-# spec: download_race.m -- a loopback server with one resumable file that takes about half a second to arrive, as
-#       electron/upstream/tests/app/server.js serves /slow-download, so a client can act while its data is on the way
+# spec: download_race.m, window_race.m -- a loopback server: /redirect goes to /page, a small page, and any other path is
+#       a resumable file whose first part arrives and whose rest never does, so a client always acts in the middle of it
 """usage: slow_server.py PORT_FILE SECONDS
 
 Writes its port to PORT_FILE once it listens. Exits after SECONDS, or when the process that started it does.
@@ -17,22 +17,31 @@ except ImportError:
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from socketserver import ThreadingMixIn
 
-CHUNK = b"x" * 16384
-CHUNKS = 32
+# platform: CFNetwork on 10.9 asks where a download goes once it has more than 8 KiB of it
+FIRST = b"x" * 16384
+SIZE = 512 * 1024
+PAGE = b"<html><body>page</body></html>"
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Disposition", 'attachment; filename="slow.bin"')
-        self.send_header("Content-Length", str(len(CHUNK) * CHUNKS))
-        self.send_header("Accept-Ranges", "bytes")
-        self.send_header("ETag", '"slow"')
+        if self.path == "/redirect":
+            self.answer(302, {"Location": "/page", "Content-Length": "0"}, b"")
+        elif self.path == "/page":
+            self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(PAGE))}, PAGE)
+        else:
+            self.answer(200, {"Content-Type": "application/octet-stream", "Content-Length": str(SIZE),
+                              "Content-Disposition": 'attachment; filename="slow.bin"',
+                              "Accept-Ranges": "bytes", "ETag": '"slow"'}, FIRST)
+            self.connection.recv(1)   # returns when the client hangs up
+
+    def answer(self, status, headers, body):
+        self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name, value)
         self.end_headers()
-        for _ in range(CHUNKS):
-            self.wfile.write(CHUNK)
-            time.sleep(0.015)
+        self.wfile.write(body)
+        self.wfile.flush()
 
     # platform: a client that cancels resets the connection, which here is the usual end of a request
     def handle(self):
