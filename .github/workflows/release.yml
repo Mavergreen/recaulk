@@ -169,6 +169,7 @@ jobs:
         run: |
           set -eu
           sh tests/electron/node-facts.sh
+          sh tests/electron/node-host.sh
 
       # spec: components/aquawebkit/version -- a Renovate bump moves VERSION alone, so each pull request checks that
       #       SHA256 is that release's digest; otherwise the bump would merge green and fail the next probes run. A run
