@@ -166,14 +166,14 @@ class Document(unittest.TestCase):
         return " ".join(self.text.split("### %s\n" % title)[1].split("\n#")[0].split())
 
     def test_what_a_receipt_leaves_out(self):
-        # spec: Drydock's amendment 5, revision 6, Part C (T1)
+        # spec: Drydock's amendment 5, revision 8, Part C (T1)
         text = self.section("Kinds that are always refused")
         self.assertNotIn("recorded in full", text)
         for x in ("stays out of the receipt's recorded set", "`did-attach-webview`", "`did-create-window`", "`fromId`"):
             self.assertIn(x, text)
 
     def test_what_enforced_is_for(self):
-        # spec: Drydock's amendment 5, revision 6, Parts B, D and E (T2)
+        # spec: Drydock's amendment 5, revision 8, Parts B, D and E (T2)
         text = self.section("Where a value came from")
         for x in ("Parts B, D and E", "\"Popups whose features cannot be read\""):
             self.assertIn(x, text)

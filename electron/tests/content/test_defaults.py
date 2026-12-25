@@ -384,7 +384,7 @@ class Guests(Base):
             self.assertTrue(got is want or got == want, (text, base, got))
 
     def test_the_runtime_refuses_an_attribute_recorded_as_absent(self):
-        # spec: grammar.md "Where a value came from" -- pending Drydock's amendment 5
+        # spec: grammar.md "Where a value came from" -- Drydock's amendment 5, revision 8, Part B
         for v in ALL:
             names = d.guest_attributes(self.table, v)
             self.assertIn("webpreferences", names)
@@ -590,7 +590,7 @@ class Matching(Base):
         return k
 
     def test_a_kind_that_is_always_refused(self):
-        # spec: grammar.md "Kinds that are always refused" -- pending Drydock's amendment 5, Part C
+        # spec: grammar.md "Kinds that are always refused" -- Drydock's amendment 5, revision 8, Part C
         k, app = self.refusing("webview"), dict(will_attach_webview=True)
         self.assertEqual(self.judge(PASEO, {"sandbox": d.UNRESOLVED}, k, kind="webview", **app), ("refused", ["webview"]))
         self.assertEqual(self.judge(PASEO, {}, k, kind="webview", unknown_keys=True, **app), ("refused", ["webview"]))
@@ -640,7 +640,7 @@ class Matching(Base):
         check(k, status("unavailable", *guest))
 
     def test_switches_that_the_runtime_checks(self):
-        # spec: grammar.md "Switches whose names cannot be read" -- pending Drydock's amendment 5, Part D
+        # spec: grammar.md "Switches whose names cannot be read" -- Drydock's amendment 5, revision 8, Part D
         self.assertEqual(self.judge(PASEO, PRELOAD, switches=[d.ENFORCED]), ("supported", "A1-sandboxed"))
         self.assertEqual(self.judge(PASEO, PRELOAD, switches=["no-sandbox", d.ENFORCED]), ("unsupported", ["switches"]))
         self.assertEqual(self.judge(PASEO, PRELOAD, switches=[d.UNRESOLVED])[0], "unresolved")

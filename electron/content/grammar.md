@@ -250,7 +250,8 @@ Configurations a class does not name are refused, including `contextIsolation` f
 
 ### Kinds that are always refused
 
-**Provisional:** this is Part C of Drydock's draft amendment 5, which the maintainer has not approved.
+This is Part C of Drydock's amendment 5 (revision 8, approved 2026-12-25).
+**Undecided:** which kinds go in the list. That is the maintainer's to say, and it is empty until then.
 
 `classes.json`'s `always_refused` is a sorted list of kinds of creation. The runtime refuses every creation of such a kind, before any hook, process or load. The app sees a failure, and the runtime writes an observation. It is empty in `C = 0`.
 
@@ -304,7 +305,7 @@ Drydock resolves and records every `constrained` and `isolation` name, and every
 
 - `enableRemoteModule` is in Electron's documentation from 4.0.0, the first version the inventory covers, to 13.6.9, and its default was true until 10.0.0. So no version here has `remote` with no preference for it.
 - From 14.0.0, `remote` comes from the package `@electron/remote`. An app that requires it has the app-wide record `remote_package`, which every class refuses.
-- `enableRemoteModule` true, or unresolved, or `remote_package`, refuses in every mode, with no waiver and no recipe override. On a version that ignores `enableRemoteModule`, it does nothing. That exception is pending Drydock's amendment 4, which the maintainer has not approved. Nothing converts with `remote` removed.
+- `enableRemoteModule` true, or unresolved, or `remote_package`, refuses in every mode, with no waiver and no recipe override. On a version that ignores `enableRemoteModule`, it does nothing. That exception is Drydock's amendment 4 (revision 3, approved 2026-12-25). Nothing converts with `remote` removed.
 
 ### App-wide records
 
@@ -336,7 +337,7 @@ So a class accepts `codeCache+secure+standard+supportFetchAPI` as one thing, and
 
 ### Switches whose names cannot be read
 
-**Provisional:** this is Part D of Drydock's draft amendment 5, which the maintainer has not approved.
+This is Part D of Drydock's amendment 5 (revision 8, approved 2026-12-25).
 
 A class's `switches` has these items:
 
@@ -370,7 +371,7 @@ An app may take switch names from its environment, as Paseo does from `PASEO_ELE
 
 ### Popups whose features cannot be read
 
-**Provisional:** this is Part E of Drydock's draft amendment 5, which the maintainer has not approved.
+This is Part E of Drydock's amendment 5 (revision 8, approved 2026-12-25).
 
 A page can set some preferences of its popup through the feature string of `window.open` (`defaults-table.md`, "Windows a page opened"). Drydock cannot read every such call, and pages from outside the payload have calls it never sees.
 
@@ -398,7 +399,7 @@ It is never `will-adapt`, because no adaptation may touch a configuration. Both 
 
 `utilityProcess` creations have no page and no class in `C = 0`, so they are `unsupported`.
 
-**The hook rule (pending Drydock's amendment 5, Part A).** A `<webview>`'s guest is a creation of its own, and it is matched after `will-attach-webview` has run: attributes, then the embedder's values, then the hook. Where every path through the hook either cancels or assigns a value that the ordinary resolver resolves, that value is the guest's, whatever the element said. Different values make a set. A path that does not assign it leaves the value from before the hook. If every path cancels, there is no guest.
+**The hook rule (Drydock's amendment 5, revision 8, Part A).** A `<webview>`'s guest is a creation of its own, and it is matched after `will-attach-webview` has run: attributes, then the embedder's values, then the hook. Where every path through the hook either cancels or assigns a value that the ordinary resolver resolves, that value is the guest's, whatever the element said. Different values make a set. A path that does not assign it leaves the value from before the hook. If every path cancels, there is no guest.
 
 It holds only under these conditions (R5), and otherwise the value is unresolved:
 
@@ -425,7 +426,7 @@ provenance = %s"explicit" / %s"unresolved" / %s"enforced" / %s"default(" version
 - `explicit`: the app's code or its page decided it, at the creation or in a hook. A set has it if any of its values does.
 - `default(version)`: the defaults table did, for that version. This includes what the table inherits, forces, or sets from an app-wide record.
 - `unresolved`: the analyzer could not tell.
-- `enforced`: **pending Drydock's amendment 5, Parts B, D and E, which the maintainer has not approved.** It is for a guest's attribute that is recorded as absent (B), for switches ("Switches whose names cannot be read", D), and for popups ("Popups whose features cannot be read", E), and for nothing else. For an attribute, Drydock's census of the embedder's code found no definite use of it, and the runtime makes that true.
+- `enforced` (Drydock's amendment 5, revision 8, Parts B, D and E): it is for a guest's attribute that is recorded as absent (B), for switches ("Switches whose names cannot be read", D), and for popups ("Popups whose features cannot be read", E), and for nothing else. For an attribute, Drydock's census of the embedder's code found no definite use of it, and the runtime makes that true.
 
 Nothing else can be said within `I = 1`, and nothing else is needed: a value comes from the app, from the table, or from neither, and in the last case it is unknown or enforced.
 
@@ -461,9 +462,9 @@ lower-hex = DIGIT / %x61-66
 
 `path` is the test's file from its repository's root, and `slug` names the check in it. Each side resolves only its own ids, and checks the other's syntax. A test that runs in a lane outside CI carries the SHA-256 of its archived evidence.
 
-## The C++ runtime (amendment 3; its check pending amendment 4, revision 3)
+## The C++ runtime (amendment 3, and amendment 4, revision 3)
 
-**Pending:** amendment 3 says the runtime refuses when this "differs". The check below, the same product and at least `min_version`, is Drydock's draft amendment 4 (revision 3), which the maintainer has not approved. Until then it is a proposal.
+Amendment 3 has the runtime refuse when this "differs". Amendment 4 (revision 3, approved 2026-12-25) replaces that with the check below: the same product, and at least `min_version`.
 
 A receipt's `requirements.node` has `cxx_runtime` for every addon that links a C++ runtime, whether or not it uses N-API. A pure-C addon has none.
 
@@ -488,4 +489,5 @@ Each app's default partition is a store of its own, from the public `+[WKWebsite
 - Which switches and scheme privileges the runtime can honour. Each one measured joins its `subset` in a later `C`.
 - `persist` partitions, once two identifiers in one bundle are measured.
 - A class for `utilityProcess`.
+- **For the maintainer to decide:** a class A3 for a `<webview>`'s embedder, whether A1 and A3 accept session preloads, and which kinds are always refused. `C = 0` has none of them.
 - Classes for a `<webview>`'s embedder and its guest. The format holds them already: `test_defaults.py` has test-only ones, and `C = 0` has none.
