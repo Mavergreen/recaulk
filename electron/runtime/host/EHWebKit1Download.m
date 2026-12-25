@@ -5,6 +5,7 @@
 @interface EHWebKit1Download : NSObject <EHEngineDownload>
 - (id)initWithNative:(NSURLDownload *)native url:(NSString *)url;
 - (void)drop;                     // it has ended
+- (BOOL)ended;
 @end
 
 @implementation EHWebKit1Download {
@@ -28,6 +29,8 @@
     [_native autorelease];
     _native = nil;
 }
+
+- (BOOL)ended { return !_native; }
 
 - (void)cancelWithResumeData:(void (^)(NSData *resumeData))completion {
     NSURLDownload *native = _native;
@@ -111,7 +114,7 @@
         decided = YES;
         [download goTo:path overwrite:overwrite];
     }];
-    if (decided) return;
+    if (decided || [download ended]) return;   // answered, or cancelled inside the event
     // platform: 10.9's NSURLDownload puts a download that has no destination when this returns in the user's temporary
     //       directory, and then says that it finished. measured: engine.m download_decided_too_late, without the lines
     //       below, left whole files there, under the server's name or, once that was taken, a random one

@@ -136,6 +136,7 @@
     for (NSString *key in current) {
         NSString *previous = before[key];
         if (previous && [previous isEqualToString:current[key]]) continue;
+        if (_cookieObserver != observer) return;   // it stopped inside the change before
         observer(@{
             @"cookie": [self describeCookie:cookiesByKey[key]],
             @"cause": previous ? @"overwrite" : @"explicit",
@@ -143,6 +144,7 @@
     }
     for (NSString *key in before) {
         if (current[key]) continue;
+        if (_cookieObserver != observer) return;
         NSArray *parts = [key componentsSeparatedByString:@"\t"];
         observer(@{
             @"cookie": @{@"name": parts[0], @"domain": [parts count] > 1 ? parts[1] : @"",

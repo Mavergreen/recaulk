@@ -79,6 +79,9 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @protocol EHEngineView <NSObject>
 @property (assign) id<EHEngineViewDelegate> delegate;
 @property (readonly) NSInteger viewId;
+// For stage 2 to decide: when a drag begins, the host draws one row of this view into a bitmap, to read the page's colour at its
+// edge (EHWindow.m EHEdgeColorOfPage), and uses it at once. WKWebView draws in another process, so its engine needs a
+// question that is answered later, or a snapshot it already has.
 // The same object for the view's whole life, which the host may move, clip, hide or size to zero. It answers zoomPageIn:,
 // zoomPageOut: and resetPageZoom:, which menus send down the responder chain.
 @property (readonly) NSView *view;
@@ -138,6 +141,9 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // "cachestorage" or "filesystem", and "localstorage"; it narrows only the cookies to the origin.
 - (void)clearData:(NSArray *)types origin:(NSString *)origin completion:(void (^)(void))completion;
 - (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request;                   // the app started it
+// Goes on with a file that an earlier download left at path, and adds to it. It does not ask for a destination: the app was
+// asked when that one began, and must not be asked again. It may tell of no response. WebKit1 does neither (10.9's
+// NSURLDownload, measured: engine.m download_resumed).
 - (id<EHEngineDownload>)resumeDownload:(NSData *)resumeData path:(NSString *)path;
 @end
 
@@ -197,7 +203,8 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 - (void)view:(id<EHEngineView>)view console:(NSDictionary *)entry;   // "message", "lineNumber", "sourceURL", as WebKit1 has them
 @optional   // an engine that cannot intercept requests never sends these; the feature is then partial (stage 3)
 // stage: "beforeRequest", then "beforeSendHeaders", which describes the request that the first decision gave. nil cancels.
-// If the decision closes the view, or stops or replaces the load, it is not used, and nothing more is asked or told.
+// If the decision closes the view, or stops or replaces the load of the page itself, it is not used, and nothing more is
+// asked or told. If it stops a page that is already shown, WebKit1 still uses it for a resource of that page.
 // details: "requestId", "url", "method" and "resourceType", strings; "requestHeaders"
 - (void)view:(id<EHEngineView>)view decideRequest:(NSURLRequest *)request stage:(NSString *)stage
      details:(NSDictionary *)details decision:(void (^)(NSURLRequest *request))decision;

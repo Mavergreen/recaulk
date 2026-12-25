@@ -552,8 +552,8 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 // The engine asks about every resource the page loads, which is where the app's
 // webRequest listeners get their say. The app side is only consulted when it
-// has a listener whose filter matches, so pages with no listeners load at full
-// speed.
+// has a listener whose filter matches, so a page with no listeners never waits
+// for it. The engine describes each resource all the same.
 - (void)view:(id<EHEngineView>)view decideRequest:(NSURLRequest *)request stage:(NSString *)stage
      details:(NSDictionary *)details decision:(void (^)(NSURLRequest *request))decision {
     [[self retain] autorelease];

@@ -65,13 +65,14 @@
     [[identifier retain] autorelease];
     [[source retain] autorelease];
     BOOL provisional = [[source webFrame] provisionalDataSource] == source;
+    NSDictionary *details = [self describeRequest:request dataSource:source identifier:identifier];
     if ([[_owner delegate] respondsToSelector:@selector(view:decideRequest:stage:details:decision:)]) {
         for (NSString *stage in @[@"beforeRequest", @"beforeSendHeaders"]) {
             // WebKit1 wants the answer when this returns, so none by then is a cancel.
             __block NSURLRequest *decided = nil;
             __block BOOL answered = NO;
             [[_owner heldDelegate] view:_owner decideRequest:request stage:stage
-                              details:[self describeRequest:request dataSource:source identifier:identifier]
+                              details:details
                              decision:^(NSURLRequest *given) {
                 if (!answered) decided = [given retain];
                 answered = YES;
@@ -80,10 +81,12 @@
             [decided autorelease];
             if ([self hasLost:source wasProvisional:provisional]) return nil;
             if (!decided) return [self cancelledRequest];
+            if (decided == request) continue;
             request = decided;
+            details = [self describeRequest:request dataSource:source identifier:identifier];
         }
     }
-    [self report:@"sendHeaders" details:[self describeRequest:request dataSource:source identifier:identifier]];
+    [self report:@"sendHeaders" details:details];
     return request;
 }
 

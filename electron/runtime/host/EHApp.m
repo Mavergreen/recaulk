@@ -72,6 +72,8 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [[self dataStore] setCookieObserver:nil];
+    [_engine setDelegate:nil];
+    for (id<EHEngineDownload> download in [_downloads allValues]) [download setDelegate:nil];
     [_powerBlockers release];
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release];

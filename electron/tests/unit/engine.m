@@ -7,12 +7,15 @@
 #import <netinet/in.h>
 #import <objc/runtime.h>
 #import <sys/socket.h>
+#import "dated_file.h"
+#import "EHApp.h"
 #import "EHIPCPayload+Wire.h"
 #import "EHWebKit1Bridge.h"
 #import "EHWebKit1Engine.h"
 #import "EHWindow.h"
 #import "WebKitLegacy.h"
 #import "leftovers.h"
+#import "stand_in.h"
 
 @interface WebPreferences (Engine)
 + (WebPreferences *)standardPreferences;
@@ -26,8 +29,9 @@
 @end
 
 static NSString *gServer, *gDirectory;
-static const char *gCase;
+static const char *gCase = "main";
 static int gFailures;
+static const char *gNotRun;   // why the case did nothing
 #define CHECK(condition, ...) do { if (!(condition)) { \
     gFailures++; \
     printf("%s: line %d: %s: %s\n", gCase, __LINE__, #condition, [[NSString stringWithFormat:@"" __VA_ARGS__] UTF8String]); \
@@ -785,21 +789,14 @@ static NSMutableArray *gPrinted;
 - (BOOL)runOperation { [gPrinted addObject:@"run"]; return [gPrinted[0] boolValue]; }
 @end
 @interface NSPrintOperation (Engine)
-+ (id)engine_printOperationWithView:(NSView *)view;
++ (id)standIn_printOperationWithView:(NSView *)view;
 @end
 @implementation NSPrintOperation (Engine)
-+ (id)engine_printOperationWithView:(NSView *)view { return [[FakePrint new] autorelease]; }
++ (id)standIn_printOperationWithView:(NSView *)view { return [[FakePrint new] autorelease]; }
 @end
 
 static void print_operation(void) {
-    Method real = class_getClassMethod([NSPrintOperation class], @selector(printOperationWithView:));
-    Method fake = class_getClassMethod([NSPrintOperation class], @selector(engine_printOperationWithView:));
-    method_exchangeImplementations(real, fake);
     gPrinted = [[NSMutableArray alloc] init];
-    if (![[NSPrintOperation printOperationWithView:nil] isKindOfClass:[FakePrint class]]) {
-        CHECK(NO, @"printing was not replaced");
-        return;   // without printing
-    }
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
     load(host, view, @"a", @"<body>text</body>");
@@ -815,7 +812,6 @@ static void print_operation(void) {
     [view close];
     [view printShowingPanel:YES completion:completion];
     CHECK([gPrinted count] == 0 && times == 3 && !printed, @"%@ %d", gPrinted, times);
-    method_exchangeImplementations(real, fake);
 }
 
 static void freeze_one_view(void) {
@@ -1189,15 +1185,35 @@ static void download_overwrites_only_if_told(void) {
     }
 }
 
+// Against a file that would arrive: another download of it, begun later, does.
 static void download_nil_path_cancels(void) {
     Fetcher *fetcher = [[Fetcher new] autorelease];
-    id<EHEngineDownload> download = fetch(@"slow.bin", fetcher);
+    __block unsigned long long before = 0;   // what came before it was asked
+    fetcher->onDecide = [^(id<EHEngineDownload> asking) { before = fetcher->bytes; } copy];
+    id<EHEngineDownload> download = fetch(@"whole.bin", fetcher);
     CHECK(turn(10, ^BOOL { return [fetcher->events containsObject:@"decide"]; }), @"%@", fetcher->events);
+    Fetcher *other = fetcherTo(@"other.bin");
+    fetch(@"whole.bin", other);
+    CHECK(turn(10, ^BOOL { return [other ended]; }), @"%@", other->events);
     turn(0.3, nil);
-    CHECK(![fetcher ended], @"%@", fetcher->events);
+    CHECK(![fetcher ended] && fetcher->bytes == before, @"%@ %llu %llu", fetcher->events, before, fetcher->bytes);
     __block int times = 0;
     [download cancelWithResumeData:^(NSData *data) { times++; }];
     CHECK(turn(5, ^BOOL { return times > 0; }) && times == 1);
+}
+
+// The delegate cancels inside the event, and doesn't answer it: it asked for this end, so it hears of no failure.
+static void download_cancelled_unanswered(void) {
+    Fetcher *fetcher = fetcherTo(@"unanswered.bin");
+    fetcher->holds = YES;
+    __block int times = 0;
+    fetcher->onDecide = [^(id<EHEngineDownload> download) {
+        [download cancelWithResumeData:^(NSData *data) { times++; }];
+    } copy];
+    fetch(@"slow.bin", fetcher);
+    CHECK(turn(10, ^BOOL { return times > 0; }), @"%@", fetcher->events);
+    turn(0.3, nil);
+    CHECK(times == 1 && ![fetcher ended], @"%d %@ %@", times, fetcher->events, fetcher->failure);
 }
 
 // The delegate cancels inside the event, and answers it all the same.
@@ -1214,7 +1230,31 @@ static void download_cancelled_while_deciding(void) {
     CHECK(![[NSFileManager defaultManager] fileExistsAtPath:fetcher->path]);
 }
 
-// NSURLDownload may offer nothing to resume from; then the host asks for the missing range, as here.
+// It goes on at the end of the file it is given. It asks for no destination, and tells of no response.
+static void download_resumed(void) {
+    Fetcher *fetcher = fetcherTo(@"dated.bin");
+    gDatedRequests = 0;
+    id<EHEngineDownload> download = [[gEngine dataStoreForPartition:nil] downloadRequest:requestFor(@"http://dated.invalid/dated.bin")];
+    [download setDelegate:fetcher];
+    CHECK(turn(10, ^BOOL { return [fileAt(fetcher->path) length] >= 65536; }), @"%@", fetcher->events);
+    CHECK(gDatedRequests == 1, @"%d", gDatedRequests);
+    __block NSData *offered = nil;
+    [download cancelWithResumeData:^(NSData *data) { offered = [data retain]; }];
+    turn(5, ^BOOL { return offered != nil; });
+    CHECK(offered != nil);
+    if (!offered || gDatedRequests != 1) return;
+    Fetcher *rest = fetcherTo(@"elsewhere.bin");   // where it would go if it were asked
+    id<EHEngineDownload> second = [[gEngine dataStoreForPartition:nil] resumeDownload:offered path:fetcher->path];
+    CHECK([[second url] isEqual:@"http://dated.invalid/dated.bin"], @"%@", [second url]);
+    [second setDelegate:rest];
+    CHECK(turn(10, ^BOOL { return [rest ended]; }), @"%@", rest->events);
+    CHECK([rest->events isEqual:(@[@"begin", @"bytes", @"finish"])] && gDatedRequests == 2, @"%@ %@", rest->events, rest->failure);
+    CHECK(rest->bytes == [wholeFile() length] - 65536, @"%llu", rest->bytes);
+    CHECK([fileAt(fetcher->path) isEqual:wholeFile()] && !fileAt(rest->path));
+    [offered release];
+}
+
+// NSURLDownload offers nothing to resume from when the server names no date; then the host asks for the missing range.
 static void download_cancel_then_resume(void) {
     Fetcher *fetcher = fetcherTo(@"resumed.bin");
     id<EHEngineDownload> download = fetch(@"slow.bin", fetcher);
@@ -1245,12 +1285,19 @@ static void download_cancel_then_resume(void) {
     [offered release];
 }
 
+// slow_server.py never sends the rest of this file, so only the client can end the connection.
 static void download_without_delegate(void) {
-    NSString *downloads = [NSHomeDirectory() stringByAppendingPathComponent:@"Downloads"];
-    CHECK([NSHomeDirectory() isEqual:gDirectory], @"%@", NSHomeDirectory());
-    [[gEngine dataStoreForPartition:nil] downloadRequest:fetchRequest(@"slow.bin")];
-    turn(1, nil);
-    CHECK(![[NSFileManager defaultManager] fileExistsAtPath:downloads]);
+    NSMutableURLRequest *request = fetchRequest(@"undelegated.bin");
+    [request setTimeoutInterval:100];   // which would end it too
+    [[gEngine dataStoreForPartition:nil] downloadRequest:request];
+    NSString *closed = nil;
+    for (int i = 0; i < 20 && ![closed isEqual:@"yes"]; i++) {
+        turn(0.25, nil);   // measured: asked without a pause, the server is all that this thread hears of
+        NSData *answer = [NSURLConnection sendSynchronousRequest:fetchRequest(@"closed/undelegated.bin") returningResponse:NULL
+                                                           error:NULL];
+        closed = [[[NSString alloc] initWithData:answer encoding:NSUTF8StringEncoding] autorelease];
+    }
+    CHECK([closed isEqual:@"yes"], @"it goes on: %@", closed);
 }
 
 // Content the view cannot show: the engine starts the download, and names the view.
@@ -1305,6 +1352,25 @@ static void webkit_download(void) {
     CHECK([[fetcher->events firstObject] isEqual:@"begin"] && [fileAt(fetcher->path) isEqual:wholeFile()], @"%@", fetcher->events);
     [view close];
     [gEngine setDelegate:nil];
+}
+
+@interface IdleDownload : NSObject <EHEngineDownload>
+@end
+@implementation IdleDownload
+@synthesize delegate = _delegate;
+- (NSString *)url { return @""; }
+- (void)cancelWithResumeData:(void (^)(NSData *resumeData))completion { completion(nil); }
+@end
+
+// The engine and its downloads may outlive the app object, and hold no reference to it.
+static void app_goes_first(void) {
+    EHApp *app = [[EHApp alloc] init];
+    id<EHEngine> engine = [[object_getIvar(app, class_getInstanceVariable([EHApp class], "_engine")) retain] autorelease];
+    IdleDownload *download = [[IdleDownload new] autorelease];
+    [app engine:engine startedDownload:download inView:nil];
+    CHECK([engine delegate] == app && [download delegate] == app);
+    [app release];
+    CHECK([engine delegate] == nil && [download delegate] == nil);
 }
 
 #pragma mark - Cache and cookies
@@ -1401,17 +1467,22 @@ static void useCookies(void) {
     CHECK(removed == 2 && [changes count] == 0, @"%@", changes);
 }
 
-// spec: this machine may be someone's desktop -- the session's own cookies are used only in the disposable guest
-static void cookies_round_trip(void) {
-    const char *asked = getenv("RECAULK_ELECTRON_PROBES");
-    if (asked && strcmp(asked, "true") == 0 && access("/usr/local/sbin/guest-macosx-shutdown", X_OK) == 0) useCookies();
-    else printf("  cookies_round_trip: NOTRUN not the guest\n");
+// Cookies and credentials that this program keeps to itself, in the session's place for all of it but cookies_round_trip.
+// They have what EHWebKit1DataStore.m calls, and the policy that WebKit reads. Any other message fails the case, and is
+// answered with nothing.
+@interface StandIn : NSObject
+@end
+@implementation StandIn
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector {
+    return [super methodSignatureForSelector:selector] ?: [NSMethodSignature signatureWithObjCTypes:"@@:"];
 }
-
-// The same everywhere, on cookies that this program keeps to itself. It has only what EHWebKit1DataStore.m calls.
-@interface StandInJar : NSObject { @public NSMutableArray *kept; }
+- (void)forwardInvocation:(NSInvocation *)call { CHECK(NO, @"%@ has no %s", [self class], sel_getName([call selector])); }
+@end
+@interface StandInJar : StandIn { @public NSMutableArray *kept; }
 @end
 @implementation StandInJar
+- (NSHTTPCookieAcceptPolicy)cookieAcceptPolicy { return NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain; }
+- (NSHTTPCookieAcceptPolicy)wk_cookieAcceptPolicy { return [self cookieAcceptPolicy]; }
 - (id)init { if ((self = [super init])) kept = [[NSMutableArray alloc] init]; return self; }
 - (void)dealloc { [kept release]; [super dealloc]; }
 - (NSArray *)cookies { return [[kept copy] autorelease]; }
@@ -1429,24 +1500,71 @@ static void cookies_round_trip(void) {
 }
 - (void)deleteCookie:(NSHTTPCookie *)cookie { [kept removeObject:cookie]; [self changed]; }
 @end
+@interface StandInCredentials : StandIn { @public NSMutableDictionary *kept; }
+@end
+@implementation StandInCredentials
+- (id)init { if ((self = [super init])) kept = [[NSMutableDictionary alloc] init]; return self; }
+- (void)dealloc { [kept release]; [super dealloc]; }
+- (NSDictionary *)allCredentials {
+    NSMutableDictionary *all = [NSMutableDictionary dictionary];
+    for (id space in kept) all[space] = [[kept[space] copy] autorelease];
+    return all;
+}
+- (void)removeCredential:(id)credential forProtectionSpace:(id)space {
+    [kept[space] removeObjectsForKeys:[kept[space] allKeysForObject:credential]];
+}
+@end
 static StandInJar *gJar;
+static StandInCredentials *gCredentials;
 @interface NSHTTPCookieStorage (Engine)
-+ (id)engine_storage;
++ (id)standIn_storage;
 @end
 @implementation NSHTTPCookieStorage (Engine)
-+ (id)engine_storage { return gJar; }
++ (id)standIn_storage { return gJar; }
 @end
+@interface NSURLCredentialStorage (Engine)
++ (id)standIn_storage;
+@end
+@implementation NSURLCredentialStorage (Engine)
++ (id)standIn_storage { return gCredentials; }
+@end
+static BOOL exchangeCookies(void) {
+    return standIn([NSHTTPCookieStorage class], @selector(sharedHTTPCookieStorage), @selector(standIn_storage));
+}
 
 static void stand_in_cookies(void) {
-    gJar = [[StandInJar alloc] init];
-    Method real = class_getClassMethod([NSHTTPCookieStorage class], @selector(sharedHTTPCookieStorage));
-    Method fake = class_getClassMethod([NSHTTPCookieStorage class], @selector(engine_storage));
-    method_exchangeImplementations(real, fake);
-    if ((id)[NSHTTPCookieStorage sharedHTTPCookieStorage] == gJar) @try { useCookies(); } @catch (NSException *e) { CHECK(NO, @"%@", e); }
-    else CHECK(NO, @"the cookie storage was not replaced");
-    method_exchangeImplementations(real, fake);
-    [gJar release];
-    gJar = nil;
+    useCookies();
+    // two changes, told of at once, to an observer that wants no more after the first
+    __block int told = 0;
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    [store setCookieObserver:^(NSDictionary *change) { told++; [store setCookieObserver:nil]; }];
+    for (NSString *name in @[@"one", @"two"])
+        [gJar->kept addObject:[NSHTTPCookie cookieWithProperties:@{NSHTTPCookieName: name, NSHTTPCookieValue: @"1",
+            NSHTTPCookiePath: @"/", NSHTTPCookieDomain: @"unit.invalid"}]];
+    [gJar changed];
+    CHECK(told == 1, @"%d", told);
+    [gJar->kept removeAllObjects];
+}
+
+static void stand_in_credentials(void) {
+    gCredentials->kept[@"a"] = [NSMutableDictionary dictionaryWithDictionary:@{@"one": @"1", @"two": @"2"}];
+    gCredentials->kept[@"b"] = [NSMutableDictionary dictionaryWithDictionary:@{@"three": @"3"}];
+    __block int times = 0;
+    [[gEngine dataStoreForPartition:nil] clearCredentialsWithCompletion:^{ times++; }];
+    CHECK(turn(5, ^BOOL { return times > 0; }) && times == 1);
+    for (id space in @[@"a", @"b"]) CHECK([gCredentials->kept[space] count] == 0, @"%@", gCredentials->kept);
+}
+
+// spec: the session's own cookies are used only in the disposable guest, and there always: a guest run that forgot to ask
+//       for them fails
+static NSString *const kGuestMarker = @"/usr/local/sbin/guest-macosx-shutdown";
+static void cookies_round_trip(void) {
+    if (access([kGuestMarker fileSystemRepresentation], X_OK) != 0) { gNotRun = "not the guest"; return; }
+    const char *asked = getenv("RECAULK_ELECTRON_PROBES");
+    if (!asked || strcmp(asked, "true") != 0) { CHECK(NO, @"this is the guest, but RECAULK_ELECTRON_PROBES is not true"); return; }
+    exchangeCookies();
+    @try { useCookies(); }
+    @finally { exchangeCookies(); }
 }
 
 #pragma mark - The host, on an engine that answers later
@@ -1488,10 +1606,10 @@ static NSArray *gPanelURLs;
 - (NSArray *)URLs { return gPanelURLs; }
 @end
 @interface NSOpenPanel (Engine)
-+ (id)engine_openPanel;
++ (id)standIn_openPanel;
 @end
 @implementation NSOpenPanel (Engine)
-+ (id)engine_openPanel { return [[FakePanel new] autorelease]; }
++ (id)standIn_openPanel { return [[FakePanel new] autorelease]; }
 @end
 
 // spec: EHWindow.m chooseFiles: -- the page's change event may run as soon as the panel is answered, and asks for the
@@ -1504,24 +1622,18 @@ static void files_are_noted_before_the_answer(void) {
     __block int times = 0;
     __block NSArray *answer = nil;
     void (^decision)(NSArray *) = ^(NSArray *paths) { times++; answer = [[paths retain] autorelease]; };
-    Method real = class_getClassMethod([NSOpenPanel class], @selector(openPanel));
-    Method fake = class_getClassMethod([NSOpenPanel class], @selector(engine_openPanel));
-    method_exchangeImplementations(real, fake);
-    if ([[NSOpenPanel openPanel] isKindOfClass:[FakePanel class]]) {
-        gPanelURLs = nil;
-        [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
-        CHECK(times == 1 && !answer && !engine->page->script, @"cancelled: %d %@", times, answer);
-        gPanelURLs = @[];
-        [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
-        CHECK(times == 2 && [answer isEqual:@[]] && !engine->page->script, @"no file: %d %@", times, answer);
-        gPanelURLs = @[[NSURL fileURLWithPath:@"/etc/hosts"]];
-        [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
-        CHECK([engine->page->script rangeOfString:@"hosts"].location != NSNotFound, @"%@", engine->page->script);
-        CHECK(times == 2, @"answered before the script ran");
-        if (engine->page->completion) engine->page->completion(nil, nil);
-        CHECK(times == 3 && [answer isEqual:@[@"/etc/hosts"]], @"%d %@", times, answer);
-    } else CHECK(NO, @"the open panel was not replaced");
-    method_exchangeImplementations(real, fake);
+    gPanelURLs = nil;
+    [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
+    CHECK(times == 1 && !answer && !engine->page->script, @"cancelled: %d %@", times, answer);
+    gPanelURLs = @[];
+    [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
+    CHECK(times == 2 && [answer isEqual:@[]] && !engine->page->script, @"no file: %d %@", times, answer);
+    gPanelURLs = @[[NSURL fileURLWithPath:@"/etc/hosts"]];
+    [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
+    CHECK([engine->page->script rangeOfString:@"hosts"].location != NSNotFound, @"%@", engine->page->script);
+    CHECK(times == 2, @"answered before the script ran");
+    if (engine->page->completion) engine->page->completion(nil, nil);
+    CHECK(times == 3 && [answer isEqual:@[@"/etc/hosts"]], @"%d %@", times, answer);
 }
 
 #define CASE(name) {#name, name}
@@ -1537,10 +1649,11 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(request_stages), CASE(request_cancelled), CASE(request_redirected), CASE(request_load_lost),
     CASE(close_inside_headers_received), CASE(scheme_request),
     CASE(download_events), CASE(download_decided_too_late), CASE(download_overwrites_only_if_told),
-    CASE(download_nil_path_cancels), CASE(download_cancelled_while_deciding), CASE(download_cancel_then_resume),
+    CASE(download_nil_path_cancels), CASE(download_cancelled_unanswered), CASE(download_cancelled_while_deciding),
+    CASE(download_cancel_then_resume), CASE(download_resumed),
     CASE(download_without_delegate), CASE(response_download), CASE(download_survives_close),
-    CASE(webkit_download),
-    CASE(cache), CASE(cookies_round_trip), CASE(stand_in_cookies),
+    CASE(webkit_download), CASE(app_goes_first),
+    CASE(cache), CASE(cookies_round_trip), CASE(stand_in_cookies), CASE(stand_in_credentials),
 };
 
 int main(int argc, char **argv) {
@@ -1557,6 +1670,16 @@ int main(int argc, char **argv) {
     alarm(120);
     time_t begun = time(NULL);
     @autoreleasepool {
+        gJar = [[StandInJar alloc] init];
+        gCredentials = [[StandInCredentials alloc] init];
+        if (!standIn([NSPrintOperation class], @selector(printOperationWithView:), @selector(standIn_printOperationWithView:))
+            || !standIn([NSOpenPanel class], @selector(openPanel), @selector(standIn_openPanel))
+            || !standIn([NSURLCredentialStorage class], @selector(sharedCredentialStorage), @selector(standIn_storage))
+            || !exchangeCookies()) {
+            fprintf(stderr, "engine: a stand-in is not in place\n");
+            return 2;
+        }
+        [NSURLProtocol registerClass:[DatedFile class]];
         gServer = [[NSString stringWithFormat:@"http://127.0.0.1:%s/", argv[1]] retain];
         gDirectory = [@(argv[2]) retain];
         [NSURLCache setSharedURLCache:[[[NSURLCache alloc] initWithMemoryCapacity:0 diskCapacity:0
@@ -1569,12 +1692,14 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < sizeof kCases / sizeof kCases[0]; i++) {
             gCase = kCases[i].name;
             int before = gFailures;
+            gNotRun = NULL;
             @autoreleasepool {
                 @try { kCases[i].run(); }
                 @catch (NSException *e) { CHECK(NO, @"%@", e); }
                 CHECK([[NSApp windows] count] == 0);
             }
-            printf("%s: %s\n", gCase, gFailures == before ? "ok" : "FAILED");
+            if (gNotRun) printf("%s: NOTRUN %s\n", gCase, gNotRun);
+            else printf("%s: %s\n", gCase, gFailures == before ? "ok" : "FAILED");
             fflush(stdout);
         }
     }
