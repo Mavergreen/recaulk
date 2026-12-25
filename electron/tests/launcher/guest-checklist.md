@@ -21,7 +21,19 @@ Build the launcher with `build/build-electron-launcher.sh`, copy it to `Some.app
    system log, and the status is 78. How long does it take?
 6. **A damaged runtime.** With a text file at the installed path, the app shows the same dialog, which says to install
    the latest Recaulk.
-7. **A path too long to open**, with nothing else running in the guest: `RECAULK_LAUNCHER_LONG_PATHS=1` and
+7. **A stuck system log.** Never outside the disposable guest: this stops `syslogd`, on which much else may wait. The
+   first line starts it again by itself after 30 seconds, since a `sudo` typed meanwhile may wait on it too.
+
+   ```
+   sudo sh -c 'p=$(pgrep -x syslogd); kill -STOP $p; sleep 30; kill -CONT $p' & sleep 2
+   ps -axo state,comm | grep '[s]yslogd'
+   time ELECTRON_RUN_AS_NODE=1 Some.app/Contents/MacOS/Some; echo "status $?"
+   wait; ps -axo state,comm | grep '[s]yslogd'
+   ```
+
+   The first `ps` says `T`, stopped. The launcher shows no dialog and ends with 78 within about 2 seconds. Note whether it
+   took about 1 second, which shows that it did wait on the log. The last `ps` no longer says `T`.
+8. **A path too long to open**, with nothing else running in the guest: `RECAULK_LAUNCHER_LONG_PATHS=1` and
    `tests/electron-launcher-guest-test.sh`, as the CI job runs it otherwise. It passes and skips nothing.
-8. **A signed app at a long path**, last, since it may end the guest's session. An app signed as conversion signs it,
+9. **A signed app at a long path**, last, since it may end the guest's session. An app signed as conversion signs it,
    whose program's path is 1018 bytes or more. Unsigned, 10.9.5 kills it and `taskgated` crashes; does it signed?

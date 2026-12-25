@@ -81,7 +81,9 @@ dialogs, each waiting 300 seconds.
   one loads, depend on no variable. A runtime that starts and refuses decides for itself how to say so.
 - `syslog(3)` can wait on a stuck `syslogd`, so 1 second after step 2 the timer's handler calls `_exit(78)`. A signal
   interrupts that wait: 10.9.5's `libsystem_asl`, where `syslog(3)` is, imports nothing that blocks signals (read
-  2026-12-25). The line may then be on stderr alone.
+  2026-12-25), but libraries it uses do. A test holds this with a `syslog` that never returns. With a `syslogd` that is
+  really stuck it is UNVERIFIED (`electron/tests/launcher/guest-checklist.md`).
+- The line may then be on stderr alone. If stderr and the system log are both stuck, it may be lost altogether.
 - **Accepted:** the launcher can't read an app's `RunAsNode` fuse. An app with that fuse off, started with the variable
   set and no usable runtime, gets no dialog either. Someone who opens it that way sees nothing; only the system log has
   the line.

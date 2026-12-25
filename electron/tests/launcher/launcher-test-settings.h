@@ -3,4 +3,4 @@
 #define INSTALLED_RUNTIME "./installed/runtime.dylib"
 #define DIALOG_PROGRAM "./dialog"
 #define DIALOG_SECONDS 3
-#define STDERR_SECONDS 1
+#define STDERR_SECONDS 3
