@@ -193,8 +193,8 @@ Each release also carries `recaulk-<version>-macos-x86_64.tar.gz`, listed in the
 installed tree under `recaulk-<version>/`: unpack it anywhere. It has no installer and no updater. Use it through
 its `bin/recaulk-config`, as in "How to use" above; the flags name the tree where you unpacked it.
 
-The kernel extensions (RecaulkKPI, RecaulkKernelFixes) are not in the archive. They, their LaunchDaemon and the
-update check come only with the .pkg (see The kernel back-fill kext and Installation).
+The kernel extension (RecaulkKPI) is not in the archive. It and the update check come only with the .pkg (see The
+kernel back-fill kext).
 
 For a binary relinked with Drydock against a tree unpacked elsewhere, name the dylib by `@rpath` and give the binary
 an rpath to the tree's `lib/`, in place of the pkg's absolute path in the `dylib replace` and `import redirect` lines
@@ -1101,7 +1101,7 @@ in a shared cross-image block (`RECAULK_SHARE_KQUEUE_CLOSE`, version 1) and issu
 `nevents = 0`, matching `kevent` vs `kevent64`) before `close` or `dup2` enters `knote_fdclose`. Because
 `EV_DELETE` sets `KN_DISABLED | KN_DROPPING` atomically under `kqlock(kq)`, `kqueue_process` skips the
 dropping knote cleanly and never livelocks—protecting applications even on systems without
-`RecaulkKernelFixes.kext`. `tests/kqueue-close-race.sh` holds both products to this.
+Ringbuoy, whose `kqueue_stayqueued_drop` fixes the kernel. `tests/kqueue-close-race.sh` holds both products to this.
 
 ## Floating point
 
@@ -1274,139 +1274,7 @@ accepts only `MH_KEXT_BUNDLE`, which needs ld64's `-kext`: clang22's lld writes 
 Mavergreen cctools' ld64, pinned in `components/cctools/version` and fetched into `OUT/tools`; `RECAULK_KEXT_LD`
 names another. Two builds are byte-identical, `LC_UUID` included.
 
-## The kernel-fixes kext
-
-`RecaulkKernelFixes.kext` (`dev.mavergreen.recaulk.kernelfixes`) fixes panics in the 10.9.5 kernel. It fixes
-exactly one kernel, 13F1911 (xnu-2422.115.15, `LC_UUID` 8926E512-6714-34FC-B27C-6AE90EB51D5E), the last 10.9.5
-security update. On any other 10.9 kernel it applies nothing and logs `no fixes for this kernel (UUID <hex>)`.
-On any other Darwin it refuses to start.
-
-It finds each site through `/mach_kernel`'s symbol table, read on a kernel thread of its own. It trusts the
-result only when the live addresses of `printf` and `panic` agree on the KASLR slide and the running kernel's
-UUID matches the file's. It writes only over the bytes it expects, with every CPU parked in a rendezvous, and
-`CR0.WP` lifted only for the write.
-
-### Its fixes
-
-- **`user_attach_trigger`**: initial `EV_ADD` with `NOTE_TRIGGER` for `EVFILT_USER` returns success but
-  loses the wake. The kernel saves input flags in `kn_sfflags`, then attach reads the cleared
-  `kn_fflags`. A one-byte field displacement correction reads the saved flags. The complete 32-byte
-  attach function and existing kernel UUID are guarded; delivery and locking are unchanged.
-  [Source, exact offline address proof and acceptance cases](docs/EVFILT_USER.md).
-
-- **`kqueue_scan_restart`**: `kqueue_scan_continue` panics `invalid wait_result (3)` when a `kevent` wait ends
-  `THREAD_RESTART` (`bsd/kern/kern_event.c`, line 2167 in 13F1911). Chromium Legacy's helpers hit it
-  (blueboxd/chromium-legacy#44). The fix returns `EBADF` instead, as 10.12 and later do. The program that called
-  `kevent` sees `EBADF` and must cope with it: Chromium treats it as fatal, so the helper exits where the kernel
-  used to panic (blueboxd/chromium-legacy#44, comment 1066959291). This fix is ported from Wowfunhappy's KQueueScanContinuePatch,
-  made with krackers and declared CC-0 (gist 8212f5bea4c601ac9a6297789f232321, comment 6488041). With
-  `wait_result_prepost` applied it should never fire, so it is a backstop: where the kernel would have panicked it
-  prints the panic's own message, `"kqueue_scan_continue: - invalid wait_result (3)"@...kern_event.c:2167` (with no
-  newline, so the system log joins it to the line after), and returns `EBADF`. His kext's silent replacement counts
-  as this fix already applied.
-- **`wait_result_prepost`**: the cause of that panic. `wait_queue_assert_wait64_locked` returns `THREAD_AWAKENED`
-  for a wait queue set that already has a post, without storing it in the thread's `wait_result`
-  (`osfmk/kern/wait_queue.c`, line 1199). `kqueue_scan` ignores the return and blocks; `thread_block`, finding
-  the thread still runnable, runs `kqueue_scan_continue` with whatever the thread's previous wait left there. A
-  leftover `THREAD_RESTART` (a Mach receive on a port another thread destroyed) is the panic above; a leftover
-  `THREAD_TIMED_OUT` makes a `kevent` with no timeout return 0 events, and `THREAD_INTERRUPTED` makes it fail
-  `EINTR`, with no signal. It takes a kqueue watching a Mach port set (`EVFILT_MACHPORT`) whose message lands
-  while `kevent` is between its scan and its wait. The fix stores `THREAD_AWAKENED` before returning it, as 10.10
-  does (xnu-2782.1.97). The function has no symbol, so the site is `_wait_queue_set_unlink_one+0x13e`; the 43
-  bytes it rewrites test the same bits, in one comparison, to make room for the store. Found by Wowfunhappy and
-  krackers (gist 8212f5bea4c601ac9a6297789f232321, comment 6490893). `tests/kfix-wait-result-kit.sh` builds the
-  kit that proves it on a disposable guest: the bug reproduced without the fix, the panic turned to `EBADF` by
-  the backstop alone, and neither with both. Its silent race needs no privileges: on a 12-core 10.9.5 Mac with
-  only the backstop, about 25 of 14,600 untimed `kevent`s in 20 seconds returned 0 events.
-- **`signal_target_exit`**: `psignal_internal` picks a thread to signal without a reference, then calls
-  `thread_abort_safely` on it (`bsd/kern/kern_sig.c`). If the thread exits and is freed in between, the
-  kernel panics `trying to interlock destroyed mutex`. It takes a thread asleep in the kernel, picked for a
-  signal (say, a child's `SIGCHLD`) just as another thread's `exit` tears the process down; Go programs such as
-  `docker`, run often, hit it every few days. The fix makes an exiting thread wait out any signal in
-  flight to its process before its state is torn down. It hooks the one call to `uthread_cleanup` in
-  `thread_terminate_self`: the call is retargeted, in one store, to a jump placed in the unused padding before
-  `timer_call_init`. A thread in `vfork`, the one its child's signals pick, also waits out the child's. If
-  DTrace's fbt could mistake a byte of that jump for a function return, which depends on where the kext lands,
-  it refuses with a reason, and loading it again places it elsewhere.
-- **`kqueue_stayqueued_drop`**: closing or `dup2`ing a kqueue-registered character device (notably a PTY from
-  `/dev/ptmx`, whose `filt_specattach` calls `knote_markstayqueued` to set `KN_STAYQUEUED`) without first
-  issuing `EV_DELETE` (as Go's runtime netpoller does) runs `knote_fdclose` -> `kqlock2knotedrop`, setting
-  `KN_DROPPING` under `kqlock` without clearing `KN_STAYQUEUED` or setting `KN_DISABLED`. A concurrent
-  `kevent()` -> `kqueue_scan` -> `knote_process` tests only `KN_DISABLED`, skips dequeueing because
-  `KN_STAYQUEUED` is set while rewriting `kn_status`, sees `KN_DROPPING` in `kqlock2knoteuse`, returns
-  `EJUSTRETURN` with `kqlock` still held, and spins forever on the same knote until `knote_drop` hits the
-  12-second `Spinlock acquisition timed out` panic. Meanwhile `filt_specdetach` runs without `kqlock` and
-  clears `KN_STAYQUEUED` with an unlocked non-atomic byte write (`andb`), racing with `kqlock`-protected
-  `kn_status` updates (including `KN_USEWAIT` and `knote_process`'s store), and any knote that reaches
-  `knote_drop` with `KN_STAYQUEUED` still set skips dequeueing before being freed (use-after-free). The fix
-  rewrites 6 bytes across three coupled `13F1911` sites in a single `mp_rendezvous_no_intrs` rendezvous (after
-  checking all three guarded windows, so no CPU can observe `filt_specdetach` without `knote_drop`'s
-  unconditional dequeue): `knote_drop` (`_kqueue_dealloc+0x32a`, 1 byte) tests `KN_QUEUED` instead of
-  `KN_STAYQUEUED | KN_QUEUED` so every queued knote is dequeued before free; `knote_process`
-  (`_kqueue_scan+0x250`, 1 byte) tests `KN_DISABLED | KN_DROPPING` instead of `KN_DISABLED` alone so dropping
-  knotes take the existing `inprocess` fast path without rewriting `kn_status`; and `filt_specdetach`
-  (`_spec_kqfilter+0x15da`, 4 bytes, reached via `_spec_filtops`'s `f_detach`) `nop`s out the unlocked `andb`
-  because every `f_detach` caller enters `knote_drop` under `kqlock` immediately afterward. This also covers
-  `EVFILT_MACHPORT`, `EV_ONESHOT` with `f_touch` (`!f_isfd`) livelocks in `knote_process`, and `f_attach`
-  failure drop races (Apple fixed the root cause in OS X 10.11, `xnu-3247.1.106`). XNU 10.9's pre-existing
-  `kqueue_select` quirk (omitting `kn->kn_tq = &inprocessq` when `select()` or `poll()` watches a kqueue fd
-  itself) is unchanged, and `src/backfills/kqueue_close.c` (see Closing a socket) remains active for
-  machines without the kext.
-
-### Reading and controlling it
-
-Its log lines begin `RecaulkKernelFixes: `:
-
-- `<fix>: applied`;
-- `<fix>: already applied (by another kext)`;
-- `<fix>: refused (<reason>)`, including `refused (its writes share kernel text with <other fix>)` when a fix would
-  write over, or in the same 64-byte cache line as, kernel text an earlier fix wrote or found already patched;
-- `<fix>: disabled (boot-arg)`;
-- `no fixes for this kernel (UUID <hex>)`;
-- `not starting: this kernel is Darwin <n> ...`.
-
-`sysctl debug.recaulk_kfix.<fix>` reports each fix (`kqueue_scan_restart`, `wait_result_prepost`,
-`signal_target_exit`, `user_attach_trigger`, `kqueue_stayqueued_drop`): 0 not applied, 1 applied, and 2 applied by another kext (`user_attach_trigger` and `kqueue_stayqueued_drop` also recognize their corrected bytes).
-
-`sysctl debug.recaulk_kfix_why` lists every fix with its last log line's words, such as `applied` or `refused (...)`,
-so one command says what each fix did and why; `debug.recaulk_kfix_why.<fix>` reads one.
-
-The boot-arg `recaulk_kfix=0` turns every fix off. `recaulk_kfix=-<fix>[,-<fix>]` turns off the fixes named.
-A Safe Boot (hold Shift) never loads it, and if something loads it anyway it applies nothing.
-
-Once it has applied a fix it refuses to unload, because the kernel's patched code depends on it. Uninstalling
-Recaulk removes it, and the kernel is unpatched at the next boot.
-
-### Installation
-
-Recaulk's pkg installs it at `/Library/Extensions/RecaulkKernelFixes.kext`. The LaunchDaemon
-`dev.mavergreen.recaulk.kernelfixes` loads it at every boot, except a Safe Boot. On the boot volume the
-postinstall loads that daemon at once. The postinstall also retires Wowfunhappy's KQueueScanContinuePatch: it
-unloads `wowfunhappy.KQueueScanContinuePatch-loader` and removes that daemon and
-`/Library/Extensions/KQueueScanContinuePatch.kext`. A kernel his kext already patched stays patched until
-reboot, and RecaulkKernelFixes reports that fix as state 2 meanwhile.
-
-10.9 loads an unsigned kext from `/Library/Extensions` only when its bundle id is in `OSKextSigExceptionList`, in
-`/System/Library/Extensions/AppleKextExcludeList.kext/Contents/Info.plist`. Otherwise kextd logs `invalid
-signature ... will not load`, unless the Mac boots with `kext-dev-mode=1`. So the package declares
-`dev.mavergreen.recaulk.kernelfixes` with shipyard's `stage_product.sh --boot-kext`: shipyard's postinstall adds it
-there at the installed version and restarts kextd so it reads the list again, and uninstalling Recaulk removes the
-entry. This is Wowfunhappy's mechanism (gist ee66f57e5e7a04e42a7a5e2b98a10874).
-
-`KEXT_SRC=src/kfix KEXT_NAME=RecaulkKernelFixes sh build/build-kext.sh OUT` builds it like RecaulkKPI.
-`tests/kfix-engine-test.sh` checks the engine on synthetic bytes, and on 13F1911 checks the pinned sites in
-`/mach_kernel` by reading the file. `tests/kfix-runtime-test.sh` loads the kext on the disposable 10.9.5 guest
-only. There it checks that all five fixes apply, `kevent` still works, `tests/c/kfix_stayqueued_drop.c`
-(linking stock `libSystem` directly, without Recaulk's userspace `close`/`kevent` shim) survives concurrent
-PTY `EV_ADD | EV_CLEAR`, `EV_ONESHOT`, and `EV_ADD`/`close` stress without `EV_DELETE` on two or more CPUs
-with post-stress pipe delivery intact, and the kext refuses to unload. For
-`signal_target_exit` it loads a test-only kext, `tests/kext/widen`, that delays the abort 5 ms, then classifies the
-thread it would abort and skips the abort if that thread is already freed; `tests/c/kfix_exit_race.c`, the race's minimal shape, then makes 200 such
-picks. Unfixed, most picked threads are already freed (182 of 200 on 13F1911); fixed, none are. It needs two or more CPUs: on one,
-the exiting thread is never freed in the window, so an unfixed kernel would pass too. In its mode 1 the
-widener calls through, and an unfixed kernel panics within seconds, the same panic as the field's; that check
-is run by hand, never in CI. `RECAULK_KFIX_ROUND=foreign`, on a fresh boot, also
-checks that a kernel with another UUID gets no fixes, and that the kext stands down after Wowfunhappy's kext.
+The fixes for the 10.9.5 kernel's own bugs are a separate product, [Ringbuoy](https://github.com/Mavergreen/ringbuoy).
 
 ## Licences
 
@@ -1428,9 +1296,6 @@ their Apple copyright lines (not their other authors'), those files' URLs at the
 starting `#` are comments. Each release attaches the same file as `recaulk-notices.tsv`. A consumer
 that links `librecaulk.a` can take the members its link pulls in (ld64's `-why_load`, or the
 `__recaulk_apsl` strings in its output) and assemble its own NOTICE from those lines.
-
-`src/kfix/kqueue_scan_restart.c` is ported from Wowfunhappy's KQueueScanContinuePatch, which he declared CC-0
-(`src/kfix/NOTICE.md`). `tests/kext/wowfunhappy/` holds an unchanged copy of it, which the guest test builds.
 
 ## SDK declaration metadata
 
@@ -1889,7 +1754,7 @@ Makefile.
 
 The release is this same `make`, run by `build/build-lib.sh` with clang22, the pinned SDK and the release's
 flags. What stays release-only is around it: fetching clang22 and the SDK, validating the staged SDK
-metadata, `build-tools.txt` and the Objective-C source receipt. The kexts, the updater and the pkg are built
+metadata, `build-tools.txt` and the Objective-C source receipt. The kext, the updater and the pkg are built
 apart from it, by the release alone. On 10.9, `tests/plain-build-parity.sh` builds a clone with `make` and holds
 it to the release's stage: the same archive members, the same exported symbols per member and per dylib, the same
 symbol lists, notices and forwarded set, and the same Objective-C manifest but for the fields that name the build.

@@ -1,4 +1,4 @@
-/* spec: README.md "The kernel back-fill kext" -- the live-kernel resolver RecaulkKPI and RecaulkKernelFixes share */
+/* spec: README.md "The kernel back-fill kext" -- the live-kernel resolver RecaulkKPI and Ringbuoy share */
 #ifndef RECAULK_KPI_KRESOLVE_H
 #define RECAULK_KPI_KRESOLVE_H
 #include "core.h"
