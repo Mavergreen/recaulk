@@ -295,6 +295,48 @@ class TraceCompare(unittest.TestCase):
                      u"Thu, 25 Dec 2026 10:53:19 GMT")
         self.expect("PASS", *self.both(one, two))
 
+    def test_pids_map_by_first_use(self):
+        def started(*pids):
+            def change(run):
+                run.fd3_out.append(evt("processes", all=[{"pid": pid} for pid in pids]))
+            return change
+        self.expect("PASS", *self.both(started(812, 90), started(7, 8)))
+        for a, b in (((8, 8), (8, 9)), ((812,), (0,)), ((812,), (-1,)), ((0,), (-1,)), ((812,), (True,))):
+            self.expect("FAIL", *self.both(started(*a), started(*b)), why="fd3.out evt processes")
+
+        def text(pid, name):
+            def change(run):
+                run.fd3_out.append(evt("clipboard", pid=pid, text=u"api-test-%d" % name))
+            return change
+        self.expect("PASS", *self.both(text(812, 812), text(7, 7)))
+        self.expect("FAIL", *self.both(text(812, 812), text(7, 8)))
+        self.expect("FAIL", *self.both(text(1, 812), text(1, 0)))
+
+    def test_window_ids_are_compared_raw(self):
+        def closed(window):
+            def change(run):
+                run.fd3_out.append(evt("window.closed", windowId=window))
+                run.fd3_in.append(cmd("view.addToWindow", windowId=1, viewId=window))
+            return change
+        for other in (0, 6, u"5", None):
+            self.expect("FAIL", *self.both(closed(5), closed(other)), why="lane fd3.out evt window.closed w5:")
+        self.expect("PASS", *self.both(closed(5), closed(5)))
+
+    def test_masked_values_are_numbered_across_lanes(self):
+        def url(port):
+            return u"http://127.0.0.1:%d/" % port
+
+        def serves(first, second, swapped=False):
+            def change(run):
+                lanes = [evt("a", url=url(first)), evt("b", url=url(second))]
+                run.fd3_out += lanes[::-1] if swapped else lanes
+            return change
+        self.expect("FAIL", *self.both(serves(1000, 2000), serves(1000, 1000)), why="fd3.out evt b")
+        self.expect("PASS", *self.both(serves(1000, 2000), serves(3000, 4000)))
+        # which lane went first is not compared, so it numbers nothing either
+        self.expect("PASS", *self.both(serves(1000, 2000), serves(1000, 2000, swapped=True)))
+        self.expect("PASS", *self.both(serves(1000, 1000), serves(1000, 1000, swapped=True)))
+
     def test_window_server_numbers_map_by_first_use(self):
         def sources(*names):
             def change(run):
@@ -332,6 +374,18 @@ class TraceCompare(unittest.TestCase):
             return change
         self.expect("FAIL", *self.both(script("window.a=1"), script("window.a=2")), why="bridge.out script")
         self.expect("FAIL", *self.both(script("window.a=1"), script(None)), why="bridge.out script")
+
+    def test_absent_raw_and_json_texts_differ(self):
+        def says(kind, text):
+            def change(run):
+                if kind == "reply":
+                    run.bridge.append(page("sendSync", {"channel": "ask"}))
+                run.bridge.append(page(kind, text))
+            return change
+        for kind in ("send", "sendSync", "reply"):
+            for a, b in ((None, u"null"), (u"abc", u'"abc"'), (u"", None), (u"", u'""')):
+                self.expect("FAIL", *self.both(says(kind, a), says(kind, b)), why="%s" % kind)
+                self.expect("PASS", *self.both(says(kind, a), says(kind, a)))
 
     def test_a_raw_line_separator_in_a_script_fails(self):
         def says(text):
@@ -419,6 +473,15 @@ class TraceCompare(unittest.TestCase):
             return run
         self.expect("PASS", [asked(1), asked(2)], [asked(3)], varying="fd3.in cmd window.state w1\n")
 
+    def test_compare_says_how_much_is_listed_as_varying(self):
+        before = [self.resized(1, 2), self.resized(2, 1)]
+        gone = "fd3.out evt gone"
+        lines = self.expect("PASS", before, [self.resized(1, 2)],
+                            varying="# note\n%s\nfd3.out evt app.ready\n%s\n" % (self.LANE, gone))
+        self.assertIn("3 lanes are listed as varying, 1 of them in no pass; the others hold 9 of 30 frames (30.0%)", lines)
+        self.assertIn("0 lanes are listed as varying, 0 of them in no pass; the others hold 0 of 24 frames (0.0%)",
+                      self.expect("PASS", [Run(), Run()], [Run()]))
+
     def test_every_after_pass_is_compared(self):
         self.expect("FAIL", [Run()], [Run(), self.resized(1)], why=self.LANE)
 
@@ -430,6 +493,17 @@ class TraceCompare(unittest.TestCase):
                     run.fd3_out.append(renderer("__electron_heartbeat"))
             return change
         self.expect("PASS", *self.both(beats(1), beats(4)))
+        self.expect("PASS", *self.both(beats(0), beats(0)))
+
+    def test_losing_every_heartbeat_fails(self):
+        def beats(on_bridge, on_fd3):
+            def change(run):
+                run.bridge += [sent("__electron_heartbeat")] * on_bridge
+                run.fd3_out += [renderer("__electron_heartbeat")] * on_fd3
+            return change
+        self.expect("FAIL", *self.both(beats(2, 2), beats(2, 0)), why="lane fd3.out heartbeat")
+        self.expect("FAIL", *self.both(beats(2, 2), beats(0, 0)), why="lane bridge.jsonl heartbeat")
+        self.expect("FAIL", *self.both(beats(2, 0), beats(2, 2)), why="lane fd3.out heartbeat")
 
     def test_sync_replies_belong_to_their_question(self):
         def asks(first, second):
@@ -452,7 +526,10 @@ class TraceCompare(unittest.TestCase):
 
     def test_lanes_prints_the_varying_ones(self):
         a, b = self.put(self.resized(1, 2)), self.put(self.resized(2, 1))
-        self.assertEqual(self.tool("lanes", a, b), (0, [self.LANE]))
+        # Run holds 8 lanes of one frame each, and LANE two frames
+        self.assertEqual(self.tool("lanes", a, b), (0, [
+            self.LANE, "# 1 of 9 lanes varies, holding 4 of 20 frames (20.0%)"]))
+        self.assertEqual(self.tool("lanes", a, a)[1], ["# 0 of 9 lanes vary, holding 0 of 20 frames (0.0%)"])
         self.assertEqual(self.tool("lanes", a), (2, ["INCOMPLETE one pass cannot show what varies"]))
         empty = Run()
         empty.bridge = []

@@ -8,12 +8,14 @@
 Each DIR holds one pass's fd3.out, fd3.in and bridge.jsonl. A lane is a stream (fd3.out and bridge.in go to the app's
 side, fd3.in and bridge.out to the page's), a frame's type, its method, event or channel, and its view; a reply is in
 its request's lane, prefixed "res" or "reply".
-lanes prints the lanes that are not the same in every DIR, one a line, and exits 0.
+lanes prints the lanes that are not the same in every DIR, one a line, then a "#" line with how many they are and the
+share of all frames they hold, and exits 0. compare prints the same share for the lanes FILE lists.
 compare prints "FAIL lane ..." for each lane that differs, "INCOMPLETE ..." for each reason a trace cannot be judged,
 or "PASS"; it exits 0 on PASS, 1 on FAIL, 2 on INCOMPLETE, which wins over FAIL. A lane that is the same in every
 --before pass must be the same in every --after pass, listed or not. One that varies must be named in FILE (one a
 line, "#" starts a comment), and is then compared by the set of frames seen, whatever ids they carry: an --after pass
-may hold no frame that no --before pass held, and must hold every frame that all of them did.
+may hold no frame that no --before pass held, and must hold every frame that all of them did. Heartbeats are not
+compared, except that a stream which had any must still have one.
 """
 import argparse
 import collections
@@ -112,18 +114,20 @@ def script_parts(text):
 
 
 def page_value(record):
-    """What a bridge record says, decoded where it is JSON."""
-    text = record["text"]
+    """(how a bridge record's text reads, what it says): "absent" is no string, "json" and "parts" are decoded, and
+    "raw" is any other text, so that no two of them compare equal."""
+    text, kind = record["text"], record["kind"]
     if not isinstance(text, TEXT):
-        return text
-    if record["kind"] == "script":
-        return script_parts(text) or text
-    if record["kind"] in ("send", "sendSync", "reply"):
+        return "absent", text
+    if kind == "script":
+        parts = script_parts(text)
+        return ("parts", parts) if parts else ("raw", text)
+    if kind in ("send", "sendSync", "reply"):
         try:
-            return decode(text)
+            return "json", decode(text)
         except ValueError:
-            return text
-    return text
+            pass
+    return "raw", text
 
 
 def channel_of(value):
@@ -133,15 +137,15 @@ def channel_of(value):
 
 def check_whole(streams):
     """Refuses a trace whose streams show that a hook recorded less than went by."""
-    bridge = [(record, page_value(record)) for record in streams["bridge.jsonl"]]
-    if [record.get("seq") for record, _ in bridge] != list(range(1, len(bridge) + 1)):
+    bridge = [(record,) + page_value(record) for record in streams["bridge.jsonl"]]
+    if [record.get("seq") for record, _, _ in bridge] != list(range(1, len(bridge) + 1)):
         raise Incomplete("bridge.jsonl's seq does not count up from 1")
     for way in ("in", "out"):
-        if not [1 for record, value in bridge if record["dir"] == way and channel_of(value) != HEARTBEAT]:
+        if not [1 for record, _, value in bridge if record["dir"] == way and channel_of(value) != HEARTBEAT]:
             raise Incomplete("bridge.jsonl records nothing going %s" % way)
 
     def bridged(kind):
-        return len([1 for record, _ in bridge if record["kind"] == kind])
+        return len([1 for record, _, _ in bridge if record["kind"] == kind])
 
     # spec: electron/runtime/host/EHWindow.m EHBridge -- it forwards each message a page sends at most once
     for kind, name, frame_type in (("send", "ipc.rendererAsync", "evt"), ("sendSync", "ipc.rendererSync", "call")):
@@ -155,7 +159,7 @@ def check_whole(streams):
                 if frame["t"] == "cmd" and frame["m"] == "window.executeJavaScript" and "id" in frame)
     answered = len([1 for frame in streams["fd3.out"] if frame["t"] == "res" and frame.get("r") is not None
                     and json.dumps(frame["id"]) in asked])
-    ran = len([1 for record, value in bridge if record["kind"] == "script" and not isinstance(value, list)])
+    ran = len([1 for record, reads, _ in bridge if record["kind"] == "script" and reads != "parts"])
     if answered > ran:
         raise Incomplete("%d window.executeJavaScript were answered and bridge.jsonl has %d such scripts: the script "
                          "hook missed some" % (answered, ran))
@@ -207,39 +211,44 @@ MADE_DIR = re.compile(r"(?<=/)(guest-[a-z-]+\.|api-test-)[A-Za-z0-9]{6}(?:/run\d
 MILLISECONDS = re.compile(r"(?<![\d.])1[4-9]\d{11}(?:\.\d+)?(?!\d)")
 HTTP_DATE = re.compile(r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d\d [A-Z][a-z][a-z] 20\d\d \d\d:\d\d:\d\d GMT")
 # spec: electron/upstream/tests/app/suites/02-clipboard.js -- it writes "api-test-" and its PID
-PID_MARK = re.compile(r"(?<![/\w])(api-test-)\d+(?!\w)")
+PID_MARK = re.compile(r"(?<=(?<![/\w])api-test-)[1-9]\d*(?!\w)")
 PID_KEYS = ("pid", "processId", "osProcessId")
 # spec: electron/runtime/host/EHApp.m desktop.getSources -- a window server number inside an id
 WINDOW_NUMBER = re.compile(r"(?<=^window:)\d+(?=:\d+$)")
 
 
-def mask_text(text, names):
-    def number(kind, pattern, found, keep=lambda match: u""):
-        return pattern.sub(lambda match: keep(match) + mark(kind, names.of(kind, match.group(0))[1]), found)
-    text = number("port", PORT, text)
-    text = USER_DIR.sub(u"<user>", text)
-    text = number("dir", MADE_DIR, text, lambda match: match.group(1))
-    text = number("window", WINDOW_NUMBER, text)
-    text = PID_MARK.sub(r"\1<pid>", text)
-    return HTTP_DATE.sub(u"<date>", MILLISECONDS.sub(u"<ms>", text))
+class Masks(object):
+    """Replaces what differs between any two runs. A port, a PID, a made directory and a window server number are each
+    named by the lane and place they were first used in, and keep that name in every lane."""
 
+    def __init__(self):
+        self.names = Names()
 
-def mask(value, names, key=None):
-    if isinstance(value, TEXT):
-        return mask_text(value, names)
-    if isinstance(value, dict):
-        # numbered in key order, which is not the order the keys were written in
-        items = [[mask_text(name, names), mask(value[name], names, name)] for name in sorted(value)]
-        return dict(items) if len(dict(items)) == len(items) else {u"\x01alike": items}
-    if isinstance(value, list):
-        return [mask(inner, names) for inner in value]
-    if isinstance(value, bool) or value is None:
+    def name(self, kind, value, lane):
+        return mark(kind, u"%s#%d" % self.names.of(kind, value, lane))
+
+    def text(self, text, lane):
+        for kind, pattern in (("port", PORT), ("window", WINDOW_NUMBER), ("pid", PID_MARK)):
+            text = pattern.sub(lambda match: self.name(kind, int(match.group(0)), lane), text)
+        text = MADE_DIR.sub(lambda match: match.group(1) + self.name("dir", match.group(0), lane), text)
+        return HTTP_DATE.sub(u"<date>", MILLISECONDS.sub(u"<ms>", USER_DIR.sub(u"<user>", text)))
+
+    def value(self, value, lane, key=None):
+        if isinstance(value, TEXT):
+            return self.text(value, lane)
+        if isinstance(value, dict):
+            # numbered in key order, which is not the order the keys were written in
+            items = [[self.text(name, lane), self.value(value[name], lane, name)] for name in sorted(value)]
+            return dict(items) if len(dict(items)) == len(items) else {u"\x01alike": items}
+        if isinstance(value, list):
+            return [self.value(inner, lane) for inner in value]
+        if isinstance(value, bool) or value is None:
+            return value
+        if key in PID_KEYS and isinstance(value, INTEGERS) and value > 0:
+            return self.name("pid", value, lane)
+        if 1.4e12 <= value < 2e12:
+            return u"<ms>" if isinstance(value, INTEGERS) else u"<ms float>"
         return value
-    if key in PID_KEYS and isinstance(value, INTEGERS):
-        return u"<pid>"
-    if 1.4e12 <= value < 2e12:
-        return u"<ms>" if isinstance(value, INTEGERS) else u"<ms float>"
-    return value
 
 
 def lane_name(*parts):
@@ -247,41 +256,34 @@ def lane_name(*parts):
 
 
 def normalize(streams):
-    """[(lane, frame, frame without its numbered names)], heartbeats dropped. Two frames are the same when their text
+    """[(lane, frame, frame without its numbered names)], each stream's heartbeats as one frame. Two frames are the same when their text
     is: JSON with sorted keys, where 1, 1.0 and true all differ, as Python's == does not say."""
-    windows, opaque, bridges = Names(), Names(), Names()
-    in_lane = collections.defaultdict(Names)
-    made = []
+    opaque, bridges = Names(), Names()
+    found, beating = [], set()
 
-    # spec: electron/runtime/js/electron/browser-window.js -- Node numbers windows, so fd3.in shows them in order
-    for stream in ("fd3.in", "fd3.out"):
-        for frame in streams[stream]:
-            for part in (frame.get("p"), frame.get("r")):
-                for key in ("windowId", "viewId"):
-                    if isinstance(part, dict) and part.get(key) is not None:
-                        windows.of("window", part[key])
-
+    # spec: electron/runtime/js/electron/browser-window.js nextWindowId -- Node counts windows up from 1, so the same
+    #       window has the same id in every pass, and another id is a difference
     def window(value):
-        kind = u"w" if isinstance(value, INTEGERS) and not isinstance(value, bool) else type(value).__name__
-        return u"%s%d" % (kind, windows.of("window", value)[1])
+        return u"w%s" % json.dumps(value)
 
     def named(part, family, lane):
         """PART with the ids at its top level named by where they were first used, which other lanes then share."""
         if not isinstance(part, dict):
             return part
         part = dict(part)
-        for key in ("windowId", "viewId"):
-            if part.get(key) is not None:
-                part[key] = window(part[key])
         for key in ("requestId", "downloadId"):
             if part.get(key) is not None:
                 part[key] = mark("id", u"%s#%d" % opaque.of((key, family), part[key], lane))
         return part
 
     def add(lane, value):
-        value = mask(value, in_lane[lane])
-        rendered = json.dumps(value, sort_keys=True)
-        made.append((lane, rendered, loosely(rendered)))
+        found.append((lane, value))
+
+    def beat(stream):
+        """How many heartbeats go by is up to the clock; that there are any is not."""
+        if stream not in beating:
+            beating.add(stream)
+            add(lane_name(stream, u"heartbeat"), u"some")
 
     def subject(frame):
         part = frame.get("p")
@@ -304,6 +306,7 @@ def normalize(streams):
     for stream in ("fd3.out", "fd3.in"):
         for frame in streams[stream]:
             if channel_of(frame.get("p")) == HEARTBEAT:
+                beat(stream)
                 continue
             about, number = subject(frame), None
             if frame["t"] == "res":
@@ -322,15 +325,16 @@ def normalize(streams):
 
     waiting = collections.defaultdict(list)
     for record in streams["bridge.jsonl"]:
-        value, kind = page_value(record), record["kind"]
+        (reads, value), kind = page_value(record), record["kind"]
         channel = channel_of(value)
         if channel == HEARTBEAT:
+            beat("bridge.jsonl")
             continue
-        # spec: electron/tests/trace/trace.m number_of -- it numbers bridges and web views apart
+        # spec: electron/tests/trace/trace.m numberOf -- it numbers bridges and web views apart
         view = u"view%d" % bridges.of("page" if kind == "script" else "bridge", record["view"])[1]
         if kind == "script":
             channel = u"evaluate"
-            if isinstance(value, list):
+            if reads == "parts":
                 channel = channel_of(value[1]) or u"paths"
                 value[1] = named(value[1], ("bridge", view), u"bridge.out")
             elif value and "window.__electronRuntime = {" in value:
@@ -342,7 +346,14 @@ def normalize(streams):
                 channel = waiting[view].pop() if waiting[view] else u"?"
             value = named(value, ("bridge", view), u"bridge.in")
         rest = dict((key, record[key]) for key in record if key not in ("seq", "dir", "kind", "view", "text"))
-        add(lane_name(u"bridge." + record["dir"], kind, channel, view), dict(rest, text=value))
+        add(lane_name(u"bridge." + record["dir"], kind, channel, view), dict(rest, text=[reads, value]))
+
+    # masked lane by lane, so that which lane went first, which is not compared, numbers nothing
+    masks, made = Masks(), [None] * len(found)
+    for number in sorted(range(len(found)), key=lambda number: found[number][0]):
+        lane, value = found[number]
+        rendered = json.dumps(masks.value(value, lane), sort_keys=True)
+        made[number] = (lane, rendered, loosely(rendered))
     return made
 
 
@@ -361,6 +372,13 @@ def varying_lanes(passes):
 
 def every_lane(passes):
     return list(collections.OrderedDict((lane, 1) for one in passes for lane in one))
+
+
+def share(passes, some):
+    """The frames SOME lanes hold in PASSES, of all there are."""
+    held = sum(len(frames) for one in passes for lane, frames in one.items() if lane in some)
+    every = sum(len(frames) for one in passes for frames in one.values())
+    return "%d of %d frames (%.1f%%)" % (held, every, 100.0 * held / every)
 
 
 def shorten(rendered):
@@ -442,8 +460,12 @@ def main(arguments):
         say("INCOMPLETE", wrong)
         if wrong:
             return 2
-        for lane in varying_lanes(passes):
+        found = varying_lanes(passes)
+        for lane in found:
             print(lane)
+        # a comment, so that this output can become the list compare reads
+        print("# %d of %d lanes %s, holding %s" % (len(found), len(every_lane(passes)),
+                                                   "varies" if len(found) == 1 else "vary", share(passes, found)))
         return 0
 
     directories = asked.before + asked.after
@@ -464,6 +486,8 @@ def main(arguments):
     print("compared %d lanes, %d frames in the first pass; %d lanes vary" % (
         len(every_lane(before + after)), sum(len(frames) for frames in before[0].values()),
         len(varying_lanes(before))))
+    print("%d lanes are listed as varying, %d of them in no pass; the others hold %s" % (
+        len(varying), len(varying - set(every_lane(before + after))), share(before + after, varying)))
     differences = compare(before, after, varying)
     say("FAIL", differences)
     if differences:
