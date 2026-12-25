@@ -1,5 +1,4 @@
 #import "EHWebKit1View.h"
-#import "EHApp.h"
 #import "EHIPCPayload+Wire.h"
 #import "EHWebKit1Bridge.h"
 #import "EHWebKit1Requests.h"
@@ -117,6 +116,7 @@ static NSError *pageIsGone(void) {
     EHPageView *_webView;
     EHBridge *_bridge;
     EHWebKit1Requests *_requests;
+    EHWebKit1Downloads *_downloads;
     NSString *_documentId;       // nil until the main frame's window object has been made
     NSMutableDictionary *_held;  // number -> EHAnswer: decisions the delegate has yet to give
     NSInteger _nextHeld;
@@ -129,7 +129,7 @@ static NSError *pageIsGone(void) {
 @synthesize delegate = _delegate, viewId = _viewId, closed = _closed, preloadScripts = _preloadScripts;
 @synthesize userAgent = _userAgent;
 
-- (id)initWithConfiguration:(EHViewConfiguration *)configuration {
+- (id)initWithConfiguration:(EHViewConfiguration *)configuration downloads:(EHWebKit1Downloads *)downloads {
     if (!(self = [super init])) return nil;
     _viewId = [configuration viewId];
     _delegate = [configuration delegate];
@@ -146,7 +146,8 @@ static NSError *pageIsGone(void) {
     _requests = [[EHWebKit1Requests alloc] init];
     [_requests setOwner:self];
     [_webView setResourceLoadDelegate:_requests];
-    [_webView setDownloadDelegate:[NSApp delegate]];
+    _downloads = [downloads retain];
+    [_webView setDownloadDelegate:_downloads];
     [_webView setDrawsBackground:YES];
     // A window with no title bar of its own is moved by dragging whatever the
     // page nominates, and WebKit reports those areas through its Dashboard
@@ -182,7 +183,7 @@ static NSError *pageIsGone(void) {
     [_webView setPolicyDelegate:nil];
     [_webView setResourceLoadDelegate:nil];
     [self close];
-    [_bridge release]; [_requests release]; [_webView release]; [_documentId release]; [_held release];
+    [_bridge release]; [_requests release]; [_downloads release]; [_webView release]; [_documentId release]; [_held release];
     [_preloadScripts release]; [_userAgent release]; [_dragRegions release]; [_controlRegions release];
     [super dealloc];
 }
@@ -613,8 +614,8 @@ static NSError *pageIsGone(void) {
     if ([policy integerValue] == EHPolicyAllow) { [listener use]; return; }
     // Handing a download to WebKit would tie it to this web view, and apps
     // routinely close the window that started it the moment the load reports
-    // failure. The app owning the download lets it outlive the window.
-    if ([policy integerValue] == EHPolicyDownload) [(EHApp *)[NSApp delegate] beginDownloadWithRequest:request];
+    // failure. The engine owning the download lets it outlive the window.
+    if ([policy integerValue] == EHPolicyDownload && request) [_downloads startRequest:request inView:self];
     [listener ignore];
 }
 

@@ -12,6 +12,7 @@
 #import "EHWebKit1Engine.h"
 #import "EHWindow.h"
 #import "WebKitLegacy.h"
+#import "leftovers.h"
 
 @interface WebPreferences (Engine)
 + (WebPreferences *)standardPreferences;
@@ -21,6 +22,7 @@
 @interface WebView (Engine)
 - (BOOL)drawsBackground;
 - (id)UIDelegate;
+- (void)_downloadURL:(NSURL *)url;
 @end
 
 static NSString *gServer, *gDirectory;
@@ -54,6 +56,7 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     void (^onDialog)(id<EHEngineView> view, void (^decision)(BOOL));
     void (^onOpen)(id<EHEngineView> view);
     void (^onNavigate)(id<EHEngineView> view, void (^decision)(EHPolicy));
+    EHPolicy forResponse;                         // what decideResponse: is answered
     void (^onChoose)(id<EHEngineView> view, NSDictionary *options, void (^decision)(NSArray *));
     BOOL intercepts;                              // whether requests below holds what the engine asks and says of them
     NSMutableArray *requests;                     // @[stage, details]
@@ -72,6 +75,7 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     messages = [[NSMutableArray alloc] init];
     frames = [[NSMutableArray alloc] init];
     requests = [[NSMutableArray alloc] init];
+    forResponse = EHPolicyAllow;
     return self;
 }
 - (void)dealloc {
@@ -122,7 +126,7 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     if (onNavigate) onNavigate(view, decision); else decision(EHPolicyAllow);
 }
 - (void)view:(id<EHEngineView>)view decideResponse:(NSURLResponse *)response canShow:(BOOL)canShow
-    decision:(void (^)(EHPolicy policy))decision { decision(EHPolicyAllow); }
+    decision:(void (^)(EHPolicy policy))decision { decision(forResponse); }
 - (id<EHEngineView>)view:(id<EHEngineView>)view openRequested:(EHOpenRequest *)request {
     [events addObject:@"open"];
     [openURL release]; openURL = [[request url] copy];
@@ -1017,15 +1021,27 @@ static void close_inside_headers_received(void) {
 }
 
 // The engine's delegate
-@interface Owner : NSObject <EHEngineDelegate> { @public NSMutableArray *schemeRequests; }
+@interface Owner : NSObject <EHEngineDelegate> {
+@public
+    NSMutableArray *schemeRequests;
+    id<EHEngineDownloadDelegate> fetcher;   // given to each download the engine starts
+    id<EHEngineDownload> download;          // the last of those, and its view
+    id<EHEngineView> from;
+    int started;
+}
 @end
 @implementation Owner
 - (id)init { if ((self = [super init])) schemeRequests = [[NSMutableArray alloc] init]; return self; }
-- (void)dealloc { [schemeRequests release]; [super dealloc]; }
+- (void)dealloc { [schemeRequests release]; [download release]; [from release]; [super dealloc]; }
 - (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request {
     @synchronized (self) { [schemeRequests addObject:request]; }
 }
-- (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download inView:(id<EHEngineView>)view {}
+- (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)begun inView:(id<EHEngineView>)view {
+    started++;
+    [download release]; download = [begun retain];
+    [from release]; from = [view retain];
+    [begun setDelegate:fetcher];
+}
 @end
 
 static void scheme_request(void) {
@@ -1055,6 +1071,219 @@ static void scheme_request(void) {
     [view loadURL:@"unit://host/again"];
     turn(0.3, nil);
     CHECK(asked() == 1);
+    [view close];
+    [gEngine setDelegate:nil];
+}
+
+#pragma mark - Downloads
+
+// Records what one download reports, and says where it goes
+@interface Fetcher : NSObject <EHEngineDownloadDelegate> {
+@public
+    NSMutableArray *events;    // each once, however often it comes
+    NSString *path, *name;
+    BOOL overwrite, holds;     // holds: the decision is kept in "later"
+    void (^later)(NSString *, BOOL);
+    void (^onDecide)(id<EHEngineDownload> download);
+    NSURLResponse *response;
+    unsigned long long bytes;
+    NSError *failure;
+}
+@end
+@implementation Fetcher
+- (id)init { if ((self = [super init])) events = [[NSMutableArray alloc] init]; return self; }
+- (void)dealloc {
+    [events release]; [path release]; [name release]; [later release]; [onDecide release]; [response release]; [failure release];
+    [super dealloc];
+}
+- (void)note:(NSString *)event { if (![events containsObject:event]) [events addObject:event]; }
+- (BOOL)ended { return [events containsObject:@"finish"] || [events containsObject:@"fail"]; }
+- (void)downloadDidBegin:(id<EHEngineDownload>)download { [self note:@"begin"]; }
+- (void)download:(id<EHEngineDownload>)download didReceiveResponse:(NSURLResponse *)given {
+    [self note:@"response"];
+    [response release]; response = [given retain];
+}
+- (void)download:(id<EHEngineDownload>)download didReceiveBytes:(NSUInteger)length {
+    [self note:@"bytes"];
+    bytes += length;
+}
+- (void)download:(id<EHEngineDownload>)download decideDestinationForName:(NSString *)suggested
+        decision:(void (^)(NSString *path, BOOL overwrite))decision {
+    [self note:@"decide"];
+    [name release]; name = [suggested copy];
+    if (onDecide) onDecide(download);
+    if (holds) { later = [decision copy]; return; }
+    decision(path, overwrite);
+    decision(@"/nonexistent/second", NO);   // a second answer is none
+}
+- (void)downloadDidFinish:(id<EHEngineDownload>)download { [self note:@"finish"]; }
+- (void)download:(id<EHEngineDownload>)download didFailWithError:(NSError *)error {
+    [self note:@"fail"];
+    [failure release]; failure = [error retain];
+}
+@end
+
+static Fetcher *fetcherTo(NSString *file) {
+    Fetcher *fetcher = [[Fetcher new] autorelease];
+    fetcher->path = [[gDirectory stringByAppendingPathComponent:file] retain];
+    return fetcher;
+}
+// spec: this machine may be someone's desktop -- no download here reads or writes cookies
+static NSMutableURLRequest *fetchRequest(NSString *name) {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:served(name)]
+        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10];
+    [request setHTTPShouldHandleCookies:NO];
+    return request;
+}
+static id<EHEngineDownload> fetch(NSString *name, Fetcher *fetcher) {
+    id<EHEngineDownload> download = [[gEngine dataStoreForPartition:nil] downloadRequest:fetchRequest(name)];
+    CHECK([[download url] isEqual:served(name)], @"%@", [download url]);
+    CHECK([fetcher->events count] == 0);
+    [download setDelegate:fetcher];
+    return download;
+}
+static NSData *wholeFile(void) {   // slow_server.py's
+    NSMutableData *data = [NSMutableData data];
+    for (int i = 0; i < 64 * 1024; i++) {
+        char line[16];
+        [data appendBytes:line length:(NSUInteger)snprintf(line, sizeof line, "%07d\n", i)];
+    }
+    return data;
+}
+static NSData *fileAt(NSString *path) { return [NSData dataWithContentsOfFile:path]; }
+
+static void download_events(void) {
+    Fetcher *fetcher = fetcherTo(@"events.bin");
+    fetch(@"whole.bin", fetcher);
+    CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
+    NSArray *events = fetcher->events;
+    CHECK([events count] == 5 && [events[0] isEqual:@"begin"] && [events[1] isEqual:@"response"]
+          && [[events lastObject] isEqual:@"finish"] && [events containsObject:@"decide"], @"%@ %@", events, fetcher->failure);
+    CHECK([(NSHTTPURLResponse *)fetcher->response statusCode] == 200, @"%@", fetcher->response);
+    CHECK([fetcher->name isEqual:@"whole.bin"], @"%@", fetcher->name);
+    CHECK(fetcher->bytes == [wholeFile() length], @"%llu", fetcher->bytes);
+    CHECK([fileAt(fetcher->path) isEqual:wholeFile()]);
+}
+
+// WebKit1 can't wait for the answer. The host hears that, not that a file it never got is finished.
+static void download_decided_too_late(void) {
+    Fetcher *fetcher = fetcherTo(@"late.bin");
+    fetcher->holds = YES;
+    fetch(@"whole.bin", fetcher);
+    CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
+    CHECK(fetcher->later && [fetcher->failure code] == NSURLErrorCannotCreateFile, @"%@", fetcher->events);
+    if (fetcher->later) fetcher->later(fetcher->path, NO);
+    turn(0.3, nil);
+    CHECK(![fetcher->events containsObject:@"finish"] && !fileAt(fetcher->path), @"%@", fetcher->events);
+}
+
+static void download_overwrites_only_if_told(void) {
+    for (int overwrite = 0; overwrite < 2; overwrite++) {
+        Fetcher *fetcher = fetcherTo(@"there.bin");
+        [[NSData dataWithBytes:"old" length:3] writeToFile:fetcher->path atomically:NO];
+        fetcher->overwrite = overwrite;
+        fetch(@"whole.bin", fetcher);
+        CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
+        CHECK([fileAt(fetcher->path) length] == (overwrite ? [wholeFile() length] : 3), @"overwrite %d: %@", overwrite,
+              fetcher->events);
+    }
+}
+
+static void download_nil_path_cancels(void) {
+    Fetcher *fetcher = [[Fetcher new] autorelease];
+    id<EHEngineDownload> download = fetch(@"slow.bin", fetcher);
+    CHECK(turn(10, ^BOOL { return [fetcher->events containsObject:@"decide"]; }), @"%@", fetcher->events);
+    turn(0.3, nil);
+    CHECK(![fetcher ended], @"%@", fetcher->events);
+    __block int times = 0;
+    [download cancelWithResumeData:^(NSData *data) { times++; }];
+    CHECK(turn(5, ^BOOL { return times > 0; }) && times == 1);
+}
+
+// The delegate cancels inside the event, and answers it all the same.
+static void download_cancelled_while_deciding(void) {
+    Fetcher *fetcher = fetcherTo(@"cancelled.bin");
+    __block int times = 0;
+    fetcher->onDecide = [^(id<EHEngineDownload> download) {
+        [download cancelWithResumeData:^(NSData *data) { times++; }];
+    } copy];
+    fetch(@"slow.bin", fetcher);
+    CHECK(turn(10, ^BOOL { return times > 0; }), @"%@", fetcher->events);
+    turn(0.3, nil);
+    CHECK(times == 1 && ![fetcher ended], @"%d %@", times, fetcher->events);
+    CHECK(![[NSFileManager defaultManager] fileExistsAtPath:fetcher->path]);
+}
+
+// NSURLDownload may offer nothing to resume from; then the host asks for the missing range, as here.
+static void download_cancel_then_resume(void) {
+    Fetcher *fetcher = fetcherTo(@"resumed.bin");
+    id<EHEngineDownload> download = fetch(@"slow.bin", fetcher);
+    CHECK(turn(10, ^BOOL { return [fileAt(fetcher->path) length] > 0; }), @"%@", fetcher->events);
+    __block int times = 0;
+    __block NSData *offered = nil;
+    [download cancelWithResumeData:^(NSData *data) { times++; offered = [data retain]; }];
+    CHECK(turn(5, ^BOOL { return times > 0; }) && times == 1 && ![fetcher ended], @"%d %@", times, fetcher->events);
+    NSData *kept = fileAt(fetcher->path);
+    CHECK([kept length] && [kept isEqual:[wholeFile() subdataWithRange:NSMakeRange(0, [kept length])]], @"%lu bytes",
+          (unsigned long)[kept length]);
+    printf("  resume data: %s\n", offered ? "offered" : "none");
+    Fetcher *rest = fetcherTo(offered ? @"resumed.bin" : @"resumed.part");
+    id<EHEngineDownload> second = nil;
+    if (offered) second = [[gEngine dataStoreForPartition:nil] resumeDownload:offered path:rest->path];
+    else {
+        NSMutableURLRequest *request = fetchRequest(@"slow.bin");
+        [request setValue:[NSString stringWithFormat:@"bytes=%lu-", (unsigned long)[kept length]] forHTTPHeaderField:@"Range"];
+        second = [[gEngine dataStoreForPartition:nil] downloadRequest:request];
+    }
+    CHECK(second != nil && second != download);
+    [second setDelegate:rest];
+    CHECK(turn(10, ^BOOL { return [rest ended]; }), @"%@", rest->events);
+    NSMutableData *all = [NSMutableData data];
+    if (!offered) [all appendData:kept];
+    [all appendData:fileAt(rest->path) ?: [NSData data]];
+    CHECK([all isEqual:wholeFile()], @"%@ %@", rest->events, rest->failure);
+    [offered release];
+}
+
+static void download_without_delegate(void) {
+    NSString *downloads = [NSHomeDirectory() stringByAppendingPathComponent:@"Downloads"];
+    CHECK([NSHomeDirectory() isEqual:gDirectory], @"%@", NSHomeDirectory());
+    [[gEngine dataStoreForPartition:nil] downloadRequest:fetchRequest(@"slow.bin")];
+    turn(1, nil);
+    CHECK([[[NSFileManager defaultManager] contentsOfDirectoryAtPath:downloads error:NULL] count] == 0);
+}
+
+// Content the view cannot show: the engine starts the download, names the view, and goes on after the view has closed.
+static void response_download(void) {
+    Fetcher *fetcher = fetcherTo(@"response.bin");
+    Owner *owner = [[Owner new] autorelease];
+    owner->fetcher = fetcher;
+    [gEngine setDelegate:owner];
+    Host *host = [[Host new] autorelease];
+    host->forResponse = EHPolicyDownload;
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    [view loadURL:served(@"whole.bin")];
+    fetcher->onDecide = [^(id<EHEngineDownload> download) { [view close]; } copy];
+    CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%@ %@", host->events, fetcher->events);
+    CHECK([view closed] && owner->started == 1 && owner->from == view, @"%d", owner->started);
+    CHECK([[owner->download url] isEqual:served(@"whole.bin")], @"%@", [owner->download url]);
+    CHECK([fileAt(fetcher->path) isEqual:wholeFile()], @"%@", fetcher->events);
+    [gEngine setDelegate:nil];
+}
+
+// One that WebKit starts by itself, as for "Download Linked File": the engine is told neither its view nor its address.
+static void webkit_download(void) {
+    Fetcher *fetcher = fetcherTo(@"webkit.bin");
+    Owner *owner = [[Owner new] autorelease];
+    owner->fetcher = fetcher;
+    [gEngine setDelegate:owner];
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, @"about:blank");
+    [(WebView *)[view view] _downloadURL:[NSURL URLWithString:served(@"whole.bin")]];
+    CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%d %@", owner->started, fetcher->events);
+    CHECK(owner->started == 1 && !owner->from && [[owner->download url] isEqual:@""], @"%d", owner->started);
+    CHECK([[fetcher->events firstObject] isEqual:@"begin"] && [fileAt(fetcher->path) isEqual:wholeFile()], @"%@", fetcher->events);
     [view close];
     [gEngine setDelegate:nil];
 }
@@ -1145,6 +1374,9 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(freeze_one_view), CASE(files_entering),
     CASE(request_stages), CASE(request_cancelled), CASE(request_redirected), CASE(request_load_lost),
     CASE(close_inside_headers_received), CASE(scheme_request),
+    CASE(download_events), CASE(download_decided_too_late), CASE(download_overwrites_only_if_told),
+    CASE(download_nil_path_cancels), CASE(download_cancelled_while_deciding), CASE(download_cancel_then_resume),
+    CASE(download_without_delegate), CASE(response_download), CASE(webkit_download),
 };
 
 int main(int argc, char **argv) {
@@ -1159,6 +1391,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     alarm(120);
+    time_t begun = time(NULL);
     @autoreleasepool {
         gServer = [[NSString stringWithFormat:@"http://127.0.0.1:%s/", argv[1]] retain];
         gDirectory = [@(argv[2]) retain];
@@ -1181,5 +1414,6 @@ int main(int argc, char **argv) {
             fflush(stdout);
         }
     }
+    removeLeftovers(begun);
     return gFailures ? 1 : 0;
 }

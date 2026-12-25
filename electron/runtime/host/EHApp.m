@@ -47,7 +47,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     NSMenu *_popupMenu;                       // the menu a popup is showing
     BOOL _popupCancelled;
     NSMutableDictionary *_hotKeys;           // shortcutId -> hot key record
-    NSMutableDictionary *_downloads;         // downloadId -> NSURLDownload
+    NSMutableDictionary *_downloads;         // downloadId -> id<EHEngineDownload>
     NSMutableDictionary *_downloadInfo;      // downloadId -> mutable state
     NSInteger _nextDownloadId;
     BOOL _quitting;
@@ -221,6 +221,34 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     if ([method isEqualToString:@"window.print"]) {
         if (!page) { reply([NSNull null], nil); return YES; }
         [page printShowingPanel:![payload[@"silent"] boolValue] completion:^(BOOL printed) { reply([NSNull null], nil); }];
+        return YES;
+    }
+    // Pausing keeps the bytes already fetched so the transfer can pick up where
+    // it left off. The engine's own resume data is used when it offers any;
+    // otherwise the rest is asked for with a range request and joined onto what
+    // is already on disk.
+    if ([method isEqualToString:@"download.pause"]) {
+        NSNumber *key = @([payload[@"downloadId"] integerValue]);
+        id<EHEngineDownload> download = _downloads[key];
+        NSMutableDictionary *info = _downloadInfo[key];
+        if (!download || ![info[@"resumable"] boolValue]) { reply(@{@"paused": @NO}, nil); return YES; }
+        [download cancelWithResumeData:^(NSData *resumeData) {
+            if (_downloads[key] != download) { reply(@{@"paused": @NO}, nil); return; }   // cancelled meanwhile
+            if (resumeData) {
+                if (!_downloadResumeData) _downloadResumeData = [[NSMutableDictionary alloc] init];
+                _downloadResumeData[key] = resumeData;
+            }
+            info[@"paused"] = @YES;
+            [_downloads removeObjectForKey:key];
+
+            // Whatever reached disk is what the rest will be added to.
+            NSString *savePath = info[@"savePath"] ?: @"";
+            NSDictionary *attributes = [[NSFileManager defaultManager]
+                attributesOfItemAtPath:savePath error:NULL];
+            info[@"resumeFrom"] = attributes[NSFileSize] ?: @0;
+            [self updateDownload:key with:@{@"state": @"progressing", @"paused": @YES}];
+            reply(@{@"paused": @YES}, nil);
+        }];
         return YES;
     }
     return NO;
@@ -1401,51 +1429,18 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     if ([method isEqualToString:@"download.start"]) {
         NSURL *url = [NSURL URLWithString:payload[@"url"] ?: @""];
         if (!url) { *error = @"invalid download URL"; return nil; }
-        NSURLRequest *request = [NSURLRequest requestWithURL:url];
-        NSURLDownload *download = [[NSURLDownload alloc] initWithRequest:request delegate:self];
-        [self registerDownload:download url:[url absoluteString]];
-        [download release];
+        [self registerDownload:[[self dataStore] downloadRequest:[NSURLRequest requestWithURL:url]]];
         return [NSNull null];
-    }
-    // Pausing keeps the bytes already fetched so the transfer can pick up where
-    // it left off. The engine's own resume data is used when it offers any;
-    // otherwise the rest is asked for with a range request and joined onto what
-    // is already on disk.
-    if ([method isEqualToString:@"download.pause"]) {
-        NSNumber *key = @([payload[@"downloadId"] integerValue]);
-        NSURLDownload *download = _downloads[key];
-        NSMutableDictionary *info = _downloadInfo[key];
-        if (!download || !info) return @{@"paused": @NO};
-        if (![info[@"resumable"] boolValue]) return @{@"paused": @NO};
-
-        [download cancel];
-        NSData *resumeData = [download resumeData];
-        if (resumeData) {
-            if (!_downloadResumeData) _downloadResumeData = [[NSMutableDictionary alloc] init];
-            _downloadResumeData[key] = resumeData;
-        }
-        info[@"paused"] = @YES;
-        [_downloads removeObjectForKey:key];
-
-        // Whatever reached disk is what the rest will be added to.
-        NSString *savePath = info[@"savePath"] ?: @"";
-        NSDictionary *attributes = [[NSFileManager defaultManager]
-            attributesOfItemAtPath:savePath error:NULL];
-        info[@"resumeFrom"] = attributes[NSFileSize] ?: @0;
-        [self updateDownload:key with:@{@"state": @"progressing", @"paused": @YES}];
-        return @{@"paused": @YES};
     }
     if ([method isEqualToString:@"download.resume"]) {
         NSNumber *key = @([payload[@"downloadId"] integerValue]);
         NSMutableDictionary *info = _downloadInfo[key];
         if (!info || ![info[@"paused"] boolValue]) return @{@"resumed": @NO};
 
-        NSURLDownload *download = nil;
+        id<EHEngineDownload> download = nil;
         NSData *resumeData = _downloadResumeData[key];
         if (resumeData) {
-            download = [[NSURLDownload alloc] initWithResumeData:resumeData
-                                                        delegate:self
-                                                            path:info[@"savePath"] ?: @""];
+            download = [[self dataStore] resumeDownload:resumeData path:info[@"savePath"] ?: @""];
         }
         if (!download) {
             // Ask for the part that is missing and add it to the file that is
@@ -1459,17 +1454,13 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
                 stringByAppendingPathExtension:@"part"];
             info[@"appendTo"] = info[@"savePath"] ?: @"";
             info[@"partPath"] = partPath;
-            download = [[NSURLDownload alloc] initWithRequest:request delegate:self];
+            download = [[self dataStore] downloadRequest:request];
         }
         if (!download) return @{@"resumed": @NO};
 
-        _downloads[key] = download;
-        objc_setAssociatedObject(download, @selector(registerDownload:url:),
-                                 key, OBJC_ASSOCIATION_RETAIN);
-        [download setDeletesFileUponFailure:NO];
+        [self followDownload:download as:key];
         [_downloadResumeData removeObjectForKey:key];
         info[@"paused"] = @NO;
-        [download release];
         [self updateDownload:key with:@{@"state": @"progressing", @"paused": @NO}];
         return @{@"resumed": @YES};
     }
@@ -1481,7 +1472,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     }
     if ([method isEqualToString:@"download.cancel"]) {
         NSNumber *key = @([payload[@"downloadId"] integerValue]);
-        [_downloads[key] cancel];
+        [(id<EHEngineDownload>)_downloads[key] cancelWithResumeData:^(NSData *resumeData) {}];
         [self updateDownload:key with:@{@"state": @"cancelled"}];
         [_mainProcess emit:@"download.done" payload:_downloadInfo[key]];
         [_downloads removeObjectForKey:key];
@@ -2183,31 +2174,28 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     [_mainProcess emit:@"protocol.request" payload:request];
 }
 
-// Not sent until Task 8 of the stage-1 plan is done, when the engine takes over downloads.
-- (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download inView:(id<EHEngineView>)view { }
+- (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download inView:(id<EHEngineView>)view {
+    [self registerDownload:download];
+}
 
 #pragma mark - Downloads
 
-- (void)beginDownloadWithRequest:(NSURLRequest *)request {
-    if (!request) return;
-    NSURLDownload *download = [[NSURLDownload alloc] initWithRequest:request delegate:self];
-    [self registerDownload:download url:[[request URL] absoluteString]];
-    [download release];   // the dictionary holds it for the duration
-}
-
-- (NSNumber *)registerDownload:(NSURLDownload *)download url:(NSString *)url {
-    [download setDeletesFileUponFailure:NO];
+- (void)registerDownload:(id<EHEngineDownload>)download {
     NSNumber *key = @(_nextDownloadId++);
-    _downloads[key] = download;
     _downloadInfo[key] = [NSMutableDictionary dictionaryWithDictionary:@{
-        @"downloadId": key, @"url": url ?: @"", @"receivedBytes": @0,
+        @"downloadId": key, @"url": [download url], @"receivedBytes": @0,
         @"totalBytes": @0, @"state": @"progressing", @"filename": @""}];
-    objc_setAssociatedObject(download, @selector(registerDownload:url:), key, OBJC_ASSOCIATION_RETAIN);
-    return key;
+    [self followDownload:download as:key];
 }
 
-- (NSNumber *)keyForDownload:(NSURLDownload *)download {
-    return objc_getAssociatedObject(download, @selector(registerDownload:url:));
+- (void)followDownload:(id<EHEngineDownload>)download as:(NSNumber *)key {
+    _downloads[key] = download;   // which holds it for the duration
+    objc_setAssociatedObject(download, @selector(followDownload:as:), key, OBJC_ASSOCIATION_RETAIN);
+    [download setDelegate:self];
+}
+
+- (NSNumber *)keyForDownload:(id<EHEngineDownload>)download {
+    return objc_getAssociatedObject(download, @selector(followDownload:as:));
 }
 
 - (void)updateDownload:(NSNumber *)key with:(NSDictionary *)changes {
@@ -2217,13 +2205,12 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     [_mainProcess emit:@"download.updated" payload:info];
 }
 
-- (void)downloadDidBegin:(NSURLDownload *)download {
+- (void)downloadDidBegin:(id<EHEngineDownload>)download {
     NSNumber *key = [self keyForDownload:download];
-    if (!key) key = [self registerDownload:download url:@""];
     [_mainProcess emit:@"download.started" payload:_downloadInfo[key]];
 }
 
-- (void)download:(NSURLDownload *)download didReceiveResponse:(NSURLResponse *)response {
+- (void)download:(id<EHEngineDownload>)download didReceiveResponse:(NSURLResponse *)response {
     NSNumber *key = [self keyForDownload:download];
     if (!key) return;
     NSMutableDictionary *info = _downloadInfo[key];
@@ -2251,7 +2238,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
         @"receivedBytes": @0}];
 }
 
-- (void)download:(NSURLDownload *)download didReceiveDataOfLength:(NSUInteger)length {
+- (void)download:(id<EHEngineDownload>)download didReceiveBytes:(NSUInteger)length {
     NSNumber *key = [self keyForDownload:download];
     if (!key) return;
     NSMutableDictionary *info = _downloadInfo[key];
@@ -2261,14 +2248,14 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 
 // Downloads land in ~/Downloads under a non-colliding name, matching what a
 // browser does; an app that set a save path gets that instead.
-- (void)download:(NSURLDownload *)download
-        decideDestinationWithSuggestedFilename:(NSString *)filename {
+- (void)download:(id<EHEngineDownload>)download decideDestinationForName:(NSString *)filename
+        decision:(void (^)(NSString *path, BOOL overwrite))decision {
     // A continuation writes the remainder beside the file it belongs to, and
     // the app is not asked about it again.
     NSNumber *continuationKey = [self keyForDownload:download];
     NSMutableDictionary *continuation = continuationKey ? _downloadInfo[continuationKey] : nil;
     if ([continuation[@"partPath"] length]) {
-        [download setDestination:continuation[@"partPath"] allowOverwrite:YES];
+        decision(continuation[@"partPath"], YES);
         return;
     }
 
@@ -2283,17 +2270,17 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     if (key) {
         NSMutableDictionary *info = _downloadInfo[key];
         info[@"filename"] = filename ?: @"";
-        id decision = [_mainProcess callSync:@"download.willDownload" payload:info timeout:10.0];
-        if (_downloads[key] != download) return;   // cancelled or paused meanwhile
-        if ([decision isKindOfClass:[NSDictionary class]]) {
-            if ([decision[@"cancelled"] boolValue]) {
-                [download cancel];
+        id answer = [_mainProcess callSync:@"download.willDownload" payload:info timeout:10.0];
+        if (_downloads[key] != download) { decision(nil, NO); return; }   // cancelled or paused meanwhile
+        if ([answer isKindOfClass:[NSDictionary class]]) {
+            if ([answer[@"cancelled"] boolValue]) {
+                decision(nil, NO);
                 [self updateDownload:key with:@{@"state": @"cancelled"}];
                 [_downloads removeObjectForKey:key];
                 return;
             }
-            if ([decision[@"savePath"] isKindOfClass:[NSString class]])
-                chosen = decision[@"savePath"];
+            if ([answer[@"savePath"] isKindOfClass:[NSString class]])
+                chosen = answer[@"savePath"];
         }
     }
 
@@ -2311,10 +2298,10 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     }
     if (key) [self updateDownload:key with:@{
         @"filename": [chosen lastPathComponent], @"savePath": chosen}];
-    [download setDestination:chosen allowOverwrite:NO];
+    decision(chosen, NO);
 }
 
-- (void)downloadDidFinish:(NSURLDownload *)download {
+- (void)downloadDidFinish:(id<EHEngineDownload>)download {
     NSNumber *key = [self keyForDownload:download];
     if (!key) return;
     NSMutableDictionary *info = _downloadInfo[key];
@@ -2344,7 +2331,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     [_downloads removeObjectForKey:key];
 }
 
-- (void)download:(NSURLDownload *)download didFailWithError:(NSError *)error {
+- (void)download:(id<EHEngineDownload>)download didFailWithError:(NSError *)error {
     NSNumber *key = [self keyForDownload:download];
     if (!key) return;
     [self updateDownload:key with:@{

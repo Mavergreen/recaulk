@@ -1,8 +1,8 @@
 // One page, in a WebKit1 WebView.
-#import "EHEngine.h"
+#import "EHWebKit1Download.h"
 
 @interface EHWebKit1View : NSObject <EHEngineView>
-- (id)initWithConfiguration:(EHViewConfiguration *)configuration;
+- (id)initWithConfiguration:(EHViewConfiguration *)configuration downloads:(EHWebKit1Downloads *)downloads;
 // For this file and EHWebKit1Bridge.m: the delegate to send one event to, which may close this view and drop the last
 // reference to it. Holds the view until the caller's autorelease pool drains; nil once it is closed.
 - (id<EHEngineViewDelegate>)heldDelegate;

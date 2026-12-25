@@ -1,5 +1,5 @@
 // platform: 10.9 x86_64 -- the host's own EHApp and EHChildMainProcess; no NSApplication, so no window
-// spec: electron/runtime/host/EHApp.m download:decideDestinationWithSuggestedFilename: -- it asks Node where a download
+// spec: electron/runtime/host/EHApp.m download:decideDestinationForName:decision: -- it asks Node where a download
 //       goes, and runs the commands Node sends while it waits. A download.cancel or download.pause among them must
 //       not crash the host.
 //
@@ -11,17 +11,15 @@
 //     late     the app cancels just after its handler returns, and the host reads the cancel before the answer
 //     paused   the app pauses in its will-download handler, then chooses a path
 //   Exit 0: every round of every case ended cancelled or paused, at the moment the case names.
-#import <fcntl.h>
-#import <limits.h>
 #import <objc/runtime.h>
 #import <signal.h>
 #import <spawn.h>
 #import <sys/socket.h>
-#import <sys/stat.h>
 #import <sys/wait.h>
 #import "EHApp.h"
 #import "EHChildMainProcess.h"
 #import "fake_node.h"
+#import "leftovers.h"
 
 enum { kRounds = 25, kChildSeconds = 30 };
 
@@ -57,30 +55,18 @@ static BOOL gDeciding;
     }
     [super mainProcess:process didReceiveCommand:method payload:payload reply:reply];
 }
-- (void)download:(NSURLDownload *)download decideDestinationWithSuggestedFilename:(NSString *)filename {
+- (void)download:(id<EHEngineDownload>)download decideDestinationForName:(NSString *)filename
+        decision:(void (^)(NSString *path, BOOL overwrite))decision {
     gDeciding = YES;
-    [super download:download decideDestinationWithSuggestedFilename:filename];
+    [super download:download decideDestinationForName:filename decision:decision];
     gDeciding = NO;
 }
 - (void)mainProcess:(id<EHMainProcess>)process didExitWithStatus:(int)status {}
 @end
 
-// platform: CFNetwork on 10.9 opens a temporary file for a download cancelled before it had a destination, and neither
-//       closes nor removes it. So those are what this process still has open, directly in the user's temporary directory,
-//       that did not exist when it started.
 static time_t gBegun;
 static _Noreturn void leave(int status) {
-    char directory[PATH_MAX], real[PATH_MAX], path[PATH_MAX];
-    if (confstr(_CS_DARWIN_USER_TEMP_DIR, directory, sizeof directory) && realpath(directory, real)) {
-        size_t length = strlen(real);
-        for (int fd = 3; fd < getdtablesize(); fd++) {
-            struct stat file;
-            if (fstat(fd, &file) == 0 && S_ISREG(file.st_mode) && file.st_birthtimespec.tv_sec >= gBegun
-                && fcntl(fd, F_GETPATH, path) == 0 && strncmp(path, real, length) == 0 && path[length] == '/'
-                && !strchr(path + length + 1, '/'))
-                unlink(path);
-        }
-    }
+    removeLeftovers(gBegun);
     _exit(status);
 }
 

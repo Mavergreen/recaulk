@@ -5,11 +5,23 @@
 
 @implementation EHWebKit1DataStore {
     id<EHEngine> _engine;
+    EHWebKit1Downloads *_downloads;
 }
 
-- (id)initWithEngine:(id<EHEngine>)engine {
-    if ((self = [super init])) _engine = engine;
+- (id)initWithEngine:(id<EHEngine>)engine downloads:(EHWebKit1Downloads *)downloads {
+    if (!(self = [super init])) return nil;
+    _engine = engine;
+    _downloads = [downloads retain];
     return self;
+}
+
+- (void)dealloc { [_downloads release]; [super dealloc]; }
+
+#pragma mark - Downloads
+
+- (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request { return [_downloads downloadRequest:request]; }
+- (id<EHEngineDownload>)resumeDownload:(NSData *)resumeData path:(NSString *)path {
+    return [_downloads resumeDownload:resumeData path:path];
 }
 
 #pragma mark - Schemes
@@ -37,7 +49,5 @@
 - (void)cacheSizeWithCompletion:(void (^)(unsigned long long bytes))completion { EH_NOT_YET(); }
 - (void)clearCredentialsWithCompletion:(void (^)(void))completion { EH_NOT_YET(); }
 - (void)clearData:(NSArray *)types origin:(NSString *)origin completion:(void (^)(void))completion { EH_NOT_YET(); }
-- (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request { EH_NOT_YET(); }
-- (id<EHEngineDownload>)resumeDownload:(NSData *)resumeData path:(NSString *)path { EH_NOT_YET(); }
 
 @end

@@ -4,7 +4,7 @@
 // - A completion, decision, reply or event may come before the call that asks for it returns, or on a later turn; both
 //   must work. A block named "completion", "decision" or "reply" is called exactly once: a second call does nothing.
 //   Copy it to call it after returning. To be answered before returning: openRequested: and menuItemsForContext:defaults:,
-//   and with WebKit1 also answerSyncMessage:, runDialog: and decideRequest:.
+//   and with WebKit1 also answerSyncMessage:, runDialog:, decideRequest: and decideDestinationForName:.
 // - The host may close a view inside any event. The engine holds the view, and what it passes, across each delegate call,
 //   and checks "closed" before it sends another event; the host holds its own delegate object the same way.
 // - close: a call still inside its callback keeps the answer that callback gives. What is held past its callback is
