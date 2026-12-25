@@ -101,7 +101,8 @@ Every global `librecaulk.a` and `librecaulk-cxxabi-exports.a` define, as `nm` li
 starts `___recaulk_`, so a consumer can pick members by the names it asks for. MacPorts' private helpers
 (the names `build/forward-exclude.txt` classes private, such as `___mpls_opendir`) and clang's block
 helpers are renamed `___recaulk_<name>` in the archive. `libRecaulkSystem.dylib` still exports MacPorts'
-names unrenamed, as libSystemWrapper.dylib did.
+names unrenamed, as libSystemWrapper.dylib did, but for those `build/parity-exceptions.txt` names: helpers MacPorts
+has since dropped, each with the search that found no importer.
 
 (Recaulk fills in the C++ runtime entry points 10.9's libc++abi lacks; those members call the rest of it, and bring
 `-lc++abi` with them to clang22's linker. With 10.9's, pass `-lc++abi`, or link with `clang++`, whose `-lc++` re-exports

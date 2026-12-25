@@ -12,9 +12,15 @@ bad() { echo "FAIL: $*"; fail=1; }
   || bad "$fixture does not have 194 lines: it is the export list of libSystemWrapper.dylib sha256 173e9b89c1941b6a1caa7c79c4dd015ae2e2117de9aed42f5d925ed70a8362d7; re-extract it, never edit it"
 
 have="$(mktemp "${TMPDIR:-/tmp}/parity.XXXXXX")"
-trap 'rm -f "$have" "$have.entries"' EXIT
+trap 'rm -f "$have" "$have.entries" "$have.excepted"' EXIT
 "$NM" -gU "$dylib" | awk '{print $3}' | LC_ALL=C sort -u > "$have"
-missing="$(LC_ALL=C comm -23 "$fixture" "$have")"
+# spec: build/parity-exceptions.txt -- a name the fixture holds that left MacPorts with no importer is declared there
+grep -v '^#' build/parity-exceptions.txt | awk 'NF { print $1 }' | LC_ALL=C sort > "$have.excepted"
+stray="$(LC_ALL=C comm -23 "$have.excepted" "$fixture" | tr '\n' ' ')"
+[ -z "$stray" ] || bad "build/parity-exceptions.txt names what the fixture does not hold: $stray"
+back="$(LC_ALL=C comm -12 "$have.excepted" "$have" | tr '\n' ' ')"
+[ -z "$back" ] || bad "build/parity-exceptions.txt names what libRecaulkSystem exports again, so its line goes: $back"
+missing="$(LC_ALL=C comm -23 "$fixture" "$have" | LC_ALL=C comm -23 - "$have.excepted")"
 [ -z "$missing" ] || bad "libRecaulkSystem must export everything Wowfunhappy's libSystemWrapper does (spec, Product 1, parity); missing $(printf '%s\n' "$missing" | wc -l | tr -d ' '): $(printf '%s\n' "$missing" | tr '\n' ' ')"
 # spec: build/header-entries.txt -- the one exception: the names Recaulk's headers give its fixes' 10.9 names
 grep -v '^#' build/header-entries.txt | awk 'NF' | LC_ALL=C sort > "$have.entries"
