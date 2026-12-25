@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: host-agnostic -- runs the on-mavericks job's own guest script with every program it starts a stub
 # spec: .github/workflows/release.yml, on-mavericks -- a failure before the pkg is installed still lets the later suites
-#       report, and the job is red whatever fails; a Recaulk already there stops it at once
+#       report, and one after it still lets the probes run; the job is red whatever fails; a Recaulk already there stops it at once
 set -eu
 cd "$(dirname "$0")/.."
 D="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/guest-job-script.XXXXXX")" && pwd -P)"
@@ -63,6 +63,13 @@ for one in install check version suites updater probes; do
   run_with "before $one" true
   [ "$rc" != 0 ] || bad "the tests before the install fail and so does $one, and the job is green"
   grep -q 'FAIL: the tests before the install exited 3' "$D/out" || bad "$one stops the job, and nothing says that the tests before the install had failed"
+done
+for one in suites updater "suites updater" "before suites updater"; do
+  run_with "$one" true
+  [ "$rc" != 0 ] || bad "$one fail after the install, and the job is green"
+  want "$one fail" "before install check suites updater probes"
+  case " $one " in *" suites "*) grep -q 'FAIL: after the pkg was installed.* run-runtime-tests.sh' "$D/out" || bad "$one fail, and the job does not end by naming the suites" ;; esac
+  case " $one " in *" updater "*) grep -q 'FAIL: after the pkg was installed.* launch-updater.sh' "$D/out" || bad "$one fail, and the job does not end by naming the updater" ;; esac
 done
 mkdir -p "$D/usr/local/mavergreen/recaulk"
 run_with '' false
