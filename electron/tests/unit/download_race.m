@@ -168,7 +168,8 @@ int main(int argc, char **argv) {
             pid_t pid;
             int status = 0;
             fflush(stdout);
-            if (posix_spawn(&pid, argv[0], NULL, NULL, child, environ) != 0) { perror("download_race"); return 2; }
+            int error = posix_spawn(&pid, argv[0], NULL, NULL, child, environ);
+            if (error) { printf("download_race %s: cannot start %s: %s\n", kCases[i], argv[0], strerror(error)); return 2; }
             waitpid(pid, &status, 0);
             if (WIFSIGNALED(status)) printf("download_race %s: signal %d\n", kCases[i], WTERMSIG(status));
             else if (WEXITSTATUS(status)) printf("download_race %s: exit %d\n", kCases[i], WEXITSTATUS(status));
