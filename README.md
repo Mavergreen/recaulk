@@ -775,6 +775,37 @@ exports: the same two C++ ABI vtables, public. Its one intended consumer is libc
 `libc++abi.1.dylib`, which exports them, so every program that reaches the C++ ABI through libcxx22
 gets these rules as well. Link it into nothing else.
 
+## arm64
+
+Recaulk is for 10.9, which is x86_64, but the family's arm64 toolchains link through it too. One name
+libcxx22's arm64 libc++ needs is missing from macOS 11's arm64 libc++abi: `__cxa_init_primary_exception`,
+which `std::make_exception_ptr` calls (the 11.0 and 11.3 SDKs agree).
+`lib/librecaulk-arm64.a`, arm64 alone, at 11.0 against the 11.3 SDK, supplies it, and
+`share/recaulk/arm64-exports.txt` lists every global the archive defines: the names libcxx22's arm64
+`libc++abi.1.dylib` exports, as its x86_64 one exports `librecaulk.a`'s C++ ABI back-fills, and the names any
+other dylib linking the archive passes to `-unexported_symbols_list`. As on x86_64, the name is a trampoline
+that calls the system's own function wherever the running macOS has one, so Recaulk's body runs only where
+the system lacks it.
+
+It does not write the exception header itself, as the x86_64 back-fill does: the running libc++abi decides
+whether the header's function pointers are signed (arm64e's signs them; a plain arm64 process's, measured on
+macOS 27, does not), and a hand-written header would have to guess that for every release. So it throws the
+exception the caller allocated with the system's own `__cxa_throw`, which fills the header, signing what it
+signs, catches it, and leaves it with no references, without touching the object, which `make_exception_ptr`
+constructs only afterwards. `uncaught_exceptions()` and the exception a handler has caught are as they were,
+inside a handler too. The throw is a real one: where the body runs, each `make_exception_ptr` costs an
+unwind, and a debugger's breakpoint on C++ exceptions, or a crash reporter that hooks `__cxa_throw`, sees it.
+`tests/arm64-cxxabi.sh` checks each step on an Apple Silicon Mac, and compares the header with the one the
+running system's own function writes.
+
+This is unverified on the systems it is for: no macOS 11, 12, 13 or 14 arm64 machine has run it (libc++ first
+expects the system to have the function on macOS 15). Every check so far ran on a later macOS, calling
+Recaulk's body by its own name. The check to make, the first time the family has an arm64 host or virtual
+machine on macOS 11 to 14, is `tests/arm64-cxxabi.sh` there.
+
+The archive is built wherever the compiler targets AArch64 (the release's Linux build and clang22-cross); a
+native 10.9 build, whose clang22 does not, has none. The Linux tarball, which is x86_64 only, leaves it out.
+
 ## OS version
 
 `os_system_version_get_current_version`, which Swift's runtime calls for `if #available`, is
@@ -1932,7 +1963,8 @@ The guest installs them with `installer` (`tests/guest/install-macos-tier.sh`), 
 `tests/guest/run-macos-tier.sh` runs the tests, failing on a skip. The job warns when the toolchain takes more
 than 15 minutes or a quarter of the job, the point at which to cache it in the guest image instead. Every other
 macOS-only test runs in `build/pre-release-check.sh` (below), because it needs Apple's command-line tools, or only
-on a modern Mac (the native-launch oracles, which 10.9 lacks); `tests/macos-only-placement.sh` holds that each is
+on a modern Mac (the native-launch oracles, which 10.9 lacks, and `tests/arm64-cxxabi.sh`, which runs arm64
+programs on Apple Silicon); `tests/macos-only-placement.sh` holds that each is
 in exactly one of those places.
 
 ### Comparing path monitor callbacks

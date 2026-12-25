@@ -29,6 +29,9 @@ printf '%s\n' "$VERSION" > "$P/share/recaulk/version"
 # spec: INGREDIENTS.md "Conformance deviations" -- librecaulk-cxxabi-exports.a defines C++ runtime vtables, an
 #       exception shipyard grandfathers in the .pkg alone; the tarball does not spread it
 rm -f "$P/lib/librecaulk-cxxabi-exports.a"
+# spec: INGREDIENTS.md "Conformance deviations", linux -- the tarball is x86_64 only; the arm64 back-fills are for
+#       clang22's and libcxx22's arm64 slices, which take Recaulk from the .pkg
+rm -f "$P/lib/librecaulk-arm64.a" "$P/share/recaulk/arm64-exports.txt"
 RECAULK_VERSION="$VERSION" sh "$SELF/build-materialize.sh" linux "$P/bin/recaulk-materialize"
 chmod 755 "$P/bin/recaulk-materialize"
 find "$W/root" -type d -exec chmod 755 {} +

@@ -69,6 +69,11 @@ archs="$("$LIPO" -archs "$RM")"
 case " $archs " in *" x86_64 "*) ;; *) echo "FAIL: recaulk-materialize has no x86_64 slice: $archs"; exit 1 ;; esac
 if "$CL/bin/clang" --print-targets 2>/dev/null | grep -q aarch64; then
   case " $archs " in *" arm64 "*) ;; *) echo "FAIL: recaulk-materialize has no arm64 slice: $archs"; exit 1 ;; esac
+  # spec: README.md "arm64" -- every release build carries the arm64 back-fills and their export list, as built and tested
+  need 'usr/local/mavergreen/recaulk/lib/librecaulk-arm64.a'
+  need 'usr/local/mavergreen/recaulk/share/recaulk/arm64-exports.txt'
+  cmp -s "$tmp/files/usr/local/mavergreen/recaulk/lib/librecaulk-arm64.a" "$B/stage/usr/local/mavergreen/recaulk/lib/librecaulk-arm64.a" \
+    || { echo "FAIL: the packaged librecaulk-arm64.a is not byte-identical to the built and tested one"; exit 1; }
 fi
 if [ "$(uname -s)" = Darwin ]; then
   "$RM" --print-stamp --profile swift-foundation >/dev/null \

@@ -1,0 +1,1 @@
+On Apple Silicon Macs running macOS 11 through 14, the std::make_exception_ptr fix is unverified: no such Mac has tested it yet.
