@@ -137,6 +137,7 @@ tests/rename-maps.sh
 tests/kext-libraries.sh
 tests/macports-own-verdict.sh
 tests/electron-vendored.sh
+tests/electron-runtime.sh
 tests/electron/probes-verify.sh
 tests/macports-vendored.sh
 tests/objc-literal-selectors.sh
