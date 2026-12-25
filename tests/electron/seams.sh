@@ -1,0 +1,74 @@
+#!/bin/sh
+# platform: host-agnostic
+# spec: electron/runtime/host/EHMainProcess.h, EHIPCPayload.h -- only the files that implement a seam name what is behind
+#       it. Each rule below lists every file that may name its things; any other use in the host fails.
+#   usage: sh tests/electron/seams.sh
+set -eu
+cd "$(dirname "$0")/../.."
+H=electron/runtime/host
+fail=0
+bad() { echo "FAIL: $*"; fail=1; }
+D="$(mktemp -d "${TMPDIR:-/tmp}/seams.XXXXXX")"
+trap 'rm -rf "${D:?}"' EXIT
+
+# code FILE: its text without comments. Strings stay: an import, or a class looked up by name, is a use.
+code() {
+  awk '{
+    line = $0; out = ""; n = length(line); quote = ""
+    for (i = 1; i <= n; i++) {
+      c = substr(line, i, 1); two = substr(line, i, 2)
+      if (comment) { if (two == "*/") { comment = 0; i++; out = out " " } }
+      else if (quote != "") { out = out c; if (c == "\\") { i++; out = out substr(line, i, 1) } else if (c == quote) quote = "" }
+      else if (two == "//") break
+      else if (two == "/*") { comment = 1; i++ }
+      else { out = out c; if (c == "\"" || c == "\047") quote = c }
+    }
+    print out
+  }' "$1"
+}
+
+# rule DIR WHAT REGEX FILE...: prints each line of DIR that names WHAT, outside the FILE patterns
+rule() {
+  dir="$1"; what="$2"; regex="$3"; shift 3
+  for f in "$dir"/*.[hm]; do
+    name="${f##*/}"; allowed=no
+    for p in "$@"; do case "$name" in $p) allowed=yes ;; esac; done
+    [ "$allowed" = no ] || continue
+    code "$f" | grep -nE "(^|[^A-Za-z0-9_])($regex)" | sed "s|^|$name may not name $what: |" || :
+  done
+}
+
+scan() {
+  rule "$1" 'the fd 3 channel' 'EHChannel' 'EHChannel.*' 'EHChildMainProcess.*'
+  # Until Task 6 moves the bridge out of it, EHWindow.m reads the wire form too. EHIPCPayload.m implements it.
+  rule "$1" 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*' 'EHWindow.m'
+  # Until Task 8 moves the engine out of them, EHApp.m and EHWindow.* name WebKit1 too.
+  rule "$1" 'WebKit1' \
+    'WebView|WebFrame|WebScriptObject|WebPreferences|WebDataSource|WebBackForwardList|WebHistoryItem|WebKitLegacy[.]h' \
+    'WebKitLegacy.h' 'EHWebKit1*' 'EHProtocol.m' 'EHWebKitVersion.m' 'EHApp.m' 'EHWindow.*'
+}
+
+found="$(scan "$H")"
+[ -z "$found" ] || bad "$found"
+
+# spec: the rules above -- each sees a planted use, and none sees a comment
+mkdir "$D/host"
+cp "$H"/*.[hm] "$D/host/"
+planted() {   # planted FILE WHAT TEXT: TEXT, added to FILE, is found as WHAT
+  cp "$H/$1" "$D/host/$1"
+  printf '%s\n' "$3" >> "$D/host/$1"
+  scan "$D/host" | grep -qF "$1 may not name $2" || bad "a use planted in $1 is not found: $3"
+  cp "$H/$1" "$D/host/$1"
+}
+planted main.m 'the fd 3 channel' 'static EHChannel *planted;'
+planted EHWindow.m 'the fd 3 channel' '/* a comment */ @class EHChannel;'
+planted EHApp.m 'the wire form' '#import "EHIPCPayload+Wire.h"'
+planted main.m 'WebKit1' '#import "WebKitLegacy.h"'
+planted main.m 'WebKit1' 'static NSString *const url = @"http://x"; static WebView *planted;'
+planted EHProtocol.h 'WebKit1' '@class WebFrame;'
+scan "$D/host" > "$D/before"
+printf '%s\n' '// EHChannel, a WebView' '/* EHIPCPayload+Wire.h' '   WebFrame */' '@class WKWebView;' >> "$D/host/main.m"
+scan "$D/host" | cmp -s "$D/before" - || bad "a comment, or WKWebView, counts as a use"
+
+[ "$fail" = 0 ] && echo "seams OK"
+exit $fail

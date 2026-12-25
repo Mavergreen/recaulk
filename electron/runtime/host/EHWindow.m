@@ -1,20 +1,8 @@
 #import "EHWindow.h"
 #import <QuartzCore/QuartzCore.h>
-#import "EHChannel.h"
+#import "EHMainProcess.h"
+#import "EHIPCPayload+Wire.h"
 #import "EHApp.h"
-
-static NSString *EHJSONEncode(id object) {
-    if (!object) return @"null";
-    NSData *data = [NSJSONSerialization dataWithJSONObject:object options:0 error:NULL];
-    if (!data) return @"null";
-    return [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
-}
-
-static id EHJSONDecode(NSString *text) {
-    if (![text isKindOfClass:[NSString class]]) return nil;
-    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
-    return data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-}
 
 // A window's content view is laid out below its title bar, and this OS has no
 // full-size content view to ask for instead, so the view that holds the page
@@ -246,27 +234,29 @@ static BOOL EHReflowsDuringLiveResize(void) {
 // Reports a preload failure the way Electron's preload-error event does.
 - (void)preloadFailed:(NSString *)message {
     if (!_owner) return;
-    [[_owner channel] emit:@"window.preloadError" payload:@{
+    [[_owner mainProcess] emit:@"window.preloadError" payload:@{
         @"windowId": @([_owner windowId]), @"error": message ?: @""}];
+}
+
+// WebKit1 does not say which frame called, only which view.
+- (EHFrameRef *)sender {
+    return [EHFrameRef frameWithViewId:[_owner windowId] documentId:nil frameId:nil isMainFrame:NO url:nil origin:nil
+                                 world:EHWorldPage attributed:NO];
 }
 
 - (NSString *)sendSync:(NSString *)payloadJSON {
     if (!_owner) return @"{}";
-    id payload = EHJSONDecode(payloadJSON);
-    if (!payload) return @"null";
-    NSMutableDictionary *message = [NSMutableDictionary dictionaryWithDictionary:payload];
-    message[@"windowId"] = @([_owner windowId]);
-    id result = [[_owner channel] callSync:@"ipc.rendererSync" payload:message timeout:30.0];
-    return EHJSONEncode(@{@"value": result ?: [NSNull null]});
+    // The page is blocked until this returns, so the reply must have come by then: EHChildMainProcess sees to that. The
+    // window may be gone by then too, and this bridge with it, so neither is used afterwards.
+    __block NSString *answer = nil;
+    [[_owner mainProcess] sendSyncMessage:[EHIPCPayload payloadWithWire:payloadJSON] from:[self sender] timeout:30.0
+                                    reply:^(EHIPCPayload *reply) { answer = [[reply wire] retain]; }];
+    return [answer autorelease] ?: @"null";
 }
 
 - (void)send:(NSString *)payloadJSON {
     if (!_owner) return;
-    id payload = EHJSONDecode(payloadJSON);
-    if (!payload) return;
-    NSMutableDictionary *message = [NSMutableDictionary dictionaryWithDictionary:payload];
-    message[@"windowId"] = @([_owner windowId]);
-    [[_owner channel] emit:@"ipc.rendererAsync" payload:message];
+    [[_owner mainProcess] sendMessage:[EHIPCPayload payloadWithWire:payloadJSON] from:[self sender]];
 }
 
 - (void)log:(NSString *)message { NSLog(@"[renderer] %@", message); }
@@ -289,10 +279,11 @@ static BOOL EHReflowsDuringLiveResize(void) {
     NSView *_cornerClip;       // clips the page to the window's rounded top
 }
 
-- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options channel:(EHChannel *)channel {
+- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options
+     mainProcess:(id<EHMainProcess>)mainProcess {
     if (!(self = [super init])) return nil;
     _windowId = windowId;
-    _channel = channel;
+    _mainProcess = mainProcess;
 
     CGFloat width = [options[@"width"] doubleValue] ?: 800;
     CGFloat height = [options[@"height"] doubleValue] ?: 600;
@@ -541,14 +532,15 @@ static BOOL EHReflowsDuringLiveResize(void) {
     [[_webView mainFrame] loadRequest:[NSURLRequest requestWithURL:target]];
 }
 
-- (NSString *)evaluateJavaScript:(NSString *)script {
-    return [_webView stringByEvaluatingJavaScriptFromString:script];
+- (EHIPCPayload *)evaluateJavaScript:(NSString *)script {
+    NSString *result = [_webView stringByEvaluatingJavaScriptFromString:script];
+    return result ? [EHIPCPayload payloadWithWire:result] : nil;
 }
 
-- (void)dispatchToRenderer:(NSDictionary *)message {
+- (void)dispatchToRenderer:(EHIPCPayload *)message {
     NSString *script = [NSString stringWithFormat:
         @"(function(){ try { window.__electronRuntime && window.__electronRuntime.dispatch(%@); } catch(e) { } })()",
-        EHJSONEncode(message)];
+        [message wire]];
     [_webView stringByEvaluatingJavaScriptFromString:script];
 }
 
@@ -585,7 +577,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
               [self urlForFrame:frame],
               [cookies length] ? cookies : @"(none visible to JS)");
     }
-    [_channel emit:@"window.didFinishLoad" payload:@{
+    [_mainProcess emit:@"window.didFinishLoad" payload:@{
         @"windowId": @(_windowId), @"loadId": @(_loadId),
         @"url": [self currentURL] ?: @""}];
     // EH_FORCE_SHOW reveals windows the app created hidden and never showed,
@@ -604,32 +596,32 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 - (void)webView:(WebView *)sender didStartProvisionalLoadForFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
-    [_channel emit:@"window.didStartLoading" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.didStartLoading" payload:@{@"windowId": @(_windowId)}];
 }
 
 - (void)webView:(WebView *)sender didCommitLoadForFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
-    [_channel emit:@"window.didNavigate" payload:@{
+    [_mainProcess emit:@"window.didNavigate" payload:@{
         @"windowId": @(_windowId), @"url": [self urlForFrame:frame]}];
 }
 
 - (void)webView:(WebView *)sender didChangeLocationWithinPageForFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
-    [_channel emit:@"window.didNavigateInPage" payload:@{
+    [_mainProcess emit:@"window.didNavigateInPage" payload:@{
         @"windowId": @(_windowId), @"url": [self urlForFrame:frame]}];
 }
 
 - (void)webView:(WebView *)sender willPerformClientRedirectToURL:(NSURL *)url
           delay:(NSTimeInterval)delay fireDate:(NSDate *)date forFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
-    [_channel emit:@"window.willRedirect" payload:@{
+    [_mainProcess emit:@"window.willRedirect" payload:@{
         @"windowId": @(_windowId), @"url": [url absoluteString] ?: @""}];
 }
 
 - (void)webView:(WebView *)sender didFailLoadWithError:(NSError *)error forFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
     NSString *failingURL = [[error userInfo] objectForKey:NSURLErrorFailingURLStringErrorKey];
-    [_channel emit:@"window.didFailLoad" payload:@{
+    [_mainProcess emit:@"window.didFailLoad" payload:@{
         @"windowId": @(_windowId),
         @"loadId": @(_loadId),
         @"errorCode": @([error code]),
@@ -644,7 +636,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)webView:(WebView *)sender didReceiveTitle:(NSString *)title forFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
     [_window setTitle:title ?: @""];
-    [_channel emit:@"window.pageTitleUpdated" payload:@{@"windowId": @(_windowId), @"title": title ?: @""}];
+    [_mainProcess emit:@"window.pageTitleUpdated" payload:@{@"windowId": @(_windowId), @"title": title ?: @""}];
 }
 
 #pragma mark - WebUIDelegate
@@ -673,7 +665,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     NSURL *imageURL = element[@"WebElementImageURL"];
     NSString *selection = [sender stringByEvaluatingJavaScriptFromString:
         @"(window.getSelection && window.getSelection().toString()) || ''"];
-    [_channel emit:@"window.contextMenu" payload:@{
+    [_mainProcess emit:@"window.contextMenu" payload:@{
         @"windowId": @(_windowId),
         @"linkURL": [linkURL absoluteString] ?: @"",
         @"srcURL": [imageURL absoluteString] ?: @"",
@@ -689,7 +681,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     NSURL *url = [request URL];
     if (!url) return nil;
     // The app decides: it may want its own window, or the browser.
-    id decision = [_channel callSync:@"window.openRequest" payload:@{
+    id decision = [_mainProcess callSync:@"window.openRequest" payload:@{
         @"windowId": @(_windowId), @"url": [url absoluteString] ?: @""} timeout:5.0];
     NSString *action = [decision isKindOfClass:[NSDictionary class]] ? decision[@"action"] : nil;
     if ([action isEqualToString:@"deny"]) return nil;
@@ -701,7 +693,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
         request:(NSURLRequest *)request frame:(WebFrame *)frame
         decisionListener:(id<WebPolicyDecisionListener>)listener {
     if (frame == [sender mainFrame]) {
-        [_channel emit:@"window.willNavigate" payload:@{
+        [_mainProcess emit:@"window.willNavigate" payload:@{
             @"windowId": @(_windowId), @"url": [[request URL] absoluteString] ?: @""}];
     }
     [listener use];
@@ -768,12 +760,12 @@ static BOOL EHReflowsDuringLiveResize(void) {
 }
 
 - (BOOL)windowShouldClose:(id)sender {
-    [_channel emit:@"window.close" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.close" payload:@{@"windowId": @(_windowId)}];
     return YES;
 }
 
 - (void)windowWillClose:(NSNotification *)notification {
-    [_channel emit:@"window.closed" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.closed" payload:@{@"windowId": @(_windowId)}];
 }
 
 // A drag of a window's edge is one gesture rather than a stream of sizes: the
@@ -796,11 +788,11 @@ static BOOL EHReflowsDuringLiveResize(void) {
     // actually drawn, and nothing has been drawn yet at this point, so the
     // shadow is asked for again once the first frame is on screen.
     [_window setHasShadow:YES];
-    [_channel emit:@"window.resize" payload:[self framePayload]];
+    [_mainProcess emit:@"window.resize" payload:[self framePayload]];
 }
 
 - (void)windowDidMove:(NSNotification *)notification {
-    [_channel emit:@"window.move" payload:[self framePayload]];
+    [_mainProcess emit:@"window.move" payload:[self framePayload]];
 }
 
 // Bounds are the window's own rectangle, counted from the top left; Cocoa
@@ -815,35 +807,35 @@ static BOOL EHReflowsDuringLiveResize(void) {
 }
 
 - (void)windowDidEnterFullScreen:(NSNotification *)notification {
-    [_channel emit:@"window.enterFullScreen" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.enterFullScreen" payload:@{@"windowId": @(_windowId)}];
 }
 
 - (void)windowDidExitFullScreen:(NSNotification *)notification {
-    [_channel emit:@"window.leaveFullScreen" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.leaveFullScreen" payload:@{@"windowId": @(_windowId)}];
 }
 
 - (void)windowDidMiniaturize:(NSNotification *)notification {
-    [_channel emit:@"window.minimize" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.minimize" payload:@{@"windowId": @(_windowId)}];
 }
 
 - (void)windowDidDeminiaturize:(NSNotification *)notification {
-    [_channel emit:@"window.restore" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.restore" payload:@{@"windowId": @(_windowId)}];
 }
 
 // Cocoa's zoom covers both directions, so the current state decides which
 // Electron event this is.
 - (BOOL)windowShouldZoom:(NSWindow *)window toFrame:(NSRect)newFrame {
-    [_channel emit:([window isZoomed] ? @"window.unmaximize" : @"window.maximize")
+    [_mainProcess emit:([window isZoomed] ? @"window.unmaximize" : @"window.maximize")
            payload:@{@"windowId": @(_windowId)}];
     return YES;
 }
 
 - (void)windowDidBecomeKey:(NSNotification *)notification {
-    [_channel emit:@"window.focus" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.focus" payload:@{@"windowId": @(_windowId)}];
 }
 
 - (void)windowDidResignKey:(NSNotification *)notification {
-    [_channel emit:@"window.blur" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.blur" payload:@{@"windowId": @(_windowId)}];
 }
 
 #pragma mark - resource loading

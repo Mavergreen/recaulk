@@ -73,17 +73,9 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [_powerBlockers release];
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release];
-    [_windows release]; [_pendingURLs release]; [_channel release]; [_resourcePath release];
+    [_windows release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release];
     [_rendererRuntimeSource release];
     [super dealloc];
-}
-
-- (void)attachChannelWithFileDescriptor:(int)fd {
-    EHChannel *channel = [[EHChannel alloc] initWithFileDescriptor:fd];
-    [channel setDelegate:self];
-    [self setChannel:channel];
-    [channel release];
-    [_channel start];
 }
 
 // Registered before launch completes so a URL that started the app is not missed.
@@ -125,8 +117,8 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
                              NSWindowDidBecomeKeyNotification])
         [[NSNotificationCenter defaultCenter] addObserver:self
             selector:@selector(fullScreenStateChanged:) name:name object:nil];
-    [_channel emit:@"app.ready" payload:@{}];
-    for (NSString *url in _pendingURLs) [_channel emit:@"app.openUrl" payload:@{@"url": url}];
+    [_mainProcess emit:@"app.ready" payload:@{}];
+    for (NSString *url in _pendingURLs) [_mainProcess emit:@"app.openUrl" payload:@{@"url": url}];
     [_pendingURLs removeAllObjects];
 }
 
@@ -137,7 +129,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     NSString *url = [[event paramDescriptorForKeyword:keyDirectObject] stringValue];
     if (![url length]) return;
     NSLog(@"[host] open-url %@", url);
-    if (_nodeReady) [_channel emit:@"app.openUrl" payload:@{@"url": url}];
+    if (_nodeReady) [_mainProcess emit:@"app.openUrl" payload:@{@"url": url}];
     else [_pendingURLs addObject:url];
 }
 
@@ -146,13 +138,13 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     if (_quitting) return NSTerminateNow;
-    [_channel emit:@"app.beforeQuit" payload:@{}];
+    [_mainProcess emit:@"app.beforeQuit" payload:@{}];
     return NSTerminateNow;
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return NO; }
 
-- (void)channelDidDisconnect:(EHChannel *)channel {
+- (void)mainProcess:(id<EHMainProcess>)process didExitWithStatus:(int)status {
     NSLog(@"[host] node process disconnected; terminating");
     _quitting = YES;
     [NSApp terminate:nil];
@@ -168,10 +160,20 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     return _windows[@(windowId)];
 }
 
-- (id)channel:(EHChannel *)channel
-   didReceiveCommand:(NSString *)method
-             payload:(NSDictionary *)payload
-               error:(NSString **)error {
+- (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method
+            payload:(NSDictionary *)payload reply:(EHReply)reply {
+    NSString *error = nil;
+    id result = [self resultForCommand:method payload:payload error:&error];
+    reply(result, error);
+}
+
+- (void)mainProcess:(id<EHMainProcess>)process deliverMessage:(EHIPCPayload *)message
+             toView:(NSInteger)viewId frame:(EHFrameRef *)frame {
+    [[self windowWithId:viewId] dispatchToRenderer:message];
+}
+
+// A JSON-encodable result or an EHIPCPayload, or nil with *error set.
+- (id)resultForCommand:(NSString *)method payload:(NSDictionary *)payload error:(NSString **)error {
 
     // --- app ---
     if ([method isEqualToString:@"app.quit"]) {
@@ -218,7 +220,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         }
         EHWindow *window = [[EHWindow alloc] initWithId:windowId
                                                 options:payload[@"options"] ?: @{}
-                                                channel:_channel];
+                                            mainProcess:_mainProcess];
         [window setPreloadSource:[self preloadSourceFor:payload[@"options"]]];
         _windows[@(windowId)] = window;
         [window release];
@@ -625,10 +627,6 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     }
     if ([method isEqualToString:@"window.executeJavaScript"]) {
         return [[self windowForPayload:payload] evaluateJavaScript:payload[@"script"]] ?: [NSNull null];
-    }
-    if ([method isEqualToString:@"window.send"]) {
-        [[self windowForPayload:payload] dispatchToRenderer:payload];
-        return [NSNull null];
     }
     if ([method isEqualToString:@"window.openDevTools"]) {
         return [NSNull null];   // Web Inspector is opened by the user via the context menu
@@ -1508,7 +1506,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         NSNumber *key = @([payload[@"downloadId"] integerValue]);
         [_downloads[key] cancel];
         [self updateDownload:key with:@{@"state": @"cancelled"}];
-        [_channel emit:@"download.done" payload:_downloadInfo[key]];
+        [_mainProcess emit:@"download.done" payload:_downloadInfo[key]];
         [_downloads removeObjectForKey:key];
         return [NSNull null];
     }
@@ -1522,7 +1520,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     // --- custom URL schemes ---
     if ([method isEqualToString:@"protocol.register"]) {
         [NSURLProtocol registerClass:[EHProtocol class]];
-        [EHProtocol setChannel:_channel];
+        [EHProtocol setMainProcess:_mainProcess];
         [EHProtocol registerScheme:payload[@"scheme"]];
         // WebKit treats a registered scheme as local so pages served from it can
         // load their own resources.
@@ -1829,11 +1827,11 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         @"com.apple.screenIsLocked": @"lock-screen",
         @"com.apple.screenIsUnlocked": @"unlock-screen"};
     NSString *event = names[[notification name]];
-    if (event) [_channel emit:@"power.event" payload:@{@"event": event}];
+    if (event) [_mainProcess emit:@"power.event" payload:@{@"event": event}];
 }
 
 - (void)distributedNotification:(NSNotification *)notification {
-    [_channel emit:@"systemPreferences.notification" payload:@{
+    [_mainProcess emit:@"systemPreferences.notification" payload:@{
         @"name": [notification name] ?: @"",
         @"object": [[notification object] description] ?: @""}];
 }
@@ -1896,7 +1894,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 - (void)screensChanged:(NSNotification *)notification {
     NSMutableArray *displays = [NSMutableArray array];
     for (NSScreen *screen in [NSScreen screens]) [displays addObject:[self describeDisplay:screen]];
-    [_channel emit:@"screen.changed" payload:@{@"displays": displays}];
+    [_mainProcess emit:@"screen.changed" payload:@{@"displays": displays}];
 }
 
 #pragma mark - Global shortcuts
@@ -1913,7 +1911,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 }
 
 - (void)hotKeyPressed:(UInt32)shortcutId {
-    [_channel emit:@"globalShortcut.pressed" payload:@{@"shortcutId": @(shortcutId)}];
+    [_mainProcess emit:@"globalShortcut.pressed" payload:@{@"shortcutId": @(shortcutId)}];
 }
 
 - (void)installHotKeyHandlerOnce {
@@ -2012,14 +2010,14 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     NSNumber *notificationId = [notification userInfo][@"notificationId"];
     NSString *name = @"notification.click";
     if ([notification activationType] == NSUserNotificationActivationTypeReplied) {
-        [_channel emit:@"notification.reply" payload:@{
+        [_mainProcess emit:@"notification.reply" payload:@{
             @"notificationId": notificationId ?: @0,
             @"reply": [[notification response] string] ?: @""}];
         return;
     }
     if ([notification activationType] == NSUserNotificationActivationTypeActionButtonClicked)
         name = @"notification.action";
-    [_channel emit:name payload:@{@"notificationId": notificationId ?: @0}];
+    [_mainProcess emit:name payload:@{@"notificationId": notificationId ?: @0}];
 }
 
 // Always present the banner: the app decides when to notify, and this process
@@ -2176,7 +2174,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 - (NSDictionary *)askWebRequest:(NSString *)stage details:(NSDictionary *)details {
     NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:details];
     payload[@"stage"] = stage;
-    id reply = [_channel callSync:@"webRequest.dispatch" payload:payload timeout:5.0];
+    id reply = [_mainProcess callSync:@"webRequest.dispatch" payload:payload timeout:5.0];
     return [reply isKindOfClass:[NSDictionary class]] ? reply : @{};
 }
 
@@ -2184,7 +2182,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     if (![self hasWebRequestListenerFor:stage url:details[@"url"] ?: @""]) return;
     NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:details];
     payload[@"stage"] = stage;
-    [_channel emit:@"webRequest.event" payload:payload];
+    [_mainProcess emit:@"webRequest.event" payload:payload];
 }
 
 - (void)applyTrayImage:(NSString *)path toItem:(NSStatusItem *)item {
@@ -2202,7 +2200,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 - (void)trayClicked:(id)sender {
     for (NSNumber *trayId in _trays) {
         if (_trays[trayId] != sender) continue;
-        [_channel emit:@"tray.click" payload:@{@"trayId": trayId}];
+        [_mainProcess emit:@"tray.click" payload:@{@"trayId": trayId}];
         return;
     }
 }
@@ -2235,13 +2233,13 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     NSMutableDictionary *info = _downloadInfo[key];
     if (!info) return;
     [info addEntriesFromDictionary:changes];
-    [_channel emit:@"download.updated" payload:info];
+    [_mainProcess emit:@"download.updated" payload:info];
 }
 
 - (void)downloadDidBegin:(NSURLDownload *)download {
     NSNumber *key = [self keyForDownload:download];
     if (!key) key = [self registerDownload:download url:@""];
-    [_channel emit:@"download.started" payload:_downloadInfo[key]];
+    [_mainProcess emit:@"download.started" payload:_downloadInfo[key]];
 }
 
 - (void)download:(NSURLDownload *)download didReceiveResponse:(NSURLResponse *)response {
@@ -2304,7 +2302,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     if (key) {
         NSMutableDictionary *info = _downloadInfo[key];
         info[@"filename"] = filename ?: @"";
-        id decision = [_channel callSync:@"download.willDownload" payload:info timeout:10.0];
+        id decision = [_mainProcess callSync:@"download.willDownload" payload:info timeout:10.0];
         if (_downloads[key] != download) return;   // cancelled or paused meanwhile
         if ([decision isKindOfClass:[NSDictionary class]]) {
             if ([decision[@"cancelled"] boolValue]) {
@@ -2361,7 +2359,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     }
 
     [self updateDownload:key with:@{@"state": @"completed"}];
-    [_channel emit:@"download.done" payload:_downloadInfo[key]];
+    [_mainProcess emit:@"download.done" payload:_downloadInfo[key]];
     [_downloads removeObjectForKey:key];
 }
 
@@ -2370,7 +2368,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     if (!key) return;
     [self updateDownload:key with:@{
         @"state": @"interrupted", @"error": [error localizedDescription] ?: @""}];
-    [_channel emit:@"download.done" payload:_downloadInfo[key]];
+    [_mainProcess emit:@"download.done" payload:_downloadInfo[key]];
     [_downloads removeObjectForKey:key];
 }
 
@@ -2419,7 +2417,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     for (NSString *key in current) {
         NSString *previous = _cookieSnapshot[key];
         if (previous && [previous isEqualToString:current[key]]) continue;
-        [_channel emit:@"cookies.changed" payload:@{
+        [_mainProcess emit:@"cookies.changed" payload:@{
             @"cookie": [self describeCookie:cookiesByKey[key]],
             @"cause": previous ? @"overwrite" : @"explicit",
             @"removed": @NO}];
@@ -2427,7 +2425,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     for (NSString *key in _cookieSnapshot) {
         if (current[key]) continue;
         NSArray *parts = [key componentsSeparatedByString:@"\t"];
-        [_channel emit:@"cookies.changed" payload:@{
+        [_mainProcess emit:@"cookies.changed" payload:@{
             @"cookie": @{@"name": parts[0], @"domain": [parts count] > 1 ? parts[1] : @"",
                          @"path": [parts count] > 2 ? parts[2] : @"/", @"value": @""},
             @"cause": @"explicit", @"removed": @YES}];
@@ -2476,7 +2474,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
             [source appendString:preload];
             [source appendString:@"\n} catch (e) { window.__electronHostBridge.preloadFailed(String(e)); } })();\n"];
         } else {
-            [_channel emit:@"window.preloadError" payload:@{
+            [_mainProcess emit:@"window.preloadError" payload:@{
                 @"preloadPath": preloadPath,
                 @"error": @"the preload script could not be read"}];
         }
@@ -2656,7 +2654,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 
 - (void)menuItemSelected:(NSMenuItem *)sender {
     id wireId = [sender representedObject];
-    if (wireId) [_channel emit:@"menu.click" payload:@{@"wireId": wireId}];
+    if (wireId) [_mainProcess emit:@"menu.click" payload:@{@"wireId": wireId}];
 }
 
 // Translates an Electron accelerator ("CmdOrCtrl+Shift+K") into a key

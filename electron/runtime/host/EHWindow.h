@@ -2,7 +2,8 @@
 // object injected into the page's window for renderer-to-main messaging.
 #import "WebKitLegacy.h"
 
-@class EHChannel, EHWindow;
+@class EHIPCPayload, EHWindow;
+@protocol EHMainProcess;
 
 @interface EHBridge : NSObject
 @property (assign) EHWindow *owner;
@@ -17,11 +18,12 @@
 @property (readonly) NSInteger windowId;
 @property (readonly) NSWindow *window;
 @property (readonly) WebView *webView;
-@property (assign) EHChannel *channel;
+@property (assign) id<EHMainProcess> mainProcess;
 // Renderer runtime plus any app preload, injected on each navigation.
 @property (copy) NSString *preloadSource;
 
-- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options channel:(EHChannel *)channel;
+- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options
+     mainProcess:(id<EHMainProcess>)mainProcess;
 - (NSString *)currentURL;
 // Whether the page covers the title bar strip.
 - (BOOL)hidesTitleBar;
@@ -37,6 +39,6 @@
 // Whether AppKit will let this window enter full screen.
 - (void)setFullScreenable:(BOOL)fullScreenable;
 - (BOOL)isFullScreenable;
-- (NSString *)evaluateJavaScript:(NSString *)script;
-- (void)dispatchToRenderer:(NSDictionary *)message;
+- (EHIPCPayload *)evaluateJavaScript:(NSString *)script;
+- (void)dispatchToRenderer:(EHIPCPayload *)message;
 @end

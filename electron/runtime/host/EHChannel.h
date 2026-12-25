@@ -5,15 +5,16 @@
 // blocks the main thread while continuing to drain queued commands, so a Node
 // handler that calls back into the host mid-call cannot deadlock.
 #import <Cocoa/Cocoa.h>
+#import "EHMainProcess.h"
 
 @class EHChannel;
 
 @protocol EHChannelDelegate <NSObject>
-// Runs on the main thread. Return a JSON-encodable result, or nil with *error set.
-- (id)channel:(EHChannel *)channel
+// Runs on the main thread. Reply with a JSON-encodable result, or an error, now or on a later turn.
+- (void)channel:(EHChannel *)channel
    didReceiveCommand:(NSString *)method
              payload:(NSDictionary *)payload
-               error:(NSString **)error;
+               reply:(EHReply)reply;
 - (void)channelDidDisconnect:(EHChannel *)channel;
 @end
 
@@ -25,4 +26,6 @@
 - (void)emit:(NSString *)name payload:(NSDictionary *)payload;
 // Blocking request to Node. Pumps queued inbound commands while waiting.
 - (id)callSync:(NSString *)method payload:(NSDictionary *)payload timeout:(NSTimeInterval)timeout;
+// Node sees end of file. What it still sends is read until it closes its own end.
+- (void)finishWriting;
 @end

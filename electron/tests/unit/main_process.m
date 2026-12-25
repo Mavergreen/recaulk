@@ -1,0 +1,439 @@
+// platform: 10.9 x86_64 -- Foundation only: no window, no page, no NSApplication
+// spec: electron/runtime/host/EHMainProcess.h -- what the host may count on from a main process, and that
+//       EHChildMainProcess puts on fd 3 the bytes the upstream host does
+//
+//   usage: main_process DIR
+//     DIR  a scratch directory
+//   This program is both the host and, on the other end of a socketpair, Node. Exit 0: every case passed.
+#import <fcntl.h>
+#import <poll.h>
+#import <signal.h>
+#import <sys/socket.h>
+#import <sys/stat.h>
+#import "EHChildMainProcess.h"
+#import "EHEngine.h"
+#import "EHIPCPayload+Wire.h"
+
+// spec: CMakeLists.txt -- electron/upstream's EHChannel, compiled under these names
+#define EHChannel UpstreamChannel
+#define EHChannelDelegate UpstreamChannelDelegate
+#import "../../upstream/runtime/host/EHChannel.h"
+#undef EHChannel
+#undef EHChannelDelegate
+
+static const char *gCase;
+static int gFailures;
+#define CHECK(condition, ...) do { if (!(condition)) { \
+    gFailures++; \
+    printf("%s: line %d: %s: %s\n", gCase, __LINE__, #condition, [[NSString stringWithFormat:@"" __VA_ARGS__] UTF8String]); \
+} } while (0)
+
+#pragma mark - Node's end
+
+// One line from Node's end, without its newline; nil at end of file, or when none comes in time.
+static NSString *readLine(int fd, NSTimeInterval seconds) {
+    NSMutableData *line = [NSMutableData data];
+    for (;;) {
+        struct pollfd ready = {fd, POLLIN, 0};
+        char c;
+        if (poll(&ready, 1, (int)(seconds * 1000)) != 1 || read(fd, &c, 1) != 1) return nil;
+        if (c == '\n') return [[[NSString alloc] initWithData:line encoding:NSUTF8StringEncoding] autorelease];
+        [line appendBytes:&c length:1];
+    }
+}
+static BOOL atEndOfFile(int fd) {
+    struct pollfd ready = {fd, POLLIN, 0};
+    char c;
+    return poll(&ready, 1, 5000) == 1 && read(fd, &c, 1) == 0;
+}
+static void sendLine(int fd, NSString *line) {
+    NSData *data = [[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+    if (write(fd, [data bytes], [data length]) != (ssize_t)[data length]) perror("main_process: write");
+}
+static id decode(NSString *json) {
+    NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+    return data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+}
+static void onThread(dispatch_block_t work) {
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ @autoreleasepool { work(); } });
+}
+static void turn(NSTimeInterval seconds, BOOL (^done)(void)) {
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    while (!(done && done()) && [end timeIntervalSinceNow] > 0)
+        @autoreleasepool { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false); }
+}
+
+#pragma mark - The host's end
+
+@interface Host : NSObject <EHMainProcessDelegate, UpstreamChannelDelegate> {
+@public
+    id (^answer)(NSString *method, NSDictionary *payload, NSString **error);   // both kinds of host answer with it
+    EHReply pending;          // instead, when there is no answer block
+    int commands, exits, status;
+    NSInteger view;
+    EHIPCPayload *message;
+    EHFrameRef *frame;
+}
+@end
+@implementation Host
+- (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method payload:(NSDictionary *)payload
+              reply:(EHReply)reply {
+    commands++;
+    if (!answer) { pending = [reply copy]; return; }
+    NSString *error = nil;
+    id result = answer(method, payload, &error);
+    reply(result, error);
+}
+- (void)mainProcess:(id<EHMainProcess>)process deliverMessage:(EHIPCPayload *)m toView:(NSInteger)viewId
+              frame:(EHFrameRef *)f {
+    message = [m retain];
+    view = viewId;
+    frame = [f retain];
+}
+- (void)mainProcess:(id<EHMainProcess>)process didExitWithStatus:(int)s { exits++; status = s; }
+- (id)channel:(UpstreamChannel *)channel didReceiveCommand:(NSString *)method payload:(NSDictionary *)payload
+        error:(NSString **)error {
+    return answer(method, payload, error);
+}
+- (void)channelDidDisconnect:(UpstreamChannel *)channel {}
+@end
+
+typedef struct { EHChildMainProcess *process; Host *host; int node; } Pair;
+static int socketTo(int *node) {
+    int ends[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0) { perror("main_process: socketpair"); exit(2); }
+    *node = ends[1];
+    return ends[0];
+}
+static Pair start(void) {
+    Pair p;
+    p.process = [[EHChildMainProcess alloc] initWithFileDescriptor:socketTo(&p.node)];
+    p.host = [[Host alloc] init];
+    [p.process setDelegate:p.host];
+    NSError *error = nil;
+    CHECK([p.process startWithEntry:nil environment:nil error:&error], @"%@", error);
+    return p;
+}
+static UpstreamChannel *startUpstream(int *node, Host *host) {
+    UpstreamChannel *channel = [[UpstreamChannel alloc] initWithFileDescriptor:socketTo(node)];
+    [channel setDelegate:host];
+    [channel start];
+    return channel;
+}
+static EHFrameRef *frameOfView(NSInteger viewId) {
+    return [EHFrameRef frameWithViewId:viewId documentId:nil frameId:nil isMainFrame:NO url:nil origin:nil
+                                 world:EHWorldPage attributed:NO];
+}
+static EHFrameRef *frameNamed(NSInteger viewId, NSString *documentId, NSString *frameId, EHWorld world, NSString *url) {
+    return [EHFrameRef frameWithViewId:viewId documentId:documentId frameId:frameId isMainFrame:YES url:url origin:nil
+                                 world:world attributed:YES];
+}
+
+// Messages as renderer.js writes them, with values an encoder could change
+static NSArray *messages(void) {
+    return @[
+        @"{\"channel\":\"a\",\"args\":[]}",
+        @"{\"channel\":\"b\",\"args\":[1,1.5,-0.1,1e21,12345678901234567890,true,null,\"\"],\"mode\":\"invoke\",\"requestId\":7}",
+        @"{\"channel\":\"c/d\",\"args\":[{\"x\":{\"y\":[[],{}]}},\"\\u2028\\u0000\\ud83d\\ude00 \\u00e9 / \\\" \\\\\"]}",
+        @"{\"windowId\":99,\"channel\":\"it names another window\"}",
+        @"{}",
+    ];
+}
+// What electron/upstream/runtime/host/EHWindow.m's bridge makes of a message
+static NSDictionary *upstreamMessage(NSString *json, NSInteger windowId) {
+    NSMutableDictionary *message = [NSMutableDictionary dictionaryWithDictionary:decode(json)];
+    message[@"windowId"] = @(windowId);
+    return message;
+}
+
+#pragma mark - Cases
+
+static void emit_bytes(void) {
+    Pair p = start();
+    int upstreamNode;
+    UpstreamChannel *upstream = startUpstream(&upstreamNode, nil);
+    for (NSString *json in messages()) {
+        [p.process emit:@"window.resize" payload:decode(json)];
+        [upstream emit:@"window.resize" payload:decode(json)];
+        NSString *line = readLine(p.node, 2), *want = readLine(upstreamNode, 2);
+        CHECK(want && [line isEqual:want], @"%@ is not %@", line, want);
+    }
+    [p.process emit:@"app.ready" payload:nil];
+    [upstream emit:@"app.ready" payload:nil];
+    NSString *line = readLine(p.node, 2), *want = readLine(upstreamNode, 2);
+    CHECK(want && [line isEqual:want], @"%@ is not %@", line, want);
+}
+
+static void message_bytes(void) {
+    Pair p = start();
+    int upstreamNode;
+    UpstreamChannel *upstream = startUpstream(&upstreamNode, nil);
+    for (NSString *json in messages()) {
+        [p.process sendMessage:[EHIPCPayload payloadWithWire:json] from:frameOfView(3)];
+        [upstream emit:@"ipc.rendererAsync" payload:upstreamMessage(json, 3)];
+        NSString *line = readLine(p.node, 2), *want = readLine(upstreamNode, 2);
+        CHECK(want && [line isEqual:want], @"%@ is not %@", line, want);
+
+        [p.process sendSyncMessage:[EHIPCPayload payloadWithWire:json] from:frameOfView(3) timeout:0.01
+                             reply:^(EHIPCPayload *reply) {}];
+        [upstream callSync:@"ipc.rendererSync" payload:upstreamMessage(json, 3) timeout:0.01];
+        line = readLine(p.node, 2); want = readLine(upstreamNode, 2);
+        CHECK(want && [line isEqual:want], @"%@ is not %@", line, want);
+    }
+}
+
+// Not only the frames the host starts: its answers to commands are the same bytes too.
+static void answer_bytes(void) {
+    Pair p = start();
+    int upstreamNode;
+    Host *upstreamHost = [[Host alloc] init];
+    startUpstream(&upstreamNode, upstreamHost);
+    p.host->answer = upstreamHost->answer = [^id(NSString *method, NSDictionary *payload, NSString **error) {
+        if ([method isEqual:@"fail"]) { *error = @"no"; return nil; }
+        if ([method isEqual:@"fail with a result"]) { *error = @"no"; return @1; }
+        return [method isEqual:@"nothing"] ? nil : payload;
+    } copy];
+    for (NSString *command in @[
+        @"{\"t\":\"cmd\",\"id\":1,\"m\":\"echo\",\"p\":{\"a\":[1,\"/\",null],\"b\":0.1}}",
+        @"{\"t\":\"cmd\",\"id\":\"two\",\"m\":\"echo\",\"p\":5}",
+        @"{\"t\":\"cmd\",\"id\":3,\"m\":\"nothing\"}",
+        @"{\"t\":\"cmd\",\"id\":4,\"m\":\"fail\"}",
+        @"{\"t\":\"cmd\",\"id\":5,\"m\":\"fail with a result\"}",
+        @"{\"t\":\"cmd\",\"m\":\"echo\"}\n{\"t\":\"cmd\",\"m\":\"fail\"}\n{\"t\":\"cmd\",\"id\":6,\"m\":\"echo\"}"]) {
+        sendLine(p.node, command);
+        sendLine(upstreamNode, command);
+        turn(0.1, nil);
+        NSString *line = readLine(p.node, 2), *want = readLine(upstreamNode, 2);
+        CHECK(want && [line isEqual:want], @"%@ is not %@", line, want);
+        CHECK(!readLine(p.node, 0.02) && !readLine(upstreamNode, 0.02), @"more than one answer to %@", command);
+    }
+}
+
+static void sync_message_reply(void) {
+    Pair p = start();
+    __block int calls = 0;
+    __block NSString *wire = nil;
+    void (^reply)(EHIPCPayload *) = ^(EHIPCPayload *payload) { calls++; wire = [[payload wire] retain]; };
+    EHIPCPayload *message = [EHIPCPayload payloadWithWire:messages()[0]];
+    onThread(^{
+        id callId = decode(readLine(p.node, 5))[@"id"];
+        sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"res\",\"id\":%@,\"ok\":true,\"r\":5}", callId]);
+    });
+    [p.process sendSyncMessage:message from:frameOfView(3) timeout:5 reply:reply];
+    CHECK(calls == 1, @"%d", calls);
+    CHECK([wire isEqual:@"{\"value\":5}"], @"%@", wire);
+
+    [p.process sendSyncMessage:message from:frameOfView(3) timeout:0.05 reply:reply];
+    CHECK(calls == 2, @"%d", calls);
+    CHECK([wire isEqual:@"{\"value\":null}"], @"%@", wire);
+    turn(0.1, nil);
+    CHECK(calls == 2, @"%d", calls);
+}
+
+static void undecodable_message(void) {
+    Pair p = start();
+    __block int calls = 0;
+    __block BOOL answered = NO;
+    for (id wire in @[@"{", @"", @"5", @7, [[[NSObject alloc] init] autorelease]]) {
+        calls = 0;
+        [p.process sendMessage:[EHIPCPayload payloadWithWire:wire] from:frameOfView(3)];
+        [p.process sendSyncMessage:[EHIPCPayload payloadWithWire:wire] from:frameOfView(3) timeout:0.05
+                             reply:^(EHIPCPayload *reply) { calls++; answered = reply != nil; }];
+        CHECK(calls == 1 && !answered, @"%@", wire);
+    }
+    NSString *line = readLine(p.node, 0.1);
+    CHECK(!line, @"%@", line);
+}
+
+static void reentrant_command(void) {
+    Pair p = start();
+    p.host->answer = [^id(NSString *method, NSDictionary *payload, NSString **error) { return method; } copy];
+    __block NSString *answer = nil;
+    onThread(^{
+        id callId = decode(readLine(p.node, 5))[@"id"];
+        sendLine(p.node, @"{\"t\":\"cmd\",\"id\":41,\"m\":\"inside\"}");
+        answer = [readLine(p.node, 5) retain];
+        sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"res\",\"id\":%@,\"ok\":true,\"r\":{\"done\":true}}", callId]);
+    });
+    id result = [p.process callSync:@"ask" payload:@{} timeout:5];
+    CHECK([result isEqual:@{@"done": @YES}], @"%@", result);
+    CHECK([decode(answer) isEqual:(@{@"t": @"res", @"id": @41, @"ok": @YES, @"r": @"inside"})], @"%@", answer);
+    CHECK(p.host->commands == 1, @"%d", p.host->commands);
+}
+
+// EHMainProcessWaitMode is serviced by the wait, and by nothing else.
+static void wait_mode(void) {
+    Pair p = start();
+    __block int ran = 0;
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), (CFStringRef)EHMainProcessWaitMode, ^{ ran++; });
+    turn(0.05, nil);
+    CHECK(ran == 0, @"%d", ran);
+    [p.process callSync:@"ask" payload:@{} timeout:0.05];
+    CHECK(ran == 1, @"%d", ran);
+}
+
+static void eval_result_is_a_string(void) {
+    Pair p = start();
+    p.host->answer = [^id(NSString *method, NSDictionary *payload, NSString **error) {
+        return [EHIPCPayload payloadWithWire:payload[@"script"]];
+    } copy];
+    sendLine(p.node, @"{\"t\":\"cmd\",\"id\":1,\"m\":\"window.executeJavaScript\",\"p\":{\"script\":\"{\\\"v\\\":1}\"}}");
+    turn(0.1, nil);
+    NSString *line = readLine(p.node, 1);
+    CHECK([line rangeOfString:@"\"r\":\"{\\\"v\\\":1}\""].location != NSNotFound, @"%@", line);
+    // any string is a result, JSON or not
+    sendLine(p.node, @"{\"t\":\"cmd\",\"id\":2,\"m\":\"window.executeJavaScript\",\"p\":{\"script\":\"\"}}");
+    turn(0.1, nil);
+    line = readLine(p.node, 1);
+    CHECK([decode(line)[@"r"] isEqual:@""], @"%@", line);
+}
+
+static void message_names_no_document(void) {
+    Pair p = start();
+    sendLine(p.node, @"{\"t\":\"cmd\",\"m\":\"window.send\",\"p\":{\"windowId\":3,\"channel\":\"c\",\"args\":[\"\\u2028\"]}}");
+    turn(2, ^BOOL { return p.host->message != nil; });
+    CHECK(p.host->view == 3, @"%ld", (long)p.host->view);
+    CHECK(p.host->frame == nil);
+    CHECK([[p.host->message wire] isKindOfClass:[NSString class]]);
+    CHECK([decode([p.host->message wire]) isEqual:(@{@"windowId": @3, @"channel": @"c", @"args": @[@"\u2028"]})],
+          @"%@", [p.host->message wire]);
+    NSString *line = readLine(p.node, 0.1);
+    CHECK(!line, @"%@", line);
+    // the app may ask for an answer, and gets null
+    sendLine(p.node, @"{\"t\":\"cmd\",\"id\":9,\"m\":\"window.send\",\"p\":{\"windowId\":4}}");
+    turn(0.1, nil);
+    line = readLine(p.node, 1);
+    CHECK([decode(line) isEqual:(@{@"t": @"res", @"id": @9, @"ok": @YES, @"r": [NSNull null]})], @"%@", line);
+    CHECK(p.host->view == 4 && p.host->commands == 0, @"%ld, %d", (long)p.host->view, p.host->commands);
+}
+
+static void frame_equality(void) {
+    EHFrameRef *frame = frameNamed(1, @"d", @"f", EHWorldPage, @"http://a/");
+    EHFrameRef *same = frameNamed(1, [NSMutableString stringWithString:@"d"], @"f", EHWorldPage, @"http://a/#moved");
+    CHECK([frame isEqual:same] && [frame hash] == [same hash]);
+    CHECK([[[frame copy] autorelease] isEqual:frame]);
+    CHECK(![frame isEqual:frameNamed(2, @"d", @"f", EHWorldPage, @"http://a/")]);
+    CHECK(![frame isEqual:frameNamed(1, @"e", @"f", EHWorldPage, @"http://a/")]);
+    CHECK(![frame isEqual:frameNamed(1, nil, @"f", EHWorldPage, @"http://a/")]);
+    CHECK(![frame isEqual:frameNamed(1, @"d", @"g", EHWorldPage, @"http://a/")]);
+    CHECK(![frame isEqual:frameNamed(1, @"d", @"f", EHWorldPreload, @"http://a/")]);
+    CHECK(![frame isEqual:@"d"]);
+    CHECK([frameOfView(1) isEqual:frameOfView(1)] && [frameOfView(1) hash] == [frameOfView(1) hash]);
+}
+
+static void late_reply(void) {
+    Pair p = start();
+    sendLine(p.node, @"{\"t\":\"cmd\",\"id\":1,\"m\":\"slow\"}");
+    turn(2, ^BOOL { return p.host->pending != nil; });
+    NSString *line = readLine(p.node, 0.1);
+    CHECK(p.host->pending != nil);
+    CHECK(!line, @"%@", line);
+    if (!p.host->pending) return;
+    turn(0.05, nil);
+    p.host->pending(@"done", nil);
+    line = readLine(p.node, 1);
+    CHECK([decode(line) isEqual:(@{@"t": @"res", @"id": @1, @"ok": @YES, @"r": @"done"})], @"%@", line);
+    p.host->pending(@"again", nil);
+    p.host->pending(nil, @"again");
+    line = readLine(p.node, 0.1);
+    CHECK(!line, @"%@", line);
+}
+
+static void exception_becomes_error(void) {
+    Pair p = start();
+    p.host->answer = [^id(NSString *method, NSDictionary *payload, NSString **error) {
+        [NSException raise:@"SomeName" format:@"some reason"];
+        return nil;
+    } copy];
+    sendLine(p.node, @"{\"t\":\"cmd\",\"id\":1,\"m\":\"raise\"}");
+    turn(0.1, nil);
+    NSString *line = readLine(p.node, 1);
+    CHECK([decode(line) isEqual:(@{@"t": @"res", @"id": @1, @"ok": @NO, @"e": @"SomeName: some reason"})], @"%@", line);
+}
+
+static void peer_exit_ends_callsync(void) {
+    Pair p = start();
+    onThread(^{ readLine(p.node, 5); close(p.node); });
+    NSDate *begun = [NSDate date];
+    id result = [p.process callSync:@"ask" payload:@{} timeout:30];
+    NSTimeInterval took = -[begun timeIntervalSinceNow];
+    CHECK(result == nil, @"%@", result);
+    CHECK(took < 1, @"%f s", took);
+    turn(0.2, nil);
+    CHECK(p.host->exits == 1 && p.host->status == EHExitStatusUnknown, @"%d, %d", p.host->exits, p.host->status);
+}
+
+static void stop_completes_once(void) {
+    Pair p = start();
+    __block int completions = 0, status = 0;
+    __block BOOL sawEnd = NO;
+    onThread(^{ sawEnd = atEndOfFile(p.node); close(p.node); });
+    [p.process stopWithCompletion:^(int s) { completions++; status = s; }];
+    CHECK(completions == 0, @"%d", completions);
+    turn(2, ^BOOL { return completions > 0; });
+    turn(0.1, nil);
+    CHECK(sawEnd);
+    CHECK(completions == 1 && status == EHExitStatusUnknown, @"%d, %d", completions, status);
+    CHECK(p.host->exits == 0, @"%d", p.host->exits);
+    // it has stopped already, and still answers
+    [p.process stopWithCompletion:^(int s) { completions++; }];
+    CHECK(completions == 2, @"%d", completions);
+}
+
+// The child itself: a shell script in Node's place, which says on descriptor 3 what it was given.
+static NSString *gDirectory;
+static void spawned_child(void) {
+    NSString *script = [gDirectory stringByAppendingPathComponent:@"node.sh"];
+    [@"printf '{\"t\":\"cmd\",\"m\":\"hello\",\"p\":{\"fd\":\"%s\",\"app\":\"%s\",\"inherited\":\"%s\",\"inserted\":\"%s\"}}\\n' "
+      "\"$EH_IPC_FD\" \"$EH_APP_PATH\" \"$MAIN_PROCESS_TEST\" \"$DYLD_INSERT_LIBRARIES\" >&3\n"
+        writeToFile:script atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    setenv("MAIN_PROCESS_TEST", "yes", 1);
+    unsetenv("DYLD_INSERT_LIBRARIES");
+    __block NSDictionary *given = nil;
+    Host *host = [[Host alloc] init];
+    host->answer = [^id(NSString *method, NSDictionary *payload, NSString **error) {
+        given = [payload retain];
+        return nil;
+    } copy];
+    NSArray *libraries = @[@"/usr/lib/libz.1.dylib", @"/usr/lib/libbz2.1.0.dylib"];
+    EHChildMainProcess *process = [[EHChildMainProcess alloc] initWithNodePath:@"/bin/sh" insertLibraries:libraries];
+    [process setDelegate:host];
+    NSError *error = nil;
+    CHECK([process startWithEntry:script environment:@{@"EH_APP_PATH": @"/a b"} error:&error], @"%@", error);
+    turn(5, ^BOOL { return host->exits > 0; });
+    CHECK([given isEqual:(@{@"fd": @"3", @"app": @"/a b", @"inherited": @"yes",
+                            @"inserted": [libraries componentsJoinedByString:@":"]})], @"%@", given);
+    CHECK(host->exits == 1, @"%d", host->exits);
+
+    process = [[EHChildMainProcess alloc] initWithNodePath:[gDirectory stringByAppendingPathComponent:@"none"]
+                                           insertLibraries:nil];
+    error = nil;
+    CHECK(![process startWithEntry:script environment:@{} error:&error]);
+    CHECK([[error localizedDescription] isEqual:@"failed to spawn node: 2"], @"%@", error);
+}
+
+#define CASE(name) {#name, name}
+static const struct { const char *name; void (*run)(void); } kCases[] = {
+    CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message),
+    CASE(reentrant_command), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
+    CASE(frame_equality), CASE(late_reply), CASE(exception_becomes_error), CASE(peer_exit_ends_callsync),
+    CASE(stop_completes_once), CASE(spawned_child),
+};
+
+int main(int argc, char **argv) {
+    if (argc != 2) { fprintf(stderr, "usage: main_process DIR\n"); return 2; }
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    signal(SIGPIPE, SIG_IGN);   // spec: electron/runtime/host/main.m -- so does the host
+    alarm(60);
+    for (size_t i = 0; i < sizeof kCases / sizeof kCases[0]; i++) {
+        @autoreleasepool {
+            gDirectory = @(argv[1]);
+            int before = gFailures;
+            gCase = kCases[i].name;
+            @try { kCases[i].run(); }
+            @catch (NSException *exception) { CHECK(NO, @"%@", exception); }
+            printf("main_process %s: %s\n", gCase, gFailures == before ? "ok" : "FAIL");
+        }
+    }
+    return gFailures ? 1 : 0;
+}

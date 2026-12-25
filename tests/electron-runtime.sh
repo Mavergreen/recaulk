@@ -9,6 +9,7 @@ fail=0
 run() { sh "tests/electron/$1.sh" || { echo "FAIL: tests/electron/$1.sh"; fail=1; }; }
 
 run runtime-copy
+run seams
 
 [ "$fail" = 0 ] && echo "electron-runtime OK"
 exit $fail

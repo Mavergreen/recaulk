@@ -1,9 +1,9 @@
 #import "EHProtocol.h"
-#import "EHChannel.h"
+#import "EHMainProcess.h"
 
 static NSMutableSet *EHRegisteredSchemes = nil;
 static NSMutableDictionary *EHPendingRequests = nil;   // requestId -> EHProtocol
-static EHChannel *EHProtocolChannel = nil;
+static id<EHMainProcess> EHProtocolMainProcess = nil;
 static NSInteger EHNextRequestId = 1;
 // Marks a request this protocol has already claimed, so it is not re-entered.
 static NSString *const EHHandledMarker = @"EHProtocolHandled";
@@ -18,7 +18,7 @@ static NSString *const EHHandledMarker = @"EHProtocolHandled";
     EHPendingRequests = [[NSMutableDictionary alloc] init];
 }
 
-+ (void)setChannel:(EHChannel *)channel { EHProtocolChannel = channel; }
++ (void)setMainProcess:(id<EHMainProcess>)mainProcess { EHProtocolMainProcess = mainProcess; }
 
 + (void)registerScheme:(NSString *)scheme {
     if (![scheme length]) return;
@@ -56,7 +56,7 @@ static NSString *const EHHandledMarker = @"EHProtocolHandled";
     @synchronized (EHPendingRequests) { EHPendingRequests[_requestId] = self; }
 
     NSDictionary *headers = [[self request] allHTTPHeaderFields] ?: @{};
-    [EHProtocolChannel emit:@"protocol.request" payload:@{
+    [EHProtocolMainProcess emit:@"protocol.request" payload:@{
         @"requestId": _requestId,
         @"url": [[[self request] URL] absoluteString] ?: @"",
         @"method": [[self request] HTTPMethod] ?: @"GET",

@@ -1,4 +1,4 @@
-// platform: 10.9 x86_64 -- the host's own EHApp and EHChannel; no NSApplication, so no window
+// platform: 10.9 x86_64 -- the host's own EHApp and EHChildMainProcess; no NSApplication, so no window
 // spec: electron/runtime/host/EHApp.m download:decideDestinationWithSuggestedFilename: -- it asks Node where a download
 //       goes, and runs the commands Node sends while it waits. A download.cancel or download.pause among them must
 //       not crash the host.
@@ -20,6 +20,7 @@
 #import <sys/stat.h>
 #import <sys/wait.h>
 #import "EHApp.h"
+#import "EHChildMainProcess.h"
 #import "fake_node.h"
 
 enum { kRounds = 25, kChildSeconds = 30 };
@@ -49,19 +50,19 @@ static BOOL gDeciding;
 @interface RaceApp : EHApp
 @end
 @implementation RaceApp
-- (id)channel:(EHChannel *)channel didReceiveCommand:(NSString *)method payload:(NSDictionary *)payload
-        error:(NSString **)error {
+- (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method payload:(NSDictionary *)payload
+              reply:(EHReply)reply {
     if ([method isEqualToString:@"download.cancel"] || [method isEqualToString:@"download.pause"]) {
         if (gDeciding) gInside++; else gOutside++;
     }
-    return [super channel:channel didReceiveCommand:method payload:payload error:error];
+    [super mainProcess:process didReceiveCommand:method payload:payload reply:reply];
 }
 - (void)download:(NSURLDownload *)download decideDestinationWithSuggestedFilename:(NSString *)filename {
     gDeciding = YES;
     [super download:download decideDestinationWithSuggestedFilename:filename];
     gDeciding = NO;
 }
-- (void)channelDidDisconnect:(EHChannel *)channel {}
+- (void)mainProcess:(id<EHMainProcess>)process didExitWithStatus:(int)status {}
 @end
 
 // platform: CFNetwork on 10.9 opens a temporary file for a download cancelled before it had a destination, and neither
@@ -137,7 +138,10 @@ static int runCase(const char *port) {
     int ends[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0) { perror("download_race: socketpair"); return 2; }
     RaceApp *app = [[RaceApp alloc] init];
-    [app attachChannelWithFileDescriptor:ends[0]];
+    EHChildMainProcess *process = [[EHChildMainProcess alloc] initWithFileDescriptor:ends[0]];
+    [process setDelegate:app];
+    [app setMainProcess:process];
+    [process startWithEntry:nil environment:nil error:NULL];
     [FakeNode nodeWithFileDescriptor:ends[1] handler:^(FakeNode *node, NSDictionary *frame) { nodeReceived(node, frame); }];
 
     NSDictionary *start = @{@"url": [NSString stringWithFormat:@"http://127.0.0.1:%s/slow.bin", port]};
@@ -145,8 +149,8 @@ static int runCase(const char *port) {
         @autoreleasepool {
             if (gStarted == gDone) {
                 gStarted++;
-                NSString *error = nil;
-                [app channel:[app channel] didReceiveCommand:@"download.start" payload:start error:&error];
+                [app mainProcess:process didReceiveCommand:@"download.start" payload:start
+                           reply:^(id result, NSString *error) {}];
             }
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
         }

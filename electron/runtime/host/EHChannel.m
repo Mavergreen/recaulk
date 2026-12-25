@@ -1,5 +1,6 @@
 #import "EHChannel.h"
 #import <unistd.h>
+#import <sys/socket.h>
 #import <errno.h>
 
 @implementation EHChannel {
@@ -63,6 +64,8 @@
 - (void)emit:(NSString *)name payload:(NSDictionary *)payload {
     [self writeObject:@{@"t": @"evt", @"n": name, @"p": (payload ?: @{})}];
 }
+
+- (void)finishWriting { shutdown(_fd, SHUT_WR); }
 
 #pragma mark - Reading
 
@@ -162,14 +165,32 @@
     if (getenv("EH_DEBUG")) NSLog(@"[host] <- cmd %@", method);
     NSDictionary *payload = command[@"p"];
     if (![payload isKindOfClass:[NSDictionary class]]) payload = @{};
-    NSString *error = nil;
-    id result = nil;
-    @try {
-        result = [_delegate channel:self didReceiveCommand:method payload:payload error:&error];
-    } @catch (NSException *exception) {
-        error = [NSString stringWithFormat:@"%@: %@", [exception name], [exception reason]];
-    }
     id callId = command[@"id"];
+    // A reply made before the delegate returns is written only once it has, outside the @try: an exception the delegate
+    // raises is still the command's error, and one from encoding the result is not.
+    __block BOOL executing = YES, replied = NO;
+    __block NSString *error = nil;
+    __block id result = nil;
+    EHReply reply = ^(id replyResult, NSString *replyError) {
+        if (replied) return;
+        replied = YES;
+        if (executing) { result = [replyResult retain]; error = [replyError retain]; }
+        else [self answerCommand:method id:callId with:replyResult error:replyError];
+    };
+    @try {
+        [_delegate channel:self didReceiveCommand:method payload:payload reply:reply];
+    } @catch (NSException *exception) {
+        replied = YES;
+        [error release];
+        error = [[NSString alloc] initWithFormat:@"%@: %@", [exception name], [exception reason]];
+    }
+    executing = NO;
+    [result autorelease];
+    [error autorelease];
+    if (replied) [self answerCommand:method id:callId with:result error:error];
+}
+
+- (void)answerCommand:(NSString *)method id:(id)callId with:(id)result error:(NSString *)error {
     if (!callId) {
         // Fire-and-forget commands have nowhere to return an error, so a failure
         // here would otherwise vanish.
@@ -193,6 +214,7 @@
             _draining = NO;
             [self drainCommands];
             _draining = wasDraining;
+            CFRunLoopRunInMode((CFStringRef)EHMainProcessWaitMode, 0, false);
         }
         [_condition lock];
         NSDictionary *reply = [[_replies objectForKey:callId] retain];

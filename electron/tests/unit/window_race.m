@@ -1,4 +1,4 @@
-// platform: 10.9 x86_64 -- the host's own EHApp, EHWindow and EHChannel; the page is a view in no window
+// platform: 10.9 x86_64 -- the host's own EHApp, EHWindow and EHChildMainProcess; the page is a view in no window
 // spec: electron/runtime/host/EHWindow.m -- in several delegate methods the host asks Node, and runs the commands
 //       Node sends while it waits. None that closes the window or ends the load may crash the host.
 //
@@ -12,6 +12,7 @@
 #import <sys/socket.h>
 #import <sys/wait.h>
 #import "EHApp.h"
+#import "EHChildMainProcess.h"
 #import "EHWindow.h"
 #import "fake_node.h"
 
@@ -50,7 +51,7 @@ static volatile BOOL gRan, gAnswered, gLoaded;   // the command; the answer; the
 @interface RaceApp : EHApp
 @end
 @implementation RaceApp
-- (void)channelDidDisconnect:(EHChannel *)channel {}
+- (void)mainProcess:(id<EHMainProcess>)process didExitWithStatus:(int)status {}
 @end
 
 // spec: this machine may be someone's desktop -- nothing opens in the user's browser
@@ -63,8 +64,8 @@ static volatile BOOL gRan, gAnswered, gLoaded;   // the command; the answer; the
 
 static void command(EHApp *app, NSString *method, NSDictionary *payload) {
     @autoreleasepool {
-        NSString *error = nil;
-        [app channel:[app channel] didReceiveCommand:method payload:payload error:&error];
+        [app mainProcess:[app mainProcess] didReceiveCommand:method payload:payload
+                   reply:^(id result, NSString *error) {}];
     }
 }
 
@@ -98,7 +99,10 @@ static int runCase(int number, const char *port, NSString *directory) {
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0) { perror("window_race: socketpair"); return 2; }
     RaceApp *app = [[RaceApp alloc] init];
     [NSApp setDelegate:app];
-    [app attachChannelWithFileDescriptor:ends[0]];
+    EHChildMainProcess *process = [[EHChildMainProcess alloc] initWithFileDescriptor:ends[0]];
+    [process setDelegate:app];
+    [app setMainProcess:process];
+    [process startWithEntry:nil environment:nil error:NULL];
     NSString *other = writePage(directory, @"other.html", @"");
     __block id asked = nil;
     __block int times = 0;
