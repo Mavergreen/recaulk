@@ -7,13 +7,15 @@ Each probe line cited here is an `ELECTRON-PROBE <json>` line in the `on-maveric
 - 51660081497 at 204895e;
 - 51688822113 at 3301dd4;
 - 51700863141 at cc5a866;
-- 51723460031 at 96a9685. Lines are cited by mode and job-log timestamp. `python3 -B electron/tests/probes/verify.py LOG` judges them. The probes send each SPI selector only after `respondsToSelector:` says the receiver takes it (`takesSPI` and the guards in `probe.m`). Mode `storage` records the SPI selectors it sent in `persistent_named_available.value.spi`.
+- 51723460031 at 96a9685.
+
+Lines are cited by mode and job-log timestamp. `python3 -B electron/tests/probes/verify.py LOG` judges them. The probes send each SPI selector only after `respondsToSelector:` says the receiver takes it (`takesSPI` and the guards in `probe.m`). Mode `storage` records the SPI selectors it sent in `persistent_named_available.value.spi`.
 
 ## Sent by modes that passed
 
 | Selector | Declared in | Sent by | Evidence |
 |---|---|---|---|
-| `-[WKWebView _close]` | `WKWebViewPrivate.h` | every `WKWebView` mode at teardown: session, bridge-world, context-bridge and sync-path (`closeIsolatedView`), sandbox, storage | run 51700863141, `storage` line at 01:55:16.04Z, `persistent_named_available.value.spi` lists `-[WKWebView _close]`; the same in run 51688822113 at 00:15:07.58Z. Teardown order (handler removed, `_close`, release) is the six rules' rule 1. Earlier measurement: Drydock Phase 2 runs 6–9. |
+| `-[WKWebView _close]` | `WKWebViewPrivate.h` | every `WKWebView` mode at teardown: session, bridge-world, context-bridge and sync-path (`closeIsolatedView`), sandbox, storage, storage-named, storage-identified | run 51700863141, `storage` line at 01:55:16.04Z, `persistent_named_available.value.spi` lists `-[WKWebView _close]`; the same in run 51688822113 at 00:15:07.58Z. Run 51723460031: the `spi` lists of `storage-named` (05:19:03.70Z, `named_store_per_app.value.spi`) and `storage-identified` (05:19:17.31Z, `identified_store_per_app.value.spi`) both list it. Teardown order (handler removed, `_close`, release) is the six rules' rule 1. Earlier measurement: Drydock Phase 2 runs 6–9. |
 | `-[WKWebView _webProcessIdentifier]` | `WKWebViewPrivate.h` | session (`renderer`), sandbox (the PID `sandbox_check` asks about, re-read after the queries), storage (`renderer_per_partition`) | run 51660081497, `session` line at 20:51:41.34Z: `renderer` is the WebContent.xpc path, found through `proc_pidpath` of the PID this selector returned. Run 51700863141: `sandbox` line at 01:55:16.68Z (`sandboxed: true` with control) and `storage` line at 01:55:16.04Z (`renderer_per_partition.pids`, seven PIDs; `spi` lists the selector). |
 
 ## Per-app storage: public, with an SPI fallback
