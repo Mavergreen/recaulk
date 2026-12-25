@@ -200,3 +200,36 @@ kf_trampoline_fbt_safe(const uint8_t tr[KF_TRAMPOLINE_LEN], uint8_t next)
 	}
 	return 1;
 }
+
+/* spec: README.md "Reading and controlling it" -- two fixes whose writes share bytes, or a 64-byte line, could each
+   have checked its own expected bytes and still break the other; the later is refused */
+#define KF_LINE 64ULL
+
+int
+kf_claims_check(const struct kf_claims *c, const struct kf_span *s, size_t n, const char **with)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (s[i].len == 0 || s[i].addr > UINT64_MAX - s[i].len)
+			return EINVAL;
+		uint64_t lo = s[i].addr / KF_LINE, hi = (s[i].addr + s[i].len - 1) / KF_LINE;
+		for (size_t j = 0; j < c->n; j++) {
+			const struct kf_span *t = &c->v[j].span;
+			uint64_t tlo = t->addr / KF_LINE, thi = (t->addr + t->len - 1) / KF_LINE;
+			if (lo <= thi && tlo <= hi) {
+				*with = c->v[j].fix;
+				return EBUSY;
+			}
+		}
+	}
+	return 0;
+}
+
+int
+kf_claims_add(struct kf_claims *c, const char *fix, const struct kf_span *s, size_t n)
+{
+	if (n > c->cap - c->n)
+		return ENOSPC;
+	for (size_t i = 0; i < n; i++)
+		c->v[c->n++] = (struct kf_claim){ s[i], fix };
+	return 0;
+}

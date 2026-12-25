@@ -1,0 +1,1 @@
+RecaulkKernelFixes now refuses a kernel fix whose writes would land on, or share a cache line with, an earlier fix's, and says which one in the log.

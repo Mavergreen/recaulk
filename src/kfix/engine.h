@@ -52,6 +52,26 @@ int kf_check_multipatch(const struct kf_multipatch *mp, const uint8_t *const *si
 int kf_bootarg_disabled(const char *cmdline, const char *name);
 int kf_uuid_eq(const uint8_t a[16], const uint8_t b[16]);
 
+/* ---- claims: kernel text each fix wrote, or that another kext's copy of it holds ---- */
+struct kf_span {
+	uint64_t addr;
+	size_t len;
+};
+struct kf_claim {
+	struct kf_span span;
+	const char *fix;
+};
+struct kf_claims {
+	struct kf_claim *v;
+	size_t n;
+	size_t cap;
+};
+/* 0 when none of s[0..n) overlaps, or shares a 64-byte line with, a span already claimed; EBUSY with *with naming
+   the fix that claimed it; EINVAL for an empty span */
+int kf_claims_check(const struct kf_claims *c, const struct kf_span *s, size_t n, const char **with);
+/* records s[0..n) as fix's; ENOSPC, recording none, when they do not fit */
+int kf_claims_add(struct kf_claims *c, const char *fix, const struct kf_span *s, size_t n);
+
 /* ---- hooks: a call's rel32 retargeted to a trampoline in padding ---- */
 /* The address of the one `e8 rel32` in fn[0..fnlen) (at fn_addr) whose destination is target and which before[]
    immediately precedes; zero or several give ESRCH and *why. */

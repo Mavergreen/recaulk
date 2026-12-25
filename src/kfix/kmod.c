@@ -46,13 +46,13 @@ kf_apply_on_thread(void)
 	thread_t t;
 	vnode_t root = vfs_rootvnode();
 	if (root == NULLVP) {
-		printf(KF_LOG "no fixes: the root filesystem is not mounted yet (load it from its LaunchDaemon)\n");
+		kf_log(NULL, "no fixes: the root filesystem is not mounted yet (load it from its LaunchDaemon)");
 		return;
 	}
 	vnode_put(root);
 	kf_done = 0;
 	if (kernel_thread_start(kf_apply_thread, NULL, &t) != KERN_SUCCESS) {
-		printf(KF_LOG "no fixes: cannot start the thread that applies them\n");
+		kf_log(NULL, "no fixes: cannot start the thread that applies them");
 		return;
 	}
 	thread_deallocate(t);

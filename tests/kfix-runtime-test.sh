@@ -74,6 +74,7 @@ n=0
 mark() { n=$((n + 1)); sudo -n dmesg > "$d/dmesg.$n"; echo "$n"; }
 since() { sudo -n dmesg | awk -v f="$d/dmesg.$1" 'BEGIN { while ((getline l < f) > 0) seen[l]++ } { if (seen[$0] > 0) seen[$0]--; else print }'; }
 st() { sysctl -n debug.recaulk_kfix.kqueue_scan_restart 2>/dev/null || echo absent; }
+FIXES='kqueue_scan_restart wait_result_prepost user_attach_trigger signal_target_exit kqueue_stayqueued_drop'
 
 case "${RECAULK_KFIX_ROUND:-fresh}" in
 fresh)
@@ -154,6 +155,13 @@ fresh)
       [ "$(c destroyed)" = 0 ] && [ "$(c reused)" = 0 ] || bad "exit_race: an abort hit a freed thread: $out"
     fi
   fi
+  # spec: README.md "Reading and controlling it" -- why_listing: one sysctl lists every fix with what happened to it
+  for f in $FIXES; do
+    w="$(sysctl -n debug.recaulk_kfix_why.$f 2>/dev/null || echo absent)"
+    [ "$w" = applied ] || bad "why_listing: debug.recaulk_kfix_why.$f is '$w', want 'applied'"
+  done
+  [ "$(sysctl debug.recaulk_kfix_why 2>/dev/null | grep -c '^debug\.recaulk_kfix_why\.')" = 5 ] \
+    || bad "why_listing: sysctl debug.recaulk_kfix_why does not list five fixes: $(sysctl debug.recaulk_kfix_why 2>&1)"
   if sudo -n kextunload -b $KB > "$d/unload.log" 2>&1; then bad "unload_refused: kextunload succeeded with a fix applied"; fi
   loaded $KB || bad "unload_refused: the kext is gone"
   [ "$(st)" = 1 ] || bad "unload_refused: the sysctl is $(st) after the unload attempt"
@@ -170,6 +178,12 @@ foreign)
   [ "$(sysctl -n debug.recaulk_kfix.kqueue_stayqueued_drop 2>/dev/null || echo absent)" = 0 ] \
     || bad "uuid_variant: kqueue_stayqueued_drop did not stay off"
   since "$m" | grep -q 'RecaulkKernelFixes: no fixes for this kernel (UUID ' || bad "uuid_variant: no 'no fixes for this kernel' line"
+  for f in $FIXES; do
+    case "$(sysctl -n debug.recaulk_kfix_why.$f 2>/dev/null || echo absent)" in
+    'no fixes for this kernel (UUID '*) ;;
+    *) bad "uuid_variant: debug.recaulk_kfix_why.$f is '$(sysctl -n debug.recaulk_kfix_why.$f 2>&1)', want 'no fixes for this kernel (UUID ...)'" ;;
+    esac
+  done
   sudo -n kextunload -b $KB > "$d/unload.log" 2>&1 || bad "uuid_variant: it would not unload: $(cat "$d/unload.log")"
   sudo -n cp -R "$O/wow/KQueueScanContinuePatch.kext" "$d/"
   sudo -n chown -R root:wheel "$d/KQueueScanContinuePatch.kext"
@@ -178,6 +192,8 @@ foreign)
   sudo -n kextload "$d/RecaulkKernelFixes.kext" > "$d/load.log" 2>&1 || bad "kextload failed: $(cat "$d/load.log")"
   [ "$(st)" = 2 ] || bad "foreign_patch: the sysctl is $(st), want 2"
   since "$m" | grep -q 'kqueue_scan_restart: already applied (by another kext)' || bad "foreign_patch: no 'already applied' line"
+  w="$(sysctl -n debug.recaulk_kfix_why.kqueue_scan_restart 2>/dev/null || echo absent)"
+  [ "$w" = 'already applied (by another kext)' ] || bad "foreign_patch: debug.recaulk_kfix_why.kqueue_scan_restart is '$w'"
   # spec: docs/EVFILT_USER.md -- the foreign kqueue patch does not fix initial triggers; our new fix
   #       still applies, and a kext that applied its own fix must not unload.
   [ "$(sysctl -n debug.recaulk_kfix.user_attach_trigger 2>/dev/null || echo absent)" = 1 ] \
