@@ -7,7 +7,8 @@
 
 LOG is a job log holding one run: the guest's lane line, one line per mode, the server's line, one baseline line
 for each run of the upstream suites and the lane-suites line after them. A log without the baseline's five lines
-and the lane-suites line is never PASS: stage 0 passes only with the upstream suites measured in the same run. RULES is a Python file whose RULES replaces the table here.
+and the lane-suites line is never PASS: stage 0 passes only with the upstream suites measured in the same run.
+RULES is a Python file whose RULES replaces the table here.
 Prints one verdict per mode (baseline's with the checks it classifies, one indented line each) and then
 "stage0: PASS|FAIL|INCOMPLETE"; exit 0 only on PASS.
 --unfinished judges no check: it prints "MODE: REASON" for each mode that did not finish, and exits 1 if any did
@@ -22,11 +23,12 @@ import sys
 
 MARK = "ELECTRON-PROBE "
 
-AQUA_WEBKIT = "9625.2.8.11.9.1"
+AQUA_WEBKIT = "9625.2.8.11.9.3"
 # LC_ID_DYLIB's current_version holds three parts (16.8.8 bits), and WebKit writes there its CFBundleVersion's
-# first three without the leading platform digit 9: otool -L of the pinned package's WebKit says 625.2.8 beside
-# a plist of 9625.2.8.11.9.1. It cannot tell .1 from another 625.2.8 build, which the plist does; a stale stock
-# image would differ here, under a new plist.
+# first three without the leading platform digit 9: llvm-otool -L of the installed 9625.2.8.11.9.3 on the
+# maintainer's 10.9 box says 625.2.8 beside that plist (2026-12-25), as runs 1 to 4 reported for 9625.2.8.11.9.1.
+# It cannot tell .3 from another 625.2.8 build, which the plist does; a stale stock image would differ here,
+# under a new plist.
 AQUA_WEBKIT_MAPPED = "625.2.8"
 WEBCONTENT = "/com.apple.WebKit.WebContent.xpc/"
 # where every run's renderer was: run 51660081497's session line, and the same in runs 2 to 4

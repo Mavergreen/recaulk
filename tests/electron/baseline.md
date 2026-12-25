@@ -148,6 +148,8 @@ Observed with `node --version` → `v24.24.0`. The complete control returned 0. 
 
 The baseline ran in [release.yml run 51700863141](https://github.com/Mavergreen/recaulk/actions/runs/51700863141), on `electron-stage0` at `cc5a866` with `electron_probes=true`. The measurements in this section (results, times, reported versions, quoted lines, filter counters, directory listings) were read from that run's job log. What the harness and the checks do is described from source: `build/build-electron-probes.sh`, `electron/tests/baseline/guest-baseline.sh`, `electron/tests/probes/guest-run.sh` and `guest.pf`, and `electron/upstream/tests/app/`. `python3 -B electron/tests/probes/verify.py LOG` on it printed `baseline: PASS (stable=240, known-failing=1, flaky=0)`. Its overall `stage0: FAIL` comes from the stage-0 probes, not from the suites.
 
+That run installed Aqua WebKit 9625.2.8.11.9.1, and so does every result below. The probes' pin has since moved to 9625.2.8.11.9.3 (maintainer, 2026-12-25); no baseline has run on it yet.
+
 All five runs reached the report with 241 checks, 240 passed, and shell status 0.
 
 | Run | Seconds | Passed | Shell status |

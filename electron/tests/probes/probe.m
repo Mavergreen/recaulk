@@ -60,7 +60,7 @@ static BOOL pinnedWebKit(NSDictionary *webkit) {
     return [[webkit objectForKey:@"path"] isKindOfClass:[NSString class]] &&
         [[webkit objectForKey:@"path"] hasPrefix:@"/System/Library/Frameworks/WebKit.framework/"] &&
         [[webkit objectForKey:@"mapped_current_version"] isEqual:@"625.2.8"] &&
-        [[webkit objectForKey:@"version"] isEqual:@"9625.2.8.11.9.1"];
+        [[webkit objectForKey:@"version"] isEqual:@"9625.2.8.11.9.3"];
 }
 
 // What the session mode needs before anything else is worth measuring: an Aqua session with a window on

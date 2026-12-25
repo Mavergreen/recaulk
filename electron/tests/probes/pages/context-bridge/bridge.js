@@ -16,9 +16,9 @@
 // page tampering comes before it. It calls page functions inside a dispatch on a throwaway element, so that
 // window.event, which a page callback can read, is never the channel's event. Both halves are strict, so a page
 // function's .caller is null.
-// platform: measured on this box's Aqua WebKit 9625.2.8.11.9.3 only (Task 4 report's mutants): a page callback's
+// platform: measured on the dev box's Aqua WebKit 9625.2.8.11.9.3 (Task 4 report's mutants): a page callback's
 //   window.event is the throwaway's event; without the throwaway it is the channel's, and the page forges calls.
-//   UNVERIFIED on the pinned 9625.2.8.11.9.1 until the guest runs this mode.
+//   The guest ran this mode on 9625.2.8.11.9.1 only, without the mutants (UNVERIFIED there).
 (function () {
   'use strict';
 

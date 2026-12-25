@@ -70,7 +70,7 @@ LANE_SUITES = {"mode": "lane-suites", "pf_after_suites": {"enabled": True, "stat
                                                           "rules": PF_RULES}}
 SERVER = {"mode": "server", "alive": True, "hits": []}
 # what the pinned package's WebKit binary and its Info.plist say
-WEBKIT = {"version": "9625.2.8.11.9.1", "mapped_current_version": "625.2.8", "path": "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit"}
+WEBKIT = {"version": "9625.2.8.11.9.3", "mapped_current_version": "625.2.8", "path": "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit"}
 
 
 def session(**changes):
@@ -411,7 +411,8 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(code, 0)
 
     # 9537.78.2 / 537.78.2 below stand in for 10.9's stock WebKit, a version other than the pinned one:
-    # the stock image's own numbers are UNVERIFIED (no run measured them); only 625.2.8 is measured (runs 1 to 4)
+    # the stock image's own numbers are UNVERIFIED (no run measured them); only 625.2.8 is measured (runs 1 to 4 on
+    # 9625.2.8.11.9.1, and the dev box's 9625.2.8.11.9.3)
     def test_session_stock_webkit_stops_run(self):
         stock = dict(WEBKIT, version="9537.78.2", mapped_current_version="537.78.2")
         for later in ([report("later", {"ok": {"value": True}})], []):
@@ -437,7 +438,7 @@ class VerifyTest(unittest.TestCase):
         unmapped = dict((k, v) for k, v in WEBKIT.items() if k != "mapped_current_version")
         for webkit in (dict(WEBKIT, mapped_current_version="537.78.2"),  # a stale image under the new plist
                        dict(WEBKIT, mapped_current_version=None), unmapped,
-                       dict(WEBKIT, version="9625.2.8.11.9.3")):
+                       dict(WEBKIT, version="9625.2.8.11.9.1")):
             code, out = self.verify([ALIVE, session(webkit_version=webkit)], toy=False)
             self.assertEqual(code, 1)
             self.assertTrue([l for l in out if l.startswith("session: FAIL webkit_version: ")], out)

@@ -121,7 +121,7 @@ if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then
     bad "wkprobe does not report the mapped WebKit's current version, $mapped"
   # spec: electron/tests/probes/probe.m "restart_needed" -- here the session holds and WebKit is not the pin,
   #       so the installer's request is what decides
-  if ! grep -q "\"version\":\"9625.2.8.11.9.1\"" "$D/log"; then
+  if ! grep -q "\"version\":\"9625.2.8.11.9.3\"" "$D/log"; then
     for printed in 1:true 0:false; do
       ELECTRON_RESTART_PRINTED="${printed%:*}" sh "$OUT/probes/run-probes.sh" session > "$D/restart" || bad "run-probes.sh exited $?"
       grep -q "\"restart_needed\":{\"value\":${printed#*:}}" "$D/restart" ||

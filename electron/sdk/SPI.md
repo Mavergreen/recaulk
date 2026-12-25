@@ -1,6 +1,6 @@
 # SPI the Electron runtime's prototypes sent
 
-This lists every WebKit SPI selector the stage-0 probes (`electron/tests/probes/`) sent to Aqua WebKit 9625.2.8.11.9.1 in the 10.9 guest, with the run and the probe line that show it. Under the maintainer's 2026-12-24 decision (interfaces design, amendment 2), the runtime may carry one reviewed `objc-api` deviation per SPI selector, each citing its measurement. Every other send must pass strict `drydock-objc` with no exception. A selector listed here is not yet a deviation. It becomes one only when the runtime sends it and the deviation cites the row.
+This lists every WebKit SPI selector the stage-0 probes (`electron/tests/probes/`) sent to Aqua WebKit 9625.2.8.11.9.1 in the 10.9 guest, with the run and the probe line that show it. Every run cited here ran 9625.2.8.11.9.1. The pin has since moved to 9625.2.8.11.9.3 (maintainer, 2026-12-25), and no guest run on 9625.2.8.11.9.3 has been made yet, so nothing here is a 9625.2.8.11.9.3 result. Under the maintainer's 2026-12-24 decision (interfaces design, amendment 2), the runtime may carry one reviewed `objc-api` deviation per SPI selector, each citing its measurement. Every other send must pass strict `drydock-objc` with no exception. A selector listed here is not yet a deviation. It becomes one only when the runtime sends it and the deviation cites the row.
 
 Each probe line cited here is an `ELECTRON-PROBE <json>` line in the `on-mavericks` job log of a `Mavergreen/recaulk` Actions run on branch `electron-stage0`:
 

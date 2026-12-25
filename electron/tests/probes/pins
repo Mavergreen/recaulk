@@ -1,7 +1,9 @@
 # spec: build/fetch-electron-probe-inputs.sh -- what the Electron runtime's stage-0 probes install in the 10.9
 #       guest, sourced by sh
-AQUA_WEBKIT_URL=https://github.com/Wowfunhappy/WebKit/releases/download/9625.2.8.11.9.1/Aqua.WebKit.dmg
-AQUA_WEBKIT_SHA256=543fc85690db01229260ecdf1d76dba3a6571e824986e4148d1fe616e90b5b71
+# Aqua WebKit's latest release (2026-12-20); moves to components/aquawebkit/version once shipyard's preset
+# tracks it (shipyard QUEUE 390)
+AQUA_WEBKIT_URL=https://github.com/Wowfunhappy/WebKit/releases/download/9625.2.8.11.9.3/Aqua.WebKit.dmg
+AQUA_WEBKIT_SHA256=bd3c51ebebe1a687c03b7c325ae0e995835938b937b62a17836663a0f4441af0
 # what that node24 pkg requires installed first, at the releases Drydock's baseline installed (runner-check/stage.sh)
 OPENSSL35_TAG=3.5.10-mavericks.15
 OPENSSL35_SHA256=23dae323789e81797b0f8d16ee97ae9b1360c22dad93af05732dcb4ab26cf750
