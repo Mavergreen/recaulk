@@ -445,10 +445,13 @@ def classify(classes, constraints, preferences, table, version, creation, app):
                                (creation["handlers"], constraints["handlers"], "the handlers")):
         c.fields(given, types, what)
         for n, v in given.items():
+            if given is app and isinstance(v, OneOf):
+                raise c.ContentError("the app-wide record %s is a set of alternatives" % n)
             for x in v if isinstance(v, OneOf) else (v,):
                 if n == "switches" and isinstance(x, list):
                     x = [i for i in x if i is not ENFORCED]
                 c.check_record(n, types[n], x, (UNRESOLVED,))
+    c.check_fuses(version, app["fuses"])
     if creation["kind"] in classes["always_refused"]:
         return "refused", [creation["kind"]]
     row, given = version_row(table, version), creation["preferences"]
@@ -459,15 +462,15 @@ def classify(classes, constraints, preferences, table, version, creation, app):
         strange.discard("disablePopups")
     given = {n: v for n, v in given.items() if n in here}
     isolation = [p["name"] for p in preferences["preferences"] if p["class"] == "isolation" and p["name"] in here]
-    varies = [n for n, v in list(given.items()) + list(app.items()) + list(creation["handlers"].items())
+    varies = [n for n, v in list(given.items()) + list(creation["handlers"].items())
               if isinstance(v, OneOf)]
     found, bad, unsure = set(), set(), set(strange)
-    for one, records, handlers in itertools.product(_each(given), _each(app), _each(creation["handlers"])):
-        eff = effective(table, version, one, records)
-        plain = effective(table, version, {n: v for n, v in one.items() if n not in isolation}, records)
+    for one, handlers in itertools.product(_each(given), _each(creation["handlers"])):
+        eff = effective(table, version, one, app)
+        plain = effective(table, version, {n: v for n, v in one.items() if n not in isolation}, app)
         left, misses = [], []
         for x in classes["classes"]:
-            no, maybe = _against(x, eff, plain, isolation, dict(creation, handlers=handlers), records)
+            no, maybe = _against(x, eff, plain, isolation, dict(creation, handlers=handlers), app)
             if creation["kind"] in x["creations"] and not c.enforces(x, creation["kind"]):
                 no = no + ["fixtures"]
             if no:
@@ -509,27 +512,46 @@ def _takes_unread(cls, name, app):
     return k is not None and meets(k, UNRESOLVED) is True
 
 
+# spec: grammar.md "The recorded set", rule 7 -- frozen for I = 1
+MUST_RECORD = ("partition", "preload", "webviewTag", "sandbox", "contextIsolation", "webSecurity",
+               "allowRunningInsecureContent", "nodeIntegration", "nodeIntegrationInSubFrames", "nodeIntegrationInWorker")
+
+
 def check_app_use(app, name, item=None):
     """spec: grammar.md "The recorded set", rule 1 -- what the runtime does inside a call that the app-wide record NAME
-    is about, before the call takes effect. APP has the receipt's records. ITEM is the scheme's whole privilege list."""
+    is about, before the call takes effect. APP has the receipt's records. ITEM is the scheme's whole privilege list,
+    or the `type` that registerPreloadScript is given, None where there is none."""
     c.one_of(name, ["remote_package", "scheme_privileges", "session_preloads"], "a use the receipt must record")
     has = app[name]
     if name == "scheme_privileges":
         c.check_privileges(item)
         known = isinstance(has, list) and item in has
     else:
+        # the record is about frames only, so it cannot let another type pass
+        if name == "session_preloads" and item not in (None, "frame"):
+            raise c.ContentError("a session preload of type %r is not available" % (item,))
         # a class with a preload of its own takes an unresolved session preload, so a receipt may hold one
         known = has is True or (name == "session_preloads" and has is UNRESOLVED)
     if not known:
         raise c.ContentError("the receipt does not record %s" % (name if item is None else "%s %r" % (name, item)))
 
 
-def check_recorded(classes, constraints, preferences, table, version, creation, app, records, relative, decided=()):
+def check_recorded(classes, constraints, preferences, table, version, creation, app, records, relative, decided=(),
+                   applied=(), sandboxed=False, observed=None):
     """spec: grammar.md "The recorded set" -- what the runtime does at a creation: the id of the class it falls in, or
     ContentError. CREATION is classify's, as it really is, and APP has the receipt's app-wide records:
     check_app_use has refused any use they lack. RECORDS are the receipt's, {"kind", "values"}, each value {"provenance",
     "value"}, with a partition's name and a preload's payload-relative path. RELATIVE is payload_path for this app's
-    payload. DECIDED has the names in CREATION that the table decided, as child and guest give them."""
+    payload. DECIDED has the names in CREATION that the table decided, as child and guest give them.
+    APPLIED has the switches applied so far, each "name=value", and SANDBOXED is whether the app has called enableSandbox.
+    OBSERVED, a set, gets the names that the matching records lack, for an observation."""
+    # spec: grammar.md "The recorded set", rule 1 -- the receipt's records, and what the app has done
+    app = dict(app)
+    if sandboxed:
+        app["enable_sandbox"] = True
+    if applied and isinstance(app.get("switches"), list):
+        marks = [i for i in app["switches"] if not isinstance(i, str)]
+        app["switches"] = sorted({i for i in app["switches"] if isinstance(i, str)} | set(applied)) + marks
     outcome, found = classify(classes, constraints, preferences, table, version, creation, app)
     if outcome != "supported":
         raise c.ContentError("this %s is %s: %s" % (creation["kind"], outcome, found))
@@ -558,7 +580,13 @@ def check_recorded(classes, constraints, preferences, table, version, creation, 
         strange = sorted(set(record["values"]) - set(compared))
         if strange:
             raise c.ContentError("a recorded creation has %s" % strange)
-        return all([fits(n, r) for n, r in record["values"].items()]) and record["kind"] == creation["kind"]
+        missing = {n for n in real if compared.get(n)} - set(record["values"])
+        if missing & set(MUST_RECORD):
+            raise c.ContentError("a recorded creation lacks %s" % sorted(missing & set(MUST_RECORD)))
+        fit = all([fits(n, r) for n, r in record["values"].items()]) and record["kind"] == creation["kind"]
+        if fit and observed is not None:
+            observed.update(missing)
+        return fit
 
     def fits(n, r):
         word, of = c.parse_provenance(c.fields(r, ["provenance", "value"], n)["provenance"])

@@ -43,9 +43,9 @@ A set whose elements may be something other than strings (a condition's `in`, an
 
 They join `I = 1` before anything with `I = 1` is published. Until then a file or field for one of them is refused.
 
-**These are closed, and a new one needs a new `I`:** the files and their fields, contexts, constraint kinds, the kinds of creation, the kinds of partition, the statuses, provenance words, the app-wide and handler records, the types a preference takes, the words of a defaults-table row, and the values every A class has.
+**These are closed, and a new one needs a new `I`:** the files and their fields, contexts, constraint kinds, the kinds of creation, the kinds of partition, the statuses, provenance words, the app-wide and handler records, the types a preference takes, the words of a defaults-table row, the values every A class has, the names a creation's record must have (`MUST_RECORD`), and which fuses a version's receipt must have (`FUSES`).
 
-**These lists of the reference code are facts about Electron, and may grow within `I = 1`** with a `C` that needs it, so a reader must not take them as frozen: `ALWAYS_INHERITED`, `APP_RECORDS`, `CHANGES`, `GUEST_ATTRIBUTES`, `LAST_BEFORE_20`, `REFUSABLE` (the entries, not the kinds), `STRICT_TRUE` and `VALUED_SWITCHES`. An addition must leave every committed `C` valid, with the same answers.
+**These lists of the reference code are facts about Electron, and may grow within `I = 1`** with a `C` that needs it, so a reader must not take them as frozen: `ALWAYS_INHERITED`, `APP_RECORDS`, `CHANGES`, `GUEST_ATTRIBUTES`, `LAST_BEFORE_20`, `LATER_FUSES`, `REFUSABLE` (the entries, not the kinds), `STRICT_TRUE` and `VALUED_SWITCHES`. An addition must leave every committed `C` valid, with the same answers.
 
 ## Common rules
 
@@ -346,10 +346,10 @@ A configuration has every one of these, and all three handler records. One that 
 | Record | Type | What it is | `C = 0` |
 |---|---|---|---|
 | `enable_sandbox` | boolean | `app.enableSandbox()` is called | `any`: it can only turn `sandbox` on |
-| `fuses` | strings | the original's fuses | `any`: the runtime honours them as recorded |
+| `fuses` | strings | every fuse of the original, with its state ("Fuses") | `any`: the runtime honours them as recorded |
 | `remote_package` | boolean | the app requires `@electron/remote` | `none` |
 | `scheme_privileges` | strings | for each scheme given to `registerSchemesAsPrivileged`, or to one of the calls that 4.x had instead, its whole list of privileges | `subset` of nothing: the runtime enforces none yet |
-| `session_preloads` | boolean | a preload for frames is given to any session, by `session.setPreloads` or `registerPreloadScript`. One registered with `type: 'service-worker'` does not count; one whose `type` cannot be read is unresolved | `any` in A1 and A3, `none` in A2 |
+| `session_preloads` | boolean | a preload for frames is given to any session, by `session.setPreloads` or `registerPreloadScript`. One registered with `type: 'service-worker'` is not in this record, and its call fails (below); one whose `type` cannot be read is unresolved | `any` in A1 and A3, `none` in A2 |
 | `switches` | strings | each switch given to `app.commandLine.appendSwitch`, or to `appendArgument` as a switch, as `name=value`. With no value or an empty one it is `name=`, and with a value that cannot be read it is `name` | `subset` of nothing: a switch is refused until it is listed |
 | `web_contents_created` | boolean | the app has a `web-contents-created` hook | `any`: the hook runs first, and the result is matched |
 | `will_attach_webview` | boolean | the app has a `will-attach-webview` hook | `any`, likewise |
@@ -366,6 +366,41 @@ privilege   = 1*ALPHA
 ```
 
 So a class accepts `codeCache+secure+standard+supportFetchAPI` as one thing, and an app that asked for less is not taken for it. `none` is a scheme with no privileges. `built-in` is any scheme that Chromium or WebKit already handles, such as `https` or `file`, whatever its privileges, and no class may list it. The scheme's own name is dropped: the app chose it.
+
+**No app-wide record is a set of alternatives (G1).** A boolean whose call may not happen is `unresolved`. In a list, what a call that may not happen would add is an item like any other: the class must allow it either way.
+
+**`session_preloads` does not identify the script.** It says only that there is one, so another script, or a second one, is not refused. Each gets the surface and the world that the class gives a preload. Drydock reports the paths it can read as findings, and the runtime writes an observation when a script outside the payload is registered.
+
+**A session preload with `type: 'service-worker'` is not available in `C = 0`.** The call fails with `error`, and an observation, whatever this record says. A later `C` can give it a `cap:` id.
+
+### Fuses
+
+```abnf
+fuse-item = fuse-name "=" ( %s"on" / %s"off" / %s"removed" )
+fuse-name = 1*( %x61-7A / DIGIT / "_" )   ; as in Electron's build/fuses/fuses.json5
+```
+
+The converted app no longer has Electron's framework, so the runtime knows only what this record says. **It has every fuse of the app's version, each once, with the state the original's binary has.** These are the fuses of `I = 1`, and the first pinned release that has each:
+
+| Fuse | From |
+|---|---|
+| `run_as_node` | 12.0.0 |
+| `cookie_encryption` | 13.1.0 |
+| `node_options` | 15.0.0 |
+| `node_cli_inspect` | 15.0.0 |
+| `embedded_asar_integrity_validation` | 15.0.0 |
+| `only_load_app_from_asar` | 15.0.0 |
+| `load_browser_process_specific_v8_snapshot` | 20.3.0 |
+| `grant_file_protocol_extra_privileges` | 29.0.0 |
+| `wasm_trap_handlers` | 41.0.0 |
+
+- They were read from `build/fuses/fuses.json5` at all 307 releases of `electron-api.pins` (`fuses.json` in 12.x). Before 12.0.0 there is no such file, so the record is empty, and the app has its version's fixed behaviour.
+- The names are that file's, and not the ones `@electron/fuses` uses, such as `RunAsNode`.
+- A record that lacks one of its version's fuses is refused, and so is one that names a fuse its version does not have, or a state that cannot be read.
+- **A later `C` may learn of a fuse that this table lacks.** It then names the fuse's stricter state. An older receipt that lacks it is not refused: the runtime takes that state, and writes an observation.
+- A class that lists fuses uses the same items.
+
+`check_fuses` is the reference.
 
 ### Switches whose names cannot be read
 
@@ -451,8 +486,10 @@ The rule settles only what the hook assigns. A hook that sets no `isolation` pre
 
 At every creation the runtime works out the effective values, and accepts it only if an enforced class takes it **and** the receipt's recorded set has it (interfaces seam 5). `check_recorded` is the reference.
 
-1. **The class comes first, on the real values**, whatever was recorded. An unknown preference refuses there. The app-wide records are the receipt's.
-   - **The runtime refuses, at the call, a scheme's privileges, a session preload or a use of `@electron/remote` that the receipt doesn't record.** Otherwise a receipt that leaves one out would have the app judged as if it did not do it, and be accepted for more. A scheme's list is compared whole. A session preload recorded as unresolved may come. One registered with `type: 'service-worker'` is not in the record, so this check does not refuse it. `check_app_use` is the reference. Switches have their own check at the call ("Switches whose names cannot be read").
+1. **The class comes first, on the real values**, whatever was recorded. An unknown preference refuses there. The app-wide records are the receipt's, with what the app has done added to two of them:
+   - `switches` are the receipt's and those applied so far, each with its real name and value. So one that Drydock could not read counts as what it turned out to be.
+   - `enable_sandbox` is true if the receipt says so or the app has called it. Otherwise a page that Electron would sandbox could run without.
+   - **The runtime refuses, at the call, a scheme's privileges, a session preload or a use of `@electron/remote` that the receipt doesn't record.** Otherwise a receipt that leaves one out would have the app judged as if it did not do it, and be accepted for more. A scheme's list is compared whole. A session preload recorded as unresolved may come. One with `type: 'service-worker'` is always refused ("App-wide records"). `check_app_use` is the reference. Switches have their own check at the call ("Switches whose names cannot be read").
 2. **The creation then matches one record as a whole**, of the same kind, and never part of one and part of another. Each recorded value has its provenance ("Where a value came from"). Where a record holds several values for a preference, any of them will do. A branch that leaves a preference unset, as in `flag ? {plugins: false} : {}`, is a record of its own, so that the default there keeps its provenance.
 3. It compares every `constrained` and `isolation` preference that the app's version has. `inert` ones are not compared, and one that is `inert` by now is passed over in an older record.
 4. **A recorded unresolved value matches any value, if the class accepts it unresolved.** That is so for a preference or a partition with the constraint `any`, and for `preload` where the class has one and `session_preloads` is true. In any other class such a record matches nothing. "`session_preloads` is true" is about the receipt's app-wide record, and not the state at that moment, so a window opened before the app registers its session preload is treated like any other.
@@ -465,7 +502,7 @@ At every creation the runtime works out the effective values, and accepts it onl
    - A popup is compared by the store it really gets, which is its opener's where the row's `session` is `opener`, and not by what its handler asked for.
 6. **`preload` is compared as a path relative to the payload**, after symbolic links and `..` are resolved. It starts with the payload's root, `app`, `app.asar` or `app.asar.unpacked`, as in `app.asar/dist/preload.js`, and is relative to the directory that holds them. The path is resolved, and spelled as in the converted payload, as the disk gives the names. If two roots are one directory, the first by code point is the one written. The runtime loads the file it compared. A preload outside the payload refuses, even where the record is unresolved or has none. `payload_path` is the reference.
    - This is the `preload` preference only. A session preload may be anywhere: `electron-log` 5.4.3 writes its own into `userData` when it does not find its file, as when it is bundled (`src/main/initialize.js`). Drydock cannot read one outside the payload, so it reports a finding at conversion, which does not block.
-7. **Where the record lacks a preference that the content knows**, the class alone decides it. That is an older receipt, from before a `C` moved the name out of `inert`. A record with a name that `preferences.json` lacks is refused, and so is one with `session`, which is recorded as the partition.
+7. **A record that lacks one of these names is refused**, if the app's version has it and the current `C` compares it: `partition`, `preload`, `webviewTag`, `sandbox`, `contextIsolation`, `webSecurity`, `allowRunningInsecureContent`, `nodeIntegration`, `nodeIntegrationInSubFrames`, `nodeIntegrationInWorker`. The list is frozen for `I = 1`. The class alone decides any other name that the record lacks, with an observation. That is an older receipt, from before a `C` moved the name out of `inert`. A record with a name that `preferences.json` lacks is refused, and so is one with `session`, which is recorded as the partition.
 
 ### Where a value came from
 
@@ -528,6 +565,9 @@ The identifier is a Mavergreen product's name, because the product is the librar
   - finds the image that Node's own library is bound to, for example with `dladdr` on a libc++ symbol taken from there. It never looks for a file name, because WebKit loads a `libc++.1.dylib` of its own;
   - reads `product` and `version` from the `mavergreen.plist` in the prefix that holds that image's real path. If that file is missing or unreadable, it refuses. It never reads a fixed path instead.
 - **The runtime refuses at launch** unless the products are the same and its `version` is at least `min_version`. It does not ask for equal versions: that would need a reconversion for each libcxx22 release.
+- **An addon with no `cxx_runtime` is checked too.** Before the runtime loads it, it reads the load commands of the addon, and of the payload's libraries that it loads. If any names libc++, libc++abi or libstdc++, the runtime refuses the addon. `check_addon_links` is the reference.
+  - libc++abi counts by itself: Mavericks Paseo's `pty.node` links it and no libc++.
+  - The limit: a C++ library linked in statically does not show in load commands. Refusing that is Drydock's part, at conversion.
 - A release is `X.Y.Z-mavericks.N`, exactly four numbers, compared number by number.
 
 `runtime.json` holds the runtime's own requirement, `22.1.8-mavericks.50`. It is the lowest release node24's libnode package takes (its session's findings, 2026-12-25), and moves with the node24 the runtime binds.

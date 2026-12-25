@@ -222,6 +222,22 @@ class Document(unittest.TestCase):
         self.assertIn("`session: null`", opened)
         self.assertIn('`"persist:"`', opened)
 
+    def test_the_words_of_the_2c03f3d_review(self):
+        # spec: Drydock's re-review of 2c03f3d -- the clauses that no code shows, and the lists that code has too
+        import defaultslib as d
+        text = self.section("The recorded set")
+        self.assertIn(", ".join("`%s`" % n for n in d.MUST_RECORD), text)
+        self.assertNotIn("this check does not refuse it", text)
+        for x in ("and those applied so far", "or the app has called it", "with an observation"):
+            self.assertIn(x, text)
+        records = self.section("App-wide records")
+        for x in ("does not identify the script", "No app-wide record is a set of alternatives", "outside the payload"):
+            self.assertIn(x, records)
+        fuses = self.section("Fuses")
+        for name, since in c.FUSES.items():
+            self.assertIn("| `%s` | %s |" % (name, since), fuses)
+        self.assertIn("linked in statically", " ".join(self.text.split()))
+
     def test_counts(self):
         inv = c.load("inventory.json")
         for n, text in ((len(inv["entries"]), "whole surface (F3):** %d entries"), (len(inv["releases"]), "**The releases:** %d of"),

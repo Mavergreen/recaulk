@@ -21,6 +21,18 @@ NO_APP = {"enable_sandbox": False, "fuses": [], "remote_package": False, "scheme
           "switches": [], "web_contents_created": False, "will_attach_webview": False}
 # spec: defaults-table.md "Effective values" -- the app-wide records that can change a preference; both are always given
 RECORDS = {"enable_sandbox": False, "session_preloads": False}
+# spec: electron build/fuses/fuses.json5 at each -- the fuses each version has, as it ships them
+FUSES = {V9: []}
+FUSES[V19] = ["cookie_encryption=off", "embedded_asar_integrity_validation=off", "node_cli_inspect=on", "node_options=on",
+              "only_load_app_from_asar=off", "run_as_node=on"]
+FUSES[V28] = sorted(FUSES[V19] + ["load_browser_process_specific_v8_snapshot=off"])
+FUSES[PASEO] = sorted(FUSES[V28] + ["grant_file_protocol_extra_privileges=on", "wasm_trap_handlers=on"])
+
+
+def no_app(version, **app):
+    return dict(NO_APP, fuses=FUSES[version], **app) if "fuses" not in app else dict(NO_APP, **app)
+
+
 NO_HANDLERS = {"navigation": False, "permission": False, "window_open": False}
 # spec: getpaseo/paseo v0.22.4 -- the app's own window, scheme and will-attach-webview hook
 PASEO_SCHEME = "codeCache+secure+standard+supportFetchAPI"
@@ -77,7 +89,7 @@ class Base(unittest.TestCase):
     def judge(self, version, prefs, classes=None, handlers=None, unknown_keys=False, kind="browser-window", **app):
         return d.classify(classes or self.enforced, self.constraints, self.prefs, self.table, version,
                           {"handlers": dict(NO_HANDLERS, **(handlers or {})), "kind": kind, "preferences": prefs,
-                           "unknown_keys": unknown_keys}, dict(NO_APP, **app))
+                           "unknown_keys": unknown_keys}, no_app(version, **app))
 
 
 class Effective(Base):
@@ -114,7 +126,6 @@ class Effective(Base):
         k = self.any_session_preloads("A1-sandboxed", "A2-no-preload")
         self.assertEqual(self.judge(V19, {}, k, session_preloads=True), ("unsupported", ["sandbox"]))
         self.assertEqual(self.judge(V19, {}, k, session_preloads=d.UNRESOLVED)[0], "unresolved")
-        self.assertEqual(self.judge(V19, {}, k, session_preloads=d.one_of(True, False))[0], "unsupported")
         self.assertEqual(self.judge(V19, {"sandbox": True}, k, session_preloads=True), ("supported", "A1-sandboxed"))
         self.assertEqual(self.judge(V19, {}, k), ("supported", "A2-no-preload"))
 
@@ -865,24 +876,25 @@ class Matching(Base):
         # with a preload of its own, whether the session has one too does not matter
         self.assertEqual(self.judge(PASEO, PRELOAD, session_preloads=d.UNRESOLVED), ("supported", "A1-sandboxed"))
         self.assertEqual(self.judge(PASEO, {}, session_preloads=d.UNRESOLVED)[0], "unresolved")
-        self.assertEqual(self.judge(PASEO, PRELOAD, enable_sandbox=True, fuses=["RunAsNode"])[0], "supported")
+        self.assertEqual(self.judge(PASEO, PRELOAD, enable_sandbox=True, fuses=[f.replace("run_as_node=on", "run_as_node=off") for f in FUSES[PASEO]])[0], "supported")
 
     def test_a_missing_or_misshapen_record_refuses(self):
         # spec: grammar.md "App-wide records" (N13)
         def run(app, handlers):
             d.classify(self.enforced, self.constraints, self.prefs, self.table, PASEO,
                        {"handlers": handlers, "kind": "browser-window", "preferences": {}, "unknown_keys": False}, app)
-        run(NO_APP, NO_HANDLERS)
-        for n in NO_APP:
+        whole = no_app(PASEO)
+        run(whole, NO_HANDLERS)
+        for n in whole:
             with self.assertRaises(c.ContentError, msg=n):
-                run({k: v for k, v in NO_APP.items() if k != n}, NO_HANDLERS)
+                run({k: v for k, v in whole.items() if k != n}, NO_HANDLERS)
         for n in NO_HANDLERS:
             with self.assertRaises(c.ContentError, msg=n):
-                run(NO_APP, {k: v for k, v in NO_HANDLERS.items() if k != n})
+                run(whole, {k: v for k, v in NO_HANDLERS.items() if k != n})
         for bad in ({"no_such_record": True}, {"switches": "x"}, {"switches": ["b", "a"]}, {"remote_package": []},
                     {"enable_sandbox": None}, {"fuses": [1]}):
             with self.assertRaises(c.ContentError, msg=repr(bad)):
-                run(dict(NO_APP, **bad), NO_HANDLERS)
+                run(dict(whole, **bad), NO_HANDLERS)
 
     def test_enable_sandbox_that_may_not_be_called(self):
         # spec: Drydock's review of fb33efa, N8
@@ -891,8 +903,62 @@ class Matching(Base):
         self.assertEqual(self.judge(V9, p, enable_sandbox=False), ("unsupported", ["sandbox"]))
         self.assertEqual(self.judge(V9, p, enable_sandbox=True), ("supported", "A1-sandboxed"))
         for v in (V28, PASEO):
-            self.assertEqual(self.judge(v, dict(PRELOAD, sandbox=False), enable_sandbox=d.one_of(True, False)),
-                             ("unsupported", ["sandbox"]))
+            self.assertEqual(self.judge(v, dict(PRELOAD, sandbox=False), enable_sandbox=d.UNRESOLVED),
+                             ("unresolved", ["sandbox"]))
+
+    def test_no_app_wide_record_is_a_set_of_alternatives(self):
+        # spec: grammar.md "App-wide records" -- Drydock's re-review of 2c03f3d, G1
+        for n, v in (("session_preloads", (True, False)), ("enable_sandbox", (True, False)),
+                     ("will_attach_webview", (True, False)), ("switches", ([], ["lang="]))):
+            with self.assertRaisesRegex(c.ContentError, "set of alternatives", msg=n):
+                self.judge(PASEO, PRELOAD, **{n: d.OneOf(v)})
+        self.assertEqual(self.judge(PASEO, PRELOAD, session_preloads=d.UNRESOLVED)[0], "supported")
+
+    def test_every_fuse_of_the_version_is_recorded(self):
+        # spec: grammar.md "Fuses"; the counts are electron's build/fuses/fuses.json5 at each
+        self.assertEqual([len(FUSES[v]) for v in ALL], [0, 6, 7, 9])
+        for v in ALL:
+            self.assertEqual(self.judge(v, A1_SET)[0], "supported", v)
+            for gone in FUSES[v]:
+                with self.assertRaisesRegex(c.ContentError, gone.split("=")[0]):
+                    self.judge(v, A1_SET, fuses=[f for f in FUSES[v] if f != gone])
+        for v, n in (("11.5.0", 0), ("12.0.0-beta.1", 0), ("12.0.0", 1), ("12.2.3", 1), ("13.0.0", 1), ("13.1.0", 2), ("14.0.0", 2),
+                     ("15.0.0", 6), ("20.2.0", 6), ("20.3.0", 7), ("28.3.3", 7), ("29.0.0", 8), ("40.0.0", 8), ("41.0.0", 9),
+                     ("45.8.2", 9)):
+            every = sorted(x + "=removed" for x in list(c.FUSES)[:n])
+            self.assertEqual(c.check_fuses(v, every), ({x: "removed" for x in list(c.FUSES)[:n]}, []), v)
+            if n:
+                with self.assertRaises(c.ContentError, msg=v):
+                    c.check_fuses(v, every[1:])
+        full = FUSES[PASEO]
+        for bad in (["RunAsNode=on"] + full, full + ["zzz=on"], full + [d.UNRESOLVED], full[:-1] + ["wasm_trap_handlers"],
+                    full[:-1] + ["wasm_trap_handlers=1"], full[:-1] + ["wasm_trap_handlers=off", "wasm_trap_handlers=on"],
+                    list(reversed(full)), d.UNRESOLVED, None):
+            with self.assertRaises(c.ContentError, msg=bad):
+                self.judge(PASEO, PRELOAD, fuses=bad)
+        with self.assertRaises(c.ContentError):
+            self.judge(V28, A1_SET, fuses=full)
+
+    def test_a_fuse_that_a_later_content_learns_of(self):
+        # spec: grammar.md "Fuses" -- an older receipt gets the stricter state, and the runtime writes an observation
+        self.assertEqual(c.LATER_FUSES, {})
+        self.addCleanup(c.LATER_FUSES.clear)
+        c.LATER_FUSES["new_fuse"] = ("44.0.0", "off")
+        states, observed = c.check_fuses(PASEO, FUSES[PASEO])
+        self.assertEqual((states["new_fuse"], states["run_as_node"], observed), ("off", "on", ["new_fuse"]))
+        self.assertEqual(c.check_fuses(PASEO, sorted(FUSES[PASEO] + ["new_fuse=on"])), (dict(states, new_fuse="on"), []))
+        self.assertNotIn("new_fuse", c.check_fuses(V28, FUSES[V28])[0])
+        self.assertEqual(self.judge(PASEO, PRELOAD)[0], "supported")
+
+    def test_a_class_lists_fuses_as_a_receipt_does(self):
+        def listed(*values):
+            k = copy.deepcopy(self.classes)
+            k["classes"][0]["app"]["fuses"] = {"kind": "subset", "values": list(values)}
+            c.validate_classes(k, self.constraints, self.prefs)
+        listed("run_as_node=off", "run_as_node=removed")
+        for bad in ("RunAsNode=off", "run_as_node", "run_as_node=no", "no_such_fuse=on"):
+            with self.assertRaises(c.ContentError, msg=bad):
+                listed(bad)
 
     def test_sets_and_precedence(self):
         both = d.one_of(True, False)
@@ -937,12 +1003,12 @@ class Recorded(Base):
     PRE = "/App/Contents/Resources/app.asar/p.js"
 
     def check(self, records, prefs, kind="browser-window", classes=None, unknown_keys=False, decided=(), version=PASEO,
-              **app):
+              runtime=None, **app):
         return d.check_recorded(
             classes or self.fixture, self.constraints, self.prefs, self.table, version,
             {"handlers": NO_HANDLERS, "kind": kind, "preferences": prefs, "unknown_keys": unknown_keys},
-            dict(NO_APP, **app), records,
-            lambda p: d.payload_path(p, "/App/Contents/Resources", self.ROOTS, lambda p: p), decided)
+            no_app(version, **app), records,
+            lambda p: d.payload_path(p, "/App/Contents/Resources", self.ROOTS, lambda p: p), decided, **(runtime or {}))
 
     def record(self, kind="browser-window", version=PASEO, **values):
         """What Drydock records of a window with these values, everything else the table's."""
@@ -1055,7 +1121,7 @@ class Recorded(Base):
         self.assertEqual(runs([], own), "A1-sandboxed")
         self.assertEqual(runs([], {}), "A2-no-preload")
         for call, prefs in ((("scheme_privileges", bypass), own), (("scheme_privileges", "none"), own),
-                            (("remote_package",), own), (("session_preloads",), {})):
+                            (("remote_package",), own), (("session_preloads",), {}), (("session_preloads", "frame"), {})):
             with self.assertRaisesRegex(c.ContentError, "receipt does not record", msg=call):
                 runs([call], prefs)
         # what is recorded passes the call, and the class then judges it; a scheme's list is compared whole
@@ -1070,6 +1136,70 @@ class Recorded(Base):
             runs([("remote_package",)], own, remote_package=True)
         self.assertEqual(runs([("session_preloads",)], {}, session_preloads=True), "A1-sandboxed")
         self.assertEqual(runs([("session_preloads",)], own, session_preloads=d.UNRESOLVED), "A1-sandboxed")
+        # spec: Drydock's re-review of 2c03f3d, O4 -- the record is not about these, so it cannot let one pass
+        for has in (True, False, d.UNRESOLVED):
+            for kind in ("service-worker", "other"):
+                with self.assertRaisesRegex(c.ContentError, "preload of type", msg=(has, kind)):
+                    d.check_app_use(dict(NO_APP, session_preloads=has), "session_preloads", kind)
+        d.check_app_use(dict(NO_APP, session_preloads=True), "session_preloads", "frame")
+
+    def test_a_record_that_lacks_a_name(self):
+        # spec: grammar.md "The recorded set", rule 7 (Drydock's re-review of 2c03f3d, O1)
+        own = {"preload": self.PRE}
+        self.assertEqual(len(d.MUST_RECORD), 10)
+        for n in d.MUST_RECORD:
+            r = self.record()
+            del r["values"][n]
+            with self.assertRaisesRegex(c.ContentError, "lacks .*" + n):
+                self.check([r], own)
+        for v in ALL:
+            self.assertLessEqual(set(d.MUST_RECORD), {p["name"] for p in d.version_row(self.table, v)["preferences"]})
+        r, seen = self.record(), set()
+        del r["values"]["webgl"]
+        self.check([self.record(webviewTag=True), r], own, runtime={"observed": seen})
+        self.assertEqual(seen, {"webgl"})
+        self.refuses([r], dict(own, webgl=False))
+
+    def test_an_old_record_of_a_name_that_became_constrained(self):
+        old, own, seen = [self.record()], {"preload": self.PRE}, set()
+        self.assertNotIn("spellcheck", old[0]["values"])
+
+        def move(new):
+            for p in new["preferences.json"]["preferences"]:
+                if p["name"] == "spellcheck":
+                    p["class"] = "constrained"
+            for x in new["classes.json"]["classes"]:
+                x["preferences"]["spellcheck"] = {"kind": "any"}
+        self.later(move)
+        for x in self.fixture["classes"]:
+            x["preferences"]["spellcheck"] = {"kind": "any"}
+        self.assertEqual(self.check(old, own, runtime={"observed": seen}), "A1-sandboxed")
+        self.assertEqual(seen, {"spellcheck"})
+
+    def test_what_the_app_has_done_counts(self):
+        # spec: grammar.md "The recorded set", rule 1 (Drydock's re-review of 2c03f3d, O2 and O3)
+        own, k = {"preload": self.PRE}, copy.deepcopy(self.enforced)
+        k["classes"][0]["app"]["switches"] = {"kind": "subset", "values": ["lang"]}
+        fr, embedder = {"applied": ["lang=fr"]}, dict(own, webviewTag=True)
+        c.check_switch(k, ["A1-sandboxed"], "lang", "fr")
+        self.assertEqual(self.check([self.record()], own, classes=k, runtime=fr), "A1-sandboxed")
+        self.assertEqual(self.check([self.record(webviewTag=True)], embedder, classes=k), "A3-webview-embedder")
+        self.refuses([self.record(webviewTag=True)], embedder, classes=k, runtime=fr)
+        for said in (["lang=fr"], ["lang"], [d.ENFORCED]):
+            self.assertEqual(self.check([self.record()], own, classes=k, runtime=fr, switches=said), "A1-sandboxed")
+            self.refuses([self.record(webviewTag=True)], embedder, classes=k, runtime=fr, switches=said)
+        # a class that takes no sandbox must not get a page that Electron would have sandboxed
+        loose = copy.deepcopy(self.enforced)
+        for x in loose["classes"]:
+            x["preferences"]["sandbox"] = {"kind": "equals", "value": x["id"] != "A1-sandboxed"}
+        loose["classes"].append(dict(copy.deepcopy(self.enforced["classes"][0]), id="A1-real"))
+        page = dict(own, contextIsolation=True, enableRemoteModule=False)
+        r = [self.record(version=V9, contextIsolation=True, enableRemoteModule=False)]
+        self.assertEqual(self.check(r, page, classes=loose, version=V9), "A1-sandboxed")
+        for said in (False, d.UNRESOLVED):
+            self.assertEqual(self.check(r, page, classes=loose, version=V9, runtime={"sandboxed": True}, enable_sandbox=said),
+                             "A1-real")
+        self.assertEqual(self.check(r, page, classes=loose, version=V9, enable_sandbox=True), "A1-real")
 
     def test_provenance_in_a_record(self):
         own = {"preload": self.PRE}
@@ -1173,11 +1303,6 @@ class Recorded(Base):
         self.refuses([r(preload=d.UNRESOLVED)], {"preload": "/tmp/p.js"}, **on)
         # without a session preload no class accepts an unread one
         self.refuses([r(preload=d.UNRESOLVED)], {"preload": self.PRE})
-        # one outside refuses even where the record says nothing of it
-        bare = r()
-        del bare["values"]["preload"]
-        self.check([bare], {"preload": self.PRE})
-        self.refuses([bare], {"preload": "/tmp/p.js"})
         # a session preload's own path is not looked at: the records say only that there is one
         self.check([r(preload=None)], {}, **on)
 

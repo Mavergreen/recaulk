@@ -317,6 +317,39 @@ def check_privileges(item):
         raise ContentError("a scheme with no privileges has others: %r" % item)
 
 
+# spec: electron build/fuses/fuses.json5 (fuses.json in 12.x) at each of the 307 releases in electron-api.pins -- each fuse
+#       and the first of those releases that has it. grammar.md "Fuses" freezes this list for I = 1
+FUSES = {"run_as_node": "12.0.0", "cookie_encryption": "13.1.0", "node_options": "15.0.0", "node_cli_inspect": "15.0.0",
+         "embedded_asar_integrity_validation": "15.0.0", "only_load_app_from_asar": "15.0.0",
+         "load_browser_process_specific_v8_snapshot": "20.3.0", "grant_file_protocol_extra_privileges": "29.0.0",
+         "wasm_trap_handlers": "41.0.0"}
+# {name: (first version, its stricter state)} for the fuses that a later C learned of
+LATER_FUSES = {}
+
+
+def check_fuse_item(item):
+    """spec: grammar.md "Fuses" -- (name, state) of an item such as "run_as_node=on"."""
+    name, _, state = item.partition("=") if isinstance(item, str) else (None, None, None)
+    if (name not in FUSES and name not in LATER_FUSES) or state not in ("off", "on", "removed"):
+        raise ContentError("%r is not a fuse and its state" % (item,))
+    return name, state
+
+
+def check_fuses(version, items):
+    """spec: grammar.md "Fuses" -- ({name: state}, [the ones to write an observation for]) of a receipt's `fuses`."""
+    pairs, v = [check_fuse_item(i) for i in check_set(items)], version_key(version)
+    states = dict(pairs)
+    if len(states) != len(pairs):
+        raise ContentError("a fuse has two states: %r" % (items,))
+    frozen = {n for n, since in FUSES.items() if version_key(since) <= v}
+    later = {n: strict for n, (since, strict) in LATER_FUSES.items() if version_key(since) <= v}
+    if frozen - set(states) or set(states) - frozen - set(later):
+        raise ContentError("Electron %s's fuses are not recorded as they are: it has no record of %s, and one of %s" % (
+            version, sorted(frozen - set(states)), sorted(set(states) - frozen - set(later))))
+    observed = sorted(set(later) - set(states))
+    return dict(states, **{n: later[n] for n in observed}), observed
+
+
 def check_record(name, kind, value, holes=()):
     """An app-wide or handler record's value against its type. HOLES are the values that stand for an unresolved one."""
     if any(value is h for h in holes):
@@ -519,6 +552,8 @@ def validate_classes(classes, constraints, preferences):
         # spec: grammar.md "Switches whose names cannot be read" -- `any` would let every switch past the runtime's check
         one_of(x["app"]["switches"]["kind"], ("none", "subset"), w + "'s switches")
         check_switch_items(x["app"]["switches"].get("values", []), w)
+        for v in x["app"]["fuses"].get("values", []):
+            check_fuse_item(v)
         for v in x["app"]["scheme_privileges"].get("values", []):
             check_privileges(v)
             if v == "built-in":
@@ -610,6 +645,15 @@ def check_cxx_runtime(required, own):
         ok = own["product"] == required["product"] and product_key(own["version"]) >= need
     if not ok:
         raise ContentError("this app's addon needs the C++ runtime %s; this runtime's is %s" % (required, own))
+
+
+def check_addon_links(required, links):
+    """spec: grammar.md "The C++ runtime" -- REQUIRED is the receipt's cxx_runtime for an addon, or None. LINKS are the
+    install names in the load commands of the addon and of the payload's libraries that it loads."""
+    # platform: libc++abi alone is a C++ runtime too. Mavericks Paseo's pty.node links it and no libc++
+    cxx = sorted(n for n in links if n.rpartition("/")[2].startswith(("libc++", "libstdc++")))
+    if required is None and cxx:
+        raise ContentError("an addon has no cxx_runtime in the receipt, and links %s" % ", ".join(cxx))
 
 
 def validate_content(directory):

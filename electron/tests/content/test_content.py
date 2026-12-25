@@ -429,6 +429,17 @@ class CxxRuntime(unittest.TestCase):
             with self.assertRaises(c.ContentError, msg=repr((bad, have))):
                 c.check_cxx_runtime(bad, have)
 
+    def test_an_addon_recorded_as_pure_c(self):
+        # spec: grammar.md "The C++ runtime" -- the load commands of the addon and of the payload's libraries it loads
+        need = c.load("runtime.json")["cxx_runtime"]
+        plain = ["/usr/lib/libSystem.B.dylib", "@rpath/libfoo.dylib", "/usr/lib/libc.dylib", "@rpath/mylibc++.dylib"]
+        c.check_addon_links(None, plain)
+        for lib in ("/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib", "@rpath/libc++abi.1.dylib",
+                    "@loader_path/../lib/libc++.1.dylib", "/usr/lib/libstdc++.6.dylib", "libstdc++.6.0.9.dylib"):
+            with self.assertRaisesRegex(c.ContentError, "no cxx_runtime", msg=lib):
+                c.check_addon_links(None, plain + [lib])
+            c.check_addon_links(need, plain + [lib])
+
 
 class Revisions(unittest.TestCase):
     def ids(self, d):
