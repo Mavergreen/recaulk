@@ -193,12 +193,15 @@ class GuestBaselineTest(unittest.TestCase):
         self.assertEqual(self.launches(log), 0)
 
     def test_a_step_past_its_bound_is_stopped_and_no_run_follows(self):
-        self.write(os.path.join(self.here, "assemble.sh"), '#!/bin/sh\necho "assemble" >> "$LOG"\nsleep 60\n')
+        # it outlasts the bound by 10 s, so that one that is only waited for soon says it finished
+        self.write(os.path.join(self.here, "assemble.sh"),
+                   '#!/bin/sh\necho "assemble" >> "$LOG"\nsleep 30\necho "finished" >> "$LOG"\n')
         out, log, reports = self.run_guest(BASELINE_STEP_WATCHDOG="20")
         why = "run 1: assemble.sh passed its bound of 20 s"
         self.assertEqual([(r["run"], r["status"], r["reason"]) for r in reports],
                          [(n, "incomplete", why) for n in range(1, 6)])
         self.assertEqual(log.count("assemble"), 1)
+        self.assertNotIn("finished", log)
         self.assertEqual(self.launches(log), 0)
         self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
 
