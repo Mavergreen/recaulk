@@ -25,9 +25,11 @@
     "MessagePortMain": {"source": "docs/api/parent-port.md@v22.0.0: a message to parentPort carries MessagePortMain ports", "add": [{"context": "utility", "electron": [["22.0.0", null]]}]},
     "UtilityProcess": {"only": ["main"], "source": "docs/api/utility-process.md@v45.8.2: the class has no Process line of its own, and only utilityProcess.fork, in the main process, returns one"},
     "parentPort": {"only": ["utility"], "source": "lib/utility/init.ts@v22.0.0; electron-api.json flags no process before 27.3.0 and 28.2.0"},
-    "process": {"source": "shell/services/node/node_service.cc@v28.0.0 line 77 binds process in the utility process, which exists from v22.0.0; lib/preload_realm/init.ts@v35.0.0 gives a service worker's preload a process", "add": [
+    "process": {"source": "a process run as Node: shell/app/node_main.cc@v28.3.3 sets process.crash, lib/node/asar-fs-wrapper.ts@v28.3.3 reads process.noAsar, lib/node/init.ts@v28.3.3 reads process.resourcesPath, and versions is Node's own object, UNVERIFIED that it names Electron; atom/app/node_main.cc@v4.0.0 sets process.crash too, and the rest is UNVERIFIED before 28.3.3. A worker: shell/renderer/web_worker_observer.cc@v28.3.3 binds Electron's process members, UNVERIFIED before that. The rest: shell/services/node/node_service.cc@v28.0.0 line 77 binds process in the utility process, which exists from v22.0.0; lib/preload_realm/init.ts@v35.0.0 gives a service worker's preload a process", "add": [
+      {"context": "node", "electron": [["4.0.0", null]], "members": ["crash", "noAsar", "resourcesPath", "versions"]},
       {"context": "service-worker", "electron": [["35.0.0", null]]},
-      {"context": "utility", "electron": [["22.0.0", null]]}
+      {"context": "utility", "electron": [["22.0.0", null]]},
+      {"context": "worker", "electron": [["4.0.0", null]]}
     ]},
     "contextBridge": {"source": "lib/preload_realm/api/module-list.ts@v35.0.0", "add": [{"context": "service-worker", "electron": [["35.0.0", null]]}]},
     "ipcRenderer": {"source": "lib/preload_realm/api/module-list.ts@v35.0.0", "add": [{"context": "service-worker", "electron": [["35.0.0", null]]}]},
@@ -50,10 +52,12 @@
     {"name": "chrome-extensions", "contexts": [], "electron": [["9.0.0", null]], "source": "docs/api/extensions.md@v9.0.0: the chrome.* APIs an extension sees"},
     {"name": "command-line-switches", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/api/chrome-command-line-switches.md@v4.0.0, docs/api/command-line-switches.md@v45.8.2"},
     {"name": "corner-smoothing-css", "contexts": [], "electron": [["36.0.0", null]], "source": "docs/api/corner-smoothing-css.md@v36.0.0"},
+    {"name": "default-permission-grant", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/tutorial/security.md@v44.12.2: Electron approves every permission request when the app has no handler; the runtime design denies them"},
     {"name": "drag-regions", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/api/frameless-window.md@v4.0.0, docs/tutorial/custom-window-interactions.md@v45.8.2: app-region"},
     {"name": "environment-variables", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/api/environment-variables.md@v4.0.0"},
     {"name": "file-path", "contexts": [], "electron": [["4.0.0", "32.0.0"]], "source": "docs/api/file-object.md@v4.0.0 to v31.7.7: File's path property"},
     {"name": "node-keychain", "contexts": [], "electron": [["4.0.0", null]], "source": "Drydock's interfaces design, seam 2: a Node addon that uses the Keychain, such as keytar"},
+    {"name": "opaque-electron-use", "contexts": [], "electron": [["4.0.0", null]], "source": "Drydock's review of fb33efa, N1: electron[name](), or the module passed on whole"},
     {"name": "original-fs", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/tutorial/application-packaging.md@v4.0.0 line 105"},
     {"name": "partition-memory", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/api/session.md@v4.0.0"},
     {"name": "partition-persist", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/api/session.md@v4.0.0"},

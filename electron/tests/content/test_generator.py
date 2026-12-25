@@ -115,6 +115,18 @@ class Generator(unittest.TestCase):
         at = {e["id"]: e["electron"] for e in c.loads_canonical(got["inventory.json"])["entries"]}
         self.assertEqual(at["api:app.gone"], [["6.0.0", "10.0.0"], ["11.0.0", None]])
 
+    def test_a_context_can_have_some_of_an_owners_members(self):
+        # spec: supplement.json "contexts" -- a process run as Node has only some of Electron's process members
+        sup = dict(SUPPLEMENT, contexts={"app": {"source": "x", "add": [
+            {"context": "node", "electron": [["10.0.0", None]], "members": ["quit"]}]}})
+        at = {e["id"]: e["electron"] for e in c.loads_canonical(generate(self.INPUTS, sup)["inventory.json"])["entries"]}
+        self.assertEqual((at["api:app@node"], at["api:app.quit@node"]), ([["10.0.0", None]], [["10.0.0", None]]))
+        self.assertEqual(at["api:app.late@main"], [["10.0.0", None]])
+        self.assertNotIn("api:app.late@node", at)
+        self.assertNotIn("event:app.ready@node", at)
+        sup["contexts"]["app"]["add"][0]["members"] = ["noSuch"]
+        self.assertIn("noSuch", generate(self.INPUTS, sup))
+
     def test_same_bytes_whatever_the_input_order(self):
         # spec: the inputs' digests are part of the output's sources, so only the entries can be compared here
         want = generate(self.INPUTS)

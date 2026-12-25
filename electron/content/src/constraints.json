@@ -1,19 +1,27 @@
 {
- "app": [
-  "enable_sandbox",
-  "fuses",
-  "remote_package",
-  "scheme_privileges",
-  "session_preloads",
-  "switches",
-  "web_contents_created",
-  "will_attach_webview"
+ "app": {
+  "enable_sandbox": "boolean",
+  "fuses": "strings",
+  "remote_package": "boolean",
+  "scheme_privileges": "strings",
+  "session_preloads": "boolean",
+  "switches": "strings",
+  "web_contents_created": "boolean",
+  "will_attach_webview": "boolean"
+ },
+ "creations": [
+  "browser-view",
+  "browser-window",
+  "utility-process",
+  "web-contents-view",
+  "webview",
+  "window-open"
  ],
- "handlers": [
-  "navigation",
-  "permission",
-  "window_open"
- ],
+ "handlers": {
+  "navigation": "boolean",
+  "permission": "boolean",
+  "window_open": "boolean"
+ },
  "kinds": [
   {
    "fields": [],
@@ -30,14 +38,14 @@
   {
    "fields": [],
    "kind": "none",
-   "meaning": "The thing is not used: the value is false, null, or an empty list."
+   "meaning": "The thing is not used: the value is false, null or an empty list, and nothing else."
   },
   {
    "fields": [
     "values"
    ],
    "kind": "one-of",
-   "meaning": "The effective value is one of values."
+   "meaning": "The effective value is one of values: booleans, strings or null."
   },
   {
    "fields": [

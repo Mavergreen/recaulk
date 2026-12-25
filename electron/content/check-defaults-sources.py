@@ -29,6 +29,22 @@ def cited(node):
             yield from cited(v)
 
 
+JSON_TYPES = {"boolean": "boolean", "integer": "number", "number": "number", "string": "string"}
+
+
+def types(doc):
+    """{name: its documented types} for webPreferences, in the table's words."""
+    props = [x["properties"] for x in doc if x["name"] == "WebPreferences"]
+    if not props:
+        window = [x for x in doc if x["name"] == "BrowserWindow"][0]["constructorMethod"]["parameters"][0]["properties"]
+        props = [q["properties"] for q in window if q["name"] == "webPreferences"]
+    out = {}
+    for p in props[0]:
+        out[p["name"]] = sorted({"list" if t.get("collection") else JSON_TYPES.get(t["type"].lower(), "object")
+                                 for t in (p["type"] if isinstance(p["type"], list) else [p])})
+    return out
+
+
 def main(directory):
     table = c.load("defaults-table.json")
     text = {}
@@ -48,6 +64,19 @@ def main(directory):
             quote = json.dumps(quote, ensure_ascii=False)[1:-1]
         if quote not in text[name]:
             raise c.ContentError("%s does not hold %r" % (name, quote))
+    # spec: defaults-table.md "A version's row" -- the source reads no ignored name, and the types are the documented ones
+    for row in table["versions"]:
+        v = row["electron"][0][0]
+        read = text["web_contents_preferences.cc@v" + v]
+        for i in row["ignored"]:
+            constant = "options::k" + i["name"][0].upper() + i["name"][1:]
+            if '"%s"' % i["name"] in read or re.search(re.escape(constant) + r"\b", read):
+                raise c.ContentError("Electron %s reads %s" % (v, i["name"]))
+        with open(os.path.join(directory, v + ".json"), "rb") as f:
+            documented = types(json.loads(f.read().decode("utf-8")))
+        for p in row["preferences"]:
+            if p["types"] != documented[p["name"]]:
+                raise c.ContentError("Electron %s documents %s as %s" % (v, p["name"], documented[p["name"]]))
     print("check-defaults-sources: %d quotes found in %d sources" % (len(quotes), len(text)))
 
 

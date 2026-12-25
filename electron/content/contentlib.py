@@ -10,7 +10,8 @@ import re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 C0 = os.path.join(HERE, "I1-C0")
-CONTEXTS = ("main", "preload", "renderer", "service-worker", "utility")
+CONTEXTS = ("main", "node", "preload", "renderer", "service-worker", "utility", "worker")
+OPAQUE = "cap:opaque-electron-use"
 
 
 class ContentError(ValueError):
@@ -111,6 +112,14 @@ def check_set(items):
     return items
 
 
+def check_json_set(items):
+    """An array that is a set of booleans, numbers, strings or null: in the order of their canonical JSON text."""
+    texts = [canonical(i).decode("utf-8") for i in items] if isinstance(items, list) else [""]
+    if not isinstance(items, list) or any(a >= b for a, b in zip(texts, texts[1:])):
+        raise ContentError("not a set in the order of its JSON text: %r" % (items,))
+    return items
+
+
 def canonical(value):
     """RFC 8785 bytes. The content has no floats, so numbers are integers that a double holds exactly."""
     def order(v):
@@ -207,18 +216,83 @@ class Inventory:
                 sep = "." if owner[0].islower() else "#"
         return self._defined("api:" + (name or owner), version, context)
 
-    def candidates(self, event, version, contexts):
+    def candidates(self, kind, name, version, contexts):
+        """The sorted ids of every event ("event") or member ("api") with this name; no context means all of them."""
         out = set()
         for ident in self.at:
             p = parse_id(ident)
-            if p.kind == "event" and p.name == event:
-                out.update(filter(None, (self._defined(strip_context(ident), version, x) for x in contexts)))
+            if p.kind == kind and p.owner and p.name == name:
+                out.update(filter(None, (self._defined(strip_context(ident), version, x) for x in contexts or CONTEXTS)))
         return sorted(out)
+
+    def _own(self, owner, version, contexts):
+        return sorted(filter(None, (self._defined("api:" + owner, version, x) for x in contexts or CONTEXTS)))
+
+    def _of_owner(self, kind, owner, name, version, context):
+        while owner:
+            got = self._defined("%s:%s%s" % (kind, owner, name), version, context)
+            if got:
+                return got
+            owner = self.owners[owner]["extends"] if name[0] == "#" else None
+
+    def findings(self, use, version, contexts):
+        """What to report for one use, as grammar.md "Findings" says. USE is {"owner", "member"} or {"owner", "event"},
+        each None where the analyzer cannot tell; an owner's member has its separator, as in ".quit". CONTEXTS are those
+        whose entries reach the file, and none means that no known entry does."""
+        kind, key = ("event", "event") if "event" in use else ("api", "member")
+        owner, name = use["owner"], use[key]
+        if owner is None:
+            if name is None:
+                return [{"id": OPAQUE, "resolved": False}]
+            got = self.candidates(kind, name, version, contexts)
+            return [{"candidates": got, key: name}] if got else []
+        full = name
+        if kind == "event" and name:
+            full = ("#" if owner[0].isupper() else ".") + name
+        elif name:
+            name = name[1:]
+        if not contexts:
+            got = {self._of_owner(kind, owner, full, version, x) for x in CONTEXTS} if full else set()
+            got = sorted(got - {None}) or self._own(owner, version, [])
+            return [{"candidates": got, key: name}] if got else []
+        out = []
+        for x in contexts:
+            got = self._of_owner(kind, owner, full, version, x) if full else None
+            own = [] if got else self._own(owner, version, [x]) or self._own(owner, version, [])[:1]
+            for f in [{"id": i, "resolved": bool(got)} for i in ([got] if got else own)]:
+                if f not in out:
+                    out.append(f)
+        return out
 
 
 CONSTRAINT_FIELDS = {"any": [], "equals": ["value"], "none": [], "one-of": ["values"], "partition": ["allowed"],
                      "subset": ["values"]}
 PARTITIONS = ("default", "memory", "persist")
+CREATIONS = ("browser-view", "browser-window", "utility-process", "web-contents-view", "webview", "window-open")
+RECORD_TYPES = ("boolean", "strings")
+
+
+def check_privileges(item):
+    """spec: grammar.md "App-wide records" -- one scheme's whole privilege list, or "none", or "built-in"."""
+    parts = _full(r"[A-Za-z]+(?:\+[A-Za-z]+)*|built-in", item, "scheme's privileges")[0].split("+")
+    check_set(parts)
+    if "none" in parts and len(parts) > 1:
+        raise ContentError("a scheme with no privileges has others: %r" % item)
+
+
+def check_record(name, kind, value, holes=()):
+    """An app-wide or handler record's value against its type. HOLES are the values that stand for an unresolved one."""
+    if any(value is h for h in holes):
+        return
+    if kind == "boolean":
+        if not isinstance(value, bool):
+            raise ContentError("%s is not a boolean: %r" % (name, value))
+        return
+    known = [v for v in value if not any(v is h for h in holes)] if isinstance(value, list) else value
+    check_set(known)
+    if name == "scheme_privileges":
+        for v in known:
+            check_privileges(v)
 
 
 def check_constraint(k, kinds, what):
@@ -226,7 +300,9 @@ def check_constraint(k, kinds, what):
     fields(k, ["kind"] + CONSTRAINT_FIELDS[k["kind"]], what)
     for f in ("allowed", "values"):
         if f in k:
-            check_set(k[f])
+            (check_json_set if k["kind"] == "one-of" else check_set)(k[f])
+    if k["kind"] == "one-of" and not (k["values"] and all(v is None or isinstance(v, (bool, str)) for v in k["values"])):
+        raise ContentError("%s: one-of takes booleans, strings and null, and at least one" % what)
     if k["kind"] == "partition":
         for p in k["allowed"]:
             one_of(p, PARTITIONS, what)
@@ -234,9 +310,33 @@ def check_constraint(k, kinds, what):
         raise ContentError("%s: equals takes a boolean or a string" % what)
 
 
+def _finite(k):
+    """The only values that meet a constraint, as canonical JSON, or None where they cannot be listed."""
+    if k["kind"] == "none":
+        values = [False, None, []]
+    elif k["kind"] in ("equals", "one-of", "partition"):
+        values = [k["value"]] if k["kind"] == "equals" else k.get("values", k.get("allowed"))
+    else:
+        return None
+    return {canonical(v) for v in values}
+
+
+def check_disjoint(classes):
+    """spec: grammar.md "Matching" -- no configuration can fall in two classes, whatever it holds."""
+    for n, a in enumerate(classes):
+        for b in classes[n + 1:]:
+            pairs = [(a["partition"], b["partition"])]
+            for part in ("app", "handlers", "preferences"):
+                pairs += [(a[part][k], b[part][k]) for k in a[part]]
+            sets = [(_finite(x), _finite(y)) for x, y in pairs]
+            if not (any(x is not None and y is not None and not x & y for x, y in sets) or
+                    not set(a["creations"]) & set(b["creations"]) or (a["preload"] is None) != (b["preload"] is None)):
+                raise ContentError("a configuration could fall in both %s and %s" % (a["id"], b["id"]))
+
+
 def validate_classes(classes, constraints, preferences):
     fields(classes, ["classes", "content", "interface"], "classes.json")
-    fields(constraints, ["app", "content", "handlers", "interface", "kinds"], "constraints.json")
+    fields(constraints, ["app", "content", "creations", "handlers", "interface", "kinds"], "constraints.json")
     kinds = [k["kind"] for k in constraints["kinds"]]
     check_set(kinds)
     if set(kinds) != set(CONSTRAINT_FIELDS):
@@ -245,21 +345,43 @@ def validate_classes(classes, constraints, preferences):
         fields(k, ["fields", "kind", "meaning"], k["kind"])
         if k["fields"] != CONSTRAINT_FIELDS[k["kind"]]:
             raise ContentError("%s's fields are %s" % (k["kind"], k["fields"]))
+    if constraints["creations"] != sorted(CREATIONS):
+        raise ContentError("constraints.json's creations are not this reader's")
+    for part in ("app", "handlers"):
+        for n, t in constraints[part].items():
+            one_of(t, RECORD_TYPES, n + "'s type")
     want = {p["name"] for p in preferences["preferences"] if p["class"] == "constrained"} - \
         {"enableRemoteModule", "partition", "preload", "session"}
     check_set([x["id"] for x in classes["classes"]])
     for x in classes["classes"]:
         w = x["id"] if isinstance(x.get("id"), str) else "a class"
-        fields(x, ["app", "fixtures", "handlers", "id", "partition", "preferences", "preload", "remote", "worlds"], w)
+        fields(x, ["app", "creations", "fixtures", "handlers", "id", "partition", "preferences", "preload", "remote", "worlds"], w)
         parse_class_id(x["id"])
+        for n in check_set(x["creations"]):
+            one_of(n, CREATIONS, w + "'s creation")
+        if not x["creations"]:
+            raise ContentError("%s covers no kind of creation" % w)
         fields(x["preferences"], want, w + "'s preferences")
         fields(x["app"], constraints["app"], w + "'s app")
         fields(x["handlers"], constraints["handlers"], w + "'s handlers")
         for part in ("app", "handlers", "preferences"):
             for n, k in x[part].items():
                 check_constraint(k, kinds, "%s's %s" % (w, n))
+        for part in ("app", "handlers"):
+            for n, k in x[part].items():
+                strings = constraints[part][n] == "strings"
+                one_of(k["kind"], ("any", "none", "subset") if strings else ("any", "equals", "none"), n + "'s constraint")
+                if k["kind"] == "equals" and not isinstance(k["value"], bool):
+                    raise ContentError("%s's %s is a boolean" % (w, n))
+        for v in x["app"]["scheme_privileges"].get("values", []):
+            check_privileges(v)
+            if v == "built-in":
+                raise ContentError("%s allows privileges for a scheme that is not the app's" % w)
         check_constraint(x["partition"], kinds, w + "'s partition")
-        check_constraint(x["remote"], kinds, w + "'s remote")
+        one_of(x["partition"]["kind"], ("any", "partition"), w + "'s partition constraint")
+        # spec: grammar.md "remote" -- Drydock's amendment 3 refuses it in every mode
+        if x["remote"] != {"kind": "equals", "value": "unavailable"}:
+            raise ContentError("%s does not refuse remote" % w)
         for n in check_set(x["worlds"]):
             one_of(n, ("page", "page+preload", "preload"), w + "'s world")
         if x["preload"] is not None:
@@ -269,6 +391,7 @@ def validate_classes(classes, constraints, preferences):
         for f in fields(x["fixtures"], ["negative", "positive"], w + "'s fixtures").values():
             for t in check_set(f):
                 parse_test_ref(t)
+    check_disjoint(classes["classes"])
 
 
 def validate_inventory(inv, aliases):
@@ -322,7 +445,7 @@ def validate_preferences(prefs):
 
 def product_key(text):
     """A Mavergreen product release, X.Y.Z-mavericks.N, compared number by number."""
-    m = _full(r"(%s(?:\.%s)*)-mavericks\.(%s)" % (NUM, NUM, NUM), text, "product release")
+    m = _full(r"(%s\.%s\.%s)-mavericks\.(%s)" % (NUM, NUM, NUM, NUM), text, "product release")
     return tuple(int(n) for n in m[1].split(".")), int(m[2])
 
 

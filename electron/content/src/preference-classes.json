@@ -28,11 +28,8 @@
   "disableWakeLocks",
   "enableCornerSmoothingCSS",
   "enablePreferredSizeMode",
-  "enableWebSQL",
   "focusOnNavigation",
   "imageAnimationPolicy",
-  "images",
-  "javascript",
   "minimumFontSize",
   "offscreen",
   "safeDialogs",
@@ -42,8 +39,6 @@
   "textAreasAreResizable",
   "transparent",
   "v8CacheOptions",
-  "webaudio",
-  "webgl",
   "zoomFactor",
   "zoomMode"
  ],
@@ -52,10 +47,15 @@
   "disableBlinkFeatures",
   "enableBlinkFeatures",
   "enableDeprecatedPaste",
+  "enableWebSQL",
   "experimentalFeatures",
+  "images",
+  "javascript",
   "nativeWindowOpen",
   "navigateOnDragDrop",
   "plugins",
+  "webaudio",
+  "webgl",
   "worldSafeExecuteJavaScript"
  ]
 }

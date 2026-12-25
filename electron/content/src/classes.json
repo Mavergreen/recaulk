@@ -29,6 +29,12 @@
      "kind": "any"
     }
    },
+   "creations": [
+    "browser-view",
+    "browser-window",
+    "web-contents-view",
+    "window-open"
+   ],
    "fixtures": {
     "negative": [],
     "positive": []
@@ -128,6 +134,12 @@
      "kind": "any"
     }
    },
+   "creations": [
+    "browser-view",
+    "browser-window",
+    "web-contents-view",
+    "window-open"
+   ],
    "fixtures": {
     "negative": [],
     "positive": []

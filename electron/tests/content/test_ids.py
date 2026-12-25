@@ -14,7 +14,7 @@ ACCEPT = [
     "api:app", "api:app.quit", "api:BrowserWindow", "api:BrowserWindow.fromId", "api:BrowserWindow#loadURL",
     "api:WebContents#findInPage", "api:Dock#setIcon", "api:Session#clearCache",
     "api:ipcRenderer.sendSync@preload", "api:contextBridge.exposeInMainWorld@service-worker",
-    "api:process.versions@preload", "api:net.fetch@utility",
+    "api:process.versions@preload", "api:net.fetch@utility", "api:process.noAsar@node", "api:process.noAsar@worker",
     "event:app.ready", "event:app.window-all-closed", "event:WebContents#did-fail-load",
     "event:Debugger#message", "event:BrowserWindow#closed",
     "cap:partition-memory", "cap:sync-require@preload", "cap:sync-require@renderer",
@@ -125,6 +125,14 @@ class Canonical(unittest.TestCase):
         for bad in (["b", "a"], ["a", "a"]):
             with self.assertRaises(c.ContentError):
                 c.check_set(bad)
+
+    def test_json_sets(self):
+        # spec: grammar.md "Arrays" -- values that are not all strings sort by their canonical JSON text (N12, N14)
+        for good in ([], [False, None, True], ["a", False, None, True], ["a b", "a"], [1, 10, 2]):
+            c.check_json_set(good)
+        for bad in ([True, False], [True, True], ["a", "a b"], [False, "a"], "a"):
+            with self.assertRaises(c.ContentError, msg=repr(bad)):
+                c.check_json_set(bad)
 
 
 class Document(unittest.TestCase):

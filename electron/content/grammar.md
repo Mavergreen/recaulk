@@ -2,7 +2,7 @@
 
 Provisional until Recaulk's first Electron release. Recaulk owns these grammars and Drydock reviews them (interfaces design, "Conformance fixtures"). Phases 5 and 6 may replace them only by bumping to `I = 2` before any release. `C = 0` claims no support: every inventory entry in it is `unverified`, and no class in it is enforced.
 
-This revision answers Drydock's review of a619db2 (findings F1 to F20, cited here by number) and its amendment 3.
+It answers Drydock's reviews of a619db2 (findings F1 to F20) and fb33efa (N1 to N16), cited here by number, and its amendment 3.
 
 The grammars use ABNF (RFC 5234) with RFC 7405's `%s"…"` for case-sensitive literals. Every id is case-sensitive ASCII and at most 128 bytes. A reader that meets an id the grammar does not produce, or that the pinned content does not define, refuses the whole document (interfaces design, "Unknowns fail closed"). So does one that meets an unknown field, an unknown constraint kind, or an array that should be a sorted set and is not.
 
@@ -18,14 +18,16 @@ A claim about Electron here was read from Electron's source or from its `electro
 | `inventory.json` | the inventory: entries, owners, and the Electron releases they come from |
 | `aliases.json` | which member gives an object of which class |
 | `preferences.json` | every `webPreferences` name, with its class: `constrained`, `isolation` or `inert` |
-| `constraints.json` | the constraint kinds, and the names of the app-wide and handler records |
+| `constraints.json` | the constraint kinds, the kinds of creation, and the app-wide and handler records with their types |
 | `classes.json` | the configuration classes |
 | `runtime.json` | what the runtime requires and reports: the C++ runtime |
 | `defaults-table.json` | a stand-in for Drydock's defaults table, in the format `defaults-table.md` defines |
 
 **Encoding.** Each file is RFC 8785 canonical JSON in UTF-8 with no trailing newline, like the receipt. There are no floats, host paths or timestamps, and every integer is one a double holds exactly.
 
-**Arrays (F8).** RFC 8785 sorts an object's keys but not an array. Every array here that is a set is sorted by its elements' code points (records by their `id`, `name`, `from`, `kind` or `selector`), with no duplicates. Three kinds of array are not sets and keep a meaningful order: version ranges and releases, in version order, and an alias's `via`.
+**Arrays (F8).** RFC 8785 sorts an object's keys but not an array. Every array here that is a set is sorted by its elements' code points (records by their `id`, `name`, `from`, `kind` or `selector`), with no duplicates. Four kinds of array are not sets and keep a meaningful order: version ranges and releases, in version order; an alias's `via`, and the hooks of a defaults-table row, in the order Electron runs them.
+
+A set whose elements may be something other than strings (a condition's `in`, and `one-of`'s `values`) is sorted by each element's canonical JSON text, by code point, strings included. So `"a"` comes before `false`, `null` and `true` (N12, N14).
 
 ## Common rules
 
@@ -52,7 +54,8 @@ surface      = module-name [ "." member ] / class-name [ ( "." / "#" ) member ]
 module-name  = %x61-7A *( ALPHA / DIGIT )
 class-name   = %x41-5A *( ALPHA / DIGIT )
 member       = ALPHA *( ALPHA / DIGIT / "_" )
-context      = %s"main" / %s"preload" / %s"renderer" / %s"service-worker" / %s"utility"
+context      = %s"main" / %s"node" / %s"preload" / %s"renderer" / %s"service-worker" / %s"utility"
+             / %s"worker"
 ```
 
 The module or class before the separator is the id's **owner**.
@@ -66,6 +69,8 @@ The module or class before the separator is the id's **owner**.
   - Node's own events, such as `process.on('uncaughtException')`, are not in the inventory, and many of their names do not fit `slug` (F13). The runtime embeds Node, which emits them. The same goes for `EventEmitter`'s own methods where Electron does not document them on the owner.
 - **`cap:`** is a property of the runtime that is not one API, or a documented surface that no module or class owns: `cap:partition-memory`, `cap:partition-persist`, `cap:renderer-node-integration`, `cap:window-open`, `cap:drag-regions`, `cap:sync-require@preload`, `cap:sync-require@renderer`.
   - `cap:remote-package` is the finding for an app that requires `@electron/remote`, and `cap:node-keychain` for a Node addon that uses the Keychain.
+  - `cap:opaque-electron-use` is a use of Electron that names nothing ("Findings").
+  - `cap:default-permission-grant` is an app that has a page and no permission handler. Electron then approves every request, and the runtime denies it (N16).
 
 ### One surface, one spelling (F1)
 
@@ -127,8 +132,10 @@ A context is where the code that uses the surface runs:
 - `renderer`: the page's own world. It is the same process as `preload`, and sees Electron only with Node integration.
 - `service-worker`: a service worker's preload, which Electron has from 35.0.0 (`lib/preload_realm/api/module-list.ts` at v35.0.0).
 - `utility`: a process `utilityProcess.fork` started.
+- `node`: a process that runs Electron's binary as plain Node: `ELECTRON_RUN_AS_NODE` is set, as `child_process.fork` sets it (`lib/node/init.ts` at v28.3.3). It has Node, asar paths, and a few of Electron's `process` members.
+- `worker`: a thread that a script started and that has Node: a web worker or a worklet under `nodeIntegrationInWorker`, or a Node `worker_threads` worker in any process. A web worker with no Node has no Electron, so nothing in it is a use.
 
-A web worker with `nodeIntegrationInWorker` has no context. UNVERIFIED: that Electron's own modules are absent there; every class refuses it.
+`node` and `worker` are defined in `C = 0` because the list of contexts is closed, and adding one later needs `I = 2`. Only `process` has entries in them yet. Electron's documentation says that none of its built-in modules can be used in a worker (`docs/tutorial/multithreading.md` at v44.12.2), though its worker bundle is built to resolve `electron` to the renderer's modules (`build/webpack/webpack.config.worker.js` at v28.3.3). A use of one there is reported against its owner ("Findings", rule 2). Every class refuses `nodeIntegrationInWorker`. UNVERIFIED: which members a `worker_threads` worker sees, and all of this at run time.
 
 **When an id carries one.** Each owner in `inventory.json` lists its `contexts` and a `bare_context`.
 
@@ -137,7 +144,7 @@ A web worker with `nodeIntegrationInWorker` has no context. UNVERIFIED: that Ele
 - Every split is decided here, in `C = 0`. An owner's `bare_context` never changes within an `I`. If a later Electron brings `screen`'s methods to the utility process, their new ids carry `@utility`, and the bare ones still mean `main`.
 - For a `cap:` id, no `@context` means the whole app. A `cap:` that has none in `C = 0` never gets one.
 
-**Which contexts Drydock emits.** A use counts once in each context whose entry graph reaches the file, so a bundled module can give several ids. A use in a file that no known entry reaches is `unresolved`.
+**Which contexts Drydock emits.** A use counts once in each context whose entry graph reaches the file, so a bundled module can give several ids. A use in a file that no known entry reaches is `unresolved`, and names candidates in every context ("Findings", rule 3).
 
 ### Ids are never removed (F2)
 
@@ -147,7 +154,7 @@ Within an `I`, each `C`'s ids include every earlier `C`'s. An id is never rename
 
 An entry's fields are the ones interfaces seam 4 names: `id`, `status`, `electron`, `failure`, `tests`, and `notes` for a `partial` entry and no other. Every entry of `C = 0` is `unverified`, with `failure` `error` and no tests.
 
-**It is the whole surface (F3):** 2394 entries. `generate-inventory.py` takes the union of every module, class, member and event in `electron-api.json`, which Electron publishes with each release, over the releases `electron-api.pins` names. An API that a later release dropped keeps its entry. `api:remote@renderer`, for one, has the range 4.0.0 up to 14.0.0.
+**It is the whole surface (F3):** 2431 entries. `generate-inventory.py` takes the union of every module, class, member and event in `electron-api.json`, which Electron publishes with each release, over the releases `electron-api.pins` names. An API that a later release dropped keeps its entry. `api:remote@renderer`, for one, has the range 4.0.0 up to 14.0.0.
 
 - **The releases:** 307 of them, from 4.0.0 to 45.8.2. They are the first stable release of each minor version, the last release of each major version, and 44.12.2. `inventory.json`'s `releases` lists them, and `electron-api.pins` has the SHA-256 of each file.
   - 44.12.2 is Paseo's: `packages/desktop/package.json` at getpaseo/paseo v0.22.4, the version the installed Mavericks Paseo was converted from, has `"electron": "44.12.2"`.
@@ -172,16 +179,23 @@ pre-id     = number / *DIGIT ( ALPHA / "-" ) *( ALPHA / DIGIT / "-" )
 - It is a list and not one pair because Electron back-ports APIs. `BrowserWindow#setAccentColor` is in 36.8.0, not in 37.0.0, and in 37.3.0. In `C = 0`, 140 entries have more than one range.
 - Each end is a release in the list, so a range is as exact as the list: an API that came in 28.2.3 starts at 28.3.0 here. It is also a range of *documentation*. An API may have worked before it was documented.
 - An app version outside an entry's ranges has no such entry. An app version before the first release in `releases`, or after the last, has no entries at all, even where a range ends in null.
+- **Between two pinned releases** the answer is the earlier one's. An API back-ported in 28.2.3 reads as missing until 28.3.0, which is the safe direction. One removed between pins reads as present until the next pin.
+- **A prerelease of the release that ends a range is inside the range**: `api:remote@renderer` covers `14.0.0-beta.1`. A defaults row that ends at a major release covers that release's betas in the same way. The security defaults Drydock compared (`nodeIntegration`, `contextIsolation` and `sandbox`, at tags from 4.2.12 to 44.12.2) only ever moved to the stricter value, so a beta gets the older, weaker default, and is refused and not accepted.
+- **Within an `I`, a later `C` may change an entry's ranges.** For the launch check, an app version that falls out of one is a status that got worse.
 
-## Findings (F3)
+## Findings (F3, N1)
 
-A finding names what the content defines, so that no receipt is refused for the finding's own id:
+A finding names what the content defines, so that no receipt is refused for the finding's own id. It has either an `id`, or `candidates` with the use's name: `event`, or `member` (null when only the owner is known). `contentlib.py`'s `findings` is the reference.
 
-1. **A use whose owner and member are known** names that id.
-2. **A use whose owner is known and whose member the content does not have**, for the app's version and context, is `unresolved` and names the owner's own id. `app.noSuchThing()` and `app[name]()` both name `api:app`. If the owner is not in that context either, it names the first of the owner's own ids by code point.
-3. **An event whose emitter cannot be resolved to one owner**, as in `contents.on('did-fail-load')` with an untyped `contents`, is `unresolved` with no id. It has `event`, the event's name, and `candidates`: the sorted ids of every event with that name that covers the app's version, in the contexts that reach the file. With no candidates there is no finding, because no Electron emitter has that event. `candidates` is for this case only.
+1. **A use whose owner, member and context are known** names that id.
+2. **A use whose owner and context are known and whose member the content does not have**, for the app's version and context, is `unresolved` and names the owner's own id. `app.noSuchThing()` and `app[name]()` both name `api:app`. If the owner is not in that context either, it names the first of the owner's own ids by code point.
+3. **A use whose owner or context cannot be resolved** is `unresolved` with `candidates`: the sorted ids it could be, at the app's version.
+   - With no owner, they are every event or member with that name. `contents.on('did-fail-load')` and `w.loadURL(u)` on an untyped receiver are both such uses.
+   - With no context, because no known entry reaches the file, every context is tried. `ipcRenderer.send()` there has a candidate for each context `ipcRenderer` is in. With an owner whose member is unknown, the candidates are the owner's own ids.
+   - An empty list means that there is no finding, and only here: the name is known, every context that applies was tried, and nothing in Electron has it.
+4. **A use that names nothing**, such as `electron[name]()` or the module passed on whole, is `unresolved` and names `cap:opaque-electron-use`.
 
-A finding has an `id` or `candidates`, never both and never neither.
+These rules start once the analyzer has decided that a receiver may be an Electron object. Many names, such as `close` and `send`, are not Electron's alone, so a receiver it can show is something else, like a socket, is not a use.
 
 **Order (F16).** A refused configuration comes before any inventory status. `cap:renderer-node-integration` reports what the runtime would do for a page with Node; it never makes `nodeIntegration: true` acceptable.
 
@@ -215,6 +229,7 @@ Configurations a class does not name are refused, including `contextIsolation` f
 | Field | Meaning |
 |---|---|
 | `id` | a `class-id` |
+| `creations` | the kinds of creation it covers, at least one (N3) |
 | `preferences` | a constraint for each `constrained` preference, other than the four that have a field of their own here |
 | `remote` | a constraint on the derived value `remote` |
 | `partition` | a constraint on the kind of the page's partition |
@@ -222,9 +237,13 @@ Configurations a class does not name are refused, including `contextIsolation` f
 | `worlds` | the script worlds a page has: `page`, `preload`, or `page+preload` for one they share |
 | `handlers` | a constraint for each of `navigation`, `permission` and `window_open` |
 | `app` | a constraint for each app-wide record |
-| `fixtures` | `positive` and `negative`: the test references that back the class. A class without both is not enforced, and nothing converts against it |
+| `fixtures` | `positive` and `negative`: the test references that back the class. A class without both is not enforced, and nothing converts against it. The positive ones cover every kind in `creations` |
 
 `all`, `node` and `page+preload` are used by no `C = 0` class. They are there so that family B needs no `I` bump to say what it is.
+
+**Kinds of creation (N3).** `browser-view`, `browser-window`, `utility-process`, `web-contents-view`, `webview` (a `<webview>`'s guest) and `window-open` (a window a page opened, by script or by a link). A creation's record has its kind, and matches only a class that lists it. A1 and A2 list the four that are neither a guest nor a process. No page of theirs can have a guest, because `webviewTag` is false.
+
+**No configuration can fall in two classes (N11).** The validator requires it: two classes must share no kind of creation, or differ in whether there is a preload, or have a constraint each that no value can meet both of.
 
 ### Constraints (F5)
 
@@ -234,10 +253,12 @@ A constraint is an object with a `kind`. A new kind needs a new `I`, so these ar
 |---|---|---|
 | `any` | | always, an unresolved value included; the runtime honours what the app set |
 | `equals` | `value` | it is exactly that boolean or string |
-| `none` | | it is false, null or an empty list: the thing is not used |
-| `one-of` | `values` | it is one of them |
+| `none` | | it is false, null or an empty list, and nothing else: the thing is not used |
+| `one-of` | `values` | it is one of them: booleans, strings or null, at least one |
 | `partition` | `allowed` | the partition's kind is one of them |
-| `subset` | `values` | every item the app uses is one of them |
+| `subset` | `values` | every item the app uses is one of them. An item that is not, beside an unresolved one, fails it |
+
+A boolean record takes `any`, `equals` or `none`, and a record of strings takes `any`, `none` or `subset`.
 
 **Partitions.** The kinds are `default`, `memory` and `persist`. A `partition` starting `persist:` is `persist`, another non-empty string is `memory`, and an empty or missing one is `default`. A `session` counts as the partition it came from (`session.fromPartition(…)`, `session.defaultSession`) and wins over `partition`; one from anywhere else is unresolved.
 
@@ -250,49 +271,66 @@ A constraint is an object with a `kind`. A new kind needs a new `I`, so these ar
 `preferences.json` lists all 53 `webPreferences` names in those releases, with their ranges, and gives each one of three classes:
 
 - **`constrained`:** a class says what it must be.
-- **`isolation`:** no class names it, and it could weaken isolation. Its effective value must be the one the configuration would have had without setting it.
-- **`inert`:** any value. It says only that the value cannot weaken isolation. Whether the runtime honours it is the inventory's business, in the `notes` of the API that takes it.
+- **`isolation`:** no class names it, and either its value could weaken isolation, or ignoring its value could (N9). Its effective value must be the one the configuration would have had without setting it.
+- **`inert`:** any value. It says only that neither the value, nor ignoring it, gives a page anything more to run, read or reach. Whether the runtime honours it is the inventory's business, in the `notes` of the API that takes it.
 
-Drydock resolves and records every `constrained` and `isolation` name, and every name whose default differs between versions. A name the defaults table lacks for the app's version is `unresolved`, and refused at runtime. That includes names Electron reads and does not document: `web_contents_preferences.cc` at v28.3.3 reads `commandLineSwitches`.
+`javascript`, `images`, `webgl`, `webaudio` and `enableWebSQL` are `isolation` for that second reason: an app that turns one off showed its page with less. `devTools: false` is `inert`, because it limits the user and not the page. A later `C` may move a name between the classes.
+
+Drydock resolves and records every `constrained` and `isolation` name, and every name whose default differs between versions. A name that the defaults table lists as `ignored` for the app's version has no effect, whatever its value (N6). Any other name the table lacks is `unresolved`, and refused at runtime. That includes names Electron reads and does not document: `web_contents_preferences.cc` at v28.3.3 reads `commandLineSwitches`.
 
 ### `remote` (F7, amendment 3)
 
-`remote` is a derived value, `available` or `unavailable`, and both classes require `unavailable`. The defaults table says, for each version, which preference turns the built-in module on. Where one does, `remote` is `available` when its effective value is true. Where the version has no such module, it is `unavailable`.
+`remote` is a derived value, `available` or `unavailable`, and both classes require `unavailable`. The defaults table says, for each version, which preference turns the built-in module on. Where one does, `remote` is `available` unless its effective value is exactly false, and unresolved when that value is (N7). Where the version has no such module, it is `unavailable`. Every class of `I = 1` must have `equals` `unavailable` here, and the validator refuses any other (N16). A family-B class that allows `remote` would need amendment 3 changed first.
 
 - `enableRemoteModule` is in Electron's documentation from 4.0.0, the first version the inventory covers, to 13.6.9, and its default was true until 10.0.0. So no version here has `remote` with no preference for it.
 - From 14.0.0, `remote` comes from the package `@electron/remote`. An app that requires it has the app-wide record `remote_package`, which every class refuses.
-- `enableRemoteModule` true, or unresolved, or `remote_package`, refuses in every mode, with no waiver and no recipe override. Nothing converts with `remote` removed.
+- `enableRemoteModule` true, or unresolved, or `remote_package`, refuses in every mode, with no waiver and no recipe override. On a version that ignores `enableRemoteModule`, it does nothing. That exception is pending Drydock's amendment 4, which the maintainer has not approved. Nothing converts with `remote` removed.
 
 ### App-wide records
 
-| Record | What it is | `C = 0` |
-|---|---|---|
-| `enable_sandbox` | `app.enableSandbox()` is called | `any`: it can only turn `sandbox` on |
-| `fuses` | the original's fuses | `any`: the runtime honours them as recorded |
-| `remote_package` | the app requires `@electron/remote` | `none` |
-| `scheme_privileges` | the privileges `registerSchemesAsPrivileged` gives any scheme | `subset` of nothing: the runtime enforces none yet |
-| `session_preloads` | `session.setPreloads` or `registerPreloadScript` is called | `none` |
-| `switches` | the names given to `app.commandLine.appendSwitch` | `subset` of nothing: a switch is refused until it is listed |
-| `web_contents_created` | the app has a `web-contents-created` hook | `any`: the hook runs first, and the result is matched |
-| `will_attach_webview` | the app has a `will-attach-webview` hook | `any`, likewise |
+A configuration has every one of these, and all three handler records. One that lacks any is refused, because a missing record would read as "not used" (N13).
+
+| Record | Type | What it is | `C = 0` |
+|---|---|---|---|
+| `enable_sandbox` | boolean | `app.enableSandbox()` is called | `any`: it can only turn `sandbox` on |
+| `fuses` | strings | the original's fuses | `any`: the runtime honours them as recorded |
+| `remote_package` | boolean | the app requires `@electron/remote` | `none` |
+| `scheme_privileges` | strings | for each scheme given to `registerSchemesAsPrivileged`, its whole list of privileges | `subset` of nothing: the runtime enforces none yet |
+| `session_preloads` | boolean | `session.setPreloads` or `registerPreloadScript` is called | `none` |
+| `switches` | strings | the names given to `app.commandLine.appendSwitch` | `subset` of nothing: a switch is refused until it is listed |
+| `web_contents_created` | boolean | the app has a `web-contents-created` hook | `any`: the hook runs first, and the result is matched |
+| `will_attach_webview` | boolean | the app has a `will-attach-webview` hook | `any`, likewise |
 
 A switch or privilege that cannot be resolved to a name is unresolved.
+
+**Each scheme's privileges are compared whole.** One item of `scheme_privileges` is one scheme's list:
+
+```abnf
+scheme-item = %s"built-in" / %s"none" / privilege *( "+" privilege )   ; sorted by code point, none twice
+privilege   = 1*ALPHA
+```
+
+So a class accepts `codeCache+secure+standard+supportFetchAPI` as one thing, and an app that asked for less is not taken for it. `none` is a scheme with no privileges. `built-in` is any scheme that Chromium or WebKit already handles, such as `https` or `file`, whatever its privileges, and no class may list it. The scheme's own name is dropped: the app chose it.
 
 ### Matching
 
 Matching is over **effective** values (F6): what Electron itself would have arrived at. `defaults-table.md` says how to compute them from the table alone. Both sides do it from the same pinned table, and `defaultslib.py` is the reference.
 
-A configuration falls in a class when its effective values meet every constraint of the class, its `app` section included; its preload is present or absent as the class says; and every `isolation` preference has the value it would have had unset. A `constrained` preference that the app's version does not have is met.
+A configuration falls in a class when its effective values meet every constraint of the class, its `app` section included; its preload is present or absent as the class says; every `isolation` preference has the value it would have had unset, and its kind is one the class covers. A `constrained` preference that the app's version does not have is met.
 
 **Sets and unknowns (F8).** A value may be a bounded set, such as a ternary between two literals, or unresolved. A set stands for one configuration for each member, and with several sets, for each combination. A record is:
 
 1. **`unsupported`** if any combination matches no enforced class whatever its unresolved values turn out to be, or if two combinations fall in different classes. This wins over the next.
-2. **`unresolved`** if a constraint or an `isolation` preference depends on an unresolved value, or if the creation has keys that are not known, from a spread or a computed object. A key written after the last such spread is known.
+2. **`unresolved`** if a constraint or an `isolation` preference depends on an unresolved value, or if the creation has keys that are not known, from a spread or a computed object. A key written after the last such spread is known. These rules cover the app-wide records as well: `if (flag) app.enableSandbox()` leaves `sandbox` unresolved, unless it is already true (N8).
 3. **`supported`** otherwise: every combination falls in the same enforced class.
 
 It is never `will-adapt`, because no adaptation may touch a configuration. Both `unsupported` and `unresolved` block every mode.
 
 `utilityProcess` creations have no page and no class in `C = 0`, so they are `unsupported`.
+
+**The hook rule.** A `<webview>`'s guest is a creation of its own, and it is matched after `will-attach-webview` has run: attributes, then the embedder's values, then the hook. Where every path through the hook either cancels or assigns a literal to a preference, that literal is the guest's value, whatever the element said. Different literals make a set. A path that does not assign it leaves the value from before the hook, and `delete` leaves it unset. If every path cancels, there is no guest. If the object goes somewhere the analyzer cannot follow, nothing about it is known.
+
+The rule settles only what the hook assigns. A hook that sets no `isolation` preference, as Paseo's sets none, still leaves the guest `unresolved` when the element's `webpreferences` cannot be read.
 
 ## Test references
 
@@ -309,7 +347,9 @@ lower-hex = DIGIT / %x61-66
 
 `path` is the test's file from its repository's root, and `slug` names the check in it. Each side resolves only its own ids, and checks the other's syntax. A test that runs in a lane outside CI carries the SHA-256 of its archived evidence.
 
-## The C++ runtime (amendment 3)
+## The C++ runtime (amendment 3; its check pending amendment 4)
+
+**Pending:** amendment 3 says the runtime refuses when this "differs". The check below, the same product and at least `min_version`, is Drydock's draft amendment 4, which the maintainer has not approved. Until then it is a proposal.
 
 A receipt's `requirements.node` has `cxx_runtime` for every addon that links a C++ runtime, whether or not it uses N-API. A pure-C addon has none.
 
@@ -318,7 +358,7 @@ The identifier is a Mavergreen product's name, because the product is the librar
 - **In the receipt**, `cxx_runtime` is `{"min_version": "<release>", "product": "libcxx22"}`, `embedding.json`'s object unchanged. `min_version` is the lowest release the addon may run on. An addon that links 10.9's own `/usr/lib/libc++.1.dylib` has `{"product": "system"}`.
 - **The runtime reports** `{"product": "libcxx22", "version": "<installed release>"}`.
 - **The runtime refuses at launch** unless the products are the same and its `version` is at least `min_version`. It does not ask for equal versions: that would need a reconversion for each libcxx22 release.
-- A release is `X.Y.Z-mavericks.N`, compared number by number.
+- A release is `X.Y.Z-mavericks.N`, exactly four numbers, compared number by number.
 
 `runtime.json` holds the runtime's own requirement, `22.1.8-mavericks.50`. It is the lowest release node24's libnode package takes (its session's findings, 2026-12-25), and moves with the node24 the runtime binds.
 
@@ -328,7 +368,8 @@ Each app's default partition is a store of its own, from the public `+[WKWebsite
 
 ## Open
 
-- What Electron's own modules are in a web worker, if a family-B class ever accepts `nodeIntegrationInWorker`.
+- Which of Electron's own modules work in a `worker`, if a family-B class ever accepts `nodeIntegrationInWorker`.
 - Which switches and scheme privileges the runtime can honour. Each one measured joins its `subset` in a later `C`.
 - `persist` partitions, once two identifiers in one bundle are measured.
 - A class for `utilityProcess`.
+- Classes for a `<webview>`'s embedder and its guest. The format holds them already: `test_defaults.py` has test-only ones, and `C = 0` has none.

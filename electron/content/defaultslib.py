@@ -5,7 +5,24 @@ import itertools
 
 import contentlib as c
 
-UNRESOLVED = type("Unresolved", (), {"__repr__": lambda self: "UNRESOLVED"})()
+
+class _Mark:
+    def __init__(self, name):
+        self.name = name
+
+    def __repr__(self):
+        return self.name
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+UNRESOLVED = _Mark("UNRESOLVED")
+# spec: defaults-table.md "Effective values" -- in a set of values, the branch that does not set the preference
+ABSENT = _Mark("ABSENT")
 
 
 class OneOf(tuple):
@@ -16,11 +33,54 @@ def one_of(*values):
     return OneOf(values)
 
 
+TYPES = {
+    "boolean": lambda v: isinstance(v, bool),
+    "list": lambda v: isinstance(v, list),
+    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "object": lambda v: isinstance(v, dict),
+    "string": lambda v: isinstance(v, str),
+}
+# spec: electron lib/browser/guest-window-manager and guest-view-manager at v4.0.0, v9.4.4, v19.1.9, v28.3.3 and v44.12.2
+#       -- a child is given the opener's value only where it is the stricter one; every list has the first three
+STRICT_TRUE = ("contextIsolation", "nativeWindowOpen", "sandbox")
+ALWAYS_INHERITED = {"contextIsolation", "nodeIntegration", "sandbox"}
+
+
+def typed(value, types):
+    return any(TYPES[t](value) for t in types)
+
+
+def same(a, b):
+    """Equal as JSON is: false is not 0."""
+    return a is b or (type(a) is type(b) and a == b)
+
+
 def version_row(table, version):
     for row in table["versions"]:
         if c.in_ranges(row["electron"], version):
             return row
     raise c.ContentError("the defaults table does not cover Electron %s" % version)
+
+
+def _explicit(row, given):
+    """GIVEN without what has no effect, and with UNRESOLVED for a value of the wrong type."""
+    prefs, ignored = {p["name"]: p for p in row["preferences"]}, {i["name"] for i in row["ignored"]}
+    unknown = sorted(set(given) - set(prefs) - ignored)
+    if unknown:
+        raise c.ContentError("Electron %s's defaults have no %s" % (row["electron"][0][0], ", ".join(unknown)))
+    out = {}
+    for n, v in given.items():
+        if n in ignored or v is ABSENT:
+            continue
+        if isinstance(v, OneOf):
+            raise c.ContentError("%s is a set: take each of its values in turn" % n)
+        if v is not UNRESOLVED and not typed(v, prefs[n]["types"]):
+            v = UNRESOLVED
+        # spec: electron web_contents_preferences.cc -- "preload script must have absolute path.", and it is not used
+        if n == "preload" and v is not UNRESOLVED and not v.startswith("/"):
+            continue
+        out[n] = v
+    return out
 
 
 def _holds(conditions, value_of):
@@ -30,26 +90,14 @@ def _holds(conditions, value_of):
         v = value_of(k["name"])
         if v is UNRESOLVED:
             unknown = True
-        elif not any(v is x or (type(v) is type(x) and v == x) for x in k["in"]):
+        elif not any(same(v, x) for x in k["in"]):
             return False
     return None if unknown else True
 
 
-def partition_kind(prefs):
-    if prefs["session"] is UNRESOLVED or (prefs["session"] is None and prefs["partition"] is UNRESOLVED):
-        return UNRESOLVED
-    p = prefs["session"]["partition"] if prefs["session"] is not None else prefs["partition"]
-    return "default" if not p else "persist" if p.startswith("persist:") else "memory"
-
-
-def effective(table, version, explicit, app=None):
-    """{name: value} for every preference of VERSION, with partition its kind and remote "available" or "unavailable"."""
-    row, app = version_row(table, version), app or {}
-    prefs = {p["name"]: p for p in row["preferences"]}
-    unknown = sorted(set(explicit) - set(prefs))
-    if unknown:
-        raise c.ContentError("Electron %s's defaults have no %s" % (version, ", ".join(unknown)))
-    out = {}
+def _values(row, explicit, app):
+    """{name: value} for every preference of the row, from what _explicit returned."""
+    prefs, out = {p["name"]: p for p in row["preferences"]}, {}
 
     def value_of(name):
         if name not in out:
@@ -64,93 +112,205 @@ def effective(table, version, explicit, app=None):
                         break
         return out[name]
 
+    def put(held, values):
+        for name, v in values.items():
+            if held or (held is None and not same(out[name], v)):
+                out[name] = v if held else UNRESOLVED
+
     for name in prefs:
         value_of(name)
     for step in row["after_defaults"]:
-        held = _holds(step["if"], value_of)
-        for name, v in step["set"].items():
-            if held or (held is None and out[name] != v):
-                out[name] = v if held else UNRESOLVED
+        put(_holds(step["if"], value_of), step["set"])
     for step in row["app"]:
-        if app.get(step["if"]):
-            out.update(step["set"])
+        called = app.get(step["if"], False)
+        put(None if called is UNRESOLVED else called, step["set"])
+    return out
+
+
+def partition_kind(prefs):
+    if prefs["session"] is UNRESOLVED or (prefs["session"] is None and prefs["partition"] is UNRESOLVED):
+        return UNRESOLVED
+    p = prefs["session"]["partition"] if prefs["session"] is not None else prefs["partition"]
+    return "default" if not p else "persist" if p.startswith("persist:") else "memory"
+
+
+def effective(table, version, explicit, app=None):
+    """{name: value} for every preference of VERSION, with partition its kind and remote "available" or "unavailable"."""
+    row = version_row(table, version)
+    out = _values(row, _explicit(row, explicit), app or {})
     remote = row["remote"]["preference"]
     on = out[remote] if remote else False
-    out["remote"] = UNRESOLVED if on is UNRESOLVED else "available" if on else "unavailable"
+    out["remote"] = UNRESOLVED if on is UNRESOLVED else "unavailable" if on is False else "available"
     out["partition"] = partition_kind(out)
     return out
 
 
-def window_open(table, version, opener, features, override, app=None):
-    """The effective preferences of a child: FEATURES from the page, OVERRIDE from the app's own handler."""
-    row, parent = version_row(table, version)["window_open"], effective(table, version, opener, app)
-    prefs = dict(opener, **features) if row["base"] == "opener" else dict(features)
-    for i in row["inherit"]:
+def _inherit(prefs, inherit, parent):
+    for i in inherit:
         if parent[i["name"]] is UNRESOLVED:
-            prefs[i["name"]] = UNRESOLVED
-        elif parent[i["name"]] == i["value"]:
+            if not same(prefs.get(i["name"]), i["value"]):
+                prefs[i["name"]] = UNRESOLVED
+        elif same(parent[i["name"]], i["value"]):
             prefs[i["name"]] = i["value"]
-    # spec: electron v28.3.3 electron_api_web_contents.cc -- the child's session is its browser context's, the opener's
-    for name in ("partition", "session"):
-        prefs.pop(name, None)
-        if name in opener:
-            prefs[name] = opener[name]
-    return effective(table, version, dict(prefs, **override), app)
 
 
-def _meets(k, value):
+def child(table, version, opener, features, overrides, how="window_open", opener_kind="browser-window", app=None):
+    """The preferences of a window a page opened, as a creation that sets them: FEATURES from the page, OVERRIDES
+    {hook: preferences} from the app. HOW is window_open or link_open."""
+    row = version_row(table, version)
+    w, opener = row[how], _explicit(row, opener)
+    parent = _values(row, opener, app or {})
+    strange = set(overrides) - {h["name"] for h in w["handlers"]}
+    if strange:
+        raise c.ContentError("Electron %s has no %s" % (version, sorted(strange)))
+    prefs = {}
+    if w["base"] == "opener":
+        prefs = dict(opener if opener_kind in ("browser-window", "window-open") else parent)
+    prefs.update((n, v) for n, v in features.items() if n in w["features"])
+    _inherit(prefs, w["inherit"], parent)
+    if w["session"] == "own" and prefs.get("session") is not None:
+        prefs["session"] = UNRESOLVED
+    for h in w["handlers"]:
+        if h["preferences"]:
+            prefs.update(overrides.get(h["name"], {}))
+    if w["session"] == "opener":
+        for name in ("partition", "session"):
+            prefs.pop(name, None)
+            if name in opener:
+                prefs[name] = opener[name]
+    return prefs
+
+
+def _hooked(before, paths, names):
+    """spec: grammar.md "Matching", the hook rule -- the value each preference has after will-attach-webview."""
+    out = dict(before)
+    for n in names:
+        values = []
+        for p in paths:
+            v = p.get(n, before.get(n, ABSENT))
+            for x in v if isinstance(v, OneOf) else (v,):
+                if not any(same(x, y) for y in values):
+                    values.append(x)
+        if any(v is UNRESOLVED for v in values):
+            out[n] = UNRESOLVED
+        elif len(values) > 1:
+            out[n] = OneOf(values)
+        elif values[0] is ABSENT:
+            out.pop(n, None)
+        else:
+            out[n] = values[0]
+    return out
+
+
+def guest(table, version, embedder, attributes, paths, app=None):
+    """(preferences, whether it may have unknown keys) for a <webview>'s guest, or None where every path cancels.
+    ATTRIBUTES is {attribute: its text}, with webpreferences as {name: value}. PATHS has, for each path through the
+    app's will-attach-webview hook, the preferences it assigns, or None where it cancels."""
+    row = version_row(table, version)
+    w, parent = row["webview"], _values(row, _explicit(row, embedder), app or {})
+    strange = set(attributes) - {a["name"] for a in w["attributes"]} - {"webpreferences"}
+    if strange:
+        raise c.ContentError("Electron %s's <webview> has no %s" % (version, sorted(strange)))
+    paths = [p for p in paths if p is not None]
+    if not paths:
+        return None
+    known, ignored = {p["name"] for p in row["preferences"]}, {i["name"] for i in row["ignored"]}
+    text, prefs, unknown = attributes.get("webpreferences", {}), {}, False
+    for a in w["attributes"]:
+        v = attributes.get(a["name"])
+        if v is UNRESOLVED:
+            prefs[a["preference"]] = UNRESOLVED
+        elif a["value"] == "text":
+            if v:
+                prefs[a["preference"]] = v
+        else:
+            prefs[a["preference"]] = {"flag": v is not None, "inverted-flag": v is None, "unless-false": v != "false"}[
+                a["value"]]
+    if text is UNRESOLVED:
+        prefs, unknown = {n: UNRESOLVED for n in known}, True
+    else:
+        if "preload" in text and attributes.get("preload"):
+            text = dict(text, preload=UNRESOLVED)
+        prefs.update((n, v) for n, v in text.items() if n not in ignored)
+    _inherit(prefs, w["inherit"], parent)
+    if any(p is UNRESOLVED for p in paths):
+        prefs, unknown = {n: UNRESOLVED for n in known}, True
+    else:
+        prefs = _hooked(prefs, paths, set().union(*paths))
+    if w["partition"] == "attribute":
+        # spec: these versions create the guest, with its attribute's partition, before the hook runs
+        prefs.pop("session", None)
+        prefs["partition"] = attributes.get("partition") or ABSENT
+    return prefs, unknown
+
+
+def meets(k, value):
+    """Whether a value meets a constraint: True, False, or None where an unresolved value decides it."""
     kind = k["kind"]
     if kind == "any":
         return True
     if value is UNRESOLVED:
         return None
     if kind == "none":
-        return not value
+        return value is None or value is False or same(value, [])
     if kind == "equals":
-        return type(value) is type(k["value"]) and value == k["value"]
+        return same(value, k["value"])
     if kind == "one-of":
-        return value in k["values"]
+        return any(same(value, v) for v in k["values"])
     if kind == "subset":
-        return set(value) <= set(k["values"])
+        if any(v is not UNRESOLVED and v not in k["values"] for v in value):
+            return False
+        return None if any(v is UNRESOLVED for v in value) else True
     return value in k["allowed"]
 
 
-def _against(cls, eff, plain, names, app, handlers):
+def _against(cls, eff, plain, names, creation, app):
     """(the names that do not match, the names that cannot be told) for one class and one configuration."""
-    checks = [(n, _meets(k, eff[n])) for n, k in cls["preferences"].items() if n in eff]
-    checks += [(n, _meets(k, app.get(n))) for n, k in cls["app"].items()]
-    checks += [(n, _meets(k, n in handlers)) for n, k in cls["handlers"].items()]
-    checks += [("partition", _meets(cls["partition"], eff["partition"])), ("remote", _meets(cls["remote"], eff["remote"]))]
+    checks = [("kind", creation["kind"] in cls["creations"])]
+    checks += [(n, meets(k, eff[n])) for n, k in cls["preferences"].items() if n in eff]
+    checks += [(n, meets(k, app[n])) for n, k in cls["app"].items()]
+    checks += [(n, meets(k, creation["handlers"][n])) for n, k in cls["handlers"].items()]
+    checks += [("partition", meets(cls["partition"], eff["partition"])), ("remote", meets(cls["remote"], eff["remote"]))]
     p = eff["preload"]
     checks.append(("preload", None if p is UNRESOLVED else (p is None) == (cls["preload"] is None)))
     for n in names:
-        checks.append((n, None if UNRESOLVED in (eff[n], plain[n]) else eff[n] == plain[n]))
+        unknown = any(x[n] is UNRESOLVED for x in (eff, plain))
+        checks.append((n, None if unknown else same(eff[n], plain[n])))
     return [n for n, ok in checks if ok is False], [n for n, ok in checks if ok is None]
 
 
-def classify(classes, preferences, table, version, creation, app):
+def _each(record):
+    """RECORD once for each combination of its sets of values."""
+    sets = [n for n in record if isinstance(record[n], OneOf)]
+    for combo in itertools.product(*(record[n] for n in sets)):
+        yield dict(record, **dict(zip(sets, combo)))
+
+
+def classify(classes, constraints, preferences, table, version, creation, app):
     """("supported", class id), ("unsupported", names) or ("unresolved", names). grammar.md "Matching" has the order."""
-    known = classes["classes"][0]
-    c.fields(creation, ["handlers", "preferences", "unknown_keys"], "a creation")
-    for given, allowed in ((app, known["app"]), (creation["handlers"], known["handlers"])):
-        if set(given) - set(allowed):
-            raise c.ContentError("no rule names %s" % sorted(set(given) - set(allowed)))
-    given = creation["preferences"]
-    here = {p["name"] for p in version_row(table, version)["preferences"]}
-    strange = sorted(set(given) - here)
+    c.check_disjoint(classes["classes"])
+    c.fields(creation, ["handlers", "kind", "preferences", "unknown_keys"], "a creation")
+    c.one_of(creation["kind"], c.CREATIONS, "a creation's kind")
+    for given, types, what in ((app, constraints["app"], "the app-wide records"),
+                               (creation["handlers"], constraints["handlers"], "the handlers")):
+        c.fields(given, types, what)
+        for n, v in given.items():
+            for x in v if isinstance(v, OneOf) else (v,):
+                c.check_record(n, types[n], x, (UNRESOLVED,))
+    row, given = version_row(table, version), creation["preferences"]
+    here = {p["name"] for p in row["preferences"]}
+    strange = set(given) - here - {i["name"] for i in row["ignored"]}
     given = {n: v for n, v in given.items() if n in here}
     isolation = [p["name"] for p in preferences["preferences"] if p["class"] == "isolation" and p["name"] in here]
-    app = dict({"fuses": [], "scheme_privileges": [], "switches": []}, **app)
-    sets = [n for n in given if isinstance(given[n], OneOf)]
+    varies = [n for n, v in list(given.items()) + list(app.items()) + list(creation["handlers"].items())
+              if isinstance(v, OneOf)]
     found, bad, unsure = set(), set(), set(strange)
-    for combo in itertools.product(*(given[n] for n in sets)):
-        one = dict(given, **dict(zip(sets, combo)))
-        eff = effective(table, version, one, app)
-        plain = effective(table, version, {n: v for n, v in one.items() if n not in isolation}, app)
-        left = []
-        misses = []
+    for one, records, handlers in itertools.product(_each(given), _each(app), _each(creation["handlers"])):
+        eff = effective(table, version, one, records)
+        plain = effective(table, version, {n: v for n, v in one.items() if n not in isolation}, records)
+        left, misses = [], []
         for x in classes["classes"]:
-            no, maybe = _against(x, eff, plain, isolation, app, creation["handlers"])
+            no, maybe = _against(x, eff, plain, isolation, dict(creation, handlers=handlers), records)
             if not (x["fixtures"]["negative"] and x["fixtures"]["positive"]):
                 no = no + ["fixtures"]
             if no:
@@ -164,17 +324,12 @@ def classify(classes, preferences, table, version, creation, app):
         else:
             unsure.update(n for _, maybe in left for n in maybe)
     if len(found) > 1:
-        bad.update(sets)
+        bad.update(varies)
     if bad:
         return "unsupported", sorted(bad)
     if unsure or creation["unknown_keys"]:
         return "unresolved", sorted(unsure)
     return "supported", found.pop()
-
-
-def _scalar(v, what):
-    if not (v is None or isinstance(v, (bool, int, str))):
-        raise c.ContentError("%s is not a boolean, an integer, a string or null" % what)
 
 
 def _acyclic(prefs):
@@ -193,21 +348,161 @@ def _acyclic(prefs):
         visit(name)
 
 
+class _Row:
+    """One version's row under validation."""
+
+    def __init__(self, row, source, preferences):
+        c.fields(row, ["after_defaults", "app", "electron", "ignored", "link_open", "preferences", "remote", "webview",
+                       "window_open"], "a version's row")
+        self.row, self.source, self.w = row, source, "Electron %s" % row["electron"][0][0]
+        for p in row["preferences"]:
+            c.fields(p, ["default", "name", "source", "types", "when"], "%s's %s" % (self.w, p.get("name")))
+        self.prefs = {p["name"]: p for p in row["preferences"]}
+        self.names(preferences)
+        for p in row["preferences"]:
+            self.preference(p)
+        _acyclic(self.prefs)
+        for s in row["after_defaults"]:
+            c.fields(s, ["if", "set", "source"], self.w + "'s after_defaults")
+            self.conditions(s["if"], self.w + "'s after_defaults")
+            self.sets(s["set"], self.w + "'s after_defaults")
+            source(s["source"], self.w + "'s after_defaults")
+        # spec: grammar.md "App-wide records" -- app.enableSandbox() is the only one that changes a preference
+        if [(s.get("if"), s.get("set")) for s in row["app"]] != [("enable_sandbox", {"sandbox": True})]:
+            raise c.ContentError("%s's app is not enable_sandbox turning sandbox on" % self.w)
+        for s in row["app"]:
+            c.fields(s, ["if", "set", "source"], self.w + "'s app")
+            source(s["source"], self.w + "'s app")
+        r = c.fields(row["remote"], ["preference", "source"], self.w + "'s remote")
+        source(r["source"], self.w + "'s remote")
+        if r["preference"] != ("enableRemoteModule" if "enableRemoteModule" in self.prefs else None):
+            raise c.ContentError("%s: remote names the wrong preference" % self.w)
+        for how in ("link_open", "window_open"):
+            self.opened(row[how], "%s's %s" % (self.w, how))
+        self.webview(row["webview"], self.w + "'s webview")
+
+    def names(self, preferences):
+        """Every documented name is a preference or ignored, and none comes or goes inside a range."""
+        c.check_set([p["name"] for p in self.row["preferences"]])
+        ignored = c.check_set([c.fields(i, ["name", "source"], self.w + "'s ignored")["name"] for i in self.row["ignored"]])
+        for i in self.row["ignored"]:
+            self.source(i["source"], "%s's ignored %s" % (self.w, i["name"]))
+        every = {p["name"] for p in preferences["preferences"]}
+        for lo, hi in self.row["electron"]:
+            want = {p["name"] for p in preferences["preferences"] if c.in_ranges(p["electron"], lo)}
+            if set(self.prefs) != want - set(ignored) or not set(ignored) <= every:
+                raise c.ContentError("%s's names are not preferences.json's" % self.w)
+            for p in preferences["preferences"]:
+                for edge in (e for r in p["electron"] for e in r if e is not None):
+                    if c.version_key(lo) < c.version_key(edge) and (
+                            hi is None or c.version_key(edge) < c.version_key(hi)):
+                        raise c.ContentError("%s: %s comes or goes at %s, inside its range" % (self.w, p["name"], edge))
+
+    def value(self, name, v, what, unset=False):
+        """V is one of NAME's types, or null where that means "not set"."""
+        p = self.prefs[name]
+        if v is None and unset and "boolean" not in p["types"]:
+            return
+        if not typed(v, p["types"]) or isinstance(v, (float, list, dict)):
+            raise c.ContentError("%s: %r is not a value of %s" % (what, v, name))
+
+    def preference(self, p):
+        what = "%s's %s" % (self.w, p["name"])
+        for t in c.check_set(p["types"]):
+            c.one_of(t, TYPES, what + "'s type")
+        if not p["types"]:
+            raise c.ContentError("%s has no type" % what)
+        self.value(p["name"], p["default"], what, True)
+        self.source(p["source"], what)
+        c.check_json_set(sorted((k.get("if") for k in p["when"]), key=c.canonical))
+        for k in p["when"]:
+            c.fields(k, ["default", "if", "source"], what)
+            self.conditions(k["if"], what)
+            self.value(p["name"], k["default"], what, True)
+            self.source(k["source"], what)
+
+    def conditions(self, ks, what):
+        if not ks:
+            raise c.ContentError("%s has no condition" % what)
+        c.check_set([c.fields(k, ["in", "name"], what)["name"] for k in ks])
+        for k in ks:
+            if k["name"] not in self.prefs or not c.check_json_set(k["in"]):
+                raise c.ContentError("%s: unknown condition %r" % (what, k))
+            for v in k["in"]:
+                self.value(k["name"], v, what, True)
+
+    def sets(self, s, what):
+        if not s:
+            raise c.ContentError("%s sets nothing" % what)
+        for n, v in s.items():
+            if n not in self.prefs:
+                raise c.ContentError("%s sets %s, which this version lacks" % (what, n))
+            self.value(n, v, what)
+
+    def cited(self, sources, what):
+        if not isinstance(sources, list) or not sources:
+            raise c.ContentError("%s has no source" % what)
+        for s in sources:
+            self.source(s, what)
+
+    def inherited(self, inherit, what):
+        c.check_set([c.fields(i, ["name", "value"], what)["name"] for i in inherit])
+        for i in inherit:
+            self.sets({i["name"]: i["value"]}, what)
+            if i["value"] is not (i["name"] in STRICT_TRUE):
+                raise c.ContentError("%s: a child inherits only the stricter value of %s" % (what, i["name"]))
+        if not ALWAYS_INHERITED <= {i["name"] for i in inherit}:
+            raise c.ContentError("%s does not inherit %s" % (what, sorted(ALWAYS_INHERITED)))
+
+    def opened(self, o, what):
+        c.fields(o, ["base", "features", "handlers", "inherit", "session", "sources"], what)
+        c.one_of(o["base"], ("features", "opener"), what)
+        c.one_of(o["session"], ("opener", "own"), what)
+        self.cited(o["sources"], what)
+        if not set(c.check_set(o["features"])) <= set(self.prefs):
+            raise c.ContentError("%s lets a page set a name this version lacks" % what)
+        for h in o["handlers"]:
+            c.one_of(c.fields(h, ["name", "preferences"], what)["name"], ("new-window", "setWindowOpenHandler"), what)
+            if not isinstance(h["preferences"], bool):
+                raise c.ContentError("%s: whether a hook sets preferences is a boolean" % what)
+        if not o["handlers"] or len({h["name"] for h in o["handlers"]}) != len(o["handlers"]):
+            raise c.ContentError("%s has no hook, or one twice" % what)
+        # spec: electron v28.3.3 web-contents.ts -new-window -- a link's window there inherits nothing at all
+        if o["inherit"] or what.endswith("window_open"):
+            self.inherited(o["inherit"], what)
+
+    def webview(self, o, what):
+        c.fields(o, ["attributes", "handlers", "inherit", "partition", "sources"], what)
+        self.cited(o["sources"], what)
+        c.one_of(o["partition"], ("attribute", "preferences"), what)
+        if o["handlers"] != ["will-attach-webview"]:
+            raise c.ContentError("%s's only hook is will-attach-webview" % what)
+        c.check_set([c.fields(a, ["name", "preference", "value"], what)["name"] for a in o["attributes"]])
+        for a in o["attributes"]:
+            c.one_of(a["value"], ("flag", "inverted-flag", "text", "unless-false"), what)
+            if a["preference"] not in self.prefs:
+                raise c.ContentError("%s: %s sets a name this version lacks" % (what, a["name"]))
+            if ("string" if a["value"] == "text" else "boolean") not in self.prefs[a["preference"]]["types"]:
+                raise c.ContentError("%s: %s is not of %s's type" % (what, a["name"], a["preference"]))
+        self.inherited(o["inherit"], what)
+
+
 def validate(table, preferences):
     c.fields(table, ["format", "sources", "stand_in", "versions"], "the defaults table")
-    if table["format"] != 1 or not isinstance(table["stand_in"], bool) or not table["versions"]:
+    if not same(table["format"], 1) or not isinstance(table["stand_in"], bool) or not table["versions"]:
         raise c.ContentError("not a defaults table of format 1")
     used = set()
 
     def source(s, what):
         c.fields(s, ["document", "text"], what + "'s source")
-        if s["document"] not in table["sources"] or not s["text"]:
+        if s["document"] not in table["sources"] or not isinstance(s["text"], str) or not s["text"]:
             raise c.ContentError("%s cites nothing in the table's sources: %r" % (what, s))
         used.add(s["document"])
 
     for n, s in table["sources"].items():
         c.fields(s, ["sha256", "url"], n)
         c._full(r"[0-9a-f]{64}", s["sha256"], "SHA-256")
+        c._full(r"https://\S+", s["url"], "https URL")
     everything = [r for row in table["versions"] for r in row["electron"]]
     ordered = [c.check_ranges(row["electron"]) for row in table["versions"]]
     if ordered != sorted(ordered, key=lambda r: c.version_key(r[0][0])):
@@ -217,68 +512,6 @@ def validate(table, preferences):
         if a[1] is None or c.version_key(a[1]) > c.version_key(b[0]):
             raise c.ContentError("two rows cover Electron %s" % b[0])
     for row in table["versions"]:
-        c.fields(row, ["after_defaults", "app", "electron", "preferences", "remote", "window_open"], "a version's row")
-        names = [p.get("name") for p in row["preferences"]]
-        w = "Electron %s" % row["electron"][0][0]
-        c.check_set(names)
-        for lo, hi in row["electron"]:
-            want = {p["name"] for p in preferences["preferences"] if c.in_ranges(p["electron"], lo)}
-            if want != set(names):
-                raise c.ContentError("%s: %s differ from preferences.json" % (w, sorted(want ^ set(names))))
-            for p in preferences["preferences"]:
-                for edge in (e for r in p["electron"] for e in r if e is not None):
-                    if c.version_key(lo) < c.version_key(edge) and (
-                            hi is None or c.version_key(edge) < c.version_key(hi)):
-                        raise c.ContentError("%s: %s comes or goes at %s, inside its range" % (w, p["name"], edge))
-
-        def conditions(ks, what):
-            if not ks:
-                raise c.ContentError("%s has no condition" % what)
-            for k in ks:
-                c.fields(k, ["in", "name"], what)
-                if k["name"] not in names or not k["in"]:
-                    raise c.ContentError("%s: unknown condition %r" % (what, k))
-                for v in k["in"]:
-                    _scalar(v, what)
-
-        def sets(s, what):
-            for n, v in s.items():
-                if n not in names:
-                    raise c.ContentError("%s sets %s, which this version lacks" % (what, n))
-                _scalar(v, what)
-        for p in row["preferences"]:
-            what = "%s's %s" % (w, p["name"])
-            c.fields(p, ["default", "name", "source", "when"], what)
-            _scalar(p["default"], what)
-            source(p["source"], what)
-            for k in p["when"]:
-                c.fields(k, ["default", "if", "source"], what)
-                conditions(k["if"], what)
-                _scalar(k["default"], what)
-                source(k["source"], what)
-        _acyclic({p["name"]: p for p in row["preferences"]})
-        for s in row["after_defaults"]:
-            c.fields(s, ["if", "set", "source"], w + "'s after_defaults")
-            conditions(s["if"], w + "'s after_defaults")
-            sets(s["set"], w + "'s after_defaults")
-            source(s["source"], w + "'s after_defaults")
-        for s in row["app"]:
-            c.fields(s, ["if", "set", "source"], w + "'s app")
-            c.one_of(s["if"], ("enable_sandbox",), w + "'s app")
-            sets(s["set"], w + "'s app")
-            source(s["source"], w + "'s app")
-        r = c.fields(row["remote"], ["preference", "source"], w + "'s remote")
-        source(r["source"], w + "'s remote")
-        if r["preference"] != ("enableRemoteModule" if "enableRemoteModule" in names else None):
-            raise c.ContentError("%s: remote names the wrong preference" % w)
-        o = c.fields(row["window_open"], ["base", "handler", "inherit", "session", "source"], w + "'s window_open")
-        c.one_of(o["base"], ("features", "opener"), w + "'s window_open")
-        c.one_of(o["handler"], ("new-window", "setWindowOpenHandler"), w + "'s window_open")
-        c.one_of(o["session"], ("opener",), w + "'s window_open")
-        source(o["source"], w + "'s window_open")
-        c.check_set([i.get("name") for i in o["inherit"]])
-        for i in o["inherit"]:
-            c.fields(i, ["name", "value"], w + "'s window_open")
-            sets({i["name"]: i["value"]}, w + "'s window_open")
+        _Row(row, source, preferences)
     if used != set(table["sources"]):
         raise c.ContentError("sources nothing cites: %s" % sorted(set(table["sources"]) - used))

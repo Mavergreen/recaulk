@@ -83,9 +83,11 @@ class Inventory(unittest.TestCase):
                   "cap:partition-persist", "cap:remote-package", "api:inAppPurchase", "api:Dock#setIcon",
                   "api:CommandLine#appendSwitch", "api:TouchBarButton#label", "api:process.versions@preload",
                   "event:WebviewTag#did-attach@renderer", "event:Debugger#message", "api:parentPort.postMessage",
-                  "api:MessagePortMain#postMessage@utility"):
+                  "api:MessagePortMain#postMessage@utility", "cap:opaque-electron-use", "cap:default-permission-grant",
+                  "api:process.versions@node", "api:process.versions@worker"):
             self.assertIn(i, self.ids)
-        for i in ("cap:sync-require", "api:process.chrome@main", "api:webviewTag", "api:process.parentPort@main"):
+        for i in ("cap:sync-require", "api:process.chrome@main", "api:webviewTag", "api:process.parentPort@main",
+                  "api:process.getCPUUsage@node"):
             self.assertNotIn(i, self.ids)
 
     def test_ranges_known_from_electrons_source(self):
@@ -152,13 +154,68 @@ class Aliases(unittest.TestCase):
 
     def test_candidates(self):
         inv = c.Inventory(c.load("inventory.json"), self.doc)
-        got = inv.candidates("did-fail-load", "44.12.2", ["main"])
+        got = inv.candidates("event", "did-fail-load", "44.12.2", ["main"])
         self.assertEqual(got, ["event:WebContents#did-fail-load"])
-        got = inv.candidates("message", "44.12.2", ["main"])
+        got = inv.candidates("event", "message", "44.12.2", ["main"])
         c.check_set(got)
         self.assertIn("event:Debugger#message", got)
         self.assertGreater(len(got), 1)
-        self.assertEqual(inv.candidates("mavericks-prepare-update", "44.12.2", ["main"]), [])
+        self.assertEqual(inv.candidates("event", "mavericks-prepare-update", "44.12.2", ["main"]), [])
+
+
+class Findings(unittest.TestCase):
+    """spec: grammar.md "Findings" (N1)"""
+
+    def setUp(self):
+        self.inv = c.Inventory(c.load("inventory.json"), c.load("aliases.json"))
+        self.ids = {e["id"] for e in c.load("inventory.json")["entries"]}
+
+    def find(self, contexts, **use):
+        got = self.inv.findings(use, "44.12.2", contexts)
+        for f in got:
+            self.assertEqual(("id" in f) + ("candidates" in f), 1)
+            for i in c.check_set(f.get("candidates", [f.get("id")])):
+                self.assertIn(i, self.ids)
+        return got
+
+    def test_known(self):
+        self.assertEqual(self.find(["main"], owner="app", member=".quit"), [{"id": "api:app.quit", "resolved": True}])
+        self.assertEqual(self.find(["preload", "renderer"], owner="ipcRenderer", member=".send"),
+                         [{"id": "api:ipcRenderer.send@" + x, "resolved": True} for x in ("preload", "renderer")])
+        self.assertEqual(self.find(["main"], owner="WebContentsView", member="#setBounds"),
+                         [{"id": "api:View#setBounds", "resolved": True}])
+        self.assertEqual(self.find(["main"], owner="WebContents", event="did-fail-load"),
+                         [{"id": "event:WebContents#did-fail-load", "resolved": True}])
+
+    def test_unknown_member(self):
+        for use in ({"owner": "app", "member": ".noSuchThing"}, {"owner": "app", "member": None}):
+            self.assertEqual(self.find(["main"], **use), [{"id": "api:app", "resolved": False}])
+        self.assertEqual(self.find(["main"], owner="ipcRenderer", member=".send"),
+                         [{"id": "api:ipcRenderer@preload", "resolved": False}])
+
+    def test_unknown_receiver(self):
+        f, = self.find(["main"], owner=None, member="setWindowOpenHandler")
+        self.assertEqual(f, {"candidates": ["api:WebContents#setWindowOpenHandler"], "member": "setWindowOpenHandler"})
+        f, = self.find(["main"], owner=None, member="loadURL")
+        self.assertIn("api:BrowserWindow#loadURL", f["candidates"])
+        self.assertIn("api:WebContents#loadURL", f["candidates"])
+        self.assertEqual(self.find(["main"], owner=None, member="noSuchMemberAnywhere"), [])
+        self.assertEqual(self.find([], owner=None, event="mavericks-prepare-update"), [])
+
+    def test_unknown_context(self):
+        f, = self.find([], owner="ipcRenderer", member=".send")
+        self.assertEqual(f, {"candidates": ["api:ipcRenderer.send@" + x for x in ("preload", "renderer", "service-worker")],
+                             "member": "send"})
+        f, = self.find([], owner=None, event="did-fail-load")
+        self.assertIn("event:WebContents#did-fail-load", f["candidates"])
+        self.assertIn("event:WebviewTag#did-fail-load@renderer", f["candidates"])
+        f, = self.find([], owner="ipcRenderer", member=None)
+        self.assertEqual(f, {"candidates": ["api:ipcRenderer@" + x for x in ("preload", "renderer", "service-worker")],
+                             "member": None})
+
+    def test_opaque(self):
+        for x in ([], ["main"]):
+            self.assertEqual(self.find(x, owner=None, member=None), [{"id": "cap:opaque-electron-use", "resolved": False}])
 
 
 class Classes(unittest.TestCase):
@@ -175,12 +232,30 @@ class Classes(unittest.TestCase):
         kinds = c.load("constraints.json")
         good = c.load("classes.json")
         c.validate_classes(good, kinds, c.load("preferences.json"))
+        wide = copy.deepcopy(good)
+        for x in wide["classes"]:
+            # spec: grammar.md "Constraints" -- one-of takes booleans, strings and null (N14)
+            x["preferences"]["sandbox"] = {"kind": "one-of", "values": [False, True]}
+        c.validate_classes(wide, kinds, c.load("preferences.json"))
         for f in (lambda d: d["classes"][0].update(extra=1),
                   lambda d: d["classes"][0]["preferences"].update(sandbox={"kind": "maybe"}),
                   lambda d: d["classes"][0]["preferences"].update(spellcheck={"kind": "any"}),
                   lambda d: d["classes"][0]["preferences"].pop("sandbox"),
                   lambda d: d["classes"][0]["app"].pop("switches"),
                   lambda d: d["classes"][0]["partition"].update(allowed=["memory", "default"]),
+                  # spec: grammar.md "remote" -- amendment 3 refuses it in every mode, so no class of I = 1 allows it (N16)
+                  lambda d: d["classes"][0].update(remote={"kind": "any"}),
+                  lambda d: d["classes"][0].update(remote={"kind": "equals", "value": "available"}),
+                  lambda d: d["classes"][0].update(creations=[]),
+                  lambda d: d["classes"][0].update(creations=["window-open", "browser-window"]),
+                  lambda d: d["classes"][0].update(creations=["tray"]),
+                  lambda d: d["classes"][0].pop("creations"),
+                  lambda d: d["classes"][0]["app"].update(switches={"kind": "equals", "value": True}),
+                  lambda d: d["classes"][0]["app"].update(remote_package={"kind": "subset", "values": []}),
+                  lambda d: d["classes"][0]["app"].update(scheme_privileges={"kind": "subset", "values": ["built-in"]}),
+                  lambda d: d["classes"][0]["app"].update(scheme_privileges={"kind": "subset", "values": ["b+a"]}),
+                  lambda d: d["classes"][0]["preferences"].update(sandbox={"kind": "one-of", "values": []}),
+                  lambda d: d["classes"][0]["preferences"].update(sandbox={"kind": "one-of", "values": [True, False]}),
                   lambda d: d["classes"].reverse()):
             d = copy.deepcopy(good)
             f(d)
@@ -198,7 +273,8 @@ class CxxRuntime(unittest.TestCase):
         own = {"product": "libcxx22", "version": "22.1.8-mavericks.50"}
         for bad, have in ((need, dict(own, version="22.1.8-mavericks.9")), (need, dict(own, product="libcxx23")),
                           (dict(need, extra=1), own), ({"product": "system"}, own), ({"product": "libcxx22"}, own),
-                          (dict(need, min_version="22.1.8"), own)):
+                          (dict(need, min_version="22.1.8"), own), (dict(need, min_version="22.1-mavericks.50"), own),
+                          (dict(need, min_version="22.1.8.1-mavericks.50"), own)):
             with self.assertRaises(c.ContentError, msg=repr((bad, have))):
                 c.check_cxx_runtime(bad, have)
 
@@ -234,6 +310,7 @@ class Spi(unittest.TestCase):
         with open(os.path.join(sdk, "SPI.md"), encoding="utf-8") as f:
             text = f.read()
         c.check_set([s["selector"] for s in d["selectors"]])
+        self.assertEqual((d["format"], d["absent"]), (1, "unknown"))
         lines = {}
         for l in read(os.path.join(sdk, "evidence", "SHA256SUMS")).decode().splitlines():
             sha, n = l.split()

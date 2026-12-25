@@ -166,6 +166,7 @@ def build(docs, sup):
             fail("no release says which process %s is in" % name)
         return (after[:1] or before[-1:])[0].owners[name]["contexts"]
 
+    part = {(n, a["context"]): set(a["members"]) for n, f in sup["contexts"].items() for a in f.get("add", []) if "members" in a}
     where = {}  # {owner: {context: set of releases}}
     extends = {}
     for r in rel:
@@ -175,6 +176,9 @@ def build(docs, sup):
                 where.setdefault(name, {}).setdefault(x, set()).add(r.version)
             for more in fix.get("add", []):
                 if c.in_ranges(more["electron"], r.version):
+                    lost = set(more.get("members", [])) - {m for s in rel if name in s.owners for _, m in s.owners[name]["members"]}
+                    if lost:
+                        fail("supplement.json gives %s members it lacks: %s" % (name, sorted(lost)))
                     where[name].setdefault(more["context"], set()).add(r.version)
             if o["extends"]:
                 extends[name] = o["extends"]
@@ -193,6 +197,9 @@ def build(docs, sup):
 
     def put(body, name, version_set_of, allowed=None):
         for x in allowed or ctx[name]:
+            member = c.parse_id(body).name
+            if member and (name, x) in part and member not in part[name, x]:
+                continue
             got = ranges(version_set_of(x), releases)
             if got:
                 ident = body + ("@" + x if len(ctx[name]) > 1 else "")

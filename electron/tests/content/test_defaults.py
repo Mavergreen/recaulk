@@ -1,6 +1,7 @@
 # platform: host-agnostic
 # spec: electron/content/defaults-table.md -- a configuration's effective values, and its class, from the table alone
 import copy
+import json
 import os
 import sys
 import unittest
@@ -10,10 +11,38 @@ sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "content")))
 import contentlib as c  # noqa: E402
 import defaultslib as d  # noqa: E402
 
-V9, V28, PASEO = "9.4.4", "28.3.3", "44.12.2"
+V9, V19, V28, PASEO = "9.4.4", "19.1.9", "28.3.3", "44.12.2"
+ALL = (V9, V19, V28, PASEO)
 PRELOAD = {"preload": "/app/preload.js"}
 # spec: grammar.md "Classes" -- every A1 key, set as A1 needs it, for a version whose defaults do not
 A1_SET = dict(PRELOAD, contextIsolation=True, sandbox=True, enableRemoteModule=False)
+NO_APP = {"enable_sandbox": False, "fuses": [], "remote_package": False, "scheme_privileges": [], "session_preloads": False,
+          "switches": [], "web_contents_created": False, "will_attach_webview": False}
+NO_HANDLERS = {"navigation": False, "permission": False, "window_open": False}
+# spec: getpaseo/paseo v0.22.4 -- the app's own window, scheme and will-attach-webview hook
+PASEO_SCHEME = "codeCache+secure+standard+supportFetchAPI"
+PASEO_HOOK = {"nodeIntegration": False, "nodeIntegrationInSubFrames": True, "nodeIntegrationInWorker": False,
+              "contextIsolation": True, "sandbox": True, "webSecurity": True, "webviewTag": False,
+              "allowRunningInsecureContent": False, "preload": "/app/keyboard-preload.js"}
+
+
+def fixture_classes(classes):
+    """spec: grammar.md "Classes" -- test-only classes for a webview's embedder and guest. C = 0 has neither; these show
+    that the format can hold them without a new I."""
+    a1 = classes["classes"][0]
+    out = copy.deepcopy(classes)
+    embedder, frames = copy.deepcopy(a1), copy.deepcopy(a1)
+    for x in (embedder, frames):
+        x["partition"] = {"kind": "any"}
+        x["app"]["scheme_privileges"] = {"kind": "subset", "values": [PASEO_SCHEME]}
+        x["fixtures"] = {"negative": ["recaulk:t#n"], "positive": ["recaulk:t#p"]}
+    embedder.update(id="A8-test-embedder", creations=["browser-window"])
+    embedder["preferences"]["webviewTag"] = {"kind": "equals", "value": True}
+    frames.update(id="A9-test-frames", creations=["browser-window", "webview"])
+    frames["preferences"]["nodeIntegrationInSubFrames"] = {"kind": "equals", "value": True}
+    frames["preload"]["frames"] = "all"
+    out["classes"] += [embedder, frames]
+    return out
 
 
 class Base(unittest.TestCase):
@@ -21,22 +50,25 @@ class Base(unittest.TestCase):
         self.table = c.load("defaults-table.json")
         self.prefs = c.load("preferences.json")
         self.classes = c.load("classes.json")
+        self.constraints = c.load("constraints.json")
         self.enforced = copy.deepcopy(self.classes)
         for x in self.enforced["classes"]:
             x["fixtures"] = {"negative": ["recaulk:t#n"], "positive": ["recaulk:t#p"]}
+        self.fixture = fixture_classes(self.enforced)
 
     def eff(self, version, prefs, **app):
         return d.effective(self.table, version, prefs, app)
 
-    def judge(self, version, prefs, classes=None, handlers=None, unknown_keys=False, **app):
-        return d.classify(classes or self.enforced, self.prefs, self.table, version,
-                          {"handlers": handlers or [], "preferences": prefs, "unknown_keys": unknown_keys}, app)
+    def judge(self, version, prefs, classes=None, handlers=None, unknown_keys=False, kind="browser-window", **app):
+        return d.classify(classes or self.enforced, self.constraints, self.prefs, self.table, version,
+                          {"handlers": dict(NO_HANDLERS, **(handlers or {})), "kind": kind, "preferences": prefs,
+                           "unknown_keys": unknown_keys}, dict(NO_APP, **app))
 
 
 class Effective(Base):
     def test_defaults_that_moved(self):
-        for v, sandbox, isolation, remote in ((V9, False, False, "available"), (V28, True, True, "unavailable"),
-                                              (PASEO, True, True, "unavailable")):
+        for v, sandbox, isolation, remote in ((V9, False, False, "available"), (V19, True, True, "unavailable"),
+                                              (V28, True, True, "unavailable"), (PASEO, True, True, "unavailable")):
             e = self.eff(v, {})
             self.assertEqual((e["sandbox"], e["contextIsolation"], e["remote"]), (sandbox, isolation, remote), v)
 
@@ -44,13 +76,22 @@ class Effective(Base):
         # spec: interfaces design seam 5 -- {preload} alone, where sandbox defaults true, comes out sandboxed
         self.assertIs(self.eff(PASEO, PRELOAD)["sandbox"], True)
 
+    def test_a_preload_turns_the_sandbox_off_in_19(self):
+        # spec: electron v19.1.9 shell/browser/web_contents_preferences.cc IsSandboxed (N10)
+        for p, want in (({}, True), (PRELOAD, False), ({"nodeIntegration": True}, False),
+                        ({"nodeIntegrationInWorker": True}, False), (dict(PRELOAD, sandbox=True), True),
+                        ({"preload": "relative.js"}, True), ({"preload": d.UNRESOLVED}, d.UNRESOLVED)):
+            self.assertIs(self.eff(V19, p)["sandbox"], want, p)
+        self.assertEqual(self.judge(V19, PRELOAD), ("unsupported", ["sandbox"]))
+        self.assertEqual(self.judge(V19, dict(PRELOAD, sandbox=True)), ("supported", "A1-sandboxed"))
+
     def test_conditional_defaults(self):
         # spec: electron v28.3.3 shell/browser/web_contents_preferences.cc IsSandboxed
         for k in ("nodeIntegration", "nodeIntegrationInWorker"):
             for v in (V28, PASEO):
                 self.assertIs(self.eff(v, {k: True})["sandbox"], False)
                 self.assertIs(self.eff(v, {k: True, "sandbox": True})["sandbox"], True)
-        for v in (V9, V28, PASEO):
+        for v in ALL:
             self.assertIs(self.eff(v, {"webSecurity": False})["allowRunningInsecureContent"], True)
             self.assertIs(self.eff(v, {"webSecurity": False, "allowRunningInsecureContent": False})[
                 "allowRunningInsecureContent"], False)
@@ -58,8 +99,14 @@ class Effective(Base):
     def test_after_defaults_and_app_wide(self):
         # spec: electron v9.4.4 web_contents_preferences.cc SetDefaults -- sandbox forces nativeWindowOpen
         self.assertIs(self.eff(V9, {"sandbox": True, "nativeWindowOpen": False})["nativeWindowOpen"], True)
-        for v in (V9, V28, PASEO):
+        for v in ALL:
             self.assertIs(self.eff(v, {"sandbox": False}, enable_sandbox=True)["sandbox"], True)
+
+    def test_an_unresolved_app_record_leaves_what_it_sets_unresolved(self):
+        # spec: grammar.md "Matching" (N8)
+        for v in ALL:
+            self.assertIs(self.eff(v, {"sandbox": False}, enable_sandbox=d.UNRESOLVED)["sandbox"], d.UNRESOLVED)
+            self.assertIs(self.eff(v, {"sandbox": True}, enable_sandbox=d.UNRESOLVED)["sandbox"], True)
 
     def test_partition(self):
         for p, want in (({}, "default"), ({"partition": ""}, "default"), ({"partition": "x"}, "memory"),
@@ -67,8 +114,14 @@ class Effective(Base):
                         ({"session": {"partition": "x"}, "partition": "persist:x"}, "memory")):
             self.assertEqual(self.eff(PASEO, p)["partition"], want)
 
+    def test_a_preload_that_is_not_absolute_is_none(self):
+        # spec: web_contents_preferences.cc at all four versions -- "preload script must have absolute path." (N16)
+        for v in ALL:
+            for p in ("", "preload.js", "./preload.js"):
+                self.assertIsNone(self.eff(v, {"preload": p})["preload"])
+
     def test_unknown_names_and_versions_refuse(self):
-        for v, p in ((V28, {"nativeWindowOpen": True}), (V9, {"noSuchPreference": 1})):
+        for v, p in ((V28, {"commandLineSwitches": ["x"]}), (V9, {"noSuchPreference": 1})):
             with self.assertRaises(c.ContentError):
                 self.eff(v, p)
         with self.assertRaises(c.ContentError):
@@ -78,37 +131,233 @@ class Effective(Base):
         self.assertEqual(self.eff(PASEO, {"nodeIntegration": d.UNRESOLVED})["sandbox"], d.UNRESOLVED)
         self.assertEqual(self.eff(PASEO, {"nodeIntegration": d.UNRESOLVED, "sandbox": True})["sandbox"], True)
 
+    def test_a_value_of_the_wrong_type_is_unresolved(self):
+        # spec: defaults-table.md "Effective values" (N7) -- Electron 9 falls back to the default and 28 converts
+        for v, n, bad in ((V9, "enableRemoteModule", None), (V9, "enableRemoteModule", 0), (PASEO, "sandbox", None),
+                          (PASEO, "sandbox", 1), (PASEO, "sandbox", "true"), (PASEO, "preload", None),
+                          (PASEO, "defaultFontSize", True), (PASEO, "additionalArguments", "--a")):
+            e = self.eff(v, {n: bad})
+            self.assertIs(e[n], d.UNRESOLVED, (v, n, bad))
+        self.assertIs(self.eff(V9, {"enableRemoteModule": None})["remote"], d.UNRESOLVED)
+        self.assertEqual(self.eff(PASEO, {"zoomFactor": 1.25})["zoomFactor"], 1.25)
+        self.assertEqual(self.eff(PASEO, {"offscreen": {"a": 1}})["offscreen"], {"a": 1})
+        self.assertIs(self.eff(PASEO, {"sandbox": d.ABSENT})["sandbox"], True)
+
+    def test_an_ignored_name_has_no_effect(self):
+        # spec: defaults-table.md "A version's row" (N6)
+        for v in (V19, V28, PASEO):
+            for x in (True, False, None, d.UNRESOLVED):
+                p = dict(PRELOAD, sandbox=True, enableRemoteModule=x, nativeWindowOpen=x)
+                self.assertEqual(self.judge(v, p), ("supported", "A1-sandboxed"), (v, x))
+        # spec: electron v44.12.2 docs/breaking-changes.md "Removed: WebSQL support"; its documentation still lists it
+        self.assertEqual(self.judge(PASEO, dict(PRELOAD, enableWebSQL=False))[0], "supported")
+        self.assertEqual(self.judge(V28, dict(PRELOAD, enableWebSQL=False)), ("unsupported", ["enableWebSQL"]))
+
 
 class Children(Base):
-    def child(self, v, opener, features=None, override=None, **app):
-        return d.window_open(self.table, v, opener, features or {}, override or {}, app)
+    def child(self, v, opener, features=None, overrides=None, **k):
+        got = d.child(self.table, v, opener, features or {}, overrides or {}, **k)
+        return self.eff(v, got)
 
     def test_security_preferences_are_inherited(self):
-        for v in (V9, V28, PASEO):
-            e = self.child(v, A1_SET if v == V9 else PRELOAD, {"contextIsolation": False, "nodeIntegration": True})
-            self.assertEqual((e["contextIsolation"], e["nodeIntegration"]), (True, False), v)
+        for v in ALL:
+            opener = A1_SET if v == V9 else dict(PRELOAD, sandbox=True)
+            e = self.child(v, opener, {"contextIsolation": False, "nodeIntegration": True})
+            self.assertEqual((e["contextIsolation"], e["nodeIntegration"], e["sandbox"]), (True, False, True), v)
 
     def test_a_modern_child_has_no_preload_and_an_old_one_does(self):
-        self.assertIsNone(self.child(PASEO, PRELOAD)["preload"])
+        for v in (V19, V28, PASEO):
+            self.assertIsNone(self.child(v, PRELOAD)["preload"])
         self.assertEqual(self.child(V9, A1_SET)["preload"], PRELOAD["preload"])
 
-    def test_node_in_worker_is_inherited_only_where_the_source_says(self):
-        # spec: electron lib/browser/guest-window-manager.ts -- v44.12.2 lists nodeIntegrationInWorker, v28.3.3 does not
-        f = {"nodeIntegrationInWorker": True}
-        self.assertIs(self.child(V28, PRELOAD, f)["nodeIntegrationInWorker"], True)
-        self.assertIs(self.child(PASEO, PRELOAD, f)["nodeIntegrationInWorker"], False)
+    def test_a_page_sets_only_the_names_electron_takes(self):
+        # spec: electron lib/browser/parse-features-string.ts allowedWebPreferences at v19.1.9, v28.3.3 and v44.12.2:
+        #       zoomFactor, nodeIntegration, javascript, contextIsolation, webviewTag; v9.4.4 guest-window-manager.js
+        #       webPreferences has enableRemoteModule too (N4)
+        five = ["contextIsolation", "javascript", "nodeIntegration", "webviewTag", "zoomFactor"]
+        for v in ALL:
+            row = d.version_row(self.table, v)
+            self.assertEqual(row["window_open"]["features"], sorted(five + (["enableRemoteModule"] if v == V9 else [])))
+            self.assertEqual(row["link_open"]["features"], [])
+            f = {"preload": "/evil.js", "webSecurity": False, "nodeIntegrationInWorker": True, "sandbox": False}
+            opener = dict(contextIsolation=True, sandbox=True)
+            e = self.child(v, opener, f)
+            self.assertEqual((e["preload"], e["webSecurity"], e["nodeIntegrationInWorker"], e["sandbox"]),
+                             (None, True, False, True), v)
+        # spec: a feature a page may set, and the opener does not force
+        self.assertIs(self.child(V28, {"nodeIntegration": True}, {"nodeIntegration": True})["nodeIntegration"], True)
 
-    def test_the_handler_overrides_and_the_session_is_the_openers(self):
-        self.assertIs(self.child(PASEO, PRELOAD, None, {"sandbox": False})["sandbox"], False)
-        self.assertEqual(self.child(PASEO, {"partition": "x"})["partition"], "memory")
+    def test_node_in_worker_is_inherited_only_where_the_source_says(self):
+        # spec: electron lib/browser/guest-window-manager.ts securityWebPreferences -- v44.12.2 lists it, v28.3.3 does not
+        def inherits(v):
+            return "nodeIntegrationInWorker" in [i["name"] for i in d.version_row(self.table, v)["window_open"]["inherit"]]
+        self.assertEqual([inherits(v) for v in ALL], [False, False, False, True])
+
+    def test_handlers_in_electrons_order(self):
+        # spec: electron v19.1.9 guest-window-manager.ts openGuestWindow -- the handler, then new-window (N5)
+        def names(v, how="window_open"):
+            return [h["name"] for h in d.version_row(self.table, v)[how]["handlers"]]
+        self.assertEqual([names(v) for v in ALL], [["new-window"], ["setWindowOpenHandler", "new-window"],
+                                                   ["setWindowOpenHandler"], ["setWindowOpenHandler"]])
+        o = {"setWindowOpenHandler": {"sandbox": False}}
+        self.assertIs(self.child(PASEO, PRELOAD, None, o)["sandbox"], False)
+        # spec: v19.1.9 guest-window-manager.ts makeBrowserWindowOptions -- "only used by the |new-window| event"
+        late = {"new-window": {"nodeIntegration": True}}
+        self.assertIs(self.child(V19, {}, None, late)["nodeIntegration"], False)
+        self.assertIs(self.child(V19, {}, None, late, how="link_open")["nodeIntegration"], True)
+        with self.assertRaises(c.ContentError):
+            self.child(PASEO, {}, None, late)
+
+    def test_the_session_is_the_openers(self):
+        # spec: electron_api_web_contents.cc WebContentsCreatedWithFullParams -- the child exists, in its opener's browser
+        #       context, before the handler's preferences reach it (N15)
+        o = {"setWindowOpenHandler": {"partition": "persist:x", "session": {"partition": "persist:y"}}}
+        for v in (V19, V28, PASEO):
+            self.assertEqual(self.child(v, {"partition": "x"}, None, o)["partition"], "memory")
+            self.assertEqual(self.child(v, {}, None, o)["partition"], "default")
+        # spec: v28.3.3 web-contents.ts -new-window -- a link's window is a new BrowserWindow, and v44.12.2
+        #       OpenURLInNewWebContents creates it in the opener's
+        o = {"setWindowOpenHandler": {"partition": "persist:x"}}
+        self.assertEqual(self.child(V28, {"partition": "x"}, None, o, how="link_open")["partition"], "persist")
+        self.assertEqual(self.child(PASEO, {"partition": "x"}, None, o, how="link_open")["partition"], "memory")
+        self.assertIs(self.child(V9, {"session": {"partition": "x"}}, how="link_open")["partition"], d.UNRESOLVED)
+
+    def test_a_link_from_28_inherits_nothing(self):
+        # spec: electron v28.3.3 web-contents.ts -new-window -- openGuestWindow without makeWebPreferences
+        opener = {"javascript": False}
+        self.assertIs(self.child(V28, opener, how="link_open")["javascript"], True)
+        for v in (V9, V19, PASEO):
+            self.assertIs(self.child(v, opener, how="link_open")["javascript"], False)
+
+    def test_a_guest_opener_in_9_gives_its_effective_values(self):
+        # spec: electron v9.4.4 guest-window-manager.js mergeBrowserWindowOptions -- "Or only inherit webPreferences if it
+        #       is a webview."
+        opener = {"sandbox": True, "webSecurity": False}
+        plain = d.child(self.table, V9, opener, {}, {})
+        guest = d.child(self.table, V9, opener, {}, {}, opener_kind="webview")
+        self.assertNotIn("allowRunningInsecureContent", plain)
+        self.assertIs(guest["allowRunningInsecureContent"], True)
+
+
+class Guests(Base):
+    """spec: electron lib/browser/guest-view-manager at v9.4.4 (.js), v19.1.9, v28.3.3 and v44.12.2 (.ts) (N2)"""
+
+    def guest(self, v, embedder, attributes=None, paths=None, **app):
+        return d.guest(self.table, v, embedder, attributes or {}, [{}] if paths is None else paths, app)
+
+    def test_drydocks_input(self):
+        prefs, unknown = self.guest(V9, {"contextIsolation": True, "sandbox": True, "enableRemoteModule": False})
+        e = self.eff(V9, prefs)
+        self.assertEqual((e["contextIsolation"], e["sandbox"], e["remote"], unknown), (True, True, "unavailable", False))
+
+    def test_remote_is_on_unless_the_attribute_says_false(self):
+        # spec: electron v9.4.4 web-view-attributes.ts EnableRemoteModuleAttribute -- getAttribute(name) !== 'false'
+        for a, want in (({}, "available"), ({"enableremotemodule": "false"}, "unavailable"),
+                        ({"enableremotemodule": ""}, "available")):
+            self.assertEqual(self.eff(V9, self.guest(V9, {}, a)[0])["remote"], want)
+
+    def test_attributes(self):
+        for v in ALL:
+            e = self.eff(v, self.guest(v, {"nodeIntegration": True}, {"nodeintegration": "false", "disablewebsecurity": "",
+                                                                      "partition": "persist:x", "blinkfeatures": ""})[0])
+            # spec: web-view-attributes.ts BooleanAttribute -- hasAttribute, whatever the text
+            self.assertEqual((e["nodeIntegration"], e["webSecurity"], e["partition"], e["enableBlinkFeatures"]),
+                             (True, False, "persist", None), v)
+        with self.assertRaises(c.ContentError):
+            self.guest(PASEO, {}, {"enableremotemodule": "false"})
+
+    def test_the_embedder_wins_over_the_page_and_the_hook_over_both(self):
+        a = {"webpreferences": {"contextIsolation": False, "sandbox": False}, "nodeintegration": ""}
+        for v in ALL:
+            embedder = {"contextIsolation": True, "sandbox": True, "nodeIntegration": False}
+            e = self.eff(v, self.guest(v, embedder, a)[0])
+            self.assertEqual((e["contextIsolation"], e["sandbox"], e["nodeIntegration"]), (True, True, False), v)
+            e = self.eff(v, self.guest(v, embedder, a, [{"sandbox": False}])[0])
+            self.assertIs(e["sandbox"], False, v)
+
+    def test_the_hook_rule(self):
+        # spec: grammar.md "Matching" -- a literal on every path is the guest's value; a path that cancels makes no guest
+        embedder = {"webviewTag": True}
+        a = {"nodeintegrationinsubframes": d.UNRESOLVED}
+        def value(paths):
+            return self.guest(PASEO, embedder, a, paths)[0].get("nodeIntegrationInSubFrames")
+        self.assertIs(value([None, {"nodeIntegrationInSubFrames": True}]), True)
+        self.assertEqual(value([{"nodeIntegrationInSubFrames": True}, {"nodeIntegrationInSubFrames": False}]),
+                         d.one_of(True, False))
+        b = {"plugins": ""}
+        got = self.guest(PASEO, embedder, b, [{"plugins": False}, {}])[0]["plugins"]
+        self.assertEqual(got, d.one_of(False, True))
+        self.assertIs(self.guest(PASEO, embedder, b, [{"plugins": d.ABSENT}])[0].get("plugins", d.ABSENT), d.ABSENT)
+        self.assertIsNone(self.guest(PASEO, embedder, a, [None, None]))
+        self.assertIs(self.guest(PASEO, embedder, {}, [d.UNRESOLVED])[1], True)
+
+    def test_the_hook_cannot_move_an_old_guests_partition(self):
+        # spec: guest-view-manager at v9.4.4 and v19.1.9 creates the guest, with params.partition, before the hook
+        for v, want in ((V9, "memory"), (V19, "memory"), (V28, "persist"), (PASEO, "persist")):
+            p = self.guest(v, {}, {"partition": "x"}, [{"partition": "persist:y"}])[0]
+            self.assertEqual(self.eff(v, p)["partition"], want, v)
+
+
+class WebviewClasses(Base):
+    """spec: electron-webview-design-draft.md section 4 -- not approved, so its classes are only here"""
+    MAIN = dict(PRELOAD, additionalArguments=["--a"], contextIsolation=True, nodeIntegration=False, webviewTag=True)
+
+    def test_the_format_holds_them(self):
+        c.validate_classes(self.fixture, self.constraints, self.prefs)
+
+    def test_paseos_window(self):
+        k = dict(classes=self.fixture, scheme_privileges=[PASEO_SCHEME], will_attach_webview=True)
+        self.assertEqual(self.judge(PASEO, self.MAIN, **k), ("supported", "A8-test-embedder"))
+        self.assertEqual(self.judge(PASEO, self.MAIN, kind="webview", **k), ("unsupported", ["kind"]))
+        self.assertEqual(self.judge(PASEO, self.MAIN, scheme_privileges=[PASEO_SCHEME])[0], "unsupported")
+
+    def test_a_schemes_privileges_are_compared_whole(self):
+        for item in ("standard", "codeCache+standard+supportFetchAPI", "none", "built-in"):
+            self.assertEqual(self.judge(PASEO, self.MAIN, self.fixture, scheme_privileges=[item]),
+                             ("unsupported", ["scheme_privileges"]))
+        for item in ("standard+secure", "secure+secure", "", "secure+", "none+secure"):
+            with self.assertRaises(c.ContentError):
+                self.judge(PASEO, self.MAIN, self.fixture, scheme_privileges=[item])
+
+    def guest(self, attributes, hook=PASEO_HOOK):
+        prefs, unknown = d.guest(self.table, PASEO, self.MAIN, attributes, [None, hook], {})
+        return self.judge(PASEO, prefs, self.fixture, unknown_keys=unknown, kind="webview")
+
+    def test_paseos_guest(self):
+        self.assertEqual(self.guest({"partition": d.UNRESOLVED}), ("supported", "A9-test-frames"))
+        self.assertEqual(self.guest({"partition": d.UNRESOLVED}, dict(PASEO_HOOK, sandbox=False))[0], "unsupported")
+
+    def test_the_hook_alone_does_not_settle_paseos_guest(self):
+        # spec: the hook sets no isolation preference, so an unread webpreferences attribute still blocks
+        got = self.guest({"webpreferences": d.UNRESOLVED})
+        self.assertEqual(got[0], "unresolved")
+        self.assertIn("enableBlinkFeatures", got[1])
+        self.assertNotIn("sandbox", got[1])
+
+    def test_each_guest_falls_in_one_class(self):
+        both = dict(PASEO_HOOK, nodeIntegrationInSubFrames=d.one_of(True, False))
+        both["preload"] = "/p.js"
+        k = copy.deepcopy(self.fixture)
+        k["classes"][0]["creations"] = sorted(k["classes"][0]["creations"] + ["webview"])
+        self.assertEqual(self.judge(PASEO, both, k, kind="webview"), ("unsupported", ["nodeIntegrationInSubFrames"]))
 
 
 class Matching(Base):
     def test_supported(self):
+        on = dict(navigation=True, permission=True, window_open=True)
         for v, p, want in ((PASEO, PRELOAD, "A1-sandboxed"), (PASEO, {}, "A2-no-preload"), (V9, A1_SET, "A1-sandboxed"),
                            (PASEO, dict(PRELOAD, partition="x", spellcheck=False, additionalArguments=["--a"]),
                             "A1-sandboxed")):
-            self.assertEqual(self.judge(v, p, handlers=["navigation", "permission", "window_open"]), ("supported", want))
+            self.assertEqual(self.judge(v, p, handlers=on), ("supported", want))
+
+    def test_the_creations_kind_must_be_the_classes(self):
+        # spec: grammar.md "A class record" (N3)
+        self.assertEqual(self.judge(PASEO, {}, kind="utility-process"), ("unsupported", ["kind"]))
+        self.assertEqual(self.judge(PASEO, {}, kind="webview"), ("unsupported", ["kind"]))
+        for k in ("browser-view", "browser-window", "web-contents-view", "window-open"):
+            self.assertEqual(self.judge(PASEO, {}, kind=k), ("supported", "A2-no-preload"))
+        with self.assertRaises(c.ContentError):
+            self.judge(PASEO, {}, kind="tray")
 
     def test_unenforced_classes_convert_nothing(self):
         self.assertEqual(self.judge(PASEO, PRELOAD, self.classes)[0], "unsupported")
@@ -118,13 +367,15 @@ class Matching(Base):
         self.assertEqual(self.judge(V9, {})[0], "unsupported")
         self.assertIn("remote", self.judge(V9, dict(A1_SET, enableRemoteModule=True))[1])
         self.assertNotIn("remote", self.judge(V9, {"enableRemoteModule": False})[1])
-        self.assertEqual(self.judge(V9, dict(A1_SET, enableRemoteModule=d.UNRESOLVED))[0], "unresolved")
+        for x in (d.UNRESOLVED, None, 0):
+            self.assertEqual(self.judge(V9, dict(A1_SET, enableRemoteModule=x)), ("unresolved", ["remote"]))
         self.assertIn("remote_package", self.judge(PASEO, PRELOAD, remote_package=True)[1])
 
     def test_unsupported(self):
         for p in ({"sandbox": False}, {"nodeIntegration": True}, {"contextIsolation": False}, {"webviewTag": True},
                   {"webSecurity": False}, {"partition": "persist:x"}, {"experimentalFeatures": True},
-                  {"enableBlinkFeatures": "X"}, {"plugins": True}):
+                  {"enableBlinkFeatures": "X"}, {"plugins": True}, {"javascript": False}, {"images": False},
+                  {"webgl": False}):
             self.assertEqual(self.judge(PASEO, dict(PRELOAD, **p))[0], "unsupported", p)
 
     def test_a_name_the_table_lacks_is_unresolved(self):
@@ -134,18 +385,45 @@ class Matching(Base):
 
     def test_app_rules(self):
         for app in ({"session_preloads": True}, {"switches": ["disable-web-security"]},
-                    {"scheme_privileges": ["bypassCSP"]}):
+                    {"scheme_privileges": ["bypassCSP"]}, {"switches": ["a", d.UNRESOLVED]}):
             self.assertEqual(self.judge(PASEO, PRELOAD, **app)[0], "unsupported", app)
+        for app in ({"session_preloads": d.UNRESOLVED}, {"switches": d.UNRESOLVED}, {"switches": [d.UNRESOLVED]}):
+            self.assertEqual(self.judge(PASEO, PRELOAD, **app)[0], "unresolved", app)
         self.assertEqual(self.judge(PASEO, PRELOAD, enable_sandbox=True, fuses=["RunAsNode"])[0], "supported")
-        with self.assertRaises(c.ContentError):
-            self.judge(PASEO, PRELOAD, no_such_record=True)
+
+    def test_a_missing_or_misshapen_record_refuses(self):
+        # spec: grammar.md "App-wide records" (N13)
+        def run(app, handlers):
+            d.classify(self.enforced, self.constraints, self.prefs, self.table, PASEO,
+                       {"handlers": handlers, "kind": "browser-window", "preferences": {}, "unknown_keys": False}, app)
+        run(NO_APP, NO_HANDLERS)
+        for n in NO_APP:
+            with self.assertRaises(c.ContentError, msg=n):
+                run({k: v for k, v in NO_APP.items() if k != n}, NO_HANDLERS)
+        for n in NO_HANDLERS:
+            with self.assertRaises(c.ContentError, msg=n):
+                run(NO_APP, {k: v for k, v in NO_HANDLERS.items() if k != n})
+        for bad in ({"no_such_record": True}, {"switches": "x"}, {"switches": ["b", "a"]}, {"remote_package": []},
+                    {"enable_sandbox": None}, {"fuses": [1]}):
+            with self.assertRaises(c.ContentError, msg=repr(bad)):
+                run(dict(NO_APP, **bad), NO_HANDLERS)
+
+    def test_enable_sandbox_that_may_not_be_called(self):
+        # spec: Drydock's review of fb33efa, N8
+        p = dict(PRELOAD, contextIsolation=True, enableRemoteModule=False)
+        self.assertEqual(self.judge(V9, p, enable_sandbox=d.UNRESOLVED), ("unresolved", ["sandbox"]))
+        self.assertEqual(self.judge(V9, p, enable_sandbox=False), ("unsupported", ["sandbox"]))
+        self.assertEqual(self.judge(V9, p, enable_sandbox=True), ("supported", "A1-sandboxed"))
+        for v in (V28, PASEO):
+            self.assertEqual(self.judge(v, dict(PRELOAD, sandbox=False), enable_sandbox=d.one_of(True, False)),
+                             ("unsupported", ["sandbox"]))
 
     def test_sets_and_precedence(self):
         both = d.one_of(True, False)
         self.assertEqual(self.judge(PASEO, dict(PRELOAD, spellcheck=both)), ("supported", "A1-sandboxed"))
         self.assertEqual(self.judge(PASEO, dict(PRELOAD, sandbox=both))[0], "unsupported")
         # spec: grammar.md "Matching" -- a set that falls in two classes falls in none
-        self.assertEqual(self.judge(PASEO, {"preload": d.one_of("/p.js", None)})[0], "unsupported")
+        self.assertEqual(self.judge(PASEO, {"preload": d.one_of("/p.js", d.ABSENT)}), ("unsupported", ["preload"]))
         self.assertEqual(self.judge(PASEO, dict(PRELOAD, session=d.UNRESOLVED))[0], "unresolved")
         self.assertEqual(self.judge(PASEO, dict(PRELOAD, session=d.UNRESOLVED, webviewTag=True))[0], "unsupported")
         self.assertEqual(self.judge(PASEO, PRELOAD, unknown_keys=True)[0], "unresolved")
@@ -154,34 +432,92 @@ class Matching(Base):
     def test_native_window_open_is_moot_when_sandboxed(self):
         self.assertEqual(self.judge(V9, dict(A1_SET, nativeWindowOpen=False)), ("supported", "A1-sandboxed"))
 
+    def test_none_is_three_values(self):
+        for v in (False, None, []):
+            self.assertIs(d.meets({"kind": "none"}, v), True)
+        for v in (0, "", {}, True, [1]):
+            self.assertIs(d.meets({"kind": "none"}, v), False, repr(v))
+
+    def test_one_of(self):
+        k = {"kind": "one-of", "values": ["a", False, None]}
+        for v, want in (("a", True), (False, True), (None, True), (0, False), (True, False), (d.UNRESOLVED, None)):
+            self.assertIs(d.meets(k, v), want, repr(v))
+
+    def test_overlapping_classes_refuse(self):
+        # spec: Drydock's review of fb33efa, N11
+        k = copy.deepcopy(self.enforced)
+        k["classes"].append(copy.deepcopy(k["classes"][0]))
+        k["classes"][-1]["id"] = "A3-overlap"
+        k["classes"][-1]["preferences"]["webviewTag"] = {"kind": "any"}
+        with self.assertRaises(c.ContentError):
+            c.validate_classes(k, self.constraints, self.prefs)
+        with self.assertRaises(c.ContentError):
+            self.judge(PASEO, PRELOAD, k)
+
 
 class Validator(Base):
     def test_accepts_the_stand_in(self):
         d.validate(self.table, self.prefs)
         self.assertIs(self.table["stand_in"], True)
+        self.assertEqual([r["electron"][0][0] for r in self.table["versions"]], list(ALL))
 
     def test_refuses(self):
-        def pref(t, name):
-            return [p for p in t["versions"][-1]["preferences"] if p["name"] == name][0]
-        for f in (lambda t: t.update(extra=1), lambda t: t.update(format=2),
-                  lambda t: t["versions"].reverse(),
-                  lambda t: t["versions"][0].update(electron=[["4.0.0", None]]),
-                  lambda t: t["versions"][-1]["preferences"].reverse(),
-                  lambda t: t["versions"][-1]["preferences"].pop(),
-                  lambda t: pref(t, "sandbox")["source"].update(document="nowhere"),
-                  lambda t: pref(t, "sandbox")["source"].update(text=""),
-                  lambda t: pref(t, "sandbox")["when"][0]["if"][0].update(name="noSuch"),
-                  lambda t: pref(t, "nodeIntegration")["when"].append(
-                      {"default": True, "if": [{"in": [True], "name": "sandbox"}], "source": pref(t, "sandbox")["source"]}),
-                  lambda t: pref(t, "zoomFactor").update(default=1.5),
-                  lambda t: t["versions"][-1]["window_open"].update(base="page"),
-                  lambda t: t["versions"][-1]["window_open"]["inherit"].reverse(),
-                  lambda t: t["versions"][0]["after_defaults"][0].update(set={"noSuch": True}),
-                  lambda t: t["versions"][-1]["remote"].update(preference="enableRemoteModule"),
-                  lambda t: t["sources"].update(unused={"sha256": "0" * 64, "url": "https://example.invalid/"})):
+        def pref(t, name, row=-1):
+            return [p for p in t["versions"][row]["preferences"] if p["name"] == name][0]
+
+        def last(t):
+            return t["versions"][-1]
+        src = pref(self.table, "sandbox")["source"]
+        cases = [
+            lambda t: t.update(extra=1), lambda t: t.update(format=2), lambda t: t.update(format=True),
+            lambda t: t["versions"].reverse(),
+            lambda t: t["versions"][0].update(electron=[["4.0.0", None]]),
+            lambda t: last(t)["preferences"].reverse(), lambda t: last(t)["preferences"].pop(),
+            lambda t: pref(t, "sandbox")["source"].update(document="nowhere"),
+            lambda t: pref(t, "sandbox")["source"].update(text=""),
+            lambda t: pref(t, "sandbox")["when"][0]["if"][0].update(name="noSuch"),
+            lambda t: pref(t, "nodeIntegration")["when"].append(
+                {"default": True, "if": [{"in": [True], "name": "sandbox"}], "source": src}),
+            lambda t: pref(t, "zoomFactor").update(default=1.5),
+            lambda t: last(t)["window_open"].update(base="page"),
+            lambda t: last(t)["window_open"]["inherit"].reverse(),
+            lambda t: t["versions"][0]["after_defaults"][0].update(set={"noSuch": True}),
+            lambda t: last(t)["remote"].update(preference="enableRemoteModule"),
+            lambda t: t["sources"].update(unused={"sha256": "0" * 64, "url": "https://example.invalid/"}),
+            # spec: Drydock's review of fb33efa, N12
+            lambda t: pref(t, "enableRemoteModule", 0).update(default=None),
+            lambda t: pref(t, "enableRemoteModule", 0).update(default=""),
+            lambda t: pref(t, "sandbox").update(default="yes"), lambda t: pref(t, "sandbox").update(default=None),
+            lambda t: pref(t, "nodeIntegration").update(default=0),
+            lambda t: pref(t, "sandbox").update(types=["string"]), lambda t: pref(t, "sandbox").update(types=[]),
+            lambda t: pref(t, "sandbox").update(types=["bool"]),
+            lambda t: [i.update(value=False) for i in last(t)["window_open"]["inherit"] if i["name"] == "sandbox"],
+            lambda t: last(t)["window_open"].update(inherit=[]), lambda t: last(t)["webview"].update(inherit=[]),
+            lambda t: last(t)["app"][0].update(set={"sandbox": False}), lambda t: last(t)["app"][0].update(set={}),
+            lambda t: last(t)["app"].append(copy.deepcopy(last(t)["app"][0])),
+            lambda t: pref(t, "sandbox")["when"][0]["if"][0].update({"in": [True, True]}),
+            lambda t: pref(t, "sandbox")["when"][0]["if"][0].update({"in": [True, False]}),
+            lambda t: pref(t, "sandbox")["when"][0]["if"][0].update({"in": ["true"]}),
+            lambda t: pref(t, "sandbox")["when"].append(copy.deepcopy(pref(t, "sandbox")["when"][0])),
+            lambda t: pref(t, "sandbox")["when"][0]["if"].append(copy.deepcopy(pref(t, "sandbox")["when"][0]["if"][0])),
+            lambda t: t["sources"][src["document"]].update(url=7),
+            lambda t: last(t)["window_open"].update(features=["noSuch"]),
+            lambda t: last(t)["window_open"].update(handlers=[]),
+            lambda t: last(t)["window_open"]["handlers"].append({"name": "x", "preferences": True}),
+            lambda t: last(t)["window_open"]["handlers"].append(copy.deepcopy(last(t)["window_open"]["handlers"][0])),
+            lambda t: last(t).pop("webview"), lambda t: last(t).pop("link_open"),
+            lambda t: last(t)["webview"].update(partition="hook"),
+            lambda t: last(t)["webview"]["attributes"].reverse(),
+            lambda t: last(t)["webview"]["attributes"][0].update(value="number"),
+            lambda t: [a.update(value="flag") for a in last(t)["webview"]["attributes"] if a["name"] == "partition"],
+            lambda t: last(t)["ignored"].reverse(),
+            lambda t: last(t)["ignored"].append({"name": "sandbox", "source": src}),
+            lambda t: last(t).update(ignored=[i for i in last(t)["ignored"] if i["name"] != "enableWebSQL"])]
+        for n, f in enumerate(cases):
             t = copy.deepcopy(self.table)
             f(t)
-            with self.assertRaises(c.ContentError):
+            self.assertNotEqual(json.dumps(t), json.dumps(self.table), n)
+            with self.assertRaises(c.ContentError, msg=n):
                 d.validate(t, self.prefs)
 
 
