@@ -106,6 +106,7 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // copy, cut, paste, selectAll, delete, undo, redo, selectWord or unselect; any other does nothing
 - (void)performEditingCommand:(NSString *)command;
 - (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion;   // NSZeroRect: all of it
+// of the whole page. options: none are read yet
 - (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion;
 - (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion;
 - (BOOL)pointDragsWindow:(NSPoint)windowPoint;

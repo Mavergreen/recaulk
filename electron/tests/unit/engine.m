@@ -692,6 +692,92 @@ static void editing_select_all(void) {
     [view close];
 }
 
+static void capture_size(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body style='margin:0;background:#ff0000'><div style='height:20px;background:#0000ff'></div></body>");
+    __block NSBitmapImageRep *image = nil;
+    __block int times = 0;
+    NSBitmapImageRep *(^capture)(NSRect) = ^NSBitmapImageRep *(NSRect rect) {
+        times = 0;
+        [view captureRect:rect completion:^(NSBitmapImageRep *given) { times++; image = [[given retain] autorelease]; }];
+        turn(5, ^BOOL { return times > 0; });
+        CHECK(times == 1, @"%d completions", times);
+        return image;
+    };
+    CHECK(NSEqualSizes([capture(NSZeroRect) size], NSMakeSize(300, 200)), @"%@", image);
+    CGFloat red = 0, green = 0, blue = 0, alpha = 0;
+    [[[image colorAtX:[image pixelsWide] / 2 y:[image pixelsHigh] - 2] colorUsingColorSpaceName:NSDeviceRGBColorSpace]
+        getRed:&red green:&green blue:&blue alpha:&alpha];
+    CHECK(red > 0.9 && blue < 0.2, @"the page is not in it: %f %f %f %f", red, green, blue, alpha);
+    CHECK(NSEqualSizes([capture(NSMakeRect(10, 20, 40, 30)) size], NSMakeSize(40, 30)), @"%@", image);
+    [view close];
+    CHECK(capture(NSZeroRect) == nil);
+}
+
+static void pdf_header(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body>text</body>");
+    __block NSData *pdf = nil;
+    __block NSError *failure = nil;
+    __block int times = 0;
+    void (^completion)(NSData *, NSError *) = ^(NSData *data, NSError *error) {
+        times++;
+        pdf = [[data retain] autorelease];
+        failure = [[error retain] autorelease];
+    };
+    [view PDFWithOptions:nil completion:completion];
+    turn(5, ^BOOL { return times > 0; });
+    CHECK(times == 1 && !failure && [pdf length] > 4 && memcmp([pdf bytes], "%PDF", 4) == 0, @"%d %@", times, failure);
+    [view close];
+    [view PDFWithOptions:nil completion:completion];
+    CHECK(times == 2 && !pdf && failure, @"%d %@", times, failure);
+}
+
+// platform: +[NSPrintOperation printOperationWithView:] gives a private subclass with a runOperation of its own, so only
+//           replacing the operation itself keeps a print panel off the screen, and a job out of the printer
+@interface FakePrint : NSObject
+@end
+static NSMutableArray *gPrinted;
+@implementation FakePrint
+- (void)setShowsPrintPanel:(BOOL)flag { [gPrinted addObject:@(flag)]; }
+- (BOOL)runOperation { [gPrinted addObject:@"run"]; return [gPrinted[0] boolValue]; }
+@end
+@interface NSPrintOperation (Engine)
++ (id)engine_printOperationWithView:(NSView *)view;
+@end
+@implementation NSPrintOperation (Engine)
++ (id)engine_printOperationWithView:(NSView *)view { return [[FakePrint new] autorelease]; }
+@end
+
+static void print_operation(void) {
+    Method real = class_getClassMethod([NSPrintOperation class], @selector(printOperationWithView:));
+    Method fake = class_getClassMethod([NSPrintOperation class], @selector(engine_printOperationWithView:));
+    method_exchangeImplementations(real, fake);
+    gPrinted = [[NSMutableArray alloc] init];
+    if (![[NSPrintOperation printOperationWithView:nil] isKindOfClass:[FakePrint class]]) {
+        CHECK(NO, @"printing was not replaced");
+        return;   // without printing
+    }
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body>text</body>");
+    __block int times = 0;
+    __block BOOL printed = NO;
+    void (^completion)(BOOL) = ^(BOOL given) { times++; printed = given; };
+    [view printShowingPanel:YES completion:completion];
+    CHECK([gPrinted isEqual:(@[@YES, @"run"])] && times == 1 && printed, @"%@ %d", gPrinted, times);
+    [gPrinted removeAllObjects];
+    [view printShowingPanel:NO completion:completion];
+    CHECK([gPrinted isEqual:(@[@NO, @"run"])] && times == 2 && !printed, @"%@ %d", gPrinted, times);
+    [gPrinted removeAllObjects];
+    [view close];
+    [view printShowingPanel:YES completion:completion];
+    CHECK([gPrinted count] == 0 && times == 3 && !printed, @"%@ %d", gPrinted, times);
+    method_exchangeImplementations(real, fake);
+}
+
 #pragma mark - The host, on an engine that answers later
 
 @interface NSView (UntilTask8)   // EHWindow sets the resource load delegate itself
@@ -780,6 +866,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(close_inside_dialog), CASE(close_twice), CASE(close_while_loading), CASE(released_unclosed),
     CASE(held_decision), CASE(decision_without_delegate), CASE(choose_files), CASE(files_are_noted_before_the_answer),
     CASE(zoom_round_trip), CASE(find_hit_and_miss), CASE(history), CASE(clear_history), CASE(editing_select_all),
+    CASE(capture_size), CASE(pdf_header), CASE(print_operation),
 };
 
 int main(int argc, char **argv) {

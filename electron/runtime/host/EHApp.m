@@ -193,6 +193,33 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         completion:^(BOOL found) { reply(@{@"found": @(found)}, nil); }];
         return YES;
     }
+    if ([method isEqualToString:@"window.capturePage"]) {
+        if (!page) { reply(@{@"png": @""}, nil); return YES; }
+        NSRect wanted = NSZeroRect;
+        if (payload[@"width"] && [payload[@"width"] doubleValue] > 0)
+            wanted = NSMakeRect([payload[@"x"] doubleValue], [payload[@"y"] doubleValue],
+                                [payload[@"width"] doubleValue], [payload[@"height"] doubleValue]);
+        NSSize size = (NSEqualRects(wanted, NSZeroRect) ? [[page view] bounds] : wanted).size;
+        [page captureRect:wanted completion:^(NSBitmapImageRep *image) {
+            if (!image) { reply(@{@"png": @""}, nil); return; }
+            NSData *png = [image representationUsingType:NSPNGFileType properties:@{}];
+            reply(@{@"png": png ? [png base64EncodedStringWithOptions:0] : @"",
+                    @"width": @(size.width), @"height": @(size.height)}, nil);
+        }];
+        return YES;
+    }
+    if ([method isEqualToString:@"window.printToPDF"]) {
+        if (!page) { reply(@{@"pdf": @""}, nil); return YES; }
+        [page PDFWithOptions:@{} completion:^(NSData *pdf, NSError *failure) {
+            reply(@{@"pdf": pdf ? [pdf base64EncodedStringWithOptions:0] : @""}, nil);
+        }];
+        return YES;
+    }
+    if ([method isEqualToString:@"window.print"]) {
+        if (!page) { reply([NSNull null], nil); return YES; }
+        [page printShowingPanel:![payload[@"silent"] boolValue] completion:^(BOOL printed) { reply([NSNull null], nil); }];
+        return YES;
+    }
     return NO;
 }
 
@@ -576,37 +603,6 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         if ([what isEqualToString:@"clearHistory"]) {
             [page clearHistory];
             return [NSNull null];
-        }
-        return [NSNull null];
-    }
-    if ([method isEqualToString:@"window.capturePage"]) {
-        WebView *webView = [self webViewForPayload:payload];
-        NSRect bounds = [webView bounds];
-        if (payload[@"width"] && [payload[@"width"] doubleValue] > 0) {
-            bounds = NSMakeRect([payload[@"x"] doubleValue], [payload[@"y"] doubleValue],
-                                [payload[@"width"] doubleValue], [payload[@"height"] doubleValue]);
-        }
-        NSBitmapImageRep *rep = [webView bitmapImageRepForCachingDisplayInRect:bounds];
-        if (!rep) return @{@"png": @""};
-        [webView cacheDisplayInRect:bounds toBitmapImageRep:rep];
-        NSData *png = [rep representationUsingType:NSPNGFileType properties:@{}];
-        return @{@"png": png ? [png base64EncodedStringWithOptions:0] : @"",
-                 @"width": @(NSWidth(bounds)), @"height": @(NSHeight(bounds))};
-    }
-    if ([method isEqualToString:@"window.printToPDF"]) {
-        WebView *webView = [self webViewForPayload:payload];
-        NSView *documentView = [[[webView mainFrame] frameView] documentView];
-        if (!documentView) return @{@"pdf": @""};
-        NSData *pdf = [documentView dataWithPDFInsideRect:[documentView bounds]];
-        return @{@"pdf": pdf ? [pdf base64EncodedStringWithOptions:0] : @""};
-    }
-    if ([method isEqualToString:@"window.print"]) {
-        WebView *webView = [self webViewForPayload:payload];
-        NSView *documentView = [[[webView mainFrame] frameView] documentView];
-        if (documentView) {
-            NSPrintOperation *operation = [NSPrintOperation printOperationWithView:documentView];
-            [operation setShowsPrintPanel:![payload[@"silent"] boolValue]];
-            [operation runOperation];
         }
         return [NSNull null];
     }

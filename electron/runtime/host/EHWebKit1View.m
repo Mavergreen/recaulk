@@ -19,6 +19,11 @@ static NSString *originOf(NSURL *url) {
                  : [NSString stringWithFormat:@"%@://%@:%@", scheme, host, port];
 }
 
+static NSError *pageIsGone(void) {
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError
+                           userInfo:@{NSLocalizedDescriptionKey: @"the page is gone"}];
+}
+
 @implementation EHWebKit1View {
     EHPageView *_webView;
     EHBridge *_bridge;
@@ -269,6 +274,34 @@ static NSString *originOf(NSURL *url) {
     if (action && [_webView respondsToSelector:selector]) [_webView performSelector:selector withObject:nil];
 }
 
+#pragma mark - Capture, PDF and print
+
+- (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion {
+    if (NSEqualRects(rect, NSZeroRect)) rect = [_webView bounds];
+    NSBitmapImageRep *image = _closed ? nil : [_webView bitmapImageRepForCachingDisplayInRect:rect];
+    if (image) [_webView cacheDisplayInRect:rect toBitmapImageRep:image];
+    completion(image);
+}
+
+// The whole of the page, not just what the view shows; nil once the view is closed
+- (NSView *)documentView {
+    return _closed ? nil : [(WebFrameView *)[[_webView mainFrame] frameView] documentView];
+}
+
+- (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion {
+    NSView *document = [self documentView];
+    if (!document) { completion(nil, pageIsGone()); return; }
+    completion([document dataWithPDFInsideRect:[document bounds]], nil);
+}
+
+- (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion {
+    NSView *document = [self documentView];
+    if (!document) { completion(NO); return; }
+    NSPrintOperation *operation = [NSPrintOperation printOperationWithView:document];
+    [operation setShowsPrintPanel:showsPanel];
+    completion([operation runOperation]);
+}
+
 #pragma mark - Scripts and messages
 
 - (BOOL)isGone:(EHFrameRef *)frame {
@@ -279,8 +312,7 @@ static NSString *originOf(NSURL *url) {
 - (void)evaluate:(NSString *)script inFrame:(EHFrameRef *)frame world:(EHWorld)world
       completion:(void (^)(EHIPCPayload *result, NSError *error))completion {
     if ([self isGone:frame]) {
-        completion(nil, [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:@{
-            NSLocalizedDescriptionKey: @"the page is gone"}]);
+        completion(nil, pageIsGone());
         return;
     }
     NSString *result = [_webView stringByEvaluatingJavaScriptFromString:script];
@@ -573,9 +605,6 @@ static NSString *originOf(NSURL *url) {
 
 #pragma mark - Still in the host
 
-- (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion { EH_NOT_YET(); }
-- (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion { EH_NOT_YET(); }
-- (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion { EH_NOT_YET(); }
 - (BOOL)isFrozen { EH_NOT_YET(); }
 - (void)setFrozen:(BOOL)frozen { EH_NOT_YET(); }
 
