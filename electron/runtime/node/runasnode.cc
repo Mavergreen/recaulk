@@ -111,11 +111,11 @@ std::string NameOf(std::string_view option) {
   return name;
 }
 
-// As Electron does, this looks at every argument, the program's own among them.
+// As Electron does, this looks at every argument, argv[0] and the program's own among them.
 const char *RefusedByElectron(const std::vector<std::string> &args) {
   static constexpr const char *refused[] = {"--enable-fips", "--force-fips", "--openssl-config", "--use-bundled-ca",
                                             "--use-openssl-ca"};
-  for (size_t i = 1; i < args.size(); i++)
+  for (size_t i = 0; i < args.size(); i++)
     for (const char *name : refused)
       if (NameOf(args[i]) == name) return name;
   return nullptr;
@@ -135,10 +135,10 @@ std::string Inspects(const std::vector<std::string> &options) {
   return {};
 }
 
-// spec: Node v24.24.0 src/node_dotenv.cc, Dotenv::GetDataFromArgs -- it takes these from anywhere before "--", the program's
-//       own arguments among them
+// spec: Node v24.24.0 src/node_dotenv.cc, Dotenv::GetDataFromArgs -- it takes these from anywhere before "--": from the
+//       program's own arguments, and from argv[0]
 std::string ReadsEnvFile(const std::vector<std::string> &args) {
-  for (size_t i = 1; i < args.size() && args[i] != "--"; i++) {
+  for (size_t i = 0; i < args.size() && args[i] != "--"; i++) {
     const std::string name = args[i].substr(0, args[i].find('='));
     if (name == "--env-file" || name == "--env-file-if-exists") return name;
   }

@@ -310,6 +310,28 @@ class RefusedOptions(Base):
             status, out, err = self.ends(args, 5)
             self.assertEqual((status, out, LISTENS in err), (9, "", False) if reads else (0, "ran\n", False), (args, err))
 
+    def test_the_programs_name_is_an_option(self):
+        """Whoever starts the app chooses its name, argv[0], and Node looks for --env-file there too."""
+        script = self.write("main.js", "console.log('ran')")
+        dotenv = self.write("env", "NODE_OPTIONS=--inspect=0\n")
+        config = self.write("node.json", json.dumps({"nodeOptions": {"inspect": True, "inspect-port": 0}}))
+
+        def named(name, *args):
+            p = subprocess.Popen([name] + list(args), executable=self.app, env=self.env(), stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+            out, err = p.communicate("")
+            return p.returncode, out, LISTENS in err
+        for argv, reads in ((["--env-file=" + dotenv, script], True), (["--env-file-if-exists=" + dotenv, script], True),
+                            (["--config-file=" + config, script], False),
+                            (["--experimental-config-file=" + config, script], False),
+                            (["--inspect=0", script], False), (["--", script], False)):
+            self.settings(ALL)
+            self.assertEqual(named(*argv), (0, "ran\n", reads), argv)
+            self.settings(ALL & ~INSPECT)
+            self.assertEqual(named(*argv), (9, "", False) if reads else (0, "ran\n", False), argv)
+        self.assertEqual(named("--use-bundled-ca", script), (9, "", False))
+        self.assertEqual(named("--use-system-ca", script), (0, "ran\n", False))
+
     def test_the_default_configuration_file(self):
         self.write("node.config.json", json.dumps({"nodeOptions": {"inspect": True, "inspect-port": 0}}))
         self.settings(ALL & ~INSPECT)
