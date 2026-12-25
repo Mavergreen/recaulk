@@ -185,6 +185,21 @@ class Document(unittest.TestCase):
         for x in ("checks each switch's name and its value", "`String(value)`", "`undefined`", "`enforced`, with a finding"):
             self.assertIn(x, text)
 
+    def test_what_may_grow_within_the_interface(self):
+        # spec: grammar.md "What I = 1 freezes" (Drydock's freeze review of c8ffdab, B1 and N2)
+        import defaultslib as d
+        text = self.text.split("## What `I = 1` freezes\n")[1].split("\n## ")[0]
+        grow = text.split("may grow")[1]
+        names = re.findall(r"`([A-Z][A-Z_0-9]{3,})`", grow)
+        self.assertGreaterEqual(set(names), {"ALWAYS_INHERITED", "CHANGES", "GUEST_ATTRIBUTES", "REFUSABLE", "STRICT_TRUE",
+                                             "VALUED_SWITCHES"})
+        for n in names:
+            self.assertTrue(hasattr(c, n) or hasattr(d, n), n)
+        for x in ("WebKit floor", "adaptation vocabulary", "receipt", "observation"):
+            self.assertIn(x, text)
+        self.assertNotIn("both classes", self.text)
+        self.assertIn("gives a preload at the app's version", " ".join(self.text.split()))
+
     def test_counts(self):
         inv = c.load("inventory.json")
         for n, text in ((len(inv["entries"]), "whole surface (F3):** %d entries"), (len(inv["releases"]), "**The releases:** %d of"),

@@ -12,6 +12,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 C0 = os.path.join(HERE, "I1-C0")
 CONTEXTS = ("main", "node", "preload", "renderer", "service-worker", "utility", "worker")
 OPAQUE = "cap:opaque-electron-use"
+INTERFACE = 1
+# spec: grammar.md "The content's files" -- the files whose format I = 1 freezes; content.json names the others
+FILES = ("aliases.json", "classes.json", "constraints.json", "content.json", "defaults-table.json", "inventory.json",
+         "preferences.json", "runtime.json")
+# spec: grammar.md "The inventory" -- from best to worst
+STATUSES = ("full", "partial", "unverified", "unavailable")
 PROVENANCE = ("default", "enforced", "explicit", "unresolved")
 
 
@@ -285,7 +291,14 @@ CONSTRAINT_FIELDS = {"any": [], "equals": ["value"], "none": [], "one-of": ["val
                      "subset": ["values"]}
 PARTITIONS = ("default", "memory", "persist")
 CREATIONS = ("browser-view", "browser-window", "utility-process", "web-contents-view", "webview", "window-open")
-RECORD_TYPES = ("boolean", "strings")
+# spec: grammar.md "App-wide records" -- a receipt has every one, so another needs a new I
+RECORDS = {"app": {"enable_sandbox": "boolean", "fuses": "strings", "remote_package": "boolean",
+                   "scheme_privileges": "strings", "session_preloads": "boolean", "switches": "strings",
+                   "web_contents_created": "boolean", "will_attach_webview": "boolean"},
+           "handlers": {"navigation": "boolean", "permission": "boolean", "window_open": "boolean"}}
+# spec: grammar.md "Family A" -- what every A class has, and no later C may loosen
+FAMILY_A = {"allowRunningInsecureContent": False, "contextIsolation": True, "nodeIntegration": False,
+            "nodeIntegrationInWorker": False, "sandbox": True, "webSecurity": True}
 # spec: grammar.md "Kinds that are always refused" -- the entries that make each kind; a browser-window is never refused
 REFUSABLE = {"browser-view": ("api:BrowserView",), "utility-process": ("api:utilityProcess", "api:utilityProcess.fork"),
              "web-contents-view": ("api:WebContentsView",), "webview": ("api:WebviewTag@preload", "api:WebviewTag@renderer"),
@@ -358,14 +371,55 @@ def check_disjoint(classes):
                 raise ContentError("a configuration could fall in both %s and %s" % (a["id"], b["id"]))
 
 
+def fixture_kind(ref):
+    """The kind of creation that a class's fixture is for: its slug is the kind, or starts with it and a "-"."""
+    parse_test_ref(ref)
+    slug = ref.partition("@")[0].partition("#")[2]
+    return next((k for k in CREATIONS if slug == k or slug.startswith(k + "-")), None)
+
+
+def enforces(cls, kind):
+    """spec: grammar.md "A class record" -- only with a positive and a negative fixture for that kind of creation."""
+    return kind in cls["creations"] and all(
+        any(fixture_kind(t) == kind for t in cls["fixtures"][side]) for side in ("negative", "positive"))
+
+
+def check_family_a(x):
+    """spec: grammar.md "Family A" -- every A class keeps A1's values, and differs only where the text says it may."""
+    w, p = x["id"], x["preferences"]
+    for n, v in FAMILY_A.items():
+        if p[n] != {"kind": "equals", "value": v}:
+            raise ContentError("%s does not have %s equal to %s" % (w, n, v))
+    for n in ("nodeIntegrationInSubFrames", "webviewTag"):
+        if p[n]["kind"] != "equals":
+            raise ContentError("%s does not fix %s" % (w, n))
+    if x["app"]["remote_package"] != {"kind": "none"}:
+        raise ContentError("%s accepts @electron/remote" % w)
+    if x["worlds"] != (["page"] if x["preload"] is None else ["page", "preload"]):
+        raise ContentError("%s's worlds are not the page's and an isolated one for its preload" % w)
+    if x["preload"] is not None and x["preload"] != {
+            "frames": "all" if p["nodeIntegrationInSubFrames"]["value"] else "main",
+            "surface": "sandboxed-for-original-version"}:
+        raise ContentError("%s's preload is not the sandboxed one, in the frames its preferences give" % w)
+
+
+def got_worse(before, after):
+    """spec: grammar.md "The inventory" -- whether an entry's status did; None is no entry for the app's version."""
+    order = STATUSES + (None,)
+    for s in (before, after):
+        if s not in order:
+            raise ContentError("%r is not a status" % (s,))
+    return order.index(after) > order.index(before)
+
+
 def check_refused_kinds(classes):
-    """spec: grammar.md "Kinds that are always refused" -- none that an enforced class covers."""
+    """spec: grammar.md "Kinds that are always refused" -- none that a class enforces."""
     if not isinstance(classes["always_refused"], list):
         raise ContentError("always_refused is not a list")
     for kind in check_set(classes["always_refused"]):
         one_of(kind, REFUSABLE, "an always refused kind")
         for x in classes["classes"]:
-            if kind in x["creations"] and x["fixtures"]["negative"] and x["fixtures"]["positive"]:
+            if enforces(x, kind):
                 raise ContentError("%s is always refused, and %s covers it" % (kind, x["id"]))
 
 
@@ -433,8 +487,8 @@ def validate_classes(classes, constraints, preferences):
     if constraints["creations"] != sorted(CREATIONS):
         raise ContentError("constraints.json's creations are not this reader's")
     for part in ("app", "handlers"):
-        for n, t in constraints[part].items():
-            one_of(t, RECORD_TYPES, n + "'s type")
+        if constraints[part] != RECORDS[part]:
+            raise ContentError("constraints.json's %s records are not this reader's" % part)
     want = {p["name"] for p in preferences["preferences"] if p["class"] == "constrained"} - \
         {"enableRemoteModule", "partition", "preload", "session"}
     check_set([x["id"] for x in classes["classes"]])
@@ -452,6 +506,8 @@ def validate_classes(classes, constraints, preferences):
         for part in ("app", "handlers", "preferences"):
             for n, k in x[part].items():
                 check_constraint(k, kinds, "%s's %s" % (w, n))
+        for n, k in x["preferences"].items():
+            one_of(k["kind"], ("any", "equals", "none", "one-of"), n + "'s constraint")
         for part in ("app", "handlers"):
             for n, k in x[part].items():
                 strings = constraints[part][n] == "strings"
@@ -478,7 +534,10 @@ def validate_classes(classes, constraints, preferences):
             one_of(x["preload"]["surface"], ("node", "sandboxed-for-original-version"), w + "'s preload surface")
         for f in fields(x["fixtures"], ["negative", "positive"], w + "'s fixtures").values():
             for t in check_set(f):
-                parse_test_ref(t)
+                if fixture_kind(t) not in x["creations"]:
+                    raise ContentError("%s's fixture %s names no kind of creation it covers" % (w, t))
+        if parse_class_id(x["id"])[0] == "A":
+            check_family_a(x)
     check_disjoint(classes["classes"])
     check_refused_kinds(classes)
 
@@ -508,7 +567,7 @@ def validate_inventory(inv, aliases):
             o = owners.get(p.owner, {"bare_context": None, "contexts": []})
             if p.context == o["bare_context"] and p.context or (p.context or o["bare_context"]) not in o["contexts"]:
                 raise ContentError("%s: its owner's contexts are %s" % (e["id"], o["contexts"]))
-        one_of(e["status"], ("full", "partial", "unavailable", "unverified"), e["id"])
+        one_of(e["status"], STATUSES, e["id"])
         one_of(e["failure"], ("absent", "degrade", "error", "terminate"), e["id"])
         check_ranges(e["electron"])
         for t in check_set(e["tests"]):
@@ -553,7 +612,18 @@ def check_cxx_runtime(required, own):
 
 def validate_content(directory):
     import defaultslib
-    d = {n: load(n, directory) for n in sorted(os.listdir(directory))}
+    # spec: interfaces design "Unknowns fail closed" -- a file this reader does not know would go unread
+    if sorted(os.listdir(directory)) != sorted(FILES):
+        raise ContentError("the content's files are %s, not %s" % (sorted(os.listdir(directory)), sorted(FILES)))
+    d = {n: load(n, directory) for n in FILES}
+    revision = d["content.json"].get("content")
+    if type(revision) is not int or revision < 0:
+        raise ContentError("the content's number is %r" % (revision,))
+    for n in FILES:
+        # the defaults table has neither number: content.json pins it by its digest, and it has a format of its own
+        if n != "defaults-table.json" and [(type(d[n].get(k)), d[n].get(k)) for k in ("interface", "content")] != [
+                (int, INTERFACE), (int, revision)]:
+            raise ContentError("%s is not of I = %d, C = %d" % (n, INTERFACE, revision))
     m = fields(d["content.json"], ["content", "defaults_table", "files", "interface"], "content.json")
     for n, sha in m["files"].items():
         with open(os.path.join(directory, n), "rb") as f:

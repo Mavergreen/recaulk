@@ -2,6 +2,7 @@
 # spec: electron/content/defaults-table.md, electron/content/grammar.md "Matching" -- a configuration's effective
 #       preferences, computed from the defaults table alone, and the class they fall in
 import itertools
+import os
 import re
 import urllib.parse
 
@@ -455,7 +456,7 @@ def classify(classes, constraints, preferences, table, version, creation, app):
         left, misses = [], []
         for x in classes["classes"]:
             no, maybe = _against(x, eff, plain, isolation, dict(creation, handlers=handlers), records)
-            if not (x["fixtures"]["negative"] and x["fixtures"]["positive"]):
+            if creation["kind"] in x["creations"] and not c.enforces(x, creation["kind"]):
                 no = no + ["fixtures"]
             if no:
                 misses.append(no)
@@ -474,6 +475,70 @@ def classify(classes, constraints, preferences, table, version, creation, app):
     if unsure or creation["unknown_keys"]:
         return "unresolved", sorted(unsure)
     return "supported", found.pop()
+
+
+def payload_path(path, directory, roots, resolve=os.path.realpath):
+    """spec: grammar.md "The recorded set" -- the absolute PATH as one relative to DIRECTORY, which holds the payload's
+    ROOTS ("app", "app.asar", "app.asar.unpacked"), or None outside them. RESOLVE follows symbolic links and ".."."""
+    real = resolve(path)
+    for r in roots:
+        base = resolve(os.path.join(directory, r)) + "/"
+        if real.startswith(base):
+            return r + "/" + real[len(base):]
+    return None
+
+
+def _takes_unread(cls, name, app):
+    """Whether CLS accepts NAME unresolved, so that a receipt can hold it so."""
+    if name == "preload":
+        return cls["preload"] is not None and app["session_preloads"] is True
+    k = cls["partition"] if name == "partition" else cls["preferences"].get(name)
+    return k is not None and meets(k, UNRESOLVED) is True
+
+
+def check_recorded(classes, constraints, preferences, table, version, creation, app, records, relative):
+    """spec: grammar.md "The recorded set" -- what the runtime does at a creation: the id of the class it falls in, or
+    ContentError. CREATION and APP are classify's, as they really are. RECORDS are the receipt's, {"kind", "values"},
+    with a partition's name and a preload's payload-relative path. RELATIVE is payload_path for this app's payload."""
+    outcome, found = classify(classes, constraints, preferences, table, version, creation, app)
+    if outcome != "supported":
+        raise c.ContentError("this %s is %s: %s" % (creation["kind"], outcome, found))
+    cls = [x for x in classes["classes"] if x["id"] == found][0]
+    row = version_row(table, version)
+    here = {p["name"] for p in row["preferences"]}
+    explicit = _explicit(row, {n: v for n, v in creation["preferences"].items() if n in here})
+    real = _values(row, explicit, app)
+    compared = {p["name"] for p in preferences["preferences"] if p["class"] != "inert"} - {"session"}
+    session = real["session"]
+    name = real["partition"] if session is None else session.get("partition", UNRESOLVED) if isinstance(
+        session, dict) else UNRESOLVED
+    if name is not None and not isinstance(name, str):
+        raise c.ContentError("this %s's session is from neither fromPartition nor the default one" % creation["kind"])
+    real["partition"] = name or ""
+    if real["preload"] is not None:
+        if real["preload"] is not UNRESOLVED:
+            real["preload"] = relative(real["preload"])
+        if real["preload"] is None or real["preload"] is UNRESOLVED:
+            raise c.ContentError("this %s's preload is not in the app's payload" % creation["kind"])
+
+    def matches(record):
+        c.fields(record, ["kind", "values"], "a recorded creation")
+        if set(record["values"]) - compared:
+            raise c.ContentError("a recorded creation has %s" % sorted(set(record["values"]) - compared))
+        if record["kind"] != creation["kind"]:
+            return False
+        for n, v in record["values"].items():
+            if n not in real:
+                continue
+            values = v if isinstance(v, OneOf) else (v,)
+            if not any(same(x, real[n]) for x in values if x is not UNRESOLVED) and not (
+                    any(x is UNRESOLVED for x in values) and _takes_unread(cls, n, app)):
+                return False
+        return True
+
+    if not any([matches(r) for r in records]):
+        raise c.ContentError("this %s is not in the receipt's recorded set" % creation["kind"])
+    return found
 
 
 def _acyclic(prefs):

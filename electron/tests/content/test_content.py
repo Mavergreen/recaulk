@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,6 +43,62 @@ class Files(unittest.TestCase):
 
     def test_validates(self):
         c.validate_content(C0)
+
+    def variant(self, change):
+        """Validate C = 0 after CHANGE, which gets {file: its JSON}; content.json then has the right digests."""
+        d = {n: c.load(n) for n in FILES + ["content.json"]}
+        change(d)
+        data = {n: c.canonical(x) for n, x in d.items() if n != "content.json"}
+        sha = {n: hashlib.sha256(b).hexdigest() for n, b in data.items()}
+        d["content.json"]["files"] = sha
+        d["content.json"]["defaults_table"]["sha256"] = sha.get("defaults-table.json")
+        data["content.json"] = c.canonical(d["content.json"])
+        with tempfile.TemporaryDirectory() as t:
+            for n, b in data.items():
+                with open(os.path.join(t, n), "wb") as f:
+                    f.write(b)
+            c.validate_content(t)
+
+    def test_an_unknown_or_missing_file_refuses(self):
+        # spec: grammar.md "The content's files" (Drydock's freeze review of c8ffdab, B1)
+        self.variant(lambda d: None)
+        for f in (lambda d: d.update({"vocabulary.json": {"content": 0, "interface": 1}}), lambda d: d.pop("runtime.json"),
+                  lambda d: d["runtime.json"].update(webkit={"floor": "1"})):
+            with self.assertRaises(c.ContentError):
+                self.variant(f)
+
+    def test_the_interface_and_content_numbers(self):
+        # spec: grammar.md "The content's files" (B4)
+        numbered = [n for n in FILES + ["content.json"] if n != "defaults-table.json"]
+        def every(d, **k):
+            for n in numbered:
+                d[n].update(k)
+        self.variant(lambda d: every(d, content=7))
+        for k in (dict(interface=2), dict(interface=True), dict(interface="1"), dict(content=-1), dict(content="x"),
+                  dict(content=True), dict(content=None)):
+            with self.assertRaises(c.ContentError, msg=repr(k)):
+                self.variant(lambda d: every(d, **k))
+        for n in numbered:
+            for k in (dict(interface=2), dict(interface="banana"), dict(content=7)):
+                with self.assertRaises(c.ContentError, msg=(n, k)):
+                    self.variant(lambda d: d[n].update(k))
+
+    def test_a_new_record_needs_a_new_interface(self):
+        # spec: grammar.md "App-wide records" (B3) -- it would refuse every receipt that already exists
+        def add(part, name, kind):
+            def change(d):
+                d["constraints.json"][part][name] = kind
+                for x in d["classes.json"]["classes"]:
+                    x[part][name] = {"kind": "any"}
+            return change
+        def drop(d):
+            del d["constraints.json"]["app"]["fuses"]
+            for x in d["classes.json"]["classes"]:
+                del x["app"]["fuses"]
+        for f in (add("app", "proxy", "strings"), add("handlers", "download", "boolean"), drop,
+                  lambda d: d["constraints.json"]["app"].update(session_preloads="strings")):
+            with self.assertRaises(c.ContentError):
+                self.variant(f)
 
 
 class Inventory(unittest.TestCase):
@@ -267,7 +324,9 @@ class Classes(unittest.TestCase):
         good = c.load("classes.json")
         c.validate_classes(good, kinds, c.load("preferences.json"))
         wide = copy.deepcopy(good)
-        for x in wide["classes"]:
+        for n, x in enumerate(wide["classes"]):
+            # spec: grammar.md "Family A" -- only a B class may loosen what every A class fixes (N6)
+            x["id"] = "B%d-x" % (n + 1)
             # spec: grammar.md "Constraints" -- one-of takes booleans, strings and null (N14)
             x["preferences"]["sandbox"] = {"kind": "one-of", "values": [False, True]}
         c.validate_classes(wide, kinds, c.load("preferences.json"))
@@ -297,6 +356,68 @@ class Classes(unittest.TestCase):
                 c.validate_classes(d, kinds, c.load("preferences.json"))
 
 
+    def test_every_a_class_keeps_a1s_values(self):
+        # spec: grammar.md "Family A" (Drydock's freeze review of c8ffdab, N6)
+        import copy
+        kinds, good, prefs = c.load("constraints.json"), c.load("classes.json"), c.load("preferences.json")
+        def a4(x):
+            x.update(creations=["webview"], preload=dict(x["preload"], frames="all"))
+            x["preferences"]["nodeIntegrationInSubFrames"]["value"] = True
+        fixed = ("allowRunningInsecureContent", "contextIsolation", "nodeIntegration", "nodeIntegrationInWorker", "sandbox",
+                 "webSecurity")
+        bad = [lambda x, n=n: x["preferences"].update({n: {"kind": "any"}}) for n in fixed]
+        bad += [lambda x, n=n: x["preferences"][n].update(value=not x["preferences"][n]["value"]) for n in fixed]
+        bad += [lambda x: x["preferences"].update(sandbox={"kind": "subset", "values": []}),
+                lambda x: x["preferences"].update(webviewTag={"kind": "any"}),
+                lambda x: x["preferences"].update(nodeIntegrationInSubFrames={"kind": "any"}),
+                lambda x: x["preload"].update(surface="node"), lambda x: x["preload"].update(frames="all"),
+                lambda x: x["preferences"]["nodeIntegrationInSubFrames"].update(value=True),
+                lambda x: x.update(worlds=["page+preload"]), lambda x: x.update(worlds=["page"]),
+                lambda x: x["app"].update(remote_package={"kind": "any"})]
+        def run(f, family="A"):
+            d = copy.deepcopy(good)
+            d["classes"] = d["classes"][:1]
+            f(d["classes"][0])
+            d["classes"][0]["id"] = family + "1-x"
+            c.validate_classes(d, kinds, prefs)
+        run(lambda x: None)
+        run(a4)
+        for n, f in enumerate(bad):
+            with self.assertRaises(c.ContentError, msg=n):
+                run(f)
+        run(bad[0], "B")
+        # a constraint that no preference's value can be compared with crashed the matcher, whatever the family
+        with self.assertRaises(c.ContentError):
+            run(bad[2 * len(fixed)], "B")
+
+    def test_a_kind_is_enforced_by_its_own_fixtures(self):
+        # spec: grammar.md "A class record" (N1)
+        import copy
+        kinds, good, prefs = c.load("constraints.json"), c.load("classes.json"), c.load("preferences.json")
+        a1 = copy.deepcopy(good["classes"][0])
+        a1["fixtures"] = {"negative": ["recaulk:t#browser-window", "recaulk:t#window-open-x"],
+                          "positive": ["recaulk:t#browser-window-a", "recaulk:t#web-contents-view"]}
+        self.assertEqual([k for k in c.CREATIONS if c.enforces(a1, k)], ["browser-window"])
+        for test, ok in (("recaulk:t#browser-window", True), ("drydock:t/a.js#window-open-tag@sha256:" + "0" * 64, True),
+                         ("recaulk:t#n", False), ("recaulk:t#webview", False), ("recaulk:t#browser-windows", False)):
+            d = copy.deepcopy(good)
+            d["classes"][0]["fixtures"]["positive"] = [test]
+            if ok:
+                c.validate_classes(d, kinds, prefs)
+            else:
+                with self.assertRaises(c.ContentError, msg=test):
+                    c.validate_classes(d, kinds, prefs)
+
+    def test_a_status_that_got_worse(self):
+        # spec: grammar.md "The inventory" (N5)
+        order = ["full", "partial", "unverified", "unavailable", None]
+        for n, a in enumerate(order):
+            for m, b in enumerate(order):
+                self.assertIs(c.got_worse(a, b), m > n, (a, b))
+        with self.assertRaises(c.ContentError):
+            c.got_worse("full", "fine")
+
+
 class CxxRuntime(unittest.TestCase):
     def test_check(self):
         # spec: grammar.md "The C++ runtime" -- the same product, at least the release the addon needs
@@ -315,8 +436,9 @@ class CxxRuntime(unittest.TestCase):
 
 class Revisions(unittest.TestCase):
     def ids(self, d):
-        with open(os.path.join(d, "inventory.json"), "rb") as f:
-            return {e["id"] for e in c.loads_canonical(f.read())["entries"]}
+        """The inventory's ids and the classes' (N3)."""
+        return {e["id"] for e in c.load("inventory.json", d)["entries"]}, {
+            x["id"] for x in c.load("classes.json", d)["classes"]}
 
     def test_each_content_keeps_every_earlier_id(self):
         # spec: grammar.md "Ids are never removed" -- a receipt that names an id must stay readable
@@ -328,12 +450,17 @@ class Revisions(unittest.TestCase):
         for dirs in by.values():
             dirs.sort()
             for (_, a), (_, b) in zip(dirs, dirs[1:]):
-                c.check_superset(self.ids(a), self.ids(b))
+                for old, new in zip(self.ids(a), self.ids(b)):
+                    c.check_superset(old, new)
 
     def test_the_check_can_fail(self):
         c.check_superset({"api:app"}, {"api:app", "api:app.quit"})
         with self.assertRaises(c.ContentError):
             c.check_superset({"api:app", "cap:sync-require"}, {"api:app", "cap:sync-require@preload"})
+        inventory, classes = self.ids(C0)
+        self.assertIn("api:app", inventory)
+        with self.assertRaises(c.ContentError):
+            c.check_superset(classes, classes - {"A1-sandboxed"})
 
 
 class Spi(unittest.TestCase):

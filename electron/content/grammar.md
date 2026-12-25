@@ -2,7 +2,7 @@
 
 Provisional until Recaulk's first Electron release. Recaulk owns these grammars and Drydock reviews them (interfaces design, "Conformance fixtures"). Phases 5 and 6 may replace them only by bumping to `I = 2` before any release. `C = 0` claims no support: every inventory entry in it is `unverified`, and no class in it is enforced.
 
-It answers Drydock's reviews of a619db2 (findings F1 to F20), fb33efa (N1 to N16) and ed409dd (R1 to R6), cited here by number, and its amendment 3.
+It answers Drydock's reviews of a619db2 (findings F1 to F20), fb33efa (N1 to N16) and ed409dd (R1 to R6), cited here by number, and its amendment 3. The later reviews' numbers are explained where they are used.
 
 The grammars use ABNF (RFC 5234) with RFC 7405's `%s"…"` for case-sensitive literals. Every id is case-sensitive ASCII and at most 128 bytes. A reader that meets an id the grammar does not produce, or that the pinned content does not define, refuses the whole document (interfaces design, "Unknowns fail closed"). So does one that meets an unknown field, an unknown constraint kind, or an array that should be a sorted set and is not.
 
@@ -28,6 +28,24 @@ A claim about Electron here was read from Electron's source or from its `electro
 **Arrays (F8).** RFC 8785 sorts an object's keys but not an array. Every array here that is a set is sorted by its elements' code points (records by their `id`, `name`, `from`, `kind` or `selector`), with no duplicates. Four kinds of array are not sets and keep a meaningful order: version ranges and releases, in version order; an alias's `via`, and the hooks of a defaults-table row, in the order Electron runs them.
 
 A set whose elements may be something other than strings (a condition's `in`, and `one-of`'s `values`) is sorted by each element's canonical JSON text, by code point, strings included. So `"a"` comes before `false`, `null` and `true` (N12, N14).
+
+**The numbers.** `interface` is 1 and `content` is a whole number, and both are the same in every file that has them. `defaults-table.json` has neither: it has its own `format`, and `content.json` pins it by digest. A reader refuses any other number, and any file it does not know or does not find.
+
+## What `I = 1` freezes
+
+**Only the format and meaning of the eight files above, as this document and `defaults-table.md` give them.** These parts of the interfaces design are not defined yet:
+
+- the WebKit floor, and the order of WebKit versions;
+- the environment presentations;
+- the Node facts;
+- the adaptation vocabulary;
+- the schemas of the receipt and of an observation.
+
+They join `I = 1` before anything with `I = 1` is published. Until then a file or field for one of them is refused.
+
+**These are closed, and a new one needs a new `I`:** the files and their fields, contexts, constraint kinds, the kinds of creation, the kinds of partition, the statuses, provenance words, the app-wide and handler records, the types a preference takes, the words of a defaults-table row, and the values every A class has.
+
+**These lists of the reference code are facts about Electron, and may grow within `I = 1`** with a `C` that needs it, so a reader must not take them as frozen: `ALWAYS_INHERITED`, `APP_RECORDS`, `CHANGES`, `GUEST_ATTRIBUTES`, `LAST_BEFORE_20`, `REFUSABLE` (the entries, not the kinds), `STRICT_TRUE` and `VALUED_SWITCHES`. An addition must leave every committed `C` valid, with the same answers.
 
 ## Common rules
 
@@ -148,7 +166,7 @@ A context is where the code that uses the surface runs:
 
 ### Ids are never removed (F2)
 
-Within an `I`, each `C`'s ids include every earlier `C`'s. An id is never renamed, and never reused for something else. A receipt that names an id stays readable at every later `C`. Withdrawing support changes the entry's `status`. `test_content.py` checks each committed content against the one before it.
+Within an `I`, each `C`'s ids include every earlier `C`'s. An id is never renamed, and never reused for something else. A receipt that names an id stays readable at every later `C`. Withdrawing support changes the entry's `status`. `test_content.py` checks each committed content against the one before it. **The same holds for class ids:** one is never removed, renamed or reused, because receipts name them. A class that is no longer supported loses its fixtures.
 
 ## The inventory
 
@@ -182,6 +200,8 @@ pre-id     = number / *DIGIT ( ALPHA / "-" ) *( ALPHA / DIGIT / "-" )
 - **Between two pinned releases** the answer is the earlier one's. An API back-ported in 28.2.3 reads as missing until 28.3.0, which is the safe direction. One removed between pins reads as present until the next pin.
 - **A prerelease of the release that ends a range is inside the range**: `api:remote@renderer` covers `14.0.0-beta.1`. A defaults row that ends at a major release covers that release's betas in the same way. 20.0.0 is the exception: its last two betas have no row (`defaults-table.md`, "A version's row"). The security defaults Drydock compared (`nodeIntegration`, `contextIsolation` and `sandbox`, at tags from 4.2.12 to 44.12.2) only ever moved to the stricter value, so a beta gets the older, weaker default, and is refused and not accepted.
 - **Within an `I`, a later `C` may change an entry's ranges.** For the launch check, an app version that falls out of one is a status that got worse.
+
+**`status`**, from best to worst, is `full`, `partial`, `unverified` or `unavailable`, and having no entry for the app's version is worse than all four. A status got worse if the new one comes later in that order. `got_worse` is the reference.
 
 ## Findings (F3, N1)
 
@@ -233,6 +253,8 @@ The maintainer accepted A3, and session preloads in A1 and A3, on 2026-12-25.
 - **A3 says nothing about the guest**, which is a creation of its own. No `C = 0` class lists `webview` and no kind is always refused, so a site that creates one blocks conversion.
 - **Neither is enforced yet.** They have no fixtures, so nothing converts against them. Those that come must cover session preloads, and for A3 also a window with `webviewTag` true whose popup asks for it and is refused.
 
+**Every A class has A1's values for the first six (N6):** `contextIsolation`, `sandbox` and `webSecurity` true, and `nodeIntegration`, `nodeIntegrationInWorker` and `allowRunningInsecureContent` false. It also takes no `@electron/remote`, and its preload, if it has one, is in a world of its own with the sandboxed surface. It fixes `webviewTag` and `nodeIntegrationInSubFrames` to one value each, and its preload's `frames` are `all` exactly where the second is true. The validator refuses any other, so no later `C` can loosen family A by mistake.
+
 Configurations a class does not name are refused, including `contextIsolation` false or `sandbox` false with no preload. They may grant nothing extra, but proving it is family-B work.
 
 ### A class record
@@ -244,11 +266,13 @@ Configurations a class does not name are refused, including `contextIsolation` f
 | `preferences` | a constraint for each `constrained` preference, other than the four that have a field of their own here |
 | `remote` | a constraint on the derived value `remote` |
 | `partition` | a constraint on the kind of the page's partition |
-| `preload` | null for none; else `frames` (`main` or `all`) and `surface` (`sandboxed-for-original-version` or `node`) |
+| `preload` | null for none; else `frames` (`main`, or `all`: every frame to which Electron gives a preload at the app's version, so not an `about:blank` subframe where Electron gives it none) and `surface` (`sandboxed-for-original-version` or `node`) |
 | `worlds` | the script worlds a page has: `page`, `preload`, or `page+preload` for one they share |
 | `handlers` | a constraint for each of `navigation`, `permission` and `window_open` |
 | `app` | a constraint for each app-wide record |
-| `fixtures` | `positive` and `negative`: the test references that back the class. A class without both is not enforced, and nothing converts against it. The positive ones cover every kind in `creations` |
+| `fixtures` | `positive` and `negative`: the test references that back the class. See below |
+
+**What is enforced (N1).** A class is enforced for a kind of creation only if it has a positive and a negative fixture for that kind. Nothing converts against it for any other kind, even one in its `creations`. So a kind that joins an enforced class is not enforced until its own fixtures come. A fixture's `slug` says which kind it is for: it is the kind, or the kind, `-` and more, as in `recaulk:tests/x.js#window-open-asks-webviewtag`. One that names no kind of its class's `creations` is refused. `enforces` is the reference.
 
 `all`, `node` and `page+preload` are used by no `C = 0` class. They are there so that family B needs no `I` bump to say what it is.
 
@@ -263,7 +287,7 @@ The maintainer decided on 2026-12-25 to leave the list empty for now.
 
 `classes.json`'s `always_refused` is a sorted list of kinds of creation. The runtime refuses every creation of such a kind, before any hook, process or load. The app sees a failure, and the runtime writes an observation. It is empty in `C = 0`.
 
-- A kind in it may be in no enforced class's `creations`, and `browser-window` may never be in it.
+- No class may be enforced for a kind in it, and `browser-window` may never be in it.
 - **Its inventory entry must be `unavailable`**, so that only `no-strict` converts an app that uses it. The entries are `api:BrowserView`, `api:WebContentsView`, `api:utilityProcess` with `api:utilityProcess.fork`, `api:WebviewTag@preload` with `api:WebviewTag@renderer`, and `cap:window-open`.
 - A site of that kind needs no class, and nothing unresolved there blocks.
 - **An exempt site stays out of the receipt's recorded set.** The conversion report lists it in full instead, as a finding that says what is lost. So an exempt site never widens what the runtime accepts.
@@ -309,7 +333,7 @@ Drydock resolves and records every `constrained` and `isolation` name, and every
 
 ### `remote` (F7, amendment 3)
 
-`remote` is a derived value, `available` or `unavailable`, and both classes require `unavailable`. The defaults table says, for each version, which preference turns the built-in module on. Where one does, `remote` is `available` unless its effective value is exactly false, and unresolved when that value is (N7). Where the version has no such module, it is `unavailable`. Every class of `I = 1` must have `equals` `unavailable` here, and the validator refuses any other (N16). A family-B class that allows `remote` would need amendment 3 changed first.
+`remote` is a derived value, `available` or `unavailable`, and all three classes require `unavailable`. The defaults table says, for each version, which preference turns the built-in module on. Where one does, `remote` is `available` unless its effective value is exactly false, and unresolved when that value is (N7). Where the version has no such module, it is `unavailable`. Every class of `I = 1` must have `equals` `unavailable` here, and the validator refuses any other (N16). A family-B class that allows `remote` would need amendment 3 changed first.
 
 - `enableRemoteModule` is in Electron's documentation from 4.0.0, the first version the inventory covers, to 13.6.9, and its default was true until 10.0.0. So no version here has `remote` with no preference for it.
 - From 14.0.0, `remote` comes from the package `@electron/remote`. An app that requires it has the app-wide record `remote_package`, which every class refuses.
@@ -317,7 +341,7 @@ Drydock resolves and records every `constrained` and `isolation` name, and every
 
 ### App-wide records
 
-A configuration has every one of these, and all three handler records. One that lacks any is refused, because a missing record would read as "not used" (N13).
+A configuration has every one of these, and all three handler records. One that lacks any is refused, because a missing record would read as "not used" (N13). For that reason **a new app-wide or handler record needs a new `I`**: every receipt that already exists would lack it, and be refused. The validator compares both lists with its own.
 
 | Record | Type | What it is | `C = 0` |
 |---|---|---|---|
@@ -422,6 +446,22 @@ It holds only under these conditions (R5), and otherwise the value is unresolved
 9. The hook settles `partition` only where the row's `partition` is `preferences`, which is from 20.0.0 (`defaults-table.md`, "Guests").
 
 The rule settles only what the hook assigns. A hook that sets no `isolation` preference, as Paseo's sets none, still leaves the guest `unresolved` when the element's `webpreferences` cannot be read.
+
+### The recorded set
+
+At every creation the runtime works out the effective values, and accepts it only if an enforced class takes it **and** the receipt's recorded set has it (interfaces seam 5). `check_recorded` is the reference.
+
+1. **The class comes first, on the real values**, whatever was recorded. An unknown preference refuses there.
+2. **The creation then matches one record as a whole**, of the same kind, and never part of one and part of another. Where a record holds several values for a preference, any of them will do.
+3. It compares every `constrained` and `isolation` preference that the app's version has. `inert` ones are not compared.
+4. **A recorded unresolved value matches any value, if the class accepts it unresolved.** That is so for a preference or a partition with the constraint `any`, and for `preload` where the class has one and `session_preloads` is true. In any other class such a record matches nothing.
+5. **`partition` and `session` are one thing, the name of the store**: `""` for the default one, or the partition's exact text.
+   - The name belongs to the session object, however the app got hold of it. `contents.session` has the name of the store it came from.
+   - A session that came neither from `fromPartition` nor from the default one has no name, and refuses, even beside a record that is unresolved.
+   - A popup is compared by the store it really gets, which is its opener's where the row's `session` is `opener`, and not by what its handler asked for.
+6. **`preload` is compared as a path relative to the payload**, after symbolic links and `..` are resolved. It starts with the payload's root, `app`, `app.asar` or `app.asar.unpacked`, as in `app.asar/dist/preload.js`, and is relative to the directory that holds them. The runtime loads the file it compared. A preload outside the payload refuses, even where the record is unresolved or has none. `payload_path` is the reference.
+   - This is the `preload` preference only. A session preload may be anywhere: `electron-log` 5.4.3 writes its own into `userData` when it does not find its file, as when it is bundled (`src/main/initialize.js`). Drydock cannot read one outside the payload, so it reports a finding at conversion, which does not block.
+7. **Where the record lacks a preference that the content knows**, the class alone decides it. That is an older receipt, from before a `C` moved the name out of `inert`. A record that has a name the content does not compare is refused.
 
 ### Where a value came from
 

@@ -28,6 +28,12 @@ PASEO_HOOK = {"nodeIntegration": False, "nodeIntegrationInSubFrames": True, "nod
               "allowRunningInsecureContent": False, "preload": "/app/keyboard-preload.js"}
 
 
+def enforce(cls):
+    """spec: grammar.md "A class record" -- a fixture of each sort for every kind (N1)"""
+    refs = ["recaulk:t#" + k for k in cls["creations"]]
+    cls["fixtures"] = {"negative": refs, "positive": list(refs)}
+
+
 def fixture_classes(classes):
     """spec: grammar.md "Open" -- C = 0's classes with a test-only A4, and with a persist: store and Paseo's scheme in A3
     and A4. None of that is decided; it shows that the format can hold them without a new I."""
@@ -36,11 +42,12 @@ def fixture_classes(classes):
     for x in (embedder, frames):
         x["partition"] = {"kind": "any"}
         x["app"]["scheme_privileges"] = {"kind": "subset", "values": [PASEO_SCHEME]}
-        x["fixtures"] = {"negative": ["recaulk:t#n"], "positive": ["recaulk:t#p"]}
+        enforce(x)
     frames.update(id="A9-test-frames", creations=["browser-window", "webview"])
     frames["preferences"]["nodeIntegrationInSubFrames"] = {"kind": "equals", "value": True}
     frames["preload"]["frames"] = "all"
     out["classes"].append(frames)
+    enforce(frames)
     return out
 
 
@@ -52,7 +59,7 @@ class Base(unittest.TestCase):
         self.constraints = c.load("constraints.json")
         self.enforced = copy.deepcopy(self.classes)
         for x in self.enforced["classes"]:
-            x["fixtures"] = {"negative": ["recaulk:t#n"], "positive": ["recaulk:t#p"]}
+            enforce(x)
         self.fixture = fixture_classes(self.enforced)
 
     def any_session_preloads(self, *ids):
@@ -359,6 +366,7 @@ class Guests(Base):
         k = copy.deepcopy(self.enforced)
         for x in k["classes"]:
             x["creations"] = sorted(x["creations"] + ["webview"])
+            enforce(x)
         for text in ("./guest-preload.js", "file:///app/guest-preload.js"):
             prefs = self.guest(PASEO, {"webviewTag": True}, {"preload": text}, page="file:///app/index.html")[0]
             self.assertEqual(self.judge(PASEO, prefs, k, kind="webview"), ("supported", "A1-sandboxed"))
@@ -531,8 +539,21 @@ class WebviewClasses(Base):
         for side in ("negative", "positive"):
             k = copy.deepcopy(self.classes)
             for x in k["classes"]:
-                x["fixtures"][side] = ["recaulk:t#x"]
+                x["fixtures"][side] = ["recaulk:t#" + n for n in x["creations"]]
             self.assertEqual(self.judge(PASEO, self.MAIN, k)[0], "unsupported", side)
+
+    def test_a_kind_added_to_an_enforced_class_is_not_enforced(self):
+        # spec: grammar.md "A class record" (N1) -- what stage 3 does: a guest joins A1
+        k = copy.deepcopy(self.enforced)
+        a1 = k["classes"][0]
+        a1["creations"] = sorted(a1["creations"] + ["webview"])
+        c.validate_classes(k, self.constraints, self.prefs)
+        self.assertEqual(self.judge(PASEO, PRELOAD, k), ("supported", "A1-sandboxed"))
+        self.assertEqual(self.judge(PASEO, PRELOAD, k, kind="webview"), ("unsupported", ["fixtures"]))
+        for side in ("negative", "positive"):
+            a1["fixtures"][side] = sorted(a1["fixtures"][side] + ["recaulk:t#webview-x"])
+            self.assertEqual(self.judge(PASEO, PRELOAD, k, kind="webview")[0],
+                             "supported" if side == "positive" else "unsupported")
 
     def test_paseos_window(self):
         k = dict(classes=self.fixture, scheme_privileges=[PASEO_SCHEME], will_attach_webview=True)
@@ -568,6 +589,7 @@ class WebviewClasses(Base):
         both["preload"] = "/p.js"
         k = copy.deepcopy(self.fixture)
         k["classes"][0]["creations"] = sorted(k["classes"][0]["creations"] + ["webview"])
+        enforce(k["classes"][0])
         self.assertEqual(self.judge(PASEO, both, k, kind="webview"), ("unsupported", ["nodeIntegrationInSubFrames"]))
 
 
@@ -906,6 +928,141 @@ class Matching(Base):
             c.validate_classes(k, self.constraints, self.prefs)
         with self.assertRaises(c.ContentError):
             self.judge(PASEO, PRELOAD, k)
+
+
+class Recorded(Base):
+    """spec: grammar.md "The recorded set" (Drydock's freeze review of c8ffdab, B2)"""
+    ROOTS = ("app.asar", "app.asar.unpacked")
+    PRE = "/App/Contents/Resources/app.asar/p.js"
+
+    def check(self, records, prefs, kind="browser-window", classes=None, unknown_keys=False, resolve=lambda p: p, **app):
+        return d.check_recorded(
+            classes or self.fixture, self.constraints, self.prefs, self.table, PASEO,
+            {"handlers": NO_HANDLERS, "kind": kind, "preferences": prefs, "unknown_keys": unknown_keys},
+            dict(NO_APP, **app), records, lambda p: d.payload_path(p, "/App/Contents/Resources", self.ROOTS, resolve))
+
+    def record(self, kind="browser-window", **values):
+        """What Drydock records of a window with these values, everything else the table's."""
+        eff = d.effective(self.table, PASEO, {}, app=RECORDS)
+        names = [p["name"] for p in self.prefs["preferences"] if p["class"] != "inert" and p["name"] in eff]
+        out = dict({n: eff[n] for n in names if n != "session"}, partition="", preload="app.asar/p.js")
+        return {"kind": kind, "values": dict(out, **values)}
+
+    def refuses(self, *a, **k):
+        with self.assertRaises(c.ContentError, msg=(a, k)):
+            self.check(*a, **k)
+
+    def test_one_record_as_a_whole(self):
+        r, own = self.record, {"preload": self.PRE}
+        self.assertEqual(self.check([r()], own), "A1-sandboxed")
+        self.assertEqual(self.check([r(javascript=True), r(webviewTag=True)], dict(own, webviewTag=True)),
+                         "A3-webview-embedder")
+        # inert values are not compared
+        self.check([r()], dict(own, zoomFactor=2, spellcheck=False))
+        self.refuses([], own)
+        self.refuses([r(webviewTag=True)], own)
+        self.refuses([r("window-open")], own)
+        self.check([r("window-open")], own, kind="window-open")
+        # never a mix: each value is in one of the two records, and the pair in neither
+        two = [r(webviewTag=True, partition="a"), r(webviewTag=False, partition="b")]
+        self.check(two, dict(own, webviewTag=True, partition="a"))
+        self.refuses(two, dict(own, webviewTag=True, partition="b"))
+        self.check([r(partition=d.one_of("a", "b"))], dict(own, partition="b"))
+        self.refuses([r(partition=d.one_of("a", "b"))], dict(own, partition="c"))
+        # the class decides first, whatever the record says
+        self.refuses([r(sandbox=False)], dict(own, sandbox=False))
+        self.refuses([r()], dict(own, unknown=1))
+        self.refuses([r()], own, unknown_keys=True)
+
+    def test_a_recorded_unresolved_value(self):
+        r, own = self.record, {"preload": self.PRE}
+        for p in ("", "x", "persist:x"):
+            self.check([r(kind="webview", partition=d.UNRESOLVED, nodeIntegrationInSubFrames=True)],
+                       dict(own, partition=p, nodeIntegrationInSubFrames=True), kind="webview")
+        # one that its class does not accept matches nothing: C = 0's A1 limits the partition, and every A class the sandbox
+        self.refuses([r(partition=d.UNRESOLVED)], own, classes=self.enforced)
+        self.refuses([r(sandbox=d.UNRESOLVED)], own)
+        self.refuses([r(javascript=d.UNRESOLVED)], own)
+        self.refuses([r(partition=d.UNRESOLVED)], dict(own, partition="persist:x"), classes=self.enforced)
+
+    def test_the_partition_is_a_name(self):
+        r, own = self.record, {"preload": self.PRE, "webviewTag": True}
+        def rec(p):
+            return [r(webviewTag=True, partition=p)]
+        for recorded, given in (("", {}), ("", {"partition": ""}), ("", {"session": {"partition": None}}),
+                                ("persist:x", {"partition": "persist:x"}),
+                                ("persist:x", {"session": {"partition": "persist:x"}, "partition": "y"}),
+                                # contents.session: the object keeps the name of the store it came from
+                                ("persist:x", {"session": {"partition": "persist:x"}})):
+            self.check(rec(recorded), dict(own, **given))
+        for recorded, given in (("persist:x", {"partition": "persist:y"}), ("persist:x", {"partition": "x"}), ("x", {}),
+                                ("persist:x", {"partition": "persist:x", "session": {"partition": "y"}}),
+                                ("persist:x", {"partition": "persist:X"})):
+            self.refuses(rec(recorded), dict(own, **given))
+        # a session with no name, as from fromPath, refuses even beside an unresolved record
+        for s in ({}, {"partition": d.UNRESOLVED}, d.UNRESOLVED):
+            for recorded in (d.UNRESOLVED, "x"):
+                self.refuses(rec(recorded), dict(own, session=s))
+
+    def test_a_popup_has_its_openers_store(self):
+        opener = {"partition": "persist:x", "webviewTag": True}
+        k = copy.deepcopy(self.fixture)
+        for x in k["classes"]:
+            x["partition"] = {"kind": "any"}
+        for given in ({"partition": "persist:y"}, {"session": {"partition": "persist:x"}}, {}):
+            p = d.child(self.table, PASEO, opener, {}, {"setWindowOpenHandler": given}, app=RECORDS)
+            self.check([self.record("window-open", partition="persist:x", preload=None)], p, kind="window-open", classes=k)
+            self.refuses([self.record("window-open", partition="persist:y", preload=None)], p, kind="window-open", classes=k)
+
+    def test_the_preload_is_a_path_in_the_payload(self):
+        r = self.record
+        self.refuses([r()], {"preload": "/App/Contents/Resources/app.asar/q.js"})
+        self.refuses([r()], {})
+        self.check([r(preload=None)], {})
+        on = dict(session_preloads=True)
+        self.check([r(preload=d.UNRESOLVED)], {"preload": self.PRE}, **on)
+        self.check([r(preload=d.UNRESOLVED)], {}, **on)
+        self.refuses([r(preload=d.UNRESOLVED)], {"preload": "/tmp/p.js"}, **on)
+        # without a session preload no class accepts an unread one
+        self.refuses([r(preload=d.UNRESOLVED)], {"preload": self.PRE})
+        # one outside refuses even where the record says nothing of it
+        bare = r()
+        del bare["values"]["preload"]
+        self.check([bare], {"preload": self.PRE})
+        self.refuses([bare], {"preload": "/tmp/p.js"})
+        # a session preload's own path is not looked at: the records say only that there is one
+        self.check([r(preload=None)], {}, **on)
+
+    def test_payload_path(self):
+        def at(p, resolve=lambda p: p):
+            return d.payload_path(p, "/R", self.ROOTS, resolve)
+        self.assertEqual(at("/R/app.asar/a/p.js"), "app.asar/a/p.js")
+        self.assertEqual(at("/R/app.asar.unpacked/p.js"), "app.asar.unpacked/p.js")
+        for p in ("/R/app.asar", "/R/other/p.js", "/R/app.asar-x/p.js", "/tmp/p.js", "/R/p.js"):
+            self.assertIsNone(at(p), p)
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            root = os.path.join(t, "R")
+            os.makedirs(os.path.join(root, "app", "a"))
+            os.makedirs(os.path.join(t, "out"))
+            for p in ("R/app/p.js", "out/evil.js"):
+                open(os.path.join(t, p), "w").close()
+            os.symlink(os.path.join(t, "out", "evil.js"), os.path.join(root, "app", "link.js"))
+            os.symlink(os.path.join(t, "out"), os.path.join(root, "app", "dir"))
+            os.symlink("../p.js", os.path.join(root, "app", "a", "in.js"))
+            for p, want in (("app/p.js", "app/p.js"), ("app/a/../p.js", "app/p.js"), ("app/a/in.js", "app/p.js"),
+                            ("app/link.js", None), ("app/../../out/evil.js", None), ("app/dir/../R/app/p.js", "app/p.js")):
+                self.assertEqual(d.payload_path(os.path.join(root, p), root, ("app",)), want, p)
+
+    def test_a_name_the_record_lacks(self):
+        bare = self.record()
+        for n in ("images", "plugins"):
+            del bare["values"][n]
+        self.check([bare], {"preload": self.PRE})
+        # the class check still decides it, and an unknown name in a record refuses
+        self.refuses([bare], {"preload": self.PRE, "images": False})
+        for n in ("session", "zoomFactor", "noSuch"):
+            self.refuses([self.record(**{n: None})], {"preload": self.PRE})
 
 
 class Validator(Base):
