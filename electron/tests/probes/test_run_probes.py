@@ -25,9 +25,12 @@ case "$mode" in
         [ -d "$state" ] || exit 8
         jar="$HOME/Library/Cookies/Cookies.binarycookies"
         case $leg in
-          write-a) mkdir -p "$HOME/Library/Cookies" "$HOME/Library/WebKit/$A_ID" "$HOME/Library/Caches/$A_ID" "$PROBE_USER_TEMP/$A_ID"
+          write-a) mkdir -p "$HOME/Library/Cookies" "$HOME/Library/WebKit/$A_ID" "$HOME/Library/Caches/$A_ID" "$PROBE_USER_TEMP/$A_ID" \
+                     "$HOME/Library/Application Support/$A_ID" "$PROBE_USER_TEMP/com.apple.WebKit.Networking+$A_ID" \
+                     "$PROBE_USER_CACHE/com.apple.WebKit.WebContent+$A_ID" "$PROBE_USER_CACHE/$A_ID"
                    echo recaulk_probe > "$jar" ;;
-          read-b) mkdir -p "$HOME/Library/WebKit/$B_ID" "$HOME/Library/Caches/$B_ID" "$PROBE_USER_TEMP/$B_ID" ;;
+          read-b) mkdir -p "$HOME/Library/WebKit/$B_ID" "$HOME/Library/Caches/$B_ID" "$PROBE_USER_TEMP/$B_ID" \
+                    "$PROBE_USER_TEMP/com.apple.WebKit.WebContent+$B_ID" "$PROBE_USER_CACHE/com.apple.WebKit.Networking+$B_ID" ;;
           clean) [ "$FAIL_LEG" = "crash:clean" ] || [ -n "$JAR_KEEPS" ] || [ ! -f "$jar" ] || : > "$jar" ;;
         esac
         case "$FAIL_LEG" in
@@ -43,6 +46,7 @@ except ImportError:
 urlopen(sys.argv[1] + "/selftest/index.html").read()' "$a" || exit 3
         printf '{"mode":"good","status":"ok","checks":{}}' > "$out" ;;
   hang) exec sleep 30 ;;
+  interrupted) echo $$ > "$PROBE_PID"; kill -TERM $PPID; exec sleep 30 >/dev/null 2>&1 ;;
   crash) kill -SEGV $$ ;;
   late-crash) printf '{"mode":"late-crash","status":"ok","checks":{}}' > "$out"; kill -SEGV $$ ;;
   silent) exit 7 ;;
@@ -65,6 +69,7 @@ class RunProbesTest(unittest.TestCase):
         self.legs = os.path.join(self.dir, "legs")
         self.home = os.path.join(self.dir, "home")
         self.usertemp = os.path.join(self.dir, "usertemp")
+        self.usercache = os.path.join(self.dir, "usercache")
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -74,9 +79,17 @@ class RunProbesTest(unittest.TestCase):
                    SERVER_PID=os.path.join(self.dir, "server-pid"), PROBE_WATCHDOG="3",
                    TMPDIR=self.dir, PYTHONDONTWRITEBYTECODE="1", WKPROBE_A=self.bundles[0],
                    WKPROBE_B=self.bundles[1], LEGS=self.legs, FAIL_LEG=how.get("fail", ":"),
-                   HOME=self.home, PROBE_USER_TEMP=self.usertemp, JAR_KEEPS=how.get("jar_keeps", ""),
+                   HOME=self.home, PROBE_USER_TEMP=self.usertemp,
+                   PROBE_USER_CACHE=self.usercache, PROBE_PID=os.path.join(self.dir, "probe-pid"), JAR_KEEPS=how.get("jar_keeps", ""),
                    A_ID=IDS[0], B_ID=IDS[1])
         sh = ["sh", RUN]
+        if "reused_pid" in how:
+            env["PROBE_WATCHDOG"] = how["reused_pid"]
+            env["KILLS"] = os.path.join(self.dir, "kills")
+            # every TERM to the watchdog goes nowhere, and the probe's PID answers kill -0 after it is reaped, as
+            # a PID the system gave another process would
+            sh = ["sh", "-c", 'kill() { case $1 in -0) return 0 ;; -9) echo "$*" >> "$KILLS"; command kill "$@" ;; '
+                  '-*) command kill "$@" ;; *) [ "$1" != "$server" ] || command kill "$@" ;; esac; }; . "$0"', RUN]
         if "lost_term" in how:
             env["PROBE_WATCHDOG"] = how["lost_term"]
             # every TERM the script sends, but the server's, goes nowhere
@@ -112,14 +125,15 @@ class RunProbesTest(unittest.TestCase):
         self.assertEqual(marked["reason"], "no report: exit 7")
 
     def left_behind(self):
-        """Every path under the fake home and user temp directory."""
+        """Every path under the fake home and the user temp and cache directories."""
         return sorted(os.path.relpath(os.path.join(top, name), self.dir)
-                      for root in (self.home, self.usertemp)
+                      for root in (self.home, self.usertemp, self.usercache)
                       for top, dirs, files in os.walk(root) for name in dirs + files)
 
     def plant_neighbours(self):
         for path in ("home/Library/WebKit/other", "home/Library/Caches/dev.mavergreen.recaulk.probe.c",
-                     "home/Library/Preferences/" + IDS[0], "usertemp/other"):
+                     "home/Library/Preferences/" + IDS[0], "usertemp/other", "home/Library/Application Support/other",
+                     "usercache/com.apple.WebKit.Networking+com.apple.Safari"):
             os.makedirs(os.path.join(self.dir, path))
         return self.left_behind()
 
@@ -150,7 +164,7 @@ class RunProbesTest(unittest.TestCase):
         # a leg's own reason stays as it is, which verify.py --unfinished reads
         line, _ = self.run_probes("storage", fail="incomplete:read-b")
         self.assertEqual(line, {"mode": "storage", "status": "incomplete", "cleaned": True, "left": [],
-                                "reason": "page did not load", "checks": {}})
+                                "reason": "page did not load", "leg": "read-b", "checks": {}})
         self.assertEqual([ran[1] for ran in self.ran_legs()], ["write-a", "read-b", "clean"])
 
     def test_storage_says_what_it_could_not_clean(self):
@@ -210,6 +224,26 @@ class RunProbesTest(unittest.TestCase):
         line, _ = self.run_probes("storage-identified")
         self.assertEqual((line["cleaned"], line["left"]), (False, ["~/Library/Cookies/other.binarycookies"]))
         self.assertTrue(os.path.exists(os.path.join(self.home, "Library", "Cookies", "other.binarycookies")))
+
+    def test_an_interrupted_mode_leaves_no_probe_running(self):
+        self.assertRaises(subprocess.CalledProcessError, self.run_probes, "interrupted")
+        with open(os.path.join(self.dir, "probe-pid")) as f:
+            pid = int(f.read())
+        time.sleep(0.5)
+        try:
+            os.kill(pid, 0)
+            alive = True
+        except OSError:
+            alive = False
+        if alive:
+            os.kill(pid, 9)
+        self.assertFalse(alive, "the probe outlived run-probes.sh")
+
+    def test_the_watchdog_never_kills_a_reaped_probe_by_its_pid(self):
+        silent, _ = self.run_probes("silent", reused_pid="2")
+        self.assertEqual(silent["reason"], "no report: exit 7")
+        time.sleep(3)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "kills")), "the watchdog sent kill -9 to a reaped PID")
 
     def test_storage_without_both_bundles_is_incomplete(self):
         os.remove(self.bundles[1])

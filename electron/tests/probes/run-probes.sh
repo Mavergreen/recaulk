@@ -8,10 +8,13 @@
 #          says which of them did not finish. WKPROBE names the probe binary (default: wkprobe beside this
 #          directory), WKPROBE_A and WKPROBE_B the two bundles' (default: in wkprobe-a.app and wkprobe-b.app
 #          there). Whatever became of those three, a fourth, "clean", then removes from bundle A's default store
-#          what was written to it, and both bundles' directories under ~/Library/WebKit, ~/Library/Caches and
-#          the user's temporary directory (PROBE_USER_TEMP replaces that one) are removed; the line's "cleaned"
-#          and "left" say whether anything stayed. Modes storage-named and storage-identified are run and cleaned
-#          up after the same way,
+#          what was written to it, and both bundles' directories are removed: under ~/Library/WebKit,
+#          ~/Library/Caches and ~/Library/Application Support, and ID, com.apple.WebKit.Networking+ID and
+#          com.apple.WebKit.WebContent+ID in the user's temporary and cache directories (PROBE_USER_TEMP and
+#          PROBE_USER_CACHE replace those two); the line's "cleaned" and "left" say whether any of that, or the
+#          probe's cookie in a jar under ~/Library/Cookies, stayed. A leg that reports itself unfinished gives the
+#          line its own reason and a "leg" naming it. Modes storage-named and storage-identified are run and
+#          cleaned up after the same way,
 #          PYTHON the interpreter for server.py (default: /usr/bin/python), PROBE_WATCHDOG the whole
 #          seconds after which a probe is killed (default: 45; wkprobe bounds itself at 40).
 set -eu
@@ -30,9 +33,11 @@ watchdog=
 unclean=
 # spec: electron/tests/probes/test_run_probes.py -- an interrupted run still cleans up, while the server it needs is up
 finish() {
+  # spec: electron/tests/probes/test_run_probes.py -- an interrupted mode of any kind leaves no probe running
+  [ -z "$watchdog" ] || kill "$watchdog" 2>/dev/null || :
+  [ -z "$probe" ] || kill -9 "$probe" 2>/dev/null || :
+  probe= watchdog=
   if [ -n "$unclean" ]; then
-    [ -z "$watchdog" ] || kill "$watchdog" 2>/dev/null || :
-    [ -z "$probe" ] || kill -9 "$probe" 2>/dev/null || :
     clean_storage
     [ -z "$left" ] || echo "run-probes: storage left: $left" >&2
   fi
@@ -60,27 +65,34 @@ incomplete() {
 run_one() {
   binary=$1
   shift
-  rm -f "$D/report" "$D/killed"
+  rm -f "$D/report" "$D/killed" "$D/reaped"
   "$binary" "$@" --origin-a "http://127.0.0.1:$a" --origin-b "http://127.0.0.1:$b" --out "$D/report" >&2 &
   probe=$!
   # platform: the watchdog takes its sleep with it, so none outlives the run holding the job's log open
   # platform: dash and bash 3.2 can lose a TERM sent to a subshell just forked, so the watchdog also looks each
   #           second whether the probe is still there
+  # spec: electron/tests/probes/test_run_probes.py -- once the probe is reaped its PID may name another process,
+  #       so the watchdog then stops on $D/reaped, or on $D gone, and never kills by that PID
   ( s=; trap '[ -z "$s" ] || kill "$s" 2>/dev/null; exit 0' TERM
+    gone() { [ ! -d "$D" ] || [ -e "$D/reaped" ] || ! kill -0 "$probe"; }
     t=0
     while [ "$t" -lt "$WATCHDOG" ]; do
       sleep 1 & s=$!
       wait "$s"
-      kill -0 "$probe" || exit 0
+      ! gone || exit 0
       t=$((t + 1))
     done
-    : > "$D/killed"
+    ! gone || exit 0
+    : > "$D/killed" || exit 0
     kill -9 "$probe" ) >/dev/null 2>&1 &
   watchdog=$!
   status=0
   wait "$probe" 2>/dev/null || status=$?
+  : > "$D/reaped"
+  probe=
   kill "$watchdog" 2>/dev/null || :
   wait "$watchdog" 2>/dev/null || :
+  watchdog=
   if [ "$status" = 0 ] && [ -s "$D/report" ]; then
     return 0
   elif [ "$status" = 137 ] && [ -f "$D/killed" ]; then  # 128 + KILL: a probe that exited by itself has its own status
@@ -102,15 +114,25 @@ if [ -n "${PROBE_USER_TEMP+set}" ]; then
 else
   user_temp="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)" || user_temp=
 fi
+if [ -n "${PROBE_USER_CACHE+set}" ]; then
+  user_cache=$PROBE_USER_CACHE
+else
+  user_cache="$(getconf DARWIN_USER_CACHE_DIR 2>/dev/null)" || user_cache=
+fi
 # spec: electron/tests/probes/test_run_probes.py -- adds PATH, the home directory written "~", to $left, a list of JSON strings
 leave() {
   case $1 in "$HOME"/*) set -- "~${1#"$HOME"}" ;; esac
   left="$left${left:+, }\"$1\""
 }
+# platform: WebKit 9625.2.8.11.9.3 on this dev box made com.apple.WebKit.{Networking,WebContent}+ID under both the
+#           user's temporary and cache directories for each bundle (ls of getconf's two directories, 2026-12-25)
 probe_dirs() {
   for id in $probe_ids; do
-    printf '%s\n' "$HOME/Library/WebKit/$id" "$HOME/Library/Caches/$id"
-    [ -z "$user_temp" ] || printf '%s\n' "${user_temp%/}/$id"
+    printf '%s\n' "$HOME/Library/WebKit/$id" "$HOME/Library/Caches/$id" "$HOME/Library/Application Support/$id"
+    for dir in "$user_temp" "$user_cache"; do
+      [ -z "$dir" ] || printf '%s\n' "${dir%/}/$id" "${dir%/}/com.apple.WebKit.Networking+$id" \
+        "${dir%/}/com.apple.WebKit.WebContent+$id"
+    done
   done
 }
 # spec: electron/tests/probes/test_run_probes.py -- removes what the legs wrote to this machine, and leaves in $left what stayed
@@ -164,7 +186,10 @@ storage_legs() {
     case $leg in *-b) binary=$WKPROBE_B ;; *) binary=$WKPROBE_A ;; esac
     run_one "$binary" --mode "$legged" --leg "$leg" --state "$D/state" || { unfinished "$why (leg $leg)"; return; }
     # spec: electron/tests/probes/verify.py unfinished -- a leg that reports itself unfinished gives the mode its line, with its own reason
-    grep -q '"status" *: *"ok"' "$D/report" || break
+    if ! grep -q '"status" *: *"ok"' "$D/report"; then
+      printf '{"leg": "%s", %s' "$leg" "$(tr -d '\n' < "$D/report" | sed 's/^{//')" > "$D/line"
+      return
+    fi
   done
   cp "$D/report" "$D/line"
 }
