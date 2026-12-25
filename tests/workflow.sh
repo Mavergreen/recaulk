@@ -56,7 +56,7 @@ printf '20261005\n' > "$tmp/repo/UPSTREAM_VERSION"
 run_ver() {   # the ver step: $1 the publish release-decision.sh answers, $2 the electron_probes input
   rm -f "$tmp/out"
   ( cd "$tmp/repo" && GITHUB_SHA=0123abc GITHUB_REPOSITORY=Mavergreen/recaulk STUB_PUBLISH="$1" ELECTRON_PROBES="$2" RUNNER_TEMP="$tmp" \
-      SHIPYARD_SCRIPTS="$tmp/stubs" GITHUB_OUTPUT="$tmp/out" sh -c "git init -q . 2>/dev/null; sh \"$tmp/ver.sh\"" >/dev/null )
+      SHIPYARD_SCRIPTS="$tmp/stubs" GITHUB_OUTPUT="$tmp/out" sh -c "git init -q . 2>/dev/null; sh \"$tmp/ver.sh\"" > "$tmp/ver-out" )
 }
 ver_publish() {
   run_ver "$1" false || { echo "the ver step's script failed for publish=$1"; exit 1; }
@@ -73,7 +73,8 @@ done
 [ "$(sed -n 's/^ver=//p' "$tmp/out")" = 20261005.7 ] || { echo "the ver step must take its version from release-decision.sh"; exit 1; }
 # spec: electron/tests/probes/guest-run.sh -- the probes change the guest (system frameworks, keychain, packet filter)
 #       before on-mavericks is done with it, so no run that publishes may carry them
-! run_ver yes true || { echo "version-check must refuse electron_probes in a run that publishes"; exit 1; }
+! run_ver yes true && grep -qxF '::error::electron_probes cannot run in a run that publishes: dispatch it from a branch other than main, or without electron_probes' "$tmp/ver-out" \
+  || { echo "version-check must refuse electron_probes in a run that publishes, saying why"; exit 1; }
 run_ver no true || { echo "version-check must accept electron_probes in a run that publishes nothing"; exit 1; }
 grep -qxF '          ELECTRON_PROBES: ${{ inputs.electron_probes }}' "$w" \
   || { echo "the ver step must be given inputs.electron_probes"; exit 1; }
@@ -227,10 +228,15 @@ steps() {
     step != "" { step = step $0 "\n" }
     END { judge() }'
 }
-[ "$(job build | steps 'electron-probes|build-electron-probes' | tr '\n' ' ')" = 'gated gated ' ] \
-  || { echo "the build job must build the probes and upload artifact electron-probes, each only when asked"; exit 1; }
-job build | grep -qxF '          sh build/build-electron-probes.sh "$RUNNER_TEMP/electron-probes"' \
-  && job build | grep -qxF '          (cd "$RUNNER_TEMP/electron-probes" && tar -czf "$RUNNER_TEMP/electron-probes.tgz" wkprobe wkprobe-a.app wkprobe-b.app probes)' \
+[ "$(job build | steps 'electron-probes\.tgz' | tr '\n' ' ')" = 'gated gated ' ] \
+  || { echo "the build job must pack the probes and upload artifact electron-probes, each only when asked"; exit 1; }
+# spec: tests/electron/probes-build.sh -- the probes the guest gets are the build probes-build.sh tested, built once
+! grep -q 'build-electron-probes\.sh' "$w" \
+  && job build | grep -qxF '          PROBES_BUILD_OUT: ${{ runner.temp }}/electron-probes' \
+  && [ "$(job build | steps 'PROBES_BUILD_OUT' | grep -c .)" -eq 1 ] \
+  && job build | steps 'PROBES_BUILD_OUT' | grep -qv gated \
+  || { echo "probes-build.sh builds the probes once, on every run, into \$RUNNER_TEMP/electron-probes"; exit 1; }
+job build | grep -qxF '          (cd "$RUNNER_TEMP/electron-probes" && tar -czf "$RUNNER_TEMP/electron-probes.tgz" wkprobe wkprobe-a.app wkprobe-b.app probes)' \
   && job build | grep -qxF '          name: electron-probes' \
   || { echo "the probes travel as artifact electron-probes, a tarball"; exit 1; }
 # spec: tests/electron/probes-build.sh -- run-repo-tests.sh takes only the top level of tests/, so nothing else runs it
@@ -252,4 +258,17 @@ printf '%s\n' "$om" | grep -qxF '          RECAULK_ELECTRON_PROBES: ${{ inputs.e
   '            sh build/launch-updater.sh
             if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi' ] \
   || { echo "the guest runs launch-updater.sh after run-runtime-tests.sh, then guest-run.sh when asked"; exit 1; }
+# spec: electron/tests/probes/guest-run.sh -- nothing else changes on a probes dispatch: every line of release.yml that
+#       reads the input, or a variable it becomes, is one of these, so a use not reviewed here fails
+uses="$(grep -E 'electron_probes|ELECTRON_PROBES' "$w" | sed 's/^ *//' | LC_ALL=C sort | uniq -c | sed 's/^ *//')"
+[ "$uses" = '1 ELECTRON_PROBES: ${{ inputs.electron_probes }}
+1 RECAULK_ELECTRON_PROBES: ${{ inputs.electron_probes }}
+1 echo "::error::electron_probes cannot run in a run that publishes: dispatch it from a branch other than main, or without electron_probes"; exit 1
+1 electron_probes:
+1 envs: RECAULK_VERSION RECAULK_KEXT_LOAD RECAULK_ELECTRON_PROBES
+1 if [ "$pub" = yes ] && [ "${ELECTRON_PROBES:-}" = true ]; then
+1 if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
+6 if: inputs.electron_probes
+1 timeout-minutes: ${{ inputs.electron_probes && 120 || 60 }}' ] \
+  || { echo "release.yml reads electron_probes where nothing reviewed it does:"; printf '%s\n' "$uses"; exit 1; }
 echo "workflow OK"

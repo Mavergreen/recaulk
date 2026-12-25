@@ -153,19 +153,21 @@ jobs:
           sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
 
       # spec: electron/tests/probes/ -- run-repo-tests.sh runs only the top level of tests/, so these two run here
+      # spec: tests/electron/probes-build.sh -- it keeps the build it tested in PROBES_BUILD_OUT, which the next step packs
       - name: The Electron runtime's probes build, and their verifier fails closed
+        env:
+          PROBES_BUILD_OUT: ${{ runner.temp }}/electron-probes
         run: |
           set -eu
           sh tests/electron/probes-build.sh
           sh tests/electron/probes-verify.sh
 
       # spec: electron/tests/probes/guest-run.sh -- the probes the guest runs when a dispatch asks, in an artifact
-      #       of their own: recaulk-tests is what every run tests
+      #       of their own: recaulk-tests is what every run tests. They are the build probes-build.sh just tested
       - name: The Electron runtime's stage-0 probes, when a dispatch asks
         if: inputs.electron_probes
         run: |
           set -eu
-          sh build/build-electron-probes.sh "$RUNNER_TEMP/electron-probes"
           (cd "$RUNNER_TEMP/electron-probes" && tar -czf "$RUNNER_TEMP/electron-probes.tgz" wkprobe wkprobe-a.app wkprobe-b.app probes)
 
       - uses: actions/upload-artifact@v7
