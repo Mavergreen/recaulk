@@ -234,7 +234,7 @@ static const char *leaf(const char *path) {
 }
 
 int EHNodeFactsRead(const char *prefix, EHNodeFacts *out, char *why, size_t size) {
-    char file[1100], real[PATH_MAX], node[32], arch[32], macos[32], dylib[1024], name[256], snapshot[1024], headers[1024];
+    char file[1024], real[PATH_MAX], node[32], arch[32], macos[32], dylib[1024], name[256], snapshot[1024], headers[1024];
     EHNodeFacts facts;
     const struct key runtime[] = {
         {"product", TEXT, 0, facts.cxx_product, sizeof facts.cxx_product, NULL, 0},
@@ -264,7 +264,7 @@ int EHNodeFactsRead(const char *prefix, EHNodeFacts *out, char *why, size_t size
     if (!realpath(prefix, real)) return refuse(why, size, "%s: %s", prefix, strerror(errno));
     if (snprintf(facts.prefix, sizeof facts.prefix, "%s", real) >= (int)sizeof facts.prefix)
         return refuse(why, size, "the prefix is too long");
-    snprintf(file, sizeof file, "%s/share/node/embedding.json", facts.prefix);
+    if (find_file(facts.prefix, "embedding.json", "share/node/embedding.json", 0, file, why, size) != 0) return -1;
     text = contents(file, why, size);
     if (!text) return -1;
     r.p = text;
@@ -333,6 +333,8 @@ static const uint32_t loads[] = {LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_
 static const uint32_t rpaths[] = {LC_RPATH, 0};
 static const uint32_t names[] = {LC_ID_DYLIB, 0};
 
+// A libnode is known by its name, in its load command or as a file. A copy with both changed is not seen: that takes
+// somebody who means to, and they could load any other code here.
 static int is_libnode(const char *path) {
     const char *name = leaf(path), *dot = strrchr(name, '.');
     return strncmp(name, "libnode.", 8) == 0 && dot && strcmp(dot, ".dylib") == 0;
@@ -342,6 +344,8 @@ static int named_libnode(void *context, const char *name) {
     (void)context;
     return is_libnode(name);
 }
+
+static int copy_name(void *out, const char *name) { return snprintf(out, PATH_MAX, "%s", name) < PATH_MAX; }
 
 static int is_libcxx(const char *name) { return strncmp(leaf(name), "libc++.", 7) == 0; }
 
@@ -372,7 +376,11 @@ static int expand(const struct image *image, const char *path, char out[PATH_MAX
         if (_NSGetExecutablePath(base, &room) != 0) return -1;
         rest = path + 16;
     }
-    if (base[0]) *strrchr(base, '/') = '\0';
+    if (base[0]) {
+        char *slash = strrchr(base, '/');
+        if (!slash) return -1;   // dyld was given a path without a directory
+        *slash = '\0';
+    }
     return snprintf(out, PATH_MAX, "%s%s", base, rest) < PATH_MAX ? 0 : -1;
 }
 
@@ -409,12 +417,26 @@ static int find_libcxx(const struct image *image, char real[PATH_MAX], char *why
     return refuse(why, size, "%s loads %s, which its rpaths don't find", image->path, load.name);
 }
 
-static int is_mapped(const char *real) {
+static int same_name(void *name, const char *other) { return strcmp(name, other) == 0; }
+
+// The libc++ at REAL is mapped, and no other image goes by its install name: dyld gives a library the first image that has
+// the name it asks for, so with two, libnode may be on either.
+static int check_only_libcxx(const char *real, char *why, size_t size) {
     uint32_t i;
-    char path[PATH_MAX];
+    char path[PATH_MAX], name[PATH_MAX];
+    const struct mach_header_64 *found = NULL;
     for (i = 0; i < _dyld_image_count(); i++) {
-        const char *name = _dyld_get_image_name(i);
-        if (name && realpath(name, path) && strcmp(path, real) == 0) return 1;
+        const char *opened = _dyld_get_image_name(i);
+        if (opened && realpath(opened, path) && strcmp(path, real) == 0)
+            found = (const struct mach_header_64 *)_dyld_get_image_header(i);
+    }
+    if (!found) return refuse(why, size, "libnode's libc++ is %s, but another was loaded in its place", real);
+    if (!each_string(found, names, copy_name, name)) return refuse(why, size, "%s has no install name", real);
+    for (i = 0; i < _dyld_image_count(); i++) {
+        const struct mach_header_64 *header = (const struct mach_header_64 *)_dyld_get_image_header(i);
+        if (header && header != found && header->magic == MH_MAGIC_64 && each_string(header, names, same_name, name))
+            return refuse(why, size, "%s is loaded as well as libnode's libc++, %s, and has its name", _dyld_get_image_name(i),
+                          real);
     }
     return 0;
 }
@@ -457,6 +479,7 @@ int EHNodeImagesCheck(const EHNodeFacts *facts, char *why, size_t size) {
     struct image node = {NULL, NULL}, self = {&__dso_handle, NULL};
     char path[PATH_MAX], node_cxx[PATH_MAX], self_cxx[PATH_MAX], product[64], version[64];
     uint32_t i;
+    int at_least;
     for (i = 0; i < _dyld_image_count(); i++) {
         const struct mach_header *header = _dyld_get_image_header(i);
         struct image image;
@@ -476,11 +499,13 @@ int EHNodeImagesCheck(const EHNodeFacts *facts, char *why, size_t size) {
     if (find_libcxx(&node, node_cxx, why, size) != 0 || find_libcxx(&self, self_cxx, why, size) != 0) return -1;
     if (strcmp(node_cxx, self_cxx) != 0)
         return refuse(why, size, "%s is on %s, but libnode is on %s", self.path, self_cxx, node_cxx);
-    if (!is_mapped(node_cxx)) return refuse(why, size, "libnode's libc++ is %s, but another was loaded in its place", node_cxx);
+    if (check_only_libcxx(node_cxx, why, size) != 0) return -1;
     if (product_of(node_cxx, product, version, why, size) != 0) return -1;
     if (strcmp(product, facts->cxx_product) != 0)
         return refuse(why, size, "%s is %s, not %s", node_cxx, product, facts->cxx_product);
-    if (EHReleaseAtLeast(version, facts->cxx_min) != 1)
+    at_least = EHReleaseAtLeast(version, facts->cxx_min);
+    if (at_least < 0) return refuse(why, size, "%s has a version that isn't X.Y.Z-mavericks.N: %s", node_cxx, version);
+    if (!at_least)
         return refuse(why, size, "%s is %s %s, older than %s", node_cxx, product, version, facts->cxx_min);
     return 0;
 }
