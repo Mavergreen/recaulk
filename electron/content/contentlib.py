@@ -383,6 +383,14 @@ def check_switch(classes, ids, name):
         raise ContentError("the switch %r is not in the list of every class this app uses" % (name,))
 
 
+def check_argument(classes, ids, text):
+    """What the runtime does inside appendArgument: TEXT that starts with "-" is a switch, and its name is checked."""
+    if not isinstance(text, str):
+        raise ContentError("an argument is a string, not %r" % (text,))
+    if text.startswith("-"):
+        check_switch(classes, ids, text[2 if text.startswith("--") else 1:].split("=")[0])
+
+
 def validate_classes(classes, constraints, preferences):
     fields(classes, ["always_refused", "classes", "content", "interface"], "classes.json")
     fields(constraints, ["app", "content", "creations", "handlers", "interface", "kinds", "provenance"], "constraints.json")

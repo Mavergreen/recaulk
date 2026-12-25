@@ -312,11 +312,11 @@ A configuration has every one of these, and all three handler records. One that 
 | `remote_package` | boolean | the app requires `@electron/remote` | `none` |
 | `scheme_privileges` | strings | for each scheme given to `registerSchemesAsPrivileged`, or to one of the calls that 4.x had instead, its whole list of privileges | `subset` of nothing: the runtime enforces none yet |
 | `session_preloads` | boolean | `session.setPreloads` or `registerPreloadScript` is called | `none` |
-| `switches` | strings | the names given to `app.commandLine.appendSwitch` | `subset` of nothing: a switch is refused until it is listed |
+| `switches` | strings | the names given to `app.commandLine.appendSwitch`, or to `appendArgument` as a switch | `subset` of nothing: a switch is refused until it is listed |
 | `web_contents_created` | boolean | the app has a `web-contents-created` hook | `any`: the hook runs first, and the result is matched |
 | `will_attach_webview` | boolean | the app has a `will-attach-webview` hook | `any`, likewise |
 
-A switch or privilege that cannot be resolved to a name is unresolved. A switch that `appendArgument` is given, as text starting with `-`, counts as one (whether Chromium reads it is UNVERIFIED), and `removeSwitch` takes none away.
+A switch or privilege that cannot be resolved to a name is unresolved. An argument given to `appendArgument` that starts with `-` counts as a switch ("Switches whose names cannot be read"), and `removeSwitch` takes none away.
 
 Electron 4.x had `protocol.registerStandardSchemes` and `registerServiceWorkerSchemes`, and `webFrame.registerURLSchemeAsPrivileged` and `registerURLSchemeAsBypassingCSP` (`electron-api.json`, 4.0.0 to 4.2.12). A scheme's item is the union of what they give it.
 
@@ -335,7 +335,11 @@ So a class accepts `codeCache+secure+standard+supportFetchAPI` as one thing, and
 
 An app may take switch names from its environment, as Paseo does from `PASEO_ELECTRON_FLAGS`. The `switches` record then has the names Drydock could read, and the provenance `enforced` for the rest. With no such provenance, a name that cannot be read is unresolved, and blocks.
 
-- **The runtime checks each name inside `appendSwitch`, before the switch takes effect.** The name must be in the `switches` list of every class that the receipt's sites use, spelled exactly so. For any other, the app terminates at that call with a message that names the switch, and an observation is written. `check_switch` is the reference.
+- **The runtime checks each name inside `appendSwitch`, before the switch takes effect.** The name must be in the `switches` list of every class that the receipt's sites use, spelled exactly so. `appendSwitch` itself drops a prefix, and at 44.12.2 lowers the case, so `--lang` and `Lang` would work there; here they refuse. For any other, the app terminates at that call with a message that names the switch, and an observation is written. `check_switch` is the reference.
+- **`appendArgument` is checked in the same way, for any argument that starts with `-`.** Its name is what follows `--` or `-`, up to any `=`. `check_argument` is the reference.
+  - Those are the two prefixes Chromium takes on macOS: `kSwitchPrefixes` is `{"--", "-"}` there in `base/command_line.cc` at 83.0.4103.122 and at 152.0.7977.169, the versions in the `DEPS` of Electron 9.4.4 and 44.12.2. `/` is Windows's alone.
+  - `AppendArg` there only adds the text to the argument list, and not to the process's switches. It becomes one where that list is parsed again. Whether Electron ever does that is UNVERIFIED, so the rule takes the strict reading.
+  - A bare `-` or `--` is no switch to Chromium, but it has no name on the list, so it refuses as well.
 - The constraint stays `subset`, a list of what is allowed. There is no `not-in`: a list of what is not would let through a name that nobody thought of.
 - **A name may be listed only if every value of it is harmless**, because only names are checked. The validator refuses a few that are known not to be, such as `disable-features` and `js-flags`. It cannot know them all, so whoever adds a name must show this.
 - `enforced` is for `switches` and for no other app-wide record.

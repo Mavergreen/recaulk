@@ -548,6 +548,17 @@ class Matching(Base):
             with self.assertRaises(c.ContentError, msg=(ids, name)):
                 c.check_switch(k, ids, name)
 
+    def test_the_runtime_checks_an_argument_that_is_a_switch(self):
+        # spec: chromium 83.0.4103.122 and 152.0.7977.169 base/command_line.cc kSwitchPrefixes -- "--" and "-" on macOS
+        k = copy.deepcopy(self.enforced)
+        for x in k["classes"]:
+            x["app"]["switches"] = {"kind": "subset", "values": ["lang"]}
+        for text in ("--lang", "-lang", "--lang=en", "-lang=en=x", "file.txt", "", "a--no-sandbox", "/lang", "lang"):
+            c.check_argument(k, ["A1-sandboxed"], text)
+        for text in ("--no-sandbox", "-no-sandbox", "-no-sandbox=1", "---lang", "--", "-", "--=x", "--Lang", None, 7):
+            with self.assertRaises(c.ContentError, msg=repr(text)):
+                c.check_argument(k, ["A1-sandboxed"], text)
+
     def test_a_listed_switch_is_harmless_whatever_its_value(self):
         for name in ("disable-features", "enable-blink-features", "js-flags"):
             k = copy.deepcopy(self.enforced)
