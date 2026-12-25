@@ -10,6 +10,9 @@
 void paneReportOpen(NSString *path);
 void paneCheck(NSString *name, id value);
 void paneFinish(NSString *status, NSString *reason) __attribute__((noreturn));
+// As paneFinish, from another thread at the time limit: the main thread first has a second to run paneAtEnd, if there is one.
+void paneTimeUp(void);
+extern void (*paneAtEnd)(void);
 
 double paneNow(void);   // milliseconds, monotonic, from the process's start
 double paneWall(void);  // milliseconds since 1970, as a page's Date.now()
@@ -28,9 +31,11 @@ extern NSURL *paneOrigin;
     NSView *guarded;       // not retained
     BOOL refuse, allow, holdAfterTab, holding;
     NSInteger refusals, held, holdTimeouts;
+    NSInteger keyLosses;   // times the window stopped being key: another program's dialog would take the keys
     NSMutableArray *queue;
     NSInteger holdNumber;
 }
+- (void)regainKey;            // if it is not key now
 - (BOOL)give:(NSView *)view;  // makes VIEW first responder, as the host's own decision
 - (void)releaseKeys;
 @end

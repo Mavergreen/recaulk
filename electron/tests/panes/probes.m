@@ -27,15 +27,16 @@ static id orNull(id value) { return value ? value : [NSNull null]; }
 static NSDictionary *seenBy(PaneStage *stage, NSArray *posted, NSString *captures) {
     return @{@"posted": posted, @"asks": [stage takeAsks], @"guest": [stage takeGuestLog],
              @"embedder": parsed([stage page:@"probe.take()"]), @"swallowed": [stage takeSwallowed],
-             @"stall_hides": @(stage->stallHides), @"samples": captures ? captures : @"",
+             @"stall_hides": @(stage->stallHides), @"key_losses": @(stage->window->keyLosses), @"samples": captures ? captures : @"",
              @"samples_wall": paneTenth(paneSampleWall())};
 }
 static void forget(PaneStage *stage) {
+    [stage->window regainKey];
     [stage page:@"probe.take()"];
     [stage takeAsks];
     [stage takeGuestLog];
     [stage takeSwallowed];
-    stage->stallHides = 0;
+    stage->stallHides = stage->window->keyLosses = 0;
 }
 static NSDictionary *post(NSString *kind, double x, double y) {
     return @{@"kind": kind, @"x": @(x), @"y": @(y), @"wall": paneTenth(paneWall())};
@@ -112,12 +113,23 @@ static void rate(void) {
 // guest has no TLS server WebKit accepts, by loadSimulatedRequest with an https address (leg "simulated"): the check reads
 // only the document's origin. Control: the same page over http loads them all.
 
-@interface PlainLoader : NSObject
+@interface PlainLoader : NSObject {
+@public
+    BOOL challenged;    // WebKit asked about the certificate
+    NSString *failure;  // what it said of a page it did not load
+}
 @end
 @implementation PlainLoader
+- (void)failed:(NSError *)error {
+    [failure release];
+    failure = [[NSString alloc] initWithFormat:@"%@ %ld: %@", [error domain], (long)[error code], [error localizedDescription]];
+}
+- (void)webView:(id)view didFailProvisionalNavigation:(id)navigation withError:(NSError *)error { [self failed:error]; }
+- (void)webView:(id)view didFailNavigation:(id)navigation withError:(NSError *)error { [self failed:error]; }
 // WKNavigationDelegate.h: the probe's own certificate, made for this run, is accepted
 - (void)webView:(id)view didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
     completionHandler:(void (^)(NSInteger disposition, NSURLCredential *credential))done {
+    challenged = YES;
     SecTrustRef trust = [[challenge protectionSpace] serverTrust];
     if (trust) done(0, [NSURLCredential credentialForTrust:trust]);  // NSURLSessionAuthChallengeUseCredential
     else done(1, nil);  // NSURLSessionAuthChallengePerformDefaultHandling
@@ -129,12 +141,12 @@ static void p0(void) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 400, 300) styleMask:NSTitledWindowMask
                                                      backing:NSBackingStoreBuffered defer:NO];
     [window makeKeyAndOrderFront:nil];
-    PlainLoader *loader = [PlainLoader new];
     id world = [NSClassFromString(@"WKContentWorld") pageWorld];
     NSString *beside = [NSString stringWithUTF8String:getenv("PANE_PAGES") ? getenv("PANE_PAGES") : "."];
     NSString *html = [NSString stringWithContentsOfFile:[beside stringByAppendingPathComponent:@"p0/page.html"]
                                                encoding:NSUTF8StringEncoding error:NULL];
     for (NSString *leg in @[@"control", @"served", @"simulated"]) {
+        PlainLoader *loader = [PlainLoader new];
         NSString *origin = [leg isEqual:@"control"] ? httpOrigin : [leg isEqual:@"served"] ? httpsOrigin
                                                                                           : @"https://pane-probe.invalid";
         if (![origin length]) {
@@ -154,6 +166,7 @@ static void p0(void) {
         paneUntil(5000, ^BOOL { return [paneEvaluate(view, @"window.p0 ? window.p0.settled : 0", world) doubleValue] >= 6; });
         paneSpin(500);
         paneCheck(leg, @{@"loaded": @([paneEvaluate(view, @"!!window.p0", world) boolValue]),
+                         @"challenged": @(loader->challenged), @"error": orNull(loader->failure),
                          @"address": orNull(paneEvaluate(view, @"location.protocol + ' ' + isSecureContext", world)),
                          @"ran": parsed(paneEvaluate(view, @"JSON.stringify(window.p0 || null)", world))});
         [view _close];
@@ -316,12 +329,30 @@ static void p2b(void) {
         paneCheck(kind, seenBy(stage, all, paneSampleStop()));
     }
 
+    // an overlay that opens in the middle of a scroll. Only a burst's first event is asked about, as the design has it, so
+    // what the guest gets after the opening is counted, not judged
+    forget(stage);
+    NSMutableArray *scrolled = [NSMutableArray array];
+    for (int n = 0; n < 4; n++) {
+        for (int step = 0; step < 8; step++) {
+            if (step == 3) [stage page:@"probe.open('menu')"];
+            [scrolled addObject:post(@"wheel", 150, 300)];
+            paneWheel(stage, 150, 300, -4);
+            paneSpin(40);
+        }
+        paneSpin(300);
+        [stage page:@"probe.settle()"];
+        paneSpin(400);
+    }
+    paneCheck(@"scrolling", seenBy(stage, scrolled, nil));
+
     // an overlay that appears under a moving pointer: as the host would run; with only the question at each press; and with
     // neither, the control
     for (NSString *how in @[@"moving", @"asks_only", @"control_neither"]) {
         BOOL both = [how isEqual:@"moving"], neither = [how isEqual:@"control_neither"];
         stage->hides = both;
-        stage->clip->gated = !neither;
+        // an ungated press goes to the guest at once, so its window must let the guest have the keyboard too
+        stage->clip->gated = stage->window->refuse = !neither;
         paneSpin(300);
         forget(stage);
         double moves = [[stage inGuest:@"probe.moves()"] doubleValue];
@@ -336,7 +367,7 @@ static void p2b(void) {
         [seen setObject:@([[stage inGuest:@"probe.moves()"] doubleValue] - moves) forKey:@"guest_mouse_moves"];
         paneCheck(how, seen);
     }
-    stage->hides = stage->clip->gated = YES;
+    stage->hides = stage->clip->gated = stage->window->refuse = YES;
     paneFinish(@"ok", nil);
 }
 
@@ -351,7 +382,7 @@ static void p3(void) {
         BOOL late = [kind isEqual:@"control_late"], wheel = [kind hasPrefix:@"wheel"];
         stage->delay = late ? 200 : 0;
         stage->hides = stage->stalls = !late;
-        stage->clip->gated = !late;
+        stage->clip->gated = stage->window->refuse = !late;
         [stage page:@"probe.move(null)"];
         paneSpin(300);
         forget(stage);
@@ -399,11 +430,13 @@ static NSDictionary *keysSeen(PaneStage *stage, NSString *sent) {
              @"fields": parsed([stage page:@"probe.values()"]), @"guest_fields": parsed([stage inGuest:@"probe.values()"]),
              @"refusals": @(stage->window->refusals), @"alerts": @(stage->alerts), @"take_focus": @(stage->takeFocusCalls),
              @"focus_requests": @(stage->focusRequests), @"hold_timeouts": @(stage->window->holdTimeouts),
+             @"key_losses": @(stage->window->keyLosses),
              @"first_responder": [stage->window firstResponder] == stage->guest ? @"guest"
                  : [stage->window firstResponder] == stage->embedder ? @"embedder" : @"other"};
 }
 
 static void startKeys(PaneStage *stage, BOOL inGuest) {
+    [stage->window regainKey];
     [stage inGuest:@"probe.attack(false)"];
     [stage->window give:inGuest ? stage->guest : stage->embedder];
     paneSpin(150);
@@ -412,7 +445,7 @@ static void startKeys(PaneStage *stage, BOOL inGuest) {
     [stage inGuest:@"probe.clear()"];
     paneSpin(150);
     forget(stage);
-    stage->window->refusals = stage->window->holdTimeouts = 0;
+    stage->window->refusals = stage->window->holdTimeouts = stage->window->keyLosses = 0;
     stage->alerts = stage->takeFocusCalls = stage->focusRequests = 0;
 }
 
@@ -424,18 +457,24 @@ static NSString *inputSource(void) {
     return name ? name : @"";
 }
 
-static BOOL selectSource(NSString *name) {
+// Enables NAME, and selects it when asked; the status of each, or why there was none.
+static NSDictionary *useSource(NSString *name, BOOL select) {
     NSDictionary *wanted = @{(NSString *)kTISPropertyInputSourceID: name};
     CFArrayRef list = TISCreateInputSourceList((CFDictionaryRef)wanted, true);
-    if (!list) return NO;
-    BOOL chosen = NO;
-    if (CFArrayGetCount(list) > 0) {
-        TISInputSourceRef source = (TISInputSourceRef)CFArrayGetValueAtIndex(list, 0);
-        TISEnableInputSource(source);
-        chosen = TISSelectInputSource(source) == noErr;
+    if (!list || CFArrayGetCount(list) == 0) {
+        if (list) CFRelease(list);
+        return @{@"name": name, @"missing": @YES};
     }
+    TISInputSourceRef source = (TISInputSourceRef)CFArrayGetValueAtIndex(list, 0);
+    NSMutableDictionary *did = [NSMutableDictionary dictionaryWithObject:name forKey:@"name"];
+    [did setObject:@(TISEnableInputSource(source)) forKey:@"enable"];
+    if (select) [did setObject:@(TISSelectInputSource(source)) forKey:@"select"];
     CFRelease(list);
-    return chosen;
+    return did;
+}
+static NSString *sourceBefore;
+static void restoreSource(void) {
+    if ([sourceBefore length]) useSource(sourceBefore, YES);
 }
 
 static void editMenu(void) {
@@ -455,9 +494,10 @@ static void p4(void) {
     editMenu();
     PaneStage *stage = stageWith(YES);
     chooseInput(stage);
-    NSString *was = inputSource();
-    selectSource(@"com.apple.keylayout.US");
-    paneCheck(@"input_source", @{@"was": was, @"is": inputSource()});
+    sourceBefore = [inputSource() copy];
+    paneAtEnd = restoreSource;
+    NSDictionary *us = useSource(@"com.apple.keylayout.US", YES);
+    paneCheck(@"input_source", @{@"was": sourceBefore, @"us": us, @"is": inputSource()});
 
     startKeys(stage, NO);
     type(stage, @"abcdef", 40);
@@ -515,20 +555,24 @@ static void p4(void) {
         paneCheck(name, keysSeen(stage, @"eeq"));
     }
 
-    // an input method, if this machine will switch to one
+    // an input method, if this machine will switch to one: alone, then with the guest grabbing, so that only the guest
+    // differs. TextInputSources.h: a mode can be enabled and selected only once the method it belongs to is enabled
     startKeys(stage, NO);
-    BOOL japanese = selectSource(@"com.apple.inputmethod.Kotoeri.Japanese");
+    NSArray *tried = @[useSource(@"com.apple.inputmethod.Kotoeri", NO), useSource(@"com.apple.inputmethod.Kotoeri.Japanese", YES)];
     paneSpin(700);
     NSString *is = inputSource();
-    if (japanese && [is rangeOfString:@"Kotoeri"].length) {
-        [stage inGuest:@"probe.attack(true)"];
-        type(stage, @"ka", 200);
-        paneKey(stage, '\r', (CGEventFlags)0);
-        NSMutableDictionary *seen = [NSMutableDictionary dictionaryWithDictionary:keysSeen(stage, @"ka\r")];
-        [seen setObject:is forKey:@"source"];
-        paneCheck(@"input_method", seen);
-    } else paneCheck(@"input_method", @{@"unavailable": @YES, @"source": is});
-    selectSource(@"com.apple.keylayout.US");
+    for (NSString *name in @[@"input_method", @"input_method_attacked"]) {
+        NSMutableDictionary *seen = [NSMutableDictionary dictionaryWithObjectsAndKeys:is, @"source", tried, @"tried", nil];
+        if ([is rangeOfString:@"Kotoeri"].length) {
+            startKeys(stage, NO);
+            if ([name hasSuffix:@"attacked"]) [stage inGuest:@"probe.attack(true)"];
+            type(stage, @"ka", 200);
+            paneKey(stage, '\r', (CGEventFlags)0);
+            [seen addEntriesFromDictionary:keysSeen(stage, @"ka\r")];
+        } else [seen setObject:@YES forKey:@"unavailable"];
+        paneCheck(name, seen);
+    }
+    useSource(@"com.apple.keylayout.US", YES);
     paneSpin(300);
 
     // the controls
@@ -546,7 +590,7 @@ static void p4(void) {
     paneCheck(@"without_refusal", keysSeen(stage, letters));
     stage->window->refuse = YES;
     [stage inGuest:@"probe.attack(false)"];
-    if ([was length]) selectSource(was);
+    restoreSource();
     paneFinish(@"ok", nil);
 }
 
@@ -706,7 +750,7 @@ __attribute__((visibility("default"))) int pane_main(int argc, char **argv) {
             dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0));
         dispatch_source_set_timer(bound, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((paneSeconds - 4) * NSEC_PER_SEC)),
                                   DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 2);
-        dispatch_source_set_event_handler(bound, ^{ paneFinish(@"incomplete", @"timeout"); });
+        dispatch_source_set_event_handler(bound, ^{ paneTimeUp(); });
         dispatch_resume(bound);
 
         // spec: WebKit WebViewImpl.mm "useRemoteLayerTree" -- WebKit draws through the remote layer tree on four physical

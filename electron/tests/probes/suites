@@ -1,0 +1,2 @@
+# spec: electron/tests/probes/guest-run.sh -- what a probes dispatch from this branch runs, by name, split by spaces or lines:
+#       any of verify.py's modes, baseline and panes. With no name here it runs them all, panes last.

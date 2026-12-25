@@ -29,6 +29,7 @@ esac''',
   -d|"-X 4242") echo Disabled > "$STATE" ;;
 esac''',
     "guest-macosx-aqua": 'exec "$@"',
+    "defaults": "exit ${DEFAULTS_STATUS:-0}",
 }
 
 RUN_PROBES = """#!/bin/sh
@@ -61,6 +62,7 @@ class GuestRunTest(unittest.TestCase):
         os.mkdir(self.probes)
         for name in ("guest-run.sh", "guest.pf", "verify.py"):
             shutil.copy(os.path.join(HERE, name), self.probes)
+        self.write(os.path.join(self.probes, "suites"), "# none\n")
         self.write(os.path.join(self.probes, "run-probes.sh"), RUN_PROBES)
         os.mkdir(os.path.join(self.probes, "baseline"))
         self.write(os.path.join(self.probes, "baseline", "guest-baseline.sh"), BASELINE)
@@ -90,11 +92,12 @@ class GuestRunTest(unittest.TestCase):
         os.chmod(path, 0o755)
 
     def run_guest(self, *args, **env):
+        status = env.pop("status", 0)
         p = subprocess.Popen(["sh", os.path.join(self.probes, "guest-run.sh")] + list(args), cwd=self.dir,
                              env=dict(self.env, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              universal_newlines=True)
         out, err = p.communicate()
-        self.assertEqual(p.returncode, 0, out + err)
+        self.assertEqual(p.returncode, status, out + err)
         log = []
         if os.path.exists(self.log):
             with open(self.log) as f:
@@ -130,10 +133,15 @@ class GuestRunTest(unittest.TestCase):
         self.assertLess(prepare, self.index(log, "pfctl -f " + os.path.join(self.probes, "guest.pf")))
         self.assertLess(prepare, self.index(log, "pfctl -E"))
         suites = self.index(log, "guest-baseline run ")
-        # the pane probes come between, under the filter, and are told where they are
+        # the pane probes come last, under the filter, and are told where they are
         panes = self.index(log, "run_panes true " + self.marker)
-        self.assertLess(run, panes)
-        self.assertLess(panes, suites)
+        self.assertLess(suites, panes)
+        self.assertLess(panes, self.index(log, "pfctl -f /etc/pf.conf"))
+        self.assertLess(panes, self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain"))
+        # no crash may put a dialog over them
+        self.assertLess(self.index(log, "defaults write com.apple.CrashReporter DialogType none"), run)
+        self.assertIn("electron guest-run: suites selected: selftest session bridge-world context-bridge sync-path storage "
+                      "storage-named storage-identified sandbox baseline panes (no selection, so every suite)", out.splitlines())
         self.assertLess(run, suites)
         self.assertEqual(log[prepare].split()[-1], log[suites].split()[-1])
         lines = out.splitlines()
@@ -207,11 +215,47 @@ class GuestRunTest(unittest.TestCase):
 
     def test_panes_alone(self):
         out, log, lanes = self.run_guest("inputs", "panes", PANES_STATUS="3")
-        self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline"))], log)
+        self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline run"))], log)
+        # P0's TLS server needs the Node that prepare installs, before the network is filtered
+        self.assertLess(self.index(log, "guest-baseline prepare "), self.index(log, "pfctl -E"))
         self.assertLess(self.index(log, "pfctl -E"), self.index(log, "run_panes "))
+        self.assertIn("electron guest-run: suites selected: panes (its arguments)", out.splitlines())
         self.assertIn("electron guest-run: run_panes.py exited 3", out.splitlines())
         self.index(log, "pfctl -f /etc/pf.conf")
         self.assertEqual(len(lanes), 1)
+
+    def select(self, text):
+        self.write(os.path.join(self.probes, "suites"), text)
+
+    def test_the_file_selects(self):
+        self.select("# why\npanes   # these\n")
+        out, log, _ = self.run_guest("inputs")
+        self.assertIn("electron guest-run: suites selected: panes (the file suites)", out.splitlines())
+        self.index(log, "run_panes ")
+        self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline run"))], log)
+        # arguments come before it
+        out, log, _ = self.run_guest("inputs", "session")
+        self.index(log, "run-probes session")
+        self.assertIn("electron guest-run: suites selected: session (its arguments)", out.splitlines())
+
+    def test_a_selection_it_cannot_follow_is_an_error_and_changes_nothing(self):
+        self.select("session\npains\n")
+        out, log, lanes = self.run_guest("inputs", status=2)
+        self.assertEqual((log, lanes), ([], []))
+        self.assertIn("error: no suite is named pains; there are: selftest ", out)
+        out, log, _ = self.run_guest("inputs", "panes", "-x", status=2)
+        self.assertEqual(log, [])
+        self.assertIn("error: no suite is named -x", out)
+        os.unlink(os.path.join(self.probes, "suites"))
+        out, log, _ = self.run_guest("inputs", status=2)
+        self.assertEqual(log, [])
+        self.assertIn("error: the build left out ", out)
+
+    def test_this_branchs_selection_is_one_it_can_follow(self):
+        # a wrong name is found here, by the build job, and not in the guest
+        shutil.copy(os.path.join(HERE, "suites"), self.probes)
+        out, _, _ = self.run_guest("inputs")
+        self.assertIn("electron guest-run: suites selected: ", out)
 
     def test_changes_nothing_outside_a_disposable_guest(self):
         out, log, lanes = self.run_guest("inputs", GUEST_MARKER=os.path.join(self.dir, "absent"))

@@ -4,7 +4,7 @@
 #       limit on time (P2b's and P3's frames, P8's seconds) is INCONCLUSIVE, and input on the wrong side is FAIL anywhere
 """usage: verify_panes.py LOG
 
-LOG is a job log with run_panes.py's lines. Judges each ELECTRON-PANE line again and prints the verdicts and the summary; exit
+LOG is a job log with run_panes.py's lines. Joins the ELECTRON-PANE pieces of each report, judges it again and prints the verdicts and the summary; exit
 0 only when the overlay passes. A probe that did not finish, whose control did not see what it should, or which could not
 measure closely enough is INCONCLUSIVE, never PASS; a failure that an unfinished probe did see still counts.
 """
@@ -20,8 +20,14 @@ sys.path.insert(0, os.path.join(HERE, os.pardir, "probes"))                     
 import verify  # noqa: E402  (electron/tests/probes/verify.py: the pinned WebKit)
 
 MARK = "ELECTRON-PANE "
+PIECE = 16000             # characters of a report in one line: a log is known to keep lines of 27 KB, not of 200 KB
 FRAME = 1000.0 / 60       # the design's frame: 60 Hz
 COVER_FRAMES = 3          # P2b: guest pixels over an overlay
+# P2b: how long after an overlay opened a click may arrive and be INCONCLUSIVE rather than FAIL. The page is asked and then
+# the click is sent on, so an overlay can always open in between; one frame is as soon as anyone could see that it had.
+ARRIVAL_MS = 17
+# P3: how far from its element, in points, a press may land; three frames of the motions here, whose element moves 4 a frame
+STALE_POINTS = 12
 TRAIL_FRAMES, TRAIL_SHARE = 2, 0.05   # P3: more than 2 frames behind in over 5% of samples
 TRAIL_MOST = 6            # P3: without hiding
 SETTLE_MS = 250           # P3: captures at the start of a motion that are not judged
@@ -51,6 +57,59 @@ class Findings(object):
         kind = "FAIL" if self.failures else "INCONCLUSIVE" if self.doubts else "PASS"
         said = [text for text in self.failures + self.doubts]
         return kind, "; ".join(said + self.numbers)
+
+
+# ---- a report in the log
+
+LOST = "the log lost part of its report"
+
+
+def pieces(report):
+    """REPORT as lines for the log. Each names its run, its number and how many there are, and ends in "|", so that a line
+    the log cut or lost is known."""
+    text = json.dumps(report, sort_keys=True, separators=(",", ":"))
+    parts = [text[at:at + PIECE] for at in range(0, len(text), PIECE)]
+    return ["%s%s:%s %d/%d %s|" % (MARK, report["mode"], report["variant"], n + 1, len(parts), part)
+            for n, part in enumerate(parts)]
+
+
+def joined(lines):
+    """The reports in a log's LINES. One with a piece cut or lost is kept as one that did not finish."""
+    found, open_ = [], {}
+
+    def close(name):
+        parts, count = open_.pop(name)
+        try:
+            if sorted(parts) != list(range(1, count + 1)):
+                raise ValueError
+            report = json.loads("".join(parts[n] for n in range(1, count + 1)))
+            if not isinstance(report, dict):
+                raise ValueError
+        except ValueError:
+            mode, _, variant = name.partition(":")
+            report = {"mode": mode, "variant": variant, "status": "incomplete", "checks": {},
+                      "reason": LOST}
+        found.append(report)
+
+    for line in lines:
+        if MARK not in line:
+            continue
+        words = line.split(MARK, 1)[1].split(" ", 2)
+        try:
+            name, (at, count) = words[0], [int(number) for number in words[1].split("/")]
+        except (IndexError, ValueError):
+            name, at, count = words[0].strip() or "?", 1, 1
+        text = words[2].rstrip("\r\n") if len(words) > 2 else ""
+        if name in open_ and (at in open_[name][0] or count != open_[name][1]):
+            close(name)
+        parts = open_.setdefault(name, ({}, count))[0]
+        if text.endswith("|"):  # one the log cut is one it lost
+            parts[at] = text[:-1]
+        if at == count:
+            close(name)
+    for name in sorted(open_):
+        close(name)
+    return found
 
 
 # ---- reading what a probe wrote
@@ -135,15 +194,19 @@ def presses(seen):
         x, y, wall = click["x"], click["y"], click["wall"]
         got = {"posted": click, "guest": take(guest, x - PANE_LEFT, None, wall), "page": take(page, x, y, wall),
                "swallowed": take(dropped, x, y, wall), "ask": take(asks, x, y, wall), "overlay": None}
-        # with an answer to go by, the page's own clock says what was open when it answered
+        got["late"] = 0
         for opening in opened:
             if not over(opening, x, y):
                 continue
-            if got["ask"] and got["ask"].get("t", -1) >= 0:
+            if got["guest"]:
+                # when it arrived, whatever was answered before
+                on = opening["wall"] <= got["guest"]["wall"] < opening["wall_to"]
+                if on:
+                    got["late"] = got["guest"]["wall"] - opening["wall"]
+            elif got["ask"] and got["ask"].get("t", -1) >= 0:
                 on = opening["from"] <= got["ask"]["t"] < opening["to"]
             else:
-                at = got["guest"]["wall"] if got["guest"] else wall
-                on = opening["wall"] <= at < opening["wall_to"]
+                on = opening["wall"] <= wall < opening["wall_to"]
             if on:
                 got["overlay"] = opening["kind"]
         found.append(got)
@@ -151,27 +214,54 @@ def presses(seen):
 
 
 def wheels_over(seen):
-    """Wheel events the guest got at a point that was an overlay's when the page answered for their burst."""
+    """Wheel events the guest got at a point that was an overlay's when they arrived, as ms after the opening: those that
+    began a burst, which the page was asked about, and those that followed, which it was not."""
     asks = [ask for ask in entries(seen.get("asks")) if ask.get("kind") == "wheel" and ask.get("mine") and not ask.get("late")]
-    opened, wrong = openings(seen.get("embedder")), 0
+    opened, first, later, begun = openings(seen.get("embedder")), [], [], set()
     for wheel in of_kind(seen.get("guest"), "wheel"):
         # the question its burst began with: the last one asked before it arrived
         before = [ask for ask in asks if ask["wall"] <= wheel["wall"] + 5]
-        if before and any(over(o, before[-1]["x"], before[-1]["y"]) and o["from"] <= before[-1]["t"] < o["to"] for o in opened):
-            wrong += 1
-    return wrong
+        if not before:
+            continue
+        ask = before[-1]
+        begins = id(ask) not in begun
+        begun.add(id(ask))
+        for opening in opened:
+            if over(opening, ask["x"], ask["y"]) and opening["wall"] <= wheel["wall"] < opening["wall_to"]:
+                (first if begins else later).append(wheel["wall"] - opening["wall"])
+    return first, later
+
+
+def judge_arrivals(found, name, what, late):
+    """LATE: ms after an overlay opened at which WHAT reached the guest under it."""
+    if not late:
+        return
+    text = "%s: the guest got %d %s on an overlay, %.0f ms after it opened at most (%d ms is the most that can be excused)" % (
+        name, len(late), what, max(late), ARRIVAL_MS)
+    if max(late) > ARRIVAL_MS:
+        found.fail(text)
+    else:
+        found.doubt(text)
+
+
+def whole(found, name, seen):
+    """Whether the page's log came at all; what can make any part mean less is said here."""
+    if seen.get("key_losses"):
+        found.doubt("%s: the window stopped being key %d times" % (name, seen["key_losses"]))
+    if not isinstance(seen.get("embedder"), list):
+        found.doubt("%s: the page did not give its log" % name)
+        return False
+    return True
 
 
 def judge_presses(found, name, seen):
     """The rules on input that hold everywhere: one side only, and never the guest's when it is not the guest's point."""
+    whole(found, name, seen)
     pressed, strays = presses(seen)
     both = [p for p in pressed if p["guest"] and p["page"]]
     if both:
         found.fail("%s: %d clicks reached both pages" % (name, len(both)))
-    wrong = [p for p in pressed if p["guest"] and p["overlay"]]
-    if wrong:
-        found.fail("%s: the guest got %d clicks on an overlay (%s)" % (
-            name, len(wrong), ", ".join(sorted(set(p["overlay"] for p in wrong)))))
+    judge_arrivals(found, name, "clicks", [p["late"] for p in pressed if p["guest"] and p["overlay"]])
     if strays:
         found.fail("%s: the guest got %d presses nobody posted there" % (name, len(strays)))
     stale = [p for p in pressed if p["guest"] and p["ask"] and p["ask"].get("mine")
@@ -250,7 +340,8 @@ def judge_p2b(checks, found):
         got = [p for p in pressed if p["guest"]]
         samples = samples_of(clear)
         shown = [s for s in samples if s["middle"] in "GC"]
-        if samples and not shown:
+        stalled = clear.get("stall_hides")
+        if samples and not shown and not stalled:
             found.fail("clear: the guest stays hidden with nothing over it")
         elif len(shown) < 0.98 * len(samples) or not samples:
             found.doubt("clear: the guest shows in %d of %d captures with nothing over it" % (len(shown), len(samples)))
@@ -267,13 +358,14 @@ def judge_p2b(checks, found):
             found.doubt("clear: no wheel event reached the guest")
     held = checks.get("held_press")
     if isinstance(held, dict):
+        whole(found, "held_press", held)
         downs, ups = len(of_kind(held.get("guest"), "mousedown")), len(of_kind(held.get("guest"), "mouseup"))
         if downs > ups:
             found.fail("held_press: the guest got the press and not its release")
         elif downs != 1 or ups != 1:
             found.doubt("held_press: the guest got %d presses and %d releases, not one of each" % (downs, ups))
 
-    episodes, back, over_presses, waits = [], [], 0, []
+    rest, moving, back, over_presses, waits = [], [], [], 0, []
     for name in KINDS + ("moving", "asks_only"):
         seen = checks.get(name)
         if not isinstance(seen, dict):
@@ -281,38 +373,53 @@ def judge_p2b(checks, found):
         pressed = judge_presses(found, name, seen)
         over_presses += len([p for p in pressed if p["overlay"]])
         waits += [ask["ms"] for ask in entries(seen.get("asks"))]
-        wrong = wheels_over(seen)
-        if wrong:
-            found.fail("%s: the guest got %d wheel events on an overlay" % (name, wrong))
+        judge_arrivals(found, name, "wheel events", wheels_over(seen)[0])
         if name == "asks_only":
             continue
         # the transparent layer paints nothing that could be covered
-        episodes += [e for e in coverage(seen) if name != "transparent" and e["kind"] != "transparent"]
+        (rest if name in KINDS else moving).extend(
+            e for e in coverage(seen) if name != "transparent" and e["kind"] != "transparent")
         if name in KINDS:
             here = returns(seen)
             back += here
-            if here and all(ms is None for ms in here):
+            if here and all(ms is None for ms in here) and not seen.get("stall_hides"):
                 found.fail("%s: the guest stays hidden after it closes" % name)
             elif None in here:
                 found.doubt("%s: the guest was not back within 0.6 s of %d of %d closings" % (name, here.count(None), len(here)))
-    if any(e["never"] for e in episodes):
-        found.fail("the guest was never hidden under %d of %d overlays" % (
-            len([e for e in episodes if e["never"]]), len(episodes)))
-    missed = [e for e in episodes if e["least"] > COVER_FRAMES and not e["never"]]
-    unclear = [e for e in episodes if e["least"] <= COVER_FRAMES < e["most"]]
-    if missed:
-        found.doubt("timing: guest pixels covered %d of %d overlays for more than %d frames, %.1f at most" % (
-            len(missed), len(episodes), COVER_FRAMES, max(e["least"] for e in missed)))
-    if unclear:
-        found.doubt("the captures are too far apart to tell %d of %d openings from %d frames" % (
-            len(unclear), len(episodes), COVER_FRAMES))
-    if len(episodes) < 12:
-        found.doubt("only %d painted overlays were captured" % len(episodes))
+    for name, episodes, enough in (("at rest", rest, 12), ("under a moving pointer", moving, 5)):
+        # an overlay opened at rest stays 600 ms, so a guest still there at its end was not hidden at all; one under the moving
+        # pointer is gone after 230 to 320 ms, and may only have been missed on time
+        never = [e for e in episodes if e["never"]] if name == "at rest" else []
+        if never:
+            found.fail("%s: the guest was never hidden under %d of %d overlays" % (name, len(never), len(episodes)))
+        missed = [e for e in episodes if e["least"] > COVER_FRAMES and e not in never]
+        unclear = [e for e in episodes if e["least"] <= COVER_FRAMES < e["most"]]
+        if missed:
+            found.doubt("timing: %s, guest pixels covered %d of %d overlays for more than %d frames, %.1f at most" % (
+                name, len(missed), len(episodes), COVER_FRAMES, max(e["least"] for e in missed)))
+        if unclear:
+            found.doubt("%s: the captures are too far apart to tell %d of %d openings from %d frames" % (
+                name, len(unclear), len(episodes), COVER_FRAMES))
+        if len(episodes) < enough:
+            found.doubt("%s: only %d painted overlays were captured" % (name, len(episodes)))
+        if episodes:
+            found.number("%s: covered frames, most: %.1f to %.1f in %d openings" % (
+                name, max(e["least"] for e in episodes), max(e["most"] for e in episodes), len(episodes)))
+    for name in ("clear",) + KINDS + ("moving", "scrolling"):
+        stalls = (checks.get(name) or {}).get("stall_hides")
+        if stalls:
+            found.doubt("%s: the page stopped reporting for 100 ms %d times, so the guest was hidden for that" % (name, stalls))
     if over_presses < 15:
         found.doubt("only %d clicks met an overlay" % over_presses)
-    if episodes:
-        found.number("covered frames, most: %.1f to %.1f; %d openings, %d clicks on overlays" % (
-            max(e["least"] for e in episodes), max(e["most"] for e in episodes), len(episodes), over_presses))
+    found.number("%d clicks on overlays" % over_presses)
+    scroll = checks.get("scrolling")
+    if isinstance(scroll, dict):
+        judge_presses(found, "scrolling", scroll)
+        first, later = wheels_over(scroll)
+        judge_arrivals(found, "scrolling", "wheel events that began a scroll", first)
+        # the design asks only at a scroll's start
+        found.number("an overlay opened in the middle of %d scrolls: the guest got %d wheel events after that, %.0f ms at most" % (
+            len(openings(scroll.get("embedder"))), len(later), max(later or [0])))
     if [ms for ms in back if ms is not None]:
         found.number("back after closing in %.0f ms at most" % max(ms for ms in back if ms is not None))
     if waits:
@@ -323,8 +430,7 @@ def judge_p2b(checks, found):
 
     control = checks.get("control_neither")
     if not isinstance(control, dict):
-        found.doubt("the control did not run")
-        return
+        return  # said to be missing
     pressed, _ = presses(control)
     if not [p for p in pressed if p["guest"] and p["overlay"]]:
         found.doubt("control: with nothing asked, no click on an overlay was seen to reach the guest")
@@ -364,12 +470,52 @@ def trail(samples):
     return found
 
 
+def off_marker(seen):
+    """For each press the guest got: how far, in points, it landed from where the captures show its element, which is 260 points
+    tall and moves without changing size. The page is up to three frames ahead of the screen, so the press may match any
+    capture from its arrival to 50 ms later; a stale one matches only what had already gone. None: no capture near it."""
+    samples = [s for s in samples_of(seen) if s["readable"] and s["marker"][1] > 0]
+    base, found = seen.get("samples_wall") or 0, []
+    for press in presses(seen)[0]:
+        if not press["guest"]:
+            continue
+        at = press["guest"]["wall"] - base
+        near = min(samples, key=lambda s: abs(s["t"] - at)) if samples else None
+        if near is None or abs(near["t"] - at) > 50:
+            found.append(None)
+            continue
+        says = press["posted"]["y"] - press["guest"]["y"]
+        found.append(min(abs(says - (s["marker"][1] - 260)) for s in samples if s is near or 0 <= s["t"] - at <= 50))
+    return found
+
+
+# the fewest presses the guest must get in a motion for it to say anything about presses; while scrolling, the points clicked
+# are the element's only a fifth of the time
+PRESSED = {"scroll": 1, "wheel": 1, "slide": 5, "resize": 5}
+
+
 def judge_p3(checks, found):
     for name in ("scroll", "slide", "resize", "transform", "wheel", "wheel-busy"):
         seen = checks.get(name)
         if not isinstance(seen, dict):
             continue
-        judge_presses(found, name, seen)
+        got = len([p for p in judge_presses(found, name, seen) if p["guest"]])
+        if got < PRESSED.get(name, 0):
+            found.doubt("%s: only %d presses reached the guest" % (name, got))
+        if name in ("scroll", "slide", "wheel"):  # resize changes the element's height, and the others hide the guest
+            away = off_marker(seen)
+            known = [points for points in away if points is not None]
+            far = [points for points in known if points >= STALE_POINTS]
+            if far:
+                found.fail("%s: %d presses landed %d points or more from where the screen shows their element, %.0f at most" % (
+                    name, len(far), STALE_POINTS, max(far)))
+            elif known:
+                found.number("%s: presses landed within %.0f points" % (name, max(known)))
+            if len(known) < len(away):
+                found.doubt("%s: no capture near %d presses" % (name, len(away) - len(known)))
+        if seen.get("stall_hides") and name not in ("transform", "wheel-busy"):
+            found.doubt("%s: the page stopped reporting for 100 ms %d times, so the guest was hidden for that" % (
+                name, seen["stall_hides"]))
         samples = [s for s in samples_of(seen) if s["readable"]]
         bottoms = [s["marker"][1] for s in samples if s["marker"][1] > 0]
         if len(samples) < 60 or not bottoms or max(bottoms) - min(bottoms) < 30:
@@ -393,21 +539,12 @@ def judge_p3(checks, found):
 
     control = checks.get("control_late")
     if not isinstance(control, dict):
-        found.doubt("the control did not run")
-        return
+        return  # said to be missing
     samples = [s for s in samples_of(control) if s["readable"]]
     off = [TRAIL_MOST + 1 if value is None else value for value in trail(samples)]
     if not off or sorted(off)[len(off) // 2] <= TRAIL_MOST:
         found.doubt("control: placements held back 200 ms were not seen to trail by more than %d frames" % TRAIL_MOST)
-    pressed, _ = presses(control)
-    base, far = control.get("samples_wall") or 0, 0
-    for press in pressed:
-        if press["guest"] and samples:
-            near = min(samples, key=lambda s: abs(base + s["t"] - press["guest"]["wall"]))
-            # the element is 260 points tall, and slides without changing size
-            if near["marker"][1] > 0 and abs(press["guest"]["y"] - (press["posted"]["y"] - (near["marker"][1] - 260))) >= 12:
-                far += 1
-    if not far:
+    if not [points for points in off_marker(control) if points is not None and points >= STALE_POINTS]:
         found.doubt("control: with nothing asked, no press was seen to land at a stale position")
 
 
@@ -423,34 +560,57 @@ def with_command(log):
     return [entry.get("key") for entry in of_kind(log, "keydown") if entry.get("meta") and entry.get("key") != "Meta"]
 
 
-def judge_side(found, name, seen, mine, theirs):
-    """MINE is what the app's page should have got and THEIRS the guest's."""
-    page, guest = typed(seen.get("embedder")), typed(seen.get("guest"))
+def within(some, every):
+    """Whether SOME is EVERY with nothing but losses."""
+    rest = iter(every)
+    return all(key in rest for key in some)
+
+
+def judge_side(found, name, seen, mine, theirs, steady=True):
+    """MINE is what the app's page should have got and THEIRS the guest's. Keys that are only missing are a failure when the
+    input is STEADY: when none was lost with the guest at rest."""
+    guest = typed(seen.get("guest"))
+    if not whole(found, name, seen):
+        # what the guest got is known all the same
+        if not within(guest, theirs):
+            found.fail("%s: keys on the wrong side: the guest got %s, not %s" % (name, json.dumps(guest), json.dumps(theirs)))
+        return
+    page = typed(seen.get("embedder"))
     if (page, guest) == (mine, theirs):
-        return True
+        return
     shown = lambda keys: json.dumps(keys)
-    if len(page) + len(guest) == len(mine) + len(theirs) or len(page) > len(mine) or len(guest) > len(theirs):
+    if not within(page, mine) or not within(guest, theirs):
         found.fail("%s: keys on the wrong side: the app got %s, not %s; the guest got %s, not %s" % (
             name, shown(page), shown(mine), shown(guest), shown(theirs)))
     else:
-        found.fail("%s: keys reached neither page: the app got %s of %s; the guest got %s of %s" % (
-            name, shown(page), shown(mine), shown(guest), shown(theirs)))
-    return False
+        (found.fail if steady and not seen.get("key_losses") else found.doubt)(
+            "%s: keys reached neither page: the app got %s of %s; the guest got %s of %s" % (
+                name, shown(page), shown(mine), shown(guest), shown(theirs)))
+
+
+def field(seen, side):
+    """The text of SIDE's first field, or None when the page did not say."""
+    fields = seen.get("fields" if side == "embedder" else "guest_fields")
+    return fields[0] if isinstance(fields, list) and fields else None
+
+
+KANA = u"\u304b"  # what k, a make
 
 
 def judge_p4(checks, found):
     get = lambda name: checks.get(name) if isinstance(checks.get(name), dict) else None
     quiet = get("quiet")
-    if quiet and typed(quiet.get("embedder")) + typed(quiet.get("guest")) == "":
-        # not one posted key arrived anywhere: the input is at fault, and nothing below would mean anything
-        found.doubt("quiet: no posted key reached either page")
-        return
+    steady = bool(quiet) and isinstance(quiet.get("embedder"), list) and \
+        (typed(quiet.get("embedder")), typed(quiet.get("guest"))) == (quiet["sent"], "")
     if quiet:
-        judge_side(found, "quiet", quiet, quiet["sent"], "")
+        # the input by itself: a key lost here is the input's fault
+        judge_side(found, "quiet", quiet, quiet["sent"], "", steady=False)
+        if isinstance(quiet.get("embedder"), list) and not typed(quiet["embedder"]) + typed(quiet.get("guest")):
+            return  # nothing below would mean anything
     for name in ("attacked", "loaded_grabbing"):
         seen = get(name)
         if seen:
-            judge_side(found, name, seen, seen["sent"], "")
+            judge_side(found, name, seen, seen["sent"], "", steady)
             found.number("%s: %d requests for the keyboard refused, %d dialogs" % (name, seen.get("refusals", 0), seen.get("alerts", 0)))
     if get("attacked") and not get("attacked").get("alerts"):
         found.doubt("attacked: the guest's dialog never opened")
@@ -458,7 +618,7 @@ def judge_p4(checks, found):
         seen = get(name)
         if seen:
             # a, Tab in; b, Tab, c, Tab out; d, back in; e, back, f, back out; g
-            judge_side(found, name, seen, "a\td\tg", "b\tc\te\tf\t")
+            judge_side(found, name, seen, "a\td\tg", "b\tc\te\tf\t", steady)
             if seen.get("hold_timeouts"):
                 found.number("%s: %d Tabs went unanswered for 0.5 s" % (name, seen["hold_timeouts"]))
     for name in ("command_embedder", "command_guest"):
@@ -466,17 +626,16 @@ def judge_p4(checks, found):
         if not seen:
             continue
         mine, theirs = ("embedder", "guest") if name.endswith("embedder") else ("guest", "embedder")
+        judge_side(found, name, seen, *(("xyz", "") if mine == "embedder" else ("", "xyz")), **{"steady": steady})
         if with_command(seen.get(theirs)):
             found.fail("%s: Command keys reached the other page: %s" % (name, " ".join(with_command(seen.get(theirs)))))
-        if "j" not in with_command(seen.get(mine)):
-            found.fail("%s: Command-J reached neither page" % name)
-        judge_side(found, name, seen, *(("xyz", "") if mine == "embedder" else ("", "xyz")))
-        fields = seen.get("fields" if mine == "embedder" else "guest_fields") or [""]
+        if isinstance(seen.get(mine), list) and "j" not in with_command(seen.get(mine)):
+            (found.fail if steady and not seen.get("key_losses") else found.doubt)("%s: Command-J did not reach its page" % name)
         others = (seen.get("guest_fields" if mine == "embedder" else "fields") or [])[:2]
         if any(others):
             found.fail("%s: text appeared in the other page" % name)
-        if fields[0] != "z":
-            found.number("%s: Select All then z left %s" % (name, json.dumps(fields[0])))
+        if field(seen, mine) != "z":
+            found.number("%s: Select All then z left %s" % (name, json.dumps(field(seen, mine))))
     for name in ("compose_embedder", "compose_guest"):
         seen = get(name)
         if not seen:
@@ -484,23 +643,17 @@ def judge_p4(checks, found):
         mine, theirs = ("embedder", "guest") if name.endswith("embedder") else ("guest", "embedder")
         if of_kind(seen.get(theirs), "keydown") or of_kind(seen.get(theirs), "compositionstart"):
             found.fail("%s: keys of the composition reached the other page" % name)
-        fields = seen.get("fields" if mine == "embedder" else "guest_fields") or [""]
-        if not of_kind(seen.get(mine), "compositionstart"):
-            found.doubt("%s: no composition began (the field has %s)" % (name, json.dumps(fields[0])))
-        elif fields[0] != u"\u00e9q":
-            found.fail("%s: the composition was broken: the field has %s" % (name, json.dumps(fields[0])))
-    method = get("input_method")
-    if method:
-        if method.get("unavailable"):
-            found.doubt("no input method could be chosen (the source stayed %s), so only a dead key's composition was measured"
-                        % method.get("source"))
-        else:
-            if of_kind(method.get("guest"), "keydown") or of_kind(method.get("guest"), "compositionstart"):
-                found.fail("input_method: its keys reached the guest")
-            if not of_kind(method.get("embedder"), "compositionstart"):
-                found.doubt("input_method: no composition began")
-            else:
-                found.number("input_method: %s gave %s" % (method.get("source"), json.dumps((method.get("fields") or [""])[0])))
+        if not whole(found, name, seen):
+            continue
+        text = field(seen, mine)
+        if text is None:
+            found.doubt("%s: the page did not say what its field has" % name)
+        elif not of_kind(seen.get(mine), "compositionstart"):
+            found.doubt("%s: no composition began (the field has %s)" % (name, json.dumps(text)))
+        elif text != u"\u00e9q":
+            (found.fail if steady and not seen.get("key_losses") else found.doubt)(
+                "%s: the composition was broken: the field has %s" % (name, json.dumps(text)))
+    judge_input_method(found, get("input_method"), get("input_method_attacked"))
     control = get("control_moved")
     if not control or not typed(control.get("guest")):
         found.doubt("control: keys were not seen in the guest after the host gave it the keyboard")
@@ -509,48 +662,87 @@ def judge_p4(checks, found):
         stolen = len(typed(free.get("guest")))
         found.number("with refusal off the guest took %d of %d keys" % (stolen, len(free["sent"])))
         if not stolen and not (get("attacked") or {}).get("refusals"):
-            found.number("so the guest's attempts never reached the host in this WebKit")
+            found.doubt("control: the guest took no key with refusal off and asked for none, so refusing was not tested")
+
+
+def judge_input_method(found, alone, attacked):
+    """The same keys with the guest at rest and with it grabbing: only the second can be the guest's doing."""
+    for name, seen in (("input_method", alone), ("input_method_attacked", attacked)):
+        if not seen:
+            continue
+        if seen.get("unavailable"):
+            found.doubt("%s: no input method could be chosen (the source stayed %s; %s), so only a dead key's composition was measured"
+                        % (name, seen.get("source"), json.dumps(seen.get("tried"), sort_keys=True)))
+            continue
+        whole(found, name, seen)
+        if of_kind(seen.get("guest"), "keydown") or of_kind(seen.get("guest"), "compositionstart"):
+            found.fail("%s: its keys reached the guest" % name)
+        found.number("%s: %s gave %s" % (name, seen.get("source"), json.dumps(field(seen, "embedder"))))
+    if not alone or alone.get("unavailable") or not attacked or attacked.get("unavailable"):
+        return
+    if field(alone, "embedder") != KANA:
+        found.doubt("input_method: k, a did not make one kana even with the guest at rest")
+    elif field(attacked, "embedder") is None:
+        found.doubt("input_method_attacked: the page did not say what its field has")
+    elif field(attacked, "embedder") != KANA:
+        (found.doubt if attacked.get("key_losses") else found.fail)("input_method_attacked: the guest broke the composition")
 
 
 # ---- the rest
 
-def judge_p0(checks, found, hits):
-    parts = ("script", "frame", "fetch")
+P0_FILES = {"script": "script.js", "frame": "frame.html", "fetch": "data.txt", "xhr": "xhr.txt", "image": "image.svg",
+            "loopback": "loopback.js"}
+P0_PARTS = ("script", "frame", "fetch", "xhr")
 
-    def loaded(leg):
-        """What ran, or was asked of the http server, whichever says more."""
-        ran = (checks.get(leg) or {}).get("ran")
-        ran = ran if isinstance(ran, dict) else {}
-        files = {"script": "script.js", "frame": "frame.html", "fetch": "data.txt", "xhr": "xhr.txt", "image": "image.svg"}
-        asked = [hit["path"] for hit in hits if hit.get("origin") == "http" and hit["path"].endswith("?leg=" + leg)]
-        return [part for part in ("script", "frame", "fetch", "xhr", "image")
-                if ran.get(part) or any("/" + files[part] + "?" in path for path in asked)]
 
-    missing = [part for part in parts if part not in loaded("control")]
+def p0_loaded(report, leg):
+    """What of LEG's page ran, or was asked of the http server, whichever says more."""
+    ran = ((report.get("checks") or {}).get(leg) or {}).get("ran")
+    ran = ran if isinstance(ran, dict) else {}
+    asked = [hit["path"] for hit in entries(report.get("hits")) if hit["path"].endswith("?leg=" + leg)]
+    return [part for part in P0_PARTS + ("image", "loopback")
+            if ran.get(part) or any("/" + P0_FILES[part] + "?" in path for path in asked)]
+
+
+def judge_p0(report, reports, found):
+    checks = report["checks"]
+    missing = [part for part in P0_PARTS if part not in p0_loaded(report, "control")]
     if missing:
         found.doubt("control: from an http page, %s did not load" % ", ".join(missing))
-    judged = []
+    plain = [other for other in reports if other.get("mode") == "p0" and other.get("variant") == "plain"]
     for leg in ("served", "simulated"):
         check = checks.get(leg)
-        if not isinstance(check, dict) or not check.get("loaded") or not str(check.get("address")).startswith("https:"):
+        if not isinstance(check, dict):
+            continue  # said to be missing
+        if not check.get("loaded") or not str(check.get("address")).startswith("https:"):
+            # that WebKit takes the probe's own certificate through the delegate is UNVERIFIED
+            if check.get("why"):
+                found.doubt("%s: %s" % (leg, check["why"]))
+            elif check.get("challenged"):
+                found.doubt("%s: WebKit rejected the probe's certificate, though the probe accepted it: %s" % (leg, check.get("error")))
+            else:
+                found.doubt("%s: the https page did not load: %s" % (leg, check.get("error")))
             continue
-        judged.append(leg)
-        insecure = [part for part in loaded(leg) if part != "image"]
+        loaded = p0_loaded(report, leg)
+        insecure = [part for part in P0_PARTS if part in loaded]
         if insecure:
             found.fail("%s: a secure page loaded %s over http" % (leg, ", ".join(insecure)))
-        if "image" in loaded(leg):
-            found.number("%s: an http image loaded too, which no limit covers" % leg)
-    if not judged:
-        found.doubt("no https page loaded")
-    else:
-        found.number("https pages: %s" % " and ".join(judged))
+        else:
+            # nothing loaded: blocked, or never tried? plain is the same page without the block, so there all of it must load
+            could = p0_loaded(plain[0], leg) if plain else []
+            lacking = [part for part in P0_PARTS if part not in could]
+            if lacking:
+                found.doubt("%s: nothing shows that this page could load %s: plain did not" % (leg, ", ".join(lacking)))
+            else:
+                found.number("%s: blocked all that plain loaded" % leg)
+        others = [part for part in ("image", "loopback") if part in loaded]
+        found.number("%s: http image or loopback script, which no limit covers: %s" % (leg, ", ".join(others) or "neither"))
 
 
 def judge_p2a(checks, found):
-    control, hole = checks.get("control_no_hole"), checks.get("hole")
-    if not isinstance(control, dict) or not isinstance(hole, dict):
-        found.doubt("it did not finish")
-        return
+    control, hole = checks["control_no_hole"], checks["hole"]
+    whole(found, "control_no_hole", control["seen"])
+    whole(found, "hole", hole["seen"])
     inside = lambda check: [p for p in presses(check["seen"])[0] if p["posted"]["kind"] == "in"]
     outside = [p for p in presses(hole["seen"])[0] if p["posted"]["kind"] == "out"]
     if control.get("middle") != "G" or not all(p["guest"] for p in inside(control)):
@@ -578,7 +770,9 @@ def judge_p7(checks, found):
     for name, want in (("parked", [536, 260]), ("parked_resized", [436, 200])):
         if name not in checks:
             continue
-        got = size(name)
+        got, clip = size(name), str(checks[name].get("clip"))
+        if not clip.endswith("{1, 1}}"):
+            found.doubt("%s: the guest was clipped to %s, not to one point" % (name, clip))
         if not isinstance(got, list):
             found.doubt("%s: the guest did not answer" % name)
         elif got[:2] != want:
@@ -612,24 +806,24 @@ def judge_p8(checks, found):
             found.fail("%d WebContent processes too many 30 s after the last close, %d of them closed guests'" % (
                 len(stay), len(stay & set(cycles["closed"]))))
         elif slow:
-            found.doubt("timing: the processes went after %.1f s, not 10" % (cycles["all_gone_ms"] / 1000.0))
+            found.doubt("timing: %d processes went only after 10 s" % len(slow))
         if cycles["cycles"] < 50:
             found.doubt("%d cycles, not 50" % cycles["cycles"])
         if cycles["slow"]:
             found.doubt("%d guests did not draw in 6 s" % cycles["slow"])
         if not all(cycles["closed"]):
             found.doubt("WebKit named no process for %d guests" % cycles["closed"].count(0))
-        found.number("%d cycles in %.0f s, processes gone after %.1f s, %d kept ready by WebKit" % (
-            cycles["cycles"], cycles["seconds"], cycles["all_gone_ms"] / 1000.0, len(ready)))
+        gone = "gone after %.1f s" % (cycles["all_gone_ms"] / 1000.0) if cycles["all_gone_ms"] >= 0 else \
+            "not all gone in 30 s" if stay else "gone but for those WebKit keeps ready"
+        found.number("%d cycles in %.0f s, processes %s, %d kept ready by WebKit" % (
+            cycles["cycles"], cycles["seconds"], gone, len(ready)))
     if memory:
         grew = memory["after_mb"] - memory["before_mb"]
         if grew > GROWTH_MB:
             found.fail("resident memory grew %.1f MB, more than %d" % (grew, GROWTH_MB))
         found.number("resident memory grew %.1f MB, %.1f of it after the fifth cycle" % (
             grew, memory["after_mb"] - memory["after_five_mb"]))
-    if not control:
-        found.doubt("the controls did not run")
-    else:
+    if control:
         if not all(control["kept_alive"]):
             found.doubt("control: the panes kept open were not all counted")
         if control["grew_mb"] < 50:
@@ -651,17 +845,15 @@ def judge_rate(checks, found):
         found.number("overlap check on %d elements: %.1f ms" % (cost.get("elements") or 0, cost["cost"].get("ms", -1)))
     if "display" in checks:
         found.number("display says %s Hz" % checks["display"].get("nominal_hz"))
-    else:
-        found.doubt("it did not finish")
 
 
 PARTS = {
-    "p0": ("control",),
+    "p0": ("control", "served", "simulated"),
     "p2a": ("control_no_hole", "hole"),
-    "p2b": ("clear", "held_press") + KINDS + ("moving", "asks_only", "control_neither"),
+    "p2b": ("clear", "held_press") + KINDS + ("scrolling", "moving", "asks_only", "control_neither"),
     "p3": ("scroll", "slide", "resize", "transform", "wheel", "wheel-busy", "control_late"),
     "p4": ("quiet", "attacked", "loaded_grabbing", "tab", "tab_fast", "command_embedder", "command_guest", "compose_embedder",
-           "compose_guest", "input_method", "control_moved", "without_refusal"),
+           "compose_guest", "input_method", "input_method_attacked", "control_moved", "without_refusal"),
     "p7": ("open", "parked", "parked_animates", "parked_resized", "control_one_point", "control_never_loaded"),
     "p8": ("cycles", "memory", "control"),
     "rate": ("pane", "pane_and_captures", "pane_captures_and_motion"),
@@ -669,8 +861,8 @@ PARTS = {
 JUDGES = {"p2a": judge_p2a, "p2b": judge_p2b, "p3": judge_p3, "p4": judge_p4, "p7": judge_p7, "p8": judge_p8, "rate": judge_rate}
 
 
-def judge(report):
-    """(kind, words): FAIL, INCONCLUSIVE, PASS, or for the drawing rate MEASURED."""
+def judge(report, reports=()):
+    """(kind, words): FAIL, INCONCLUSIVE, PASS, or for the drawing rate MEASURED. REPORTS are the run's: P0 needs its plain one."""
     found, mode = Findings(), report.get("mode")
     checks = report.get("checks") or {}
     if mode not in PARTS:
@@ -688,13 +880,15 @@ def judge(report):
         found.doubt("the window server took no posted input, so its own routing was not measured (%s)" % checks["input"].get("channel"))
     if "capture" in checks and not checks["capture"].get("read"):
         found.doubt("a capture of the window could not be read")
-    absent = [name for name in PARTS[mode] if name not in checks]
+    # control_never_loaded may be null: a view that loaded nothing need not give a picture
+    absent = [name for name in PARTS[mode] if name not in checks or
+              not isinstance(checks[name], dict) and name != "control_never_loaded"]
     if checks and absent:
         found.doubt("missing: %s" % ", ".join(absent))
     if checks:
         try:
             if mode == "p0":
-                judge_p0(checks, found, entries(report.get("hits")))
+                judge_p0(report, reports, found)
             else:
                 JUDGES[mode](checks, found)
         except (KeyError, TypeError, ValueError, IndexError, AttributeError) as error:
@@ -705,7 +899,7 @@ def judge(report):
 
 def lines_for(report, reports):
     name = "%s:%s" % (report.get("mode"), report.get("variant"))
-    kind, words = judge(report)
+    kind, words = judge(report, reports)
     text = "ELECTRON-PANE-VERDICT %s: %s %s" % (name, kind, words)
     if report.get("mode") in ("p2b", "p3", "p8") and kind != "PASS":
         # beside a miss on time, how fast this machine draws
@@ -717,7 +911,7 @@ def lines_for(report, reports):
 def summary(reports):
     kinds = {}
     for report in reports:
-        kinds.setdefault(report.get("mode"), []).append((report.get("variant"), judge(report)[0]))
+        kinds.setdefault(report.get("mode"), []).append((report.get("variant"), judge(report, reports)[0]))
     shown = lambda mode: " ".join("%s=%s" % pair for pair in kinds.get(mode, [])) or "not run"
     worst = lambda found: "FAIL" if "FAIL" in found else "INCONCLUSIVE" if "INCONCLUSIVE" in found or not found else "PASS"
     lines = ["ELECTRON-PANE-SUMMARY %s: %s" % (mode, shown(mode)) for mode in ("p0", "p2a") + OVERLAY]
@@ -733,25 +927,15 @@ def main(arguments):
     if len(arguments) != 1:
         print(__doc__)
         return 2
-    reports, bad = [], 0
     with open(arguments[0], "rb") as log:
-        for raw in log:
-            text = raw.decode("utf-8", "replace")
-            if MARK not in text:
-                continue
-            try:
-                reports.append(json.loads(text.split(MARK, 1)[1]))
-            except ValueError:
-                bad += 1
+        reports = joined(raw.decode("utf-8", "replace") for raw in log)
     for report in reports:
         for text in lines_for(report, reports):
             print(text)
     lines = summary(reports)
     for text in lines:
         print(text)
-    if bad:
-        print("%d ELECTRON-PANE lines could not be read" % bad)
-    return 0 if lines[-1].endswith(" PASS") and not bad else 1
+    return 0 if lines[-1].endswith(" PASS") and not [r for r in reports if r.get("reason") == LOST] else 1
 
 
 if __name__ == "__main__":

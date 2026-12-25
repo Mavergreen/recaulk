@@ -35,6 +35,8 @@ def line(**what):
 if plan == "silent": sys.exit(0)
 line(check="machine", value={"webkit": None})
 if plan == "crash":
+    with open(os.path.join(os.environ["PANES_CRASHES"].split(":")[0], "panes_1.crash"), "w") as crash:
+        crash.write("Process: panes\\n" * 70)
     out.write('{"check": "cut sho'); out.flush()
     os.kill(os.getpid(), signal.SIGSEGV)
 if plan == "hang":
@@ -46,6 +48,8 @@ if plan == "fetch":
     try: from urllib2 import urlopen
     except ImportError: from urllib.request import urlopen
     line(check="page", value=len(urlopen(options["--http"] + "/p0/script.js?leg=served").read()))
+if plan == "late":
+    line(status="incomplete", reason="timeout")
 line(status="ok", reason=None)
 """
 
@@ -61,6 +65,9 @@ class RunPanesTest(unittest.TestCase):
         self.marker = os.path.join(self.dir, "marker")
         self.write(self.marker, "#!/bin/sh\n")
         os.mkdir(os.path.join(self.dir, "tmp"))
+        self.crashes = os.path.join(self.dir, "crashes")
+        os.mkdir(self.crashes)
+        self.write(os.path.join(self.crashes, "older_1.crash"), "older\n")
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -79,6 +86,7 @@ class RunPanesTest(unittest.TestCase):
                        "run_panes.main(sys.argv[1:])\n" % (HERE, limit))
         environment = dict(os.environ, RECAULK_ELECTRON_PROBES="true", GUEST_MARKER=self.marker, PANES_APPS=self.dir,
                            PANES_ADDRESS="127.0.0.1", PANES_NODE=NODE or "/nonexistent", PLAN=json.dumps(plan or {}), RAN=self.ran,
+                           PANES_CRASHES=self.crashes + ":" + os.path.join(self.dir, "none"),
                            TMPDIR=os.path.join(self.dir, "tmp"))
         environment.update(env)
         done = subprocess.run([python, "-B", program] + names, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -87,7 +95,7 @@ class RunPanesTest(unittest.TestCase):
         self.assertEqual("", done.stderr)
         self.assertEqual([], os.listdir(os.path.join(self.dir, "tmp")))
         lines = done.stdout.splitlines()
-        reports = [json.loads(text[len(verify_panes.MARK):]) for text in lines if text.startswith(verify_panes.MARK)]
+        reports = verify_panes.joined(lines)
         return dict((report["mode"] + ":" + report["variant"], report) for report in reports), lines
 
     def started(self):
@@ -115,6 +123,15 @@ class RunPanesTest(unittest.TestCase):
             self.assertEqual(5, len(verdicts))
             self.assertFalse([text for text in verdicts if ": PASS" in text], verdicts)
             self.assertIn("ELECTRON-PANE-SUMMARY overlay: INCONCLUSIVE", lines)
+            # the crash's own report is in the log, cut to 60 lines, and one from before the run is not
+            self.assertIn("panes: rate:plain: crash report panes_1.crash", lines)
+            self.assertEqual(60, lines.count("panes: rate:plain: | Process: panes"))
+            self.assertFalse([text for text in lines if "older" in text], lines)
+            os.unlink(os.path.join(self.crashes, "panes_1.crash"))
+
+    def test_a_probe_out_of_time_stays_unfinished(self):
+        reports, _ = self.drive(["p7:plain"], {"p7:plain": "late"})
+        self.assertEqual(("incomplete", "timeout"), (reports["p7:plain"]["status"], reports["p7:plain"]["reason"]))
 
     def test_every_run_gets_its_program_and_origins(self):
         reports, lines = self.drive([], limit=2)

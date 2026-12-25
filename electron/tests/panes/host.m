@@ -54,6 +54,19 @@ void paneFinish(NSString *status, NSString *reason) {
     _exit(0);
 }
 
+void (*paneAtEnd)(void);
+
+// The status goes out first, so the driver has it whatever follows; read_report keeps the first.
+void paneTimeUp(void) {
+    line(@{@"status": @"incomplete", @"reason": @"timeout"});
+    if (paneAtEnd) {
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_main_queue(), ^{ paneAtEnd(); dispatch_semaphore_signal(done); });
+        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
+    }
+    _exit(0);
+}
+
 void paneSpin(double ms) { paneUntil(ms, nil); }
 
 // platform: a mode runs in a call from the run loop, not in a block of the main queue, so the queue drains here too
@@ -78,6 +91,17 @@ BOOL paneUntil(double ms, BOOL (^done)(void)) {
 
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return YES; }
+
+- (void)resignKeyWindow {
+    keyLosses++;
+    [super resignKeyWindow];
+}
+- (void)regainKey {
+    if ([self isKeyWindow] && [NSApp isActive]) return;
+    [NSApp activateIgnoringOtherApps:YES];
+    [self makeKeyAndOrderFront:nil];
+    paneUntil(1000, ^BOOL { return [self isKeyWindow]; });
+}
 
 - (BOOL)makeFirstResponder:(NSResponder *)responder {
     BOOL guests = guarded && [responder isKindOfClass:[NSView class]] && [(NSView *)responder isDescendantOf:guarded];

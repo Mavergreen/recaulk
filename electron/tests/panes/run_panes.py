@@ -4,14 +4,14 @@
 # spec: electron-webview-design-draft.md (revision 4) section 3, guest run 1 -- P0, P2a, P2b, P3, P4, P7 and P8
 """usage: run_panes.py [MODE:VARIANT...]
 
-Runs each pane probe in a process of its own and prints two lines for it: "ELECTRON-PANE <json>", all it measured, and
-"ELECTRON-PANE-VERDICT MODE:VARIANT: PASS|FAIL|INCONCLUSIVE|MEASURED ...", by verify_panes.py, which judges the job's log again
-off the guest. A probe that hangs is killed at its limit, and one that crashes or hangs keeps what it had reported. None starts
+Runs each pane probe in a process of its own and prints for it "ELECTRON-PANE MODE:VARIANT N/M <json>|", all it measured, in
+pieces a job's log keeps, and "ELECTRON-PANE-VERDICT MODE:VARIANT: PASS|FAIL|INCONCLUSIVE|MEASURED ...", by verify_panes.py,
+which judges the log again off the guest. New crash reports follow the probe they appeared after, 60 lines of each. A probe that hangs is killed at its limit, and one that crashes or hangs keeps what it had reported. None starts
 unless its limit fits in what is left of the budget. It ends with "ELECTRON-PANE-SUMMARY" and always exits 0.
 
 Environment: RECAULK_ELECTRON_PROBES must be true and GUEST_MARKER (default /usr/local/sbin/guest-macosx-shutdown) an
 executable that only a mavericks-vm guest has, or nothing runs. PANES_BUDGET is the seconds all of it may take (900).
-PANES_APPS is where panes.app and panes-plist.app are (beside this file), PANES_NODE the Node for P0's TLS server.
+PANES_APPS is where panes.app and panes-plist.app are (beside this file), PANES_NODE the Node for P0's TLS server, PANES_CRASHES the directories crash reports go to, split at ":".
 """
 from __future__ import print_function
 
@@ -94,6 +94,37 @@ def certificate(state):
     return both
 
 
+def crash_reports(directories):
+    found = set()
+    for directory in directories:
+        try:
+            found.update(os.path.join(directory, name) for name in os.listdir(directory)
+                         if name.endswith((".crash", ".hang", ".spin")))
+        except OSError:
+            pass
+    return found
+
+
+def say_crashes(directories, known, name, seconds=0):
+    """Prints the reports not in KNOWN and adds them to it; waits up to SECONDS for the first, which is written after the crash."""
+    end = time.time() + seconds
+    new = crash_reports(directories) - known
+    while not new and time.time() < end:
+        time.sleep(0.2)
+        new = crash_reports(directories) - known
+    if new and seconds:
+        time.sleep(0.5)  # it may still be being written
+    for path in sorted(new):
+        say("%s: crash report %s" % (name, os.path.basename(path)))
+        try:
+            with open(path, "rb") as report:
+                for text in report.read().decode("utf-8", "replace").splitlines()[:60]:
+                    say("%s: | %s" % (name, text[:300].encode("ascii", "replace").decode("ascii")))
+        except (IOError, OSError) as error:
+            say("%s: it could not be read: %s" % (name, error))
+    known |= new
+
+
 def web_contents():
     try:
         listing = subprocess.Popen(["/bin/ps", "axo", "comm"], stdout=subprocess.PIPE).communicate()[0]
@@ -123,7 +154,7 @@ def read_report(path):
             for line in json_lines(lines):
                 if "check" in line:
                     checks[line["check"]] = line.get("value")
-                elif "status" in line:
+                elif "status" in line and status is None:  # one that ran out of time may write a second
                     status, reason = line["status"], line.get("reason")
     except IOError:
         pass
@@ -197,6 +228,9 @@ def main(arguments):
     apps = os.environ.get("PANES_APPS", HERE)
     node = os.environ.get("PANES_NODE", "/usr/local/mavergreen/node24/bin/node")
     began, reports = time.time(), []
+    crashes = os.environ.get("PANES_CRASHES", os.path.expanduser("~/Library/Logs/DiagnosticReports") +
+                             ":/Library/Logs/DiagnosticReports").split(":")
+    known = crash_reports(crashes)
     state = tempfile.mkdtemp(prefix="panes.")
     server = tls = awake = None
     try:
@@ -228,14 +262,16 @@ def main(arguments):
             else:
                 report = run_one(mode, variant, limit, state, origins, apps)
             reports.append(report)
-            print("%s%s" % (verify_panes.MARK, json.dumps(report, sort_keys=True, separators=(",", ":"))))
-            for text in verify_panes.lines_for(report, reports):
+            for text in verify_panes.pieces(report) + verify_panes.lines_for(report, reports):
                 print(text)
             sys.stdout.flush()
+            name = "%s:%s" % (mode, variant)
+            say_crashes(crashes, known, name, 5 if str(report["reason"]).startswith("crashed") else 0)
     finally:
         for child in (tls, server, awake):
             stop(child)
         shutil.rmtree(state, ignore_errors=True)
+    say_crashes(crashes, known, "after the last")
     for text in verify_panes.summary(reports):
         print(text)
     say("took %d s" % (time.time() - began))

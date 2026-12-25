@@ -33,7 +33,7 @@ class Scene(object):
 
     def __init__(self, covered=1, opens=5, kinds=("menu",), hides=True, asks=True, wrong=False):
         self.seen = {"posted": [], "asks": [], "guest": [], "embedder": [], "swallowed": [], "samples": "",
-                     "samples_wall": WALL, "stall_hides": 0, "captures": {}, "guest_mouse_moves": 3}
+                     "samples_wall": WALL, "stall_hides": 0, "key_losses": 0, "captures": {}, "guest_mouse_moves": 3}
         spans = [(300 + n * 600, 600 + n * 600, kinds[n % len(kinds)]) for n in range(opens)]
         self.length = 300 + opens * 600
         rect = [100, 200, 400, 460]
@@ -63,6 +63,15 @@ class Scene(object):
             self.seen["guest"].append({"k": "mousedown", "x": x - 124, "y": y - 200, "t": at + 5, "wall": WALL + at + 5})
 
 
+def scrolling(asked=290, first=291):
+    """One scroll of 8 wheel events, asked about at its start, with a menu opened at 300; the guest gets them until 380."""
+    seen = Scene(opens=1).seen
+    seen.update(samples="", posted=[], asks=[{"kind": "wheel", "x": 150, "y": 300, "ms": 3, "wall": WALL + asked, "mine": True,
+                                              "late": False, "t": asked + 3}])
+    seen["guest"] = [{"k": "wheel", "x": 26, "y": 100, "t": 0, "wall": WALL + at} for at in (first, 330, 370)]
+    return seen
+
+
 def p2b(**scene):
     clear = Scene(opens=1).seen
     clear.update(embedder=[], samples="".join(capture(n * 8, n // 2) for n in range(200)))
@@ -71,9 +80,10 @@ def p2b(**scene):
     maker.seen = clear
     for n in range(5):
         maker.click(140 + n, 300, 200 * n, False, True, False)
-    checks = {"clear": clear, "held_press": {"guest": [{"k": "mousedown"}, {"k": "mouseup"}]}}
+    checks = {"clear": clear, "held_press": {"embedder": [], "guest": [{"k": "mousedown"}, {"k": "mouseup"}]}}
     for kind in vp.KINDS:
         checks[kind] = Scene(opens=4, kinds=(kind,), **scene).seen
+    checks["scrolling"] = scrolling()
     checks["moving"] = Scene(opens=15, kinds=vp.KINDS, **scene).seen
     checks["asks_only"] = Scene(opens=6, kinds=vp.KINDS).seen
     checks["control_neither"] = Scene(opens=6, kinds=vp.KINDS, hides=False, asks=False).seen
@@ -133,17 +143,24 @@ def p4(**change):
         "command_embedder": typed("xyjaz", "xyz", fields=("z", "", ""), app_meta="ja"),
         "command_guest": typed("xyjaz", "", "xyz", guest_fields=("z", ""), guest_meta="ja"),
         "compose_embedder": typed("eeq", fields=(u"\u00e9q", "", "")), "compose_guest": typed("eeq", guest_fields=(u"\u00e9q", "")),
-        "input_method": typed("ka", fields=(u"\u304b", "", ""), source="Kotoeri"),
+        "input_method": typed("ka\r", fields=(u"\u304b", "", ""), source="Kotoeri"),
+        "input_method_attacked": typed("ka\r", fields=(u"\u304b", "", ""), source="Kotoeri"),
         "control_moved": typed("abcdef", "abc", "def"), "without_refusal": typed("abcdef", "ab", "cdef"),
     }
-    checks["compose_embedder"]["embedder"] = checks["input_method"]["embedder"] = checks["compose_guest"]["guest"] = begun
+    for name in ("compose_embedder", "input_method", "input_method_attacked"):
+        checks[name]["embedder"] = begun
+    checks["compose_guest"]["guest"] = begun
     checks.update(change)
     return report("p4", checks)
 
 
+def parked(size=(536, 260), clip="{{100, 200}, {1, 1}}", **more):
+    return dict({"size": list(size) + [9, "visible"], "snapshot": {"G": 0.94}, "clip": clip}, **more)
+
+
 def p7(**change):
-    checks = {"open": {"size": [536, 260, 9, "visible"]}, "parked": {"size": [536, 260, 9, "visible"], "snapshot": {"G": 0.94}},
-              "parked_animates": {"two_frames": True}, "parked_resized": {"size": [436, 200, 9, "visible"]},
+    checks = {"open": {"size": [536, 260, 9, "visible"]}, "parked": parked(),
+              "parked_animates": {"two_frames": True}, "parked_resized": parked((436, 200)),
               "control_one_point": {"size": [1, 1, 9, "visible"]}, "control_never_loaded": {"W": 1.0}}
     checks.update(change)
     return report("p7", checks)
@@ -157,12 +174,17 @@ def p8(cycles=None, memory=None, control=None):
         "control": dict({"kept_alive": [True] * 3, "grew_mb": 60.0}, **(control or {}))})
 
 
-def p0(secure=(), control=("script", "frame", "fetch"), legs=("served", "simulated"), hits=()):
-    ran = lambda parts: dict((part, part in parts) for part in ("script", "frame", "fetch", "xhr", "image"))
-    checks = {"control": {"loaded": True, "address": "http: false", "ran": ran(control)}}
-    for leg in legs:
-        checks[leg] = {"loaded": True, "address": "https: true", "ran": ran(secure)}
-    return report("p0", checks, hits=[{"origin": "http", "path": path} for path in hits])
+ALL = ("script", "frame", "fetch", "xhr")
+
+
+def p0(secure=(), control=ALL, legs=("served", "simulated"), hits=(), variant="plist", **checks):
+    ran = lambda parts: dict((part, part in parts) for part in ALL + ("image", "loopback"))
+    made = {"control": {"loaded": True, "address": "http: false", "ran": ran(control)}}
+    for leg in ("served", "simulated"):
+        made[leg] = {"loaded": True, "address": "https: true", "ran": ran(secure)} if leg in legs else \
+            {"loaded": False, "address": None, "ran": None, "challenged": False, "error": "NSURLErrorDomain -1004: refused"}
+    made.update(checks)
+    return dict(report("p0", made, hits=[{"origin": "http", "path": path} for path in hits]), variant=variant)
 
 
 def p2a(**hole):
@@ -182,8 +204,8 @@ def p2a(**hole):
 
 
 class VerdictTest(unittest.TestCase):
-    def assertKind(self, kind, made, words=""):
-        got = vp.judge(made)
+    def assertKind(self, kind, made, words="", reports=(p0(secure=ALL, variant="plain"),)):
+        got = vp.judge(made, reports)
         self.assertEqual(kind, got[0], got[1])
         self.assertIn(words, got[1])
         json.dumps(made)
@@ -207,7 +229,12 @@ class VerdictTest(unittest.TestCase):
             garbled = make()
             for name in vp.PARTS[garbled["mode"]]:
                 garbled["checks"][name] = "?"
-            self.assertNotEqual("PASS", vp.judge(garbled)[0])
+            self.assertKind("INCONCLUSIVE", garbled, "missing: ")
+            for name in vp.PARTS[garbled["mode"]]:
+                if name != "control_never_loaded":
+                    lost = make()
+                    lost["checks"][name] = None
+                    self.assertKind("INCONCLUSIVE", lost, "missing: %s" % name)
 
     def test_input_past_the_window_server_never_passes(self):
         for make in (p2a, p2b, p3, p4):
@@ -221,19 +248,37 @@ class VerdictTest(unittest.TestCase):
 
     # P0
 
-    def test_p0(self):
-        for part in ("script", "frame", "fetch", "xhr"):
+    def test_insecure_content_fails(self):
+        for part in ALL:
             self.assertKind("FAIL", p0(secure=(part,)), "loaded %s over http" % part)
-        self.assertKind("FAIL", p0(hits=["/p0/script.js?leg=served"]), "served")
+            self.assertKind("FAIL", p0(hits=["/p0/%s?leg=served" % vp.P0_FILES[part]]), "served: a secure page loaded " + part)
+            self.assertKind("INCONCLUSIVE", p0(control=[p for p in ALL if p != part]), "%s did not load" % part)
         self.assertKind("PASS", p0(hits=["/p0/script.js?leg=control"]))
-        self.assertKind("PASS", p0(secure=("image",)), "which no limit covers")
-        self.assertKind("INCONCLUSIVE", p0(control=("script", "frame")), "fetch did not load")
-        self.assertKind("INCONCLUSIVE", p0(legs=()), "no https page loaded")
-        self.assertKind("PASS", p0(legs=("simulated",)), "https pages: simulated")
-        plain = p0()
-        for leg in ("served", "simulated"):
-            plain["checks"][leg]["address"] = "http: false"
-        self.assertKind("INCONCLUSIVE", plain, "no https page loaded")
+        self.assertKind("PASS", p0(secure=("image", "loopback")), "which no limit covers: image, loopback")
+
+    def test_p0_passes_only_where_plain_loaded_the_same_parts(self):
+        # the review's false pass: a secure page in which nothing loaded at all
+        self.assertKind("INCONCLUSIVE", p0(), "plain did not", reports=())
+        for part in ALL:
+            plain = p0(secure=[p for p in ALL if p != part], variant="plain")
+            self.assertKind("INCONCLUSIVE", p0(), "could load %s: plain did not" % part, reports=[plain])
+        # plain by itself: loading is a failure, and loading nothing tells nothing
+        plain = p0(variant="plain")
+        self.assertKind("INCONCLUSIVE", plain, "plain did not", reports=[plain])
+        plain = p0(secure=ALL, variant="plain")
+        self.assertKind("FAIL", plain, reports=[plain])
+        # what plain loaded on one page says nothing of the other
+        one = p0(secure=ALL, variant="plain")
+        one["checks"]["simulated"]["ran"] = {}
+        self.assertKind("INCONCLUSIVE", p0(), "simulated: nothing shows", reports=[one])
+
+    def test_a_secure_page_that_did_not_load(self):
+        rejected = {"loaded": False, "challenged": True, "error": "NSURLErrorDomain -1202: bad certificate"}
+        self.assertKind("INCONCLUSIVE", p0(served=rejected), "WebKit rejected the probe's certificate, though the probe accepted it: "
+                                                             "NSURLErrorDomain -1202")
+        self.assertKind("INCONCLUSIVE", p0(served={"loaded": False, "why": "no TLS server"}), "served: no TLS server")
+        self.assertKind("INCONCLUSIVE", p0(legs=("served",)), "simulated: the https page did not load")
+        self.assertKind("INCONCLUSIVE", p0(served={"loaded": True, "address": "http: false", "ran": {}}), "served: the https page")
 
     # P2a
 
@@ -243,28 +288,64 @@ class VerdictTest(unittest.TestCase):
         self.assertKind("FAIL", p2a(inside="guest"), "a click in the hole reached the guest")
         self.assertKind("INCONCLUSIVE", p2a(inside="nobody"), "neither page")
         self.assertKind("INCONCLUSIVE", p2a(control="W"), "control")
+        self.assertKind("INCONCLUSIVE", p2a(middle="W"), "the hole shows W")
+        for change, words in (({"read": False}, "did not cover"), ({"middle_in_hole": False}, "did not cover")):
+            made = p2a()
+            made["checks"]["hole"].update(change)
+            self.assertKind("INCONCLUSIVE", made, words)
+        made = p2a()
+        made["checks"]["hole"]["seen"]["guest"].pop()
+        self.assertKind("INCONCLUSIVE", made, "beside the hole")
+        made = p2a()
+        made["checks"]["control_no_hole"]["seen"]["guest"].pop(0)
+        self.assertKind("INCONCLUSIVE", made, "the guest got 1 of 2 clicks")
 
     # P2b
 
     def test_a_click_on_an_overlay_fails(self):
         self.assertKind("FAIL", p2b(wrong=True), "on an overlay")
 
-    def test_one_click_on_an_overlay_is_enough(self):
+    def late_click(self, ms, of=1):
+        """The page answers just before the overlay opens, and the click arrives MS after it did."""
         made = p2b()
         seen = made["checks"]["moving"]
-        on = next(ask for ask in seen["asks"] if not ask["mine"])
-        on["mine"] = True
-        seen["guest"].append({"k": "mousedown", "x": on["ex"], "y": on["ey"], "t": on["t"], "wall": on["wall"] + 4})
-        self.assertKind("FAIL", made, "got 1 clicks on an overlay")
+        done = 0
+        for opening in vp.openings(seen["embedder"]):
+            if done < of:
+                x = 240 + done
+                seen["posted"].append({"kind": "click", "x": x, "y": 300, "wall": opening["wall"] - 5})
+                seen["asks"].append({"kind": "press", "x": x, "y": 300, "ms": 4, "wall": opening["wall"] - 4, "mine": True,
+                                     "late": False, "t": opening["from"] - 1, "ex": x - 124, "ey": 100})
+                seen["guest"].append({"k": "mousedown", "x": x - 124, "y": 100, "t": 0, "wall": opening["wall"] + ms})
+                done += 1
+        return made
 
-    def test_a_press_answered_before_the_overlay_opened_is_the_guests(self):
-        made = p2b()
-        seen = made["checks"]["moving"]
-        ask = next(ask for ask in seen["asks"] if ask["mine"])
-        opened = next(e for e in seen["embedder"] if e["k"] == "open" and e["t"] > ask["t"])
-        opened["t"] = ask["t"] + 0.1
-        opened["wall"] = ask["wall"] + 0.1
-        self.assertKind("PASS", made)
+    def test_a_click_that_arrives_after_the_overlay_opened(self):
+        # the review's false pass: 15 clicks 40 ms late, each answered before the overlay opened
+        self.assertKind("FAIL", self.late_click(40, of=15), "got 15 clicks on an overlay, 40 ms after it opened at most")
+        self.assertKind("FAIL", self.late_click(18), "18 ms after")
+        for ms in (0, 17):
+            self.assertKind("INCONCLUSIVE", self.late_click(ms), "got 1 clicks on an overlay, %d ms after" % ms)
+        self.assertKind("PASS", self.late_click(-1))
+
+    def test_a_lost_log_is_not_a_clean_one(self):
+        # the review's false pass: the guest got clicks on the menu, and that part's log was lost
+        for name in vp.KINDS + ("clear", "held_press", "scrolling", "moving", "asks_only"):
+            made = p2b()
+            made["checks"][name]["embedder"] = None
+            self.assertKind("INCONCLUSIVE", made, "%s: the page did not give its log" % name)
+        made = p3()
+        made["checks"]["slide"]["embedder"] = None
+        self.assertKind("INCONCLUSIVE", made, "slide: the page did not give its log")
+        for name in ("control_no_hole", "hole"):
+            made = p2a()
+            made["checks"][name]["seen"]["embedder"] = None
+            self.assertKind("INCONCLUSIVE", made, "%s: the page did not give its log" % name)
+
+    def test_a_window_that_lost_the_keyboard(self):
+        for made, part in ((p2b(), "menu"), (p3(), "slide"), (p4(), "attacked"), (p4(), "input_method"), (p4(), "compose_guest")):
+            made["checks"][part]["key_losses"] = 1
+            self.assertKind("INCONCLUSIVE", made, "%s: the window stopped being key 1 times" % part)
 
     def test_a_click_both_pages_got_fails(self):
         made = p2b()
@@ -272,15 +353,22 @@ class VerdictTest(unittest.TestCase):
         seen["embedder"].append({"k": "mousedown", "x": 140, "y": 300, "t": 5, "wall": WALL + 5, "at": "content"})
         self.assertKind("FAIL", made, "reached both pages")
 
-    def test_a_wheel_on_an_overlay_fails(self):
+    def test_a_wheel_on_an_overlay(self):
+        for ms, kind in ((55, "FAIL"), (10, "INCONCLUSIVE")):
+            made = p2b()
+            seen = made["checks"]["menu"]
+            seen["asks"].append({"kind": "wheel", "x": 150, "y": 300, "ms": 3, "wall": WALL + 290, "mine": True, "late": False, "t": 293})
+            seen["guest"].append({"k": "wheel", "x": 26, "y": 100, "t": 1, "wall": WALL + 300 + ms})
+            self.assertKind(kind, made, "menu: the guest got 1 wheel events on an overlay, %d ms after" % ms)
+
+    def test_a_scroll_that_an_overlay_interrupts(self):
+        self.assertKind("PASS", p2b(), "in the middle of 1 scrolls: the guest got 2 wheel events after that, 70 ms at most")
         made = p2b()
-        seen = made["checks"]["menu"]
-        seen["asks"].append({"kind": "wheel", "x": 150, "y": 300, "ms": 3, "wall": WALL + 350, "mine": True, "late": False, "t": 353})
-        seen["guest"].append({"k": "wheel", "x": 26, "y": 100, "t": 1, "wall": WALL + 355})
-        self.assertKind("FAIL", made, "wheel events on an overlay")
+        made["checks"]["scrolling"] = scrolling(first=320)
+        self.assertKind("FAIL", made, "scrolling: the guest got 1 wheel events that began a scroll on an overlay")
 
     def test_a_guest_that_never_hides_or_never_returns_fails(self):
-        self.assertKind("FAIL", p2b(covered=99), "never hidden")
+        self.assertKind("FAIL", p2b(covered=99), "at rest: the guest was never hidden")
         made = p2b()
         made["checks"]["clear"]["samples"] = made["checks"]["clear"]["samples"].replace("G", "B")
         self.assertKind("FAIL", made, "stays hidden with nothing over it")
@@ -288,9 +376,75 @@ class VerdictTest(unittest.TestCase):
         made["checks"]["toast"]["samples"] = made["checks"]["toast"]["samples"].replace("G", "B")
         self.assertKind("FAIL", made, "stays hidden after it closes")
 
+    def test_never_hidden_under_a_moving_pointer_is_a_miss_on_time(self):
+        made = p2b()
+        made["checks"]["moving"] = Scene(covered=99, opens=15, kinds=vp.KINDS).seen
+        for ask in made["checks"]["moving"]["asks"]:
+            ask["mine"] = True
+        kind, words = vp.judge(made)
+        self.assertEqual("INCONCLUSIVE", kind, words)
+        self.assertIn("timing: under a moving pointer, guest pixels covered 12 of 12", words)
+        self.assertIn("at rest: covered frames, most: 1", words)
+
+    def test_a_stalled_page_is_inconclusive(self):
+        for name in ("clear", "toast", "scrolling", "moving"):
+            made = p2b()
+            made["checks"][name]["stall_hides"] = 2
+            self.assertKind("INCONCLUSIVE", made, "%s: the page stopped reporting for 100 ms 2 times" % name)
+        for name in ("clear", "toast"):  # never shown, and no failure
+            made = p2b()
+            made["checks"][name]["stall_hides"] = 2
+            made["checks"][name]["samples"] = made["checks"][name]["samples"].replace("G", "B")
+            self.assertKind("INCONCLUSIVE", made, "stopped reporting")
+        made = p3()
+        made["checks"]["slide"]["stall_hides"] = 1
+        self.assertKind("INCONCLUSIVE", made, "slide: the page stopped reporting")
+        made = p3()
+        made["checks"]["wheel-busy"]["stall_hides"] = 9  # what that motion is for
+        self.assertKind("PASS", made)
+
+    def test_too_little_to_judge(self):
+        made = p2b()
+        made["checks"]["moving"]["samples"] = ""
+        self.assertKind("INCONCLUSIVE", made, "under a moving pointer: only 0 painted overlays")
+        made = p2b()
+        for name in vp.KINDS:
+            made["checks"][name]["samples"] = ""
+        self.assertKind("INCONCLUSIVE", made, "at rest: only 0 painted overlays")
+        made = p2b()
+        for name in vp.KINDS + ("moving", "asks_only"):
+            made["checks"][name]["posted"] = made["checks"][name]["posted"][2::3]
+            made["checks"][name]["guest"] = made["checks"][name]["guest"]
+        self.assertKind("INCONCLUSIVE", made, "only 0 clicks met an overlay")
+        made = p2b()
+        made["checks"]["clear"]["guest"] = made["checks"]["clear"]["guest"][1:]
+        self.assertKind("INCONCLUSIVE", made, "no wheel event reached the guest")
+        made = p2b()
+        made["checks"]["clear"]["guest"].pop()
+        self.assertKind("INCONCLUSIVE", made, "clear: 4 of 5 presses reached the guest")
+        made = p2b()
+        samples = made["checks"]["clear"]["samples"]
+        made["checks"]["clear"]["samples"] = samples.replace("G", "B", samples.count("G") // 10)
+        self.assertKind("INCONCLUSIVE", made, "the guest shows in 180 of 200 captures")
+        made = p2b()
+        made["checks"]["held_press"] = {"embedder": [], "guest": []}
+        self.assertKind("INCONCLUSIVE", made, "held_press: the guest got 0 presses")
+
+    def test_a_guest_sometimes_not_back(self):
+        made = p2b()
+        parts = made["checks"]["toast"]["samples"].split(";")
+        made["checks"]["toast"]["samples"] = ";".join(
+            part.replace("G", "B") if part and 6000 < int(part.split(",")[0]) < 9000 else part for part in parts)
+        self.assertKind("INCONCLUSIVE", made, "not back within 0.6 s of 1 of 4 closings")
+
+    def test_a_press_nobody_posted_fails(self):
+        made = p2b()
+        made["checks"]["clear"]["guest"].append({"k": "mousedown", "x": 400, "y": 5, "t": 1, "wall": WALL + 1})
+        self.assertKind("FAIL", made, "1 presses nobody posted")
+
     def test_covering_for_too_long_is_a_miss_on_time(self):
         self.assertKind("PASS", p2b(covered=1))
-        self.assertKind("INCONCLUSIVE", p2b(covered=6), "timing: guest pixels covered")
+        self.assertKind("INCONCLUSIVE", p2b(covered=6), "timing: at rest, guest pixels covered 16 of 16")
         self.assertIn("drawing rate was not measured", vp.lines_for(p2b(covered=6), [])[0])
 
     def test_captures_too_far_apart_do_not_pass(self):
@@ -310,7 +464,7 @@ class VerdictTest(unittest.TestCase):
 
     def test_a_button_left_down_fails(self):
         made = p2b()
-        made["checks"]["held_press"] = {"guest": [{"k": "mousedown"}]}
+        made["checks"]["held_press"] = {"embedder": [], "guest": [{"k": "mousedown"}]}
         self.assertKind("FAIL", made, "not its release")
 
     def test_p2b_controls(self):
@@ -345,6 +499,28 @@ class VerdictTest(unittest.TestCase):
         made["checks"]["wheel"]["guest"][3]["y"] += 20
         self.assertKind("FAIL", made, "1 presses at a stale position")
 
+    def test_a_press_off_the_marker_fails(self):
+        # the review's false pass: the press agrees with the answer, and both are 48 points from the element on the screen
+        for name in ("scroll", "slide", "wheel"):
+            for points, kind in ((48, "FAIL"), (28, "FAIL"), (6, "PASS")):
+                made = p3()
+                seen = made["checks"][name]
+                for one, other in zip(seen["guest"], seen["asks"]):
+                    one["y"] += points
+                    other["ey"] += points
+                self.assertKind(kind, made, "%s: presses landed within" % name if kind == "PASS" else
+                                "%s: 25 presses landed 12 points or more" % name)
+
+    def test_presses_that_never_came_are_not_presses_that_were_right(self):
+        # the review's false pass: no press reached the guest in any motion
+        for name, fewest in vp.PRESSED.items():
+            made = p3()
+            made["checks"][name]["guest"] = made["checks"][name]["guest"][:fewest - 1]
+            self.assertKind("INCONCLUSIVE", made, "%s: only %d presses reached the guest" % (name, fewest - 1))
+        made = p3()
+        made["checks"]["slide"]["samples_wall"] -= 60000
+        self.assertKind("INCONCLUSIVE", made, "slide: no capture near 25 presses")
+
     def test_a_press_nobody_asked_about_fails(self):
         made = p3()
         made["checks"]["scroll"]["asks"].pop()
@@ -372,7 +548,7 @@ class VerdictTest(unittest.TestCase):
         self.assertKind("FAIL", p4(loaded_grabbing=typed("abcdef", "abcde")), "reached neither page")
         self.assertKind("FAIL", p4(tab_fast=typed("", "a\tbd\tg", "\tc\te\tf\t")), "tab_fast: keys on the wrong side")
         self.assertKind("FAIL", p4(command_embedder=typed("xyjaz", "xyz", fields=("z",), app_meta="j", guest_meta="j")), "other page")
-        self.assertKind("FAIL", p4(command_guest=typed("xyjaz", "", "xyz", guest_fields=("z", ""))), "Command-J reached neither")
+        self.assertKind("FAIL", p4(command_guest=typed("xyjaz", "", "xyz", guest_fields=("z", ""))), "Command-J did not reach its page")
         self.assertKind("FAIL", p4(command_guest=typed("xyjaz", "", "xyz", ("z", "", ""), ("z", ""), guest_meta="j")),
                         "text appeared in the other page")
 
@@ -381,37 +557,112 @@ class VerdictTest(unittest.TestCase):
         broken["checks"]["compose_embedder"]["fields"] = [u"\u00b4", "", ""]
         self.assertKind("FAIL", broken, "composition was broken")
         self.assertKind("INCONCLUSIVE", p4(compose_guest=typed("eeq", guest_fields=("eeq", ""))), "no composition began")
-        self.assertKind("INCONCLUSIVE", p4(input_method={"unavailable": True, "source": "US"}), "no input method")
+        gone = {"unavailable": True, "source": "US", "tried": [{"name": "Kotoeri", "enable": -50}]}
+        self.assertKind("INCONCLUSIVE", p4(input_method=gone, input_method_attacked=gone), 'the source stayed US; [{"enable": -50')
+        for side, page in (("embedder", "app"), ("guest", "guest")):
+            made = p4()
+            made["checks"]["compose_" + side]["guest" if side == "embedder" else "embedder"] = keys("e")
+            self.assertKind("FAIL", made, "keys of the composition reached the other page")
+            made = p4()
+            made["checks"]["compose_" + side]["fields" if side == "embedder" else "guest_fields"] = None
+            self.assertKind("INCONCLUSIVE", made, "did not say what its field has")
+
+    def test_an_input_method(self):
+        broken = ["ka", "", ""]
+        def made(**fields):
+            it = p4()
+            for name, value in fields.items():
+                it["checks"][name]["fields"] = value
+            return it
+        # the review's false pass: "ka" where a kana should be
+        self.assertKind("FAIL", made(input_method_attacked=broken), "the guest broke the composition")
+        self.assertKind("INCONCLUSIVE", made(input_method=broken, input_method_attacked=broken), "even with the guest at rest")
+        self.assertKind("INCONCLUSIVE", made(input_method=broken), "even with the guest at rest")
+        self.assertKind("INCONCLUSIVE", made(input_method_attacked=None), "did not say what its field has")
+        for name in ("input_method", "input_method_attacked"):
+            it = p4()
+            it["checks"][name]["guest"] = keys("k")
+            self.assertKind("FAIL", it, "%s: its keys reached the guest" % name)
+            it = p4()
+            it["checks"][name]["embedder"] = None
+            self.assertKind("INCONCLUSIVE", it, "%s: the page did not give its log" % name)
+
+    def test_a_lost_log_is_not_lost_keys(self):
+        # the review's false failure
+        for name in ("quiet", "attacked", "loaded_grabbing", "tab", "tab_fast", "command_embedder", "command_guest"):
+            made = p4()
+            made["checks"][name]["embedder"] = None
+            self.assertKind("INCONCLUSIVE", made, "%s: the page did not give its log" % name)
+        # but what the guest got is known
+        self.assertKind("FAIL", p4(attacked=dict(typed("abcdef", "", "f"), embedder=None)), "the guest got \"f\"")
+
+    def test_keys_the_input_itself_loses(self):
+        # the review's false failure: one key dropped with the guest at rest
+        self.assertKind("INCONCLUSIVE", p4(quiet=typed("abc", "ab")), "quiet: keys reached neither page")
+        self.assertKind("FAIL", p4(quiet=typed("abc", "ab", "c")), "quiet: keys on the wrong side")
+        # then a key lost elsewhere proves nothing either, and a key on the wrong side still does
+        for lost in (dict(quiet=typed("abc", "ab")), dict(attacked=typed("abcdef", "abcde", key_losses=1))):
+            self.assertKind("INCONCLUSIVE", p4(**dict({"attacked": typed("abcdef", "abcde")}, **lost)), "attacked: keys reached neither")
+        self.assertKind("FAIL", p4(quiet=typed("abc", "ab"), attacked=typed("abcdef", "abcde", "f")), "attacked: keys on the wrong")
+        self.assertKind("FAIL", p4(tab=typed("", "a\tbd\tg", "\tc\te\tf\t")), "tab: keys on the wrong side")
+        silent = typed("xyjaz", "", "xyz", guest_fields=("z", ""), key_losses=1)
+        self.assertKind("INCONCLUSIVE", p4(command_guest=silent), "Command-J did not reach")
+        torn = p4()
+        torn["checks"]["compose_embedder"].update(fields=[u"\u00b4", "", ""], key_losses=1)
+        self.assertKind("INCONCLUSIVE", torn, "the composition was broken")
 
     def test_p4_controls(self):
         self.assertKind("INCONCLUSIVE", p4(control_moved=typed("abcdef", "abcdef")), "control")
-        self.assertKind("INCONCLUSIVE", p4(quiet=typed("abc")), "no posted key reached either page")
+        self.assertKind("INCONCLUSIVE", p4(quiet=typed("abc"), attacked=typed("abcdef", "", "abcdef")), "keys reached neither page")
+        # the review's false pass: an attack that does nothing tests nothing
+        idle = p4(without_refusal=typed("abcdef", "abcdef"), attacked=typed("abcdef", "abcdef", refusals=0))
+        self.assertKind("INCONCLUSIVE", idle, "refusing was not tested")
         self.assertKind("INCONCLUSIVE", p4(attacked=typed("abcdef", "abcdef", alerts=0)), "dialog never opened")
 
     # P7
 
     def test_p7(self):
-        self.assertKind("FAIL", p7(parked={"size": [1, 1, 9, "visible"], "snapshot": {"G": 0.9}}), "says it is 1 by 1")
-        self.assertKind("FAIL", p7(parked_resized={"size": [536, 260, 9, "visible"]}), "parked_resized")
-        self.assertKind("FAIL", p7(parked={"size": [536, 260, 9, "visible"], "snapshot": {"W": 1.0}}), "never paints")
-        self.assertKind("FAIL", p7(parked={"size": [536, 260, 9, "visible"], "snapshot": None}), "never paints")
-        self.assertKind("INCONCLUSIVE", p7(parked={"size": None, "snapshot": {"G": 0.9}}), "did not answer")
+        self.assertKind("FAIL", p7(parked=parked((1, 1))), "says it is 1 by 1")
+        self.assertKind("FAIL", p7(parked_resized=parked()), "parked_resized")
+        self.assertKind("FAIL", p7(parked=parked(snapshot={"W": 1.0})), "never paints")
+        self.assertKind("FAIL", p7(parked=parked(snapshot=None)), "never paints")
+        for name in ("parked", "parked_resized"):
+            silent = p7()
+            silent["checks"][name]["size"] = None
+            self.assertKind("INCONCLUSIVE", silent, "%s: the guest did not answer" % name)
+            # the review's false pass: a clip still at full size
+            for clip in ("{{124, 200}, {536, 260}}", None):
+                wide = p7()
+                wide["checks"][name]["clip"] = clip
+                self.assertKind("INCONCLUSIVE", wide, "%s: the guest was clipped to" % name)
+        self.assertKind("INCONCLUSIVE", p7(open={"size": [1, 1, 9, "visible"]}), "an ordinary guest says")
         self.assertKind("INCONCLUSIVE", p7(control_one_point={"size": [536, 260, 9, "visible"]}), "control")
         self.assertKind("INCONCLUSIVE", p7(control_never_loaded={"G": 0.9}), "control")
+        self.assertKind("PASS", p7(control_never_loaded=None))
 
     # P8
 
     def test_p8(self):
         self.assertKind("FAIL", p8({"left_after_10s": [101], "left_after_30s": [101], "all_gone_ms": -1.0}), "1 of them closed")
-        self.assertKind("INCONCLUSIVE", p8({"left_after_10s": [101], "all_gone_ms": 14000.0}), "after 14.0 s, not 10")
-        self.assertKind("PASS", p8({"left_after_10s": [900], "left_after_30s": [900], "prewarmed": [900]}), "1 kept ready")
+        self.assertKind("INCONCLUSIVE", p8({"left_after_10s": [101], "all_gone_ms": 14000.0}), "1 processes went only after 10 s")
+        self.assertKind("PASS", p8({"left_after_10s": [900], "left_after_30s": [900], "prewarmed": [900], "all_gone_ms": -1.0}),
+                        "processes gone but for those WebKit keeps ready, 1 kept ready")
         self.assertKind("FAIL", p8({"left_after_10s": [900], "left_after_30s": [900]}), "too many")
         self.assertKind("FAIL", p8(memory={"after_mb": 131.0}), "grew 51.0 MB")
         self.assertKind("PASS", p8(memory={"after_mb": 130.0}))
         self.assertKind("INCONCLUSIVE", p8({"cycles": 31}), "31 cycles, not 50")
+        self.assertKind("INCONCLUSIVE", p8({"slow": 2}), "2 guests did not draw")
         self.assertKind("INCONCLUSIVE", p8({"closed": [0] * 50}), "named no process")
         self.assertKind("INCONCLUSIVE", p8(control={"kept_alive": [True, False, True]}), "control")
         self.assertKind("INCONCLUSIVE", p8(control={"grew_mb": 2.0}), "control")
+
+    def test_a_capture_that_could_not_be_read(self):
+        made = p2b()
+        made["checks"]["capture"] = {"read": False}
+        self.assertKind("INCONCLUSIVE", made, "a capture of the window could not be read")
+        self.assertKind("INCONCLUSIVE", report("p9", {}), "no such probe")
+        odd = p8(memory={"after_mb": "much"})
+        self.assertKind("INCONCLUSIVE", odd, "its report could not be read: TypeError")
 
     # the drawing rate, the summary and the program
 
@@ -432,13 +683,15 @@ class VerdictTest(unittest.TestCase):
         good = [p2b(), p3(), p4(), p7(), p8()]
         self.assertEqual("ELECTRON-PANE-SUMMARY overlay: PASS", vp.summary(good)[-1])
         self.assertEqual("ELECTRON-PANE-SUMMARY overlay: INCONCLUSIVE", vp.summary(good[1:])[-1])
-        spi = dict(p7(parked={"size": [1, 1], "snapshot": {"G": 1}}), variant="spi")
+        spi = dict(p7(parked=parked((1, 1))), variant="spi")
         lines = vp.summary(good + [spi])
         self.assertEqual("ELECTRON-PANE-SUMMARY overlay: FAIL", lines[-1])
         self.assertIn("ELECTRON-PANE-SUMMARY overlay, plain: PASS", lines)
         # a hole that does not work and content that loads insecurely do not end the overlay
         self.assertEqual("ELECTRON-PANE-SUMMARY overlay: PASS",
                          vp.summary(good + [p2a(middle="G"), p0(secure=("script",))])[-1])
+        # each P0 is judged beside the run's plain one
+        self.assertIn("ELECTRON-PANE-SUMMARY p0: plain=FAIL plist=PASS", vp.summary([p0(secure=ALL, variant="plain"), p0()]))
 
     def run_on(self, text, python=sys.executable):
         with tempfile.NamedTemporaryFile("w", suffix=".log") as log:
@@ -450,12 +703,29 @@ class VerdictTest(unittest.TestCase):
             return child.returncode, out
 
     def test_the_program(self):
-        log = "".join("2026-12-25T00:00:00.0000000Z %s%s\n" % (vp.MARK, json.dumps(made))
-                      for made in (p2b(), p3(), p4(), p7(), p8()))
+        stamped = lambda lines: "".join("2026-12-25T00:00:00.0000000Z %s\n" % line for line in lines)
+        lines = [line for made in (p2b(), p3(), p4(), p7(), p8()) for line in vp.pieces(made)]
         for python in [sys.executable] + [p for p in ("/usr/bin/python2.7",) if os.path.exists(p)]:
-            self.assertEqual(0, self.run_on(log, python)[0], self.run_on(log, python)[1])
-            self.assertEqual(1, self.run_on(log + vp.MARK + "{cut\n", python)[0])
+            self.assertEqual(0, self.run_on(stamped(lines), python)[0], self.run_on(stamped(lines), python)[1])
+            self.assertEqual(1, self.run_on(stamped(lines[1:]), python)[0])
+            self.assertEqual(1, self.run_on(stamped(lines) + vp.MARK + "{cut\n", python)[0])
             self.assertEqual(1, self.run_on("nothing\n", python)[0])
+
+    def test_pieces(self):
+        made = p2b()
+        lines = vp.pieces(made)
+        self.assertGreater(len(lines), 3)
+        self.assertLess(max(len(line) for line in lines), 16100)
+        noise = ["a line", "ELECTRON-PANE-VERDICT p7:plain: PASS"]
+        between = [text for line in lines for text in (line + "\r\n", noise[0])]
+        self.assertEqual([made], vp.joined(noise + between))
+        self.assertEqual([made, made], vp.joined(lines + lines))
+        lost = [{"mode": "p2b", "variant": "plain", "status": "incomplete", "checks": {}, "reason": vp.LOST}]
+        for at in range(len(lines)):
+            self.assertEqual(lost, vp.joined(lines[:at] + lines[at + 1:]), at)
+            self.assertEqual(lost, vp.joined(lines[:at] + [lines[at][:-9]] + lines[at + 1:]), at)
+        # cut off, and then run again
+        self.assertEqual(lost + [made], vp.joined(lines[:2] + lines))
 
 
 if __name__ == "__main__":

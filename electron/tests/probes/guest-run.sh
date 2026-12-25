@@ -5,9 +5,10 @@
 #   usage: guest-run.sh INPUTS [MODE...]
 #          INPUTS holds Aqua.WebKit.dmg (build/fetch-electron-probe-inputs.sh). Installs its frameworks, makes
 #          a temporary default keychain, filters the network to loopback and SSH (guest.pf), runs each MODE
-#          (default: every mode verify.py has rules for, in its order, then panes and baseline) in the Aqua session, prints a
-#          ELECTRON-PROBE lane line, and puts the keychain and the packet filter back. It always exits 0: the
-#          verdict is verify.py's, on the job's log. Mode panes runs panes/run_panes.py, whose lines
+#          in the Aqua session, prints a ELECTRON-PROBE lane line, and puts the keychain and the packet filter
+#          back. With no MODE it takes those the file suites beside it names, and with none there every mode
+#          verify.py has rules for, in its order, then baseline and panes. The log says which it runs. A MODE it
+#          does not know is an error, exit 2, before anything changes; otherwise it exits 0: the verdict is verify.py's, on the job's log. Mode panes runs panes/run_panes.py last, whose lines
 #          panes/verify_panes.py judges and verify.py ignores. Mode baseline is not wkprobe's: baseline/guest-baseline.sh runs
 #          the upstream suites, after the lane line, in the same filtered network. GUEST_AQUA, GUEST_MARKER, MIP_DIR and PYTHON replace the
 #          guest's paths (test_guest_run.py). Without RECAULK_ELECTRON_PROBES=true in the environment, which
@@ -25,9 +26,24 @@ PYTHON="${PYTHON:-/usr/bin/python}"
 [ -x "$MARKER" ] || { say "no $MARKER: not a disposable mavericks-vm guest, so nothing was changed"; exit 0; }
 # spec: electron/tests/probes/test_guest_run.py -- the second key: the marker alone would let any guest run this
 [ "${RECAULK_ELECTRON_PROBES:-}" = true ] || { say "RECAULK_ELECTRON_PROBES is not true: no probes run asked for this, so nothing was changed"; exit 0; }
-[ $# -gt 0 ] || set -- $(PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -c \
-  'import sys; sys.path.insert(0, sys.argv[1]); import verify; print(" ".join(list(verify.RULES) + ["panes", "baseline"]))' "$HERE")
-[ $# -gt 0 ] || { say "no modes to run"; exit 0; }
+every="$(PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -c \
+  'import sys; sys.path.insert(0, sys.argv[1]); import verify; print(" ".join(list(verify.RULES) + ["baseline", "panes"]))' "$HERE")" ||
+  { say "error: verify.py names no modes"; exit 2; }
+asked_by="its arguments"
+if [ $# -eq 0 ]; then
+  asked_by="the file suites"
+  [ -f "$HERE/suites" ] || { say "error: the build left out $HERE/suites, which says what to run"; exit 2; }
+  set -- $(sed 's/#.*//' "$HERE/suites")
+fi
+if [ $# -eq 0 ]; then
+  asked_by="no selection, so every suite"
+  # shellcheck disable=SC2086  # mode names hold no spaces
+  set -- $every
+fi
+for mode in "$@"; do
+  case " $every " in *" $mode "*) ;; *) say "error: no suite is named $mode; there are: $every"; exit 2 ;; esac
+done
+say "suites selected: $* ($asked_by)"
 D="$(mktemp -d "${TMPDIR:-/tmp}/guest-run.XXXXXX")" || { say "mktemp failed"; exit 0; }
 
 mounted=
@@ -63,6 +79,10 @@ done
 suites() { GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" sh "$HERE/baseline/guest-baseline.sh" "$@" ||
   say "guest-baseline.sh exited $?"; }
 
+# platform: 10.9 tells a user of a crash in a dialog, which would take the clicks and keys the pane probes post. That it does
+#           so in this guest, and that this stops it, are UNVERIFIED; the probes count each time their window loses the keyboard
+"$AQUA" defaults write com.apple.CrashReporter DialogType none || say "could not turn crash dialogs off"
+
 restart=0
 mkdir "$D/dmg"
 # spec: .superpowers/plans/2026-12-24-electron-stage0.md "Global Constraints" -- the frameworks only, as
@@ -85,7 +105,8 @@ else
 fi
 
 # spec: electron/tests/baseline/guest-baseline.sh -- what the suites need is installed before the network is filtered
-[ -z "$baseline" ] || suites prepare "$INPUTS" "$D/baseline-prepared"
+# spec: electron/tests/panes/run_panes.py -- P0's TLS server is the Node that prepare installs
+[ -z "$baseline$panes" ] || suites prepare "$INPUTS" "$D/baseline-prepared"
 
 # spec: .superpowers/specs/2026-12-24-electron-runtime-design.md "Stages" -- a default keychain of the run's own,
 #       in the Aqua session, whose securityd is the one the probes reach
@@ -123,9 +144,6 @@ pf_token="$(sed -n 's/^Token *: *\([0-9][0-9]*\).*/\1/p' "$D/pfctl")"
 snapshot pf_before
 # shellcheck disable=SC2086  # mode names hold no spaces
 [ -z "$probes" ] || "$AQUA" env ELECTRON_RESTART_PRINTED="$restart" sh "$HERE/run-probes.sh" $probes || say "run-probes.sh exited $?"
-# spec: electron/tests/panes/run_panes.py -- it checks for the guest itself, and keeps to its own budget
-[ -z "$panes" ] || "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" "$PYTHON" "$HERE/panes/run_panes.py" ||
-  say "run_panes.py exited $?"
 snapshot pf_after
 
 "$PYTHON" - "$D" "$MIP" "$kc" <<'PY' || say "could not write the lane line"
@@ -184,3 +202,9 @@ pf = {"enabled": any(line.startswith("Status: Enabled") for line in status), "st
 sys.stdout.write("ELECTRON-PROBE %s\n" % json.dumps({"mode": "lane-suites", "pf_after_suites": pf}, sort_keys=True))
 PY
 fi
+
+# spec: electron/tests/probes/test_guest_run.py -- the panes go last, so that nothing they leave behind reaches the suites
+# spec: electron/tests/panes/run_panes.py -- it checks for the guest itself, and keeps to its own budget
+[ -z "$panes" ] || "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" "$PYTHON" "$HERE/panes/run_panes.py" ||
+  say "run_panes.py exited $?"
+exit 0
