@@ -1,0 +1,334 @@
+# The interface artifact's grammars and content, `I = 1, C = 0`
+
+Provisional until Recaulk's first Electron release. Recaulk owns these grammars and Drydock reviews them (interfaces design, "Conformance fixtures"). Phases 5 and 6 may replace them only by bumping to `I = 2` before any release. `C = 0` claims no support: every inventory entry in it is `unverified`, and no class in it is enforced.
+
+This revision answers Drydock's review of a619db2 (findings F1 to F20, cited here by number) and its amendment 3.
+
+The grammars use ABNF (RFC 5234) with RFC 7405's `%s"…"` for case-sensitive literals. Every id is case-sensitive ASCII and at most 128 bytes. A reader that meets an id the grammar does not produce, or that the pinned content does not define, refuses the whole document (interfaces design, "Unknowns fail closed"). So does one that meets an unknown field, an unknown constraint kind, or an array that should be a sorted set and is not.
+
+A claim about Electron here was read from Electron's source or from its `electron-api.json` at the tag named, unless it is marked UNVERIFIED.
+
+## The content's files
+
+`I1-C0/` is the content. `build-content.py` writes it from `src/` and from the generated inventory, and nothing in it is edited by hand.
+
+| File | Holds |
+|---|---|
+| `content.json` | the SHA-256 of every other file, and which one is the defaults table |
+| `inventory.json` | the inventory: entries, owners, and the Electron releases they come from |
+| `aliases.json` | which member gives an object of which class |
+| `preferences.json` | every `webPreferences` name, with its class: `constrained`, `isolation` or `inert` |
+| `constraints.json` | the constraint kinds, and the names of the app-wide and handler records |
+| `classes.json` | the configuration classes |
+| `runtime.json` | what the runtime requires and reports: the C++ runtime |
+| `defaults-table.json` | a stand-in for Drydock's defaults table, in the format `defaults-table.md` defines |
+
+**Encoding.** Each file is RFC 8785 canonical JSON in UTF-8 with no trailing newline, like the receipt. There are no floats, host paths or timestamps, and every integer is one a double holds exactly.
+
+**Arrays (F8).** RFC 8785 sorts an object's keys but not an array. Every array here that is a set is sorted by its elements' code points (records by their `id`, `name`, `from`, `kind` or `selector`), with no duplicates. Three kinds of array are not sets and keep a meaningful order: version ranges and releases, in version order, and an alias's `via`.
+
+## Common rules
+
+These rules are used by more than one grammar below, and each is defined once (F15).
+
+```abnf
+lower-word  = 1*( %x61-7A / DIGIT )
+slug        = lower-word *( "-" lower-word )
+number      = "0" / %x31-39 *DIGIT
+```
+
+## Inventory ids
+
+An inventory entry is one Electron API surface (interfaces seam 4). Its id says which.
+
+```abnf
+inventory-id = api-id / event-id / cap-id
+
+api-id       = %s"api:" surface [ "@" context ]
+event-id     = %s"event:" ( class-name "#" / module-name "." ) slug [ "@" context ]
+cap-id       = %s"cap:" slug [ "@" context ]
+
+surface      = module-name [ "." member ] / class-name [ ( "." / "#" ) member ]
+module-name  = %x61-7A *( ALPHA / DIGIT )
+class-name   = %x41-5A *( ALPHA / DIGIT )
+member       = ALPHA *( ALPHA / DIGIT / "_" )
+context      = %s"main" / %s"preload" / %s"renderer" / %s"service-worker" / %s"utility"
+```
+
+The module or class before the separator is the id's **owner**.
+
+- **`api:`** is a JavaScript surface.
+  - `.` takes a member of a module, or a static member of a class. `#` takes a member of an instance. There is at most one member.
+  - Examples: `api:app.quit`, `api:BrowserWindow.fromId`, `api:BrowserWindow#loadURL`, `api:WebContents#findInPage`, `api:Dock#setIcon`, `api:ipcRenderer.sendSync@preload`.
+  - An owner alone is the owner itself: `api:app` is the module object, and `api:BrowserWindow` is the class and constructing it.
+- **`event:`** is an event Electron emits: `event:WebContents#did-fail-load`, `event:Debugger#message`, `event:app.window-all-closed`.
+  - Event ids come only from the content's list (F12). An IPC channel is not an event: `ipcMain.on('my-channel')` is a use of `api:ipcMain.on`. Nor is an event the app emits itself, even on an Electron object.
+  - Node's own events, such as `process.on('uncaughtException')`, are not in the inventory, and many of their names do not fit `slug` (F13). The runtime embeds Node, which emits them. The same goes for `EventEmitter`'s own methods where Electron does not document them on the owner.
+- **`cap:`** is a property of the runtime that is not one API, or a documented surface that no module or class owns: `cap:partition-memory`, `cap:partition-persist`, `cap:renderer-node-integration`, `cap:window-open`, `cap:drag-regions`, `cap:sync-require@preload`, `cap:sync-require@renderer`.
+  - `cap:remote-package` is the finding for an app that requires `@electron/remote`, and `cap:node-keychain` for a Node addon that uses the Keychain.
+
+### One surface, one spelling (F1)
+
+The owner is the module or class that Electron's documentation lists the member under, never the path the app took to reach it. `aliases.json` maps a path to its class, one step at a time:
+
+| Path the app writes | Alias steps | Id |
+|---|---|---|
+| `app.dock.setIcon(…)` | `app.dock` is a `Dock` | `api:Dock#setIcon` |
+| `win.webContents.session.clearCache()` | `BrowserWindow#webContents` is a `WebContents`, `WebContents#session` is a `Session` | `api:Session#clearCache` |
+| `contents.debugger.on('message', …)` | `WebContents#debugger` is a `Debugger` | `event:Debugger#message` |
+| `process.parentPort.postMessage(…)` | `process.parentPort` is `parentPort` | `api:parentPort.postMessage` |
+
+An alias record is `{"from", "to", "via"}`. `from` is a `surface`, `to` is an owner, and `via` is what to do to `from`'s value to have a `to`, in order:
+
+- `property`: read it;
+- `call`: call it;
+- `await`: the result is a promise for it;
+- `each`: the result is an array of them;
+- `class`: the value is the class itself, as `TouchBar.TouchBarButton` is.
+
+Then:
+
+- Each step taken is a use of its `from` as well: `app.dock.setIcon(…)` uses `api:app.dock` and `api:Dock#setIcon`.
+- When `to` is a module, its members take `.`. `WebContents#ipc` is an `ipcMain`, and `Session#protocol` is a `protocol`.
+- **Inheritance.** An owner's `extends` names its parent class. An instance member belongs to the nearest class, going up, whose entry covers the app's version. So `setBounds` on a `WebContentsView` is `api:View#setBounds`, and on a `BrowserWindow`, which lists it itself, `api:BrowserWindow#setBounds`.
+- `<webview>` is the owner `WebviewTag`, whatever `electron-api.json` calls it (`webviewTag`). Its attributes and its properties are both instance members: `api:WebviewTag#partition@renderer`.
+- `process.versions` is one entry. `process.versions.electron` is a use of it.
+- A module reached through `remote` is reported as `api:remote@renderer` or `api:remote@preload` alone. It refuses anyway (below).
+
+### Spellings that are refused
+
+`grammar` means the grammar does not produce it. `content` means it parses, and no content defines it.
+
+<!-- rejected -->
+| Spelling | Refused by | Write instead |
+|---|---|---|
+| `api:WebContents#session.clearCache` | grammar | `api:Session#clearCache` |
+| `api:BrowserWindow#webContents.session.clearCache` | grammar | `api:Session#clearCache` |
+| `event:WebContents#debugger.message` | grammar | `event:Debugger#message` |
+| `event:BrowserWindow#webContents.debugger.message` | grammar | `event:Debugger#message` |
+| `api:app.dock.setIcon` | grammar | `api:Dock#setIcon` |
+| `event:app#ready` | grammar | `event:app.ready` |
+| `event:BrowserWindow.closed` | grammar | `event:BrowserWindow#closed` |
+| `event:process.uncaughtException` | grammar | none: Node's own |
+| `event:ipcMain.my-channel` | content | `api:ipcMain.on` |
+| `event:app.mavericks-prepare-update` | content | none: the app's own |
+| `api:ipcRenderer.sendSync` | content | `api:ipcRenderer.sendSync@preload` |
+| `api:app.quit@main` | content | `api:app.quit` |
+| `cap:sync-require` | content | `cap:sync-require@preload` |
+| `api:webviewTag.partition` | content | `api:WebviewTag#partition@renderer` |
+<!-- /rejected -->
+
+### Contexts (F2, F11)
+
+A context is where the code that uses the surface runs:
+
+- `main`: the main process.
+- `preload`: a preload script's world. Under A1 that is the isolated preload world of the main frame.
+- `renderer`: the page's own world. It is the same process as `preload`, and sees Electron only with Node integration.
+- `service-worker`: a service worker's preload, which Electron has from 35.0.0 (`lib/preload_realm/api/module-list.ts` at v35.0.0).
+- `utility`: a process `utilityProcess.fork` started.
+
+A web worker with `nodeIntegrationInWorker` has no context. UNVERIFIED: that Electron's own modules are absent there; every class refuses it.
+
+**When an id carries one.** Each owner in `inventory.json` lists its `contexts` and a `bare_context`.
+
+- An id with no `@context` is the surface in its owner's `bare_context`. An id for any other context carries it. The one with `@` and the bare context is not defined, so each surface in each context has one spelling.
+- `C = 0` gives an owner a `bare_context` exactly when Electron has it in one context only. Every other owner has null, and all its ids carry a context.
+- Every split is decided here, in `C = 0`. An owner's `bare_context` never changes within an `I`. If a later Electron brings `screen`'s methods to the utility process, their new ids carry `@utility`, and the bare ones still mean `main`.
+- For a `cap:` id, no `@context` means the whole app. A `cap:` that has none in `C = 0` never gets one.
+
+**Which contexts Drydock emits.** A use counts once in each context whose entry graph reaches the file, so a bundled module can give several ids. A use in a file that no known entry reaches is `unresolved`.
+
+### Ids are never removed (F2)
+
+Within an `I`, each `C`'s ids include every earlier `C`'s. An id is never renamed, and never reused for something else. A receipt that names an id stays readable at every later `C`. Withdrawing support changes the entry's `status`. `test_content.py` checks each committed content against the one before it.
+
+## The inventory
+
+An entry's fields are the ones interfaces seam 4 names: `id`, `status`, `electron`, `failure`, `tests`, and `notes` for a `partial` entry and no other. Every entry of `C = 0` is `unverified`, with `failure` `error` and no tests.
+
+**It is the whole surface (F3):** 2394 entries. `generate-inventory.py` takes the union of every module, class, member and event in `electron-api.json`, which Electron publishes with each release, over the releases `electron-api.pins` names. An API that a later release dropped keeps its entry. `api:remote@renderer`, for one, has the range 4.0.0 up to 14.0.0.
+
+- **The releases:** 307 of them, from 4.0.0 to 45.8.2. They are the first stable release of each minor version, the last release of each major version, and 44.12.2. `inventory.json`'s `releases` lists them, and `electron-api.pins` has the SHA-256 of each file.
+  - 44.12.2 is Paseo's: `packages/desktop/package.json` at getpaseo/paseo v0.22.4, the version the installed Mavericks Paseo was converted from, has `"electron": "44.12.2"`.
+  - 4.0.0 is the first release that does not run on 10.9. `atom/browser/resources/mac/Info.plist` has `LSMinimumSystemVersion` 10.9.0 at v3.1.13 and 10.10.0 at v4.0.0. An app on an earlier one may need no conversion.
+  - Checked 2026-12-25: `gh api repos/electron/electron/releases/latest` listed `electron-api.json`, 2097205 bytes, `sha256:d479aa43…`, for v45.8.2; and all 307 downloaded.
+- **What those files lack or get wrong** is in `supplement.json`, each item with its source:
+  - They flag every owner as main and renderer from 7.0.0 to 9.4.4, `ipcRenderer` and `app` included, while `docs/api/app.md` at v7.0.0 says `Process: Main`. The generator ignores those flags, and takes the next sound release's.
+  - They have no entry for modules Electron exports and does not document. Comparing them with the module lists in Electron's source, at the last release of each major version, found `TopLevelWindow`, `View`, `WebContentsView`, `BaseWindow` and `ImageView` (before each was documented), `deprecate`, `deprecations`, `isPromise` and `NavigationController`. `BoxLayout`, `Button`, `LabelButton`, `LayoutManager`, `MdTextButton`, `ResizeArea` and `TextField` are in the source of 4 to 9, behind a build flag that is false at v7.3.3 and v9.4.4, so they have no entry.
+  - `remote` is in them, from 4.0.0 to 13.6.9.
+  - Documentation pages with no module or class became `cap:` entries.
+- **What has no id:** a structure (`electron-api.json`'s `Structure`) is the shape of a value, so its fields belong to the API that takes or gives it. `webPreferences` are the isolation contract's, below.
+
+**`electron`** is the range of original versions the entry matches (F10):
+
+```abnf
+version    = number "." number "." number [ "-" prerelease ]
+prerelease = pre-id *( "." pre-id )
+pre-id     = number / *DIGIT ( ALPHA / "-" ) *( ALPHA / DIGIT / "-" )
+```
+
+- It is a list of `["<first version>", "<first version not matched>"]` pairs in version order, not touching. The last pair's end may be null. Versions compare by SemVer 2.0.0 precedence, so `28.0.0-beta.3` comes before `28.0.0`.
+- It is a list and not one pair because Electron back-ports APIs. `BrowserWindow#setAccentColor` is in 36.8.0, not in 37.0.0, and in 37.3.0. In `C = 0`, 140 entries have more than one range.
+- Each end is a release in the list, so a range is as exact as the list: an API that came in 28.2.3 starts at 28.3.0 here. It is also a range of *documentation*. An API may have worked before it was documented.
+- An app version outside an entry's ranges has no such entry. An app version before the first release in `releases`, or after the last, has no entries at all, even where a range ends in null.
+
+## Findings (F3)
+
+A finding names what the content defines, so that no receipt is refused for the finding's own id:
+
+1. **A use whose owner and member are known** names that id.
+2. **A use whose owner is known and whose member the content does not have**, for the app's version and context, is `unresolved` and names the owner's own id. `app.noSuchThing()` and `app[name]()` both name `api:app`. If the owner is not in that context either, it names the first of the owner's own ids by code point.
+3. **An event whose emitter cannot be resolved to one owner**, as in `contents.on('did-fail-load')` with an untyped `contents`, is `unresolved` with no id. It has `event`, the event's name, and `candidates`: the sorted ids of every event with that name that covers the app's version, in the contexts that reach the file. With no candidates there is no finding, because no Electron emitter has that event. `candidates` is for this case only.
+
+A finding has an `id` or `candidates`, never both and never neither.
+
+**Order (F16).** A refused configuration comes before any inventory status. `cap:renderer-node-integration` reports what the runtime would do for a page with Node; it never makes `nodeIntegration: true` acceptable.
+
+## Classes
+
+A class names the configurations the runtime accepts (interfaces seam 5).
+
+```abnf
+class-id   = family generation "-" slug
+family     = %s"A" / %s"B"
+generation = %x31-39 *DIGIT
+```
+
+- `A` is family A: modern isolated configurations, the first release's.
+- `B` is reserved for the follow-up family (Node in pages, no context isolation, `remote`, unsandboxed preloads). `C = 0` defines no `B` class.
+- App-wide records have no id of their own. They are the `app` section of each class, matched together with it (F14).
+
+### Family A
+
+From the runtime design's table ("Isolation"), which is the authority for what each class accepts:
+
+| Class | Effective preferences | Worlds | Preload |
+|---|---|---|---|
+| `A1-sandboxed` | `contextIsolation`, `sandbox`, `webSecurity` true; `nodeIntegration`, `nodeIntegrationInSubFrames`, `nodeIntegrationInWorker`, `allowRunningInsecureContent`, `webviewTag` false; `remote` unavailable | the page's, and one isolated one for the preload | main frame only: Electron's sandboxed preload surface for the original version, derived from its source at that version, with no Node |
+| `A2-no-preload` | as A1 | the page's | none, from the creation or from the session |
+
+Configurations a class does not name are refused, including `contextIsolation` false or `sandbox` false with no preload. They may grant nothing extra, but proving it is family-B work.
+
+### A class record
+
+| Field | Meaning |
+|---|---|
+| `id` | a `class-id` |
+| `preferences` | a constraint for each `constrained` preference, other than the four that have a field of their own here |
+| `remote` | a constraint on the derived value `remote` |
+| `partition` | a constraint on the kind of the page's partition |
+| `preload` | null for none; else `frames` (`main` or `all`) and `surface` (`sandboxed-for-original-version` or `node`) |
+| `worlds` | the script worlds a page has: `page`, `preload`, or `page+preload` for one they share |
+| `handlers` | a constraint for each of `navigation`, `permission` and `window_open` |
+| `app` | a constraint for each app-wide record |
+| `fixtures` | `positive` and `negative`: the test references that back the class. A class without both is not enforced, and nothing converts against it |
+
+`all`, `node` and `page+preload` are used by no `C = 0` class. They are there so that family B needs no `I` bump to say what it is.
+
+### Constraints (F5)
+
+A constraint is an object with a `kind`. A new kind needs a new `I`, so these are all of them:
+
+| Kind | Fields | The effective value meets it when |
+|---|---|---|
+| `any` | | always, an unresolved value included; the runtime honours what the app set |
+| `equals` | `value` | it is exactly that boolean or string |
+| `none` | | it is false, null or an empty list: the thing is not used |
+| `one-of` | `values` | it is one of them |
+| `partition` | `allowed` | the partition's kind is one of them |
+| `subset` | `values` | every item the app uses is one of them |
+
+**Partitions.** The kinds are `default`, `memory` and `persist`. A `partition` starting `persist:` is `persist`, another non-empty string is `memory`, and an empty or missing one is `default`. A `session` counts as the partition it came from (`session.fromPartition(…)`, `session.defaultSession`) and wins over `partition`; one from anywhere else is unresolved.
+
+`C = 0` allows `default` and `memory`, which stage 0 measured. It does not allow `persist`: an app would need a second identified store, and run 51723460031 measured only one identifier for each bundle (F9; `../sdk/evidence/run-51723460031.probe-lines`, line 8).
+
+**Handlers** are `any`, because a permission, navigation or window-open handler can only narrow what a page may do. With no permission handler, the runtime denies. That is the runtime design's rule, and differs from Electron, which approves every request then (`docs/tutorial/security.md` at v44.12.2). What a window-open handler creates is a creation of its own and is matched like any other.
+
+### Every preference is classed (F4, amendment 3)
+
+`preferences.json` lists all 53 `webPreferences` names in those releases, with their ranges, and gives each one of three classes:
+
+- **`constrained`:** a class says what it must be.
+- **`isolation`:** no class names it, and it could weaken isolation. Its effective value must be the one the configuration would have had without setting it.
+- **`inert`:** any value. It says only that the value cannot weaken isolation. Whether the runtime honours it is the inventory's business, in the `notes` of the API that takes it.
+
+Drydock resolves and records every `constrained` and `isolation` name, and every name whose default differs between versions. A name the defaults table lacks for the app's version is `unresolved`, and refused at runtime. That includes names Electron reads and does not document: `web_contents_preferences.cc` at v28.3.3 reads `commandLineSwitches`.
+
+### `remote` (F7, amendment 3)
+
+`remote` is a derived value, `available` or `unavailable`, and both classes require `unavailable`. The defaults table says, for each version, which preference turns the built-in module on. Where one does, `remote` is `available` when its effective value is true. Where the version has no such module, it is `unavailable`.
+
+- `enableRemoteModule` is in Electron's documentation from 4.0.0, the first version the inventory covers, to 13.6.9, and its default was true until 10.0.0. So no version here has `remote` with no preference for it.
+- From 14.0.0, `remote` comes from the package `@electron/remote`. An app that requires it has the app-wide record `remote_package`, which every class refuses.
+- `enableRemoteModule` true, or unresolved, or `remote_package`, refuses in every mode, with no waiver and no recipe override. Nothing converts with `remote` removed.
+
+### App-wide records
+
+| Record | What it is | `C = 0` |
+|---|---|---|
+| `enable_sandbox` | `app.enableSandbox()` is called | `any`: it can only turn `sandbox` on |
+| `fuses` | the original's fuses | `any`: the runtime honours them as recorded |
+| `remote_package` | the app requires `@electron/remote` | `none` |
+| `scheme_privileges` | the privileges `registerSchemesAsPrivileged` gives any scheme | `subset` of nothing: the runtime enforces none yet |
+| `session_preloads` | `session.setPreloads` or `registerPreloadScript` is called | `none` |
+| `switches` | the names given to `app.commandLine.appendSwitch` | `subset` of nothing: a switch is refused until it is listed |
+| `web_contents_created` | the app has a `web-contents-created` hook | `any`: the hook runs first, and the result is matched |
+| `will_attach_webview` | the app has a `will-attach-webview` hook | `any`, likewise |
+
+A switch or privilege that cannot be resolved to a name is unresolved.
+
+### Matching
+
+Matching is over **effective** values (F6): what Electron itself would have arrived at. `defaults-table.md` says how to compute them from the table alone. Both sides do it from the same pinned table, and `defaultslib.py` is the reference.
+
+A configuration falls in a class when its effective values meet every constraint of the class, its `app` section included; its preload is present or absent as the class says; and every `isolation` preference has the value it would have had unset. A `constrained` preference that the app's version does not have is met.
+
+**Sets and unknowns (F8).** A value may be a bounded set, such as a ternary between two literals, or unresolved. A set stands for one configuration for each member, and with several sets, for each combination. A record is:
+
+1. **`unsupported`** if any combination matches no enforced class whatever its unresolved values turn out to be, or if two combinations fall in different classes. This wins over the next.
+2. **`unresolved`** if a constraint or an `isolation` preference depends on an unresolved value, or if the creation has keys that are not known, from a spread or a computed object. A key written after the last such spread is known.
+3. **`supported`** otherwise: every combination falls in the same enforced class.
+
+It is never `will-adapt`, because no adaptation may touch a configuration. Both `unsupported` and `unresolved` block every mode.
+
+`utilityProcess` creations have no page and no class in `C = 0`, so they are `unsupported`.
+
+## Test references
+
+An entry's `tests` and a class's `fixtures` hold these:
+
+```abnf
+test-ref = test-id [ "@" %s"sha256:" 64lower-hex ]
+test-id  = side ":" path "#" slug
+side     = %s"drydock" / %s"recaulk"
+path     = segment *( "/" segment )
+segment  = 1*( ALPHA / DIGIT / "." / "_" / "-" )   ; not "." or ".."
+lower-hex = DIGIT / %x61-66
+```
+
+`path` is the test's file from its repository's root, and `slug` names the check in it. Each side resolves only its own ids, and checks the other's syntax. A test that runs in a lane outside CI carries the SHA-256 of its archived evidence.
+
+## The C++ runtime (amendment 3)
+
+A receipt's `requirements.node` has `cxx_runtime` for every addon that links a C++ runtime, whether or not it uses N-API. A pure-C addon has none.
+
+The identifier is a Mavergreen product's name, because the product is the library and its ABI: `libcxx22` is LLVM 22's `libc++.1.dylib` and `libc++abi.1.dylib`, with libc++'s ABI version 1. A library with another ABI would be another product. node24's `share/node/embedding.json` already gives it in this form.
+
+- **In the receipt**, `cxx_runtime` is `{"min_version": "<release>", "product": "libcxx22"}`, `embedding.json`'s object unchanged. `min_version` is the lowest release the addon may run on. An addon that links 10.9's own `/usr/lib/libc++.1.dylib` has `{"product": "system"}`.
+- **The runtime reports** `{"product": "libcxx22", "version": "<installed release>"}`.
+- **The runtime refuses at launch** unless the products are the same and its `version` is at least `min_version`. It does not ask for equal versions: that would need a reconversion for each libcxx22 release.
+- A release is `X.Y.Z-mavericks.N`, compared number by number.
+
+`runtime.json` holds the runtime's own requirement, `22.1.8-mavericks.50`. It is the lowest release node24's libnode package takes (its session's findings, 2026-12-25), and moves with the node24 the runtime binds.
+
+## Storage
+
+Each app's default partition is a store of its own, from the public `+[WKWebsiteDataStore dataStoreForIdentifier:]` (maintainer, 2026-12-25). It is an invariant of seam 2 and not a class. The identifier comes from the bundle identifier and the partition's name, never from a host path, so it survives a `C` bump.
+
+## Open
+
+- What Electron's own modules are in a web worker, if a family-B class ever accepts `nodeIntegrationInWorker`.
+- Which switches and scheme privileges the runtime can honour. Each one measured joins its `subset` in a later `C`.
+- `persist` partitions, once two identifiers in one bundle are measured.
+- A class for `utilityProcess`.

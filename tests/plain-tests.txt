@@ -8,6 +8,7 @@
 # excluded (they read the release's stage, receipts, pkg, pins or CI, which make does not write): tests/artifacts.sh tests/clang22-not-a-release-input.sh tests/linux-pin-test.sh tests/linux-tarball.sh tests/locale-collation.sh tests/macos-only-placement.sh tests/objc-archive-reproducible.sh tests/objc-source-receipt.sh tests/package-pkg.sh tests/pin-source-tarball.sh tests/plain-build-parity.sh tests/renovate.sh tests/standalone-archive.sh tests/updater-build.sh tests/workflow.sh tests/arm64-archive.sh tests/arm64-cxxabi.sh
 # excluded (10.9's own toolchain lacks what they use: __builtin_available in clang 6, -needed_library in ld64-241): tests/sandbox-quiet.sh tests/objc-accessibility-standin.sh
 # excluded (modern-Mac oracles of the native launch method, which 10.9 lacks, or a 10.14+ setup step): tests/objc-workspace-context-prepare.sh tests/objc-workspace-harness-errors.sh tests/objc-workspace-interruption.sh tests/objc-workspace-options.sh tests/objc-workspace-recent-controls.sh tests/objc-workspace-reference-root.sh tests/objc-workspace-reference.sh
+# excluded (it needs the network, to fetch Electron's own files; run by hand): tests/electron/content-regenerate.sh
 # excluded (it is make itself, in a fresh clone; the release suite runs it on 10.9): tests/plain-build.sh
 
 tests/aligned-alloc-contract-test.sh
@@ -136,6 +137,7 @@ tests/asm-rename.sh
 tests/rename-maps.sh
 tests/kext-libraries.sh
 tests/macports-own-verdict.sh
+tests/electron-content.sh
 tests/electron-vendored.sh
 tests/electron/probes-verify.sh
 tests/macports-vendored.sh
