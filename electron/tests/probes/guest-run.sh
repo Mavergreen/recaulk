@@ -8,7 +8,7 @@
 #          (default: every mode verify.py has rules for, in its order, then baseline) in the Aqua session, prints a
 #          ELECTRON-PROBE lane line, and puts the keychain and the packet filter back. It always exits 0: the
 #          verdict is verify.py's, on the job's log. Mode baseline is not wkprobe's: baseline/guest-baseline.sh runs
-#          the upstream suites, in the same filtered network. GUEST_AQUA, GUEST_MARKER, MIP_DIR and PYTHON replace the
+#          the upstream suites, after the lane line, in the same filtered network. GUEST_AQUA, GUEST_MARKER, MIP_DIR and PYTHON replace the
 #          guest's paths (test_guest_run.py).
 set -u
 say() { echo "electron guest-run: $*"; }
@@ -52,6 +52,14 @@ trap 'exit 0' HUP INT TERM
 
 # spec: .superpowers/plans/2026-12-24-electron-stage0.md "Global Constraints" -- the frameworks only, as
 #       Drydock's runner-check/prepare.sh (bcf7d20): choices 2 to 4 are deselected
+probes=
+baseline=
+for mode in "$@"; do
+  if [ "$mode" = baseline ]; then baseline=1; else probes="$probes $mode"; fi
+done
+suites() { GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" sh "$HERE/baseline/guest-baseline.sh" "$@" ||
+  say "guest-baseline.sh exited $?"; }
+
 restart=0
 mkdir "$D/dmg"
 if hdiutil attach -nobrowse -quiet -readonly -mountpoint "$D/dmg" "$INPUTS/Aqua.WebKit.dmg"; then
@@ -70,6 +78,9 @@ if hdiutil attach -nobrowse -quiet -readonly -mountpoint "$D/dmg" "$INPUTS/Aqua.
 else
   say "could not attach $INPUTS/Aqua.WebKit.dmg"
 fi
+
+# spec: electron/tests/baseline/guest-baseline.sh -- what the suites need is installed before the network is filtered
+[ -z "$baseline" ] || suites prepare "$INPUTS" "$D/baseline-prepared"
 
 # spec: .superpowers/specs/2026-12-24-electron-runtime-design.md "Stages" -- a default keychain of the run's own,
 #       in the Aqua session, whose securityd is the one the probes reach
@@ -97,15 +108,8 @@ cat "$D/pfctl"
 pf_token="$(sed -n 's/^Token *: *\([0-9][0-9]*\).*/\1/p' "$D/pfctl")"
 
 snapshot pf_before
-probes=
-baseline=
-for mode in "$@"; do
-  if [ "$mode" = baseline ]; then baseline=1; else probes="$probes $mode"; fi
-done
 # shellcheck disable=SC2086  # mode names hold no spaces
 [ -z "$probes" ] || "$AQUA" env ELECTRON_RESTART_PRINTED="$restart" sh "$HERE/run-probes.sh" $probes || say "run-probes.sh exited $?"
-[ -z "$baseline" ] || GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" sh "$HERE/baseline/guest-baseline.sh" "$INPUTS" ||
-  say "guest-baseline.sh exited $?"
 snapshot pf_after
 
 "$PYTHON" - "$D" "$MIP" "$kc" <<'PY' || say "could not write the lane line"
@@ -135,3 +139,11 @@ lane = {"mode": "lane", "pf_before": pf("pf_before"), "pf_after": pf("pf_after")
                 "plugins": sorted(os.listdir(bundles)) if os.path.isdir(bundles) else []}}
 sys.stdout.write("ELECTRON-PROBE %s\n" % json.dumps(lane, sort_keys=True))
 PY
+
+# spec: electron/tests/probes/test_guest_run.py -- the suites run last, with the filter still in force, so that the
+#       probes' lines and the lane's are already in the log however the suites end; the filter is logged again after
+if [ -n "$baseline" ]; then
+  suites run "$D/baseline-prepared"
+  snapshot pf_suites
+  cat "$D/pf_suites.si" "$D/pf_suites.rules" | sed 's/^/electron guest-run: after the suites: /'
+fi

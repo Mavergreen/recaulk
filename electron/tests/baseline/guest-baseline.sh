@@ -2,26 +2,53 @@
 # platform: macOS-only -- the disposable 10.9.5 CI guest: it installs packages, swaps the default keychain and
 #           removes the test app's data from the home directory; POSIX sh and /usr/bin/python 2.7
 # spec: electron/tests/probes/verify.py judge_baseline -- runs the upstream suites five times, one line per run
-#   usage: guest-baseline.sh INPUTS
-#          INPUTS holds the three pkgs build/fetch-electron-probe-inputs.sh stages. Installs ca-certs, openssl35
-#          and node24 from them, then five times: assembles the test bundle (assemble.sh), makes a fresh default
-#          keychain, runs the bundle in the Aqua session under a deadline, judges its report (check/check-suite.sh)
-#          and prints ELECTRON-PROBE {"mode": "baseline", "run": N, ...}. guest-run.sh, which calls it, has
-#          filtered the network to loopback and SSH. It always exits 0: the verdict is verify.py's, on the job's
-#          log. GUEST_AQUA, GUEST_MARKER, PYTHON and BASELINE_NODE replace the guest's paths, and
-#          BASELINE_WATCHDOG the seconds each run may take (900).
+#   usage: guest-baseline.sh prepare INPUTS STATE
+#          guest-baseline.sh run STATE
+#          guest-run.sh calls prepare before it filters the network and run while the filter holds. prepare
+#          installs ca-certs, openssl35 and node24 from the three pkgs in INPUTS
+#          (build/fetch-electron-probe-inputs.sh), checks the installed node and records "ok", or why not, in STATE.
+#          run then five times: assembles the test bundle (assemble.sh), makes a fresh default keychain, runs the
+#          bundle in the Aqua session under a deadline, judges its report (check/check-suite.sh) and prints
+#          ELECTRON-PROBE {"mode": "baseline", "run": N, ...}, then the report itself. No run follows one that
+#          passed its deadline, nor starts unless its deadline fits in the budget; each is reported incomplete.
+#          Both always exit 0: the verdict is verify.py's, on the job's log. GUEST_AQUA, GUEST_MARKER, PYTHON and
+#          BASELINE_NODE replace the guest's paths, BASELINE_WATCHDOG the seconds each run may take (900) and
+#          BASELINE_BUDGET the seconds all of them may take (4500).
 set -u
 say() { echo "electron guest-baseline: $*"; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
-[ $# -eq 1 ] && INPUTS="$(cd "$1" 2>/dev/null && pwd)" || { say "usage: guest-baseline.sh INPUTS"; exit 0; }
+usage() { say "usage: guest-baseline.sh prepare INPUTS STATE | run STATE"; exit 0; }
+case "$#:${1:-}" in
+  3:prepare) phase=prepare state=$3; INPUTS="$(cd "$2" 2>/dev/null && pwd)" || usage ;;
+  2:run) phase=run state=$2 ;;
+  *) usage ;;
+esac
 AQUA="${GUEST_AQUA:-/usr/local/bin/guest-macosx-aqua}"
 MARKER="${GUEST_MARKER:-/usr/local/sbin/guest-macosx-shutdown}"
 PYTHON="${PYTHON:-/usr/bin/python}"
 NODE="${BASELINE_NODE:-/usr/local/mavergreen/node24/bin/node}"
 WATCHDOG="${BASELINE_WATCHDOG:-900}"
+# spec: .github/workflows/release.yml on-mavericks -- 75 minutes of the probes dispatch's 120, which leaves the rest
+#       for the job's own steps (about 10 minutes) and the probes
+BUDGET="${BASELINE_BUDGET:-4500}"
 # spec: electron/tests/probes/test_guest_baseline.py -- only a mavericks-vm guest has the marker, and nothing below is safe on a machine someone keeps
 [ -x "$MARKER" ] || { say "no $MARKER: not a disposable mavericks-vm guest, so nothing was changed"; exit 0; }
 : "${HOME:?}"
+if [ "$phase" = prepare ]; then
+  refuse() { echo "$1" > "$state"; say "$1"; exit 0; }
+  # platform: node24's preinstall refuses without openssl35 and ca-certs, and its bin/node loads openssl35's dylibs
+  for pkg in ca-certs openssl35 nodejs; do
+    set -- "$INPUTS/$pkg"-*.pkg
+    [ -f "$1" ] || refuse "no $pkg pkg in the inputs"
+    sudo -n installer -pkg "$1" -target / || refuse "the $pkg install failed"
+  done
+  . "$HERE/pins"
+  got="$(shasum -a 256 < "$NODE" 2>/dev/null)"
+  [ "${got%% *}" = "$NODE24_NODE_SHA256" ] || refuse "the installed node is not the pinned one"
+  echo ok > "$state"
+  exit 0
+fi
+
 D="$(mktemp -d "${TMPDIR:-/tmp}/guest-baseline.XXXXXX")" || { say "mktemp failed"; exit 0; }
 keychain=
 old_keychain=
@@ -37,20 +64,11 @@ trap 'exit 0' HUP INT TERM
 incomplete() {
   printf 'ELECTRON-PROBE {"mode": "baseline", "run": %s, "status": "incomplete", "reason": "%s"}\n' "$1" "$2"
 }
-give_up() {
-  for n in 1 2 3 4 5; do incomplete "$n" "$1"; done
+prepared="$(cat "$state" 2>/dev/null)"
+if [ "$prepared" != ok ]; then
+  for n in 1 2 3 4 5; do incomplete "$n" "${prepared:-the baseline was not prepared}"; done
   exit 0
-}
-
-# platform: node24's preinstall refuses without openssl35 and ca-certs, and its bin/node loads openssl35's dylibs
-for pkg in ca-certs openssl35 nodejs; do
-  set -- "$INPUTS/$pkg"-*.pkg
-  [ -f "$1" ] || give_up "no $pkg pkg in the inputs"
-  sudo -n installer -pkg "$1" -target / || give_up "the $pkg install failed"
-done
-. "$HERE/pins"
-got="$(shasum -a 256 < "$NODE" 2>/dev/null)"
-[ "${got%% *}" = "$NODE24_NODE_SHA256" ] || give_up "the installed node is not the pinned one"
+fi
 
 # spec: tests/electron/baseline.md "Guest effects and prerequisites" -- what one run leaves that the next would
 #       read: the app's data under either of its names (package.json's and the bundle's), WebKit's stores and the
@@ -144,10 +162,30 @@ sys.stdout.write("ELECTRON-PROBE %s\n" % json.dumps(
      "checks": checks}, sort_keys=True))
 PY
 
+# spec: electron/tests/probes/test_guest_baseline.py -- what the Darwin user directories hold for the app before each
+#       run is logged, so that anything one run leaves to the next is seen
+list_darwin_dirs() {
+  for kind in DARWIN_USER_CACHE_DIR DARWIN_USER_TEMP_DIR; do
+    base="$("$AQUA" getconf "$kind" 2>/dev/null)" || base=
+    if [ -n "$base" ]; then
+      ls -laR "${base%/}/$id" 2>&1
+    else
+      echo "no $kind"
+    fi
+  done | sed "s/^/baseline run $1 before: /"
+}
+
+began="$(date +%s)"
+stop=
 for n in 1 2 3 4 5; do
+  if [ -z "$stop" ] && [ $(($(date +%s) - began + WATCHDOG)) -gt "$BUDGET" ]; then
+    stop="no room for another run in the budget of $BUDGET s"
+  fi
+  [ -z "$stop" ] || { incomplete "$n" "$stop"; continue; }
   run="$D/run$n"
   mkdir -p "$run/tmp"
   forget
+  list_darwin_dirs "$n"
   # spec: electron/upstream/tests/run.sh -- the bundle is rebuilt for every run
   app="$run/APITest.app"
   sh "$HERE/assemble.sh" "$HERE/upstream" "$HERE/electron-webkit-host" "$NODE" "$app" ||
@@ -167,6 +205,7 @@ for n in 1 2 3 4 5; do
   drop_keychain
   status= seconds=
   [ ! -f "$run/status" ] || read -r status seconds < "$run/status"
+  [ "$status" != timeout ] || stop="run $n timed out"
   checked=2
   case "$status" in
     ''|timeout) why="${status:-the runner left no status}" ;;
@@ -179,6 +218,8 @@ for n in 1 2 3 4 5; do
   if [ "$checked" -le 1 ]; then
     "$PYTHON" "$D/report.py" "$n" "$run/stdout" "$HERE/check/expected/suites.txt" "$status" "$seconds" ||
       incomplete "$n" "could not read the report"
+    # spec: tests/electron/baseline.md "Reading results" -- the report itself too, should the job log cut the long line
+    sed -n '/^=* API TEST SUITE =*$/,$p' "$run/stdout" | sed "s/^/baseline run $n stdout: /"
   else
     incomplete "$n" "$why"
     # spec: tests/electron/baseline.md "Reading results" -- evidence that cannot be judged is kept: here, the job log

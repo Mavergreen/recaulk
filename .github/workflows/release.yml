@@ -350,7 +350,7 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     # spec: electron/tests/baseline/guest-baseline.sh -- a probes dispatch adds five runs of the upstream suites,
-    #       each stopped at 900 s: 75 minutes at worst beside the job's own
+    #       within a budget of 4500 s: 75 minutes at worst beside the job's own
     timeout-minutes: ${{ inputs.electron_probes && 120 || 60 }}
     permissions:
       contents: read

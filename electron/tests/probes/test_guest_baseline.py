@@ -21,6 +21,7 @@ STUBS = {
     "installer": 'exit ${INSTALLER_STATUS:-0}',
     "security": '[ "$*" != default-keychain ] || echo \'    "/tmp/probes.keychain"\'',
     "defaults": "",
+    "getconf": 'echo "$DARWIN/$1/"',
     "guest-macosx-aqua": 'exec "$@"',
     "PlistBuddy": "echo 9625.2.8.11.9.1",
 }
@@ -95,7 +96,9 @@ class GuestBaselineTest(unittest.TestCase):
         self.env = dict(os.environ, LOG=self.log, HOME=self.home, PATH=bin + os.pathsep + os.environ["PATH"],
                         TMPDIR=os.path.join(self.dir, "tmp"), GUEST_AQUA=os.path.join(bin, "guest-macosx-aqua"),
                         GUEST_MARKER=self.marker, PYTHON=sys.executable, BASELINE_NODE=self.node,
-                        PLISTBUDDY=os.path.join(bin, "PlistBuddy"), API_TEST_SUITES="leaked")
+                        PLISTBUDDY=os.path.join(bin, "PlistBuddy"), API_TEST_SUITES="leaked",
+                        DARWIN=os.path.join(self.dir, "darwin"))
+        self.state = os.path.join(self.dir, "prepared")
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -105,16 +108,25 @@ class GuestBaselineTest(unittest.TestCase):
             f.write(text)
         os.chmod(path, 0o755)
 
-    def run_guest(self, **env):
-        p = subprocess.Popen(["sh", os.path.join(self.here, "guest-baseline.sh"), self.inputs], cwd=self.dir,
+    def phase(self, *args, **env):
+        p = subprocess.Popen(["sh", os.path.join(self.here, "guest-baseline.sh")] + list(args), cwd=self.dir,
                              env=dict(self.env, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              universal_newlines=True)
         out, err = p.communicate()
         self.assertEqual(p.returncode, 0, out + err)
-        log = read(self.log).splitlines() if os.path.exists(self.log) else []
+        return out
+
+    def log_lines(self):
+        return read(self.log).splitlines() if os.path.exists(self.log) else []
+
+    def run_guest(self, **env):
+        out = self.phase("prepare", self.inputs, self.state, **env) + self.phase("run", self.state, **env)
         reports = [json.loads(l[len("ELECTRON-PROBE "):]) for l in out.splitlines()
                    if l.startswith("ELECTRON-PROBE ")]
-        return out, log, reports
+        return out, self.log_lines(), reports
+
+    def launches(self, log):
+        return len([l for l in log if l.startswith("host ")])
 
     def test_five_judged_runs_each_on_a_fresh_keychain(self):
         out, log, reports = self.run_guest()
@@ -125,6 +137,16 @@ class GuestBaselineTest(unittest.TestCase):
         self.assertEqual(checks["01-app\tgetName and getVersion come from the bundle"],
                          {"value": "FAIL", "detail": "first [line]\n    at second"})
         self.assertIsInstance(reports[0]["seconds"], int)
+        # the report itself follows its line, whole and prefixed
+        lines = out.splitlines()
+        copy = [l[len("baseline run 1 stdout: "):] for l in lines if l.startswith("baseline run 1 stdout: ")]
+        report_lines = suite_report().splitlines()
+        self.assertEqual(copy, report_lines[1:])
+        # what the Darwin user directories hold for the app is listed before every run
+        for n in range(1, 6):
+            listed = [l for l in lines if l.startswith("baseline run %d before: " % n)]
+            self.assertTrue(any("DARWIN_USER_CACHE_DIR/dev.electron-webkit.apitest" in l for l in listed), listed)
+            self.assertTrue(any("DARWIN_USER_TEMP_DIR/dev.electron-webkit.apitest" in l for l in listed), listed)
         installs = [l.split()[2].rsplit("/", 1)[1] for l in log if l.startswith("installer -pkg ")]
         self.assertEqual(installs, ["ca-certs-1.pkg", "openssl35-1.pkg", "nodejs-1.pkg"])
         steps = [l for l in log if re.match(r"security (create|delete)-keychain |host ", l)]
@@ -142,12 +164,26 @@ class GuestBaselineTest(unittest.TestCase):
         verdict, lines = verify.judge_baseline(reports)
         self.assertEqual(verdict, "PASS (stable=240, known-failing=1, flaky=0)", lines)
 
-    def test_a_hung_run_is_stopped_and_a_short_report_is_incomplete(self):
-        self.write(os.path.join(self.here, "electron-webkit-host"), '#!/bin/sh\nsleep 60 &\nwait\n')
+    def test_a_hung_run_is_stopped_and_none_follows_it(self):
+        self.write(os.path.join(self.here, "electron-webkit-host"),
+                   '#!/bin/sh\necho "host" >> "$0.log"\nsleep 60 &\nwait\n')
         _, log, reports = self.run_guest(BASELINE_WATCHDOG="1")
         self.assertEqual([(r["run"], r["status"], r["reason"]) for r in reports],
-                         [(n, "incomplete", "timeout") for n in range(1, 6)])
-        self.assertEqual(len([l for l in log if l.startswith("security delete-keychain ")]), 5)
+                         [(1, "incomplete", "timeout")] +
+                         [(n, "incomplete", "run 1 timed out") for n in range(2, 6)])
+        self.assertEqual(len([l for l in log if l.startswith("security create-keychain ")]), 1)
+        self.assertEqual(len([l for l in log if l.startswith("security delete-keychain ")]), 1)
+
+    def test_a_run_that_does_not_fit_the_budget_does_not_start(self):
+        host = os.path.join(self.here, "electron-webkit-host")
+        self.write(host, read(host).replace("exit 1", "sleep 3\nexit 1"))
+        _, log, reports = self.run_guest(BASELINE_WATCHDOG="10", BASELINE_BUDGET="12")
+        why = "no room for another run in the budget of 12 s"
+        self.assertEqual([(r["status"], r.get("reason")) for r in reports],
+                         [("ok", None)] + [("incomplete", why)] * 4)
+        self.assertEqual(self.launches(log), 1)
+
+    def test_a_short_report_is_incomplete_and_the_runs_go_on(self):
         self.write(os.path.join(self.here, "electron-webkit-host"),
                    '#!/bin/sh\nhead -n 40 "%s"\n' % os.path.join(self.dir, "report"))
         out, _, reports = self.run_guest()
@@ -159,6 +195,20 @@ class GuestBaselineTest(unittest.TestCase):
         _, log, reports = self.run_guest(INSTALLER_STATUS="1")
         self.assertEqual([r["reason"] for r in reports], ["the ca-certs install failed"] * 5)
         self.assertFalse([l for l in log if l.startswith("host ") or l.startswith("security ")])
+
+    def test_prepare_installs_and_run_does_not(self):
+        self.phase("prepare", self.inputs, self.state)
+        installed = self.log_lines()
+        self.assertEqual(read(self.state), "ok\n")
+        self.assertEqual(len([l for l in installed if l.startswith("installer -pkg ")]), 3)
+        self.assertFalse([l for l in installed if l.startswith("security ") or l.startswith("host ")])
+        self.phase("run", self.state)
+        self.assertEqual(len([l for l in self.log_lines() if l.startswith("installer ")]), 3)
+
+    def test_an_unprepared_baseline_runs_nothing(self):
+        out = self.phase("run", self.state)
+        self.assertEqual(out.count('"reason": "the baseline was not prepared"'), 5)
+        self.assertEqual(self.log_lines(), [])
 
     def test_changes_nothing_outside_a_disposable_guest(self):
         _, log, reports = self.run_guest(GUEST_MARKER=os.path.join(self.dir, "absent"))

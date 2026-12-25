@@ -36,6 +36,7 @@ exit ${PROBES_STATUS:-0}
 
 BASELINE = """#!/bin/sh
 echo "guest-baseline $*" >> "$LOG"
+echo "guest-baseline ran: $1"
 """
 
 
@@ -103,9 +104,18 @@ class GuestRunTest(unittest.TestCase):
         self.assertLess(self.index(log, "security default-keychain -s "), run)
         restored = self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain")
         self.assertLess(run, restored)
-        # the suites run after the probes, filtered and on the probes' keychain
-        suites = self.index(log, "guest-baseline " + os.path.realpath(os.path.join(self.dir, "inputs")))
+        # the suites' packages are installed before the network is filtered; they run after the probes, filtered
+        # and on the probes' keychain, and after the lane line, which so survives whatever becomes of them
+        prepare = self.index(log, "guest-baseline prepare " + os.path.realpath(os.path.join(self.dir, "inputs")))
+        self.assertLess(prepare, self.index(log, "pfctl -f " + os.path.join(self.probes, "guest.pf")))
+        self.assertLess(prepare, self.index(log, "pfctl -E"))
+        suites = self.index(log, "guest-baseline run ")
         self.assertLess(run, suites)
+        self.assertEqual(log[prepare].split()[-1], log[suites].split()[-1])
+        lines = out.splitlines()
+        lane_line = [i for i, l in enumerate(lines) if l.startswith("ELECTRON-PROBE ") and '"lane"' in l]
+        self.assertLess(lane_line[0], lines.index("guest-baseline ran: run"))
+        self.assertIn("electron guest-run: after the suites: Status: Enabled for 0 days", lines)
         self.assertLess(suites, restored)
         self.assertLess(suites, self.index(log, "pfctl -f /etc/pf.conf"))
         self.assertLess(restored, self.index(log, "security delete-keychain "))
