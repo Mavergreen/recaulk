@@ -721,8 +721,22 @@ class Matching(Base):
                       ["Lang=en"], ["--lang=en"], ["=en"], ["no-sandbox"], ["no-sandbox=", d.ENFORCED],
                       ["disable-features", "no-sandbox"]):
             self.assertEqual(self.judge(PASEO, PRELOAD, k, switches=items), ("unsupported", ["switches"]), items)
+        # an unread value is the runtime's to check, where every class the app uses lists the name in some form (U2)
         for items in (["disable-features"], ["x"], ["disable-features", d.ENFORCED]):
+            self.assertEqual(self.judge(PASEO, PRELOAD, k, switches=items), ("supported", "A1-sandboxed"), items)
+        for items in (["disable-features", d.UNRESOLVED], [d.UNRESOLVED]):
             self.assertEqual(self.judge(PASEO, PRELOAD, k, switches=items), ("unresolved", ["switches"]), items)
+        for items in (["disable"], ["disable-features-x"], ["Lang"], [""]):
+            self.assertEqual(self.judge(PASEO, PRELOAD, k, switches=items), ("unsupported", ["switches"]), items)
+        k = self.switches("disable-features=A", second=["lang"])
+        self.assertEqual(self.judge(PASEO, PRELOAD, k, switches=["disable-features"])[0], "supported")
+        self.assertEqual(self.judge(PASEO, {}, k, switches=["lang"]), ("supported", "A2-no-preload"))
+        self.assertEqual(self.judge(PASEO, {}, k, switches=["disable-features"])[0], "unsupported")
+        # and the call is still refused unless the value is the listed one
+        c.check_switch(k, ["A1-sandboxed"], "disable-features", "A")
+        for value in ("B", "", None):
+            with self.assertRaises(c.ContentError, msg=value):
+                c.check_switch(k, ["A1-sandboxed"], "disable-features", value)
 
     def test_the_runtime_checks_each_switch(self):
         k = copy.deepcopy(self.enforced)
@@ -850,17 +864,46 @@ class Validator(Base):
             cited = json.dumps(t["versions"])
             t["sources"] = {n: s for n, s in t["sources"].items() if json.dumps(n) in cited}
             d.validate(t, self.prefs, self.constraints)
+            return t
         ranges(1, ("19.1.9", "19.1.10"))
-        ranges(1, ("18.3.15", "18.3.16"), ("19.1.9", "20.0.0"))
+        ranges(1, ("18.3.15", "18.3.16"), ("19.1.9", "20.0.0-beta.12"))
+        ranges(1, ("19.1.9", "20.0.0-beta.11"))
+        ranges(1, ("20.0.0-alpha.1", "20.0.0-beta.12"))
         ranges(2, ("28.3.3", "28.3.4"))
         for row, electron in ((1, [("19.1.9", "20.1.0")]), (1, [("19.1.9", "19.1.10"), ("21.0.0", "21.4.4")]),
                               (1, [("19.1.9", "19.1.10"), ("22.1.0", "22.2.0")]), (1, [("19.1.9", "20.0.1")]),
                               (1, [("15.5.7", "19.1.10")]), (1, [("15.5.7", "15.5.8"), ("19.1.9", "19.1.10")]),
-                              (1, [("19.1.9", "20.0.0-beta.12")]), (1, [("20.0.0-beta.12", "20.0.0")]),
+                              # spec: electron guest-view-manager.ts createGuest -- beta.12 and beta.13 have no row (U1)
+                              (1, [("19.1.9", "20.0.0")]), (1, [("19.1.9", "20.0.0-beta.13")]),
+                              (1, [("20.0.0-beta.12", "20.0.0-beta.13")]), (1, [("20.0.0-beta.12", "20.0.0")]),
+                              (1, [("20.0.0-beta.13", "20.0.0")]), (1, [("19.1.9", "20.0.0-nightly.20220101")]),
+                              (1, [("15.5.7", "16.0.0-alpha.1")]),
                               (2, [("21.4.4", "21.4.5"), ("28.3.3", "28.3.4")]), (2, [("21.4.4", "28.3.4")]),
                               (2, [("22.0.0-alpha.1", "22.0.1")])):
             with self.assertRaisesRegex(c.ContentError, "both sides|prerelease", msg=electron):
                 ranges(row, *electron)
+
+    def test_two_betas_of_20_have_no_row(self):
+        # spec: electron v20.0.0-beta.11, beta.12, beta.13 and v20.0.0 guest-view-manager.ts createGuest -- the hook runs
+        #       before the guest is made from beta.12, and the sandbox rule changed only at 20.0.0 (U1)
+        t = copy.deepcopy(self.table)
+        t["versions"][1]["electron"] = [["19.1.9", "20.0.0-beta.12"]]
+        new = copy.deepcopy(t["versions"][2])
+        new["electron"] = [["20.0.0", "20.0.1"]]
+        # a stand-in for 20.0.0's own row: 28.3.3's, with what the validator holds a row before 22.0.0 to
+        new["link_open"]["inherit"] = copy.deepcopy(new["window_open"]["inherit"])
+        at = {p["name"] for p in self.prefs["preferences"] if c.in_ranges(p["electron"], "20.0.0")}
+        have = {p["name"] for p in new["preferences"]} | {i["name"] for i in new["ignored"]}
+        new["preferences"] = [p for p in new["preferences"] if p["name"] in at]
+        old = {p["name"]: p for p in t["versions"][1]["preferences"]}
+        new["preferences"] = sorted(new["preferences"] + [copy.deepcopy(old[n]) for n in at - have], key=lambda p: p["name"])
+        t["versions"].insert(2, new)
+        d.validate(t, self.prefs, self.constraints)
+        for v, want in (("19.1.9", "attribute"), ("20.0.0-beta.11", "attribute"), ("20.0.0", "preferences")):
+            self.assertEqual(d.version_row(t, v)["webview"]["partition"], want, v)
+        for v in ("20.0.0-beta.12", "20.0.0-beta.13", "20.0.0-nightly.20220101"):
+            with self.assertRaisesRegex(c.ContentError, "does not cover", msg=v):
+                d.effective(t, v, {}, app=RECORDS)
 
     def test_the_rows_of_16_to_19_say_what_a_preload_does(self):
         # spec: electron 16.0.0 to 19.1.9 shell/browser/web_contents_preferences.cc IsSandboxed (S2)

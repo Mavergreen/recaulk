@@ -378,17 +378,18 @@ def check_refused_entries(classes, inventory):
 
 
 def switch_listed(values, name, value):
-    """Whether a class's list VALUES has the switch: True, False, or None where VALUE, None for unread, decides it."""
+    """Whether a class's list VALUES allows the switch. A VALUE of None is one that could not be read: it is the runtime's
+    to check at the call, if the list has the name in any form."""
     if not isinstance(name, str) or not re.match(SWITCH + r"\Z", name):
         return False
-    if name in values or value is not None and name + "=" + value in values:
-        return True
-    return None if value is None and any(v.startswith(name + "=") for v in values) else False
+    if value is None:
+        return any(v.split("=", 1)[0] == name for v in values)
+    return name in values or name + "=" + value in values
 
 
 def check_switch(classes, ids, name, value=None):
-    """What the runtime does inside appendSwitch, before NAME takes effect. VALUE is None where the app gives none, which
-    is Chromium's empty value. IDS are the classes the receipt's sites use."""
+    """What the runtime does inside appendSwitch, before NAME takes effect. Both are
+    text already, as Electron's String() makes them, and VALUE is None for undefined, which is Chromium's empty value. IDS are the classes the receipt's sites use."""
     by = {x["id"]: x["app"]["switches"].get("values", []) for x in classes["classes"]}
     if value is not None and not isinstance(value, str):
         raise ContentError("a switch's value is a string, not %r" % (value,))

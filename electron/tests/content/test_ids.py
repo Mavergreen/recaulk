@@ -179,6 +179,12 @@ class Document(unittest.TestCase):
             self.assertIn(x, text)
         self.assertIn("`link_open`", self.section("Popups whose features cannot be read"))
 
+    def test_the_runtime_checks_a_switchs_name_and_value(self):
+        # spec: Drydock's amendment 5, revision 8, Part D (U2, U3)
+        text = self.section("Switches whose names cannot be read")
+        for x in ("checks each switch's name and its value", "`String(value)`", "`undefined`", "`enforced`, with a finding"):
+            self.assertIn(x, text)
+
     def test_counts(self):
         inv = c.load("inventory.json")
         for n, text in ((len(inv["entries"]), "whole surface (F3):** %d entries"), (len(inv["releases"]), "**The releases:** %d of"),

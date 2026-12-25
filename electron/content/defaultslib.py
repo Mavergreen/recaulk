@@ -52,6 +52,9 @@ APP_RECORDS = ("enable_sandbox", "session_preloads")
 # spec: electron, where a rule that a row holds changed: 16.0.0 and 20.0.0 web_contents_preferences.cc IsSandboxed,
 #       20.0.0 guest-view-manager.ts createGuest, 22.0.0 guest-window-manager.ts openGuestWindow
 CHANGES = ("16.0.0", "20.0.0", "22.0.0")
+# spec: electron guest-view-manager.ts createGuest at v20.0.0-beta.11, -beta.12 and -beta.13 -- the hook moved at beta.12,
+#       and the sandbox rule only at 20.0.0, so neither row is right about the last two betas
+LAST_BEFORE_20 = "20.0.0-beta.12"
 GUEST_ATTRIBUTES = {
     "blinkfeatures": ("enableBlinkFeatures", "text"), "disableblinkfeatures": ("disableBlinkFeatures", "text"),
     "disablewebsecurity": ("webSecurity", "inverted-flag"), "enableremotemodule": ("enableRemoteModule", "unless-false"),
@@ -536,6 +539,11 @@ class _Row:
         for change in CHANGES:
             edge = c.version_key(change)
             for lo, hi in self.row["electron"]:
+                if change == "20.0.0" and c.version_key(lo) < edge:
+                    if hi is None or c.version_key(hi) > c.version_key(LAST_BEFORE_20):
+                        raise c.ContentError("%s is on both sides of %s, or covers %s or later before it" % (
+                            self.w, change, LAST_BEFORE_20))
+                    continue
                 for end in (lo, hi):
                     # spec: grammar.md "The inventory" -- a range that ends at a release covers that release's prereleases
                     if end is not None and c.version_key(end)[:3] == edge[:3] and c.version_key(end) != edge:
