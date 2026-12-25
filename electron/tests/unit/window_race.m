@@ -1,4 +1,4 @@
-// platform: 10.9 x86_64 -- the host's own EHApp, EHWindow and EHChildMainProcess; the page is a view in no window
+// platform: 10.9 x86_64 -- the host's own EHApp, EHWindow, engine and EHChildMainProcess; the page is a view in no window
 // spec: electron/runtime/host/EHWindow.m -- in several delegate methods the host asks Node, and runs the commands
 //       Node sends while it waits. None that closes the window or ends the load may crash the host.
 //
@@ -44,7 +44,7 @@ static volatile BOOL gRan, gAnswered, gLoaded;   // the command; the answer; the
 - (void)setAutosaves:(BOOL)autosaves;
 - (void)setPrivateBrowsingEnabled:(BOOL)enabled;
 @end
-@interface EHWindow (WindowRace)
+@interface NSObject (WindowRace)
 - (WebView *)webView:(WebView *)sender createWebViewWithRequest:(NSURLRequest *)request;
 @end
 
@@ -148,8 +148,8 @@ static int runCase(int number, const char *port, NSString *directory) {
         // platform: Aqua WebKit 9625.2.8.11.9.3 passes a nil request for window.open, which the host returns from
         //           without asking; so the question is reached by a direct call
         @autoreleasepool {
-            EHWindow *window = [app windowWithId:kWindow];
-            [window webView:[window webView] createWebViewWithRequest:
+            id<EHEngineView> page = [[app windowWithId:kWindow] page];
+            [(id)page webView:(WebView *)[page view] createWebViewWithRequest:
                 [NSURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:9/"]]];
         }
     }

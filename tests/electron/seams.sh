@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: host-agnostic
-# spec: electron/runtime/host/EHMainProcess.h, EHIPCPayload.h -- only the files that implement a seam name what is behind
-#       it. Each rule below lists every file that may name its things; any other use in the host fails.
+# spec: electron/runtime/host/EHMainProcess.h, EHEngine.h, EHIPCPayload.h -- only the files that implement a seam name
+#       what is behind it. Each rule below lists every file that may name its things; any other use in the host fails.
 #   usage: sh tests/electron/seams.sh
 set -eu
 cd "$(dirname "$0")/../.."
@@ -43,8 +43,10 @@ scan() {
   rule "$1" 'the fd 3 channel' 'EHChannel' 'EHChannel.*' 'EHChildMainProcess.*'
   # The rest of the host knows its main process only as an id<EHMainProcess>; main.m makes it.
   rule "$1" 'the child' 'EHChildMainProcess' 'EHChildMainProcess.*' 'main.m'
-  # Until Task 6 moves the bridge out of it, EHWindow.m reads the wire form too. EHIPCPayload.m implements it.
-  rule "$1" 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*' 'EHWindow.m'
+  # EHIPCPayload.m implements the wire form.
+  rule "$1" 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*'
+  # The rest of the host knows its engine only as an id<EHEngine>; EHApp.m makes it.
+  rule "$1" 'the WebKit1 engine' 'EHWebKit1|EHBridge' 'EHWebKit1*' 'EHApp.m'
   # Until Task 8 moves the engine out of them, EHApp.m and EHWindow.* name WebKit1 too.
   rule "$1" 'WebKit1' \
     'WebView|WebFrame|WebScriptObject|WebPreferences|WebDataSource|WebBackForwardList|WebHistoryItem|WebKitLegacy[.]h|WebKit/' \
@@ -68,6 +70,9 @@ planted EHWindow.m 'the fd 3 channel' '/* a comment */ @class EHChannel;'
 planted Planted.mm 'the fd 3 channel' '@class EHChannel;'
 planted EHApp.m 'the child' '#import "EHChildMainProcess.h"'
 planted EHApp.m 'the wire form' '#import "EHIPCPayload+Wire.h"'
+planted EHWindow.m 'the wire form' '#import "EHIPCPayload+Wire.h"'
+planted EHWindow.m 'the WebKit1 engine' '#import "EHWebKit1View.h"'
+planted EHWindow.h 'the WebKit1 engine' '@class EHBridge;'
 planted main.m 'WebKit1' '#import "WebKitLegacy.h"'
 planted main.m 'WebKit1' '#import <WebKit/WebKit.h>'
 planted main.m 'WebKit1' 'static NSString *const url = @"http://x"; static WebView *planted;'

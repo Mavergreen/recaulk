@@ -1,5 +1,20 @@
-// What the host asks of the engine that draws pages, and what the engine reports back. So far only the name of a frame.
-#import <Foundation/Foundation.h>
+// The engine that draws pages, as the host sees it: what the host asks of it, and what it reports back. EHWebKit1Engine
+// is the only one so far. Main thread only, unless marked.
+//
+// - A completion, decision, reply or event may come before the call that asks for it returns, or on a later turn; both
+//   must work. A block named "completion", "decision" or "reply" is called exactly once: a second call does nothing.
+//   Copy it to call it after returning. To be answered before returning: openRequested:, willSendRequest:details: and
+//   menuItemsForContext:defaults:, and with WebKit1 also answerSyncMessage: and runDialog:.
+// - The host may close a view inside any event. The engine holds the view, and what it passes, across each delegate call,
+//   and checks "closed" before it sends another event; the host holds its own delegate object the same way.
+// - close: a call still inside its callback keeps the answer that callback gives. What is held past its callback is
+//   answered by close: a completion with an error or an empty result, a decision with cancel or no, a message with nil.
+// - Messages come in the order one document sent them, synchronous ones included.
+#import <Cocoa/Cocoa.h>
+
+@class EHIPCPayload;
+@protocol EHEngineView, EHEngineDataStore, EHEngineDownload;
+@protocol EHEngineDelegate, EHEngineViewDelegate, EHEngineDownloadDelegate;
 
 typedef NS_ENUM(NSInteger, EHWorld) { EHWorldPage = 0, EHWorldPreload = 1 };
 
@@ -10,9 +25,163 @@ typedef NS_ENUM(NSInteger, EHWorld) { EHWorldPage = 0, EHWorldPreload = 1 };
 @property (readonly) BOOL isMainFrame;
 @property (readonly) NSString *url, *origin;         // of that document when it sent, not when it is read
 @property (readonly) EHWorld world;
-// NO: the engine can't tell which frame called (WebKit1). Then the rest, but for viewId, must not authorize anything.
+// NO: the engine can't tell which frame called (WebKit1). Then documentId, url and origin are the main document's, frameId
+// is nil, isMainFrame says nothing, and none of them, only viewId, may authorize anything.
 @property (readonly) BOOL attributed;
 + (EHFrameRef *)frameWithViewId:(NSInteger)viewId documentId:(NSString *)documentId frameId:(NSString *)frameId
     isMainFrame:(BOOL)isMainFrame url:(NSString *)url origin:(NSString *)origin world:(EHWorld)world
     attributed:(BOOL)attributed;                    // isEqual: and hash: view, document, frame, world
+@end
+
+typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EHPolicyDownload = 2 };
+
+// A page's wish for a new view. Valid only during openRequested:.
+@interface EHOpenRequest : NSObject                  // made by the engine, which keeps the native configuration private
+@property (readonly) NSString *url, *frameName;     // frameName and features: nil when the engine isn't told
+@property (readonly) NSDictionary *features;
+@property (readonly) BOOL viaLink;                  // YES: a link or form with a target. NO: window.open
+@property (readonly) EHFrameRef *opener;
++ (EHOpenRequest *)requestWithURL:(NSString *)url frameName:(NSString *)frameName features:(NSDictionary *)features
+    viaLink:(BOOL)viaLink opener:(EHFrameRef *)opener;   // for an engine
+@end
+
+@interface EHPreloadScript : NSObject               // WebKit1 has one world, and runs every script in the main frame
+@property (copy) NSString *source;
+@property EHWorld world;
+@property BOOL allFrames;
+@end
+
+@interface EHViewConfiguration : NSObject
+@property NSInteger viewId;                         // never used twice in a process
+@property NSRect frame;
+@property (retain) id<EHEngineDataStore> dataStore;
+@property (copy) NSDictionary *webPreferences;      // the app's, unread by the host
+@property (copy) NSArray *preloadScripts;           // EHPreloadScript
+@property (copy) NSString *userAgent;
+@property BOOL reportsDragRegions;
+@property (assign) id<EHEngineViewDelegate> delegate;
+@property (retain) EHOpenRequest *openRequest;      // only for a window.open child, which the engine then loads itself
+@end
+
+@protocol EHEngine <NSObject>
+@property (assign) id<EHEngineDelegate> delegate;
+// nil for a window.open child whose data store isn't its opener's
+- (id<EHEngineView>)createViewWithConfiguration:(EHViewConfiguration *)configuration;
+// nil partition: the default session. One partition always gives the same object; nil if it can't be kept apart, and then
+// the window must be refused.
+- (id<EHEngineDataStore>)dataStoreForPartition:(NSString *)partition;
+- (void)completeSchemeRequest:(NSNumber *)requestId with:(NSDictionary *)response;
+@end
+
+@protocol EHEngineView <NSObject>
+@property (assign) id<EHEngineViewDelegate> delegate;
+@property (readonly) NSInteger viewId;
+// The same object for the view's whole life, which the host may move, clip, hide or size to zero. It answers zoomPageIn:,
+// zoomPageOut: and resetPageZoom:, which menus send down the responder chain.
+@property (readonly) NSView *view;
+@property (readonly) BOOL closed;
+@property (copy) NSArray *preloadScripts;           // takes effect at the next document
+- (void)loadURL:(NSString *)url;
+- (void)loadHTML:(NSString *)html baseURL:(NSURL *)base;
+- (void)reloadIgnoringCache:(BOOL)ignoringCache;
+- (void)stop;
+- (void)reloadInFreshPage;                          // reloadRenderer
+- (BOOL)goBack;
+- (BOOL)goForward;
+- (BOOL)goToIndex:(NSInteger)index;
+- (void)clearHistory;
+@property (readonly) BOOL canGoBack, canGoForward;
+// After goBack, goForward or goToIndex:, historyURL is the entry being moved to, until that load commits or fails.
+@property (readonly) NSString *currentURL, *historyURL;
+@property (copy) NSString *userAgent;
+@property double zoomFactor;
+@property BOOL spellChecking;
+- (void)evaluate:(NSString *)script inFrame:(EHFrameRef *)frame world:(EHWorld)world
+      completion:(void (^)(EHIPCPayload *result, NSError *error))completion;          // nil frame: main frame
+- (void)pushMessage:(EHIPCPayload *)message toFrame:(EHFrameRef *)frame;   // dropped if its document is gone; nil: the current one
+- (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion;
+- (void)stopFind;
+- (void)performEditingCommand:(NSString *)command;
+- (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion;   // NSZeroRect: all of it
+- (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion;
+- (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion;
+- (BOOL)pointDragsWindow:(NSPoint)windowPoint;
+@property (getter=isFrozen) BOOL frozen;            // holds the page still during a live resize
+- (void)askToUnloadWithCompletion:(void (^)(BOOL mayClose))completion;   // WebKit1: YES at once; uncalled in stage 1
+- (void)close;                                      // idempotent; after it no event names this view
+@end
+
+@protocol EHEngineDataStore <NSObject>
+// For existing views, from their next load. WebKit1 takes any scheme, for every store.
+- (BOOL)registerScheme:(NSString *)scheme privileges:(NSSet *)privileges;            // Electron's names; NO if it can't be honoured
+- (void)unregisterScheme:(NSString *)scheme;
+- (BOOL)handlesScheme:(NSString *)scheme;
+- (void)cookiesMatching:(NSDictionary *)filter completion:(void (^)(NSArray *cookies))completion;
+- (void)setCookie:(NSDictionary *)details completion:(void (^)(NSString *error))completion;
+- (void)removeCookieNamed:(NSString *)name url:(NSString *)url completion:(void (^)(void))completion;
+- (void)setCookieObserver:(void (^)(NSDictionary *change))observer;
+- (void)clearCacheWithCompletion:(void (^)(void))completion;
+- (void)cacheSizeWithCompletion:(void (^)(unsigned long long bytes))completion;
+- (void)clearCredentialsWithCompletion:(void (^)(void))completion;
+- (void)clearData:(NSArray *)types origin:(NSString *)origin completion:(void (^)(void))completion;
+- (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request;                   // the app started it
+- (id<EHEngineDownload>)resumeDownload:(NSData *)resumeData path:(NSString *)path;
+@end
+
+// It sends no event before downloadRequest:, resumeDownload:path: or startedDownload:inView: has returned, so there is
+// time to set its delegate.
+@protocol EHEngineDownload <NSObject>
+@property (assign) id<EHEngineDownloadDelegate> delegate;
+@property (readonly) NSString *url;                 // @"" for one WebKit1 started by itself, as today
+- (void)cancelWithResumeData:(void (^)(NSData *resumeData))completion;              // nil: none offered
+@end
+
+@protocol EHEngineDownloadDelegate <NSObject>
+- (void)downloadDidBegin:(id<EHEngineDownload>)download;
+- (void)download:(id<EHEngineDownload>)download didReceiveResponse:(NSURLResponse *)response;
+- (void)download:(id<EHEngineDownload>)download didReceiveBytes:(NSUInteger)length;
+- (void)download:(id<EHEngineDownload>)download decideDestinationForName:(NSString *)name
+        decision:(void (^)(NSString *path, BOOL overwrite))decision;                 // nil path cancels
+- (void)downloadDidFinish:(id<EHEngineDownload>)download;
+- (void)download:(id<EHEngineDownload>)download didFailWithError:(NSError *)error;
+@end
+
+@protocol EHEngineDelegate <NSObject>               // EHApp
+- (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request;    // any thread
+- (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download
+        inView:(id<EHEngineView>)view;              // nil when the engine isn't told which view
+@end
+
+@protocol EHEngineViewDelegate <NSObject>           // one EHWindow per view
+- (void)view:(id<EHEngineView>)view didReceiveMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame;
+- (void)view:(id<EHEngineView>)view answerSyncMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame
+       reply:(void (^)(EHIPCPayload *reply))reply;
+- (void)view:(id<EHEngineView>)view preloadFailed:(NSString *)message;
+- (void)viewDidStartLoading:(id<EHEngineView>)view;
+- (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url;
+- (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url;
+- (void)view:(id<EHEngineView>)view willRedirectToURL:(NSString *)url;
+- (void)view:(id<EHEngineView>)view didFinishLoadOfURL:(NSString *)url;
+- (void)view:(id<EHEngineView>)view didFailLoadOfURL:(NSString *)url error:(NSError *)error;
+- (void)view:(id<EHEngineView>)view didChangeTitle:(NSString *)title;
+- (void)view:(id<EHEngineView>)view didChangeFavicons:(NSArray *)urls;               // unsent in stage 1
+- (void)view:(id<EHEngineView>)view pageProcessGone:(NSString *)reason;              // unsent in stage 1
+- (void)view:(id<EHEngineView>)view decideNavigationToURL:(NSString *)url isMainFrame:(BOOL)isMainFrame
+    decision:(void (^)(EHPolicy policy))decision;
+- (void)view:(id<EHEngineView>)view decideResponse:(NSURLResponse *)response canShow:(BOOL)canShow
+    decision:(void (^)(EHPolicy policy))decision;                                    // the engine does the download
+- (id<EHEngineView>)view:(id<EHEngineView>)view openRequested:(EHOpenRequest *)request;   // nil: no child
+- (void)view:(id<EHEngineView>)view filesEntering:(NSArray *)paths;                  // dragged over the page
+- (void)view:(id<EHEngineView>)view runDialog:(NSString *)kind text:(NSString *)text
+    decision:(void (^)(BOOL accepted))decision;                                      // "alert", "confirm"
+// options: "multiple", an NSNumber. nil paths: none chosen.
+- (void)view:(id<EHEngineView>)view chooseFiles:(NSDictionary *)options decision:(void (^)(NSArray *paths))decision;
+- (void)view:(id<EHEngineView>)view decidePermission:(NSString *)permission from:(EHFrameRef *)frame
+    decision:(void (^)(BOOL allow))decision;                                         // unsent in stage 1
+// context: "linkURL", "srcURL" and "selectionText", strings; "isEditable", an NSNumber
+- (NSArray *)view:(id<EHEngineView>)view menuItemsForContext:(NSDictionary *)context defaults:(NSArray *)items;
+- (void)view:(id<EHEngineView>)view console:(NSDictionary *)entry;   // "message", "lineNumber", "sourceURL", as WebKit1 has them
+@optional   // an engine that cannot intercept requests never sends these; the feature is then partial (stage 3)
+- (NSURLRequest *)view:(id<EHEngineView>)view willSendRequest:(NSURLRequest *)request details:(NSDictionary *)details;
+- (void)view:(id<EHEngineView>)view request:(NSString *)stage details:(NSDictionary *)details;
 @end

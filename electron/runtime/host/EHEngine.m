@@ -39,3 +39,37 @@ static BOOL same(NSString *a, NSString *b) { return a == b || [a isEqualToString
 }
 
 @end
+
+@implementation EHOpenRequest
+
++ (EHOpenRequest *)requestWithURL:(NSString *)url frameName:(NSString *)frameName features:(NSDictionary *)features
+    viaLink:(BOOL)viaLink opener:(EHFrameRef *)opener {
+    EHOpenRequest *request = [[[self alloc] init] autorelease];
+    request->_url = [url copy];
+    request->_frameName = [frameName copy];
+    request->_features = [features copy];
+    request->_viaLink = viaLink;
+    request->_opener = [opener retain];
+    return request;
+}
+
+- (void)dealloc {
+    [_url release]; [_frameName release]; [_features release]; [_opener release];
+    [super dealloc];
+}
+
+@end
+
+@implementation EHPreloadScript
+- (void)dealloc { [_source release]; [super dealloc]; }
+@end
+
+@implementation EHViewConfiguration
+
+- (void)dealloc {
+    [_dataStore release]; [_webPreferences release]; [_preloadScripts release]; [_userAgent release];
+    [_openRequest release];
+    [super dealloc];
+}
+
+@end

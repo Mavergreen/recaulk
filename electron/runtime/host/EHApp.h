@@ -1,12 +1,13 @@
 // Application delegate: owns the main process, the window table, and the
 // dispatch table mapping Electron main-process calls onto AppKit.
 #import <Cocoa/Cocoa.h>
+#import "EHEngine.h"
 #import "EHMainProcess.h"
 
 @class EHWindow;
 
-@interface EHApp : NSObject <NSApplicationDelegate, EHMainProcessDelegate, NSURLDownloadDelegate,
-                            NSUserNotificationCenterDelegate>
+@interface EHApp : NSObject <NSApplicationDelegate, EHMainProcessDelegate, EHEngineDelegate,
+                            NSURLDownloadDelegate, NSUserNotificationCenterDelegate>
 // Whoever makes it sets this object as its delegate, and starts it after setting it here.
 @property (retain) id<EHMainProcess> mainProcess;
 @property (copy) NSString *resourcePath;

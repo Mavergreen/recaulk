@@ -1,4 +1,5 @@
 #import "EHApp.h"
+#import "EHWebKit1Engine.h"
 #import "EHWindow.h"
 #import "EHProtocol.h"
 #import <CoreServices/CoreServices.h>
@@ -35,6 +36,7 @@ extern CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID connection,
 static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
 @implementation EHApp {
+    id<EHEngine> _engine;            // makes every window's page
     NSMutableDictionary *_windows;   // windowId -> EHWindow
     NSMutableArray *_pendingURLs;    // URLs that arrived before Node was ready
     NSMutableDictionary *_cookieSnapshot;
@@ -55,6 +57,8 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
 - (id)init {
     if (!(self = [super init])) return nil;
+    _engine = [[EHWebKit1Engine engine] retain];
+    [_engine setDelegate:self];
     _windows = [[NSMutableDictionary alloc] init];
     _pendingURLs = [[NSMutableArray alloc] init];
     _powerBlockers = [[NSMutableDictionary alloc] init];
@@ -73,7 +77,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [_powerBlockers release];
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release];
-    [_windows release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release];
+    [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release];
     [_rendererRuntimeSource release];
     [super dealloc];
 }
@@ -160,8 +164,20 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     return _windows[@(windowId)];
 }
 
+// For what the host still asks of WebKit1 itself, until Task 8 of the stage-1 plan
+- (WebView *)webViewForPayload:(NSDictionary *)payload {
+    return (WebView *)[[[self windowForPayload:payload] page] view];
+}
+
 - (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method
             payload:(NSDictionary *)payload reply:(EHReply)reply {
+    if ([method isEqualToString:@"window.executeJavaScript"]) {
+        id<EHEngineView> page = [[self windowForPayload:payload] page];
+        if (!page) { reply([NSNull null], nil); return; }
+        [page evaluate:payload[@"script"] inFrame:nil world:EHWorldPage
+            completion:^(EHIPCPayload *value, NSError *failure) { reply(value ?: [NSNull null], nil); }];
+        return;
+    }
     NSString *error = nil;
     id result = [self resultForCommand:method payload:payload error:&error];
     reply(result, error);
@@ -169,7 +185,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
 - (void)mainProcess:(id<EHMainProcess>)process deliverMessage:(EHIPCPayload *)message
              toView:(NSInteger)viewId frame:(EHFrameRef *)frame {
-    [[self windowWithId:viewId] dispatchToRenderer:message];
+    [[[self windowWithId:viewId] page] pushMessage:message toFrame:frame];
 }
 
 // A JSON-encodable result or an EHIPCPayload, or nil with *error set.
@@ -220,8 +236,12 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         }
         EHWindow *window = [[EHWindow alloc] initWithId:windowId
                                                 options:payload[@"options"] ?: @{}
-                                            mainProcess:_mainProcess];
-        [window setPreloadSource:[self preloadSourceFor:payload[@"options"]]];
+                                            mainProcess:_mainProcess
+                                                 engine:_engine];
+        EHPreloadScript *preload = [[[EHPreloadScript alloc] init] autorelease];
+        [preload setSource:[self preloadSourceFor:payload[@"options"]]];
+        [preload setWorld:EHWorldPreload];
+        [[window page] setPreloadScripts:@[preload]];
         _windows[@(windowId)] = window;
         [window release];
         return @{@"windowId": @(windowId)};
@@ -234,7 +254,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
             url = [NSString stringWithUTF8String:override];
             NSLog(@"[host] EH_START_URL overriding first window -> %@", url);
         }
-        [[self windowForPayload:payload] loadURL:url];
+        [[[self windowForPayload:payload] page] loadURL:url];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.show"]) {
@@ -298,21 +318,16 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.reload"]) {
-        [[[self windowForPayload:payload] webView] reload:nil];
+        [[[self windowForPayload:payload] page] reloadIgnoringCache:NO];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.reloadIgnoringCache"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
-        if ([webView respondsToSelector:@selector(reloadFromOrigin:)])
-            [webView reloadFromOrigin:nil];
-        else
-            [webView reload:nil];
+        [[[self windowForPayload:payload] page] reloadIgnoringCache:YES];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.setUserAgent"]) {
         NSString *userAgent = payload[@"userAgent"];
-        WebView *webView = [[self windowForPayload:payload] webView];
-        if ([userAgent length]) [webView setCustomUserAgent:userAgent];
+        if ([userAgent length]) [[[self windowForPayload:payload] page] setUserAgent:userAgent];
         if (getenv("EH_DEBUG")) NSLog(@"[host] user agent -> %@", userAgent);
         return [NSNull null];
     }
@@ -511,7 +526,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
     // --- web contents operations ---
     if ([method isEqualToString:@"window.setZoomFactor"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         float factor = [payload[@"factor"] floatValue] ?: 1.0;
         if ([webView respondsToSelector:@selector(setPageSizeMultiplier:)])
             [webView setPageSizeMultiplier:factor];
@@ -520,13 +535,13 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.getZoomFactor"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         if ([webView respondsToSelector:@selector(pageSizeMultiplier)])
             return @([webView pageSizeMultiplier]);
         return @([webView textSizeMultiplier]);
     }
     if ([method isEqualToString:@"window.findInPage"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         BOOL found = [webView searchFor:payload[@"text"] ?: @""
                               direction:![payload[@"backward"] boolValue]
                           caseSensitive:[payload[@"matchCase"] boolValue]
@@ -535,12 +550,12 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     }
     if ([method isEqualToString:@"window.stopFindInPage"]) {
         // Clearing the selection is how a WebKit1 find is dismissed.
-        [[[self windowForPayload:payload] webView]
+        [[self webViewForPayload:payload]
             stringByEvaluatingJavaScriptFromString:@"window.getSelection().removeAllRanges()"];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.editingCommand"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         NSString *command = payload[@"command"];
         NSDictionary *selectors = @{
             @"copy": @"copy:", @"cut": @"cut:", @"paste": @"paste:",
@@ -562,10 +577,10 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.getURL"]) {
-        return @{@"url": [[self windowForPayload:payload] currentURL] ?: @""};
+        return @{@"url": [[[self windowForPayload:payload] page] currentURL] ?: @""};
     }
     if ([method isEqualToString:@"window.navigation"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         NSString *what = payload[@"what"];
         // Stepping through history can restore a page without loading it
         // again, and then no navigation callback arrives. The back/forward
@@ -577,7 +592,10 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         }
         if ([what isEqualToString:@"canGoBack"]) return @([webView canGoBack]);
         if ([what isEqualToString:@"canGoForward"]) return @([webView canGoForward]);
-        if ([what isEqualToString:@"stop"]) { [[webView mainFrame] stopLoading]; return [NSNull null]; }
+        if ([what isEqualToString:@"stop"]) {
+            [[[self windowForPayload:payload] page] stop];
+            return [NSNull null];
+        }
         if ([what isEqualToString:@"clearHistory"]) {
             [webView setMaintainsBackForwardList:NO];
             [webView setMaintainsBackForwardList:YES];
@@ -586,7 +604,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.capturePage"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         NSRect bounds = [webView bounds];
         if (payload[@"width"] && [payload[@"width"] doubleValue] > 0) {
             bounds = NSMakeRect([payload[@"x"] doubleValue], [payload[@"y"] doubleValue],
@@ -600,14 +618,14 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
                  @"width": @(NSWidth(bounds)), @"height": @(NSHeight(bounds))};
     }
     if ([method isEqualToString:@"window.printToPDF"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         NSView *documentView = [[[webView mainFrame] frameView] documentView];
         if (!documentView) return @{@"pdf": @""};
         NSData *pdf = [documentView dataWithPDFInsideRect:[documentView bounds]];
         return @{@"pdf": pdf ? [pdf base64EncodedStringWithOptions:0] : @""};
     }
     if ([method isEqualToString:@"window.print"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         NSView *documentView = [[[webView mainFrame] frameView] documentView];
         if (documentView) {
             NSPrintOperation *operation = [NSPrintOperation printOperationWithView:documentView];
@@ -624,9 +642,6 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     if ([method isEqualToString:@"window.setTitle"]) {
         [[[self windowForPayload:payload] window] setTitle:payload[@"title"] ?: @""];
         return [NSNull null];
-    }
-    if ([method isEqualToString:@"window.executeJavaScript"]) {
-        return [[self windowForPayload:payload] evaluateJavaScript:payload[@"script"]] ?: [NSNull null];
     }
     if ([method isEqualToString:@"window.openDevTools"]) {
         return [NSNull null];   // Web Inspector is opened by the user via the context menu
@@ -795,12 +810,12 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.setSpellChecking"]) {
-        [[[self windowForPayload:payload] webView]
+        [[self webViewForPayload:payload]
             setContinuousSpellCheckingEnabled:[payload[@"enabled"] boolValue]];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.goToIndex"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         WebBackForwardList *list = [webView backForwardList];
         NSInteger index = [payload[@"index"] integerValue];
         // The app counts entries from the start of the list; the back/forward
@@ -811,13 +826,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return @{@"url": [[list currentItem] URLString] ?: @""};
     }
     if ([method isEqualToString:@"window.reloadRenderer"]) {
-        // There is no separate renderer process to end, so the page is torn
-        // down and loaded again, which is what the app is asking to happen.
-        EHWindow *window = [self windowForPayload:payload];
-        NSString *url = [[[[window webView] mainFrame] dataSource] request] ?
-            [[[[[window webView] mainFrame] dataSource] request] URL].absoluteString : nil;
-        [[window webView] stopLoading:nil];
-        if ([url length]) [window loadURL:url];
+        [[[self windowForPayload:payload] page] reloadInFreshPage];
         return [NSNull null];
     }
     if ([method isEqualToString:@"menu.popup"]) {
@@ -928,7 +937,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     // --- views hosted inside a window ---
     if ([method isEqualToString:@"view.setBounds"]) {
         EHWindow *view = [self windowForPayload:payload];
-        NSView *webView = [view webView];
+        NSView *webView = [[view page] view];
         NSView *parent = [webView superview];
         if (!parent) return [NSNull null];
         // Bounds arrive in the top-left origin the app side works in.
@@ -940,7 +949,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"view.getBounds"]) {
-        NSView *webView = [[self windowForPayload:payload] webView];
+        NSView *webView = [[[self windowForPayload:payload] page] view];
         NSView *parent = [webView superview];
         NSRect frame = [webView frame];
         return @{@"x": @(frame.origin.x),
@@ -948,7 +957,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
                  @"width": @(frame.size.width), @"height": @(frame.size.height)};
     }
     if ([method isEqualToString:@"view.setAutoResize"]) {
-        NSView *webView = [[self windowForPayload:payload] webView];
+        NSView *webView = [[[self windowForPayload:payload] page] view];
         NSUInteger mask = NSViewNotSizable;
         if ([payload[@"width"] boolValue]) mask |= NSViewWidthSizable;
         if ([payload[@"height"] boolValue]) mask |= NSViewHeightSizable;
@@ -958,13 +967,13 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"view.removeFromWindow"]) {
-        [[[self windowForPayload:payload] webView] removeFromSuperview];
+        [[[[self windowForPayload:payload] page] view] removeFromSuperview];
         return [NSNull null];
     }
     if ([method isEqualToString:@"view.addToWindow"]) {
         EHWindow *view = [self windowWithId:[payload[@"viewId"] integerValue]];
         EHWindow *host = [self windowForPayload:payload];
-        if (view && host) [[[host window] contentView] addSubview:[view webView]];
+        if (view && host) [[[host window] contentView] addSubview:[[view page] view]];
         return [NSNull null];
     }
 
@@ -2205,6 +2214,12 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     }
 }
 
+#pragma mark - What the engine reports
+
+// Neither is sent until Task 8 of the stage-1 plan, when the engine takes over schemes and downloads.
+- (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request { }
+- (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download inView:(id<EHEngineView>)view { }
+
 #pragma mark - Downloads
 
 - (void)beginDownloadWithRequest:(NSURLRequest *)request {
@@ -2641,15 +2656,11 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 }
 
 - (void)reloadKeyWindow:(id)sender {
-    [[[self keyEHWindow] webView] reload:sender];
+    [[[self keyEHWindow] page] reloadIgnoringCache:NO];
 }
 
 - (void)reloadKeyWindowIgnoringCache:(id)sender {
-    WebView *webView = [[self keyEHWindow] webView];
-    if ([webView respondsToSelector:@selector(reloadFromOrigin:)])
-        [webView performSelector:@selector(reloadFromOrigin:) withObject:sender];
-    else
-        [webView reload:sender];
+    [[[self keyEHWindow] page] reloadIgnoringCache:YES];
 }
 
 - (void)menuItemSelected:(NSMenuItem *)sender {
