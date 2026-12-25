@@ -245,7 +245,7 @@ class Findings(unittest.TestCase):
 class Classes(unittest.TestCase):
     def test_records(self):
         d = c.load("classes.json")
-        self.assertEqual([x["id"] for x in d["classes"]], ["A1-sandboxed", "A2-no-preload"])
+        self.assertEqual([x["id"] for x in d["classes"]], ["A1-sandboxed", "A2-no-preload", "A3-webview-embedder"])
         self.assertEqual(d["always_refused"], [])
         for x in d["classes"]:
             c.parse_class_id(x["id"])

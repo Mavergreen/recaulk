@@ -29,21 +29,18 @@ PASEO_HOOK = {"nodeIntegration": False, "nodeIntegrationInSubFrames": True, "nod
 
 
 def fixture_classes(classes):
-    """spec: grammar.md "Classes" -- test-only classes for a webview's embedder and guest. C = 0 has neither; these show
-    that the format can hold them without a new I."""
-    a1 = classes["classes"][0]
+    """spec: grammar.md "Open" -- C = 0's classes with a test-only A4, and with a persist: store and Paseo's scheme in A3
+    and A4. None of that is decided; it shows that the format can hold them without a new I."""
     out = copy.deepcopy(classes)
-    embedder, frames = copy.deepcopy(a1), copy.deepcopy(a1)
+    embedder, frames = out["classes"][2], copy.deepcopy(out["classes"][0])
     for x in (embedder, frames):
         x["partition"] = {"kind": "any"}
         x["app"]["scheme_privileges"] = {"kind": "subset", "values": [PASEO_SCHEME]}
         x["fixtures"] = {"negative": ["recaulk:t#n"], "positive": ["recaulk:t#p"]}
-    embedder.update(id="A8-test-embedder", creations=["browser-window"])
-    embedder["preferences"]["webviewTag"] = {"kind": "equals", "value": True}
     frames.update(id="A9-test-frames", creations=["browser-window", "webview"])
     frames["preferences"]["nodeIntegrationInSubFrames"] = {"kind": "equals", "value": True}
     frames["preload"]["frames"] = "all"
-    out["classes"] += [embedder, frames]
+    out["classes"].append(frames)
     return out
 
 
@@ -59,7 +56,7 @@ class Base(unittest.TestCase):
         self.fixture = fixture_classes(self.enforced)
 
     def any_session_preloads(self, *ids):
-        """spec: not approved for C = 0, whose classes take none; the format must be right for a later C that does"""
+        """spec: C = 0's A2 takes none; these show what the table and the matcher do if a class does"""
         k = copy.deepcopy(self.enforced)
         for x in k["classes"]:
             if x["id"] in ids:
@@ -488,15 +485,58 @@ class Guests(Base):
 
 
 class WebviewClasses(Base):
-    """spec: electron-webview-design-draft.md section 4 -- not approved, so its classes are only here"""
+    """spec: grammar.md "Family A" -- A3, and what is still open, in test-only classes"""
     MAIN = dict(PRELOAD, additionalArguments=["--a"], contextIsolation=True, nodeIntegration=False, webviewTag=True)
 
     def test_the_format_holds_them(self):
         c.validate_classes(self.fixture, self.constraints, self.prefs)
 
+    def test_paseos_window_is_a3(self):
+        # spec: getpaseo/paseo v0.22.4 dist/main.js -- webviewTag, a preload, a hook, and electron-log's session preload
+        on = dict(session_preloads=True, will_attach_webview=True)
+        self.assertEqual(self.judge(PASEO, self.MAIN, **on), ("supported", "A3-webview-embedder"))
+        for only in ("A1-sandboxed", "A2-no-preload"):
+            k = copy.deepcopy(self.enforced)
+            k["classes"] = [x for x in k["classes"] if x["id"] == only]
+            self.assertEqual(self.judge(PASEO, self.MAIN, k, **on)[0], "unsupported", only)
+        for kind in ("browser-view", "web-contents-view"):
+            self.assertEqual(self.judge(PASEO, self.MAIN, kind=kind, **on), ("supported", "A3-webview-embedder"))
+        for kind in ("window-open", "webview", "utility-process"):
+            self.assertEqual(self.judge(PASEO, self.MAIN, kind=kind, **on)[0], "unsupported", kind)
+        # its scheme's privileges join the list once the runtime enforces them
+        self.assertEqual(self.judge(PASEO, self.MAIN, scheme_privileges=[PASEO_SCHEME], **on),
+                         ("unsupported", ["scheme_privileges"]))
+        # an embedder with no preload at all is in no class
+        self.assertEqual(self.judge(PASEO, {"webviewTag": True})[0], "unsupported")
+        self.assertEqual(self.judge(PASEO, dict(self.MAIN, sandbox=False), **on)[0], "unsupported")
+
+    def test_a_popup_cannot_hold_a_webview(self):
+        # spec: electron parse-features-string.ts allowedWebPreferences -- a page may ask for webviewTag, and its opener's
+        #       true does not stop it. A3 leaves window-open out, so no class takes the popup
+        app = dict(RECORDS, session_preloads=True)
+        for asks, want in (({}, ("supported", "A1-sandboxed")), ({"webviewTag": True}, None), ({"zoomFactor": 2}, (
+                "supported", "A1-sandboxed"))):
+            p = d.child(self.table, PASEO, self.MAIN, asks, {}, app=app)
+            got = self.judge(PASEO, p, kind="window-open", session_preloads=True)
+            self.assertEqual(got if want else got[0], want or "unsupported", asks)
+        # one that has a preload of its own, from the app's handler, does not get past it either
+        p = d.child(self.table, PASEO, self.MAIN, {"webviewTag": True}, {"setWindowOpenHandler": PRELOAD}, app=app)
+        self.assertEqual(self.judge(PASEO, p, kind="window-open")[0], "unsupported")
+
+    def test_c0_enforces_none_of_them(self):
+        # spec: grammar.md "A class record" -- no fixtures, so nothing converts, whatever it matches
+        for p, on in ((PRELOAD, {}), ({}, {}), ({}, dict(session_preloads=True)), (self.MAIN, {}),
+                      (self.MAIN, dict(session_preloads=True))):
+            self.assertEqual(self.judge(PASEO, p, self.classes, **on), ("unsupported", ["fixtures"]))
+        for side in ("negative", "positive"):
+            k = copy.deepcopy(self.classes)
+            for x in k["classes"]:
+                x["fixtures"][side] = ["recaulk:t#x"]
+            self.assertEqual(self.judge(PASEO, self.MAIN, k)[0], "unsupported", side)
+
     def test_paseos_window(self):
         k = dict(classes=self.fixture, scheme_privileges=[PASEO_SCHEME], will_attach_webview=True)
-        self.assertEqual(self.judge(PASEO, self.MAIN, **k), ("supported", "A8-test-embedder"))
+        self.assertEqual(self.judge(PASEO, self.MAIN, **k), ("supported", "A3-webview-embedder"))
         self.assertEqual(self.judge(PASEO, self.MAIN, kind="webview", **k), ("unsupported", ["kind"]))
         self.assertEqual(self.judge(PASEO, self.MAIN, scheme_privileges=[PASEO_SCHEME])[0], "unsupported")
 
@@ -551,9 +591,27 @@ class Matching(Base):
         self.assertEqual(self.judge(PASEO, PRELOAD, k, session_preloads=d.UNRESOLVED), ("supported", "A1-sandboxed"))
         self.assertEqual(self.judge(PASEO, {}, k, session_preloads=d.UNRESOLVED)[0], "unresolved")
         self.assertIn("preload", self.judge(PASEO, {}, k, session_preloads=d.UNRESOLVED)[1])
-        # C = 0's classes still refuse any session preload
+
+    def test_a1_takes_session_preloads_and_a2_does_not(self):
+        # spec: grammar.md "Family A" -- the maintainer's decision, 2026-12-25
+        by = {x["id"]: x["app"]["session_preloads"]["kind"] for x in self.classes["classes"]}
+        self.assertEqual(by, {"A1-sandboxed": "any", "A2-no-preload": "none", "A3-webview-embedder": "any"})
         for p in ({}, PRELOAD):
-            self.assertEqual(self.judge(PASEO, p, **on), ("unsupported", ["session_preloads"]))
+            self.assertEqual(self.judge(PASEO, p, session_preloads=True), ("supported", "A1-sandboxed"))
+        self.assertEqual(self.judge(PASEO, {}), ("supported", "A2-no-preload"))
+        k = copy.deepcopy(self.enforced)
+        k["classes"] = [x for x in k["classes"] if x["id"] == "A2-no-preload"]
+        self.assertEqual(self.judge(PASEO, {}, k, session_preloads=True)[0], "unsupported")
+
+    def test_a_session_preload_in_16_to_19_needs_an_explicit_sandbox(self):
+        # spec: defaults-table.md "Effective values" (S2) -- with C = 0's own classes
+        for p in ({}, PRELOAD, {"webviewTag": True}):
+            self.assertEqual(self.judge(V19, p, session_preloads=True), ("unsupported", ["sandbox"]), p)
+        self.assertEqual(self.judge(V19, {}, session_preloads=d.UNRESOLVED)[0], "unresolved")
+        self.assertEqual(self.judge(V19, {"sandbox": True}, session_preloads=True), ("supported", "A1-sandboxed"))
+        self.assertEqual(self.judge(V19, {"sandbox": True, "webviewTag": True}, session_preloads=True),
+                         ("supported", "A3-webview-embedder"))
+        self.assertEqual(self.judge(V19, {}, session_preloads=True, enable_sandbox=True), ("supported", "A1-sandboxed"))
 
     def test_the_creations_kind_must_be_the_classes(self):
         # spec: grammar.md "A class record" (N3)
@@ -577,7 +635,7 @@ class Matching(Base):
         self.assertIn("remote_package", self.judge(PASEO, PRELOAD, remote_package=True)[1])
 
     def test_unsupported(self):
-        for p in ({"sandbox": False}, {"nodeIntegration": True}, {"contextIsolation": False}, {"webviewTag": True},
+        for p in ({"sandbox": False}, {"nodeIntegration": True}, {"contextIsolation": False},
                   {"webSecurity": False}, {"partition": "persist:x"}, {"experimentalFeatures": True},
                   {"enableBlinkFeatures": "X"}, {"plugins": True}, {"javascript": False}, {"images": False},
                   {"webgl": False}):
@@ -596,9 +654,10 @@ class Matching(Base):
         self.assertEqual(self.judge(PASEO, {}, k, kind="webview", unknown_keys=True, **app), ("refused", ["webview"]))
         # its embedder still needs a class, and so does every other kind
         main = dict(PRELOAD, webviewTag=True)
-        self.assertEqual(self.judge(PASEO, main, k, **app), ("supported", "A8-test-embedder"))
+        self.assertEqual(self.judge(PASEO, main, k, **app), ("supported", "A3-webview-embedder"))
         self.assertEqual(self.judge(PASEO, main, k, **dict(app, switches=["x"]))[0], "unsupported")
-        self.assertEqual(self.judge(PASEO, main, dict(self.enforced, always_refused=["webview"]), **app)[0], "unsupported")
+        self.assertEqual(self.judge(PASEO, main, dict(self.enforced, always_refused=["webview"]), **app),
+                         ("supported", "A3-webview-embedder"))
         self.assertEqual(self.judge(PASEO, {}, k, kind="utility-process"), ("unsupported", ["kind"]))
         # once a later C lifts the mark, the same record needs a class again
         self.assertEqual(self.judge(PASEO, {"sandbox": d.UNRESOLVED}, self.refusing(), kind="webview")[0], "unsupported")
@@ -775,11 +834,14 @@ class Matching(Base):
                          ("unresolved", ["commandLineSwitches"]))
 
     def test_app_rules(self):
-        for app in ({"session_preloads": True}, {"switches": ["disable-web-security"]},
+        for app in ({"remote_package": True}, {"switches": ["disable-web-security"]},
                     {"scheme_privileges": ["bypassCSP"]}, {"switches": ["a", d.UNRESOLVED]}):
             self.assertEqual(self.judge(PASEO, PRELOAD, **app)[0], "unsupported", app)
-        for app in ({"session_preloads": d.UNRESOLVED}, {"switches": d.UNRESOLVED}, {"switches": [d.UNRESOLVED]}):
+        for app in ({"remote_package": d.UNRESOLVED}, {"switches": d.UNRESOLVED}, {"switches": [d.UNRESOLVED]}):
             self.assertEqual(self.judge(PASEO, PRELOAD, **app)[0], "unresolved", app)
+        # with a preload of its own, whether the session has one too does not matter
+        self.assertEqual(self.judge(PASEO, PRELOAD, session_preloads=d.UNRESOLVED), ("supported", "A1-sandboxed"))
+        self.assertEqual(self.judge(PASEO, {}, session_preloads=d.UNRESOLVED)[0], "unresolved")
         self.assertEqual(self.judge(PASEO, PRELOAD, enable_sandbox=True, fuses=["RunAsNode"])[0], "supported")
 
     def test_a_missing_or_misshapen_record_refuses(self):
@@ -816,7 +878,7 @@ class Matching(Base):
         # spec: grammar.md "Matching" -- a set that falls in two classes falls in none
         self.assertEqual(self.judge(PASEO, {"preload": d.one_of("/p.js", d.ABSENT)}), ("unsupported", ["preload"]))
         self.assertEqual(self.judge(PASEO, dict(PRELOAD, session=d.UNRESOLVED))[0], "unresolved")
-        self.assertEqual(self.judge(PASEO, dict(PRELOAD, session=d.UNRESOLVED, webviewTag=True))[0], "unsupported")
+        self.assertEqual(self.judge(PASEO, dict(PRELOAD, session=d.UNRESOLVED, plugins=True))[0], "unsupported")
         self.assertEqual(self.judge(PASEO, PRELOAD, unknown_keys=True)[0], "unresolved")
         self.assertEqual(self.judge(PASEO, dict(PRELOAD, spellcheck=d.UNRESOLVED))[0], "supported")
 

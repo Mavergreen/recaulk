@@ -222,8 +222,16 @@ From the runtime design's table ("Isolation"), which is the authority for what e
 
 | Class | Effective preferences | Worlds | Preload |
 |---|---|---|---|
-| `A1-sandboxed` | `contextIsolation`, `sandbox`, `webSecurity` true; `nodeIntegration`, `nodeIntegrationInSubFrames`, `nodeIntegrationInWorker`, `allowRunningInsecureContent`, `webviewTag` false; `remote` unavailable | the page's, and one isolated one for the preload | main frame only: Electron's sandboxed preload surface for the original version, derived from its source at that version, with no Node |
+| `A1-sandboxed` | `contextIsolation`, `sandbox`, `webSecurity` true; `nodeIntegration`, `nodeIntegrationInSubFrames`, `nodeIntegrationInWorker`, `allowRunningInsecureContent`, `webviewTag` false; `remote` unavailable | the page's, and one isolated one for its preloads | main frame only: Electron's sandboxed preload surface for the original version, derived from its source at that version, with no Node. It may be the creation's, the session's, or both |
 | `A2-no-preload` | as A1 | the page's | none, from the creation or from the session |
+| `A3-webview-embedder` | as A1, but `webviewTag` true | as A1 | as A1 |
+
+The maintainer accepted A3, and session preloads in A1 and A3, on 2026-12-25.
+
+- **Session preloads.** The runtime runs each frame preload that the app registers for a session in the same isolated world as the creation's own, before it, in the order they were registered, and with the same surface. They run in the main frame only. For Electron 16 to 19 the defaults table takes the sandbox off a page with one, as Electron does, so such a page matches only if the app sets `sandbox` or calls `app.enableSandbox()`.
+- **A3 is a window that may hold a `<webview>`.** It does not cover `window-open`. A page can ask for `webviewTag=yes` when its opener has it, and with a session preload such a popup would otherwise match A3. It matches no class, and is refused.
+- **A3 says nothing about the guest**, which is a creation of its own. No `C = 0` class lists `webview` and no kind is always refused, so a site that creates one blocks conversion.
+- **Neither is enforced yet.** They have no fixtures, so nothing converts against them. Those that come must cover session preloads, and for A3 also a window with `webviewTag` true whose popup asks for it and is refused.
 
 Configurations a class does not name are refused, including `contextIsolation` false or `sandbox` false with no preload. They may grant nothing extra, but proving it is family-B work.
 
@@ -244,14 +252,14 @@ Configurations a class does not name are refused, including `contextIsolation` f
 
 `all`, `node` and `page+preload` are used by no `C = 0` class. They are there so that family B needs no `I` bump to say what it is.
 
-**Kinds of creation (N3).** `browser-view`, `browser-window`, `utility-process`, `web-contents-view`, `webview` (a `<webview>`'s guest) and `window-open` (a window a page opened, by script or by a link). A creation's record has its kind, and matches only a class that lists it. A1 and A2 list the four that are neither a guest nor a process. No page of theirs can have a guest, because `webviewTag` is false.
+**Kinds of creation (N3).** `browser-view`, `browser-window`, `utility-process`, `web-contents-view`, `webview` (a `<webview>`'s guest) and `window-open` (a window a page opened, by script or by a link). A creation's record has its kind, and matches only a class that lists it. A1 and A2 list the four that are neither a guest nor a process, and no page of theirs can have a guest, because `webviewTag` is false. A3 lists the same without `window-open`.
 
 **No configuration can fall in two classes (N11).** The validator requires it: two classes must share no kind of creation, or differ in whether there is a preload, or have a constraint each that no value can meet both of.
 
 ### Kinds that are always refused
 
 This is Part C of Drydock's amendment 5 (revision 8, approved 2026-12-25).
-**Undecided:** which kinds go in the list. That is the maintainer's to say, and it is empty until then.
+The maintainer decided on 2026-12-25 to leave the list empty for now.
 
 `classes.json`'s `always_refused` is a sorted list of kinds of creation. The runtime refuses every creation of such a kind, before any hook, process or load. The app sees a failure, and the runtime writes an observation. It is empty in `C = 0`.
 
@@ -317,7 +325,7 @@ A configuration has every one of these, and all three handler records. One that 
 | `fuses` | strings | the original's fuses | `any`: the runtime honours them as recorded |
 | `remote_package` | boolean | the app requires `@electron/remote` | `none` |
 | `scheme_privileges` | strings | for each scheme given to `registerSchemesAsPrivileged`, or to one of the calls that 4.x had instead, its whole list of privileges | `subset` of nothing: the runtime enforces none yet |
-| `session_preloads` | boolean | a preload for frames is given to any session, by `session.setPreloads` or `registerPreloadScript`. One registered with `type: 'service-worker'` does not count; one whose `type` cannot be read is unresolved | `none` |
+| `session_preloads` | boolean | a preload for frames is given to any session, by `session.setPreloads` or `registerPreloadScript`. One registered with `type: 'service-worker'` does not count; one whose `type` cannot be read is unresolved | `any` in A1 and A3, `none` in A2 |
 | `switches` | strings | each switch given to `app.commandLine.appendSwitch`, or to `appendArgument` as a switch, as `name=value`. With no value or an empty one it is `name=`, and with a value that cannot be read it is `name` | `subset` of nothing: a switch is refused until it is listed |
 | `web_contents_created` | boolean | the app has a `web-contents-created` hook | `any`: the hook runs first, and the result is matched |
 | `will_attach_webview` | boolean | the app has a `will-attach-webview` hook | `any`, likewise |
@@ -387,7 +395,7 @@ Matching is over **effective** values (F6): what Electron itself would have arri
 
 A configuration falls in a class when its effective values meet every constraint of the class, its `app` section included; it has a preload or not, as the class says; every `isolation` preference has the value it would have had unset, and its kind is one the class covers. A `constrained` preference that the app's version does not have is met.
 
-**A page has a preload** if its effective `preload` is set, or if `session_preloads` is true (S3). If neither is certain and one is unresolved, so is this. The record is for the whole app, so a page whose own session has no preload counts as having one. `C = 0` still refuses every session preload, through the record.
+**A page has a preload** if its effective `preload` is set, or if `session_preloads` is true (S3). If neither is certain and one is unresolved, so is this. The record is for the whole app, so a page whose own session has no preload counts as having one. So in an app with a session preload no page is in A2.
 
 **Sets and unknowns (F8).** A value may be a bounded set, such as a ternary between two literals, or unresolved. A set stands for one configuration for each member, and with several sets, for each combination. A record is **`refused`** if its kind is always refused, whatever else it has. That word is the matcher's; the receipt's finding is the one for the kind's `unavailable` entry. Otherwise it is:
 
@@ -487,7 +495,7 @@ Each app's default partition is a store of its own, from the public `+[WKWebsite
 
 - Which of Electron's own modules work in a `worker`, if a family-B class ever accepts `nodeIntegrationInWorker`.
 - Which switches and scheme privileges the runtime can honour. Each one measured joins its `subset` in a later `C`.
-- `persist` partitions, once two identifiers in one bundle are measured.
+- **Not decided:** `persist` partitions, once two identifiers in one bundle are measured.
 - A class for `utilityProcess`.
-- **For the maintainer to decide:** a class A3 for a `<webview>`'s embedder, whether A1 and A3 accept session preloads, and which kinds are always refused. `C = 0` has none of them.
-- Classes for a `<webview>`'s embedder and its guest. The format holds them already: `test_defaults.py` has test-only ones, and `C = 0` has none.
+- **Not decided:** a class A4 for a guest whose preload runs in every frame, and which classes list the kind `webview`. The format holds them already: `test_defaults.py` has test-only ones, and `C = 0` has none.
+- **Not decided:** `partition` `any`, which Drydock will propose as its amendment 6.
