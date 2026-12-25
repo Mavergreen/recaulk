@@ -353,7 +353,8 @@ static void cases(void) {
     CHECK(holds("d1/x", "x") == 1 && holds("d2/y", "x") == 1 && links("d1/x") == 2);
 
     /* platform: /dev is devfs, another volume than the test's directory; xnu-2422's link(2) checks the
-       volume before the directory's permission, so it refuses with EXDEV, as rename(2) does */
+       volume before the directory's permission, so it refuses with EXDEV. Its rename(2) checks the
+       permission first and gives EACCES (run 51810172714), so link(2) alone is the control */
     reset();
     snprintf(probe, sizeof probe, "/dev/recaulk-renamex-%ld", (long)getpid());
     errno = 0;
@@ -362,8 +363,6 @@ static void cases(void) {
         failures++;
         unlink(probe);
     }
-    errno = 0;
-    CHECK(rename("d1/x", probe) == -1 && errno == EXDEV);
     REFUSES("d1/x", probe, EXDEV);
     CHECK(absent(probe));
 }
