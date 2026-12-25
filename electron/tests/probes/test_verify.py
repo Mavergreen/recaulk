@@ -225,6 +225,11 @@ def storage(**changes):
     return report("storage", checks)
 
 
+def alternatives():
+    return [report(mode, {ALT[mode][0]: {"value": alt_value(mode), "control": True}})
+            for mode in ("storage-named", "storage-identified")]
+
+
 def storage_changed(name, **fields):
     return (dict(STORAGE[name][0], **fields), STORAGE[name][1])
 
@@ -252,6 +257,27 @@ def sandbox(**changes):
 
 def sandbox_changed(name, **fields):
     return (dict(SANDBOX[name][0], **fields), SANDBOX[name][1])
+
+
+# what modes "storage-named" and "storage-identified" report when each app's own store keeps to itself
+NAMED_DIR = "/tmp/run/state/named/dev.mavergreen.recaulk.probe.a"
+UUID = "5C0E7A10-7E0B-4E1A-9D3C-00000000000A"
+ALT = {"storage-named": ("named_store_per_app", NAMED_DIR, NAMED_DIR + "/"),
+       "storage-identified": ("identified_store_per_app", UUID,
+                              "~/Library/WebKit/dev.mavergreen.recaulk.probe.a/WebsiteDataStore/%s/" % UUID.lower())}
+SHARED_JAR = "~/Library/Cookies/Cookies.binarycookies"
+
+
+def alt_value(mode, **changes):
+    _, own, directory = ALT[mode]
+    value = {"available": True, "bundle_a": "dev.mavergreen.recaulk.probe.a",
+             "bundle_b": "dev.mavergreen.recaulk.probe.b", "cookie": "absent", "local_storage": "absent",
+             "indexed_db": "absent", "cookie_jar": "own", "own": own, "spi": ["-[WKWebView _close]"],
+             "paths": {"a_holding_before": [directory + "Cookies/Cookies.binarycookies",
+                                            directory + "LocalStorage/localstorage.sqlite3",
+                                            directory + "IndexedDB/y/IndexedDB.sqlite3"]}}
+    value.update(changes)
+    return value
 
 
 class VerifyTest(unittest.TestCase):
@@ -317,14 +343,15 @@ class VerifyTest(unittest.TestCase):
                             "selftest: FAIL alive: value false", "FAIL")
 
     def test_all_pass(self):
-        code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox()], toy=False)
+        code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox()] + alternatives(), toy=False)
         self.assertEqual([l for l in out if not l.startswith("  ")], ["selftest: PASS", "session: PASS", "bridge-world: PASS", "context-bridge: PASS",
-                               "sync-path: PASS (scheme: PASS; prompt: PASS)", "storage: PASS", "sandbox: PASS", "lane: PASS", "server: PASS",
+                               "sync-path: PASS (scheme: PASS; prompt: PASS)", "storage: PASS", "storage-named: PASS",
+                               "storage-identified: PASS", "sandbox: PASS", "lane: PASS", "server: PASS",
                                "baseline: PASS (stable=241, known-failing=0, flaky=0)", "stage0: PASS"])
         self.assertEqual(code, 0)
 
     def baseline_verdict(self, runs):
-        _, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox()] + runs, toy=False)
+        _, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox()] + alternatives() + runs, toy=False)
         return [l for l in out if l.startswith("baseline: ")][0], out
 
     def test_baseline_classifies_stable_known_flaky(self):
@@ -372,7 +399,7 @@ class VerifyTest(unittest.TestCase):
         self.assertIn("baseline: INCOMPLETE session failed", out)
 
     def test_session_pass(self):
-        code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox(),
+        code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox()] + alternatives() + [
                                  report("later", {"ok": {"value": True}})],
                                 rules=LATER_RULES)
         self.assertIn("session: PASS", out)
@@ -714,6 +741,69 @@ class VerifyTest(unittest.TestCase):
         seen = storage_changed("default_store_per_app", paths={}, cookie="present")
         self.assertTrue(self.storage_verdict(default_store_per_app=seen).startswith(
             "storage: FAIL default_store_per_app"))
+
+    def alt_verdict(self, mode, value, control=True):
+        check = {"value": value} if control is None else {"value": value, "control": control}
+        _, out = self.verify([ALIVE, session(), report(mode, {ALT[mode][0]: check})], toy=False)
+        return [l for l in out if l.startswith(mode + ": ")][0]
+
+    def test_alt_store_apart_passes_wherever_its_cookie_was_kept(self):
+        for mode in ALT:
+            self.assertEqual(self.alt_verdict(mode, alt_value(mode)), mode + ": PASS")
+            # the jar is recorded; B not seeing the cookie is what is judged
+            holding = [SHARED_JAR] + alt_value(mode)["paths"]["a_holding_before"][1:]
+            value = alt_value(mode, cookie_jar="shared", paths={"a_holding_before": holding})
+            self.assertEqual(self.alt_verdict(mode, value), mode + ": PASS")
+
+    def test_alt_store_fails_on_each_kind_b_sees(self):
+        for mode in ALT:
+            for item in ("cookie", "local_storage", "indexed_db"):
+                for seen in ("present", "error: no answer"):
+                    value = alt_value(mode, **{item: seen})
+                    self.assertEqual(self.alt_verdict(mode, value),
+                                     "%s: FAIL %s: value %s" % (mode, ALT[mode][0], json.dumps(value)))
+            for changes in ({"bundle_b": "dev.mavergreen.recaulk.probe.a"}, {"cookie_jar": "somewhere"}, {"spi": None}):
+                self.assertTrue(self.alt_verdict(mode, alt_value(mode, **changes)).startswith(mode + ": FAIL"))
+
+    def test_alt_store_leak_fails_whatever_else_is_missing(self):
+        for mode in ALT:
+            value = alt_value(mode, cookie="present", cookie_jar="none", paths={})
+            for control in (True, False):
+                self.assertEqual(self.alt_verdict(mode, value, control),
+                                 "%s: FAIL %s: value %s" % (mode, ALT[mode][0], json.dumps(value)))
+
+    def test_alt_store_absent_needs_as_data_on_disk_before_b(self):
+        for mode in ALT:
+            check = ALT[mode][0]
+            incomplete = "%s: INCOMPLETE %s: bundle A's data was not on disk before B ran" % (mode, check)
+            holding = alt_value(mode)["paths"]["a_holding_before"]
+            for value in (alt_value(mode, cookie_jar="none"),
+                          alt_value(mode, paths={}),
+                          alt_value(mode, paths={"a_holding_before": holding[1:]}),
+                          alt_value(mode, paths={"a_holding_before": holding[:2]}),
+                          alt_value(mode, paths={"a_holding_before": [holding[0], holding[2]]}),
+                          # storage that is not the store's own says nothing about it
+                          alt_value(mode, own="/elsewhere")):
+                self.assertEqual(self.alt_verdict(mode, value), incomplete, value)
+
+    def test_alt_store_needs_its_control_and_its_check(self):
+        for mode in ALT:
+            check = ALT[mode][0]
+            self.assertEqual(self.alt_verdict(mode, alt_value(mode), False),
+                             "%s: INCOMPLETE %s: positive control did not hold" % (mode, check))
+            self.assertEqual(self.alt_verdict(mode, alt_value(mode), None),
+                             "%s: INCOMPLETE %s: no positive control" % (mode, check))
+            _, out = self.verify([ALIVE, session(), report(mode, {})], toy=False)
+            self.assertIn("%s: INCOMPLETE %s: missing" % (mode, check), out)
+
+    def test_identified_store_absent_from_webkit_is_unavailable(self):
+        value = {"available": False, "spi": []}
+        self.assertEqual(self.alt_verdict("storage-identified", value, None),
+                         "storage-identified: PASS (identified_store_per_app: unavailable, value %s)" % json.dumps(value))
+        # the named store has no such excuse, nor has a report that says more than that
+        self.assertTrue(self.alt_verdict("storage-named", value, None).startswith("storage-named: INCOMPLETE"))
+        more = dict(value, cookie="present")
+        self.assertTrue(self.alt_verdict("storage-identified", more, True).startswith("storage-identified: FAIL"))
 
     def test_storage_negatives_need_their_controls(self):
         for name in ("memory_partitions_isolated", "default_store_per_app", "popup_configuration"):

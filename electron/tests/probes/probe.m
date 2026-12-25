@@ -1,5 +1,5 @@
 // spec: run-probes.sh -- wkprobe --mode NAME --origin-a URL --origin-b URL --out FILE runs one mode in its own
-//       process (mode storage, one leg of it: --leg and --state too) and writes its report to FILE; exit 0 whenever it wrote one, 2 on a usage error or a mode the
+//       process (a storage mode, one leg of it: --leg and --state too) and writes its report to FILE; exit 0 whenever it wrote one, 2 on a usage error or a mode the
 //       table below does not list. A mode still running after 40 s is reported incomplete.
 #import <Cocoa/Cocoa.h>
 #import <dlfcn.h>
@@ -1023,8 +1023,8 @@ static void syncPath(NSURL *originA, NSURL *originB) {
     [probe start];
 }
 
-// Which leg of mode storage this process is, and the directory its three legs share.
-static NSString *storageLeg, *storageState;
+// Which of the storage modes this process runs, which leg of it, and the directory its legs share.
+static NSString *storageMode, *storageLeg, *storageState;
 
 // The SPI selectors mode storage sent, as "-[Class selector]", for the probe line and the SPI inventory.
 static NSMutableSet *spiUsed;
@@ -1057,16 +1057,28 @@ static id evaluated(id view, NSString *script) {
     return [result autorelease];
 }
 
-// pages/storage/index.html's probeRun(OP, NONCE) in VIEW: what it then found, or nil when it did not finish.
-static NSDictionary *ran(id view, NSString *op, NSString *nonce) {
+// pages/storage/index.html's probeRun(OP, NONCE, NAME) in VIEW: what it then found, or nil when it did not finish.
+static NSDictionary *ranAs(id view, NSString *op, NSString *nonce, NSString *name) {
     if (!view) return nil;
-    evaluated(view, [NSString stringWithFormat:@"probeRun('%@', '%@'); true", op, nonce]);
+    evaluated(view, [NSString stringWithFormat:@"probeRun('%@', '%@', '%@'); true", op, nonce, name]);
     __block id found = nil;
     spinUntil(5, ^BOOL {
         found = evaluated(view, @"window.probeDone || null");
         return [found isKindOfClass:[NSDictionary class]];
     });
     return [found isKindOfClass:[NSDictionary class]] ? found : nil;
+}
+
+static NSDictionary *ran(id view, NSString *op, NSString *nonce) {
+    return ranAs(view, op, nonce, @"recaulk_probe");
+}
+
+static NSString *freshNonce(void) {
+    uint8_t random[16];
+    arc4random_buf(random, sizeof random);
+    NSMutableString *nonce = [NSMutableString string];
+    for (size_t i = 0; i < sizeof random; i++) [nonce appendFormat:@"%02x", random[i]];
+    return nonce;
 }
 
 static NSString *const storageItems[] = {@"cookie", @"local_storage", @"indexed_db"};
@@ -1308,10 +1320,7 @@ static id namedStore(NSString *directory) {
 }
 
 - (void)writeA {
-    uint8_t random[16];
-    arc4random_buf(random, sizeof random);
-    NSMutableString *nonce = [NSMutableString string];
-    for (size_t i = 0; i < sizeof random; i++) [nonce appendFormat:@"%02x", random[i]];
+    NSString *nonce = freshNonce();
     NSMutableDictionary *found = [NSMutableDictionary dictionaryWithObject:nonce forKey:@"nonce"];
     NSMutableDictionary *pids = [NSMutableDictionary dictionary];
     void (^renderer)(NSString *, id) = ^(NSString *name, id view) {
@@ -1461,9 +1470,179 @@ static id namedStore(NSString *directory) {
 
 @end
 
+// The two alternatives to the default store, one mode each so that neither's failure loses the other's or
+// storage's: "storage-named", a _WKWebsiteDataStoreConfiguration store in a directory of the app's own, and
+// "storage-identified", +[WKWebsiteDataStore dataStoreForIdentifier:] with an identifier of the app's own. The
+// legs are storage's: "write-a" (bundle A) writes its store; "read-b" (bundle B) first looks, before any store of
+// its own exists, for where A's nonce is on disk, then reads B's store; "reread-a" looks again, reads A's store
+// after the relaunch and reports; "clean" removes what was written. Each mode has a nonce and a cookie name of its
+// own, so the jar that holds its nonce is the jar its own store used.
+@interface AltStoreProbe : StorageProbe
+@end
+
+// The identifiers of bundles a and b. NSUUID is 10.8's.
+static NSString *const identifiers[] = {@"5C0E7A10-7E0B-4E1A-9D3C-00000000000A", @"5C0E7A10-7E0B-4E1A-9D3C-00000000000B"};
+static NSString *const probeBundleA = @"dev.mavergreen.recaulk.probe.a";
+
+@implementation AltStoreProbe
+
+- (BOOL)identified {
+    return [storageMode isEqual:@"storage-identified"];
+}
+
+- (NSString *)name {
+    return [self identified] ? @"recaulk_probe_identified" : @"recaulk_probe_named";
+}
+
+// Whether this WebKit can make such a store at all; only the public method may be absent without failing.
+- (BOOL)available {
+    return ![self identified] ||
+        [NSClassFromString(@"WKWebsiteDataStore") respondsToSelector:NSSelectorFromString(@"dataStoreForIdentifier:")];
+}
+
+// What the paths of BUNDLE's own store hold, and no other store's: its identifier or its directory.
+- (NSString *)own:(NSString *)bundle {
+    if ([self identified]) return identifiers[[bundle isEqual:probeBundleA] ? 0 : 1];
+    return [self named:bundle];
+}
+
+// This app's own store, or nil.
+- (id)mine {
+    if (![self identified]) return namedStore([self own:[self bundle]]);
+    if (![self available]) return nil;
+    NSUUID *identifier = [[[NSUUID alloc] initWithUUIDString:[self own:[self bundle]]] autorelease];
+    @try {
+        return [NSClassFromString(@"WKWebsiteDataStore") dataStoreForIdentifier:identifier];
+    } @catch (NSException *refused) {
+        fprintf(stderr, "wkprobe: storage: identified store: %s\n", [[refused reason] UTF8String]);
+        return nil;
+    }
+}
+
+- (id)openMine {
+    id store = [self mine];
+    if (!store) reportFinish(@"incomplete", @"no store of the app's own could be made");
+    id view = [self open:store preferences:NO];
+    if (!view) reportFinish(@"incomplete", @"page did not load");
+    return view;
+}
+
+// The files that hold NONCE, in either bundle's part of ~/Library, the shared directories and the named stores'.
+- (NSArray *)whereabouts:(NSString *)nonce {
+    NSString *library = [NSHomeDirectory() stringByAppendingPathComponent:@"Library"];
+    NSMutableArray *roots = [NSMutableArray arrayWithArray:[self libraryRoots]];
+    for (NSString *bundle in @[probeBundleA, @"dev.mavergreen.recaulk.probe.b"])
+        if (![bundle isEqual:[self bundle]])
+            for (NSString *part in @[@"Caches/", @"Application Support/"])
+                [roots addObject:[library stringByAppendingPathComponent:[part stringByAppendingString:bundle]]];
+    [roots addObject:[storageState stringByAppendingPathComponent:@"named"]];
+    return holding(roots, nonce);
+}
+
+// whereabouts:, looked for until all three kinds are there or 8 s have gone.
+- (NSArray *)awaited:(NSString *)nonce {
+    NSArray *found = [self whereabouts:nonce];
+    for (int tries = 0; tries < 8 && !allKindsIn(found); tries++) {
+        spinUntil(1, ^{ return NO; });
+        found = [self whereabouts:nonce];
+    }
+    return found;
+}
+
+// Which jar among PATHS: the one every app shares, the app's own store's, some other, or none.
+- (NSString *)jarAmong:(NSArray *)paths own:(NSString *)own {
+    BOOL mine = NO, any = NO;
+    for (NSString *path in paths) {
+        if (![path hasSuffix:@".binarycookies"]) continue;
+        if ([path isEqual:@"~/Library/Cookies/Cookies.binarycookies"]) return @"shared";
+        any = YES;
+        mine |= [[path lowercaseString] rangeOfString:[own lowercaseString]].location != NSNotFound;
+    }
+    return mine ? @"own" : any ? @"other" : @"none";
+}
+
+- (void)writeA {
+    NSMutableDictionary *found = [NSMutableDictionary dictionaryWithObject:freshNonce() forKey:@"nonce"];
+    if ([self available]) {
+        NSString *nonce = [found objectForKey:@"nonce"];
+        BOOL wrote = allPresent(ranAs([self openMine], @"write", nonce, [self name]), nonce, 3);
+        [found setObject:[NSNumber numberWithBool:wrote] forKey:@"wrote"];
+        [found setObject:configuredPaths([self mine]) forKey:@"configured"];
+        [self settle];
+        [found setObject:[self awaited:nonce] forKey:@"holding"];
+    }
+    [self save:found];
+}
+
+- (void)readB {
+    NSDictionary *a = [self saved:@"write-a"];
+    NSMutableDictionary *found = [NSMutableDictionary dictionary];
+    if ([self available]) {
+        NSString *nonce = [a objectForKey:@"nonce"];
+        // bundle A's process has gone, and this one has made no store yet
+        [found setObject:[self awaited:nonce] forKey:@"before"];
+        [found setObject:seenOf(ranAs([self openMine], @"read", nonce, [self name]), nonce, 3) forKey:@"seen"];
+        [found setObject:configuredPaths([self mine]) forKey:@"configured"];
+        [self closeViews];
+    }
+    [self save:found];
+}
+
+- (void)rereadA {
+    NSDictionary *a = [self saved:@"write-a"], *b = [self saved:@"read-b"];
+    NSString *check = [self identified] ? @"identified_store_per_app" : @"named_store_per_app";
+    NSArray *(^spi)(void) = ^{
+        NSMutableSet *all = [NSMutableSet setWithSet:spiUsed];
+        [all addObjectsFromArray:[a objectForKey:@"spi"]];
+        [all addObjectsFromArray:[b objectForKey:@"spi"]];
+        return [[all allObjects] sortedArrayUsingSelector:@selector(compare:)];
+    };
+    if (![self available]) {
+        reportCheck(check, @{@"available": @NO, @"spi": spi()}, nil);
+        return;
+    }
+    NSString *nonce = [a objectForKey:@"nonce"], *own = [self own:probeBundleA];
+    NSArray *after = [self whereabouts:nonce];
+    NSDictionary *again = ranAs([self openMine], @"read", nonce, [self name]);
+    BOOL kept = [[a objectForKey:@"wrote"] boolValue] && [[a objectForKey:@"bundle"] isEqual:[self bundle]] &&
+        allPresent(again, nonce, 3);
+    fprintf(stderr, "wkprobe: %s: bundle A's store after relaunch: %s\n", [storageMode UTF8String],
+            [[seenOf(again, nonce, 3) description] UTF8String]);
+    [self closeViews];
+    NSMutableDictionary *value = [NSMutableDictionary dictionaryWithDictionary:[b objectForKey:@"seen"]];
+    [value setObject:@YES forKey:@"available"];
+    [value setObject:[a objectForKey:@"bundle"] forKey:@"bundle_a"];
+    [value setObject:[b objectForKey:@"bundle"] forKey:@"bundle_b"];
+    [value setObject:own forKey:@"own"];
+    [value setObject:[self jarAmong:[b objectForKey:@"before"] own:own] forKey:@"cookie_jar"];
+    [value setObject:@{@"a_holding_at_exit": [a objectForKey:@"holding"], @"a_holding_before": [b objectForKey:@"before"],
+                       @"a_holding_after": after, @"a_configured": [a objectForKey:@"configured"],
+                       @"b_configured": [b objectForKey:@"configured"]} forKey:@"paths"];
+    [value setObject:spi() forKey:@"spi"];
+    reportCheck(check, value, boolean(kept));
+}
+
+// The default store first, for a cookie that went to the shared jar, then bundle A's own.
+- (void)clean {
+    NSArray *stores = [self available] ? @[defaultStore(), [self mine] ? [self mine] : defaultStore()]
+                                       : @[defaultStore()];
+    for (id store in stores) {
+        id view = [self open:store preferences:NO];
+        if (!view) reportFinish(@"incomplete", @"page did not load");
+        NSDictionary *after = ranAs(view, @"clean", @"", [self name]);
+        [self settle];
+        for (size_t i = 0; i < 3; i++)
+            if ([after objectForKey:storageItems[i]] != [NSNull null])
+                reportFinish(@"incomplete", @"a store was not cleaned");
+    }
+}
+
+@end
+
 static void storage(NSURL *originA, NSURL *originB) {
     spiUsed = [NSMutableSet new];
-    StorageProbe *probe = [StorageProbe new];  // lives as long as the process
+    Class probeClass = [storageMode isEqual:@"storage"] ? [StorageProbe class] : [AltStoreProbe class];
+    StorageProbe *probe = [probeClass new];  // lives as long as the process
     probe->origin = [originA retain];
     // Not from the main queue's own block, which would keep that queue from draining while the leg waits.
     [probe performSelector:@selector(run) withObject:nil afterDelay:0];
@@ -1664,13 +1843,15 @@ static const struct {
     {@"context-bridge", contextBridge},
     {@"sync-path", syncPath},
     {@"storage", storage},
+    {@"storage-named", storage},
+    {@"storage-identified", storage},
     {@"sandbox", sandbox},
 // modes end
 };
 
 static int usage(void) {
     fprintf(stderr, "usage: wkprobe --mode NAME --origin-a URL --origin-b URL --out FILE\n"
-                    "       wkprobe --mode storage --leg write-a|read-b|reread-a|clean --state DIR, and the rest\n");
+                    "       wkprobe --mode storage|storage-named|storage-identified --leg write-a|read-b|reread-a|clean --state DIR, and the rest\n");
     return 2;
 }
 
@@ -1684,7 +1865,9 @@ int main(int argc, const char **argv) {
         NSString *a = [args objectForKey:@"--origin-a"], *b = [args objectForKey:@"--origin-b"];
         storageLeg = [[args objectForKey:@"--leg"] retain];
         storageState = [[args objectForKey:@"--state"] retain];
-        BOOL legs = [mode isEqual:@"storage"];
+        storageMode = [mode retain];
+        BOOL legs = [mode isEqual:@"storage"] || [mode isEqual:@"storage-named"] ||
+            [mode isEqual:@"storage-identified"];
         if (argc != (legs ? 13 : 9) || !mode || !out || !a || !b) return usage();
         if (legs && (![@[@"write-a", @"read-b", @"reread-a", @"clean"] containsObject:storageLeg] || !storageState))
             return usage();

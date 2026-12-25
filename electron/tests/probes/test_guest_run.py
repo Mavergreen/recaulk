@@ -96,7 +96,7 @@ class GuestRunTest(unittest.TestCase):
         out, log, lanes = self.run_guest("inputs")
         install = self.index(log, "installer -pkg ")
         self.assertIn("-applyChoiceChangesXML", log[install])
-        run = self.index(log, "run-probes selftest session bridge-world context-bridge sync-path storage sandbox restart=1")
+        run = self.index(log, "run-probes selftest session bridge-world context-bridge sync-path storage storage-named storage-identified sandbox restart=1")
         self.assertLess(install, run)
         load = self.index(log, "pfctl -f " + os.path.join(self.probes, "guest.pf"))
         self.assertLess(load, self.index(log, "pfctl -E"))

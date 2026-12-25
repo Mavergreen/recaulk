@@ -130,6 +130,46 @@ def a_was_on_disk(value):
 apart_by_app.premise = (a_was_on_disk, "bundle A's data was not on disk before B ran")
 
 
+def b_saw_it(value):
+    return any(value.get(item) == "present" for item in ("cookie", "local_storage", "indexed_db"))
+
+
+def store_apart(value):
+    """Bundle B's own store saw none of what bundle A wrote to its own. "cookie_jar" says which jar held A's cookie
+    before B ran; it, "own" (what A's own store's paths hold), "paths" and "spi" are recorded, not judged."""
+    return (sorted(value) == ["available", "bundle_a", "bundle_b", "cookie", "cookie_jar", "indexed_db",
+                              "local_storage", "own", "paths", "spi"]
+            and value["available"] is True and (value["bundle_a"], value["bundle_b"]) == PROBE_BUNDLES
+            and all(value[k] == "absent" for k in ("cookie", "local_storage", "indexed_db"))
+            and value["cookie_jar"] in ("shared", "own", "other", "none") and isinstance(value["spi"], list))
+
+
+def own_was_on_disk(value):
+    """As a_was_on_disk, for a store of the app's own: before B ran, files held A's nonce in some cookie jar and,
+    under A's own store, in its localStorage and its IndexedDB."""
+    paths, own = value.get("paths"), value.get("own")
+    holding = paths.get("a_holding_before") if isinstance(paths, dict) else None
+    if not isinstance(holding, list) or not own or value.get("cookie_jar") == "none":
+        return False
+    mine = [path for path in holding if own.lower() in path.lower()]
+    return (any(path.endswith(".binarycookies") for path in holding)
+            and any("/LocalStorage/" in path for path in mine) and any("/IndexedDB/" in path for path in mine))
+
+
+# what B saw is a leak whatever else did not hold, and fails before the control or the premise is asked about
+store_apart.leak = b_saw_it
+store_apart.premise = (own_was_on_disk, apart_by_app.premise[1])
+
+
+def identified_apart(value):
+    return store_apart(value)
+
+
+identified_apart.leak, identified_apart.premise = store_apart.leak, store_apart.premise
+# the one report that is recorded unavailable: this WebKit has no +[WKWebsiteDataStore dataStoreForIdentifier:]
+identified_apart.unavailable = lambda value: sorted(value) == ["available", "spi"] and value["available"] is False
+
+
 def renderers(value):
     """The WebContent PID of each view; whether stores shared one is recorded, not judged."""
     return (sorted(value) == ["pids", "shared"] and isinstance(value["shared"], bool) and len(value["pids"]) >= 2
@@ -277,6 +317,10 @@ RULES = collections.OrderedDict([
         # control: a view from the delegate allows the popup
         ("popup_configuration", popup, True),
     ]),
+    # spec: probe.m "storage-named" and "storage-identified" -- the two alternatives to the default store, each
+    #       with a nonce, a cookie name and processes of its own. control: bundle A reads all three on relaunch
+    ("storage-named", [("named_store_per_app", store_apart, True)]),
+    ("storage-identified", [("identified_store_per_app", identified_apart, True)]),
     # spec: probe.m "sandbox" -- what each value holds; every negative carries its positive control
     ("sandbox", [
         # control: the probe's own process answers unsandboxed
@@ -476,6 +520,10 @@ def judge_checks(checks, rules):
         check = checks.get(name)
         if not isinstance(check, dict) or "value" not in check:
             incomplete = incomplete or "INCOMPLETE %s: missing" % name
+        elif hasattr(predicate, "unavailable") and isinstance(check["value"], dict) and predicate.unavailable(check["value"]):
+            unavailable.append("%s: unavailable, value %s" % (name, json.dumps(check["value"])))
+        elif hasattr(predicate, "leak") and isinstance(check["value"], dict) and predicate.leak(check["value"]):
+            return "FAIL %s: value %s" % (name, json.dumps(check["value"]))
         elif needs_control and check.get("control") is None:
             incomplete = incomplete or "INCOMPLETE %s: no positive control" % name
         elif needs_control and not check["control"]:

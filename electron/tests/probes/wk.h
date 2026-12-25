@@ -26,6 +26,7 @@
 // WKWebsiteDataStore.h
 + (id)nonPersistentDataStore;
 + (id)defaultDataStore;
++ (id)dataStoreForIdentifier:(NSUUID *)identifier;
 // WKWebsiteDataStorePrivate.h
 - (instancetype)_initWithConfiguration:(id)configuration;
 // _WKWebsiteDataStoreConfiguration.h

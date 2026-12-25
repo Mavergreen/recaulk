@@ -20,7 +20,7 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 case "$mode" in
-  storage) echo "${0##*/} $leg $a" >> "$LEGS"
+  storage|storage-*) echo "${0##*/} $leg $a" >> "$LEGS"
         [ -d "$state" ] || exit 8
         jar="$HOME/Library/Cookies/Cookies.binarycookies"
         case $leg in
@@ -31,8 +31,8 @@ case "$mode" in
         esac
         case "$FAIL_LEG" in
           "crash:$leg") kill -SEGV $$ ;;
-          "incomplete:$leg") printf '{"mode":"storage","status":"incomplete","reason":"page did not load","checks":{}}' > "$out" ;;
-          *) printf '{"mode":"storage","status":"ok","checks":{"%s":{"value":1}}}' "$leg" > "$out" ;;
+          "incomplete:$leg") printf '{"mode":"'"$mode"'","status":"incomplete","reason":"page did not load","checks":{}}' > "$out" ;;
+          *) printf '{"mode":"'"$mode"'","status":"ok","checks":{"%s":{"value":1}}}' "$leg" > "$out" ;;
         esac ;;
   good) "$PYTHON" -c 'import sys
 try:
@@ -151,6 +151,30 @@ class RunProbesTest(unittest.TestCase):
         self.assertRaises(subprocess.CalledProcessError, self.run_probes, "storage")
         self.assertEqual([ran[1] for ran in self.ran_legs()], ["write-a", "clean"])
         self.assertFalse([p for p in self.left_behind() if "recaulk.probe" in p])
+
+    def test_the_alternative_stores_run_and_clean_as_storage_does(self):
+        for mode in ("storage-named", "storage-identified"):
+            line, _ = self.run_probes(mode)
+            self.assertEqual(line, {"mode": mode, "status": "ok", "cleaned": True, "left": [],
+                                    "checks": {"reread-a": {"value": 1}}})
+            self.assertEqual([ran[:2] for ran in self.ran_legs()],
+                             [["probe-a", "write-a"], ["probe-b", "read-b"], ["probe-a", "reread-a"],
+                              ["probe-a", "clean"]])
+            self.assertFalse([p for p in self.left_behind() if "recaulk.probe" in p])
+            os.remove(self.legs)
+            line, _ = self.run_probes(mode, fail="crash:read-b")
+            self.assertEqual(line, {"mode": mode, "status": "incomplete", "cleaned": True, "left": [],
+                                    "reason": "crashed: SEGV (leg read-b)"})
+            self.assertEqual([ran[1] for ran in self.ran_legs()], ["write-a", "read-b", "clean"])
+            os.remove(self.legs)
+
+    def test_a_probe_cookie_in_any_jar_is_reported(self):
+        os.makedirs(os.path.join(self.home, "Library", "Cookies"))
+        with open(os.path.join(self.home, "Library", "Cookies", "other.binarycookies"), "w") as f:
+            f.write("recaulk_probe_identified")
+        line, _ = self.run_probes("storage-identified")
+        self.assertEqual((line["cleaned"], line["left"]), (False, ["~/Library/Cookies/other.binarycookies"]))
+        self.assertTrue(os.path.exists(os.path.join(self.home, "Library", "Cookies", "other.binarycookies")))
 
     def test_storage_without_both_bundles_is_incomplete(self):
         os.remove(self.bundles[1])

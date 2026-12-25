@@ -10,7 +10,8 @@
 #          there). Whatever became of those three, a fourth, "clean", then removes from bundle A's default store
 #          what was written to it, and both bundles' directories under ~/Library/WebKit, ~/Library/Caches and
 #          the user's temporary directory (PROBE_USER_TEMP replaces that one) are removed; the line's "cleaned"
-#          and "left" say whether anything stayed,
+#          and "left" say whether anything stayed. Modes storage-named and storage-identified are run and cleaned
+#          up after the same way,
 #          PYTHON the interpreter for server.py (default: /usr/bin/python), PROBE_WATCHDOG the seconds after
 #          which a probe is killed (default: 45; wkprobe bounds itself at 40).
 set -eu
@@ -111,20 +112,20 @@ clean_storage() {
   : "${HOME:?}"
   if [ -x "$WKPROBE_A" ]; then
     mkdir -p "$D/state"
-    if ! run_one "$WKPROBE_A" --mode storage --leg clean --state "$D/state"; then
+    if ! run_one "$WKPROBE_A" --mode "$legged" --leg clean --state "$D/state"; then
       leave "the clean leg did not finish: $why"
     elif ! grep -q '"status" *: *"ok"' "$D/report"; then
       leave "the clean leg did not finish: $(sed -n 's/.*"reason" *: *"\([^"]*\)".*/\1/p' "$D/report")"
     fi
   fi
-  # spec: electron/tests/probes/test_run_probes.py -- the default store's cookies are in the jar every unsandboxed app shares, never removed
-  jar="$HOME/Library/Cookies/Cookies.binarycookies"
+  # spec: electron/tests/probes/test_run_probes.py -- the jars under ~/Library/Cookies, one of them shared by every unsandboxed app, are read and never removed
   n=0
   while :; do
     probe_dirs | while read -r dir; do rm -rf "${dir:?}"; done
     stayed="$(probe_dirs | while read -r dir; do [ ! -e "$dir" ] || printf '%s\n' "$dir"; done)"
-    held=
-    ! grep -q recaulk_probe "$jar" 2>/dev/null || held=1
+    held="$(for jar in "$HOME"/Library/Cookies/*.binarycookies; do
+      ! grep -q recaulk_probe "$jar" 2>/dev/null || printf '%s\n' "$jar"
+    done)"
     # platform: WebKit's processes outlive the probe's and write after it has gone, so look again a little later
     n=$((n + 1))
     [ -n "$stayed$held" ] && [ "$n" -lt 5 ] || break
@@ -135,13 +136,17 @@ clean_storage() {
 $stayed
 EOF
   fi
-  [ -z "$held" ] || leave "$jar"
+  if [ -n "$held" ]; then
+    while read -r jar; do leave "$jar"; done <<EOF
+$held
+EOF
+  fi
   unclean=
 }
 # spec: electron/tests/probes/test_run_probes.py -- leaves in $D/line the report of the last leg that ran, or one naming the unfinished one
 storage_legs() {
   unfinished() {
-    printf '{"mode": "storage", "status": "incomplete", "reason": "%s"}' "$1" > "$D/line"
+    printf '{"mode": "%s", "status": "incomplete", "reason": "%s"}' "$legged" "$1" > "$D/line"
   }
   for bundle in "$WKPROBE_A" "$WKPROBE_B"; do
     [ -x "$bundle" ] || { unfinished "no probe bundle at $bundle"; return; }
@@ -150,13 +155,14 @@ storage_legs() {
   mkdir "$D/state"
   for leg in write-a read-b reread-a; do
     case $leg in *-b) binary=$WKPROBE_B ;; *) binary=$WKPROBE_A ;; esac
-    run_one "$binary" --mode storage --leg "$leg" --state "$D/state" || { unfinished "$why (leg $leg)"; return; }
+    run_one "$binary" --mode "$legged" --leg "$leg" --state "$D/state" || { unfinished "$why (leg $leg)"; return; }
     # spec: electron/tests/probes/verify.py unfinished -- a leg that reports itself unfinished gives the mode its line, with its own reason
     grep -q '"status" *: *"ok"' "$D/report" || break
   done
   cp "$D/report" "$D/line"
 }
 storage() {
+  legged=$1
   unclean=1
   storage_legs
   clean_storage
@@ -165,13 +171,14 @@ storage() {
   printf 'ELECTRON-PROBE {"cleaned": %s, "left": [%s], %s\n' "$cleaned" "$left" "$(tr -d '\n' < "$D/line" | sed 's/^{//')"
 }
 for mode in "$@"; do
-  if [ "$mode" = storage ]; then
-    storage
-  elif run_one "$WKPROBE" --mode "$mode"; then
-    line
-  else
-    incomplete "$mode" "$why"
-  fi
+  case $mode in
+    storage|storage-named|storage-identified) storage "$mode" ;;
+    *) if run_one "$WKPROBE" --mode "$mode"; then
+         line
+       else
+         incomplete "$mode" "$why"
+       fi ;;
+  esac
 done
 # platform: kill -0 also succeeds on a child that exited and was not yet reaped, whose state is Z
 alive=false
