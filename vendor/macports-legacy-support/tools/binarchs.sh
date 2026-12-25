@@ -5,7 +5,9 @@
 
 REFPROG="${1:-/usr/bin/true}"
 
-ARCHS="$(file $REFPROG | grep ' executable ' | sed 's|.* executable ||')"
+FILE="/usr/bin/file"
+
+ARCHS="$($FILE $REFPROG | grep ' executable ' | sed 's|.* executable ||')"
 ARCHFLAGS="$(for a in $ARCHS; do echo -n ' -arch' $a; done)"
 
 echo $ARCHFLAGS

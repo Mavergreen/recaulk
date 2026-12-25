@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018 Chris Jones <jonesc@macports.org>
+ * Copyright (c) 2026 Frederick H. G. Wright II <fw@fwright.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -23,8 +24,21 @@
 /* Do our SDK-related setup */
 #include <_macports_extras/sdkversion.h>
 
+/* For certain added calls, fake out the availability stuff */
+/* This is only applicable with a mismatched SDK (LIB & !SDK) */
+
+#if __MPLS_LIB_SUPPORT_SETATTRLISTAT__ && !__MPLS_SDK_SUPPORT_SETATTRLISTAT__
+#define setattrlistat __mpls_dummy_setattrlistat__
+#endif /* __MPLS_LIB_SUPPORT_SETATTRLISTAT__ ... */
+
 /* Include the primary system sys/unistd.h */
 #include_next <sys/unistd.h>
+
+/* Undo kludge macros */
+
+#if __MPLS_LIB_SUPPORT_SETATTRLISTAT__ && !__MPLS_SDK_SUPPORT_SETATTRLISTAT__
+#undef setattrlistat
+#endif /* __MPLS_LIB_SUPPORT_SETATTRLISTAT__ ... */
 
 /* For types such as uint32_t. */
 #include <stdint.h>
@@ -59,12 +73,17 @@ typedef __darwin_gid_t		gid_t;
 
 __MP__BEGIN_DECLS
 
-extern ssize_t readlinkat(int dirfd, const char *pathname, char *buf, size_t bufsiz);
-extern int faccessat(int dirfd, const char *pathname, int mode, int flags);
-extern int fchownat(int dirfd, const char *pathname, uid_t owner, gid_t group, int flags);
+/*
+ * Note: Avoids 'dirfd' as a parameter name due to 'shadowing' complaints from
+ * some compilers.
+ */
+
+extern ssize_t readlinkat(int __dirfd, const char *pathname, char *buf, size_t bufsiz);
+extern int faccessat(int __dirfd, const char *pathname, int mode, int flags);
+extern int fchownat(int __dirfd, const char *pathname, uid_t owner, gid_t group, int flags);
 extern int linkat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath, int flags);
 extern int symlinkat(const char *oldpath, int newdirfd, const char *newpath);
-extern int unlinkat(int dirfd, const char *pathname, int flags);
+extern int unlinkat(int __dirfd, const char *pathname, int flags);
 
 /*
  * getattrlistat() was first introduced in 10.10, and at the time was lumped
@@ -91,7 +110,7 @@ __MP__END_DECLS
 /* Since the earlier DARWIN_C conditional is looser, we already have size_t */
 
 __MP__BEGIN_DECLS
-extern int getattrlistat(int dirfd, const char *pathname, void *a,
+extern int getattrlistat(int __dirfd, const char *pathname, void *a,
 			 void *buf, size_t size, unsigned long flags);
 __MP__END_DECLS
 
@@ -108,15 +127,19 @@ __MP__END_DECLS
 typedef __darwin_size_t		size_t;
 #endif
 
+#endif /* __MPLS_SDK_SUPPORT_SETATTRLISTAT__ */
+
+/* Note LIB rather than SDK for consistency with macro kludge above */
+#if __MPLS_LIB_SUPPORT_SETATTRLISTAT__
 
 __MP__BEGIN_DECLS
 
-extern int setattrlistat(int dirfd, const char *pathname, void *a,
+extern int setattrlistat(int __dirfd, const char *pathname, void *a,
 			 void *buf, size_t size, uint32_t flags);
 
 __MP__END_DECLS
 
-#endif /* __MPLS_SDK_SUPPORT_SETATTRLISTAT__ */
+#endif /* __MPLS_LIB_SUPPORT_SETATTRLISTAT__ */
 
 #endif /* __DARWIN_C_LEVEL >= __DARWIN_C_FULL */
 

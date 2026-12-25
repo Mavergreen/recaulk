@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Frederick H. G. Wright II <fw@fwright.net>
+ * Copyright (c) 2026 Frederick H. G. Wright II <fw@fwright.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -38,6 +38,8 @@
 #include <sys/stat.h>
 
 #include "util.h"
+
+DEFINE_MPLS_ABORTMSG
 
 /* Make sure we have "struct stat64" */
 #if !__MPLS_HAVE_STAT64
@@ -137,46 +139,12 @@ fstatx_np(int fildes, struct stat *buf, filesec_t fsec)
  *   3) This being the 10.4 Rosetta.
  *   4) The Rosetta bug's not having been fixed.
  *
- * Conditions 1 and 2 are easily established (#2 via an undocumented sysctl).
- * Condition 3 is tricky.  We can't just rely on the build-target OS
- * version, since it's legal to run code built for one OS version on a
- * later one.  Although we don't yet handle that issue in general, the
- * consequences of ignoring it would be bad, as noted, so we need to
- * actually check.
- * To make matters worse, not only is there no straightforward
- * way to obtain the Rosetta version, but even the libSystem version isn't
- * made available straightforwardly.  And condition 4 is a complete
- * wildcard, though it's highly unlikely that someone would have applied
- * a patch for such an esoteric bug on such an old system.
- *
- * The method we use here is:
- *   1) The check for the non-NULL fsec arg is trivial.
- *   2) We use a sysctl() to determine whether we're running under Rosetta.
- *   3) We use the presence of copyfile_init() to determine whether it's
- *  a 10.4 libSystem.  That function was part of the preliminary (unadvertised)
- *  copyfile implementation in 10.4, and was removed in 10.5.  It's highly
- *  unlikely that someone would have patched a later libSystem to add this
- *  obsolete function, so this is probably accurate.  In fact, we do provide
- *  this function in 10.5 as a compatibility aid, but that won't match
- *  dlsym(RTLD_NEXT,...), so it has no effect.
- *   4) We assume that the libSsystem version is a valid proxy for the
- *  Rosetta version.  That should be the case in any normal install, but
- *  if someone played mix-'n-match with system components, it might not be.
- *   5) We assume that the Rosetta bug has not been fixed.
- *
- * In principle, there's a more elaborate way to make the determination,
- * based on testing the actual behavior of the function, but for simplicity
- * we avoid that at the present, and use the conditions above.  If any of
- * the above assumptions were to become incorrect, we'd need to implement
- * the more elaborate scheme.  Of course, this entire section of code
- * is only present when building for 10.4 ppc.
+ * We now make use of the centralized Rosetta tracking mechanism in util.c
+ * to determine conditions 2-4.  Condition 1 obviously needs to be
+ * determined here.
  *
  * Note that we only need to provide the basic variant, since the wrappers
  * providing the additional variants will call this version.
- *
- * Also note that chmodx_np() is also broken in 10.4 Rosetta, but the nature of
- * the bug is unknown, and hence there's no fix provided.  It's known *not*
- * to be a simple byte-swapping issue.
  */
 
 #include <stddef.h>
@@ -186,50 +154,183 @@ fstatx_np(int fildes, struct stat *buf, filesec_t fsec)
 
 #include <libkern/OSByteOrder.h>
 
-/* sysctl to check whether we're running natively (non-ppc only) */
-#define SYSCTL_NATIVE "sysctl.proc_native"
+#include "rosetta.h"
 
-/* Function present in 10.4 and not later */
-#define TIGER_TEST_FUNC "copyfile_init"
+#define NEED_FSTATX_SWAP   (__mpls_rosetta1_bugs & _ROSETTA1_BUG_FSTATX_FD)
+#define NEED_FCHMODX_SWAP  (__mpls_rosetta1_bugs & _ROSETTA1_BUG_FCHMODX_FD)
+#define SWAP_FD(x)         OSSwapInt32(x)
 
-/* Test whether it's 10.4 Rosetta */
-/* -1 no, 1 yes */
-static int
-is_tiger_rosetta(void)
-{
-  int native;
-  size_t native_sz = sizeof(native);
-
-  if (sysctlbyname(SYSCTL_NATIVE, &native, &native_sz, NULL, 0) < 0) {
-    /* If sysctl failed, must be real ppc. */
-    return -1;
-  }
-  if (native) return -1;
-  /* Definitely Rosetta - see if it's 10.4. */
-  return dlsym(RTLD_NEXT, TIGER_TEST_FUNC) ? 1 : -1;
-}
-
-/* Wrapper with optional byte swap of fd */
+/* Wrapper for fstatx_np() with optional byte swap of fd */
 int
 fstatx_np(int fildes, struct stat *buf, filesec_t fsec)
 {
-  static int tiger_rosetta = 0;
   GET_OS_FUNC(fstatx_np)
 
-  /* If known not 10.4 Rosetta or NULL fsec, just call the function normally */
-  if (MPLS_FASTPATH(tiger_rosetta < 0 || fsec == NULL)) {
+  /* If known not the bug case or NULL fsec, just call the function normally */
+  if (MPLS_FASTPATH(!NEED_FSTATX_SWAP || fsec == NULL)) {
     return (*os_fstatx_np)(fildes, buf, fsec);
   }
-
-  /* If we don't yet know the Rosetta status, get it */
-  if (!tiger_rosetta) tiger_rosetta = is_tiger_rosetta();
-
-  /* Iff it's 10.4 Rosetta, byte-swap the fd */
-  return (*os_fstatx_np)(tiger_rosetta >= 0 ? OSSwapInt32(fildes) : fildes,
-                   buf, fsec);
+  /* Else call the function with the byte-swapped fd */
+  return (*os_fstatx_np)(SWAP_FD(fildes), buf, fsec);
 }
 
-#endif /* __MPLS_LIB_FIX_TIGER_ROSETTA__ */
+#else  /* !__MPLS_LIB_FIX_TIGER_ROSETTA__ */
+
+#define NEED_FCHMODX_SWAP 0
+#define SWAP_FD(x)        (x)
+
+#endif  /* !__MPLS_LIB_FIX_TIGER_ROSETTA__ */
+
+#if __MPLS_LIB_FIX_TIGER_CHMODX__
+/*
+ * The [f]chmodx_np() functions have issues on 10.4, though the exact nature
+ * isn't fully understood.  What is known is:
+ *   1) fchmodx_np() on 10.4 Rosetta has the same fd byte-swapping issue
+ *  as fstatx_np(), but unconditionally.
+ *   2) fchmodx_np() fails the simple chmodx test in all 10.4 cases, though
+ *  chmodx_np() passes in non-Rosetta cases.
+ *   3) chmodx_np() on 10.4 Rosetta also fails the simple test.
+ *
+ * It's unknown at this point whether the problems can be completely
+ * corrected without a kernel fix.  The approach taken here is to try to
+ * use the traditional [f]chmod()/[f]chown() functions whenever extended
+ * properties don't need to be changed.  This is accomplished by reading
+ * the current properties with [f]statx_np() and comparing them to the
+ * desired new values.
+ *
+ * While this approach is inadequate for the general case, it means that
+ * programs which use [f]chmod_np() just because they *may* need to change
+ * extended properties can function correctly when that isn't the case.
+ */
+
+#include <unistd.h>
+
+#include <sys/fcntl.h>
+#include <sys/stat.h>
+
+#include "filesec_internal.h"
+
+#define NEED_CHMODX 1
+#define NEED_CHMOD  2
+#define NEED_CHOWN  4
+
+/* Determine whether [f]chmodx is actually needed */
+static int
+need_chmodx(struct _filesec *old, struct _filesec *new, struct stat *sb)
+{
+  int need = 0;
+
+  /* See if uuid change wanted */
+  if (new->fs_valid & FS_VALID_UUID) {
+    if (!(old->fs_valid & FS_VALID_UUID)) return NEED_CHMODX;
+    if (bcmp(&new->fs_uuid, &old->fs_uuid, sizeof(old->fs_uuid))) {
+      return NEED_CHMODX;
+    }
+  }
+  /* See if grpuuid change wanted */
+  if (new->fs_valid & FS_VALID_GRPUUID) {
+    if (!(old->fs_valid & FS_VALID_GRPUUID)) return NEED_CHMODX;
+    if (bcmp(&new->fs_grpuuid, &old->fs_grpuuid, sizeof(old->fs_grpuuid))) {
+      return NEED_CHMODX;
+    }
+  }
+  /* See if ACL change wanted */
+  if (new->fs_valid & FS_VALID_ACL) {
+    if (!(old->fs_valid & FS_VALID_ACL)) return NEED_CHMODX;
+    if (new->fs_aclsize != old->fs_aclsize) return NEED_CHMODX;
+    /* Note that different ACL order will count as a mismatch */
+    if (bcmp(new->fs_aclbuf, old->fs_aclbuf, old->fs_aclsize)) {
+      return NEED_CHMODX;
+    }
+  }
+  /* No extended changes - just update the traditional stat as needed */
+  if (new->fs_valid & FS_VALID_UID && sb->st_uid != new->fs_uid) {
+    sb->st_uid = new->fs_uid;
+    need |= NEED_CHOWN;
+  } else {
+    sb->st_uid = -1;
+  }
+  if (new->fs_valid & FS_VALID_GID && sb->st_gid != new->fs_gid) {
+    sb->st_gid = new->fs_gid;
+    need |= NEED_CHOWN;
+  } else {
+    sb->st_gid = -1;
+  }
+  if (new->fs_valid & FS_VALID_MODE && sb->st_mode != new->fs_mode) {
+    sb->st_mode = new->fs_mode;
+    need |= NEED_CHMOD;
+  }
+  return need;
+}
+
+/* Wrapper for chmodx_np() with fixes */
+int
+chmodx_np(const char *path, filesec_t fsec)
+{
+  int need, err = 0;
+  struct stat sb;
+  struct _filesec *fsec_cur;
+  GET_OS_FUNC(chmodx_np)
+
+  /* If fsec is NULL, just call the OS function (probably illegal) */
+  if (!fsec) return (*os_chmodx_np)(path, fsec);
+
+  /* Get another filesec_t for reading */
+  fsec_cur = filesec_init();
+  if (!fsec_cur) return -1;
+
+  /* Get the current status of the file */
+  if (statx_np(path, &sb, fsec_cur)) return -1;
+
+  /* See what changes are needed */
+  need = need_chmodx(fsec_cur, fsec, &sb);
+  filesec_free(fsec_cur);
+
+  if (need & NEED_CHMODX) return (*os_chmodx_np)(path, fsec);
+
+  if (need & NEED_CHMOD) err = chmod(path, sb.st_mode);
+  if (err) return -1;
+
+  if (need & NEED_CHOWN) err = chown(path, sb.st_uid, sb.st_gid);
+
+  return err;
+}
+
+/* Wrapper for fchmodx_np() with fixes */
+int
+fchmodx_np(int fildes, filesec_t fsec)
+{
+  int fd_adj = NEED_FCHMODX_SWAP ? SWAP_FD(fildes) : fildes;
+  int need, err = 0;
+  struct stat sb;
+  struct _filesec *fsec_cur;
+  GET_OS_FUNC(fchmodx_np)
+
+  /* If fsec is NULL, just call the OS function (probably illegal) */
+  if (!fsec) return (*os_fchmodx_np)(fd_adj, fsec);
+
+  /* Get another filesec_t for reading */
+  fsec_cur = filesec_init();
+  if (!fsec_cur) return -1;
+
+  /* Get the current status of the file */
+  if (fstatx_np(fildes, &sb, fsec_cur)) return -1;
+
+  /* See what changes are needed */
+  need = need_chmodx(fsec_cur, fsec, &sb);
+  filesec_free(fsec_cur);
+
+  if (need & NEED_CHMODX) return (*os_fchmodx_np)(fd_adj, fsec);
+
+  if (need & NEED_CHMOD) err = fchmod(fildes, sb.st_mode);
+  if (err) return -1;
+
+  if (need & NEED_CHOWN) err = fchown(fildes, sb.st_uid, sb.st_gid);
+
+  return err;
+}
+
+#endif  /* __MPLS_LIB_FIX_TIGER_CHMODX__ */
 
 #if __MPLS_LIB_SUPPORT_STAT64__
 
@@ -421,30 +522,48 @@ fstatx64_np(int fildes, struct stat64 *buf, filesec_t fsec)
  * provide them natively.
  */
 
+#include <errno.h>
+
+#include <sys/fcntl.h>
+
 int stat$INODE64(const char *__restrict path, struct stat64 *buf);
 int lstat$INODE64(const char *__restrict path, struct stat64 *buf);
 
-#include "atcalls.h"
+#include "atfuncs.h"
 
-int fstatat(int fd, const char *__restrict path, struct stat *buf, int flag)
+int
+fstatat(int fd, const char *__restrict path, struct stat *buf, int flag)
 {
-    ERR_ON(EINVAL, flag & ~AT_SYMLINK_NOFOLLOW);
-    if (flag & AT_SYMLINK_NOFOLLOW) {
-        return ATCALL(fd, path, lstat(path, buf));
-    } else {
-        return ATCALL(fd, path, stat(path, buf));
-    }
+  int ret;
+  ATFUNC_VAR(fd, path);
+
+  EINVAL_IF(flag & ~AT_SYMLINK_NOFOLLOW);
+  ATFUNC_START(-1);
+  if (flag & AT_SYMLINK_NOFOLLOW) {
+    ret = lstat(ATFUNC_PATH, buf);
+  } else {
+    ret = stat(ATFUNC_PATH, buf);
+  }
+  ATFUNC_FINISH;
+  return ret;
 }
 
-int fstatat$INODE64(int fd, const char *__restrict path, struct stat64 *buf,
-                    int flag)
+int
+fstatat$INODE64(int fd, const char *__restrict path,
+                struct stat64 *buf, int flag)
 {
-    ERR_ON(EINVAL, flag & ~AT_SYMLINK_NOFOLLOW);
-    if (flag & AT_SYMLINK_NOFOLLOW) {
-        return ATCALL(fd, path, lstat$INODE64(path, buf));
-    } else {
-        return ATCALL(fd, path, stat$INODE64(path, buf));
-    }
+  int ret;
+  ATFUNC_VAR(fd, path);
+
+  EINVAL_IF(flag & ~AT_SYMLINK_NOFOLLOW);
+  ATFUNC_START(-1);
+  if (flag & AT_SYMLINK_NOFOLLOW) {
+    ret = lstat$INODE64(ATFUNC_PATH, buf);
+  } else {
+    ret = stat$INODE64(ATFUNC_PATH, buf);
+  }
+  ATFUNC_FINISH;
+  return ret;
 }
 
 #if __MPLS_HAVE_STAT64
@@ -458,14 +577,21 @@ int fstatat$INODE64(int fd, const char *__restrict path, struct stat64 *buf,
 extern int fstatat64(int fd, const char *__restrict path,
                      struct stat64 *buf, int flag);
 
-int fstatat64(int fd, const char *path, struct stat64 *buf, int flag)
+int
+fstatat64(int fd, const char *path, struct stat64 *buf, int flag)
 {
-    ERR_ON(EINVAL, flag & ~AT_SYMLINK_NOFOLLOW);
-    if (flag & AT_SYMLINK_NOFOLLOW) {
-        return ATCALL(fd, path, lstat64(path, buf));
-    } else {
-        return ATCALL(fd, path, stat64(path, buf));
-    }
+  int ret;
+  ATFUNC_VAR(fd, path);
+
+  EINVAL_IF(flag & ~AT_SYMLINK_NOFOLLOW);
+  ATFUNC_START(-1);
+  if (flag & AT_SYMLINK_NOFOLLOW) {
+    ret = lstat64(ATFUNC_PATH, buf);
+  } else {
+    ret = stat64(ATFUNC_PATH, buf);
+  }
+  ATFUNC_FINISH;
+  return ret;
 }
 
 #endif /* __MPLS_HAVE_STAT64 */

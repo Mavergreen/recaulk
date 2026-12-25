@@ -50,9 +50,13 @@ Wrapped headers and replaced functions are:
     <td>OSX10.4 ppc64</td>
   </tr>
   <tr>
-    <td><code>math.h</code></td>
-    <td>Adds declaration of various <code>long long</code> methods (OSX10.6) and <code>__sincos</code> (macOS10.8)</td>
-    <td>OSX10.6(8), GCC 8</td>
+    <td rowspan="2"><code>math.h</code></td>
+    <td>Adds declaration of various <code>long long</code> methods.</td>
+    <td>OSX10.6, GCC 8</td>
+  </tr>
+  <tr>
+    <td>Adds <code>__exp10[f]</code> and <code>__sincos[f]</code></td>
+    <td>OSX10.8</td>
   </tr>
   <tr>
     <td><code>netdb.h</code></td>
@@ -73,6 +77,11 @@ Wrapped headers and replaced functions are:
     <td>OSX10.11</td>
   </tr>
   <tr>
+    <td><code>readpassphrase.h</code></td>
+    <td>Adds <code>RPP_STDIN</code> option to <code>readpassphrase</code></td>
+    <td>OSX10.11</td>
+  </tr>
+  <tr>
     <td rowspan="3"><code>stdio.h</code></td>
     <td>Adds <code>dprintf</code>, <code>vdprintf</code>, <code>getline</code>, and <code>getdelim</code> functions</td>
     <td>OSX10.6</td>
@@ -86,7 +95,15 @@ Wrapped headers and replaced functions are:
     <td>OSX10.9</td>
   </tr>
   <tr>
-    <td rowspan="4"><code>stdlib.h</code></td>
+    <td rowspan="5"><code>stdlib.h</code></td>
+    <td>Adds <code>aligned_alloc</code> function (optional)</td>
+    <td>OSX10.14</td>
+  </tr>
+  <tr>
+    <td>Adds <code>arc4random_uniform</code> and <code>arc4random_buf</code> functions</td>
+    <td>OSX10.6</td>
+  </tr>
+  <tr>
     <td>Adds <code>posix_memalign</code> functional replacement</td>
     <td>OSX10.5</td>
   </tr>
@@ -99,13 +116,13 @@ Wrapped headers and replaced functions are:
     <td>OSX10.6</td>
   </tr>
   <tr>
-    <td>Adds <code>arc4random_uniform</code> and <code>arc4random_buf</code> functions</td>
+    <td rowspan="2"><code>string.h</code></td>
+    <td>Adds <code>stpncpy</code>, <code>strnlen</code>, <code>strndup</code> and <code>memmem</code> functions</td>
     <td>OSX10.6</td>
   </tr>
   <tr>
-    <td><code>string.h</code></td>
-    <td>Adds <code>stpncpy</code>, <code>strnlen</code>, <code>strndup</code> and <code>memmem</code> functions</td>
-    <td>OSX10.6</td>
+    <td>Adds <code>timingsafe_bcmp</code> function</td>
+    <td>OSX10.11</td>
   </tr>
   <tr>
     <td rowspan="2"><code>strings.h</code></td>
@@ -130,7 +147,12 @@ Wrapped headers and replaced functions are:
     <td>OSX10.14</td>
   </tr>
   <tr>
-    <td rowspan="2"><code>unistd.h</code></td>
+    <td><code>ucontext.h</code> subincludes</td>
+    <td>Adds definitions and aliases for 10.5+ context names to 10.4</td>
+    <td>OSX10.4</td>
+  </tr>
+  <tr>
+    <td rowspan="4"><code>unistd.h</code></td>
     <td>Adds <code>fgetattrlist</code> and <code>fsetattrlist</code>
         functions</td>
     <td>OSX10.5</td>
@@ -140,11 +162,25 @@ Wrapped headers and replaced functions are:
     <td>OSX10.7</td>
   </tr>
   <tr>
+    <td>Adds <code>mkostemp</code> and <code>mkostemps</code>
+        functions</td>
+    <td>OSX10.11</td>
+  </tr>
+  <tr>
+    <td>Adds non-Apple <code>syscall64</code> function</td>
+    <td>all</td>
+  </tr>
+  <tr>
     <td><code>wchar.h</code></td>
     <td>Adds <code>wcsdup</code>, <code>wcsnlen</code>, <code>wcpcpy</code>,
         <code>wcpncpy</code>, <code>wcscasecmp</code>, and <code>wcsncasecmp</code>
         functions</td>
     <td>OSX10.6</td>
+  </tr>
+  <tr>
+    <td><code>Xplugin.h</code></td>
+    <td>Adds missing <code>Xplugin.h</code> to 10.4</td>
+    <td>OSX10.4</td>
   </tr>
   <tr>
     <td rowspan="2"><code>mach/mach_time.h</code></td>
@@ -203,7 +239,7 @@ Wrapped headers and replaced functions are:
   </tr>
   <tr>
     <td><code>sys/fsgetpath.h</code></td>
-    <td>Adds <code>fsgetpath</code> function</td>
+    <td>Adds <code>fsgetpath</code> function for >= 10.6</td>
     <td>OSX10.12</td>
   </tr>
   <tr>
@@ -235,14 +271,10 @@ Wrapped headers and replaced functions are:
     <td>OSX10.5</td>
   </tr>
   <tr>
-    <td rowspan="5"><code>sys/stat.h</code></td>
+    <td rowspan="8"><code>sys/stat.h</code></td>
     <td>Adds <code>fchmodat</code>, <code>fstatat</code>,
         and <code>mkdirat</code> functions</td>
     <td>OSX10.9</td>
-  <tr>
-    <td>Adds <code>setattrlistat</code> and <code>utimensat</code> functions</td>
-    <td>OSX10.12</td>
-  </tr>
   <tr>
     <td>Adds <code>lchmod</code> function</td>
     <td>OSX10.4</td>
@@ -254,6 +286,22 @@ Wrapped headers and replaced functions are:
   <tr>
     <td>Fixes <code>*stat*</code> bugs on 10.4 ppc64</td>
     <td>OSX10.4 ppc64</td>
+  </tr>
+  <tr>
+    <td>Fixes <code>fstatx_np</code> bug on 10.4 Rosetta</td>
+    <td>OSX10.4</td>
+  </tr>
+  <tr>
+    <td>Partially fixes <code>[f]chmodx_np</code> bugs on 10.4</td>
+    <td>OSX10.4</td>
+  </tr>
+  <tr>
+    <td>Adds <code>setattrlistat</code> and <code>utimensat</code> functions</td>
+    <td>OSX10.12</td>
+  </tr>
+  <tr>
+    <td>Adds <code>mkfifoat</code> and <code>mknodat</code> functions</td>
+    <td>macOS 12</td>
   </tr>
   <tr>
     <td><code>sys/stdio.h</code></td>
@@ -297,12 +345,28 @@ Wrapped headers and replaced functions are:
     <td>OSX10.6</td>
   </tr>
   <tr>
+    <td><code>CommonCrypto/CommonRandom.h</code></td>
+    <td>Adds <code>CCRandomGenerateBytes</code> fallback (conditionally)</td>
+    <td>OSX10.9</td>
+  </tr>
+  <tr>
     <td><code>CoreFoundation/CoreFoundation.h</code></td>
     <td>Adds <code>CFPropertyListCreateWithStream</code> function</td>
     <td>OSX10.5</td>
   </tr>
   <tr>
-    <td><code>OpenGL/gliDispatch.h</code></td>
+    <td><code>CoreFoundation/CFString.h</code></td>
+    <td>Adds <code>CFStringCreateWithBytesNoCopy</code> prototype</td>
+    <td>OSX10.4</td>
+  </tr>
+  <tr>
+    <td><code>OpenGL/gl.h</code>, <code>AGL/gl.h</code></td>
+    <td>Updates 10.4 <code>gl.h</code> to make types match behaviour
+        of newer systems.</td>
+    <td>OSX10.4</td>
+  </tr>
+  <tr>
+    <td><code>OpenGL/gliDispatch.h</code>, <code>AGL/gliDispatch.h</code></td>
     <td>Wraps <code>gliDispatch.h</code> to prevent including
         <code>glext.h</code> and thereby match behaviour of newer systems.</td>
     <td>OSX10.6</td>
@@ -336,6 +400,21 @@ Wrapped headers and replaced functions are:
     <td><code>-</code></td>
     <td>Fixes boottime bug in 64-bit <code>sysctl()</code> and <code>sysctlbyname()</code></td>
     <td>OSX10.5</td>
+  </tr>
+  <tr>
+    <td><code>-</code></td>
+    <td>Fixes ppc64 signal handling in 10.4</td>
+    <td>OSX10.4</td>
+  </tr>
+  <tr>
+    <td><code>-</code></td>
+    <td>Adds <code>__chkstk_darwin</code></td>
+    <td>OSX10.13</td>
+  </tr>
+  <tr>
+    <td><code>-</code></td>
+    <td>Backports 10.5 <code>libutil</code> to 10.4</code></td>
+    <td>OSX10.4</td>
   </tr>
 </table>
 

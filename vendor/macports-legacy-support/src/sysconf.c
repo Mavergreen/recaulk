@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025
+ * Copyright (c) 2026
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -28,6 +28,8 @@
 #include <stddef.h>
 
 #include "util.h"
+
+DEFINE_MPLS_ABORTMSG
 
 /*
  * Emulate several commonly used but missing (or broken) selectors from
@@ -105,3 +107,10 @@ long sysconf(int name) {
 long macports_legacy_sysconf(int name) { return sysconf(name); }
 
 #endif /*__MPLS_LIB_SUPPORT_SYSCONF_WRAP__*/
+
+#if __MPLS_EMP_SUPPORT_SYSCONF_WRAP__ && defined(__MPLS_UNIVERSAL__)
+
+/* Avoid "no symbols" warning from ranlib */
+void __mpls_empty_sysconf(void) {};
+
+#endif  /* !empty universal slice */

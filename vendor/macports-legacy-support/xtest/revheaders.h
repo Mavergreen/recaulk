@@ -3,12 +3,14 @@
 #include <unistd.h>
 #include <time.h>
 #include <sys/unistd.h>
+#include <sys/ucontext.h>
 #include <sys/types.h>
 #include <sys/time.h>
 #include <sys/stdio.h>
 #include <sys/stat.h>
 #include <sys/spawn.h>
 #include <sys/socket.h>
+#include <sys/signal.h>
 #include <sys/random.h>
 #include <sys/queue.h>
 #include <sys/mman.h>
@@ -28,6 +30,7 @@
 #include <net/if_utun.h>
 #include <net/if.h>
 #include <math.h>
+#include <mach/port.h>
 #include <mach/machine.h>
 #include <mach/mach_time.h>
 #include <libkern/OSAtomic.h>
@@ -39,5 +42,8 @@
 #include <assert.h>
 #include <TargetConditionals.h>
 #include <MacTypes.h>
+#include <CommonCrypto/CommonRandom.h>
+#include <CommonCrypto/CommonDigest.h>
+#include <CommonCrypto/CommonCryptor.h>
 #include <AvailabilityMacros.h>
 #include <Availability.h>

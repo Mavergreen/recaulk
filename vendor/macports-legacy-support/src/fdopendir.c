@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2019
  * Copyright (C) 2023 raf <raf@raf.org>, Tavian Barnes <tavianator@tavianator.com>
+ * Copyright (c) 2026 Frederick H. G. Wright II <fw@fwright.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -17,9 +18,6 @@
 
 /* MP support header */
 #include "MacportsLegacySupport.h"
-
-/* Do our SDK-related setup */
-#include <_macports_extras/sdkversion.h>
 
 /*
  * Implementation behavior largely follows these man page descriptions:
@@ -54,18 +52,16 @@
 #endif
 
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stddef.h>
+#include <unistd.h>
 
 #include <sys/stat.h>
 
-#include "atcalls.h"
+#include "atfuncs.h"
 
-#if __MPLS_SDK_MAJOR < 1050
-#define __dd_fd dd_fd
-#endif /* __MPLS_SDK_MAJOR < 1050
-*/
-
-/* Make sure we have "struct sta64" */
+/* Make sure we have "struct stat64" */
 #if !__MPLS_HAVE_STAT64
 struct stat64 __DARWIN_STRUCT_STAT64;
 #endif /* !__MPLS_HAVE_STAT64 */
@@ -97,6 +93,7 @@ fdopendir_internal(int fd, const funcs_t *funcs) {
   int err;
   mode_t mode;
   union stat_u stbuf;
+  ATFUNC_VAR(fd, ".");
 
   /* Do the appropriate fstat() on the supplied fd */
   if (funcs->do_fstat64) {
@@ -123,7 +120,9 @@ fdopendir_internal(int fd, const funcs_t *funcs) {
 
   /* Open given directory fd safely for iteration via readdir */
 
-  dir = _ATCALL(fd, ".", NULL, (*funcs->do_open)("."));
+  ATFUNC_START(NULL);
+  dir = (*funcs->do_open)(ATFUNC_PATH);
+  ATFUNC_FINISH;
   if (!dir) {
     return NULL;
   }

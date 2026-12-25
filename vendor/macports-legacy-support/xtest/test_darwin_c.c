@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024 Frederick H. G. Wright II <fw@fwright.net>
+ * Copyright (c) 2026 Frederick H. G. Wright II <fw@fwright.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -75,6 +75,7 @@ int strndup = 0;
 #endif /* __DARWIN_C_LEVEL < 200809L */
 #if __DARWIN_C_LEVEL < __DARWIN_C_FULL
 int memmem = 0;
+int timingsafe_bcmp = 0;
 #endif /* __DARWIN_C_LEVEL < __DARWIN_C_FULL */
 
 /* strings.h */
@@ -123,6 +124,8 @@ int openat = 0;
 int futimens = 0;
 int fstatat = 0;
 int mkdirat = 0;
+int mkfifoat = 0;
+int mknodat = 0;
 #endif /* __DARWIN_C_LEVEL < 200809L */
 
 /* sys/stdio.h */
@@ -216,6 +219,8 @@ int timespec_get = 0;
 #endif
 int fgetattrlist = 0;
 int fsetattrlist = 0;
+int mkostemp = 0;
+int mkostemps = 0;
 #endif /* __DARWIN_C_LEVEL < __DARWIN_C_FULL */
 
 /* wchar.h */
@@ -237,7 +242,9 @@ int wcsncasecmp_l = 0;
 
 /* Quasi-dummy runtime test, just reports values */
 
+#include <libgen.h>
 #include <stdio.h>
+#include <string.h>
 
 /* Get status of representative 11.x+ version macro. */
 /* Not reentrant or thread-safe. */
@@ -258,9 +265,15 @@ get_vermac(void)
 int
 main(int argc, char *argv[])
 {
-  (void) argc; (void) argv;
+  int verbose = 0;
 
-  printf("__DARWIN_C_LEVEL = %ld, __MPLS_SDK_MAJOR = %d%s\n",
-         __DARWIN_C_LEVEL, __MPLS_SDK_MAJOR, get_vermac());
+  if (argc > 1 && !strcmp(argv[1], "-v")) verbose = 1;
+
+  if (verbose) {
+    printf("__DARWIN_C_LEVEL = %ld, __MPLS_SDK_MAJOR = %d%s\n",
+           __DARWIN_C_LEVEL, __MPLS_SDK_MAJOR, get_vermac());
+  }
+
+  printf("%s ran.\n", basename(argv[0]));
   return 0;
 }
