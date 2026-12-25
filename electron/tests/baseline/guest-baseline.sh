@@ -92,8 +92,8 @@ if child.poll() is None:
 sys.exit(child.returncode if child.returncode >= 0 else 128 - child.returncode)
 PY
 bounded() { "$PYTHON" "$D/bound.py" "$STEP" "$@"; }
-# the default is put back only once the run has asked for it to change; a keychain create-keychain may have
-# begun is deleted whether or not it finished
+# spec: electron/tests/probes/test_guest_baseline.py -- the default is put back only once the run asked for it to
+#       change; a keychain create-keychain may have begun is deleted whether or not it finished
 drop_keychain() {
   [ -n "$keychain" ] || return 0
   [ -z "$swapped" ] || bounded "$AQUA" security default-keychain -s "$old_keychain" ||
