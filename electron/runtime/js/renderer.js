@@ -49,59 +49,76 @@
     listeners[channel] = handlers.filter(function (entry) { return entry.fn !== fn; });
   }
 
-  // Electron's structured clone carries Errors across; JSON alone flattens them
-  // to {}, which turns a real failure into an empty object at the far end.
-  // The reverse of encodeValue, so an Error sent from the main process arrives
-  // as an Error rather than a plain object.
-  function decodeValue(value) {
-    if (!value || typeof value !== 'object') return value;
-    if (value.__error) {
-      var error = new Error(value.message || '');
-      if (value.name) error.name = value.name;
-      if (value.stack) error.stack = value.stack;
-      return error;
+  // Every IPC value this page sends or receives is encoded or decoded here, and
+  // nowhere else.
+  var codec = (function () {
+    // Electron's structured clone carries Errors across; JSON alone flattens them
+    // to {}, which turns a real failure into an empty object at the far end.
+    // The reverse of encodeValue, so an Error sent from the main process arrives
+    // as an Error rather than a plain object.
+    function decodeValue(value) {
+      if (!value || typeof value !== 'object') return value;
+      if (value.__error) {
+        var error = new Error(value.message || '');
+        if (value.name) error.name = value.name;
+        if (value.stack) error.stack = value.stack;
+        return error;
+      }
+      if (Array.isArray(value)) return value.map(decodeValue);
+      var out = {};
+      for (var key in value) if (Object.prototype.hasOwnProperty.call(value, key))
+        out[key] = decodeValue(value[key]);
+      return out;
     }
-    if (Array.isArray(value)) return value.map(decodeValue);
-    var out = {};
-    for (var key in value) if (Object.prototype.hasOwnProperty.call(value, key))
-      out[key] = decodeValue(value[key]);
-    return out;
-  }
 
-  function encodeArgs(args) {
-    return args.map(function (value) { return encodeValue(value, 0); });
-  }
-  function encodeValue(value, depth) {
-    if (value instanceof Error) {
-      return { __error: true, name: value.name, message: value.message, stack: value.stack };
+    function encodeValue(value, depth) {
+      if (value instanceof Error) {
+        return { __error: true, name: value.name, message: value.message, stack: value.stack };
+      }
+      if (depth > 4 || value === null || typeof value !== 'object') return value;
+      if (Array.isArray(value)) return value.map(function (v) { return encodeValue(v, depth + 1); });
+      var out = {};
+      for (var key in value) {
+        if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+        try { out[key] = encodeValue(value[key], depth + 1); } catch (e) { /* getters may throw */ }
+      }
+      return out;
     }
-    if (depth > 4 || value === null || typeof value !== 'object') return value;
-    if (Array.isArray(value)) return value.map(function (v) { return encodeValue(v, depth + 1); });
-    var out = {};
-    for (var key in value) {
-      if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
-      try { out[key] = encodeValue(value[key], depth + 1); } catch (e) { /* getters may throw */ }
-    }
-    return out;
-  }
+
+    return {
+      encodeArgs: function (args) {
+        return args.map(function (value) { return encodeValue(value, 0); });
+      },
+      // Messages and invoke replies from the main process arrive as JSON left them.
+      // stage 2: structured clone (QUEUE "IPC values must follow structured clone")
+      decodeArgs: function (wireArgs) { return wireArgs; },
+      // stage 2: structured clone (QUEUE "IPC values must follow structured clone")
+      decodeResult: function (value) { return value; },
+      encodeEnvelope: function (envelope) { return JSON.stringify(envelope); },
+      // The host wraps the reply so that a bare value still travels as JSON.
+      decodeSyncReply: function (raw) {
+        try { return decodeValue(JSON.parse(raw).value); } catch (e) { return undefined; }
+      },
+    };
+  })();
 
   var ipcRenderer = {
     send: function (channel) {
-      var args = encodeArgs(Array.prototype.slice.call(arguments, 1));
-      bridge.send(JSON.stringify({ channel: channel, args: args, mode: 'send' }));
+      var args = codec.encodeArgs(Array.prototype.slice.call(arguments, 1));
+      bridge.send(codec.encodeEnvelope({ channel: channel, args: args, mode: 'send' }));
     },
     sendSync: function (channel) {
-      var args = encodeArgs(Array.prototype.slice.call(arguments, 1));
-      var raw = bridge.sendSync(JSON.stringify({ channel: channel, args: args, mode: 'sendSync' }));
-      // The host wraps the reply so that a bare value still travels as JSON.
-      try { return decodeValue(JSON.parse(raw).value); } catch (e) { return undefined; }
+      var args = codec.encodeArgs(Array.prototype.slice.call(arguments, 1));
+      var raw = bridge.sendSync(
+        codec.encodeEnvelope({ channel: channel, args: args, mode: 'sendSync' }));
+      return codec.decodeSyncReply(raw);
     },
     invoke: function (channel) {
-      var args = encodeArgs(Array.prototype.slice.call(arguments, 1));
+      var args = codec.encodeArgs(Array.prototype.slice.call(arguments, 1));
       var requestId = nextRequestId++;
       return new Promise(function (resolve, reject) {
         invokeCallbacks[requestId] = { resolve: resolve, reject: reject };
-        bridge.send(JSON.stringify({
+        bridge.send(codec.encodeEnvelope({
           channel: channel, args: args, mode: 'invoke', requestId: requestId }));
       });
     },
@@ -325,7 +342,7 @@
   // Reports the result of a promise that executeJavaScript is waiting on.
   window.__electronSettleEval = function (id, result) {
     try {
-      bridge.send(JSON.stringify({
+      bridge.send(codec.encodeEnvelope({
         channel: '__electron_eval_settled', args: [{ id: id, result: result }], mode: 'send',
       }));
     } catch (e) { /* the bridge is gone */ }
@@ -529,7 +546,7 @@
     if (audible === lastAudible) return;
     lastAudible = audible;
     try {
-      bridge.send(JSON.stringify({
+      bridge.send(codec.encodeEnvelope({
         channel: '__electron_audio_state', args: [{ audible: audible }], mode: 'send',
       }));
     } catch (e) { /* the bridge is gone */ }
@@ -585,8 +602,9 @@
   // A heartbeat the main process watches: if the page stops sending it, the
   // renderer is busy, which is what Electron reports as "unresponsive".
   setInterval(function () {
-    try { bridge.send(JSON.stringify({ channel: '__electron_heartbeat', args: [], mode: 'send' })); }
-    catch (e) { /* the bridge is gone */ }
+    try {
+      bridge.send(codec.encodeEnvelope({ channel: '__electron_heartbeat', args: [], mode: 'send' }));
+    } catch (e) { /* the bridge is gone */ }
   }, 2000);
 
   window.__electronRuntime = {
@@ -596,19 +614,21 @@
     dispatch: function (message) {
       if (!message || !message.channel) return;
       if (message.channel === '__electron_broadcast_in') {
-        var payload = message.args && message.args[0];
+        var args = codec.decodeArgs(message.args);
+        var payload = args && args[0];
         if (payload) window.__electronDeliverBroadcast(payload.name, payload.message);
         return;
       }
       if (message.channel === '__electron_invoke_reply') {
-        var requestId = message.args[0], ok = message.args[1], value = message.args[2];
+        var requestId = message.args[0], ok = message.args[1];
+        var value = codec.decodeResult(message.args[2]);
         var entry = invokeCallbacks[requestId];
         if (!entry) return;
         delete invokeCallbacks[requestId];
         if (ok) entry.resolve(value); else entry.reject(new Error(String(value)));
         return;
       }
-      emit(message.channel, message.args || []);
+      emit(message.channel, codec.decodeArgs(message.args) || []);
     },
   };
 

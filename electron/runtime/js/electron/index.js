@@ -3,6 +3,7 @@
 const { EventEmitter } = require('events');
 const path = require('path');
 const os = require('os');
+const codec = require('../codec');
 const compat = require('../compat');
 const { createApp } = require('./app');
 const { createBrowserWindow } = require('./browser-window');
@@ -417,8 +418,8 @@ function build(channel, env) {
   // Synchronous renderer messages block the host's main thread until this returns.
   channel.handle('ipc.rendererSync', (payload) => {
     const event = makeEvent(payload);
-    ipcMain.emit(payload.channel, event, ...(payload.args || []));
-    return event.returnValue === undefined ? null : event.returnValue;
+    ipcMain.emit(payload.channel, event, ...(codec.decodeArgs(payload.args) || []));
+    return codec.encodeResult(event.returnValue === undefined ? null : event.returnValue);
   });
 
   // A stylesheet the page could not read itself, fetched for it so that the
@@ -439,14 +440,16 @@ function build(channel, env) {
   channel.on('event:ipc.rendererAsync', (payload) => {
     if (payload.channel !== '__electron_eval_settled') return;
     const window = windows.get(payload.windowId);
-    if (window) window.noteEvalSettled(payload.args && payload.args[0]);
+    const args = codec.decodeArgs(payload.args);
+    if (window) window.noteEvalSettled(args && args[0]);
   });
 
   // The page reports when it starts and stops making sound.
   channel.on('event:ipc.rendererAsync', (payload) => {
     if (payload.channel !== '__electron_audio_state') return;
     const window = windows.get(payload.windowId);
-    const args = payload.args && payload.args[0];
+    const wireArgs = codec.decodeArgs(payload.args);
+    const args = wireArgs && wireArgs[0];
     if (window) window.noteAudioState(!!(args && args.audible));
   });
 
@@ -466,10 +469,11 @@ function build(channel, env) {
         value = `no handler registered for '${payload.channel}'`;
         compat.record('ipcMain.handle missing', payload.channel);
       } else {
-        try { value = await handler(event, ...(payload.args || [])); }
+        try { value = await handler(event, ...(codec.decodeArgs(payload.args) || [])); }
         catch (err) { ok = false; value = err && err.message; }
       }
-      senderFor(payload.windowId).send('__electron_invoke_reply', payload.requestId, ok, value);
+      senderFor(payload.windowId).send(
+        '__electron_invoke_reply', payload.requestId, ok, codec.encodeResult(value));
       return;
     }
     if (process.env.EH_DEBUG) {
@@ -477,7 +481,7 @@ function build(channel, env) {
         ipcMain.listenerCount(payload.channel)} listener(s); args=${
         JSON.stringify(payload.args).slice(0, 120)}`);
     }
-    ipcMain.emit(payload.channel, event, ...(payload.args || []));
+    ipcMain.emit(payload.channel, event, ...(codec.decodeArgs(payload.args) || []));
   });
 
   // --- Tray ---
