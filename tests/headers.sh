@@ -62,6 +62,11 @@ beside() { _bs_d="$(dirname "$1")"; [ "$_bs_d" = . ] && _bs_d= || _bs_d="$_bs_d/
 [ -z "$(cd src/include && find . -name "$layer*")" ] || bad "src/include holds a $layer name, the staged MacPorts layer's; Recaulk's own headers cannot use it"
 # spec: README.md "How to use" -- a wrapped MacPorts header sits beside its wrapper, so its #include_next is in a
 #       file directly in a search directory: zig translate-c's aro continues an #include_next only from there
+# spec: shipyard's artifact-facts.sh -- a directory with a bundle's suffix is read as a bundle, and conformance's
+#       bundle-id fails one outside dev.mavergreen.*; headers are no bundles (MacPorts 1.6.0's CarbonCore.framework)
+bundles="$(find "$inc" -type d \( -name '*.app' -o -name '*.prefPane' -o -name '*.kext' -o -name '*.bundle' \
+  -o -name '*.plugin' -o -name '*.framework' -o -name '*.appex' -o -name '*.xpc' -o -name '*.jdk' \) | tr '\n' ' ')"
+[ -z "$bundles" ] || bad "include/recaulk holds bundle-shaped directories, which the pkg's conformance reads as bundles: $bundles"
 [ ! -e "$inc/$layer" ] || bad "include/recaulk/$layer/ exists: a MacPorts header there does #include_next from a directory no search path names"
 # spec: build/macports-headers-excluded.txt -- a header named there is not staged (tests/macports-headers-excluded.sh)
 excluded="$(grep -v '^#' build/macports-headers-excluded.txt | awk 'NF { print $1 }')"

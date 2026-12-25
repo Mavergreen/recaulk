@@ -187,6 +187,12 @@ cp -R "$mp/." "$T/include/recaulk/"
 for h in $(grep -v '^#' "$SELF/macports-headers-excluded.txt" | awk 'NF { print $1 }'); do
   [ -f "$T/include/recaulk/$h" ] || { echo "build-tree: build/macports-headers-excluded.txt names $h, which MacPorts does not install" >&2; exit 1; }
   rm "$T/include/recaulk/$h"
+  # platform: a directory left empty goes too, so no bundle-shaped directory (CarbonCore.framework) is installed
+  _ex_d="$(dirname "$h")"
+  while [ "$_ex_d" != . ] && [ -z "$(ls -A "$T/include/recaulk/$_ex_d")" ]; do
+    rmdir "$T/include/recaulk/$_ex_d"
+    _ex_d="$(dirname "$_ex_d")"
+  done
 done
 rm -rf "$W/own-include"
 cp -R "$ROOT/src/include" "$W/own-include"
