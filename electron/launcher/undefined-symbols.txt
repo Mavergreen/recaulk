@@ -8,6 +8,7 @@ _dlerror
 _dlopen
 _dlsym
 _kill
+_lstat$INODE64
 _posix_spawn
 _posix_spawn_file_actions_addopen
 _posix_spawn_file_actions_init

@@ -6,7 +6,7 @@
 # platform: 10.9's taskgated crashes on a program at a path of 1018 bytes or more, and unrelated processes die with it
 #           (measured 2026-12-25), so a machine someone uses gets only ordinary apps at short, plain paths, which
 #           run_it enforces; awkward ones run where the mavericks-vm guest's marker is
-#   usage: run.py here|guest PROGRAMS-DIR   (launcher, launcher-test, dialog, and the runtimes' dylibs)
+#   usage: run.py published|here|guest PROGRAMS-DIR   (launcher, launcher-test, dialog, and the runtimes' dylibs)
 from __future__ import print_function
 import ctypes
 import os
@@ -23,7 +23,7 @@ BIN = None
 GUEST = False
 # spec: electron/tests/probes/guest-run.sh -- only a disposable mavericks-vm guest has it
 MARKER = "/usr/local/sbin/guest-macosx-shutdown"
-SENTENCE = "This app needs Recaulk's Electron runtime. Install Recaulk, then open the app again."
+SENTENCE = "This app needs Recaulk's Electron runtime. Install the latest Recaulk, then open the app again."
 
 
 OSASCRIPT = "/usr/bin/osascript"
@@ -180,6 +180,11 @@ class Base(unittest.TestCase):
                           ' giving up after 3' % SENTENCE], self.said("dialog.out").get("argv"))
         self.assertLine(self.stderr, *tried)
 
+    def assertNoBeside(self, exe):
+        """EXE runs in a directory with a good runtime at recaulk-electron, and does not look at it."""
+        self.assertRefused(self.run_it(exe), "./installed/runtime.dylib: No such file or directory\n")
+        self.assertEqual({}, self.said())
+
     def assertLine(self, said, *tried):
         text = said.decode("utf-8", "replace")
         self.assertTrue(text.startswith("recaulk-electron: no usable runtime: "), repr(text))
@@ -188,8 +193,12 @@ class Base(unittest.TestCase):
             self.assertIn(t, text)
 
 
-class Launcher(Base):
-    # The published bytes.
+class Published(Base):
+    """The published bytes, which look at the real installed path first, so nothing may be there."""
+
+    def setUp(self):
+        self.assertFalse(os.path.lexists(INSTALLED), "a runtime is installed, and the published bytes would start it")
+        Base.setUp(self)
 
     def test_published_hands_over_everything_unchanged(self):
         exe = self.app(program="launcher")
@@ -248,81 +257,124 @@ class Launcher(Base):
         self.assertEntered("beside")
 
     def test_published_refuses(self):
-        if os.path.exists(INSTALLED):
-            why = "a runtime is installed, and the published bytes would start it"
-            if GUEST:
-                self.fail(why + ": run this before installing it")
-            self.skipTest(why)
         self.assertEqual(78, self.run_it(self.app(program="launcher")))
-        self.assertLine(self.stderr, self.at("recaulk-electron/runtime.dylib") + ": No such file or directory; "
-                        + INSTALLED + ": No such file or directory\n")
+        self.assertLine(self.stderr, INSTALLED + ": No such file or directory; "
+                        + self.at("recaulk-electron/runtime.dylib") + ": No such file or directory\n")
 
+
+class Launcher(Base):
     # Which runtime.
 
-    def test_the_runtime_beside_the_app_comes_first(self):
+    def test_the_installed_runtime_comes_first(self):
         exe = self.app()
         self.beside("beside")
         self.installed()
         self.assertEqual(0, self.run_it(exe))
-        self.assertEntered("beside")
-
-    def test_the_installed_runtime_is_second(self):
-        exe = self.app()
-        self.installed()
-        self.assertEqual(0, self.run_it(exe))
         self.assertEntered("installed")
 
-    def test_a_runtime_that_cannot_load_gives_way_to_the_installed_one(self):
-        self.installed()
-        with open(os.path.join(BIN, "beside.dylib"), "rb") as f:
-            whole = f.read()
-        broken = {"empty": b"", "junk": b"not a library\n" * 400, "cut": whole[:5000], "unbound": None,
-                  "other-arch": whole[:4] + b"\x0c\x00\x00\x01" + whole[8:]}
-        for name in sorted(broken):
-            exe = self.app(name + "/Some.app")
-            self.beside("unbound", name, broken[name])
-            self.assertEqual(0, self.run_it(exe), name)
-            self.assertEntered("installed")
+    def test_the_runtime_beside_the_app_runs_when_nothing_is_installed(self):
+        exe = self.app()
+        self.beside("beside")
+        self.assertEqual(0, self.run_it(exe))
+        self.assertEntered("beside")
 
-    def test_what_is_not_a_readable_file_gives_way_without_waiting(self):
+    def test_an_installed_recaulk_without_a_runtime_is_nothing_installed(self):
+        for name, make in (("no-file", os.makedirs), ("no-directory", lambda p: open(p, "w").close())):
+            os.makedirs(self.at(name))
+            exe = self.app(name + "/Some.app")
+            self.beside("beside", name)
+            make(self.at(name, "installed"))
+            self.assertEqual(0, self.run_it(exe, cwd=self.at(name)), name)
+            self.assertEntered("beside")
+
+    def test_an_installed_runtime_that_refuses_the_app_is_the_answer(self):
+        exe = self.app()
+        self.beside("beside")
         self.installed()
-        makers = {"directory": os.makedirs, "fifo": os.mkfifo, "dangling": lambda p: os.symlink("/nowhere/at/all", p),
-                  "loop": lambda p: os.symlink("runtime.dylib", p), "null": lambda p: os.symlink("/dev/null", p)}
+        self.assertEqual(78, self.run_it(exe, env={"LAUNCHER_TEST_STATUS": "78"}))
+        self.assertEntered("installed", 78)
+
+    def assertStops(self, reason, loaded=None):
+        """The installed runtime is unusable, there is a good one beside the app, and the launcher does not try it."""
+        exe = self.app()
+        self.beside("beside")
+        status = self.run_it(exe, limit=5)
+        self.assertRefused(status, "./installed/runtime.dylib: " + reason)
+        self.assertEqual(loaded, self.said().get("loaded"))
+        self.assertNotIn(b"recaulk-electron/", self.stderr)
+        shutil.rmtree(self.at("Some.app"))
+        shutil.rmtree(self.at("recaulk-electron"))
+
+    def test_a_damaged_installed_runtime_stops_the_search(self):
+        with open(os.path.join(BIN, "installed.dylib"), "rb") as f:
+            whole = f.read()
+        for raw in (b"", b"not a library\n" * 400, whole[:5000], whole[:4] + b"\x0c\x00\x00\x01" + whole[8:], None):
+            self.put("unbound", "installed", raw)
+            self.assertStops("dlopen(")
+            shutil.rmtree(self.at("installed"))
+        self.installed("noentry")
+        self.assertStops("dlsym(", ["noentry"])
+
+    def test_whatever_is_at_the_installed_path_stops_the_search_without_waiting(self):
+        path = self.at("installed", "runtime.dylib")
+        makers = ((os.mkdir, "not a regular file"), (os.mkfifo, "not a regular file"),
+                  (lambda p: os.symlink("/dev/null", p), "not a regular file"),
+                  (lambda p: os.symlink("/nowhere/at/all", p), "a symbolic link to nothing"),
+                  (lambda p: os.symlink("runtime.dylib", p), "Too many levels of symbolic links"))
+        for make, reason in makers:
+            os.mkdir(self.at("installed"))
+            make(path)
+            self.assertStops(reason)
+            shutil.rmtree(self.at("installed"))
+        if os.getuid() != 0:
+            os.chmod(self.installed(), 0)
+            self.assertStops("dlopen(")
+            self.addCleanup(os.chmod, self.at("installed"), 0o755)
+            os.chmod(self.at("installed"), 0)
+            self.assertStops("Permission denied")
+
+    def test_an_unusable_runtime_beside_the_app_is_named_after_the_installed_one(self):
+        makers = {"junk": (lambda p: shutil.copy(self.at("junk.txt"), p), "dlopen("),
+                  "fifo": (os.mkfifo, "not a regular file"),
+                  "dangling": (lambda p: os.symlink("/nowhere/at/all", p), "a symbolic link to nothing"),
+                  "noentry": (lambda p: shutil.copy(os.path.join(BIN, "noentry.dylib"), p), "dlsym(")}
+        with open(os.path.join(self.dir, "junk.txt"), "w") as f:
+            f.write("not a library\n" * 400)
         for name in sorted(makers):
+            make, reason = makers[name]
             exe = self.app(name + "/Some.app")
             os.makedirs(self.at(name, "recaulk-electron"))
-            makers[name](self.at(name, "recaulk-electron", "runtime.dylib"))
-            self.assertEqual(0, self.run_it(exe, limit=5), name)
-            self.assertEntered("installed")
-        if os.getuid() != 0:
-            exe = self.app("unreadable/Some.app")
-            os.chmod(self.beside("beside", "unreadable"), 0)
-            self.assertEqual(0, self.run_it(exe))
-            self.assertEntered("installed")
+            path = self.at(name, "recaulk-electron", "runtime.dylib")
+            make(path)
+            self.assertRefused(self.run_it(exe, limit=5), "./installed/runtime.dylib: No such file or directory; " + path
+                               + ": " + reason)
 
     def test_a_link_to_a_runtime_is_a_runtime(self):
         exe = self.app()
-        os.makedirs(self.at("recaulk-electron"))
-        os.symlink(self.put("beside", "elsewhere"), self.at("recaulk-electron", "runtime.dylib"))
-        self.assertEqual(0, self.run_it(exe))
-        self.assertEntered("beside")
+        for who, where in (("beside", "recaulk-electron"), ("installed", "installed")):
+            os.makedirs(self.at(where))
+            os.symlink(self.put(who, "real-" + who), self.at(where, "runtime.dylib"))
+            self.assertEqual(0, self.run_it(exe))
+            self.assertEntered(who)
 
     def test_a_program_outside_a_bundle_has_no_beside(self):
-        self.installed()
         self.beside("beside")
         shutil.copy(os.path.join(BIN, "launcher-test"), self.at("tool"))
-        self.assertEqual(0, self.run_it(self.at("tool")))
-        self.assertEntered("installed")
+        self.assertNoBeside(self.at("tool"))
 
     def test_beside_means_the_real_app_not_the_link(self):
-        exe = self.app("real/Some.app")
+        self.app("real/Some.app")
         os.makedirs(self.at("links"))
         os.symlink(self.at("real", "Some.app"), self.at("links", "Some.app"))
         self.beside("beside", "links")
-        self.installed()
-        self.assertEqual(0, self.run_it(self.at("links/Some.app/Contents/MacOS/Some")))
-        self.assertEntered("installed")
-        self.assertTrue(exe)
+        self.assertRefused(self.run_it(self.at("links/Some.app/Contents/MacOS/Some")),
+                           "; " + self.at("real/recaulk-electron/runtime.dylib") + ": No such file or directory\n")
+        self.assertEqual({}, self.said())
+
+    def test_the_entry_must_be_in_the_file_itself(self):
+        self.installed("reexport")
+        shutil.copy(os.path.join(BIN, "entry.dylib"), self.at("installed", "entry.dylib"))
+        self.assertStops("the entry is not defined in this file\n", ["entry"])
 
     def test_no_variable_names_a_runtime(self):
         exe = self.app()
@@ -333,47 +385,18 @@ class Launcher(Base):
             self.assertRefused(self.run_it(exe, env={name: where}), "No such file or directory")
             self.assertEqual({}, self.said())
 
-    def test_the_entry_must_be_in_the_file_itself(self):
-        exe = self.app()
-        self.installed()
-        self.beside("reexport")
-        shutil.copy(os.path.join(BIN, "entry.dylib"), self.at("recaulk-electron", "entry.dylib"))
-        self.assertRefused(self.run_it(exe), self.at("recaulk-electron/runtime.dylib")
-                           + ": the entry is not defined in this file\n")
-        self.assertEqual(["entry"], self.said().get("loaded"))
-
     # Refusing.
 
     def test_nothing_installed(self):
         # a descriptor the launcher inherited, for the dialog not to
         status = self.run_it(self.app(), preexec_fn=lambda: os.dup2(0, 9), close_fds=False)
-        self.assertRefused(status, "./installed/runtime.dylib: No such file or directory",
-                           self.at("recaulk-electron/runtime.dylib") + ": No such file or directory; ")
+        self.assertRefused(status, "./installed/runtime.dylib: No such file or directory; "
+                           + self.at("recaulk-electron/runtime.dylib") + ": No such file or directory\n")
         said = self.said("dialog.out")
         self.assertEqual(["0:null 1:null 2:null "], said["fds"])
         self.assertEqual(["PATH=/usr/bin:/bin:/usr/sbin:/sbin"],
                          [e for e in said["envp"] if not e.startswith("__CF_USER_TEXT_ENCODING=")])
         self.assertEqual(b"", self.stdout)
-
-    def test_both_broken_names_both_on_one_line(self):
-        exe = self.app()
-        self.beside(None, raw=b"junk")
-        self.installed("unbound")
-        self.assertRefused(self.run_it(exe), self.at("recaulk-electron/runtime.dylib") + ": dlopen(",
-                           "; ./installed/runtime.dylib: dlopen(", "recaulk_test_symbol_nobody_defines")
-
-    def test_a_library_that_is_not_the_runtime_ends_the_search(self):
-        exe = self.app()
-        self.beside("noentry")
-        self.installed()
-        status = self.run_it(exe)
-        self.assertEqual(["noentry"], self.said().get("loaded"))
-        self.assertRefused(status, self.at("recaulk-electron/runtime.dylib") + ": dlsym(")
-        self.assertNotIn(b"./installed", self.stderr)
-
-    def test_the_installed_library_is_not_the_runtime(self):
-        self.installed("noentry")
-        self.assertRefused(self.run_it(self.app()), "./installed/runtime.dylib: dlsym(")
 
     def test_the_dialog_fails_or_is_missing(self):
         exe = self.app()
@@ -474,10 +497,10 @@ class Launcher(Base):
 class Guest(Base):
     """Launches no machine someone uses should see: see the top of this file."""
 
-    def test_published_finds_the_runtime_beside_apps_with_awkward_paths(self):
+    def test_apps_with_awkward_paths(self):
         for d in ("a dir/with spaces", "quo'te \"double\" $(x) `y` %s %n", "\xc3\xa9",
                   "Outer.app/Contents/MacOS"):
-            exe = self.app(d + "/My App's \"x\".app", "launcher", "My App's \"x\"")
+            exe = self.app(d + "/My App's \"x\".app", name="My App's \"x\"")
             self.beside("beside", d)
             self.assertEqual(0, self.run_it(exe))
             self.assertEntered("beside")
@@ -485,7 +508,7 @@ class Guest(Base):
     def test_the_case_of_the_bundle_names_does_not_matter(self):
         exe = self.at("odd.APP", "contents", "macos", "some")
         os.makedirs(os.path.dirname(exe))
-        shutil.copy(os.path.join(BIN, "launcher"), exe)
+        shutil.copy(os.path.join(BIN, "launcher-test"), exe)
         self.beside("beside")
         for typed in (exe, self.at("ODD.app", "Contents", "MacOS", "Some")):
             if os.path.exists(typed):
@@ -493,17 +516,14 @@ class Guest(Base):
                 self.assertEntered("beside")
 
     def test_only_an_app_bundle_has_a_beside(self):
-        self.installed()
         for i, path in enumerate(("Some", "Some.bundle", "Some.app.old")):
             self.beside("beside", str(i))
-            self.assertEqual(0, self.run_it(self.app("%d/%s" % (i, path))))
-            self.assertEntered("installed")
+            self.assertNoBeside(self.app("%d/%s" % (i, path)))
         os.makedirs(self.at("loose/Some.app/Contents/Resources"))
         self.beside("beside", "loose")
         for loose in ("loose/Some.app/Contents/Resources/tool", "loose/Some.app/tool"):
             shutil.copy(os.path.join(BIN, "launcher-test"), self.at(loose))
-            self.assertEqual(0, self.run_it(self.at(loose)))
-            self.assertEntered("installed")
+            self.assertNoBeside(self.at(loose))
 
     def test_an_empty_argv(self):
         exe = self.app()
@@ -538,7 +558,7 @@ class Guest(Base):
             parent += "/" + "d" * min(200, 993 - len(parent) - 1 or 1)
         exe = self.app(parent[len(self.dir) + 1:] + "/S.app", name="S")
         self.assertTrue(len(exe) < 1018 and len(parent + "/recaulk-electron/runtime.dylib") > 1023)
-        self.assertRefused(self.run_it(exe), parent + "/recaulk-electron/runtime.dylib: File name too long; ")
+        self.assertRefused(self.run_it(exe), "; " + parent + "/recaulk-electron/runtime.dylib: File name too long\n")
 
 
 if __name__ == "__main__":
@@ -548,6 +568,12 @@ if __name__ == "__main__":
     if where == "guest" and not GUEST:
         print("SKIP: no %s: these launches can harm a machine someone uses, so they run only on a disposable guest" % MARKER)
         sys.exit(77)
+    if where == "published" and os.path.lexists(INSTALLED):
+        why = "%s is there, and the published bytes would start it" % INSTALLED
+        if GUEST:
+            sys.exit("FAIL: %s; the guest runs this before the pkg is installed" % why)
+        print("SKIP: %s; the guest runs these before the pkg is installed" % why)
+        sys.exit(77)
     if not dialog_is_denied():
         sys.exit("FAIL: the sandbox does not stop osascript, so no launcher runs here")
-    unittest.main(defaultTest={"here": "Launcher", "guest": "Guest"}[where])
+    unittest.main(defaultTest={"published": "Published", "here": "Launcher", "guest": "Guest"}[where])

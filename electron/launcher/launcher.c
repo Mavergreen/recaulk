@@ -30,14 +30,14 @@
 #define STDERR_SECONDS 5
 #endif
 
-#define SENTENCE "This app needs Recaulk's Electron runtime. Install Recaulk, then open the app again."
+#define SENTENCE "This app needs Recaulk's Electron runtime. Install the latest Recaulk, then open the app again."
 /* the numeral of a macro's value */
 #define NUMERAL_OF(n) #n
 #define NUMERAL(n) NUMERAL_OF(n)
 
 typedef int (*electron_main)(int argc, char **argv, char **envp);
 
-enum outcome { NOT_LOADED, LOADED_UNUSABLE, FOUND };
+enum outcome { NOTHING_THERE, UNUSABLE, FOUND };
 
 /* two paths, two reasons of 3000 bytes, and room to spare */
 static char tried[2 * PATH_MAX + 8192];
@@ -80,30 +80,34 @@ static enum outcome find_entry(const char *path, electron_main *entry) {
     struct stat st;
     Dl_info from;
     void *image, *symbol;
-    if (stat(path, &st) != 0) {
+    if (lstat(path, &st) != 0 && (errno == ENOENT || errno == ENOTDIR)) {
         note(path, strerror(errno));
-        return NOT_LOADED;
+        return NOTHING_THERE;
+    }
+    if (stat(path, &st) != 0) {
+        note(path, errno == ENOENT ? "a symbolic link to nothing" : strerror(errno));
+        return UNUSABLE;
     }
     /* platform: dlopen of a FIFO waits for a writer */
     if (!S_ISREG(st.st_mode)) {
         note(path, "not a regular file");
-        return NOT_LOADED;
+        return UNUSABLE;
     }
     image = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!image) {
         note(path, dlerror());
-        return NOT_LOADED;
+        return UNUSABLE;
     }
     symbol = dlsym(image, "recaulk_electron_main");
     if (!symbol) {
         note(path, dlerror());
-        return LOADED_UNUSABLE;
+        return UNUSABLE;
     }
     /* platform: 10.9's dyld tries DYLD_LIBRARY_PATH/runtime.dylib before the absolute path dlopen was given; and dlsym
                  also finds what the file re-exports from another */
     if (!dladdr(symbol, &from) || !same_file(from.dli_fname, path)) {
         note(path, "the entry is not defined in this file");
-        return LOADED_UNUSABLE;
+        return UNUSABLE;
     }
     *entry = (electron_main)symbol;
     return FOUND;
@@ -203,12 +207,12 @@ static void refuse(void) {
 
 int main(int argc, char **argv, char **envp) {
     static char beside[PATH_MAX + sizeof "/recaulk-electron/runtime.dylib"];
-    /* the search order */
-    const char *candidates[] = {beside_app(beside, sizeof beside), INSTALLED_RUNTIME};
+    /* the search order; only when nothing is at one path is the next looked at */
+    const char *candidates[] = {INSTALLED_RUNTIME, beside_app(beside, sizeof beside)};
     electron_main entry = NULL;
-    enum outcome found = NOT_LOADED;
+    enum outcome found = NOTHING_THERE;
     size_t i;
-    for (i = 0; found == NOT_LOADED && i < sizeof candidates / sizeof *candidates; i++)
+    for (i = 0; found == NOTHING_THERE && i < sizeof candidates / sizeof *candidates; i++)
         if (candidates[i]) found = find_entry(candidates[i], &entry);
     if (found != FOUND) refuse();
     return entry(argc, argv, envp);

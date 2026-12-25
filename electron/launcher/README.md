@@ -9,24 +9,30 @@ nothing ships it yet.
 
 ## Finding the runtime
 
-1. `<the directory holding the .app>/recaulk-electron/runtime.dylib`
-2. `/usr/local/mavergreen/recaulk/libexec/electron/runtime.dylib`
+1. `/usr/local/mavergreen/recaulk/libexec/electron/runtime.dylib`
+2. `<the directory holding the .app>/recaulk-electron/runtime.dylib`, only if **nothing** is at the first path
 
+The installed runtime comes first so that its updates reach every app, and so that a folder planted beside an app does
+nothing where Recaulk's runtime is installed. An app shipped with a newer runtime beside it does not get that one on a
+Mac whose installed Recaulk is older; the remedy is the dialog's, to install the latest.
+
+- Nothing is at a path when `lstat` says `ENOENT` or `ENOTDIR`, so a Recaulk too old to have `libexec/electron` counts
+  as nothing. Anything else is something: a dangling or looping link, a path this user may not read, a file that is not a
+  regular one (after links) or cannot load, a library without the entry. **Something unusable ends the search** in a
+  refusal, and so does a runtime that starts and refuses the app: the launcher has no policy to choose another by.
 - The app is found from the executable's real path, every symbolic link resolved. An app opened through a link is
   looked beside where it really is, not beside the link. `argv[0]` is never consulted.
 - Only an executable at `<name>.app/Contents/MacOS/<file>` has a "beside", whatever the case of those names. For a
-  nested bundle it is the innermost `.app`. A program whose real path can't be found out has none. At a volume's root it is `/recaulk-electron/runtime.dylib` of that volume.
-- A candidate is skipped, and the next one tried, when it is missing, is not a regular file (after links), or cannot
-  load. It loads with `RTLD_NOW | RTLD_LOCAL`, so an unbound symbol is a failure here and not a crash later.
+  nested bundle it is the innermost `.app`. A program whose real path can't be found out has none. At a volume's root
+  it is `/recaulk-electron/runtime.dylib` of that volume.
+- A library loads with `RTLD_NOW | RTLD_LOCAL`, so an unbound symbol is a failure here and not a crash later.
 - `RTLD_LOCAL` is for good: on 10.9.5 the runtime can't make its own symbols global afterwards, with `dlopen` of its own
   path and `RTLD_GLOBAL`, with or without `RTLD_NOLOAD` (measured 2026-12-25). It can open *another* library with
   `RTLD_GLOBAL`, and addons then find that one's symbols. So what addons look up must live in such a library, never in
   `runtime.dylib`.
-- **Once a library's code has run in the process, no other is tried.** A candidate that loads and lacks
-  `recaulk_electron_main` ends the search in a refusal.
-- `recaulk_electron_main` must be defined by the candidate file itself, never re-exported from another library. On 10.9.5, `dlopen` of an absolute path loads
-  `$DYLD_LIBRARY_PATH/runtime.dylib` instead when there is one (measured 2026-12-25). That file's initializers run
-  before the launcher can tell, but it is never entered: the launcher refuses. `DYLD_INSERT_LIBRARIES` works as it
+- `recaulk_electron_main` must be defined by the file itself, never re-exported from another library. On 10.9.5,
+  `dlopen` of an absolute path loads `$DYLD_LIBRARY_PATH/runtime.dylib` instead when there is one (measured
+  2026-12-25). That file's initializers run before the launcher can tell, but it is never entered: the launcher refuses. `DYLD_INSERT_LIBRARIES` works as it
   does for every program.
 
 ## Starting it
@@ -47,11 +53,12 @@ In this order:
 
 1. `SIGPIPE` is ignored and no signal is blocked, so a stderr nobody reads can't end the launcher.
 2. One line goes to stderr: `recaulk-electron: no usable runtime: PATH: REASON`, with `; PATH: REASON` for the second
-   path when it was tried. The reason is `dlerror()`, or why the file could not be used. Control characters become
+   path when it was looked at. The reason is `dlerror()`, or why the file could not be used. Control characters become
    spaces. A path of 1024 bytes or more can't be opened, and the reason says it is too long. Writing stops after 5
    seconds if nobody reads, and a closed stderr is passed over.
-3. `/usr/bin/osascript` is started, to show the fixed sentence with an OK button. It gets `/dev/null` for descriptors 0
-   to 2 and no other, default signals, and only `PATH` in its environment. The script says `giving up after 300`, so
+3. `/usr/bin/osascript` is started, to show one fixed sentence with an OK button: "This app needs
+   Recaulk's Electron runtime. Install the latest Recaulk, then open the app again." It gets `/dev/null` for
+   descriptors 0 to 2 and no other, default signals, and only `PATH` in its environment. The script says `giving up after 300`, so
    the dialog ends itself even when something kills the launcher first. That 10.9's `osascript` compiles this is
    measured; that the dialog keeps to it is UNVERIFIED (`electron/tests/launcher/guest-checklist.md`).
 4. The same line goes to the system log, through `syslog(3)` at `LOG_USER | LOG_ERR`. The dialog comes first because
@@ -85,9 +92,10 @@ published bytes and not a rebuild. That Linux and 10.9 build the same bytes is U
   2026-12-25), so nothing starts one. The case that comes near runs only when asked, with
   `RECAULK_LAUNCHER_LONG_PATHS=1`: a crash there would take unrelated tests with it.
 - `electron/tests/launcher/guest-checklist.md` is what a person checks before `I = 1`.
-
-Both runtime tests start the published bytes with no runtime anywhere. Once a Recaulk pkg installs one, that case is
-skipped on a developer's machine and **fails** on the guest, where it must then run before the pkg is installed.
+- `tests/electron-launcher-published-test.sh` runs the published bytes themselves. They look at the real installed path,
+  so the guest runs this before the pkg is installed (`tests/guest/run-runtime-tests.sh --before-install`) and fails if
+  something is there. A developer's machine with a runtime installed skips it, saying so. The other two run the test
+  build, whose installed path is in the test's own directory.
 
 The only build-time setting is one block at the top of `launcher.c`, for the test build: its installed runtime, its
 dialog program and its two time limits.

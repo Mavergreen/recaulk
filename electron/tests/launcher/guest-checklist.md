@@ -19,7 +19,9 @@ Build the launcher with `build/build-electron-launcher.sh`, copy it to `Some.app
 4. **The launcher's limit.** Start the app and leave it alone. After 300 seconds the dialog is gone and the status is 78.
 5. **No GUI session.** Run the program over ssh with nobody logged in at the screen. The line is on stderr and in the
    system log, and the status is 78. How long does it take?
-6. **A path too long to open**, with nothing else running in the guest: `RECAULK_LAUNCHER_LONG_PATHS=1` and
+6. **A damaged runtime.** With a text file at the installed path, the app shows the same dialog, which says to install
+   the latest Recaulk.
+7. **A path too long to open**, with nothing else running in the guest: `RECAULK_LAUNCHER_LONG_PATHS=1` and
    `tests/electron-launcher-guest-test.sh`, as the CI job runs it otherwise. It passes and skips nothing.
-7. **A signed app at a long path**, last, since it may end the guest's session. An app signed as conversion signs it,
+8. **A signed app at a long path**, last, since it may end the guest's session. An app signed as conversion signs it,
    whose program's path is 1018 bytes or more. Unsigned, 10.9.5 kills it and `taskgated` crashes; does it signed?
