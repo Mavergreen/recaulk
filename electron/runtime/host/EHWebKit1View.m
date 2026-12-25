@@ -210,6 +210,65 @@ static NSString *originOf(NSURL *url) {
     [_webView setCustomUserAgent:userAgent];
 }
 
+#pragma mark - History
+
+- (BOOL)goBack { return [_webView goBack]; }
+- (BOOL)goForward { return [_webView goForward]; }
+
+// The app counts entries from the start of the list; the back/forward
+// list counts them relative to where the page is now.
+- (BOOL)goToIndex:(NSInteger)index {
+    WebBackForwardList *list = [_webView backForwardList];
+    WebHistoryItem *item = [list itemAtIndex:(int)(index - [list backListCount])];
+    if (item) [_webView goToBackForwardItem:item];
+    return item != nil;
+}
+
+- (BOOL)canGoBack { return [_webView canGoBack]; }
+- (BOOL)canGoForward { return [_webView canGoForward]; }
+- (NSString *)historyURL { return [[[_webView backForwardList] currentItem] URLString] ?: @""; }
+
+- (void)clearHistory {
+    [_webView setMaintainsBackForwardList:NO];
+    [_webView setMaintainsBackForwardList:YES];
+}
+
+#pragma mark - Zoom, spelling, find and editing
+
+- (double)zoomFactor {
+    return [_webView respondsToSelector:@selector(pageSizeMultiplier)] ? [_webView pageSizeMultiplier]
+                                                                       : [_webView textSizeMultiplier];
+}
+
+- (void)setZoomFactor:(double)zoomFactor {
+    if ([_webView respondsToSelector:@selector(setPageSizeMultiplier:)]) [_webView setPageSizeMultiplier:(float)zoomFactor];
+    else [_webView setTextSizeMultiplier:(float)zoomFactor];
+}
+
+- (BOOL)spellChecking { return [_webView isContinuousSpellCheckingEnabled]; }
+- (void)setSpellChecking:(BOOL)spellChecking { [_webView setContinuousSpellCheckingEnabled:spellChecking]; }
+
+- (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion {
+    completion(!_closed && [_webView searchFor:text direction:![options[@"backward"] boolValue]
+                                 caseSensitive:[options[@"matchCase"] boolValue] wrap:YES]);
+}
+
+// Clearing the selection is how a WebKit1 find is dismissed.
+- (void)stopFind { [self performEditingCommand:@"unselect"]; }
+
+- (void)performEditingCommand:(NSString *)command {
+    if ([command isEqualToString:@"unselect"]) {
+        [_webView stringByEvaluatingJavaScriptFromString:@"window.getSelection().removeAllRanges()"];
+        return;
+    }
+    NSString *action = @{
+        @"copy": @"copy:", @"cut": @"cut:", @"paste": @"paste:",
+        @"selectAll": @"selectAll:", @"delete": @"delete:",
+        @"undo": @"undo:", @"redo": @"redo:", @"selectWord": @"selectWord:"}[command ?: @""];
+    SEL selector = NSSelectorFromString(action ?: @"");
+    if (action && [_webView respondsToSelector:selector]) [_webView performSelector:selector withObject:nil];
+}
+
 #pragma mark - Scripts and messages
 
 - (BOOL)isGone:(EHFrameRef *)frame {
@@ -514,20 +573,6 @@ static NSString *originOf(NSURL *url) {
 
 #pragma mark - Still in the host
 
-- (BOOL)goBack { EH_NOT_YET(); }
-- (BOOL)goForward { EH_NOT_YET(); }
-- (BOOL)goToIndex:(NSInteger)index { EH_NOT_YET(); }
-- (BOOL)canGoBack { EH_NOT_YET(); }
-- (BOOL)canGoForward { EH_NOT_YET(); }
-- (NSString *)historyURL { EH_NOT_YET(); }
-- (void)clearHistory { EH_NOT_YET(); }
-- (double)zoomFactor { EH_NOT_YET(); }
-- (void)setZoomFactor:(double)zoomFactor { EH_NOT_YET(); }
-- (BOOL)spellChecking { EH_NOT_YET(); }
-- (void)setSpellChecking:(BOOL)spellChecking { EH_NOT_YET(); }
-- (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion { EH_NOT_YET(); }
-- (void)stopFind { EH_NOT_YET(); }
-- (void)performEditingCommand:(NSString *)command { EH_NOT_YET(); }
 - (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion { EH_NOT_YET(); }
 - (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion { EH_NOT_YET(); }
 - (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion { EH_NOT_YET(); }

@@ -171,16 +171,29 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
 - (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method
             payload:(NSDictionary *)payload reply:(EHReply)reply {
-    if ([method isEqualToString:@"window.executeJavaScript"]) {
-        id<EHEngineView> page = [[self windowForPayload:payload] page];
-        if (!page) { reply([NSNull null], nil); return; }
-        [page evaluate:payload[@"script"] inFrame:nil world:EHWorldPage
-            completion:^(EHIPCPayload *value, NSError *failure) { reply(value ?: [NSNull null], nil); }];
-        return;
-    }
+    if ([self askEngine:method payload:payload reply:reply]) return;
     NSString *error = nil;
     id result = [self resultForCommand:method payload:payload error:&error];
     reply(result, error);
+}
+
+// The commands that the engine answers, which it may do on a later turn. NO: this is not one of them.
+- (BOOL)askEngine:(NSString *)method payload:(NSDictionary *)payload reply:(EHReply)reply {
+    id<EHEngineView> page = [[self windowForPayload:payload] page];   // nil once its window is destroyed
+    if ([method isEqualToString:@"window.executeJavaScript"]) {
+        if (!page) { reply([NSNull null], nil); return YES; }
+        [page evaluate:payload[@"script"] inFrame:nil world:EHWorldPage
+            completion:^(EHIPCPayload *value, NSError *failure) { reply(value ?: [NSNull null], nil); }];
+        return YES;
+    }
+    if ([method isEqualToString:@"window.findInPage"]) {
+        if (!page) { reply(@{@"found": @NO}, nil); return YES; }
+        [page find:payload[@"text"] ?: @""
+           options:@{@"backward": @([payload[@"backward"] boolValue]), @"matchCase": @([payload[@"matchCase"] boolValue])}
+        completion:^(BOOL found) { reply(@{@"found": @(found)}, nil); }];
+        return YES;
+    }
+    return NO;
 }
 
 - (void)mainProcess:(id<EHMainProcess>)process deliverMessage:(EHIPCPayload *)message
@@ -526,79 +539,42 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
     // --- web contents operations ---
     if ([method isEqualToString:@"window.setZoomFactor"]) {
-        WebView *webView = [self webViewForPayload:payload];
-        float factor = [payload[@"factor"] floatValue] ?: 1.0;
-        if ([webView respondsToSelector:@selector(setPageSizeMultiplier:)])
-            [webView setPageSizeMultiplier:factor];
-        else
-            [webView setTextSizeMultiplier:factor];
+        [[[self windowForPayload:payload] page] setZoomFactor:[payload[@"factor"] floatValue] ?: 1.0];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.getZoomFactor"]) {
-        WebView *webView = [self webViewForPayload:payload];
-        if ([webView respondsToSelector:@selector(pageSizeMultiplier)])
-            return @([webView pageSizeMultiplier]);
-        return @([webView textSizeMultiplier]);
-    }
-    if ([method isEqualToString:@"window.findInPage"]) {
-        WebView *webView = [self webViewForPayload:payload];
-        BOOL found = [webView searchFor:payload[@"text"] ?: @""
-                              direction:![payload[@"backward"] boolValue]
-                          caseSensitive:[payload[@"matchCase"] boolValue]
-                                   wrap:YES];
-        return @{@"found": @(found)};
+        // A float, which is how the app has always been sent it: 1.1 reads differently as a double.
+        return @((float)[[[self windowForPayload:payload] page] zoomFactor]);
     }
     if ([method isEqualToString:@"window.stopFindInPage"]) {
-        // Clearing the selection is how a WebKit1 find is dismissed.
-        [[self webViewForPayload:payload]
-            stringByEvaluatingJavaScriptFromString:@"window.getSelection().removeAllRanges()"];
+        [[[self windowForPayload:payload] page] stopFind];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.editingCommand"]) {
-        WebView *webView = [self webViewForPayload:payload];
-        NSString *command = payload[@"command"];
-        NSDictionary *selectors = @{
-            @"copy": @"copy:", @"cut": @"cut:", @"paste": @"paste:",
-            @"selectAll": @"selectAll:", @"delete": @"delete:",
-            @"undo": @"undo:", @"redo": @"redo:",
-            @"unselect": @"deselectAll:", @"selectWord": @"selectWord:"};
-        if ([command isEqualToString:@"unselect"]) {
-            [webView stringByEvaluatingJavaScriptFromString:
-                @"window.getSelection().removeAllRanges()"];
-            return [NSNull null];
-        }
-        NSString *selectorName = selectors[command ?: @""];
-        if (!selectorName) return [NSNull null];
-        SEL selector = NSSelectorFromString(selectorName);
-        if ([webView respondsToSelector:selector])
-            [webView performSelector:selector withObject:nil];
-        else
-            [[NSApp keyWindow] firstResponder];
+        [[[self windowForPayload:payload] page] performEditingCommand:payload[@"command"]];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.getURL"]) {
         return @{@"url": [[[self windowForPayload:payload] page] currentURL] ?: @""};
     }
     if ([method isEqualToString:@"window.navigation"]) {
-        WebView *webView = [self webViewForPayload:payload];
+        id<EHEngineView> page = [[self windowForPayload:payload] page];
         NSString *what = payload[@"what"];
         // Stepping through history can restore a page without loading it
         // again, and then no navigation callback arrives. The back/forward
         // list knows where it moved to, so the answer carries the URL.
         if ([what isEqualToString:@"goBack"] || [what isEqualToString:@"goForward"]) {
-            BOOL moved = [what isEqualToString:@"goBack"] ? [webView goBack] : [webView goForward];
-            NSString *url = [[[webView backForwardList] currentItem] URLString] ?: @"";
-            return @{@"ok": @(moved), @"url": url};
+            BOOL moved = [what isEqualToString:@"goBack"] ? [page goBack] : [page goForward];
+            return @{@"ok": @(moved), @"url": [page historyURL] ?: @""};
         }
-        if ([what isEqualToString:@"canGoBack"]) return @([webView canGoBack]);
-        if ([what isEqualToString:@"canGoForward"]) return @([webView canGoForward]);
+        if ([what isEqualToString:@"canGoBack"]) return @([page canGoBack]);
+        if ([what isEqualToString:@"canGoForward"]) return @([page canGoForward]);
         if ([what isEqualToString:@"stop"]) {
-            [[[self windowForPayload:payload] page] stop];
+            [page stop];
             return [NSNull null];
         }
         if ([what isEqualToString:@"clearHistory"]) {
-            [webView setMaintainsBackForwardList:NO];
-            [webView setMaintainsBackForwardList:YES];
+            [page clearHistory];
             return [NSNull null];
         }
         return [NSNull null];
@@ -810,20 +786,13 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.setSpellChecking"]) {
-        [[self webViewForPayload:payload]
-            setContinuousSpellCheckingEnabled:[payload[@"enabled"] boolValue]];
+        [[[self windowForPayload:payload] page] setSpellChecking:[payload[@"enabled"] boolValue]];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.goToIndex"]) {
-        WebView *webView = [self webViewForPayload:payload];
-        WebBackForwardList *list = [webView backForwardList];
-        NSInteger index = [payload[@"index"] integerValue];
-        // The app counts entries from the start of the list; the back/forward
-        // list counts them relative to where the page is now.
-        NSInteger current = [list backListCount];
-        WebHistoryItem *item = [list itemAtIndex:(int)(index - current)];
-        if (item) [webView goToBackForwardItem:item];
-        return @{@"url": [[list currentItem] URLString] ?: @""};
+        id<EHEngineView> page = [[self windowForPayload:payload] page];
+        [page goToIndex:[payload[@"index"] integerValue]];
+        return @{@"url": [page historyURL] ?: @""};
     }
     if ([method isEqualToString:@"window.reloadRenderer"]) {
         [[[self windowForPayload:payload] page] reloadInFreshPage];

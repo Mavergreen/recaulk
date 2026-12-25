@@ -100,8 +100,10 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 - (void)evaluate:(NSString *)script inFrame:(EHFrameRef *)frame world:(EHWorld)world
       completion:(void (^)(EHIPCPayload *result, NSError *error))completion;          // nil frame: main frame
 - (void)pushMessage:(EHIPCPayload *)message toFrame:(EHFrameRef *)frame;   // dropped if its document is gone; nil: the current one
+// options: "backward" and "matchCase", NSNumbers. It goes round the end of the page.
 - (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion;
 - (void)stopFind;
+// copy, cut, paste, selectAll, delete, undo, redo, selectWord or unselect; any other does nothing
 - (void)performEditingCommand:(NSString *)command;
 - (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion;   // NSZeroRect: all of it
 - (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion;

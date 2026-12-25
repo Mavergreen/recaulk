@@ -582,6 +582,116 @@ static void choose_files(void) {
     CHECK([late->told isEqual:@[paths]] && [never->told isEqual:@[@"cancel"]], @"%@ %@", late->told, never->told);
 }
 
+// The last page shown, once the view has finished showing it
+static void show(Host *host, id<EHEngineView> view, NSString *url) {
+    NSUInteger before = [host count:@"finish"];
+    [view loadURL:url];
+    CHECK(turn(10, ^BOOL { return [host count:@"finish"] > before; }), @"%@ did not load: %@", url, host->events);
+}
+
+static void zoom_round_trip(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    CHECK([view zoomFactor] == 1);
+    load(host, view, @"a", @"<div id=d style='width:100px'>x</div>");
+    [view setZoomFactor:1.5];
+    CHECK([view zoomFactor] == 1.5, @"%f", [view zoomFactor]);
+    CHECK([(WebView *)[view view] pageSizeMultiplier] == 1.5f);
+    [view setSpellChecking:YES];
+    CHECK([view spellChecking]);
+    [view setSpellChecking:NO];
+    CHECK(![view spellChecking]);
+    [view close];
+}
+
+// What find: gives, and whether it gave it once
+static BOOL found(id<EHEngineView> view, NSString *text, NSDictionary *options) {
+    __block int times = 0;
+    __block BOOL result = NO;
+    [view find:text options:options completion:^(BOOL given) { times++; result = given; }];
+    turn(5, ^BOOL { return times > 0; });
+    CHECK(times == 1, @"%d completions", times);
+    return result;
+}
+static NSString *const kSelected = @"getSelection().toString()";
+static NSString *const kSelectedAt = @"String(getSelection().rangeCount && getSelection().getRangeAt(0).startOffset)";
+
+static void find_hit_and_miss(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body>word Word word</body>");
+    CHECK(!found(view, @"absent", nil));
+    CHECK(found(view, @"word", nil) && [value(view, kSelectedAt) isEqual:@"0"], @"%@", value(view, kSelectedAt));
+    CHECK(found(view, @"word", nil) && [value(view, kSelectedAt) isEqual:@"5"], @"%@", value(view, kSelectedAt));
+    CHECK(found(view, @"word", @{@"backward": @YES}) && [value(view, kSelectedAt) isEqual:@"0"], @"%@", value(view, kSelectedAt));
+    CHECK(found(view, @"word", @{@"matchCase": @YES}) && [value(view, kSelectedAt) isEqual:@"10"], @"%@", value(view, kSelectedAt));
+    CHECK(found(view, @"word", nil) && [value(view, kSelectedAt) isEqual:@"0"], @"it did not wrap: %@", value(view, kSelectedAt));
+    CHECK([value(view, kSelected) isEqual:@"word"]);
+    [view stopFind];
+    CHECK([value(view, kSelected) isEqual:@""]);
+    [view close];
+    CHECK(!found(view, @"word", nil));
+}
+
+static void history(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    CHECK([[view historyURL] isEqual:@""] && ![view goBack] && ![view goToIndex:0], @"%@", [view historyURL]);
+    NSString *one = @"data:text/html,one", *two = @"data:text/html,two", *three = @"data:text/html,three";
+    show(host, view, one);
+    CHECK(![view canGoBack] && ![view canGoForward]);
+    show(host, view, two);
+    show(host, view, three);
+    CHECK([view canGoBack] && ![view canGoForward]);
+    CHECK([[view historyURL] isEqual:three], @"%@", [view historyURL]);
+    // spec: EHEngine.h historyURL -- the entry being moved to, before that load commits
+    void (^arrives)(NSString *) = ^(NSString *text) {
+        CHECK(turn(5, ^BOOL { return [value(view, @"document.body.innerText") isEqual:text]; }), @"not at %@", text);
+    };
+    CHECK([view goBack] && [[view historyURL] isEqual:two], @"%@", [view historyURL]);
+    arrives(@"two");
+    CHECK([view canGoForward] && [view goForward] && [[view historyURL] isEqual:three], @"%@", [view historyURL]);
+    arrives(@"three");
+    CHECK([view goToIndex:0] && [[view historyURL] isEqual:one], @"%@", [view historyURL]);
+    arrives(@"one");
+    CHECK(![view canGoBack] && [view goToIndex:2] && [[view historyURL] isEqual:three], @"%@", [view historyURL]);
+    arrives(@"three");
+    CHECK(![view goToIndex:3] && [[view historyURL] isEqual:three], @"%@", [view historyURL]);
+    [view close];
+}
+
+static void clear_history(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, @"data:text/html,one");
+    show(host, view, @"data:text/html,two");
+    CHECK([view canGoBack]);
+    [view clearHistory];
+    CHECK(![view canGoBack] && ![view canGoForward] && ![view goBack]);
+    show(host, view, @"data:text/html,three");
+    show(host, view, @"data:text/html,four");
+    CHECK([view canGoBack], @"it keeps no history any more");
+    [view close];
+}
+
+static void editing_select_all(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body>all of <b>this</b></body>");
+    [view performEditingCommand:@"selectAll"];
+    CHECK([value(view, kSelected) isEqual:@"all of this"], @"%@", value(view, kSelected));
+    [view performEditingCommand:@"unselect"];
+    CHECK([value(view, kSelected) isEqual:@""], @"%@", value(view, kSelected));
+    [view performEditingCommand:@"no such command"];
+    [view performEditingCommand:nil];
+    load(host, view, @"b", @"<body contenteditable>text</body>");
+    value(view, @"document.body.focus()");
+    [view performEditingCommand:@"selectAll"];
+    [view performEditingCommand:@"delete"];
+    CHECK([value(view, @"document.body.innerText.trim()") isEqual:@""], @"%@", value(view, @"document.body.innerText"));
+    [view close];
+}
+
 #pragma mark - The host, on an engine that answers later
 
 @interface NSView (UntilTask8)   // EHWindow sets the resource load delegate itself
@@ -669,6 +779,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(draws_background_by_default), CASE(event_order), CASE(close_inside_event), CASE(close_inside_open_requested),
     CASE(close_inside_dialog), CASE(close_twice), CASE(close_while_loading), CASE(released_unclosed),
     CASE(held_decision), CASE(decision_without_delegate), CASE(choose_files), CASE(files_are_noted_before_the_answer),
+    CASE(zoom_round_trip), CASE(find_hit_and_miss), CASE(history), CASE(clear_history), CASE(editing_select_all),
 };
 
 int main(int argc, char **argv) {
