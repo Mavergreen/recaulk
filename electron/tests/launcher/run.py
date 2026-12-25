@@ -333,6 +333,13 @@ class Launcher(Base):
             os.chmod(self.at("installed"), 0)
             self.assertStops("Permission denied")
 
+    def test_a_dangling_link_above_the_installed_path_is_nothing_installed(self):
+        exe = self.app()
+        self.beside("beside")
+        os.symlink("/nowhere/at/all", self.at("installed"))
+        self.assertEqual(0, self.run_it(exe))
+        self.assertEntered("beside")
+
     def test_an_unusable_runtime_beside_the_app_is_named_after_the_installed_one(self):
         makers = {"junk": (lambda p: shutil.copy(self.at("junk.txt"), p), "dlopen("),
                   "fifo": (os.mkfifo, "not a regular file"),

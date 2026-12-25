@@ -17,9 +17,12 @@ nothing where Recaulk's runtime is installed. An app shipped with a newer runtim
 Mac whose installed Recaulk is older; the remedy is the dialog's, to install the latest.
 
 - Nothing is at a path when `lstat` says `ENOENT` or `ENOTDIR`, so a Recaulk too old to have `libexec/electron` counts
-  as nothing. Anything else is something: a dangling or looping link, a path this user may not read, a file that is not a
-  regular one (after links) or cannot load, a library without the entry. **Something unusable ends the search** in a
-  refusal, and so does a runtime that starts and refuses the app: the launcher has no policy to choose another by.
+  as nothing, and so does a dangling link in a directory above `runtime.dylib`. Anything else is something: a
+  `runtime.dylib` that is itself a dangling or looping link, a path this user may not read, a file that is not a regular
+  one (after links) or cannot load, a library without the entry. **Something unusable ends the search** in a refusal:
+  the launcher has no policy to choose another by.
+- A runtime that starts and refuses the app ends the search too. That runtime shows its own dialog, and the launcher only
+  passes on its exit status.
 - The app is found from the executable's real path, every symbolic link resolved. An app opened through a link is
   looked beside where it really is, not beside the link. `argv[0]` is never consulted.
 - Only an executable at `<name>.app/Contents/MacOS/<file>` has a "beside", whatever the case of those names. For a
