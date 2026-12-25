@@ -162,6 +162,14 @@ jobs:
           sh tests/electron/probes-build.sh
           sh tests/electron/probes-verify.sh
 
+      # spec: components/aquawebkit/version -- a Renovate bump moves VERSION alone, so each pull request checks that
+      #       SHA256 is that release's digest; otherwise the bump would merge green and fail the next probes run. A run
+      #       that publishes skips it, since Recaulk ships no byte of the dmg and its host being down must not stop a
+      #       release; a probes dispatch fetches and checks the same dmg in on-mavericks
+      - name: Aqua WebKit's pinned SHA256 is its pinned VERSION's
+        if: needs.version-check.outputs.publish != 'yes' && !inputs.electron_probes
+        run: sh build/fetch-electron-probe-inputs.sh --aqua-webkit "$RUNNER_TEMP/aqua-webkit"
+
       # spec: electron/tests/probes/guest-run.sh -- the probes the guest runs when a dispatch asks, in an artifact
       #       of their own: recaulk-tests is what every run tests. They are the build probes-build.sh just tested
       - name: The Electron runtime's stage-0 probes, when a dispatch asks

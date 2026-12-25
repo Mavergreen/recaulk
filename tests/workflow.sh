@@ -269,6 +269,32 @@ uses="$(grep -E 'electron_probes|ELECTRON_PROBES' "$w" | sed 's/^ *//' | LC_ALL=
 1 if [ "$pub" = yes ] && [ "${ELECTRON_PROBES:-}" = true ]; then
 1 if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
 6 if: inputs.electron_probes
+1 if: needs.version-check.outputs.publish != '"'"'yes'"'"' && !inputs.electron_probes
 1 timeout-minutes: ${{ inputs.electron_probes && 120 || 60 }}' ] \
   || { echo "release.yml reads electron_probes where nothing reviewed it does:"; printf '%s\n' "$uses"; exit 1; }
+# spec: components/aquawebkit/version -- checks_pin FILE: FILE's build job checks the pinned dmg against its SHA256, by
+#       exactly this step, on every run that neither publishes nor runs the probes, so on every pull request; and the
+#       dmg's directory is named nowhere else, so no artifact carries it
+checks_pin() {
+  [ "$(awk '
+    function judge() { if (step ~ /--aqua-webkit/) printf "%s", step }
+    /^  [a-z-]*:$/ { judge(); step = ""; on = ($0 == "  build:"); next }
+    !on || /^ *#/ || /^ *$/ { next }
+    /^      - / { judge(); step = "" }
+    { step = step $0 "\n" }
+    END { judge() }' "$1")" = \
+  '      - name: Aqua WebKit'"'"'s pinned SHA256 is its pinned VERSION'"'"'s
+        if: needs.version-check.outputs.publish != '"'"'yes'"'"' && !inputs.electron_probes
+        run: sh build/fetch-electron-probe-inputs.sh --aqua-webkit "$RUNNER_TEMP/aqua-webkit"' ] \
+    && [ "$(grep -c 'aqua-webkit' "$1")" -eq 1 ]
+}
+checks_pin "$w" || { echo "the build job must check Aqua WebKit's pinned SHA256 on every run that neither publishes nor runs the probes"; exit 1; }
+# spec: components/aquawebkit/version -- the check above must see the step gone, and each condition that skips a pull request
+sed '/^      - name: Aqua WebKit/,/--aqua-webkit/d' "$w" > "$tmp/no-step.yml"
+sed "s/^\( *if: \)\(needs\.version-check\.outputs\.publish != 'yes' && !inputs\.electron_probes\)\$/\1github.event_name != 'pull_request' \&\& \2/" "$w" > "$tmp/no-pr.yml"
+sed "s/^\( *if: \)needs\.version-check\.outputs\.publish != 'yes' && !inputs\.electron_probes\$/\1inputs.electron_probes/" "$w" > "$tmp/probes-only.yml"
+for m in no-step no-pr probes-only; do
+  ! cmp -s "$w" "$tmp/$m.yml" || { echo "mutant $m changed nothing, so it tests nothing"; exit 1; }
+  ! checks_pin "$tmp/$m.yml" || { echo "the Aqua WebKit pin check accepts mutant $m"; exit 1; }
+done
 echo "workflow OK"
