@@ -41,7 +41,8 @@ def aqua_webkit_version(here=os.path.dirname(os.path.abspath(__file__))):
 def mapped_current_version(version):
     """LC_ID_DYLIB's current_version holds three parts (16.8.8 bits), and WebKit writes there its CFBundleVersion's
     first three without the leading platform digit 9: llvm-otool -L of the installed 9625.2.8.11.9.3 on the
-    maintainer's 10.9 box says 625.2.8 beside that plist (2026-12-25), as runs 1 to 4 reported for 9625.2.8.11.9.1.
+    maintainer's 10.9 box says 625.2.8 beside that plist (2026-12-25). In the guest, run 51791824941 reported the
+    same for 9625.2.8.11.9.3, and runs 1 to 4 for 9625.2.8.11.9.1.
     Measured for those two only; for another VERSION this rule is UNVERIFIED until a probes run reports it. It
     cannot tell .3 from another 625.2.8 build, which the plist does; a stale stock image would differ here, under a
     new plist."""

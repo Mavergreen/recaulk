@@ -148,7 +148,7 @@ Observed with `node --version` → `v24.24.0`. The complete control returned 0. 
 
 The baseline ran in [release.yml run 51700863141](https://github.com/Mavergreen/recaulk/actions/runs/51700863141), on `electron-stage0` at `cc5a866` with `electron_probes=true`. The measurements in this section (results, times, reported versions, quoted lines, filter counters, directory listings) were read from that run's job log. What the harness and the checks do is described from source: `build/build-electron-probes.sh`, `electron/tests/baseline/guest-baseline.sh`, `electron/tests/probes/guest-run.sh` and `guest.pf`, and `electron/upstream/tests/app/`. `python3 -B electron/tests/probes/verify.py LOG` on it printed `baseline: PASS (stable=240, known-failing=1, flaky=0)`. Its overall `stage0: FAIL` comes from the stage-0 probes, not from the suites.
 
-That run installed Aqua WebKit 9625.2.8.11.9.1, and so does every result below. The probes' pin has since moved to 9625.2.8.11.9.3 (maintainer, 2026-12-25); no baseline has run on it yet.
+That run installed Aqua WebKit 9625.2.8.11.9.1, and so does every result below. The probes' pin has since moved to 9625.2.8.11.9.3 (maintainer, 2026-12-25); the one baseline on it so far, run 51791824941, is in the addendum on run 5 below.
 
 All five runs reached the report with 241 checks, 240 passed, and shell status 0.
 
@@ -203,6 +203,30 @@ Status 139 is SIGSEGV. The last check run 1's stderr named was `downloads: a pau
 
 The maintainer's decision (2026-12-25): the baseline of record remains run 3 (51700863141), and the crash is a flaky entry to reproduce in stage 1.
 
+#### Addendum: the crash again in run 5 (51791824941), on Aqua WebKit 9625.2.8.11.9.3
+
+In [release.yml run 51791824941](https://github.com/Mavergreen/recaulk/actions/runs/51791824941), on `electron-stage0` at `d20d27e`, baseline run 4 crashed. It was the first baseline on Aqua WebKit 9625.2.8.11.9.3 (the run's `session` line). The job log's `guest-baseline: run` lines read:
+
+```text
+electron guest-baseline: run 1: status 0 after 121 s; 240/241 checks passed
+electron guest-baseline: run 2: status 0 after 120 s; 240/241 checks passed
+electron guest-baseline: run 3: status 0 after 120 s; 240/241 checks passed
+electron guest-baseline: run 4: status 139 after 89 s; check-suite: missing report banner
+electron guest-baseline: run 5: status 0 after 120 s; 240/241 checks passed
+```
+
+`verify.py` printed `baseline: INCOMPLETE run 4: check-suite exit 2, shell status 139`. The last check run 4's stderr named was again `downloads: a paused download reports itself paused and then resumes to completion`, and no crash report was captured. Runs 1, 2, 3 and 5 gave the same verdict for each of the 241 checks as run 51700863141, with only the known-failing check failing.
+
+Over every baseline run so far, the host crashed in **2 of 15**, both times with that check the last one named:
+
+| Release run | Aqua WebKit | Crashed |
+| --- | --- | --- |
+| 51700863141 | 9625.2.8.11.9.1 | 0 of 5 |
+| 51723460031 | 9625.2.8.11.9.1 | 1 of 5 (run 1, after 90 s) |
+| 51791824941 | 9625.2.8.11.9.3 | 1 of 5 (run 4, after 89 s) |
+
+A crash at that point was seen on 9625.2.8.11.9.1 first, so it is not new with 9625.2.8.11.9.3; the counts are too small to compare the releases' rates. The cause is UNVERIFIED, and so are whether the two crashes share one and whether that check triggers it: stderr names a check as it starts, which shows only where the host was. The baseline of record stays run 51700863141 (maintainer's decision, above).
+
 ### A label that says more than the check showed
 
 `17-net-dialog-misc` / `a host resolves through real DNS` passed in all five runs while the filter blocked everything but SSH and loopback. It resolves `localhost`, and each run logged:
@@ -223,7 +247,7 @@ With no DNS traffic passing, the rejection does not show that the name was found
 
 ### Network filter
 
-The log's `electron guest-run: after the suites:` lines show PF still enabled with three rules: `block drop all`, and `pass in` and `pass out` for TCP port 22. `guest.pf` also skips `lo0`. The block rule's counter read 221 packets (14571 bytes), so packets that were neither SSH nor loopback were attempted in or out, and blocked. The counter runs from when the rules were loaded: the lane line, taken after the probes and before the suites, read 23. What sent the packets is UNVERIFIED. In that run `verify.py` judged only the lane line's two dumps. Since then `guest-run.sh` also prints this later dump as an `ELECTRON-PROBE` line of mode `lane-suites`, and `verify.py` judges it as it judges the lane's (`judge_lane_suites`): a log without it is never `stage0: PASS`. No run has printed that line yet.
+The log's `electron guest-run: after the suites:` lines show PF still enabled with three rules: `block drop all`, and `pass in` and `pass out` for TCP port 22. `guest.pf` also skips `lo0`. The block rule's counter read 221 packets (14571 bytes), so packets that were neither SSH nor loopback were attempted in or out, and blocked. The counter runs from when the rules were loaded: the lane line, taken after the probes and before the suites, read 23. What sent the packets is UNVERIFIED. In that run `verify.py` judged only the lane line's two dumps. Since then `guest-run.sh` also prints this later dump as an `ELECTRON-PROBE` line of mode `lane-suites`, and `verify.py` judges it as it judges the lane's (`judge_lane_suites`): a log without it is never `stage0: PASS`. Run 51791824941 was the first to print that line, and it passed (`lane-suites: PASS`); its block rule had counted 213 packets (13875 bytes).
 
 ### Carry-over between runs
 

@@ -18,7 +18,8 @@
 // function's .caller is null.
 // platform: measured on the dev box's Aqua WebKit 9625.2.8.11.9.3 (Task 4 report's mutants): a page callback's
 //   window.event is the throwaway's event; without the throwaway it is the channel's, and the page forges calls.
-//   The guest ran this mode on 9625.2.8.11.9.1 only, without the mutants (UNVERIFIED there).
+//   The guest passed this mode on 9625.2.8.11.9.1 and 9625.2.8.11.9.3 (run 51791824941), without the mutants
+//   (UNVERIFIED there).
 (function () {
   'use strict';
 

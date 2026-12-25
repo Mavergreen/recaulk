@@ -415,7 +415,7 @@ class VerifyTest(unittest.TestCase):
 
     # 9537.78.2 / 537.78.2 below stand in for 10.9's stock WebKit, a version other than the pinned one:
     # the stock image's own numbers are UNVERIFIED (no run measured them); only 625.2.8 is measured (runs 1 to 4 on
-    # 9625.2.8.11.9.1, and the dev box's 9625.2.8.11.9.3)
+    # 9625.2.8.11.9.1, and run 51791824941 on 9625.2.8.11.9.3)
     def test_session_stock_webkit_stops_run(self):
         stock = dict(WEBKIT, version="9537.78.2", mapped_current_version="537.78.2")
         for later in ([report("later", {"ok": {"value": True}})], []):

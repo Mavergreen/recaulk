@@ -4,7 +4,7 @@ Provisional. Recaulk owns these grammars and Drydock reviews them (interfaces de
 
 The grammars use ABNF (RFC 5234) with RFC 7405's `%s"…"` for case-sensitive literals. A plain quoted literal in RFC 5234 matches either case, so every literal here is written `%s`. Every id is case-sensitive ASCII and at most 128 bytes. A reader that meets an id the grammar does not produce, or that the pinned content does not define, refuses the whole document (interfaces design, "Unknowns fail closed").
 
-The stage-0 results cited below come from guest runs on Aqua WebKit 9625.2.8.11.9.1. The probes' pin has since moved to 9625.2.8.11.9.3 (maintainer, 2026-12-25), and no guest run on it has been made yet.
+The stage-0 results cited below come from guest runs on Aqua WebKit 9625.2.8.11.9.1. The probes' pin has since moved to 9625.2.8.11.9.3 (maintainer, 2026-12-25), and the first guest run on it, Recaulk run 51791824941, passed every probe mode.
 
 ## Inventory ids
 
