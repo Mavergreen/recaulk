@@ -65,6 +65,7 @@ fi
 
 D="$(mktemp -d "${TMPDIR:-/tmp}/guest-baseline.XXXXXX")" || { say "mktemp failed"; exit 0; }
 keychain=
+swapped=
 old_keychain=
 # spec: electron/tests/probes/test_guest_baseline.py -- COMMAND for at most STEP seconds, in a process group of its
 #       own that is killed when it overruns; exits 124 then
@@ -91,11 +92,14 @@ if child.poll() is None:
 sys.exit(child.returncode if child.returncode >= 0 else 128 - child.returncode)
 PY
 bounded() { "$PYTHON" "$D/bound.py" "$STEP" "$@"; }
+# the default is put back only once the run has asked for it to change; a keychain create-keychain may have
+# begun is deleted whether or not it finished
 drop_keychain() {
   [ -n "$keychain" ] || return 0
-  bounded "$AQUA" security default-keychain -s "$old_keychain" || say "could not restore the default keychain $old_keychain"
+  [ -z "$swapped" ] || bounded "$AQUA" security default-keychain -s "$old_keychain" ||
+    say "could not restore the default keychain $old_keychain"
   bounded "$AQUA" security delete-keychain "$keychain" || say "could not delete $keychain"
-  keychain=
+  keychain= swapped=
 }
 trap 'drop_keychain; rm -rf "${D:?}"; exit 0' EXIT
 trap 'exit 0' HUP INT TERM
@@ -236,6 +240,7 @@ for n in 1 2 3 4 5; do
   status=0
   old_keychain="$(bounded "$AQUA" security default-keychain)" || status=$?
   [ "$status" != 124 ] || { stop="run $n: security passed its bound of $STEP s"; incomplete "$n" "$stop"; continue; }
+  [ "$status" = 0 ] || { incomplete "$n" "security default-keychain exited $status"; continue; }
   old_keychain="$(printf '%s\n' "$old_keychain" | sed -n 's/^ *"\(.*\)" *$/\1/p')"
   # spec: electron/tests/probes/test_guest_baseline.py -- with no default to put back, the default would be left
   #       naming a deleted keychain, so the run makes none and is incomplete
@@ -243,11 +248,14 @@ for n in 1 2 3 4 5; do
   kc="$D/baseline$n.keychain"
   pw="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   status=0
+  # spec: electron/tests/probes/test_guest_baseline.py -- recorded before the call, so that one stopped or failed
+  #       part-way is deleted too
+  keychain="$kc"
   bounded "$AQUA" security create-keychain -p "$pw" "$kc" || status=$?
   [ "$status" != 124 ] || stop="run $n: security passed its bound of $STEP s"
-  [ "$status" = 0 ] || { incomplete "$n" "${stop:-could not create a keychain}"; continue; }
-  keychain="$kc"
+  [ "$status" = 0 ] || { incomplete "$n" "${stop:-could not create a keychain}"; drop_keychain; continue; }
   status=0
+  swapped=1
   { bounded "$AQUA" security set-keychain-settings "$kc" && bounded "$AQUA" security unlock-keychain -p "$pw" "$kc" &&
     bounded "$AQUA" security default-keychain -s "$kc"; } || status=$?
   [ "$status" != 124 ] || stop="run $n: security passed its bound of $STEP s"

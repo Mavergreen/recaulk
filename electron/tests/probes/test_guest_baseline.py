@@ -20,14 +20,16 @@ STUBS = {
     "sudo": '[ "$1" != -n ] || shift\nexec "$@"',
     "installer": 'exit ${INSTALLER_STATUS:-0}',
     "security": '''case "$*" in
-  default-keychain) [ -n "${NO_DEFAULT_KEYCHAIN:-}" ] || echo '    "/tmp/probes.keychain"' ;;
-  create-keychain*) [ -z "${HANG_CREATE_KEYCHAIN:-}" ] || exec sleep 60 ;;
+  default-keychain) [ -z "${DEFAULT_KEYCHAIN_STATUS:-}" ] || exit "$DEFAULT_KEYCHAIN_STATUS"
+                    [ -n "${NO_DEFAULT_KEYCHAIN:-}" ] || echo '    "/tmp/probes.keychain"' ;;
+  create-keychain*) [ -z "${HANG_CREATE_KEYCHAIN:-}" ] || exec sleep 60
+                    exit ${CREATE_KEYCHAIN_STATUS:-0} ;;
 esac''',
     "launchctl": 'echo "PID\tStatus\tLabel"; echo "-\t0\tcom.apple.Finder"; echo "-\t0\torg.mavergreen.updater.example"',
     "defaults": "",
     "getconf": 'echo "$DARWIN/$1/"',
     "guest-macosx-aqua": 'exec "$@"',
-    "PlistBuddy": "echo 9625.2.8.11.9.1",
+    "PlistBuddy": "echo 9625.2.8.11.9.3",
 }
 
 
@@ -201,9 +203,27 @@ class GuestBaselineTest(unittest.TestCase):
         why = "run 1: security passed its bound of 1 s"
         self.assertEqual([(r["run"], r["status"], r["reason"]) for r in reports],
                          [(n, "incomplete", why) for n in range(1, 6)])
-        self.assertEqual(len([l for l in log if l.startswith("security create-keychain ")]), 1)
+        created = [l.split()[-1] for l in log if l.startswith("security create-keychain ")]
+        self.assertEqual(len(created), 1)
+        # what the stopped call may have begun is deleted; the default, never changed, is not touched
+        self.assertEqual([l for l in log if l.startswith("security delete-keychain ")],
+                         ["security delete-keychain " + created[0]])
         self.assertFalse([l for l in log if l.startswith("security default-keychain -s")], log)
         self.assertEqual(self.launches(log), 0)
+
+    def test_a_keychain_that_failed_to_be_made_is_deleted_and_the_runs_go_on(self):
+        _, log, reports = self.run_guest(CREATE_KEYCHAIN_STATUS="1")
+        self.assertEqual([(r["run"], r["reason"]) for r in reports],
+                         [(n, "could not create a keychain") for n in range(1, 6)])
+        created = [l.split()[-1] for l in log if l.startswith("security create-keychain ")]
+        self.assertEqual([l.split()[-1] for l in log if l.startswith("security delete-keychain ")], created)
+        self.assertFalse([l for l in log if l.startswith("security default-keychain -s")], log)
+
+    def test_a_failed_default_keychain_query_says_so(self):
+        _, log, reports = self.run_guest(DEFAULT_KEYCHAIN_STATUS="2")
+        self.assertEqual([(r["run"], r["reason"]) for r in reports],
+                         [(n, "security default-keychain exited 2") for n in range(1, 6)])
+        self.assertFalse([l for l in log if l.startswith("security create-keychain ")], log)
 
     def test_prepare_lists_the_family_launchd_agents(self):
         out = self.phase("prepare", self.inputs, self.state)
