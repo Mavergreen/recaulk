@@ -181,6 +181,14 @@ class Base(unittest.TestCase):
                           ' giving up after 3' % SENTENCE], self.said("dialog.out").get("argv"))
         self.assertLine(self.stderr, *tried)
 
+    def assertRefusedWithoutDialog(self, status, *tried):
+        self.assertEqual(78, status)
+        self.assertNotIn("entered", self.said())
+        self.assertLine(self.stderr, *tried)
+        # a dialog program nobody waited for would still be starting
+        time.sleep(0.5)
+        self.assertEqual({}, self.said("dialog.out"))
+
     def assertNoBeside(self, exe):
         """EXE runs in a directory with a good runtime at recaulk-electron, and does not look at it."""
         self.assertRefused(self.run_it(exe), "./installed/runtime.dylib: No such file or directory\n")
@@ -264,6 +272,11 @@ class Published(Base):
         self.assertEqual(78, self.run_it(self.app(program="launcher")))
         self.assertLine(self.stderr, INSTALLED + ": No such file or directory; "
                         + self.at("recaulk-electron/runtime.dylib") + ": No such file or directory\n")
+
+    def test_published_refuses_at_once_when_asked_to_run_as_node(self):
+        status = self.run_it(self.app(program="launcher"), env={"ELECTRON_RUN_AS_NODE": "1"})
+        self.assertRefusedWithoutDialog(status, INSTALLED + ": No such file or directory; ")
+        self.assertTrue(self.took < 2, self.took)
 
 
 class Launcher(Base):
@@ -461,6 +474,47 @@ class Launcher(Base):
         self.assertRefused(status)
         self.assertTrue(2.5 < self.took < 15, self.took)
 
+    # Asked to run as Node: the same line, and no dialog.
+
+    def test_as_node_with_no_runtime_is_refused_at_once(self):
+        for value in ("1", "0", " "):
+            status = self.run_it(self.app("%d/Some.app" % ord(value)), env={"ELECTRON_RUN_AS_NODE": value})
+            self.assertRefusedWithoutDialog(status, "./installed/runtime.dylib: No such file or directory; ")
+            self.assertTrue(self.took < 2, self.took)
+
+    def test_as_node_set_to_nothing_gets_the_dialog(self):
+        self.assertRefused(self.run_it(self.app(), env={"ELECTRON_RUN_AS_NODE": ""}))
+
+    def test_as_node_a_stuck_system_log_does_not_hold_the_launcher(self):
+        status = self.run_it(self.app(), env={"ELECTRON_RUN_AS_NODE": "1",
+                                              "DYLD_INSERT_LIBRARIES": os.path.join(BIN, "stuck-syslog.dylib")})
+        self.assertRefusedWithoutDialog(status)
+        self.assertTrue(0.8 < self.took < 2.8, self.took)
+
+    def test_as_node_a_good_runtime_runs_the_same(self):
+        exe = self.app()
+        for where in ("installed", "beside"):
+            getattr(self, where)(where)
+            seen = []
+            for env in ({}, {"ELECTRON_RUN_AS_NODE": "1"}):
+                self.assertEqual(42, self.run_it(exe, env=dict(env, LAUNCHER_TEST_STATUS="42")))
+                self.assertEntered(where, 42)
+                said = self.said()
+                self.assertEqual(["ELECTRON_RUN_AS_NODE=1"] if env else [],
+                                 [e for e in said["envp"] if e.startswith("ELECTRON_")])
+                said["envp"] = sorted(e for e in said["envp"] if not e.startswith("ELECTRON_"))
+                seen.append(said)
+            self.assertEqual(seen[0], seen[1])
+            shutil.rmtree(self.at("installed" if where == "installed" else "recaulk-electron"))
+
+    def test_as_node_the_search_is_the_same(self):
+        exe = self.app()
+        self.beside("beside")
+        self.put("junk", "installed", b"junk")
+        self.assertRefusedWithoutDialog(self.run_it(exe, env={"ELECTRON_RUN_AS_NODE": "1"}), "./installed/runtime.dylib: dlopen(")
+        self.assertNotIn(b"recaulk-electron/", self.stderr)
+        self.assertEqual({}, self.said())
+
     def test_closed_stdio(self):
         for closed in ((0, 1, 2), (0,), (1,), (2,)):
             status = self.run_it(self.app("closed-%s/Some.app" % "-".join(map(str, closed))), close_fds=False,
@@ -489,6 +543,9 @@ class Launcher(Base):
         self.assertEqual(78, self.run_it(exe, stderr=w))
         self.assertTrue(0.8 < self.took < 15, self.took)
         self.assertIn("argv", self.said("dialog.out"))
+        self.assertEqual(78, self.run_it(exe, stderr=w, env={"ELECTRON_RUN_AS_NODE": "1"}))
+        self.assertTrue(0.8 < self.took < 2.8, self.took)
+        self.assertEqual({}, self.said("dialog.out"))
         os.close(r)
         os.close(w)
 
@@ -506,13 +563,14 @@ class Launcher(Base):
     def test_the_system_log_has_the_line(self):
         control = "control %s" % self.dir
         subprocess.call([LOGGER, "-p", "user.err", "-t", "launcher-control", control])
-        self.assertEqual(78, self.run_it(self.app("logged-%d/Some.app" % os.getpid())))
-        wanted = self.stderr.decode("utf-8").rstrip("\n")
-        if self.in_system_log("Some", wanted):
-            return
-        if not self.in_system_log("launcher-control", control):
-            self.skipTest("not tested: what logger sends can't be read back from the system log here either")
-        self.fail("the system log lacks %r" % wanted)
+        for name, env in (("dialog", {}), ("node", {"ELECTRON_RUN_AS_NODE": "1"})):
+            self.assertEqual(78, self.run_it(self.app("logged-%s-%d/Some.app" % (name, os.getpid())), env=env))
+            wanted = self.stderr.decode("utf-8").rstrip("\n")
+            if self.in_system_log("Some", wanted):
+                continue
+            if not self.in_system_log("launcher-control", control):
+                self.skipTest("not tested: what logger sends can't be read back from the system log here either")
+            self.fail("the system log lacks %r" % wanted)
 
 
 class Guest(Base):

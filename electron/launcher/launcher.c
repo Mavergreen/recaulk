@@ -31,6 +31,8 @@
 #endif
 
 #define SENTENCE "This app needs Recaulk's Electron runtime. Install the latest Recaulk, then open the app again."
+/* for stderr, then for the system log, when there is no dialog to wait for */
+#define NODE_SECONDS 1
 /* the numeral of a macro's value */
 #define NUMERAL_OF(n) #n
 #define NUMERAL(n) NUMERAL_OF(n)
@@ -145,9 +147,9 @@ static void ring_after(int seconds) {
     setitimer(ITIMER_REAL, &timer, NULL);
 }
 
-static void write_stderr(const char *line, size_t left) {
+static void write_stderr(const char *line, size_t left, int seconds) {
     ssize_t n;
-    ring_after(STDERR_SECONDS);
+    ring_after(seconds);
     while (left > 0 && !rang && (n = write(STDERR_FILENO, line, left)) > 0) {
         line += n;
         left -= (size_t)n;
@@ -184,21 +186,30 @@ static void wait_for_dialog(void) {
     dialog = 0;
 }
 
+/* Electron's own test. It is asked only once the launcher has decided to refuse, so no variable has a say in which
+   runtime is found or how it starts. */
+static int asked_to_run_as_node(void) {
+    const char *value = getenv("ELECTRON_RUN_AS_NODE");
+    return value && *value;
+}
+
 static void refuse(void) {
     static char line[sizeof tried + 64];
     char *c;
+    int as_node = asked_to_run_as_node();
     int length = snprintf(line, sizeof line - 1, "recaulk-electron: no usable runtime: %s", tried);
     if (length > (int)sizeof line - 2) length = sizeof line - 2;
     for (c = line; *c; c++)
         if ((unsigned char)*c < ' ' || *c == 0x7f) *c = ' ';
     prepare_signals();
     line[length] = '\n';
-    write_stderr(line, (size_t)length + 1);
+    write_stderr(line, (size_t)length + 1, as_node ? NODE_SECONDS : STDERR_SECONDS);
     line[length] = '\0';
-    ring_after(DIALOG_SECONDS);
+    ring_after(as_node ? NODE_SECONDS : DIALOG_SECONDS);
     giving_up = 1;
-    /* platform: syslog(3) can wait on a stuck syslogd, so the dialog is up first */
-    start_dialog();
+    /* platform: syslog(3) can wait on a stuck syslogd: the dialog is up first, and on_alarm ends the process whatever it
+                 waits on */
+    if (!as_node) start_dialog();
     syslog(LOG_USER | LOG_ERR, "%s", line);
     wait_for_dialog();
     /* a library that loaded without being the runtime gets no say in how this process ends */

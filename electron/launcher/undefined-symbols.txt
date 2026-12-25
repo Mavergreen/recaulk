@@ -7,6 +7,7 @@ _dladdr
 _dlerror
 _dlopen
 _dlsym
+_getenv
 _kill
 _lstat$INODE64
 _posix_spawn

@@ -50,13 +50,20 @@ exactly() {
 }
 # spec: electron/launcher/README.md "Tests" -- as_reviewed SOURCE BINARY: says what is not as reviewed, and nothing when all is
 as_reviewed() {
-  # spec: electron/launcher/README.md "Finding the runtime" -- no variable or argument is consulted: these lines are all
-  #       that touch them, main handing them to the entry and the dialog's own
-  grep -E '(^|[^A-Za-z0-9_])(argc|argv|envp|environ|apple)([^A-Za-z0-9_]|$)' "$1" | sed 's/^ *//' > "$D/touching"
+  # spec: electron/launcher/README.md "Finding the runtime" -- no variable or argument has a say in the search: these
+  #       lines are all that touch them, main handing them to the entry, the dialog's own, and the one variable refuse()
+  #       asks for
+  grep -E '(^|[^A-Za-z0-9_])(argc|argv|envp|environ|apple|getenv|asked_to_run_as_node|as_node)([^A-Za-z0-9_]|$)' "$1" | sed 's/^ *//' > "$D/touching"
   diff - "$D/touching" > "$D/touching.diff" <<'EOF' || { echo "other lines than the reviewed ones touch the arguments or the environment:"; cat "$D/touching.diff"; }
 typedef int (*electron_main)(int argc, char **argv, char **envp);
 char *argv[] = {program, flag, script, NULL}, *envp[] = {path, NULL};
 if (posix_spawn(&pid, DIALOG_PROGRAM, &files, &attr, argv, envp) == 0) dialog = pid;
+static int asked_to_run_as_node(void) {
+const char *value = getenv("ELECTRON_RUN_AS_NODE");
+int as_node = asked_to_run_as_node();
+write_stderr(line, (size_t)length + 1, as_node ? NODE_SECONDS : STDERR_SECONDS);
+ring_after(as_node ? NODE_SECONDS : DIALOG_SECONDS);
+if (!as_node) start_dialog();
 int main(int argc, char **argv, char **envp) {
 return entry(argc, argv, envp);
 EOF
@@ -64,8 +71,8 @@ EOF
   (eval "$(sh "$SHIPYARD_SCRIPTS/cc-env.sh" --sh --arch x86_64 "$ROOT/components/clang22")"
    exec "$CC" --no-default-config --target=x86_64-apple-macos10.9 -isysroot "$SDKROOT" -E -P "$1") > "$D/expanded" || { echo "$1 could not be preprocessed"; return 0; }
   limits="$(sed -n '/ (\*electron_main)(/,$p' "$D/expanded" | tr -s '\n ' ' ' |
-    grep -oE '(ring_after|setitimer|alarm|sleep)\([^;{]*;|tv_u?sec = [^;]*;|giving up after " *"[0-9]+"' | tr '\n' ' ')"
-  [ "$limits" = "$LIMITS" ] || echo "the time limits are not 300 and 5 seconds: $limits"
+    grep -oE '(ring_after|write_stderr|setitimer|alarm|sleep)\([^;{]*;|tv_u?sec = [^;]*;|giving up after " *"[0-9]+"' | tr '\n' ' ')"
+  [ "$limits" = "$LIMITS" ] || echo "the time limits are not 300, 5 and 1 seconds: $limits"
 }
 # spec: electron/launcher/README.md "Tests" -- bytes_as_reviewed BINARY CLANG22 HOST: fails when launcher.sha256 has a line
 #       for that clang22 and host and BINARY is not it
@@ -80,7 +87,7 @@ bytes_as_reviewed() {
     echo "UNREVIEWED: SHA-256 $got, built by clang22 $2 on $3; $S/launcher.sha256 has no line for those"
   fi
 }
-LIMITS='tv_sec = seconds; tv_sec = 1; tv_usec = timer.it_interval.tv_usec = 0; setitimer(0, &timer, ((void*)0)); ring_after(5); giving up after " "300" ring_after(300); '
+LIMITS='tv_sec = seconds; tv_sec = 1; tv_usec = timer.it_interval.tv_usec = 0; setitimer(0, &timer, ((void*)0)); ring_after(seconds); giving up after " "300" write_stderr(line, (size_t)length + 1, as_node ? 1 : 5); ring_after(as_node ? 1 : 300); '
 sha256() { "$PY" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"; }
 said="$(as_reviewed "$S/launcher.c" "$L")"
 [ -z "$said" ] || bad "$said"
@@ -137,7 +144,7 @@ read -r _ reviewed_with reviewed_on < "$S/launcher.sha256"
 ! bytes_as_reviewed "$D/mutant" "$reviewed_with" "$reviewed_on" > /dev/null || bad "other bytes from the reviewed clang22 and host pass"
 case "$(bytes_as_reviewed "$D/mutant" 0.0.0 "$reviewed_on")" in UNREVIEWED:*) ;; *) bad "another clang22's bytes are not called unreviewed" ;; esac
 case "$(bytes_as_reviewed "$D/mutant" "$reviewed_with" Other)" in UNREVIEWED:*) ;; *) bad "another host's bytes are not called unreviewed" ;; esac
-for want in 'touch the arguments or the environment' 'time limits are not 300 and 5'; do
+for want in 'touch the arguments or the environment' 'time limits are not 300, 5 and 1'; do
   grep -q "$want" "$D/mutant.said" || bad "a launcher with an override and wrong limits passes: nothing says '$want'"
 done
 

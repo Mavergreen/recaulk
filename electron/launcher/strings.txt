@@ -8,6 +8,7 @@
 /usr/local/mavergreen/recaulk/libexec/electron/runtime.dylib
 ; 
 Contents
+ELECTRON_RUN_AS_NODE
 MacOS
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 a symbolic link to nothing
