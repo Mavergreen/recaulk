@@ -53,7 +53,7 @@ scan_dir() {
   rule "$1" 'WebKit1' \
     'WebView|WebFrame|WebScriptObject|WebPreferences|WebDataSource|WebBackForwardList|WebHistoryItem|WebKitLegacy[.]h|WebKit/' \
     'WebKitLegacy.h' 'EHWebKit1*' 'EHProtocol.m' 'EHWebKitVersion.m' 'EHApp.m' 'EHWindow.*'
-  # The rest of the runtime knows Node only through EHNodeHost.h and recaulk_run_as_node.
+  # spec: electron/runtime/node/EHNodeHost.h -- the rest of the runtime knows Node only through EHNodeHost.h and recaulk_run_as_node.
   rule "$1" 'Node' '(node(_[a-z_]+)?|js_native_api(_types)?|uv|v8(-[a-z-]+)?|(uv|cppgc|libplatform)/[a-z-]+)[.]h[">]' \
     'EHNodeHost.cc' 'runasnode.cc'
 }
@@ -62,8 +62,8 @@ scan() { for dir_name in $DIRS; do scan_dir "$1/$dir_name"; done; }   # scan RUN
 found="$(scan "$R")"
 [ -z "$found" ] || bad "$found"
 
-# spec: the rules above -- each sees a planted use, and none sees a comment
-# The rules read one file at a time, so a planted use is scanned alone.
+# spec: tests/electron/seams.sh -- each rule sees a planted use, and none sees a comment. The rules read one file at a
+#       time, so a planted use is scanned alone.
 planted_in() {   # planted_in DIR FILE WHAT TEXT: TEXT, added to DIR/FILE (or alone in it, if there is none), is found as WHAT
   mkdir "$D/$1"
   [ ! -f "$R/$1/$2" ] || cp "$R/$1/$2" "$D/$1/$2"
