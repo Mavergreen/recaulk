@@ -909,6 +909,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
                                          details:[self describeRequest:request
                                                             dataSource:source
                                                             identifier:identifier]];
+        if (![_bridge owner]) return nil;   // closed meanwhile; WebKit would load into a page that has gone
         if ([reply[@"cancel"] boolValue]) return [self cancelledRequest];
         NSString *redirect = reply[@"redirectURL"];
         if ([redirect length] && ![redirect isEqualToString:url]) {
@@ -924,6 +925,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
                                          details:[self describeRequest:request
                                                             dataSource:source
                                                             identifier:identifier]];
+        if (![_bridge owner]) return nil;   // closed meanwhile
         if ([reply[@"cancel"] boolValue]) return [self cancelledRequest];
         NSDictionary *headers = reply[@"requestHeaders"];
         if ([headers isKindOfClass:[NSDictionary class]]) {

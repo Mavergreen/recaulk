@@ -15,6 +15,7 @@
 #import <sys/socket.h>
 #import <sys/wait.h>
 #import "EHApp.h"
+#import "fake_node.h"
 
 enum { kRounds = 25, kChildSeconds = 30 };
 
@@ -56,64 +57,32 @@ static BOOL gDeciding;
 - (void)channelDidDisconnect:(EHChannel *)channel {}
 @end
 
-// Node: one thread that answers download.willDownload and cancels, in the order the case names.
-@interface Node : NSObject {
-    FILE *_in;
-    int _fd;
-    id _asked;   // the id of a download.willDownload not yet answered
-}
-- (id)initWithFileDescriptor:(int)fd;
-- (void)run;
-@end
-@implementation Node
-- (id)initWithFileDescriptor:(int)fd {
-    if ((self = [super init])) { _fd = fd; _in = fdopen(dup(fd), "r"); }
-    return self;
-}
-- (void)send:(NSDictionary *)frame {
-    NSMutableData *line = [[[NSJSONSerialization dataWithJSONObject:frame options:0 error:NULL] mutableCopy] autorelease];
-    [line appendBytes:"\n" length:1];
-    if (write(_fd, [line bytes], [line length]) != (ssize_t)[line length]) _exit(5);
-}
-- (void)cancel:(id)downloadId {
-    [self send:@{@"t": @"cmd", @"m": @"download.cancel", @"p": @{@"downloadId": downloadId}}];
-}
-- (void)answer:(NSDictionary *)decision {
-    [self send:@{@"t": @"res", @"id": _asked, @"ok": @YES, @"r": decision}];
-    [_asked release];
-    _asked = nil;
-}
-- (void)frame:(NSDictionary *)frame {
+// Node's side: answers download.willDownload and cancels, in the order the case names.
+static void nodeReceived(FakeNode *node, NSDictionary *frame) {
+    static id asked;   // the id of a download.willDownload not yet answered
     NSDictionary *payload = frame[@"p"];
+    NSDictionary *cancel = @{@"downloadId": payload[@"downloadId"] ?: @0};
     NSDictionary *place = @{@"savePath":
         [gDirectory stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.bin", payload[@"downloadId"]]]};
     if ([frame[@"m"] isEqual:@"download.willDownload"]) {
-        _asked = [frame[@"id"] retain];
-        if (gCase == kDecided) [self answer:place]; else [self cancel:payload[@"downloadId"]];
+        if (gCase == kDecided) { [node answer:frame[@"id"] with:place]; return; }
+        asked = [frame[@"id"] retain];
+        [node command:@"download.cancel" payload:cancel];
     } else if ([frame[@"n"] isEqual:@"download.updated"]) {
         // the host reports the path once it has the answer, before any bytes: so one cancel for each download
         if (gCase == kDecided && [payload[@"savePath"] length] && [payload[@"receivedBytes"] intValue] == 0
             && [payload[@"state"] isEqual:@"progressing"])
-            [self cancel:payload[@"downloadId"]];
+            [node command:@"download.cancel" payload:cancel];
     } else if ([frame[@"n"] isEqual:@"download.done"]) {
-        // the host has run the cancel and is still waiting for its answer
-        if (_asked) [self answer:gCase == kLate ? place : @{@"cancelled": @YES}];
         if (![payload[@"state"] isEqual:@"cancelled"]) _exit(6);
+        if (asked) {   // the host has run the cancel and is still waiting for its answer
+            [node answer:asked with:gCase == kLate ? place : @{@"cancelled": @YES}];
+            [asked release];
+            asked = nil;
+        }
         OSAtomicIncrement32Barrier(&gDone);
     }
 }
-- (void)run {
-    char *line = NULL;
-    size_t size = 0;
-    ssize_t length;
-    while ((length = getline(&line, &size, _in)) > 0) {
-        @autoreleasepool {
-            [self frame:[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:line length:(NSUInteger)length]
-                                                        options:0 error:NULL]];
-        }
-    }
-}
-@end
 
 static int runCase(const char *port) {
     signal(SIGPIPE, SIG_IGN);
@@ -126,8 +95,7 @@ static int runCase(const char *port) {
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0) { perror("download_race: socketpair"); return 2; }
     RaceApp *app = [[RaceApp alloc] init];
     [app attachChannelWithFileDescriptor:ends[0]];
-    Node *node = [[Node alloc] initWithFileDescriptor:ends[1]];
-    [NSThread detachNewThreadSelector:@selector(run) toTarget:node withObject:nil];
+    [FakeNode nodeWithFileDescriptor:ends[1] handler:^(FakeNode *node, NSDictionary *frame) { nodeReceived(node, frame); }];
 
     NSDictionary *start = @{@"url": [NSString stringWithFormat:@"http://127.0.0.1:%s/slow.bin", port]};
     while (gDone < kRounds) {
