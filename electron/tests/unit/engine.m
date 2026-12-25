@@ -20,6 +20,7 @@
 @end
 @interface WebView (Engine)
 - (BOOL)drawsBackground;
+- (id)UIDelegate;
 @end
 
 static NSString *gServer, *gDirectory;
@@ -47,6 +48,7 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     NSError *failure;
     NSString *openURL;
     BOOL openViaLink;
+    NSArray *files;
     void (^onFinish)(id<EHEngineView> view);
     void (^onSync)(id<EHEngineView> view, NSString *wire, void (^reply)(EHIPCPayload *));
     void (^onDialog)(id<EHEngineView> view, void (^decision)(BOOL));
@@ -74,7 +76,7 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
 }
 - (void)dealloc {
     [events release]; [messages release]; [frames release]; [finishedURL release]; [failedURL release];
-    [failure release]; [openURL release];
+    [failure release]; [openURL release]; [files release];
     [onFinish release]; [onSync release]; [onDialog release]; [onOpen release]; [onNavigate release];
     [onChoose release]; [requests release]; [onRequest release]; [onStage release];
     [super dealloc];
@@ -129,7 +131,10 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     if (onOpen) onOpen(view);
     return nil;
 }
-- (void)view:(id<EHEngineView>)view filesEntering:(NSArray *)paths { [events addObject:@"files"]; }
+- (void)view:(id<EHEngineView>)view filesEntering:(NSArray *)paths {
+    [events addObject:@"files"];
+    [files release]; files = [paths copy];
+}
 - (void)view:(id<EHEngineView>)view runDialog:(NSString *)kind text:(NSString *)text
     decision:(void (^)(BOOL accepted))decision {
     [events addObject:[NSString stringWithFormat:@"%@ %@", kind, text]];
@@ -189,6 +194,7 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
 - (void)chooseFilenames:(NSArray *)paths { [told addObject:paths]; }
 @end
 @interface NSObject (Engine)
+- (NSUInteger)webView:(WebView *)sender dragDestinationActionMaskForDraggingInfo:(id<NSDraggingInfo>)info;
 - (void)webView:(WebView *)sender runOpenPanelForFileButtonWithResultListener:(id)listener;
 - (void)webView:(WebView *)sender runOpenPanelForFileButtonWithResultListener:(id)listener
     allowMultipleFiles:(BOOL)allowMultiple;
@@ -808,6 +814,57 @@ static void print_operation(void) {
     method_exchangeImplementations(real, fake);
 }
 
+static void freeze_one_view(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> first = viewFor(host, 1, nil), second = viewFor(host, 2, nil);
+    NSView *parent = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)] autorelease];
+    for (id<EHEngineView> view in @[first, second]) {
+        [[view view] setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+        [parent addSubview:[view view]];
+    }
+    CHECK(![first isFrozen]);
+    [first setFrozen:YES];
+    CHECK([first isFrozen] && ![second isFrozen]);
+    [parent setFrameSize:NSMakeSize(400, 260)];
+    CHECK(NSEqualRects([[second view] frame], NSMakeRect(0, 0, 400, 260)), @"%@", NSStringFromRect([[second view] frame]));
+    // its size held, and its top left corner where it was
+    CHECK(NSEqualRects([[first view] frame], NSMakeRect(0, 60, 300, 200)), @"%@", NSStringFromRect([[first view] frame]));
+    [parent setFrameSize:NSMakeSize(420, 250)];
+    CHECK(NSEqualRects([[first view] frame], NSMakeRect(0, 50, 300, 200)), @"%@", NSStringFromRect([[first view] frame]));
+    [first setFrozen:NO];
+    CHECK(![first isFrozen]);
+    CHECK(NSEqualRects([[first view] frame], NSMakeRect(0, 0, 420, 250)), @"%@", NSStringFromRect([[first view] frame]));
+    CHECK(NSEqualRects([[second view] frame], NSMakeRect(0, 0, 420, 250)), @"%@", NSStringFromRect([[second view] frame]));
+    [first close];
+    [second close];
+}
+
+// A drag over the page, with a pasteboard of its own
+@interface Drag : NSObject { @public NSPasteboard *pasteboard; }
+@end
+@implementation Drag
+- (NSPasteboard *)draggingPasteboard { return pasteboard; }
+@end
+
+static void files_entering(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    Drag *drag = [[Drag new] autorelease];
+    drag->pasteboard = [NSPasteboard pasteboardWithUniqueName];
+    [drag->pasteboard declareTypes:@[NSStringPboardType] owner:nil];
+    [drag->pasteboard setString:@"text" forType:NSStringPboardType];
+    id delegate = [(WebView *)[view view] UIDelegate];
+    CHECK([delegate webView:(WebView *)[view view] dragDestinationActionMaskForDraggingInfo:(id)drag] == NSUIntegerMax);
+    CHECK([host->events count] == 0, @"%@", host->events);
+    NSArray *paths = @[@"/etc/hosts", @"/etc/services"];
+    [drag->pasteboard declareTypes:@[NSFilenamesPboardType] owner:nil];
+    [drag->pasteboard setPropertyList:paths forType:NSFilenamesPboardType];
+    CHECK([delegate webView:(WebView *)[view view] dragDestinationActionMaskForDraggingInfo:(id)drag] == NSUIntegerMax);
+    CHECK([host->files isEqual:paths], @"%@", host->files);
+    [view close];
+    [drag->pasteboard releaseGlobally];
+}
+
 #pragma mark - Requests and schemes
 
 static NSString *served(NSString *path) { return [gServer stringByAppendingString:path]; }
@@ -1085,6 +1142,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(held_decision), CASE(decision_without_delegate), CASE(choose_files), CASE(files_are_noted_before_the_answer),
     CASE(zoom_round_trip), CASE(find_hit_and_miss), CASE(history), CASE(clear_history), CASE(editing_select_all),
     CASE(capture_size), CASE(pdf_header), CASE(print_operation),
+    CASE(freeze_one_view), CASE(files_entering),
     CASE(request_stages), CASE(request_cancelled), CASE(request_redirected), CASE(request_load_lost),
     CASE(close_inside_headers_received), CASE(scheme_request),
 };

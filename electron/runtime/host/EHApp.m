@@ -100,11 +100,11 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
                                                       backing:NSBackingStoreBuffered
                                                         defer:NO];
     [control setTitle:@"CONTROL"];
-    WebView *webView = [[WebView alloc] initWithFrame:NSMakeRect(0, 0, 420, 320)
-                                            frameName:nil groupName:nil];
-    [[webView mainFrame] loadHTMLString:@"<body style='margin:0;background:#0a7d3a;height:100%'></body>"
-                                baseURL:nil];
-    [control setContentView:webView];
+    // A page in a window that does not exist, and that says nothing to the app; never released, like the window.
+    EHWindow *source = [[EHWindow alloc] initWithId:-1 options:@{@"width": @420, @"height": @320, @"show": @NO,
+        @"hostedInWindowId": @-1} mainProcess:nil engine:_engine];
+    [[source page] loadHTML:@"<body style='margin:0;background:#0a7d3a;height:100%'></body>" baseURL:nil];
+    [control setContentView:[[source page] view]];
     [control makeKeyAndOrderFront:nil];
 }
 
@@ -161,6 +161,12 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
 - (EHWindow *)windowWithId:(NSInteger)windowId {
     return _windows[@(windowId)];
+}
+
+- (id<EHEngineView>)pageInView:(NSView *)view {
+    for (EHWindow *window in [_windows allValues])
+        if ([[window page] view] == view) return [window page];
+    return nil;
 }
 
 // The app's session. Commands name no other: they carry no partition.

@@ -3,10 +3,98 @@
 #import "EHIPCPayload+Wire.h"
 #import "EHWebKit1Bridge.h"
 #import "EHWebKit1Requests.h"
-#import "EHWindow.h"        // EHPageView, until Task 8 of the stage-1 plan
 #import "WebKitLegacy.h"
 
 typedef void (^EHAnswer)(id answer);
+
+// WebKit1 lays a page out synchronously whenever the view drawing it changes
+// size, so dragging a window edge costs a full reflow per mouse move, which is
+// what makes a live resize crawl. A page view holds the size it has for the
+// length of the drag and takes the size it was last asked for once the drag is
+// over: the window's edges still follow the mouse, the page inside them stays
+// as it was, and the whole gesture costs one reflow.
+@interface EHPageView : WebView
+@property (nonatomic, getter=isFrozen) BOOL frozen;
+@end
+
+@implementation EHPageView {
+    BOOL _frozen;
+    BOOL _settingHeldFrame;
+    NSRect _frameWhenFrozen;
+    NSSize _parentSizeWhenFrozen;
+}
+
+// The frame a frozen page takes instead of the one it was handed: the size it
+// already has, at the position that keeps its top-left corner against the
+// top-left of what it was asked to fill. Cocoa measures from the bottom-left, so
+// a page left where it is would sink as the window grew and hang its content off
+// the bottom edge; a page grows downward from its top, and that is the corner
+// worth holding still.
+- (NSRect)heldFrameWithin:(NSRect)wanted {
+    NSRect held = [self frame];
+    held.origin.x = NSMinX(wanted);
+    held.origin.y = [[self superview] isFlipped] ? NSMinY(wanted)
+                                                : NSMaxY(wanted) - NSHeight(held);
+    return held;
+}
+
+// The size a drag asks for is refused and the move that comes with it is kept.
+// Sizes arriving during a drag mean different things depending on who sends
+// them — autoresizing steps away from the frame the view has now, an NSWindow
+// sizing its content view states a size outright — so none of them are added up;
+// the size the page ends at is worked out once, at the end, from the only thing
+// that is unambiguous, which is how much its parent grew.
+//
+// NSView is free to route a frame through any of these three, or none of them,
+// so all three are answered, and the guard lets the call this one makes back
+// into NSView pass through untouched rather than turning around here.
+- (void)setFrame:(NSRect)frame {
+    if (!_frozen || _settingHeldFrame) { [super setFrame:frame]; return; }
+    _settingHeldFrame = YES;
+    [super setFrame:[self heldFrameWithin:frame]];
+    _settingHeldFrame = NO;
+}
+
+- (void)setFrameSize:(NSSize)size {
+    if (!_frozen || _settingHeldFrame) { [super setFrameSize:size]; return; }
+    NSRect wanted = [self frame];
+    wanted.size = size;
+    [self setFrame:wanted];
+}
+
+- (void)setFrameOrigin:(NSPoint)origin {
+    if (!_frozen || _settingHeldFrame) { [super setFrameOrigin:origin]; return; }
+    NSRect wanted = [self frame];
+    wanted.origin = origin;
+    [self setFrame:wanted];
+}
+
+- (BOOL)isFrozen { return _frozen; }
+
+- (void)setFrozen:(BOOL)frozen {
+    if (_frozen == frozen) return;
+    NSView *parent = [self superview];
+    if (frozen) {
+        _frozen = YES;
+        _frameWhenFrozen = [self frame];
+        _parentSizeWhenFrozen = parent ? [parent bounds].size : [self frame].size;
+        return;
+    }
+    _frozen = NO;
+    if (!parent || NSEqualSizes(_parentSizeWhenFrozen, [parent bounds].size)) return;
+    // Back to where the drag found it, because AppKit's autoresizing reads the
+    // frame a view has as the frame it had before the parent grew, and the
+    // corner-holding above has moved it since.
+    [super setFrame:_frameWhenFrozen];
+    // AppKit's own autoresizing, run once for the whole gesture instead of once
+    // per mouse move. The mask and the margins are read the way every skipped
+    // step would have read them, so a page that fills its window and a view
+    // pinned to one of its edges both land where they would have landed.
+    [self resizeWithOldSuperviewSize:_parentSizeWhenFrozen];
+    [self setNeedsDisplay:YES];
+}
+
+@end
 
 // What a page's own scripts would call its origin, near enough to tell two sites apart. Nothing decides by it.
 static NSString *originOf(NSURL *url) {
@@ -610,10 +698,10 @@ static NSError *pageIsGone(void) {
     return NO;
 }
 
-#pragma mark - Still in the host
+#pragma mark - The window's part
 
-- (BOOL)isFrozen { EH_NOT_YET(); }
-- (void)setFrozen:(BOOL)frozen { EH_NOT_YET(); }
+- (BOOL)isFrozen { return [_webView isFrozen]; }
+- (void)setFrozen:(BOOL)frozen { [_webView setFrozen:frozen]; }
 
 - (void)askToUnloadWithCompletion:(void (^)(BOOL mayClose))completion { completion(YES); }
 

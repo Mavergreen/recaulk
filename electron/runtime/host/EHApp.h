@@ -16,6 +16,8 @@
 // Takes ownership of a download so it outlives the window that started it.
 - (void)beginDownloadWithRequest:(NSURLRequest *)request;
 - (EHWindow *)windowWithId:(NSInteger)windowId;
+// The page that is drawn in this very view; nil if none is.
+- (id<EHEngineView>)pageInView:(NSView *)view;
 
 // webRequest support, for each window to consult about its page's requests.
 - (BOOL)hasWebRequestListenerFor:(NSString *)stage url:(NSString *)url;
