@@ -280,19 +280,23 @@ def guest_attributes(table, version):
 
 def check_guest_attributes(table, version, recorded, request):
     """spec: grammar.md "Where a value came from" -- what the runtime does before will-attach-webview. RECORDED is the
-    receipt's {attribute: {"provenance", "value"}}. REQUEST is the attach request's {attribute: value}, not trusted."""
+    receipt's {attribute: {"provenance", "value"}}. REQUEST is the attach request's {attribute: value}, with the element's
+    instanceId, and is not trusted."""
     names = guest_attributes(table, version)
     c.fields(recorded, names, "a <webview>'s recorded attributes")
     kinds = {n: "flag" if n in GUEST_ATTRIBUTES and GUEST_ATTRIBUTES[n][1] in ("flag", "inverted-flag") else "text"
              for n in names}
     kinds.update(allowpopups="flag", httpreferrer="text", src="text", useragent="text")
+    c.fields(request, sorted(kinds) + ["instanceId"], "a <webview>'s attach request")
+    if type(request["instanceId"]) is not int:
+        raise c.ContentError("a <webview>'s attach request has instanceId, %r" % (request["instanceId"],))
 
     def present(n, v):
-        if n not in kinds or not typed(v, ["boolean" if kinds[n] == "flag" else "string"]):
-            raise c.ContentError("a <webview>'s attach request has %s, %r" % (n, v))
+        if not typed(v, ["boolean" if kinds[n] == "flag" else "string"]):
+            raise c.ContentError("a <webview>'s %s is %r" % (n, v))
         return v is True or (v is not False and v != "")
 
-    here = {n for n, v in request.items() if present(n, v)}
+    here = {n for n in kinds if present(n, request[n])}
     for n in names:
         r = c.fields(recorded[n], ["provenance", "value"], n)
         word, value = c.parse_provenance(r["provenance"])[0], r["value"]
@@ -372,18 +376,26 @@ def meets(k, value):
     if kind == "one-of":
         return any(same(value, v) for v in k["values"])
     if kind == "subset":
-        value = [v for v in value if v is not ENFORCED]
         if any(v is not UNRESOLVED and v not in k["values"] for v in value):
             return False
         return None if any(v is UNRESOLVED for v in value) else True
     return value in k["allowed"]
 
 
+def _switches(k, items):
+    """meets, for the switches record: an item is the switch as the app gives it."""
+    if k["kind"] != "subset" or items is UNRESOLVED:
+        return meets(k, items)
+    got = [None if i is UNRESOLVED else c.switch_listed(k["values"], *(i.split("=", 1) if "=" in i else (i, None)))
+           for i in items if i is not ENFORCED]
+    return False if False in got else None if None in got else True
+
+
 def _against(cls, eff, plain, names, creation, app):
     """(the names that do not match, the names that cannot be told) for one class and one configuration."""
     checks = [("kind", creation["kind"] in cls["creations"])]
     checks += [(n, meets(k, eff[n])) for n, k in cls["preferences"].items() if n in eff]
-    checks += [(n, meets(k, app[n])) for n, k in cls["app"].items()]
+    checks += [(n, (_switches if n == "switches" else meets)(k, app[n])) for n, k in cls["app"].items()]
     checks += [(n, meets(k, creation["handlers"][n])) for n, k in cls["handlers"].items()]
     checks += [("partition", meets(cls["partition"], eff["partition"])), ("remote", meets(cls["remote"], eff["remote"]))]
     # spec: grammar.md "Matching" -- a session preload for frames runs in the page as its own preload does
@@ -426,6 +438,9 @@ def classify(classes, constraints, preferences, table, version, creation, app):
     row, given = version_row(table, version), creation["preferences"]
     here = {p["name"] for p in row["preferences"]}
     strange = set(given) - here - {i["name"] for i in row["ignored"]}
+    if creation["kind"] == "webview":
+        # spec: electron guest-view-manager makeWebPreferences -- Electron itself sets it, from allowpopups
+        strange.discard("disablePopups")
     given = {n: v for n, v in given.items() if n in here}
     isolation = [p["name"] for p in preferences["preferences"] if p["class"] == "isolation" and p["name"] in here]
     varies = [n for n, v in list(given.items()) + list(app.items()) + list(creation["handlers"].items())

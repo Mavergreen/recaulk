@@ -59,7 +59,7 @@
     "values"
    ],
    "kind": "subset",
-   "meaning": "Every item the app uses is in values."
+   "meaning": "Every item the app uses is in values. For switches, a name in values allows every value of that switch."
   }
  ],
  "provenance": [

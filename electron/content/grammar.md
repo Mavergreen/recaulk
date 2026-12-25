@@ -256,9 +256,14 @@ Configurations a class does not name are refused, including `contextIsolation` f
 
 - A kind in it may be in no enforced class's `creations`, and `browser-window` may never be in it.
 - **Its inventory entry must be `unavailable`**, so that only `no-strict` converts an app that uses it. The entries are `api:BrowserView`, `api:WebContentsView`, `api:utilityProcess` with `api:utilityProcess.fork`, `api:WebviewTag@preload` with `api:WebviewTag@renderer`, and `cap:window-open`.
-- A site of that kind needs no class, and nothing unresolved there blocks. It is still recorded in full, and Drydock reports the loss as a finding.
+- A site of that kind needs no class, and nothing unresolved there blocks.
+- **An exempt site stays out of the receipt's recorded set.** The conversion report lists it in full instead, as a finding that says what is lost. So an exempt site never widens what the runtime accepts.
+- **A popup of such contents is exempt too.** A `window-open` site is, if its only possible openers are contents of a refused kind, or popups of such contents. The proof starts at the event that delivers the refused contents, `did-attach-webview` for a guest, and grows through `did-create-window`. A cycle of popups that never reaches a refused contents is not exempt.
+  - The popup handler serves nothing else. The listener that receives the contents serves no other event and has no other caller, and the object that event is on is known to be a webContents.
+  - Every reference to a function that installs the handler is a direct call, with contents proven in this way. If the function is exported, stored or passed on, or the contents come from `fromId` or `getAllWebContents`, the site is not exempt.
+  - If the analysis is wrong, the popup matches no record and is refused, or it matches another record, which is resolved and enforced.
 - It exempts that kind alone. The embedder of a refused `<webview>` still needs an enforced class that takes `webviewTag: true`.
-- When a later `C` takes a kind off the list, its sites are matched like any other. A receipt whose record of one is unresolved, or in no enforced class, keeps having that creation refused until the app is converted again.
+- When a later `C` takes a kind off the list, its sites are matched like any other. An older receipt has no record of them, so their creations stay refused until the app is converted again.
 
 ### Constraints (F5)
 
@@ -273,7 +278,7 @@ A constraint is an object with a `kind`. A new kind needs a new `I`, so these ar
 | `partition` | `allowed` | the partition's kind is one of them |
 | `subset` | `values` | every item the app uses is one of them. An item that is not, beside an unresolved one, fails it |
 
-A boolean record takes `any`, `equals` or `none`, and a record of strings takes `any`, `none` or `subset`.
+A boolean record takes `any`, `equals` or `none`, and a record of strings takes `any`, `none` or `subset`. `switches` takes only `none` or `subset` (T3), and `subset` compares its items as "Switches whose names cannot be read" says.
 
 **Partitions.** The kinds are `default`, `memory` and `persist`. A `partition` starting `persist:` is `persist`, another non-empty string is `memory`, and an empty or missing one is `default`. A `session` counts as the partition it came from (`session.fromPartition(…)`, `session.defaultSession`) and wins over `partition`; one from anywhere else is unresolved.
 
@@ -312,11 +317,11 @@ A configuration has every one of these, and all three handler records. One that 
 | `remote_package` | boolean | the app requires `@electron/remote` | `none` |
 | `scheme_privileges` | strings | for each scheme given to `registerSchemesAsPrivileged`, or to one of the calls that 4.x had instead, its whole list of privileges | `subset` of nothing: the runtime enforces none yet |
 | `session_preloads` | boolean | a preload for frames is given to any session, by `session.setPreloads` or `registerPreloadScript`. One registered with `type: 'service-worker'` does not count; one whose `type` cannot be read is unresolved | `none` |
-| `switches` | strings | the names given to `app.commandLine.appendSwitch`, or to `appendArgument` as a switch | `subset` of nothing: a switch is refused until it is listed |
+| `switches` | strings | each switch given to `app.commandLine.appendSwitch`, or to `appendArgument` as a switch, as `name=value`. With no value or an empty one it is `name=`, and with a value that cannot be read it is `name` | `subset` of nothing: a switch is refused until it is listed |
 | `web_contents_created` | boolean | the app has a `web-contents-created` hook | `any`: the hook runs first, and the result is matched |
 | `will_attach_webview` | boolean | the app has a `will-attach-webview` hook | `any`, likewise |
 
-A switch or privilege that cannot be resolved to a name is unresolved. An argument given to `appendArgument` that starts with `-` counts as a switch ("Switches whose names cannot be read"), and `removeSwitch` takes none away.
+A switch or privilege that cannot be resolved to a name is unresolved, and so is a switch whose name has a `=` in it. An argument given to `appendArgument` that starts with `-` counts as a switch ("Switches whose names cannot be read"), and `removeSwitch` takes none away.
 
 Electron 4.x had `protocol.registerStandardSchemes` and `registerServiceWorkerSchemes`, and `webFrame.registerURLSchemeAsPrivileged` and `registerURLSchemeAsBypassingCSP` (`electron-api.json`, 4.0.0 to 4.2.12). A scheme's item is the union of what they give it.
 
@@ -333,16 +338,46 @@ So a class accepts `codeCache+secure+standard+supportFetchAPI` as one thing, and
 
 **Provisional:** this is Part D of Drydock's draft amendment 5, which the maintainer has not approved.
 
-An app may take switch names from its environment, as Paseo does from `PASEO_ELECTRON_FLAGS`. The `switches` record then has the names Drydock could read, and the provenance `enforced` for the rest. With no such provenance, a name that cannot be read is unresolved, and blocks.
+A class's `switches` has these items:
 
-- **The runtime checks each name inside `appendSwitch`, before the switch takes effect.** The name must be in the `switches` list of every class that the receipt's sites use, spelled exactly so. `appendSwitch` itself drops a prefix, and at 44.12.2 lowers the case, so `--lang` and `Lang` would work there; here they refuse. For any other, the app terminates at that call with a message that names the switch, and an observation is written. `check_switch` is the reference.
-- **`appendArgument` is checked in the same way, for any argument that starts with `-`.** Its name is what follows `--` or `-`, up to any `=`. `check_argument` is the reference.
+```abnf
+switch-item = switch-name [ "=" *character ]
+switch-name = ( %x61-7A / DIGIT ) *( %x61-7A / DIGIT / "-" / "_" )   ; lower case, and no "-" first
+```
+
+- **`name` allows every value of that switch, and `name=value` exactly that value**, letter for letter. `name=` allows only no value, or an empty one, which are the same thing to Chromium (`AppendSwitch` in `base/command_line.cc`, at the two versions below).
+- **The first `=` ends the name.** The rest is the value, any further `=` included, so `a=b=c` is the switch `a` with the value `b=c`. Chromium splits an argument there too (`IsSwitch`).
+- **A repeated switch is checked at each call, by itself.** Each value must be allowed, or the app terminates at the call whose value is not. Values are never joined: with `x=A` and `x=B` listed, the app may give either or both, and not `A,B`. In the record, each different value is an item. Chromium keeps the last value at 83, and at 152 can have a handler that decides (`AppendSwitchNative`), so whoever lists two values must show that they are harmless together.
+- A list has no `name` beside a `name=value` of the same switch. `blink-settings`, `disable-blink-features`, `disable-features`, `enable-blink-features`, `enable-features` and `js-flags` may be listed only with a value, because some value of each is known to do harm.
+- A recorded `name`, whose value could not be read, meets only a listed `name`. Where only values of it are listed, it is unresolved.
+
+An app may take switch names from its environment, as Paseo does from `PASEO_ELECTRON_FLAGS`. The `switches` record then has the switches Drydock could read, and the provenance `enforced` for the rest. With no such provenance, a name that cannot be read is unresolved, and blocks.
+
+- **The runtime checks each switch inside `appendSwitch`, before it takes effect.** The switch and its value must be allowed by the `switches` list of every class that the receipt's sites use, popup and guest classes included, spelled exactly so. `appendSwitch` itself drops a prefix, and at 44.12.2 lowers the case, so `--lang` and `Lang` would work there; here they refuse. For any other, the app terminates at that call with a message that names the switch, and an observation is written. `check_switch` is the reference.
+- **`appendArgument` is checked in the same way, for any argument that starts with `-`.** Its name is what follows `--` or `-`, up to the first `=`, and its value is the rest. `check_argument` is the reference.
   - Those are the two prefixes Chromium takes on macOS: `kSwitchPrefixes` is `{"--", "-"}` there in `base/command_line.cc` at 83.0.4103.122 and at 152.0.7977.169, the versions in the `DEPS` of Electron 9.4.4 and 44.12.2. `/` is Windows's alone.
   - `AppendArg` there only adds the text to the argument list, and not to the process's switches. It becomes one where that list is parsed again. Whether Electron ever does that is UNVERIFIED, so the rule takes the strict reading.
   - A bare `-` or `--` is no switch to Chromium, but it has no name on the list, so it refuses as well.
 - The constraint stays `subset`, a list of what is allowed. There is no `not-in`: a list of what is not would let through a name that nobody thought of.
-- **A name may be listed only if every value of it is harmless**, because only names are checked. The validator refuses a few that are known not to be, such as `disable-features` and `js-flags`. It cannot know them all, so whoever adds a name must show this.
+- **No tool can tell what is harmless**, so each item needs a person's review and a cited reason. The validator only refuses the six above without a value. The review checks, for every value the item allows, that:
+  1. it does not weaken isolation, web security, certificate checks, storage separation or permissions, and opens no debugging port;
+  2. it loads no code, starts no program, and redirects no traffic or files;
+  3. ignoring the switch is harmless too: it does not turn on a protection the app relies on;
+  4. this holds in the main process, the network and workers, and not only in pages;
+  5. it holds together with every item already listed, and for every Electron version covered.
 - `enforced` is for `switches` and for no other app-wide record.
+
+### Popups whose features cannot be read
+
+**Provisional:** this is Part E of Drydock's draft amendment 5, which the maintainer has not approved.
+
+A page can set some preferences of its popup through the feature string of `window.open` (`defaults-table.md`, "Windows a page opened"). Drydock cannot read every such call, and pages from outside the payload have calls it never sees.
+
+- **The recorded set** has the effective values for each call Drydock can read. It always has those for a call with no features (`window_open`) and for a link (`link_open`), each on its own, because the table can give them different values. Each must fall in an enforced class, unless the app's handler certainly denies it.
+- The calls it cannot read have the provenance `enforced`, and a finding says that a popup may be refused.
+- The runtime works out a popup's effective values after the app's handler has returned. It refuses the popup unless they are in an enforced class and in the recorded set. It compares `constrained` and `isolation` preferences only, so a page's `zoomFactor` does not matter.
+- **The kind of creation is part of the match.** A popup matches only `window-open` records, and a guest only `webview` ones.
+- This settles only what a feature string can set. An unresolved value from the app's own handler still blocks.
 
 ### Matching
 
@@ -366,7 +401,7 @@ It is never `will-adapt`, because no adaptation may touch a configuration. Both 
 
 It holds only under these conditions (R5), and otherwise the value is unresolved:
 
-1. The listener is on every contents whose `webviewTag` can be true, before it loads anything, and is never removed.
+1. The listener is on every contents whose recorded values include `webviewTag` true, before it loads anything, and is never removed. The runtime refuses any other contents that has it.
 2. Every listener is known. They run in order on one object, so the last assignment wins.
 3. Only what the listener does synchronously counts.
 4. Every exit counts. A throw that leaves the listener is a cancel, and one it catches is a path without the assignments it skipped.
@@ -389,7 +424,7 @@ provenance = %s"explicit" / %s"unresolved" / %s"enforced" / %s"default(" version
 - `explicit`: the app's code or its page decided it, at the creation or in a hook. A set has it if any of its values does.
 - `default(version)`: the defaults table did, for that version. This includes what the table inherits, forces, or sets from an app-wide record.
 - `unresolved`: the analyzer could not tell.
-- `enforced`: **pending Drydock's amendment 5, Parts B and D, which the maintainer has not approved.** It is for a guest's attribute that is recorded as absent, and for switch names ("Switches whose names cannot be read", Part D), and for nothing else. For an attribute, Drydock's census of the embedder's code found no definite use of it, and the runtime makes that true.
+- `enforced`: **pending Drydock's amendment 5, Parts B, D and E, which the maintainer has not approved.** It is for a guest's attribute that is recorded as absent (B), for switches ("Switches whose names cannot be read", D), and for popups ("Popups whose features cannot be read", E), and for nothing else. For an attribute, Drydock's census of the embedder's code found no definite use of it, and the runtime makes that true.
 
 Nothing else can be said within `I = 1`, and nothing else is needed: a value comes from the app, from the table, or from neither, and in the last case it is unknown or enforced.
 
@@ -403,9 +438,9 @@ Presence follows the attribute's `value` kind: a flag is present even when it is
 
 **What the runtime does with them**, for every guest and in every mode:
 
-1. It checks the request to attach and never the element, takes the request once, and applies exactly what it checked. The request is not trusted. Its keys are the attributes above and `allowpopups`, `httpreferrer`, `src` and `useragent`, its flags are booleans, and the rest are strings. Any other key or type refuses the guest.
+1. It checks the request to attach and never the element, takes the request once, and applies exactly what it checked. The request is not trusted. It has every one of these keys: the attributes above, `allowpopups`, `httpreferrer`, `src` and `useragent`, and the element's `instanceId`. `instanceId` is a whole number, the flags are booleans, and the rest are strings. A missing key, any other key and any other type refuse the guest.
 2. Before `will-attach-webview`, it refuses the guest if one of those attributes is present and the receipt records it as absent. One that is `unresolved`, or has null among its values, may be there or not, and step 3 is what checks its effect. The app sees a failure, and the runtime writes an observation that names the attribute, if it is in the list, and never its value. `check_guest_attributes` is the reference for these two.
-3. As the last listener returns, it copies the preferences, matches that copy as at every creation, and makes the guest from the same copy. An unknown key refuses.
+3. As the last listener returns, it copies the preferences, matches that copy as at every creation, and makes the guest from the same copy. An unknown key refuses, except `disablePopups`. Electron sets that one itself from `allowpopups`, before the hook (`makeWebPreferences` in `guest-view-manager`, at all four of the table's versions). The runtime does the same, and follows the hook if the hook changes it.
 4. Each time the element is connected is a new attach, checked in full.
 
 `allowpopups`, `httpreferrer`, `src` and `useragent` set no preference, so having one is never a reason to refuse.

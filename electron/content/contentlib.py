@@ -290,7 +290,8 @@ RECORD_TYPES = ("boolean", "strings")
 REFUSABLE = {"browser-view": ("api:BrowserView",), "utility-process": ("api:utilityProcess", "api:utilityProcess.fork"),
              "web-contents-view": ("api:WebContentsView",), "webview": ("api:WebviewTag@preload", "api:WebviewTag@renderer"),
              "window-open": ("cap:window-open",)}
-# spec: grammar.md "Switches whose names cannot be read" -- only names are checked, and these take a list of anything
+# spec: grammar.md "Switches whose names cannot be read" -- these take a list of anything, so a class lists only values
+SWITCH = r"[a-z0-9][a-z0-9_-]*"
 VALUED_SWITCHES = ("blink-settings", "disable-blink-features", "disable-features", "enable-blink-features",
                    "enable-features", "js-flags")
 
@@ -376,19 +377,43 @@ def check_refused_entries(classes, inventory):
                 raise ContentError("%s is always refused, and %s is %s" % (kind, i, status.get(i)))
 
 
-def check_switch(classes, ids, name):
-    """What the runtime does inside appendSwitch, before NAME takes effect. IDS are the classes the receipt's sites use."""
-    by = {x["id"]: x["app"]["switches"] for x in classes["classes"]}
-    if not ids or not all(i in by and (by[i]["kind"] == "any" or name in by[i].get("values", [])) for i in ids):
-        raise ContentError("the switch %r is not in the list of every class this app uses" % (name,))
+def switch_listed(values, name, value):
+    """Whether a class's list VALUES has the switch: True, False, or None where VALUE, None for unread, decides it."""
+    if not isinstance(name, str) or not re.match(SWITCH + r"\Z", name):
+        return False
+    if name in values or value is not None and name + "=" + value in values:
+        return True
+    return None if value is None and any(v.startswith(name + "=") for v in values) else False
+
+
+def check_switch(classes, ids, name, value=None):
+    """What the runtime does inside appendSwitch, before NAME takes effect. VALUE is None where the app gives none, which
+    is Chromium's empty value. IDS are the classes the receipt's sites use."""
+    by = {x["id"]: x["app"]["switches"].get("values", []) for x in classes["classes"]}
+    if value is not None and not isinstance(value, str):
+        raise ContentError("a switch's value is a string, not %r" % (value,))
+    if not ids or not all(i in by and switch_listed(by[i], name, value or "") for i in ids):
+        raise ContentError("the switch %r, %r is not in the list of every class this app uses" % (name, value))
+
+
+def check_switch_items(items, what):
+    """spec: grammar.md "Switches whose names cannot be read" -- a class's list."""
+    for v in items:
+        name, valued, _ = v.partition("=")
+        _full(SWITCH, name, "switch's name")
+        if name in VALUED_SWITCHES and not valued:
+            raise ContentError("%s lists the switch %s, which some value makes harmful" % (what, v))
+        if valued and name in items:
+            raise ContentError("%s lists %s, and every value of %s too" % (what, v, name))
 
 
 def check_argument(classes, ids, text):
-    """What the runtime does inside appendArgument: TEXT that starts with "-" is a switch, and its name is checked."""
+    """What the runtime does inside appendArgument: TEXT that starts with "-" is a switch, and is checked as one."""
     if not isinstance(text, str):
         raise ContentError("an argument is a string, not %r" % (text,))
     if text.startswith("-"):
-        check_switch(classes, ids, text[2 if text.startswith("--") else 1:].split("=")[0])
+        name, _, value = text[2 if text.startswith("--") else 1:].partition("=")
+        check_switch(classes, ids, name, value)
 
 
 def validate_classes(classes, constraints, preferences):
@@ -432,9 +457,9 @@ def validate_classes(classes, constraints, preferences):
                 one_of(k["kind"], ("any", "none", "subset") if strings else ("any", "equals", "none"), n + "'s constraint")
                 if k["kind"] == "equals" and not isinstance(k["value"], bool):
                     raise ContentError("%s's %s is a boolean" % (w, n))
-        for v in x["app"]["switches"].get("values", []):
-            if v in VALUED_SWITCHES:
-                raise ContentError("%s lists the switch %s, which some value makes harmful" % (w, v))
+        # spec: grammar.md "Switches whose names cannot be read" -- `any` would let every switch past the runtime's check
+        one_of(x["app"]["switches"]["kind"], ("none", "subset"), w + "'s switches")
+        check_switch_items(x["app"]["switches"].get("values", []), w)
         for v in x["app"]["scheme_privileges"].get("values", []):
             check_privileges(v)
             if v == "built-in":

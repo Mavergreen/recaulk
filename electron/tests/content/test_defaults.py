@@ -318,7 +318,11 @@ class Guests(Base):
                        app=dict(RECORDS, **app), page=page)
 
     def request(self, v, **given):
-        return given
+        """An attach request with every key, where nothing is given but what GIVEN has."""
+        flags = {"allowpopups", "disablewebsecurity", "nodeintegration", "nodeintegrationinsubframes", "plugins"}
+        names = d.guest_attributes(self.table, v) + ["allowpopups", "httpreferrer", "src", "useragent"]
+        out = {n: False if n in flags else "" for n in names}
+        return dict(dict(out, instanceId=7), **given)
 
     def test_drydocks_input(self):
         prefs, unknown = self.guest(V9, {"contextIsolation": True, "sandbox": True, "enableRemoteModule": False})
@@ -387,7 +391,8 @@ class Guests(Base):
             self.assertEqual("enableremotemodule" in names, v == V9)
             absent = {n: {"provenance": "enforced", "value": None} for n in names}
             def check(recorded, **request):
-                d.check_guest_attributes(self.table, v, recorded, request)
+                d.check_guest_attributes(self.table, v, recorded, self.request(v, **request))
+            check(absent)
             check(absent, src="https://x.invalid/", useragent="x", httpreferrer="", allowpopups=True)
             flags = {"plugins", "nodeintegration", "nodeintegrationinsubframes", "disablewebsecurity"}
             for n in names:
@@ -396,9 +401,15 @@ class Guests(Base):
                 for bad in (on, wrong, None):
                     with self.assertRaises(c.ContentError, msg=(n, bad)):
                         check(absent, **{n: bad})
-            for bad in ({"WebPreferences": "sandbox=no"}, {"noSuch": ""}, {"src": True}, {"allowpopups": ""}):
+            for bad in ({"WebPreferences": "sandbox=no"}, {"noSuch": ""}, {"src": True}, {"allowpopups": ""},
+                        {"instanceId": "7"}, {"instanceId": True}, {"instanceId": None}, {"instanceId": 7.5},
+                        {"disablePopups": True}):
                 with self.assertRaises(c.ContentError, msg=repr(bad)):
                     check(absent, **bad)
+            # spec: grammar.md "Where a value came from" -- a request that lacks any key refuses
+            for n in self.request(v):
+                with self.assertRaises(c.ContentError, msg=n):
+                    d.check_guest_attributes(self.table, v, absent, {k: x for k, x in self.request(v).items() if k != n})
             check(dict(absent, plugins={"provenance": "explicit", "value": True}), plugins=True)
             for bad in ({"provenance": "enforced", "value": True}, {"provenance": "unresolved", "value": True},
                         {"provenance": "guessed", "value": None}, {"value": None}, {"provenance": "explicit", "value": [True]},
@@ -638,6 +649,80 @@ class Matching(Base):
                     {"remote_package": d.ENFORCED}):
             with self.assertRaises(c.ContentError, msg=repr(bad)):
                 self.judge(PASEO, PRELOAD, **bad)
+
+    def test_the_key_electron_adds_to_a_guest_is_known(self):
+        # spec: electron guest-view-manager at v9.4.4, v19.1.9, v28.3.3 and v44.12.2 makeWebPreferences -- disablePopups
+        guest = dict(PASEO_HOOK, partition="x")
+        for x in (True, False):
+            self.assertEqual(self.judge(PASEO, dict(guest, disablePopups=x), self.fixture, kind="webview"),
+                             ("supported", "A9-test-frames"))
+        self.assertEqual(self.judge(PASEO, dict(guest, other=1), self.fixture, kind="webview"), ("unresolved", ["other"]))
+        self.assertEqual(self.judge(PASEO, dict(PRELOAD, disablePopups=True)), ("unresolved", ["disablePopups"]))
+
+    def switches(self, *values, second=None):
+        k = copy.deepcopy(self.enforced)
+        for x in k["classes"]:
+            x["app"]["switches"] = {"kind": "subset", "values": list(values)}
+        if second is not None:
+            k["classes"][1]["app"]["switches"]["values"] = second
+        return k
+
+    def test_no_class_takes_any_switch(self):
+        # spec: grammar.md "Switches whose names cannot be read" -- `any` would let disable-web-security through (T3)
+        k = self.switches()
+        k["classes"][0]["app"]["switches"] = {"kind": "any"}
+        with self.assertRaises(c.ContentError):
+            c.validate_classes(k, self.constraints, self.prefs)
+        with self.assertRaises(c.ContentError):
+            c.check_switch(k, ["A1-sandboxed"], "disable-web-security")
+        k["classes"][0]["app"]["switches"] = {"kind": "none"}
+        c.validate_classes(k, self.constraints, self.prefs)
+        with self.assertRaises(c.ContentError):
+            c.check_switch(k, ["A1-sandboxed"], "lang")
+
+    def test_what_a_class_may_list(self):
+        # spec: grammar.md "Switches whose names cannot be read" (T4)
+        for good in (["lang"], ["disable-features=A"], ["disable-features=A", "disable-features=B"], ["lang="],
+                     ["x=a=b"], ["x=A, b"], ["v8-cache-options=code"]):
+            c.validate_classes(self.switches(*good), self.constraints, self.prefs)
+        for bad in ([""], ["--lang"], ["-lang"], ["Lang"], ["=x"], ["--lang=en"], ["Lang=en"], ["la ng"], ["lang", "lang=en"],
+                    ["disable-features"], ["js-flags"], ["lang\n"], ["lang", "lang"]):
+            with self.assertRaises(c.ContentError, msg=repr(bad)):
+                c.validate_classes(self.switches(*bad), self.constraints, self.prefs)
+
+    def test_a_listed_value_is_the_only_one(self):
+        k = self.switches("disable-features=A", "disable-features=B", "lang", "x=", "y=a=b",
+                          second=["disable-features=A", "lang=en"])
+        one, both = ["A1-sandboxed"], ["A1-sandboxed", "A2-no-preload"]
+        for ids, name, value in ((one, "disable-features", "A"), (one, "disable-features", "B"), (one, "lang", "en"),
+                                 (one, "lang", None), (one, "lang", "a=b"), (one, "x", None), (one, "x", ""),
+                                 (one, "y", "a=b"), (both, "disable-features", "A"), (both, "lang", "en")):
+            c.check_switch(k, ids, name, value)
+        for ids, name, value in ((one, "disable-features", None), (one, "disable-features", "A,B"),
+                                 (one, "disable-features", "a"), (one, "disable-features", "A "), (one, "x", "1"),
+                                 (one, "disable-features=A", None), (one, "disable-features=A", ""), (one, "y", "a"),
+                                 (one, "y=a", "b"), (both, "disable-features", "B"), (both, "lang", "de"),
+                                 (one, "lang", 7), (one, "lang", True)):
+            with self.assertRaises(c.ContentError, msg=(ids, name, value)):
+                c.check_switch(k, ids, name, value)
+        for text in ("--disable-features=A", "-y=a=b", "--x", "--x=", "--lang"):
+            c.check_argument(k, one, text)
+        for text in ("--disable-features", "--disable-features=A,B", "--disable-features==A", "--y=a", "--x=1"):
+            with self.assertRaises(c.ContentError, msg=text):
+                c.check_argument(k, one, text)
+
+    def test_a_recorded_switch_and_its_value(self):
+        # spec: grammar.md "App-wide records" -- name=value as the app gives it, name= for no value, name for one unread
+        k = self.switches("disable-features=A", "lang", "x=")
+        for items in (["disable-features=A"], ["lang"], ["lang="], ["lang=en"], ["lang=a", "lang=b=c"], ["x="],
+                      ["disable-features=A", "lang=en", d.ENFORCED]):
+            self.assertEqual(self.judge(PASEO, PRELOAD, k, switches=items), ("supported", "A1-sandboxed"), items)
+        for items in (["disable-features=B"], ["disable-features="], ["disable-features=A", "disable-features=B"], ["x=1"],
+                      ["Lang=en"], ["--lang=en"], ["=en"], ["no-sandbox"], ["no-sandbox=", d.ENFORCED],
+                      ["disable-features", "no-sandbox"]):
+            self.assertEqual(self.judge(PASEO, PRELOAD, k, switches=items), ("unsupported", ["switches"]), items)
+        for items in (["disable-features"], ["x"], ["disable-features", d.ENFORCED]):
+            self.assertEqual(self.judge(PASEO, PRELOAD, k, switches=items), ("unresolved", ["switches"]), items)
 
     def test_the_runtime_checks_each_switch(self):
         k = copy.deepcopy(self.enforced)
