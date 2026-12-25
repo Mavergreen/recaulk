@@ -6,6 +6,7 @@
 //                EH_UNFILTERED=1              leaves out EHNodeFilterEnvironment, for a control
 //                EH_SNAPSHOT=PATH             the startup snapshot
 //                EH_LIMIT=SECONDS             how long the case has to end after it loaded; 15 by default
+//                EH_UNGUARDED=1               the host was built without its guard: uv_run entered twice is no failure
 //   prelude.js, beside the case, goes in front of it. The case ends with end(). Exit: its status, or 1 if a check failed,
 //   124 if it never ended.
 #import <Foundation/Foundation.h>
@@ -27,9 +28,22 @@ static void after(double seconds, void (^work)(void)) {
     CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
     CFRelease(timer);
 }
+static int panelMode(double seconds) {   // how often a timer of our own fired in it
+    static CFStringRef mode = CFSTR("node_host panel");
+    CFRunLoopAddCommonMode(CFRunLoopGetMain(), mode);
+    __block int fired = 0;
+    CFRunLoopTimerRef control = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent(), 0.02, 0, 0,
+                                                                ^(CFRunLoopTimerRef t) { fired++; });
+    CFRunLoopAddTimer(CFRunLoopGetMain(), control, kCFRunLoopCommonModes);
+    CFRunLoopRunInMode(mode, seconds, false);
+    CFRunLoopTimerInvalidate(control);
+    CFRelease(control);
+    return fired;
+}
 static id counts(void) {
     EHNodeCounts c = EHNodeHostCounts(gHost);
-    return @{@"turns": @(c.turns), @"refused": @(c.refused), @"longest": @(c.longest), @"depth": @(EHNodeDepth(gHost))};
+    return @{@"turns": @(c.turns), @"refused": @(c.refused), @"nested": @(c.nested),
+             @"longest": @(c.longest), @"depth": @(EHNodeDepth(gHost))};
 }
 static NSString *typeOf(id value) {   // what the host was given, which JavaScript could not tell
     if (!value) return @"nothing";
@@ -137,6 +151,9 @@ static void runAsync(int64_t identifier, NSString *method, id payload) {
             unsigned long start = EHNodeHostCounts(gHost).turns;
             after(1, ^{ reply(nil, @(EHNodeHostCounts(gHost).turns - start)); });
         });
+    } else if ([method isEqual:@"panelMode"]) {
+        // The inbox runs it, so no JavaScript is on the stack; its reply is there before anything of Node's can catch up.
+        later(^{ int fired = panelMode([payload doubleValue]); gOwed--; EHNodeReply(gHost, identifier, NULL, (CFTypeRef)@(fired)); });
     } else if ([method isEqual:@"modalFromIdle"]) {   // a dialog run from the inbox: Node must go on under it
         [gInbox addObject:[[^{
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.3, false);
@@ -178,6 +195,7 @@ static int idle(void *context) {
 }
 static void exiting(void *context, int code) {
     gExiting = YES;
+    if (!getenv("EH_UNGUARDED") && EHNodeHostCounts(gHost).nested) { gFailures++; say(@"failed: uv_run was entered twice"); }
     say([NSString stringWithFormat:@"exiting %d", code]);
     EHNodeEvent(gHost, "never", NULL);   // does nothing now
 }

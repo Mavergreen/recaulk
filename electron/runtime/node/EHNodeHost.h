@@ -88,6 +88,7 @@ void EHNodeHostEnd(EHNodeHost *, int code) __attribute__((noreturn));
 typedef struct {
     unsigned long turns;                      // times the run loop's thread was given to libuv
     unsigned long refused;                    // wakeups that came while it already had it
+    unsigned long nested;                     // times uv_run was entered while it already ran: always 0, or the host is wrong
     double longest;                           // the longest turn, in seconds
 } EHNodeCounts;
 EHNodeCounts EHNodeHostCounts(EHNodeHost *);

@@ -46,10 +46,18 @@ struct EHNodeHost {
     CFFileDescriptorRef backend;
     CFRunLoopTimerRef timer;
     int depth;                  // turns, and entries into JavaScript, on the stack
-    bool idling, loaded, exited, ending;
+    bool running, idling, loaded, exited, ending;
     int code;
     EHNodeCounts counts;
 };
+
+#ifdef EH_NODE_PROBE_DEFAULT_MODE_ONLY
+// For a guest probe that must be seen to fail: Node stops under a panel. A symbol, so that an object can be asked for it.
+extern "C" __attribute__((visibility("default"), used)) const char EHNodeProbeDefaultModeOnly = 1;
+#define EH_PUMP_MODES kCFRunLoopDefaultMode
+#else
+#define EH_PUMP_MODES kCFRunLoopCommonModes
+#endif
 
 namespace {
 
@@ -268,7 +276,11 @@ void Turn(EHNodeHost *h) {
         Scope scope(h);
         v8::SealHandleScope seal(h->isolate);
         do {
+            if (h->running) h->counts.nested++;   // the guard above is what keeps this 0
+            bool outer = h->running;
+            h->running = true;
             uv_run(h->loop, UV_RUN_NOWAIT);
+            h->running = outer;
             spent = Now() - start;
         } while (!Over(h) && uv_backend_timeout(h->loop) == 0 && spent < kTurnBudget);
     }
@@ -279,7 +291,7 @@ void OnTimer(CFRunLoopTimerRef, void *h);
 CFRunLoopTimerRef MakeTimer(EHNodeHost *h, double wait) {
     CFRunLoopTimerContext context = {0, h, nullptr, nullptr, nullptr};
     CFRunLoopTimerRef timer = CFRunLoopTimerCreate(nullptr, CFAbsoluteTimeGetCurrent() + wait, 0, 0, 0, OnTimer, &context);
-    CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+    CFRunLoopAddTimer(CFRunLoopGetMain(), timer, EH_PUMP_MODES);
     return timer;
 }
 void Arm(EHNodeHost *h) {
@@ -542,7 +554,7 @@ EHNodeHost *EHNodeHostCreate(const EHNodeFacts *facts, int argc, char **argv, un
     CFFileDescriptorContext backend = {0, h, nullptr, nullptr, nullptr};
     h->backend = CFFileDescriptorCreate(nullptr, uv_backend_fd(h->loop), false, OnBackend, &backend);
     CFRunLoopSourceRef source = CFFileDescriptorCreateRunLoopSource(nullptr, h->backend, 0);
-    CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, EH_PUMP_MODES);
     CFRelease(source);
     h->timer = MakeTimer(h, kNever);
     return h;

@@ -90,7 +90,7 @@ print("" if low <= took <= high else "; took %.2f s" % took)' "$from" $limits)"
   fi
   [ -z "$why" ]
 }
-for case_file in "$PWD/$U"/node_host/*.js; do
+for case_file in "$PWD/$U"/node_host/*.js; do   # each also fails if uv_run was ever entered twice
   name="$(basename "$case_file" .js)"
   case "$name" in prelude|make-snapshot|outside|snapshot_*) continue ;; esac
   [ $# = 0 ] || case " $* " in *" $name "*) ;; *) continue ;; esac
@@ -241,6 +241,52 @@ if [ $# = 0 ]; then
     got="$(grep -vE '^(loaded|exiting) 0$' "$D/out" | tr '\n' ';')"; is "$name, $(basename "$1")" "$2"
     [ "$rc" = 0 ] || { bad "$name, $(basename "$1"): exit $rc"; ok=no; }
   }
+  # spec: electron/runtime/node/EHNodeHost.cc -- a guest probe has to be seen to fail, so its build can keep the pump out of
+  #       every mode but the default one. The marker says which build an object is; nothing at run time chooses
+  marker=EHNodeProbeDefaultModeOnly
+  linked() {   # linked NAME OBJECT...: node_host with another EHNodeHost.o
+    name_out="$1"; shift
+    # shellcheck disable=SC2086
+    "$CXX" $apple $lld -nostdlib++ "$D/main.o" "$D/filter.o" "$@" "$N/lib/libnode.137.dylib" "$cxx/lib/libc++.1.dylib" \
+      -framework Foundation -Wl,-rpath,"$N/lib" -Wl,-rpath,/usr/local/mavergreen/libcxx22/lib -o "$D/$name_out"
+  }
+  compiled() {   # compiled OBJECT SOURCE FLAG...
+    object="$1"; source="$2"; shift 2
+    # shellcheck disable=SC2086
+    "$CXX" $apple $flags -nostdinc++ -isystem "$CXX_HEADERS" -isystem "$N/include/node" -I"$R" "$@" -c "$source" -o "$D/$object"
+  }
+  special() {   # special PROGRAM CASE: runs the case in it, and sets $got
+    rc=0
+    env EH_UNGUARDED=1 EH_CASE="$PWD/$U/node_host/$2.js" "$D/$1" < /dev/null > "$D/out" 2> "$D/err" || rc=$?
+    got="$(grep -vE '^(loaded|exiting) 0$' "$D/out" | tr '\n' ';')"
+    [ "$rc" = 0 ] || got="$got exit $rc"
+  }
+  way probe_pumps_in_default_mode_only
+  compiled probe.o "$R/EHNodeHost.cc" -DEH_NODE_PROBE_DEFAULT_MODE_ONLY && linked node_host_probe "$D/probe.o" || bad "$name: no build"
+  special node_host_probe pump_in_common_modes
+  is "$name" "in the mode: control many, timers none, files none;after it: timers many;"
+  passed
+
+  way shipped_object_has_no_probe_mode
+  "$CL/llvm-nm" "$D/host.o" > "$D/shipped"; "$CL/llvm-nm" "$D/probe.o" > "$D/probed"
+  if grep -q "$marker" "$D/shipped"; then bad "$name: $marker is in it"; ok=no; fi
+  if grep -q ' _getenv$' "$D/shipped"; then bad "$name: it reads the environment itself"; ok=no; fi
+  if ! grep -q " S _$marker\$" "$D/probed"; then bad "$name, control: the probe's object has no $marker"; ok=no; fi
+  passed
+
+  way nested_runs_are_counted_without_the_guard
+  "$PY" -c 'import sys
+text = open(sys.argv[1]).read()
+guard = "if (h->depth) { h->counts.refused++; return; }"
+if text.count(guard) != 2: sys.exit("EHNodeHost.cc has %d guards, not 2" % text.count(guard))
+open(sys.argv[2], "w").write(text.replace(guard, "if (h->depth) h->counts.refused++;"))' "$R/EHNodeHost.cc" "$D/unguarded.cc" &&
+    compiled unguarded.o "$D/unguarded.cc" -Duv_run=EHTestRunOnce &&
+    "$CC" $apple -c "$U/uv_run_once.c" -o "$D/once.o" &&
+    linked node_host_unguarded "$D/unguarded.o" "$D/once.o" || bad "$name: no build"
+  special node_host_unguarded nested_runs_are_counted
+  is "$name" "refused some, nested some;"
+  passed
+
   way snapshot
   DYLD_LIBRARY_PATH="$N/lib" "$N/bin/node" --snapshot-blob "$D/marked.blob" --build-snapshot "$U/node_host/make-snapshot.js" > "$D/blob" 2>&1 ||
     { bad "no snapshot: $(cat "$D/blob")"; }
