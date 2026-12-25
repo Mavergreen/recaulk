@@ -1,7 +1,6 @@
 #import "EHApp.h"
 #import "EHWebKit1Engine.h"
 #import "EHWindow.h"
-#import "EHProtocol.h"
 #import <CoreServices/CoreServices.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -164,10 +163,8 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     return _windows[@(windowId)];
 }
 
-// For what the host still asks of WebKit1 itself, until Task 8 of the stage-1 plan
-- (WebView *)webViewForPayload:(NSDictionary *)payload {
-    return (WebView *)[[[self windowForPayload:payload] page] view];
-}
+// The app's session. Commands name no other: they carry no partition.
+- (id<EHEngineDataStore>)dataStore { return [_engine dataStoreForPartition:nil]; }
 
 - (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method
             payload:(NSDictionary *)payload reply:(EHReply)reply {
@@ -1493,24 +1490,19 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
     // --- custom URL schemes ---
     if ([method isEqualToString:@"protocol.register"]) {
-        [NSURLProtocol registerClass:[EHProtocol class]];
-        [EHProtocol setMainProcess:_mainProcess];
-        [EHProtocol registerScheme:payload[@"scheme"]];
-        // WebKit treats a registered scheme as local so pages served from it can
-        // load their own resources.
-        if ([payload[@"privileged"] boolValue])
-            [WebView registerURLSchemeAsLocal:payload[@"scheme"] ?: @""];
-        return @YES;
+        // The app says only whether it asked for privileges, not which.
+        return @([[self dataStore] registerScheme:payload[@"scheme"]
+            privileges:[payload[@"privileged"] boolValue] ? [NSSet setWithObject:@"standard"] : [NSSet set]]);
     }
     if ([method isEqualToString:@"protocol.unregister"]) {
-        [EHProtocol unregisterScheme:payload[@"scheme"]];
+        [[self dataStore] unregisterScheme:payload[@"scheme"]];
         return @YES;
     }
     if ([method isEqualToString:@"protocol.isRegistered"]) {
-        return @([EHProtocol handlesScheme:payload[@"scheme"]]);
+        return @([[self dataStore] handlesScheme:payload[@"scheme"]]);
     }
     if ([method isEqualToString:@"protocol.respond"]) {
-        [EHProtocol completeRequest:payload[@"requestId"] with:payload];
+        [_engine completeSchemeRequest:payload[@"requestId"] with:payload];
         return [NSNull null];
     }
 
@@ -2181,8 +2173,11 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 
 #pragma mark - What the engine reports
 
-// Neither is sent until Task 8 of the stage-1 plan, when the engine takes over schemes and downloads.
-- (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request { }
+- (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request {
+    [_mainProcess emit:@"protocol.request" payload:request];
+}
+
+// Not sent until Task 8 of the stage-1 plan is done, when the engine takes over downloads.
 - (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download inView:(id<EHEngineView>)view { }
 
 #pragma mark - Downloads

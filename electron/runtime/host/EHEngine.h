@@ -3,8 +3,8 @@
 //
 // - A completion, decision, reply or event may come before the call that asks for it returns, or on a later turn; both
 //   must work. A block named "completion", "decision" or "reply" is called exactly once: a second call does nothing.
-//   Copy it to call it after returning. To be answered before returning: openRequested:, willSendRequest:details: and
-//   menuItemsForContext:defaults:, and with WebKit1 also answerSyncMessage: and runDialog:.
+//   Copy it to call it after returning. To be answered before returning: openRequested: and menuItemsForContext:defaults:,
+//   and with WebKit1 also answerSyncMessage:, runDialog: and decideRequest:.
 // - The host may close a view inside any event. The engine holds the view, and what it passes, across each delegate call,
 //   and checks "closed" before it sends another event; the host holds its own delegate object the same way.
 // - close: a call still inside its callback keeps the answer that callback gives. What is held past its callback is
@@ -69,8 +69,10 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // nil for a window.open child whose data store isn't its opener's
 - (id<EHEngineView>)createViewWithConfiguration:(EHViewConfiguration *)configuration;
 // nil partition: the default session. One partition always gives the same object; nil if it can't be kept apart, and then
-// the window must be refused.
+// the window must be refused. WebKit1 has one session, and gives that for every partition.
 - (id<EHEngineDataStore>)dataStoreForPartition:(NSString *)partition;
+// response: what the app's handler gave: "error", or "redirect", or "path" or base64 "data" with "statusCode", "headers" and
+// "mimeType". One for a request that has gone does nothing.
 - (void)completeSchemeRequest:(NSNumber *)requestId with:(NSDictionary *)response;
 @end
 
@@ -151,6 +153,7 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @end
 
 @protocol EHEngineDelegate <NSObject>               // EHApp
+// request: "requestId", an NSNumber; "url", "method" and "scheme", strings; "headers"
 - (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request;    // any thread
 - (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download
         inView:(id<EHEngineView>)view;              // nil when the engine isn't told which view
@@ -186,6 +189,13 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 - (NSArray *)view:(id<EHEngineView>)view menuItemsForContext:(NSDictionary *)context defaults:(NSArray *)items;
 - (void)view:(id<EHEngineView>)view console:(NSDictionary *)entry;   // "message", "lineNumber", "sourceURL", as WebKit1 has them
 @optional   // an engine that cannot intercept requests never sends these; the feature is then partial (stage 3)
-- (NSURLRequest *)view:(id<EHEngineView>)view willSendRequest:(NSURLRequest *)request details:(NSDictionary *)details;
+// stage: "beforeRequest", then "beforeSendHeaders", which describes the request that the first decision gave. nil cancels.
+// If the decision closes the view, or stops or replaces the load, it is not used, and nothing more is asked or told.
+// details: "requestId", "url", "method" and "resourceType", strings; "requestHeaders"
+- (void)view:(id<EHEngineView>)view decideRequest:(NSURLRequest *)request stage:(NSString *)stage
+     details:(NSDictionary *)details decision:(void (^)(NSURLRequest *request))decision;
+// stage: "sendHeaders", with the details above; "headersReceived", then "responseStarted", with "requestId", "url",
+// "statusCode", "responseHeaders" and "resourceType"; "completed" or "errorOccurred", with "requestId", "url" and, for
+// the second, "error"
 - (void)view:(id<EHEngineView>)view request:(NSString *)stage details:(NSDictionary *)details;
 @end

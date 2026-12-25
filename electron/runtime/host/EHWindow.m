@@ -280,7 +280,6 @@ static BOOL EHReflowsDuringLiveResize(void) {
     _page = [[engine createViewWithConfiguration:configuration] retain];
     NSView *pageView = [_page view];
     [pageView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-    [(WebView *)pageView setResourceLoadDelegate:self];   // until Task 8 of the stage-1 plan
     if ((getenv("EH_DASHBOARD_REGIONS") || _hidesTitleBar) &&
         [pageView respondsToSelector:@selector(_setDashboardBehavior:to:)]) {
         // A press that lands on a region the page declared as draggable moves
@@ -314,6 +313,8 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
     [super dealloc];
 }
+
+- (BOOL)hidesTitleBar { return _hidesTitleBar; }
 
 // Closes the page and cuts every path back into this object.
 - (void)teardown {
@@ -626,153 +627,52 @@ static BOOL EHReflowsDuringLiveResize(void) {
     [_mainProcess emit:@"window.blur" payload:@{@"windowId": @(_windowId)}];
 }
 
-#pragma mark - resource loading
+#pragma mark - webRequest
 
-// WebKit asks about every resource the page loads, which is where the app's
+// The engine asks about every resource the page loads, which is where the app's
 // webRequest listeners get their say. The app side is only consulted when it
 // has a listener whose filter matches, so pages with no listeners load at full
 // speed.
-
-- (BOOL)hidesTitleBar { return _hidesTitleBar; }
-
-// A cancelled request is pointed at an empty document rather than dropped.
-// Returning nil does stop the load, but the frame goes on waiting for a
-// resource that never reports back, so the page never finishes loading.
-- (NSURLRequest *)cancelledRequest {
-    return [NSURLRequest requestWithURL:[NSURL URLWithString:@"data:text/plain,"]];
-}
-
-// A request's kind, named the way webRequest names it.
-- (NSString *)resourceTypeForRequest:(NSURLRequest *)request dataSource:(WebDataSource *)source {
-    if (source && [[source request] isEqual:request]) return @"mainFrame";
-    NSString *accept = [request valueForHTTPHeaderField:@"Accept"] ?: @"";
-    if ([accept rangeOfString:@"text/css"].location != NSNotFound) return @"stylesheet";
-    if ([accept rangeOfString:@"image/"].location != NSNotFound) return @"image";
-    NSString *path = [[[request URL] path] pathExtension];
-    if ([path isEqualToString:@"js"]) return @"script";
-    if ([path isEqualToString:@"css"]) return @"stylesheet";
-    if ([@[@"png", @"jpg", @"jpeg", @"gif", @"svg", @"webp", @"ico"] containsObject:path])
-        return @"image";
-    if ([@[@"woff", @"woff2", @"ttf", @"otf"] containsObject:path]) return @"font";
-    return @"xhr";
-}
-
-- (NSDictionary *)describeRequest:(NSURLRequest *)request
-                       dataSource:(WebDataSource *)source
-                       identifier:(id)identifier {
-    return @{
-        @"windowId": @(_windowId),
-        @"requestId": [NSString stringWithFormat:@"%lu", (unsigned long)[identifier hash]],
-        @"url": [[request URL] absoluteString] ?: @"",
-        @"method": [request HTTPMethod] ?: @"GET",
-        @"resourceType": [self resourceTypeForRequest:request dataSource:source],
-        @"requestHeaders": [request allHTTPHeaderFields] ?: @{},
-    };
-}
-
-// A command that callSync: runs can close the window, or stop or replace the page's load. WebKit still goes on with the
-// request it is given, for a page that has gone; so the answer must then be nil.
-- (BOOL)hasLost:(WebDataSource *)source wasProvisional:(BOOL)provisional {
-    return [_page closed] || (provisional && [[source webFrame] provisionalDataSource] != source);
-}
-
-- (NSURLRequest *)webView:(WebView *)sender
-                 resource:(id)identifier
-          willSendRequest:(NSURLRequest *)request
-         redirectResponse:(NSURLResponse *)redirectResponse
-           fromDataSource:(WebDataSource *)source {
-    // platform: Aqua WebKit 9625.2.8.11.9.3 -- once such a command has ended a redirected load, self and identifier
-    //           were seen freed here
+- (void)view:(id<EHEngineView>)view decideRequest:(NSURLRequest *)request stage:(NSString *)stage
+     details:(NSDictionary *)details decision:(void (^)(NSURLRequest *request))decision {
     [[self retain] autorelease];
-    [[identifier retain] autorelease];
-    [[source retain] autorelease];
-    BOOL provisional = [[source webFrame] provisionalDataSource] == source;
     EHApp *app = (EHApp *)[NSApp delegate];
-    NSString *url = [[request URL] absoluteString] ?: @"";
+    NSString *url = details[@"url"];
+    if (![app hasWebRequestListenerFor:stage url:url]) { decision(request); return; }
+    NSDictionary *reply = [app askWebRequest:stage details:[self withWindowId:details]];
+    if ([reply[@"cancel"] boolValue]) { decision(nil); return; }
 
-    if ([app hasWebRequestListenerFor:@"beforeRequest" url:url]) {
-        NSDictionary *reply = [app askWebRequest:@"beforeRequest"
-                                         details:[self describeRequest:request
-                                                            dataSource:source
-                                                            identifier:identifier]];
-        if ([self hasLost:source wasProvisional:provisional]) return nil;
-        if ([reply[@"cancel"] boolValue]) return [self cancelledRequest];
-        NSString *redirect = reply[@"redirectURL"];
-        if ([redirect length] && ![redirect isEqualToString:url]) {
-            NSMutableURLRequest *moved = [[request mutableCopy] autorelease];
-            [moved setURL:[NSURL URLWithString:redirect]];
-            request = moved;
-            url = redirect;
-        }
+    NSString *redirect = reply[@"redirectURL"];
+    if ([stage isEqualToString:@"beforeRequest"] && [redirect length] && ![redirect isEqualToString:url]) {
+        NSMutableURLRequest *moved = [[request mutableCopy] autorelease];
+        [moved setURL:[NSURL URLWithString:redirect]];
+        request = moved;
     }
-
-    if ([app hasWebRequestListenerFor:@"beforeSendHeaders" url:url]) {
-        NSDictionary *reply = [app askWebRequest:@"beforeSendHeaders"
-                                         details:[self describeRequest:request
-                                                            dataSource:source
-                                                            identifier:identifier]];
-        if ([self hasLost:source wasProvisional:provisional]) return nil;
-        if ([reply[@"cancel"] boolValue]) return [self cancelledRequest];
-        NSDictionary *headers = reply[@"requestHeaders"];
-        if ([headers isKindOfClass:[NSDictionary class]]) {
-            NSMutableURLRequest *rewritten = [[request mutableCopy] autorelease];
-            for (NSString *name in [request allHTTPHeaderFields])
-                if (!headers[name]) [rewritten setValue:nil forHTTPHeaderField:name];
-            for (NSString *name in headers)
-                [rewritten setValue:[headers[name] description] forHTTPHeaderField:name];
-            request = rewritten;
-        }
+    NSDictionary *headers = reply[@"requestHeaders"];
+    if ([stage isEqualToString:@"beforeSendHeaders"] && [headers isKindOfClass:[NSDictionary class]]) {
+        NSMutableURLRequest *rewritten = [[request mutableCopy] autorelease];
+        for (NSString *name in [request allHTTPHeaderFields])
+            if (!headers[name]) [rewritten setValue:nil forHTTPHeaderField:name];
+        for (NSString *name in headers)
+            [rewritten setValue:[headers[name] description] forHTTPHeaderField:name];
+        request = rewritten;
     }
-
-    [app noteWebRequest:@"sendHeaders"
-                details:[self describeRequest:request dataSource:source identifier:identifier]];
-    return request;
+    decision(request);
 }
 
-- (void)webView:(WebView *)sender
-       resource:(id)identifier
-didReceiveResponse:(NSURLResponse *)response
- fromDataSource:(WebDataSource *)source {
+- (void)view:(id<EHEngineView>)view request:(NSString *)stage details:(NSDictionary *)details {
+    [[self retain] autorelease];
     EHApp *app = (EHApp *)[NSApp delegate];
-    NSString *url = [[response URL] absoluteString] ?: @"";
-    if (![app hasWebRequestListenerFor:@"headersReceived" url:url] &&
-        ![app hasWebRequestListenerFor:@"responseStarted" url:url]) return;
-
-    NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ?
-        (NSHTTPURLResponse *)response : nil;
-    NSMutableDictionary *details = [NSMutableDictionary dictionaryWithDictionary:@{
-        @"windowId": @(_windowId),
-        @"requestId": [NSString stringWithFormat:@"%lu", (unsigned long)[identifier hash]],
-        @"url": url,
-        @"statusCode": @(http ? [http statusCode] : 200),
-        @"responseHeaders": http ? ([http allHeaderFields] ?: @{}) : @{},
-        @"resourceType": [self resourceTypeForRequest:[source request] dataSource:source],
-    }];
-    if ([app hasWebRequestListenerFor:@"headersReceived" url:url])
-        [app askWebRequest:@"headersReceived" details:details];
-    [app noteWebRequest:@"responseStarted" details:details];
+    // The app is asked about these headers, but its answer changes nothing.
+    if (![stage isEqualToString:@"headersReceived"]) [app noteWebRequest:stage details:[self withWindowId:details]];
+    else if ([app hasWebRequestListenerFor:stage url:details[@"url"]])
+        [app askWebRequest:stage details:[self withWindowId:details]];
 }
 
-- (void)webView:(WebView *)sender
-       resource:(id)identifier
-didFinishLoadingFromDataSource:(WebDataSource *)source {
-    [(EHApp *)[NSApp delegate] noteWebRequest:@"completed" details:@{
-        @"windowId": @(_windowId),
-        @"requestId": [NSString stringWithFormat:@"%lu", (unsigned long)[identifier hash]],
-        @"url": [[[source request] URL] absoluteString] ?: @"",
-    }];
-}
-
-- (void)webView:(WebView *)sender
-       resource:(id)identifier
-didFailLoadingWithError:(NSError *)error
- fromDataSource:(WebDataSource *)source {
-    [(EHApp *)[NSApp delegate] noteWebRequest:@"errorOccurred" details:@{
-        @"windowId": @(_windowId),
-        @"requestId": [NSString stringWithFormat:@"%lu", (unsigned long)[identifier hash]],
-        @"url": [[[source request] URL] absoluteString] ?: @"",
-        @"error": [error localizedDescription] ?: @"net::ERR_FAILED",
-    }];
+- (NSDictionary *)withWindowId:(NSDictionary *)details {
+    NSMutableDictionary *whole = [NSMutableDictionary dictionaryWithDictionary:details];
+    whole[@"windowId"] = @(_windowId);
+    return whole;
 }
 
 #pragma mark - hidden title bar

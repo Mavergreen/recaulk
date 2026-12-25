@@ -2,6 +2,7 @@
 #import "EHApp.h"
 #import "EHIPCPayload+Wire.h"
 #import "EHWebKit1Bridge.h"
+#import "EHWebKit1Requests.h"
 #import "EHWindow.h"        // EHPageView, until Task 8 of the stage-1 plan
 #import "WebKitLegacy.h"
 
@@ -27,6 +28,7 @@ static NSError *pageIsGone(void) {
 @implementation EHWebKit1View {
     EHPageView *_webView;
     EHBridge *_bridge;
+    EHWebKit1Requests *_requests;
     NSString *_documentId;       // nil until the main frame's window object has been made
     NSMutableDictionary *_held;  // number -> EHAnswer: decisions the delegate has yet to give
     NSInteger _nextHeld;
@@ -53,6 +55,9 @@ static NSError *pageIsGone(void) {
     [_webView setFrameLoadDelegate:self];
     [_webView setUIDelegate:self];
     [_webView setPolicyDelegate:self];
+    _requests = [[EHWebKit1Requests alloc] init];
+    [_requests setOwner:self];
+    [_webView setResourceLoadDelegate:_requests];
     [_webView setDownloadDelegate:[NSApp delegate]];
     [_webView setDrawsBackground:YES];
     // A window with no title bar of its own is moved by dragging whatever the
@@ -87,8 +92,9 @@ static NSError *pageIsGone(void) {
     [_webView setFrameLoadDelegate:nil];
     [_webView setUIDelegate:nil];
     [_webView setPolicyDelegate:nil];
+    [_webView setResourceLoadDelegate:nil];
     [self close];
-    [_bridge release]; [_webView release]; [_documentId release]; [_held release];
+    [_bridge release]; [_requests release]; [_webView release]; [_documentId release]; [_held release];
     [_preloadScripts release]; [_userAgent release]; [_dragRegions release]; [_controlRegions release];
     [super dealloc];
 }
@@ -107,6 +113,7 @@ static NSError *pageIsGone(void) {
     [_webView setPolicyDelegate:nil];
     [_webView setResourceLoadDelegate:nil];
     [_webView setDownloadDelegate:nil];
+    [_requests setOwner:nil];
     [_webView removeFromSuperview];
     for (EHAnswer answer in [_held allValues]) answer(nil);
 }

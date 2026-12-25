@@ -1,10 +1,12 @@
 // platform: 10.9 x86_64 -- WebKit1 views in no window, showing local HTML
 // spec: electron/runtime/host/EHEngine.h -- what the host may count on from an engine, as EHWebKit1Engine keeps it
 //
-//   usage: engine DIR
-//     DIR  a scratch directory, which is also this program's home
+//   usage: engine PORT DIR
+//     PORT  slow_server.py's; DIR  a scratch directory, which is also this program's home
 //   Exit 0: every case passed, and no window was ever made.
+#import <netinet/in.h>
 #import <objc/runtime.h>
+#import <sys/socket.h>
 #import "EHIPCPayload+Wire.h"
 #import "EHWebKit1Bridge.h"
 #import "EHWebKit1Engine.h"
@@ -20,6 +22,7 @@
 - (BOOL)drawsBackground;
 @end
 
+static NSString *gServer, *gDirectory;
 static const char *gCase;
 static int gFailures;
 #define CHECK(condition, ...) do { if (!(condition)) { \
@@ -50,8 +53,14 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     void (^onOpen)(id<EHEngineView> view);
     void (^onNavigate)(id<EHEngineView> view, void (^decision)(EHPolicy));
     void (^onChoose)(id<EHEngineView> view, NSDictionary *options, void (^decision)(NSArray *));
+    BOOL intercepts;                              // whether requests below holds what the engine asks and says of them
+    NSMutableArray *requests;                     // @[stage, details]
+    void (^onStage)(id<EHEngineView> view, NSString *stage);
+    NSURLRequest *(^onRequest)(id<EHEngineView> view, NSURLRequest *request, NSString *stage, NSDictionary *details);
 }
 - (NSUInteger)count:(NSString *)event;
+- (NSArray *)stagesOf:(NSString *)url;
+- (NSDictionary *)detailsOf:(NSString *)stage url:(NSString *)url;
 @end
 
 @implementation Host
@@ -60,13 +69,14 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     events = [[NSMutableArray alloc] init];
     messages = [[NSMutableArray alloc] init];
     frames = [[NSMutableArray alloc] init];
+    requests = [[NSMutableArray alloc] init];
     return self;
 }
 - (void)dealloc {
     [events release]; [messages release]; [frames release]; [finishedURL release]; [failedURL release];
     [failure release]; [openURL release];
     [onFinish release]; [onSync release]; [onDialog release]; [onOpen release]; [onNavigate release];
-    [onChoose release];
+    [onChoose release]; [requests release]; [onRequest release]; [onStage release];
     [super dealloc];
 }
 - (NSUInteger)count:(NSString *)event {
@@ -132,6 +142,26 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     decision:(void (^)(BOOL allow))decision { decision(NO); }
 - (NSArray *)view:(id<EHEngineView>)view menuItemsForContext:(NSDictionary *)context defaults:(NSArray *)items { return items; }
 - (void)view:(id<EHEngineView>)view console:(NSDictionary *)entry { NSLog(@"console: %@", entry); }
+- (void)view:(id<EHEngineView>)view decideRequest:(NSURLRequest *)request stage:(NSString *)stage
+     details:(NSDictionary *)details decision:(void (^)(NSURLRequest *request))decision {
+    if (intercepts) [requests addObject:@[stage, details]];
+    decision(onRequest ? onRequest(view, request, stage, details) : request);
+    decision(nil);   // a second answer is none
+}
+- (void)view:(id<EHEngineView>)view request:(NSString *)stage details:(NSDictionary *)details {
+    if (intercepts) [requests addObject:@[stage, details]];
+    if (onStage) onStage(view, stage);
+}
+// The stages that name a URL, in order
+- (NSArray *)stagesOf:(NSString *)url {
+    NSMutableArray *stages = [NSMutableArray array];
+    for (NSArray *pair in requests) if ([pair[1][@"url"] isEqual:url]) [stages addObject:pair[0]];
+    return stages;
+}
+- (NSDictionary *)detailsOf:(NSString *)stage url:(NSString *)url {
+    for (NSArray *pair in requests) if ([pair[0] isEqual:stage] && [pair[1][@"url"] isEqual:url]) return pair[1];
+    return nil;
+}
 @end
 
 // A WebKit1 policy listener that only remembers what it was told
@@ -778,14 +808,202 @@ static void print_operation(void) {
     method_exchangeImplementations(real, fake);
 }
 
+#pragma mark - Requests and schemes
+
+static NSString *served(NSString *path) { return [gServer stringByAppendingString:path]; }
+static NSURLRequest *requestFor(NSString *url) { return [NSURLRequest requestWithURL:[NSURL URLWithString:url]]; }
+
+// On a port that was free a moment ago
+static NSString *nobodysURL(void) {
+    struct sockaddr_in address = {.sin_len = sizeof address, .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t size = sizeof address;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(bind(s, (struct sockaddr *)&address, size) == 0 && getsockname(s, (struct sockaddr *)&address, &size) == 0);
+    close(s);
+    return [NSString stringWithFormat:@"http://127.0.0.1:%d/none", ntohs(address.sin_port)];
+}
+
+static void request_stages(void) {
+    Host *host = [[Host new] autorelease];
+    host->intercepts = YES;
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    NSString *page = served(@"page");
+    show(host, view, page);
+    CHECK([[host stagesOf:page] isEqual:(@[@"beforeRequest", @"beforeSendHeaders", @"sendHeaders", @"headersReceived",
+                                           @"responseStarted", @"completed"])], @"%@", [host stagesOf:page]);
+    NSDictionary *before = [host detailsOf:@"beforeRequest" url:page], *after = [host detailsOf:@"headersReceived" url:page];
+    CHECK([before[@"method"] isEqual:@"GET"]
+          && [before[@"requestHeaders"] isKindOfClass:[NSDictionary class]], @"%@", before);
+    // platform: Aqua WebKit 9625.2.8.11.9.3 -- it adds headers to a page's own request first, which is then not the one its
+    //           data source names; so webRequest has always been told "xhr" of it, and "mainFrame" only of its response
+    CHECK([before[@"resourceType"] isEqual:@"xhr"] && [after[@"resourceType"] isEqual:@"mainFrame"], @"%@ %@", before, after);
+    CHECK([after[@"statusCode"] isEqual:@200] && [after[@"responseHeaders"][@"Content-Type"] isEqual:@"text/html"], @"%@", after);
+    CHECK([before[@"requestId"] length] && [before[@"requestId"] isEqual:after[@"requestId"]]);
+    CHECK([[host detailsOf:@"completed" url:page][@"requestId"] isEqual:before[@"requestId"]]);
+    [host->requests removeAllObjects];
+    NSString *nobody = nobodysURL();
+    [view loadURL:nobody];
+    CHECK(turn(10, ^BOOL { return [host count:@"fail"] == 1; }));
+    CHECK([[host stagesOf:nobody] isEqual:(@[@"beforeRequest", @"beforeSendHeaders", @"sendHeaders"])], @"%@", host->requests);
+    // platform: Aqua WebKit 9625.2.8.11.9.3 -- the data source of a page that never arrived names no URL by now
+    NSArray *last = [host->requests lastObject];
+    CHECK([last[0] isEqual:@"errorOccurred"] && [last[1][@"url"] isEqual:@""] && [last[1][@"error"] length], @"%@", last);
+    CHECK([last[1][@"requestId"] isEqual:[host detailsOf:@"sendHeaders" url:nobody][@"requestId"]]);
+    [view close];
+}
+
+// spec: EHEngine.h decideRequest: -- nil cancels, and then the engine asks and says nothing more of that request
+static void request_cancelled(void) {
+    for (NSString *stage in @[@"beforeRequest", @"beforeSendHeaders"]) {
+        Host *host = [[Host new] autorelease];
+        host->intercepts = YES;
+        NSString *image = served(@"page?image");
+        host->onRequest = [^NSURLRequest *(id<EHEngineView> from, NSURLRequest *request, NSString *asked, NSDictionary *details) {
+            return [asked isEqual:stage] && [details[@"url"] isEqual:image] ? nil : request;
+        } copy];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        // the page still finishes, which a request dropped by WebKit would prevent
+        load(host, view, @"a", [NSString stringWithFormat:@"<img src='%@'>", image]);
+        NSArray *asked = [stage isEqual:@"beforeRequest"] ? @[stage] : @[@"beforeRequest", stage];
+        CHECK([[host stagesOf:image] isEqual:asked], @"%@", host->requests);
+        CHECK([[host stagesOf:@"data:text/plain,"] indexOfObject:@"sendHeaders"] == NSNotFound, @"%@", host->requests);
+        [view close];
+    }
+}
+
+static void request_redirected(void) {
+    Host *host = [[Host new] autorelease];
+    host->intercepts = YES;
+    NSString *from = served(@"slow.bin"), *to = served(@"page.png");
+    host->onRequest = [^NSURLRequest *(id<EHEngineView> view, NSURLRequest *request, NSString *stage, NSDictionary *details) {
+        if (![stage isEqual:@"beforeRequest"] || ![details[@"url"] isEqual:from]) return request;
+        NSMutableURLRequest *moved = [[request mutableCopy] autorelease];
+        [moved setURL:[NSURL URLWithString:to]];
+        return moved;
+    } copy];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, from);
+    CHECK([value(view, @"document.body.innerText") isEqual:@"page"], @"%@", value(view, @"document.body.innerText"));
+    CHECK([[host stagesOf:from] isEqual:@[@"beforeRequest"]], @"%@", host->requests);
+    CHECK([[host detailsOf:@"beforeRequest" url:from][@"resourceType"] isEqual:@"xhr"]);
+    // the details are the new request's
+    CHECK([[host detailsOf:@"beforeSendHeaders" url:to][@"resourceType"] isEqual:@"image"], @"%@", host->requests);
+    CHECK([host detailsOf:@"sendHeaders" url:to] != nil, @"%@", host->requests);
+    [view close];
+}
+
+// What WebKit is given for a request, asked of the view directly, as WebKit asks
+static NSMutableArray *gGiven;
+static NSURLRequest *(*gWillSend)(id, SEL, WebView *, id, NSURLRequest *, NSURLResponse *, WebDataSource *);
+static NSURLRequest *willSend(id self, SEL command, WebView *sender, id identifier, NSURLRequest *request,
+                              NSURLResponse *redirect, WebDataSource *source) {
+    NSURLRequest *given = gWillSend(self, command, sender, identifier, request, redirect, source);
+    [gGiven addObject:@[[[request URL] absoluteString], given ? [[given URL] absoluteString] : @"nil"]];
+    return given;
+}
+
+// spec: EHEngine.h close -- a decision whose view is closed, or whose load is stopped or replaced meanwhile, is not used
+static void request_load_lost(void) {
+    Class class = NSClassFromString(@"EHWebKit1Requests");
+    SEL selector = @selector(webView:resource:willSendRequest:redirectResponse:fromDataSource:);
+    Method method = class_getInstanceMethod(class, selector);
+    CHECK(method != NULL);
+    if (!method) return;
+    gWillSend = (void *)method_setImplementation(method, (IMP)willSend);
+    gGiven = [[NSMutableArray alloc] init];
+    NSString *page = served(@"page"), *other = @"data:text/html,other";
+    for (NSString *stage in @[@"beforeRequest", @"beforeSendHeaders"])
+        for (NSString *what in @[@"close", @"stop", @"load"])
+            for (int cancelled = 0; cancelled < 2; cancelled++) {
+                Host *host = [[Host new] autorelease];
+                NSString *name = [NSString stringWithFormat:@"%@ in %@, cancelled %d", what, stage, cancelled];
+                host->intercepts = YES;
+                [gGiven removeAllObjects];
+                __block BOOL acted = NO;
+                __block NSUInteger events = 0, stages = 0;
+                host->onRequest = [^NSURLRequest *(id<EHEngineView> from, NSURLRequest *request, NSString *asked, NSDictionary *details) {
+                    if (acted || ![asked isEqual:stage]) return request;
+                    acted = YES;
+                    if ([what isEqual:@"close"]) [from close];
+                    else if ([what isEqual:@"stop"]) [from stop];
+                    else [from loadURL:other];
+                    events = [host->events count];
+                    stages = [[host stagesOf:page] count];
+                    return cancelled ? nil : request;
+                } copy];
+                @autoreleasepool {
+                    id<EHEngineView> view = viewFor(host, 1, nil);
+                    [view loadURL:page];
+                    if ([what isEqual:@"load"]) CHECK(turn(10, ^BOOL { return [host count:@"finish"] == 1; }), @"%@", name);
+                    else turn(0.3, nil);
+                    CHECK(acted && [[host stagesOf:page] count] == stages, @"%@: %@", name, [host stagesOf:page]);
+                    CHECK([gGiven containsObject:(@[page, @"nil"])], @"%@: %@", name, gGiven);
+                    if ([what isEqual:@"load"]) CHECK([host->finishedURL isEqual:other], @"%@: %@", name, host->finishedURL);
+                    else CHECK([host->events count] == events, @"%@: %@", name, host->events);
+                    [view close];
+                }
+            }
+    method_setImplementation(method, (IMP)gWillSend);
+}
+
+// spec: EHEngine.h close -- a response is told of in two stages, and the first can close the view
+static void close_inside_headers_received(void) {
+    Host *host = [[Host new] autorelease];
+    host->intercepts = YES;
+    host->onStage = [^(id<EHEngineView> from, NSString *stage) { if ([stage isEqual:@"headersReceived"]) [from close]; } copy];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    [view loadURL:served(@"page")];
+    CHECK(turn(10, ^BOOL { return [view closed]; }));
+    turn(0.3, nil);
+    NSArray *stages = [host stagesOf:served(@"page")];
+    CHECK([stages containsObject:@"headersReceived"] && ![stages containsObject:@"responseStarted"], @"%@", stages);
+}
+
+// The engine's delegate
+@interface Owner : NSObject <EHEngineDelegate> { @public NSMutableArray *schemeRequests; }
+@end
+@implementation Owner
+- (id)init { if ((self = [super init])) schemeRequests = [[NSMutableArray alloc] init]; return self; }
+- (void)dealloc { [schemeRequests release]; [super dealloc]; }
+- (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request {
+    @synchronized (self) { [schemeRequests addObject:request]; }
+}
+- (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download inView:(id<EHEngineView>)view {}
+@end
+
+static void scheme_request(void) {
+    Owner *owner = [[Owner new] autorelease];
+    [gEngine setDelegate:owner];
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, @"about:blank");
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    CHECK(store && [gEngine dataStoreForPartition:nil] == store && [gEngine dataStoreForPartition:@"persist:x"] == store);
+    CHECK(![store handlesScheme:@"unit"] && ![store handlesScheme:nil]);
+    CHECK([store registerScheme:@"Unit" privileges:[NSSet set]]);
+    CHECK([store handlesScheme:@"unit"] && [store handlesScheme:@"UNIT"]);
+    NSUInteger (^asked)(void) = ^NSUInteger { @synchronized (owner) { return [owner->schemeRequests count]; } };
+    NSUInteger before = [host count:@"finish"];
+    [view loadURL:@"unit://host/a?b"];
+    CHECK(turn(10, ^BOOL { return asked() == 1; }), @"%@", host->events);
+    NSDictionary *request = [owner->schemeRequests lastObject];
+    CHECK([request[@"url"] isEqual:@"unit://host/a?b"] && [request[@"method"] isEqual:@"GET"] && [request[@"scheme"] isEqual:@"unit"]
+          && [request[@"headers"] isKindOfClass:[NSDictionary class]], @"%@", request);
+    [gEngine completeSchemeRequest:@-1 with:@{}];   // no such request
+    [gEngine completeSchemeRequest:request[@"requestId"] with:@{@"data": @"PGI+aGVsbG88L2I+", @"mimeType": @"text/html"}];
+    CHECK(turn(10, ^BOOL { return [host count:@"finish"] > before; }), @"%@", host->events);
+    CHECK([value(view, @"document.body.innerHTML") isEqual:@"<b>hello</b>"], @"%@", value(view, @"document.body.innerHTML"));
+    [store unregisterScheme:@"unit"];
+    CHECK(![store handlesScheme:@"unit"]);
+    [view loadURL:@"unit://host/again"];
+    turn(0.3, nil);
+    CHECK(asked() == 1);
+    [view close];
+    [gEngine setDelegate:nil];
+}
+
 #pragma mark - The host, on an engine that answers later
 
-@interface NSView (UntilTask8)   // EHWindow sets the resource load delegate itself
-- (void)setResourceLoadDelegate:(id)delegate;
-@end
-@implementation NSView (UntilTask8)
-- (void)setResourceLoadDelegate:(id)delegate {}
-@end
 @interface LateView : NSObject {
 @public
     NSView *view;
@@ -867,14 +1085,16 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(held_decision), CASE(decision_without_delegate), CASE(choose_files), CASE(files_are_noted_before_the_answer),
     CASE(zoom_round_trip), CASE(find_hit_and_miss), CASE(history), CASE(clear_history), CASE(editing_select_all),
     CASE(capture_size), CASE(pdf_header), CASE(print_operation),
+    CASE(request_stages), CASE(request_cancelled), CASE(request_redirected), CASE(request_load_lost),
+    CASE(close_inside_headers_received), CASE(scheme_request),
 };
 
 int main(int argc, char **argv) {
-    if (argc != 2) { fprintf(stderr, "usage: engine DIR\n"); return 2; }
+    if (argc != 3) { fprintf(stderr, "usage: engine PORT DIR\n"); return 2; }
     // platform: CFFIXED_USER_HOME moves NSHomeDirectory() on 10.9, and is read early; MallocScribble overwrites freed memory
     if (!getenv("ENGINE_HOME_SET")) {
         setenv("ENGINE_HOME_SET", "1", 1);
-        setenv("CFFIXED_USER_HOME", argv[1], 1);
+        setenv("CFFIXED_USER_HOME", argv[2], 1);
         setenv("MallocScribble", "1", 1);
         execv(argv[0], argv);
         perror("engine: execv");
@@ -882,8 +1102,10 @@ int main(int argc, char **argv) {
     }
     alarm(120);
     @autoreleasepool {
+        gServer = [[NSString stringWithFormat:@"http://127.0.0.1:%s/", argv[1]] retain];
+        gDirectory = [@(argv[2]) retain];
         [NSURLCache setSharedURLCache:[[[NSURLCache alloc] initWithMemoryCapacity:0 diskCapacity:0
-            diskPath:[@(argv[1]) stringByAppendingPathComponent:@"cache"]] autorelease]];
+            diskPath:[gDirectory stringByAppendingPathComponent:@"cache"]] autorelease]];
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
         // platform: WebKit's standard preferences save themselves to the user's defaults unless told not to
         [[WebPreferences standardPreferences] setAutosaves:NO];

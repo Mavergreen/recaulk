@@ -17,7 +17,7 @@
 - (void)beginDownloadWithRequest:(NSURLRequest *)request;
 - (EHWindow *)windowWithId:(NSInteger)windowId;
 
-// webRequest support, consulted by each window's resource load delegate.
+// webRequest support, for each window to consult about its page's requests.
 - (BOOL)hasWebRequestListenerFor:(NSString *)stage url:(NSString *)url;
 - (NSDictionary *)askWebRequest:(NSString *)stage details:(NSDictionary *)details;
 - (void)noteWebRequest:(NSString *)stage details:(NSDictionary *)details;
