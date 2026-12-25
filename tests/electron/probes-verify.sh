@@ -3,7 +3,8 @@
 # spec: electron/tests/probes/verify.py, run-probes.sh, guest-run.sh -- a probe that did not run never passes
 set -eu
 cd "$(dirname "$0")/../.."
-command -v python3 >/dev/null 2>&1 || { echo "SKIP: no python3"; exit 77; }
+# spec: tests/electron/probes-build.sh -- both fail at once without python3: a verifier that did not run passes nothing
+command -v python3 >/dev/null 2>&1 || { echo "FAIL: no python3 to run the probes' tests"; exit 1; }
 python3 -B -m unittest electron/tests/probes/test_verify.py electron/tests/probes/test_run_probes.py \
   electron/tests/probes/test_guest_run.py electron/tests/probes/test_guest_baseline.py
 echo 'probes-verify OK'

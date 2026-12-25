@@ -13,6 +13,8 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/probes-build.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 trap 'exit 1' HUP INT TERM
 
+# spec: tests/electron/probes-verify.sh -- both fail at once without python3, before anything is built
+command -v python3 >/dev/null 2>&1 || { echo "FAIL: no python3 to read verify.py's RULES"; exit 1; }
 OUT="${PROBES_BUILD_OUT:-$D/out}"
 sh build/build-electron-probes.sh "$OUT"
 CL="$(sh build/fetch-clang22.sh)"
@@ -93,7 +95,6 @@ grep -q 'wkprobe wkprobe-a\.app wkprobe-b\.app probes' .github/workflows/release
 # spec: electron/tests/probes/probe.m "modes begin" -- the table wkprobe dispatches from is the set it accepts
 sed -n '/^\/\/ modes begin/,/^\/\/ modes end/s/^ *{@"\([^"]*\)".*/\1/p' electron/tests/probes/probe.m | sort > "$D/modes"
 [ -s "$D/modes" ] || bad "probe.m's mode table lists no mode"
-command -v python3 >/dev/null 2>&1 || { echo "FAIL: no python3 to read verify.py's RULES"; exit 1; }
 python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import verify; print("\n".join(sorted(verify.RULES)))' \
   "$OUT/probes" > "$D/rules"
 cmp -s "$D/modes" "$D/rules" || bad "wkprobe accepts [$(tr '\n' ' ' < "$D/modes")] and verify.py has rules for [$(tr '\n' ' ' < "$D/rules")]"

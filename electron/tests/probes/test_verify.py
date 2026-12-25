@@ -965,6 +965,44 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(p.returncode, 1 if out else 0)
         return out.splitlines()
 
+    def everything(self, *extra):
+        """The verdict lines of a log that passes in full, with EXTRA raw lines added after it."""
+        reports = [ALIVE, session(), bridge(), context(), sync(), storage(), sandbox()] + alternatives()
+        reports += [LANE, SERVER, LANE_SUITES] + BASELINE
+        log = "".join("job\tstep\t2026-12-24T00:00:00Z ELECTRON-PROBE %s\n" % json.dumps(r) for r in reports)
+        log += "".join("job\tstep\t2026-12-24T00:00:00Z ELECTRON-PROBE %s\n" % line for line in extra)
+        p = subprocess.Popen([sys.executable, "-B", VERIFY, self.write("log", log)], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, universal_newlines=True)
+        out, err = p.communicate()
+        self.assertEqual(err, "")
+        return p.returncode, [l for l in out.splitlines() if not l.startswith("  ")]
+
+    def test_a_mode_reported_twice_is_incomplete(self):
+        # spec: verify.py not_once -- two reports of one mode leave it unknown which to judge
+        self.assertEqual(self.everything()[1][-1], "stage0: PASS")
+        for mode, line in (("selftest", ALIVE), ("session", session()), ("sync-path", sync()),
+                           ("storage-named", alternatives()[0])):
+            code, out = self.everything(json.dumps(line))
+            self.assertIn("%s: INCOMPLETE reported 2 times" % mode, out)
+            self.assertEqual((code, out[-1]), (1, "stage0: INCOMPLETE"), mode)
+
+    def test_an_unreadable_report_line_is_incomplete(self):
+        # spec: verify.py read_reports -- a line that is no report could have been any mode's
+        for line in ('{"mode": "selftest", "checks": ', '{"status": "ok"}', '{"mode": 7}', '{"mode": null}'):
+            code, out = self.everything(line)
+            self.assertIn("log: INCOMPLETE 1 unreadable ELECTRON-PROBE lines", out, line)
+            self.assertEqual((code, out[-1]), (1, "stage0: INCOMPLETE"), line)
+        self.assertIn("log: 2 unreadable ELECTRON-PROBE lines",
+                      self.unfinished_raw(['{"mode": 7}', '{']))
+
+    def unfinished_raw(self, lines):
+        log = "".join("ELECTRON-PROBE %s\n" % line for line in lines)
+        p = subprocess.Popen([sys.executable, "-B", VERIFY, self.write("log", log), "--unfinished"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        out, err = p.communicate()
+        self.assertEqual((err, p.returncode), ("", 1))
+        return out.splitlines()
+
     def test_unfinished_tolerates_no_page_only_when_session_loaded_none(self):
         no_page = {"mode": "bridge-world", "status": "incomplete", "reason": "page did not load"}
         self.assertEqual(self.unfinished([ALIVE, session(page_loaded=False), no_page, LANE, SERVER]), [])
