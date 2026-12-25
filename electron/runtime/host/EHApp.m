@@ -2295,6 +2295,8 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 
     NSNumber *key = [self keyForDownload:download];
     NSString *chosen = nil;
+    // A command that callSync: runs below can drop the last reference to it.
+    [[download retain] autorelease];
 
     // Electron guarantees will-download runs before the destination is fixed,
     // so the app gets a synchronous say in where this lands (or whether it
@@ -2303,6 +2305,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
         NSMutableDictionary *info = _downloadInfo[key];
         info[@"filename"] = filename ?: @"";
         id decision = [_channel callSync:@"download.willDownload" payload:info timeout:10.0];
+        if (_downloads[key] != download) return;   // cancelled or paused meanwhile
         if ([decision isKindOfClass:[NSDictionary class]]) {
             if ([decision[@"cancelled"] boolValue]) {
                 [download cancel];
