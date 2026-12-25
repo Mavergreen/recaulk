@@ -19,7 +19,11 @@ RUN_SH = os.path.join(ROOT, "electron", "upstream", "tests", "run.sh")
 STUBS = {
     "sudo": '[ "$1" != -n ] || shift\nexec "$@"',
     "installer": 'exit ${INSTALLER_STATUS:-0}',
-    "security": '[ "$*" != default-keychain ] || echo \'    "/tmp/probes.keychain"\'',
+    "security": '''case "$*" in
+  default-keychain) [ -n "${NO_DEFAULT_KEYCHAIN:-}" ] || echo '    "/tmp/probes.keychain"' ;;
+  create-keychain*) [ -z "${HANG_CREATE_KEYCHAIN:-}" ] || exec sleep 60 ;;
+esac''',
+    "launchctl": 'echo "PID\tStatus\tLabel"; echo "-\t0\tcom.apple.Finder"; echo "-\t0\torg.mavergreen.updater.example"',
     "defaults": "",
     "getconf": 'echo "$DARWIN/$1/"',
     "guest-macosx-aqua": 'exec "$@"',
@@ -174,6 +178,39 @@ class GuestBaselineTest(unittest.TestCase):
                          [(n, "incomplete", "run 1 timed out") for n in range(2, 6)])
         self.assertEqual(len([l for l in log if l.startswith("security create-keychain ")]), 1)
         self.assertEqual(len([l for l in log if l.startswith("security delete-keychain ")]), 1)
+
+    def test_with_no_default_keychain_no_run_makes_one(self):
+        _, log, reports = self.run_guest(NO_DEFAULT_KEYCHAIN="1")
+        self.assertEqual([(r["run"], r["status"], r["reason"]) for r in reports],
+                         [(n, "incomplete", "security named no default keychain to restore") for n in range(1, 6)])
+        self.assertFalse([l for l in log if l.startswith("security ") and l != "security default-keychain"], log)
+        self.assertEqual(self.launches(log), 0)
+
+    def test_a_step_past_its_bound_is_stopped_and_no_run_follows(self):
+        self.write(os.path.join(self.here, "assemble.sh"), '#!/bin/sh\necho "assemble" >> "$LOG"\nsleep 60\n')
+        out, log, reports = self.run_guest(BASELINE_STEP_WATCHDOG="1")
+        why = "run 1: assemble.sh passed its bound of 1 s"
+        self.assertEqual([(r["run"], r["status"], r["reason"]) for r in reports],
+                         [(n, "incomplete", why) for n in range(1, 6)])
+        self.assertEqual(log.count("assemble"), 1)
+        self.assertEqual(self.launches(log), 0)
+        self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
+
+    def test_a_security_call_past_its_bound_is_stopped_and_its_keychain_never_made(self):
+        _, log, reports = self.run_guest(BASELINE_STEP_WATCHDOG="1", HANG_CREATE_KEYCHAIN="1")
+        why = "run 1: security passed its bound of 1 s"
+        self.assertEqual([(r["run"], r["status"], r["reason"]) for r in reports],
+                         [(n, "incomplete", why) for n in range(1, 6)])
+        self.assertEqual(len([l for l in log if l.startswith("security create-keychain ")]), 1)
+        self.assertFalse([l for l in log if l.startswith("security default-keychain -s")], log)
+        self.assertEqual(self.launches(log), 0)
+
+    def test_prepare_lists_the_family_launchd_agents(self):
+        out = self.phase("prepare", self.inputs, self.state)
+        self.assertIn("electron guest-baseline: launchd after prepare: -\t0\torg.mavergreen.updater.example",
+                      out.splitlines())
+        self.assertNotIn("Finder", out)
+        self.assertFalse([l for l in self.log_lines() if l.startswith("launchctl ") and l != "launchctl list"])
 
     def test_a_run_that_does_not_fit_the_budget_does_not_start(self):
         host = os.path.join(self.here, "electron-webkit-host")

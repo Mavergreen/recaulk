@@ -221,7 +221,7 @@ With no DNS traffic passing, the rejection does not show that the name was found
 
 ### Network filter
 
-The log's `electron guest-run: after the suites:` lines show PF still enabled with three rules: `block drop all`, and `pass in` and `pass out` for TCP port 22. `guest.pf` also skips `lo0`. The block rule's counter read 221 packets (14571 bytes), so packets that were neither SSH nor loopback were attempted in or out, and blocked. The counter runs from when the rules were loaded: the lane line, taken after the probes and before the suites, read 23. What sent the packets is UNVERIFIED. `verify.py` judges the lane line's two dumps, not this later one.
+The log's `electron guest-run: after the suites:` lines show PF still enabled with three rules: `block drop all`, and `pass in` and `pass out` for TCP port 22. `guest.pf` also skips `lo0`. The block rule's counter read 221 packets (14571 bytes), so packets that were neither SSH nor loopback were attempted in or out, and blocked. The counter runs from when the rules were loaded: the lane line, taken after the probes and before the suites, read 23. What sent the packets is UNVERIFIED. In that run `verify.py` judged only the lane line's two dumps. Since then `guest-run.sh` also prints this later dump as an `ELECTRON-PROBE` line of mode `lane-suites`, and `verify.py` judges it as it judges the lane's (`judge_lane_suites`): a log without it is never `stage0: PASS`. No run has printed that line yet.
 
 ### Carry-over between runs
 

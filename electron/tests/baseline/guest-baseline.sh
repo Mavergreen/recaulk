@@ -12,8 +12,10 @@
 #          ELECTRON-PROBE {"mode": "baseline", "run": N, ...}, then the report itself. No run follows one that
 #          passed its deadline, nor starts unless its deadline fits in the budget; each is reported incomplete.
 #          Both always exit 0: the verdict is verify.py's, on the job's log. GUEST_AQUA, GUEST_MARKER, PYTHON and
-#          BASELINE_NODE replace the guest's paths, BASELINE_WATCHDOG the seconds each run may take (900) and
-#          BASELINE_BUDGET the seconds all of them may take (4500). Without RECAULK_ELECTRON_PROBES=true in the
+#          BASELINE_NODE replace the guest's paths, BASELINE_WATCHDOG the seconds each run may take (900),
+#          BASELINE_STEP_WATCHDOG the seconds each security, assemble.sh and check-suite.sh call may take (300; one
+#          that overruns is stopped, its run is incomplete and no run follows) and BASELINE_BUDGET the seconds all
+#          of them may take (4500). Without RECAULK_ELECTRON_PROBES=true in the
 #          environment, which release.yml sets for a probes dispatch, neither changes anything.
 set -u
 say() { echo "electron guest-baseline: $*"; }
@@ -29,6 +31,7 @@ MARKER="${GUEST_MARKER:-/usr/local/sbin/guest-macosx-shutdown}"
 PYTHON="${PYTHON:-/usr/bin/python}"
 NODE="${BASELINE_NODE:-/usr/local/mavergreen/node24/bin/node}"
 WATCHDOG="${BASELINE_WATCHDOG:-900}"
+STEP="${BASELINE_STEP_WATCHDOG:-300}"
 # spec: .github/workflows/release.yml on-mavericks -- 75 minutes of the probes dispatch's 120, which leaves the rest
 #       for the job's own steps (about 10 minutes) and the probes
 BUDGET="${BASELINE_BUDGET:-4500}"
@@ -48,6 +51,14 @@ if [ "$phase" = prepare ]; then
   . "$HERE/pins"
   got="$(shasum -a 256 < "$NODE" 2>/dev/null)"
   [ "${got%% *}" = "$NODE24_NODE_SHA256" ] || refuse "the installed node is not the pinned one"
+  # platform: a product's pkg may leave a launchd agent for its updater (which, if any, is UNVERIFIED), and one that
+  #           ran during the suites would change the guest under them: they are listed for the log, not unloaded
+  agents="$("$AQUA" launchctl list 2>/dev/null | grep -i mavergreen)" || agents=
+  if [ -n "$agents" ]; then
+    printf '%s\n' "$agents" | sed 's/^/electron guest-baseline: launchd after prepare: /'
+  else
+    say "launchd after prepare: no agent whose label names mavergreen"
+  fi
   echo ok > "$state"
   exit 0
 fi
@@ -55,10 +66,35 @@ fi
 D="$(mktemp -d "${TMPDIR:-/tmp}/guest-baseline.XXXXXX")" || { say "mktemp failed"; exit 0; }
 keychain=
 old_keychain=
+# spec: electron/tests/probes/test_guest_baseline.py -- COMMAND for at most STEP seconds, in a process group of its
+#       own that is killed when it overruns; exits 124 then
+cat > "$D/bound.py" <<'PY'
+import os
+import signal
+import subprocess
+import sys
+import time
+
+limit, command = float(sys.argv[1]), sys.argv[2:]
+began = time.time()
+child = subprocess.Popen(command, preexec_fn=os.setpgrp)
+while child.poll() is None and time.time() - began < limit:
+    time.sleep(0.1)
+if child.poll() is None:
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    child.wait()
+    sys.stderr.write("electron guest-baseline: stopped after %g s: %s\n" % (limit, " ".join(command)))
+    sys.exit(124)
+sys.exit(child.returncode if child.returncode >= 0 else 128 - child.returncode)
+PY
+bounded() { "$PYTHON" "$D/bound.py" "$STEP" "$@"; }
 drop_keychain() {
   [ -n "$keychain" ] || return 0
-  [ -z "$old_keychain" ] || "$AQUA" security default-keychain -s "$old_keychain" || say "could not restore the default keychain $old_keychain"
-  "$AQUA" security delete-keychain "$keychain" || say "could not delete $keychain"
+  bounded "$AQUA" security default-keychain -s "$old_keychain" || say "could not restore the default keychain $old_keychain"
+  bounded "$AQUA" security delete-keychain "$keychain" || say "could not delete $keychain"
   keychain=
 }
 trap 'drop_keychain; rm -rf "${D:?}"; exit 0' EXIT
@@ -191,18 +227,33 @@ for n in 1 2 3 4 5; do
   list_darwin_dirs "$n"
   # spec: electron/upstream/tests/run.sh -- the bundle is rebuilt for every run
   app="$run/APITest.app"
-  sh "$HERE/assemble.sh" "$HERE/upstream" "$HERE/electron-webkit-host" "$NODE" "$app" ||
-    { incomplete "$n" "assemble.sh failed"; continue; }
-  old_keychain="$("$AQUA" security default-keychain | sed -n 's/^ *"\(.*\)" *$/\1/p')"
+  # spec: electron/tests/probes/test_guest_baseline.py -- a step past its bound ends the baseline, as a run past
+  #       its deadline does
+  status=0
+  bounded sh "$HERE/assemble.sh" "$HERE/upstream" "$HERE/electron-webkit-host" "$NODE" "$app" || status=$?
+  [ "$status" != 124 ] || stop="run $n: assemble.sh passed its bound of $STEP s"
+  [ "$status" = 0 ] || { incomplete "$n" "${stop:-assemble.sh failed}"; continue; }
+  status=0
+  old_keychain="$(bounded "$AQUA" security default-keychain)" || status=$?
+  [ "$status" != 124 ] || { stop="run $n: security passed its bound of $STEP s"; incomplete "$n" "$stop"; continue; }
+  old_keychain="$(printf '%s\n' "$old_keychain" | sed -n 's/^ *"\(.*\)" *$/\1/p')"
+  # spec: electron/tests/probes/test_guest_baseline.py -- with no default to put back, the default would be left
+  #       naming a deleted keychain, so the run makes none and is incomplete
+  [ -n "$old_keychain" ] || { incomplete "$n" "security named no default keychain to restore"; continue; }
   kc="$D/baseline$n.keychain"
   pw="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-  "$AQUA" security create-keychain -p "$pw" "$kc" || { incomplete "$n" "could not create a keychain"; continue; }
+  status=0
+  bounded "$AQUA" security create-keychain -p "$pw" "$kc" || status=$?
+  [ "$status" != 124 ] || stop="run $n: security passed its bound of $STEP s"
+  [ "$status" = 0 ] || { incomplete "$n" "${stop:-could not create a keychain}"; continue; }
   keychain="$kc"
-  "$AQUA" security set-keychain-settings "$kc" && "$AQUA" security unlock-keychain -p "$pw" "$kc" &&
-    "$AQUA" security default-keychain -s "$kc" ||
-    { incomplete "$n" "could not make the keychain the default"; drop_keychain; continue; }
+  status=0
+  { bounded "$AQUA" security set-keychain-settings "$kc" && bounded "$AQUA" security unlock-keychain -p "$pw" "$kc" &&
+    bounded "$AQUA" security default-keychain -s "$kc"; } || status=$?
+  [ "$status" != 124 ] || stop="run $n: security passed its bound of $STEP s"
+  [ "$status" = 0 ] || { incomplete "$n" "${stop:-could not make the keychain the default}"; drop_keychain; continue; }
   # spec: electron/upstream/tests/run.sh -- it deletes this item before each run
-  "$AQUA" security delete-generic-password -s "$id.safeStorage" >/dev/null 2>&1 || :
+  bounded "$AQUA" security delete-generic-password -s "$id.safeStorage" >/dev/null 2>&1 || :
   "$AQUA" "$PYTHON" "$D/run.py" "$run" "$app/Contents/MacOS/APITest" "$WATCHDOG" ||
     say "run $n: the runner exited $?"
   drop_keychain
@@ -214,8 +265,10 @@ for n in 1 2 3 4 5; do
     ''|timeout) why="${status:-the runner left no status}" ;;
     *)
       checked=0
-      PATH="${NODE%/*}:$PATH" sh "$HERE/check/check-suite.sh" "$run/stdout" "$status" > "$run/check" 2>&1 || checked=$?
-      why="check-suite exit $checked, shell status $status" ;;
+      bounded env PATH="${NODE%/*}:$PATH" sh "$HERE/check/check-suite.sh" "$run/stdout" "$status" > "$run/check" 2>&1 ||
+        checked=$?
+      why="check-suite exit $checked, shell status $status"
+      [ "$checked" != 124 ] || { stop="run $n: check-suite.sh passed its bound of $STEP s"; why="$stop"; } ;;
   esac
   say "run $n: status ${status:-none} after ${seconds:-?} s; $(tail -n 1 "$run/check" 2>/dev/null)"
   if [ "$checked" -le 1 ]; then
