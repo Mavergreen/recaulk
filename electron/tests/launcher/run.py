@@ -27,6 +27,7 @@ SENTENCE = "This app needs Recaulk's Electron runtime. Install the latest Recaul
 
 
 OSASCRIPT = "/usr/bin/osascript"
+LOGGER = "/usr/bin/logger"
 INSTALLED = "/usr/local/mavergreen/recaulk/libexec/electron/runtime.dylib"
 
 
@@ -491,16 +492,26 @@ class Launcher(Base):
         os.close(r)
         os.close(w)
 
-    def test_the_system_log_has_the_line(self):
-        exe = self.app("logged-%d/Some.app" % os.getpid())
-        self.assertEqual(78, self.run_it(exe))
-        wanted = self.stderr.decode("utf-8").rstrip("\n")
+    def in_system_log(self, sender, wanted):
+        """Whether SENDER's line WANTED can be read back from the system log within 10 seconds."""
         deadline = time.time() + 10
         while time.time() < deadline:
-            log = subprocess.check_output(["/usr/bin/syslog", "-k", "Sender", "Some", "-k", "Time", "ge", "-60"])
-            if wanted in log.decode("utf-8", "replace"):
-                return
+            p = subprocess.Popen(["/usr/bin/syslog", "-k", "Sender", sender, "-k", "Time", "ge", "-60"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if wanted in p.communicate()[0].decode("utf-8", "replace"):
+                return True
             time.sleep(0.3)
+        return False
+
+    def test_the_system_log_has_the_line(self):
+        control = "control %s" % self.dir
+        subprocess.call([LOGGER, "-p", "user.err", "-t", "launcher-control", control])
+        self.assertEqual(78, self.run_it(self.app("logged-%d/Some.app" % os.getpid())))
+        wanted = self.stderr.decode("utf-8").rstrip("\n")
+        if self.in_system_log("Some", wanted):
+            return
+        if not self.in_system_log("launcher-control", control):
+            self.skipTest("not tested: what logger sends can't be read back from the system log here either")
         self.fail("the system log lacks %r" % wanted)
 
 

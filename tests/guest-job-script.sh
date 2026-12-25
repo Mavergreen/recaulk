@@ -30,13 +30,13 @@ stub bin/sudo 'case "$1" in -n) shift ;; esac; exec "$@"'
 stub bin/true ':'
 stub bin/installer "NAME=install; $says"
 stub usr/local/bin/mavergreen "NAME=check; $says"
-stub usr/libexec/PlistBuddy 'echo 1.2.3'
+stub usr/libexec/PlistBuddy 'case " $BREAK " in *" version "*) echo 9.9.9 ;; *) echo 1.2.3 ;; esac'
 stub usr/local/bin/guest-macosx-aqua 'exec "$@"'
 stub work/tests/guest/run-runtime-tests.sh "NAME=suites; if [ \"\${1:-}\" = --before-install ]; then NAME=before; fi; $says"
 stub work/build/launch-updater.sh "NAME=updater; $says"
 stub work/electron-probes/probes/guest-run.sh "NAME=probes; $says"
 
-# run_with BREAK PROBES: the script's status in rc, and what ran in ran
+# spec: tests/guest-job-script.sh -- run_with BREAK PROBES: the script's status in rc, and what ran in ran
 run_with() {
   : > "$D/said"
   rc=0
@@ -57,11 +57,12 @@ for probes in true false; do
   want "the tests before the install fail" "before install check suites updater$last"
   grep -q 'FAIL.*before the pkg was installed' "$D/out" || bad "the job does not end by saying that the tests before the install failed"
 done
-for one in install check suites updater; do
-  run_with "$one" false
+for one in install check version suites updater probes; do
+  run_with "$one" true
   [ "$rc" != 0 ] || bad "$one fails, and the job is green"
-  run_with "before $one" false
+  run_with "before $one" true
   [ "$rc" != 0 ] || bad "the tests before the install fail and so does $one, and the job is green"
+  grep -q 'FAIL: the tests before the install exited 3' "$D/out" || bad "$one stops the job, and nothing says that the tests before the install had failed"
 done
 mkdir -p "$D/usr/local/mavergreen/recaulk"
 run_with '' false

@@ -140,7 +140,7 @@ done
 # spec: tests/guest/run-runtime-tests.sh --before-install -- the tests that need a system without the pkg run right before
 #       it is installed, so after a Recaulk the image carried is gone
 [ "$(printf '%s\n' "$om" | grep -A1 'run-runtime-tests\.sh --before-install')" = \
-  '            RECAULK_BUILD="$PWD/mm-build/recaulk" /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh --before-install || early=$?
+  '            RECAULK_BUILD="$PWD/mm-build/recaulk" /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh --before-install || { early=$?; echo "FAIL: the tests before the install exited $early; going on, and this job will fail"; }
             sudo installer -pkg "dist/recaulk-$RECAULK_VERSION.pkg" -target /' ] \
   || { echo "on-mavericks must run the tests marked (RECAULK_BEFORE_INSTALL) right before it installs the pkg"; exit 1; }
 [ "$(printf '%s\n' "$om" | grep -c '^    if:')" -eq 1 ] \
