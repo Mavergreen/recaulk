@@ -630,7 +630,7 @@
     {
      "default": null,
      "name": "partition",
-     "null": "unresolved",
+     "null": "unset",
      "source": {
       "document": "electron-api.json@v9.4.4",
       "text": "Sets the session used by the page according to the session's partition string."
@@ -1511,7 +1511,7 @@
     {
      "default": null,
      "name": "partition",
-     "null": "unresolved",
+     "null": "unset",
      "source": {
       "document": "electron-api.json@v19.1.9",
       "text": "Sets the session used by the page according to the session's partition string."
@@ -2362,7 +2362,7 @@
     {
      "default": null,
      "name": "partition",
-     "null": "unresolved",
+     "null": "unset",
      "source": {
       "document": "electron-api.json@v28.3.3",
       "text": "Sets the session used by the page according to the session's partition string."
@@ -3248,7 +3248,7 @@
     {
      "default": null,
      "name": "partition",
-     "null": "unresolved",
+     "null": "unset",
      "source": {
       "document": "electron-api.json@v44.12.2",
       "text": "Sets the session used by the page according to the session's partition string."

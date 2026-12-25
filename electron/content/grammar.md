@@ -29,7 +29,7 @@ A claim about Electron here was read from Electron's source or from its `electro
 
 A set whose elements may be something other than strings (a condition's `in`, and `one-of`'s `values`) is sorted by each element's canonical JSON text, by code point, strings included. So `"a"` comes before `false`, `null` and `true` (N12, N14).
 
-**The numbers.** `interface` is 1 and `content` is a whole number, and both are the same in every file that has them. `defaults-table.json` has neither: it has its own `format`, and `content.json` pins it by digest. A reader refuses any other number, and any file it does not know or does not find.
+**The numbers.** `interface` is 1 and `content` is a whole number, and both are the same in every file that has them. `defaults-table.json` has neither: it has its own `format`, and `content.json` pins it by digest. A change to its format or meaning needs a new `format` and a new `I`. A reader refuses any other number, and any file it does not know or does not find.
 
 ## What `I = 1` freezes
 
@@ -253,7 +253,7 @@ The maintainer accepted A3, and session preloads in A1 and A3, on 2026-12-25.
 - **A3 says nothing about the guest**, which is a creation of its own. No `C = 0` class lists `webview` and no kind is always refused, so a site that creates one blocks conversion.
 - **Neither is enforced yet.** They have no fixtures, so nothing converts against them. Those that come must cover session preloads, and for A3 also a window with `webviewTag` true whose popup asks for it and is refused.
 
-**Every A class has A1's values for the first six (N6):** `contextIsolation`, `sandbox` and `webSecurity` true, and `nodeIntegration`, `nodeIntegrationInWorker` and `allowRunningInsecureContent` false. It also takes no `@electron/remote`, and its preload, if it has one, is in a world of its own with the sandboxed surface. It fixes `webviewTag` and `nodeIntegrationInSubFrames` to one value each, and its preload's `frames` are `all` exactly where the second is true. The validator refuses any other, so no later `C` can loosen family A by mistake.
+**Every A class has A1's values for the first six (N6):** `contextIsolation`, `sandbox` and `webSecurity` true, and `nodeIntegration`, `nodeIntegrationInWorker` and `allowRunningInsecureContent` false. It also takes no `@electron/remote`, and its preload, if it has one, is in a world of its own with the sandboxed surface. A class that covers only `utility-process` has no page, so its `worlds` are not held to this. It fixes `webviewTag` and `nodeIntegrationInSubFrames` to one value each, and its preload's `frames` are `all` exactly where the second is true. The validator refuses any other, so no later `C` can loosen family A by mistake.
 
 Configurations a class does not name are refused, including `contextIsolation` false or `sandbox` false with no preload. They may grant nothing extra, but proving it is family-B work.
 
@@ -451,17 +451,19 @@ The rule settles only what the hook assigns. A hook that sets no `isolation` pre
 
 At every creation the runtime works out the effective values, and accepts it only if an enforced class takes it **and** the receipt's recorded set has it (interfaces seam 5). `check_recorded` is the reference.
 
-1. **The class comes first, on the real values**, whatever was recorded. An unknown preference refuses there.
-2. **The creation then matches one record as a whole**, of the same kind, and never part of one and part of another. Where a record holds several values for a preference, any of them will do.
-3. It compares every `constrained` and `isolation` preference that the app's version has. `inert` ones are not compared.
-4. **A recorded unresolved value matches any value, if the class accepts it unresolved.** That is so for a preference or a partition with the constraint `any`, and for `preload` where the class has one and `session_preloads` is true. In any other class such a record matches nothing.
+1. **The class comes first, on the real values**, whatever was recorded. An unknown preference refuses there. The app-wide records are the receipt's.
+2. **The creation then matches one record as a whole**, of the same kind, and never part of one and part of another. Each recorded value has its provenance ("Where a value came from"). Where a record holds several values for a preference, any of them will do. A branch that leaves a preference unset, as in `flag ? {plugins: false} : {}`, is a record of its own, so that the default there keeps its provenance.
+3. It compares every `constrained` and `isolation` preference that the app's version has. `inert` ones are not compared, and one that is `inert` by now is passed over in an older record.
+4. **A recorded unresolved value matches any value, if the class accepts it unresolved.** That is so for a preference or a partition with the constraint `any`, and for `preload` where the class has one and `session_preloads` is true. In any other class such a record matches nothing. "`session_preloads` is true" is about the receipt's app-wide record, and not the state at that moment, so a window opened before the app registers its session preload is treated like any other.
+   - **A value recorded as `default(…)` also matches where the table decides that preference at run time too (C2)**, whatever the table now says. So a later `C` may correct a default and no app has to be converted again. The class has already taken the real value. A value that the app, its page or a hook gives must equal the recorded one, and a record that says `explicit` is never met by a default that differs. This is not for `partition` and `preload`, which are always compared.
 5. **`partition` and `session` are one thing, the name of the store**: `""` for the default one, or the partition's exact text.
+   - A `partition` of null or `undefined` is as if it were missing, so `""`.
    - The name belongs to the session object, however the app got hold of it. `contents.session` has the name of the store it came from.
    - A session that came neither from `fromPartition` nor from the default one has no name, and refuses, even beside a record that is unresolved.
    - A popup is compared by the store it really gets, which is its opener's where the row's `session` is `opener`, and not by what its handler asked for.
-6. **`preload` is compared as a path relative to the payload**, after symbolic links and `..` are resolved. It starts with the payload's root, `app`, `app.asar` or `app.asar.unpacked`, as in `app.asar/dist/preload.js`, and is relative to the directory that holds them. The runtime loads the file it compared. A preload outside the payload refuses, even where the record is unresolved or has none. `payload_path` is the reference.
+6. **`preload` is compared as a path relative to the payload**, after symbolic links and `..` are resolved. It starts with the payload's root, `app`, `app.asar` or `app.asar.unpacked`, as in `app.asar/dist/preload.js`, and is relative to the directory that holds them. The path is resolved, and spelled as in the converted payload, as the disk gives the names. If two roots are one directory, the first by code point is the one written. The runtime loads the file it compared. A preload outside the payload refuses, even where the record is unresolved or has none. `payload_path` is the reference.
    - This is the `preload` preference only. A session preload may be anywhere: `electron-log` 5.4.3 writes its own into `userData` when it does not find its file, as when it is bundled (`src/main/initialize.js`). Drydock cannot read one outside the payload, so it reports a finding at conversion, which does not block.
-7. **Where the record lacks a preference that the content knows**, the class alone decides it. That is an older receipt, from before a `C` moved the name out of `inert`. A record that has a name the content does not compare is refused.
+7. **Where the record lacks a preference that the content knows**, the class alone decides it. That is an older receipt, from before a `C` moved the name out of `inert`. A record with a name that `preferences.json` lacks is refused, and so is one with `session`, which is recorded as the partition.
 
 ### Where a value came from
 

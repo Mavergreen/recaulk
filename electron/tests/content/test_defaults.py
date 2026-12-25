@@ -7,9 +7,10 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "content")))
+sys.path[:0] = [os.path.normpath(os.path.join(HERE, "..", "..", "content")), HERE]
 import contentlib as c  # noqa: E402
 import defaultslib as d  # noqa: E402
+import variant  # noqa: E402
 
 V9, V19, V28, PASEO = "9.4.4", "19.1.9", "28.3.3", "44.12.2"
 ALL = (V9, V19, V28, PASEO)
@@ -935,18 +936,117 @@ class Recorded(Base):
     ROOTS = ("app.asar", "app.asar.unpacked")
     PRE = "/App/Contents/Resources/app.asar/p.js"
 
-    def check(self, records, prefs, kind="browser-window", classes=None, unknown_keys=False, resolve=lambda p: p, **app):
+    def check(self, records, prefs, kind="browser-window", classes=None, unknown_keys=False, decided=(), **app):
         return d.check_recorded(
             classes or self.fixture, self.constraints, self.prefs, self.table, PASEO,
             {"handlers": NO_HANDLERS, "kind": kind, "preferences": prefs, "unknown_keys": unknown_keys},
-            dict(NO_APP, **app), records, lambda p: d.payload_path(p, "/App/Contents/Resources", self.ROOTS, resolve))
+            dict(NO_APP, **app), records,
+            lambda p: d.payload_path(p, "/App/Contents/Resources", self.ROOTS, lambda p: p), decided)
 
     def record(self, kind="browser-window", **values):
         """What Drydock records of a window with these values, everything else the table's."""
         eff = d.effective(self.table, PASEO, {}, app=RECORDS)
         names = [p["name"] for p in self.prefs["preferences"] if p["class"] != "inert" and p["name"] in eff]
-        out = dict({n: eff[n] for n in names if n != "session"}, partition="", preload="app.asar/p.js")
-        return {"kind": kind, "values": dict(out, **values)}
+        out = {n: {"provenance": "default(%s)" % PASEO, "value": eff[n]} for n in names if n != "session"}
+        out["partition"]["value"] = ""
+        for n, v in dict({"preload": "app.asar/p.js"}, **values).items():
+            out[n] = {"provenance": "unresolved" if v is d.UNRESOLVED else "explicit", "value": v}
+        return {"kind": kind, "values": out}
+
+    def later(self, change):
+        """A later C, validated whole; what judges the creation is then its preferences and table."""
+        new = variant.validated(change)
+        self.prefs, self.table = new["preferences.json"], new["defaults-table.json"]
+
+    def default(self, name, value, how="default"):
+        def change(new):
+            for p in new["defaults-table.json"]["versions"][-1]["preferences"]:
+                if p["name"] == name:
+                    p[how] = value
+        return change
+
+    def test_an_old_record_of_a_name_that_became_inert(self):
+        # spec: grammar.md "The recorded set" (Drydock's re-review of eb03d34, C1)
+        own, old = {"preload": self.PRE}, [self.record()]
+        self.check(old, own)
+        def move(new):
+            for p in new["preferences.json"]["preferences"]:
+                if p["name"] == "webgl":
+                    p["class"] = "inert"
+        self.later(move)
+        self.check(old, own)
+        self.check(old, dict(own, webgl=False))
+        # what is still compared, and what the content has never heard of, refuse as before
+        self.refuses([self.record(partition="x")], own)
+        for n in ("session", "noSuch"):
+            self.refuses([self.record(**{n: None})], own)
+
+    def test_an_old_record_of_a_default_that_was_corrected(self):
+        # spec: grammar.md "The recorded set" (C2)
+        own, name = {"preload": self.PRE}, "navigateOnDragDrop"
+        old, said = [self.record()], [self.record(**{name: False})]
+        self.check(old, own)
+        self.check(old, dict(own, **{name: False}))
+        self.later(self.default(name, True))
+        self.check(old, own)
+        # the app's own value must still be the recorded one, whoever decided the other
+        self.refuses(old, dict(own, **{name: True}))
+        self.refuses(said, dict(own, **{name: True}))
+        self.refuses(said, own)
+        self.check([self.record(**{name: True})], dict(own, **{name: True}))
+        # and one the app sets against the new default is the class's to refuse
+        self.refuses(said, dict(own, **{name: False}))
+
+    def test_a_corrected_default_does_not_get_past_the_class(self):
+        old, own = [self.record()], {"preload": self.PRE}
+        self.later(self.default("webSecurity", False))
+        self.refuses(old, own)
+
+    def test_a_popups_inherited_value_is_the_tables(self):
+        # spec: grammar.md "Where a value came from" -- default(version) covers what the table inherits
+        opener = dict(contextIsolation=True, sandbox=True, nodeIntegration=False)
+        for features, given, want in (({}, {}, True), ({"contextIsolation": False}, {}, True),
+                                      ({}, {"contextIsolation": True}, False)):
+            decided = set()
+            d.child(self.table, PASEO, opener, features, {"setWindowOpenHandler": given}, app=RECORDS, decided=decided)
+            self.assertEqual("contextIsolation" in decided, want, (features, given))
+            self.assertNotIn("partition", decided)
+        decided = set()
+        d.guest(self.table, PASEO, opener, {"plugins": ""}, [{"javascript": True}], app=RECORDS, decided=decided)
+        self.assertTrue({"webSecurity", "contextIsolation"} <= decided)
+        self.assertFalse({"plugins", "javascript"} & decided)
+        # a value that the table is known to have decided matches a record that says so, and no other
+        own, name = {"preload": self.PRE, "navigateOnDragDrop": True}, "navigateOnDragDrop"
+        old = [self.record()]
+        self.later(self.default(name, True))
+        self.check(old, own, decided={name})
+        self.refuses(old, own)
+        self.refuses([self.record(**{name: False})], own, decided={name})
+
+    def test_provenance_in_a_record(self):
+        own = {"preload": self.PRE}
+        for word, value in (("explicit", d.UNRESOLVED), ("unresolved", True), ("enforced", True), ("default(28.3.3)", True),
+                            ("default", True), ("guessed", True)):
+            r = self.record()
+            r["values"]["javascript"] = {"provenance": word, "value": value}
+            self.refuses([r], own)
+        for r in (self.record(), self.record()):
+            r["values"]["javascript"] = True
+            self.refuses([r], own)
+        # a partition or a preload that the record says nobody set is not any partition or preload
+        r = self.record()
+        r["values"]["preload"] = {"provenance": "default(%s)" % PASEO, "value": None}
+        self.refuses([r], own)
+        self.check([r], {})
+        self.refuses([r], {"partition": "x"})
+
+    def test_a_partition_of_null_is_the_default_store(self):
+        # spec: electron at v9.4.4, v19.1.9, v28.3.3 and v44.12.2 electron_api_web_contents.cc -- options.Get("partition",
+        #       &partition) fails for what gin's string converter does not take, and the default session is used
+        for v in ALL:
+            self.assertEqual(self.eff(v, {"partition": None})["partition"], "default")
+        self.check([self.record()], {"preload": self.PRE, "partition": None})
+        self.refuses([self.record(partition="x")], {"preload": self.PRE, "partition": None})
 
     def refuses(self, *a, **k):
         with self.assertRaises(c.ContentError, msg=(a, k)):
@@ -1053,16 +1153,19 @@ class Recorded(Base):
             for p, want in (("app/p.js", "app/p.js"), ("app/a/../p.js", "app/p.js"), ("app/a/in.js", "app/p.js"),
                             ("app/link.js", None), ("app/../../out/evil.js", None), ("app/dir/../R/app/p.js", "app/p.js")):
                 self.assertEqual(d.payload_path(os.path.join(root, p), root, ("app",)), want, p)
+            # two roots that are one directory: the first by name wins, in whatever order they are given
+            os.symlink("app", os.path.join(root, "app.asar"))
+            for roots in (("app", "app.asar"), ("app.asar", "app")):
+                for r in roots:
+                    self.assertEqual(d.payload_path(os.path.join(root, r, "p.js"), root, roots), "app/p.js")
 
     def test_a_name_the_record_lacks(self):
         bare = self.record()
         for n in ("images", "plugins"):
             del bare["values"][n]
         self.check([bare], {"preload": self.PRE})
-        # the class check still decides it, and an unknown name in a record refuses
+        # the class check still decides it
         self.refuses([bare], {"preload": self.PRE, "images": False})
-        for n in ("session", "zoomFactor", "noSuch"):
-            self.refuses([self.record(**{n: None})], {"preload": self.PRE})
 
 
 class Validator(Base):

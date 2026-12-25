@@ -189,9 +189,11 @@ def _inherit(prefs, inherit, parent):
             prefs[i["name"]] = i["value"]
 
 
-def child(table, version, opener, features, overrides, app, how="window_open", opener_kind="browser-window"):
+def child(table, version, opener, features, overrides, app, how="window_open", opener_kind="browser-window",
+          decided=None):
     """The preferences of a window a page opened, as a creation that sets them: FEATURES from the page, OVERRIDES
-    {hook: preferences} from the app. APP is as for effective, and HOW is window_open or link_open."""
+    {hook: preferences} from the app. APP is as for effective, and HOW is window_open or link_open.
+    DECIDED, a set, gets the names whose value the table decided and not the page or a hook, for check_recorded."""
     row = version_row(table, version)
     w, opener = row[how], _explicit(row, opener)
     parent = _values(row, opener, app)
@@ -201,18 +203,23 @@ def child(table, version, opener, features, overrides, app, how="window_open", o
     prefs = {}
     if w["base"] == "opener":
         prefs = dict(opener if opener_kind in ("browser-window", "window-open") else parent)
+    ours = set(prefs) - set(features)
     prefs.update((n, v) for n, v in features.items() if n in w["features"])
     _inherit(prefs, w["inherit"], parent)
+    ours |= {i["name"] for i in w["inherit"] if same(parent[i["name"]], i["value"])}
     if w["session"] == "own" and prefs.get("session") is not None:
         prefs["session"] = UNRESOLVED
     for h in w["handlers"]:
         if h["preferences"]:
             prefs.update(overrides.get(h["name"], {}))
+            ours -= set(overrides.get(h["name"], {}))
     if w["session"] == "opener":
         for name in ("partition", "session"):
             prefs.pop(name, None)
             if name in opener:
                 prefs[name] = opener[name]
+    if decided is not None:
+        decided.update((ours & set(prefs)) - {"partition", "preload", "session"})
     return prefs
 
 
@@ -313,11 +320,11 @@ def check_guest_attributes(table, version, recorded, request):
             raise c.ContentError("this <webview> has %s, which its receipt records as absent" % n)
 
 
-def guest(table, version, embedder, attributes, paths, app, page=UNRESOLVED):
+def guest(table, version, embedder, attributes, paths, app, page=UNRESOLVED, decided=None):
     """(preferences, whether it may have unknown keys) for a <webview>'s guest, or None where every path cancels.
     ATTRIBUTES is {attribute: its text}, with webpreferences as {name: value}, and None for one that is absent. APP is
     as for effective. PAGE is the embedder's URL. PATHS has, for each path through the app's will-attach-webview hook, the
-    preferences it assigns, or None where it cancels."""
+    preferences it assigns, or None where it cancels. DECIDED is as for child, where no attribute is a set."""
     if any(isinstance(v, OneOf) for v in attributes.values()):
         # spec: grammar.md "Where a value came from" -- a guest for each combination, and then each preference's values
         each = [guest(table, version, embedder, a, paths, app, page) for a in _each(attributes)]
@@ -355,6 +362,10 @@ def guest(table, version, embedder, attributes, paths, app, page=UNRESOLVED):
             text = dict(text, preload=UNRESOLVED)
         prefs.update((n, v) for n, v in text.items() if n not in ignored)
     _inherit(prefs, w["inherit"], parent)
+    if decided is not None and text is not UNRESOLVED and not any(p is UNRESOLVED for p in paths):
+        ours = {a["preference"] for a in w["attributes"] if attributes.get(a["name"]) is None} - set(text)
+        ours |= {i["name"] for i in w["inherit"] if same(parent[i["name"]], i["value"])}
+        decided.update((ours & set(prefs)) - set().union(*paths) - {"partition", "preload", "session"})
     if any(p is UNRESOLVED for p in paths):
         prefs, unknown = {n: UNRESOLVED for n in known}, True
     else:
@@ -479,9 +490,10 @@ def classify(classes, constraints, preferences, table, version, creation, app):
 
 def payload_path(path, directory, roots, resolve=os.path.realpath):
     """spec: grammar.md "The recorded set" -- the absolute PATH as one relative to DIRECTORY, which holds the payload's
-    ROOTS ("app", "app.asar", "app.asar.unpacked"), or None outside them. RESOLVE follows symbolic links and ".."."""
+    ROOTS ("app", "app.asar", "app.asar.unpacked"), or None outside them. RESOLVE follows symbolic links and "..", and
+    the runtime's gives the names as the disk spells them. Of two roots that are one directory, the first by name wins."""
     real = resolve(path)
-    for r in roots:
+    for r in sorted(roots):
         base = resolve(os.path.join(directory, r)) + "/"
         if real.startswith(base):
             return r + "/" + real[len(base):]
@@ -496,10 +508,12 @@ def _takes_unread(cls, name, app):
     return k is not None and meets(k, UNRESOLVED) is True
 
 
-def check_recorded(classes, constraints, preferences, table, version, creation, app, records, relative):
+def check_recorded(classes, constraints, preferences, table, version, creation, app, records, relative, decided=()):
     """spec: grammar.md "The recorded set" -- what the runtime does at a creation: the id of the class it falls in, or
-    ContentError. CREATION and APP are classify's, as they really are. RECORDS are the receipt's, {"kind", "values"},
-    with a partition's name and a preload's payload-relative path. RELATIVE is payload_path for this app's payload."""
+    ContentError. CREATION is classify's, as it really is, and APP has the receipt's app-wide records. RECORDS are the
+    receipt's, {"kind", "values"}, each value {"provenance", "value"}, with a partition's name and a preload's
+    payload-relative path. RELATIVE is payload_path for this app's payload. DECIDED has the names in CREATION that the
+    table decided, as child and guest give them."""
     outcome, found = classify(classes, constraints, preferences, table, version, creation, app)
     if outcome != "supported":
         raise c.ContentError("this %s is %s: %s" % (creation["kind"], outcome, found))
@@ -508,7 +522,9 @@ def check_recorded(classes, constraints, preferences, table, version, creation, 
     here = {p["name"] for p in row["preferences"]}
     explicit = _explicit(row, {n: v for n, v in creation["preferences"].items() if n in here})
     real = _values(row, explicit, app)
-    compared = {p["name"] for p in preferences["preferences"] if p["class"] != "inert"} - {"session"}
+    # spec: grammar.md "Where a value came from" -- what the table fills in, inherits or forces, over an explicit value too
+    tables = {n for n in real if n not in explicit or n in decided or not same(real[n], explicit[n])}
+    compared = {p["name"]: p["class"] != "inert" for p in preferences["preferences"] if p["name"] != "session"}
     session = real["session"]
     name = real["partition"] if session is None else session.get("partition", UNRESOLVED) if isinstance(
         session, dict) else UNRESOLVED
@@ -523,18 +539,23 @@ def check_recorded(classes, constraints, preferences, table, version, creation, 
 
     def matches(record):
         c.fields(record, ["kind", "values"], "a recorded creation")
-        if set(record["values"]) - compared:
-            raise c.ContentError("a recorded creation has %s" % sorted(set(record["values"]) - compared))
-        if record["kind"] != creation["kind"]:
-            return False
-        for n, v in record["values"].items():
-            if n not in real:
-                continue
-            values = v if isinstance(v, OneOf) else (v,)
-            if not any(same(x, real[n]) for x in values if x is not UNRESOLVED) and not (
-                    any(x is UNRESOLVED for x in values) and _takes_unread(cls, n, app)):
-                return False
-        return True
+        strange = sorted(set(record["values"]) - set(compared))
+        if strange:
+            raise c.ContentError("a recorded creation has %s" % strange)
+        return all([fits(n, r) for n, r in record["values"].items()]) and record["kind"] == creation["kind"]
+
+    def fits(n, r):
+        word, of = c.parse_provenance(c.fields(r, ["provenance", "value"], n)["provenance"])
+        values = r["value"] if isinstance(r["value"], OneOf) else (r["value"],)
+        if word == "enforced" or (word == "default" and of != version) or \
+                any((v is UNRESOLVED) != (word == "unresolved") for v in values):
+            raise c.ContentError("%s is recorded as %r, %s" % (n, r["value"], r["provenance"]))
+        if not compared[n] or n not in real or any(same(v, real[n]) for v in values):
+            return True
+        if word == "unresolved":
+            return _takes_unread(cls, n, app)
+        # a later C may correct what the table decides; a store and a preload are the app's to name, and always compared
+        return word == "default" and n in tables and n not in ("partition", "preload")
 
     if not any([matches(r) for r in records]):
         raise c.ContentError("this %s is not in the receipt's recorded set" % creation["kind"])

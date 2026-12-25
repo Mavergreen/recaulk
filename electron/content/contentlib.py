@@ -395,7 +395,9 @@ def check_family_a(x):
             raise ContentError("%s does not fix %s" % (w, n))
     if x["app"]["remote_package"] != {"kind": "none"}:
         raise ContentError("%s accepts @electron/remote" % w)
-    if x["worlds"] != (["page"] if x["preload"] is None else ["page", "preload"]):
+    # a process has no page, so a class that covers nothing else has no world of one
+    if x["creations"] != ["utility-process"] and x["worlds"] != (
+            ["page"] if x["preload"] is None else ["page", "preload"]):
         raise ContentError("%s's worlds are not the page's and an isolated one for its preload" % w)
     if x["preload"] is not None and x["preload"] != {
             "frames": "all" if p["nodeIntegrationInSubFrames"]["value"] else "main",

@@ -200,6 +200,14 @@ class Document(unittest.TestCase):
         self.assertNotIn("both classes", self.text)
         self.assertIn("gives a preload at the app's version", " ".join(self.text.split()))
 
+    def test_the_recorded_sets_words(self):
+        # spec: Drydock's re-review of eb03d34, the clauses that are text only
+        text = self.section("The recorded set")
+        for x in ("the receipt's app-wide record, and not the state at that moment", "spelled as in the converted payload",
+                  "first by code point"):
+            self.assertIn(x, text)
+        self.assertIn("needs a new `format` and a new `I`", " ".join(self.text.split()))
+
     def test_counts(self):
         inv = c.load("inventory.json")
         for n, text in ((len(inv["entries"]), "whole surface (F3):** %d entries"), (len(inv["releases"]), "**The releases:** %d of"),

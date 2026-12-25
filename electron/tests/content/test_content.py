@@ -6,14 +6,14 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 CONTENT = os.path.join(ROOT, "electron", "content")
-sys.path.insert(0, CONTENT)
+sys.path[:0] = [CONTENT, HERE]
 import contentlib as c  # noqa: E402
+import variant  # noqa: E402
 
 C0 = os.path.join(CONTENT, "I1-C0")
 FILES = ["aliases.json", "classes.json", "constraints.json", "defaults-table.json", "inventory.json",
@@ -45,19 +45,7 @@ class Files(unittest.TestCase):
         c.validate_content(C0)
 
     def variant(self, change):
-        """Validate C = 0 after CHANGE, which gets {file: its JSON}; content.json then has the right digests."""
-        d = {n: c.load(n) for n in FILES + ["content.json"]}
-        change(d)
-        data = {n: c.canonical(x) for n, x in d.items() if n != "content.json"}
-        sha = {n: hashlib.sha256(b).hexdigest() for n, b in data.items()}
-        d["content.json"]["files"] = sha
-        d["content.json"]["defaults_table"]["sha256"] = sha.get("defaults-table.json")
-        data["content.json"] = c.canonical(d["content.json"])
-        with tempfile.TemporaryDirectory() as t:
-            for n, b in data.items():
-                with open(os.path.join(t, n), "wb") as f:
-                    f.write(b)
-            c.validate_content(t)
+        return variant.validated(change)
 
     def test_an_unknown_or_missing_file_refuses(self):
         # spec: grammar.md "The content's files" (Drydock's freeze review of c8ffdab, B1)
@@ -385,6 +373,14 @@ class Classes(unittest.TestCase):
         for n, f in enumerate(bad):
             with self.assertRaises(c.ContentError, msg=n):
                 run(f)
+        # spec: grammar.md "Family A" -- a process has no page, so no world of one
+        def process(x):
+            x.update(creations=["utility-process"], preload=None, worlds=[])
+        def both(x):
+            x.update(creations=["browser-window", "utility-process"], preload=None, worlds=[])
+        run(process)
+        with self.assertRaises(c.ContentError):
+            run(both)
         run(bad[0], "B")
         # a constraint that no preference's value can be compared with crashed the matcher, whatever the family
         with self.assertRaises(c.ContentError):

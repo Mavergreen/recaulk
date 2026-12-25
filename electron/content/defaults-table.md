@@ -39,7 +39,8 @@ A version no row covers has no defaults. Its configurations are refused.
 
 - `types` is the sorted set of the types it takes: `boolean`, `list`, `number`, `object`, `string`. A session is an `object`.
 - `default` is a boolean, an integer or a string of one of its types. It is null for "no value", which no preference that takes a boolean may have.
-- `null` says what an explicit null or `undefined` does (R4): `unset` is as if the app had not set it, `false` is false and is for a boolean only, and `unresolved` is not known. The stand-in has `unresolved` everywhere, because none of this was run.
+- `null` says what an explicit null or `undefined` does (R4): `unset` is as if the app had not set it, `false` is false and is for a boolean only, and `unresolved` is not known. The stand-in has `unresolved` everywhere but for `partition`, because none of this was run.
+  - `partition` is `unset`, by reading. `options.Get("partition", &partition)` fails for any value that is not a string, because gin's converter to `std::string` takes strings alone, and the default session is then used (`electron_api_web_contents.cc` at v9.4.4, v19.1.9, v28.3.3 and v44.12.2, and `gin/converter.cc` at the Chromium version in the `DEPS` of each).
 - `when` is a list of conditional defaults, `{"default", "if", "source"}`, tried in order. The first that holds replaces `default`. No two have the same `if`.
 - An `if` is a set of `{"in", "name"}`, sorted by `name`, and holds when each named preference's value is one of its `in`. So "or" is two items of `when`. `in` is sorted by JSON text (`grammar.md`, "Arrays"), and each value is of the preference's types, or null for "not set". A condition reads the value after its own default, and conditions may not form a cycle.
   - **The `name` may also be a boolean app-wide record (S2)**, and `in` then has booleans. The names cannot collide: each such record's has an underscore, and no preference's does.
@@ -145,6 +146,10 @@ Three things a guest has are left out, because no class can depend on them:
 `sources` maps a document's name to its `url` and `sha256`. Every `source`, and every item of `sources`, is `{"document", "text"}`, where `text` is quoted from that document exactly. A document nothing cites is refused. `sh tests/electron/content-regenerate.sh` fetches each one, checks its digest, finds each quote, and compares each preference's `types` with the documented ones. It needs the network, so no suite runs it.
 
 A quoted sentence of documentation says what Electron documents. Rows for `sandbox`, `nodeIntegrationInSubFrames` and every condition quote the source instead.
+
+## Changes
+
+`format` is 1. **A change to this format, or to what a field means, needs a new `format` and a new `I`.** A corrected value, a new row and a new source need neither, only a new `C`. An app that was converted before is still accepted, as long as an enforced class takes what the table now decides (`grammar.md`, "The recorded set").
 
 ## Left to Drydock
 
