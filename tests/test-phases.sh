@@ -80,6 +80,15 @@ out="$(cd "$F" && env RECAULK_BUILD="$BT" RECAULK_INSTALLED=/nonexistent sh test
 rm "$F/tests/early.sh"
 rm -rf "$BT/test-bin"
 
+# spec: tests/guest/run-runtime-tests.sh -- a passing test that left out a case says which and why in the guest's log
+cat > "$F/tests/partly.sh" <<'EOF'
+#!/bin/sh
+echo "SKIP: a_case: no such tool"
+EOF
+out="$(cd "$F" && env RECAULK_BUILD="$BT" sh tests/guest/run-runtime-tests.sh tests/partly.sh 2>&1)" || bad "partly_skipped: runner failed: $out"
+case "$out" in *"SKIP: a_case: no such tool"*"ok tests/partly.sh"*) ;; *) bad "partly_skipped_says_why: $out" ;; esac
+rm "$F/tests/partly.sh"
+
 # spec: README.md "Tests" -- on the guest a skip is a failure, and the runner names the test
 cat > "$F/tests/skips.sh" <<'EOF'
 #!/bin/sh

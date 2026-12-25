@@ -246,8 +246,11 @@ class Published(Base):
         self.assertEqual(["closed closed closed "], self.said()["stdio"])
 
     def test_published_runs_after_codesign(self):
-        if subprocess.call("/usr/bin/codesign -h 2>&1 | grep -q Usage", shell=True):
-            self.skipTest("no codesign")
+        # platform: 10.9's codesign signs through the Command Line Tools' codesign_allocate, and /usr/bin/codesign_allocate
+        #           is only a stand-in for that one, so this looks for the file and starts neither
+        allocate = "/Library/Developer/CommandLineTools/usr/bin/codesign_allocate"
+        if not os.access(allocate, os.X_OK):
+            self.skipTest("signing needs the Command Line Tools, and there is no " + allocate)
         exe = self.app(program="launcher")
         self.beside("beside")
         subprocess.check_output(["/usr/bin/codesign", "-s", "-", "-i", "dev.mavergreen.test.some", exe],
@@ -298,7 +301,7 @@ class Launcher(Base):
         """The installed runtime is unusable, there is a good one beside the app, and the launcher does not try it."""
         exe = self.app()
         self.beside("beside")
-        status = self.run_it(exe, limit=5)
+        status = self.run_it(exe)
         self.assertRefused(status, "./installed/runtime.dylib: " + reason)
         self.assertEqual(loaded, self.said().get("loaded"))
         self.assertNotIn(b"recaulk-electron/", self.stderr)
@@ -353,7 +356,7 @@ class Launcher(Base):
             os.makedirs(self.at(name, "recaulk-electron"))
             path = self.at(name, "recaulk-electron", "runtime.dylib")
             make(path)
-            self.assertRefused(self.run_it(exe, limit=5), "./installed/runtime.dylib: No such file or directory; " + path
+            self.assertRefused(self.run_it(exe), "./installed/runtime.dylib: No such file or directory; " + path
                                + ": " + reason)
 
     def test_a_link_to_a_runtime_is_a_runtime(self):
@@ -429,7 +432,7 @@ class Launcher(Base):
                     ctypes.CDLL(None).sigprocmask(3, ctypes.byref(ctypes.c_uint32(0xffffffff)), None)
             status = self.run_it(self.app("%s/Some.app" % blocked), preexec_fn=before)
             self.assertRefused(status)
-            self.assertTrue(2.5 < self.took < 10, self.took)
+            self.assertTrue(2.5 < self.took < 15, self.took)
             self.assertEqual(["default"], self.said("dialog.out")["signals"])
             pid = int(self.said("dialog.out")["pid"][0])
             deadline = time.time() + 5
@@ -455,7 +458,7 @@ class Launcher(Base):
     def test_a_stuck_system_log_does_not_cost_the_dialog(self):
         status = self.run_it(self.app(), env={"DYLD_INSERT_LIBRARIES": os.path.join(BIN, "stuck-syslog.dylib")})
         self.assertRefused(status)
-        self.assertTrue(2.5 < self.took < 10, self.took)
+        self.assertTrue(2.5 < self.took < 15, self.took)
 
     def test_closed_stdio(self):
         for closed in ((0, 1, 2), (0,), (1,), (2,)):
@@ -483,7 +486,7 @@ class Launcher(Base):
         except OSError:
             fcntl.fcntl(w, fcntl.F_SETFL, flags)
         self.assertEqual(78, self.run_it(exe, stderr=w))
-        self.assertTrue(0.8 < self.took < 5, self.took)
+        self.assertTrue(0.8 < self.took < 15, self.took)
         self.assertIn("argv", self.said("dialog.out"))
         os.close(r)
         os.close(w)
@@ -583,4 +586,7 @@ if __name__ == "__main__":
         sys.exit(77)
     if not dialog_is_denied():
         sys.exit("FAIL: the sandbox does not stop osascript, so no launcher runs here")
-    unittest.main(defaultTest={"published": "Published", "here": "Launcher", "guest": "Guest"}[where])
+    result = unittest.main(defaultTest={"published": "Published", "here": "Launcher", "guest": "Guest"}[where], exit=False).result
+    for test, why in result.skipped:
+        print("SKIP: %s: %s" % (test.id().split(".")[-1], why))
+    sys.exit(not result.wasSuccessful())

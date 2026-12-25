@@ -75,7 +75,8 @@ In this order:
 
 The published bytes are unsigned. Converting an app signs its copy ad hoc with the app's bundle identifier, so the
 header keeps 1024 bytes free for `LC_CODE_SIGNATURE`. A test signs a copy with 10.9's `codesign`, verifies it and runs
-it.
+it. That takes the Command Line Tools, which the guest lacks, so only a 10.9 developer's machine covers signing; the
+guest skips it, saying so.
 
 ## Building
 

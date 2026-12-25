@@ -6,6 +6,7 @@
 #       each under a bound (RECAULK_GUEST_TEST_BOUND, default 300 s) that kills it and all it started,
 #       and all within a budget (RECAULK_GUEST_BUDGET, default 2700 s) past which the rest are named as
 #       not run; a hang, a failure, a skip (77) and a test not run fail by name, and the script exits 1.
+#       A test's own output is passed on, so a passing one that left out a case says so with a "SKIP: CASE: REASON" line.
 #       --before-install runs instead the ones line 2 also marks (RECAULK_BEFORE_INSTALL), which need a system without
 #       the pkg; without it they are left out, and tests/workflow.sh holds that the job runs both.
 set -eu
