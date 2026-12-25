@@ -49,8 +49,11 @@
     listeners[channel] = handlers.filter(function (entry) { return entry.fn !== fn; });
   }
 
-  // Every IPC value this page sends or receives is encoded or decoded here, and
-  // nowhere else.
+  // This page's IPC values are encoded and decoded here; codec.js is the main
+  // process's half. Three places still do their own: the wrapper that
+  // executeJavaScript runs here (electron/browser-window.js) stringifies its
+  // result, BroadcastChannel's localStorage copy below is stringified and parsed,
+  // and utilityProcess.postMessage in the main process passes its message as is.
   var codec = (function () {
     // Electron's structured clone carries Errors across; JSON alone flattens them
     // to {}, which turns a real failure into an empty object at the far end.
@@ -86,6 +89,9 @@
     }
 
     return {
+      // stage 2: structured clone (QUEUE "IPC values must follow structured clone")
+      // Encode and decode are not paired: __electronSettleEval and the audio state
+      // message skip encodeArgs, yet the main process applies decodeArgs to them.
       encodeArgs: function (args) {
         return args.map(function (value) { return encodeValue(value, 0); });
       },
@@ -93,6 +99,8 @@
       // stage 2: structured clone (QUEUE "IPC values must follow structured clone")
       decodeArgs: function (wireArgs) { return wireArgs; },
       // stage 2: structured clone (QUEUE "IPC values must follow structured clone")
+      // An invoke's result arrives through both encodeResult and encodeArgs in the
+      // main process, and only decodeResult is applied to it here.
       decodeResult: function (value) { return value; },
       encodeEnvelope: function (envelope) { return JSON.stringify(envelope); },
       // The host wraps the reply so that a bare value still travels as JSON.

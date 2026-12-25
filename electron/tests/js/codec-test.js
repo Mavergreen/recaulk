@@ -1,7 +1,7 @@
 'use strict';
 // spec: electron/runtime/js/codec.js and renderer.js "codec" -- moving IPC's encoding into one codec per side changes
 //       nothing: every value, on every path, produces the same bytes and arrives the same as with electron/upstream's
-//       JavaScript, where today's result is wrong too. And nothing outside the two codecs encodes or decodes.
+//       JavaScript, where today's result is wrong too. And on every path what arrives is what the codecs returned.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -292,7 +292,161 @@ async function test_the_harness_delivers() {
   has('executeJavaScript promise / Set', 'main resolved Object{}');
 }
 
-// spec: electron/runtime/js/codec.js -- outside the codecs no IPC value is encoded, decoded or passed on as received
+// Most codec functions return their input, so bytes and results cannot show that a path goes through them. In a
+// copy of the runtime each one instead marks what it returns: "#side.function" on every string, however deep.
+// "name" keys route a broadcast and stay; "audible" is a boolean, so it is negated. ES5, for the page.
+const TAG = `
+function __tag(value, label) {
+  if (typeof value === 'string') return value + '#' + label;
+  if (Array.isArray(value)) return value.map(function (v) { return __tag(v, label); });
+  if (!value || typeof value !== 'object') return value;
+  var out = {};
+  for (var key in value) {
+    out[key] = key === 'name' ? value[key] : key === 'audible' ? !value[key] : __tag(value[key], label);
+  }
+  return out;
+}
+`;
+
+function taggedCopy() {
+  const tree = path.join(home, 'tagged');
+  fs.cpSync(TREES.runtime, tree, { recursive: true });
+  fs.appendFileSync(path.join(tree, 'codec.js'), `${TAG}
+for (const fn of Object.keys(module.exports)) {
+  const real = module.exports[fn];
+  module.exports[fn] = function () { return __tag(real.apply(this, arguments), 'main.' + fn); };
+}
+`);
+  const renderer = path.join(tree, 'renderer.js');
+  const source = fs.readFileSync(renderer, 'utf8');
+  const marked = source.replace(/\n  var codec = \(function \(\) \{\n[\s\S]*?\n  \}\)\(\);\n/, (block) => `${block}${TAG}
+  window.__codecNames = Object.keys(codec);
+  window.__codecNames.forEach(function (fn) {
+    var real = codec[fn];
+    codec[fn] = function () {
+      var out = real.apply(this, arguments);
+      if (fn !== 'encodeEnvelope') return __tag(out, 'page.' + fn);
+      var envelope = JSON.parse(out);          // a suffix would not be JSON, so the envelope gains a field
+      envelope.via = 'page.encodeEnvelope';
+      return JSON.stringify(envelope);
+    };
+  });
+`);
+  assert.notStrictEqual(marked, source, 'renderer.js has no codec to mark');
+  fs.writeFileSync(renderer, marked);
+  return tree;
+}
+
+const PE = '#page.encodeArgs', PD = '#page.decodeArgs', PR = '#page.decodeResult', PS = '#page.decodeSyncReply';
+const ME = '#main.encodeArgs', MD = '#main.decodeArgs', MR = '#main.encodeResult', MV = '#main.decodeEvalResult';
+const MC = '#main.clonePortMessage';
+
+// Each path, what it does with plain strings, and exactly what must arrive.
+const TAGGED = [
+  ['send', ['v' + PE + MD], (app, a, arrive) => {
+    app.electron.ipcMain.on('c', (event, v) => arrive(v));
+    a.ipc.send('c', 'v');
+  }],
+  ['postMessage', ['v' + PE + MD], (app, a, arrive) => {
+    app.electron.ipcMain.on('c', (event, v) => arrive(v));
+    a.ipc.postMessage('c', 'v');
+  }],
+  ['sendSync', ['v' + PE + MD, 'r' + MR + PS], (app, a, arrive) => {
+    app.electron.ipcMain.on('c', (event, v) => { arrive(v); event.returnValue = 'r'; });
+    arrive(a.ipc.sendSync('c', 'v'));
+  }],
+  ['invoke resolved', ['v' + PE + MD, 'r' + MR + ME + PR], (app, a, arrive) => {
+    app.electron.ipcMain.handle('c', async (event, v) => { arrive(v); return 'r'; });
+    a.ipc.invoke('c', 'v').then(arrive);
+  }],
+  ['invoke rejected', ['v' + PE + MD, 'r' + MR + ME + PR], (app, a, arrive) => {
+    app.electron.ipcMain.handle('c', async (event, v) => { arrive(v); throw new Error('r'); });
+    a.ipc.invoke('c', 'v').catch((err) => arrive(err.message));
+  }],
+  ['invoke without a handler', ["no handler registered for 'c'" + MR + ME + PR], (app, a, arrive) => {
+    a.ipc.invoke('c').catch((err) => arrive(err.message));
+  }],
+  ['webContents.send', ['v' + ME + PD], (app, a, arrive) => {
+    a.ipc.on('c', (event, v) => arrive(v));
+    a.window.webContents.send('c', 'v');
+  }],
+  ['event.reply', ['v' + ME + PD], (app, a, arrive) => {
+    a.ipc.on('r', (event, v) => arrive(v));
+    app.electron.ipcMain.on('c', (event) => event.reply('r', 'v'));
+    a.ipc.send('c');
+  }],
+  ['MessagePort', ['v' + MC], (app, a, arrive) => {
+    const { port1, port2 } = new app.electron.MessageChannelMain();
+    port2.on('message', (event) => arrive(event.data));
+    port1.postMessage('v');
+  }],
+  ['BroadcastChannel', ['v' + PE + MD + ME + PD], (app, a, arrive) => {
+    const b = app.open();
+    b.page.window.arrive = arrive;
+    b.page.run('new BroadcastChannel("n").onmessage = function (event) { arrive(event.data); }');
+    a.page.run('new BroadcastChannel("n").postMessage("v")');
+  }],
+  ['executeJavaScript', ['v' + MV], (app, a, arrive) => {
+    a.window.webContents.executeJavaScript('"v"').then(arrive);
+  }],
+  ['executeJavaScript throwing', ['v' + MV], (app, a, arrive) => {
+    a.window.webContents.executeJavaScript('throw new Error("v")').catch((err) => arrive(err.message));
+  }],
+  ['executeJavaScript promise', ['v' + MD], (app, a, arrive) => {
+    a.window.webContents.executeJavaScript('Promise.resolve("v")').then(arrive);
+  }],
+  ['executeJavaScript rejected', ['v' + MD], (app, a, arrive) => {
+    a.window.webContents.executeJavaScript('Promise.reject("v")').catch((err) => arrive(err.message));
+  }],
+  ['heartbeat', [true], async (app, a, arrive) => {
+    a.page.intervals.forEach((beat) => beat());
+    arrive(a.window.rendererInitialized);
+  }],
+  // The window starts audible, so only the mark's negation of "audible: true" makes a change to report.
+  ['audio state', [false], (app, a, arrive) => {
+    a.window.audible = true;
+    a.window.webContents.on('audio-state-changed', (event) => arrive(event.audible));
+    const media = new a.page.window.HTMLMediaElement();
+    Object.assign(media, { paused: false, ended: false, muted: false, volume: 1 });
+    a.page.listeners.play({ target: media });
+  }],
+];
+
+async function test_every_codec_result_arrives() {
+  const tree = taggedCopy();
+  const wrong = [];
+  const marks = [];                 // every mark seen anywhere it was expected to land
+  let names = [];
+  const saved = { warn: console.warn, error: console.error };
+  console.warn = console.error = () => {};
+  try {
+    for (const [pathName, expected, drive] of TAGGED) {
+      const app = makeApp(tree);
+      const a = app.open();
+      const arrived = [];
+      try { await drive(app, a, (v) => arrived.push(v)); } catch (err) { arrived.push(thrown(err)); }
+      await settle();
+      try { assert.deepStrictEqual(arrived, expected); }
+      catch (err) { wrong.push(`${pathName}: arrived ${JSON.stringify(arrived)}, want ${JSON.stringify(expected)}`); }
+      const sent = app.wire.filter((line) => line.startsWith('page '));
+      for (const line of sent) {
+        if (!line.includes('"via":"page.encodeEnvelope"')) wrong.push(`${pathName}: sent without the codec: ${line}`);
+      }
+      marks.push(...arrived.map(String), ...sent);
+      names = Object.keys(require(path.join(tree, 'codec.js'))).map((fn) => `main.${fn}`)
+        .concat(Array.from(a.page.window.__codecNames, (fn) => `page.${fn}`));
+    }
+  } finally {
+    Object.assign(console, saved);
+  }
+  // A function whose mark lands nowhere is unused, or is on a path this test lacks.
+  for (const name of names) {
+    if (!marks.some((mark) => mark.includes(name))) wrong.push(`${name} marked nothing that arrived`);
+  }
+  assert.strictEqual(wrong.length, 0, `\n  ${wrong.join('\n  ')}`);
+}
+
+// The text rules beside it: outside the codecs no IPC value is encoded, decoded or passed on as received.
 async function test_codec_is_the_only_encoder() {
   const read = (name) => fs.readFileSync(path.join(TREES.runtime, name), 'utf8')
     .split('\n').filter((line) => !/^\s*\/\//.test(line)).join('\n');
@@ -329,7 +483,7 @@ async function test_codec_is_the_only_encoder() {
 (async () => {
   let failed = 0;
   for (const test of [test_same_bytes_and_results_as_upstream, test_the_harness_delivers,
-    test_codec_is_the_only_encoder]) {
+    test_every_codec_result_arrives, test_codec_is_the_only_encoder]) {
     try { await test(); console.log(`ok ${test.name}`); }
     catch (err) { failed++; console.log(`FAIL ${test.name}: ${err.message}`); }
   }
