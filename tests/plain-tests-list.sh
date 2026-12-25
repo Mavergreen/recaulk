@@ -38,8 +38,8 @@ while read -r t; do
   [ -f "$t" ] || bad "an excluded group names $t, which does not exist"
 done < "$D/excluded"
 
-# spec: README.md "Building from a clone" -- the kext tests load kernel extensions; make test never runs them
-for t in tests/kfix-runtime-test.sh tests/kext-runtime-test.sh; do
+# spec: README.md "Building from a clone" -- the kext runtime test loads kernel extensions; make test never runs it
+for t in tests/kext-runtime-test.sh; do
   ! grep -qxF "$t" "$D/listed" || bad "$L lists $t, which loads a kext"
 done
 

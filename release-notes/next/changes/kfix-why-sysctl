@@ -1,1 +1,0 @@
-RecaulkKernelFixes now says what it did with each kernel fix, and why, when you run sysctl debug.recaulk_kfix_why.

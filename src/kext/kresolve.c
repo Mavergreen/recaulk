@@ -1,7 +1,7 @@
 /* spec: README.md "The kernel back-fill kext" -- the running kernel's file read for symbols: opened as a vnode (the
    kernel's credentials, from a kernel thread), its symbols' slide agreed by the live addresses the caller passes,
    their __TEXT checked, and the running kernel's own UUID matched against the file's. RecaulkKPI's vnode_notify
-   and RecaulkKernelFixes share it. It may block on I/O, so it runs in thread context only. */
+   and Ringbuoy share it. It may block on I/O, so it runs in thread context only. */
 #include <mach/mach_types.h>
 #include <sys/types.h>
 #include <sys/errno.h>
