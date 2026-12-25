@@ -30,7 +30,8 @@ code() {
 # rule DIR WHAT REGEX FILE...: prints each line of DIR that names WHAT, outside the FILE patterns
 rule() {
   dir="$1"; what="$2"; regex="$3"; shift 3
-  for f in "$dir"/*.[hm]; do
+  for f in "$dir"/*.[hm] "$dir"/*.mm; do
+    [ -f "$f" ] || continue   # there may be no .mm
     name="${f##*/}"; allowed=no
     for p in "$@"; do case "$name" in $p) allowed=yes ;; esac; done
     [ "$allowed" = no ] || continue
@@ -40,11 +41,13 @@ rule() {
 
 scan() {
   rule "$1" 'the fd 3 channel' 'EHChannel' 'EHChannel.*' 'EHChildMainProcess.*'
+  # The rest of the host knows its main process only as an id<EHMainProcess>; main.m makes it.
+  rule "$1" 'the child' 'EHChildMainProcess' 'EHChildMainProcess.*' 'main.m'
   # Until Task 6 moves the bridge out of it, EHWindow.m reads the wire form too. EHIPCPayload.m implements it.
   rule "$1" 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*' 'EHWindow.m'
   # Until Task 8 moves the engine out of them, EHApp.m and EHWindow.* name WebKit1 too.
   rule "$1" 'WebKit1' \
-    'WebView|WebFrame|WebScriptObject|WebPreferences|WebDataSource|WebBackForwardList|WebHistoryItem|WebKitLegacy[.]h' \
+    'WebView|WebFrame|WebScriptObject|WebPreferences|WebDataSource|WebBackForwardList|WebHistoryItem|WebKitLegacy[.]h|WebKit/' \
     'WebKitLegacy.h' 'EHWebKit1*' 'EHProtocol.m' 'EHWebKitVersion.m' 'EHApp.m' 'EHWindow.*'
 }
 
@@ -53,17 +56,20 @@ found="$(scan "$H")"
 
 # spec: the rules above -- each sees a planted use, and none sees a comment
 mkdir "$D/host"
-cp "$H"/*.[hm] "$D/host/"
-planted() {   # planted FILE WHAT TEXT: TEXT, added to FILE, is found as WHAT
-  cp "$H/$1" "$D/host/$1"
+cp "$H"/*.* "$D/host/"
+planted() {   # planted FILE WHAT TEXT: TEXT, added to FILE (or alone in it, if the host has none), is found as WHAT
   printf '%s\n' "$3" >> "$D/host/$1"
   scan "$D/host" | grep -qF "$1 may not name $2" || bad "a use planted in $1 is not found: $3"
-  cp "$H/$1" "$D/host/$1"
+  rm "$D/host/$1"
+  [ ! -f "$H/$1" ] || cp "$H/$1" "$D/host/$1"
 }
 planted main.m 'the fd 3 channel' 'static EHChannel *planted;'
 planted EHWindow.m 'the fd 3 channel' '/* a comment */ @class EHChannel;'
+planted Planted.mm 'the fd 3 channel' '@class EHChannel;'
+planted EHApp.m 'the child' '#import "EHChildMainProcess.h"'
 planted EHApp.m 'the wire form' '#import "EHIPCPayload+Wire.h"'
 planted main.m 'WebKit1' '#import "WebKitLegacy.h"'
+planted main.m 'WebKit1' '#import <WebKit/WebKit.h>'
 planted main.m 'WebKit1' 'static NSString *const url = @"http://x"; static WebView *planted;'
 planted EHProtocol.h 'WebKit1' '@class WebFrame;'
 scan "$D/host" > "$D/before"
