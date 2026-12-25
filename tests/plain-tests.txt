@@ -98,6 +98,7 @@ tests/pselect-signal-test.sh
 tests/pthread-main-stacksize-test.sh
 tests/recaulk-config-tree-test.sh
 tests/recaulk-config.sh
+tests/renamex-np-test.sh
 tests/security-signatures.sh
 tests/security-trust.sh
 tests/security-weak-imports.sh
@@ -117,6 +118,7 @@ tests/spawn-chdir-pairs.sh
 tests/ssl-session-tickets-test.sh
 tests/state-inventory.sh
 tests/strtonum-contract-test.sh
+tests/sysdir-test.sh
 tests/system-linker.sh
 tests/task-vm-info-test.sh
 tests/udp-wait-test.sh

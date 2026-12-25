@@ -1,0 +1,1 @@
+Programs can rename a file only when the new name is free, with renamex_np and renameatx_np, on Mavericks.
