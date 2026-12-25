@@ -1,1 +1,1 @@
-Recaulk now builds MacPorts legacy-support 1.6.0, which adds mkfifoat and mknodat and lets readpassphrase read from standard input when a program asks it to.
+Recaulk now builds MacPorts legacy-support 1.6.0, adding mkfifoat and mknodat; passphrase prompts now pass through Recaulk's bundled replacement, which can read standard input and otherwise defers to the system's.
