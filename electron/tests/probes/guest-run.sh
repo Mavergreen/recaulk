@@ -53,8 +53,6 @@ restore() {
 trap restore EXIT
 trap 'exit 0' HUP INT TERM
 
-# spec: .superpowers/plans/2026-12-24-electron-stage0.md "Global Constraints" -- the frameworks only, as
-#       Drydock's runner-check/prepare.sh (bcf7d20): choices 2 to 4 are deselected
 probes=
 baseline=
 for mode in "$@"; do
@@ -65,6 +63,8 @@ suites() { GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" sh "$HERE/
 
 restart=0
 mkdir "$D/dmg"
+# spec: .superpowers/plans/2026-12-24-electron-stage0.md "Global Constraints" -- the frameworks only, as
+#       Drydock's runner-check/prepare.sh (bcf7d20): choices 2 to 4 are deselected
 if hdiutil attach -nobrowse -quiet -readonly -mountpoint "$D/dmg" "$INPUTS/Aqua.WebKit.dmg"; then
   mounted="$D/dmg"
   {
@@ -90,7 +90,12 @@ fi
 old_keychain="$("$AQUA" security default-keychain | sed -n 's/^ *"\(.*\)" *$/\1/p')"
 kc="$D/electron-probes.keychain"
 pw="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-if "$AQUA" security create-keychain -p "$pw" "$kc"; then
+# spec: electron/tests/probes/test_guest_run.py -- with no default to put back, the default would be left naming a
+#       deleted keychain, so the run makes none and the lane says so
+if [ -z "$old_keychain" ]; then
+  say "security named no default keychain to restore, so the probes get no keychain of their own"
+  kc=
+elif "$AQUA" security create-keychain -p "$pw" "$kc"; then
   keychain="$kc"
   "$AQUA" security set-keychain-settings "$kc" && "$AQUA" security unlock-keychain -p "$pw" "$kc" &&
     "$AQUA" security default-keychain -s "$kc" || { say "could not make $kc the default"; kc=; }
@@ -135,7 +140,8 @@ def lines(name):
 
 
 def pf(when):
-    return {"enabled": any(line.startswith("Status: Enabled") for line in lines(when + ".si")),
+    status = lines(when + ".si")
+    return {"enabled": any(line.startswith("Status: Enabled") for line in status), "status": status,
             "rules": lines(when + ".rules")}
 
 
@@ -152,4 +158,24 @@ if [ -n "$baseline" ]; then
   suites run "$D/baseline-prepared"
   snapshot pf_suites
   cat "$D/pf_suites.si" "$D/pf_suites.rules" | sed 's/^/electron guest-run: after the suites: /'
+  # spec: electron/tests/probes/verify.py judge_pf -- the filter after the suites, judged as the lane's two are
+  "$PYTHON" - "$D" <<'PY' || say "could not write the lane-suites line"
+import json
+import os
+import sys
+
+
+def lines(name):
+    try:
+        with open(os.path.join(sys.argv[1], name)) as dump:
+            return dump.read().splitlines()
+    except IOError:
+        return []
+
+
+status = lines("pf_suites.si")
+pf = {"enabled": any(line.startswith("Status: Enabled") for line in status), "status": status,
+      "rules": lines("pf_suites.rules")}
+sys.stdout.write("ELECTRON-PROBE %s\n" % json.dumps({"mode": "lane-suites", "pf_after_suites": pf}, sort_keys=True))
+PY
 fi

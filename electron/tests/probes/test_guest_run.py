@@ -17,11 +17,15 @@ STUBS = {
     "sudo": '[ "$1" != -n ] || shift\nexec "$@"',
     "hdiutil": "exit ${HDIUTIL_STATUS:-0}",
     "installer": 'echo "installer: The install was successful."; echo "installer: The install requires restarting now."',
-    "security": '[ "$*" != default-keychain ] || echo \'    "/Users/vagrant/Library/Keychains/login.keychain"\'',
+    "security": '''case "$*" in
+  default-keychain) [ -n "${NO_DEFAULT_KEYCHAIN:-}" ] || echo '    "/Users/vagrant/Library/Keychains/login.keychain"' ;;
+  create-keychain*) exit ${CREATE_KEYCHAIN_STATUS:-0} ;;
+esac''',
     "pfctl": '''case "$*" in
   -si) echo "Status: $(cat "$STATE" 2>/dev/null || echo Disabled) for 0 days" ;;
   "-vvs rules") echo "@0 block drop all"; echo "  [ Evaluations: 1 ]" ;;
-  -E*) echo Enabled > "$STATE"; echo "Token : 4242" >&2 ;;
+  -E*) [ -z "${PFCTL_E_STATUS:-}" ] || { echo "pfctl: enable failed" >&2; exit "$PFCTL_E_STATUS"; }
+       echo Enabled > "$STATE"; echo "Token : 4242" >&2 ;;
   -d|"-X 4242") echo Disabled > "$STATE" ;;
 esac''',
     "guest-macosx-aqua": 'exec "$@"',
@@ -29,6 +33,8 @@ esac''',
 
 RUN_PROBES = """#!/bin/sh
 echo "run-probes $* restart=${ELECTRON_RESTART_PRINTED:-}" >> "$LOG"
+# the job's step cancelled while the probes run: guest-run.sh is this script's parent
+[ -z "${TERM_GUEST_RUN:-}" ] || kill -TERM $PPID
 echo 'ELECTRON-PROBE {"mode": "server", "alive": true, "hits": []}'
 exit ${PROBES_STATUS:-0}
 """
@@ -127,11 +133,55 @@ class GuestRunTest(unittest.TestCase):
         self.assertLess(run, self.index(log, "pfctl -f /etc/pf.conf"))
         self.assertLess(run, self.index(log, "pfctl -X 4242"))
         lane, = lanes
-        self.assertEqual(lane["pf_before"], {"enabled": True, "rules": ["@0 block drop all",
-                                                                       "  [ Evaluations: 1 ]"]})
+        self.assertEqual(lane["pf_before"], {"enabled": True, "status": ["Status: Enabled for 0 days"],
+                                             "rules": ["@0 block drop all", "  [ Evaluations: 1 ]"]})
         self.assertEqual(lane["pf_after"], lane["pf_before"])
         self.assertEqual(lane["mip"], {"installed": True, "disabled": False, "plugins": ["DarkMode.bundle"]})
         self.assertTrue(lane["keychain"].endswith(".keychain"), lane)
+        # the filter the suites ran under is a line verify.py judges, after theirs
+        suites_lines = [json.loads(l[len("ELECTRON-PROBE "):]) for l in lines if l.startswith("ELECTRON-PROBE ")
+                        and '"lane-suites"' in l]
+        self.assertEqual(suites_lines, [{"mode": "lane-suites", "pf_after_suites": lane["pf_before"]}])
+        self.assertLess(lines.index("guest-baseline ran: run"),
+                        [i for i, l in enumerate(lines) if '"lane-suites"' in l][0])
+        self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
+
+    def test_with_no_default_keychain_it_makes_none(self):
+        # spec: guest-run.sh -- a default it cannot put back would be left naming a deleted keychain
+        out, log, lanes = self.run_guest("inputs", "session", NO_DEFAULT_KEYCHAIN="1")
+        self.assertFalse([l for l in log if l.startswith("security ") and l != "security default-keychain"], log)
+        self.assertIn("electron guest-run: security named no default keychain to restore, so the probes get no "
+                      "keychain of their own", out.splitlines())
+        self.index(log, "run-probes session")
+        self.assertEqual(lanes[0]["keychain"], None)
+
+    def test_a_keychain_it_could_not_create_is_neither_swapped_in_nor_deleted(self):
+        out, log, lanes = self.run_guest("inputs", "session", CREATE_KEYCHAIN_STATUS="1")
+        self.index(log, "security create-keychain ")
+        self.assertFalse([l for l in log if l.startswith("security default-keychain -s")
+                          or l.startswith("security delete-keychain")], log)
+        self.assertEqual(lanes[0]["keychain"], None)
+        self.index(log, "pfctl -f /etc/pf.conf")
+
+    def test_a_filter_that_would_not_enable_is_recorded_and_still_put_back(self):
+        out, log, lanes = self.run_guest("inputs", "session", PFCTL_E_STATUS="1")
+        self.index(log, "run-probes session")
+        self.assertIn("electron guest-run: could not enable PF", out.splitlines())
+        self.assertFalse(lanes[0]["pf_before"]["enabled"], lanes)
+        self.assertEqual(lanes[0]["pf_before"]["status"], ["Status: Disabled for 0 days"])
+        self.index(log, "pfctl -f /etc/pf.conf")
+        self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain")
+
+    def test_a_cancelled_run_still_puts_everything_back(self):
+        out, log, lanes = self.run_guest("inputs", TERM_GUEST_RUN="1")
+        run = self.index(log, "run-probes ")
+        self.assertLess(run, self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain"))
+        self.assertLess(run, self.index(log, "security delete-keychain "))
+        self.assertLess(run, self.index(log, "pfctl -f /etc/pf.conf"))
+        self.assertLess(run, self.index(log, "pfctl -X 4242"))
+        self.index(log, "hdiutil detach ")
+        self.assertFalse([l for l in log if l.startswith("guest-baseline run")], log)
+        self.assertEqual(lanes, [])
         self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
 
     def test_failures_still_restore_and_never_fail_the_job(self):

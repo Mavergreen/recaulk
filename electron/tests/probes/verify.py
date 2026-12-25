@@ -5,8 +5,9 @@
 #       a mode or check that did not report, or a negative whose positive control did not hold, never passes
 """usage: verify.py LOG [--rules RULES | --unfinished]
 
-LOG is a job log holding one run: the guest's lane line, one line per mode, the server's line and one baseline line
-for each run of the upstream suites. RULES is a Python file whose RULES replaces the table here.
+LOG is a job log holding one run: the guest's lane line, one line per mode, the server's line, one baseline line
+for each run of the upstream suites and the lane-suites line after them. A log without the baseline's five lines
+and the lane-suites line is never PASS: stage 0 passes only with the upstream suites measured in the same run. RULES is a Python file whose RULES replaces the table here.
 Prints one verdict per mode (baseline's with the checks it classifies, one indented line each) and then
 "stage0: PASS|FAIL|INCOMPLETE"; exit 0 only on PASS.
 --unfinished judges no check: it prints "MODE: REASON" for each mode that did not finish, and exits 1 if any did
@@ -28,10 +29,17 @@ AQUA_WEBKIT = "9625.2.8.11.9.1"
 # image would differ here, under a new plist.
 AQUA_WEBKIT_MAPPED = "625.2.8"
 WEBCONTENT = "/com.apple.WebKit.WebContent.xpc/"
+# where every run's renderer was: run 51660081497's session line, and the same in runs 2 to 4
+WEBKIT_FRAMEWORK = "/System/Library/Frameworks/WebKit.framework/"
+
+
+def webcontent(path):
+    """The WebContent executable of the system's WebKit, and no other copy of one."""
+    return isinstance(path, str) and path.startswith(WEBKIT_FRAMEWORK) and WEBCONTENT in path
 
 
 def pinned_webkit(value):
-    return (value["path"].startswith("/System/Library/Frameworks/WebKit.framework/")
+    return (value["path"].startswith(WEBKIT_FRAMEWORK)
             and value["mapped_current_version"] == AQUA_WEBKIT_MAPPED and value["version"] == AQUA_WEBKIT)
 
 
@@ -94,6 +102,10 @@ def inventory(predicate):
     def held(value):
         return predicate(value)
     held.inventory = True
+    # what the predicate rests on still holds the check incomplete
+    for kept in ("premise", "unexplained"):
+        if hasattr(predicate, kept):
+            setattr(held, kept, getattr(predicate, kept))
     return held
 
 
@@ -217,7 +229,7 @@ def profile(value):
     """What WebContent's bundle says about its sandbox, and which keychain file file_read_home_denied asked
     about; recorded, not judged."""
     return (sorted(value) == ["entitlements", "info_plist", "keychain", "renderer", "sb_files"]
-            and WEBCONTENT in value["renderer"] and isinstance(value["sb_files"], list)
+            and webcontent(value["renderer"]) and isinstance(value["sb_files"], list)
             and sorted(value["keychain"]) == ["path", "source"]
             and value["keychain"]["source"] in ("login", "found", "created"))
 
@@ -266,7 +278,7 @@ RULES = collections.OrderedDict([
         ("webkit_version", pinned_webkit, False),
         ("wkwebview_class", true, False),
         ("page_loaded", true, False),
-        ("renderer", lambda value: WEBCONTENT in (value or ""), False),
+        ("renderer", webcontent, False),
         ("restart_needed", lambda value: value is False, False),
     ]),
     # spec: probe.m "bridge-world" -- what each value holds; every negative carries its positive control
@@ -325,8 +337,11 @@ RULES = collections.OrderedDict([
         # control: the same named store reads all three in a second view, and again after a relaunch
         ("persistent_named_isolated",
          inventory(fields(cookie="absent", local_storage="absent", indexed_db="absent")), True),
-        # control: bundle A reads all three of its own on relaunch
-        ("default_store_per_app", apart_by_app, True),
+        # control: bundle A reads all three of its own on relaunch. Recorded for the inventory: runs 2 to 4 measured
+        #          B reading A's cookie through the shared ~/Library/Cookies jar, and the runtime keeps each app's
+        #          data in +[WKWebsiteDataStore dataStoreForIdentifier:] instead (maintainer, 2026-12-25), which
+        #          storage-identified judges
+        ("default_store_per_app", inventory(apart_by_app), True),
         ("renderer_per_partition", renderers, False),
         # control: a view from the delegate allows the popup
         ("popup_configuration", popup, True),
@@ -350,7 +365,7 @@ RULES = collections.OrderedDict([
 ])
 
 # lines that are records about the run, not a probe mode's report
-NOT_MODES = ("lane", "server", "baseline")
+NOT_MODES = ("lane", "server", "baseline", "lane-suites")
 
 # spec: electron/tests/baseline/guest-baseline.sh -- how many times it runs the upstream suites
 BASELINE_RUNS = 5
@@ -425,6 +440,22 @@ def judge_lane(found):
     if not lane.get("keychain"):
         return "INCOMPLETE keychain: no temporary default keychain"
     return "PASS"
+
+
+def judge_lane_suites(found):
+    """The verdict on the packet filter guest-run.sh dumped after the upstream suites ran under it."""
+    if not_once(found):
+        return not_once(found)
+    return judge_pf("pf_after_suites", found[0].get("pf_after_suites")) or "PASS"
+
+
+def unanswered(value):
+    """The first "error: ..." a page gave as an item's answer: what it holds is no answer, so nothing is judged."""
+    if isinstance(value, dict):
+        for item in sorted(value):
+            if isinstance(value[item], str) and value[item].startswith("error: "):
+                return "%s %s" % (item, value[item])
+    return None
 
 
 def judge_server(found):
@@ -538,6 +569,8 @@ def judge_checks(checks, rules):
             unavailable.append("%s: unavailable, value %s" % (name, json.dumps(check["value"])))
         elif hasattr(predicate, "leak") and isinstance(check["value"], dict) and predicate.leak(check["value"]):
             return "FAIL %s: value %s" % (name, json.dumps(check["value"]))
+        elif unanswered(check["value"]):
+            incomplete = incomplete or "INCOMPLETE %s: no answer: %s" % (name, unanswered(check["value"]))
         elif needs_control and check.get("control") is None:
             incomplete = incomplete or "INCOMPLETE %s: no positive control" % name
         elif needs_control and not check["control"]:
@@ -612,6 +645,7 @@ def main():
     verdicts += [(mode, "FAIL unknown mode") for mode in reports if mode not in table and mode not in NOT_MODES]
     verdicts.append(("lane", judge_lane(reports.get("lane", []))))
     verdicts.append(("server", judge_server(reports.get("server", []))))
+    verdicts.append(("lane-suites", judge_lane_suites(reports.get("lane-suites", []))))
     if session_failed:
         baseline, classified = "INCOMPLETE session failed", []
     else:

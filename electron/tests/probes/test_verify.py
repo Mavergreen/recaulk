@@ -65,6 +65,9 @@ def lane(**changes):
 
 
 LANE = lane()
+# guest-run.sh's dump of the packet filter after the upstream suites ran under it
+LANE_SUITES = {"mode": "lane-suites", "pf_after_suites": {"enabled": True, "status": ["Status: Enabled"],
+                                                          "rules": PF_RULES}}
 SERVER = {"mode": "server", "alive": True, "hits": []}
 # what the pinned package's WebKit binary and its Info.plist say
 WEBKIT = {"version": "9625.2.8.11.9.1", "mapped_current_version": "625.2.8", "path": "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit"}
@@ -73,7 +76,7 @@ WEBKIT = {"version": "9625.2.8.11.9.1", "mapped_current_version": "625.2.8", "pa
 def session(**changes):
     values = {"aqua": "Aqua", "appkit_visible": True, "webkit_version": WEBKIT, "wkwebview_class": True,
               "page_loaded": True, "restart_needed": False,
-              "renderer": "/S/L/F/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/"
+              "renderer": "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/"
                           "Contents/MacOS/com.apple.WebKit.WebContent"}
     values.update(changes)
     return report("session", dict((k, {"value": v}) for k, v in values.items()))
@@ -241,7 +244,7 @@ SANDBOX = {
     "file_write_denied": ({"home": "denied", "tmp": "denied"}, True),
     "network_outbound": ("allowed", None),
     "process_exec_denied": ({"bin_sh": "denied"}, True),
-    "profile": ({"renderer": "/x/com.apple.WebKit.WebContent.xpc/y", "info_plist": "{}", "entitlements": "none",
+    "profile": ({"renderer": "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/y", "info_plist": "{}", "entitlements": "none",
                  "sb_files": ["com.apple.WebProcess.sb"],
                  "keychain": {"path": "~/Library/Keychains/login.keychain", "source": "login"}}, None),
 }
@@ -298,7 +301,7 @@ class VerifyTest(unittest.TestCase):
         # as `gh run view --log` prints a job: a prefix before each line, and other lines around them
         if around:  # a whole run also has its lane and server lines
             given = [r.get("mode") for r in reports]
-            reports = list(reports) + [r for r in [LANE, SERVER] + BASELINE if r["mode"] not in given]
+            reports = list(reports) + [r for r in [LANE, SERVER, LANE_SUITES] + BASELINE if r["mode"] not in given]
         log = "job\tstep\t2026-12-24T00:00:00Z noise\n" + "".join(
             "job\tstep\t2026-12-24T00:00:00Z ELECTRON-PROBE %s\n" % json.dumps(r) for r in reports)
         cmd = [sys.executable, "-B", VERIFY, self.write("log", log)]
@@ -347,7 +350,7 @@ class VerifyTest(unittest.TestCase):
         code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox()] + alternatives(), toy=False)
         self.assertEqual([l for l in out if not l.startswith("  ")], ["selftest: PASS", "session: PASS", "bridge-world: PASS", "context-bridge: PASS",
                                "sync-path: PASS (scheme: PASS; prompt: PASS)", "storage: PASS", "storage-named: PASS",
-                               "storage-identified: PASS", "sandbox: PASS", "lane: PASS", "server: PASS",
+                               "storage-identified: PASS", "sandbox: PASS", "lane: PASS", "server: PASS", "lane-suites: PASS",
                                "baseline: PASS (stable=241, known-failing=0, flaky=0)", "stage0: PASS"])
         self.assertEqual(code, 0)
 
@@ -407,6 +410,8 @@ class VerifyTest(unittest.TestCase):
         self.assertIn("later: PASS", out)
         self.assertEqual(code, 0)
 
+    # 9537.78.2 / 537.78.2 below stand in for 10.9's stock WebKit, a version other than the pinned one:
+    # the stock image's own numbers are UNVERIFIED (no run measured them); only 625.2.8 is measured (runs 1 to 4)
     def test_session_stock_webkit_stops_run(self):
         stock = dict(WEBKIT, version="9537.78.2", mapped_current_version="537.78.2")
         for later in ([report("later", {"ok": {"value": True}})], []):
@@ -472,6 +477,11 @@ class VerifyTest(unittest.TestCase):
 
     def test_bridge_subframe_not_injected(self):
         self.assert_bridge_fails("subframe_not_injected", "string")
+
+    def test_bridge_cross_origin_frame_refused_more_than_once_passes(self):
+        # spec: probe.m refusedB -- a count of the frame's refused posts, so more than one is still a refusal
+        value = dict(BRIDGE["cross_origin_frame_refused"][0], refused=2)
+        self.assertEqual(self.bridge_verdict(cross_origin_frame_refused=(value, True)), "bridge-world: PASS")
 
     def test_bridge_cross_origin_frame_refused(self):
         for fields in ({"refused": 0}, {"accepted": 1}, {"origin_is_b": False}):
@@ -683,16 +693,21 @@ class VerifyTest(unittest.TestCase):
 
     def test_storage_each_check_can_fail(self):
         for item in ("cookie", "local_storage"):
-            for seen in ("present", "error: nothing"):
-                self.assert_storage_fails("memory_partitions_isolated",
-                                          storage_changed("memory_partitions_isolated", **{item: seen})[0])
+            self.assert_storage_fails("memory_partitions_isolated",
+                                      storage_changed("memory_partitions_isolated", **{item: "present"})[0])
+            self.assertEqual(self.storage_verdict(memory_partitions_isolated=storage_changed(
+                "memory_partitions_isolated", **{item: "error: nothing"})),
+                "storage: INCOMPLETE memory_partitions_isolated: no answer: %s error: nothing" % item)
+        # the default store is an inventory: what B saw of A is recorded, and the run goes on
         for item in ("cookie", "local_storage", "indexed_db"):
-            self.assert_storage_fails("default_store_per_app",
-                                      storage_changed("default_store_per_app", **{item: "present"})[0])
+            value = storage_changed("default_store_per_app", **{item: "present"})
+            self.assertEqual(self.storage_verdict(default_store_per_app=value),
+                             "storage: PASS (default_store_per_app: unavailable, value %s)" % json.dumps(value[0]))
         # the same binary twice would show nothing about two apps
         for fields in ({"bundle_b": "dev.mavergreen.recaulk.probe.a"}, {"bundle_a": None}):
-            self.assert_storage_fails("default_store_per_app",
-                                      storage_changed("default_store_per_app", **fields)[0])
+            value = storage_changed("default_store_per_app", **fields)
+            self.assertEqual(self.storage_verdict(default_store_per_app=value),
+                             "storage: PASS (default_store_per_app: unavailable, value %s)" % json.dumps(value[0]))
         for fields in ({"asked": False}, {"denied": False}, {"data_store_is_openers": None}):
             self.assert_storage_fails("popup_configuration", storage_changed("popup_configuration", **fields)[0])
         for fields in ({"pids": {}}, {"pids": {"memory_1": 11}}, {"pids": {"memory_1": 0, "memory_2": 12}},
@@ -738,10 +753,10 @@ class VerifyTest(unittest.TestCase):
                       {"a_holding": [p.replace("probe.a/", "probe.b/") for p in A_HOLDING]}):
             value = storage_changed("default_store_per_app", paths=paths)
             self.assertEqual(self.storage_verdict(default_store_per_app=value), incomplete, paths)
-        # what B did see needs no such premise
+        # what B did see needs no such premise: it is recorded
         seen = storage_changed("default_store_per_app", paths={}, cookie="present")
         self.assertTrue(self.storage_verdict(default_store_per_app=seen).startswith(
-            "storage: FAIL default_store_per_app"))
+            "storage: PASS (default_store_per_app: unavailable, value"))
 
     def alt_verdict(self, mode, value, control=True):
         check = {"value": value} if control is None else {"value": value, "control": control}
@@ -784,10 +799,13 @@ class VerifyTest(unittest.TestCase):
     def test_alt_store_fails_on_each_kind_b_sees(self):
         for mode in ALT:
             for item in ("cookie", "local_storage", "indexed_db"):
-                for seen in ("present", "error: no answer"):
-                    value = alt_value(mode, **{item: seen})
-                    self.assertEqual(self.alt_verdict(mode, value),
-                                     "%s: FAIL %s: value %s" % (mode, ALT[mode][0], json.dumps(value)))
+                value = alt_value(mode, **{item: "present"})
+                self.assertEqual(self.alt_verdict(mode, value),
+                                 "%s: FAIL %s: value %s" % (mode, ALT[mode][0], json.dumps(value)))
+                # a page that gave no answer said nothing about B: incomplete, never a pass
+                value = alt_value(mode, **{item: "error: no answer"})
+                self.assertEqual(self.alt_verdict(mode, value),
+                                 "%s: INCOMPLETE %s: no answer: %s error: no answer" % (mode, ALT[mode][0], item))
             for changes in ({"bundle_b": "dev.mavergreen.recaulk.probe.a"}, {"cookie_jar": "somewhere"}, {"spi": None}):
                 self.assertTrue(self.alt_verdict(mode, alt_value(mode, **changes)).startswith(mode + ": FAIL"))
 
@@ -834,8 +852,12 @@ class VerifyTest(unittest.TestCase):
     def test_storage_negatives_need_their_controls(self):
         for name in ("memory_partitions_isolated", "default_store_per_app", "popup_configuration"):
             value = STORAGE[name][0]
-            self.assertEqual(self.storage_verdict(**{name: (value, False)}),
-                             "storage: INCOMPLETE %s: positive control did not hold" % name)
+            if name == "default_store_per_app":  # an inventory records a control that did not hold
+                self.assertEqual(self.storage_verdict(**{name: (value, False)}),
+                                 "storage: PASS (%s: unavailable, positive control did not hold)" % name)
+            else:
+                self.assertEqual(self.storage_verdict(**{name: (value, False)}),
+                                 "storage: INCOMPLETE %s: positive control did not hold" % name)
             self.assertEqual(self.storage_verdict(**{name: (value, None)}),
                              "storage: INCOMPLETE %s: no positive control" % name)
 
@@ -990,6 +1012,29 @@ class VerifyTest(unittest.TestCase):
                             "lane: FAIL pf_before: PF not enabled", "FAIL")
         self.assert_verdict([ALIVE, lane(pf_before={"enabled": True, "rules": PF_RULES[2:]})],
                             "lane: FAIL pf_before: no block drop all", "FAIL")
+
+    def test_lane_suites_judges_the_filter_the_suites_ran_under(self):
+        # spec: guest-run.sh -- the upstream suites run under the same filter as the probes, so a run without
+        # its dump after them, or with a filter that let them out, never passes
+        self.assert_verdict([ALIVE, LANE, SERVER], "lane-suites: INCOMPLETE no report", "INCOMPLETE", around=False)
+        self.assert_verdict([ALIVE, LANE_SUITES, LANE_SUITES], "lane-suites: INCOMPLETE reported 2 times",
+                            "INCOMPLETE")
+        for pf, line in (({"enabled": False, "rules": PF_RULES}, "FAIL pf_after_suites: PF not enabled"),
+                         ({"enabled": True, "rules": []}, "INCOMPLETE pf_after_suites: missing"),
+                         ({"enabled": True, "rules": PF_RULES + ["@3 pass out all flags S/SA keep state"]},
+                          "FAIL pf_after_suites: non-loopback pass: pass out all flags S/SA keep state")):
+            self.assert_verdict([ALIVE, {"mode": "lane-suites", "pf_after_suites": pf}], "lane-suites: " + line,
+                                line.split()[0])
+
+    def test_renderer_is_the_system_webkits(self):
+        # spec: verify.py WEBKIT_FRAMEWORK -- a WebContent.xpc of any other WebKit copy is not the pinned one's
+        for path in ("/x/com.apple.WebKit.WebContent.xpc/y", None,
+                     "/tmp/System/Library/Frameworks/WebKit.framework/com.apple.WebKit.WebContent.xpc/y",
+                     "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit"):
+            _, out = self.verify([ALIVE, session(renderer=path)], toy=False)
+            self.assertIn("session: FAIL renderer: value %s" % json.dumps(path), out)
+            profile = dict(SANDBOX["profile"][0], renderer=path)
+            self.assertTrue(self.sandbox_verdict(profile=(profile, None)).startswith("sandbox: FAIL profile"), path)
 
     def test_server_line_missing_or_dead_is_incomplete(self):
         self.assert_verdict([ALIVE, LANE], "server: INCOMPLETE no report", "INCOMPLETE", around=False)
