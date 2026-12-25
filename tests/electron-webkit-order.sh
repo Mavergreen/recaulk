@@ -28,6 +28,7 @@ d = json.load(open(sys.argv[1]))
 v, u = d["versions"], d["unknown"]
 if sys.argv[3] == "swapped": v[0], v[1] = v[1], v[0]
 elif sys.argv[3] == "known-as-unknown": u.append({"version": v[0]["version"] + ".1", "why": "x"})
+elif sys.argv[3] == "loose": d["order"]["form"] = d["order"]["form"].strip("^$")
 else: v.append({"version": u[1]["version"], "what": "x", "evidence": "x"})
 json.dump(d, open(sys.argv[2], "w"))
 EOF
@@ -36,6 +37,7 @@ EOF
 }
 spoil swapped 'the data.s rule calls'
 spoil known-as-unknown '.* is listed as unknown'
+spoil loose 'the data.s form does not say'
 spoil unknown-as-known 'the data.s rule calls'
 [ "$fail" = 0 ] && echo "electron-webkit-order OK"
 exit "$fail"

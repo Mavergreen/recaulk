@@ -20,6 +20,9 @@ def main(path, program):
         return ["%s is not schema 1 of the WebKit order" % path]
     if data["order"].get("compare") != "components-as-numbers-then-fewer-components-first":
         return ["the data states an order this check cannot apply: %r" % data["order"].get("compare")]
+    # a reader that matches prefixes, or anywhere, would take 9625.2.8junk for a version
+    if not re.match(r"\^.*\$\Z", data["order"]["form"]):
+        problems.append("the data's form does not say it is for the whole string")
     form = re.compile(r"(?:%s)\Z" % data["order"]["form"])
 
     def key(v):

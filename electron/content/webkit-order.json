@@ -1,7 +1,7 @@
 {
  "order": {
   "compare": "components-as-numbers-then-fewer-components-first",
-  "form": "9[0-9]{3}(?:\\.(?:0|[1-9][0-9]*))+"
+  "form": "^9[0-9]{3}(?:\\.(?:0|[1-9][0-9]*))+$"
  },
  "schema": 1,
  "unknown": [
