@@ -96,6 +96,7 @@ readlinkat unistd.h
 readpassphrase readpassphrase.h
 renameat stdio.h
 renameatx_np stdio.h
+renamex_np stdio.h
 SecKeyCreateSignature Security/Security.h
 SecTrustCopyCertificateChain Security/Security.h
 SecTrustEvaluateWithError Security/Security.h
@@ -103,6 +104,8 @@ setattrlistat unistd.h
 strtonum stdlib.h
 symlinkat unistd.h
 sysconf unistd.h
+sysdir_get_next_search_path_enumeration sysdir.h
+sysdir_start_search_path_enumeration sysdir.h
 thread_get_register_pointer_values mach/thread_state.h
 timespec_get time.h
 timingsafe_bcmp string.h

@@ -1,0 +1,1 @@
+Asking renameatx_np to swap two files now fails and changes nothing, where it used to move one over the other.
