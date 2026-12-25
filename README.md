@@ -677,6 +677,8 @@ Recaulk's touches each page, as clang's probe expects, and MacPorts' `assembly.o
 else, is left out until MacPorts' probes too. MacPorts' `aligned_alloc` leaves `errno` unset where 10.9's
 `posix_memalign` refuses, and its `mkostemps` reopens the file read-only to lock it; Recaulk's set `EINVAL`, and
 create the file read-write with every flag in one `open`.
+`build/macports-headers-excluded.txt` names the MacPorts headers `include/recaulk` leaves out: wrappers that change
+nothing with clang22 and the 10.9 SDK, and that, in front of an SDK module's own header, break `-fmodules`.
 
 `getsegmentdata` answers as modern libmacho's does: the segment's address, slid as `__TEXT` is, for every segment from
 `__TEXT` on, and its unslid `vmaddr` for one before it. So the main executable's `__PAGEZERO` is `NULL` with its 4 GB

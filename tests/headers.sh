@@ -63,8 +63,12 @@ beside() { _bs_d="$(dirname "$1")"; [ "$_bs_d" = . ] && _bs_d= || _bs_d="$_bs_d/
 # spec: README.md "How to use" -- a wrapped MacPorts header sits beside its wrapper, so its #include_next is in a
 #       file directly in a search directory: zig translate-c's aro continues an #include_next only from there
 [ ! -e "$inc/$layer" ] || bad "include/recaulk/$layer/ exists: a MacPorts header there does #include_next from a directory no search path names"
+# spec: build/macports-headers-excluded.txt -- a header named there is not staged (tests/macports-headers-excluded.sh)
+excluded="$(grep -v '^#' build/macports-headers-excluded.txt | awk 'NF { print $1 }')"
 for h in $(cd "$mp" && find . -type f | sed 's|^\./||'); do
-  if [ -f "src/include/$h" ]; then
+  if printf '%s\n' "$excluded" | grep -qxF "$h"; then
+    [ ! -e "$inc/$h" ] || bad "include/recaulk stages $h, which build/macports-headers-excluded.txt leaves out"
+  elif [ -f "src/include/$h" ]; then
     staged="$(beside "$h")"
     cmp -s "$mp/$h" "$inc/$staged" || bad "MacPorts' $h is not staged unmodified at include/recaulk/$staged"
     # platform: MacPorts' sys/clonefile.h, sys/fsgetpath.h and sys/random.h use what they never include, so the

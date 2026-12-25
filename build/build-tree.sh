@@ -182,6 +182,12 @@ mv "$src/_recaulk_mp_headers" "$W/mp-headers"
 # platform: MacPorts headers adapt declarations to the target SDK; wrappers must follow them.
 mp="$W/mp-headers/include/LegacySupport"
 cp -R "$mp/." "$T/include/recaulk/"
+# spec: build/macports-headers-excluded.txt -- MacPorts wrappers that do nothing here are not staged; a name MacPorts
+#       does not install is an error
+for h in $(grep -v '^#' "$SELF/macports-headers-excluded.txt" | awk 'NF { print $1 }'); do
+  [ -f "$T/include/recaulk/$h" ] || { echo "build-tree: build/macports-headers-excluded.txt names $h, which MacPorts does not install" >&2; exit 1; }
+  rm "$T/include/recaulk/$h"
+done
 rm -rf "$W/own-include"
 cp -R "$ROOT/src/include" "$W/own-include"
 for h in $(cd "$ROOT/src/include" && find . -type f | sed 's|^\./||'); do
