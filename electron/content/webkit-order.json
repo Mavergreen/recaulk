@@ -1,0 +1,68 @@
+{
+ "order": {
+  "compare": "components-as-numbers-then-fewer-components-first",
+  "form": "9[0-9]{3}(?:\\.(?:0|[1-9][0-9]*))+"
+ },
+ "schema": 1,
+ "unknown": [
+  {
+   "version": "",
+   "why": "no version could be read"
+  },
+  {
+   "version": "615.1.1",
+   "why": "no 10.9 prefix: a WebKit built from source, whose number says nothing about what 10.9 runs"
+  },
+  {
+   "version": "615.1.1+",
+   "why": "a trunk build: somewhere after 615.1.1"
+  },
+  {
+   "version": "625.2.8",
+   "why": "the framework binary's current version, not its CFBundleVersion"
+  },
+  {
+   "version": "8536.30.1",
+   "why": "prefix 8, not 10.9's"
+  },
+  {
+   "version": "10600.1.25",
+   "why": "prefix 10, not 10.9's"
+  },
+  {
+   "version": "9625",
+   "why": "CFBundleShortVersionString, which every 9625 build shares"
+  },
+  {
+   "version": "9625.02",
+   "why": "a leading zero: two spellings of one number would compare as the same version"
+  }
+ ],
+ "versions": [
+  {
+   "evidence": "the number Safari 7.0.6 on 10.9.5 (13F1911) carries, read 2026-12-25, and the one electron/upstream/docs/Overview.md gives; UNVERIFIED from a stock WebKit.framework, which Aqua WebKit has replaced here",
+   "version": "9537.78.2",
+   "what": "10.9.5's own WebKit"
+  },
+  {
+   "evidence": "read 2026-12-25 on 10.9.5 (13F1911) from /System/Library/StagedFrameworks/Safari/WebKit.framework",
+   "version": "9601.7.8",
+   "what": "the WebKit the Safari 9.1.3 update stages beside 10.9's own"
+  },
+  {
+   "evidence": "UNVERIFIED: a release Drydock's Aqua WebKit reference work names; not installed here",
+   "version": "9625.2.8.11.9",
+   "what": "Aqua WebKit"
+  },
+  {
+   "evidence": "Recaulk run 51700863141, on 10.9.5",
+   "version": "9625.2.8.11.9.1",
+   "what": "Aqua WebKit"
+  },
+  {
+   "evidence": "Recaulk run 51791824941, and read 2026-12-25 on 10.9.5 (13F1911) from /System/Library/Frameworks/WebKit.framework",
+   "version": "9625.2.8.11.9.3",
+   "what": "Aqua WebKit"
+  }
+ ]
+}
