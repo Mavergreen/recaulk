@@ -59,6 +59,8 @@ mach_approximate_time mach/mach_time.h
 mach_continuous_approximate_time mach/mach_time.h
 mach_continuous_time mach/mach_time.h
 mkdirat sys/stat.h
+mkfifoat sys/stat.h
+mknodat sys/stat.h
 mkostemp unistd.h
 mkostemps unistd.h
 notify_is_valid_token notify.h
@@ -91,6 +93,7 @@ qos_class_main pthread/qos.h
 qos_class_self pthread/qos.h
 pthread_jit_write_protect_np pthread.h
 readlinkat unistd.h
+readpassphrase readpassphrase.h
 renameat stdio.h
 renameatx_np stdio.h
 SecKeyCreateSignature Security/Security.h

@@ -23,7 +23,6 @@ below, his files differ in one way: `src/include/os/log.h` and `src/backfills/di
 | `mavericks-legacy-support/src/posix_spawn_chdir.c` | `src/backfills/posix_spawn_chdir.c` (moved, rewritten), `src/overrides/posix_spawn_chdir_export.c` (split) | ISC, Wowfunhappy; rewrite by Amitai Schleier (see Child-process chdir actions) |
 | `mavericks-legacy-support/src/security.c` | `src/backfills/security.c`, `src/backfills/security_k*.c` (one per constant), `src/overrides/sectrust_evaluate.c` (split) | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/write_underline.c` | `src/overrides/write_underline.c` | ISC, Wowfunhappy |
-| `mavericks-legacy-support/src/aligned_alloc.c` | `src/backfills/aligned_alloc.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/ccrandom.c` | `src/backfills/ccrandom.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/chk_fail.c` | `src/backfills/chk_fail.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/chkstk_darwin.c` | `src/backfills/chkstk_darwin.c` | ISC, Wowfunhappy |
@@ -35,7 +34,6 @@ below, his files differ in one way: `src/include/os/log.h` and `src/backfills/di
 | `mavericks-legacy-support/src/half_float.c` | `src/backfills/half_float.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/iokit.c` | `src/backfills/iokit.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/launchservices.c` | `src/backfills/launchservices.c` | ISC, Wowfunhappy |
-| `mavericks-legacy-support/src/mkostemp.c` | `src/backfills/mkostemp.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/msg_x.c` | `src/backfills/msg_x.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/notify.c` | `src/backfills/notify.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/objc_runtime.c` | `src/backfills/objc_runtime.c`, `src/overrides/objc_alloc.c` (split) | ISC, Wowfunhappy |
@@ -51,7 +49,6 @@ below, his files differ in one way: `src/include/os/log.h` and `src/backfills/di
 | `mavericks-legacy-support/src/signpost.c` | `src/backfills/signpost.c`, `src/backfills/signpost_enabled.c` (split) | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/syslog_extsn.c` | `src/backfills/syslog_extsn.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/thread_register_values.c` | `src/backfills/thread_register_values.c` | ISC, Wowfunhappy |
-| `mavericks-legacy-support/src/timingsafe_bcmp.c` | `src/backfills/timingsafe_bcmp.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/ulock.c` | `src/backfills/ulock.c` | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/weak_custom_rr.c` | `src/overrides/weak_custom_rr.c` (moved) | ISC, Wowfunhappy |
 | `mavericks-legacy-support/src/mav_shim_debug.h` | `src/mav_shim_debug.h` | ISC, Wowfunhappy |
@@ -428,6 +425,7 @@ instead. As far as availability can be judged:
 
 | Object | Caller -> callee | Judgment |
 |---|---|---|
+| `mp-mktemp.o` | `mkostemp` -> `mkostemps` | acceptable: both arrived in 10.12 |
 | `recaulk-dispatch_assert_queue.o` | `dispatch_assert_queue_barrier` -> `dispatch_assert_queue$V2` | acceptable: both arrived in 10.12 |
 | `recaulk-dispatch_modern.o` | `dispatch_block_create_with_qos_class` -> `dispatch_block_create` | acceptable: both arrived in 10.10 |
 | `recaulk-ulock.o` | `__ulock_wait` -> `__ulock_wait2` | acceptable: the callee (11.0) is newer than the caller (10.12), so wherever our caller runs the system lacks the callee too |

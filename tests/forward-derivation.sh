@@ -81,7 +81,7 @@ if [ -z "$swift" ]; then
 elif ! awk -v m="$swift" '$1 == m && $2 == "U" && $3 == "_objc_readClassPair"' "$tmp/lib.syms" | grep -q .; then
   bad "$swift does not call _objc_readClassPair through its trampoline: on 10.10-10.14.3 the system has objc_readClassPair but not _objc_realizeClassFromSwift, and ours, written for 10.9's class layout, must not realize classes there"
 fi
-for n in ____chkstk_darwin __error _macports_legacy_sysconf ___mpls_best_fchdir; do
+for n in ____chkstk_darwin __error _macports_legacy_sysconf ___mpls_opendir; do
   for v in "$tmp" "$tmp/modern"; do
     view="this host's"; [ "$v" = "$tmp" ] || view="a modern host's"
     grep -qx -- "$n" "$v/E" || grep -qx -- "$n" "$v/sdk" \

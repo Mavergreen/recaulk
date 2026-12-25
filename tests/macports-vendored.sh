@@ -22,8 +22,8 @@ if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; th
 fi
 
 cp -R "$V" "$D/copy"
-printf 'x' >> "$D/copy/src/atcalls.c"
-[ "$(sh build/vendored-tree-hash.sh "$D/copy")" != "$want" ] || bad "a changed byte in src/atcalls.c did not change the hash"
+printf 'x' >> "$D/copy/src/atfuncs.c"
+[ "$(sh build/vendored-tree-hash.sh "$D/copy")" != "$want" ] || bad "a changed byte in src/atfuncs.c did not change the hash"
 
 [ "$fail" = 0 ] && echo "macports-vendored OK"
 exit $fail

@@ -3,3 +3,4 @@
 # exists in MacPorts' archive and that Recaulk defines every global it did. Each reason names the upstream report
 # that would let the line go (.superpowers/QUEUE.md "For the owner to file upstream").
 pthread_get_stacksize_np.o MacPorts 1.5.2 returns RLIMIT_STACK's soft limit unrounded and ignores an LC_MAIN stacksize; src/backfills/pthread_get_stacksize_np.c returns what the kernel gave
+assembly.o MacPorts 1.6.0's x86_64 ___chkstk_darwin only returns, so a large frame skips the guard page; src/backfills/chkstk_darwin.c touches each page as clang's probe expects, and this line goes when MacPorts' probes too

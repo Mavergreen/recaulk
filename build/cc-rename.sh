@@ -111,6 +111,13 @@ fi
 sh "$SELF/asm-rename.sh" "$map" "$tmp.s" "$tmp.s.renamed"
 while IFS= read -r c; do printf '\t.desc\t"%s", 0x400\n' "$c"; done < "$tmp.cold" >> "$tmp.s.renamed"
 rm -f "$tmp.cold"
+# platform: nmedit -R cannot make a common symbol private ("not defined in"), and MacPorts legacy-support 1.6.0's
+#           MPLS_ABORT declares one, __mpls_abortmsg, in every module that uses it; a private external common still
+#           merges across the members one link loads, and leaves no consumer an export
+awk '$1 == ".comm" { split($2, f, ","); if (f[1] ~ /^"?___recaulk_/) printf "\t.private_extern\t%s\n", f[1] }' \
+  "$tmp.s.renamed" > "$tmp.cold"
+cat "$tmp.cold" >> "$tmp.s.renamed"
+rm -f "$tmp.cold"
 
 # platform: the assembling half: the same flags less the source, the object, -x, -g and the dependency options (the assembly carries the .file and .loc a -g needs, and Apple clang 6 refuses -g on it)
 eval "set -- $p2"

@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: host-agnostic -- compiles against the 10.9 SDK
 # inputs: tests/headers.sh tests/helpers/built.sh tests/helpers/cxx.sh build/** components/** src/include/**
-# inputs: src/backfills/aligned_alloc.c src/backfills/security.c src/backfills/security_signature.c
+# inputs: vendor/macports-legacy-support/src/aligned_alloc.c src/backfills/security.c src/backfills/security_signature.c
 # inputs: $RECAULK_BUILD/stage/** $RECAULK_BUILD/build-tools.txt $RECAULK_BUILD/work/x86_64/mp-headers/**
 # inputs: $SHIPYARD_SCRIPTS/** $SHIPYARD_COMPONENTS/**
 # inputs: $RECAULK_PASS_CLEAN/test.sh
@@ -130,8 +130,8 @@ for f in cstd stdc; do
   [ "$n" = 1 ] || bad "aligned_alloc is declared $n times in C++, not once ($f.cpp)"
 done
 
-"$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -c src/backfills/aligned_alloc.c -o "$d/aligned_alloc.o" \
-  || bad "src/backfills/aligned_alloc.c does not agree with the staged declaration"
+"$CC" $FLAGS -arch x86_64 -Wall -Werror -isystem "$inc" -c vendor/macports-legacy-support/src/aligned_alloc.c -o "$d/aligned_alloc.o" \
+  || bad "MacPorts' src/aligned_alloc.c, which defines it, does not agree with the staged declaration"
 
 probe strict c '#include <stdlib.h>'
 n="$(decls "$d/strict.c" -std=c99 -D_POSIX_C_SOURCE=200809L)"
@@ -182,7 +182,13 @@ fi
 printf '#include <stdlib.h>\n.text\n' > "$d/asm.S"
 "$CC" $FLAGS -arch x86_64 -isystem "$inc" -E -x assembler-with-cpp "$d/asm.S" > "$d/asm.i" \
   || bad "assembly cannot preprocess <stdlib.h> through include/recaulk"
-! grep -q aligned_alloc "$d/asm.i" || bad "assembly preprocessed through include/recaulk sees an aligned_alloc declaration"
+# platform: MacPorts' own stdlib.h (1.6.0) declares aligned_alloc with no __ASSEMBLER__ guard, as the SDK's stdlib.h
+#           declares the rest of its functions; Recaulk's wrapper adds nothing for assembly
+"$CC" $FLAGS -arch x86_64 -isystem "$mp" -E -x assembler-with-cpp "$d/asm.S" > "$d/asm-mp.i" \
+  || bad "assembly cannot preprocess <stdlib.h> through MacPorts' own headers"
+n="$(grep -c aligned_alloc "$d/asm.i" || true)"
+nmp="$(grep -c aligned_alloc "$d/asm-mp.i" || true)"
+[ "$n" = "$nmp" ] || bad "assembly preprocessed through include/recaulk sees $n aligned_alloc declarations, through MacPorts' own headers $nmp: Recaulk's stdlib.h adds one"
 printf '.text\n.globl _recaulk_probe\n_recaulk_probe:\n  ret\n' > "$d/plain.s"
 "$CC" $FLAGS -arch x86_64 -isystem "$inc" -c "$d/plain.s" -o "$d/plain.o" \
   || bad "a plain .s does not assemble with include/recaulk on the path"

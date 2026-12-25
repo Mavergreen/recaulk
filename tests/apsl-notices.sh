@@ -48,7 +48,7 @@ apple_derived() {
 : > "$tmp/expect"
 while IFS= read -r m; do
   case "$m" in
-    mp-*.o) src="$mp/${m#mp-}"; src="${src%.o}.c"; set -- -I"$mpdir/include" ;;
+    mp-*.o) src="$mp/${m#mp-}"; src="${src%.o}.c"; [ -f "$src" ] || src="${src%.c}.S"; set -- -I"$mpdir/include" ;;
     recaulk-*.o) stem="${m#recaulk-}"; stem="${stem%.o}"; src="$MAVERICKS_ROOT/src/backfills/$stem.c"
       # spec: src/dlsym/system_dlsym_default.c -- the one own member built from outside src/backfills
       [ -f "$src" ] || src="$MAVERICKS_ROOT/src/dlsym/$stem.c"
@@ -58,7 +58,7 @@ while IFS= read -r m; do
   [ -f "$src" ] || { bad "$m has no source at $src, so whether it is Apple-derived cannot be read"; continue; }
   if apple_derived "$src" "$@"; then echo "$m" >> "$tmp/expect"; fi
 done < "$tmp/members"
-[ -s "$tmp/expect" ] || bad "no member of $lib is built from an Apple-licensed source; MacPorts' atcalls.c and utimensat.c are"
+[ -s "$tmp/expect" ] || bad "no member of $lib is built from an Apple-licensed source; MacPorts' utimensat.c is"
 
 mkdir "$tmp/x"
 (cd "$tmp/x" && "$AR" x "$lib")
@@ -104,17 +104,31 @@ cut -f2 "$tmp/embedded" | sort | cmp -s - "$tmp/in-dylib" || bad "libRecaulkSyst
 "$NM" -gU "$lib" 2>/dev/null | awk 'NF == 3 { print $3 }' | sort -u > "$tmp/lib-globals"
 fx="$tmp/fixture"
 cp -R "$mpdir" "$fx"
-printf '#include "atcalls.h"\n' > "$fx/src/apsl_between.h"
+{
+  printf '/*\n * Copyright (c) 2013 Apple Inc. All rights reserved.\n * @APPLE_LICENSE_HEADER_START@\n'
+  printf ' * subject to the Apple Public Source License Version 2.0 (the '"'"'License'"'"').\n'
+  printf ' * @APPLE_LICENSE_HEADER_END@\n */\n'
+} > "$fx/src/apsl_two.h"
+printf '#include "atfuncs.h"\n#include "apsl_two.h"\n' > "$fx/src/apsl_between.h"
 for c in fdopendir statxx; do
-  grep -q '^#include "atcalls.h"' "$fx/src/$c.c" || bad "the fixture expects MacPorts' $c.c to include atcalls.h directly"
-  sed 's/^#include "atcalls.h"/#include "apsl_between.h"/' "$mp/$c.c" > "$fx/src/$c.c"
+  grep -q '^#include "atfuncs.h"' "$fx/src/$c.c" || bad "the fixture expects MacPorts' $c.c to include atfuncs.h directly"
+  sed 's/^#include "atfuncs.h"/#include "apsl_between.h"/' "$mp/$c.c" > "$fx/src/$c.c"
 done
 rc=0; AR="$AR" CC="$CC" MP_CFLAGS="$FLAGS" MP_ARCHIVE="$W/mp/pass1/lib/libMacportsLegacySupport.a" sh build/apsl-notices.sh "$fx" "$tmp/fx-out" > "$tmp/fx.log" 2>&1 || rc=$?
 got="$(tr '\n' ' ' < "$tmp/fx.log")"
-[ "$rc" = 0 ] || bad "build/apsl-notices.sh failed (rc $rc) on a tree whose atcalls.h arrives through another header: $got"
-for c in atcalls fdopendir statxx utimensat; do
-  case " $got" in *" $c "*) ;; *) bad "build/apsl-notices.sh missed $c when atcalls.h arrives through another header: $got" ;; esac
+[ "$rc" = 0 ] || bad "build/apsl-notices.sh failed (rc $rc) on a tree whose Apple-licensed header arrives through another header: $got"
+for c in fdopendir statxx utimensat; do
+  case " $got" in *" $c "*) ;; *) bad "build/apsl-notices.sh missed $c when an Apple-licensed header arrives through another header: $got" ;; esac
 done
+[ -f "$fx/src/assembly.S" ] || bad "the fixture expects MacPorts' src/assembly.S, its one assembly member"
+if [ -f "$fx/src/assembly.S" ]; then
+  cp "$fx/src/assembly.S" "$tmp/assembly.S"
+  printf '#include "apsl_two.h"\n' >> "$fx/src/assembly.S"
+  rc=0; AR="$AR" CC="$CC" MP_CFLAGS="$FLAGS" MP_ARCHIVE="$W/mp/pass1/lib/libMacportsLegacySupport.a" sh build/apsl-notices.sh "$fx" "$tmp/fx-out" > "$tmp/fx.log" 2>&1 || rc=$?
+  [ "$rc" = 1 ] && grep -q 'src/assembly.S (in assembly.o) reads Apple-licensed' "$tmp/fx.log" \
+    || bad "an assembly member that reads an Apple-licensed header passed with no notice (rc $rc): $(cat "$tmp/fx.log")"
+  cp "$tmp/assembly.S" "$fx/src/assembly.S"
+fi
 {
   printf '/*\n * Copyright (c) 1999 Apple Computer, Inc.\n * @APPLE_LICENSE_HEADER_START@\n'
   printf ' * subject to the Apple Public Source License Version 1.1 (the "License").\n'
