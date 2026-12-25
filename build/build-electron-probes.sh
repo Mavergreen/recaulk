@@ -12,6 +12,7 @@
 #                                  and the report checker; also electron-runtime-host, built from
 #                                  electron/runtime, and libelectron-trace.dylib, which traces either host,
 #                                  with its test, trace_hooks.py, and the two programs that runs
+#          OUTDIR/probes/unit/     the unit programs of electron/tests/unit, with run-unit.sh and slow_server.py
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: sh build/build-electron-probes.sh OUTDIR" >&2; exit 2; }
@@ -46,11 +47,15 @@ else SC="$(command -v shipyard-cmake || echo /usr/local/mavergreen/bin/shipyard-
 SY="$(dirname "$SHIPYARD_SCRIPTS")"
 B="$(mktemp -d "${TMPDIR:-/tmp}/electron-host.XXXXXX")"
 trap 'rm -rf "${B:?}"' EXIT
-"$SC" -S "$ROOT/electron/tests/baseline" -B "$B" -DCMAKE_TOOLCHAIN_FILE="$SY/MavericksToolchain.cmake" \
-  -DCMAKE_OSX_ARCHITECTURES=x86_64 \
-  -DCMAKE_OBJC_COMPILER="$CC" -DCMAKE_OBJC_COMPILER_TARGET=x86_64-apple-macos10.9 \
-  -DCMAKE_OBJC_FLAGS=--no-default-config -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld --ld-path=$CL/bin/ld64.lld" \
-  -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld --ld-path=$CL/bin/ld64.lld" >&2
+# configure SOURCE BUILD
+configure() {
+  "$SC" -S "$1" -B "$2" -DCMAKE_TOOLCHAIN_FILE="$SY/MavericksToolchain.cmake" \
+    -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+    -DCMAKE_OBJC_COMPILER="$CC" -DCMAKE_OBJC_COMPILER_TARGET=x86_64-apple-macos10.9 \
+    -DCMAKE_OBJC_FLAGS=--no-default-config -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld --ld-path=$CL/bin/ld64.lld" \
+    -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld --ld-path=$CL/bin/ld64.lld" >&2
+}
+configure "$ROOT/electron/tests/baseline" "$B"
 "$SC" --build "$B" --target electron-webkit-host --target electron-runtime-host --target electron-trace \
   --target trace-hooks --target trace-hooks-bare >&2
 H="$OUT/probes/baseline"
@@ -69,6 +74,16 @@ cat > "$H/check/suite-inventory.sh" <<'EOF'
 # platform: host-agnostic
 exec cat "$(dirname "$0")/expected/suites.txt"
 EOF
+
+# spec: electron/tests/unit/CMakeLists.txt -- the refactored host's own sources, so linked as the hosts are
+U="$ROOT/electron/tests/unit"
+configure "$U" "$B/unit"
+"$SC" --build "$B/unit" >&2
+mkdir -p "$OUT/probes/unit"
+for f in download_race window_race main_process engine; do
+  cp "$B/unit/$f" "$OUT/probes/unit/"
+done
+cp "$U/run-unit.sh" "$U/slow_server.py" "$OUT/probes/unit/"
 
 for app in a b; do
   contents="$OUT/wkprobe-$app.app/Contents"
