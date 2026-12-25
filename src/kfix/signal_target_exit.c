@@ -13,6 +13,7 @@
 #include "kfix.h"
 
 extern int printf(const char *, ...);
+extern int snprintf(char *, size_t, const char *, ...);
 
 /* platform: 10.9.5 13F1911, otool -tV: _thread_terminate_self+0xf1 is
      48 8b 93 f0 02 00 00   movq 0x2f0(%rbx), %rdx   (task->bsd_info, the proc)
@@ -69,7 +70,7 @@ int kf_signal_target_exit_state = KF_NOT_APPLIED;
 
 int
 kf_signal_target_exit_apply(const uint64_t *v, const int *found, uint64_t slide, const struct rk_kernel *k,
-    const char **why)
+    struct kf_claims *claims, const char **why)
 {
 	for (int i = 0; i < KF_STE_NSYMS; i++) {
 		if (!found[i]) {
@@ -124,6 +125,15 @@ kf_signal_target_exit_apply(const uint64_t *v, const int *found, uint64_t slide,
 		*why = "this load's handler address could be taken by DTrace's fbt for a return site; reload to move it";
 		return ESRCH;
 	}
+	const struct kf_span spans[2] = { { (uint64_t)(uintptr_t)gap - slide, KF_TRAMPOLINE_LEN },
+		{ call + 1 - slide, 4 } };
+	const char *with = NULL;
+	if (kf_claims_check(claims, spans, 2, &with) != 0) {
+		static char busy[96];
+		snprintf(busy, sizeof busy, "its writes share kernel text with %s", with != NULL ? with : "an empty span");
+		*why = busy;
+		return EBUSY;
+	}
 	if (kf_write_text(gap, tr, sizeof tr) != 0) {
 		*why = "the trampoline write did not take";
 		return EIO;
@@ -132,5 +142,6 @@ kf_signal_target_exit_apply(const uint64_t *v, const int *found, uint64_t slide,
 		*why = "the call's displacement write did not take (the trampoline stays, unreached)";
 		return EIO;
 	}
+	(void)kf_claims_add(claims, "signal_target_exit", spans, 2);
 	return 0;
 }

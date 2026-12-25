@@ -18,9 +18,20 @@ extern int kf_kqueue_stayqueued_drop_state;
 extern const char *const kf_ste_syms[KF_STE_NSYMS];
 extern int kf_signal_target_exit_state;
 /* v[i], found[i]: kf_ste_syms[i]'s unslid value from /mach_kernel */
+/* claims: the kernel text earlier fixes wrote; the hook's two spans are checked against it before any write, and
+   recorded in it once both writes took */
 int kf_signal_target_exit_apply(const uint64_t *v, const int *found, uint64_t slide, const struct rk_kernel *k,
-    const char **why);
+    struct kf_claims *claims, const char **why);
 void kf_apply_all(void);
+/* spec: README.md "Reading and controlling it" -- logs "RecaulkKernelFixes: <fix>: <what>", or the line alone for a
+   NULL fix, and makes <what> (or the line) that fix's (or every fix's) debug.recaulk_kfix_why */
+#define KF_WHY_LEN 160
+void kf_log(const char *fix, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+extern char kf_why_kqueue_scan_restart[KF_WHY_LEN];
+extern char kf_why_wait_result_prepost[KF_WHY_LEN];
+extern char kf_why_user_attach_trigger[KF_WHY_LEN];
+extern char kf_why_signal_target_exit[KF_WHY_LEN];
+extern char kf_why_kqueue_stayqueued_drop[KF_WHY_LEN];
 int kf_any_applied(void);
 struct kf_write_op {
 	void *dst;

@@ -431,6 +431,29 @@ real_kernel(const char *path)
 	ok(sq_stores_ok, "real_stayqueued_stores", "a kqueue_stayqueued_drop write span straddles a 64-byte cache line");
 	ok(sq_fbt_ok, "real_stayqueued_fbt", "fbt could take a kqueue_stayqueued_drop written byte for a return");
 
+	/* K1 on 13F1911: in kf_apply_all's order, no fix's writes land on, or share a line with, an earlier fix's */
+	{
+		struct kf_claim store[16];
+		struct kf_claims c = { store, 0, 16 };
+		const char *with = "";
+		const struct kf_patch *ps[3] = { &kf_kqueue_scan_restart, &kf_wait_result_prepost, &kf_user_attach_trigger };
+		int clear = 1;
+		for (size_t i = 0; i < 3; i++) {
+			const struct rk_sym *a = find_sym(want, sizeof want / sizeof want[0], ps[i]->anchor);
+			struct kf_span sp = { a != NULL ? a->value + ps[i]->offset : 0, ps[i]->len };
+			clear &= a != NULL && kf_claims_check(&c, &sp, 1, &with) == 0
+			    && kf_claims_add(&c, ps[i]->name, &sp, 1) == 0;
+		}
+		struct kf_span sq[3];
+		for (size_t i = 0; i < mp->nsites && i < 3; i++)
+			sq[i] = (struct kf_span){ sq_va[i] + mp->sites[i].write_off, mp->sites[i].write_len };
+		clear &= sq_read_ok && kf_claims_check(&c, sq, mp->nsites, &with) == 0
+		    && kf_claims_add(&c, mp->name, sq, mp->nsites) == 0;
+		const struct kf_span ste[2] = { { want[3].value - KF_TRAMPOLINE_LEN, KF_TRAMPOLINE_LEN }, { call + 1, 4 } };
+		clear &= kf_claims_check(&c, ste, 2, &with) == 0;
+		ok(clear, "real_no_collisions", with);
+	}
+
 	free(fn);
 	close(kfd);
 }
@@ -531,9 +554,48 @@ multipatch_unit(void)
 	    "mp_bad_descriptor", "invalid multipatch descriptor was not rejected with ESRCH");
 }
 
+/* K1: a fix's writes must not land on, or share a 64-byte line with, kernel text an earlier fix claimed */
+static void
+claims_unit(void)
+{
+	struct kf_claim store[3];
+	struct kf_claims c = { store, 0, 3 };
+	const char *with = NULL;
+	const struct kf_span a = { 0x1000, 4 }, far = { 0x2000, 8 };
+
+	ok(kf_claims_add(&c, "fix_a", &a, 1) == 0 && c.n == 1, "claims_add", "a span was not recorded");
+	ok(kf_claims_check(&c, &far, 1, &with) == 0, "claims_disjoint", "a span on another line collided");
+	const struct kf_span over = { 0x1002, 4 };
+	with = NULL;
+	ok(kf_claims_check(&c, &over, 1, &with) == EBUSY && with != NULL && strcmp(with, "fix_a") == 0,
+	    "claims_overlap", "a span over fix_a's bytes was not refused naming fix_a");
+	const struct kf_span line = { 0x1000 + 63, 1 };
+	with = NULL;
+	ok(kf_claims_check(&c, &line, 1, &with) == EBUSY && with != NULL && strcmp(with, "fix_a") == 0,
+	    "claims_shared_line", "a span in fix_a's cache line was not refused");
+	const struct kf_span next = { 0x1040, 1 };
+	ok(kf_claims_check(&c, &next, 1, &with) == 0, "claims_next_line", "a span on the next line collided");
+	const struct kf_span before = { 0x1000 - 1, 1 };
+	ok(kf_claims_check(&c, &before, 1, &with) == 0, "claims_prev_line", "a span on the line before collided");
+	const struct kf_span straddle = { 0x0ffe, 3 };
+	ok(kf_claims_check(&c, &straddle, 1, &with) == EBUSY, "claims_straddle",
+	    "a span reaching into fix_a's line from the line before was allowed");
+	const struct kf_span two[2] = { { 0x3000, 2 }, { 0x1010, 2 } };
+	ok(kf_claims_check(&c, two, 2, &with) == EBUSY, "claims_any_of_several",
+	    "a second span in fix_a's line was allowed because the first was clear");
+	const struct kf_span own[2] = { { 0x4000, 2 }, { 0x4004, 2 } };
+	ok(kf_claims_check(&c, own, 2, &with) == 0 && kf_claims_add(&c, "fix_b", own, 2) == 0 && c.n == 3,
+	    "claims_same_fix_line", "one fix's own spans sharing a line were refused");
+	ok(kf_claims_add(&c, "fix_c", &far, 1) == ENOSPC && c.n == 3, "claims_full",
+	    "a span beyond the table's room was recorded, or the table changed");
+	const struct kf_span empty = { 0x5000, 0 };
+	ok(kf_claims_check(&c, &empty, 1, &with) == EINVAL, "claims_empty_span", "an empty span was accepted");
+}
+
 int
 main(int argc, char **argv)
 {
+	claims_unit();
 	user_attach_contract();
 	stayqueued_drop_contract();
 	multipatch_unit();

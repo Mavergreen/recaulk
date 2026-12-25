@@ -17,6 +17,19 @@ SYSCTL_INT(_debug_recaulk_kfix, OID_AUTO, signal_target_exit, CTLFLAG_RD | CTLFL
 SYSCTL_INT(_debug_recaulk_kfix, OID_AUTO, kqueue_stayqueued_drop, CTLFLAG_RD | CTLFLAG_LOCKED,
     &kf_kqueue_stayqueued_drop_state, 0, "0 not applied, 1 applied, 2 already applied");
 
+/* spec: README.md "Reading and controlling it" -- `sysctl debug.recaulk_kfix_why` lists every fix and what happened */
+SYSCTL_NODE(_debug, OID_AUTO, recaulk_kfix_why, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "RecaulkKernelFixes.kext, in words");
+SYSCTL_STRING(_debug_recaulk_kfix_why, OID_AUTO, kqueue_scan_restart, CTLFLAG_RD | CTLFLAG_LOCKED,
+    kf_why_kqueue_scan_restart, KF_WHY_LEN, "");
+SYSCTL_STRING(_debug_recaulk_kfix_why, OID_AUTO, wait_result_prepost, CTLFLAG_RD | CTLFLAG_LOCKED,
+    kf_why_wait_result_prepost, KF_WHY_LEN, "");
+SYSCTL_STRING(_debug_recaulk_kfix_why, OID_AUTO, user_attach_trigger, CTLFLAG_RD | CTLFLAG_LOCKED,
+    kf_why_user_attach_trigger, KF_WHY_LEN, "");
+SYSCTL_STRING(_debug_recaulk_kfix_why, OID_AUTO, signal_target_exit, CTLFLAG_RD | CTLFLAG_LOCKED,
+    kf_why_signal_target_exit, KF_WHY_LEN, "");
+SYSCTL_STRING(_debug_recaulk_kfix_why, OID_AUTO, kqueue_stayqueued_drop, CTLFLAG_RD | CTLFLAG_LOCKED,
+    kf_why_kqueue_stayqueued_drop, KF_WHY_LEN, "");
+
 int
 kf_sysctl_start(void)
 {
@@ -26,12 +39,24 @@ kf_sysctl_start(void)
 	sysctl_register_oid(&sysctl__debug_recaulk_kfix_user_attach_trigger);
 	sysctl_register_oid(&sysctl__debug_recaulk_kfix_signal_target_exit);
 	sysctl_register_oid(&sysctl__debug_recaulk_kfix_kqueue_stayqueued_drop);
+	sysctl_register_oid(&sysctl__debug_recaulk_kfix_why);
+	sysctl_register_oid(&sysctl__debug_recaulk_kfix_why_kqueue_scan_restart);
+	sysctl_register_oid(&sysctl__debug_recaulk_kfix_why_wait_result_prepost);
+	sysctl_register_oid(&sysctl__debug_recaulk_kfix_why_user_attach_trigger);
+	sysctl_register_oid(&sysctl__debug_recaulk_kfix_why_signal_target_exit);
+	sysctl_register_oid(&sysctl__debug_recaulk_kfix_why_kqueue_stayqueued_drop);
 	return 0;
 }
 
 void
 kf_sysctl_stop(void)
 {
+	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_why_kqueue_stayqueued_drop);
+	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_why_signal_target_exit);
+	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_why_user_attach_trigger);
+	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_why_wait_result_prepost);
+	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_why_kqueue_scan_restart);
+	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_why);
 	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_kqueue_stayqueued_drop);
 	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_signal_target_exit);
 	sysctl_unregister_oid(&sysctl__debug_recaulk_kfix_user_attach_trigger);

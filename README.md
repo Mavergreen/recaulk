@@ -1238,13 +1238,17 @@ Its log lines begin `RecaulkKernelFixes: `:
 
 - `<fix>: applied`;
 - `<fix>: already applied (by another kext)`;
-- `<fix>: refused (<reason>)`;
+- `<fix>: refused (<reason>)`, including `refused (its writes share kernel text with <other fix>)` when a fix would
+  write over, or in the same 64-byte cache line as, kernel text an earlier fix wrote or found already patched;
 - `<fix>: disabled (boot-arg)`;
 - `no fixes for this kernel (UUID <hex>)`;
 - `not starting: this kernel is Darwin <n> ...`.
 
 `sysctl debug.recaulk_kfix.<fix>` reports each fix (`kqueue_scan_restart`, `wait_result_prepost`,
 `signal_target_exit`, `user_attach_trigger`, `kqueue_stayqueued_drop`): 0 not applied, 1 applied, and 2 applied by another kext (`user_attach_trigger` and `kqueue_stayqueued_drop` also recognize their corrected bytes).
+
+`sysctl debug.recaulk_kfix_why` lists every fix with its last log line's words, such as `applied` or `refused (...)`,
+so one command says what each fix did and why; `debug.recaulk_kfix_why.<fix>` reads one.
 
 The boot-arg `recaulk_kfix=0` turns every fix off. `recaulk_kfix=-<fix>[,-<fix>]` turns off the fixes named.
 A Safe Boot (hold Shift) never loads it, and if something loads it anyway it applies nothing.
