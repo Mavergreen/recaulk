@@ -224,6 +224,9 @@ class Masks(object):
     def __init__(self):
         self.names = Names()
 
+    # A lane that comes and goes can take the first use of a value from a stable lane that shares it, and so make the
+    # stable one vary too. If the share of frames in varying lanes is high in the first guest run that traces, number
+    # values by how many lanes use them instead; that run's raw traces must be saved, so that it takes no other run
     def name(self, kind, value, lane):
         return mark(kind, u"%s#%d" % self.names.of(kind, value, lane))
 

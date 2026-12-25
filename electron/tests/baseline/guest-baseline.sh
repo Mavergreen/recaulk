@@ -7,13 +7,16 @@
 #          guest-run.sh calls prepare before it filters the network and run while the filter holds. prepare
 #          installs ca-certs, openssl35 and node24 from the three pkgs in INPUTS
 #          (build/fetch-electron-probe-inputs.sh), checks the installed node and records "ok", or why not, in STATE.
-#          run tests the trace library (trace_hooks.py; no suite runs if that fails), then five times: assembles the test bundle (assemble.sh), makes a fresh default keychain, runs the
+#          run first tests the trace library (trace_hooks.py). If that fails it prints
+#          ELECTRON-PROBE {"mode": "trace-hooks", "status": "failed", ...}, which fails the job, and goes on. Then
+#          five times: assembles the test bundle (assemble.sh), makes a fresh default keychain, runs the
 #          bundle in the Aqua session under a deadline, judges its report (check/check-suite.sh) and prints
 #          ELECTRON-PROBE {"mode": "baseline", "run": N, ...}, then the report itself. No run follows one that
 #          passed its deadline, nor starts unless its deadline fits in the budget; each is reported incomplete.
 #          Both always exit 0: the verdict is verify.py's, on the job's log. GUEST_AQUA, GUEST_MARKER, PYTHON and
 #          BASELINE_NODE replace the guest's paths, BASELINE_WATCHDOG the seconds each run may take (900),
-#          BASELINE_STEP_WATCHDOG the seconds each security, trace_hooks.py, assemble.sh and check-suite.sh call may take (300; one
+#          BASELINE_STEP_WATCHDOG the seconds each security, trace_hooks.py, assemble.sh and check-suite.sh call may
+#          take (300; for trace_hooks.py, overrunning is failing; any other
 #          that overruns is stopped, its run is incomplete and no run follows) and BASELINE_BUDGET the seconds all
 #          of them may take (4500). Without RECAULK_ELECTRON_PROBES=true in the
 #          environment, which release.yml sets for a probes dispatch, neither changes anything.
@@ -109,16 +112,23 @@ incomplete() {
   printf 'ELECTRON-PROBE {"mode": "baseline", "run": %s, "status": "incomplete", "reason": "%s"}\n' "$1" "$2"
 }
 prepared="$(cat "$state" 2>/dev/null)"
-# spec: electron/tests/trace/trace_hooks.py -- a trace library that misses something here would miss it in the suites, so
-#       none runs after it fails, and a scarce guest run says why
-if [ "$prepared" = ok ]; then
-  status=0
-  bounded "$PYTHON" "$HERE/trace_hooks.py" "$HERE" 2>&1 || status=$?
-  [ "$status" = 0 ] || prepared="trace_hooks.py exited $status"
-fi
 if [ "$prepared" != ok ]; then
   for n in 1 2 3 4 5; do incomplete "$n" "${prepared:-the baseline was not prepared}"; done
   exit 0
+fi
+
+# the budget covers the trace hooks' test too
+began="$(date +%s)"
+# spec: electron/tests/probes/test_guest_baseline.py -- the suites below are not traced, so they run whether or not the trace
+#       library works. verify.py lists no mode trace-hooks, so this line fails the job; hooks_failed is for passes that
+#       are traced to skip on
+hooks_failed=
+status=0
+bounded "$PYTHON" "$HERE/trace_hooks.py" "$HERE" 2>&1 || status=$?
+if [ "$status" != 0 ]; then
+  # shellcheck disable=SC2034  # no pass is traced yet
+  hooks_failed=1
+  printf 'ELECTRON-PROBE {"mode": "trace-hooks", "status": "failed", "reason": "trace_hooks.py exited %s"}\n' "$status"
 fi
 
 # spec: tests/electron/baseline.md "Guest effects and prerequisites" -- what one run leaves that the next would
@@ -226,7 +236,6 @@ list_darwin_dirs() {
   done | sed "s/^/baseline run $1 before: /"
 }
 
-began="$(date +%s)"
 stop=
 for n in 1 2 3 4 5; do
   if [ -z "$stop" ] && [ $(($(date +%s) - began + WATCHDOG)) -gt "$BUDGET" ]; then

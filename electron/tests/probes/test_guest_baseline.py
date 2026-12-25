@@ -245,13 +245,41 @@ class GuestBaselineTest(unittest.TestCase):
         self.assertEqual([log[n] for n in tested], ["trace_hooks " + self.here])
         self.assertLess(tested[0], min(n for n, l in enumerate(log) if l.startswith("host ")))
 
-    def test_no_suite_runs_when_the_trace_hooks_fail(self):
-        for how, status in (({"HOOKS_STATUS": "1"}, 1), ({"HOOKS_SLEEP": "60", "BASELINE_STEP_WATCHDOG": "3"}, 124)):
-            self.write(self.log, "")
-            _, log, reports = self.run_guest(**how)
-            self.assertEqual([(r["run"], r["status"], r["reason"]) for r in reports],
-                             [(n, "incomplete", "trace_hooks.py exited %d" % status) for n in range(1, 6)])
-            self.assertEqual(self.launches(log), 0)
+    def test_the_suites_run_and_the_job_fails_when_the_trace_hooks_fail(self):
+        out, log, reports = self.run_guest(HOOKS_STATUS="7")
+        self.assertEqual(reports[0], {"mode": "trace-hooks", "status": "failed", "reason": "trace_hooks.py exited 7"})
+        self.assertEqual([(r["mode"], r.get("run"), r["status"]) for r in reports[1:]],
+                         [("baseline", n, "ok") for n in range(1, 6)], out)
+        self.assertEqual(self.launches(log), 5)
+        code, verdicts = self.judged(out)
+        self.assertEqual(verdicts, ["trace-hooks: FAIL unknown mode"])
+        self.assertNotEqual(code, 0)
+
+    def test_trace_hooks_past_their_bound_are_stopped_and_have_failed(self):
+        # no suite fits the budget, so that only the hooks meet the bound
+        _, _, reports = self.run_guest(HOOKS_SLEEP="60", BASELINE_STEP_WATCHDOG="3", BASELINE_BUDGET="1")
+        self.assertEqual(reports[0], {"mode": "trace-hooks", "status": "failed", "reason": "trace_hooks.py exited 124"})
+        self.assertEqual([r["mode"] for r in reports[1:]], ["baseline"] * 5)
+
+    def test_nothing_is_reported_of_trace_hooks_that_pass(self):
+        out, _, reports = self.run_guest()
+        self.assertEqual([r["mode"] for r in reports], ["baseline"] * 5)
+        self.assertEqual(self.judged(out)[1], [])
+
+    def judged(self, out):
+        """(verify.py's exit status on OUT, its verdict lines on trace-hooks)."""
+        path = os.path.join(self.dir, "job")
+        self.write(path, out)
+        p = subprocess.Popen([sys.executable, "-B", os.path.join(HERE, "verify.py"), path], stdout=subprocess.PIPE,
+                             universal_newlines=True)
+        lines = p.communicate()[0].splitlines()
+        return p.returncode, [l for l in lines if l.startswith("trace-hooks")]
+
+    def test_the_trace_hooks_count_against_the_budget(self):
+        _, log, reports = self.run_guest(HOOKS_SLEEP="5", BASELINE_WATCHDOG="10", BASELINE_BUDGET="12")
+        self.assertEqual([(r["status"], r.get("reason")) for r in reports],
+                         [("incomplete", "no room for another run in the budget of 12 s")] * 5)
+        self.assertEqual(self.launches(log), 0)
 
     def test_prepare_lists_the_family_launchd_agents(self):
         out = self.phase("prepare", self.inputs, self.state)

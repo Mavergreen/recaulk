@@ -1017,6 +1017,13 @@ class VerifyTest(unittest.TestCase):
             self.assertIn("%s: INCOMPLETE reported 2 times" % mode, out)
             self.assertEqual((code, out[-1]), (1, "stage0: INCOMPLETE"), mode)
 
+    def test_failed_trace_hooks_alone_fail_the_job(self):
+        # spec: electron/tests/baseline/guest-baseline.sh -- it reports the mode only when trace_hooks.py failed
+        self.assertEqual((self.everything()[0], self.everything()[1][-1]), (0, "stage0: PASS"))
+        code, out = self.everything('{"mode": "trace-hooks", "status": "failed", "reason": "trace_hooks.py exited 1"}')
+        self.assertIn("trace-hooks: FAIL unknown mode", out)
+        self.assertEqual((code, out[-1]), (1, "stage0: FAIL"))
+
     def test_an_unreadable_report_line_is_incomplete(self):
         # spec: verify.py read_reports -- a line that is no report could have been any mode's
         for line in ('{"mode": "selftest", "checks": ', '{"status": "ok"}', '{"mode": 7}', '{"mode": null}'):
