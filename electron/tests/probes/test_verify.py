@@ -300,6 +300,13 @@ class VerifyTest(unittest.TestCase):
             f.write(text)
         return path
 
+    def assert_judged(self, code, out, err):
+        """verify.py ends every run with its stage0: line. One without it was seen on 2026-12-25, with nothing on
+        stderr, and the failure did not say whether the child had been killed."""
+        if not out or not out.splitlines()[-1].startswith("stage0: "):
+            ended = "signal %d" % -code if code < 0 else "exit status %d" % code
+            self.fail("verify.py printed no stage0: line last: %s, stderr %r, stdout %r" % (ended, err, out))
+
     def verify(self, reports, toy=True, rules=None, around=True):
         # as `gh run view --log` prints a job: a prefix before each line, and other lines around them
         if around:  # a whole run also has its lane and server lines
@@ -312,6 +319,7 @@ class VerifyTest(unittest.TestCase):
             cmd += ["--rules", self.write("rules.py", rules or TOY_RULES)]
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         out, err = p.communicate()
+        self.assert_judged(p.returncode, out, err)
         self.assertEqual(err, "")
         return p.returncode, out.splitlines()
 
@@ -978,8 +986,27 @@ class VerifyTest(unittest.TestCase):
         p = subprocess.Popen([sys.executable, "-B", VERIFY, self.write("log", log)], stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, universal_newlines=True)
         out, err = p.communicate()
+        self.assert_judged(p.returncode, out, err)
         self.assertEqual(err, "")
         return p.returncode, [l for l in out.splitlines() if not l.startswith("  ")]
+
+    def test_a_verifier_that_gave_no_verdict_says_how_it_ended(self):
+        global VERIFY
+        real = VERIFY
+        try:
+            for source, ended in (("import os; os.kill(os.getpid(), 9)", "signal 9"), ("", "exit status 0"),
+                                  ("import sys; sys.stderr.write('why'); sys.exit(3)", "exit status 3"),
+                                  ("print('selftest: PASS')", "exit status 0")):
+                VERIFY = self.write("stand-in.py", source)
+                for run in (lambda: self.verify([ALIVE]), self.everything):
+                    with self.assertRaises(AssertionError) as failed:
+                        run()
+                    said = str(failed.exception)
+                    self.assertIn("verify.py printed no stage0: line last: %s" % ended, said)
+                    self.assertIn("stderr %r" % ("why" if "why" in source else ""), said)
+                    self.assertIn("stdout %r" % ("selftest: PASS\n" if "print" in source else ""), said)
+        finally:
+            VERIFY = real
 
     def test_a_mode_reported_twice_is_incomplete(self):
         # spec: verify.py not_once -- two reports of one mode leave it unknown which to judge
