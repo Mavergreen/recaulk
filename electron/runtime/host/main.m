@@ -1,14 +1,10 @@
-// Entry point: brings up NSApplication, spawns the bundled Node runtime with
-// one end of a socketpair on fd 3, and hands the other end to EHApp.
+// Entry point: brings up NSApplication, and starts the bundled Node runtime as
+// the main process EHApp serves.
 #import <Cocoa/Cocoa.h>
-#import <spawn.h>
-#import <sys/socket.h>
 #import <signal.h>
 #import "EHApp.h"
+#import "EHChildMainProcess.h"
 #import "EHWebKitVersion.h"
-#import "WebKitLegacy.h"
-
-extern char **environ;
 
 static NSString *ReadTextFile(NSString *path) {
     return [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
@@ -64,21 +60,6 @@ int main(int argc, const char *argv[]) {
         // the child's environment, so both sides name the same agent.
         setenv("EH_DEFAULT_UA", [defaultUserAgent UTF8String], 1);
 
-        int sockets[2];
-        if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
-            NSLog(@"[host] socketpair failed");
-            return 1;
-        }
-
-        posix_spawn_file_actions_t fileActions;
-        posix_spawn_file_actions_init(&fileActions);
-        posix_spawn_file_actions_addclose(&fileActions, sockets[0]);
-        posix_spawn_file_actions_adddup2(&fileActions, sockets[1], 3);
-        posix_spawn_file_actions_addclose(&fileActions, sockets[1]);
-
-        NSMutableArray *environment = [NSMutableArray array];
-        for (char **entry = environ; *entry; entry++)
-            [environment addObject:[NSString stringWithUTF8String:*entry]];
         // Addons are linked with dynamic lookup, so a symbol this OS's
         // Objective-C runtime lacks is searched for across the images loaded in
         // the process when it is first called. Loading the shim into Node ahead
@@ -98,41 +79,26 @@ int main(int argc, const char *argv[]) {
             if (![[entry pathExtension] isEqualToString:@"dylib"]) continue;
             [inserted addObject:[preloadPath stringByAppendingPathComponent:entry]];
         }
-        if ([inserted count]) {
-            [environment addObject:[NSString stringWithFormat:@"DYLD_INSERT_LIBRARIES=%@",
-                                    [inserted componentsJoinedByString:@":"]]];
-            if (getenv("EH_DEBUG"))
-                NSLog(@"[host] preloading %@", [inserted componentsJoinedByString:@", "]);
-        }
-        [environment addObject:[NSString stringWithFormat:@"EH_IPC_FD=%d", 3]];
-        [environment addObject:[NSString stringWithFormat:@"EH_APP_PATH=%@", appPath]];
-        [environment addObject:[NSString stringWithFormat:@"EH_RESOURCE_PATH=%@", resourcePath]];
-        [environment addObject:[NSString stringWithFormat:@"EH_BUNDLE_PATH=%@", [bundle bundlePath]]];
-        [environment addObject:[NSString stringWithFormat:@"EH_DEFAULT_UA=%@", defaultUserAgent]];
-        [environment addObject:[NSString stringWithFormat:@"EH_APP_NAME=%@", appName]];
-        [environment addObject:[NSString stringWithFormat:@"EH_APP_VERSION=%@", appVersion]];
-
-        const char *spawnArgv[] = {[nodePath UTF8String], [bootstrapPath UTF8String], NULL};
-        char **spawnEnvp = (char **)calloc([environment count] + 1, sizeof(char *));
-        for (NSUInteger i = 0; i < [environment count]; i++)
-            spawnEnvp[i] = strdup([environment[i] UTF8String]);
-
-        pid_t nodePid = 0;
-        int rc = posix_spawn(&nodePid, [nodePath UTF8String], &fileActions, NULL,
-                             (char *const *)spawnArgv, spawnEnvp);
-        posix_spawn_file_actions_destroy(&fileActions);
-        close(sockets[1]);
-        if (rc != 0) {
-            NSLog(@"[host] failed to spawn node: %d", rc);
-            return 1;
-        }
-        NSLog(@"[host] node pid %d", nodePid);
 
         EHApp *delegate = [[EHApp alloc] init];
         [delegate setResourcePath:resourcePath];
         [delegate setRendererRuntimeSource:
             ReadTextFile([resourcePath stringByAppendingPathComponent:@"runtime/renderer.js"]) ?: @""];
-        [delegate attachChannelWithFileDescriptor:sockets[0]];
+
+        EHChildMainProcess *node = [[EHChildMainProcess alloc] initWithNodePath:nodePath insertLibraries:inserted];
+        [node setDelegate:delegate];
+        [delegate setMainProcess:node];
+        NSError *error = nil;
+        if (![node startWithEntry:bootstrapPath environment:@{
+                @"EH_APP_PATH": appPath,
+                @"EH_RESOURCE_PATH": resourcePath,
+                @"EH_BUNDLE_PATH": [bundle bundlePath],
+                @"EH_DEFAULT_UA": defaultUserAgent,
+                @"EH_APP_NAME": appName,
+                @"EH_APP_VERSION": appVersion} error:&error]) {
+            NSLog(@"[host] %@", [error localizedDescription]);
+            return 1;
+        }
         [application setDelegate:delegate];
 
         [application run];

@@ -1,5 +1,6 @@
 'use strict';
 const { EventEmitter } = require('events');
+const codec = require('../codec');
 const compat = require('../compat');
 
 // EH_TRACE logs every shim method an app calls, so a startup that stalls
@@ -51,7 +52,8 @@ function createBrowserWindow(ctx) {
     send(channel, ...args) {
       if (process.env.EH_DEBUG && !/heartbeat|ping/i.test(channel))
         console.error(`[main] -> renderer ${this.window.id}: ${channel}`);
-      ctx.channel.post('window.send', { windowId: this.window.id, channel, args });
+      ctx.channel.post('window.send',
+        { windowId: this.window.id, channel, args: codec.encodeArgs(args) });
     }
     postMessage(channel, message) { this.send(channel, message); }
     // WebKit hands back a string, so the result is serialised in the page and
@@ -69,8 +71,7 @@ function createBrowserWindow(ctx) {
         `try{return JSON.stringify({v:__r})||'{}';}catch(e){return '{}';}})()`;
       return ctx.channel.call('window.executeJavaScript',
         { windowId: this.window.id, script: wrapped }).then((raw) => {
-        let result;
-        try { result = JSON.parse(raw || '{}'); } catch (err) { return raw; }
+        const result = codec.decodeEvalResult(raw);
         if (result.e !== undefined) throw new Error(result.e);
         if (result.pending !== undefined) return this.window.awaitEval(result.pending);
         return result.v;

@@ -1,4 +1,5 @@
 #import "EHApp.h"
+#import "EHWebKit1Engine.h"
 #import "EHWindow.h"
 #import "EHProtocol.h"
 #import <CoreServices/CoreServices.h>
@@ -35,6 +36,7 @@ extern CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID connection,
 static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
 @implementation EHApp {
+    id<EHEngine> _engine;            // makes every window's page
     NSMutableDictionary *_windows;   // windowId -> EHWindow
     NSMutableArray *_pendingURLs;    // URLs that arrived before Node was ready
     NSMutableDictionary *_cookieSnapshot;
@@ -55,6 +57,8 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
 - (id)init {
     if (!(self = [super init])) return nil;
+    _engine = [[EHWebKit1Engine engine] retain];
+    [_engine setDelegate:self];
     _windows = [[NSMutableDictionary alloc] init];
     _pendingURLs = [[NSMutableArray alloc] init];
     _powerBlockers = [[NSMutableDictionary alloc] init];
@@ -73,17 +77,9 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [_powerBlockers release];
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release];
-    [_windows release]; [_pendingURLs release]; [_channel release]; [_resourcePath release];
+    [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release];
     [_rendererRuntimeSource release];
     [super dealloc];
-}
-
-- (void)attachChannelWithFileDescriptor:(int)fd {
-    EHChannel *channel = [[EHChannel alloc] initWithFileDescriptor:fd];
-    [channel setDelegate:self];
-    [self setChannel:channel];
-    [channel release];
-    [_channel start];
 }
 
 // Registered before launch completes so a URL that started the app is not missed.
@@ -125,8 +121,8 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
                              NSWindowDidBecomeKeyNotification])
         [[NSNotificationCenter defaultCenter] addObserver:self
             selector:@selector(fullScreenStateChanged:) name:name object:nil];
-    [_channel emit:@"app.ready" payload:@{}];
-    for (NSString *url in _pendingURLs) [_channel emit:@"app.openUrl" payload:@{@"url": url}];
+    [_mainProcess emit:@"app.ready" payload:@{}];
+    for (NSString *url in _pendingURLs) [_mainProcess emit:@"app.openUrl" payload:@{@"url": url}];
     [_pendingURLs removeAllObjects];
 }
 
@@ -137,7 +133,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     NSString *url = [[event paramDescriptorForKeyword:keyDirectObject] stringValue];
     if (![url length]) return;
     NSLog(@"[host] open-url %@", url);
-    if (_nodeReady) [_channel emit:@"app.openUrl" payload:@{@"url": url}];
+    if (_nodeReady) [_mainProcess emit:@"app.openUrl" payload:@{@"url": url}];
     else [_pendingURLs addObject:url];
 }
 
@@ -146,13 +142,13 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     if (_quitting) return NSTerminateNow;
-    [_channel emit:@"app.beforeQuit" payload:@{}];
+    [_mainProcess emit:@"app.beforeQuit" payload:@{}];
     return NSTerminateNow;
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return NO; }
 
-- (void)channelDidDisconnect:(EHChannel *)channel {
+- (void)mainProcess:(id<EHMainProcess>)process didExitWithStatus:(int)status {
     NSLog(@"[host] node process disconnected; terminating");
     _quitting = YES;
     [NSApp terminate:nil];
@@ -168,10 +164,32 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     return _windows[@(windowId)];
 }
 
-- (id)channel:(EHChannel *)channel
-   didReceiveCommand:(NSString *)method
-             payload:(NSDictionary *)payload
-               error:(NSString **)error {
+// For what the host still asks of WebKit1 itself, until Task 8 of the stage-1 plan
+- (WebView *)webViewForPayload:(NSDictionary *)payload {
+    return (WebView *)[[[self windowForPayload:payload] page] view];
+}
+
+- (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method
+            payload:(NSDictionary *)payload reply:(EHReply)reply {
+    if ([method isEqualToString:@"window.executeJavaScript"]) {
+        id<EHEngineView> page = [[self windowForPayload:payload] page];
+        if (!page) { reply([NSNull null], nil); return; }
+        [page evaluate:payload[@"script"] inFrame:nil world:EHWorldPage
+            completion:^(EHIPCPayload *value, NSError *failure) { reply(value ?: [NSNull null], nil); }];
+        return;
+    }
+    NSString *error = nil;
+    id result = [self resultForCommand:method payload:payload error:&error];
+    reply(result, error);
+}
+
+- (void)mainProcess:(id<EHMainProcess>)process deliverMessage:(EHIPCPayload *)message
+             toView:(NSInteger)viewId frame:(EHFrameRef *)frame {
+    [[[self windowWithId:viewId] page] pushMessage:message toFrame:frame];
+}
+
+// A JSON-encodable result or an EHIPCPayload, or nil with *error set.
+- (id)resultForCommand:(NSString *)method payload:(NSDictionary *)payload error:(NSString **)error {
 
     // --- app ---
     if ([method isEqualToString:@"app.quit"]) {
@@ -218,8 +236,12 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         }
         EHWindow *window = [[EHWindow alloc] initWithId:windowId
                                                 options:payload[@"options"] ?: @{}
-                                                channel:_channel];
-        [window setPreloadSource:[self preloadSourceFor:payload[@"options"]]];
+                                            mainProcess:_mainProcess
+                                                 engine:_engine];
+        EHPreloadScript *preload = [[[EHPreloadScript alloc] init] autorelease];
+        [preload setSource:[self preloadSourceFor:payload[@"options"]]];
+        [preload setWorld:EHWorldPreload];
+        [[window page] setPreloadScripts:@[preload]];
         _windows[@(windowId)] = window;
         [window release];
         return @{@"windowId": @(windowId)};
@@ -232,7 +254,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
             url = [NSString stringWithUTF8String:override];
             NSLog(@"[host] EH_START_URL overriding first window -> %@", url);
         }
-        [[self windowForPayload:payload] loadURL:url];
+        [[[self windowForPayload:payload] page] loadURL:url];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.show"]) {
@@ -296,21 +318,16 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.reload"]) {
-        [[[self windowForPayload:payload] webView] reload:nil];
+        [[[self windowForPayload:payload] page] reloadIgnoringCache:NO];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.reloadIgnoringCache"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
-        if ([webView respondsToSelector:@selector(reloadFromOrigin:)])
-            [webView reloadFromOrigin:nil];
-        else
-            [webView reload:nil];
+        [[[self windowForPayload:payload] page] reloadIgnoringCache:YES];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.setUserAgent"]) {
         NSString *userAgent = payload[@"userAgent"];
-        WebView *webView = [[self windowForPayload:payload] webView];
-        if ([userAgent length]) [webView setCustomUserAgent:userAgent];
+        if ([userAgent length]) [[[self windowForPayload:payload] page] setUserAgent:userAgent];
         if (getenv("EH_DEBUG")) NSLog(@"[host] user agent -> %@", userAgent);
         return [NSNull null];
     }
@@ -509,7 +526,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
     // --- web contents operations ---
     if ([method isEqualToString:@"window.setZoomFactor"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         float factor = [payload[@"factor"] floatValue] ?: 1.0;
         if ([webView respondsToSelector:@selector(setPageSizeMultiplier:)])
             [webView setPageSizeMultiplier:factor];
@@ -518,13 +535,13 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.getZoomFactor"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         if ([webView respondsToSelector:@selector(pageSizeMultiplier)])
             return @([webView pageSizeMultiplier]);
         return @([webView textSizeMultiplier]);
     }
     if ([method isEqualToString:@"window.findInPage"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         BOOL found = [webView searchFor:payload[@"text"] ?: @""
                               direction:![payload[@"backward"] boolValue]
                           caseSensitive:[payload[@"matchCase"] boolValue]
@@ -533,12 +550,12 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     }
     if ([method isEqualToString:@"window.stopFindInPage"]) {
         // Clearing the selection is how a WebKit1 find is dismissed.
-        [[[self windowForPayload:payload] webView]
+        [[self webViewForPayload:payload]
             stringByEvaluatingJavaScriptFromString:@"window.getSelection().removeAllRanges()"];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.editingCommand"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         NSString *command = payload[@"command"];
         NSDictionary *selectors = @{
             @"copy": @"copy:", @"cut": @"cut:", @"paste": @"paste:",
@@ -560,10 +577,10 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.getURL"]) {
-        return @{@"url": [[self windowForPayload:payload] currentURL] ?: @""};
+        return @{@"url": [[[self windowForPayload:payload] page] currentURL] ?: @""};
     }
     if ([method isEqualToString:@"window.navigation"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         NSString *what = payload[@"what"];
         // Stepping through history can restore a page without loading it
         // again, and then no navigation callback arrives. The back/forward
@@ -575,7 +592,10 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         }
         if ([what isEqualToString:@"canGoBack"]) return @([webView canGoBack]);
         if ([what isEqualToString:@"canGoForward"]) return @([webView canGoForward]);
-        if ([what isEqualToString:@"stop"]) { [[webView mainFrame] stopLoading]; return [NSNull null]; }
+        if ([what isEqualToString:@"stop"]) {
+            [[[self windowForPayload:payload] page] stop];
+            return [NSNull null];
+        }
         if ([what isEqualToString:@"clearHistory"]) {
             [webView setMaintainsBackForwardList:NO];
             [webView setMaintainsBackForwardList:YES];
@@ -584,7 +604,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.capturePage"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         NSRect bounds = [webView bounds];
         if (payload[@"width"] && [payload[@"width"] doubleValue] > 0) {
             bounds = NSMakeRect([payload[@"x"] doubleValue], [payload[@"y"] doubleValue],
@@ -598,14 +618,14 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
                  @"width": @(NSWidth(bounds)), @"height": @(NSHeight(bounds))};
     }
     if ([method isEqualToString:@"window.printToPDF"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         NSView *documentView = [[[webView mainFrame] frameView] documentView];
         if (!documentView) return @{@"pdf": @""};
         NSData *pdf = [documentView dataWithPDFInsideRect:[documentView bounds]];
         return @{@"pdf": pdf ? [pdf base64EncodedStringWithOptions:0] : @""};
     }
     if ([method isEqualToString:@"window.print"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         NSView *documentView = [[[webView mainFrame] frameView] documentView];
         if (documentView) {
             NSPrintOperation *operation = [NSPrintOperation printOperationWithView:documentView];
@@ -621,13 +641,6 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     }
     if ([method isEqualToString:@"window.setTitle"]) {
         [[[self windowForPayload:payload] window] setTitle:payload[@"title"] ?: @""];
-        return [NSNull null];
-    }
-    if ([method isEqualToString:@"window.executeJavaScript"]) {
-        return [[self windowForPayload:payload] evaluateJavaScript:payload[@"script"]] ?: [NSNull null];
-    }
-    if ([method isEqualToString:@"window.send"]) {
-        [[self windowForPayload:payload] dispatchToRenderer:payload];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.openDevTools"]) {
@@ -797,12 +810,12 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.setSpellChecking"]) {
-        [[[self windowForPayload:payload] webView]
+        [[self webViewForPayload:payload]
             setContinuousSpellCheckingEnabled:[payload[@"enabled"] boolValue]];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.goToIndex"]) {
-        WebView *webView = [[self windowForPayload:payload] webView];
+        WebView *webView = [self webViewForPayload:payload];
         WebBackForwardList *list = [webView backForwardList];
         NSInteger index = [payload[@"index"] integerValue];
         // The app counts entries from the start of the list; the back/forward
@@ -813,13 +826,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return @{@"url": [[list currentItem] URLString] ?: @""};
     }
     if ([method isEqualToString:@"window.reloadRenderer"]) {
-        // There is no separate renderer process to end, so the page is torn
-        // down and loaded again, which is what the app is asking to happen.
-        EHWindow *window = [self windowForPayload:payload];
-        NSString *url = [[[[window webView] mainFrame] dataSource] request] ?
-            [[[[[window webView] mainFrame] dataSource] request] URL].absoluteString : nil;
-        [[window webView] stopLoading:nil];
-        if ([url length]) [window loadURL:url];
+        [[[self windowForPayload:payload] page] reloadInFreshPage];
         return [NSNull null];
     }
     if ([method isEqualToString:@"menu.popup"]) {
@@ -930,7 +937,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     // --- views hosted inside a window ---
     if ([method isEqualToString:@"view.setBounds"]) {
         EHWindow *view = [self windowForPayload:payload];
-        NSView *webView = [view webView];
+        NSView *webView = [[view page] view];
         NSView *parent = [webView superview];
         if (!parent) return [NSNull null];
         // Bounds arrive in the top-left origin the app side works in.
@@ -942,7 +949,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"view.getBounds"]) {
-        NSView *webView = [[self windowForPayload:payload] webView];
+        NSView *webView = [[[self windowForPayload:payload] page] view];
         NSView *parent = [webView superview];
         NSRect frame = [webView frame];
         return @{@"x": @(frame.origin.x),
@@ -950,7 +957,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
                  @"width": @(frame.size.width), @"height": @(frame.size.height)};
     }
     if ([method isEqualToString:@"view.setAutoResize"]) {
-        NSView *webView = [[self windowForPayload:payload] webView];
+        NSView *webView = [[[self windowForPayload:payload] page] view];
         NSUInteger mask = NSViewNotSizable;
         if ([payload[@"width"] boolValue]) mask |= NSViewWidthSizable;
         if ([payload[@"height"] boolValue]) mask |= NSViewHeightSizable;
@@ -960,13 +967,13 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"view.removeFromWindow"]) {
-        [[[self windowForPayload:payload] webView] removeFromSuperview];
+        [[[[self windowForPayload:payload] page] view] removeFromSuperview];
         return [NSNull null];
     }
     if ([method isEqualToString:@"view.addToWindow"]) {
         EHWindow *view = [self windowWithId:[payload[@"viewId"] integerValue]];
         EHWindow *host = [self windowForPayload:payload];
-        if (view && host) [[[host window] contentView] addSubview:[view webView]];
+        if (view && host) [[[host window] contentView] addSubview:[[view page] view]];
         return [NSNull null];
     }
 
@@ -1508,7 +1515,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         NSNumber *key = @([payload[@"downloadId"] integerValue]);
         [_downloads[key] cancel];
         [self updateDownload:key with:@{@"state": @"cancelled"}];
-        [_channel emit:@"download.done" payload:_downloadInfo[key]];
+        [_mainProcess emit:@"download.done" payload:_downloadInfo[key]];
         [_downloads removeObjectForKey:key];
         return [NSNull null];
     }
@@ -1522,7 +1529,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     // --- custom URL schemes ---
     if ([method isEqualToString:@"protocol.register"]) {
         [NSURLProtocol registerClass:[EHProtocol class]];
-        [EHProtocol setChannel:_channel];
+        [EHProtocol setMainProcess:_mainProcess];
         [EHProtocol registerScheme:payload[@"scheme"]];
         // WebKit treats a registered scheme as local so pages served from it can
         // load their own resources.
@@ -1829,11 +1836,11 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         @"com.apple.screenIsLocked": @"lock-screen",
         @"com.apple.screenIsUnlocked": @"unlock-screen"};
     NSString *event = names[[notification name]];
-    if (event) [_channel emit:@"power.event" payload:@{@"event": event}];
+    if (event) [_mainProcess emit:@"power.event" payload:@{@"event": event}];
 }
 
 - (void)distributedNotification:(NSNotification *)notification {
-    [_channel emit:@"systemPreferences.notification" payload:@{
+    [_mainProcess emit:@"systemPreferences.notification" payload:@{
         @"name": [notification name] ?: @"",
         @"object": [[notification object] description] ?: @""}];
 }
@@ -1896,7 +1903,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 - (void)screensChanged:(NSNotification *)notification {
     NSMutableArray *displays = [NSMutableArray array];
     for (NSScreen *screen in [NSScreen screens]) [displays addObject:[self describeDisplay:screen]];
-    [_channel emit:@"screen.changed" payload:@{@"displays": displays}];
+    [_mainProcess emit:@"screen.changed" payload:@{@"displays": displays}];
 }
 
 #pragma mark - Global shortcuts
@@ -1913,7 +1920,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 }
 
 - (void)hotKeyPressed:(UInt32)shortcutId {
-    [_channel emit:@"globalShortcut.pressed" payload:@{@"shortcutId": @(shortcutId)}];
+    [_mainProcess emit:@"globalShortcut.pressed" payload:@{@"shortcutId": @(shortcutId)}];
 }
 
 - (void)installHotKeyHandlerOnce {
@@ -2012,14 +2019,14 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     NSNumber *notificationId = [notification userInfo][@"notificationId"];
     NSString *name = @"notification.click";
     if ([notification activationType] == NSUserNotificationActivationTypeReplied) {
-        [_channel emit:@"notification.reply" payload:@{
+        [_mainProcess emit:@"notification.reply" payload:@{
             @"notificationId": notificationId ?: @0,
             @"reply": [[notification response] string] ?: @""}];
         return;
     }
     if ([notification activationType] == NSUserNotificationActivationTypeActionButtonClicked)
         name = @"notification.action";
-    [_channel emit:name payload:@{@"notificationId": notificationId ?: @0}];
+    [_mainProcess emit:name payload:@{@"notificationId": notificationId ?: @0}];
 }
 
 // Always present the banner: the app decides when to notify, and this process
@@ -2176,7 +2183,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 - (NSDictionary *)askWebRequest:(NSString *)stage details:(NSDictionary *)details {
     NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:details];
     payload[@"stage"] = stage;
-    id reply = [_channel callSync:@"webRequest.dispatch" payload:payload timeout:5.0];
+    id reply = [_mainProcess callSync:@"webRequest.dispatch" payload:payload timeout:5.0];
     return [reply isKindOfClass:[NSDictionary class]] ? reply : @{};
 }
 
@@ -2184,7 +2191,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     if (![self hasWebRequestListenerFor:stage url:details[@"url"] ?: @""]) return;
     NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:details];
     payload[@"stage"] = stage;
-    [_channel emit:@"webRequest.event" payload:payload];
+    [_mainProcess emit:@"webRequest.event" payload:payload];
 }
 
 - (void)applyTrayImage:(NSString *)path toItem:(NSStatusItem *)item {
@@ -2202,10 +2209,16 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 - (void)trayClicked:(id)sender {
     for (NSNumber *trayId in _trays) {
         if (_trays[trayId] != sender) continue;
-        [_channel emit:@"tray.click" payload:@{@"trayId": trayId}];
+        [_mainProcess emit:@"tray.click" payload:@{@"trayId": trayId}];
         return;
     }
 }
+
+#pragma mark - What the engine reports
+
+// Neither is sent until Task 8 of the stage-1 plan, when the engine takes over schemes and downloads.
+- (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request { }
+- (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download inView:(id<EHEngineView>)view { }
 
 #pragma mark - Downloads
 
@@ -2235,13 +2248,13 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     NSMutableDictionary *info = _downloadInfo[key];
     if (!info) return;
     [info addEntriesFromDictionary:changes];
-    [_channel emit:@"download.updated" payload:info];
+    [_mainProcess emit:@"download.updated" payload:info];
 }
 
 - (void)downloadDidBegin:(NSURLDownload *)download {
     NSNumber *key = [self keyForDownload:download];
     if (!key) key = [self registerDownload:download url:@""];
-    [_channel emit:@"download.started" payload:_downloadInfo[key]];
+    [_mainProcess emit:@"download.started" payload:_downloadInfo[key]];
 }
 
 - (void)download:(NSURLDownload *)download didReceiveResponse:(NSURLResponse *)response {
@@ -2295,6 +2308,8 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 
     NSNumber *key = [self keyForDownload:download];
     NSString *chosen = nil;
+    // A command that callSync: runs below can drop the last reference to it.
+    [[download retain] autorelease];
 
     // Electron guarantees will-download runs before the destination is fixed,
     // so the app gets a synchronous say in where this lands (or whether it
@@ -2302,7 +2317,8 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     if (key) {
         NSMutableDictionary *info = _downloadInfo[key];
         info[@"filename"] = filename ?: @"";
-        id decision = [_channel callSync:@"download.willDownload" payload:info timeout:10.0];
+        id decision = [_mainProcess callSync:@"download.willDownload" payload:info timeout:10.0];
+        if (_downloads[key] != download) return;   // cancelled or paused meanwhile
         if ([decision isKindOfClass:[NSDictionary class]]) {
             if ([decision[@"cancelled"] boolValue]) {
                 [download cancel];
@@ -2358,7 +2374,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     }
 
     [self updateDownload:key with:@{@"state": @"completed"}];
-    [_channel emit:@"download.done" payload:_downloadInfo[key]];
+    [_mainProcess emit:@"download.done" payload:_downloadInfo[key]];
     [_downloads removeObjectForKey:key];
 }
 
@@ -2367,7 +2383,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     if (!key) return;
     [self updateDownload:key with:@{
         @"state": @"interrupted", @"error": [error localizedDescription] ?: @""}];
-    [_channel emit:@"download.done" payload:_downloadInfo[key]];
+    [_mainProcess emit:@"download.done" payload:_downloadInfo[key]];
     [_downloads removeObjectForKey:key];
 }
 
@@ -2416,7 +2432,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     for (NSString *key in current) {
         NSString *previous = _cookieSnapshot[key];
         if (previous && [previous isEqualToString:current[key]]) continue;
-        [_channel emit:@"cookies.changed" payload:@{
+        [_mainProcess emit:@"cookies.changed" payload:@{
             @"cookie": [self describeCookie:cookiesByKey[key]],
             @"cause": previous ? @"overwrite" : @"explicit",
             @"removed": @NO}];
@@ -2424,7 +2440,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     for (NSString *key in _cookieSnapshot) {
         if (current[key]) continue;
         NSArray *parts = [key componentsSeparatedByString:@"\t"];
-        [_channel emit:@"cookies.changed" payload:@{
+        [_mainProcess emit:@"cookies.changed" payload:@{
             @"cookie": @{@"name": parts[0], @"domain": [parts count] > 1 ? parts[1] : @"",
                          @"path": [parts count] > 2 ? parts[2] : @"/", @"value": @""},
             @"cause": @"explicit", @"removed": @YES}];
@@ -2473,7 +2489,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
             [source appendString:preload];
             [source appendString:@"\n} catch (e) { window.__electronHostBridge.preloadFailed(String(e)); } })();\n"];
         } else {
-            [_channel emit:@"window.preloadError" payload:@{
+            [_mainProcess emit:@"window.preloadError" payload:@{
                 @"preloadPath": preloadPath,
                 @"error": @"the preload script could not be read"}];
         }
@@ -2640,20 +2656,16 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 }
 
 - (void)reloadKeyWindow:(id)sender {
-    [[[self keyEHWindow] webView] reload:sender];
+    [[[self keyEHWindow] page] reloadIgnoringCache:NO];
 }
 
 - (void)reloadKeyWindowIgnoringCache:(id)sender {
-    WebView *webView = [[self keyEHWindow] webView];
-    if ([webView respondsToSelector:@selector(reloadFromOrigin:)])
-        [webView performSelector:@selector(reloadFromOrigin:) withObject:sender];
-    else
-        [webView reload:sender];
+    [[[self keyEHWindow] page] reloadIgnoringCache:YES];
 }
 
 - (void)menuItemSelected:(NSMenuItem *)sender {
     id wireId = [sender representedObject];
-    if (wireId) [_channel emit:@"menu.click" payload:@{@"wireId": wireId}];
+    if (wireId) [_mainProcess emit:@"menu.click" payload:@{@"wireId": wireId}];
 }
 
 // Translates an Electron accelerator ("CmdOrCtrl+Shift+K") into a key

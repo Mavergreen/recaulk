@@ -5,6 +5,7 @@
 // the ports on an ipcRenderer event.
 
 const { EventEmitter } = require('events');
+const codec = require('../codec');
 
 let nextPortId = 1;
 
@@ -22,7 +23,7 @@ class MessagePortMain extends EventEmitter {
 
   postMessage(message, transfer) {
     if (this.closed || !this.peer) return;
-    this.peer.receive({ data: message, ports: transfer || [] });
+    this.peer.receive({ data: codec.clonePortMessage(message), ports: transfer || [] });
   }
 
   receive(event) {

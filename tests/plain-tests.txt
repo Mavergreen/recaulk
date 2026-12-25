@@ -10,6 +10,7 @@
 # excluded (modern-Mac oracles of the native launch method, which 10.9 lacks, or a 10.14+ setup step): tests/objc-workspace-context-prepare.sh tests/objc-workspace-harness-errors.sh tests/objc-workspace-interruption.sh tests/objc-workspace-options.sh tests/objc-workspace-recent-controls.sh tests/objc-workspace-reference-root.sh tests/objc-workspace-reference.sh
 # excluded (tests/electron-runtime.sh, listed below, runs it): tests/electron/trace-compare.sh
 # excluded (it is make itself, in a fresh clone; the release suite runs it on 10.9): tests/plain-build.sh
+# excluded (they need node, which a plain build has none of): tests/electron-codec.sh
 
 tests/aligned-alloc-contract-test.sh
 tests/appkit-data-test.sh

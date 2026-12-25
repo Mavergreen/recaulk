@@ -1,20 +1,7 @@
 #import "EHWindow.h"
 #import <QuartzCore/QuartzCore.h>
-#import "EHChannel.h"
+#import "EHMainProcess.h"
 #import "EHApp.h"
-
-static NSString *EHJSONEncode(id object) {
-    if (!object) return @"null";
-    NSData *data = [NSJSONSerialization dataWithJSONObject:object options:0 error:NULL];
-    if (!data) return @"null";
-    return [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
-}
-
-static id EHJSONDecode(NSString *text) {
-    if (![text isKindOfClass:[NSString class]]) return nil;
-    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
-    return data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-}
 
 // A window's content view is laid out below its title bar, and this OS has no
 // full-size content view to ask for instead, so the view that holds the page
@@ -122,16 +109,12 @@ static NSColor *EHEdgeColorOfPage(NSView *page) {
 // length of the drag and takes the size it was last asked for once the drag is
 // over: the window's edges still follow the mouse, the page inside them stays
 // as it was, and the whole gesture costs one reflow.
-@interface EHPageView : WebView {
+@implementation EHPageView {
     BOOL _frozen;
     BOOL _settingHeldFrame;
     NSRect _frameWhenFrozen;
     NSSize _parentSizeWhenFrozen;
 }
-- (void)setFrozen:(BOOL)frozen;
-@end
-
-@implementation EHPageView
 
 // The frame a frozen page takes instead of the one it was handed: the size it
 // already has, at the position that keeps its top-left corner against the
@@ -220,68 +203,12 @@ static BOOL EHReflowsDuringLiveResize(void) {
     return value && *value && strcmp(value, "0") != 0;
 }
 
-#pragma mark - Bridge exposed to page JavaScript
-
-@implementation EHBridge
-
-+ (BOOL)isSelectorExcludedFromWebScript:(SEL)selector {
-    return !(selector == @selector(sendSync:) ||
-             selector == @selector(send:) ||
-             selector == @selector(log:) ||
-             selector == @selector(preloadFailed:));
-}
-
-+ (NSString *)webScriptNameForSelector:(SEL)selector {
-    if (selector == @selector(sendSync:)) return @"sendSync";
-    if (selector == @selector(send:)) return @"send";
-    if (selector == @selector(log:)) return @"log";
-    if (selector == @selector(preloadFailed:)) return @"preloadFailed";
-    return nil;
-}
-
-+ (BOOL)isKeyExcludedFromWebScript:(const char *)name { return YES; }
-
-// Synchronous because WebKit1 dispatches WebScriptObject calls in-process on the
-// calling thread; this is what makes ipcRenderer.sendSync faithful.
-// Reports a preload failure the way Electron's preload-error event does.
-- (void)preloadFailed:(NSString *)message {
-    if (!_owner) return;
-    [[_owner channel] emit:@"window.preloadError" payload:@{
-        @"windowId": @([_owner windowId]), @"error": message ?: @""}];
-}
-
-- (NSString *)sendSync:(NSString *)payloadJSON {
-    if (!_owner) return @"{}";
-    id payload = EHJSONDecode(payloadJSON);
-    if (!payload) return @"null";
-    NSMutableDictionary *message = [NSMutableDictionary dictionaryWithDictionary:payload];
-    message[@"windowId"] = @([_owner windowId]);
-    id result = [[_owner channel] callSync:@"ipc.rendererSync" payload:message timeout:30.0];
-    return EHJSONEncode(@{@"value": result ?: [NSNull null]});
-}
-
-- (void)send:(NSString *)payloadJSON {
-    if (!_owner) return;
-    id payload = EHJSONDecode(payloadJSON);
-    if (!payload) return;
-    NSMutableDictionary *message = [NSMutableDictionary dictionaryWithDictionary:payload];
-    message[@"windowId"] = @([_owner windowId]);
-    [[_owner channel] emit:@"ipc.rendererAsync" payload:message];
-}
-
-- (void)log:(NSString *)message { NSLog(@"[renderer] %@", message); }
-
-@end
-
 #pragma mark - Window
 
 @implementation EHWindow {
-    EHBridge *_bridge;
     BOOL _showWhenReady;
     BOOL _startsFullScreen;    // the app asked for fullscreen: true
     NSInteger _hostWindowId;   // non-zero when this is a view inside a window
-    NSArray *_dragRegions;     // rects the page says drag the window
-    NSArray *_controlRegions;  // rects inside those that do not
     id _dragMonitor;           // watches for presses that should move the window
     BOOL _hidesTitleBar;       // page covers the title bar strip
     BOOL _hidesWindowButtons;  // the app draws its own close and minimise
@@ -289,10 +216,11 @@ static BOOL EHReflowsDuringLiveResize(void) {
     NSView *_cornerClip;       // clips the page to the window's rounded top
 }
 
-- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options channel:(EHChannel *)channel {
+- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options
+     mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine {
     if (!(self = [super init])) return nil;
     _windowId = windowId;
-    _channel = channel;
+    _mainProcess = mainProcess;
 
     CGFloat width = [options[@"width"] doubleValue] ?: 800;
     CGFloat height = [options[@"height"] doubleValue] ?: 600;
@@ -336,41 +264,25 @@ static BOOL EHReflowsDuringLiveResize(void) {
         [self setFullScreenable:YES];
     }
 
-    _webView = [[EHPageView alloc] initWithFrame:NSMakeRect(0, 0, width, height)
-                                       frameName:nil groupName:@"electron-webkit"];
+    EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
+    [configuration setViewId:windowId];
+    [configuration setFrame:NSMakeRect(0, 0, width, height)];
+    [configuration setWebPreferences:options[@"webPreferences"]];
+    [configuration setReportsDragRegions:_hidesTitleBar];
+    [configuration setDelegate:self];
     // Every request the page makes carries the user agent an Electron build of
     // this app would have sent, rather than the engine's own, which names
     // Safari. Servers do read it. An app that sets its own through
     // webContents.setUserAgent replaces this afterwards.
     const char *defaultUserAgent = getenv("EH_DEFAULT_UA");
     if (defaultUserAgent && *defaultUserAgent)
-        [_webView setCustomUserAgent:[NSString stringWithUTF8String:defaultUserAgent]];
-    [_webView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-    [_webView setFrameLoadDelegate:self];
-    [_webView setUIDelegate:self];
-    [_webView setPolicyDelegate:self];
-    [_webView setDownloadDelegate:[NSApp delegate]];
-    [_webView setResourceLoadDelegate:self];
-    // A window with no title bar of its own is moved by dragging whatever the
-    // page nominates, and WebKit reports those areas through its Dashboard
-    // machinery, which has to be switched on for a page to be measured at all.
-    // The behaviours named here are the ones that make it report:
-    //   0 AlwaysSendMouseEventsToAllWindows  1 AlwaysSendActiveNullEventsToPlugIns
-    //   3 AllowWheelScrolling                4 UseBackwardCompatibilityMode
-    // EH_DASHBOARD_REGIONS overrides the set, for looking into region problems.
-    const char *dashboardMode = getenv("EH_DASHBOARD_REGIONS");
-    if ((dashboardMode || _hidesTitleBar) &&
-        [_webView respondsToSelector:@selector(_setDashboardBehavior:to:)]) {
-        if (!dashboardMode) dashboardMode = "0134";
-        if (strcmp(dashboardMode, "none") != 0) {
-            for (const char *cursor = dashboardMode; *cursor; cursor++) {
-                if (*cursor < '0' || *cursor > '9') continue;
-                [_webView _setDashboardBehavior:(NSUInteger)(*cursor - '0') to:YES];
-            }
-        }
-        if (getenv("EH_DEBUG"))
-            NSLog(@"[host] window drag regions enabled");
-
+        [configuration setUserAgent:[NSString stringWithUTF8String:defaultUserAgent]];
+    _page = [[engine createViewWithConfiguration:configuration] retain];
+    NSView *pageView = [_page view];
+    [pageView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+    [(WebView *)pageView setResourceLoadDelegate:self];   // until Task 8 of the stage-1 plan
+    if ((getenv("EH_DASHBOARD_REGIONS") || _hidesTitleBar) &&
+        [pageView respondsToSelector:@selector(_setDashboardBehavior:to:)]) {
         // A press that lands on a region the page declared as draggable moves
         // the window instead of reaching the page.
         EHWindow *window = self;
@@ -385,75 +297,31 @@ static BOOL EHReflowsDuringLiveResize(void) {
     if (_window && _hidesTitleBar) {
         [self layerContentOverTitleBar];
     } else if (_window) {
-        [_window setContentView:_webView];
+        [_window setContentView:pageView];
     } else {
-        [_webView setAutoresizingMask:NSViewNotSizable];
+        [pageView setAutoresizingMask:NSViewNotSizable];
         EHWindow *host = [(EHApp *)[NSApp delegate] windowWithId:_hostWindowId];
-        [[[host window] contentView] addSubview:_webView];
+        [[[host window] contentView] addSubview:pageView];
     }
 
-    _bridge = [[EHBridge alloc] init];
-    [_bridge setOwner:self];
-
-    [self configurePreferences:options];
     [self applyOptions:options];
     return self;
 }
 
 - (void)dealloc {
     [self teardown];
-    [_bridge release]; [_webView release]; [_window release]; [_preloadSource release];
+    [_page release]; [_window release];
 
     [super dealloc];
 }
 
-// Stops the page and cuts every path back into this object. The page's own
-// timers can fire after this window has gone, and the bridge they call through
-// holds no reference of its own.
+// Closes the page and cuts every path back into this object.
 - (void)teardown {
-    [_bridge setOwner:nil];
-    [[_webView mainFrame] stopLoading];
-    [_webView setFrameLoadDelegate:nil];
-    [_webView setUIDelegate:nil];
-    [_webView setPolicyDelegate:nil];
-    [_webView setResourceLoadDelegate:nil];
-    [_webView setDownloadDelegate:nil];
-    [_webView removeFromSuperview];
+    [_page close];
     [_window setDelegate:nil];
     if (_dragMonitor) {
         [NSEvent removeMonitor:_dragMonitor];
         [_dragMonitor release]; _dragMonitor = nil;
-    }
-}
-
-- (void)configurePreferences:(NSDictionary *)options {
-    WebPreferences *prefs = [_webView preferences];
-    [prefs setJavaScriptEnabled:YES];
-    [prefs setJavaScriptCanOpenWindowsAutomatically:YES];
-    [prefs setLocalStorageEnabled:YES];
-    [prefs setDatabasesEnabled:YES];
-    [prefs setOfflineWebApplicationCacheEnabled:YES];
-    [prefs setUsesPageCache:NO];
-    if ([prefs respondsToSelector:@selector(setDeveloperExtrasEnabled:)])
-        [prefs setDeveloperExtrasEnabled:YES];
-    if ([prefs respondsToSelector:@selector(setAcceleratedCompositingEnabled:)])
-        [prefs setAcceleratedCompositingEnabled:YES];
-    if ([prefs respondsToSelector:@selector(setWebGLEnabled:)])
-        [prefs setWebGLEnabled:YES];
-    if ([prefs respondsToSelector:@selector(setMediaSourceEnabled:)])
-        [prefs setMediaSourceEnabled:YES];
-    if ([prefs respondsToSelector:@selector(setFetchAPIEnabled:)])
-        [prefs setFetchAPIEnabled:YES];
-    // Electron's webSecurity:false maps onto the WebPreferences SPI directly.
-    NSDictionary *webPreferences = options[@"webPreferences"];
-    if ([webPreferences isKindOfClass:[NSDictionary class]] &&
-        webPreferences[@"webSecurity"] && ![webPreferences[@"webSecurity"] boolValue]) {
-        if ([prefs respondsToSelector:@selector(setWebSecurityEnabled:)])
-            [prefs setWebSecurityEnabled:NO];
-        if ([prefs respondsToSelector:@selector(setAllowUniversalAccessFromFileURLs:)])
-            [prefs setAllowUniversalAccessFromFileURLs:YES];
-        if ([prefs respondsToSelector:@selector(setAllowFileAccessFromFileURLs:)])
-            [prefs setAllowFileAccessFromFileURLs:YES];
     }
 }
 
@@ -493,7 +361,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)setDeclaredBackgroundColor:(NSColor *)color {
     if (!color) return;
     [_window setBackgroundColor:color];
-    NSView *pageHost = [_webView superview];
+    NSView *pageHost = [[_page view] superview];
     if ([pageHost isKindOfClass:[EHFullFrameView class]])
         [(EHFullFrameView *)pageHost setDeclaredGround:color];
 }
@@ -508,10 +376,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     // wherever the page does not: during load, and in the corners of apps that
     // round their own root element expecting a frameless window.
     NSColor *background = [EHWindow colorFromCSS:options[@"backgroundColor"]];
-    if (background) {
-        [self setDeclaredBackgroundColor:background];
-        [_webView setDrawsBackground:YES];
-    }
+    if (background) [self setDeclaredBackgroundColor:background];
     NSNumber *minWidth = options[@"minWidth"], *minHeight = options[@"minHeight"];
     if (minWidth || minHeight)
         [_window setContentMinSize:NSMakeSize([minWidth doubleValue], [minHeight doubleValue])];
@@ -535,187 +400,84 @@ static BOOL EHReflowsDuringLiveResize(void) {
     return ([_window collectionBehavior] & NSWindowCollectionBehaviorFullScreenPrimary) != 0;
 }
 
-- (void)loadURL:(NSString *)url {
-    NSURL *target = [NSURL URLWithString:url];
-    if (!target) { NSLog(@"[host] bad URL: %@", url); return; }
-    [[_webView mainFrame] loadRequest:[NSURLRequest requestWithURL:target]];
+#pragma mark - What the page reports
+
+// The page goes on using this object after some of these return, and any that
+// asks the app can close the window meanwhile: those hold it until they are done.
+
+- (void)view:(id<EHEngineView>)view didReceiveMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame {
+    [_mainProcess sendMessage:message from:frame];
 }
 
-- (NSString *)evaluateJavaScript:(NSString *)script {
-    return [_webView stringByEvaluatingJavaScriptFromString:script];
+- (void)view:(id<EHEngineView>)view answerSyncMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame
+       reply:(void (^)(EHIPCPayload *reply))reply {
+    [[self retain] autorelease];
+    [_mainProcess sendSyncMessage:message from:frame timeout:30.0 reply:reply];
 }
 
-- (void)dispatchToRenderer:(NSDictionary *)message {
-    NSString *script = [NSString stringWithFormat:
-        @"(function(){ try { window.__electronRuntime && window.__electronRuntime.dispatch(%@); } catch(e) { } })()",
-        EHJSONEncode(message)];
-    [_webView stringByEvaluatingJavaScriptFromString:script];
+- (void)view:(id<EHEngineView>)view preloadFailed:(NSString *)message {
+    [_mainProcess emit:@"window.preloadError" payload:@{
+        @"windowId": @(_windowId), @"error": message ?: @""}];
 }
 
-#pragma mark - WebFrameLoadDelegate
-
-// Injected before any page script runs, which is the WebKit1 equivalent of a
-// preload script.
-- (void)webView:(WebView *)sender didClearWindowObject:(WebScriptObject *)windowObject
-       forFrame:(WebFrame *)frame {
-    [windowObject setValue:_bridge forKey:@"__electronHostBridge"];
-    // A window with no title bar of its own is moved by dragging whatever the
-    // page nominates, so the page's runtime is told to translate those
-    // declarations into the ones this engine understands.
-    if (_hidesTitleBar) {
-        [sender stringByEvaluatingJavaScriptFromString:@"window.__electronDragRegions=true"];
-        if (getenv("EH_DRAG_REGION_DEBUG"))
-            [sender stringByEvaluatingJavaScriptFromString:
-                @"window.__electronDragRegionsDebug=true"];
-    }
-    if ([_preloadSource length] > 0)
-        [sender stringByEvaluatingJavaScriptFromString:_preloadSource];
+// Navigation lifecycle. Apps drive auth and routing off these, so a converted
+// app that never sees them silently stops mid-flow.
+- (void)viewDidStartLoading:(id<EHEngineView>)view {
+    [_mainProcess emit:@"window.didStartLoading" payload:@{@"windowId": @(_windowId)}];
 }
 
-- (void)webView:(WebView *)sender didFinishLoadForFrame:(WebFrame *)frame {
-    if (frame != [sender mainFrame]) return;
-    // The page is now the current document, so its drag regions can be read.
-    if (_hidesTitleBar)
-        [sender stringByEvaluatingJavaScriptFromString:
-            @"window.__electronScanDragRegions&&window.__electronScanDragRegions()"];
-    if (getenv("EH_DEBUG")) {
-        NSString *cookies = [sender stringByEvaluatingJavaScriptFromString:
-            @"(document.cookie||'').split('; ').map(function(c){return c.split('=')[0];}).join(',')"];
-        NSLog(@"[host] window %ld loaded %@ | cookies: %@", (long)_windowId,
-              [self urlForFrame:frame],
-              [cookies length] ? cookies : @"(none visible to JS)");
-    }
-    [_channel emit:@"window.didFinishLoad" payload:@{
-        @"windowId": @(_windowId), @"loadId": @(_loadId),
-        @"url": [self currentURL] ?: @""}];
+- (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url {
+    [_mainProcess emit:@"window.didNavigate" payload:@{@"windowId": @(_windowId), @"url": url}];
+}
+
+- (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {
+    [_mainProcess emit:@"window.didNavigateInPage" payload:@{@"windowId": @(_windowId), @"url": url}];
+}
+
+- (void)view:(id<EHEngineView>)view willRedirectToURL:(NSString *)url {
+    [_mainProcess emit:@"window.willRedirect" payload:@{@"windowId": @(_windowId), @"url": url}];
+}
+
+- (void)view:(id<EHEngineView>)view didFinishLoadOfURL:(NSString *)url {
+    [_mainProcess emit:@"window.didFinishLoad" payload:@{
+        @"windowId": @(_windowId), @"loadId": @(_loadId), @"url": url}];
     // EH_FORCE_SHOW reveals windows the app created hidden and never showed,
     // which is how a stalled startup handshake is diagnosed.
     BOOL forceShow = getenv("EH_FORCE_SHOW") != NULL;
     if ((_showWhenReady || forceShow) && ![_window isVisible]) [self showWindow];
 }
 
-// Navigation lifecycle. Apps drive auth and routing off these, so a converted
-// app that never sees them silently stops mid-flow.
-- (NSString *)urlForFrame:(WebFrame *)frame {
-    NSURLRequest *request = [[frame dataSource] request];
-    NSString *url = [[request URL] absoluteString];
-    return url ?: @"";
-}
-
-- (void)webView:(WebView *)sender didStartProvisionalLoadForFrame:(WebFrame *)frame {
-    if (frame != [sender mainFrame]) return;
-    [_channel emit:@"window.didStartLoading" payload:@{@"windowId": @(_windowId)}];
-}
-
-- (void)webView:(WebView *)sender didCommitLoadForFrame:(WebFrame *)frame {
-    if (frame != [sender mainFrame]) return;
-    [_channel emit:@"window.didNavigate" payload:@{
-        @"windowId": @(_windowId), @"url": [self urlForFrame:frame]}];
-}
-
-- (void)webView:(WebView *)sender didChangeLocationWithinPageForFrame:(WebFrame *)frame {
-    if (frame != [sender mainFrame]) return;
-    [_channel emit:@"window.didNavigateInPage" payload:@{
-        @"windowId": @(_windowId), @"url": [self urlForFrame:frame]}];
-}
-
-- (void)webView:(WebView *)sender willPerformClientRedirectToURL:(NSURL *)url
-          delay:(NSTimeInterval)delay fireDate:(NSDate *)date forFrame:(WebFrame *)frame {
-    if (frame != [sender mainFrame]) return;
-    [_channel emit:@"window.willRedirect" payload:@{
-        @"windowId": @(_windowId), @"url": [url absoluteString] ?: @""}];
-}
-
-- (void)webView:(WebView *)sender didFailLoadWithError:(NSError *)error forFrame:(WebFrame *)frame {
-    if (frame != [sender mainFrame]) return;
-    NSString *failingURL = [[error userInfo] objectForKey:NSURLErrorFailingURLStringErrorKey];
-    [_channel emit:@"window.didFailLoad" payload:@{
+- (void)view:(id<EHEngineView>)view didFailLoadOfURL:(NSString *)url error:(NSError *)error {
+    [_mainProcess emit:@"window.didFailLoad" payload:@{
         @"windowId": @(_windowId),
         @"loadId": @(_loadId),
         @"errorCode": @([error code]),
         @"errorDescription": [error localizedDescription] ?: @"",
-        @"url": failingURL ?: [self urlForFrame:frame] ?: @""}];
+        @"url": url}];
 }
 
-- (void)webView:(WebView *)sender didFailProvisionalLoadWithError:(NSError *)error forFrame:(WebFrame *)frame {
-    [self webView:sender didFailLoadWithError:error forFrame:frame];
+- (void)view:(id<EHEngineView>)view didChangeTitle:(NSString *)title {
+    [_window setTitle:title];
+    [_mainProcess emit:@"window.pageTitleUpdated" payload:@{@"windowId": @(_windowId), @"title": title}];
 }
 
-- (void)webView:(WebView *)sender didReceiveTitle:(NSString *)title forFrame:(WebFrame *)frame {
-    if (frame != [sender mainFrame]) return;
-    [_window setTitle:title ?: @""];
-    [_channel emit:@"window.pageTitleUpdated" payload:@{@"windowId": @(_windowId), @"title": title ?: @""}];
-}
+- (void)view:(id<EHEngineView>)view didChangeFavicons:(NSArray *)urls { }
+- (void)view:(id<EHEngineView>)view pageProcessGone:(NSString *)reason { }
 
-#pragma mark - WebUIDelegate
-
-- (void)webView:(WebView *)sender runJavaScriptAlertPanelWithMessage:(NSString *)message
-        initiatedByFrame:(WebFrame *)frame {
-    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
-    [alert setMessageText:message ?: @""];
-    [alert runModal];
-}
-
-- (BOOL)webView:(WebView *)sender runJavaScriptConfirmPanelWithMessage:(NSString *)message
-        initiatedByFrame:(WebFrame *)frame {
-    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
-    [alert setMessageText:message ?: @""];
-    [alert addButtonWithTitle:@"OK"];
-    [alert addButtonWithTitle:@"Cancel"];
-    return [alert runModal] == NSAlertFirstButtonReturn;
-}
-
-- (void)webView:(WebView *)sender setStatusText:(NSString *)text { }
-
-- (NSArray *)webView:(WebView *)sender contextMenuItemsForElement:(NSDictionary *)element
-    defaultMenuItems:(NSArray *)defaultMenuItems {
-    NSURL *linkURL = element[@"WebElementLinkURL"];
-    NSURL *imageURL = element[@"WebElementImageURL"];
-    NSString *selection = [sender stringByEvaluatingJavaScriptFromString:
-        @"(window.getSelection && window.getSelection().toString()) || ''"];
-    [_channel emit:@"window.contextMenu" payload:@{
-        @"windowId": @(_windowId),
-        @"linkURL": [linkURL absoluteString] ?: @"",
-        @"srcURL": [imageURL absoluteString] ?: @"",
-        @"selectionText": selection ?: @"",
-        @"isEditable": @([[element[@"WebElementIsSelected"] class] isSubclassOfClass:[NSNumber class]]
-                         ? [element[@"WebElementIsSelected"] boolValue] : NO)}];
-    return defaultMenuItems;
-}
-
-// window.open and target=_blank. Electron apps route these to the browser; with
-// no window-open handler implemented, opening externally is the useful default.
-- (WebView *)webView:(WebView *)sender createWebViewWithRequest:(NSURLRequest *)request {
-    NSURL *url = [request URL];
-    if (!url) return nil;
-    // The app decides: it may want its own window, or the browser.
-    id decision = [_channel callSync:@"window.openRequest" payload:@{
-        @"windowId": @(_windowId), @"url": [url absoluteString] ?: @""} timeout:5.0];
-    NSString *action = [decision isKindOfClass:[NSDictionary class]] ? decision[@"action"] : nil;
-    if ([action isEqualToString:@"deny"]) return nil;
-    [[NSWorkspace sharedWorkspace] openURL:url];
-    return nil;
-}
-
-- (void)webView:(WebView *)sender decidePolicyForNavigationAction:(NSDictionary *)actionInformation
-        request:(NSURLRequest *)request frame:(WebFrame *)frame
-        decisionListener:(id<WebPolicyDecisionListener>)listener {
-    if (frame == [sender mainFrame]) {
-        [_channel emit:@"window.willNavigate" payload:@{
-            @"windowId": @(_windowId), @"url": [[request URL] absoluteString] ?: @""}];
-    }
-    [listener use];
+- (void)view:(id<EHEngineView>)view decideNavigationToURL:(NSString *)url isMainFrame:(BOOL)isMainFrame
+    decision:(void (^)(EHPolicy policy))decision {
+    if (isMainFrame)
+        [_mainProcess emit:@"window.willNavigate" payload:@{@"windowId": @(_windowId), @"url": url}];
+    decision(EHPolicyAllow);
 }
 
 // Content the engine cannot display becomes a download, which is what a
 // browser does and what apps expect when a user clicks a file link.
-- (void)webView:(WebView *)sender decidePolicyForMIMEType:(NSString *)type
-        request:(NSURLRequest *)request frame:(WebFrame *)frame
-        decisionListener:(id<WebPolicyDecisionListener>)listener {
+- (void)view:(id<EHEngineView>)view decideResponse:(NSURLResponse *)response canShow:(BOOL)canShow
+    decision:(void (^)(EHPolicy policy))decision {
     // A server can ask for a download regardless of type, and apps rely on that
     // for file links; the engine on its own would just display an image or PDF.
     BOOL attachment = NO;
-    NSURLResponse *response = [[frame provisionalDataSource] response];
     if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
         NSString *disposition = [[(NSHTTPURLResponse *)response allHeaderFields]
                                  objectForKey:@"Content-Disposition"];
@@ -723,38 +485,56 @@ static BOOL EHReflowsDuringLiveResize(void) {
     }
     if (getenv("EH_DEBUG"))
         NSLog(@"[host] MIME policy: %@ canShow=%d attachment=%d",
-              type, (int)[WebView canShowMIMEType:type], (int)attachment);
-    if (attachment || ![WebView canShowMIMEType:type]) {
-        // Handing this to WebKit would tie the download to this web view, and
-        // apps routinely close the window that started it the moment the load
-        // reports failure. Owning the download here lets it outlive the window.
-        [(EHApp *)[NSApp delegate] beginDownloadWithRequest:request];
-        [listener ignore];
-        return;
+              [response MIMEType], (int)canShow, (int)attachment);
+    decision(attachment || !canShow ? EHPolicyDownload : EHPolicyAllow);
+}
+
+// window.open and target=_blank. Electron apps route these to the browser; with
+// no window-open handler implemented, opening externally is the useful default.
+- (id<EHEngineView>)view:(id<EHEngineView>)view openRequested:(EHOpenRequest *)request {
+    [[self retain] autorelease];
+    NSString *url = [request url];
+    if (![request viaLink]) {
+        // The app decides: it may want its own window, or the browser.
+        id decision = [_mainProcess callSync:@"window.openRequest" payload:@{
+            @"windowId": @(_windowId), @"url": url} timeout:5.0];
+        NSString *action = [decision isKindOfClass:[NSDictionary class]] ? decision[@"action"] : nil;
+        if ([action isEqualToString:@"deny"]) return nil;
     }
-    [listener use];
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:url]];
+    return nil;
 }
 
-- (void)webView:(WebView *)sender decidePolicyForNewWindowAction:(NSDictionary *)actionInformation
-        request:(NSURLRequest *)request newFrameName:(NSString *)frameName
-        decisionListener:(id<WebPolicyDecisionListener>)listener {
-    NSURL *url = [request URL];
-    if (url) [[NSWorkspace sharedWorkspace] openURL:url];
-    [listener ignore];
+- (void)view:(id<EHEngineView>)view runDialog:(NSString *)kind text:(NSString *)text
+    decision:(void (^)(BOOL accepted))decision {
+    [[self retain] autorelease];
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    [alert setMessageText:text];
+    if ([kind isEqualToString:@"confirm"]) {
+        [alert addButtonWithTitle:@"OK"];
+        [alert addButtonWithTitle:@"Cancel"];
+    }
+    decision([alert runModal] == NSAlertFirstButtonReturn);
 }
 
-// Page console output, including uncaught exceptions, so a renderer that fails
-// silently can be diagnosed.
-- (void)webView:(WebView *)sender addMessageToConsole:(NSDictionary *)message
-     withSource:(NSString *)source {
+- (void)view:(id<EHEngineView>)view decidePermission:(NSString *)permission from:(EHFrameRef *)frame
+    decision:(void (^)(BOOL allow))decision { decision(NO); }
+
+- (NSArray *)view:(id<EHEngineView>)view menuItemsForContext:(NSDictionary *)context defaults:(NSArray *)items {
+    [_mainProcess emit:@"window.contextMenu" payload:@{
+        @"windowId": @(_windowId),
+        @"linkURL": context[@"linkURL"],
+        @"srcURL": context[@"srcURL"],
+        @"selectionText": context[@"selectionText"],
+        @"isEditable": context[@"isEditable"]}];
+    return items;
+}
+
+- (void)view:(id<EHEngineView>)view console:(NSDictionary *)entry {
     NSLog(@"[console] %@:%@ %@",
-          message[@"sourceURL"] ?: source ?: @"?",
-          message[@"lineNumber"] ?: @"?",
-          message[@"message"] ?: message);
-}
-
-- (void)webView:(WebView *)sender addMessageToConsole:(NSDictionary *)message {
-    [self webView:sender addMessageToConsole:message withSource:nil];
+          entry[@"sourceURL"] ?: @"?",
+          entry[@"lineNumber"] ?: @"?",
+          entry[@"message"] ?: entry);
 }
 
 #pragma mark - Window lifecycle
@@ -768,12 +548,12 @@ static BOOL EHReflowsDuringLiveResize(void) {
 }
 
 - (BOOL)windowShouldClose:(id)sender {
-    [_channel emit:@"window.close" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.close" payload:@{@"windowId": @(_windowId)}];
     return YES;
 }
 
 - (void)windowWillClose:(NSNotification *)notification {
-    [_channel emit:@"window.closed" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.closed" payload:@{@"windowId": @(_windowId)}];
 }
 
 // A drag of a window's edge is one gesture rather than a stream of sizes: the
@@ -796,11 +576,11 @@ static BOOL EHReflowsDuringLiveResize(void) {
     // actually drawn, and nothing has been drawn yet at this point, so the
     // shadow is asked for again once the first frame is on screen.
     [_window setHasShadow:YES];
-    [_channel emit:@"window.resize" payload:[self framePayload]];
+    [_mainProcess emit:@"window.resize" payload:[self framePayload]];
 }
 
 - (void)windowDidMove:(NSNotification *)notification {
-    [_channel emit:@"window.move" payload:[self framePayload]];
+    [_mainProcess emit:@"window.move" payload:[self framePayload]];
 }
 
 // Bounds are the window's own rectangle, counted from the top left; Cocoa
@@ -815,35 +595,35 @@ static BOOL EHReflowsDuringLiveResize(void) {
 }
 
 - (void)windowDidEnterFullScreen:(NSNotification *)notification {
-    [_channel emit:@"window.enterFullScreen" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.enterFullScreen" payload:@{@"windowId": @(_windowId)}];
 }
 
 - (void)windowDidExitFullScreen:(NSNotification *)notification {
-    [_channel emit:@"window.leaveFullScreen" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.leaveFullScreen" payload:@{@"windowId": @(_windowId)}];
 }
 
 - (void)windowDidMiniaturize:(NSNotification *)notification {
-    [_channel emit:@"window.minimize" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.minimize" payload:@{@"windowId": @(_windowId)}];
 }
 
 - (void)windowDidDeminiaturize:(NSNotification *)notification {
-    [_channel emit:@"window.restore" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.restore" payload:@{@"windowId": @(_windowId)}];
 }
 
 // Cocoa's zoom covers both directions, so the current state decides which
 // Electron event this is.
 - (BOOL)windowShouldZoom:(NSWindow *)window toFrame:(NSRect)newFrame {
-    [_channel emit:([window isZoomed] ? @"window.unmaximize" : @"window.maximize")
+    [_mainProcess emit:([window isZoomed] ? @"window.unmaximize" : @"window.maximize")
            payload:@{@"windowId": @(_windowId)}];
     return YES;
 }
 
 - (void)windowDidBecomeKey:(NSNotification *)notification {
-    [_channel emit:@"window.focus" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.focus" payload:@{@"windowId": @(_windowId)}];
 }
 
 - (void)windowDidResignKey:(NSNotification *)notification {
-    [_channel emit:@"window.blur" payload:@{@"windowId": @(_windowId)}];
+    [_mainProcess emit:@"window.blur" payload:@{@"windowId": @(_windowId)}];
 }
 
 #pragma mark - resource loading
@@ -853,13 +633,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 // has a listener whose filter matches, so pages with no listeners load at full
 // speed.
 
-// The URL the main frame is showing, which is authoritative however the page
-// was reached — a load, a redirect, or a step through the back/forward list.
 - (BOOL)hidesTitleBar { return _hidesTitleBar; }
-
-- (NSString *)currentURL {
-    return [_webView mainFrameURL] ?: @"";
-}
 
 // A cancelled request is pointed at an empty document rather than dropped.
 // Returning nil does stop the load, but the frame goes on waiting for a
@@ -896,11 +670,23 @@ static BOOL EHReflowsDuringLiveResize(void) {
     };
 }
 
+// A command that callSync: runs can close the window, or stop or replace the page's load. WebKit still goes on with the
+// request it is given, for a page that has gone; so the answer must then be nil.
+- (BOOL)hasLost:(WebDataSource *)source wasProvisional:(BOOL)provisional {
+    return [_page closed] || (provisional && [[source webFrame] provisionalDataSource] != source);
+}
+
 - (NSURLRequest *)webView:(WebView *)sender
                  resource:(id)identifier
           willSendRequest:(NSURLRequest *)request
          redirectResponse:(NSURLResponse *)redirectResponse
            fromDataSource:(WebDataSource *)source {
+    // platform: Aqua WebKit 9625.2.8.11.9.3 -- once such a command has ended a redirected load, self and identifier
+    //           were seen freed here
+    [[self retain] autorelease];
+    [[identifier retain] autorelease];
+    [[source retain] autorelease];
+    BOOL provisional = [[source webFrame] provisionalDataSource] == source;
     EHApp *app = (EHApp *)[NSApp delegate];
     NSString *url = [[request URL] absoluteString] ?: @"";
 
@@ -909,6 +695,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
                                          details:[self describeRequest:request
                                                             dataSource:source
                                                             identifier:identifier]];
+        if ([self hasLost:source wasProvisional:provisional]) return nil;
         if ([reply[@"cancel"] boolValue]) return [self cancelledRequest];
         NSString *redirect = reply[@"redirectURL"];
         if ([redirect length] && ![redirect isEqualToString:url]) {
@@ -924,6 +711,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
                                          details:[self describeRequest:request
                                                             dataSource:source
                                                             identifier:identifier]];
+        if ([self hasLost:source wasProvisional:provisional]) return nil;
         if ([reply[@"cancel"] boolValue]) return [self cancelledRequest];
         NSDictionary *headers = reply[@"requestHeaders"];
         if ([headers isKindOfClass:[NSDictionary class]]) {
@@ -996,7 +784,7 @@ didFailLoadingWithError:(NSError *)error
 // above the page so they stay visible and clickable.
 - (void)layerContentOverTitleBar {
     NSView *frameView = [[_window contentView] superview];
-    if (!frameView) { [_window setContentView:_webView]; return; }
+    if (!frameView) { [_window setContentView:[_page view]]; return; }
 
     // The window was sized as though a title bar would take a strip of it.
     NSRect frame = [_window frame];
@@ -1015,9 +803,9 @@ didFailLoadingWithError:(NSError *)error
     [pageHost setFrame:[frameView bounds]];
     // Over the title bar's own decoration, which the page is replacing.
     [frameView addSubview:pageHost positioned:NSWindowAbove relativeTo:nil];
-    [_webView setFrame:[pageHost bounds]];
-    [_webView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-    [pageHost addSubview:_webView];
+    [[_page view] setFrame:[pageHost bounds]];
+    [[_page view] setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+    [pageHost addSubview:[_page view]];
 
     // The window's bottom corners are clipped for us, but its top corners were
     // drawn by the title bar this page is now covering, so the page has to be
@@ -1095,102 +883,39 @@ didFailLoadingWithError:(NSError *)error
     NSData *json = [NSJSONSerialization dataWithJSONObject:entries options:0 error:NULL];
     NSString *encoded = [[[NSString alloc] initWithData:json
                                                encoding:NSUTF8StringEncoding] autorelease];
-    [_webView stringByEvaluatingJavaScriptFromString:[NSString stringWithFormat:
-        @"if(window.__electronNoteFilePaths)window.__electronNoteFilePaths(%@)", encoded]];
+    [_page evaluate:[NSString stringWithFormat:
+        @"if(window.__electronNoteFilePaths)window.__electronNoteFilePaths(%@)", encoded]
+            inFrame:nil world:EHWorldPreload completion:^(EHIPCPayload *result, NSError *error) { }];
 }
 
-- (NSUInteger)webView:(WebView *)sender
-    dragDestinationActionMaskForDraggingInfo:(id <NSDraggingInfo>)info {
-    NSArray *paths = [[info draggingPasteboard] propertyListForType:NSFilenamesPboardType];
-    if ([paths isKindOfClass:[NSArray class]]) [self notePaths:paths];
-    return NSUIntegerMax;   // every drag action stays available
+- (void)view:(id<EHEngineView>)view filesEntering:(NSArray *)paths {
+    [[self retain] autorelease];
+    [self notePaths:paths];
 }
 
-- (void)webView:(WebView *)sender runOpenPanelForFileButtonWithResultListener:(id)listener {
-    [self runOpenPanelWithListener:listener allowMultiple:NO];
-}
-
-- (void)webView:(WebView *)sender
-    runOpenPanelForFileButtonWithResultListener:(id)listener
-                              allowMultipleFiles:(BOOL)allowMultiple {
-    [self runOpenPanelWithListener:listener allowMultiple:allowMultiple];
-}
-
-- (void)runOpenPanelWithListener:(id)listener allowMultiple:(BOOL)allowMultiple {
+- (void)view:(id<EHEngineView>)view chooseFiles:(NSDictionary *)options decision:(void (^)(NSArray *paths))decision {
+    [[self retain] autorelease];
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     [panel setCanChooseFiles:YES];
     [panel setCanChooseDirectories:NO];
-    [panel setAllowsMultipleSelection:allowMultiple];
-    if ([panel runModal] != NSFileHandlingPanelOKButton) {
-        if ([listener respondsToSelector:@selector(cancel)]) [listener cancel];
-        return;
-    }
+    [panel setAllowsMultipleSelection:[options[@"multiple"] boolValue]];
+    if ([panel runModal] != NSFileHandlingPanelOKButton) { decision(nil); return; }
     NSMutableArray *paths = [NSMutableArray array];
     for (NSURL *url in [panel URLs]) [paths addObject:[url path]];
     [self notePaths:paths];
-    if (allowMultiple && [listener respondsToSelector:@selector(chooseFilenames:)])
-        [listener chooseFilenames:paths];
-    else if ([listener respondsToSelector:@selector(chooseFilename:)])
-        [listener chooseFilename:[paths firstObject]];
-}
-
-// WebKit recomputes these whenever layout changes, which is how the set of
-// draggable areas keeps up with a page that rearranges itself.
-- (void)webView:(WebView *)sender dashboardRegionsChanged:(NSDictionary *)regions {
-    [self takeRegions:regions];
-    if (getenv("EH_DEBUG")) {
-        NSMutableArray *shown = [NSMutableArray array];
-        for (NSValue *v in _dragRegions) [shown addObject:NSStringFromRect([v rectValue])];
-        NSLog(@"[host] drag regions: %@", [shown componentsJoinedByString:@" "]);
-    }
+    decision(paths);
 }
 
 // Whether a press at this point in the window should move the window rather
 // than reach the page.
-// Sorts a region dictionary into the two lists the hit test needs.
-- (void)takeRegions:(NSDictionary *)regions {
-    NSMutableArray *drag = [NSMutableArray array];
-    NSMutableArray *control = [NSMutableArray array];
-    for (NSString *label in regions) {
-        for (id region in regions[label]) {
-            NSValue *rect = [NSValue valueWithRect:
-                [[region valueForKey:@"dashboardRegionRect"] rectValue]];
-            if ([label isEqualToString:@"drag"]) [drag addObject:rect];
-            else [control addObject:rect];
-        }
-    }
-    [_dragRegions release]; _dragRegions = [drag copy];
-    [_controlRegions release]; _controlRegions = [control copy];
-}
-
 - (BOOL)pointDragsWindow:(NSPoint)windowPoint {
     // The window's own buttons sit above the page and inside what the page
     // calls its title bar. A press that lands on one of them belongs to the
     // button, not to the window drag.
     NSView *windowFrame = [[_window contentView] superview];
     NSView *hit = [windowFrame hitTest:[windowFrame convertPoint:windowPoint fromView:nil]];
-    if (hit && hit != _webView && ![hit isDescendantOf:_webView]) return NO;
-
-    // WebKit reports regions when it recomputes them, which can be long after
-    // the page declared them, so they are asked for afresh here instead.
-    if ([_webView respondsToSelector:@selector(_dashboardRegions)]) {
-        NSDictionary *current = [_webView _dashboardRegions];
-        if ([current count]) [self takeRegions:current];
-    }
-    if (![_dragRegions count]) return NO;
-    // Regions are page coordinates: measured from the top of the document, and
-    // shifted by however far it has been scrolled. The frame's document view
-    // counts the same way, so converting there lands in the same space; the
-    // WebView itself does not, being an ordinary bottom-up view.
-    NSView *frameView = (NSView *)[[_webView mainFrame] frameView];
-    NSView *documentView = [frameView respondsToSelector:@selector(documentView)]
-        ? [(WebFrameView *)frameView documentView] : _webView;
-    NSPoint inView = [documentView convertPoint:windowPoint fromView:nil];
-    for (NSValue *value in _controlRegions)
-        if (NSPointInRect(inView, [value rectValue])) return NO;
-    for (NSValue *value in _dragRegions)
-        if (NSPointInRect(inView, [value rectValue])) return YES;
-    return NO;
+    if (hit && hit != [_page view] && ![hit isDescendantOf:[_page view]]) return NO;
+    return [_page pointDragsWindow:windowPoint];
 }
 
 // Moves the window with the pointer until the button comes back up. This OS has

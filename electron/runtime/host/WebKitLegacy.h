@@ -38,6 +38,8 @@ typedef struct OpaqueJSContext *JSGlobalContextRef;
 @interface WebDataSource : NSObject
 - (NSURLRequest *)request;
 - (NSURLRequest *)initialRequest;
+- (NSURLResponse *)response;
+- (WebFrame *)webFrame;
 @end
 
 @interface WebFrame : NSObject
@@ -49,6 +51,7 @@ typedef struct OpaqueJSContext *JSGlobalContextRef;
 - (NSView *)frameView;
 - (JSGlobalContextRef)globalContext;
 - (WebDataSource *)dataSource;
+- (WebDataSource *)provisionalDataSource;
 - (NSString *)name;
 @end
 
@@ -133,6 +136,7 @@ typedef struct OpaqueJSContext *JSGlobalContextRef;
 - (void)delete:(id)sender;
 - (NSString *)mainFrameTitle;
 - (void)setMaintainsBackForwardList:(BOOL)flag;
+- (void)stopLoading:(id)sender;
 - (void)reload:(id)sender;
 - (void)reloadFromOrigin:(id)sender;
 - (NSString *)mainFrameTitle;
@@ -144,6 +148,12 @@ typedef struct OpaqueJSContext *JSGlobalContextRef;
 - (void)use;
 - (void)ignore;
 - (void)download;
+@end
+
+// What a file input's result listener answers to. Which of them it has depends on the WebKit.
+@interface NSObject (EHOpenPanelResultListener)
+- (void)chooseFilename:(NSString *)path;
+- (void)chooseFilenames:(NSArray *)paths;
 @end
 
 @interface NSObject (EHWebScriptBridging)
