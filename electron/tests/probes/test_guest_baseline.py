@@ -191,8 +191,8 @@ class GuestBaselineTest(unittest.TestCase):
 
     def test_a_step_past_its_bound_is_stopped_and_no_run_follows(self):
         self.write(os.path.join(self.here, "assemble.sh"), '#!/bin/sh\necho "assemble" >> "$LOG"\nsleep 60\n')
-        out, log, reports = self.run_guest(BASELINE_STEP_WATCHDOG="1")
-        why = "run 1: assemble.sh passed its bound of 1 s"
+        out, log, reports = self.run_guest(BASELINE_STEP_WATCHDOG="20")
+        why = "run 1: assemble.sh passed its bound of 20 s"
         self.assertEqual([(r["run"], r["status"], r["reason"]) for r in reports],
                          [(n, "incomplete", why) for n in range(1, 6)])
         self.assertEqual(log.count("assemble"), 1)
@@ -200,8 +200,8 @@ class GuestBaselineTest(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
 
     def test_a_security_call_past_its_bound_is_stopped_and_its_keychain_never_made(self):
-        _, log, reports = self.run_guest(BASELINE_STEP_WATCHDOG="1", HANG_CREATE_KEYCHAIN="1")
-        why = "run 1: security passed its bound of 1 s"
+        _, log, reports = self.run_guest(BASELINE_STEP_WATCHDOG="20", HANG_CREATE_KEYCHAIN="1")
+        why = "run 1: security passed its bound of 20 s"
         self.assertEqual([(r["run"], r["status"], r["reason"]) for r in reports],
                          [(n, "incomplete", why) for n in range(1, 6)])
         created = [l.split()[-1] for l in log if l.startswith("security create-keychain ")]
@@ -245,9 +245,9 @@ class GuestBaselineTest(unittest.TestCase):
 
     def test_a_run_that_does_not_fit_the_budget_does_not_start(self):
         host = os.path.join(self.here, "electron-webkit-host")
-        self.write(host, read(host).replace("exit 1", "sleep 3\nexit 1"))
-        _, log, reports = self.run_guest(BASELINE_WATCHDOG="10", BASELINE_BUDGET="12")
-        why = "no room for another run in the budget of 12 s"
+        self.write(host, read(host).replace("exit 1", "sleep 15\nexit 1"))
+        _, log, reports = self.run_guest(BASELINE_WATCHDOG="60", BASELINE_BUDGET="70")
+        why = "no room for another run in the budget of 70 s"
         self.assertEqual([(r["status"], r.get("reason")) for r in reports],
                          [("ok", None)] + [("incomplete", why)] * 4)
         self.assertEqual(self.launches(log), 1)
