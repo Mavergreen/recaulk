@@ -4,14 +4,17 @@
 #       a mode or check that did not report, or a negative whose positive control did not hold, never passes
 """usage: verify.py LOG [--rules RULES | --unfinished]
 
-LOG is a job log holding one run: the guest's lane line, one line per mode and the server's line. RULES is a Python file whose RULES replaces the table here.
-Prints one verdict per mode and then "stage0: PASS|FAIL|INCOMPLETE"; exit 0 only on PASS.
+LOG is a job log holding one run: the guest's lane line, one line per mode, the server's line and one baseline line
+for each run of the upstream suites. RULES is a Python file whose RULES replaces the table here.
+Prints one verdict per mode (baseline's with the checks it classifies, one indented line each) and then
+"stage0: PASS|FAIL|INCOMPLETE"; exit 0 only on PASS.
 --unfinished judges no check: it prints "MODE: REASON" for each mode that did not finish, and exits 1 if any did
 not (tests/electron/probes-build.sh, on a 10.9 host where the verdicts cannot all pass).
 """
 import argparse
 import collections
 import json
+import os
 import re
 import sys
 
@@ -289,7 +292,12 @@ RULES = collections.OrderedDict([
 ])
 
 # lines that are records about the run, not a probe mode's report
-NOT_MODES = ("lane", "server")
+NOT_MODES = ("lane", "server", "baseline")
+
+# spec: electron/tests/baseline/guest-baseline.sh -- how many times it runs the upstream suites
+BASELINE_RUNS = 5
+# spec: tests/electron/check-suite.sh -- the one check a complete report may hold beyond those it always does
+THREW = "the suite ran to the end"
 
 # guest.pf's two passes, as `pfctl -vvs rules` prints them; its `set skip on lo0` is not a rule
 SSH_PASSES = (
@@ -367,6 +375,72 @@ def judge_server(found):
     if found[0].get("alive") is not True:
         return "INCOMPLETE server.py was not alive at the end"
     return "PASS"
+
+
+def expected_checks():
+    """The "<suite_id>\t<label>" of every check a complete upstream report holds, from the reviewed manifest:
+    build/build-electron-probes.sh's copy beside this file, else the source tree's."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, "baseline", "check", "expected", "checks.tsv")
+    if not os.path.exists(path):
+        path = os.path.join(here, "..", "..", "..", "tests", "electron", "expected", "checks.tsv")
+    with open(path) as manifest:
+        rows = [line.split("\t") for line in manifest.read().splitlines()[1:]]
+    return ["%s\t%s" % (row[0], row[1]) for row in rows if row[3] == "always"]
+
+
+def unfinished_run(report, expected):
+    """Why REPORT is not one complete run of the suites, or None."""
+    if report.get("status") != "ok":
+        return "%s" % report.get("reason", "status %s" % report.get("status"))
+    checks = report.get("checks")
+    if not isinstance(checks, dict):
+        return "no checks"
+    for name, check in sorted(checks.items()):
+        shown = name.replace("\t", " / ")
+        value = check.get("value") if isinstance(check, dict) else None
+        if value not in ("PASS", "FAIL"):
+            return "%s is neither PASS nor FAIL" % shown
+        if name not in expected and not (name.endswith("\t" + THREW) and value == "FAIL"):
+            return "unknown check %s" % shown
+    present = len([name for name in expected if name in checks])
+    if present != len(expected):
+        return "%d of %d checks" % (present, len(expected))
+    return None
+
+
+def judge_baseline(found):
+    """The verdict on the upstream suites' runs, and the lines that classify every check once all runs are
+    complete: stable passed in all, known-failing failed in all, flaky differed. A failing check fails nothing:
+    the baseline records it."""
+    if not found:
+        return "INCOMPLETE no report", []
+    runs = collections.OrderedDict((n, []) for n in range(1, BASELINE_RUNS + 1))
+    for report in found:
+        run = report.get("run")
+        if run not in runs:
+            return "INCOMPLETE unexpected run %s" % run, []
+        runs[run].append(report)
+    expected = expected_checks()
+    known = frozenset(expected)
+    for run, reports in runs.items():
+        why = not_once(reports)
+        why = why[len("INCOMPLETE "):] if why else unfinished_run(reports[0], known)
+        if why:
+            return "INCOMPLETE run %d: %s" % (run, why), []
+    values = [reports[0]["checks"] for reports in runs.values()]
+    names = expected + sorted(set(name for checks in values for name in checks) - known)
+    stable, failing, flaky = [], [], []
+    for name in names:
+        seen = [checks[name]["value"] if name in checks else "-" for checks in values]
+        if seen == ["PASS"] * BASELINE_RUNS:
+            stable.append("  stable\t%s" % name)
+        elif seen == ["FAIL"] * BASELINE_RUNS:
+            failing.append("  known-failing\t%s" % name)
+        else:
+            flaky.append("  flaky\t%s\t%s" % (name, " ".join(seen)))
+    verdict = "PASS (stable=%d, known-failing=%d, flaky=%d)" % (len(stable), len(failing), len(flaky))
+    return verdict, stable + failing + flaky
 
 
 def judge(found, rules):
@@ -473,10 +547,18 @@ def main():
     verdicts += [(mode, "FAIL unknown mode") for mode in reports if mode not in table and mode not in NOT_MODES]
     verdicts.append(("lane", judge_lane(reports.get("lane", []))))
     verdicts.append(("server", judge_server(reports.get("server", []))))
+    if session_failed:
+        baseline, classified = "INCOMPLETE session failed", []
+    else:
+        baseline, classified = judge_baseline(reports.get("baseline", []))
+    verdicts.append(("baseline", baseline))
     if bad:
         verdicts.append(("log", "INCOMPLETE %d unreadable ELECTRON-PROBE lines" % bad))
     for mode, verdict in verdicts:
         print("%s: %s" % (mode, verdict))
+        if mode == "baseline":
+            for line in classified:
+                print(line)
     kinds = [verdict.split()[0] for _, verdict in verdicts]
     final = "FAIL" if "FAIL" in kinds else "INCOMPLETE" if "INCOMPLETE" in kinds or not kinds else "PASS"
     print("stage0: %s" % final)

@@ -37,6 +37,25 @@ PF_RULES = [
 ]
 
 
+EXPECTED = os.path.join(os.path.dirname(VERIFY), "..", "..", "..", "tests", "electron", "expected", "checks.tsv")
+with open(EXPECTED) as _manifest:
+    # the checks a complete upstream report always holds, "<suite_id>\t<label>"
+    CHECKS = ["\t".join(row.split("\t")[:2]) for row in _manifest.read().splitlines()[1:]
+              if row.split("\t")[3] == "always"]
+
+
+def baseline(run, changes=None, **fields):
+    """One run's line, every check passing but those CHANGES names; a change to None drops the check."""
+    values = dict((name, "PASS") for name in CHECKS)
+    values.update(changes or {})
+    checks = dict((name, {"value": value, "detail": ""}) for name, value in values.items() if value is not None)
+    return dict({"mode": "baseline", "run": run, "status": "ok", "exit": 0, "seconds": 90, "checks": checks},
+                **fields)
+
+
+BASELINE = [baseline(n) for n in range(1, 6)]
+
+
 def lane(**changes):
     r = {"mode": "lane", "pf_before": {"enabled": True, "rules": PF_RULES},
          "pf_after": {"enabled": True, "rules": PF_RULES},
@@ -252,7 +271,7 @@ class VerifyTest(unittest.TestCase):
         # as `gh run view --log` prints a job: a prefix before each line, and other lines around them
         if around:  # a whole run also has its lane and server lines
             given = [r.get("mode") for r in reports]
-            reports = list(reports) + [r for r in (LANE, SERVER) if r["mode"] not in given]
+            reports = list(reports) + [r for r in [LANE, SERVER] + BASELINE if r["mode"] not in given]
         log = "job\tstep\t2026-12-24T00:00:00Z noise\n" + "".join(
             "job\tstep\t2026-12-24T00:00:00Z ELECTRON-PROBE %s\n" % json.dumps(r) for r in reports)
         cmd = [sys.executable, "-B", VERIFY, self.write("log", log)]
@@ -299,10 +318,58 @@ class VerifyTest(unittest.TestCase):
 
     def test_all_pass(self):
         code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox()], toy=False)
-        self.assertEqual(out, ["selftest: PASS", "session: PASS", "bridge-world: PASS", "context-bridge: PASS",
+        self.assertEqual([l for l in out if not l.startswith("  ")], ["selftest: PASS", "session: PASS", "bridge-world: PASS", "context-bridge: PASS",
                                "sync-path: PASS (scheme: PASS; prompt: PASS)", "storage: PASS", "sandbox: PASS", "lane: PASS", "server: PASS",
-                               "stage0: PASS"])
+                               "baseline: PASS (stable=241, known-failing=0, flaky=0)", "stage0: PASS"])
         self.assertEqual(code, 0)
+
+    def baseline_verdict(self, runs):
+        _, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox()] + runs, toy=False)
+        return [l for l in out if l.startswith("baseline: ")][0], out
+
+    def test_baseline_classifies_stable_known_flaky(self):
+        self.assertEqual(len(CHECKS), 241)
+        known, flaky = CHECKS[0], CHECKS[1]
+        threw = "02-clipboard\tthe suite ran to the end"
+        runs = [baseline(n, {known: "FAIL"}, exit=1) for n in range(1, 6)]
+        runs[2] = baseline(3, {known: "FAIL", flaky: "FAIL", threw: "FAIL"}, exit=1)
+        verdict, out = self.baseline_verdict(runs)
+        self.assertEqual(verdict, "baseline: PASS (stable=239, known-failing=1, flaky=2)")
+        self.assertIn("  known-failing\t%s" % known, out)
+        self.assertIn("  flaky\t%s\tPASS PASS FAIL PASS PASS" % flaky, out)
+        self.assertIn("  flaky\t%s\t- - FAIL - -" % threw, out)
+        self.assertIn("  stable\t%s" % CHECKS[2], out)
+        self.assertNotIn("  stable\t%s" % flaky, out)
+
+    def test_baseline_truncated_run_incomplete(self):
+        good = [baseline(n) for n in range(1, 6)]
+
+        def judged(run3):
+            verdict, out = self.baseline_verdict(good[:2] + run3 + good[3:])
+            self.assertEqual(out[-1], "stage0: INCOMPLETE", out)
+            self.assertFalse([l for l in out if l.startswith("  stable")], "no lists from an unfinished baseline")
+            return verdict
+
+        self.assertEqual(judged([]), "baseline: INCOMPLETE run 3: no report")
+        self.assertEqual(judged([baseline(3), baseline(3)]), "baseline: INCOMPLETE run 3: reported 2 times")
+        self.assertEqual(judged([{"mode": "baseline", "run": 3, "status": "incomplete", "reason": "timeout"}]),
+                         "baseline: INCOMPLETE run 3: timeout")
+        self.assertEqual(judged([baseline(3, {CHECKS[-1]: None})]),
+                         "baseline: INCOMPLETE run 3: 240 of 241 checks")
+        self.assertEqual(judged([baseline(3, {"01-app\tinvented": "PASS"})]),
+                         "baseline: INCOMPLETE run 3: unknown check 01-app / invented")
+        self.assertEqual(judged([baseline(3, {CHECKS[0]: "SKIP"})]),
+                         "baseline: INCOMPLETE run 3: %s is neither PASS nor FAIL" % CHECKS[0].replace("\t", " / "))
+        self.assertEqual(judged([baseline(3), baseline(6)]), "baseline: INCOMPLETE unexpected run 6")
+
+    def test_baseline_needs_its_report_and_session(self):
+        verdict, out = self.baseline_verdict([{"mode": "baseline", "status": "incomplete", "reason": "x"}])
+        self.assertEqual(verdict, "baseline: INCOMPLETE unexpected run None")
+        _, out = self.verify([ALIVE, session(), LANE, SERVER], toy=False, around=False)
+        self.assertIn("baseline: INCOMPLETE no report", out)
+        stock = dict(WEBKIT, version="9537.78.2")
+        _, out = self.verify([ALIVE, session(webkit_version=stock)], rules=LATER_RULES)
+        self.assertIn("baseline: INCOMPLETE session failed", out)
 
     def test_session_pass(self):
         code, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox(),

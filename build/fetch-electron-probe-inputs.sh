@@ -5,6 +5,8 @@
 #          OUTDIR/Aqua.WebKit.dmg               verified against its pinned SHA-256
 #          OUTDIR/nodejs-<NODE24_TAG>.pkg       verified against that release's SHA256SUMS, and its bin/node
 #                                               against the pinned SHA-256 (needs cpio and gzip to unpack)
+#          OUTDIR/openssl35-<tag>.pkg           what that node24 pkg requires, each against its pinned SHA-256
+#          OUTDIR/ca-certs-<tag>.pkg
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: sh build/fetch-electron-probe-inputs.sh OUTDIR" >&2; exit 2; }
@@ -14,6 +16,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$1"
 OUT="$(cd "$1" && pwd)"
 shipyard_fetch_verified "$AQUA_WEBKIT_URL" "$AQUA_WEBKIT_SHA256" "$OUT" Aqua.WebKit.dmg
+releases=https://github.com/Mavergreen
+shipyard_fetch_verified "$releases/openssl-35/releases/download/$OPENSSL35_TAG/openssl35-$OPENSSL35_TAG.pkg" \
+  "$OPENSSL35_SHA256" "$OUT" "openssl35-$OPENSSL35_TAG.pkg"
+shipyard_fetch_verified "$releases/ca-certs/releases/download/$CACERTS_TAG/ca-certs-$CACERTS_TAG.pkg" \
+  "$CACERTS_SHA256" "$OUT" "ca-certs-$CACERTS_TAG.pkg"
 PKG="$(sh "$SHIPYARD_SCRIPTS/fetch-release-pkg.sh" nodejs-24 "$NODE24_TAG" "nodejs-$NODE24_TAG.pkg" "$OUT")"
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/probe-inputs.XXXXXX")"

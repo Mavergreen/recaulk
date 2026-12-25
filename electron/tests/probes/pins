@@ -2,6 +2,11 @@
 #       guest, sourced by sh
 AQUA_WEBKIT_URL=https://github.com/Wowfunhappy/WebKit/releases/download/9625.2.8.11.9.1/Aqua.WebKit.dmg
 AQUA_WEBKIT_SHA256=543fc85690db01229260ecdf1d76dba3a6571e824986e4148d1fe616e90b5b71
+# what that node24 pkg requires installed first, at the releases Drydock's baseline installed (runner-check/stage.sh)
+OPENSSL35_TAG=3.5.10-mavericks.15
+OPENSSL35_SHA256=23dae323789e81797b0f8d16ee97ae9b1360c22dad93af05732dcb4ab26cf750
+CACERTS_TAG=3.135.0-mavericks.8
+CACERTS_SHA256=e5c5978940c0511dea06a1521768dcfa94a8e3291d557bac2c18b1228318bdbe
 # the Mavergreen/nodejs-24 release the upstream suites' baseline was measured with, and its bin/node
 NODE24_TAG=24.24.0-mavericks.6
 NODE24_NODE_SHA256=cdf808c7c310be2acabbd7936bc37d44666f6dcb570f079f48d5bdfd24fa106d

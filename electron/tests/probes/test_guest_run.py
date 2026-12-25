@@ -34,6 +34,11 @@ exit ${PROBES_STATUS:-0}
 """
 
 
+BASELINE = """#!/bin/sh
+echo "guest-baseline $*" >> "$LOG"
+"""
+
+
 class GuestRunTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="test-guest-run.")
@@ -43,6 +48,8 @@ class GuestRunTest(unittest.TestCase):
         for name in ("guest-run.sh", "guest.pf", "verify.py"):
             shutil.copy(os.path.join(HERE, name), self.probes)
         self.write(os.path.join(self.probes, "run-probes.sh"), RUN_PROBES)
+        os.mkdir(os.path.join(self.probes, "baseline"))
+        self.write(os.path.join(self.probes, "baseline", "guest-baseline.sh"), BASELINE)
         bin = os.path.join(self.dir, "bin")
         os.mkdir(bin)
         for name, body in STUBS.items():
@@ -96,6 +103,11 @@ class GuestRunTest(unittest.TestCase):
         self.assertLess(self.index(log, "security default-keychain -s "), run)
         restored = self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain")
         self.assertLess(run, restored)
+        # the suites run after the probes, filtered and on the probes' keychain
+        suites = self.index(log, "guest-baseline " + os.path.realpath(os.path.join(self.dir, "inputs")))
+        self.assertLess(run, suites)
+        self.assertLess(suites, restored)
+        self.assertLess(suites, self.index(log, "pfctl -f /etc/pf.conf"))
         self.assertLess(restored, self.index(log, "security delete-keychain "))
         self.assertLess(run, self.index(log, "pfctl -f /etc/pf.conf"))
         self.assertLess(run, self.index(log, "pfctl -X 4242"))
@@ -112,7 +124,7 @@ class GuestRunTest(unittest.TestCase):
         self.index(log, "run-probes session restart=0")
         self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain")
         self.index(log, "pfctl -X 4242")
-        self.assertFalse([l for l in log if l.startswith("installer ")])
+        self.assertFalse([l for l in log if l.startswith("installer ") or l.startswith("guest-baseline ")])
         self.assertEqual(len(lanes), 1)
 
     def test_changes_nothing_outside_a_disposable_guest(self):

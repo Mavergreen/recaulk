@@ -117,7 +117,7 @@ grep -q 'name: recaulk-tests' "$w" || { echo "the build job must hand the guest 
 job() { sed -n "/^  $1:\$/,/^  [a-z-]*:\$/p" "$w" | sed '$d' | grep -v '^ *#'; }
 om="$(job on-mavericks)"
 [ -n "$om" ] || { echo "no on-mavericks job"; exit 1; }
-for want in 'needs: \[build\]' 'timeout-minutes: 60' 'uses: Mavergreen/mavericks-vm@v1' 'copyback: false' \
+for want in 'needs: \[build\]' 'timeout-minutes: \$\{\{ inputs\.electron_probes && 120 \|\| 60 \}\}' 'uses: Mavergreen/mavericks-vm@v1' 'copyback: false' \
     'image-key: \$\{\{ secrets.MAVERICKS_VM_KEY \}\}' \
     'sudo installer -pkg "dist/recaulk-\$RECAULK_VERSION.pkg" -target /' \
     'RECAULK_VERSION: \$\{\{ needs.build.outputs.ver \}\}' \

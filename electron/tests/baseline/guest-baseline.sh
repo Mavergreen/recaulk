@@ -1,0 +1,190 @@
+#!/bin/sh
+# platform: macOS-only -- the disposable 10.9.5 CI guest: it installs packages, swaps the default keychain and
+#           removes the test app's data from the home directory; POSIX sh and /usr/bin/python 2.7
+# spec: electron/tests/probes/verify.py judge_baseline -- runs the upstream suites five times, one line per run
+#   usage: guest-baseline.sh INPUTS
+#          INPUTS holds the three pkgs build/fetch-electron-probe-inputs.sh stages. Installs ca-certs, openssl35
+#          and node24 from them, then five times: assembles the test bundle (assemble.sh), makes a fresh default
+#          keychain, runs the bundle in the Aqua session under a deadline, judges its report (check/check-suite.sh)
+#          and prints ELECTRON-PROBE {"mode": "baseline", "run": N, ...}. guest-run.sh, which calls it, has
+#          filtered the network to loopback and SSH. It always exits 0: the verdict is verify.py's, on the job's
+#          log. GUEST_AQUA, GUEST_MARKER, PYTHON and BASELINE_NODE replace the guest's paths, and
+#          BASELINE_WATCHDOG the seconds each run may take (900).
+set -u
+say() { echo "electron guest-baseline: $*"; }
+HERE="$(cd "$(dirname "$0")" && pwd)"
+[ $# -eq 1 ] && INPUTS="$(cd "$1" 2>/dev/null && pwd)" || { say "usage: guest-baseline.sh INPUTS"; exit 0; }
+AQUA="${GUEST_AQUA:-/usr/local/bin/guest-macosx-aqua}"
+MARKER="${GUEST_MARKER:-/usr/local/sbin/guest-macosx-shutdown}"
+PYTHON="${PYTHON:-/usr/bin/python}"
+NODE="${BASELINE_NODE:-/usr/local/mavergreen/node24/bin/node}"
+WATCHDOG="${BASELINE_WATCHDOG:-900}"
+# spec: electron/tests/probes/test_guest_baseline.py -- only a mavericks-vm guest has the marker, and nothing below is safe on a machine someone keeps
+[ -x "$MARKER" ] || { say "no $MARKER: not a disposable mavericks-vm guest, so nothing was changed"; exit 0; }
+: "${HOME:?}"
+D="$(mktemp -d "${TMPDIR:-/tmp}/guest-baseline.XXXXXX")" || { say "mktemp failed"; exit 0; }
+keychain=
+old_keychain=
+drop_keychain() {
+  [ -n "$keychain" ] || return 0
+  [ -z "$old_keychain" ] || "$AQUA" security default-keychain -s "$old_keychain" || say "could not restore the default keychain $old_keychain"
+  "$AQUA" security delete-keychain "$keychain" || say "could not delete $keychain"
+  keychain=
+}
+trap 'drop_keychain; rm -rf "${D:?}"; exit 0' EXIT
+trap 'exit 0' HUP INT TERM
+
+incomplete() {
+  printf 'ELECTRON-PROBE {"mode": "baseline", "run": %s, "status": "incomplete", "reason": "%s"}\n' "$1" "$2"
+}
+give_up() {
+  for n in 1 2 3 4 5; do incomplete "$n" "$1"; done
+  exit 0
+}
+
+# platform: node24's preinstall refuses without openssl35 and ca-certs, and its bin/node loads openssl35's dylibs
+for pkg in ca-certs openssl35 nodejs; do
+  set -- "$INPUTS/$pkg"-*.pkg
+  [ -f "$1" ] || give_up "no $pkg pkg in the inputs"
+  sudo -n installer -pkg "$1" -target / || give_up "the $pkg install failed"
+done
+. "$HERE/pins"
+got="$(shasum -a 256 < "$NODE" 2>/dev/null)"
+[ "${got%% *}" = "$NODE24_NODE_SHA256" ] || give_up "the installed node is not the pinned one"
+
+# spec: tests/electron/baseline.md "Guest effects and prerequisites" -- what one run leaves that the next would
+#       read: the app's data under either of its names (package.json's and the bundle's), WebKit's stores and the
+#       default store's cookies, which are in the jar every unsandboxed app shares. What the app may write under
+#       the Darwin user temporary and cache directories is left in place; whether it writes there is UNVERIFIED
+id=dev.electron-webkit.apitest
+forget() {
+  for dir in "Application Support/api-test" "Application Support/APITest" "WebKit/$id" "Caches/$id" \
+             "Saved Application State/$id.savedState" "Cookies/$id.binarycookies" Cookies/Cookies.binarycookies; do
+    rm -rf "$HOME/Library/${dir:?}"
+  done
+  "$AQUA" defaults delete "$id" >/dev/null 2>&1 || :
+}
+
+# spec: electron/tests/probes/test_guest_baseline.py -- the bundle gets its own process group, so a run past its
+#       deadline is stopped with its Node and their children
+cat > "$D/run.py" <<'PY'
+import os
+import signal
+import subprocess
+import sys
+import time
+
+run, app, limit = sys.argv[1], sys.argv[2], float(sys.argv[3])
+# spec: tests/electron/baseline.md "Replay in an authorized guest" -- API_TEST_SUITES and API_TEST_QUIET unset
+env = {"HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "LOGNAME": os.environ.get("LOGNAME", ""),
+       "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "en_US.UTF-8", "TMPDIR": os.path.join(run, "tmp")}
+
+
+def stop(child):
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+with open(os.path.join(run, "stdout"), "w") as out, open(os.path.join(run, "stderr"), "w") as err:
+    began = time.time()
+    child = subprocess.Popen([app], stdout=out, stderr=err, env=env, cwd=run, preexec_fn=os.setsid)
+    while child.poll() is None and time.time() - began < limit:
+        time.sleep(0.2)
+    status = "timeout" if child.poll() is None else str(child.returncode if child.returncode >= 0
+                                                        else 128 - child.returncode)
+    stop(child)
+    child.wait()
+with open(os.path.join(run, "status"), "w") as record:
+    record.write("%s %d\n" % (status, round(time.time() - began)))
+PY
+
+# spec: tests/electron/check-suite.sh -- run after it has accepted the report, whose layout this relies on
+cat > "$D/report.py" <<'PY'
+import io
+import json
+import re
+import sys
+
+number, log, suites, status, seconds = sys.argv[1:6]
+ids = {"teardown": "teardown"}
+with io.open(suites, encoding="utf-8") as inventory:
+    for row in inventory.read().split("\n"):
+        if row:
+            suite, name = row.split("\t")
+            ids[name] = suite
+reserved = re.compile(r"^\s*(?:-- |PASS\b|FAIL\b|\d+ FAILED:|\d+/\d+ checks passed|={5,})")
+with io.open(log, encoding="utf-8", newline="") as report:
+    lines = report.read().split("\n")
+i = lines.index("===================== API TEST SUITE =====================") + 1
+checks, suite = {}, None
+while i < len(lines) and not lines[i].startswith("====="):
+    line = lines[i]
+    i += 1
+    header = re.match(r"^-- (.+)  \(\d+/\d+\)$", line)
+    if header:
+        suite = ids[header.group(1)]
+        continue
+    row = re.match(r"^   (PASS|FAIL)  (.+)$", line)
+    if not row:
+        continue
+    label, bracket, detail = row.group(2).partition("  [")
+    if bracket:
+        while i < len(lines) and not reserved.match(lines[i]):
+            if lines[i] == "" and reserved.match(lines[i + 1] if i + 1 < len(lines) else ""):
+                break
+            detail += "\n" + lines[i]
+            i += 1
+        detail = detail[:-1]
+    # a job log line holds all of a run's checks, so each detail is cut short
+    checks["%s\t%s" % (suite, label)] = {"value": row.group(1), "detail": detail[:200]}
+sys.stdout.write("ELECTRON-PROBE %s\n" % json.dumps(
+    {"mode": "baseline", "run": int(number), "status": "ok", "exit": int(status), "seconds": int(seconds),
+     "checks": checks}, sort_keys=True))
+PY
+
+for n in 1 2 3 4 5; do
+  run="$D/run$n"
+  mkdir -p "$run/tmp"
+  forget
+  # spec: electron/upstream/tests/run.sh -- the bundle is rebuilt for every run
+  app="$run/APITest.app"
+  sh "$HERE/assemble.sh" "$HERE/upstream" "$HERE/electron-webkit-host" "$NODE" "$app" ||
+    { incomplete "$n" "assemble.sh failed"; continue; }
+  old_keychain="$("$AQUA" security default-keychain | sed -n 's/^ *"\(.*\)" *$/\1/p')"
+  kc="$D/baseline$n.keychain"
+  pw="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  "$AQUA" security create-keychain -p "$pw" "$kc" || { incomplete "$n" "could not create a keychain"; continue; }
+  keychain="$kc"
+  "$AQUA" security set-keychain-settings "$kc" && "$AQUA" security unlock-keychain -p "$pw" "$kc" &&
+    "$AQUA" security default-keychain -s "$kc" ||
+    { incomplete "$n" "could not make the keychain the default"; drop_keychain; continue; }
+  # spec: electron/upstream/tests/run.sh -- it deletes this item before each run
+  "$AQUA" security delete-generic-password -s "$id.safeStorage" >/dev/null 2>&1 || :
+  "$AQUA" "$PYTHON" "$D/run.py" "$run" "$app/Contents/MacOS/APITest" "$WATCHDOG" ||
+    say "run $n: the runner exited $?"
+  drop_keychain
+  status= seconds=
+  [ ! -f "$run/status" ] || read -r status seconds < "$run/status"
+  checked=2
+  case "$status" in
+    ''|timeout) why="${status:-the runner left no status}" ;;
+    *)
+      checked=0
+      PATH="${NODE%/*}:$PATH" sh "$HERE/check/check-suite.sh" "$run/stdout" "$status" > "$run/check" 2>&1 || checked=$?
+      why="check-suite exit $checked, shell status $status" ;;
+  esac
+  say "run $n: status ${status:-none} after ${seconds:-?} s; $(tail -n 1 "$run/check" 2>/dev/null)"
+  if [ "$checked" -le 1 ]; then
+    "$PYTHON" "$D/report.py" "$n" "$run/stdout" "$HERE/check/expected/suites.txt" "$status" "$seconds" ||
+      incomplete "$n" "could not read the report"
+  else
+    incomplete "$n" "$why"
+    # spec: tests/electron/baseline.md "Reading results" -- evidence that cannot be judged is kept: here, the job log
+    for stream in stdout stderr; do
+      [ ! -f "$run/$stream" ] || tail -n 300 "$run/$stream" | sed "s/^/baseline run $n $stream: /"
+    done
+  fi
+done
+forget

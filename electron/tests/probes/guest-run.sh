@@ -5,9 +5,10 @@
 #   usage: guest-run.sh INPUTS [MODE...]
 #          INPUTS holds Aqua.WebKit.dmg (build/fetch-electron-probe-inputs.sh). Installs its frameworks, makes
 #          a temporary default keychain, filters the network to loopback and SSH (guest.pf), runs each MODE
-#          (default: every mode verify.py has rules for, in its order) in the Aqua session, prints a
+#          (default: every mode verify.py has rules for, in its order, then baseline) in the Aqua session, prints a
 #          ELECTRON-PROBE lane line, and puts the keychain and the packet filter back. It always exits 0: the
-#          verdict is verify.py's, on the job's log. GUEST_AQUA, GUEST_MARKER, MIP_DIR and PYTHON replace the
+#          verdict is verify.py's, on the job's log. Mode baseline is not wkprobe's: baseline/guest-baseline.sh runs
+#          the upstream suites, in the same filtered network. GUEST_AQUA, GUEST_MARKER, MIP_DIR and PYTHON replace the
 #          guest's paths (test_guest_run.py).
 set -u
 say() { echo "electron guest-run: $*"; }
@@ -21,7 +22,7 @@ PYTHON="${PYTHON:-/usr/bin/python}"
 # spec: electron/tests/probes/test_guest_run.py -- only a mavericks-vm guest has the marker, and nothing below is safe on a machine someone keeps
 [ -x "$MARKER" ] || { say "no $MARKER: not a disposable mavericks-vm guest, so nothing was changed"; exit 0; }
 [ $# -gt 0 ] || set -- $(PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -c \
-  'import sys; sys.path.insert(0, sys.argv[1]); import verify; print(" ".join(verify.RULES))' "$HERE")
+  'import sys; sys.path.insert(0, sys.argv[1]); import verify; print(" ".join(list(verify.RULES) + ["baseline"]))' "$HERE")
 [ $# -gt 0 ] || { say "no modes to run"; exit 0; }
 D="$(mktemp -d "${TMPDIR:-/tmp}/guest-run.XXXXXX")" || { say "mktemp failed"; exit 0; }
 
@@ -96,7 +97,15 @@ cat "$D/pfctl"
 pf_token="$(sed -n 's/^Token *: *\([0-9][0-9]*\).*/\1/p' "$D/pfctl")"
 
 snapshot pf_before
-"$AQUA" env ELECTRON_RESTART_PRINTED="$restart" sh "$HERE/run-probes.sh" "$@" || say "run-probes.sh exited $?"
+probes=
+baseline=
+for mode in "$@"; do
+  if [ "$mode" = baseline ]; then baseline=1; else probes="$probes $mode"; fi
+done
+# shellcheck disable=SC2086  # mode names hold no spaces
+[ -z "$probes" ] || "$AQUA" env ELECTRON_RESTART_PRINTED="$restart" sh "$HERE/run-probes.sh" $probes || say "run-probes.sh exited $?"
+[ -z "$baseline" ] || GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" sh "$HERE/baseline/guest-baseline.sh" "$INPUTS" ||
+  say "guest-baseline.sh exited $?"
 snapshot pf_after
 
 "$PYTHON" - "$D" "$MIP" "$kc" <<'PY' || say "could not write the lane line"

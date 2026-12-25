@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: host-agnostic -- builds wkprobe with clang22 on any host; also runs its modes on 10.9
-# spec: build/build-electron-probes.sh -- wkprobe is an x86_64 program for 10.9 that loads only the system's
-#       dylibs, and the modes it accepts are the modes verify.py has rules for
+# spec: build/build-electron-probes.sh -- wkprobe and the baseline's host are x86_64 programs for 10.9 that load
+#       only the system's dylibs, and the modes it accepts are the modes verify.py has rules for
 set -eu
 cd "$(dirname "$0")/../.."
 . build/msc.sh
@@ -21,18 +21,27 @@ for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/p
          probes/pages/sync-path/preload.js probes/pages/sync-path/attack.js probes/pages/sync-path/frame.html \
          probes/pages/sync-path/second.html probes/pages/sync-path/blank.txt probes/pages/storage/index.html \
          probes/pages/storage/popup.html probes/pages/sandbox/index.html wkprobe-a.app/Contents/Info.plist wkprobe-b.app/Contents/Info.plist \
-         probes/guest-run.sh probes/guest.pf; do
+         probes/guest-run.sh probes/guest.pf probes/baseline/electron-webkit-host probes/baseline/assemble.sh \
+         probes/baseline/guest-baseline.sh probes/baseline/pins probes/baseline/upstream/runtime/js/bootstrap.js \
+         probes/baseline/upstream/tests/app/main.js probes/baseline/check/check-suite.sh \
+         probes/baseline/check/suite-inventory.sh probes/baseline/check/expected/checks.tsv; do
   [ -f "$D/out/$f" ] || bad "the build has no $f"
 done
 
-archs="$("$CL/bin/llvm-lipo" -info "$P" | sed -n 's/.*: //p' | xargs)"
-[ "$archs" = x86_64 ] || bad "wkprobe is $archs, not x86_64 only"
-"$CL/bin/llvm-otool" -l "$P" > "$D/load"
-floor="$(awk '$1 == "cmd" { min = ($2 == "LC_VERSION_MIN_MACOSX") } min && $1 == "version" { print $2 }' "$D/load")"
-[ "$floor" = 10.9 ] || bad "wkprobe's LC_VERSION_MIN_MACOSX is '$floor', not 10.9"
-awk '$1 == "cmd" { dylib = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") } dylib && $1 == "name" { print $2 }' "$D/load" > "$D/dylibs"
-foreign="$(grep -v -e '^/usr/lib/' -e '^/System/Library/Frameworks/' "$D/dylibs" || :)"
-[ -z "$foreign" ] || bad "wkprobe loads what 10.9 does not provide: $foreign"
+# spec: build/build-electron-probes.sh -- BINARY is x86_64 for 10.9 and loads only what 10.9 provides
+for_mavericks() {
+  name=${1##*/}
+  archs="$("$CL/bin/llvm-lipo" -info "$1" | sed -n 's/.*: //p' | xargs)"
+  [ "$archs" = x86_64 ] || bad "$name is $archs, not x86_64 only"
+  "$CL/bin/llvm-otool" -l "$1" > "$D/load"
+  floor="$(awk '$1 == "cmd" { min = ($2 == "LC_VERSION_MIN_MACOSX") } min && $1 == "version" { print $2 }' "$D/load")"
+  [ "$floor" = 10.9 ] || bad "$name's LC_VERSION_MIN_MACOSX is '$floor', not 10.9"
+  awk '$1 == "cmd" { dylib = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") } dylib && $1 == "name" { print $2 }' "$D/load" > "$D/dylibs"
+  foreign="$(grep -v -e '^/usr/lib/' -e '^/System/Library/Frameworks/' "$D/dylibs" || :)"
+  [ -z "$foreign" ] || bad "$name loads what 10.9 does not provide: $foreign"
+}
+for_mavericks "$D/out/probes/baseline/electron-webkit-host"
+for_mavericks "$P"
 grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkprobe does not link WebKit"
 grep -q -e '^/System/Library/Frameworks/Cocoa\.framework/' -e '^/System/Library/Frameworks/AppKit\.framework/' "$D/dylibs" ||
   bad "wkprobe links neither Cocoa nor AppKit"
