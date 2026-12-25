@@ -27,6 +27,21 @@
  * it: the throw's and the catch's scratch fields are cleared, and uncaught_exceptions() and the
  * caught-exception stack are as they were before the call, inside an active handler too.
  *
+ * What the throw costs, that the system's own function does not (README.md "arm64"):
+ * - A __cxa_throw hook (a crash reporter, a tracer) sees an object not yet constructed: one that
+ *   reads it, as by calling what() on a std::exception-derived type, crashes (SIGSEGV, shown with
+ *   a what()-calling hook and an object filled with 0xA5).
+ * - About 11.6 KB of stack and 17 us per call on macOS 27 on an M1 (the system's own: 232 bytes
+ *   and 27 ns): a 16 KB thread stack, or a small fiber or coroutine stack, can overflow. Neither
+ *   figure was measured on macOS 11 to 14.
+ * - __cxa_throw's first-use __cxa_get_globals allocation can abort. If the search phase failed to
+ *   find this function's handler (unwind information stripped, an unwinder failure), the throw
+ *   would reach std::terminate, whose default handler calls what() on the unconstructed object:
+ *   SIGSEGV, not a clean abort. Neither could be triggered; the LSDA and personality survive a
+ *   -dead_strip dylib link with -reexport-lc++abi.
+ * - A same-thread signal handler inside the call sees uncaught_exceptions() one higher and
+ *   current_exception() returning the unconstructed object.
+ *
  * UNVERIFIED: no macOS 11, 12, 13 or 14 arm64 host has run this; the tests run it on a later
  * macOS, whose own function the forwarding layer would otherwise pick. Revisit the first time the
  * family has an arm64 host or VM on macOS 11 to 14.

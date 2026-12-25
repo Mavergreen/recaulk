@@ -108,16 +108,11 @@ static void plain(const char *who, init_fn init, bool traced) {
 #undef NAME
 }
 
-// make_exception_ptr's failure path: initialised, never constructed, freed. The destructor must not run.
-static void dropped(const char *who, init_fn init) {
-  char n[128];
-  destroyed = 0;
-  void *o = fresh();
-  init(o, int_type(), dest);
-  __cxa_free_exception(o);
-  std::snprintf(n, sizeof n, "%s-dropped-not-destroyed", who);
-  check(n, destroyed == 0, "the destructor ran for an object never constructed");
-}
+// make_exception_ptr's failure path (initialised, never constructed, freed) has no check of its own: it could
+// not fail on its own, since __cxa_free_exception reads neither the reference count nor the destructor, so the
+// drop's outcome is the state init leaves. "The destructor never runs on init then drop" is proved by
+// *-not-destroyed (init itself ran no destructor) and *-refcount-0 (init leaves no reference whose release
+// would run it); a dropped check passed with the "= 0" store deleted, which *-refcount-0 catches.
 
 // Inside a handler, two deep: the caught-exception stack and uncaught_exceptions() are as they were.
 static void nested(const char *who, init_fn init) {
@@ -200,7 +195,6 @@ static void differential(init_fn sys, bool in_handler) {
 int main(void) {
   std::setvbuf(stdout, 0, _IONBF, 0);
   plain("recaulk", recaulk_impl, true);
-  dropped("recaulk", recaulk_impl);
   nested("recaulk", recaulk_impl);
   unwinding("recaulk", recaulk_impl);
 
@@ -224,7 +218,6 @@ int main(void) {
     check("plain-arm64-unsigned", !signed_any,
           "this macOS signs them for a plain arm64 process: tests/arm64-cxxabi.sh's mutants assume it does not, so revisit them");
     plain("system", sys, false);
-    dropped("system", sys);
     nested("system", sys);
     unwinding("system", sys);
     differential(sys, false);
