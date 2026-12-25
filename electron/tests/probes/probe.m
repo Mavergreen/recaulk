@@ -1474,10 +1474,12 @@ static id namedStore(NSString *directory) {
 // storage's: "storage-named", a _WKWebsiteDataStoreConfiguration store in a directory of the app's own, and
 // "storage-identified", +[WKWebsiteDataStore dataStoreForIdentifier:] with an identifier of the app's own. The
 // legs are storage's: "write-a" (bundle A) writes its store; "read-b" (bundle B) first looks, before any store of
-// its own exists, for where A's nonce is on disk, then reads B's store; "reread-a" looks again, reads A's store
+// its own exists, for where A's nonce is on disk, then reads B's store and has it read back a nonce of B's own; "reread-a" looks again, reads A's store
 // after the relaunch and reports; "clean" removes what was written. Each mode has a nonce and a cookie name of its
 // own, so the jar that holds its nonce is the jar its own store used.
-@interface AltStoreProbe : StorageProbe
+@interface AltStoreProbe : StorageProbe {
+    id store;  // this app's own, made once per process
+}
 @end
 
 // The identifiers of bundles a and b. NSUUID is 10.8's.
@@ -1506,8 +1508,13 @@ static NSString *const probeBundleA = @"dev.mavergreen.recaulk.probe.a";
     return [self named:bundle];
 }
 
-// This app's own store, or nil.
+// This app's own store, or nil: one object, however often it is asked for.
 - (id)mine {
+    if (!store) store = [[self make] retain];
+    return store;
+}
+
+- (id)make {
     if (![self identified]) return namedStore([self own:[self bundle]]);
     if (![self available]) return nil;
     NSUUID *identifier = [[[NSUUID alloc] initWithUUIDString:[self own:[self bundle]]] autorelease];
@@ -1520,9 +1527,8 @@ static NSString *const probeBundleA = @"dev.mavergreen.recaulk.probe.a";
 }
 
 - (id)openMine {
-    id store = [self mine];
-    if (!store) reportFinish(@"incomplete", @"no store of the app's own could be made");
-    id view = [self open:store preferences:NO];
+    if (![self mine]) reportFinish(@"incomplete", @"no store of the app's own could be made");
+    id view = [self open:[self mine] preferences:NO];
     if (!view) reportFinish(@"incomplete", @"page did not load");
     return view;
 }
@@ -1581,7 +1587,12 @@ static NSString *const probeBundleA = @"dev.mavergreen.recaulk.probe.a";
         NSString *nonce = [a objectForKey:@"nonce"];
         // bundle A's process has gone, and this one has made no store yet
         [found setObject:[self awaited:nonce] forKey:@"before"];
-        [found setObject:seenOf(ranAs([self openMine], @"read", nonce, [self name]), nonce, 3) forKey:@"seen"];
+        id view = [self openMine];
+        [found setObject:seenOf(ranAs(view, @"read", nonce, [self name]), nonce, 3) forKey:@"seen"];
+        // B's own write and read-back: that "absent" came from a store that can answer
+        NSString *mine = freshNonce(), *name = [[self name] stringByAppendingString:@"_b"];
+        ranAs(view, @"write", mine, name);
+        [found setObject:seenOf(ranAs(view, @"read", mine, name), mine, 3) forKey:@"own"];
         [found setObject:configuredPaths([self mine]) forKey:@"configured"];
         [self closeViews];
     }
@@ -1605,7 +1616,7 @@ static NSString *const probeBundleA = @"dev.mavergreen.recaulk.probe.a";
     NSArray *after = [self whereabouts:nonce];
     NSDictionary *again = ranAs([self openMine], @"read", nonce, [self name]);
     BOOL kept = [[a objectForKey:@"wrote"] boolValue] && [[a objectForKey:@"bundle"] isEqual:[self bundle]] &&
-        allPresent(again, nonce, 3);
+        allPresent(again, nonce, 3) && [[[b objectForKey:@"own"] allValues] isEqual:@[@"present", @"present", @"present"]];
     fprintf(stderr, "wkprobe: %s: bundle A's store after relaunch: %s\n", [storageMode UTF8String],
             [[seenOf(again, nonce, 3) description] UTF8String]);
     [self closeViews];
@@ -1614,6 +1625,7 @@ static NSString *const probeBundleA = @"dev.mavergreen.recaulk.probe.a";
     [value setObject:[a objectForKey:@"bundle"] forKey:@"bundle_a"];
     [value setObject:[b objectForKey:@"bundle"] forKey:@"bundle_b"];
     [value setObject:own forKey:@"own"];
+    [value setObject:[b objectForKey:@"own"] forKey:@"b_own"];
     [value setObject:[self jarAmong:[b objectForKey:@"before"] own:own] forKey:@"cookie_jar"];
     [value setObject:@{@"a_holding_at_exit": [a objectForKey:@"holding"], @"a_holding_before": [b objectForKey:@"before"],
                        @"a_holding_after": after, @"a_configured": [a objectForKey:@"configured"],
@@ -1622,18 +1634,21 @@ static NSString *const probeBundleA = @"dev.mavergreen.recaulk.probe.a";
     reportCheck(check, value, boolean(kept));
 }
 
-// The default store first, for a cookie that went to the shared jar, then bundle A's own.
+// The default store first, for cookies that went to the shared jar, A's and B's; then bundle A's own store.
 - (void)clean {
-    NSArray *stores = [self available] ? @[defaultStore(), [self mine] ? [self mine] : defaultStore()]
-                                       : @[defaultStore()];
-    for (id store in stores) {
-        id view = [self open:store preferences:NO];
+    NSString *mine = [self name], *theirs = [mine stringByAppendingString:@"_b"];
+    NSMutableArray *jobs = [NSMutableArray arrayWithObject:@[defaultStore(), @[mine, theirs]]];
+    if ([self available] && [self mine]) [jobs addObject:@[[self mine], @[mine]]];
+    for (NSArray *job in jobs) {
+        id view = [self open:[job objectAtIndex:0] preferences:NO];
         if (!view) reportFinish(@"incomplete", @"page did not load");
-        NSDictionary *after = ranAs(view, @"clean", @"", [self name]);
+        for (NSString *name in [job objectAtIndex:1]) {
+            NSDictionary *after = ranAs(view, @"clean", @"", name);
+            for (size_t i = 0; i < 3; i++)
+                if ([after objectForKey:storageItems[i]] != [NSNull null])
+                    reportFinish(@"incomplete", @"a store was not cleaned");
+        }
         [self settle];
-        for (size_t i = 0; i < 3; i++)
-            if ([after objectForKey:storageItems[i]] != [NSNull null])
-                reportFinish(@"incomplete", @"a store was not cleaned");
     }
 }
 

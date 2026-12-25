@@ -127,7 +127,8 @@ def a_was_on_disk(value):
             and any("/LocalStorage/" in path for path in own) and any("/IndexedDB/" in path for path in own))
 
 
-apart_by_app.premise = (a_was_on_disk, "bundle A's data was not on disk before B ran")
+NOT_ON_DISK = "bundle A's data was not on disk before B ran"
+apart_by_app.premise = (a_was_on_disk, NOT_ON_DISK)
 
 
 def b_saw_it(value):
@@ -136,36 +137,48 @@ def b_saw_it(value):
 
 def store_apart(value):
     """Bundle B's own store saw none of what bundle A wrote to its own. "cookie_jar" says which jar held A's cookie
-    before B ran; it, "own" (what A's own store's paths hold), "paths" and "spi" are recorded, not judged."""
-    return (sorted(value) == ["available", "bundle_a", "bundle_b", "cookie", "cookie_jar", "indexed_db",
+    before B ran and "b_own" what B then read back of its own write, both judged by own_unexplained; "own" (what A's
+    own store's paths hold), "paths" and "spi" are recorded, not judged."""
+    return (sorted(value) == ["available", "b_own", "bundle_a", "bundle_b", "cookie", "cookie_jar", "indexed_db",
                               "local_storage", "own", "paths", "spi"]
             and value["available"] is True and (value["bundle_a"], value["bundle_b"]) == PROBE_BUNDLES
             and all(value[k] == "absent" for k in ("cookie", "local_storage", "indexed_db"))
             and value["cookie_jar"] in ("shared", "own", "other", "none") and isinstance(value["spi"], list))
 
 
-def own_was_on_disk(value):
-    """As a_was_on_disk, for a store of the app's own: before B ran, files held A's nonce in some cookie jar and,
-    under A's own store, in its localStorage and its IndexedDB."""
+def own_unexplained(value):
+    """Why B seeing nothing would show nothing, or None. A's cookie has to have been in A's own store's jar: B reads
+    the shared one, so a cookie there that B did not see is unexplained. Before B ran, files under A's own store
+    held A's nonce in that jar, localStorage and IndexedDB. B's store then has to read back what B writes to it."""
+    jar = value.get("cookie_jar")
+    if jar == "shared":
+        return "A's cookie was in the jar every app shares, so B not seeing it is unexplained"
+    if jar == "other":
+        return "A's cookie was in a jar that is neither its own store's nor the shared one"
     paths, own = value.get("paths"), value.get("own")
     holding = paths.get("a_holding_before") if isinstance(paths, dict) else None
-    if not isinstance(holding, list) or not own or value.get("cookie_jar") == "none":
-        return False
+    if jar != "own" or not own or not isinstance(holding, list):
+        return NOT_ON_DISK
     mine = [path for path in holding if own.lower() in path.lower()]
-    return (any(path.endswith(".binarycookies") for path in holding)
-            and any("/LocalStorage/" in path for path in mine) and any("/IndexedDB/" in path for path in mine))
+    if not (any(path.endswith(".binarycookies") for path in mine)
+            and any("/LocalStorage/" in path for path in mine) and any("/IndexedDB/" in path for path in mine)):
+        return NOT_ON_DISK
+    b_own = value.get("b_own")
+    if not isinstance(b_own, dict) or [b_own.get(k) for k in ("cookie", "local_storage", "indexed_db")] != ["present"] * 3:
+        return "bundle B's store did not read back its own data"
+    return None
 
 
 # what B saw is a leak whatever else did not hold, and fails before the control or the premise is asked about
 store_apart.leak = b_saw_it
-store_apart.premise = (own_was_on_disk, apart_by_app.premise[1])
+store_apart.unexplained = own_unexplained
 
 
 def identified_apart(value):
     return store_apart(value)
 
 
-identified_apart.leak, identified_apart.premise = store_apart.leak, store_apart.premise
+identified_apart.leak, identified_apart.unexplained = store_apart.leak, store_apart.unexplained
 # the one report that is recorded unavailable: this WebKit has no +[WKWebsiteDataStore dataStoreForIdentifier:]
 identified_apart.unavailable = lambda value: sorted(value) == ["available", "spi"] and value["available"] is False
 
@@ -543,6 +556,9 @@ def judge_checks(checks, rules):
             # what the predicate's "held" rests on, where it has such a premise
             elif hasattr(predicate, "premise") and not predicate.premise[0](check["value"]):
                 incomplete = incomplete or "INCOMPLETE %s: %s" % (name, predicate.premise[1])
+            # the same, where there is more than one thing it rests on: the predicate says which did not hold
+            elif hasattr(predicate, "unexplained") and predicate.unexplained(check["value"]):
+                incomplete = incomplete or "INCOMPLETE %s: %s" % (name, predicate.unexplained(check["value"]))
     if incomplete:
         return incomplete
     return "PASS (%s)" % "; ".join(unavailable) if unavailable else "PASS"

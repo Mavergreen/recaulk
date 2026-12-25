@@ -272,7 +272,8 @@ def alt_value(mode, **changes):
     _, own, directory = ALT[mode]
     value = {"available": True, "bundle_a": "dev.mavergreen.recaulk.probe.a",
              "bundle_b": "dev.mavergreen.recaulk.probe.b", "cookie": "absent", "local_storage": "absent",
-             "indexed_db": "absent", "cookie_jar": "own", "own": own, "spi": ["-[WKWebView _close]"],
+             "indexed_db": "absent", "cookie_jar": "own",
+             "b_own": {"cookie": "present", "local_storage": "present", "indexed_db": "present"}, "own": own, "spi": ["-[WKWebView _close]"],
              "paths": {"a_holding_before": [directory + "Cookies/Cookies.binarycookies",
                                             directory + "LocalStorage/localstorage.sqlite3",
                                             directory + "IndexedDB/y/IndexedDB.sqlite3"]}}
@@ -747,13 +748,38 @@ class VerifyTest(unittest.TestCase):
         _, out = self.verify([ALIVE, session(), report(mode, {ALT[mode][0]: check})], toy=False)
         return [l for l in out if l.startswith(mode + ": ")][0]
 
-    def test_alt_store_apart_passes_wherever_its_cookie_was_kept(self):
+    def assert_alt_incomplete(self, mode, value, why):
+        self.assertEqual(self.alt_verdict(mode, value), "%s: INCOMPLETE %s: %s" % (mode, ALT[mode][0], why), value)
+
+    def test_alt_store_apart_passes(self):
         for mode in ALT:
             self.assertEqual(self.alt_verdict(mode, alt_value(mode)), mode + ": PASS")
-            # the jar is recorded; B not seeing the cookie is what is judged
-            holding = [SHARED_JAR] + alt_value(mode)["paths"]["a_holding_before"][1:]
-            value = alt_value(mode, cookie_jar="shared", paths={"a_holding_before": holding})
-            self.assertEqual(self.alt_verdict(mode, value), mode + ": PASS")
+
+    def test_alt_store_absent_cookie_is_explained_only_by_as_own_jar(self):
+        for mode in ALT:
+            holding = alt_value(mode)["paths"]["a_holding_before"]
+            # B reads the shared jar (the default store does), so not seeing a cookie that is there shows nothing
+            shared = alt_value(mode, cookie_jar="shared", paths={"a_holding_before": [SHARED_JAR] + holding[1:]})
+            self.assert_alt_incomplete(mode, shared, "A's cookie was in the jar every app shares, so B not seeing it "
+                                       "is unexplained")
+            elsewhere = ["~/Library/Cookies/other.binarycookies"] + holding[1:]
+            self.assert_alt_incomplete(mode, alt_value(mode, cookie_jar="other",
+                                                       paths={"a_holding_before": elsewhere}),
+                                       "A's cookie was in a jar that is neither its own store's nor the shared one")
+            # "own" is not taken on the probe's word
+            self.assert_alt_incomplete(mode, alt_value(mode, paths={"a_holding_before": elsewhere}),
+                                       "bundle A's data was not on disk before B ran")
+
+    def test_alt_store_absent_needs_bs_store_to_read_back_its_own(self):
+        for mode in ALT:
+            for item in ("cookie", "local_storage", "indexed_db"):
+                for seen in ("absent", "error: no answer"):
+                    own = dict(alt_value(mode)["b_own"], **{item: seen})
+                    self.assert_alt_incomplete(mode, alt_value(mode, b_own=own),
+                                               "bundle B's store did not read back its own data")
+            for own in ({}, None):
+                self.assert_alt_incomplete(mode, alt_value(mode, b_own=own),
+                                           "bundle B's store did not read back its own data")
 
     def test_alt_store_fails_on_each_kind_b_sees(self):
         for mode in ALT:
