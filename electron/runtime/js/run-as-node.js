@@ -1,18 +1,17 @@
 'use strict';
-// The body of `function (process, require, forks, inspects)`: it runs before any code of the program's, in the main thread
-// and in each worker, and require is Node's internal one. forks and inspects: whether those fuses are on. runasnode.cc has
-// this file built in, so an update under a running process can't change what its next worker gets.
+// The body of `function (process, require, electron, chrome, resources)`: it runs before any code of the program's, in the
+// main thread and in each worker, and require is Node's internal one. The last three are EHRunAsNodeSettings's.
+// runasnode.cc has this file built in, so an update under a running process can't change what its next worker gets.
 //
-// spec: Electron v44.12.2 lib/node/init.ts -- fork, its message, and helperExecPath
+// spec: Electron v44.12.2 shell/common/node_bindings.cc, OnNodePreload, and lib/node/init.ts
 
-// NODE_OPTIONS in an --env-file, or a node.config.json, can ask for the inspector too, and runasnode.cc sees neither.
-if (!inspects && require('inspector').url() !== undefined) {
-  process._rawDebug('--inspect is not supported: this app turns the inspector off');
-  process.reallyExit(9);
-}
-
+const readOnly = (object, name, value) =>
+  Object.defineProperty(object, name, { value, enumerable: true, configurable: true, writable: false });
+readOnly(process, 'resourcesPath', resources);
 // A converted app has no helper programs.
-process.helperExecPath = process.execPath;
+readOnly(process, 'helperExecPath', process.execPath);
+readOnly(process.versions, 'electron', electron);
+if (chrome) readOnly(process.versions, 'chrome', chrome);
 
 const childProcess = require('child_process');
 const originalFork = childProcess.fork;
@@ -28,12 +27,18 @@ childProcess.fork = function fork(modulePath, args, options) {
       (typeof options !== 'object' && options !== undefined)) {
     return originalFork(modulePath, args, options);
   }
-  if (!forks) {
-    throw new Error('child_process.fork() is not supported when the runAsNode fuse is disabled; ' +
-                    'use utilityProcess.fork() instead');
-  }
   // Node takes inherited names from env as well.
   const env = Object.create((options && options.env) || process.env);
   env.ELECTRON_RUN_AS_NODE = '1';
   return originalFork(modulePath, args, { ...options, env });
+};
+
+// Code in the app doesn't look for modules outside it.
+const path = require('path');
+const Module = require('module');
+const inside = resources + path.sep;
+const originalPaths = Module._nodeModulePaths;
+Module._nodeModulePaths = function(from) {
+  const paths = originalPaths(from);
+  return (path.resolve(from) + path.sep).startsWith(inside) ? paths.filter((p) => p.startsWith(inside)) : paths;
 };

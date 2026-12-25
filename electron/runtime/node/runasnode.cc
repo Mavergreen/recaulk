@@ -121,10 +121,28 @@ const char *RefusedByElectron(const std::vector<std::string> &args) {
   return nullptr;
 }
 
-bool Inspects(const std::vector<std::string> &options) {
-  for (const std::string &option : options)
-    if (NameOf(option).starts_with("--inspect")) return true;
-  return false;
+// The option that opens the inspector, or that names a file which may hold one that does: Node takes NODE_OPTIONS from an
+// --env-file, and most options from a configuration file. It listens, or waits for a debugger, before any code can check.
+std::string Inspects(const std::vector<std::string> &options) {
+  static constexpr std::string_view files[] = {"--env-file", "--env-file-if-exists", "--config-file",
+                                               "--experimental-config-file", "--experimental-default-config-file"};
+  for (const std::string &option : options) {
+    const std::string name = NameOf(option);
+    if (name.starts_with("--inspect")) return name;
+    for (std::string_view file : files)
+      if (name == file) return name;
+  }
+  return {};
+}
+
+// spec: Node v24.24.0 src/node_dotenv.cc, Dotenv::GetDataFromArgs -- it takes these from anywhere before "--", the program's
+//       own arguments among them
+std::string ReadsEnvFile(const std::vector<std::string> &args) {
+  for (size_t i = 1; i < args.size() && args[i] != "--"; i++) {
+    const std::string name = args[i].substr(0, args[i].find('='));
+    if (name == "--env-file" || name == "--env-file-if-exists") return name;
+  }
+  return {};
 }
 
 // spec: Node v24.24.0 src/node_options.cc, ParseNodeOptionsEnvVar -- spaces part the words, except between double quotes,
@@ -173,30 +191,43 @@ node::EmbedderSnapshotData::Pointer ReadSnapshot(const char *path, const std::ve
   return node::EmbedderSnapshotData::FromBlob(blob);
 }
 
-// Node calls this in the main thread and in each worker.
-void Prepare(v8::Isolate *isolate, v8::Local<v8::Value> process, v8::Local<v8::Value> require, unsigned fuses) {
+struct App {
+  unsigned fuses;
+  std::string electron, chrome, resources;
+};
+
+// Node calls this in the main thread, in each worker and in each ShadowRealm.
+void Prepare(node::Environment *environment, v8::Local<v8::Value> process, v8::Local<v8::Value> require, const App &app) {
+  v8::Isolate *isolate = v8::Isolate::GetCurrent();
   v8::HandleScope handles(isolate);
   v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  if (context != node::GetMainContext(environment)) return;  // a ShadowRealm, which Electron leaves alone too
   auto text = [isolate](std::string_view s) {
     return v8::String::NewFromUtf8(isolate, s.data(), v8::NewStringType::kNormal, static_cast<int>(s.size()))
         .ToLocalChecked();
   };
-  v8::Local<v8::String> names[] = {text("process"), text("require"), text("forks"), text("inspects")};
-  v8::Local<v8::Value> values[] = {process, require, v8::Boolean::New(isolate, fuses & EHFuseRunAsNode),
-                                   v8::Boolean::New(isolate, fuses & EHFuseInspect)};
+  v8::Local<v8::String> names[] = {text("process"),  text("require"), text("electron"),
+                                   text("chrome"),   text("resources")};
+  v8::Local<v8::Value> values[] = {process,
+                                   require,
+                                   text(app.electron),
+                                   text(app.chrome),
+                                   text(app.resources)};
+  constexpr int count = sizeof values / sizeof *values;
   v8::ScriptOrigin origin(text("recaulk:run-as-node"));
   v8::ScriptCompiler::Source source(text({kScript, sizeof kScript}), origin);
   v8::Local<v8::Function> function;
   // A failure leaves its exception to Node, which reports it and ends
-  if (v8::ScriptCompiler::CompileFunction(context, &source, 4, names).ToLocal(&function))
-    (void)function->Call(context, v8::Undefined(isolate), 4, values);
+  if (v8::ScriptCompiler::CompileFunction(context, &source, count, names).ToLocal(&function))
+    (void)function->Call(context, v8::Undefined(isolate), count, values);
 }
 
-int Run(node::InitializationResult *node, const EHNodeFacts *facts, unsigned fuses) {
+int Run(node::InitializationResult *node, const EHNodeFacts *facts, const App &app) {
   node::EmbedderSnapshotData::Pointer snapshot = ReadSnapshot(facts->snapshot, node->exec_args());
   uint64_t flags = node::EnvironmentFlags::kDefaultFlags;
-  // Without the handler the signal stays blocked, as Node's start left it
-  if (!(fuses & EHFuseInspect)) flags |= node::EnvironmentFlags::kNoStartDebugSignalHandler;
+  // Without the handler the signal stays blocked, as Node's start left it. Not kNoCreateInspector: it takes inspector.Session
+  // from the program, and Node crashes if --inspect-brk comes with it
+  if (!(app.fuses & EHFuseInspect)) flags |= node::EnvironmentFlags::kNoStartDebugSignalHandler;
   const auto environment_flags = static_cast<node::EnvironmentFlags::Flags>(flags);
 
   std::vector<std::string> errors;
@@ -221,8 +252,9 @@ int Run(node::InitializationResult *node, const EHNodeFacts *facts, unsigned fus
     // No callback: Node chooses its own main script, from the arguments
     (void)node::LoadEnvironment(
         setup->env(), node::StartExecutionCallback{},
-        [fuses](node::Environment *, v8::Local<v8::Value> process, v8::Local<v8::Value> require) {
-          Prepare(v8::Isolate::GetCurrent(), process, require, fuses);
+        // A copy, since each worker calls it on its own thread
+        [app](node::Environment *environment, v8::Local<v8::Value> process, v8::Local<v8::Value> require) {
+          Prepare(environment, process, require, app);
         });
     status = node::SpinEventLoop(setup->env()).FromMaybe(1);
   }
@@ -230,15 +262,34 @@ int Run(node::InitializationResult *node, const EHNodeFacts *facts, unsigned fus
   return status;
 }
 
+// Copies the caller's settings. False, with the reason in WHY, if one is missing.
+bool Accept(const EHRunAsNodeSettings &settings, App &app, char *why, size_t size) {
+  const char *missing = nullptr;
+  char resources[PATH_MAX];
+  auto given = [](const char *s) { return s && *s; };
+  if (!(settings.fuses & EHFuseRunAsNode)) missing = "the app's RunAsNode fuse, which is off";
+  else if (!given(settings.electron)) missing = "the app's Electron version";
+  else if (!given(settings.resources) || !realpath(settings.resources, resources) ||
+           access((std::string(resources) + "/.").c_str(), X_OK) != 0)
+    missing = "the app's resources";
+  if (missing) {
+    snprintf(why, size, "can't run as Node without %s", missing);
+    return false;
+  }
+  app = {settings.fuses, settings.electron, given(settings.chrome) ? settings.chrome : "", resources};
+  return true;
+}
+
 }  // namespace
 
 extern "C" __attribute__((visibility("default"))) int recaulk_run_as_node(int argc, char **argv, const EHNodeFacts *facts,
-                                                                          unsigned fuses) {
+                                                                          const EHRunAsNodeSettings *settings) {
   const std::vector<std::string> args(argv, argv + argc);
   const char *program = argc > 0 ? argv[0] : "node";
   char why[4096];
+  App app;
   if (argc < 1) snprintf(why, sizeof why, "started without a name");
-  if (argc < 1 || EHNodeImagesCheck(facts, why, sizeof why) != 0) {
+  if (argc < 1 || !Accept(*settings, app, why, sizeof why) || EHNodeImagesCheck(facts, why, sizeof why) != 0) {
     fprintf(stderr, "%s: %s\n", program, why);
     return EX_CONFIG;
   }
@@ -248,12 +299,16 @@ extern "C" __attribute__((visibility("default"))) int recaulk_run_as_node(int ar
     fprintf(stderr, "%s: %s is not supported in Electron\n", program, option);
     return kBadOption;
   }
-  FilterEnvironment(program, fuses);
+  FilterEnvironment(program, app.fuses);
   const char *options = getenv("NODE_OPTIONS");
-  bool inspects = options && Inspects(WordsOf(options));
+  std::string inspects;
+  if (!(app.fuses & EHFuseInspect)) {
+    if (options) inspects = Inspects(WordsOf(options));
+    if (inspects.empty()) inspects = ReadsEnvFile(args);
+  }
 
   std::shared_ptr<node::InitializationResult> node;
-  if (!inspects || (fuses & EHFuseInspect)) {
+  if (inspects.empty()) {
     // Electron has no code that reads this file. Node reads it only here, and a child may want it
     const char *value = getenv("OPENSSL_CONF");
     const std::string kept = value ? value : "";
@@ -264,13 +319,13 @@ extern "C" __attribute__((visibility("default"))) int recaulk_run_as_node(int ar
     for (const std::string &error : node->errors()) fprintf(stderr, "%s: %s\n", program, error.c_str());
     if (node->early_return()) return node->exit_code();
     // Only Node can tell its own options from the program's
-    inspects = Inspects(node->exec_args());
+    if (!(app.fuses & EHFuseInspect)) inspects = Inspects(node->exec_args());
   }
   int status = kBadOption;
-  if (inspects && !(fuses & EHFuseInspect))
-    fprintf(stderr, "%s: --inspect is not supported: this app turns the inspector off\n", program);
+  if (!inspects.empty())
+    fprintf(stderr, "%s: %s is not supported: this app turns the inspector off\n", program, inspects.c_str());
   else
-    status = Run(node.get(), facts, fuses);
+    status = Run(node.get(), facts, app);
   if (node) node::TearDownOncePerProcess();
   return status;
 }

@@ -17,8 +17,9 @@ import unittest
 
 BIN = None
 NODE = None
-OPTIONS, INSPECT, FORKS = 1, 2, 4
-ALL = OPTIONS | INSPECT | FORKS
+OPTIONS, INSPECT, RUNS = 1, 2, 4
+ALL = OPTIONS | INSPECT | RUNS
+LISTENS = "Debugger listening"
 FORMER = ["EH_APP_NAME", "EH_APP_PATH", "EH_APP_VERSION", "EH_BUNDLE_PATH", "EH_DEFAULT_UA", "EH_IPC_FD",
           "EH_RESOURCE_PATH"]
 # A program that starts itself again, as the app does, with SCRIPT and what ENV adds
@@ -39,6 +40,7 @@ class Base(unittest.TestCase):
         """A copy, not a link: a program's real path is what it is known by."""
         macos = self.at(name + ".app", "Contents", "MacOS")
         os.makedirs(macos)
+        os.mkdir(self.at(name + ".app", "Contents", "Resources"))
         program = os.path.join(macos, name)
         shutil.copy(os.path.join(BIN, "launcher"), program)
         beside = self.at("recaulk-electron")
@@ -52,8 +54,9 @@ class Base(unittest.TestCase):
             self.settings()
         return program
 
-    def settings(self, fuses=ALL, snapshot=1):
-        self.write("recaulk-electron/settings", "%s\n%d\n%d\n" % (os.path.join(BIN, "prefix"), fuses, snapshot))
+    def settings(self, fuses=ALL, snapshot=1, electron="44.12.2", chrome="1.2.3.4", resources="Resources"):
+        lines = (os.path.join(BIN, "prefix"), fuses, snapshot, electron, chrome, resources)
+        self.write("recaulk-electron/settings", "%s\n%d\n%d\n%s\n%s\n%s\n" % lines)
 
     def at(self, *path):
         return os.path.join(self.dir, *path)
@@ -80,6 +83,22 @@ class Base(unittest.TestCase):
         p = self.start(args, program, **env)
         out, err = p.communicate(stdin)
         return p.returncode, out, err
+
+    def ends(self, args, seconds, listens=False, **env):
+        """(status, out, err) within SECONDS. The status is None if it was still running and was killed. LISTENS: allow it
+        a second more from when it listens, and no longer."""
+        with open(self.at("out"), "w") as out, open(self.at("err"), "w") as err, open(os.devnull) as none:
+            p = subprocess.Popen([self.app] + args, env=self.env(**env), stdin=none, stdout=out, stderr=err)
+        deadline = time.time() + seconds
+        while p.poll() is None and time.time() < deadline:
+            if listens and LISTENS in self.read("err"):
+                deadline, listens = time.time() + 1, False
+            time.sleep(0.05)
+        status = p.poll()
+        if status is None:
+            p.kill()
+            p.wait()
+        return status, self.read("out"), self.read("err")
 
     def said(self, args, **more):
         """What a run that must succeed quietly wrote."""
@@ -209,6 +228,12 @@ else require('child_process').fork(%s, {env: {}}).on('message', (m) => console.l
         self.assertEqual(self.said(["-p", look], NODE_PATH=self.at("modules")), "found")
 
 
+class PlainNodeWithoutInspector(PlainNode):
+    def setUp(self):
+        PlainNode.setUp(self)
+        self.settings(ALL & ~INSPECT)
+
+
 class Snapshot(Base):
     def look(self, args):
         status, out, err = self.run_it(args + ["-p", "[1].concat(require('crypto').randomBytes(2).length).join()"],
@@ -239,18 +264,79 @@ class RefusedOptions(Base):
 
     def test_inspect(self):
         script = self.write("main.js", "console.log('ran')")
-        dotenv = self.write("env", "NODE_OPTIONS=--inspect=0\n")
-        ways = [["--inspect=0"], ["--inspect_port=0", "--inspect"]]
-        for way in ways + [["--env-file=" + dotenv]]:
+        for way in (["--inspect=0"], ["--inspect_port=0", "--inspect"]):
             self.settings(ALL)
             self.assertEqual(self.inspects(way + [script]), (0, "ran\n", True), way)
             self.settings(ALL & ~INSPECT)
-            status, out, listened = self.inspects(way + [script])
-            self.assertEqual((status, out), (9, ""), way)
-            # From a file it is found out only once it listens
-            self.assertEqual(listened, way not in ways, way)
+            self.assertEqual(self.inspects(way + [script]), (9, "", False), way)
         self.assertEqual(self.inspects([script, "--inspect=0"]), (0, "ran\n", False))
         self.assertEqual(self.inspects(["-p", "1"]), (0, "1\n", False))
+
+    def test_inspect_from_a_file(self):
+        """With the fuse off such a file isn't read at all. With it on, two of the three wait for a debugger."""
+        script = self.write("main.js", "console.log('ran')")
+        for option, ended in (("inspect", (0, "ran\n")), ("inspect-wait", (None, "")), ("inspect-brk", (None, ""))):
+            dotenv = self.write("env", "NODE_OPTIONS=--%s=0\n" % option)
+            config = self.write("node.json", json.dumps({"nodeOptions": {option: True, "inspect-port": 0}}))
+            for way in ("--env-file=" + dotenv, "--env-file-if-exists=" + dotenv,
+                        "--config-file=" + config, "--experimental-config-file=" + config):
+                self.settings(ALL)
+                status, out, err = self.ends([way, script], 20, listens=True)
+                self.assertEqual((status, out, LISTENS in err), ended + (True,), (way, option, err))
+                self.settings(ALL & ~INSPECT)
+                status, out, err = self.ends([way, script], 5)
+                self.assertEqual((status, out, LISTENS in err), (9, "", False), (way, option, err))
+                self.assertIn(way.split("=")[0].replace("_", "-") + " is not supported: this app turns", err)
+
+    def test_the_inspectors_other_options_from_a_file(self):
+        dotenv = self.write("env", "NODE_OPTIONS=--inspect-port=0 --inspect-publish-uid=stderr,http\n")
+        self.assertIn("ws://", self.signalled(["--env-file=" + dotenv]))
+        self.settings(ALL & ~INSPECT)
+        self.assertEqual(self.ends(["--env-file=" + dotenv, "-p", "1"], 5)[:2], (9, ""))
+        self.assertEqual(self.ends(["--env_file=" + dotenv, "-p", "1"], 5)[:2], (9, ""))
+
+    def test_where_node_looks_for_env_file(self):
+        """Anywhere before "--", among the program's own arguments too."""
+        dotenv = self.write("env", "NODE_OPTIONS=--inspect=0\n")
+        script = self.write("main.js", "console.log('ran')")
+        env = "--env-file=" + dotenv
+        for args, reads in (([env, script], True), (["--env-file", dotenv, script], True), ([script, env], True),
+                            ([script, "--env-file-if-exists", dotenv], True),
+                            (["--", script, env], False),
+                            ([script, "--", env], False), ([script, "--env-files=" + dotenv], False)):
+            self.settings(ALL)
+            self.assertEqual(LISTENS in self.ends(args, 20, listens=True)[2], reads, args)
+            self.settings(ALL & ~INSPECT)
+            status, out, err = self.ends(args, 5)
+            self.assertEqual((status, out, LISTENS in err), (9, "", False) if reads else (0, "ran\n", False), (args, err))
+
+    def test_the_default_configuration_file(self):
+        self.write("node.config.json", json.dumps({"nodeOptions": {"inspect": True, "inspect-port": 0}}))
+        self.settings(ALL & ~INSPECT)
+        before = os.getcwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(self.dir)
+        self.assertEqual(self.ends(["-p", "1"], 5), (0, "1\n", ""))
+        self.assertEqual(self.ends(["--experimental-default-config-file", "-p", "1"], 5)[:2], (9, ""))
+        self.settings(ALL)
+        self.assertIn(LISTENS, self.ends(["--experimental-default-config-file", "-p", "1"], 20)[2])
+
+    def test_a_program_may_open_its_own(self):
+        """As in Electron, which leaves the module alone."""
+        self.settings(ALL & ~INSPECT)
+        status, out, err = self.ends(["-e", "const i = require('inspector'), s = new i.Session(); s.connect(); i.open(0); "
+                                      "console.log(typeof i.url()); i.close()"], 5)
+        self.assertEqual((status, out, LISTENS in err), (0, "string\n", True), err)
+
+    def test_a_worker_with_the_option(self):
+        """It is reached through the main thread's inspector, and listens nowhere itself."""
+        script = self.write("main.js", """
+const {Worker, isMainThread} = require('worker_threads');
+if (isMainThread) new Worker(__filename, {execArgv: ['--inspect=0'], env: {NODE_OPTIONS: '--inspect=0'}});
+else console.log('ran');
+""")
+        self.settings(ALL & ~INSPECT)
+        self.assertEqual(self.ends([script], 5), (0, "ran\n", ""))
 
     def test_inspect_from_node_options(self):
         more = {"NODE_OPTIONS": "--no-warnings \"--inspect=0\""}
@@ -366,14 +452,43 @@ const server = tls.createServer({...both, pskCallback: () => psk}).listen(0, '12
         self.assertEqual(self.said(["-p", "'OPENSSL_CONF' in process.env"]), "false")
 
 
-class Fork(Base):
-    def test_fuse_off(self):
-        child = self.write("child.js", "")
-        look = "try { require('child_process').fork(%s); 'forked' } catch (e) { e.message }" % json.dumps(child)
-        self.assertEqual(self.said(["-p", look]), "forked")
-        self.settings(ALL & ~FORKS)
-        self.assertIn("runAsNode fuse is disabled", self.said(["-p", look]))
+class App(Base):
+    """What Electron's Node knows of the app."""
+    LOOK = ("JSON.stringify([process.versions.electron, process.versions.chrome, 'chrome' in process.versions, "
+            "process.resourcesPath])")
 
+    def test_versions_and_resources(self):
+        resources = self.at("Some App.app", "Contents", "Resources")
+        self.assertEqual(json.loads(self.said(["-p", self.LOOK])), ["44.12.2", "1.2.3.4", True, resources])
+        change = "process.versions.electron = process.versions.chrome = process.resourcesPath = 'x'; "
+        self.assertEqual(json.loads(self.said(["-p", change + self.LOOK])), ["44.12.2", "1.2.3.4", True, resources])
+        worker = ("new (require('worker_threads').Worker)(%s, {eval: true}); 0"
+                  % json.dumps("console.log(%s)" % self.LOOK))
+        self.assertEqual(json.loads(self.said(["-e", worker])), ["44.12.2", "1.2.3.4", True, resources])
+        self.settings(chrome="-")
+        self.assertEqual(json.loads(self.said(["-p", self.LOOK])), ["44.12.2", None, False, resources])
+
+    def test_shadow_realm(self):
+        self.assertEqual(self.ends(["--experimental-shadow-realm", "-p", "new ShadowRealm().evaluate('40 + 2')"], 5),
+                         (0, "42\n", ""))
+
+    def test_modules_outside_the_app(self):
+        """Code in the app finds none of them; other code finds what it would in Node."""
+        look = ("console.log(['in-app', 'in-resources', 'in-contents', 'beside'].filter("
+                "(m) => { try { return require(m); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; } }).join())")
+        contents = "Some App.app/Contents/"
+        for where, name in ((contents + "Resources/app", "in-app"), (contents + "Resources", "in-resources"),
+                            (contents[:-1], "in-contents"), (".", "beside")):
+            self.write(where + "/node_modules/%s/index.js" % name, "module.exports = true")
+        inside = self.write(contents + "Resources/app/main.js", look)
+        self.assertEqual(self.said([inside]), "in-app,in-resources")
+        out = subprocess.check_output([NODE, inside], env=self.env(), universal_newlines=True)
+        self.assertEqual(out, "in-app,in-resources,in-contents,beside\n")
+        for outside in (contents + "Resources-too/main.js", contents + "main.js"):
+            self.assertEqual(self.said([self.write(outside, look)]), "in-contents,beside")
+
+
+class Fork(Base):
     def test_node_reports_wrong_arguments(self):
         look = "try { require('child_process').fork(%s) } catch (e) { e.code }"
         for arguments in ("7", "'x', 'y'", "'x', [], 7"):
@@ -411,6 +526,27 @@ class NothingThatDraws(Base):
 
 
 class Refusals(Base):
+    def refused(self, reason):
+        status, out, err = self.run_it(["-p", "1"])
+        self.assertEqual((status, out, len(err.splitlines())), (78, "", 1), err)
+        self.assertIn(reason, err)
+
+    def test_fuse_off(self):
+        for fuses in (0, OPTIONS | INSPECT, 8, 8 | OPTIONS | INSPECT):
+            self.settings(fuses)
+            self.refused("RunAsNode fuse")
+        self.settings(RUNS)
+        self.assertEqual(self.said(["-p", "1"]), "1")
+
+    def test_settings_left_out(self):
+        self.settings(electron="-")
+        self.refused("Electron version")
+        tool = self.write("Some App.app/Contents/tool", "")
+        os.chmod(tool, 0o755)
+        for resources in ("-", "None", "tool"):
+            self.settings(resources=resources)
+            self.refused("the app's resources")
+
     def test_another_libnode(self):
         env = {"DYLD_LIBRARY_PATH": os.path.join(BIN, "other-node")}
         status, out, err = self.run_it(["-p", "1"], **env)

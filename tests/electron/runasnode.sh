@@ -71,7 +71,7 @@ echo "ok: runasnode.137.dylib builds, and links nothing that draws"
 
 release="$(uname -r)"
 if [ "$(uname -s)" != Darwin ] || [ "${release%%.*}" != 13 ]; then
-  echo "runasnode OK: built and not run, because this is not 10.9"
+  echo "runasnode OK: built and not run, because this is not 10.9. INGREDIENTS.md says when to run it there"
   exit 0
 fi
 
