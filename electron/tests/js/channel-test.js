@@ -69,7 +69,10 @@ class OldWorld extends World {
     while (this.sent.length) {
       const { id, m, p } = this.sent.shift();
       let answer;
-      try { answer = { t: 'res', id, ok: true, r: this.runCommand(m, p) }; }
+      try {
+        const value = this.runCommand(m, p);
+        answer = { t: 'res', id, ok: true, r: value === undefined ? null : value };   // as EHChannel.m does
+      }
       catch (err) {
         if (!(err instanceof HostError)) throw err;
         answer = { t: 'res', id, ok: false, e: err.message };
@@ -117,16 +120,19 @@ class NewWorld extends World {
     this.inbox = [];
     this.ids = [];
     this.received = 0;
+    // What a getter or a toJSON throws comes through as it is, and what JSON leaves out is nil.
     const encode = (payload) => {
-      try { return payload === undefined ? undefined : JSON.parse(JSON.stringify(payload)); }
-      catch (err) { throw new TypeError(err.message); }
+      const encoded = JSON.stringify(payload);
+      return encoded === undefined ? undefined : JSON.parse(encoded);
     };
+    const nilIsNull = (value) => (value === undefined ? null : value);
     const queue = (method, payload, id) => {
       const encoded = encode(payload);
       if (this.exited) return;
       this.outbox.push({ method, payload: encoded, id });
       this.later();
     };
+    this.nilIsNull = nilIsNull;
     this.host = {
       post: (method, payload, ...rest) => { assert.strictEqual(rest.length, 0); queue(method, payload); },
       call: (method, payload, id) => { this.ids.push(id); queue(method, payload, id); },
@@ -141,7 +147,7 @@ class NewWorld extends World {
           throw err instanceof HostError ? Object.assign(new Error(err.message), { code: 'EH_HOST_ERROR' }) : err;
         }
         if (value === LATE) throw Object.assign(new Error(`${method} has not replied`), { code: 'EH_LATE_REPLY' });
-        return encode(value);
+        return nilIsNull(encode(value));
       },
       receive: (receiver) => { this.received++; this.receiver = receiver; },
       loaded: () => { throw new Error('loaded is the bootstrap\'s to call'); },
@@ -155,7 +161,7 @@ class NewWorld extends World {
     while (this.outbox.length) {
       const { method, payload, id } = this.outbox.shift();
       let reply;
-      try { reply = [id, null, this.runCommand(method, payload)]; }
+      try { reply = [id, null, this.nilIsNull(this.runCommand(method, payload))]; }
       catch (err) {
         if (!(err instanceof HostError)) throw err;
         reply = [id, err.message, undefined];
@@ -181,14 +187,19 @@ class NewWorld extends World {
     const { request } = this.receiver;
     let value;
     try { value = request(method, payload); }
-    catch (err) { this.say(`answer error ${err.message}`); return; }
-    if (value && typeof value.then === 'function') { this.say('host was given a promise'); value = null; }
+    catch (err) { this.say(`answer error ${(err instanceof Error ? err.message : String(err)) || 'host call failed'}`); return; }
+    if (value && typeof value.then === 'function') {
+      this.say(`host was given a promise by ${method}`);
+      value.then(null, () => {});
+      value = null;
+    }
     this.say(`answer ${text(value === undefined ? null : value)}`);
   }
 }
 
 const cycle = () => { const o = {}; o.self = o; return o; };
 const CYCLE = (() => { try { return JSON.stringify(cycle()); } catch (err) { return err.message; } })();
+const throwing = (thrown) => ({ toJSON() { throw thrown; } });
 const boom = (message) => () => { throw new Error(message); };
 const fails = (message) => () => { throw new HostError(message); };
 
@@ -279,7 +290,7 @@ const CASES = {
     channel.handle('m', () => Promise.resolve(5));
     world.request('m', {});
     world.say('returned');
-  }, { old: ['returned', 'answer 5'], now: ['host was given a promise', 'answer null', 'returned'] }],
+  }, { old: ['returned', 'answer 5'], now: ['host was given a promise by m', 'answer null', 'returned'] }],
 
   'a host error in callSync is logged and gives null': [{ bad: fails('no such window') }, (channel, world) => {
     world.say(`got ${channel.callSync('bad')}`);
@@ -302,6 +313,31 @@ const CASES = {
     world.say('returned');
     channel.post('good');
   }, [`stderr [main] cannot encode frame for bad: ${CYCLE}`, 'returned', 'host good {}']],
+
+  'a post whose payload throws is logged, whatever it throws': [{}, (channel, world) => {
+    for (const thrown of [new Error('mine'), new RangeError('range')]) channel.post('bad', throwing(thrown));
+    world.say('returned');
+    channel.post('good');
+  }, ['stderr [main] cannot encode frame for bad: mine', 'stderr [main] cannot encode frame for bad: range', 'returned', 'host good {}']],
+
+  // today's Channel says "undefined" for a string, and "null" for null
+  'a post whose payload throws what is not an Error': [{}, (channel) => {
+    channel.post('bad', throwing('text'));
+    channel.post('bad', throwing(null));
+    channel.post('good');
+  }, { old: ['stderr [main] cannot encode frame for bad: undefined', 'stderr [main] cannot encode frame for bad: null', 'host good {}'],
+    now: ['stderr [main] cannot encode frame for bad: text', 'stderr [main] cannot encode frame for bad: null', 'host good {}'] }],
+
+  'a payload that JSON leaves out is sent as nil': [{ a: () => 1 }, async (channel, world) => {
+    channel.post('a', () => {});
+    channel.post('a', { toJSON() {} });
+    world.say(`callSync ${channel.callSync('a', () => {})}`);
+    world.say(`call ${await channel.call('a', () => {})}`);
+  }, ['host a undefined', 'host a undefined', 'host a undefined', 'callSync 1', 'host a undefined', 'call 1']],
+
+  'a command that gives nothing gives null': [{ a: () => undefined }, async (channel, world) => {
+    world.say(`${channel.callSync('a')} ${await channel.call('a')}`);
+  }, ['host a {}', 'host a {}', 'null null']],
 
   'payloads and values have JSON\'s reductions': [{ echo: (payload) => payload }, async (channel, world) => {
     const payload = { a: undefined, b: NaN, c: [undefined, , -0], d: new Date(0), e: { toJSON: () => 'json' } };
@@ -409,12 +445,32 @@ alone('call rejects for a payload that JSON cannot encode, and forgets it', { a:
   assert.strictEqual(channel.pending.size, 0);
 });
 
-alone('any other throw from the host is not swallowed', {}, async (channel, world) => {
-  for (const name of ['post', 'call', 'callSync']) world.host[name] = boom('a bug');
-  assert.throws(() => channel.post('a'), { message: 'a bug' });
-  assert.throws(() => channel.callSync('a'), { message: 'a bug' });
-  await assert.rejects(channel.call('a'), { message: 'a bug' });
-  assert.deepStrictEqual(world.log, []);
+alone('whatever a payload throws, callSync logs it and call rejects with it', {}, async (channel, world) => {
+  const mine = Object.assign(new Error('mine'), { code: 'ITS_OWN' });
+  for (const [thrown, said] of [[mine, 'mine'], ['text', 'text'], [null, 'null'], [undefined, 'undefined']]) {
+    assert.strictEqual(channel.callSync('bad', throwing(thrown)), null);
+    assert.strictEqual(world.log.pop(), `stderr [main] cannot encode frame for bad: ${said}`);
+    let rejected = 'nothing';
+    await channel.call('bad', throwing(thrown)).catch((err) => { rejected = err; });
+    assert.strictEqual(rejected, thrown);
+  }
+  assert.deepStrictEqual([world.log, channel.pending.size], [[], 0]);
+});
+
+alone('a callSync that cannot be encoded leaves the outbox alone', {}, async (channel, world) => {
+  channel.post('a');
+  assert.strictEqual(channel.callSync('bad', cycle()), null);
+  assert.deepStrictEqual(world.log, [`stderr [main] cannot encode frame for bad: ${CYCLE}`]);
+  await settle();
+  assert.strictEqual(world.log[1], 'host a {}');
+});
+
+alone('nothing is made for a trace that nobody listens to', {}, (channel) => {
+  const emitted = [];
+  channel.emit = (name) => emitted.push(name);
+  channel.post('a');
+  channel.callSync('b');
+  assert.deepStrictEqual(emitted, []);
 });
 
 alone('the timeout means nothing', { slow: () => { const end = Date.now() + 30; while (Date.now() < end); return 1; } }, (channel) => {

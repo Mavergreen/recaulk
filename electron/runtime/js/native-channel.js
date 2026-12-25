@@ -35,8 +35,8 @@ class NativeChannel extends EventEmitter {
     });
   }
 
-  // Call into the host and await its reply. Rejects with the host's text, or with a TypeError for a payload that JSON
-  // cannot encode.
+  // Call into the host and await its reply. Rejects with the host's text, or with whatever was thrown for a payload that
+  // JSON cannot encode.
   async call(method, payload) {
     const id = this.nextId++;
     const startedAt = Date.now();
@@ -54,10 +54,7 @@ class NativeChannel extends EventEmitter {
   // Call into the host without awaiting a reply.
   post(method, payload) {
     try { this.host.post(method, payload || {}); }
-    catch (err) {
-      if (!(err instanceof TypeError)) throw err;
-      this.cannotEncode(method, err);
-    }
+    catch (err) { this.cannotEncode(method, err); }
     this.trace(method, Date.now());
   }
 
@@ -69,9 +66,10 @@ class NativeChannel extends EventEmitter {
     try {
       return this.host.callSync(method, payload || {});
     } catch (err) {
-      if (err instanceof TypeError) this.cannotEncode(method, err);
-      else if (err.code === 'EH_HOST_ERROR') console.error(`[main] sync call ${method} failed: ${err.message}`);
-      else throw err;
+      const code = err && err.code;
+      if (code === 'EH_LATE_REPLY') throw err;
+      if (code === 'EH_HOST_ERROR') console.error(`[main] sync call ${method} failed: ${err.message}`);
+      else this.cannotEncode(method, err);
       return null;
     } finally {
       this.trace(method, startedAt);
@@ -81,10 +79,14 @@ class NativeChannel extends EventEmitter {
   // Register a handler the host can call synchronously. It must return a plain value: the host answers a promise with nil.
   handle(method, fn) { this.handlers.set(method, fn); }
 
-  cannotEncode(method, err) { console.error(`[main] cannot encode frame for ${method}: ${err.message}`); }
+  // A payload's own getter or toJSON may throw anything.
+  cannotEncode(method, err) {
+    console.error(`[main] cannot encode frame for ${method}: ${err instanceof Error ? err.message : String(err)}`);
+  }
 
   // Reports a completed call for anything recording a trace.
   trace(name, startedAt) {
+    if (this.listenerCount('trace') === 0) return;
     this.emit('trace', {
       name, category: 'ipc', phase: 'X',
       timestamp: startedAt, duration: Date.now() - startedAt,
