@@ -93,7 +93,8 @@ sys.exit(child.returncode if child.returncode >= 0 else 128 - child.returncode)
 PY
 bounded() { "$PYTHON" "$D/bound.py" "$STEP" "$@"; }
 # spec: electron/tests/probes/test_guest_baseline.py -- the default is put back only once the run asked for it to
-#       change; a keychain create-keychain may have begun is deleted whether or not it finished
+#       change (just before default-keychain -s, which may change it part-way); a keychain create-keychain may
+#       have begun is deleted whether or not it finished
 drop_keychain() {
   [ -n "$keychain" ] || return 0
   [ -z "$swapped" ] || bounded "$AQUA" security default-keychain -s "$old_keychain" ||
@@ -255,9 +256,8 @@ for n in 1 2 3 4 5; do
   [ "$status" != 124 ] || stop="run $n: security passed its bound of $STEP s"
   [ "$status" = 0 ] || { incomplete "$n" "${stop:-could not create a keychain}"; drop_keychain; continue; }
   status=0
-  swapped=1
   { bounded "$AQUA" security set-keychain-settings "$kc" && bounded "$AQUA" security unlock-keychain -p "$pw" "$kc" &&
-    bounded "$AQUA" security default-keychain -s "$kc"; } || status=$?
+    { swapped=1; bounded "$AQUA" security default-keychain -s "$kc"; }; } || status=$?
   [ "$status" != 124 ] || stop="run $n: security passed its bound of $STEP s"
   [ "$status" = 0 ] || { incomplete "$n" "${stop:-could not make the keychain the default}"; drop_keychain; continue; }
   # spec: electron/upstream/tests/run.sh -- it deletes this item before each run

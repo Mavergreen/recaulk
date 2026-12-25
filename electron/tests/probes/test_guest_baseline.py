@@ -24,6 +24,7 @@ STUBS = {
                     [ -n "${NO_DEFAULT_KEYCHAIN:-}" ] || echo '    "/tmp/probes.keychain"' ;;
   create-keychain*) [ -z "${HANG_CREATE_KEYCHAIN:-}" ] || exec sleep 60
                     exit ${CREATE_KEYCHAIN_STATUS:-0} ;;
+  unlock-keychain*) exit ${UNLOCK_KEYCHAIN_STATUS:-0} ;;
 esac''',
     "launchctl": 'echo "PID\tStatus\tLabel"; echo "-\t0\tcom.apple.Finder"; echo "-\t0\torg.mavergreen.updater.example"',
     "defaults": "",
@@ -216,6 +217,16 @@ class GuestBaselineTest(unittest.TestCase):
         self.assertEqual([(r["run"], r["reason"]) for r in reports],
                          [(n, "could not create a keychain") for n in range(1, 6)])
         created = [l.split()[-1] for l in log if l.startswith("security create-keychain ")]
+        self.assertEqual([l.split()[-1] for l in log if l.startswith("security delete-keychain ")], created)
+        self.assertFalse([l for l in log if l.startswith("security default-keychain -s")], log)
+
+    def test_a_keychain_that_would_not_unlock_is_deleted_and_the_default_left_alone(self):
+        # the default never changed, so nothing restores it
+        _, log, reports = self.run_guest(UNLOCK_KEYCHAIN_STATUS="1")
+        self.assertEqual([(r["run"], r["reason"]) for r in reports],
+                         [(n, "could not make the keychain the default") for n in range(1, 6)])
+        created = [l.split()[-1] for l in log if l.startswith("security create-keychain ")]
+        self.assertEqual(len(created), 5)
         self.assertEqual([l.split()[-1] for l in log if l.startswith("security delete-keychain ")], created)
         self.assertFalse([l for l in log if l.startswith("security default-keychain -s")], log)
 
