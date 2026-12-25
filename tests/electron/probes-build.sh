@@ -29,7 +29,8 @@ for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/a
          probes/guest-run.sh probes/guest.pf probes/baseline/electron-webkit-host probes/baseline/assemble.sh \
          probes/baseline/guest-baseline.sh probes/baseline/pins probes/baseline/upstream/runtime/js/bootstrap.js \
          probes/baseline/upstream/tests/app/main.js probes/baseline/check/check-suite.sh \
-         probes/baseline/check/suite-inventory.sh probes/baseline/check/expected/checks.tsv; do
+         probes/baseline/check/suite-inventory.sh probes/baseline/check/expected/checks.tsv \
+         probes/baseline/electron-runtime-host probes/baseline/libelectron-trace.dylib; do
   [ -f "$OUT/$f" ] || bad "the build has no $f"
 done
 
@@ -46,6 +47,13 @@ for_mavericks() {
   [ -z "$foreign" ] || bad "$name loads what 10.9 does not provide: $foreign"
 }
 for_mavericks "$OUT/probes/baseline/electron-webkit-host"
+for_mavericks "$OUT/probes/baseline/electron-runtime-host"
+for_mavericks "$OUT/probes/baseline/libelectron-trace.dylib"
+# spec: electron/tests/trace/trace.m -- dyld applies its replacements only from this section, and Node, which
+#       inherits the variable that inserts it, must not gain AppKit or WebKit from it
+grep -q '^  sectname __interpose$' "$D/load" || bad "libelectron-trace.dylib has no __interpose section"
+! grep -q -e '/AppKit\.framework/' -e '/Cocoa\.framework/' -e '/WebKit\.framework/' "$D/dylibs" ||
+  bad "libelectron-trace.dylib loads $(grep -e AppKit -e Cocoa -e WebKit "$D/dylibs" | xargs)"
 for_mavericks "$P"
 grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkprobe does not link WebKit"
 
