@@ -64,9 +64,16 @@ run_one() {
   "$binary" "$@" --origin-a "http://127.0.0.1:$a" --origin-b "http://127.0.0.1:$b" --out "$D/report" >&2 &
   probe=$!
   # platform: the watchdog takes its sleep with it, so none outlives the run holding the job's log open
+  # platform: dash and bash 3.2 can lose a TERM sent to a subshell just forked, so the watchdog also looks each
+  #           second whether the probe is still there
   ( s=; trap '[ -z "$s" ] || kill "$s" 2>/dev/null; exit 0' TERM
-    sleep "$WATCHDOG" & s=$!
-    wait "$s"
+    t=0
+    while [ "$t" -lt "$WATCHDOG" ]; do
+      sleep 1 & s=$!
+      wait "$s"
+      kill -0 "$probe" || exit 0
+      t=$((t + 1))
+    done
     : > "$D/killed"
     kill -9 "$probe" ) >/dev/null 2>&1 &
   watchdog=$!
@@ -76,7 +83,7 @@ run_one() {
   wait "$watchdog" 2>/dev/null || :
   if [ "$status" = 0 ] && [ -s "$D/report" ]; then
     return 0
-  elif [ -f "$D/killed" ]; then
+  elif [ "$status" = 137 ] && [ -f "$D/killed" ]; then  # 128 + KILL: a probe that exited by itself has its own status
     why=timeout
   elif [ "$status" -gt 128 ]; then
     why="crashed: $(kill -l $((status - 128)))"

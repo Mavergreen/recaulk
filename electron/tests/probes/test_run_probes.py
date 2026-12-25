@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,6 +46,7 @@ urlopen(sys.argv[1] + "/selftest/index.html").read()' "$a" || exit 3
   crash) kill -SEGV $$ ;;
   late-crash) printf '{"mode":"late-crash","status":"ok","checks":{}}' > "$out"; kill -SEGV $$ ;;
   silent) exit 7 ;;
+  marked) : > "${out%/*}/killed"; exit 7 ;;
   kill-server) kill "$(cat "$SERVER_PID")"; sleep 1; printf '{"mode":"kill-server","status":"ok","checks":{}}' > "$out" ;;
 esac
 """
@@ -74,8 +76,13 @@ class RunProbesTest(unittest.TestCase):
                    WKPROBE_B=self.bundles[1], LEGS=self.legs, FAIL_LEG=how.get("fail", ":"),
                    HOME=self.home, PROBE_USER_TEMP=self.usertemp, JAR_KEEPS=how.get("jar_keeps", ""),
                    A_ID=IDS[0], B_ID=IDS[1])
-        out = subprocess.check_output(["sh", RUN] + list(modes), env=env, universal_newlines=True,
-                                      stderr=subprocess.PIPE)
+        sh = ["sh", RUN]
+        if "lost_term" in how:
+            env["PROBE_WATCHDOG"] = how["lost_term"]
+            # every TERM the script sends, but the server's, goes nowhere
+            sh = ["sh", "-c", 'kill() { case $1 in -*) command kill "$@" ;; *) [ "$1" != "$server" ] || '
+                  'command kill "$@" ;; esac; }; . "$0"', RUN]
+        out = subprocess.check_output(sh + list(modes), env=env, universal_newlines=True, stderr=subprocess.PIPE)
         lines = out.splitlines()
         for line in lines:
             self.assertTrue(line.startswith("ELECTRON-PROBE {"), line)
@@ -92,6 +99,17 @@ class RunProbesTest(unittest.TestCase):
         self.assertIs(server["alive"], True)
         self.assertEqual(server["hits"], [{"origin": "A", "method": "GET", "path": "/selftest/index.html"}])
         self.assertEqual(sorted(os.listdir(self.dir)), ["fake probe", "probe-a", "probe-b"])
+
+    def test_a_probe_that_exits_on_its_own_is_never_a_timeout(self):
+        # spec: run-probes.sh run_one -- a TERM sent to a subshell just forked can be lost, so the watchdog must
+        #       end without it, well before PROBE_WATCHDOG
+        start = time.time()
+        silent, _ = self.run_probes("silent", lost_term="30")
+        self.assertEqual(silent["reason"], "no report: exit 7")
+        self.assertLess(time.time() - start, 15)
+        # the watchdog's mark alone does not say it killed the probe
+        marked, _ = self.run_probes("marked")
+        self.assertEqual(marked["reason"], "no report: exit 7")
 
     def left_behind(self):
         """Every path under the fake home and user temp directory."""
