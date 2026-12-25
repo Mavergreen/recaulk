@@ -1,0 +1,18 @@
+%s
+%s%s: %.3000s
+%s/recaulk-electron/runtime.dylib
+-e
+.app
+/dev/null
+/usr/bin/osascript
+/usr/local/mavergreen/recaulk/libexec/electron/runtime.dylib
+; 
+Contents
+MacOS
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+another file was loaded in its place
+display dialog "This app needs Recaulk's Electron runtime. Install Recaulk, then open the app again." buttons {"OK"} default button 1 with icon stop
+not a regular file
+recaulk-electron: no usable runtime: %s
+recaulk_electron_main
+unknown error

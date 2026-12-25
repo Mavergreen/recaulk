@@ -58,7 +58,9 @@ clang22 builds Recaulk on every host, so the Linux build and a native build on 1
 - self-upstream-exclude:electron/tests/**: stage-0 probes of the Electron runtime, and their tests; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:electron/sdk/**: stage-0 draft of the SPI the runtime uses; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:electron/content/**: stage-0 draft of the interface grammar; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
+- self-upstream-exclude:electron/launcher/**: the launcher converted apps will carry; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:electron/runtime-support/**: parts the Electron runtime will be built from; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
+- self-upstream-exclude:build/build-electron-launcher.sh: builds the Electron launcher; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:build/build-electron-probes.sh: builds the stage-0 probes; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:build/fetch-electron-probe-inputs.sh: fetches what the stage-0 probes install in the guest; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:release-notes/**: release-note sources; not in the pkg
