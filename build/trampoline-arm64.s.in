@@ -1,0 +1,53 @@
+	.section	__TEXT,__text,regular,pure_instructions
+	.globl	"_@N@"
+	.p2align	2
+"_@N@":
+	adrp	x16, "___recaulk_slot_@N@"@PAGE
+	ldr	x16, [x16, "___recaulk_slot_@N@"@PAGEOFF]
+	cbz	x16, Lresolve
+	br	x16
+Lresolve:
+	stp	x29, x30, [sp, #-16]!
+	mov	x29, sp
+	sub	sp, sp, #208
+	stp	x0, x1, [sp, #0]
+	stp	x2, x3, [sp, #16]
+	stp	x4, x5, [sp, #32]
+	stp	x6, x7, [sp, #48]
+	str	x8, [sp, #64]
+	stp	q0, q1, [sp, #80]
+	stp	q2, q3, [sp, #112]
+	stp	q4, q5, [sp, #144]
+	stp	q6, q7, [sp, #176]
+	adrp	x0, Lname@PAGE
+	add	x0, x0, Lname@PAGEOFF
+	adrp	x1, "___recaulk_impl_@N@"@PAGE
+	add	x1, x1, "___recaulk_impl_@N@"@PAGEOFF
+	adrp	x2, "___recaulk_slot_@N@"@PAGE
+	add	x2, x2, "___recaulk_slot_@N@"@PAGEOFF
+	bl	"___recaulk_resolve"
+	mov	x16, x0
+	ldp	q6, q7, [sp, #176]
+	ldp	q4, q5, [sp, #144]
+	ldp	q2, q3, [sp, #112]
+	ldp	q0, q1, [sp, #80]
+	ldr	x8, [sp, #64]
+	ldp	x6, x7, [sp, #48]
+	ldp	x4, x5, [sp, #32]
+	ldp	x2, x3, [sp, #16]
+	ldp	x0, x1, [sp, #0]
+	add	sp, sp, #208
+	ldp	x29, x30, [sp], #16
+	br	x16
+
+	.section	__TEXT,__cstring,cstring_literals
+Lname:
+	.asciz	"@N@"
+
+	.section	__DATA,__data
+	.private_extern	"___recaulk_slot_@N@"
+	.p2align	3
+"___recaulk_slot_@N@":
+	.quad	0
+
+	.subsections_via_symbols

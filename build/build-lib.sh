@@ -169,4 +169,13 @@ printf "build-make=%s\n" "$("$MAKE" --version | sed -n 1p)" > "$B/build-tools.tx
 # spec: tests/objc-source-receipt.sh -- every shipping stage carries the receipt of the prepared source
 sh "$SELF/build-objc.sh" "$T" "$W/x86_64/objc-companion" --receipt 1>&2
 
+# spec: README.md "arm64" -- librecaulk-arm64.a, wherever the compiler targets AArch64: the Linux archive the release
+#       builds with and clang22-cross do; 10.9's native clang22 is built for X86 alone, and a native 10.9 build is a
+#       developer's, never a release's, so it has none and says so (tests/package-pkg.sh demands it of a release)
+if "$CC" --print-targets 2>/dev/null | grep -q aarch64; then
+  CC="$CC" AR="$AR" ARFLAGS="$ARFLAGS" sh "$SELF/build-arm64.sh" "$T" "$W/arm64" 1>&2
+else
+  echo "build-lib: $CC cannot target arm64, so the stage has no lib/librecaulk-arm64.a" >&2
+fi
+
 printf '%s\n' "$B"

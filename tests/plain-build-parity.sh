@@ -82,7 +82,8 @@ cp "$C/obj/x86_64/forward/symbols.txt" "$D/plain.forward" 2> /dev/null || bad "m
 cp "$RW/x86_64/forward/symbols.txt" "$D/release.forward" 2> /dev/null || bad "the release build left no work/x86_64/forward/symbols.txt"
 touch "$D/plain.forward" "$D/release.forward"
 (cd "$P/lib" && find . -type f) | LC_ALL=C sort > "$D/plain.files"
-(cd "$S/lib" && find . -type f) | LC_ALL=C sort > "$D/release.files"
+# spec: README.md "arm64" -- a release build whose compiler targets AArch64 adds the arm64 back-fills, which make never builds
+(cd "$S/lib" && find . -type f) | grep -vx './librecaulk-arm64.a' | LC_ALL=C sort > "$D/release.files"
 same "lib/ holds" "$D/plain.files" "$D/release.files"
 # spec: README.md "Building from a clone" -- has_both FILE: FILE (relative to lib/) is in both builds; librecaulk.a and
 #       libRecaulkSystem.dylib missing from either is a failure, the others' absence is the "lib/ holds" difference above
@@ -108,7 +109,7 @@ for l in libRecaulkSystem.dylib libRecaulkObjC.dylib stand-in/libRecaulkAppKit.d
 done
 
 (cd "$P/share/recaulk" && ls) | grep -e '\.txt$' -e '^notices\.tsv$' | LC_ALL=C sort > "$D/plain.share"
-(cd "$S/share/recaulk" && ls) | grep -e '\.txt$' -e '^notices\.tsv$' | LC_ALL=C sort > "$D/release.share"
+(cd "$S/share/recaulk" && ls) | grep -e '\.txt$' -e '^notices\.tsv$' | grep -vx arm64-exports.txt | LC_ALL=C sort > "$D/release.share"
 same "share/recaulk holds" "$D/plain.share" "$D/release.share"
 for f in $(LC_ALL=C comm -12 "$D/plain.share" "$D/release.share") forward; do
   if [ "$f" = forward ]; then a="$D/plain.forward"; b="$D/release.forward"; n=forward/symbols.txt

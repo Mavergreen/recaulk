@@ -11,8 +11,9 @@ cd "$(dirname "$0")/.."
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 # spec: README.md "Tests" -- modern-Mac oracles of the native launch method 10.9 lacks, or a 10.14+ step, which skip (77)
-#       on 10.9, and an opt-in experiment; the 10.9 guest and the 10.9 box both fail a skip, so neither can run them
-modern="objc-workspace-context-prepare objc-workspace-harness-errors objc-workspace-interruption objc-workspace-options
+#       on 10.9, an opt-in experiment, and the arm64 back-fill's checks, which run arm64 programs on Apple Silicon; the
+#       10.9 guest and the 10.9 box both fail a skip, so neither can run them
+modern="arm64-cxxabi objc-workspace-context-prepare objc-workspace-harness-errors objc-workspace-interruption objc-workspace-options
 objc-workspace-recent-controls objc-workspace-reference"
 listed() {  # FILE: the words of its names="..." assignment, which may span lines
   awk '/^names="/ { on = 1; sub(/^names="/, "") } on { e = sub(/".*$/, ""); print; if (e) exit }' "$1" | tr ' ' '\n' | grep . || :

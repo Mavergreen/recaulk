@@ -1,0 +1,1 @@
+Recaulk now ships librecaulk-arm64.a, so C++ programs built for Apple Silicon can call std::make_exception_ptr on macOS 11.
