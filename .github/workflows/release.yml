@@ -162,8 +162,10 @@ jobs:
           sh tests/electron/probes-build.sh
           sh tests/electron/probes-verify.sh
 
-      # spec: tests/electron/ -- as above, run-repo-tests.sh does not reach these
+      # spec: tests/electron/ -- as above, run-repo-tests.sh does not reach these. A run that publishes skips them: nothing
+      #       it ships uses node24, whose host being down must not stop a release
       - name: The Electron runtime's Node parts build against the pinned node24
+        if: needs.version-check.outputs.publish != 'yes'
         env:
           NODE24_DIR: ${{ runner.temp }}/node24
         run: |

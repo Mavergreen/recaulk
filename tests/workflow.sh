@@ -297,4 +297,34 @@ for m in no-step no-pr probes-only; do
   ! cmp -s "$w" "$tmp/$m.yml" || { echo "mutant $m changed nothing, so it tests nothing"; exit 1; }
   ! checks_pin "$tmp/$m.yml" || { echo "the Aqua WebKit pin check accepts mutant $m"; exit 1; }
 done
+# spec: build/fetch-node24.sh -- checks_node24 FILE: FILE's build job builds the Electron runtime's Node parts by exactly
+#       this step, on every run that doesn't publish. Nothing a release ships uses node24, so its host being down must not
+#       stop one
+checks_node24() {
+  [ "$(awk '
+    function judge() { if (step ~ /node-facts|runasnode|NODE24_DIR/) printf "%s", step }
+    /^  [a-z-]*:$/ { judge(); step = ""; on = ($0 == "  build:"); next }
+    !on || /^ *#/ || /^ *$/ { next }
+    /^      - / { judge(); step = "" }
+    { step = step $0 "\n" }
+    END { judge() }' "$1")" = \
+  '      - name: The Electron runtime'"'"'s Node parts build against the pinned node24
+        if: needs.version-check.outputs.publish != '"'"'yes'"'"'
+        env:
+          NODE24_DIR: ${{ runner.temp }}/node24
+        run: |
+          set -eu
+          sh tests/electron/node-facts.sh
+          sh tests/electron/runasnode.sh' ] \
+    && [ "$(grep -cE 'node-facts|runasnode|fetch-node24' "$1")" -eq 2 ]
+}
+checks_node24 "$w" || { echo "the build job must build the Electron runtime's Node parts on every run that doesn't publish, and on no other"; exit 1; }
+# spec: build/fetch-node24.sh -- the check above must see the step gone, its condition gone, and pull requests skipped
+sed "/^      - name: The Electron runtime's Node parts/,/runasnode\.sh/d" "$w" > "$tmp/node24-no-step.yml"
+sed "/^      - name: The Electron runtime's Node parts/{n;d;}" "$w" > "$tmp/node24-always.yml"
+sed "/^      - name: The Electron runtime's Node parts/{n;s/if: /if: github.event_name != 'pull_request' \&\& /;}" "$w" > "$tmp/node24-no-pr.yml"
+for m in node24-no-step node24-always node24-no-pr; do
+  ! cmp -s "$w" "$tmp/$m.yml" || { echo "mutant $m changed nothing, so it tests nothing"; exit 1; }
+  ! checks_node24 "$tmp/$m.yml" || { echo "the node24 step's check accepts mutant $m"; exit 1; }
+done
 echo "workflow OK"
