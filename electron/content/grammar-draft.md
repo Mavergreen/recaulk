@@ -2,7 +2,7 @@
 
 Provisional. Recaulk owns these grammars and Drydock reviews them (interfaces design, "Conformance fixtures": "The draft artifact (`I = 1`, `C = 0`) holds a provisional id grammar and class grammar, so these fixtures can be written now"). Phases 5 and 6 may replace them only by bumping to `I = 2` before any release. `C = 0` claims no support: every inventory entry in it is `unverified`, and no class in it is enforced.
 
-The grammars use ABNF (RFC 5234). Every id is case-sensitive ASCII and at most 128 bytes. A reader that meets an id the grammar does not produce, or that the pinned content does not define, refuses the whole document (interfaces design, "Unknowns fail closed").
+The grammars use ABNF (RFC 5234) with RFC 7405's `%s"…"` for case-sensitive literals. A plain quoted literal in RFC 5234 matches either case, so every literal here is written `%s`. Every id is case-sensitive ASCII and at most 128 bytes. A reader that meets an id the grammar does not produce, or that the pinned content does not define, refuses the whole document (interfaces design, "Unknowns fail closed").
 
 ## Inventory ids
 
@@ -11,15 +11,17 @@ An inventory entry is one Electron API surface (interfaces seam 4). Its id says 
 ```abnf
 inventory-id = api-id / event-id / cap-id
 
-api-id   = "api:" js-name *( ( "." / "#" ) js-name ) [ "@" context ]
-event-id = "event:" js-name *( ( "." / "#" ) js-name ) ( "." / "#" ) event-name [ "@" context ]
-cap-id   = "cap:" slug [ "@" context ]
+api-id   = %s"api:" path [ "@" context ]
+event-id = %s"event:" path ( "." / "#" ) event-name [ "@" context ]
+cap-id   = %s"cap:" slug [ "@" context ]
+
+path     = js-name *( "." js-name ) [ "#" js-name *( "." js-name ) ]
 
 js-name    = ALPHA *( ALPHA / DIGIT / "_" )
 event-name = lower-word *( "-" lower-word )
 slug       = lower-word *( "-" lower-word )
 lower-word = 1*( %x61-7A / DIGIT )
-context    = "main" / "renderer" / "preload" / "utility"
+context    = %s"main" / %s"renderer" / %s"preload" / %s"utility"
 ```
 
 Meaning:
@@ -27,12 +29,12 @@ Meaning:
 - **`api:`**: a JavaScript surface, written as Electron's documentation names it.
   - The first `js-name` is an Electron module (`app`, `ipcRenderer`, `contextBridge`) or class (`BrowserWindow`, `WebContents`).
   - `.` takes a member of the module object or a static member of the class.
-  - `#` takes an instance member. It appears at most once.
+  - `#` takes an instance member. The grammar allows at most one.
   - Examples: `api:ipcRenderer.sendSync`, `api:contextBridge.exposeInMainWorld`, `api:BrowserWindow#loadURL`, `api:WebContents#findInPage`, `api:app.dock.setIcon`.
 - **`event:`**: an event Electron emits. The emitter is written as in `api:`, and the last segment is the event's own (kebab-case) name. Examples: `event:WebContents#did-fail-load`, `event:app.window-all-closed`.
 - **`cap:`**: a capability that is not one API but a property of the runtime. Examples, from the three entries interfaces seam 4 asks for and stage 0's partitions:
   - `cap:renderer-node-integration`;
-  - `cap:preload-sync-require`;
+  - `cap:sync-require`: synchronous `require` in a preload or in a `nodeIntegration` renderer, as seam 4 names it. Where the two need different statuses, they become `cap:sync-require@preload` and `cap:sync-require@renderer`;
   - `cap:partition-memory`;
   - `cap:partition-persist`.
 - **`@context`**: the process the surface is in, where Electron's semantics differ by process. An example is `api:process.versions@preload`, the sandboxed preload's subset, beside `api:process.versions@main`.
@@ -60,7 +62,7 @@ A class names the configurations the runtime accepts (interfaces seam 5). Its id
 
 ```abnf
 class-id   = family generation "-" slug
-family     = "A" / "B"
+family     = %s"A" / %s"B"
 generation = %x31-39 *DIGIT
 slug       = lower-word *( "-" lower-word )
 lower-word = 1*( %x61-7A / DIGIT )
@@ -143,7 +145,8 @@ Fields:
 Matching:
 
 - A configuration falls in a class when it meets every preference constraint the class lists and its preload matches `preload`.
-- A preference the class does not list is not constrained by the class, but it is still recorded. Interfaces seam 5 lists `partition`, permission handlers and navigation handlers among these.
+- Matching is closed, as the spec says ("Configurations a class does not name are refused"). A configuration record that carries a preference the class does not list, with a value other than Electron's default for the original version, does not match.
+- Interfaces seam 5 also resolves `partition`, permission handlers and navigation handlers. The spec's table names none of them, so under `C = 0` a creation that sets any of them does not match A1 or A2. Open question 5 asks how the classes should name them.
 - Drydock's seam-5 rule still applies before matching: an `unresolved` value that affects isolation blocks.
 - If no class matches, the configuration is refused.
 
@@ -161,4 +164,5 @@ Matching:
    This draft gives them no id or record shape yet. It proposes either a separate `app-class-id` (for example `A-app`) or an `app` section in each class.
 2. **Test ids.** Entries' `tests` and classes' `fixtures` need a test-id grammar that both sides' drift checks can resolve. None is proposed here.
 3. **`@context`.** Is a per-process context needed in `I = 1`, or can every surface whose semantics differ by process be split by `api:` path alone?
-4. **Per-app storage.** Stage 0 found that the default data store does not keep cookies apart between bundle identifiers on Aqua WebKit 9625.2.8.11.9.1 (Recaulk run 51700863141, mode `storage`, check `default_store_per_app`). This is a seam-2 invariant, not a class. The maintainer's decision on it may add a `cap:` entry (a persistent store per app). It does not change these grammars.
+4. **Per-app storage.** Stage 0 found that the default data store does not keep cookies apart between bundle identifiers on Aqua WebKit 9625.2.8.11.9.1 (Recaulk runs 51700863141 and 51723460031, mode `storage`, check `default_store_per_app`). The maintainer decided (2026-12-25) that each app gets its own store from the public `+[WKWebsiteDataStore dataStoreForIdentifier:]`, which kept two bundles apart in run 51723460031 (mode `storage-identified`). This is a seam-2 invariant, not a class, and it does not change these grammars.
+5. **Preferences the table does not name.** `partition`, permission handlers and navigation handlers are resolved per creation by seam 5, but the A1/A2 table does not name them, so closed matching refuses any creation that sets them. Should the classes list them, with constraints the runtime enforces? For example: any `partition` (per-app stores keep each app's partitions apart), and handlers honoured, with permissions denied when there is no handler.
