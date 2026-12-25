@@ -171,6 +171,7 @@ static NSError *failure(NSInteger code, NSString *description) {
 }
 
 - (void)channelDidDisconnect:(EHChannel *)channel {
+    [[self retain] autorelease];   // whoever is told may let go of this object
     _exited = YES;
     if (!_stopCompletions) {
         [_delegate mainProcess:self didExitWithStatus:EHExitStatusUnknown];
