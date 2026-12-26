@@ -56,6 +56,7 @@ BUDGET = {"nobody": 480, "session": 5500}
 SLOW_START_MS = 3000                        # an app's case begins within about 2 s, but a few took 8 to 9 more in run A
 SYSTEM_LINES = 3000                         # of the system's log, and of each line so many characters
 CRASH_LINES, FRAMES = 400, 15               # of a crash report, and of each of its threads
+NOTED = re.compile(r"[0-9]+(\.[0-9]+)?$")    # when a note was taken
 N4_RECORDED = ("heap", "gc", "live", "malloc", "regions", "jump", "mark")      # probe.js's and cases.m's notes
 SAYS = "run-as-node ok"
 RUN_AS_NODE = {"ELECTRON_RUN_AS_NODE": "1"}
@@ -491,13 +492,18 @@ class App(Child):
 
 
 def read_notes(path, name=None):
+    """A line that doesn't begin with a time goes on with the note before it: whatever it holds must not cost anyone a report."""
     found = []
     try:
         with open(path) as lines:
             for line in lines:
                 parts = line.rstrip("\n").split(" ", 2)
-                if line.endswith("\n") and len(parts) == 3:
+                if not line.endswith("\n"):
+                    continue
+                if len(parts) == 3 and NOTED.match(parts[0]):
                     found.append((float(parts[0]), parts[1], parts[2]))
+                elif found:
+                    found[-1] = found[-1][:2] + (found[-1][2] + " " + line.strip(),)
     except IOError:
         pass
     if name is None:

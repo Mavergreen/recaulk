@@ -667,6 +667,17 @@ class Growth(Base):
                 self.assertEqual(len([line for line in lines if line.startswith("node-probes: n4 %s: 6 jump" % case)]), 1)
             self.assertFalse([line for line in lines if " started " in line])
 
+    def test_a_note_of_several_lines_costs_no_report(self):
+        path = os.path.join(self.dir, "notes")
+        with open(path, "w") as out:
+            out.write("5.000 heap {}\n6.500 failed Error: no\n    at one two three\nnan is no time\n\n7.000 live {}\n8.000 li")
+        self.assertEqual(r.read_notes(path), [(5.0, "heap", "{}"), (6.5, "failed", "Error: no at one two three nan is no time "),
+                                              (7.0, "live", "{}")])
+        self.assertEqual(r.read_notes(path, "live"), (7.0, "{}"))
+        with open(path, "w") as out:
+            out.write("begins in the middle\n7.000 live {}\n")
+        self.assertEqual(r.read_notes(path), [(7.0, "live", "{}")])
+
     def test_a_note_is_printed_as_it_comes(self):
         """The driver killed in the middle: what both apps had noted by then is in the log."""
         self.addCleanup(setattr, r, "sampled", r.sampled)

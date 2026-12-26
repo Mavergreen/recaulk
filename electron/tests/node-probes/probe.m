@@ -50,7 +50,8 @@ void after(double milliseconds, void (^work)(void)) {
     CFRelease(timer);
 }
 
-void note(NSString *name, NSString *value) {
+void note(NSString *name, NSString *value) {        // one line, whatever VALUE holds
+    value = [[value componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
     const char *line = [[NSString stringWithFormat:@"%.3f %@ %@\n", probe_now(), name, value] UTF8String];
     if (write(notes, line, strlen(line)) < 0) fprintf(stderr, "node-probes: no note %s", line);
 }

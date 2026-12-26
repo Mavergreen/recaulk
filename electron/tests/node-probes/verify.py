@@ -114,7 +114,8 @@ n4      with_node, without_node, work_only    for 30 minutes: pages and Node's w
                  INCOMPLETE: a person must look
                  In with_node only what is more than without_node's marks grew counts, if it has them. No page is open at a mark
   marks          without_node: [{"minute": N, "malloc": KB, "closed": bool}...] at the same moments, 10, 20 and 30: what the pages alone
-                 add to malloc's use. "closed" is false if a page was open all the same
+                 add to malloc's use. "closed" is false if a page was open all the same. If the growth of the two halves differs by
+                 more than the limit, it counts as unknown
   rss            [[MS, KB]...], the host's resident memory, once a second in the 30 s before minutes 2, 10, 20 and 30, and at least
                  every 10 s between. Recorded only: N4's verdict was the growth from minute 2 to 10 in run A
   pages_opened, pages_closed; pages_per_minute: [N...], those really closed in each minute from "from" on, the last one
@@ -252,10 +253,10 @@ N4_LIVE_KB = 5 * 1024
 # native code is in no heap of V8's. In the second of those runs malloc had 10,910, 10,915 and 10,897 KB in use at the three marks, and
 # kept 138 to 146 MB of address space for it: much of what stays resident can be that. The pages may add to it on their
 # own (resident memory grew 0.7 MB a minute without Node in both runs A), so with_node is held to what it adds to without_node's growth
-# between the same marks
+# between the same marks. If that growth came in a step, its two halves further apart than this, it is not subtracted
 N4_NATIVE_KB = 5 * 1024
 N4_LIVE_MINUTES = (10, 20, 30, 31)      # the last after a minute at rest
-N4_LIVE_FROM, N4_LIVE_TO = 10, 30       # by then everything is loaded and compiled
+N4_LIVE_FROM, N4_LIVE_MIDDLE, N4_LIVE_TO = 10, 20, 30       # by then everything is loaded and compiled
 # The plan's limit, on resident memory. Recorded, not judged, since run A
 N4_FROM_MINUTE, N4_TO_MINUTE = 2, 10
 N4_MEDIAN_MS = 30000          # the 30 s that end at each of those minutes
@@ -1046,14 +1047,14 @@ def pages(report):
     return opened
 
 
-def pages_malloc(run):
-    """The KB that malloc's use grew with the same pages alone, between the same marks as with_node's."""
+def pages_malloc(run, with_node):
+    """The KB that malloc's use grew with the same pages alone, between the same marks as with_node's, which opened WITH_NODE."""
     report = run.one("n4", "without_node")
     check_crashes(report)
     if crashes_of(report):
         raise Incomplete("it crashed")
     window_of(report, N4_MS)
-    opened, with_node = pages(report), pages(run.one("n4", "with_node"))
+    opened = pages(report)
     if abs(with_node - opened) > N4_PAGES_APART * with_node:
         raise Incomplete("%d pages, and %d with Node: not the same cycle" % (opened, with_node))
     used = {}
@@ -1062,9 +1063,13 @@ def pages_malloc(run):
         if minute in used:
             raise Incomplete("two marks at minute %d" % minute)
         used[minute] = count_of(one, "malloc") if flag_of(one, "closed") else None
-    for minute in (N4_LIVE_FROM, N4_LIVE_TO):
+    for minute in (N4_LIVE_FROM, N4_LIVE_MIDDLE, N4_LIVE_TO):
         if used.get(minute) is None:
             raise Incomplete("no mark without a page at minute %d" % minute)
+    first, second = used[N4_LIVE_MIDDLE] - used[N4_LIVE_FROM], used[N4_LIVE_TO] - used[N4_LIVE_MIDDLE]
+    if abs(first - second) > N4_NATIVE_KB:      # a step, which may be chance: it could hide as large a leak of ours
+        raise Incomplete("it grew %d KB from minute %d to %d and %d from %d to %d, over %d apart" % (
+            first, N4_LIVE_FROM, N4_LIVE_MIDDLE, second, N4_LIVE_MIDDLE, N4_LIVE_TO, N4_NATIVE_KB))
     return used[N4_LIVE_TO] - used[N4_LIVE_FROM]
 
 
@@ -1103,12 +1108,17 @@ def judge_n4(run, found):
         words = "native memory grew %d KB from minute %d to %d that the live heap does not explain" % (
             unexplained, N4_LIVE_FROM, N4_LIVE_TO)
         if case == "with_node":
-            try:
-                alone = pages_malloc(run)
-                unexplained -= alone
-                words += ", and %d with the same pages alone, so %d are Node's or ours" % (alone, unexplained)
-            except Incomplete as why:       # then nothing is known of the pages, and nothing is forgiven for them
-                words += "; without_node's is unknown: %s" % why
+            try:                            # where nothing is known of the pages, nothing is forgiven for them
+                opened = pages(run.one("n4", "with_node"))
+            except Incomplete as why:
+                words += "; nothing is subtracted, since with_node's own pages are no measure: %s" % why
+            else:
+                try:
+                    alone = pages_malloc(run, opened)
+                    unexplained -= alone
+                    words += ", and %d with the same pages alone, so %d are Node's or ours" % (alone, unexplained)
+                except Incomplete as why:
+                    words += "; without_node's is unknown: %s" % why
         if unexplained > N4_NATIVE_KB:
             found.add("INCOMPLETE", "%s: A PERSON MUST LOOK: %s, over %d. This case's malloc and regions lines say more" % (
                 case, words, N4_NATIVE_KB))

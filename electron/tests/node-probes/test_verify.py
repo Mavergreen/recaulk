@@ -1152,6 +1152,7 @@ class N4(Case):
         """CASE, in which malloc's use, V8's external memory and its heap grow by so many KB between minutes 10 and 30."""
         if case == "without_node":
             marks = n4(case)["marks"]
+            marks[1]["malloc"] += malloc // 2       # evenly, as a leak or a cache that fills would
             marks[2]["malloc"] += malloc
             return n4(case) | {"marks": marks}
         points = n4(case)["live"]
@@ -1200,6 +1201,7 @@ class N4(Case):
         control = self.grown("without_node", 14336)
         marks = control["marks"]
         for spoiled, why in ((dict(control, marks=marks[1:]), "no mark without a page at minute 10"),
+                             (dict(control, marks=marks[:1] + marks[2:]), "no mark without a page at minute 20"),
                              (dict(control, marks=marks[:2]), "no mark without a page at minute 30"),
                              (dict(control, marks=[dict(marks[0], closed=False)] + marks[1:]), "no mark without a page at minute 10"),
                              (dict(control, marks=marks + marks[2:]), "two marks at minute 30"),
@@ -1210,6 +1212,26 @@ class N4(Case):
                              (dict(control, status="timeout"), "it did not finish")):
             self.verdict("INCOMPLETE", "without_node's is unknown: " + why, self.grown("with_node", 5121), spoiled)
             self.assertIn("without_node's is unknown: " + why, self.passes(self.grown("with_node", 5120), spoiled))
+
+    def test_pages_whose_growth_came_in_a_step_forgive_nothing(self):
+        """A step may be chance, and hide as large a leak of ours."""
+        def control(first, second):
+            used = (20000, 20000 + first, 20000 + first + second)
+            return n4("without_node") | {"marks": [{"minute": minute, "malloc": kb, "closed": True}
+                                                   for minute, kb in zip((10, 20, 30), used)]}
+        for first, second in ((5000, 10120), (10120, 5000), (-2560, 2560)):
+            self.assertIn("so 5000 are", self.passes(self.grown("with_node", first + second + 5000), control(first, second)))
+        for first, second in ((5000, 10121), (10121, 5000), (-2560, 2561), (2500, 28220)):
+            why = "without_node's is unknown: it grew %d KB from minute 10 to 20 and %d from 20 to 30, over 5120 apart" % (first, second)
+            self.verdict("INCOMPLETE", why, self.grown("with_node", 30720), control(first, second))
+            self.assertIn(why, self.passes(self.grown("with_node", 5120), control(first, second)))
+
+    def test_too_few_pages_with_node_are_not_blamed_on_the_pages_alone(self):
+        few = {"pages_opened": 300, "pages_closed": 299}
+        for changed in (few, {"pages_per_minute": [1] * 30}):
+            with_node = self.grown("with_node", 5121) | changed
+            self.verdict("INCOMPLETE", "nothing is subtracted, since with_node's own pages are no measure: ", with_node)
+            self.assertNotIn("without_node's is unknown", judged(with_node)["n4"][1])
 
     def test_a_point_that_shows_nothing(self):
         for n, minute in ((0, 10), (2, 30)):
