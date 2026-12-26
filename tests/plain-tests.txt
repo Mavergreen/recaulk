@@ -11,7 +11,7 @@
 # excluded (tests/electron-runtime.sh, listed below, runs it): tests/electron/trace-compare.sh
 # excluded (it needs the network, to fetch Electron's own files; run by hand): tests/electron/content-regenerate.sh
 # excluded (it is make itself, in a fresh clone; the release suite runs it on 10.9): tests/plain-build.sh
-# excluded (they need node, which a plain build has none of): tests/electron-codec.sh
+# excluded (they need node, which a plain build has none of): tests/electron-codec.sh tests/electron-worlds.sh
 
 tests/aligned-alloc-contract-test.sh
 tests/appkit-data-test.sh

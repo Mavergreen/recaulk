@@ -11,8 +11,7 @@ bad() { echo "FAIL: $*"; fail=1; }
 D="$(mktemp -d "${TMPDIR:-/tmp}/seams.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 
-# code FILE: its text without comments. Strings stay: an import, or a class looked up by name, is a use.
-code() {
+code() {   # code FILE: its text without comments. Strings stay: an import, or a class looked up by name, is a use.
   awk '{
     line = $0; out = ""; n = length(line); quote = ""
     for (i = 1; i <= n; i++) {
@@ -27,43 +26,69 @@ code() {
   }' "$1"
 }
 
-# rule DIR WHAT REGEX FILE...: prints each line of DIR that names WHAT, outside the FILE patterns
-rule() {
-  dir="$1"; what="$2"; regex="$3"; shift 3
-  for f in "$dir"/*.[hm] "$dir"/*.mm; do
-    [ -f "$f" ] || continue   # there may be no .mm
+# spec: electron/runtime/host/WebKitLegacy.h -- it declares every WebKit1 message the engine sends; the first word of each
+messages="$(code "$H/WebKitLegacy.h" | sed -n 's/^[-+] *([^:;]*)\([A-Za-z_][A-Za-z_]*\).*/\1/p' | sort -u)"
+# spec: electron/runtime/host/EHEngine.h -- those that AppKit, Foundation or an id<EHEngineView> answers too
+shared='canGoBack canGoForward copy cut delete download frameView goBack goForward ignore initWithFrame name paste
+  preferences reload request response selectAll setValue title use valueForKey'
+alternatives() { tr -s ' \n' '||' | sed 's/^|//; s/|$//'; }
+shared="$(echo "$shared" | alternatives)"
+messages="$(echo "$messages" | grep -vxE "$shared" | alternatives)"
+
+allow=''   # a sed script, for one rule: takes out of a line what its file may name after all
+rule() {   # rule WHAT REGEX FILE...: prints each line of code that names WHAT, outside the FILE patterns
+  what="$1"; regex="$2"; shift 2
+  for f in "$D"/code/*; do
     name="${f##*/}"; allowed=no
     for p in "$@"; do case "$name" in $p) allowed=yes ;; esac; done
     [ "$allowed" = no ] || continue
-    code "$f" | grep -nE "(^|[^A-Za-z0-9_])($regex)" | sed "s|^|$name may not name $what: |" || :
+    sed "$allow" "$f" | grep -nE "(^|[^A-Za-z0-9_])($regex)" | sed "s|^|$name may not name $what: |" || :
   done
 }
 
-scan() {
-  rule "$1" 'the fd 3 channel' 'EHChannel' 'EHChannel.*' 'EHChildMainProcess.*'
-  # The rest of the host knows its main process only as an id<EHMainProcess>; main.m makes it.
-  rule "$1" 'the child' 'EHChildMainProcess' 'EHChildMainProcess.*' 'main.m'
-  # EHIPCPayload.m implements the wire form.
-  rule "$1" 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*'
-  # The rest of the host knows its engine only as an id<EHEngine>; EHApp.m makes it.
-  rule "$1" 'the WebKit1 engine' 'EHWebKit1|EHBridge' 'EHWebKit1*' 'EHApp.m'
-  # Until Task 8 moves the engine out of them, EHApp.m and EHWindow.* name WebKit1 too.
-  rule "$1" 'WebKit1' \
-    'WebView|WebFrame|WebScriptObject|WebPreferences|WebDataSource|WebBackForwardList|WebHistoryItem|WebKitLegacy[.]h|WebKit/' \
-    'WebKitLegacy.h' 'EHWebKit1*' 'EHProtocol.m' 'EHWebKitVersion.m' 'EHApp.m' 'EHWindow.*'
+scan() {   # scan DIR: applies every rule to DIR
+  rm -rf "${D:?}/code"
+  mkdir "$D/code"
+  for f in "$1"/*.[hm] "$1"/*.mm; do
+    [ ! -f "$f" ] || code "$f" > "$D/code/${f##*/}"   # there may be no .mm
+  done
+  rule 'the fd 3 channel' 'EHChannel' 'EHChannel.*' 'EHChildMainProcess.*'
+  # spec: electron/runtime/host/EHMainProcess.h -- the rest of the host knows its main process only as an
+  #       id<EHMainProcess>; main.m makes it.
+  rule 'the child' 'EHChildMainProcess' 'EHChildMainProcess.*' 'main.m'
+  # spec: electron/runtime/host/EHIPCPayload+Wire.h -- EHIPCPayload.m implements the wire form
+  rule 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*'
+  # spec: electron/runtime/host/EHEngine.h -- the rest of the host knows its engine only as an id<EHEngine>;
+  #       EHApp.m makes it, and names no more of it than that.
+  rule 'the WebKit1 engine' 'EHWebKit1|EHBridge' 'EHWebKit1*' 'EHApp.m'
+  allow='s/EHWebKit1Engine\([^A-Za-z0-9_]\)/\1/g'
+  rule 'the inside of the engine' 'EHWebKit1|EHBridge' 'EHWebKit1*'
+  allow=''
+  # spec: electron/runtime/host/WebKitLegacy.h -- a class, protocol, header or module of WebKit's, also in a string
+  rule 'WebKit1' 'Web[A-Z]' 'WebKitLegacy.h' 'EHWebKit1*' 'EHWebKitVersion.*'
+  # spec: electron/runtime/host/WebKitLegacy.h -- a message to an object of any type, or its name in a string.
+  #       This finds a shared one only where it is sent straight to a page's view. It can't see one sent to that view by way of a variable, a
+  #       name put together at run time, or a message that WebKitLegacy.h lacks; the compiler warns of the last, if nothing
+  #       else declares it.
+  rule 'a WebKit1 message' "($messages)([^A-Za-z0-9_]|\$)|(view\]|([A-Za-z0-9_]*[.])+view)[ ).]*($shared)([^A-Za-z0-9_]|\$)" \
+    'WebKitLegacy.h' 'EHWebKit1*' 'EHProtocol.m'
+  # spec: electron/runtime/host/EHEngine.h -- the rest of the host knows a download only as an
+  #       id<EHEngineDownload>, and schemes, cookies, credentials and the cache only by a data store.
+  rule 'a WebKit1 download' 'NSURLDownload' 'EHWebKit1Download.*'
+  rule 'the scheme handler' 'EHProtocol|NSURLProtocol' 'EHProtocol.*' 'EHWebKit1DataStore.m' 'EHWebKit1Engine.m'
+  rule 'the session' 'NSHTTPCookie|NSURLCredentialStorage|NSURLCache([^A-Za-z0-9_]|$)' 'EHWebKit1DataStore.m'
 }
 
 found="$(scan "$H")"
 [ -z "$found" ] || bad "$found"
 
-# spec: the rules above -- each sees a planted use, and none sees a comment
+# spec: tests/electron/seams.sh scan -- each rule sees a planted use, and none sees a comment
 mkdir "$D/host"
-cp "$H"/*.* "$D/host/"
 planted() {   # planted FILE WHAT TEXT: TEXT, added to FILE (or alone in it, if the host has none), is found as WHAT
+  [ ! -f "$H/$1" ] || cp "$H/$1" "$D/host/$1"
   printf '%s\n' "$3" >> "$D/host/$1"
   scan "$D/host" | grep -qF "$1 may not name $2" || bad "a use planted in $1 is not found: $3"
   rm "$D/host/$1"
-  [ ! -f "$H/$1" ] || cp "$H/$1" "$D/host/$1"
 }
 planted main.m 'the fd 3 channel' 'static EHChannel *planted;'
 planted EHWindow.m 'the fd 3 channel' '/* a comment */ @class EHChannel;'
@@ -77,6 +102,27 @@ planted main.m 'WebKit1' '#import "WebKitLegacy.h"'
 planted main.m 'WebKit1' '#import <WebKit/WebKit.h>'
 planted main.m 'WebKit1' 'static NSString *const url = @"http://x"; static WebView *planted;'
 planted EHProtocol.h 'WebKit1' '@class WebFrame;'
+planted EHApp.m 'WebKit1' 'static WebView *planted;'
+planted EHWindow.h 'WebKit1' '#import "WebKitLegacy.h"'
+planted EHApp.h 'a WebKit1 download' '@interface Planted : NSObject <NSURLDownloadDelegate>'
+planted EHWebKit1DataStore.m 'a WebKit1 download' 'static NSURLDownload *planted;'
+planted EHApp.m 'the scheme handler' '#import "EHProtocol.h"'
+planted EHApp.m 'the session' '[NSHTTPCookieStorage sharedHTTPCookieStorage];'
+planted EHApp.m 'the inside of the engine' '#import "EHWebKit1View.h"'
+planted EHApp.m 'the inside of the engine' '_engine = [EHWebKit1Engine engine]; [[EHWebKit1View alloc] init];'
+planted EHWindow.m 'WebKit1' 'Class c = NSClassFromString(@"WebInspector");'
+planted EHWindow.m 'WebKit1' '- (void)planted:(id<WebPolicyDecisionListener>)listener;'
+planted EHApp.m 'WebKit1' '@import WebKit;'
+planted EHApp.m 'the session' '[[NSURLCache sharedURLCache] removeAllCachedResponses];'
+planted EHApp.m 'the scheme handler' '[NSURLProtocol registerClass:[NSObject class]];'
+planted EHApp.m 'a WebKit1 message' 'id v = [page view]; [v stringByEvaluatingJavaScriptFromString:@"1"];'
+planted EHWindow.m 'a WebKit1 message' '[[(id)[_page view] mainFrame] stopLoading];'
+planted EHWindow.m 'a WebKit1 message' 'SEL s = NSSelectorFromString(@"setCustomUserAgent:");'
+planted EHApp.m 'a WebKit1 message' '[(id)[page view] goBack];'
+planted EHApp.m 'a WebKit1 message' '[page.view goBack];'
+planted EHWindow.m 'a WebKit1 message' '[[self page].view reload];'
+planted EHWindow.m 'a WebKit1 message' 'BOOL can = ((id)_page.view).canGoBack;'
+cp "$H/main.m" "$D/host/main.m"
 scan "$D/host" > "$D/before"
 printf '%s\n' '// EHChannel, a WebView' '/* EHIPCPayload+Wire.h' '   WebFrame */' '@class WKWebView;' >> "$D/host/main.m"
 scan "$D/host" | cmp -s "$D/before" - || bad "a comment, or WKWebView, counts as a use"

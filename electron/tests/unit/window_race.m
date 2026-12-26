@@ -14,6 +14,7 @@
 #import "EHApp.h"
 #import "EHChildMainProcess.h"
 #import "EHWindow.h"
+#import "WebKitLegacy.h"
 #import "fake_node.h"
 
 enum { kChildSeconds = 30, kWindow = 7, kNoWindow = 99 };

@@ -1,20 +1,140 @@
 #import "EHWebKit1Engine.h"
+#import "EHProtocol.h"
+#import "EHMainProcess.h"
+#import "EHWebKit1DataStore.h"
 #import "EHWebKit1View.h"
 
-@implementation EHWebKit1Engine
+#pragma mark - Answering later
+
+@interface EHWaiting : NSObject {
+@public
+    id owner;                 // not retained; EHForget
+    void (^deliver)(id owner);
+    void (^gone)(void);
+    BOOL forWebKit;           // EHAnswerLater
+    NSUInteger number;
+}
+@end
+@implementation EHWaiting
+- (void)dealloc { [deliver release]; [gone release]; [super dealloc]; }
+@end
+
+static NSMutableArray *gWaiting;
+static NSUInteger gLastNumber, gAsking;   // gAsking: how many of EHAskNow's questions WebKit waits for
+static CFRunLoopSourceRef gTurn;
+
+static BOOL defers(void) {
+    static int answer = -1;
+    if (answer < 0) {
+        const char *value = getenv("RECAULK_ENGINE_DEFER");
+        answer = value && strcmp(value, "1") == 0;
+    }
+    return answer;
+}
+
+static void askForTurn(void) {
+    if (![gWaiting count]) return;
+    CFRunLoopSourceSignal(gTurn);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+// Everything that waited when this began. What is delivered may run the loop itself, which then goes on with the rest.
+static void deliverWaiting(void *unused) {
+    NSUInteger last = gLastNumber;
+    for (;;) {
+        EHWaiting *next = nil;
+        for (EHWaiting *each in gWaiting) {
+            if (each->number > last) break;
+            if (each->forWebKit && gAsking) continue;
+            next = [[each retain] autorelease];
+            break;
+        }
+        if (!next) return;
+        [gWaiting removeObjectIdenticalTo:next];
+        askForTurn();
+        @autoreleasepool {
+            [[next->owner retain] autorelease];
+            next->deliver(next->owner);
+        }
+    }
+}
+
+static void later(id owner, void (^deliver)(id), void (^gone)(void), BOOL forWebKit) {
+    if (!defers()) { deliver(owner); return; }
+    if (!gWaiting) {
+        gWaiting = [[NSMutableArray alloc] init];
+        CFRunLoopSourceContext context = {.perform = deliverWaiting};
+        gTurn = CFRunLoopSourceCreate(NULL, 0, &context);
+        CFRunLoopAddSource(CFRunLoopGetMain(), gTurn, kCFRunLoopCommonModes);
+        CFRunLoopAddSource(CFRunLoopGetMain(), gTurn, (CFStringRef)EHMainProcessWaitMode);
+    }
+    EHWaiting *waiting = [[[EHWaiting alloc] init] autorelease];
+    waiting->owner = owner;
+    waiting->deliver = [deliver copy];
+    waiting->gone = [gone copy];
+    waiting->forWebKit = forWebKit;
+    waiting->number = ++gLastNumber;
+    [gWaiting addObject:waiting];
+    askForTurn();
+}
+
+void EHLater(id owner, void (^deliver)(id owner), void (^gone)(void)) { later(owner, deliver, gone, NO); }
+void EHAnswerLater(id owner, void (^deliver)(id owner), void (^gone)(void)) { later(owner, deliver, gone, YES); }
+
+void EHForget(id owner) {
+    NSMutableArray *its = [NSMutableArray array];
+    for (EHWaiting *each in gWaiting) if (each->owner == owner) [its addObject:each];
+    for (EHWaiting *each in its) [gWaiting removeObjectIdenticalTo:each];
+    for (EHWaiting *each in its) if (each->gone) each->gone();
+}
+
+void EHAskNow(void (^question)(void)) {
+    if (!defers()) { question(); return; }
+    gAsking++;
+    @try {
+        deliverWaiting(NULL);
+        question();
+    } @finally {
+        gAsking--;
+        askForTurn();
+    }
+}
+
+#pragma mark -
+
+@implementation EHWebKit1Engine {
+    EHWebKit1DataStore *_dataStore;
+    EHWebKit1Downloads *_downloads;
+}
 
 @synthesize delegate = _delegate;
 
 + (id<EHEngine>)engine { return [[[self alloc] init] autorelease]; }
 
+- (id)init {
+    if (!(self = [super init])) return nil;
+    _downloads = [[EHWebKit1Downloads alloc] initWithEngine:self];
+    _dataStore = [[EHWebKit1DataStore alloc] initWithEngine:self downloads:_downloads];
+    return self;
+}
+
+- (void)dealloc {
+    [_downloads setEngine:nil];   // a view may outlive this
+    [_dataStore release]; [_downloads release];
+    [super dealloc];
+}
+
 // WebKit1 makes no child for window.open: the page is answered nil, whatever the host says.
 - (id<EHEngineView>)createViewWithConfiguration:(EHViewConfiguration *)configuration {
     if ([configuration openRequest]) return nil;
-    return [[[EHWebKit1View alloc] initWithConfiguration:configuration] autorelease];
+    return [[[EHWebKit1View alloc] initWithConfiguration:configuration downloads:_downloads] autorelease];
 }
 
-// Until Task 8 of the stage-1 plan, EHApp keeps cookies, storage, downloads and schemes itself.
-- (id<EHEngineDataStore>)dataStoreForPartition:(NSString *)partition { EH_NOT_YET(); }
-- (void)completeSchemeRequest:(NSNumber *)requestId with:(NSDictionary *)response { EH_NOT_YET(); }
+// WebKit1 keeps no partition apart, and has never refused a window that asks for one: all of them are this session.
+- (id<EHEngineDataStore>)dataStoreForPartition:(NSString *)partition { return _dataStore; }
+
+- (void)completeSchemeRequest:(NSNumber *)requestId with:(NSDictionary *)response {
+    [EHProtocol completeRequest:requestId with:response];
+}
 
 @end

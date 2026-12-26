@@ -3,12 +3,13 @@
 //
 // - A completion, decision, reply or event may come before the call that asks for it returns, or on a later turn; both
 //   must work. A block named "completion", "decision" or "reply" is called exactly once: a second call does nothing.
-//   Copy it to call it after returning. To be answered before returning: openRequested:, willSendRequest:details: and
-//   menuItemsForContext:defaults:, and with WebKit1 also answerSyncMessage: and runDialog:.
+//   Copy it to call it after returning. To be answered before returning: openRequested: and menuItemsForContext:defaults:,
+//   and with WebKit1 also answerSyncMessage:, runDialog:, decideRequest: and decideDestinationForName:.
 // - The host may close a view inside any event. The engine holds the view, and what it passes, across each delegate call,
 //   and checks "closed" before it sends another event; the host holds its own delegate object the same way.
 // - close: a call still inside its callback keeps the answer that callback gives. What is held past its callback is
 //   answered by close: a completion with an error or an empty result, a decision with cancel or no, a message with nil.
+//   One exception: a decision about a request. Its load is gone, so WebKit is given nil whatever the callback answers.
 // - Messages come in the order one document sent them, synchronous ones included.
 #import <Cocoa/Cocoa.h>
 
@@ -68,20 +69,27 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // nil for a window.open child whose data store isn't its opener's
 - (id<EHEngineView>)createViewWithConfiguration:(EHViewConfiguration *)configuration;
 // nil partition: the default session. One partition always gives the same object; nil if it can't be kept apart, and then
-// the window must be refused.
+// the window must be refused. WebKit1 has one session, and gives that for every partition.
 - (id<EHEngineDataStore>)dataStoreForPartition:(NSString *)partition;
+// response: what the app's handler gave: "error", or "redirect", or "path" or base64 "data" with "statusCode", "headers" and
+// "mimeType". One for a request that has gone does nothing.
 - (void)completeSchemeRequest:(NSNumber *)requestId with:(NSDictionary *)response;
 @end
 
 @protocol EHEngineView <NSObject>
 @property (assign) id<EHEngineViewDelegate> delegate;
 @property (readonly) NSInteger viewId;
+// For stage 2 to decide: when a drag begins, the host draws one row of this view into a bitmap, to read the page's colour at its
+// edge (EHWindow.m EHEdgeColorOfPage), and uses it at once. WKWebView draws in another process, so its engine needs a
+// question that is answered later, or a snapshot it already has.
 // The same object for the view's whole life, which the host may move, clip, hide or size to zero. It answers zoomPageIn:,
 // zoomPageOut: and resetPageZoom:, which menus send down the responder chain.
 @property (readonly) NSView *view;
 @property (readonly) BOOL closed;
 @property (copy) NSArray *preloadScripts;           // takes effect at the next document
 - (void)loadURL:(NSString *)url;
+// Not for a page of the app's: WebKit1 crashes if the view is closed while the engine asks about this load's request (seen on
+// 10.9, in DocumentLoader::tryLoadingSubstituteData). After loadURL: it does not.
 - (void)loadHTML:(NSString *)html baseURL:(NSURL *)base;
 - (void)reloadIgnoringCache:(BOOL)ignoringCache;
 - (void)stop;
@@ -99,10 +107,13 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 - (void)evaluate:(NSString *)script inFrame:(EHFrameRef *)frame world:(EHWorld)world
       completion:(void (^)(EHIPCPayload *result, NSError *error))completion;          // nil frame: main frame
 - (void)pushMessage:(EHIPCPayload *)message toFrame:(EHFrameRef *)frame;   // dropped if its document is gone; nil: the current one
+// options: "backward" and "matchCase", NSNumbers. It goes round the end of the page.
 - (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion;
 - (void)stopFind;
+// copy, cut, paste, selectAll, delete, undo, redo, selectWord or unselect; any other does nothing
 - (void)performEditingCommand:(NSString *)command;
 - (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion;   // NSZeroRect: all of it
+// of the whole page. options: none are read yet
 - (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion;
 - (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion;
 - (BOOL)pointDragsWindow:(NSPoint)windowPoint;
@@ -116,15 +127,25 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 - (BOOL)registerScheme:(NSString *)scheme privileges:(NSSet *)privileges;            // Electron's names; NO if it can't be honoured
 - (void)unregisterScheme:(NSString *)scheme;
 - (BOOL)handlesScheme:(NSString *)scheme;
+// filter: "url", which an empty one leaves out, "name" and "domain", part of one; strings, all optional. A cookie: "name",
+// "value", "domain" and "path", strings; "secure", "httpOnly" and "session", NSNumbers; "expirationDate", in seconds, if it
+// has one.
 - (void)cookiesMatching:(NSDictionary *)filter completion:(void (^)(NSArray *cookies))completion;
+// details: as a cookie has them, and "url", whose host is the domain if none is given
 - (void)setCookie:(NSDictionary *)details completion:(void (^)(NSString *error))completion;
 - (void)removeCookieNamed:(NSString *)name url:(NSString *)url completion:(void (^)(void))completion;
+// change: "cookie"; "cause", "explicit" or "overwrite"; "removed", an NSNumber, and then the cookie has no value. nil: stop.
 - (void)setCookieObserver:(void (^)(NSDictionary *change))observer;
 - (void)clearCacheWithCompletion:(void (^)(void))completion;
 - (void)cacheSizeWithCompletion:(void (^)(unsigned long long bytes))completion;
 - (void)clearCredentialsWithCompletion:(void (^)(void))completion;
+// types: Electron's names; nil or empty: all. nil or empty origin: every one. WebKit1 clears "cookies", its one cache for
+// "cachestorage" or "filesystem", and "localstorage"; it narrows only the cookies to the origin.
 - (void)clearData:(NSArray *)types origin:(NSString *)origin completion:(void (^)(void))completion;
 - (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request;                   // the app started it
+// Goes on with a file that an earlier download left at path, and adds to it. It does not ask for a destination: the app was
+// asked when that one began, and must not be asked again. It may tell of no response. WebKit1 does neither (10.9's
+// NSURLDownload, measured: engine.m download_resumed).
 - (id<EHEngineDownload>)resumeDownload:(NSData *)resumeData path:(NSString *)path;
 @end
 
@@ -133,7 +154,8 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @protocol EHEngineDownload <NSObject>
 @property (assign) id<EHEngineDownloadDelegate> delegate;
 @property (readonly) NSString *url;                 // @"" for one WebKit1 started by itself, as today
-- (void)cancelWithResumeData:(void (^)(NSData *resumeData))completion;              // nil: none offered
+// nil: none offered. Until the completion is called, events may still come.
+- (void)cancelWithResumeData:(void (^)(NSData *resumeData))completion;
 @end
 
 @protocol EHEngineDownloadDelegate <NSObject>
@@ -147,6 +169,7 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @end
 
 @protocol EHEngineDelegate <NSObject>               // EHApp
+// request: "requestId", an NSNumber; "url", "method" and "scheme", strings; "headers"
 - (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request;    // any thread
 - (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download
         inView:(id<EHEngineView>)view;              // nil when the engine isn't told which view
@@ -182,6 +205,14 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 - (NSArray *)view:(id<EHEngineView>)view menuItemsForContext:(NSDictionary *)context defaults:(NSArray *)items;
 - (void)view:(id<EHEngineView>)view console:(NSDictionary *)entry;   // "message", "lineNumber", "sourceURL", as WebKit1 has them
 @optional   // an engine that cannot intercept requests never sends these; the feature is then partial (stage 3)
-- (NSURLRequest *)view:(id<EHEngineView>)view willSendRequest:(NSURLRequest *)request details:(NSDictionary *)details;
+// stage: "beforeRequest", then "beforeSendHeaders", which describes the request that the first decision gave. nil cancels.
+// If the decision closes the view, or stops or replaces the load of the page itself, it is not used, and nothing more is
+// asked or told. If it stops a page that is already shown, WebKit1 still uses it for a resource of that page.
+// details: "requestId", "url", "method" and "resourceType", strings; "requestHeaders"
+- (void)view:(id<EHEngineView>)view decideRequest:(NSURLRequest *)request stage:(NSString *)stage
+     details:(NSDictionary *)details decision:(void (^)(NSURLRequest *request))decision;
+// stage: "sendHeaders", with the details above; "headersReceived", then "responseStarted", with "requestId", "url",
+// "statusCode", "responseHeaders" and "resourceType"; "completed" or "errorOccurred", with "requestId", "url" and, for
+// the second, "error"
 - (void)view:(id<EHEngineView>)view request:(NSString *)stage details:(NSDictionary *)details;
 @end

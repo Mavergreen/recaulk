@@ -86,9 +86,6 @@ typedef struct OpaqueJSContext *JSGlobalContextRef;
 - (BOOL)encryptedMediaAPIEnabled;
 @end
 
-@interface WebDownload : NSURLDownload
-@end
-
 @interface WebView : NSView
 + (BOOL)canShowMIMEType:(NSString *)mimeType;
 - (id)initWithFrame:(NSRect)frame frameName:(NSString *)frameName groupName:(NSString *)groupName;
