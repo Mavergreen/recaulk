@@ -286,8 +286,7 @@ class Files(unittest.TestCase):
                                                    for t in texts(v)]
         for schema in (p.RECEIPT, p.OBSERVATION, p.REQUIREMENTS, p.VOCABULARY):
             for text in texts(schema):
-                # node24's promise isn't on its main branch: that sentence goes when it is
-                text = text.replace("which isn't on its main branch yet", "").replace("null if none is yet", "")
+                text = text.replace("null if none is yet", "")
                 self.assertNotRegex(text, "(?i)\\b(yet|today|so far|for now|provisional|draft)\\b")
                 self.assertNotRegex(text, "\\brecaulk_|\\bEH[A-Z]", "a C function")
         says = " ".join(texts(p.RECEIPT) + texts(p.VOCABULARY))
