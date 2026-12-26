@@ -3,6 +3,7 @@ const { EventEmitter } = require('events');
 const path = require('path');
 const fs = require('fs');
 const compat = require('../compat');
+const { askUse } = require('./ask-host');
 
 function ensureDir(dir) {
   try { fs.mkdirSync(dir, { recursive: true }); } catch (err) { /* best effort */ }
@@ -31,6 +32,14 @@ function createApp(ctx) {
     return cachedLocale;
   };
   const commandLineArguments = [];
+  // An app may rely on a switch for its safety, so one that gets no such switch doesn't go on without it. The host ends too.
+  const endUnlessAccepted = (what, said) => {
+    try { askUse(ctx.channel, what, said); }
+    catch (error) {
+      console.error(`[main] ${error.message}; the app ends`);
+      process.exit(1);
+    }
+  };
   let appPath = ctx.appPath;
   let name = ctx.appName;
   let readyResolved = false;
@@ -151,7 +160,8 @@ function createApp(ctx) {
       cpu: { percentCPUUsage: 0, idleWakeupsPerSecond: 0 },
       memory: { workingSetSize: Math.round(process.memoryUsage().rss / 1024) },
     }],
-    enableSandbox: () => {},
+    // The host has it for the windows that come after; nothing else of it exists here
+    enableSandbox: () => { askUse(ctx.channel, 'use', { name: 'enable_sandbox' }); },
     disableHardwareAcceleration: () => {},   // no Chromium compositor to disable
     disableDomainBlockingFor3DAPIs: () => {},
     setActivationPolicy: (policy) =>
@@ -161,11 +171,19 @@ function createApp(ctx) {
     // Chromium switches have no engine to configure here, but the accessor
     // contract is real: what is appended can be read back and removed.
     commandLine: {
-      appendSwitch: (name, value) => { switches.set(String(name), value === undefined ? '' : String(value)); },
+      appendSwitch: (name, value) => {
+        const said = { name: String(name), value: value === undefined ? undefined : String(value) };
+        endUnlessAccepted('switch', said);
+        switches.set(said.name, said.value || '');
+      },
       removeSwitch: (name) => { switches.delete(String(name)); },
       hasSwitch: (name) => switches.has(String(name)),
       getSwitchValue: (name) => switches.get(String(name)) || '',
-      appendArgument: (value) => { commandLineArguments.push(String(value)); },
+      appendArgument: (value) => {
+        const said = { value: String(value) };
+        endUnlessAccepted('argument', said);
+        commandLineArguments.push(said.value);
+      },
       getArguments: () => [...commandLineArguments],
     },
     dock: {

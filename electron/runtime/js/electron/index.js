@@ -5,6 +5,7 @@ const path = require('path');
 const os = require('os');
 const codec = require('../codec');
 const compat = require('../compat');
+const { askUse } = require('./ask-host');
 const { preferencesOf } = require('./creation');
 const { createApp } = require('./app');
 const { createBrowserWindow } = require('./browser-window');
@@ -177,7 +178,11 @@ function build(channel, env) {
   // The partition of what an app gives as a session; false if it is none.
   ctx.storeOf = (session) => (session === guardedSession || session === defaultSession ? '' : partitions.get(session) || false);
   ctx.partitionOf = (session) => partitions.get(session) || '';
-  ctx.fromPartition = (partition) => (partition ? ctx.sessionNamed(partition) : guardedSession);
+  ctx.fromPartition = (partition) => {
+    if (!partition) return guardedSession;
+    if (!partitionSessions.has(partition)) askUse(channel, 'partition', { name: partition });
+    return ctx.sessionNamed(partition);
+  };
   // The one that a window has, which was accepted with it
   ctx.sessionNamed = (partition) => {
     if (!partitionSessions.has(partition)) {
@@ -352,11 +357,25 @@ function build(channel, env) {
     return true;
   }
 
+  // spec: electron/content/grammar.md "Each scheme's privileges are compared whole" -- the item of a scheme. PRIVILEGES are
+  // Electron's, looked for by name as it does. BUILT_IN may lack a scheme that the engine has itself; its item is then one that a
+  // receipt doesn't have.
+  const PRIVILEGES = ['allowExtensions', 'allowServiceWorkers', 'bypassCSP', 'codeCache', 'corsEnabled', 'secure', 'standard', 'stream',
+    'supportFetchAPI'];
+  const BUILT_IN = new Set(['about', 'blob', 'chrome', 'chrome-extension', 'data', 'devtools', 'file', 'filesystem', 'ftp', 'http', 'https',
+    'javascript', 'view-source', 'ws', 'wss']);
+  function schemeItem(name, privileges) {
+    if (BUILT_IN.has(name)) return 'built-in';
+    const given = Object(privileges);
+    return [...new Set([...PRIVILEGES, ...Object.keys(given)])].filter((each) => given[each]).sort().join('+') || 'none';
+  }
+
   const createProtocol = (partition) => ({
     registerSchemesAsPrivileged(schemes) {
-      for (const entry of schemes || []) {
-        if (entry && entry.scheme) privilegedSchemes.add(String(entry.scheme).toLowerCase());
-      }
+      const all = [...(schemes || [])].filter((entry) => entry && entry.scheme)
+        .map(({ scheme, privileges }) => ({ name: String(scheme).toLowerCase(), privileges }));
+      for (const { name, privileges } of all) askUse(channel, 'use', { name: 'scheme_privileges', item: schemeItem(name, privileges) });
+      for (const { name } of all) privilegedSchemes.add(name);
     },
     // Each variant differs only in what the handler is allowed to hand back.
     registerFileProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
@@ -1498,7 +1517,10 @@ function build(channel, env) {
       // identity against defaultSession to decide how much to trust a message.
       // Handing back one shared object collapses that distinction.
       fromPartition: ctx.fromPartition,
-      fromPath: (path) => electron.session.fromPartition(`path:${path}`),
+      fromPath: (path) => {
+        askUse(channel, 'path');
+        return ctx.sessionNamed(`path:${path}`);
+      },
     },
     protocol: protocolModule,
     powerMonitor,

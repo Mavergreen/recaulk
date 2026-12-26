@@ -47,8 +47,8 @@ static void take(NSDictionary *given, NSMutableDictionary *preferences) {
 - (void)finishObservations { }
 
 - (BOOL)goesOnWithout:(NSDictionary *)uncarried {
-    NSLog(@"[host] left out of the page's preferences: %@", uncarried);
-    return YES;
+    NSLog(@"[host] left out: %@", uncarried);
+    return !uncarried[@"partition"] && !uncarried[@"name"];       // without it, it would be another session, or another switch
 }
 - (id)preloadOutsidePayload:(NSString *)path { return path; }
 

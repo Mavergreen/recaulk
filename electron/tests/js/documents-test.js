@@ -21,6 +21,7 @@ const { build } = require(path.join(ROOT, 'js/electron/index.js'));
 // spec: electron/runtime/host/EHApp.m createWindow: -- a host that accepts all; the partition is the session's, or else the one named
 const accepts = {
   'window.create': ({ windowId, creation: { store, explicit } }) => ({ windowId, partition: store || (store === null && explicit.partition) || '' }),
+  'app.accept': () => ({}),
 };
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
@@ -401,6 +402,107 @@ const cases = {
     assert.deepStrictEqual(answers({ get overrideBrowserWindowOptions() { throw new Error('mine'); } }), denied);
     BrowserWindow.fromId(id).destroy();
     assert.deepStrictEqual(asked(), denied);
+  },
+
+  // spec: electron/runtime/host/EHApp.m answerToUse: -- and a refusal leaves everything as it was
+  async 'the app asks before it uses what may be refused, and a refusal changes nothing'() {
+    const host = start();
+    const { app, net, protocol, session, BrowserWindow } = host.electron;
+    const asked = () => host.asked.splice(0).filter(([method]) => method === 'app.accept').map(([, payload]) => payload);
+    const refuse = (refuses) => { host.answers['app.accept'] = refuses ? () => ({ refused: 'not in this app' }) : accepts['app.accept']; };
+    host.answers['protocol.register'] = () => 1;
+    const privileged = (scheme) => {
+      protocol.registerStringProtocol(scheme, () => {});
+      return host.asked.filter(([method]) => method === 'protocol.register').pop()[1].privileged;
+    };
+    // What it asks; and what must be as before if it is refused
+    const schemes = [{ scheme: 'One', privileges: { standard: true, secure: 1, stream: false } }, { scheme: 'two' },
+      { scheme: 'https', privileges: { bypassCSP: true } }, { scheme: 'three', privileges: Object.assign(Object.create({ codeCache: true }), { mine: 1 }) }];
+    const uncarried = {};
+    const uses = [
+      [() => session.fromPartition('persist:p'), [{ what: 'partition', name: 'persist:p', uncarried }]],
+      [() => session.fromPath('/p'), [{ what: 'path', uncarried }]],
+      [() => net.request({ url: 'http://unit.invalid/', partition: 'persist:n' }), [{ what: 'partition', name: 'persist:n', uncarried }]],
+      [() => protocol.registerSchemesAsPrivileged(schemes),
+        ['secure+standard', 'none', 'built-in', 'codeCache+mine'].map((item) => ({ what: 'use', name: 'scheme_privileges', item, uncarried }))],
+      [() => app.enableSandbox(), [{ what: 'use', name: 'enable_sandbox', uncarried }]],
+    ];
+    for (const [use, wanted] of uses) {
+      refuse(true);
+      asked();
+      assert.throws(use, { message: 'not in this app' });
+      assert.deepStrictEqual(asked(), wanted.slice(0, 1));
+      host.answers['app.accept'] = () => null;
+      assert.throws(use, /no answer/);
+      asked();
+    }
+    refuse(false);
+    assert.deepStrictEqual(['one', 'two'].map(privileged), [false, false]);
+    for (const [use, wanted] of uses) {
+      asked();
+      const got = use();
+      assert.deepStrictEqual(asked(), wanted);
+      if (wanted[0].what === 'partition' && got.cookies) { assert.strictEqual(use(), got); assert.deepStrictEqual(asked(), []); }   // nothing new
+    }
+    assert.deepStrictEqual(['one', 'two'].map(privileged), [true, true]);
+    asked();
+    session.fromPartition('');
+    new BrowserWindow({ webPreferences: { partition: 'made' } });
+    session.fromPartition('made');           // accepted with its window
+    assert.deepStrictEqual(asked(), []);
+    refuse(true);
+    const cut = 'text that is cut or has a NUL in it';
+    for (const [strange, what] of [['\ud800', cut], ['a\0b', cut], [5, 'the number 5'], [{}, 'an object'], [5n, 'the bigint 5']]) {
+      assert.throws(() => session.fromPartition(strange), { message: 'not in this app' });
+      assert.deepStrictEqual(asked(), [{ what: 'partition', uncarried: { name: what } }]);
+    }
+  },
+
+  // spec: electron/content/grammar.md "Switches whose names cannot be read" -- the app terminates at the call
+  async 'a switch or argument that is refused ends the app at the call'() {
+    const host = start();
+    const { commandLine } = host.electron.app;
+    const { exit } = process;
+    const ends = [], uncarried = {};
+    process.exit = (code) => { ends.push(code); throw new Error('ended'); };
+    const asked = () => host.asked.splice(0).map(([, payload]) => payload);
+    try {
+      let reads = 0;
+      commandLine.appendSwitch({ toString: () => `name${++reads}` }, 5);
+      commandLine.appendSwitch('alone');
+      commandLine.appendArgument('--argument');
+      assert.deepStrictEqual(asked(), [{ what: 'switch', name: 'name1', value: '5', uncarried }, { what: 'switch', name: 'alone', value: undefined, uncarried },
+        { what: 'argument', value: '--argument', uncarried }]);
+      assert.deepStrictEqual([commandLine.getSwitchValue('name1'), commandLine.hasSwitch('alone'), commandLine.getArguments()], ['5', true, ['--argument']]);
+      for (const answer of [{ refused: 'not in this app' }, null]) {
+        host.answers['app.accept'] = () => answer;
+        assert.throws(() => commandLine.appendSwitch('bad', 'x'), /ended/);
+        assert.throws(() => commandLine.appendArgument('--bad'), /ended/);
+      }
+      asked();
+      assert.throws(() => commandLine.appendSwitch('cut', '\ud800'), /ended/);      // not as if it had no value
+      assert.deepStrictEqual(asked(), [{ what: 'switch', name: 'cut', uncarried: { value: 'text that is cut or has a NUL in it' } }]);
+      assert.deepStrictEqual([commandLine.hasSwitch('bad'), commandLine.hasSwitch('cut'), commandLine.getArguments()], [false, false, ['--argument']]);
+      assert.deepStrictEqual(ends, [1, 1, 1, 1, 1]);
+    } finally { process.exit = exit; }
+  },
+
+  async '@electron/remote is asked for before the app gets it'() {
+    const got = await runApp(`(electron, report) => {
+      const tries = [];
+      for (const name of ['@electron/remote', '@electron/remote/main']) try { tries.push(typeof require(name).enable); } catch (error) { tries.push(error.message); }
+      report(tries);
+    }`, () => {});
+    assert.deepStrictEqual(got, ['function', 'function']);
+    assert.deepStrictEqual(sentByLastApp.filter((frame) => frame.m === 'app.accept').map((frame) => frame.p),
+      Array(2).fill({ what: 'use', name: 'remote_package', uncarried: {} }));
+    const { 'app.accept': accept } = accepts;
+    accepts['app.accept'] = () => ({ refused: 'not in this app' });
+    try {
+      assert.deepStrictEqual(await runApp(`(electron, report) => {
+        try { require('@electron/remote'); report('it has it'); } catch (error) { report(error.message); }
+      }`, () => {}), 'not in this app');
+    } finally { accepts['app.accept'] = accept; }
   },
 
   async 'a preference is found wherever Electron would find it, and read once'() {

@@ -312,6 +312,16 @@ static NSString *refusal(NSString *partition) {
     return [_acceptor respondsToSelector:@selector(preloadOutsidePayload:)] ? [_acceptor preloadOutsidePayload:path] : @NO;
 }
 
+// What the app gave and JSON can't hold (carry.js), by name, each with what it is. The acceptor would never see it, so the host
+// refuses it here, and nowhere else. nil: there is nothing, or the acceptor goes on without it.
+- (NSString *)refusalOf:(NSDictionary *)uncarried in:(NSString *)kind {
+    if (![uncarried count] || ([_acceptor respondsToSelector:@selector(goesOnWithout:)] && [_acceptor goesOnWithout:uncarried])) return nil;
+    NSMutableArray *each = [NSMutableArray array];
+    for (NSString *name in [[uncarried allKeys] sortedArrayUsingSelector:@selector(compare:)])
+        [each addObject:[NSString stringWithFormat:@"%@, which is %@", name, uncarried[name]]];
+    return [NSString stringWithFormat:@"This %@ isn't available in this converted app because of: %@", kind, [each componentsJoinedByString:@"; "]];
+}
+
 // The explicit, store and preload of a creation, or of a hook's part in one, from what our JavaScript says of it (creation.js).
 // nil, with *why set: the host refuses it by itself.
 - (NSMutableDictionary *)given:(NSDictionary *)said to:(NSString *)kind why:(NSString **)why {
@@ -319,15 +329,7 @@ static NSString *refusal(NSString *partition) {
         *why = [NSString stringWithFormat:@"This %@ can't be read", kind];
         return nil;
     }
-    NSDictionary *uncarried = said[@"uncarried"];
-    if ([uncarried count] && !([_acceptor respondsToSelector:@selector(goesOnWithout:)] && [_acceptor goesOnWithout:uncarried])) {
-        NSMutableArray *each = [NSMutableArray array];
-        for (NSString *name in [[uncarried allKeys] sortedArrayUsingSelector:@selector(compare:)])
-            [each addObject:[NSString stringWithFormat:@"%@, which is %@", name, uncarried[name]]];
-        *why = [NSString stringWithFormat:@"This %@ isn't available in this converted app because of: %@", kind,
-                [each componentsJoinedByString:@"; "]];
-        return nil;
-    }
+    if ((*why = [self refusalOf:said[@"uncarried"] in:kind])) return nil;
     return [NSMutableDictionary dictionaryWithDictionary:@{@"explicit": said[@"explicit"], @"store": said[@"store"] ?: [NSNull null],
                                                            @"preload": [self payloadPathOf:said[@"preload"]]}];
 }
@@ -370,6 +372,29 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     return @{@"windowId": windowId, @"partition": partition};
 }
 
+// What the app is about to use, before it does (ask-host.js askUse): {} or {refused: why}.
+- (NSDictionary *)answerToUse:(NSDictionary *)payload {
+    NSError *error = nil;
+    NSString *what = payload[@"what"], *why = [self refusalOf:payload[@"uncarried"] in:what];
+    BOOL accepted = NO, endsTheApp = [what isEqual:@"switch"] || [what isEqual:@"argument"];
+    if (why) accepted = NO;
+    else if ([what isEqual:@"partition"]) accepted = [_acceptor acceptPartition:payload[@"name"] error:&error];
+    else if ([what isEqual:@"path"]) accepted = [_acceptor acceptSessionPathWithError:&error];
+    else if ([what isEqual:@"use"]) accepted = [_acceptor acceptUse:payload[@"name"] item:payload[@"item"] error:&error];
+    else if ([what isEqual:@"switch"]) accepted = [_acceptor acceptSwitch:payload[@"name"] value:payload[@"value"] error:&error];
+    else if ([what isEqual:@"argument"]) accepted = [_acceptor acceptArgument:payload[@"value"] error:&error];
+    if (accepted) return @{};
+    why = why ?: [error localizedDescription] ?: @"Nothing can be used now";
+    NSLog(@"[host] refused: %@", why);
+    if (endsTheApp) {
+        // On a later turn, so that the app gets the answer, and ends too
+        [_acceptor finishObservations];
+        _quitting = YES;
+        [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
+    }
+    return refusedBecause(why);
+}
+
 // Its preferences are worked out from its opener's and from what each hook of the app's gave (EHAccept.h `opener`). No answer
 // allows nothing.
 - (BOOL)window:(EHWindow *)window mayOpen:(EHOpenRequest *)request answer:(id)answer {
@@ -400,6 +425,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
         [NSApp terminate:nil];
         return [NSNull null];
     }
+    if ([method isEqualToString:@"app.accept"]) return [self answerToUse:payload];
     if ([method isEqualToString:@"app.setName"]) {
         return [NSNull null];
     }

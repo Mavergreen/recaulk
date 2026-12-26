@@ -65,10 +65,13 @@ static StandInEngine *gEngine;
 @end
 
 // spec: this machine may be someone's desktop -- a window that is asked to show itself takes no focus
+// Nor does this program end when the host ends the app
 @interface NSApplication (Host)
+- (void)standIn_terminate:(id)sender;
 - (void)standIn_activateIgnoringOtherApps:(BOOL)flag;
 @end
 @implementation NSApplication (Host)
+- (void)standIn_terminate:(id)sender { [gCalls addObject:@"terminate"]; }
 - (void)standIn_activateIgnoringOtherApps:(BOOL)flag { [gCalls addObject:@"activate"]; }
 @end
 
@@ -134,13 +137,20 @@ static StandInView *view(void) { return [gEngine lastView]; }
     return accepted;
 }
 - (void)creationWasMade:(StandInAccepted *)accepted { [gCalls addObject:[@"made " stringByAppendingString:standInText([accepted preferences])]]; }
-- (BOOL)acceptUse:(NSString *)name item:(id)item error:(NSError **)error { return NO; }
-- (BOOL)acceptSessionPreload:(NSString *)path type:(NSString *)type error:(NSError **)error { return NO; }
-- (BOOL)acceptPartition:(NSString *)partition error:(NSError **)error { return NO; }
-- (BOOL)acceptSessionPathWithError:(NSError **)error { return NO; }
-- (BOOL)acceptSwitch:(NSString *)name value:(NSString *)value error:(NSError **)error { return NO; }
-- (BOOL)acceptArgument:(NSString *)argument error:(NSError **)error { return NO; }
-- (void)finishObservations { }
+// Each of the rest: the error is what it was asked, so that the app's words show which method it was.
+- (BOOL)asked:(NSString *)what error:(NSError **)error {
+    if (!_effective) *error = [NSError errorWithDomain:@"host" code:1 userInfo:@{NSLocalizedDescriptionKey: what}];
+    [gCalls addObject:what];
+    return _effective != nil;
+}
+#define ASKED(...) return [self asked:[NSString stringWithFormat:__VA_ARGS__] error:error]
+- (BOOL)acceptUse:(NSString *)name item:(id)item error:(NSError **)error { ASKED(@"use %@ %@", name, item); }
+- (BOOL)acceptSessionPreload:(NSString *)path type:(NSString *)type error:(NSError **)error { ASKED(@"session preload %@ %@", path, type); }
+- (BOOL)acceptPartition:(NSString *)partition error:(NSError **)error { ASKED(@"partition %@", partition); }
+- (BOOL)acceptSessionPathWithError:(NSError **)error { ASKED(@"path"); }
+- (BOOL)acceptSwitch:(NSString *)name value:(NSString *)value error:(NSError **)error { ASKED(@"switch %@ %@", name, value); }
+- (BOOL)acceptArgument:(NSString *)argument error:(NSError **)error { ASKED(@"argument %@", argument); }
+- (void)finishObservations { [gCalls addObject:@"finish"]; }
 @end
 
 // spec: electron/runtime/js/electron/creation.js -- of an app that gave CHANGES, over a window with no preferences
@@ -565,6 +575,42 @@ static void window_not_accepted(void) {
     CHECK(view() == before && ![gApp windowWithId:6]);
 }
 
+// spec: electron/runtime/host/EHAcceptor.h -- of a switch or argument: "NO: the host ends the app, after finishObservations"
+static void uses(void) {
+    StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
+    NSArray *each = @[@[@{@"what": @"partition", @"name": @"persist:a"}, @"partition persist:a"], @[@{@"what": @"path"}, @"path"],
+        @[@{@"what": @"use", @"name": @"scheme_privileges", @"item": @"none"}, @"use scheme_privileges none"],
+        @[@{@"what": @"use", @"name": @"enable_sandbox"}, @"use enable_sandbox (null)"],
+        @[@{@"what": @"switch", @"name": @"a", @"value": @""}, @"switch a "], @[@{@"what": @"switch", @"name": @"a"}, @"switch a (null)"],
+        @[@{@"what": @"argument", @"value": @"--b"}, @"argument --b"]];
+    for (int accepts = 1; accepts >= 0; accepts--) {
+        [acceptor setEffective:accepts ? @{} : nil];
+        [gApp setAcceptor:acceptor];
+        for (NSArray *one in each) {
+            command(@"app.accept", one[0]);
+            BOOL ends = [one[1] hasPrefix:@"switch"] || [one[1] hasPrefix:@"argument"];
+            NSString *reply = accepts ? @"reply {}" : [NSString stringWithFormat:@"reply {refused: \"%@\"}", one[1]];
+            if (accepts || !ends) EXPECT(one[1], reply);
+            else {
+                EXPECT(one[1], @"finish", reply);
+                turn();
+                EXPECT(@"terminate");
+            }
+        }
+    }
+    command(@"app.accept", @{@"what": @"another"});
+    EXPECT(@"reply {refused: \"Nothing can be used now\"}");
+    // Not as if the app had given no value, by which another switch may be accepted
+    [acceptor setEffective:@{}];
+    command(@"app.accept", @{@"what": @"switch", @"name": @"a", @"uncarried": @{@"value": @"cut"}});
+    EXPECT(@"finish", @"reply {refused: \"This switch isn't available in this converted app because of: value, which is cut\"}");
+    turn();
+    EXPECT(@"terminate");
+    [gApp setAcceptor:nil];
+    command(@"app.accept", @{@"what": @"partition", @"name": @"a"});
+    EXPECT(@"reply {refused: \"Nothing can be used now\"}");
+}
+
 // spec: electron/runtime/js/electron/creation.js uncarried -- left out, it would be as if the app had not given it
 static void value_that_cannot_be_carried(void) {
     NSDictionary *payload = @{@"windowId": @6, @"options": options(), @"creation": creation(@{@"uncarried": @{@"sandbox": @"a Date",
@@ -578,6 +624,9 @@ static void value_that_cannot_be_carried(void) {
     [gApp setAcceptor:lenient];
     command(@"window.create", payload);
     EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 6", @"reply {partition: \"\", windowId: 6}");
+    // Never the default session in place of the one that the app gave
+    command(@"window.create", @{@"windowId": @8, @"options": options(), @"creation": creation(@{@"uncarried": @{@"partition": @"a Date"}})});
+    EXPECT(@"reply {refused: \"This browser-window isn't available in this converted app because of: partition, which is a Date\"}");
 }
 
 // spec: electron/runtime/content/EHAccept.h -- what a creation has for each preload that an app can name
@@ -1015,7 +1064,7 @@ static void ground_beside_a_held_page(void) {
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
-    CASE(window_as_accepted), CASE(window_not_accepted), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
+    CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_as_accepted), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
@@ -1070,6 +1119,7 @@ int main(int argc, char **argv) {
         if (!standInFor([[[NSAlert alloc] init] autorelease], @selector(runModal), @selector(standIn_runModal))
             || !standInFor([NSWorkspace sharedWorkspace], @selector(openURL:), @selector(standIn_openURL:))
             || !standInFor(NSApp, @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:))
+            || !standInFor(NSApp, @selector(terminate:), @selector(standIn_terminate:))
             || !standIn([EHWebKit1Engine class], @selector(engine), @selector(standIn_engine))) {
             fprintf(stderr, "host: a stand-in is not in place\n");
             return 2;

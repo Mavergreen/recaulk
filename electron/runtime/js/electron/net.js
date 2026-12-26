@@ -18,6 +18,7 @@ function createNet(channel, recordEntry, partitionOf) {
       super();
       if (typeof options === 'string') options = { url: options };
       this.options = { ...options };
+      this.partition = partitionOf(this.options);       // here, where the app hears if that session is refused
       this.headers = { ...(options.headers || {}) };
       this.body = [];
       this.redirectMode = options.redirect || 'follow';
@@ -58,7 +59,7 @@ function createNet(channel, recordEntry, partitionOf) {
       if (this.options.useSessionCookies !== false) {
         try {
           const cookies = await channel.call('cookies.get',
-            { url: parsed.origin + parsed.pathname, partition: partitionOf(this.options) || undefined });
+            { url: parsed.origin + parsed.pathname, partition: this.partition || undefined });
           if (Array.isArray(cookies) && cookies.length) {
             const jar = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
             const existing = headers.Cookie || headers.cookie;

@@ -9,6 +9,7 @@ const path = require('path');
 const fs = require('fs');
 const { Channel } = require('./channel');
 const compat = require('./compat');
+const { askUse } = require('./electron/ask-host');
 
 const env = {
   appPath: process.env.EH_APP_PATH,
@@ -86,6 +87,7 @@ const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (ELECTRON_IDS.has(request)) return electron;
   if (request === '@electron/remote' || request === '@electron/remote/main') {
+    askUse(channel, 'use', { name: 'remote_package' });
     compat.record('@electron/remote');
     return { enable: () => {}, initialize: () => {}, require: () => ({}), getGlobal: () => undefined };
   }
