@@ -870,7 +870,7 @@ class Nodes(unittest.TestCase):
                     found["chosen %d" % p.major(p.choose_node(nodes, r, installed))] += 1
                 except s.Refused:
                     found["none chosen"] += 1
-        print("random Nodes: %s; both refuse: %s" % (dict(found), dict(self.m.refusals)), file=sys.stderr)
+        print("random nodes: %s; both refuse: %s" % (dict(found), dict(self.m.refusals)), file=sys.stderr)
         self.assertGreater(min(found.values()), NODES // 12)
         self.assertGreater(min(self.m.refusals.values()), NODES // 12)
         self.assertEqual(self.m.skipped, {})
