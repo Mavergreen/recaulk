@@ -503,16 +503,16 @@ static void changes_in_a_document(void) {
 // Says of each message whether the app already knew of its page: its address as last told, and a commit since the last document
 @interface Knower : Ears {
 @public
-    NSString *told, *document;
+    NSString *told, *document, *before;   // before: the view's documentId when it last told of a load's end
     NSUInteger commits, known, wrong;
     void (^onFail)(id<EHEngineView>);
 }
 @end
 @implementation Knower
-- (void)dealloc { [told release]; [document release]; [onFail release]; [super dealloc]; }
-- (void)check:(EHFrameRef *)from {
+- (void)dealloc { [told release]; [document release]; [before release]; [onFail release]; [super dealloc]; }
+- (void)check:(EHFrameRef *)from its:(NSString *)its {
     BOOL first = ![[from documentId] isEqual:document];
-    if (![[from url] isEqual:told] || (first && commits == known)) {
+    if (![[from url] isEqual:told] || (first && commits == known) || ![[from documentId] isEqual:its]) {
         wrong++;
         printf("  %s message from %s, but the app knows of %s, %lu commits\n", first ? "first" : "later", [[from url] UTF8String], [told UTF8String], (unsigned long)commits);
     }
@@ -522,15 +522,19 @@ static void changes_in_a_document(void) {
     document = [[from documentId] copy];
 }
 - (void)tell:(NSString *)url { [told autorelease]; told = [url copy]; }
-- (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url { [super view:view didCommitURL:url]; [self tell:url]; commits++; }
+- (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url { [super view:view didCommitURL:url]; [self tell:url]; commits++;
+    CHECK([[view documentId] length] && ![[view documentId] isEqual:document], @"%@: the id is new", url);
+}
 - (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url { [super view:view didNavigateInPageToURL:url]; [self tell:url]; }
 - (void)view:(id<EHEngineView>)view didFailLoadOfURL:(NSString *)url error:(NSError *)error {
     [super view:view didFailLoadOfURL:url error:error];
+    [before release];
+    before = [[view documentId] copy];
     if (onFail) onFail(view);
 }
-- (void)view:(id<EHEngineView>)view didReceiveMessage:(EHIPCPayload *)message from:(EHFrameRef *)from { [self check:from]; [super view:view didReceiveMessage:message from:from]; }
+- (void)view:(id<EHEngineView>)view didReceiveMessage:(EHIPCPayload *)message from:(EHFrameRef *)from { [self check:from its:[view documentId]]; [super view:view didReceiveMessage:message from:from]; }
 - (void)view:(id<EHEngineView>)view answerSyncMessage:(EHIPCPayload *)message from:(EHFrameRef *)from reply:(void (^)(EHIPCPayload *))given {
-    [self check:from];
+    [self check:from its:[view documentId]];
     [super view:view answerSyncMessage:message from:from reply:given];
 }
 @end
@@ -564,6 +568,7 @@ static void told_of_a_page_before_it_speaks(void) {
             go(@"a redirect", served(@"page"), ^{ [view loadURL:served(@"redirect")]; });
             go(@"a redirect to another site", other, ^{ [view loadURL:[served(@"redirect?") stringByAppendingString:other]]; });
             go(@"back", served(@"page"), ^{ [view goBack]; });
+            go(@"forward", other, ^{ [view goForward]; });
             go(@"about:blank", @"about:blank", ^{ [view loadURL:@"about:blank"]; });
             go(@"a file", file, ^{ [view loadURL:file]; });
             go(@"content", nil, ^{ begin(view, @"made", @"<body>made</body>"); });
@@ -573,14 +578,32 @@ static void told_of_a_page_before_it_speaks(void) {
             go(@"a new WKWebView", other, ^{ [view reloadInFreshPage]; });
             go(@"a page still loading", served(@"unfinished"), ^{ [view loadURL:served(@"unfinished") number:5]; });
             // The app is told of its end first, and shows a dialog
+            NSString *unfinished = [view documentId];
             __block int dialogs = 0;
             host->onFail = [^(id<EHEngineView> its) { dialogs++; letPass(0.1); } copy];
             go(@"a dialog of the app's just before", page, ^{ value(view, @"location = '/page?1'; ''"); });
             CHECK(dialogs == 1, @"%d", dialogs);
+            CHECK([host->before isEqual:unfinished] && ![[view documentId] isEqual:unfinished], @"the id changes with the commit");
             [host->onFail release];
             host->onFail = nil;
         }
+        // The page moves on again under that dialog: the older page's commit isn't told after the newer's. Only with send: sendSync keeps the page waiting
+        if (how == 0) {
+            go(@"a page still loading, again", served(@"unfinished"), ^{ [view loadURL:served(@"unfinished") number:6]; });
+            host->onFail = [^(id<EHEngineView> its) {
+                NSUInteger now = host->commits;
+                value(its, @"location = '/page?last'; ''");
+                CHECK(waitFor(^BOOL { return host->commits > now; }), @"%@", host->events);
+            } copy];
+            NSUInteger spoke = [[host on:@"first"] count];
+            value(view, @"location = '/page?between'; ''");   // what it says comes late, from a page that has gone
+            CHECK(waitFor(^BOOL { return [[host on:@"first"] count] >= spoke + 2; }), @"%d: %@", how, host->events);
+            letPass(0.1);
+            CHECK([host->told isEqual:served(@"page?last")] && [[lastFrame(host) url] isEqual:host->told] && [[lastFrame(host) documentId] isEqual:[view documentId]],
+                  @"%d, two pages under one dialog: %@", how, host->told);
+        }
         [view close];
+        CHECK(![view documentId], @"closed");
     }
 }
 

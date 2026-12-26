@@ -240,6 +240,7 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     NSString *_allowed;             // the address that the page itself was last allowed to go to; nil: a frame of it was
     NSUInteger _news;               // how many times something that the app must hear before any message is still to be told
     NSMutableArray *_early;         // EHWKAnswers: the messages that came meanwhile, in order
+    NSString *_documentId;          // of the page that the app was last told of
     BOOL _stayed;                   // since the last start of a load, one was prevented by the page's beforeunload
     double _zoomFactor;
 }
@@ -275,13 +276,14 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     [self close];
     [_link setView:nil];
     [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release];
-    [_dropped release]; [_retired release]; [_untold release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_early release];
+    [_dropped release]; [_retired release]; [_untold release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_early release]; [_documentId release];
     [_shownURL release]; [_entryURL release]; [_stoppedURL release]; [_html release]; [_base release];
     [_preloadScripts release]; [_userAgent release]; [_schemes release];
     [super dealloc];
 }
 
 - (NSView *)view { return _container; }
+- (NSString *)documentId { return _closed ? nil : [[_documentId retain] autorelease]; }
 
 #pragma mark - The page
 
@@ -885,6 +887,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     [self setShownURL:url];
     [self setEntryURL:[self currentEntryURL]];
     [_bridge didCommitURL:[NSURL URLWithString:url]];
+    NSString *document = [_bridge documentId];
     for (EHWKLoad *each in [[_loads copy] autorelease]) if (each != load && each != next) {
         if (each->answer) settle(each, NO);
         [self drop:each];   // WebKit leaves out the end of a load that was shown before this one
@@ -892,7 +895,12 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     if (next && next != load && next->stage != EHWKWaits) [self doubt:next];
     _news++;   // the app may show a dialog when it hears of an end, and the new page goes on under it
     [self tellEnds];   // of what was shown before this
-    [self tellOfLoad:0 event:^(id<EHEngineViewDelegate> delegate) { [delegate view:self didCommitURL:url]; }];
+    // Unless the page has moved on again under that dialog, and the app knows
+    if ([document isEqual:[_bridge documentId]]) [self tellOfLoad:0 event:^(id<EHEngineViewDelegate> delegate) {
+        [_documentId release];
+        _documentId = [document copy];
+        [delegate view:self didCommitURL:url];
+    }];
     [self newsTold];
 }
 

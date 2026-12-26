@@ -441,6 +441,7 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
 // The URL the main frame is showing, which is authoritative however the page
 // was reached — a load, a redirect, or a step through the back/forward list.
 - (NSString *)currentURL { return [_webView mainFrameURL] ?: @""; }
+- (NSString *)documentId { return nil; }
 
 - (void)setUserAgent:(NSString *)userAgent {
     if (userAgent != _userAgent) { [_userAgent release]; _userAgent = [userAgent copy]; }

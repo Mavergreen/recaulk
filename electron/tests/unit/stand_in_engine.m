@@ -231,6 +231,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 - (BOOL)canGoForward { return _at + 1 < (NSInteger)[_entries count]; }
 - (NSString *)historyURL { return [_entries count] ? _entries[_at] : @""; }
 - (NSString *)currentURL { return [self historyURL]; }
+- (NSString *)documentId { return nil; }
 - (void)evaluate:(NSString *)script inFrame:(EHFrameRef *)frame world:(EHWorld)world
       completion:(void (^)(EHIPCPayload *result, NSError *error))completion {
     SAY(@"evaluate: %@ world: %ld%@", script, (long)world, frame ? [@" in " stringByAppendingString:[frame documentId]] : @"");
