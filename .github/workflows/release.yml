@@ -453,6 +453,10 @@ jobs:
             sh build/launch-updater.sh || late="$late launch-updater.sh"
             if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-lanes.sh electron-probe-inputs; fi
             [ "$early" = 0 ] || { echo "FAIL: the tests that ran before the pkg was installed exited $early; see above"; exit 1; }
+      # spec: electron/tests/probes/runner-fresh-user.sh -- the guest is still up; only a boot logs a user in, so this restarts it
+      - name: Run the probes that need a fresh user, logged in by a restart of the guest
+        if: ${{ !cancelled() && inputs.electron_probes && steps.probes.outputs.fresh == 'true' }}
+        run: sh electron-probes/probes/runner-fresh-user.sh electron-probes/probes electron-probe-inputs
 
   # spec: tests/guest/run-macos-tier.sh -- the macOS-only tests that need only family packages run on a pristine 10.9.5
   #       guest, at full depth and honestly, against the toolchain Recaulk pins (build/guest-toolchain.sh), which the

@@ -257,7 +257,7 @@ job build | grep -qxF '          (cd "$RUNNER_TEMP/electron-probes" && tar -czf 
 job build | grep -qxF '          sh tests/electron/probes-build.sh' && job build | grep -qxF '          sh tests/electron/probes-verify.sh' \
   && [ "$(job build | steps 'tests/electron/probes-' | grep -c .)" -eq 1 ] && ! job build | steps 'tests/electron/probes-' | grep -qx gated \
   || { echo "the build job must run tests/electron/probes-build.sh and probes-verify.sh on every run"; exit 1; }
-[ "$(printf '%s\n' "$om" | steps 'electron-probe|MavericksShipyard|shipyard/|apt-get' | grep -vxF '      - name: Install this run'"'"'s pkg on Mac OS X 10.9, run the runtime tests against it and launch the updater' | tr '\n' ' ')" = 'gated gated gated gated gated ' ] \
+[ "$(printf '%s\n' "$om" | steps 'electron-probe|MavericksShipyard|shipyard/|apt-get' | grep -vxF '      - name: Install this run'"'"'s pkg on Mac OS X 10.9, run the runtime tests against it and launch the updater' | grep -vxF '      - name: Run the probes that need a fresh user, logged in by a restart of the guest' | tr '\n' ' ')" = 'gated gated gated gated gated ' ] \
   || { echo "on-mavericks: the shipyard install and the probes' download, unpack, selection and fetch run only when asked"; exit 1; }
 printf '%s\n' "$om" | grep -qxF '          name: electron-probes' \
   && printf '%s\n' "$om" | grep -qxF '        run: mkdir electron-probes && tar -xzf "$RUNNER_TEMP/electron-probes.tgz" -C electron-probes' \
@@ -282,11 +282,19 @@ printf '%s\n' "$om" | grep -qxF '          RECAULK_ELECTRON_PROBES: ${{ inputs.e
         run: python3 electron-probes/probes/selection.py output >> "$GITHUB_OUTPUT"' ] \
   && [ "$(printf '%s\n' "$om" | grep -e '^      - name: Unpack the probes' -e '^      - name: Read what the probes run' | tail -1)" = '      - name: Read what the probes run' ] \
   && [ "$(printf '%s\n' "$om" | grep -n -e 'id: probes$' -e 'uses: Mavergreen/mavericks-vm@' | sed 's/^[0-9]*: *//' | tr '\n' ' ')" = 'id: probes uses: Mavergreen/mavericks-vm@v1 ' ] \
-  && [ "$(printf '%s\n' "$om" | grep -c 'steps\.probes')" -eq 2 ] \
+  && [ "$(printf '%s\n' "$om" | grep -c 'steps\.probes')" -eq 3 ] \
   && printf '%s\n' "$om" | grep -qxF "          prepare: \${{ steps.probes.outputs.node == 'true' && 'sh electron-probes/probes/guest-prepare.sh' || '' }}" \
   && printf '%s\n' "$om" | grep -qxF "          watch-processes: \${{ steps.probes.outputs.node != 'true' }}" \
   && printf '%s\n' "$om" | grep -qxF '          cache-after-prepare: false' \
   || { echo "on-mavericks must read the probes' selection before the guest, and give node its prepare, unwatched and uncached"; exit 1; }
+# spec: electron/tests/probes/selection.py FRESH -- what needs the fresh user runs once, in a step after the guest's: exactly when the selection
+#       says fresh=true, for which guest-lanes.sh runs nothing before it, and whether or not the runtime tests passed
+[ "$(printf '%s\n' "$om" | grep -A2 '^      - name: Run the probes that need a fresh user')" = \
+  '      - name: Run the probes that need a fresh user, logged in by a restart of the guest
+        if: ${{ !cancelled() && inputs.electron_probes && steps.probes.outputs.fresh == '"'true'"' }}
+        run: sh electron-probes/probes/runner-fresh-user.sh electron-probes/probes electron-probe-inputs' ] \
+  && [ "$(printf '%s\n' "$om" | grep -e '^      - name: ' -e '^      - uses: ' | tail -1)" = '      - name: Run the probes that need a fresh user, logged in by a restart of the guest' ] \
+  || { echo "on-mavericks must end with the step that runs what needs the fresh user"; exit 1; }
 # spec: electron/tests/probes/guest-run.sh -- nothing else changes on a probes dispatch: every line of release.yml that
 #       reads the input, or a variable it becomes, is one of these, so a use not reviewed here fails
 uses="$(grep -E 'electron_probes|ELECTRON_PROBES' "$w" | sed 's/^ *//' | LC_ALL=C sort | uniq -c | sed 's/^ *//')"
@@ -297,6 +305,7 @@ uses="$(grep -E 'electron_probes|ELECTRON_PROBES' "$w" | sed 's/^ *//' | LC_ALL=
 1 envs: RECAULK_VERSION RECAULK_KEXT_LOAD RECAULK_ELECTRON_PROBES
 1 if [ "$pub" = yes ] && [ "${ELECTRON_PROBES:-}" = true ]; then
 1 if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-lanes.sh electron-probe-inputs; fi
+1 if: ${{ !cancelled() && inputs.electron_probes && steps.probes.outputs.fresh == '"'true'"' }}
 7 if: inputs.electron_probes
 1 if: needs.version-check.outputs.publish != '"'"'yes'"'"' && !inputs.electron_probes
 1 timeout-minutes: ${{ inputs.electron_probes && 120 || 60 }}' ] \

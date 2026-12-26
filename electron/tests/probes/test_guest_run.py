@@ -71,6 +71,27 @@ raise SystemExit(int(os.environ.get("DIALOGS_STATUS", "0")))
 """
 
 
+# the check itself is test_fresh_user.py's
+FRESH_USER = """import os, sys
+if sys.argv[1:] == ["name"]:
+    print("freshprobe")
+    raise SystemExit(0)
+with open(os.environ["LOG"], "a") as log:
+    log.write("fresh_user %s in %s, home %s\\n" % (sys.argv[1:], os.getcwd(), os.environ["HOME"]))
+print('ELECTRON-PROBE {"mode": "fresh-user"}')
+print("fresh-user: INCOMPLETE the console is vagrant's" if os.environ.get("NOT_FRESH") else "fresh-user: PASS freshprobe")
+raise SystemExit(1 if os.environ.get("NOT_FRESH") else 0)
+"""
+
+FACTS = """import os, sys
+with open(os.environ["LOG"], "a") as log:
+    log.write("run_facts %s %s home=%s from=%s readable=%s\\n" % (
+        os.environ["RECAULK_ELECTRON_PROBES"], os.environ["GUEST_MARKER"], os.environ["HOME"], os.path.abspath(sys.argv[0]),
+        bool(os.stat(os.path.dirname(os.path.dirname(sys.argv[0]))).st_mode & 0o005)))
+raise SystemExit(int(os.environ.get("FACTS_STATUS", "0")))
+"""
+
+
 class GuestRunTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="test-guest-run.")
@@ -88,6 +109,10 @@ class GuestRunTest(unittest.TestCase):
         self.write(os.path.join(self.probes, "guest_dialogs.py"), DIALOGS)
         os.mkdir(os.path.join(self.probes, "panes"))
         self.write(os.path.join(self.probes, "panes", "run_panes.py"), PANES)
+        self.write(os.path.join(self.probes, "fresh_user.py"), FRESH_USER)
+        os.mkdir(os.path.join(self.probes, "stage2"))
+        self.write(os.path.join(self.probes, "stage2", "run_facts.py"), FACTS)
+        os.mkdir(os.path.join(self.dir, "shared"))
         bin = os.path.join(self.dir, "bin")
         os.mkdir(bin)
         for name, body in STUBS.items():
@@ -101,7 +126,7 @@ class GuestRunTest(unittest.TestCase):
                         PATH=bin + os.pathsep + os.environ["PATH"], TMPDIR=os.path.join(self.dir, "tmp"),
                         GUEST_AQUA=os.path.join(bin, "guest-macosx-aqua"), GUEST_MARKER=self.marker,
                         MIP_DIR=os.path.join(self.dir, "mip"), PYTHON=sys.executable,
-                        RECAULK_ELECTRON_PROBES="true")
+                        RECAULK_ELECTRON_PROBES="true", FRESH_SHARED=os.path.join(self.dir, "shared"))
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -395,6 +420,46 @@ class GuestRunTest(unittest.TestCase):
         self.assertIn("electron guest-run: run_panes.py exited 3", out.splitlines())
         self.index(log, "pfctl -f /etc/pf.conf")
         self.assertEqual(len(lanes), 1)
+
+    def test_the_facts_run_as_the_fresh_user_from_a_copy_it_can_read(self):
+        code, out, log, lanes = self.run_to_status("inputs", "stage2-facts")
+        self.assertEqual((code, len(lanes)), (0, 1), out)
+        user, facts = self.index(log, "fresh_user ['look'] in /, home /Users/freshprobe"), self.index(log, "run_facts true " + self.marker)
+        # nothing is changed for a user that is not the fresh one
+        self.assertLess(user, self.index(log, "hdiutil "))
+        self.assertLess(user, self.index(log, "pfctl "))
+        self.assertIn("home=/Users/freshprobe from=%s" % os.path.realpath(os.path.join(self.dir, "shared")), log[facts])
+        self.assertTrue(log[facts].endswith("readable=True"), log[facts])
+        self.assertLess(self.index(log, "guest-baseline prepare "), self.index(log, "pfctl -E"))
+        self.assertLess(self.index(log, "pfctl -E"), facts)
+        self.assertLess(facts, self.index(log, "pfctl -f /etc/pf.conf"))
+        # it is as disposable as a keychain of the run's own would be
+        self.assertFalse([l for l in log if l.startswith("security ")], log)
+        self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline run", "run_panes"))], log)
+        lines = out.splitlines()
+        self.assertIn("fresh-user: PASS freshprobe", lines)
+        self.assertEqual(self.after(out, "stage2-facts"), [{"mode": "lane-stage2-facts", "pf_after_stage2-facts": lanes[0]["pf_before"]}])
+        for name in ("shared", "tmp"):
+            self.assertEqual(os.listdir(os.path.join(self.dir, name)), [])
+
+    def test_another_user_than_the_fresh_one_stops_the_run(self):
+        code, out, log, lanes = self.run_to_status("inputs", "stage2-facts", NOT_FRESH="1")
+        self.assertEqual((code, lanes), (3, []), out)
+        self.assertIn("electron guest-run: stopped before the lanes: fresh-user: INCOMPLETE the console is vagrant's", out.splitlines())
+        self.assertFalse([l for l in log if l.startswith(("run_facts", "hdiutil", "installer", "pfctl", "defaults"))], log)
+        self.assertEqual(os.listdir(os.path.join(self.dir, "shared")), [])
+
+    def test_facts_that_died_fail_the_job_and_a_dialog_does_not_stop_them(self):
+        code, out, log, _ = self.run_to_status("inputs", "stage2-facts", FACTS_STATUS="124", DIALOGS_STATUS="3")
+        self.assertEqual(code, 1)
+        self.assertIn("electron guest-run: run_facts.py exited 124", out.splitlines())
+        self.assertEqual(len(self.after(out, "stage2-facts")), 1)
+        self.index(log, "pfctl -X 4242")
+
+    def test_no_other_selection_asks_for_the_fresh_user(self):
+        out, log, _ = self.run_guest("inputs", "session")
+        self.assertNotIn("fresh-user", out)
+        self.assertFalse([l for l in log if l.startswith("fresh_user")], log)
 
     def select(self, text):
         self.write(os.path.join(self.probes, "suites"), text)

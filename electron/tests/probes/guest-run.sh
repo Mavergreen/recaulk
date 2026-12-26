@@ -8,9 +8,12 @@
 #          selection.py makes of the NAMEs, or without one of the file suites, and puts the keychain and the packet filter
 #          back. A selection that cannot run is an error, exit 2, before anything changes. In order: guest_dialogs.py; wkprobe's modes; an
 #          ELECTRON-PROBE lane line; a stage-1 lane (baseline/guest-stage1.sh); the upstream suites
-#          (baseline/guest-baseline.sh); the panes (panes/run_panes.py); node (node/guest-node.sh). Exits 1 when a part of a
-#          stage-1 lane or of node failed, or run_panes.py died, after everything has run, 3 when panes is selected and a dialog that it cannot clear is on screen before any lane, and else 0: the verdicts are the verifiers', which
-#          guest-lanes.sh runs on this log. GUEST_AQUA, GUEST_MARKER, MIP_DIR, PYTHON and NODE_PREPARE_LOG replace the
+#          (baseline/guest-baseline.sh); the panes (panes/run_panes.py); node (node/guest-node.sh);
+#          stage 2's facts (stage2/run_facts.py). A selection that needs the fresh user runs as that user, from a copy it can read,
+#          and only after fresh_user.py has passed it. Exits 1 when a part of a
+#          stage-1 lane or of node failed, or run_panes.py or run_facts.py died, after everything has run, 3 when panes is selected and a dialog that it cannot clear is on screen before
+#          any lane, or when the user is not the fresh one, and else 0: the verdicts are the verifiers', which
+#          guest-lanes.sh runs on this log. GUEST_AQUA, GUEST_MARKER, MIP_DIR, PYTHON, FRESH_SHARED and NODE_PREPARE_LOG replace the
 #          guest's paths (test_guest_run.py). Without RECAULK_ELECTRON_PROBES=true in the environment, which release.yml sets
 #          for a probes dispatch, it changes nothing.
 set -u
@@ -40,6 +43,7 @@ old_keychain=
 filtered=
 pf_was=
 pf_token=
+shared=
 restore() {
   if [ -n "$keychain" ]; then
     [ -z "$old_keychain" ] || "$AQUA" security default-keychain -s "$old_keychain" || say "could not restore the default keychain $old_keychain"
@@ -52,11 +56,30 @@ restore() {
     [ "$pf_was" != Disabled ] || sudo -n pfctl -d 2>/dev/null || :
   fi
   [ -z "$mounted" ] || hdiutil detach -quiet "$mounted" || say "could not detach $mounted"
+  [ -z "$shared" ] || rm -rf "${shared:?}"
   rm -rf "${D:?}"
   exit "$failed"
 }
 trap restore EXIT
 trap 'exit 0' HUP INT TERM
+
+# spec: electron/tests/probes/fresh_user.py -- before anything is changed, and never as another user
+if [ -n "$fresh" ]; then
+  user="$("$PYTHON" "$HERE/fresh_user.py" name)"
+  # platform: guest-macosx-aqua's sudo -E keeps the caller's HOME, which this user cannot write
+  printf '#!/bin/sh\nexec "%s" env HOME=/Users/%s USER=%s LOGNAME=%s "$@"\n' "$AQUA" "$user" "$user" "$user" > "$D/aqua"
+  chmod 755 "$D/aqua"
+  AQUA="$D/aqua"
+  # spec: electron/tests/probes/test_guest_run.py -- the workspace need not be readable by another user than the guest's own
+  shared="$(mktemp -d "${FRESH_SHARED:-/Users/Shared}/electron-probes.XXXXXX")" && cp -R "$HERE/." "$shared" && chmod -R a+rX "$shared" ||
+    { say "stopped before the lanes: fresh-user: no copy of the probes that it can read"; failed=3; exit; }
+  HERE="$(cd "$shared" && pwd -P)"
+  cd /
+  "$AQUA" env RECAULK_ELECTRON_PROBES=true "$PYTHON" "$HERE/baseline/bound.py" 60 "$PYTHON" "$HERE/fresh_user.py" look > "$D/fresh" 2>&1 || failed=3
+  cat "$D/fresh"
+  # spec: electron/tests/probes/judge.py -- it takes the reason from this line
+  [ "$failed" = 0 ] || { say "stopped before the lanes: $(sed -n '$p' "$D/fresh")"; exit; }
+fi
 
 # spec: electron/tests/probes/verify.py judge_stage1 -- said first, so that a log cut short after this is not taken for stage 0's
 [ -z "$stage1" ] || echo "ELECTRON-PROBE {\"lane\": \"$stage1\", \"mode\": \"stage1\", \"part\": \"lane\"}"
@@ -90,16 +113,21 @@ fi
 
 # spec: electron/tests/baseline/guest-baseline.sh -- what the suites need is installed before the network is filtered
 # spec: electron/tests/panes/run_panes.py -- P0's TLS server is the Node that prepare installs, and node compares with it
-[ -z "$baseline$panes$node" ] || suites prepare "$INPUTS" "$D/baseline-prepared"
+# spec: electron/tests/stage2/run_facts.py -- and P6's https page
+[ -z "$baseline$panes$node$stage2" ] || suites prepare "$INPUTS" "$D/baseline-prepared"
 
 # spec: .superpowers/specs/2026-12-24-electron-runtime-design.md "Stages" -- a default keychain of the run's own,
 #       in the Aqua session, whose securityd is the one the probes reach
-old_keychain="$("$AQUA" security default-keychain | sed -n 's/^ *"\(.*\)" *$/\1/p')"
+[ -n "$fresh" ] || old_keychain="$("$AQUA" security default-keychain | sed -n 's/^ *"\(.*\)" *$/\1/p')"
 kc="$D/electron-probes.keychain"
 pw="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 # spec: electron/tests/probes/test_guest_run.py -- with no default to put back, the default would be left naming a
 #       deleted keychain, so the run makes none and the lane says so
-if [ -z "$old_keychain" ]; then
+if [ -n "$fresh" ]; then
+  # spec: electron/tests/probes/guest-fresh-user.sh -- it was made with the user, for this run, and goes with the guest
+  say "the fresh user's own login keychain stays the default"
+  kc=
+elif [ -z "$old_keychain" ]; then
   say "security named no default keychain to restore, so the probes get no keychain of their own"
   kc=
 elif "$AQUA" security create-keychain -p "$pw" "$kc"; then
@@ -241,4 +269,13 @@ if [ -n "$node" ]; then
   cat "$kept" 2>/dev/null || { say "no $kept: nothing ran before the login"; failed=1; }
   "$AQUA" "$PYTHON" "$HERE/baseline/bound.py" 3600 sh "$HERE/node/guest-node.sh" session || { say "guest-node.sh session exited $?"; failed=1; }
   filter_after node
+fi
+
+# spec: electron/tests/stage2/run_facts.py LANE -- it keeps to its own budget, and is ended if it does not
+if [ -n "$stage2" ]; then
+  "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" "$PYTHON" "$HERE/baseline/bound.py" "$stage2" "$PYTHON" "$HERE/stage2/run_facts.py" ||
+    { say "run_facts.py exited $?"; failed=1; }
+  filter_after stage2-facts
+  say "the windows after the facts:"
+  dialogs --list
 fi
