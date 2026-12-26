@@ -43,7 +43,8 @@ static int answer(const EHJSON *r) {
     EHRun run = runOf(r);
     EHEvent event = {text(e, "kind"), text(e, "creation"), text(e, "class"), text(e, "reason"), text(e, "attribute"), text(e, "record"),
                      text(e, "requirement"), text(e, "entry"), text(e, "status"), text(e, "failure"), text(e, "origin"), text(e, "message"),
-                     EHJSONInteger(EHJSONMember(e, "count")), EHJSONMember(e, "preferences")};
+                     EHJSONInteger(EHJSONMember(e, "count")), EHJSONMember(e, "preferences"),
+                     EHJSONIs(EHJSONMember(e, "refused"), 1)};
     return EHObserveEvent(&run, &event);
 }
 

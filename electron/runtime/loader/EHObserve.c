@@ -37,9 +37,10 @@
 #define Failure "failure"
 #define Ignored "ignored"
 #define Attribute "attribute"
+#define LaunchSwitches "launch-switches"
 #define LinesDropped "lines-dropped"
 #define Unrecorded "unrecorded"
-typedef enum { Word, Number, Names } FieldIs;
+typedef enum { Word, Number, Names, Truth } FieldIs;
 static const struct { const char *name; size_t at; FieldIs is; } EventFields[] = {
     {"creation", offsetof(EHEvent, creation), Word}, {"class", offsetof(EHEvent, class), Word},
     {"reason", offsetof(EHEvent, reason), Word}, {Attribute, offsetof(EHEvent, attribute), Word},
@@ -47,7 +48,7 @@ static const struct { const char *name; size_t at; FieldIs is; } EventFields[] =
     {Entry, offsetof(EHEvent, entry), Word}, {"status", offsetof(EHEvent, status), Word},
     {Failure, offsetof(EHEvent, failure), Word}, {"origin", offsetof(EHEvent, origin), Word},
     {"message", offsetof(EHEvent, message), Word}, {Count, offsetof(EHEvent, count), Number},
-    {"preferences", offsetof(EHEvent, preferences), Names}};
+    {"preferences", offsetof(EHEvent, preferences), Names}, {"refused", offsetof(EHEvent, refused), Truth}};
 
 static const char SchemaFile[] = "observation-schema.json", File[] = "observations.jsonl";
 enum { MaxFile = 1 << 20, OldFiles = 2, LockTries = 1000, LockMicroseconds = 1000, MaxLine = 4096 };
@@ -181,7 +182,7 @@ int EHObserve(const char *bundleId, const EHJSON *line) {
     const EHJSON *event = EHJSONMember(line, Event);
     const char *kind = EHJSONString(EHJSONMember(event, Kind)), *entry = EHJSONString(EHJSONMember(event, Entry));
     char mark[200];
-    // spec: observation-schema.json, rule bounded
+    // spec: observation-schema.json, rule bounded. `ignored` is only proposed, and until the schema has it no such line fits
     const char *failure = EHJSONString(EHJSONMember(event, Failure));
     int single = kind && entry && (!strcmp(kind, EntryUsed) || (!strcmp(kind, Failure) && failure && !strcmp(failure, Ignored)));
     int n = single ? snprintf(mark, sizeof mark, "\n%s %s\n", kind, entry) : 0, ok;
@@ -230,7 +231,14 @@ static int preferences(EHText *t, const char *name, const EHJSON *names) {
     return count;
 }
 
+static int hasEvent(const char *kind) {
+    const EHJSON *types = EHJSONMember(EHProvisional(SchemaFile), "types");
+    return EHJSONMember(EHJSONMember(EHJSONMember(types, Event), "of"), kind) != NULL;
+}
+
 int EHObserveEvent(const EHRun *run, const EHEvent *event) {
+    int launchSwitches = event->kind && !strcmp(event->kind, LaunchSwitches);
+    if (launchSwitches && !hasEvent(LaunchSwitches)) return 0;
     char now[32];
     time_t at = time(NULL);
     struct tm utc;
@@ -268,6 +276,10 @@ int EHObserveEvent(const EHRun *run, const EHEvent *event) {
             if (refused || event->preferences) names = preferences(&t, name, event->preferences);
         } else if (EventFields[i].is == Number) {
             if (event->count) number(&t, name, event->count);
+        } else if (EventFields[i].is == Truth) {
+            if (!launchSwitches) continue;
+            member(&t, name);
+            EHTextAdd(&t, event->refused ? "true" : "false");
         } else if (!strcmp(name, Attribute)) {
             if (text || refused) word(&t, name, EHIsKnown("attribute", text) ? text : NULL);
         } else if (text) word(&t, name, text);

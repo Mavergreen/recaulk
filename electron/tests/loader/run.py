@@ -58,7 +58,10 @@ class Base(unittest.TestCase):
 class Observations(Base):
     def setUp(self):
         Base.setUp(self)
-        self.p = subprocess.Popen([os.path.join(PROGRAMS, "observe_cli")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.open("observe_provisional")
+
+    def open(self, program):
+        self.p = subprocess.Popen([os.path.join(PROGRAMS, program)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   env={"HOME": self.home})
         self.addCleanup(self.end)
 
@@ -151,7 +154,8 @@ class Observations(Base):
                  {"kind": "configuration-refused", "creation": "browser-window", "reason": "session", "attribute": None, "preferences": []}),
                 ({"kind": "record-refused", "record": "switches"}, None), ({"kind": "requirement-refused", "requirement": "webkit"}, None),
                 ({"kind": "entry-used", "entry": entry, "status": "unverified"}, None),
-                ({"kind": "failure", "entry": entry, "failure": "error"}, None), ({"kind": "switches-ignored", "count": 4}, None), ({"kind": "outside-preload"}, None),
+                ({"kind": "failure", "entry": entry, "failure": "error"}, None), ({"kind": "launch-switches", "count": 4, "refused": True}, None),
+                ({"kind": "launch-switches", "count": 1, "refused": False}, None), ({"kind": "outside-preload"}, None),
                 ({"kind": "sync-unanswered", "count": 3, "origin": "remote"}, None),
                 ({"kind": "late-message-refused", "count": 2, "origin": "app", "message": "send"}, None),
                 ({"kind": "unrecorded", "preferences": ["plugins"]}, None)):
@@ -201,6 +205,18 @@ class Observations(Base):
             self.assertEqual(self.events()[-1], {"kind": "configuration-refused", "creation": "webview", "reason": "attribute",
                                                  "attribute": want, "preferences": []})
 
+    @unittest.skipIf("launch-switches" in p.OBSERVATION["types"]["event"]["of"], "the schema has it now")
+    def test_what_is_only_proposed_is_neither_written_nor_lost(self):
+        self.end()
+        self.open("observe_agreed")
+        for refused in (False, True):
+            self.assertEqual(self.event("launch-switches", count=2, refused=refused), 0)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "Library")))
+        for _ in range(3):
+            self.assertEqual(self.event("entry-used", entry="api:crashReporter.addExtraParameter@main", status="unavailable"), 0)
+        with open(self.file, "rb") as f:
+            self.assertEqual([p.read_line(x)["event"]["kind"] for x in f], ["entry-used"])
+
     def test_a_call_that_only_warned_is_noted_once(self):
         # spec: the maintainer, 2026-12-25 -- a call that returns nothing and can't work goes on, with a warning and one line
         one, other = ("api:crashReporter.addExtraParameter@" + x for x in ("preload", "main"))
@@ -223,7 +239,7 @@ class Observations(Base):
         self.ok()
         d = os.open(self.logs, os.O_RDONLY)
         fcntl.flock(d, fcntl.LOCK_EX)       # so that some lines are lost, however fast the machine is
-        ps = [subprocess.Popen([os.path.join(PROGRAMS, "observe_cli"), ID, str(n)], stdout=subprocess.PIPE, env={"HOME": self.home})
+        ps = [subprocess.Popen([os.path.join(PROGRAMS, "observe_provisional"), ID, str(n)], stdout=subprocess.PIPE, env={"HOME": self.home})
               for _ in range(8)]
         time.sleep(3)
         os.close(d)
@@ -355,7 +371,7 @@ class Loader(Base):
         os.makedirs(self.macos)
         shutil.copy(os.path.join(PROGRAMS, "start"), self.z)
         self.write_info(CFBundleIdentifier=ID)
-        self.receipt = {"configurations": {"app": {n: record(v) for n, v in t.no_app(t.PASEO).items()}, "creations": []},
+        self.receipt = {"configurations": {"app": {n: record(v) for n, v in copy.deepcopy(t.no_app(t.PASEO)).items()}, "creations": []},
                         "content": 0, "input": {"electron": t.PASEO}, "interface": 1}
         self.write_receipt()
         self.webkit = os.path.join(self.home, "WebKit.plist")
@@ -460,16 +476,16 @@ class Loader(Base):
 
     def test_switches_that_ask_for_protection(self):
         names = """auth-server-allowlist auth-server-whitelist cipher-suite-blacklist disable-3d-apis disable-blink-features
-            disable-databases disable-features disable-file-system disable-geolocation disable-http2 disable-javascript-harmony-shipping
+            disable-databases disable-file-system disable-geolocation disable-http2 disable-javascript-harmony-shipping
             disable-local-storage disable-media-session-api disable-notifications disable-origin-trial-controlled-blink-features
             disable-permissions-api disable-presentation-api disable-quic disable-reading-from-canvas disable-remote-fonts
             disable-remote-playback-api disable-scroll-to-text-fragment disable-shared-workers disable-speech-api
-            disable-speech-synthesis-api disable-webgl disable-webgl2 enable-features enable-potentially-annoying-security-features
-            enable-sandbox enable-strict-mixed-content-checking enable-strict-powerful-feature-restrictions enable-webrtc-srtp-aes-gcm
+            disable-speech-synthesis-api disable-webgl disable-webgl2 enable-potentially-annoying-security-features
+            enable-sandbox enable-strict-mixed-content-checking enable-strict-powerful-feature-restrictions
             enable-webrtc-srtp-encrypted-headers enforce-webrtc-ip-permission-check force-webrtc-ip-handling-policy
             gpu-sandbox-failures-fatal host-resolver-rules host-rules ip-address-space-overrides isolate-origins isolation-by-default
             no-pings no-proxy-server proxy-auto-detect proxy-bypass-list proxy-pac-url proxy-server site-per-process ssl-version-min
-            testing-fixed-http-port testing-fixed-https-port webrtc-ip-handling-policy""".split()
+            testing-fixed-http-port testing-fixed-https-port user-data-dir webrtc-ip-handling-policy""".split()
         for given, name in [("--%s=x" % n, n) for n in names] + [("-proxy-server=x", "proxy-server"), ("--site-per-process", "site-per-process"),
                                                                  ("--js-flags=--a -jitless --b", "js-flags=--jitless")] + [
                 ("--js-flags=" + given, "js-flags=--" + name) for given, name in (
@@ -478,23 +494,29 @@ class Loader(Base):
                     ("--regexp-interpret-all", "regexp-interpret-all"), ("--untrusted-code-mitigations", "untrusted-code-mitigations"),
                     ("--write-protect-code-memory", "write-protect-code-memory"),
                     ("--wasm-write-protect-code-memory", "wasm-write-protect-code-memory"), ("--no-expose-wasm", "no-expose-wasm"),
-                    ("--noexpose_wasm", "no-expose-wasm"), ("--a,--no_opt", "no-opt"), ("--noturbofan", "no-turbofan"),
-                    ("--no-sparkplug", "no-sparkplug"), ("--no-maglev", "no-maglev"), ("'--jitless'", "jitless"))]:
+                    ("--noexpose_wasm", "no-expose-wasm"), ("--a,--no_expose-wasm", "no-expose-wasm"), ("'--jitless'", "jitless"))]:
             with self.subTest(given):
                 self.assertNotIn("=x", self.refuses("the command line: --" + name, "file", given))
+                self.assertEqual(self.events()[-1], {"kind": "launch-switches", "count": 1, "refused": True})
+        n = len(self.events())
+        self.refuses("the command line: --proxy-server has", "-psn_0_1", "--x", "--proxy-server=x", "--js-flags=--jitless --lite-mode",
+                     "--no-pings", "--user-data-dir=y", "--", "--host-rules=x")
+        self.assertEqual(self.events()[n:], [{"kind": "launch-switches", "count": 4, "refused": True}])
         for given, others in ((["--", "--proxy-server=x", "--x"], 0), (["proxy-server=x"], 0), (["-"], 0), ([""], 0), (["-psn_0_1"], 0),
                               (["--proxy-server-x"], 1), (["--proxy"], 1), (["--js-flags=--a"], 1), (["--js-flags=--jitless-x"], 1),
                               (["--js-flags=--expose-wasm --opt --no --nojitless"], 1), (["--js-flags"], 1), (["---proxy-server=x"], 1),
-                              (["--no-sandbox", "file", "-x", "--secret=y"], 3)):
+                              (["--no-sandbox", "file", "-x", "--secret=y"], 3),
+                              (["--disable-features=x", "--enable-features=x", "--incognito", "--guest", "--enable-webrtc-srtp-aes-gcm"], 5),
+                              (["--js-flags=--no-opt --noturbofan --no-sparkplug --no-maglev"], 1)):
             with self.subTest(given):
                 before = self.events()
                 self.starts(*given)
-                self.assertEqual(self.events()[len(before):], [{"kind": "switches-ignored", "count": others}] if others else [])
+                self.assertEqual(self.events()[len(before):], [{"kind": "launch-switches", "count": others, "refused": False}] if others else [])
         with open(self.file) as f:
             self.assertNotIn("secret", f.read())
         self.write_webkit("9537.1")
         self.refuses("WebKit: ", "--x")
-        self.assertEqual([e["kind"] for e in self.events()[-2:]], ["switches-ignored", "requirement-refused"])
+        self.assertEqual([e["kind"] for e in self.events()[-2:]], ["launch-switches", "requirement-refused"])
 
     def test_the_bundle_identifier(self):
         cases = [("CFBundleIdentifier: the app has none", {}), ("CFBundleIdentifier: the app has none", {"CFBundleIdentifier": ""})]
@@ -548,9 +570,10 @@ class Loader(Base):
     def test_the_order(self):
         self.write_webkit("9537.1")
         self.refuses("the command line", "--proxy-server=x")
+        self.refuses("ELECTRON_RUN_AS_NODE: ", "--proxy-server=x", "--x", env={"ELECTRON_RUN_AS_NODE": "1"}, dialogs=0)
         self.write_receipt("0" * 64)
         self.refuses("the app's receipt", "--proxy-server=x")
-        self.assertEqual(self.lines(), [])
+        self.assertEqual(self.events(), [{"kind": "launch-switches", "count": 1, "refused": True}])
 
     def test_a_core_that_is_no_use(self):
         core = os.path.join(self.home, "core.dylib")

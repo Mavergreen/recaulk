@@ -18,7 +18,7 @@ int EHCoreMain(int argc, char **argv, char **envp, EHAppState *app);
 
 // The CFBundleVersion in a WebKit.framework's Info.plist. NULL: it can't be read, or isn't a version by its characters.
 const char *EHWebKitVersionOf(const char *plist, char version[65]);
-// Whether the app was given a switch that asks Chromium for protection or a route, which would be ignored: NAME is then the
-// first. If not, OTHERS is how many more words look like switches. They stay the app's.
-int EHSwitchThatMatters(int argc, char **argv, char name[64], int *others);
+// How many switches the app was given that it must not start without, because they would be ignored: NAME is the first.
+// OTHERS is how many more words look like switches. They stay the app's.
+int EHSwitchesThatMatter(int argc, char **argv, char name[64], int *others);
 #endif

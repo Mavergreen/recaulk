@@ -60,7 +60,6 @@ static int isFlag(const char *text, size_t n, const char *name) {
 static const char *restrictingFlag(const char *flags) {
     static const char *const restrict_[] = {"disallow-code-generation-from-strings", "jitless", "lite-mode", "regexp-interpret-all",
         "untrusted-code-mitigations", "wasm-jitless", "wasm-write-protect-code-memory", "write-protect-code-memory"};
-    static const char *const negated[] = {"no-expose-wasm", "no-maglev", "no-opt", "no-sparkplug", "no-turbofan"};
     static const char between[] = " \t\r\n,\"'";
     for (const char *at = flags; *at;) {
         at += strspn(at, between);
@@ -70,7 +69,7 @@ static const char *restrictingFlag(const char *flags) {
             for (size_t i = 0; i < sizeof restrict_ / sizeof *restrict_; i++) if (isFlag(name, n, restrict_[i])) return restrict_[i];
             if (n > 2 && !strncmp(name, "no", 2)) {
                 size_t skip = name[2] == '-' || name[2] == '_' ? 3 : 2;
-                for (size_t i = 0; i < sizeof negated / sizeof *negated; i++) if (isFlag(name + skip, n - skip, negated[i] + 3)) return negated[i];
+                if (isFlag(name + skip, n - skip, "expose-wasm")) return "no-expose-wasm";
             }
         }
         at += strcspn(at, between);
@@ -90,9 +89,8 @@ static const char *const Refused[] = {
     "proxy-auto-detect", "proxy-bypass-list", "proxy-pac-url", "proxy-server", "testing-fixed-http-port", "testing-fixed-https-port",
     // chrome_switches.cc: TLS and credentials. Electron's shell/common/options_switches has auth-server-whitelist
     "auth-server-allowlist", "auth-server-whitelist", "cipher-suite-blacklist", "ssl-version-min",
-    // content/public/common/content_switches.cc and chrome_switches.cc: WebRTC's addresses and ciphers
-    "enable-webrtc-srtp-aes-gcm", "enable-webrtc-srtp-encrypted-headers", "enforce-webrtc-ip-permission-check",
-    "force-webrtc-ip-handling-policy", "webrtc-ip-handling-policy",
+    // content/public/common/content_switches.cc and chrome_switches.cc: WebRTC's addresses and headers
+    "enable-webrtc-srtp-encrypted-headers", "enforce-webrtc-ip-permission-check", "force-webrtc-ip-handling-policy", "webrtc-ip-handling-policy",
     // content_switches.cc, sandbox/policy/switches.cc and Electron's options_switches: processes, the sandbox, strictness
     "enable-potentially-annoying-security-features", "enable-sandbox", "enable-strict-mixed-content-checking",
     "enable-strict-powerful-feature-restrictions", "gpu-sandbox-failures-fatal", "isolate-origins", "isolation-by-default",
@@ -103,24 +101,27 @@ static const char *const Refused[] = {
     "disable-origin-trial-controlled-blink-features", "disable-permissions-api", "disable-presentation-api",
     "disable-reading-from-canvas", "disable-remote-fonts", "disable-remote-playback-api", "disable-scroll-to-text-fragment",
     "disable-shared-workers", "disable-speech-api", "disable-speech-synthesis-api", "disable-webgl", "disable-webgl2",
-    // base/base_switches.cc: only the value says what these do, and some values protect
-    "disable-features", "enable-features"};
+    // Electron's shell/app/electron_main_delegate.cc: data that was meant to be separate would go into the app's own store.
+    // Nothing in Electron reads incognito and guest, which are Chrome's
+    "user-data-dir"};
 
 // platform: Chromium takes "-" and "--", and no switch after a bare "--" (read, base/command_line.cc at 83.0.4103.122).
 //           The Finder gives -psn_
-int EHSwitchThatMatters(int argc, char **argv, char name[64], int *others) {
+int EHSwitchesThatMatter(int argc, char **argv, char name[64], int *others) {
+    int matter = 0;
     *others = 0;
     for (int i = 1; i < argc && strcmp(argv[i], "--"); i++) {
         const char *word = argv[i] + (argv[i][0] == '-') + (argv[i][0] == '-' && argv[i][1] == '-');
         size_t n = strcspn(word, "=");
         if (word == argv[i] || !*word || !strncmp(argv[i], "-psn_", 5)) continue;
+        const char *is = NULL;
         for (size_t k = 0; k < sizeof Refused / sizeof *Refused; k++)
-            if (strlen(Refused[k]) == n && !strncmp(word, Refused[k], n)) return snprintf(name, 64, "%s", Refused[k]), 1;
+            if (strlen(Refused[k]) == n && !strncmp(word, Refused[k], n)) is = Refused[k];
         const char *flag = n == strlen("js-flags") && !strncmp(word, "js-flags=", n + 1) ? restrictingFlag(word + n + 1) : NULL;
-        if (flag) return snprintf(name, 64, "js-flags=--%s", flag), 1;
-        ++*others;
+        if (!is && !flag) ++*others;
+        else if (!matter++) snprintf(name, 64, "%s%s", flag ? "js-flags=--" : "", flag ? flag : is);
     }
-    return 0;
+    return matter;
 }
 
 static int sameFile(const char *a, const char *b) {
@@ -194,17 +195,17 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     // Not run as an app instead: whoever set the variable wants no window. Stage 4 runs Node here
     if (asNode) return EHRefuse("ELECTRON_RUN_AS_NODE", "this runtime can't run an app as Node yet", 0);
 
-    if (EHSwitchThatMatters(argc, argv, given, &others)) {
-        snprintf(why, sizeof why, "--%s has no effect here, so the app doesn't start without what it asks for", given);
-        return EHRefuse("the command line", why, 1);
-    }
-
     // The receipt has no floor of its own yet: EHReceipt.c refuses the field until it takes the whole schema
     const char *floor = EHJSONString(EHJSONMember(EHJSONMember(EHProvisional("requirements.json"), "webkit"), "floor"));
     const char *webkit = EHWebKitVersionOf(WEBKIT_PLIST, text);
     EHRun run = {.bundleId = EHAppStateBundleId(app), .receipt = EHReceiptDigest(receipt), .build = EH_BUILD, .webkit = webkit, .mip = -1};
+    int matter = EHSwitchesThatMatter(argc, argv, given, &others);
     // before the floor is checked, so that a start that ends there has the line too
-    if (others) EHObserveEvent(&run, &(EHEvent){.kind = "switches-ignored", .count = others});
+    if (matter || others) EHObserveEvent(&run, &(EHEvent){.kind = "launch-switches", .count = matter ? matter : others, .refused = matter > 0});
+    if (matter) {
+        snprintf(why, sizeof why, "--%s has no effect here, so the app doesn't start without what it asks for", given);
+        return EHRefuse("the command line", why, 1);
+    }
     if (recaulk_webkit_order(webkit, floor) < RECAULK_WEBKIT_SAME) {
         EHObserveEvent(&run, &(EHEvent){.kind = "requirement-refused", .requirement = "webkit"});
         if (webkit) snprintf(why, sizeof why, "version %s is installed, and %s or later is needed", webkit, floor ? floor : "an unknown one");
