@@ -51,7 +51,7 @@ Node Cover:cover
 Node Keys A:keys-a
 Node Keys B:keys-b
 Node Keys C:keys-a
-Node Keys D:keys-d"
+Node Keys E:keys-e"
 programs="$P/bin/tick $P/bin/logout $P/bin/fds $P/bin/crasher $P/bin/ask"
 libraries="$runtime/runtime.dylib $runtime/probe.dylib $runtime/runasnode.137.dylib $runtime/addon.node $runtime/keychain-addon.node"
 for_mavericks() {
@@ -84,7 +84,7 @@ for app in $apps; do
   if [ "$(sw_vers -productVersion 2>/dev/null | cut -d. -f1-2)" = 10.9 ]; then
     # platform: beside an Info.plist that it doesn't bind, codesign refuses the file, but not the running process (sign.py)
     cp "$launcher" "$D/loose"
-    [ "$name" = "Node Keys D" ] || codesign -v "$D/loose" 2> "$D/codesign" || bad "$name's signature: $(cat "$D/codesign")"
+    case "$name" in "Node Keys "[ABC]) ;; *) codesign -v "$D/loose" 2> "$D/codesign" || bad "$name's signature: $(cat "$D/codesign")" ;; esac
     codesign -d -vvv "$D/loose" 2>&1 | grep -q "^Identifier=dev\.mavergreen\.recaulk\.node-${app#*:}$" || bad "$name has another identifier"
   fi
   IFS='
@@ -125,7 +125,14 @@ for path in sorted(glob.glob(os.path.join(sys.argv[2], "*.app", "Contents", "Mac
         slot = directory + fields[4] + 20 * n
         assert data[slot:slot + 20] == hashlib.sha1(page).digest(), "%s: page %d changed after it was signed" % (path, n)
     assert (fields[7] - 1) * 4096 < sign[0] <= fields[7] * 4096, path + " has pages that nothing vouches for"
-    seen[os.path.basename(path)] = name
+    title = os.path.basename(path)
+    seen[title] = name
+    # slot -1 is Info.plist's. C has A's launcher, so its signature binds A's
+    of = "Node Keys A" if title == "Node Keys C" else title
+    with open(os.path.join(sys.argv[2], of + ".app", "Contents", "Info.plist"), "rb") as f:
+        wanted = hashlib.sha1(f.read()).digest() if of in ("Node Keys A", "Node Keys B") else bytes(20)
+    slot = directory + fields[4] - 20
+    assert data[slot:slot + 20] == wanted, path + " binds another Info.plist, or none"
 assert len(seen) == 6 and len(set(seen.values())) == 5 and seen["Node Keys A"] == seen["Node Keys C"], seen
 PY
 

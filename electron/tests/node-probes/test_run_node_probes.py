@@ -392,15 +392,15 @@ class Summary(Base):
     def test_it_has_what_no_verdict_shows(self):
         probes = self.probes()
         lines = self.printed(probes.sums)
-        for words in ("SUMMARY Stop, then End, with a busy worker: not tried", "SUMMARY n8: it did not come to Keys D",
+        for words in ("SUMMARY Stop, then End, with a busy worker: not tried", "SUMMARY n8: it did not come to Keys E",
                       "SUMMARY crash reports: none"):
             self.assertTrue([line for line in lines if words in line], words)
-        self.printed(lambda: probes.sum_up("n8", "D read its own"))
+        self.printed(lambda: probes.sum_up("n8", "E read its own"))
         with open(os.path.join(self.crashes, "one.crash"), "w") as out:
             out.write("Process: Node Probe [77]\nException Type:  EXC_BAD_ACCESS (SIGSEGV)\n")
         probes.ran[77] = "Node Probe n1, for n1 real:panel"
         lines = self.printed(probes.sums)
-        self.assertTrue([line for line in lines if "SUMMARY n8: D read its own" in line])
+        self.assertTrue([line for line in lines if "SUMMARY n8: E read its own" in line])
         self.assertTrue([line for line in lines if "Node Probe [77], signal 11: Node Probe n1, for n1 real:panel" in line])
 
     def test_what_has_no_verdict_is_named_when_it_crashes(self):
@@ -485,6 +485,76 @@ class Covered(Base):
     def test_a_cover_that_does_not_come_or_does_not_stay_is_told(self):
         self.assertIn("did not cover", self.attempt(covering="None")["reason"])
         self.assertIn("ended before", self.attempt(ends=True)["reason"])
+
+
+class Keys(Base):
+    """N8, with a Keychain whose items are read by whoever has the maker's identity."""
+
+    def answers(self, unbound="-25293"):
+        probes, self.asked, self.shown, made = self.probes(), [], [], {}
+        probes.apps = os.path.join(self.dir, "apps")
+        probes.runtime = os.path.join(probes.apps, "recaulk-electron")
+        os.makedirs(probes.runtime)
+        os.makedirs(os.path.join(probes.apps, "Node Keys A.app", "Contents", "MacOS"))
+        with open(os.path.join(probes.runtime, "probe.dylib"), "w") as out:
+            out.write("one")
+        asked = self.asked
+
+        class App(object):
+            def __init__(self, probes, case, app=None, by=None, act=None, service=None):
+                # C's bundle has another Info.plist than the one that A's signature binds; the copy has A's own
+                who = {"Node Keys A copied": "Node Keys A", "Node Keys C": None}.get(app, app)
+                asked.append((app, by, act, service.split(".")[-1]))
+                if act == "make":
+                    made[service] = who
+                self.answer = ("made" if act == "make" else unbound if app == "Node Keys E" else
+                               "read" if made[service] == who else "-25293")
+
+            def reports(self, limit):
+                return [{"quiet": True, "answer": self.answer}]
+
+        class Node(object):
+            process = type("Process", (), {"returncode": 0})
+
+            def finish(self, seconds):
+                pass
+
+            def read(self):
+                return '{"quiet": true, "answer": "read"}'
+        self.addCleanup(setattr, r, "App", r.App)
+        self.addCleanup(setattr, r, "evidence", r.evidence)
+        r.App = App
+        r.evidence = lambda command, limit=20: self.shown.append(command) or "shown"
+        probes.as_node = lambda arguments, **more: Node()
+        lines = self.printed(probes.n8)
+        self.summary = dict(probes.summary)["n8"]
+        self.assertEqual(probes.launcher("Node Keys A copied"), os.path.join(
+            probes.apps, "Node Keys A copied.app", "Contents", "MacOS", "Node Keys A"))
+        self.assertTrue(os.path.isdir(os.path.dirname(probes.launcher("Node Keys A copied"))))
+        return lines, v.read_log(lines)[0]
+
+    def test_every_judged_answer_is_of_the_bound_way(self):
+        lines, found = self.answers()
+        self.assertEqual(self.verdict(lines, "n8")[0], "PASS")
+        for case in v.CASES["n8"]:
+            report = found["n8", case][0]
+            self.assertEqual((report["unbound_reads_own"], report["copied_launcher_reads_a"], report["copied_bundle_reads_a"]),
+                             ("-25293", "-25293", "read"))
+        # in run A the unbound ones came first: now they come after, so that order can't be what differs
+        first = [app for app, _, _, _ in self.asked]
+        self.assertGreater(first.index("Node Keys E"), first.index("Node Keys A"))
+        self.assertIn("Node Keys E", self.summary)
+
+    def test_an_unbound_one_that_reads_its_own_is_only_recorded(self):
+        lines, found = self.answers(unbound="read")
+        self.assertEqual(self.verdict(lines, "n8")[0], "PASS")
+        self.assertEqual(found["n8", "addon"][0]["unbound_reads_own"], "read")
+
+    def test_every_signature_is_shown(self):
+        self.answers()
+        shown = [command[-1].split("/MacOS/")[0].split("/")[-2] for command in self.shown if command[:3] == ["/usr/bin/codesign", "-d", "-vvv"]]
+        self.assertEqual(shown, ["Node Keys %s.app" % one for one in ("A", "B", "C", "E", "A copied")])
+        self.assertEqual(len([command for command in self.shown if "-v" in command]), 5)
 
 
 class Snapshots(Base):

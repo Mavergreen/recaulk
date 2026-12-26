@@ -566,7 +566,8 @@ class Probes(object):
         self.crashes, self.deadline, self.doing = Crashes(), None, "nothing"
         self.children, self.ran, self.held = [], {}, []     # since the probe began; {pid: what}; crashed, without a report yet
         self.summary = [("Stop, then End, with a busy worker", "not tried"),
-                        ("n8", "it did not come to Keys D, whose signature binds its Info.plist")]
+                        ("n8", "it did not come to Keys E, whose signature does not bind its Info.plist")]
+        self.programs = {}      # {a bundle: its program}, where the names differ
         self.environment = dict((name, value) for name, value in os.environ.items() if name in (
             "HOME", "USER", "LOGNAME", "TMPDIR", "SHELL", "__CF_USER_TEXT_ENCODING", "SECURITYSESSIONID", "DYLD_LIBRARY_PATH",
             "NODE_PROBE_PREFIX"))
@@ -590,7 +591,7 @@ class Probes(object):
         return path
 
     def launcher(self, app="Node Probe"):
-        return os.path.join(self.apps, app + ".app", "Contents", "MacOS", app)
+        return os.path.join(self.apps, app + ".app", "Contents", "MacOS", self.programs.get(app, app))
 
     def left(self):
         return self.budget - time.time()
@@ -1204,21 +1205,30 @@ class Probes(object):
         def work():
             library = os.path.join(self.runtime, "probe.dylib")
             before = digest(library)
-            say(evidence(["/usr/bin/codesign", "-d", "-vvv", self.launcher("Node Keys A")]))
+            # what a copied app is: all of A's bundle, under another name
+            copied = os.path.join(self.apps, "Node Keys A copied.app")
+            if not os.path.isdir(copied):           # an earlier run of this case made it
+                shutil.copytree(os.path.join(self.apps, "Node Keys A.app"), copied)
+            self.programs["Node Keys A copied"] = "Node Keys A"
+            for app in ("A", "B", "C", "E", "A copied"):
+                for how in (["-d", "-vvv"], ["-v"]):
+                    said_of = evidence(["/usr/bin/codesign"] + how + [self.launcher("Node Keys " + app)])
+                    say("n8 codesign %s, Keys %s:\n%s" % (" ".join(how), app, said_of or "accepted"))
             for maker in answers:
                 for owner in "AB":
                     keys(maker, owner, "make", owner)
                 answers[maker].update(a_reads_own=keys(maker, "A", "read", "A"), b_reads_a=keys(maker, "B", "read", "A"),
                                       b_reads_own=keys(maker, "B", "read", "B"))
-            # for whoever reads the log: were A's failures its signature's, which binds no Info.plist? D's does
-            before_d = len(said)
-            try:
-                for app, act, owner in (("D", "make", "D"), ("D", "read", "D"), ("A", "read", "D"), ("D", "read", "A")):
-                    keys("safestorage", app, act, owner)
-            except Missing as why:
-                said.append("D: %s%s" % ("IT CRASHED: " if isinstance(why, Crashed) else "no answer: ", worded(why)))
-            self.sum_up("n8", "D's signature binds its Info.plist, A's does not. If A can't read its own item and D can, that is "
-                        "why. A: %s. D: %s" % (answers["safestorage"]["a_reads_own"], "; ".join(said[before_d:])))
+            # Run 51905742901 signed A and B without their Info.plist, and neither could read its own item. E is signed so
+            before_e = len(said)
+            for maker in answers:
+                try:
+                    keys(maker, "E", "make", "E")
+                    answers[maker]["unbound_reads_own"] = keys(maker, "E", "read", "E")
+                except Missing as why:
+                    answers[maker]["unbound_reads_own"] = "%s: %s" % ("crashed" if isinstance(why, Crashed) else "no answer", worded(why))
+                    said.append("%s: E: %s" % (maker, answers[maker]["unbound_reads_own"]))
+            self.sum_up("n8", "Node Keys E's signature does not bind its Info.plist, all the others' do. %s" % "; ".join(said[before_e:]))
             # A new file under the old name, as an update leaves it: the padding of its last page differs
             with open(library, "rb") as old, open(library + ".new", "wb") as new:
                 new.write(old.read() + b"\0another build")
@@ -1235,7 +1245,8 @@ class Probes(object):
                 quiet[maker].append(told["quiet"])
                 answers[maker].update(
                     a_reads_after_change=keys(maker, "A", "read", "A"), node_mode_reads_a=told["answer"],
-                    copied_launcher_reads_a=keys(maker, "C", "read", "A"), runtime_before=before, runtime_after=digest(library),
+                    copied_launcher_reads_a=keys(maker, "C", "read", "A"),
+                    copied_bundle_reads_a=keys(maker, "A copied", "read", "A"), runtime_before=before, runtime_after=digest(library),
                     interaction_off=all(quiet[maker]))
             return [answers["addon"], answers["safestorage"]]
         self.try_it("n8", ["addon", "safestorage"], 240, work)

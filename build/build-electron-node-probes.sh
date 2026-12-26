@@ -109,19 +109,22 @@ bundle() {   # bundle NAME IDENTIFIER PROGRAM
 </dict></plist>
 PLIST
 }
-for app in "Node Probe:probe" "Node Cover:cover" "Node Keys A:keys-a" "Node Keys B:keys-b"; do
+# spec: electron/tests/node-probes/run_node_probes.py n8 -- E is signed as these are, without its Info.plist
+for app in "Node Probe:probe" "Node Cover:cover" "Node Keys E:keys-e"; do
   name="${app%%:*}"; id="dev.mavergreen.recaulk.node-${app#*:}"
   cp "$D/launcher" "$D/signed"
   python3 -B "$S/sign.py" "$id" "$D/signed"
   bundle "$name" "$id" "$D/signed"
 done
+# spec: electron/tests/node-probes/run_node_probes.py n8 -- in run 51905742901 an app could read its own Keychain item only when
+#       its signature bound its Info.plist
+for app in "Node Keys A:keys-a" "Node Keys B:keys-b"; do
+  name="${app%%:*}"; id="dev.mavergreen.recaulk.node-${app#*:}"
+  bundle "$name" "$id" "$D/launcher"
+  python3 -B "$S/sign.py" "$id" "$P/apps/$name.app/Contents/MacOS/$name" "$P/apps/$name.app/Contents/Info.plist"
+done
 # A's launcher, its signature included, in another app's bundle
 bundle "Node Keys C" dev.mavergreen.recaulk.node-keys-c "$P/apps/Node Keys A.app/Contents/MacOS/Node Keys A"
-
-# spec: electron/tests/node-probes/run_node_probes.py n8 -- D's signature binds its Info.plist too, should the others' not do
-bundle "Node Keys D" dev.mavergreen.recaulk.node-keys-d "$D/launcher"
-python3 -B "$S/sign.py" dev.mavergreen.recaulk.node-keys-d "$P/apps/Node Keys D.app/Contents/MacOS/Node Keys D" \
-  "$P/apps/Node Keys D.app/Contents/Info.plist"
 
 cp "$S/probe.js" "$P/apps/recaulk-electron/"
 cp "$ROOT/electron/tests/unit/node_host/make-snapshot.js" "$S/guest-node.sh" "$S/run_node_probes.py" "$S/verify.py" \

@@ -133,7 +133,9 @@ n8      addon, safestorage    who made the item. Each answer is "read", or the O
                  hold the run up
   a_reads_own, b_reads_a, b_reads_own, a_reads_after_change, node_mode_reads_a
   runtime_before, runtime_after    the SHA-256 of the runtime's changed file
-  copied_launcher_reads_a          recorded for the maintainer, not judged
+  copied_launcher_reads_a          recorded for the maintainer, not judged: A's launcher in a bundle with another Info.plist
+  copied_bundle_reads_a, unbound_reads_own    recorded too: a copy of all of A's bundle; and an app whose signature, unlike all
+                 the others', does not bind its Info.plist, with an item of its own
 """
 from __future__ import division, print_function
 
