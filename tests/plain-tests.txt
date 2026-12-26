@@ -55,6 +55,7 @@ tests/macports-own.sh
 tests/mkostemps-flags-test.sh
 tests/mman-anonymous-test.sh
 tests/mmap-hint-test.sh
+tests/no-crash-reports.sh
 tests/objc-accessibility-providers.sh
 tests/objc-class-providers.sh
 tests/objc-color-hsb.sh

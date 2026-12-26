@@ -16,6 +16,7 @@ import tempfile
 import time
 import unittest
 
+GUEST = "/usr/local/sbin/guest-macosx-shutdown"     # only mavericks-vm's disposable guest has it
 REPORTS = os.path.expanduser("~/Library/Logs/DiagnosticReports")
 WANTED = [
     ("in", "send", 1, u"a \"quoted\" \\ caf\u00e9\n"),
@@ -90,6 +91,9 @@ class TraceHooks(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.trace)), ["bridge.jsonl", "fd3.in", "fd3.out"])
 
     def test_a_crash_is_named_and_keeps_its_status(self):
+        if not os.path.exists(GUEST):       # spec: tests/no-crash-reports.sh
+            sys.stderr.write("trace_hooks: SKIP the crash: it leaves a crash report, so it runs only in the disposable guest\n")
+            return
         self.host("trace-hooks", "crash", -signal.SIGSEGV)
         self.assert_traced()
         lines = read(self.trace, "crash.txt").decode("utf-8").splitlines()
