@@ -39,7 +39,8 @@ function preferencesOf(given, storeOf) {
         said.explicit[name] = carried(value, 0, { values: 0 });
       } catch (error) {
         if (!(error instanceof Uncarried)) throw error;      // the app's own getter threw it
-        said.uncarried[name] = error.message;
+        // A function that it inherits is its class's method, or what a library added to every object: not given here
+        if (typeof value !== 'function' || Object.hasOwn(given, name)) said.uncarried[name] = error.message;
       }
     }
   }

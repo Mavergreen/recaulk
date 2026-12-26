@@ -681,6 +681,20 @@ const cases = {
     assert.strictEqual(reads, 1);
     Object.prototype.webviewTag = true;
     try { assert.deepStrictEqual(explicit({}), { webviewTag: true }); } finally { delete Object.prototype.webviewTag; }
+    // A function that it inherits isn't something that the app gave here: it is a class's method, or a library's addition to every
+    // object. Its own is, and so is anything else that it inherits
+    class Methods { constructor() { this.sandbox = true; } asked() {} static x() {} }
+    Object.prototype.later = function later() {};
+    try {
+      for (const given of [{ sandbox: true }, new Methods()]) {
+        new BrowserWindow({ webPreferences: given });
+        const { explicit: named, uncarried } = createdBy(host).pop().creation;
+        assert.deepStrictEqual([named, uncarried], [{ sandbox: true }, {}]);
+      }
+      new BrowserWindow({ webPreferences: { later: () => {} } });
+      new BrowserWindow({ webPreferences: Object.create({ sandbox: new Date(0) }) });
+      assert.deepStrictEqual(createdBy(host).map(({ creation }) => creation.uncarried), [{ later: 'a function' }, { sandbox: 'a Date' }]);
+    } finally { delete Object.prototype.later; }
   },
 
   // spec: electron/content/grammar.md "Handlers"
