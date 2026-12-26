@@ -1240,7 +1240,7 @@ class Probes(object):
                     runtime_after=digest(library), interaction_off=all(quiet[maker]))
             # None of these is judged, so none may cost the others their answers. Run 51905742901 signed A and B without their
             # Info.plist, as E is, and neither could read its own item
-            recorded = len(said)
+            recorded, lost = len(said), []
             for maker in answers:
                 for name, app, owner in (
                         ("copied_launcher_reads_a", "C", "A"), ("copied_bundle_reads_a", "A copied", "A"),
@@ -1254,8 +1254,11 @@ class Probes(object):
                     except Exception as why:
                         answers[maker][name] = "%s: %s" % ("crashed" if isinstance(why, Crashed) else "no answer", worded(why))
                         said.append("%s: %s: %s" % (maker, app, answers[maker][name]))
+                        lost.append("%s %s: %s" % (maker, name, answers[maker][name]))
             self.sum_up("n8", "E's signature does not bind its Info.plist, all the others' do. F is an update of A. G, its update and H "
                         "have a requirement that names G's identifier only. %s" % "; ".join(said[recorded:]))
+            if lost:
+                self.sum_up("NO ANSWER in n8", "; ".join(lost))
             return [answers["addon"], answers["safestorage"]]
         self.try_it("n8", ["addon", "safestorage"], 240, work)
 
@@ -1318,8 +1321,6 @@ class Probes(object):
                 crash["name"], crash["pid"], self.crashes.signals[crash["pid"]], self.ran.get(crash["pid"], "nothing the driver started")))
         if not self.crashes.found:
             say("SUMMARY crash reports: none")
-        if self.half == "session":
-            say("SUMMARY n5: a hold of over 60 s is likely (M16), and then the best verdict is INCOMPLETE run A is MAINTAINER")
 
 
 def main(arguments):

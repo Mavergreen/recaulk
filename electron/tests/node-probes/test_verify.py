@@ -147,7 +147,9 @@ def n7(case, **changes):
 def n8(case, **changes):
     return dict({"probe": "n8", "case": case, "status": "ok", "interaction_off": True, "a_reads_own": "read", "b_reads_a": "-25308", "b_reads_own": "read",
                  "a_reads_after_change": "read", "node_mode_reads_a": "read", "runtime_before": "aa", "runtime_after": "bb",
-                 "copied_launcher_reads_a": "read"}, **changes)
+                 "copied_launcher_reads_a": "read", "copied_bundle_reads_a": "read", "unbound_reads_own": "-25293",
+                 "update_reads_a": "-25293", "named_reads_own": "read", "named_update_reads": "read", "named_claimant_reads": "read",
+                 "named_a_reads": "-25293"}, **changes)
 
 
 def first(case, runs=None):
@@ -292,7 +294,8 @@ class TheLog(Case):
         fine = lambda path, nonsense: (report["case"] == "without_node" or report["case"].endswith(":free") and path[0] == "state" or
                                        path in (("mip", "installed"), ("mip", "plugins")) or
                                        path == ("mip", "disabled") and nonsense is not gone or
-                                       path == ("keychain",) and nonsense not in (gone, ""))
+                                       path == ("keychain",) and nonsense not in (gone, "") or
+                                       report["probe"] == "n8" and path[0] in v.N8_RECORDED)
         for report in GOOD:
             # the packet filter's own rules are electron/tests/probes/test_verify.py's
             for path in self.places(dict((k, x) for k, x in report.items() if k not in ("probe", "case", "seq", "pf_before", "pf_after"))):
@@ -1230,7 +1233,21 @@ class N5ToN8(Case):
             self.verdict("INCOMPLETE", "bytes did not change", n8(case, runtime_after="aa"))
             # one missing answer does not hide another's failure
             self.verdict("FAIL", "B can read A's item", dict((k, x) for k, x in n8(case, b_reads_a="read").items() if k != "a_reads_own"))
-        self.assertIn("copied into another bundle: -25308", judged(n8("addon", copied_launcher_reads_a="-25308"))["n8"][1])
+        # what nobody judges changes no verdict, but that it was not answered comes first, and beside the whole run's verdict
+        self.assertEqual("", judged()["run A"][1])
+        self.assertNotIn("NO ANSWER", judged()["n8"][1])
+        for name in v.N8_RECORDED:
+            for answer in ("no answer: [Errno 13] Permission denied", "crashed: signal 11", "-25300", "", None, 5):
+                found = judged(n8("addon", **{name: answer}))
+                self.assertEqual("PASS", found["n8"][0])
+                self.assertTrue(found["n8"][1].startswith("NO ANSWER: addon: %s: %s" % (name, answer)), found["n8"][1])
+                self.assertEqual(("PASS", "but 1 recorded question has NO ANSWER: n8"), found["run A"])
+        self.assertIn("NO ANSWER: addon: update_reads_a: not recorded",
+                      judged(dict((k, x) for k, x in n8("addon").items() if k != "update_reads_a"))["n8"][1])
+        both = judged(n8("addon", update_reads_a="x"), n8("safestorage", update_reads_a="x", b_reads_a="read"))
+        self.assertEqual(("FAIL", "but 2 recorded questions have NO ANSWER: n8"), both["run A"])
+        self.assertNotIn("NO ANSWER", judged(n8("addon", update_reads_a="read, with Keychain interaction on"))["n8"][1])
+        self.assertIn("copied_launcher_reads_a -25308", judged(n8("addon", copied_launcher_reads_a="-25308"))["n8"][1])
 
 
 if __name__ == "__main__":

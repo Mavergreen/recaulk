@@ -136,8 +136,9 @@ n8      addon, safestorage    who made the item. Each answer is "read", or the O
                  since a dialog could hold the run up
   a_reads_own, b_reads_a, b_reads_own, a_reads_after_change, node_mode_reads_a
   runtime_before, runtime_after    the SHA-256 of the runtime's changed file
-  copied_launcher_reads_a          recorded for the maintainer, not judged: A's launcher in a bundle with another Info.plist
-  recorded too, N8_RECORDED, all asked after what is judged. Each may be "no answer" or "crashed" and why, instead:
+  for the maintainer, N8_RECORDED: not judged, and all asked after what is judged. Anything but "read" or an OSStatus, and
+  "-25300", since then there was no item to ask for, is NO ANSWER, which n8's verdict begins with and "run A:" counts:
+  copied_launcher_reads_a  C: A's launcher in a bundle with another Info.plist
   copied_bundle_reads_a    a copy of all of A's bundle
   unbound_reads_own        E, whose signature, unlike all the others', does not bind its Info.plist, with an item of its own
   update_reads_a           F: A with another version in its Info.plist, signed anew, as an update would be
@@ -285,11 +286,16 @@ class Findings(object):
     """What was found about one probe; the worst kind is its verdict."""
 
     def __init__(self):
-        self.heads, self.said, self.notes = [], [], []
+        self.heads, self.said, self.notes, self.lost = [], [], [], 0
 
     def head(self, text):
         """Said before everything else, and no part of the verdict."""
         self.heads.append(text)
+
+    def unanswered(self, text):
+        """A recorded question without an answer: no part of the verdict either, but nobody may read PASS as an answer to it."""
+        self.lost += 1
+        self.head("NO ANSWER: " + text)
 
     def add(self, kind, text):
         self.said.append((kind, text))
@@ -1102,13 +1108,18 @@ def judge_n7b(run, found):
     each(found, CASES["n7b"], judge)
 
 
-N8_RECORDED = ("copied_bundle_reads_a", "unbound_reads_own", "update_reads_a", "named_reads_own", "named_update_reads",
-               "named_claimant_reads", "named_a_reads")
+N8_RECORDED = ("copied_launcher_reads_a", "copied_bundle_reads_a", "unbound_reads_own", "update_reads_a", "named_reads_own",
+               "named_update_reads", "named_claimant_reads", "named_a_reads")
+N8_ANSWER = re.compile(r"(read|-?[0-9]+)(, with Keychain interaction on)?$")
 
 
 def judge_n8(run, found):
     def judge(case):
         report = run.one("n8", case)
+        for name in N8_RECORDED:
+            answer = report.get(name, "not recorded")
+            if not isinstance(answer, TEXT) or not N8_ANSWER.match(answer) or answer.startswith(N8_ABSENT):
+                found.unanswered("%s: %s: %s" % (case, name, answer))
         doubts = [] if flag_of(report, "interaction_off") else ["Keychain interaction was on, so a dialog could come up"]
         for name, fails, words in (
                 ("a_reads_own", N8_DENIED + (N8_ABSENT,), "A can't read its own item"),
@@ -1129,9 +1140,8 @@ def judge_n8(run, found):
             raise Incomplete("B can't read its own item, so its refusal of A's shows nothing")
         if text_of(report, "runtime_before") == text_of(report, "runtime_after"):
             raise Incomplete("the runtime's bytes did not change")
-        found.note("for the maintainer, %s: A's launcher copied into another bundle: %s; not judged: %s" % (
-            case, text_of(report, "copied_launcher_reads_a"),
-            ", ".join("%s %s" % (name, report.get(name, "not recorded")) for name in N8_RECORDED)))
+        found.note("for the maintainer, not judged, %s: %s" % (
+            case, ", ".join("%s %s" % (name, report.get(name, "not recorded")) for name in N8_RECORDED)))
     each(found, CASES["n8"], judge)
 
 
@@ -1194,7 +1204,7 @@ def judge(lines):
 
 def judge_run(reports, bad):
     """[(probe, kind, words)...] for what read_log gave, the whole run's last."""
-    run, verdicts = Run(reports), []
+    run, verdicts, lost = Run(reports), [], []
     for probe in sorted(CASES) + ["order"]:    # python 2.7 keeps no order of its own
         found = Findings()
         judge_crashes(run, probe, found)
@@ -1205,10 +1215,13 @@ def judge_run(reports, bad):
         except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError) as error:  # what it had found still counts
             found.add("INCOMPLETE", "its reports could not be read: %r" % error)
         verdicts.append((probe,) + found.verdict())
+        lost += [probe] * found.lost
     if bad:
         verdicts.append(("log", "INCOMPLETE", "; ".join(bad)))
     worst = min((kind for _, kind, _ in verdicts), key=KINDS.index)
-    return verdicts + [("run A", worst, "")]
+    words = "but %d recorded question%s NO ANSWER: %s" % (
+        len(lost), " has" if len(lost) == 1 else "s have", ", ".join(sorted(set(lost)))) if lost else ""
+    return verdicts + [("run A", worst, words)]
 
 
 def main(arguments):

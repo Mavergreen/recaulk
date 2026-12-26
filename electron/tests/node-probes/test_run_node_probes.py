@@ -517,6 +517,37 @@ class Signing(unittest.TestCase):
         self.assertNotIn(b"\xfa\xde\x0c\x00", sign.signature(code, "a.b", b"plist"))
 
 
+class Bundles(Base):
+    """The lines of build-electron-node-probes.sh that make and sign the bundles, with a header of a program for the launcher."""
+
+    def built(self):
+        repository = os.path.join(HERE, *[os.pardir] * 3)
+        with open(os.path.join(repository, "build", "build-electron-node-probes.sh")) as text:
+            lines = text.read().split("# apps begin\n")[1].split("# apps end\n")[0]
+        for name in ("D", "P/apps"):
+            os.makedirs(os.path.join(self.dir, name))
+        text = struct.pack("<16s16sQQIIIIIIII", b"__text", b"__TEXT", 2048, 100, 2048, 0, 0, 0, 0, 0, 0, 0)
+        segment = lambda name, at, size, sections: struct.pack(
+            "<II16sQQQQiiII", 0x19, 72 + len(sections), name, at, 4096, at, size, 7, 5, len(sections) // 80, 0) + sections
+        commands = segment(b"__TEXT", 0, 4096, text) + segment(b"__LINKEDIT", 4096, 300, b"")
+        launcher = os.path.join(self.dir, "D", "launcher")
+        with open(launcher, "wb") as out:
+            head = struct.pack("<IIIIIIII", 0xfeedfacf, 0x01000007, 3, 2, 2, len(commands), 0, 0)
+            out.write((head + commands).ljust(4096, b"\0") + b"L" * 300)
+        os.chmod(launcher, 0o755)           # as the linker leaves it
+        subprocess.check_call(["/bin/sh", "-c", "umask 022; set -eu\n" + lines],
+                              env=dict(os.environ, D=os.path.join(self.dir, "D"), P=os.path.join(self.dir, "P"), S=HERE))
+        return os.path.join(self.dir, "P", "apps")
+
+    def test_every_app_that_the_driver_starts_can_start(self):
+        probes = self.probes()
+        probes.apps = self.built()
+        names = [one[:-len(".app")] for one in os.listdir(probes.apps)]
+        self.assertEqual(sorted(names), sorted(["Node Probe", "Node Cover"] + ["Node Keys " + one for one in (
+            "A", "B", "C", "E", "F", "G", "G updated", "H")]))
+        self.assertEqual([], [name for name in names if not os.access(probes.launcher(name), os.X_OK)])
+
+
 class Keys(Base):
     """N8, with a Keychain whose items are read by whoever has the maker's identity."""
 
@@ -569,6 +600,7 @@ class Keys(Base):
         probes.as_node = lambda arguments, **more: Node()
         lines = self.printed(probes.n8)
         self.summary = dict(probes.summary)["n8"]
+        self.unanswered = dict(probes.summary).get("NO ANSWER in n8", "")
         self.assertEqual(probes.launcher("Node Keys A copied"), os.path.join(
             probes.apps, "Node Keys A copied.app", "Contents", "MacOS", "Node Keys A"))
         self.assertTrue(os.path.isdir(os.path.dirname(probes.launcher("Node Keys A copied"))))
@@ -592,13 +624,15 @@ class Keys(Base):
         self.assertEqual(kinds, sorted(kinds, reverse=True))
         self.assertEqual(kinds.count(True), 14)
         self.assertIn("safestorage: H reads G's: read", self.summary)
+        self.assertEqual(self.unanswered, "")
+        self.assertNotIn("NO ANSWER", words)
 
     def test_an_unbound_one_that_reads_its_own_is_only_recorded(self):
         lines, found = self.answers(unbound="read")
         self.assertEqual(self.verdict(lines, "n8")[0], "PASS")
         self.assertEqual(found["n8", "addon"][0]["unbound_reads_own"], "read")
 
-    def test_what_is_only_recorded_decides_nothing(self):
+    def test_what_is_only_recorded_decides_nothing_and_a_lost_answer_stands_out(self):
         names = {"E": "unbound_reads_own", "F": "update_reads_a", "G": "named_reads_own", "G updated": "named_update_reads",
                  "H": "named_claimant_reads", "C": "copied_launcher_reads_a", "A copied": "copied_bundle_reads_a"}
         for broken, name in names.items():
@@ -606,6 +640,8 @@ class Keys(Base):
             self.assertEqual(self.verdict(lines, "n8")[0], "PASS", broken)
             for case in v.CASES["n8"]:
                 self.assertEqual(found["n8", case][0][name], "no answer: not a timeout: it is broken")
+                self.assertIn("NO ANSWER: %s: %s: no answer: not a timeout: it is broken" % (case, name), self.verdict(lines, "n8")[1])
+                self.assertIn("%s %s" % (case, name), self.unanswered)
         self.assertEqual(found["n8", "addon"][0]["named_update_reads"], "read")
 
     def test_a_recorded_one_that_hangs_costs_only_its_own_answer(self):

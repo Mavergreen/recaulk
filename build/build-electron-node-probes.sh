@@ -91,10 +91,12 @@ env -i PATH=/usr/bin:/bin "$CC" --no-default-config --target=x86_64-apple-macos1
   -fuse-ld=lld "--ld-path=$CL/ld64.lld" -Wl,-headerpad,0x400 -Wl,-dead_strip -Wl,-x \
   "$ROOT/electron/tests/runasnode/launcher.c" -o "$D/launcher"
 
+# apps begin
 bundle() {   # bundle NAME IDENTIFIER PROGRAM [VERSION [OLD-NAME]]: an update has the OLD-NAME inside
   contents="$P/apps/$1.app/Contents"
   mkdir -p "$contents/MacOS" "$contents/Resources"
   cp "$3" "$contents/MacOS/${5:-$1}"
+  chmod 755 "$contents/MacOS/${5:-$1}"      # one that `cat` wrote is no program yet: run 51919168244 could not start H
   cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -139,6 +141,7 @@ for app in "Node Keys G:Node Keys G" "Node Keys G updated:Node Keys G" "Node Key
 done
 # A's launcher, its signature included, in another app's bundle
 bundle "Node Keys C" dev.mavergreen.recaulk.node-keys-c "$P/apps/Node Keys A.app/Contents/MacOS/Node Keys A"
+# apps end
 
 cp "$S/probe.js" "$P/apps/recaulk-electron/"
 cp "$ROOT/electron/tests/unit/node_host/make-snapshot.js" "$S/guest-node.sh" "$S/run_node_probes.py" "$S/verify.py" \

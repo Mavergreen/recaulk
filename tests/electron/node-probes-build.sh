@@ -84,6 +84,7 @@ for app in $apps; do
   case "$id" in *:*) program="${id#*:}"; id="${id%%:*}" ;; esac
   launcher="$P/apps/$name.app/Contents/MacOS/$program"
   for_mavericks "$launcher"
+  [ -x "$launcher" ] || bad "$name can't be started: $launcher is not executable"
   [ "$(loads "$launcher")" = /usr/lib/libSystem.B.dylib ] || bad "$name links more than libSystem"
   # codesign's own reading of it, where there is one
   if [ "$(sw_vers -productVersion 2>/dev/null | cut -d. -f1-2)" = 10.9 ]; then
