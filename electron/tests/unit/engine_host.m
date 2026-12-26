@@ -39,6 +39,16 @@ void checkFailed(const char *file, int line, const char *what, NSString *details
     printf("%s: %s:%d: %s: %s\n", gCase, slash ? slash + 1 : file, line, what, [details UTF8String]);
 }
 
+id keep(id object) {
+    static const char *kept;
+    static NSMutableArray *objects;
+    if (!objects) objects = [[NSMutableArray alloc] init];
+    if (kept != gCase) [objects removeAllObjects];   // an earlier case's
+    kept = gCase;
+    if (object) [objects addObject:object];
+    return object;
+}
+
 void letPass(NSTimeInterval seconds) { turn(seconds, nil); }
 
 #pragma mark - The host's end
@@ -96,7 +106,10 @@ void letPass(NSTimeInterval seconds) { turn(seconds, nil); }
     [events addObject:@"commit"];
     [self note:@"commit" of:view];
 }
-- (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url { [events addObject:@"inPage"]; }
+- (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {
+    [events addObject:@"inPage"];
+    [self note:@"inPage" of:view];
+}
 - (void)view:(id<EHEngineView>)view willRedirectToURL:(NSString *)url { [events addObject:@"redirect"]; }
 - (void)view:(id<EHEngineView>)view didFinishLoadOfURL:(NSString *)url {
     [events addObject:@"finish"];
@@ -304,7 +317,11 @@ NSString *datedFile(NSString *place, NSString *text, time_t modified) {
 
 @implementation FakePrint
 - (void)setShowsPrintPanel:(BOOL)flag { [gPrinted addObject:@(flag)]; }
-- (BOOL)runOperation { [gPrinted addObject:@"run"]; return [gPrinted[0] boolValue]; }
+- (BOOL)runOperation {
+    BOOL panel = [[gPrinted lastObject] isEqual:@YES];
+    [gPrinted addObject:@"run"];
+    return panel;
+}
 @end
 
 @interface NSPrintOperation (Engine)

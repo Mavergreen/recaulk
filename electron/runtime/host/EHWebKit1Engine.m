@@ -59,8 +59,7 @@ static void deliverWaiting(void *unused) {
     }
 }
 
-static void later(id owner, void (^deliver)(id), void (^gone)(void), BOOL forWebKit) {
-    if (!defers()) { deliver(owner); return; }
+static void enqueue(id owner, void (^deliver)(id), void (^gone)(void), BOOL forWebKit) {
     if (!gWaiting) {
         gWaiting = [[NSMutableArray alloc] init];
         CFRunLoopSourceContext context = {.perform = deliverWaiting};
@@ -78,6 +77,11 @@ static void later(id owner, void (^deliver)(id), void (^gone)(void), BOOL forWeb
     askForTurn();
 }
 
+static void later(id owner, void (^deliver)(id), void (^gone)(void), BOOL forWebKit) {
+    if (defers()) enqueue(owner, deliver, gone, forWebKit); else deliver(owner);
+}
+
+void EHNextTurn(id owner, void (^deliver)(id owner), void (^gone)(void)) { enqueue(owner, deliver, gone, NO); }
 void EHLater(id owner, void (^deliver)(id owner), void (^gone)(void)) { later(owner, deliver, gone, NO); }
 void EHAnswerLater(id owner, void (^deliver)(id owner), void (^gone)(void)) { later(owner, deliver, gone, YES); }
 

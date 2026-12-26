@@ -18,7 +18,6 @@ static NSString *notBuilt(NSString *name) {
     if ([name hasPrefix:@"download_"] || [name hasPrefix:@"wk_download_"]) return panels;
     return @{@"close_inside_open_requested": panels, @"wk_open_by_script": panels, @"close_inside_dialog": panels, @"find_hit_and_miss": panels,
              @"capture_size": panels, @"pdf_header": panels, @"print_operation": panels, @"response_download": panels,
-             @"load_numbers": @"it expects no end of a load that never starts: the plan's amendment after 0B's review changes that",
              @"scheme_request": stores, @"cache": stores, @"cookies_round_trip": stores}[name];
 }
 static NSString *textOf(EHIPCPayload *message) { return [firstArgument(message, @"unit") description]; }
@@ -236,20 +235,10 @@ void wk_optional_left_out(void) {
 
 #pragma mark - Loads and places
 
-// Notes the number inside a step in the page too
-@interface StepHost : Host
-@end
-@implementation StepHost
-- (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {
-    [super view:view didNavigateInPageToURL:url];
-    [loads addObject:[NSString stringWithFormat:@"inPage %ld", (long)[view eventLoadNumber]]];
-}
-@end
-
 // spec: electron/runtime/host/EHEngine.h -- each load with a number ends with one event of that number, on a later turn, unless
 //       the view closes first
 void wk_every_load_ends(void) {
-    Host *host = [[StepHost new] autorelease];
+    Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
     int listening;
     NSString *silent = silentURL(&listening), *page = served(@"page");

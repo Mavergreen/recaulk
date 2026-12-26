@@ -71,6 +71,7 @@
     WEBKIT1(page_closes_itself, "it doesn't tell of window.close(); wk_page_asks_to_close") \
     WK(wk_page_asks_to_close, "WebKit1 doesn't tell of window.close(); page_closes_itself") \
     BOTH(load_numbers) \
+    BOTH(load_ends_once) \
     WK(wk_every_load_ends, "the ends that WebKit doesn't tell of, which this engine makes itself; load_numbers") \
     WK(wk_redirect_title_agent, "this engine watches WKWebView's properties for them") \
     WK(wk_steps_in_the_page, "this engine watches WKWebView's address for them") \

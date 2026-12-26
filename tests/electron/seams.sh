@@ -36,13 +36,15 @@ shared="$(echo "$shared" | alternatives)"
 messages="$(echo "$messages" | grep -vxE "$shared" | alternatives)"
 
 allow=''   # a sed script, for one rule: takes out of a line what its file may name after all
+only='*'   # the one file that allow is for, if not all
 rule() {   # rule WHAT REGEX FILE...: prints each line of code that names WHAT, outside the FILE patterns
   what="$1"; regex="$2"; shift 2
   for f in "$D"/code/*; do
     name="${f##*/}"; allowed=no
     for p in "$@"; do case "$name" in $p) allowed=yes ;; esac; done
     [ "$allowed" = no ] || continue
-    sed "$allow" "$f" | grep -nE "(^|[^A-Za-z0-9_])($regex)" | sed "s|^|$name may not name $what: |" || :
+    case "$name" in $only) script="$allow" ;; *) script= ;; esac
+    sed "$script" "$f" | grep -nE "(^|[^A-Za-z0-9_])($regex)" | sed "s|^|$name may not name $what: |" || :
   done
 }
 
@@ -83,10 +85,11 @@ scan() {   # scan DIR: applies every rule to DIR
   # spec: electron/runtime/host/EHEngine.h -- the rest of the host knows a download only as an
   #       id<EHEngineDownload>, and schemes, cookies, credentials and the cache only by a data store.
   rule 'a WebKit1 download' 'NSURLDownload' 'EHWebKit1Download.*'
-  # spec: electron/runtime/host/EHWebKit1View.m EHLoadNumber -- a mark on a request uses no handler
-  allow='s/\[NSURLProtocol setProperty://g; s/\[NSURLProtocol propertyForKey://g'
+  # spec: electron/runtime/host/EHWebKit1View.m EHLoadNumber -- it marks its own requests, which uses no handler
+  allow='s/\[NSURLProtocol setProperty:\(.*\) forKey:EHLoadNumber /\1/; s/\[NSURLProtocol propertyForKey:EHLoadNumber //'
+  only='EHWebKit1View.m'
   rule 'the scheme handler' 'EHProtocol|NSURLProtocol' 'EHProtocol.*' 'EHWebKit1DataStore.m' 'EHWebKit1Engine.m'
-  allow=''
+  allow='' only='*'
   rule 'the session' 'NSHTTPCookie|NSURLCredentialStorage|NSURLCache([^A-Za-z0-9_]|$)' 'EHWebKit1DataStore.m'
 }
 
@@ -138,6 +141,9 @@ planted EHApp.m 'WebKit1' '@import WebKit;'
 planted EHApp.m 'the session' '[[NSURLCache sharedURLCache] removeAllCachedResponses];'
 planted EHApp.m 'the scheme handler' '[NSURLProtocol registerClass:[NSObject class]];'
 planted EHWebKit1View.m 'the scheme handler' '[NSURLProtocol registerClass:[NSObject class]];'
+planted EHWebKit1View.m 'the scheme handler' '[NSURLProtocol setProperty:@YES forKey:@"EHProtocolHandled" inRequest:request];'
+planted EHWindow.m 'the scheme handler' '[NSURLProtocol setProperty:@1 forKey:EHLoadNumber inRequest:request];'
+planted EHApp.m 'the scheme handler' '[NSURLProtocol propertyForKey:EHLoadNumber inRequest:request];'
 planted EHApp.m 'a WebKit1 message' 'id v = [page view]; [v stringByEvaluatingJavaScriptFromString:@"1"];'
 planted EHWindow.m 'a WebKit1 message' '[[(id)[_page view] mainFrame] stopLoading];'
 planted EHWindow.m 'a WebKit1 message' 'SEL s = NSSelectorFromString(@"setCustomUserAgent:");'

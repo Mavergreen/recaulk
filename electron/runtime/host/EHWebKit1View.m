@@ -150,7 +150,19 @@ static NSError *pageIsGone(void) {
                            userInfo:@{NSLocalizedDescriptionKey: @"the page is gone"}];
 }
 
-// On the request of loadURL:number:, which its load's data source keeps: @[which call it was, its number]
+// A loadURL:number: whose load hasn't started, and may never
+@interface EHUnstarted : NSObject {
+@public
+    NSInteger number;
+    NSString *url;
+    BOOL asked;   // the host is being asked whether to go there
+}
+@end
+@implementation EHUnstarted
+- (void)dealloc { [url release]; [super dealloc]; }
+@end
+
+// On the request of loadURL:number:, which its load's data source keeps: which call it was, the key in _unstarted
 static NSString *const EHLoadNumber = @"EHLoadNumber";
 
 @implementation EHWebKit1View {
@@ -166,7 +178,11 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
     NSArray *_dragRegions;       // rects the page says drag the window
     NSArray *_controlRegions;    // rects inside those that do not
     NSInteger _provisionalNumber, _committedNumber;   // loadURL:number:'s, of the main frame's two loads
-    NSInteger _lastAsked, _lastStarted;               // which loadURL:number: it was, counted from 1
+    NSString *_committedURL;
+    NSInteger _lastKey;
+    NSMutableDictionary *_unstarted;   // key -> EHUnstarted
+    NSMutableArray *_beginning;        // the numbers of the loadURL:number: calls that haven't returned
+    NSNumber *_following;              // the key of the load that WebKit is being allowed
 }
 
 @synthesize delegate = _delegate, viewId = _viewId, closed = _closed, preloadScripts = _preloadScripts;
@@ -178,6 +194,8 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
     _delegate = [configuration delegate];
     _reportsDragRegions = [configuration reportsDragRegions];
     _held = [[NSMutableDictionary alloc] init];
+    _unstarted = [[NSMutableDictionary alloc] init];
+    _beginning = [[NSMutableArray alloc] init];
     [self setPreloadScripts:[configuration preloadScripts]];
 
     _webView = [[EHPageView alloc] initWithFrame:[configuration frame]
@@ -228,6 +246,7 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
     [self close];
     EHForget(self);   // also what came after an earlier close
     [_bridge release]; [_requests release]; [_downloads release]; [_webView release]; [_documentId release]; [_held release];
+    [_unstarted release]; [_beginning release]; [_committedURL release];
     [_preloadScripts release]; [_userAgent release]; [_dragRegions release]; [_controlRegions release];
     [super dealloc];
 }
@@ -248,6 +267,7 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
     [_webView setDownloadDelegate:nil];
     [_requests setOwner:nil];
     [_webView removeFromSuperview];
+    [_unstarted removeAllObjects];
     for (EHAnswer answer in [_held allValues]) answer(nil);
     EHForget(self);
 }
@@ -300,7 +320,8 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
 - (void)tell:(void (^)(id<EHEngineViewDelegate> delegate, EHWebKit1View *view))event { [self tellOfLoad:0 event:event]; }
 
 - (void)tellOfLoad:(NSInteger)number event:(void (^)(id<EHEngineViewDelegate> delegate, EHWebKit1View *view))event {
-    EHLater(self, ^(EHWebKit1View *view) {
+    // spec: EHEngine.h loadURL:number: -- the call that began a load isn't interrupted by its end
+    (number && [_beginning containsObject:@(number)] ? EHNextTurn : EHLater)(self, ^(EHWebKit1View *view) {
         id<EHEngineViewDelegate> delegate = [view heldDelegate];
         NSInteger outer = view->_eventLoadNumber;   // of an event that this one comes inside
         view->_eventLoadNumber = number;
@@ -345,14 +366,56 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
 - (void)loadURL:(NSString *)url number:(NSInteger)number {
     if (_closed) return;
     NSURL *target = [NSURL URLWithString:url];
-    if (!target) { NSLog(@"[host] bad URL: %@", url); return; }
-    NSURLRequest *request = [NSURLRequest requestWithURL:target];
-    if (number) {
-        NSMutableURLRequest *numbered = [[request mutableCopy] autorelease];
-        [NSURLProtocol setProperty:@[@(++_lastAsked), @(number)] forKey:EHLoadNumber inRequest:numbered];
-        request = numbered;
+    if (!target) {
+        NSLog(@"[host] bad URL: %@", url);
+        if (number) [self load:number of:url gaveUp:NSURLErrorBadURL];
+        return;
     }
-    [[_webView mainFrame] loadRequest:request];
+    [self endUnstartedBut:nil];   // WebKit is no longer asking about it
+    NSURLRequest *request = [NSURLRequest requestWithURL:target];
+    if (!number) { [[_webView mainFrame] loadRequest:request]; return; }
+    [[self retain] autorelease];
+    NSNumber *key = @(++_lastKey);
+    EHUnstarted *load = [[[EHUnstarted alloc] init] autorelease];
+    load->number = number;
+    load->url = [[target absoluteString] copy];
+    _unstarted[key] = load;
+    NSMutableURLRequest *numbered = [[request mutableCopy] autorelease];
+    [NSURLProtocol setProperty:key forKey:EHLoadNumber inRequest:numbered];
+    [_beginning addObject:@(number)];
+    [[_webView mainFrame] loadRequest:numbered];
+    [_beginning removeLastObject];
+    if (!load->asked) [self endUnstarted:key];
+}
+
+- (void)load:(NSInteger)number of:(NSString *)url gaveUp:(NSInteger)code {
+    NSDictionary *info = @{NSURLErrorFailingURLStringErrorKey: url ?: @"", NSLocalizedDescriptionKey:
+        code == NSURLErrorBadURL ? @"the address is not a valid one" : @"the load was given up"};
+    NSError *error = [NSError errorWithDomain:NSURLErrorDomain code:code userInfo:info];
+    EHNextTurn(self, ^(EHWebKit1View *view) {
+        [view tellOfLoad:number event:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *from) {
+            [delegate view:from didFailLoadOfURL:url ?: @"" error:error];
+        }];
+    }, nil);
+}
+
+// Does nothing for a load that has started, or ended.
+- (void)endUnstarted:(NSNumber *)key {
+    EHUnstarted *load = [[_unstarted[key] retain] autorelease];
+    if (!load) return;
+    [_unstarted removeObjectForKey:key];
+    [self load:load->number of:load->url gaveUp:NSURLErrorCancelled];
+}
+
+- (void)endUnstartedBut:(NSNumber *)spared {
+    for (NSNumber *key in [[_unstarted allKeys] sortedArrayUsingSelector:@selector(compare:)])
+        if (![key isEqual:spared]) [self endUnstarted:key];
+}
+
+- (NSNumber *)keyOfRequest:(NSURLRequest *)request {
+    // A reload's request is a copy of the one that loaded the page, key and all; but that one is no longer in _unstarted.
+    NSNumber *key = [NSURLProtocol propertyForKey:EHLoadNumber inRequest:request];
+    return key && _unstarted[key] ? key : nil;
 }
 
 - (void)loadHTML:(NSString *)html baseURL:(NSURL *)base {
@@ -367,7 +430,11 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
         [_webView reload:nil];
 }
 
-- (void)stop { [[_webView mainFrame] stopLoading]; }
+- (void)stop {
+    [[self retain] autorelease];
+    [[_webView mainFrame] stopLoading];
+    [self endUnstartedBut:nil];
+}
 
 // There is no separate renderer process to end, so the page is torn down and
 // loaded again, which is what the app is asking to happen.
@@ -574,7 +641,9 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
               [cookies length] ? cookies : @"(none visible to JS)");
     }
     NSString *url = [self currentURL];
-    [self tellOfLoad:_committedNumber event:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didFinishLoadOfURL:url]; }];
+    NSInteger number = _committedNumber;
+    _committedNumber = 0;
+    [self tellOfLoad:number event:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didFinishLoadOfURL:url]; }];
 }
 
 - (NSString *)urlForFrame:(WebFrame *)frame {
@@ -585,11 +654,14 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
 
 - (void)webView:(WebView *)sender didStartProvisionalLoadForFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
-    // A reload's request is a copy of the one that loaded the page, with its number, which has started before.
-    NSArray *asked = [NSURLProtocol propertyForKey:EHLoadNumber inRequest:[[frame provisionalDataSource] initialRequest]];
-    BOOL isNew = [[asked firstObject] integerValue] > _lastStarted;
-    _provisionalNumber = isNew ? [[asked lastObject] integerValue] : 0;
-    if (isNew) _lastStarted = [[asked firstObject] integerValue];
+    NSNumber *key = [self keyOfRequest:[[frame provisionalDataSource] initialRequest]];
+    [self endUnstartedBut:key];   // a frame has one load to come
+    // platform: Aqua WebKit 9625.2.8.11.9.3 -- by now it has stopped a page that was shown and hadn't finished, and tells of no
+    //           end of it, even if the new load fails and that page stays
+    if (_committedNumber) [self load:_committedNumber of:_committedURL gaveUp:NSURLErrorCancelled];
+    _committedNumber = 0;
+    _provisionalNumber = key ? ((EHUnstarted *)_unstarted[key])->number : 0;
+    if (key) [_unstarted removeObjectForKey:key];
     [self tellOfLoad:_provisionalNumber event:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) {
         [delegate viewDidStartLoading:view];
     }];
@@ -600,13 +672,20 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
     _committedNumber = _provisionalNumber;
     _provisionalNumber = 0;
     NSString *url = [self urlForFrame:frame];
+    [_committedURL release]; _committedURL = [url copy];
     [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didCommitURL:url]; }];
 }
 
 - (void)webView:(WebView *)sender didChangeLocationWithinPageForFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
     NSString *url = [self urlForFrame:frame];
-    [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didNavigateInPageToURL:url]; }];
+    // The page's own code can move in the page too, meanwhile: when it is asked whether it may be left, for one.
+    EHUnstarted *load = _following ? _unstarted[_following] : nil;
+    NSInteger number = load && [load->url isEqualToString:url] ? load->number : 0;
+    if (number) [_unstarted removeObjectForKey:_following];
+    [self tellOfLoad:number event:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) {
+        [delegate view:view didNavigateInPageToURL:url];
+    }];
 }
 
 - (void)webView:(WebView *)sender willPerformClientRedirectToURL:(NSURL *)url
@@ -617,7 +696,10 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
 }
 
 - (void)webView:(WebView *)sender didFailLoadWithError:(NSError *)error forFrame:(WebFrame *)frame {
-    if (frame == [sender mainFrame]) [self loadOfFrame:frame number:_committedNumber failed:error];
+    if (frame != [sender mainFrame]) return;
+    NSInteger number = _committedNumber;
+    _committedNumber = 0;
+    [self loadOfFrame:frame number:number failed:error];
 }
 
 - (void)loadOfFrame:(WebFrame *)frame number:(NSInteger)number failed:(NSError *)error {
@@ -765,13 +847,28 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
         request:(NSURLRequest *)request frame:(WebFrame *)frame
         decisionListener:(id<WebPolicyDecisionListener>)listener {
     BOOL isMainFrame = frame == [sender mainFrame];
+    NSNumber *key = isMainFrame ? [self keyOfRequest:request] : nil;
+    if (key) ((EHUnstarted *)_unstarted[key])->asked = YES;
     [self ask:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view, EHAnswer answer) {
         [delegate view:view decideNavigationToURL:[[request URL] absoluteString] ?: @"" isMainFrame:isMainFrame
               decision:^(EHPolicy policy) { answer(@(policy)); }];
     } then:^(EHWebKit1View *view, NSNumber *policy) {
-        if (view) [view follow:policy for:request listener:listener];
+        if (view) [view follow:policy ofLoad:key for:request listener:listener];
         else [listener ignore];
     }];
+}
+
+// key: nil for a load with no number
+- (void)follow:(NSNumber *)policy ofLoad:(NSNumber *)key for:(NSURLRequest *)request
+      listener:(id<WebPolicyDecisionListener>)listener {
+    if (!key) { [self follow:policy for:request listener:listener]; return; }
+    if (!_unstarted[key]) { [listener ignore]; return; }   // the host was told of its end while it was being asked
+    [[self retain] autorelease];
+    NSNumber *outer = _following;
+    _following = key;
+    [self follow:policy for:request listener:listener];
+    _following = outer;
+    [self endUnstarted:key];
 }
 
 - (void)webView:(WebView *)sender decidePolicyForMIMEType:(NSString *)type

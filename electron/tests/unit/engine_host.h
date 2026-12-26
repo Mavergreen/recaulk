@@ -25,7 +25,6 @@ typedef struct {
     void (*withCache)(void (*use)(void));        // calls it, with a cache that keeps what pages fetch
     NSString *(*notBuilt)(NSString *name);       // why this case can't be asked of the engine yet; nil: it can. NULL: all can
     BOOL attributed;                             // EHFrameRef's
-    BOOL failsBeforeNext;                        // a load that another replaces has failed before that one starts
 } EHForms;
 extern const EHForms kWebKit1Forms, kWKForms;
 extern const EHForms *gForms;            // the tested engine's
@@ -46,6 +45,7 @@ void checkFailed(const char *file, int line, const char *what, NSString *details
 
 BOOL turn(NSTimeInterval seconds, BOOL (^done)(void));   // runs the loop until done, or for so long. NO: it never was
 BOOL waitFor(BOOL (^done)(void));        // the same for at most 10 s, after which the case has failed
+id keep(id object);                      // holds what a completion gives until the case ends: the turn that it came in frees its own
 void letPass(NSTimeInterval seconds);    // so that what must not come could
 
 // Records what one view reports. A block, where there is one, answers or acts for the host.
