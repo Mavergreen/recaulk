@@ -29,6 +29,9 @@ COMMANDS = [re.compile(c) for c in (
     r'test "\$GITHUB_ACTIONS" = true && defaults write com\.github\.Electron ApplePersistenceIgnoreState -bool YES')]
 # It changes the settings of the user who runs it, so it stands in the job only, and every file that names it is seen here.
 SETTING = r'ApplePersistenceIgnoreState|defaults +write +(-app +)?["\']?com\.github\.Electron'
+# What macOS then says on Electron's stderr, which a record of a question that was cut short has. Nothing runs a record.
+RECORD = re.compile(r'electron/tests/stage2/expected/[\d.]+(-fuse-off)?\.json')
+TOLD = 'ApplePersistenceIgnoreState: Existing state will not be touched.'
 
 
 def files():
@@ -129,7 +132,7 @@ def problems(text, others):
     for f, t in others.items():
         if re.search(NAMES, t) and not MAY.fullmatch(f):
             found.append('%s mentions it' % f)
-        if re.search(SETTING, t) and f not in ('.github/workflows/' + NAME, 'tests/electron-genuine-workflow.sh'):
+        if re.search(SETTING, t.replace(TOLD, '') if RECORD.fullmatch(f) else t) and f not in ('.github/workflows/' + NAME, 'tests/electron-genuine-workflow.sh'):
             found.append('%s has the setting for the runner' % f)
     first = body.find('defaults write')
     if not 0 <= first < body.find('python3 '):
@@ -198,6 +201,8 @@ elsewhere = {'.github/workflows/release.yml': 'gh workflow run electron-genuine.
              'build/x.sh': 'python3 electron/tests/stage2/run_fixtures.py', 'tests/x.sh': 'sh electron/tests/stage2/fetch-genuine.sh',
              'electron/tests/stage2/x.sh': 'defaults write com.github.Electron ApplePersistenceIgnoreState -bool YES',
              'electron/tests/stage2/y.py': "['defaults', 'write', d, 'ApplePersistenceIgnoreState']",
+             'electron/tests/stage2/expected/1.2.3.json': TOLD + ' defaults write com.github.Electron ApplePersistenceIgnoreState -bool YES',
+             'electron/tests/stage2/z.py': TOLD,
              '.github/actions/x/action.yml': 'gh api repos/x/actions/workflows/electron-genuine.yml/dispatches'}
 missed += [f + ' starts it' for f, line in elsewhere.items() if not problems(mine, dict(others, **{f: line}))]
 if missed:
