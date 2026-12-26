@@ -21,7 +21,8 @@ import test_guest_baseline as fake  # noqa: E402
 
 TRACE = os.path.join(fake.ROOT, "electron", "tests", "trace")
 STREAMS = ("fd3.in", "fd3.out", "bridge.jsonl")
-UNITS = ("download_race", "window_race", "main_process", "engine", "host", "store_identifier")
+UNITS = ("download_race", "window_race", "main_process", "engine", "engine-wk", "host", "store_identifier")
+PASSED = {"engine-wk": "PASS, 1 NOTRUN: cache"}
 KNOWN = "a failed load reports the failure"
 FIRST = "getName and getVersion come from the bundle"
 # a run of 14-downloads alone
@@ -62,7 +63,7 @@ exit "$status"
 UNIT = """#!/bin/sh
 said="$(dirname "$0")/$2.says"
 if [ -f "$said" ]; then cat "$said"; exit 1; fi
-echo "UNIT $2 PASS"
+case "$2" in engine-wk) echo "UNIT $2 PASS, 1 NOTRUN: cache" ;; *) echo "UNIT $2 PASS" ;; esac
 """
 
 
@@ -187,7 +188,7 @@ class GuestStage1Test(fake.Fixture):
         self.assertEqual(self.verdict(out), "PASS (stage1-before: 0 of 5 lanes vary; downloads alone: 20 run(s), no crash; "
                          "a check failed in downloads run(s) %s)" % " ".join(str(n) for n in range(1, 21)))
         self.assertEqual(self.attempts(parts), [(n, "ok") for n in range(1, 6)])
-        self.assertEqual([(one["name"], one["status"]) for one in parts["unit"]], [(name, "PASS") for name in UNITS])
+        self.assertEqual([(one["name"], one["status"]) for one in parts["unit"]], [(name, PASSED.get(name, "PASS")) for name in UNITS])
         self.assertEqual(len(hosts), 25)
         self.assertTrue(all(" electron-webkit-host " in h and "defer=unset" in h for h in hosts), hosts)
         self.assertTrue(all("suites=unset" in h for h in hosts[:5]) and all("suites=14-downloads" in h for h in hosts[5:]), hosts)
@@ -332,7 +333,7 @@ class GuestStage1Test(fake.Fixture):
         code, out, parts, hosts = self.stage1("stage1-before", HOOKS_STATUS="7")
         self.assertEqual([one["reason"] for one in parts["pass"]], ["the trace hooks failed their test"])
         self.assertEqual(len(parts["trace-hooks"]), 1)
-        self.assertEqual([one["status"] for one in parts["unit"]], ["PASS"] * 6)
+        self.assertEqual([one["status"] for one in parts["unit"]], [PASSED.get(name, "PASS") for name in UNITS])
         self.assertEqual(len(parts["downloads"]), 2)
         self.assertTrue(all("suites=14-downloads" in h and "insert=unset trace=unset" in h for h in hosts), hosts)
         self.assertEqual(code, 1)
@@ -343,7 +344,7 @@ class GuestStage1Test(fake.Fixture):
         self.unit_says("main_process", "no verdict\n")
         code, out, parts, _ = self.stage1("stage1-before")
         self.assertEqual([one["status"] for one in parts["unit"]],
-                         ["FAIL exit 1", "PASS", "NOTRUN run-unit.sh gave no verdict and exited 1", "PASS", "PASS", "PASS"])
+                         ["FAIL exit 1", "PASS", "NOTRUN run-unit.sh gave no verdict and exited 1", "PASS", PASSED["engine-wk"], "PASS", "PASS"])
         self.assertIn("  late: signal 11", out.splitlines())
         self.assertEqual((code, len(parts["downloads"])), (1, 2))
         self.assertTrue(self.verdict(out).startswith("FAIL unit download_race: FAIL exit 1; unit main_process: NOTRUN"),

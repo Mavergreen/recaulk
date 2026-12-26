@@ -3,7 +3,9 @@
 # spec: electron/tests/unit/engine-cases.txt -- engine.m's table has the cases that are listed there, each for the same
 #       engines and with the same reason, so that none stops running on an engine without anyone noticing; nor may one be NOTRUN
 #       that isn't listed so, and one that waits for a file of the host is listed only until that file is there
-#   usage: sh tests/electron/engine-cases.sh
+#   usage: sh tests/electron/engine-cases.sh [--none-waits]
+#          --none-waits: only fails, and names them, if any case waits. build/electron-core.sh --ship asks it, as an app gets the
+#          engine from what that ships
 set -eu
 cd "$(dirname "$0")/../.."
 U=electron/tests/unit
@@ -22,6 +24,11 @@ table() {
     -e 's/(WK, /(wk, /' -e 's/^MAY_NOTRUN(\([a-z0-9]*\), \([a-z0-9_]*\), "\(.*\)")$/notrun \1 \2 \3/' \
     -e 's/^NOTRUN_UNTIL(\([a-z0-9]*\), \([a-z0-9_]*\), "\(.*\)")$/notrun \1 \2 until \3/'
 }
+waiting() { table "$1" | sed -n 's/^notrun \([a-z0-9]*\) \([a-z0-9_]*\) until \(.*\)$/\1 \2 \3/p'; }
+none_waits() {   # none_waits DIR: prints each case that waits; one that can't be read as such counts as waiting too
+  [ "$(table "$1" | wc -l)" -gt 60 ] || echo "engine.m's table was not read"
+  waiting "$1" | sed 's/^\([^ ]*\) \([^ ]*\) \(.*\)$/\2 does not run on \1: it waits for \3/'
+}
 written() { sed -n 's/^void \([a-z0-9_]*\)(void) {.*/\1/p' "$1" | sort; }
 
 check() {   # check DIR HOST-DIR: prints what is wrong with the table, the list and the cases in DIR
@@ -36,13 +43,9 @@ check() {   # check DIR HOST-DIR: prints what is wrong with the table, the list 
   awk 'NR == FNR { on[$1] = $2; next }
     NF < 4 || !($3 in on) || (on[$3] != $2 && on[$3] != "both" && on[$3] != "host") || seen[$2, $3]++ {
       print "not a case of that engine, listed twice, or no reason: " $0 }' "$D/table" "$D/notrun"
-  # spec: electron/runtime/host/EHEngineChoice.m -- it lets an app have the engine for WKWebView, and by then nothing may wait
-  while read -r _ engine name until file; do
-    [ "$until" = until ] || continue
-    for there in "$file" EHEngineChoice.m; do
-      [ ! -e "$2/$there" ] || echo "$there is there, so $name must run on $engine: take it off the list"
-    done
-  done < "$D/notrun"
+  waiting "$1" | while read -r engine name file; do
+    [ ! -e "$2/$file" ] || echo "$file is there, so $name must run on $engine: take it off the list"
+  done
   for file in 'shared:both|host' webkit1:webkit1 wk:wk; do
     awk -v engines="^(${file#*:})\$" '$2 ~ engines { print $1 }' "$D/table" | sort > "$D/wanted"
     written "$1/engine_${file%:*}.m" | diff "$D/wanted" - |
@@ -64,10 +67,29 @@ lanes() {   # lanes HOST-DIR GUEST-STAGE1 VERIFY: prints which of the two leaves
   grep -qE "^UNITS='([^']* )?engine-wk:" "$2" || echo "EHEngineChoice.m is there, so UNITS in $2 must name engine-wk"
   grep -qE '^STAGE1_UNITS = \(.*"engine-wk"' "$3" || echo "EHEngineChoice.m is there, so STAGE1_UNITS in $3 must name engine-wk"
 }
+# spec: electron/tests/probes/verify.py STAGE1_NOTRUN -- what may be NOTRUN there is what the table says may always be
+always() {   # always VERIFY DIR
+  table "$2" | sed -n '/ until /d; s/^notrun wk \([a-z0-9_]*\) .*/\1/p' | sort | xargs > "$D/always"
+  sed -n 's/^STAGE1_NOTRUN = {"engine-wk": "\(.*\)"}$/\1/p' "$1" | cmp -s - "$D/always" ||
+    echo "STAGE1_NOTRUN in $1 isn't the table's: $(cat "$D/always")"
+}
+# spec: build/electron-core.sh --ship -- nothing else in build/ or a workflow may make the core for an app to use
+shippers() {   # shippers FILE...: prints each call of it that lets a case wait
+  grep -n 'electron-core[.]sh' "$@" /dev/null | grep -v '^[^:]*:[0-9]*: *#' | grep -v 'electron-core[.]sh"* --ship ' | sed 's/^/ships a core whose cases may wait: /'
+}
 LANE=electron/tests/baseline/guest-stage1.sh
 VERIFY=electron/tests/probes/verify.py
 
-found="$(check "$U" "$H"; lanes "$H" "$LANE" "$VERIFY")"
+if [ "${1:-}" = --none-waits ]; then
+  found="$(none_waits "$U")"
+  [ -n "$found" ] || exit 0
+  echo "$found" >&2
+  echo "engine-cases: the core can't ship while a case waits: $(echo "$found" | wc -l | tr -d ' ')" >&2
+  exit 1
+fi
+
+found="$(check "$U" "$H"; lanes "$H" "$LANE" "$VERIFY"; always "$VERIFY" "$U"
+  shippers $(ls build/*.sh .github/workflows/*.yml | grep -v '^build/electron-core[.]sh$') || :)"
 [ -z "$found" ] || bad "$found"
 
 planted() {   # planted WANTED FILE SED-SCRIPT
@@ -98,17 +120,32 @@ planted 'only engine-cases.txt has: notrun wk find_hit_and_miss' engine.m '/^   
 planted 'not a case of that engine, listed twice, or no reason: notrun wk one_session' engine.m \
   's/^    NOTRUN_UNTIL(WK, find_hit_and_miss,/    NOTRUN_UNTIL(WK, one_session,/'
 planted 'listed twice, or no reason: notrun wk capture_size' engine.m 's/^    NOTRUN_UNTIL(WK, find_hit_and_miss,/    NOTRUN_UNTIL(WK, capture_size,/'
-for there in EHWKPanels.m EHEngineChoice.m; do
-  rm -rf "${D:?}/host"
-  mkdir "$D/host"
-  : > "$D/host/$there"
-  check "$U" "$D/host" | grep -F "$there is there, so find_hit_and_miss must run on wk" > /dev/null || bad "a case may wait for $there for ever"
-done
-sed "s/^UNITS='/&engine-wk:140 /" "$LANE" > "$D/lane"
-sed 's/^STAGE1_UNITS = (/&"engine-wk", /' "$VERIFY" > "$D/verify"
-[ -z "$(lanes "$D/host" "$D/lane" "$D/verify")" ] || bad "a lane that runs engine-wk is refused"
-lanes "$D/host" "$LANE" "$D/verify" | grep -F "UNITS in $LANE" > /dev/null || bad "no lane need run engine-wk"
-lanes "$D/host" "$D/lane" "$VERIFY" | grep -F "STAGE1_UNITS in $VERIFY" > /dev/null || bad "no verifier need ask for engine-wk"
+mkdir "$D/host"
+: > "$D/host/EHWKPlanted.m"
+sed 's/"EHWK[A-Za-z]*[.]m")/"EHWKPlanted.m")/' "$U/engine.m" > "$D/unit/engine.m"
+sed 's/until EHWK[A-Za-z]*[.]m$/until EHWKPlanted.m/' "$U/engine-cases.txt" > "$D/unit/engine-cases.txt"
+if [ -n "$(waiting "$U")" ]; then
+  check "$D/unit" "$D/host" | grep -F "EHWKPlanted.m is there, so " > /dev/null || bad "a case may wait for a file for ever"
+fi
+: > "$D/host/EHEngineChoice.m"
+sed '/^UNITS=/s/engine-wk:[0-9]* //' "$LANE" > "$D/lane"
+sed '/^STAGE1_UNITS = /s/"engine-wk", //' "$VERIFY" > "$D/verify"
+lanes "$D/host" "$D/lane" "$VERIFY" | grep -F "UNITS in $D/lane" > /dev/null || bad "no lane need run engine-wk"
+lanes "$D/host" "$LANE" "$D/verify" | grep -F "STAGE1_UNITS in $D/verify" > /dev/null || bad "no verifier need ask for engine-wk"
+sed 's/^STAGE1_NOTRUN = {"engine-wk": "/&find_hit_and_miss /' "$VERIFY" > "$D/verify"
+[ -n "$(always "$D/verify" "$U")" ] || bad "the verifier may let a case be NOTRUN that has to run"
+
+# spec: tests/electron/engine-cases.sh --none-waits -- a table with one that waits, and one with none
+sed 's/^    MAY_NOTRUN(WK, cache, .*") /    NOTRUN_UNTIL(WK, cache, "EHWKPlanted.m") /' "$U/engine.m" > "$D/unit/engine.m"
+none_waits "$D/unit" | grep -Fx 'cache does not run on wk: it waits for EHWKPlanted.m' > /dev/null || bad "a core can ship with a case that waits"
+sed '/^    NOTRUN_UNTIL(/d' "$U/engine.m" > "$D/unit/engine.m"
+[ -z "$(none_waits "$D/unit")" ] || bad "a core can't ship though nothing waits: $(none_waits "$D/unit")"
+: > "$D/unit/engine.m"
+[ -n "$(none_waits "$D/unit")" ] || bad "a core can ship with a table that can't be read"
+printf 'sh build/electron-core.sh "$OUT" "$V"\n' > "$D/ships"
+[ -n "$(shippers "$D/ships")" ] || bad "a script may ship a core whose cases wait"
+printf '# electron-core.sh is not called here\nsh "$R/build/electron-core.sh" --ship "$OUT" "$V"\n' > "$D/ships"
+[ -z "$(shippers "$D/ships")" ] || bad "--ship isn't seen"
 
 [ "$fail" = 0 ] && echo "engine-cases OK"
 exit $fail

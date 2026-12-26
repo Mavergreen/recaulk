@@ -197,7 +197,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     alarm(120);
-    if (gOn == ON_WK) alarm(300);   // it takes 75 to 95 s here, by how busy the Mac is
+    if (gOn == ON_WK) alarm(250);   // it takes 75 to 95 s here, by how busy the Mac is
     time_t begun = time(NULL);
     gDefers = gOn == ON_WEBKIT1 && getenv("RECAULK_ENGINE_DEFER") && strcmp(getenv("RECAULK_ENGINE_DEFER"), "1") == 0;
     @autoreleasepool {

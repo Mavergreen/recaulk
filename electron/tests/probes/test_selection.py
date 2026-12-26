@@ -149,7 +149,7 @@ class SelectionTest(Case):
         for text, why in (("stage0 pains", "error: no suite is named pains; there are: stage0 stage1-before stage1-final panes node selftest session\n"),
                           # no verdict of theirs can be PASS without session's report, or stage 0's
                           ("sandbox", "error: no suite is named sandbox"), ("baseline", "error: no suite is named baseline"),
-                          ("stage1-final panes", "error: stage1-final panes may take 7110 s, and the job has room for 6300"),
+                          ("stage1-final panes", "error: stage1-final panes may take 7200 s, and the job has room for 6300"),
                           ("stage0; x", "error: no suite is named stage0;"),
                           ("# nothing\n", "error: the file suites names nothing"),
                           ("stage1-before stage1-final", "error: stage1-before and stage1-final cannot share a run"),
@@ -221,7 +221,7 @@ class TimeTest(unittest.TestCase):
     def test_a_unit_program_may_use_every_limit_of_its_own(self):
         """guest-stage1.sh stops none before its cases' own alarms would, in each of run-unit.sh's runs of it."""
         limits = dict((name, int(seconds)) for name, seconds in re.findall(
-            r"([a-z_]+):(\d+)", re.findall(r"\nUNITS='([^']*)'", self.source("baseline", "guest-stage1.sh"))[0]))
+            r"([a-z_-]+):(\d+)", re.findall(r"\nUNITS='([^']*)'", self.source("baseline", "guest-stage1.sh"))[0]))
         self.assertEqual(tuple(limits), selection.verify.STAGE1_UNITS)
         # run-unit.sh waits up to 50 times 0.2 s for the server
         self.assertIn("[ $n -lt 50 ]; do", self.source("unit", "run-unit.sh"))
@@ -229,15 +229,16 @@ class TimeTest(unittest.TestCase):
         self.assertEqual(re.findall(r'case "\$name" in ([a-z_|-]+)\) runs=asked ;; \*\) runs=\'at-once a-turn-late\'', self.source("unit", "run-unit.sh")),
                          ["host|engine-wk|wk_bridge|wk_loads"])
         for name, limit in limits.items():
-            source = self.source("unit", name + ".m")
-            seconds, cases = re.findall(r"\n    alarm\((\w+)\);", source), 1
+            source = self.source("unit", name.replace("-wk", "") + ".m")
+            alarm = r"\n    if \(gOn == ON_WK\) alarm\((\w+)\);" if name.endswith("-wk") else r"\n    alarm\((\w+)\);"
+            seconds, cases = re.findall(alarm, source), 1
             self.assertEqual(len(seconds), 1, name)
             if seconds == ["kChildSeconds"]:  # each case is a child of its own
                 seconds = re.findall(r"kChildSeconds = (\d+)", source)
                 listed, = re.findall(r"\bkCases\[\] = \{(.*?)\};", source, re.S)
                 cases = len(re.findall(r'\{"[\w-]+", @|(?<!@)"[\w-]+"(?=[,}]|$)', listed))
                 self.assertEqual(cases, {"window_race": 11, "download_race": 4}[name])
-            worst = (int(seconds[0]) * cases + (10 if name in server.split("|") else 0)) * (1 if name == "host" else 2)
+            worst = (int(seconds[0]) * cases + (10 if name in server.split("|") else 0)) * (1 if name in ("host", "engine-wk") else 2)
             self.assertGreaterEqual(limit, worst, name)
         # G1, run 51867871824: a pass took up to 127 s from its line to the next. The final lane makes 18 at the most
         budget = self.number(r'BUDGET="\$\{STAGE1_BUDGET:-(\d+)\}"', "baseline", "guest-stage1.sh")

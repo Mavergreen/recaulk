@@ -1028,6 +1028,13 @@ class VerifyTest(unittest.TestCase):
         self.assertIn("trace-hooks: FAIL unknown mode", out)
         self.assertEqual((code, out[-1]), (1, "stage0: FAIL"))
 
+    @staticmethod
+    def units(**others):
+        passed = dict((name, "PASS") for name in verify.STAGE1_UNITS)
+        passed["engine-wk"] = "PASS, 1 NOTRUN: cache"
+        passed.update((name.replace("_wk", "-wk"), status) for name, status in others.items())
+        return [{"name": name, "status": passed[name]} for name in verify.STAGE1_UNITS]
+
     def stage1(self, which="stage1-before", **changes):
         """The lines of stage-1 lane WHICH when it passes. CHANGES replace the lines of a part, and None drops them."""
         known, = verify.KNOWN_FAILING
@@ -1038,7 +1045,7 @@ class VerifyTest(unittest.TestCase):
             "varying": [{"status": "ok", "lanes": ["a"], "of": 9}],
             "compare": [{"set": name, "status": "ok", "differences": 0} for name in sets[1:]],
             "details": [{"set": name, "status": "ok", "differences": 0} for name in sets[1:]],
-            "unit": [{"name": name, "status": "PASS"} for name in verify.STAGE1_UNITS],
+            "unit": self.units(),
             "downloads": [{"attempt": 1, "status": "ok"}] if which == "stage1-before" else [],
             "raw": [{"name": "%s-%d" % (name, n), "status": "printed"} for name in sets for n in range(1, 6)],
             "end": [{}]}
@@ -1092,6 +1099,11 @@ class VerifyTest(unittest.TestCase):
                  "FAIL unit download_race: FAIL exit 7"),
                 ("stage1-before", {"unit": [{"name": name, "status": "NOTRUN x"} for name in verify.STAGE1_UNITS]},
                  "INCOMPLETE unit download_race: NOTRUN x"),
+                # a case that waits, one that ought to wait no more, and one that another program may not leave out
+                ("stage1-before", {"unit": self.units(engine_wk="PASS, 2 NOTRUN: cache print_operation")},
+                 "INCOMPLETE unit engine-wk: PASS, 2 NOTRUN: cache print_operation"),
+                ("stage1-before", {"unit": self.units(engine_wk="PASS")}, "INCOMPLETE unit engine-wk: PASS ("),
+                ("stage1-before", {"unit": self.units(engine="PASS, 1 NOTRUN: cache")}, "INCOMPLETE unit engine: PASS, 1 NOTRUN: cache"),
                 ("stage1-before", {"downloads": [{"attempt": 1, "status": "incomplete", "crashed": True}]}, "PASS ("),
                 ("stage1-before", {"downloads": [{"attempt": 1, "status": "incomplete", "reason": "timeout"}]},
                  "INCOMPLETE downloads run 1: timeout"),

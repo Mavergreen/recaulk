@@ -46,7 +46,7 @@ ROOM = 6300
 # the seconds after which each part stops itself; test_selection.py holds them to the scripts' own
 PROBES = 45 * (6 + 3 * 4)  # spec: electron/tests/probes/run-probes.sh PROBE_WATCHDOG -- six modes, and three of four legs, the cleaning included
 SUITES = 4500             # spec: electron/tests/baseline/guest-baseline.sh BASELINE_BUDGET
-STAGE1 = 3900 + 1500      # spec: electron/tests/baseline/guest-stage1.sh STAGE1_BUDGET, and guest-run.sh's for the suites then
+STAGE1 = 3990 + 1500      # spec: electron/tests/baseline/guest-stage1.sh STAGE1_BUDGET, and guest-run.sh's for the suites then
 PANES = 1771              # spec: electron/tests/panes/run_panes.py whole -- every run, each at its limit
 PANES_LEAST = 900         # what they need for the runs a converted app would make; beside stage 0 they get what is left of ROOM
 BOUNDS = {"before-login": 600, "session": 3600}  # spec: guest-prepare.sh, guest-run.sh

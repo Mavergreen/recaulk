@@ -11,7 +11,7 @@
 #                           RECAULK_ENGINE_DEFER=1; and how both differ from the unmodified host's
 #          No part stops the others. Each prints ELECTRON-PROBE {"mode": "stage1", "part": ...} lines, and at the end the
 #          traces of the attempts that were not complete are printed raw too, if there is room. Exits 0 only when
-#          judge_stage1 passes those lines. The parts share STAGE1_BUDGET seconds (3900): one that does not fit is
+#          judge_stage1 passes those lines. The parts share STAGE1_BUDGET seconds (3990): one that does not fit is
 #          cut short or not run, and says so. STAGE1_DOWNLOADS replaces the 20, and STAGE1_WORK is where the
 #          traces go (default: a directory this makes and removes).
 set -u
@@ -23,7 +23,7 @@ case "$lane" in stage1-before|stage1-final) ;; *) say "no lane $lane"; exit 1 ;;
 AQUA="${GUEST_AQUA:-/usr/local/bin/guest-macosx-aqua}"
 MARKER="${GUEST_MARKER:-/usr/local/sbin/guest-macosx-shutdown}"
 PYTHON="${PYTHON:-/usr/bin/python}"
-BUDGET="${STAGE1_BUDGET:-3900}"
+BUDGET="${STAGE1_BUDGET:-3990}"
 # spec: electron/tests/probes/test_guest_stage1.py -- the same two keys as guest-baseline.sh's
 [ -x "$MARKER" ] || { say "no $MARKER: not a disposable mavericks-vm guest, so nothing was changed"; exit 1; }
 [ "${RECAULK_ELECTRON_PROBES:-}" = true ] || { say "RECAULK_ELECTRON_PROBES is not true: no probes run asked for this, so nothing was changed"; exit 1; }
@@ -59,9 +59,9 @@ compared() {
 }
 
 # spec: electron/tests/unit/run-unit.sh -- one at a time, so that one that hangs costs only itself. Each with its seconds: what
-#       its own alarms allow it (window_race has eleven cases of 30 s), twice for all but host, since run-unit.sh runs
-#       them both ways, and a little more
-UNITS='download_race:270 window_race:700 main_process:130 engine:270 host:70 store_identifier:20'
+#       its own alarms allow it (window_race has eleven cases of 30 s), twice for all but host and engine-wk, since
+#       run-unit.sh runs them both ways, and 5 s more
+UNITS='download_race:265 window_race:685 main_process:125 engine:265 engine-wk:265 host:65 store_identifier:25'
 units() {
   for unit in $UNITS; do
     name="${unit%:*}" status=0

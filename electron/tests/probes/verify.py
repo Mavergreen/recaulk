@@ -585,7 +585,10 @@ def judge_baseline(found):
 KNOWN_FAILING = frozenset(["11-web-contents\ta failed load reports the failure"])
 # spec: electron/tests/baseline/guest-stage1.sh -- the sets of passes each lane runs, and the unit programs
 STAGE1_SETS = {"stage1-before": ("before",), "stage1-final": ("before", "after", "deferred")}
-STAGE1_UNITS = ("download_race", "window_race", "main_process", "engine", "host", "store_identifier")
+STAGE1_UNITS = ("download_race", "window_race", "main_process", "engine", "engine-wk", "host", "store_identifier")
+# spec: electron/tests/unit/engine-cases.txt -- the cases that can be NOTRUN there for good. One that waits for its file isn't among
+#       them, so until none does this lane is INCOMPLETE. tests/electron/engine-cases.sh holds this to the list
+STAGE1_NOTRUN = {"engine-wk": "cache"}
 STAGE1_PARTS = ("lane", "pass", "varying", "compare", "details", "unit", "downloads", "raw", "end")
 
 
@@ -656,7 +659,8 @@ def judge_stage1(found):
             wrong.append("%s checks: %d difference(s)" % (name, details["differences"]))
     for name in STAGE1_UNITS:
         said = [str(one.get("status")) for one in parts("unit", name=name)]
-        if said != ["PASS"]:
+        notrun = STAGE1_NOTRUN.get(name)
+        if said != ["PASS, %d NOTRUN: %s" % (len(notrun.split()), notrun) if notrun else "PASS"]:
             (wrong if [one for one in said if one.startswith("FAIL")] else missing).append(
                 "unit %s: %s" % (name, " ".join(said) or "no report"))
     if lane == "stage1-before":
