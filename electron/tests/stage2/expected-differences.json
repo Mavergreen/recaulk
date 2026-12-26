@@ -1,0 +1,13 @@
+{
+  "differences": [
+    {"about": "permission", "versions": ["28.3.3", "44.12.2"],
+     "claims": ["geolocation with no handler", "notifications with no handler"],
+     "reason": "with no handler Electron grants every permission (electron_permission_manager.cc); our design denies it"},
+    {"about": "popup-asks-webviewtag", "versions": ["28.3.3", "44.12.2"],
+     "claims": ["a popup that asks for webviewTag"],
+     "reason": "Electron opens the popup; our design refuses it, as no class covers it"},
+    {"about": "other-partition", "versions": ["28.3.3", "44.12.2"],
+     "claims": ["a child of another partition"],
+     "reason": "Electron makes a child in its opener's session whatever its preferences say (WebContentsCreatedWithFullParams); our design refuses it"}
+  ]
+}

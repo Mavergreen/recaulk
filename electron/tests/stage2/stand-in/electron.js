@@ -13,6 +13,9 @@ const vm = require('vm');
 
 const { fileURLToPath } = require('url');
 
+// spec: ../test_flows.py -- faults to plant, by name: what a runtime could get wrong and a fixture must notice; and what
+//       genuine Electron does otherwise than our design
+const FAULTS = new Set((process.env.STAND_IN_FAULTS || '').split(',').filter(Boolean));
 const VERSION = process.env.STAND_IN_VERSION || '44.12.2';
 const APP = path.resolve(process.argv.slice(2).find((a) => !a.startsWith('-')));
 Object.defineProperty(process.versions, 'electron', { value: VERSION });
@@ -106,6 +109,7 @@ class Page extends EventEmitter {
     super();
     Object.assign(this, { url, prefs, ses, contents, opener, parent, isolated: prefs.contextIsolation !== false });
     this.setMaxListeners(0);
+    this.waiting = new Map();
     this.window = vm.createContext({}, { codeGeneration: { strings: !policy, wasm: false } });
     this.realm = vm.runInContext(REALM, this.window);
     this.document = this.makeDocument();
@@ -231,7 +235,7 @@ class Page extends EventEmitter {
       fetch: (url, options) => this.read(url, options),
       localStorage: { getItem: (k) => (k in local() ? local()[k] : null), setItem: (k, v) => { local()[k] = v; } },
       navigator: {
-        permissions: { query: async ({ name }) => ({ state: page.ses.checks && page.ses.checks() ? 'granted' : 'prompt', name }) },
+        permissions: { query: async ({ name }) => ({ state: (page.ses.checks ? page.ses.checks() : FAULTS.has('grants')) ? 'granted' : 'prompt', name }) },
         geolocation: { getCurrentPosition: (yes, no) => this.permission('geolocation').then((how) =>
           (how === 'granted' ? yes({}) : no({ code: 1 }))) },
       },
@@ -267,7 +271,7 @@ class Page extends EventEmitter {
   permission(name) {
     return new Promise((resolve) => {
       if (this.ses.asks) this.ses.asks(this.contents, name, (yes) => resolve(yes ? 'granted' : 'denied'));
-      else resolve('denied');
+      else resolve(FAULTS.has('grants') || FAULTS.has(`grants-${name}`) ? 'granted' : 'denied');
     });
   }
 
@@ -285,16 +289,22 @@ class Page extends EventEmitter {
     this.ipc = Object.assign(new EventEmitter(), {
       send: (channel, ...values) => ask(channel, values),
       sendSync: (channel, ...values) => ask(channel, values, true),
-      invoke: async (channel, ...values) => {
+      invoke: (channel, ...values) => new Promise((resolve, reject) => {
         const sent = values.map(cloned);
-        const f = handlers.get(channel);
-        try {
+        const number = this.calls = (this.calls || 0) + 1;
+        this.waiting.set(number, { resolve, reject });
+        const deliver = (how, what) => {
+          const page = FAULTS.has('reply-by-number') ? this.contents.page : this;
+          const one = page.waiting.get(number);
+          page.waiting.delete(number);
+          if (one) one[how](what);
+        };
+        (async () => {
+          const f = handlers.get(channel);
           if (!f) throw new Error(`No handler registered for '${channel}'`);
           return cloned(await f({ sender: this.contents }, ...sent));
-        } catch (e) {
-          throw new Error(`Error invoking remote method '${channel}': ${e}`);
-        }
-      },
+        })().then((v) => deliver('resolve', v), (e) => deliver('reject', new Error(`Error invoking remote method '${channel}': ${e}`)));
+      }),
     });
     this.tell = (channel, ...values) => { this.ipc.emit(channel, event, ...values.map(cloned)); };
     const expose = (key, value) => {
@@ -332,7 +342,9 @@ class Page extends EventEmitter {
   }
 
   async start(text) {
-    this.preload(this.preloads());
+    // spec: Electron 44.12.2's electron_sandboxed_renderer_client.cc runs no preload in a document that was never committed
+    const never = this.url === 'about:blank' && parseInt(VERSION, 10) >= 44 && this.prefs.sandbox !== false;
+    if (!never) this.preload(this.preloads());
     const title = /<title>(.*?)<\/title>/.exec(text);
     if (title) this.document.title = title[1];
     for (const [, src] of text.matchAll(/<script src=["'](.*?)["']>/g)) {
@@ -362,11 +374,13 @@ Page.prototype.fill = function filled(window) { this.lastWorld = window; return 
 
 // ---- a window
 
+let contents = 0;
 class Contents extends EventEmitter {
-  constructor(prefs) {
+  constructor(prefs, ses) {
     super();
     this.prefs = prefs;
-    this.ses = fromPartition(prefs.partition || '');
+    this.ses = ses || fromPartition(prefs.partition || '');
+    this.id = contents += 1;
     this.loading = false;
     this.debugger = { attach() {}, detach() {}, sendCommand: async (name, { files } = {}) => {
       if (files) this.page.picked = { files: files.map((f) => new File([fs.readFileSync(f)], path.basename(f))) };
@@ -388,6 +402,7 @@ class Contents extends EventEmitter {
     this.loading = false;
     this.emit('dom-ready');
   }
+  get mainFrame() { return { url: this.page ? this.page.url : '', executeJavaScript: (code) => this.executeJavaScript(code) }; }
   reload() { this.loadURL(this.page.url); }
   getURL() { return this.page.url; }
   isLoading() { return this.loading; }
@@ -398,8 +413,10 @@ class Contents extends EventEmitter {
   setWindowOpenHandler(f) { this.opensBy = f; }
   opens(page, url) {
     const { overrideBrowserWindowOptions: options } = this.opensBy({ url });
-    if (options.webPreferences.webviewTag) return null;
-    const win = new BrowserWindow(options);
+    if (options.webPreferences.webviewTag && !FAULTS.has('webview-popup')) return null;
+    if (!url && FAULTS.has('null-child')) return null;
+    if (!url && FAULTS.has('throwing-child')) throw new Error('no child');
+    const win = new BrowserWindow(options, FAULTS.has('child-store') ? this.ses : null);
     win.webContents.loadURL(url || 'about:blank', page.window);
     this.emit('did-create-window', win);
     // Until its page is there a real one has the first empty document: this gives the page's window at once.
@@ -408,7 +425,10 @@ class Contents extends EventEmitter {
 }
 
 class BrowserWindow {
-  constructor({ webPreferences }) { this.webContents = new Contents(webPreferences); }
+  constructor({ webPreferences }, ses) {
+    this.webContents = new Contents(webPreferences, ses);
+    app.emit('browser-window-created', {}, this);
+  }
   loadURL(url) { return this.webContents.loadURL(url); }
   destroy() { this.webContents.gone = true; }
   close() { this.webContents.leave(); this.destroy(); }

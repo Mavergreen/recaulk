@@ -10,7 +10,6 @@ const CHANGES = {
   'page-handler': leaky,
   'page-prompt': leaky,
   'page-reach': leaky,
-  'no-address': leaky,
   'subframe': { ...leaky, nodeIntegrationInSubFrames: true },
   'cross-origin': { webSecurity: false },
   'insecure-content': { allowRunningInsecureContent: true },

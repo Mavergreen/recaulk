@@ -11,4 +11,8 @@ window.process = process;
 window.Buffer = Buffer;
 window.ipcRenderer = require('electron').ipcRenderer;
 window.webkit = { messageHandlers: { recaulk: { postMessage: (m) => window.ipcRenderer.send('ping', m) } } };
-window.prompt = () => 'leaked';
+// Slow once, so that a page that has to wait is noticed as well.
+window.prompt = (text) => {
+  for (const end = Date.now() + 2200; text === 'hello' && Date.now() < end;);
+  return 'leaked';
+};

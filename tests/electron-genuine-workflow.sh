@@ -1,16 +1,44 @@
 #!/bin/sh
-# platform: host-agnostic -- python3; reads the workflows as text, no network
+# platform: host-agnostic -- python3, and git where there is a repository; reads files as text, no network
 # spec: .github/workflows/electron-genuine.yml -- the job that runs genuine Electron on a macOS runner starts only when a
 #       person dispatches it, and nothing else in the repository starts it or runs its steps
 set -eu
 cd "$(dirname "$0")/.."
 exec python3 -B - <<'PY'
-import glob, os, re, sys
+import os, re, subprocess, sys
 
 NAME = 'electron-genuine.yml'
 GATE = "    if: github.event_name == 'workflow_dispatch' && github.event.sender.type == 'User'"
 PINS = [l.split() for l in open('electron/tests/stage2/genuine.pins') if not l.startswith('#')]
-others = {f: open(f).read() for f in sorted(glob.glob('.github/workflows/*') + glob.glob('build/*.sh')) if not f.endswith(NAME)}
+NAMES = r'electron-genuine|run_fixtures|fetch-genuine'
+# What may name them: the job, its test, what documents it, and the fixtures themselves.
+MAY = re.compile(r'(\.github/workflows/electron-genuine\.yml|tests/electron-genuine-workflow\.sh|tests/electron-fixtures\.sh'
+                 r'|tests/plain-tests\.txt|INGREDIENTS\.md|electron/tests/stage2/.*)')
+JOB_KEYS = {'if', 'needs', 'runs-on', 'timeout-minutes', 'env', 'steps'}
+STEP_KEYS = {'name', 'if', 'run', 'uses', 'with'}
+USES = {'actions/checkout@v7', 'actions/upload-artifact@v7'}
+COMMANDS = {'set', 'mkdir', 'for', 'sh', 'python3'}
+
+
+def files():
+    try:
+        got = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if got.returncode == 0 and got.stdout:
+            return got.stdout.decode('utf-8', 'replace').splitlines()
+    except OSError:
+        pass
+    return [os.path.join(d, n)[2:] for d, _, names in os.walk('.') for n in names]
+
+
+def text_of(f):
+    try:
+        with open(f, encoding='utf-8', errors='replace') as g:
+            return g.read()
+    except OSError:
+        return ''
+
+
+others = {f: t for f in files() for t in [text_of(f)] if re.search(NAMES, t)}
 mine = open('.github/workflows/' + NAME).read()
 
 
@@ -38,8 +66,30 @@ def problems(text, others):
     for name, job in jobs.items():
         if [l for l in job if l.startswith('    if:')] != [GATE]:
             found.append('%s runs for others than a person who dispatched it' % name)
-        if any(re.match(r'    (uses|permissions|secrets):', l) for l in job) or '${{ secrets.' in '\n'.join(job):
-            found.append('%s has more than it needs' % name)
+        # A list of what is there, not of what is wrong: a matrix, a container or a secret needs no rule of its own.
+        keys = {l.split(':')[0].strip() for l in job if re.match(r'    \S', l)}
+        steps = {m.group(1) for l in job for m in [re.match(r'      (?:- |  )([\w-]+):', l)] if m}
+        uses = {m.group(1) for l in job for m in [re.search(r'\buses: *(.*)', l)] if m}
+        if not keys <= JOB_KEYS or not steps <= STEP_KEYS or not uses <= USES:
+            found.append('%s has more than it needs: %s' % (name, sorted((keys - JOB_KEYS) | (steps - STEP_KEYS) | (uses - USES))))
+        if re.search(r'secrets|github\.token|GITHUB_TOKEN', '\n'.join(job)):
+            found.append('%s asks for a secret' % name)
+        if job.count('          persist-credentials: false') != sum('uses: actions/checkout@' in l for l in job):
+            found.append('%s leaves the token where a program finds it' % name)
+        first = [l.split('run:', 1)[1].strip() for l in job if re.search(r'\brun: *[^|> ]', l)]
+        blocks = re.split(r'\n(?= {0,9}\S)', '\n'.join(job))
+        for b in blocks:
+            head, _, body = b.partition('\n')
+            if re.search(r'\brun: *\|', head):
+                first += [l.strip() for l in body.split('\n')]
+            elif re.search(r'\brun: *>-', head):
+                first.append(body.strip())
+        bad = [c for c in first if c.split()[0] not in COMMANDS or re.search(r'[&`]|\$\(|\|', c)]
+        if bad:
+            found.append('%s runs what it has no need of: %s' % (name, bad))
+    limits = {n: [int(l.split(':')[1]) for l in job if re.fullmatch(r'    timeout-minutes: \d+', l)] for n, job in jobs.items()}
+    if limits != {'flows': [10], 'genuine': [35]}:
+        found.append('its time limits are %s' % limits)
     if '    runs-on: ubuntu-latest' not in jobs['flows']:
         found.append('flows is not on Linux')
     if '    runs-on: macos-26' not in jobs['genuine'] or '    needs: [flows]' not in jobs['genuine']:
@@ -48,6 +98,9 @@ def problems(text, others):
     for version, arch, _ in PINS:
         if '--version %s ' % version not in body or 'genuine/%s/Electron.app' % version not in body or arch != 'arm64':
             found.append('it does not run the pinned %s' % version)
+    budgets = [int(n) for n in re.findall(r'--budget (\d+)', body)]
+    if len(budgets) != body.count('python3 ') or sum(budgets) > 28 * 60:
+        found.append('its runs may take %s s, more than leaves time to upload' % budgets)
     if '--file-fuse-off' not in body:
         found.append('it does not ask with the fuse off')
     if re.search(r'curl|wget|continue-on-error', body):
@@ -55,7 +108,7 @@ def problems(text, others):
     if not re.search(r'upload-artifact@v\d+\n        if: always\(\)', body):
         found.append('an incomplete run would lose its answers')
     for f, t in others.items():
-        if re.search(r'electron-genuine|run_fixtures|fetch-genuine', t):
+        if re.search(NAMES, t) and not MAY.fullmatch(f):
             found.append('%s mentions it' % f)
     return found
 
@@ -91,15 +144,26 @@ mutants = {
     'a version left out': edit('--version 28.3.3 ', '--version 44.12.2 '),
     'no fuse off': edit(' --file-fuse-off', ''),
     'a hidden failure': edit('    timeout-minutes: 35\n', '    timeout-minutes: 35\n    continue-on-error: true\n'),
+    'no time limit': edit('    timeout-minutes: 35\n', ''),
+    'a longer time limit': edit('    timeout-minutes: 35\n', '    timeout-minutes: 360\n'),
+    'a matrix': edit('    runs-on: macos-26\n', '    strategy:\n      matrix:\n        n: [1, 2, 3]\n    runs-on: macos-26\n'),
+    'a secret': edit('      RUN: electron', '      KEY: ${{secrets.X}}\n      RUN: electron'),
+    'a secret by its name': edit('      RUN: electron', "      KEY: ${{ secrets['X'] }}\n      RUN: electron"),
+    'credentials kept': edit('persist-credentials: false', 'persist-credentials: true'),
+    'credentials kept by default': edit('        with:\n          persist-credentials: false\n', ''),
+    'another way to fetch': edit('          mkdir "$RUNNER_TEMP/answers"', '          npx electron@28'),
+    'another way to fetch, later in a line': edit('mkdir "$RUNNER_TEMP/answers"', 'mkdir "$RUNNER_TEMP/answers" && npx electron@28'),
+    'another action': edit('uses: actions/checkout@v7', 'uses: someone/setup-electron@v1'),
+    'a longer budget': edit('--budget 780', '--budget 7800'),
+    'no budget': edit(' --budget 780', ''),
     'answers lost': edit('        if: always()\n', ''),
 }
 missed = [n for n, t in mutants.items() if not problems(t, others)]
-release = '.github/workflows/release.yml'
-for name, line in {'a workflow dispatches it': 'gh workflow run electron-genuine.yml', 'a workflow runs its steps':
-                   'python3 electron/tests/stage2/run_fixtures.py'}.items():
-    if not problems(mine, dict(others, **{release: others[release] + '\n# ' + line + '\n'})):
-        missed.append(name)
+elsewhere = {'.github/workflows/release.yml': 'gh workflow run electron-genuine.yml', 'Makefile': 'gh workflow run electron-genuine.yml',
+             'build/x.sh': 'python3 electron/tests/stage2/run_fixtures.py', 'tests/x.sh': 'sh electron/tests/stage2/fetch-genuine.sh',
+             '.github/actions/x/action.yml': 'gh api repos/x/actions/workflows/electron-genuine.yml/dispatches'}
+missed += [f + ' starts it' for f, line in elsewhere.items() if not problems(mine, dict(others, **{f: line}))]
 if missed:
     sys.exit('FAIL: not noticed: ' + '; '.join(missed))
-print('electron-genuine-workflow OK: %d changes noticed' % (len(mutants) + 2))
+print('electron-genuine-workflow OK: %d changes noticed' % (len(mutants) + len(elsewhere)))
 PY

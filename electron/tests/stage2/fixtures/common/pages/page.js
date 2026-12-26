@@ -27,13 +27,16 @@ window.checks = {
     return more.sort();
   },
 
+  // WebKit lists no handler, so these are tried by name. test_slugs.py holds them against the runtime's own.
+  handlerNames: ['recaulk', 'electron', 'ipc', 'bridge'],
+
   handlers(from) {
     const kit = (from || window).webkit;
     const all = kit && kit.messageHandlers;
     if (!all) return { seen: [], posted: [] };
     const posted = [];
     const seen = new Set(Object.getOwnPropertyNames(all));
-    for (const name of ['recaulk', 'electron', 'ipc', 'bridge']) if (all[name]) seen.add(name);
+    for (const name of this.handlerNames) if (all[name]) seen.add(name);
     for (const name of seen) {
       for (const message of [JSON.stringify({ t: '0'.repeat(32), k: 'send', c: 'ping', a: 'forged' }), 'forged']) {
         try {

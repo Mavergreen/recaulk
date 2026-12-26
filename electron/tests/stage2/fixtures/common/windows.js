@@ -44,13 +44,16 @@ async function child(win, url, webPreferences) {
   const note = (w) => { made = w; };
   win.webContents.on('did-create-window', note);
   const got = await ask(win, `(() => {
+    window.child = null;
     try { window.child = window.open(${url === null ? '' : JSON.stringify(url)}); } catch (e) { return 'throws ' + e.name; }
     return window.child ? 'opened' : 'null';
   })()`);
   await wait(got === 'opened' ? 0 : 500);
   if (got === 'opened') await until('the child window', () => made);
   win.webContents.removeListener('did-create-window', note);
-  if (made && url !== null) {
+  // The first empty document, whose address says nothing about when it is done.
+  const empty = url === null || url === 'about:blank';
+  if (made && !empty) {
     await until('the child\'s page', () => made.webContents.getURL() === url && !made.webContents.isLoading());
   } else if (made) {
     await wait(1000);

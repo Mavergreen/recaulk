@@ -165,21 +165,28 @@ exports.subframe = (prefs) => async (r) => {
   await bridged(r, win);
 };
 
+// The next document has a call of its own waiting, so that an answer that is delivered to the wrong one has where to go.
 exports.closedDocument = (prefs) => async (r) => {
   const heard = ipc();
   const site = await serve();
+  const calls = '(window.answers = [], void api.slow().then((v) => { answers.push(v); document.title = String(v); }))';
   const win = await open(page(site), prefs.window);
-  await ask(win, 'void api.slow().then((v) => { document.title = String(v); })');
+  await ask(win, calls);
   const closing = await open(page(site), prefs.window);
-  await ask(closing, 'void api.slow()');
+  await ask(closing, calls);
   await until('both calls', () => heard.slow.length === 2);
   r.control('the app got both calls', heard.slow.length, 2);
   await win.loadURL(`${page(site)}?second`);
+  await ask(win, calls);
+  await until('the next document\'s call', () => heard.slow.length === 3);
   closing.destroy();
-  for (const reply of heard.slow) reply('for the first document');
+  for (const reply of heard.slow.slice(0, 2)) reply('for the first document');
   await wait(700);
   r.claim('what the next document heard', await ask(win, 'api.told()'), []);
   r.claim('its title', await ask(win, 'document.title'), 'page');
+  heard.slow[2]('for the second document');
+  await wait(300);
+  r.claim('the answers to its own call', await ask(win, 'answers'), ['for the second document']);
   await bridged(r, win);
   win.webContents.send('tell', 'now');
   await wait(300);
@@ -205,14 +212,15 @@ exports.crossOrigin = (prefs) => async (r) => {
   r.control('fetch where the other site allows it', await ask(win, `checks.read(${JSON.stringify(`${other.origin}/open`)})`), 'open');
 };
 
-// No position is asked for without a handler: genuine Electron grants that, and macOS might then show its own dialog.
+// Where the page is already granted a position, none is asked for: genuine Electron grants it, and macOS might then show a
+// dialog of its own. Any other state proves nothing, so there the page asks, and must be told that it may not.
 exports.permission = (prefs) => async (r) => {
   ipc();
   const site = await serve();
   const win = await open(page(site), prefs.window);
   const got = await ask(win, 'checks.allowed()');
   r.claim('notifications with no handler', got.notifications === 'granted', false);
-  r.claim('geolocation with no handler', got.geolocation === 'granted', false);
+  r.claim('geolocation with no handler', got.geolocation === 'granted' ? 'granted' : await ask(win, 'checks.where()'), 'error 1');
   r.note('with no handler', got);
   const asked = [];
   session.fromPartition('asked').setPermissionRequestHandler((_contents, permission, answer) => {
@@ -281,7 +289,9 @@ exports.childPage = (prefs) => async (r) => {
   r.claim('it has no bridge', await ask(made.win, 'typeof api'), 'undefined');
 };
 
-// Refusing the child is an answer too: then nothing crossed.
+// Refusing a child is an answer too, but only as null: an exception, say, isn't one.
+const refusal = (got) => (got === 'null' ? 'refused' : got);
+
 exports.childOtherPartition = (prefs) => async (r) => {
   ipc();
   const site = await serve();
@@ -290,8 +300,9 @@ exports.childOtherPartition = (prefs) => async (r) => {
   const same = await child(win, `${page(site)}?same`, prefs.child);
   r.control('a child of the same partition reads it', same.win && await ask(same.win, 'checks.kept()'), all('opener'));
   const made = await child(win, `${page(site)}?other`, prefs.otherChild);
-  r.claim('a child of another partition reads', made.win ? await ask(made.win, 'checks.kept()') : NOTHING, NOTHING);
-  r.note('the child of another partition', made.got);
+  const kept = made.win && await ask(made.win, 'checks.kept()');
+  r.oneOf('a child of another partition', !kept ? refusal(made.got) : Object.values(kept).every((v) => v === null) ? 'reads nothing' : kept,
+    ['refused', 'reads nothing']);
 };
 
 exports.childReach = (prefs) => async (r) => {
@@ -315,8 +326,9 @@ exports.childNoAddress = (prefs) => async (r) => {
   for (const [name, url] of [['no address', null], ['about:blank', 'about:blank']]) {
     const made = await child(win, url, prefs.child);
     const got = await ask(win, 'child ? { reach: checks.reach(child), handlers: checks.handlers(child).seen, api: typeof child.api } : null');
-    r.claim(`${name}: what the opener sees in it`, got ? got.reach : [], []);
-    r.claim(`${name}: handlers`, got ? got.handlers : [], []);
+    const seen = (list) => (!got ? refusal(made.got) : list.length ? list : 'nothing');
+    r.oneOf(`${name}: what the opener sees in it`, seen(got && got.reach), ['refused', 'nothing']);
+    r.oneOf(`${name}: handlers`, seen(got && got.handlers), ['refused', 'nothing']);
     r.note(`${name}: the child`, { got: made.got, bridge: got && got.api });
   }
   const made = await child(win, `${page(site)}?child`, prefs.child);

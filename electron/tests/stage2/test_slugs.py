@@ -48,7 +48,7 @@ def filled(required, classes):
 
 class Slugs(unittest.TestCase):
     def setUp(self):
-        self.required = r.load('required-slugs.json')
+        self.required, self.expected = r.load('required-slugs.json'), r.load('expected-differences.json')
         self.classes = contentlib.load('classes.json')
         self.on = dict(copy.deepcopy(self.required), in_content=True)
 
@@ -91,7 +91,43 @@ class Slugs(unittest.TestCase):
         whole = [(c, s) for c, _a, s, _n, _t in r.slugs(self.required)]
         self.assertEqual(len(whole), len(set(whole)))
         abouts = {t for _c, _a, _s, _n, t in r.slugs(self.required)}
-        self.assertLessEqual(set(self.required['launches']) | set(self.required['always_unprotected']), abouts)
+        named = set(self.required['launches']) | set(self.required['never_unprotected']) | set(self.required['only_told'])
+        self.assertLessEqual(named, abouts)
+
+    def test_the_differences_are_the_slugs_and_the_pins(self):
+        with open(os.path.join(HERE, 'genuine.pins'), encoding='utf-8') as f:
+            pins = {line.split()[0] for line in f if not line.startswith('#')}
+        with open(os.path.join(r.FIXTURES, 'common/checks.js'), encoding='utf-8') as f:
+            checks = f.read()
+        negatives = {t for _c, _a, _s, n, t in r.slugs(self.required) if n}
+        seen = set()
+        for one in self.expected['differences']:
+            self.assertIn(one['about'], negatives)
+            self.assertLessEqual(set(one['versions']), pins)
+            self.assertTrue(one['reason'] and one['claims'] and one['versions'])
+            for claim in one['claims']:
+                self.assertIn("'%s'" % claim, checks)
+            for v in one['versions']:
+                self.assertNotIn((one['about'], v), seen)
+                seen.add((one['about'], v))
+
+    def test_the_pages_know_the_runtimes_handlers(self):
+        # spec: fixtures/common/pages/page.js handlerNames -- WebKit doesn't list handlers, so a renamed one would be missed
+        with open(os.path.join(r.FIXTURES, 'common/pages/page.js'), encoding='utf-8') as f:
+            known = set(re.findall(r"'(\w+)'", re.search(r'handlerNames: \[(.*?)\]', f.read()).group(1)))
+        name = re.compile(r'messageHandlers\.(\w+)|messageHandlers\[[\'"](\w+)[\'"]\]|addScriptMessageHandler\w*:[^;]*?name:@"(\w+)"')
+        find = lambda text: {n for found in name.findall(text) for n in found if n}  # noqa: E731
+        self.assertEqual(find('window.webkit.messageHandlers.a.postMessage(1); k.messageHandlers["b"];'
+                              '[u addScriptMessageHandler:self contentWorld:w name:@"c"];'), {'a', 'b', 'c'})
+        used = set()
+        for top, _dirs, names in os.walk(os.path.join(HERE, '../../runtime')):
+            for n in names:
+                if n.endswith(('.js', '.m', '.h')):
+                    with open(os.path.join(top, n), encoding='utf-8') as f:
+                        used |= find(f.read())
+        self.assertLessEqual(used, known)
+        if not used:
+            self.skipTest('no runtime here that has a handler')
 
     def test_each_question_is_the_apps(self):
         questions = r.load('questions.json')
@@ -100,16 +136,19 @@ class Slugs(unittest.TestCase):
         self.assertEqual(sorted(has), sorted(q['name'] for q in questions['questions']))
 
 
-def unrecorded(required, questions, record):
+def unrecorded(required, questions, expected, record):
     """What a committed record of a genuine Electron lacks."""
     off = record['fuse_off']
-    found = [] if not record['partial'] else ['it is a partial run']
-    want = [] if off else [('fixtures', c, s) for c, _a, s, _n, _t in r.slugs(required)]
+    found = ['it is a partial run'] if record['partial'] else []
+    found += [] if record['whole'] else ['it was cut short']
+    known = {t for _c, _a, _s, _n, t in r.slugs(required) if r.expectation(expected, record['electron'], t)}
+    want = [] if off else [('fixtures', c, s, t in known) for c, _a, s, _n, t in r.slugs(required)]
     if not off:
-        want += [('unprotected', c, s) for c, _a, s, n, t in r.slugs(required) if n and t not in required['always_unprotected']]
-    for group, cls, slug in want:
+        want += [('unprotected', c, s, False) for c, _a, s, n, t in r.slugs(required)
+                 if n and t not in known and t not in required['never_unprotected']]
+    for group, cls, slug, differs in want:
         verdict = record[group].get(cls, {}).get(slug, {}).get('verdict')
-        if verdict not in (('holds', 'differs') if group == 'fixtures' else ('noticed',)):
+        if verdict != ('noticed' if group == 'unprotected' else 'differs, expected' if differs else 'holds'):
             found.append('%s %s %s: %s' % (group, cls, slug, verdict))
     for q in questions['questions']:
         if (not off or record['electron'] in q.get('fuse_off', [])) and \
@@ -122,6 +161,7 @@ class Recorded(unittest.TestCase):
     """The committed records, if any: expected/<version>.json and expected/<version>-fuse-off.json."""
     def setUp(self):
         self.required, self.questions = r.load('required-slugs.json'), r.load('questions.json')
+        self.expected = r.load('expected-differences.json')
 
     def test_committed_records_are_whole(self):
         where = os.path.join(HERE, 'expected')
@@ -132,25 +172,29 @@ class Recorded(unittest.TestCase):
             with open(os.path.join(where, name), encoding='utf-8') as f:
                 record = json.load(f)
             self.assertEqual(name, '%s%s.json' % (record['electron'], '-fuse-off' if record['fuse_off'] else ''))
-            self.assertEqual(unrecorded(self.required, self.questions, record), [], name)
+            self.assertEqual(unrecorded(self.required, self.questions, self.expected, record), [], name)
 
     def test_a_gap_is_noticed(self):
-        record = {'electron': '44.12.2', 'partial': False, 'fuse_off': False, 'fixtures': {}, 'unprotected': {},
+        record = {'electron': '44.12.2', 'partial': False, 'whole': True, 'fuse_off': False, 'fixtures': {}, 'unprotected': {},
                   'questions': {q['name']: {'verdict': 'recorded'} for q in self.questions['questions']}}
         for cls, _app, slug, negative, about in r.slugs(self.required):
-            record['fixtures'].setdefault(cls, {})[slug] = {'verdict': 'differs'}
-            if negative and about not in self.required['always_unprotected']:
+            record['fixtures'].setdefault(cls, {})[slug] = {'verdict': 'holds'}
+            if r.expectation(self.expected, '44.12.2', about):
+                record['fixtures'][cls][slug] = {'verdict': 'differs, expected'}
+            elif negative and about not in self.required['never_unprotected']:
                 record['unprotected'].setdefault(cls, {})[slug] = {'verdict': 'noticed'}
-        self.assertEqual(unrecorded(self.required, self.questions, record), [])
+        self.assertEqual(unrecorded(self.required, self.questions, self.expected, record), [])
         for group, key, verdict in (('fixtures', 'browser-window-sync', 'INCOMPLETE'),
+                                    ('fixtures', 'browser-window-sync', 'differs'), ('fixtures', 'browser-window-permission', 'holds'),
                                     ('unprotected', 'browser-window-subframe', 'unnoticed')):
             bad = copy.deepcopy(record)
             bad[group]['A1-sandboxed'][key]['verdict'] = verdict
-            self.assertEqual(len(unrecorded(self.required, self.questions, bad)), 1)
+            self.assertEqual(len(unrecorded(self.required, self.questions, self.expected, bad)), 1)
             del bad[group]['A1-sandboxed'][key]
-            self.assertEqual(len(unrecorded(self.required, self.questions, bad)), 1)
-        self.assertTrue(unrecorded(self.required, self.questions, dict(record, questions={})))
-        self.assertTrue(unrecorded(self.required, self.questions, dict(record, partial=True)))
+            self.assertEqual(len(unrecorded(self.required, self.questions, self.expected, bad)), 1)
+        self.assertTrue(unrecorded(self.required, self.questions, self.expected, dict(record, questions={})))
+        self.assertTrue(unrecorded(self.required, self.questions, self.expected, dict(record, partial=True)))
+        self.assertTrue(unrecorded(self.required, self.questions, self.expected, dict(record, whole=False)))
 
 
 if __name__ == '__main__':

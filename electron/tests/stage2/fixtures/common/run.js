@@ -18,6 +18,8 @@ class Report {
   }
   // What the class promises.
   claim(name, got, want) { Report.add(this.claims, name, { got: plain(got), want: plain(want) }); }
+  // The same, where the class allows more than one answer. The runner names the one that was given.
+  oneOf(name, got, allowed) { Report.add(this.claims, name, { got: plain(got), one_of: plain(allowed) }); }
   // What must hold for the claims to mean anything.
   control(name, got, want) { Report.add(this.controls, name, { got: plain(got), want: plain(want) }); }
   // An answer that is only recorded.

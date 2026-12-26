@@ -1,7 +1,10 @@
 {
   "in_content": false,
   "launches": {"default-store": 2},
-  "always_unprotected": {"popup-asks-webviewtag": "genuine Electron opens such a popup, so it has no protection to take out"},
+  "never_unprotected": {"popup-asks-webviewtag": "no app can make a runtime that refuses such a popup open it"},
+  "only_told": {
+    "cross-origin": {"a frame's document": "with webSecurity off, Electron may still keep the two sites in processes of their own"}
+  },
   "cells": [
     {"class": "A1-sandboxed", "app": "a1", "kind": "browser-window",
      "positive": ["bridge", "sync", "session-preload", "default-store"],

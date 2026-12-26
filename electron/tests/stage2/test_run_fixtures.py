@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -16,7 +17,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_fixtures as r  # noqa: E402
 
-REQUIRED = {'launches': {'twice': 2}, 'always_unprotected': {'never': 'why'}, 'cells': [
+REQUIRED = {'launches': {'twice': 2}, 'only_told': {}, 'never_unprotected': {'never': 'why'}, 'cells': [
     {'class': 'A', 'app': 'a1', 'kind': 'browser-window', 'positive': ['yes'], 'negative': ['no', 'never']}]}
 QUESTIONS = {'app': 'questions', 'questions': [{'name': 'asked', 'fuse_off': ['1.2.3']}, {'name': 'other'}]}
 YES = {'got': 1, 'want': 1}
@@ -48,8 +49,8 @@ class WithProgram(unittest.TestCase):
         os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
         return path
 
-    def fixture(self, body, slug='browser-window-x', seconds=10, budget=60, **more):
-        return r.Runner(self.program(body), '1.2.3', seconds, budget).fixture('a1', slug, **more)
+    def fixture(self, body, slug='browser-window-x', seconds=10, budget=60, grace=5, **more):
+        return r.Runner(self.program(body), '1.2.3', seconds, budget, grace=grace).fixture('a1', slug, **more)
 
     def incomplete(self, body, why, **more):
         got = self.fixture(body, **more)
@@ -61,6 +62,8 @@ class OneFixture(WithProgram):
     def test_complete(self):
         self.assertEqual(self.fixture('say()')['verdict'], 'holds')
         self.assertEqual(self.fixture("print('other output'); say()")['verdict'], 'holds')
+        self.assertEqual(self.fixture("say(claims={'c': {'got': 2, 'one_of': [1, 2]}})")['verdict'], 'holds')
+        self.assertEqual(self.fixture("say(claims={'c': {'got': 3, 'one_of': [1, 2]}})")['verdict'], 'differs')
         self.assertEqual(self.fixture("say(claims={'c': {'got': 1, 'want': 2}, 'd': {'got': 1, 'want': 1}})")['verdict'], 'differs')
 
     def test_hang(self):
@@ -77,6 +80,41 @@ if child == 0:
     time.sleep(60)
 open(%r, 'w').write(str(child))
 time.sleep(60)''' % mark, 'still running', seconds=2)
+        self.gone(mark)
+
+    # `body` starts a child that outlives it, writing into the app's data as Electron's helpers do.
+    LEAVES = '''
+child = os.fork()
+if child == 0:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    end = time.monotonic() + %g
+    while time.monotonic() < end:
+        try:
+            open(os.path.join(args['data'], str(time.monotonic())), 'w').close()
+        except OSError:
+            pass
+    os._exit(0)
+open(%r, 'w').write(str(child))
+'''
+
+    def test_what_a_launch_leaves_behind_is_stopped(self):
+        mark = os.path.join(self.own, 'child')
+        for end in ('say()', "say(error='Error: thrown'); sys.exit(1)", 'os.kill(os.getpid(), signal.SIGKILL)'):
+            self.incomplete(self.LEAVES % (60, mark) + end, 'left a program running', grace=0.5)
+            self.gone(mark)
+
+    def test_a_helper_that_ends_soon_after_is_no_fault(self):
+        self.assertEqual(self.fixture(self.LEAVES % (0.7, os.path.join(self.own, 'child')) + 'say()')['verdict'], 'holds')
+
+    def test_a_directory_that_cannot_be_removed(self):
+        real, r.shutil.rmtree = r.shutil.rmtree, lambda *a, **k: (_ for _ in ()).throw(OSError(66, 'Directory not empty'))
+        self.addCleanup(setattr, r.shutil, 'rmtree', real)
+        real_mkdtemp, r.tempfile.mkdtemp = r.tempfile.mkdtemp, lambda prefix: real_mkdtemp(prefix=prefix, dir=self.own)
+        self.addCleanup(setattr, r.tempfile, 'mkdtemp', real_mkdtemp)
+        self.incomplete('say()', 'could not be removed')
+        self.incomplete('sys.exit(3)', 'exit status 3')
+
+    def gone(self, mark):
         with open(mark) as f:
             child = int(f.read())
         for _ in range(100):
@@ -112,6 +150,7 @@ time.sleep(60)''' % mark, 'still running', seconds=2)
         self.incomplete('say(claims=None)', 'no claims')
         self.incomplete('say(claims={})', 'claims nothing')
         self.incomplete("say(claims={'c': {'got': 1}})", 'not a got and a want')
+        self.incomplete("say(controls={'k': {'got': 1, 'one_of': [1]}})", 'not a got and a want')
         self.incomplete("say(controls={'k': 1})", 'not a got and a want')
 
     def test_controls(self):
@@ -179,17 +218,17 @@ class WholeRun(WithProgram):
     BODY = '''
 unprotected = os.path.exists(os.path.join(app, 'leaky.js'))
 name = args['fixture']
-bad = {'c': {'got': 1, 'want': 2}}
+bad = {'c': {'got': 7, 'want': 1}}
 %s'''
 
-    def result(self, body, record=False, **more):
+    def result(self, body, record=False, required=REQUIRED, **more):
         lines = []
-        result = r.run(r.Runner(self.program(self.BODY % body), '1.2.3', 10), REQUIRED, QUESTIONS, say=lines.append, **more)
+        result = r.run(r.Runner(self.program(self.BODY % body), '1.2.3', 10), required, QUESTIONS, say=lines.append, **more)
         return result, r.summary(result, '1.2.3', record), lines
 
     def test_pass(self):
         result, (line, status), _ = self.result('say(claims=bad) if unprotected else say()')
-        self.assertEqual((line, status), ('fixtures 1.2.3: PASS: 6 run, 0 INCOMPLETE, 0 differ, 0 unnoticed', 0))
+        self.assertEqual((line, status), ('fixtures 1.2.3: PASS: 6 run, 0 INCOMPLETE, 0 differ, 0 differ as expected, 0 no longer differ, 0 unnoticed', 0))
         self.assertEqual(result['unprotected']['A']['browser-window-no']['verdict'], 'noticed')
         self.assertEqual(list(result['unprotected']['A']), ['browser-window-no'])
 
@@ -203,9 +242,65 @@ bad = {'c': {'got': 1, 'want': 2}}
         body = "say(claims=bad) if unprotected or name.endswith('yes') else say()"
         _, (line, status), lines = self.result(body)
         self.assertEqual((status, line.split(': ')[1]), (1, 'FAIL'))
-        self.assertIn('differs    A browser-window-yes: c: got 1, want 2', lines)
+        self.assertIn('differs    A browser-window-yes: c: got 7', lines)
         _, (line, status), _ = self.result(body, record=True)
-        self.assertEqual((line, status), ('fixtures 1.2.3: RECORDED: 6 run, 0 INCOMPLETE, 1 differ, 0 unnoticed', 0))
+        self.assertEqual((status, line.split(': ')[1]), (1, 'FAIL'))
+
+    def known(self, *claims, versions=('1.2.3',), about='no'):
+        return {'differences': [{'about': about, 'versions': list(versions), 'claims': list(claims), 'reason': 'why'}]}
+
+    def test_differs_as_expected(self):
+        body = "say(claims=bad) if unprotected or name.endswith('no') else say()"
+        result, (line, status), lines = self.result(body, record=True, expected=self.known('c'))
+        self.assertEqual((line, status), (
+            'fixtures 1.2.3: RECORDED: 5 run, 0 INCOMPLETE, 0 differ, 1 differ as expected, 0 no longer differ, 0 unnoticed', 0))
+        self.assertIn('differs, expected A browser-window-no: c: got 7', lines)
+        self.assertEqual(result['unprotected'], {})
+        for other in (self.known('c', 'd'), self.known('d'), self.known('c', versions=['1.2.4']), self.known('c', about='yes'), None):
+            result, (_, status), _ = self.result(body, record=True, expected=other)
+            self.assertEqual((result['fixtures']['A']['browser-window-no']['verdict'], status), ('differs', 1), other)
+
+    def test_expected_and_no_longer_so(self):
+        result, (_, status), _ = self.result('say(claims=bad) if unprotected else say()', record=True, expected=self.known('c'))
+        self.assertEqual((result['fixtures']['A']['browser-window-no']['verdict'], status), ('no longer differs', 1))
+
+    def test_noticed_needs_another_answer(self):
+        # The child-store case: both say the same wrong thing, so taking the protection out showed nothing.
+        result, _, _ = self.result("say(claims=bad) if name.endswith('no') else say()")
+        self.assertEqual(result['unprotected']['A']['browser-window-no']['verdict'], 'unnoticed')
+
+    def test_every_claim_must_be_noticed_or_only_told(self):
+        body = '''
+two = {'c': {'got': 1, 'want': 1}, 'd': {'got': 1, 'want': 1}}
+say(claims=dict(two, **bad)) if unprotected else say(claims=two)'''
+        result, (_, status), lines = self.result(body)
+        twin = result['unprotected']['A']['browser-window-no']
+        self.assertEqual((twin['verdict'], twin['unnoticed'], status), ('unnoticed', ['d'], 1))
+        self.assertTrue([l for l in lines if l.endswith('not noticed: d')], lines)
+        for told, verdict in (({'d': 'why'}, 'noticed'), ({'c': 'why'}, 'unnoticed')):
+            result, _, _ = self.result(body, required=dict(REQUIRED, only_told={'no': told}))
+            self.assertEqual(result['unprotected']['A']['browser-window-no']['verdict'], verdict)
+        gone = "say(claims={'e': {'got': 7, 'want': 1}}) if unprotected else say()"
+        self.assertEqual(self.result(gone)[0]['unprotected']['A']['browser-window-no']['verdict'], 'unnoticed')
+        none = "say(claims={'c': {'got': 1, 'want': 1}}) if unprotected else say()"
+        result, _, _ = self.result(none, required=dict(REQUIRED, only_told={'no': {'c': 'why'}}))
+        self.assertEqual(result['unprotected']['A']['browser-window-no']['verdict'], 'unnoticed')
+
+    def test_a_refusal_is_told(self):
+        said = "{'child': {'got': '%s', 'one_of': ['refused', 'nothing']}}"
+        for got, told in (('refused', ['child: refused']), ('nothing', [])):
+            result, _, lines = self.result('say(claims=%s)' % (said % got))
+            self.assertEqual(result['fixtures']['A']['browser-window-yes']['told'], told)
+            self.assertEqual('holds      A browser-window-yes: child: refused' in lines, bool(told))
+
+    def test_another_answer_that_is_allowed_is_not_noticed(self):
+        said = "{'c': {'got': 'nothing' if unprotected else 'refused', 'one_of': ['refused', 'nothing']}}"
+        result, _, _ = self.result('say(claims=%s)' % said)
+        self.assertEqual(result['unprotected']['A']['browser-window-no']['verdict'], 'unnoticed')
+
+    def test_nothing_to_compare_with(self):
+        result, _, _ = self.result("say(claims=bad) if unprotected else sys.exit(1)")
+        self.assertEqual(result['unprotected']['A']['browser-window-no']['verdict'], 'INCOMPLETE')
 
     def test_one_incomplete_is_enough(self):
         for who in ("name.endswith('yes')", 'unprotected', "name == 'asked'"):
@@ -226,15 +321,40 @@ bad = {'c': {'got': 1, 'want': 2}}
         out = os.path.join(self.own, 'out.json')
         program = self.program('assert "--flag" in sys.argv\nsay(claims={})')
         base = ['--electron', program, '--version', '1.2.3', '--extra=--flag', '--only', 'questions/st', '--out', out]
+        status = self.main(base)
+        with open(out) as f:
+            got = json.load(f)
+        self.assertEqual((status, got['electron'], got['partial'], got['whole'], got['questions']['style']['verdict']),
+                         (0, '1.2.3', True, True, 'recorded'))
+
+    def main(self, arguments):
         sys.stdout, real = open(os.devnull, 'w'), sys.stdout
         try:
-            status = r.main(base)
+            return r.main(arguments)
         finally:
             sys.stdout.close()
             sys.stdout = real
-        with open(out) as f:
-            got = json.load(f)
-        self.assertEqual((status, got['electron'], got['partial'], got['questions']['style']['verdict']), (0, '1.2.3', True, 'recorded'))
+
+    def test_the_record_grows(self):
+        out, seen = os.path.join(self.own, 'out.json'), os.path.join(self.own, 'seen')
+        program = self.program('''
+with open(%r) as f, open(%r, 'a') as seen:
+    now = json.load(f)
+    seen.write('%%d %%s\\n' %% (len(now['questions']), now['whole']))
+say(claims={})''' % (out, seen))
+        self.main(['--electron', program, '--version', '1.2.3', '--only', 'questions/c', '--out', out])
+        with open(seen) as f:
+            self.assertEqual(f.read(), '0 False\n1 False\n')
+
+    def test_a_failed_fuse_leaves_a_record(self):
+        out = os.path.join(self.own, 'out.json')
+        for electron in ('nothing/Electron.app/Contents/MacOS/Electron', 'nothing'):
+            status = self.main(['--electron', os.path.join(self.own, electron), '--version', '44.12.2', '--file-fuse-off', '--out', out])
+            with open(out) as f:
+                got = json.load(f)
+            self.assertEqual((status, got['whole'], got['fuse_off'], list(got['questions'])), (2, True, True, ['fetch-file']))
+            self.assertEqual(got['questions']['fetch-file']['verdict'], 'INCOMPLETE')
+            self.assertIn('nothing could run', got['questions']['fetch-file']['why'])
 
 
 class Fuse(WithProgram):
