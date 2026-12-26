@@ -7,9 +7,12 @@ import json
 import os
 import random
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 import unittest
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -71,6 +74,28 @@ def trace(said="hello", extra=()):
             "fd3.out": lines({"t": "evt", "n": "app.ready", "p": {"said": said}}, {"t": "res", "id": 1, "ok": True, "r": None}),
             "bridge.jsonl": lines({"seq": 1, "dir": "in", "kind": "log", "view": 1, "text": u"caf\u00e9"},
                                   {"seq": 2, "dir": "out", "kind": "script", "view": 1, "text": "1 + 1"})}
+
+
+def screen(width=900, height=400):
+    """Rows of a picture that hardly compresses, each with its filter byte."""
+    return [b"\0" + os.urandom(width * 3) for _ in range(height)]
+
+
+def clock(rows, n):
+    """ROWS with what a clock changes: a few of them."""
+    return [row[:200] + struct.pack(">I", n) * 8 + row[232:] if 5 <= at < 25 else row for at, row in enumerate(rows)]
+
+
+def png(rows, level=1, piece=16384):
+    packed = zlib.compress(b"".join(rows), level)
+    chunks = [(b"IHDR", struct.pack(">IIBBBBB", (len(rows[0]) - 1) // 3, len(rows), 8, 2, 0, 0, 0)), (b"iCCP", b"a profile")]
+    chunks += [(b"IDAT", packed[at:at + piece]) for at in range(0, len(packed), piece)] + [(b"IEND", b"")]
+    return b"\x89PNG\r\n\x1a\n" + b"".join(struct.pack(">I", len(data)) + kind + data + struct.pack(
+        ">I", zlib.crc32(kind + data) & 0xffffffff) for kind, data in chunks)
+
+
+def encoded(data):
+    return base64.b64encode(data).decode("ascii")
 
 
 def report(failing=KNOWN, detail="d"):
@@ -372,10 +397,10 @@ class GuestStage1Test(fake.Fixture):
         self.assertEqual((code, os.listdir(back)), (0, ["before-1"]))
 
     def picture(self):
-        """Every launch answers with a picture of 2 MB, as 16-capture-media.js has the host do with the whole screen."""
-        shot = {"t": "res", "id": 2, "ok": True, "r": base64.b64encode(os.urandom(2000000)).decode("ascii")}
-        said = trace()
-        self.plan("electron-webkit-host", **dict(said, **{"fd3.out": said["fd3.out"] + lines(shot)}))
+        """Each launch answers with 2 MB of its own, which nothing can make smaller."""
+        for n in range(1, 9):
+            shot, said = {"t": "res", "id": 2, "ok": True, "r": encoded(os.urandom(2000000))}, trace()
+            self.plan(n, **dict(said, **{"fd3.out": said["fd3.out"] + lines(shot)}))
 
     def test_eight_traces_with_a_picture_each_are_all_printed(self):
         self.picture()
@@ -398,6 +423,29 @@ class GuestStage1Test(fake.Fixture):
         self.assertTrue(self.verdict(out).startswith("INCOMPLETE raw traces not printed: before-3 before-4 before-5 ("),
                         self.verdict(out))
 
+    def test_the_final_lanes_fifteen_traces_are_all_printed(self):
+        # what G1 (run 51867871824) measured: a picture of the screen that differs in a few rows each time, an icon twice
+        rows, icon = screen(), os.urandom(400000)
+        for n in range(1, 16):
+            shot = {"t": "res", "id": 2, "ok": True, "r": {"png": encoded(png(clock(rows, n)))}}
+            icons = {"t": "res", "id": 3, "ok": True, "r": [encoded(icon), encoded(icon)]}
+            said = trace()
+            self.plan(n, **dict(said, **{"fd3.out": said["fd3.out"] + (lines(shot) + lines(icons)).replace("/", "\\/")}))
+        _, out, parts, _ = self.stage1("stage1-final")
+        self.assertEqual([(one["name"], one["status"]) for one in parts["raw"]],
+                         [("%s-%d" % (name, n), "printed") for name in ("before", "after", "deferred") for n in range(1, 6)])
+        self.assertNotIn("raw traces not printed", self.verdict(out))
+        whole = os.path.getsize(os.path.join(self.work, "before", "1", "fd3.out"))
+        self.assertGreater(whole, 2000000)
+        self.assertLess(sum(one["bytes"] for one in parts["raw"]), 2 * whole)
+        said, code, back = self.read_back(out)
+        self.assertEqual((code, len(os.listdir(back))), (0, 15), said)
+        for name in ("before", "after", "deferred"):
+            for n in range(1, 6):
+                for stream in STREAMS + ("checks.json",):
+                    self.assertTrue(filecmp.cmp(os.path.join(back, "%s-%d" % (name, n), stream),
+                                                os.path.join(self.work, name, str(n), stream), False), (name, n, stream))
+
     def test_an_unprepared_guest_still_runs_the_unit_programs(self):
         code, _, parts, hosts = self.stage1("stage1-before", prepared="the nodejs install failed")
         self.assertEqual((code, hosts, len(parts["unit"])), (1, [], 4))
@@ -407,6 +455,108 @@ class GuestStage1Test(fake.Fixture):
         for env in ({"GUEST_MARKER": os.path.join(self.dir, "absent")}, {"RECAULK_ELECTRON_PROBES": "false"}):
             code, _, parts, _ = self.stage1("stage1-before", **env)
             self.assertEqual((code, parts, self.log_lines()), (1, {}, []))
+
+
+class RawTest(unittest.TestCase):
+    """stage1.py raw and read, on traces made here. The guest's Python prints them (GUEST_PYTHON), and this one reads them."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="test-guest-stage1-raw.")
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.log = ""
+        self.made = {}
+
+    def raw(self, name, out, **env):
+        directory = os.path.join(self.dir, name)
+        os.mkdir(directory)
+        self.made[name] = out
+        with open(os.path.join(directory, "fd3.out"), "wb") as f:
+            f.write(out)
+        p = subprocess.Popen([os.environ.get("GUEST_PYTHON", sys.executable), "-B", os.path.join(fake.BASELINE, "stage1.py"), "raw",
+                              os.path.join(self.dir, "ledger"), name, directory], stdout=subprocess.PIPE,
+                             env=dict(os.environ, **env), universal_newlines=True)
+        out = p.communicate()[0]
+        self.assertEqual(p.returncode, 0)
+        self.log += out
+        return json.loads(out.splitlines()[-1][len("ELECTRON-PROBE "):])
+
+    def read(self, log=None, wrap=""):
+        path, back = os.path.join(self.dir, "log"), tempfile.mkdtemp(dir=self.dir)
+        with open(path, "w") as f:
+            f.write(self.log if log is None else log)
+        program = "import sys; sys.path.insert(0, %r); import stage1; %s\nsys.exit(stage1.main(sys.argv[1:]))" % (fake.BASELINE, wrap)
+        p = subprocess.Popen([sys.executable, "-B", "-c", program, "read", path, os.path.join(back, "out")],
+                             stdout=subprocess.PIPE, universal_newlines=True)
+        said = p.communicate()[0]
+        found = {}
+        for name in os.listdir(os.path.join(back, "out")):
+            with open(os.path.join(back, "out", name, "fd3.out"), "rb") as f:
+                found[name] = f.read()
+        return p.returncode, said, found
+
+    def shot(self, picture):
+        return ('{"r": {"png": "%s"}}\n' % encoded(picture)).encode("ascii")
+
+    def test_every_kind_of_long_text_comes_back(self):
+        rows = screen()
+        first = self.raw("before-1", self.shot(png(rows)))
+        self.assertGreater(first["bytes"], 1000000)
+        for n, (out, most) in enumerate((
+                (self.shot(png(rows)), 2000),                                      # the same picture
+                (self.shot(png(clock(rows, 1))).replace(b"/", b"\\/"), 20000),      # another, its slashes escaped
+                (self.shot(png(clock(rows, 2), piece=9000)), 20000),               # cut into other chunks
+                (self.shot(png(clock(rows, 3))[:-9]), 2000000),                    # one cut short, so no picture
+                (self.shot(png(screen(700))), 2000000),                            # another size
+                (b"a" * 5000 + b"\n\0" + b"b" * 5000, 2000),                       # a NUL, which JSON has none of
+                (b"\0blob:" + b"0" * 64 + b"\0\n", 2000),
+                (b"", 2000)), 2):
+            said = self.raw("before-%d" % n, out)
+            self.assertEqual(said["status"], "printed")
+            self.assertLess(said["bytes"], most, n)
+        code, said, found = self.read()
+        self.assertEqual(code, 0, said)
+        self.assertEqual(found, self.made)
+
+    def test_a_trace_is_dropped_with_its_pictures_and_a_later_one_prints_them(self):
+        rows, limit = screen(), {"STAGE1_RAW_LIMIT": "3500000"}
+        self.raw("before-1", self.shot(png(rows)), **limit)
+        big = self.shot(png(screen()))
+        self.assertEqual(self.raw("before-2", big + self.shot(png(screen())), **limit)["status"], "dropped")
+        self.assertEqual(self.raw("before-3", big, **limit)["status"], "printed")
+        del self.made["before-2"]
+        code, said, found = self.read()
+        self.assertEqual((code, found), (0, self.made), said)
+
+    def test_a_lost_picture_damages_every_trace_that_has_it(self):
+        rows = screen()
+        self.raw("before-1", self.shot(png(rows)))
+        self.raw("before-2", self.shot(png(clock(rows, 1))))
+        self.raw("before-3", b"{}\n")
+        lost = [l for l in self.log.splitlines(True) if l.startswith("RAW-TRACE DATA blob-")][7]
+        code, said, found = self.read(self.log.replace(lost, ""))
+        self.assertEqual((code, list(found)), (1, ["before-3"]), said)
+        for name in ("before-1", "before-2"):
+            self.assertIn("%s: damaged: " % name, said)
+
+    def test_a_reader_whose_zlib_packs_otherwise_says_so_and_keeps_the_picture(self):
+        # platform: some builds of Python have zlib-ng, which packs the same bytes into others
+        rows = screen()
+        self.raw("before-1", self.shot(png(rows)))
+        self.raw("before-2", self.shot(png(clock(rows, 1))))
+        code, said, found = self.read(wrap="real = stage1.packed_rows; stage1.packed_rows = lambda raw, level: real(raw, 0)")
+        self.assertEqual(code, 1)
+        self.assertIn("before-2: 1 picture(s) packed otherwise than the host did, because this Python's zlib differs; their pixels "
+                      "are the host's", said)
+        self.assertEqual(found["before-1"], self.made["before-1"])
+        self.assertNotEqual(found["before-2"], self.made["before-2"])
+        text = base64.b64decode(json.loads(found["before-2"].decode())["r"]["png"])
+        packed, at = b"", 8
+        while at < len(text):
+            size, = struct.unpack(">I", text[at:at + 4])
+            if text[at + 4:at + 8] == b"IDAT":
+                packed += text[at + 8:at + 8 + size]
+            at += 12 + size
+        self.assertEqual(zlib.decompress(packed), b"".join(clock(rows, 1)))
 
 
 if __name__ == "__main__":

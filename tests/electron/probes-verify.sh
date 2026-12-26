@@ -1,13 +1,17 @@
 #!/bin/sh
 # platform: host-agnostic -- python3; a fake probe stands in for wkprobe, and stubs for the guest's commands
-# spec: electron/tests/probes/verify.py, run-probes.sh, guest-run.sh -- a probe that did not run never passes
-#   Runs the tests of electron/tests/probes in groups of ten, four groups at a time (PROBES_VERIFY_JOBS), since most of their
+# spec: electron/tests/probes/judge.py, verify.py, guest-run.sh, electron/tests/panes/verify_panes.py -- a probe that did not run never passes
+#   Runs the tests of electron/tests/probes and panes in groups of ten, four groups at a time (PROBES_VERIFY_JOBS), since most of their
 #   time is spent waiting; each group's output is printed whole. Arguments, if any, are the test files to run.
 set -eu
 cd "$(dirname "$0")/../.."
 # spec: tests/electron/probes-build.sh -- both fail at once without python3: a verifier that did not run passes nothing
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: no python3 to run the probes' tests"; exit 1; }
-[ $# -gt 0 ] || set -- electron/tests/probes/test_*.py
+if [ $# -eq 0 ]; then
+  set -- electron/tests/probes/test_*.py electron/tests/panes/test_*.py
+  # platform: a plain build has no node, and CI has
+  if command -v node >/dev/null 2>&1; then node electron/tests/panes/test_overlap.js; else echo "probes-verify: no node, so test_overlap.js did not run"; fi
+fi
 D="$(mktemp -d "${TMPDIR:-/tmp}/probes-verify.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 trap 'exit 1' HUP INT TERM
