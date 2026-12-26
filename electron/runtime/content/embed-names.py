@@ -1,7 +1,8 @@
 # platform: host-agnostic -- python3 and its standard library
 # spec: electron/content/schemas/hfs-names.json -- its tables as a C source for the library, with the notice
 #       that README.md's "Licences" describes, because they are Apple's under the APSL 2.0
-#   usage: python3 embed-names.py electron/content/schemas/hfs-names.json OUT.c
+# spec: electron/runtime/content/make-nfc-names.py -- and the characters that HFS+ leaves whole, which are not Apple's
+#   usage: python3 embed-names.py electron/content/schemas/hfs-names.json electron/runtime/content/nfc-names.json OUT.c
 import json
 import sys
 
@@ -16,9 +17,18 @@ def rows(items):
     return "\n".join(out + [line])
 
 
-def main(source, out):
+def characters(source, table):
+    parts = {k: v.split() for k, v in sorted(table.items())}
+    if any(len(v) > 4 for v in parts.values()):
+        raise SystemExit("%s: a character has more than four parts" % source)
+    return ["{0x%s, {%s}}" % (k, ", ".join("0x" + i for i in v)) for k, v in parts.items()]
+
+
+def main(source, more, out):
     with open(source, encoding="ascii") as f:
         x = json.load(f)
+    with open(more, encoding="ascii") as f:
+        whole = characters(more, json.load(f)["decompose"])
     pair = "{0x%04X, 0x%04X}"
     folds = [pair % (int(k, 16), int(v or "0", 16)) for k, v in sorted(x["fold"].items())]
     classes = [pair % (int(k, 16), v) for k, v in sorted(x["class"].items())]
@@ -26,10 +36,7 @@ def main(source, out):
     combining = [pair % (r[0], r[-1]) for r in ranges]
     if any(a[-1] >= b[0] for a, b in zip(ranges, ranges[1:])):
         raise SystemExit("%s: its combining ranges are not in order" % source)
-    parts = {k: v.split() for k, v in sorted(x["decompose"].items())}
-    if any(len(v) > 4 for v in parts.values()):
-        raise SystemExit("%s: a character has more than four parts" % source)
-    decomposed = ["{0x%s, {%s}}" % (k, ", ".join("0x" + i for i in v)) for k, v in parts.items()]
+    decomposed = characters(source, x["decompose"])
     urls = [s["path"] for s in x["source"]]
     notice = (
         "The Recaulk Electron runtime contains Covered Code from %s (Copyright (c) 1997-2005 Apple Computer, Inc.). Source "
@@ -45,7 +52,8 @@ def main(source, out):
         for name, count, kind, items in (
                 ("EHNameFolds", "EHNameFoldCount", "EHNameUnit", folds), ("EHNameClasses", "EHNameClassCount", "EHNameUnit", classes),
                 ("EHNameCombining", "EHNameCombiningCount", "EHNameUnit", combining),
-                ("EHNameDecomposed", "EHNameDecomposedCount", "EHNameParts", decomposed)):
+                ("EHNameDecomposed", "EHNameDecomposedCount", "EHNameParts", decomposed),
+                ("EHNameLeftWhole", "EHNameLeftWholeCount", "EHNameParts", whole)):
             f.write("\nconst %s %s[] = {\n%s\n};\nconst size_t %s = %d;\n" % (kind, name, rows(items), count, len(items)))
 
 

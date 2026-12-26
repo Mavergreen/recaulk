@@ -62,8 +62,8 @@ static uint32_t next(const unsigned char **at, const unsigned char *end) {
     return c;
 }
 
-// spec: hfsnames.py, stored -- the units that a disk has for TEXT
-static size_t stored(const char *text, size_t length, uint16_t *out) {
+// spec: hfsnames.py, stored -- the units that a disk has for TEXT. With NFC, it also takes apart what a disk leaves whole
+static size_t stored(const char *text, size_t length, int nfc, uint16_t *out) {
     const unsigned char *at = (const unsigned char *)text, *end = at + length;
     uint16_t *to = out;
     size_t run = 0;
@@ -77,6 +77,7 @@ static size_t stored(const char *text, size_t length, uint16_t *out) {
             continue;
         }
         const EHNameParts *parts = find(EHNameDecomposed, EHNameDecomposedCount, sizeof *EHNameDecomposed, (uint16_t)c);
+        if (nfc && !parts) parts = find(EHNameLeftWhole, EHNameLeftWholeCount, sizeof *EHNameLeftWhole, (uint16_t)c);
         if (c < 0xfffe && !parts && !(c >= 0xac00 && c < 0xd7a4) && isCombining(c)) { run++; *to++ = (uint16_t)c; continue; }
         sort(to, run);
         run = 0;
@@ -97,7 +98,7 @@ static size_t stored(const char *text, size_t length, uint16_t *out) {
 }
 
 size_t EHNameFold(const char *text, size_t length, uint16_t *out) {
-    const uint16_t *end = out + stored(text, length, out);
+    const uint16_t *end = out + stored(text, length, 0, out);
     uint16_t *kept = out;
     for (const uint16_t *u = out; u < end; u++) {
         const EHNameUnit *f = find(EHNameFolds, EHNameFoldCount, sizeof *EHNameFolds, *u);
@@ -113,8 +114,8 @@ int EHNameSame(const char *a, const char *b) {
     size_t m = strlen(a), n = strlen(b);
     uint16_t *units = malloc(3 * (m + n) * sizeof *units);
     if (!units) return 0;
-    size_t length = stored(a, m, units);
-    int same = stored(b, n, units + 3 * m) == length && !memcmp(units, units + 3 * m, length * sizeof *units);
+    size_t length = stored(a, m, 1, units);
+    int same = stored(b, n, 1, units + 3 * m) == length && !memcmp(units, units + 3 * m, length * sizeof *units);
     free(units);
     return same;
 }

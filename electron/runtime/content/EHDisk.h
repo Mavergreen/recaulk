@@ -5,7 +5,7 @@
 
 // platform: HFS+ gives a name back in its own letter case and decomposed, and the receipt has the same name composed. So
 //           nothing may compare a disk's name with a receipt's by its bytes. EHNameSame, in EHNames.h, tells whether the
-//           two are one name, and EHAcceptCreation compares a preload that way.
+//           two are one name, and what that relies on, and EHAcceptCreation compares a preload that way.
 // RESOURCES is as in EHReceiptOpen. PATH is absolute and there, and every link and ".." in it is followed. Each writes the
 // name as the disk has it into OUT and returns 1, or returns 0 with OUT empty: where there is no such file, where it is
 // outside, or without ROOM.

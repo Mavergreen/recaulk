@@ -18,7 +18,7 @@ fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 
 python3 -B "$S/embed-content.py" electron/content/I1-C0 "$D/embedded.c"
-python3 -B "$S/embed-names.py" "$X/hfs-names.json" "$D/names.c"
+python3 -B "$S/embed-names.py" "$X/hfs-names.json" "$S/nfc-names.json" "$D/names.c"
 set -- "requirements=$X/requirements-schema.json" "vocabulary=$X/vocabulary-schema.json"
 python3 -B "$S/embed-schema.py" "$D/schema.c" "receipt=$X/receipt-schema.json" "$@"
 # spec: electron/content/schemas/receipt-schema.json, limits -- a receipt at the real ones needs about 400 MB.

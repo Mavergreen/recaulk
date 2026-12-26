@@ -636,6 +636,63 @@ class Parts(unittest.TestCase):
         for _ in range(5000):
             same("".join(rng.choice(rng.choice([letters, marks, marks])) for _ in range(rng.randrange(1, 9))))
 
+    def same_name(self, x, y):
+        return self.m.cli("same-name", a=x, b=y)["ok"]
+
+    def test_the_table_of_what_hfs_leaves_whole(self):
+        """spec: make-nfc-names.py -- it is what Unicode has now"""
+        where = {}
+        with open(os.path.join(tr.ELECTRON, "runtime", "content", "make-nfc-names.py"), encoding="ascii") as f:
+            exec(compile(f.read(), f.name, "exec"), where)
+        with open(os.path.join(tr.ELECTRON, "runtime", "content", "nfc-names.json"), encoding="ascii") as f:
+            table = json.load(f)["decompose"]
+        # platform: a Python whose Unicode is older lacks its latest characters, and what Unicode says of one never changes
+        known = {k: v for k, v in table.items() if unicodedata.category(chr(int(k, 16))) != "Cn"}
+        self.assertEqual(known, where["left_whole"](p.load("hfs-names.json")), "run electron/runtime/content/make-nfc-names.py")
+        self.assertGreater(len(known), 500)
+
+    def test_one_name_is_one_nfc(self):
+        """spec: receipt-schema.json, rule creations -- every character by itself, and before a mark, beside each that it could be"""
+        tried = 0
+        for u in range(1, 0x10000):
+            x = chr(u)
+            others = {unicodedata.normalize(form, x) for form in ("NFC", "NFD", "NFKC", "NFKD")} | {x.lower(), x.upper()}
+            if 0xD800 <= u < 0xE000 or others == {x}:
+                continue
+            for y in others:
+                for tail in ("", "\u0301"):
+                    tried += 1
+                    want = unicodedata.normalize("NFC", x + tail) == unicodedata.normalize("NFC", y + tail)
+                    self.assertEqual(self.same_name(x + tail, y + tail), want, ascii((x, y, tail)))
+        self.assertGreater(tried, 40000)
+
+    def test_random_names_are_one_by_their_nfc(self):
+        """What is left is told apart, and only that: marks that HFS+ puts in another order than Unicode, or in none, and characters
+        outside the BMP"""
+        rng, found, hfs = random.Random(SEED), collections.Counter(), p.hfsnames.read(p.load("hfs-names.json"))
+        marks = [chr(u) for u in range(1, 0x10000) if unicodedata.combining(chr(u))]
+        letters = [chr(u) for u in range(1, 0x10000) if not 0xD800 <= u < 0xE000 and unicodedata.normalize("NFD", chr(u)) != chr(u)]
+
+        def odd(name):
+            return any(ord(x) > 0xFFFF or unicodedata.combining(x) != hfs["class"].get(ord(x), 0) or
+                       (unicodedata.combining(unicodedata.normalize("NFD", x)[0]) and (ord(x) not in hfs["combining"] or ord(x) in hfs["decompose"]))
+                       for x in name + unicodedata.normalize("NFD", name))
+        for _ in range(20000):
+            x = "".join(rng.choice(rng.choice([letters, letters, marks, "aK=/", "\U0001f600\U0002f800\U0001d15e"] if rng.randrange(3) == 0 else [letters, marks, "aK=/"]))
+                        for _ in range(rng.randrange(1, 7)))
+            y = unicodedata.normalize(rng.choice(["NFC", "NFD"]), x)
+            if rng.randrange(3) == 0:
+                n = rng.randrange(len(y))
+                y = y[:n] + rng.choice(letters + marks) + y[n + 1:]
+            elif rng.randrange(2):
+                n = rng.randrange(len(y))
+                y = y[:n] + y[n:n + 2][::-1] + y[n + 2:]
+            want, got = unicodedata.normalize("NFC", x) == unicodedata.normalize("NFC", y), self.same_name(x, y)
+            found[want, got, want and (odd(x) or odd(y))] += 1
+            self.assertFalse(got and not want, ascii((x, y)))
+            self.assertTrue(got or not want or odd(x) or odd(y), ascii((x, y)))
+        self.assertGreater(min(found[True, True, False], found[False, False, False], found[True, False, True]), 100, found)
+
     def test_names_that_are_not_utf_8(self):
         """A disk that isn't a Mac's can give these. Each wrong byte stands for itself, and nothing past the name is read."""
         def units(data):
@@ -994,8 +1051,8 @@ class Disk(unittest.TestCase):
         took = self.m.ask("create", creation=creation)
         self.assertTrue(took["ok"], took)
         self.assertIn("recorded set", self.m.ask("create", creation=dict(creation, preload="app.asar/e/p.js"))["why"])
-        # spec: receipt-schema.json, rule paths -- the receipt has the characters of its file, and a creation compares in NFC. But
-        # K and U+212A, which HFS+ holds as two names, are told apart, as EHNames.h says
+        # spec: receipt-schema.json, rule paths -- the receipt has the characters of its file, and a creation compares in NFC. K
+        # and U+212A are two files on HFS+, and one name: EHNames.h says why
         for composed, other in (("\u00e9", "e\u0301"), ("K", "\u212a"), ("\ud55c", "\u1112\u1161\u11ab")):
             for output in (composed, other):
                 for asked in (composed, other):
@@ -1007,7 +1064,7 @@ class Disk(unittest.TestCase):
                     with self.subTest(output=output, asked=asked):
                         self.assertEqual(self.m.ask("receipt", hex=packed(mine)[0].hex()), {"ok": True, "why": ""})
                         took = self.m.ask("create", creation=dict(creation, preload="app.asar/%s/p.js" % asked))["ok"]
-                        self.assertEqual(took, output == asked or composed != "K")
+                        self.assertTrue(took)
 
     def test_the_references_own_cases(self):
         """spec: test_receipt.py, test_the_first_root_whose_directory_holds_the_preload and every other that asks payload_path of
@@ -1073,7 +1130,7 @@ class Disk(unittest.TestCase):
         for x in composed + ["".join(rng.choice(composed + list("aeAE/x")) for _ in range(5)) for _ in range(500)]:
             x = unicodedata.normalize("NFC", x)         # as a receipt has it
             self.assertTrue(self.same(x, stored(x)), ascii(x))
-            self.assertEqual(self.same(x, x.lower()), stored(x) == stored(x.lower()), ascii(x))
+            self.assertEqual(self.same(x, x.lower()), x == unicodedata.normalize("NFC", x.lower()), ascii(x))
         for x, y in (("a", "A"), ("a", "a\u200c"), ("\u00e9", "e"), ("a", ""), ("\u00e9/a", "\u00e9a")):
             self.assertFalse(self.same(x, y))
         self.assertTrue(self.same("", ""))
