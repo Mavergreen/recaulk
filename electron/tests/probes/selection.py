@@ -10,8 +10,8 @@ one of
   stage0         every probe of verify.py's RULES, and the upstream suites five times (baseline)
   stage1-before  stage0's, and baseline/guest-stage1.sh's lane of that name ahead of the suites
   stage1-final   the same, with its other lane
-  panes          the browser-pane probes (panes/run_panes.py). Alone, or with node, there is time for all of them however slow;
-                 beside stage0 a slow guest may leave out p8:spi, and then the verdict is INCOMPLETE
+  panes          the browser-pane probes (panes/run_panes.py). Alone, there is time for all of them however slow;
+                 beside stage0 a slow guest may leave out p8:spi, and then the verdict is INCOMPLETE; beside node there is none
   node           stage 4's run A: Node in the app (electron/tests/node-probes). Alone: it needs an account no WebKit app has used
 or selftest or session, the two of verify.py's modes that have a verdict without the others: it judges none of the rest, nor
 the suites, in a log that lacks session's report. Several may be named, if their time limits fit in the job together.
@@ -49,7 +49,7 @@ SUITES = 4500             # spec: electron/tests/baseline/guest-baseline.sh BASE
 STAGE1 = 3600 + 1500      # spec: electron/tests/baseline/guest-stage1.sh STAGE1_BUDGET, and guest-run.sh's for the suites then
 PANES = 1771              # spec: electron/tests/panes/run_panes.py whole -- every run, each at its limit
 PANES_LEAST = 900         # what they need for the runs a converted app would make; beside stage 0 they get what is left of ROOM
-BOUNDS = {"before-login": 600, "session": 3600}  # spec: guest-prepare.sh, guest-run.sh
+BOUNDS = {"before-login": 600, "session": 5700}  # spec: guest-prepare.sh, guest-run.sh
 
 
 class Refused(Exception):

@@ -14,7 +14,7 @@ What isn't a report is a line that begins with "node-probes:", for whoever reads
 
 Environment: RECAULK_ELECTRON_PROBES must be true and GUEST_MARKER (default /usr/local/sbin/guest-macosx-shutdown) an executable
 that only a mavericks-vm guest has, or nothing runs. Where the default itself is missing, only what is harmless does. NODE_PROBES_BUDGET is the seconds all of a half may take
-(480 before the login, 3400 in the session): whoever kills this program late does not reach the probes, which lead sessions of
+(480 before the login, 5500 in the session): whoever kills this program late does not reach the probes, which lead sessions of
 their own.
 NODE_PROBES_KEYCHAIN is the default keychain made for this run. For tests: NODE_PROBES_WINDOWLESS=1 runs what needs no window
 server without it, and NODE_PROBE_PREFIX is another node24.
@@ -52,7 +52,7 @@ N5_MORE = 90                                # what an n5 case takes beside its w
 N5_CASES = ["addon_no_libnode", "addon", "app"]
 # what an n4 case takes: its start, 5 s, 30 minutes and 5 s, its last work, and a minute at rest; and what may come after
 N4_LONGEST, N4_MORE = 1950, 60
-BUDGET = {"nobody": 480, "session": 3400}
+BUDGET = {"nobody": 480, "session": 5500}
 SLOW_START_MS = 3000                        # an app's case begins within about 2 s, but a few took 8 to 9 more in run A
 SYSTEM_LINES = 3000                         # of the system's log, and of each line so many characters
 CRASH_LINES, FRAMES = 400, 15               # of a crash report, and of each of its threads

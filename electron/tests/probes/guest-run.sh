@@ -239,6 +239,6 @@ fi
 if [ -n "$node" ]; then
   kept="${NODE_PREPARE_LOG:-/private/var/tmp/recaulk-electron-node-before-login.log}"
   cat "$kept" 2>/dev/null || { say "no $kept: nothing ran before the login"; failed=1; }
-  "$AQUA" "$PYTHON" "$HERE/baseline/bound.py" 3600 sh "$HERE/node/guest-node.sh" session || { say "guest-node.sh session exited $?"; failed=1; }
+  "$AQUA" "$PYTHON" "$HERE/baseline/bound.py" 5700 sh "$HERE/node/guest-node.sh" session || { say "guest-node.sh session exited $?"; failed=1; }
   filter_after node
 fi

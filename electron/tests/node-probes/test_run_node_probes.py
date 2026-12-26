@@ -952,7 +952,9 @@ class Plan(Base):
         # what guest-node.sh may leave of the 600 s it gets before the login, after it has installed everything
         self.assertLess(spent["nobody"], 300)
         self.assertLess(r.BUDGET["nobody"], 600)
-        self.assertLess(r.BUDGET["session"], 3600)
+        self.assertLess(r.BUDGET["session"], 5700)
+        # N4's two runs, each at its limit, leave the rest of the session what it took in run A2, 1150 s, and N2's new case
+        self.assertGreater(r.BUDGET["session"], 2 * (r.N4_LONGEST + r.N4_MORE) + 1150 + 208)
 
     def test_n5_waits_as_long_as_there_is_time(self):
         for left, wants in ((5000, 420), (900, 210), (100, 90)):

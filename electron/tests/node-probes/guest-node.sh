@@ -6,7 +6,7 @@
 #   usage: guest-node.sh before-login   over ssh with nobody logged in, within 600 s. Installs what node24 needs and the release in
 #                                       node24-version beside this file, filters the network with ../guest.pf, runs N7's first
 #                                       half, and puts the filter back
-#          guest-node.sh session        in the Aqua session, within 3600 s, with Aqua WebKit installed, the network filtered, and
+#          guest-node.sh session        in the Aqua session, within 5700 s, with Aqua WebKit installed, the network filtered, and
 #                                       guest-run.sh's electron-probes.keychain the unlocked default. All the rest
 #          Both exit 0: the verdict is verify.py's, on the job's log. Without RECAULK_ELECTRON_PROBES=true in the environment,
 #          or outside a mavericks-vm guest, neither changes anything. NODE_PROBES_INPUTS is what
@@ -71,7 +71,7 @@ if [ "$1" = session ]; then
     *) say "the default keychain is '$default', not one made for this run" ;;
   esac
   say "ready after $(spent) s"
-  probes session 3520
+  probes session 5620
   exit 0
 fi
 

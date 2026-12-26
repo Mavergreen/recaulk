@@ -305,7 +305,7 @@ class GuestRunTest(unittest.TestCase):
 
     def test_node_runs_last_in_the_same_lane_after_what_ran_before_the_login(self):
         self.node_programs()
-        self.select("panes node")
+        self.select("node")
         kept = os.path.join(self.dir, "kept")
         self.write(kept, "the first half's log\n")
         for status in ("0", "5"):
@@ -313,15 +313,13 @@ class GuestRunTest(unittest.TestCase):
             self.assertEqual(code, 0 if status == "0" else 1, out)
             node = self.index(log, "guest-node session")
             self.assertLess(self.index(log, "guest-baseline prepare "), self.index(log, "pfctl -E"))
-            self.assertLess(self.index(log, "run_panes "), node)
             self.assertLess(self.index(log, "pfctl -E"), node)
             self.assertLess(node, self.index(log, "pfctl -f /etc/pf.conf"))
             self.assertLess(node, self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain"))
             self.assertIn("guest-macosx-aqua ", log[node - 1])
             lines = out.splitlines()
             self.assertLess(lines.index("the first half's log"), lines.index("node says session"))
-            for name in ("panes", "node"):
-                self.assertEqual(self.after(out, name), [{"mode": "lane-" + name, "pf_after_" + name: lanes[0]["pf_before"]}])
+            self.assertEqual(self.after(out, "node"), [{"mode": "lane-node", "pf_after_node": lanes[0]["pf_before"]}])
             self.assertLess(lines.index("node says session"), [i for i, l in enumerate(lines) if '"lane-node"' in l][0])
             self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline run"))], log)
             self.assertEqual(len(lanes), 1)

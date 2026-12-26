@@ -136,7 +136,6 @@ class SelectionTest(Case):
                            ("node", ["", "", "", "", "1"]),
                            ("# a comment\nstage0\npanes\n", [self.ALL, "1", "", "990", ""]),
                            ("stage0 stage1-final", [self.ALL, "1", "stage1-final", "", ""]),
-                           ("panes node", ["", "", "", ALL_PANES, "1"]),
                            ("session selftest session panes", ["selftest session", "", "", ALL_PANES, ""])):
             self.select(text)
             got = self.said()
@@ -153,7 +152,8 @@ class SelectionTest(Case):
                           ("stage0; x", "error: no suite is named stage0;"),
                           ("# nothing\n", "error: the file suites names nothing"),
                           ("stage1-before stage1-final", "error: stage1-before and stage1-final cannot share a run"),
-                          ("stage0 node", "error: stage0 node may take 9510 s, and the job has room for 6300")):
+                          ("panes node", "error: panes node may take 7200 s, and the job has room for 6300"),
+                          ("stage0 node", "error: stage0 node may take 11610 s, and the job has room for 6300")):
             self.select(text)
             code, out, err = self.plan()
             self.assertEqual((code, out), (2, ""), text)
@@ -174,7 +174,7 @@ class SelectionTest(Case):
 
     def test_what_the_job_is_told(self):
         self.node_programs()
-        for text, node in (("stage0\npanes", "false"), ("panes node", "true")):
+        for text, node in (("stage0\npanes", "false"), ("node", "true")):
             self.select(text)
             code, out, err = self.run_it(PYTHON, os.path.join(self.probes, "selection.py"), "output")
             self.assertEqual((code, out), (0, "names=%s\nnode=%s\n" % (" ".join(text.split()), node)), err)
