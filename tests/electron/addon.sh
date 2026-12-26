@@ -9,8 +9,8 @@ C=electron/runtime/content
 L=electron/runtime/loader
 T=electron/tests/loader
 X=electron/content/schemas
-# not before the reader of the agreed receipt is here, which has the names of files
-[ -f "$C/EHDisk.h" ] || { echo "addon: NOTRUN, because $C has no EHDisk.h yet"; exit 0; }
+# spec: electron/runtime/loader/EHAddon.h -- it needs the reader of the agreed receipt, whose merge drops this line
+[ ! -d electron/runtime-support/provisional ] || { echo "addon: NOTRUN, because the receipt's reader is still the provisional one"; exit 0; }
 D="$(mktemp -d "${TMPDIR:-/tmp}/addon.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -36,6 +36,8 @@ for x in cxx:libc++.1 cxxabi:libc++abi stdcxx:libstdc++.6 objc:libobjc.A; do
   lib "on-${x%%:*}" "-Wl,-needed_library,$SDK/usr/lib/${x#*:}.dylib"
 done
 lib last "-Wl,-needed_library,$SDK/usr/lib/libc++.1.dylib"
+link -dynamiclib -install_name @executable_path/../Resources/app.asar/lib/last.dylib "$T/library.c" -o "$D/at-executable.dylib"
+lib on-executable "-Wl,-needed_library,$D/at-executable.dylib"
 lib middle "-Wl,-needed_library,$D/last.dylib"
 lib through "-Wl,-needed_library,$D/middle.dylib" -Wl,-rpath,@loader_path/none -Wl,-rpath,@loader_path/lib
 link -dynamiclib -install_name @rpath/last.dylib "$T/library.c" -o "$D/last-plain.dylib"

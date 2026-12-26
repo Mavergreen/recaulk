@@ -1,5 +1,7 @@
 // spec: electron/runtime/loader/EHAddon.h -- does what the core would, for the bundle of RESOURCES, whose receipt is on stdin
-//   usage: addon_cli RESOURCES entry | payload PATH | open PATH... | bare PATH      `bare` opens it with nothing asked
+//   usage: addon_cli RESOURCES entry | payload PATH | open PATH... | ask PATH... | bare PATH
+// `ask` opens no addon, and `bare` opens one with nothing asked.
+// For each PATH of `open` it says "opened", "failed" with dyld's reason, or "refused" with ours, which alone is an observation.
 #include "EHAddon.h"
 #include "EHDisk.h"
 
@@ -39,11 +41,17 @@ int main(int argc, char **argv) {
     for (int i = 3; i < argc; i++) {
         if (!strcmp(argv[2], "payload")) printf("%s\n", EHPayloadPath(argv[1], argv[i], file, sizeof file) ? file : "none");
         else {
-            int ok = !strcmp(argv[2], "bare") || EHAddonPrepare(receipt, argv[1], argv[i], why, sizeof why);
-            // as Node opens an addon
-            if (ok) snprintf(why, sizeof why, "%s", dlopen(argv[i], RTLD_NOW | RTLD_LOCAL) ? "opened" : dlerror());
+            EHAddonAnswer answer = !strcmp(argv[2], "bare") ? EHAddonReady : EHAddonPrepare(receipt, argv[1], argv[i], why, sizeof why);
+            const char *said = "refused ";
+            if (answer != EHAddonRefused && !strcmp(argv[2], "ask")) said = "may open";
+            else if (answer != EHAddonRefused) {
+                // as Node opens an addon
+                int open = dlopen(argv[i], RTLD_NOW | RTLD_LOCAL) != NULL;
+                said = open ? answer == EHAddonNodeFails ? "let through " : "opened" : "failed ";
+                snprintf(why, sizeof why, "%s", open ? "" : dlerror());
+            }
             for (char *p = why; *p; p++) if (*p == '\n') *p = ' ';
-            printf("%s%s\n", ok ? "" : "refused ", why);
+            printf("%s%s\n", said, why);
         }
     }
     EHReceiptFree(receipt);

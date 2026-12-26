@@ -2,6 +2,7 @@
 #include "EHImage.h"
 #include "EHJSON.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <libkern/OSByteOrder.h>
 #include <mach-o/dyld.h>
@@ -48,17 +49,37 @@ static int isWhole(const struct mach_header_64 *header) {
 
 static int readAt(int f, void *out, size_t n, off_t at) { return pread(f, out, n, at) == (ssize_t)n; }
 
-// Where the x86_64 image is. 0 is also where there is none that can be found: the header then isn't one.
-static off_t sliceOf(int f) {
-    struct fat_header fat;
-    if (!readAt(f, &fat, sizeof fat, 0) || fat.magic != OSSwapHostToBigInt32(FAT_MAGIC)) return 0;
-    uint32_t count = OSSwapBigToHostInt32(fat.nfat_arch);
+// Whether F has an x86_64 image, and AT where. 0: it has none. -1: that can't be told.
+// A fat file has one if its table says so, whatever is there.
+static int find(int f, off_t *at) {
+    uint32_t start[2] = {0, 0};     // the magic, and then a processor or, big-endian, how many slices
+    ssize_t n = pread(f, start, sizeof start, *at = 0);
+    if (n < 0) return -1;
+    if (n < (ssize_t)sizeof start) return 0;
+    if (start[0] == MH_MAGIC_64) return start[1] == CPU_TYPE_X86_64;
+    if (start[0] != OSSwapHostToBigInt32(FAT_MAGIC)) return 0;
+    uint32_t count = OSSwapBigToHostInt32(start[1]);
     for (uint32_t i = 0; i < count && i < MaxSlices; i++) {
         struct fat_arch arch;
-        if (!readAt(f, &arch, sizeof arch, (off_t)(sizeof fat + i * sizeof arch))) return 0;
-        if (OSSwapBigToHostInt32(arch.cputype) == CPU_TYPE_X86_64) return OSSwapBigToHostInt32(arch.offset);
+        if (!readAt(f, &arch, sizeof arch, (off_t)(sizeof(struct fat_header) + i * sizeof arch))) return -1;
+        if (OSSwapBigToHostInt32(arch.cputype) != CPU_TYPE_X86_64) continue;
+        *at = OSSwapBigToHostInt32(arch.offset);
+        return 1;
     }
-    return 0;
+    return count > MaxSlices ? -1 : 0;
+}
+
+int EHImageHas(const char *file) {
+    struct stat s;
+    off_t at;
+    if (stat(file, &s)) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+    if (S_ISDIR(s.st_mode)) return 0;
+    if (!S_ISREG(s.st_mode)) return -1;
+    int f = open(file, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (f < 0) return -1;
+    int has = find(f, &at);
+    close(f);
+    return has;
 }
 
 struct mach_header_64 *EHImageRead(const char *file, char *why, size_t size) {
@@ -67,8 +88,8 @@ struct mach_header_64 *EHImageRead(const char *file, char *why, size_t size) {
     // O_NONBLOCK: a FIFO would otherwise wait for a writer
     int f = open(file, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (f >= 0 && !fstat(f, &s) && S_ISREG(s.st_mode)) {
-        off_t at = sliceOf(f);
-        if (readAt(f, &header, sizeof header, at) && header.magic == MH_MAGIC_64 && header.cputype == CPU_TYPE_X86_64 &&
+        off_t at;
+        if (find(f, &at) == 1 && readAt(f, &header, sizeof header, at) && header.magic == MH_MAGIC_64 && header.cputype == CPU_TYPE_X86_64 &&
             header.sizeofcmds <= MaxCommands && (image = malloc(sizeof header + header.sizeofcmds))) {
             *image = header;
             if (!readAt(f, image + 1, header.sizeofcmds, at + (off_t)sizeof header) || !isWhole(image)) {
@@ -116,19 +137,24 @@ static int expand(const EHImage *image, const char *path, char out[PATH_MAX]) {
 typedef struct {
     const EHImage *image;
     const char *name;               // what follows @rpath/
-    char *real;
+    int (*each)(void *, const char *);
+    void *context;
 } Search;
 
 static int tryRpath(void *context, const char *rpath) {
-    Search *s = context;
-    char directory[PATH_MAX], path[PATH_MAX];
+    const Search *s = context;
+    char directory[PATH_MAX], path[PATH_MAX], real[PATH_MAX];
     return expand(s->image, rpath, directory) && snprintf(path, sizeof path, "%s/%s", directory, s->name) < (int)sizeof path &&
-           realpath(path, s->real);
+           realpath(path, real) ? s->each(s->context, real) : 0;
 }
 
-int EHImageFind(const EHImage *image, const char *name, char real[PATH_MAX]) {
-    char path[PATH_MAX];
-    if (strncmp(name, "@rpath/", 7)) return expand(image, name, path) && realpath(path, real);
-    return EHImageEach(image, rpaths, tryRpath, &(Search){image, name + 7, real});
+int EHImageEachFile(const EHImage *image, const char *name, int (*each)(void *, const char *), void *context) {
+    char path[PATH_MAX], real[PATH_MAX];
+    if (strncmp(name, "@rpath/", 7)) return expand(image, name, path) && realpath(path, real) ? each(context, real) : 0;
+    return EHImageEach(image, rpaths, tryRpath, &(Search){image, name + 7, each, context});
 }
+
+static int takeImage(void *real, const char *file) { return EHImageHas(file) == 1 && snprintf(real, PATH_MAX, "%s", file) > 0; }
+
+int EHImageFind(const EHImage *image, const char *name, char real[PATH_MAX]) { return EHImageEachFile(image, name, takeImage, real); }
 #endif

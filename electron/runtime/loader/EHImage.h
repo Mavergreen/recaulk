@@ -23,7 +23,12 @@ struct mach_header_64 *EHImageRead(const char *file, char *why, size_t size);
 extern const uint32_t EHImageLoads[], EHImageNames[];       // the libraries that it loads; its own install name
 // Calls EACH with the name in every load command that is one of COMMANDS, until one answers nonzero, and returns that answer.
 int EHImageEach(const EHImage *image, const uint32_t *commands, int (*each)(void *, const char *), void *context);
-// The real path of the library that IMAGE loads by NAME, by IMAGE's own rpaths. 0: there is none.
+// Whether FILE has an x86_64 image, damaged or not: 1 or 0, and -1 if that can't be told.
+int EHImageHas(const char *file);
+// Calls EACH with the real path of every file that NAME, which IMAGE loads, leads to by IMAGE's own rpaths, in dyld's order,
+// until one answers nonzero, and returns that answer. dyld takes the first of them that it can load.
+int EHImageEachFile(const EHImage *image, const char *name, int (*each)(void *, const char *), void *context);
+// The first of those that has an x86_64 image. 0: there is none.
 // platform: dyld also looks along the rpaths of whatever loaded IMAGE, and in the places its variables name. Those aren't here
 int EHImageFind(const EHImage *image, const char *name, char real[PATH_MAX]);
 

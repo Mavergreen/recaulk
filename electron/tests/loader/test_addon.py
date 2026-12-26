@@ -4,6 +4,7 @@
 import copy
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,23 @@ import test_c_names  # noqa: E402
 PROGRAMS = os.environ["PROGRAMS"]
 RES = receipts.RES
 SYSTEM = {"product": "system"}
+ARM = 0x0100000C
+
+
+def patched(program, at, word):
+    with open(os.path.join(PROGRAMS, program), "rb") as f:
+        data = bytearray(f.read())
+    struct.pack_into("<I", data, at, word)
+    return bytes(data)
+
+
+def loading_as(program, command, name=b"/usr/lib/libc++.1.dylib"):
+    """PROGRAM, with the load command that has NAME turned into another"""
+    with open(os.path.join(PROGRAMS, program), "rb") as f:
+        data = f.read()
+    at = data.index(name) - 24      # the size of a dylib_command
+    assert struct.unpack_from("<I", data, at)[0] == 0xC
+    return patched(program, at, command)
 
 
 class Bundle(unittest.TestCase):
@@ -65,17 +83,24 @@ class Bundle(unittest.TestCase):
         r = self.receipt
         r["files"]["outputs"] = [self.outputs[n] for n in sorted(self.outputs)]
         r["requirements"]["node"].sort(key=lambda x: x["path"])
-        got = subprocess.run([os.path.join(PROGRAMS, "addon_cli"), more.get("resources", self.resources)] + list(args),
+        got = subprocess.run([more.get("program", os.path.join(PROGRAMS, "addon_cli")), more.get("resources", self.resources)] + list(args),
                              input=receipts.packed(r)[0], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
-                             env={"PATH": "/usr/bin:/bin"})
+                             env=dict({"PATH": "/usr/bin:/bin"}, **more.get("env", {})))
         self.assertEqual(got.returncode, 0, got.stderr.decode("utf-8", "replace")[-500:])
         return got.stdout.decode("utf-8").splitlines()
 
     def opens(self, *paths):
         self.assertEqual(self.cli("open", *paths), ["opened"] * len(paths))
 
-    def refuses(self, path, *said):
-        got, = self.cli("open", path)
+    def fails(self, path, *said, **more):
+        """Node's own dlopen says why, and nothing is observed"""
+        got, = self.cli("open", path, **more)
+        self.assertTrue(got.startswith("failed dlopen("), got)
+        for s in said:
+            self.assertIn(s, got)
+
+    def refuses(self, path, *said, **more):
+        got, = self.cli("open", path, **more)
         self.assertTrue(got.startswith("refused "), got)
         for s in said:
             self.assertIn(s, got)
@@ -126,6 +151,9 @@ class Entry(Bundle):
             got = self.cli("entry")
             self.assertEqual(got[0], "0")
             self.assertIn("app.asar/main.js", got[1])
+        os.remove(main)
+        os.mkdir(main)
+        self.assertEqual(self.cli("entry")[0], "0")
         shutil.rmtree(os.path.dirname(main))
         os.symlink("app", os.path.dirname(main))
         self.assertEqual(self.cli("entry")[0], "0")
@@ -181,8 +209,61 @@ class Addon(Bundle):
         os.remove(inside)
         os.symlink(outside, inside)
         self.refuses(inside, "receipt")
-        for path in ("app.asar/a.node", "", os.path.join(self.resources, "none.node"), self.resources):
-            self.refuses(path, "receipt")
+        for path in ("app.asar/a.node", "./a.node", "a.node", ""):
+            self.refuses(path, "absolute")
+
+    def put(self, name, data):
+        path = os.path.join(self.resources, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def test_an_app_that_tries_its_arm64_addon_first(self):
+        """spec: receipt-schema.json, requirements.node -- an addon for another processor is only an output"""
+        self.output("app.asar/arm64/a.node")
+        arm = self.put("app.asar/arm64/a.node", patched("plain.dylib", 4, ARM))
+        self.assertEqual([x.split(" ")[0] for x in self.cli("open", arm, self.addon("app.asar/x64/a.node", "plain.dylib"))], ["failed", "opened"])
+        self.fails(arm, "wrong architecture")
+
+    def test_a_path_that_node_cannot_open_either(self):
+        a = self.addon("app.asar/a.node", "plain.dylib", SYSTEM)
+        with open(a, "rb") as f:
+            good = f.read()
+        fat = struct.pack(">IIIIIII", 0xCAFEBABE, 1, ARM, 0, 4096, len(good), 12).ljust(4096, b"\0") + good
+        for place in ("app.asar/b.node", "app.asar/a.node", "../../../b.node"):
+            for data in (b"", b"text", b"x" * 5000, patched("plain.dylib", 4, ARM), fat):
+                self.fails(self.put(place, data), "no suitable image found")
+            os.remove(os.path.join(self.resources, place))
+            self.fails(os.path.join(self.resources, place), "image not found")
+        self.fails(os.path.join(a, "b.node"), "image not found")
+        self.fails(self.resources, "not a file")
+
+    def test_what_may_not_pass_for_a_file_that_node_cannot_open(self):
+        with open(os.path.join(PROGRAMS, "plain.dylib"), "rb") as f:
+            good = f.read()
+        intel = 0x01000007
+
+        def fat(*slices):
+            return b"".join([struct.pack(">II", 0xCAFEBABE, len(slices))] + [struct.pack(">IIIII", c, 3, 4096, len(good), 12) for c in slices]).ljust(
+                4096, b"\0") + good
+        for data in (good, good[:3000], good[:40], fat(ARM, intel), fat(intel), fat(*[ARM] * 40 + [intel]), fat(intel)[:4096]):
+            self.refuses(self.put("app.asar/b.node", data), "receipt")
+        b = os.path.join(self.resources, "app.asar", "b.node")
+        os.chmod(b, 0)
+        self.refuses(b, "receipt")
+        os.remove(b)
+        os.mkfifo(b)
+        self.refuses(b, "receipt")
+        os.remove(b)
+        # platform: dyld takes DYLD_LIBRARY_PATH's file of that name before the one it was given
+        other = os.path.join(self.root, "other")
+        os.mkdir(other)
+        shutil.copy(os.path.join(PROGRAMS, "plain.dylib"), os.path.join(other, "b.node"))
+        there = {"DYLD_LIBRARY_PATH": other}
+        self.refuses(b, "another file", env=there)
+        self.refuses(self.put("app.asar/b.node", patched("plain.dylib", 4, ARM)), "another file", env=there)
+        self.fails(b, env={"DYLD_FALLBACK_LIBRARY_PATH": other})
 
     def test_a_cxx_library_that_the_receipt_does_not_have(self):
         for i, program in enumerate(("on-cxx.dylib", "on-cxxabi.dylib", "on-stdcxx.dylib")):
@@ -196,18 +277,86 @@ class Addon(Bundle):
         self.refuses(self.addon("app.asar/a.node", "through.dylib"), "/usr/lib/libc++.1.dylib", "last.dylib")
         self.opens(self.addon("app.asar/b.node", "through.dylib", SYSTEM))
         self.library("app.asar/lib/last.dylib", "last-plain.dylib")
-        self.opens(os.path.join(self.resources, "app.asar", "a.node"))
+        a = os.path.join(self.resources, "app.asar", "a.node")
+        self.opens(a)
+        # dyld goes on to the next rpath, and so does the check
+        first = os.path.join(self.resources, "app.asar", "none", "middle.dylib")
+        os.makedirs(first)
+        self.opens(a)
+        os.rmdir(first)
+        os.mkfifo(first)
+        self.assertEqual(len(self.cli("ask", a)), 1)
+        os.remove(first)
+        with open(os.path.join(PROGRAMS, "middle.dylib"), "rb") as f:
+            middle = f.read()
+        for data in (b"text", patched("middle.dylib", 4, ARM), middle[:3000]):
+            self.put("app.asar/none/middle.dylib", data)
+            self.opens(a)
+        # the whole of the load commands of one that dyld passes over, and then one that isn't clean
+        size = 32 + struct.unpack_from("<I", middle, 20)[0]
+        self.put("app.asar/none/middle.dylib", middle[:size])
+        self.opens(a)
+        self.put("app.asar/lib/middle.dylib", patched("on-cxx.dylib", 0, 0xFEEDFACF))
+        self.refuses(a, "/usr/lib/libc++.1.dylib")
+
+    def test_a_library_that_dyld_cannot_load(self):
+        """If the addon needs it, dyld says so to Node. If not, the addon opens without it."""
+        self.put("app.asar/lib/ping.dylib", b"text")
+        self.output("app.asar/lib/ping.dylib", "text")
+        a = self.addon("app.asar/a.node", "on-ping.dylib")
+        self.fails(a, "Library not loaded: @rpath/ping.dylib")
+        self.put("app.asar/a.node", loading_as("on-ping.dylib", 0x80000018, b"@rpath/ping.dylib"))
+        self.opens(a)
+
+    def test_every_way_to_load_a_library(self):
+        a = self.addon("app.asar/a.node", "on-cxx.dylib")
+        for command in (0xC, 0x80000018, 0x8000001F, 0x80000023, 0x20):    # plain, weak, re-exported, upward, lazy
+            self.put("app.asar/a.node", loading_as("on-cxx.dylib", command))
+            self.refuses(a, "/usr/lib/libc++.1.dylib")
+
+    def test_a_library_beside_the_executable(self):
+        self.library("app.asar/lib/last.dylib", "last.dylib")
+        program = os.path.join(self.contents, "MacOS", "Sample")
+        os.makedirs(os.path.dirname(program))
+        shutil.copy(os.path.join(PROGRAMS, "addon_cli"), program)
+        self.refuses(self.addon("app.asar/a.node", "on-executable.dylib"), "last.dylib loads /usr/lib/libc++.1.dylib", program=program)
 
     def test_libraries_that_load_each_other(self):
         self.library("app.asar/lib/ping.dylib", "ping.dylib")
         self.library("app.asar/lib/pong.dylib", "pong.dylib")
         self.opens(self.addon("app.asar/a.node", "on-ping.dylib"))
 
-    def test_an_addon_that_cannot_be_read(self):
-        a = self.addon("app.asar/a.node", "plain.dylib")
-        with open(a, "wb") as f:
-            f.write(b"text")
-        self.refuses(a, "x86_64")
+    def test_images_outside_resources(self):
+        a = self.addon("app.asar/a.node", "flat.dylib", before=["shim.dylib"])
+        name = "Contents/Frameworks/shim.dylib"
+        self.receipt["files"]["load_before"][0]["images"] = [name]
+        self.outputs[name] = dict(self.outputs[receipts.MAIN], path=name)
+        os.mkdir(os.path.join(self.contents, "Frameworks"))
+        shutil.copy(os.path.join(PROGRAMS, "shim.dylib"), os.path.join(self.contents, "Frameworks"))
+        self.opens(a)
+        # Resources may be a link, and its ".." is then not Contents
+        os.makedirs(os.path.join(self.contents, "deep", "er"))
+        os.rename(self.resources, os.path.join(self.contents, "deep", "er", "Resources"))
+        os.symlink("deep/er/Resources", self.resources)
+        got, = self.cli("open", a)
+        self.assertNotIn("shim.dylib", got)
+
+    def test_no_image_is_opened_for_a_refused_addon(self):
+        a = self.addon("app.asar/a.node", "on-cxx.dylib", before=["app.asar/shim.dylib"])
+        b = self.addon("app.asar/b.node", "flat.dylib")
+        c = self.addon("app.asar/c.node", "flat.dylib", before=["app.asar/shim.dylib", "app.asar/text.dylib"])
+        self.library("app.asar/shim.dylib", "shim.dylib")
+        self.output("app.asar/text.dylib", "text")
+        for first in (a, c):
+            got = self.cli("open", first, b)
+            self.assertTrue(got[0].startswith("refused "), got)
+            self.assertIn("EHTestNode", got[1])
+
+    def test_an_image_that_lacks_a_name(self):
+        """found at once, and not when it is first called"""
+        a = self.addon("app.asar/a.node", "plain.dylib", before=["app.asar/lacks.dylib"])
+        self.library("app.asar/lacks.dylib", "flat.dylib")
+        self.refuses(a, "lacks.dylib", "EHTestNode")
 
     def test_a_library_of_the_system_may_have_its_own(self):
         """/usr/lib/libobjc.A.dylib loads libc++abi, and isn't the bundle's"""
