@@ -36,7 +36,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 @public
     NSInteger number;
     NSString *url;
-    BOOL asked, started, committed, ended;   // asked: WebKit has asked about its request
+    BOOL asked, watched, started, committed, ended;   // asked: WebKit has asked about its request; watched: see watchInPage:
 }
 @end
 @implementation EHWKLoad
@@ -354,6 +354,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     // platform: Aqua WebKit 9625.2.8.11.9.3 -- it says nothing of a load of a javascript: address, which runs nothing
     if (![[target scheme] length] || [[[target scheme] lowercaseString] isEqual:@"javascript"]) {
         NSLog(@"[host] view %ld: not an address that can be loaded", (long)_viewId);
+        [self endUnstarted];   // it replaces one that waits, as any other does
         if (number) [self end:load error:loadError(NSURLErrorBadURL, @"the address is not one that can be loaded")];
         return;
     }
@@ -455,6 +456,8 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     EHWKLoad *load = [self loadOf:navigation];
     if (load && load->ended) return;
     if (load) load->started = YES;
+    // platform: Aqua WebKit 9625.2.8.11.9.3 -- it drops, without a word, a load that it had asked about and that another overtook
+    for (EHWKLoad *each in [[_loads copy] autorelease]) if (each->asked && !each->started && !each->watched) [self end:each error:cancelled()];
     [self setProvisional:navigation];
     [_bridge didMoveToURL:[NSURL URLWithString:_shownURL ?: @""]];   // observed: took it for a step in the page
     [self tellOfLoad:load ? load->number : 0 event:^(id<EHEngineViewDelegate> delegate) { [delegate viewDidStartLoading:self]; }];
@@ -500,6 +503,8 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
         load->ended = YES;
         [_loads removeObjectIdenticalTo:load];
     }
+    // platform: the same -- nor does it tell that the page which was shown, and still loading, was stopped for this one
+    if (![_page isLoading]) for (EHWKLoad *each in [[_loads copy] autorelease]) if (each->committed) [self end:each error:cancelled()];
     NSURL *failing = [error userInfo][NSURLErrorFailingURLErrorKey];
     NSString *url = [error userInfo][NSURLErrorFailingURLStringErrorKey]
         ?: ([failing isKindOfClass:[NSURL class]] ? [failing absoluteString] : nil) ?: (load ? load->url : nil) ?: [self currentURL];
@@ -579,6 +584,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- it tells no public delegate of such a step. A script sent after it is run after it,
 //           and one that turned out to load the document again has started by then
 - (void)watchInPage:(EHWKLoad *)load {
+    load->watched = YES;
     EHWKLink *link = _link;
     [_page evaluateJavaScript:@"location.href" inFrame:nil inContentWorld:[_bridge privateWorld] completionHandler:^(id href, NSError *error) {
         EHWKView *view = [[[link view] retain] autorelease];

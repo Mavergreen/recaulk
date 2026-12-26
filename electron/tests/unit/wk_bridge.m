@@ -384,13 +384,14 @@ static void first_line_sync(void) {
 // All that a page can reach, even one that knows the secrets
 static void page_has_no_way_in(void) {
     Ears *host = ears();
-    id<EHEngineView> view = viewOf(host, 1, kEcho);
+    id<EHEngineView> view = viewOf(host, 1, [kEcho stringByAppendingString:@"contextBridge.exposeInMainWorld('api', 1);"]);
     load(host, view, @"a", @"<body><iframe srcdoc='<p>x</p>'></iframe></body>");
     [host->heard removeAllObjects];
     CHECK([value(view, @"typeof webkit + typeof (window.webkit && webkit.messageHandlers && webkit.messageHandlers.recaulk) + typeof __recaulk") hasSuffix:@"undefinedundefined"],
           @"%@", value(view, @"typeof webkit + ' ' + JSON.stringify(Object.keys(window))"));
     CHECK([value(view, @"(() => { const w = document.querySelector('iframe').contentWindow; return [typeof w.__recaulk, typeof w.ipcRenderer, typeof w.require].join() })()")
               isEqual:@"undefined,undefined,undefined"]);
+    CHECK([value(view, @"typeof api + typeof document.querySelector('iframe').contentWindow.api") isEqual:@"numberundefined"], @"a preload ran in the frame");
     CHECK([value(view, @"(() => { const w = document.querySelector('iframe').contentWindow; return w.webkit && w.webkit.messageHandlers && w.webkit.messageHandlers.recaulk ? 'way' : 'none' })()")
               isEqual:@"none"]);
     EHWKBridge *shown = [[[EHWKBridge alloc] initWithSetup:[gWK setup] viewId:1] autorelease];   // for its worlds' names alone
@@ -689,6 +690,7 @@ static void afterDeath(void (^kill)(WKWebView *page)) {
     CHECK(waits, @"%@", host->heard);
     kill(pageOf(view));
     CHECK(waitFor(^BOOL { return [host count:@"gone"] > 0; }), @"%@", host->events);
+    CHECK(evaluated == 1, @"%d ends when the host was told", evaluated);
     if (waits) host->reply(wkAnswer(@"too late"));
     letPass(0.3);
     CHECK([host count:@"gone"] == 1 && evaluated == 1, @"%@ %d", host->events, evaluated);
