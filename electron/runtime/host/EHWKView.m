@@ -40,11 +40,12 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     NSString *url, *written;   // as the host wrote it, and as WebKit does: http://host#x is http://host/#x
     WKNavigation *(^act)(EHWKPage *page);   // asks WebKit for it
     BOOL asked, watched, started, committed, ended;   // asked: WebKit has asked about its request; watched: see watchInPage:
+    NSError *error;            // of an end that the host is still to be told of
     BOOL again;                // the host has allowed it, and WebKit is asked for it once more: see started:
 }
 @end
 @implementation EHWKLoad
-- (void)dealloc { [url release]; [written release]; [act release]; [super dealloc]; }
+- (void)dealloc { [url release]; [written release]; [act release]; [error release]; [super dealloc]; }
 @end
 
 // What WebKit is given instead of the view: it may keep this, and answer it after the view has gone.
@@ -181,6 +182,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     NSMutableArray *_held;          // EHWKAnswers that only the end of the view gives for the host
     NSMutableArray *_loads;         // EHWKLoads that haven't ended, in the order they were asked for
     NSMutableArray *_refused;       // EHWKLoads that ended before WebKit asked about them, and that it may still ask about
+    NSMutableArray *_untold;        // EHWKLoads that have ended, with their errors, and whose end is told on the next turn
     NSMapTable *_loadOf;            // WKNavigation -> EHWKLoad
     WKNavigation *_provisional;     // one that has started, and hasn't committed or failed
     NSString *_shownURL;            // the document's, as the last commit or move in the page left it
@@ -203,6 +205,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     _held = [[NSMutableArray alloc] init];
     _loads = [[NSMutableArray alloc] init];
     _refused = [[NSMutableArray alloc] init];
+    _untold = [[NSMutableArray alloc] init];
     _loadOf = [[NSMapTable strongToStrongObjectsMapTable] retain];
     _zoomFactor = 1;
     _link = [[EHWKLink alloc] init];
@@ -220,7 +223,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     [self close];
     [_link setView:nil];
     [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release]; [_refused release];
-    [_loadOf release];
+    [_untold release]; [_loadOf release];
     [_provisional release]; [_shownURL release]; [_historyTarget release]; [_html release]; [_base release];
     [_preloadScripts release]; [_userAgent release];
     [super dealloc];
@@ -435,11 +438,19 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     load->ended = YES;
     [_loads removeObjectIdenticalTo:load];
     if (!load->number) return;
-    [self later:^(EHWKView *view) {
-        [view tellOfLoad:load->number event:^(id<EHEngineViewDelegate> delegate) {
-            [delegate view:view didFailLoadOfURL:load->url ?: @"" error:error];
+    load->error = [error retain];
+    [_untold addObject:load];
+    [self later:^(EHWKView *view) { [view tellEnds]; }];
+}
+
+- (void)tellEnds {
+    while (!_closed && [_untold count]) {
+        EHWKLoad *load = [[_untold[0] retain] autorelease];
+        [_untold removeObjectAtIndex:0];
+        [self tellOfLoad:load->number event:^(id<EHEngineViewDelegate> delegate) {
+            [delegate view:self didFailLoadOfURL:load->url ?: @"" error:load->error];
         }];
-    }];
+    }
 }
 
 - (void)decideAction:(WKNavigationAction *)action answer:(void (^)(WKNavigationActionPolicy))answer {
@@ -568,6 +579,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     [_bridge expire];
     for (EHWKLoad *load in [[_loads copy] autorelease])
         [self end:load error:loadError(NSURLErrorNetworkConnectionLost, @"the page's process has gone")];
+    [self tellEnds];   // before what it tells next
     [self tellOfLoad:0 event:^(id<EHEngineViewDelegate> delegate) { [delegate view:self pageProcessGone:@"crashed"]; }];
 }
 

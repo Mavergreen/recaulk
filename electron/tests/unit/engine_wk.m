@@ -296,6 +296,32 @@ void wk_every_load_ends(void) {
     close(listening);
 }
 
+// spec: EHEngine.h -- pageProcessGone: comes after the end of every load that had none yet, of one replaced just before too.
+//       The process stays: WebKit's own call is made for it.
+void wk_loads_end_before_gone(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    WKWebView *page = [[[view view] subviews] lastObject];
+    int listening;
+    NSString *silent = silentURL(&listening);
+    show(host, view, served(@"page"));
+    [view loadURL:silent number:1];
+    CHECK(waitFor(^BOOL { return [host->loads containsObject:@"start 1"]; }), @"%@", host->loads);
+    [view loadURL:@"not an address" number:2];
+    [view loadURL:silent number:3];
+    [host->loads removeAllObjects];
+    [host->events removeAllObjects];
+    [[page navigationDelegate] webViewWebContentProcessDidTerminate:page];
+    CHECK([[host->events lastObject] isEqual:@"gone"] && [host count:@"gone"] == 1, @"%@", host->events);
+    for (NSInteger number = 1; number <= 3; number++) CHECK([endsOf(number, host->loads) count] == 1, @"%ld: %@", (long)number, host->loads);
+    CHECK([host->failure code] != NSURLErrorCancelled, @"%@", host->failure);   // number 3's
+    NSArray *told = [[host->loads copy] autorelease];
+    letPass(0.3);
+    CHECK([host->loads isEqual:told] && [host count:@"gone"] == 1, @"%@ then %@", told, host->loads);
+    [view close];
+    close(listening);
+}
+
 // The WKNavigation of each request that the engine gives WebKit
 static NSMutableArray *gNavigations;
 static WKNavigation *(*gLoadRequest)(id, SEL, NSURLRequest *);

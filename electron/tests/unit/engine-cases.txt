@@ -65,6 +65,7 @@ replaced_at_its_start both
 messages_after_a_number both
 others_load_while_one_waits both
 wk_every_load_ends wk the ends that WebKit doesn't tell of, which this engine makes itself; load_numbers
+wk_loads_end_before_gone wk WebKit's own call says that its page's process has gone
 wk_last_load_wins wk counts what WKWebView is asked, whose race between two loads this is
 wk_redirect_title_agent wk this engine watches WKWebView's properties for them
 wk_steps_in_the_page wk this engine watches WKWebView's address for them
