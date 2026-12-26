@@ -44,23 +44,26 @@ class Channel extends EventEmitter {
     if (last) this.unfinished.push(last);
   }
 
-  // What callSync read and wasn't its answer, before anything that is read later: the socket can have more before setImmediate's turn.
-  routeDeferred() {
-    try { while (this.deferred.length) this.route(this.deferred.shift()); }
-    finally { if (this.deferred.length) setImmediate(() => this.routeDeferred()); }     // a handler of the app's threw
-  }
-
   onData(chunk) {
     this.take(chunk);
-    this.routeDeferred();
-    while (this.lines.length) {
-      const line = this.lines.shift();
-      if (!line) continue;
-      let frame;
-      try { frame = JSON.parse(line); } catch (err) { continue; }
-      this.route(frame);
-    }
+    this.routeAll();
   }
+
+  // What has been read. First what callSync read and wasn't its answer: the socket can have more before setImmediate's turn.
+  routeAll() {
+    try {
+      while (this.deferred.length) this.route(this.deferred.shift());
+      while (this.lines.length) {
+        const line = this.lines.shift();
+        if (!line) continue;
+        let frame;
+        try { frame = JSON.parse(line); } catch (err) { continue; }
+        this.route(frame);
+      }
+    } finally { this.routeSoon(); }     // something is left if a listener of the app's threw
+  }
+
+  routeSoon() { if (this.deferred.length || this.lines.length) setImmediate(() => this.routeAll()); }
 
   route(frame) {
     if (frame.t === 'res') {
@@ -196,7 +199,7 @@ class Channel extends EventEmitter {
     } finally {
       this.answers.delete(id);
       this.socket.resume();
-      if (this.deferred.length) setImmediate(() => this.routeDeferred());
+      this.routeSoon();
     }
     if (!answer) console.error(`[main] sync call ${method} timed out`);
     else if (!answer.ok) console.error(`[main] sync call ${method} failed: ${answer.e}`);

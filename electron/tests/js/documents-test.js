@@ -1086,6 +1086,35 @@ const cases = {
     await settle();
   },
 
+  // bootstrap.js reports what a listener of the app's throws, and the app goes on. The host may wait for the question for 30 s
+  async 'a listener that throws holds up nothing that came with its event or after it'() {
+    const { channel, end, sent } = wired();
+    const heard = [];
+    channel.on('event', (name) => { heard.push(name); if (name.startsWith('bad')) throw new Error(name); });
+    channel.handle('ask', () => { heard.push('ask'); return 1; });
+    const lines = (...names) => names.map((name) => (name === 'ask' ? '{"t":"call","id":7,"m":"ask"}\n' : `{"t":"evt","n":"${name}"}\n`)).join('');
+    const thrown = [], listeners = process.listeners('uncaughtException');
+    process.removeAllListeners('uncaughtException');
+    process.on('uncaughtException', (error) => thrown.push(error.message));
+    try {
+      fs.writeSync(end, `${lines('bad1', 'a', 'bad2', 'b')}{"t":"res","id":1,"ok":true,"r":5}\n`);
+      assert.strictEqual(channel.callSync('y'), 5);
+      assert.throws(() => channel.onData(Buffer.from(lines('c', 'bad3', 'd', 'ask', 'e'))), { message: 'bad1' });
+      await settle();
+      assert.deepStrictEqual(heard, ['bad1', 'a', 'bad2', 'b', 'c', 'bad3', 'd', 'ask', 'e']);
+      assert.deepStrictEqual(thrown, ['bad2', 'bad3']);
+      assert.strictEqual(sent.filter((frame) => frame.t === 'res').length, 1);
+      // and if nothing more is read
+      fs.writeSync(end, `${lines('bad4', 'f')}{"t":"res","id":2,"ok":true,"r":5}\n`);
+      assert.strictEqual(channel.callSync('y'), 5);
+      await settle();
+      assert.deepStrictEqual([heard.slice(9), thrown.slice(2)], [['bad4', 'f'], ['bad4']]);
+    } finally {
+      process.removeAllListeners('uncaughtException');
+      for (const listener of listeners) process.on('uncaughtException', listener);
+    }
+  },
+
   // spec: electron/runtime/js/channel.js limit -- the caller sees that a message is too long, whoever the caller is
   async 'what is too long to cross is refused to whoever sent it'() {
     const { channel, sent } = wired();
