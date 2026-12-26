@@ -656,6 +656,8 @@ EHAppState *EHAppStateMake(const EHContent *content, const EHReceipt *receipt) {
     return app;
 }
 
+const EHReceipt *EHAppStateReceipt(const EHAppState *app) { return app->receipt; }
+
 void EHAppStateFree(EHAppState *app) {
     if (!app) return;
     for (size_t i = 0; i < app->done.count; i++) free(app->done.switches[i]);

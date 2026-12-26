@@ -9,6 +9,7 @@
 typedef struct EHAppState EHAppState;
 EHAppState *EHAppStateMake(const EHContent *content, const EHReceipt *receipt);     // NULL: either is, or no memory
 void EHAppStateFree(EHAppState *app);
+const EHReceipt *EHAppStateReceipt(const EHAppState *app);
 
 // Each returns 1, or 0 with a reason that names the preference, switch, scheme or record.
 //

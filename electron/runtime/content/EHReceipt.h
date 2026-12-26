@@ -20,6 +20,7 @@ EHReceipt *EHReceiptOpenFor(const char *executable, const EHContent *content, ch
 EHReceipt *EHReceiptOpen(const char *resources, const EHContent *content, char *why, size_t size);
 EHReceipt *EHReceiptRead(const char *bytes, size_t length, const EHContent *content, char *why, size_t size);  // the file's text
 const EHJSON *EHReceiptRoot(const EHReceipt *receipt);
+const char *EHReceiptDigest(const EHReceipt *receipt);          // the SHA-256 of its text, for an observation
 void EHReceiptFree(EHReceipt *receipt);
 
 typedef enum { EHExplicit, EHDefault, EHUnresolved, EHEnforced } EHProvenance;
@@ -33,4 +34,5 @@ const EHJSON *EHReceiptCreations(const EHReceipt *receipt);     // each for the 
 const char *EHCreationKind(const EHJSON *creation);
 const EHJSON *EHCreationValues(const EHJSON *creation);         // by preference, each for EHRecordedValue
 EHRecorded EHRecordedValue(const EHJSON *record);
+int EHIsFuse(const char *name);
 #endif
