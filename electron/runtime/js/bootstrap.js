@@ -81,16 +81,29 @@ if (!process.env.ELECTRON_RUN_AS_NODE) process.env.ELECTRON_IS_PACKAGED = '1';
 
 // require('electron') and its aliases resolve to the shim.
 const ELECTRON_IDS = new Set(['electron', 'electron/main', 'electron/common', 'electron/renderer']);
+const isRemote = (request) => /^@electron\/remote(\/|$)/.test(request);
+const askForRemote = () => {
+  askUse(channel, 'use', { name: 'remote_package' });
+  compat.record('@electron/remote');
+};
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (ELECTRON_IDS.has(request)) return electron;
-  if (request === '@electron/remote' || request === '@electron/remote/main') {
-    askUse(channel, 'use', { name: 'remote_package' });
-    compat.record('@electron/remote');
+  if (isRemote(request)) {
+    askForRemote();
     return { enable: () => {}, initialize: () => {}, require: () => ({}), getGlobal: () => undefined };
   }
   return originalLoad.apply(this, arguments);
 };
+// The same for an import. (A require comes here too, but not for this: it has been through Module._load.)
+const REMOTE_MODULE = `const enable = () => {}, initialize = () => {}, its = () => ({}), getGlobal = () => undefined;
+  export { enable, initialize, its as require, getGlobal };
+  export default { enable, initialize, require: its, getGlobal };`;
+Module.registerHooks({ resolve(specifier, context, next) {
+  if (!isRemote(specifier)) return next(specifier, context);
+  askForRemote();
+  return { url: `data:text/javascript,${encodeURIComponent(REMOTE_MODULE)}`, format: 'module', shortCircuit: true };
+} });
 
 // Addons linked with -undefined dynamic_lookup expect to live inside a GUI
 // process. This one is headless, so AppKit is loaded up front to give those

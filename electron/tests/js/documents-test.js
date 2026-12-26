@@ -640,6 +640,33 @@ const cases = {
     } finally { accepts['app.accept'] = accept; }
   },
 
+  // import finds the package's own module if nobody stands in the way; and what else an app imports is as it was
+  async 'an import of @electron/remote is asked for too'() {
+    const app = `(electron, report) => {
+      const fs = require('fs'), path = require('path');
+      const its = path.join(__dirname, 'node_modules/@electron/remote');
+      fs.mkdirSync(path.join(its, 'main'), { recursive: true });
+      for (const at of [its, path.join(its, 'main')]) fs.writeFileSync(path.join(at, 'index.js'), "exports.enable = 1;");
+      fs.writeFileSync(path.join(__dirname, 'other.cjs'), 'exports.other = 1; exports.filename = __filename;');
+      fs.writeFileSync(path.join(__dirname, 'app.mjs'), [
+        "import { other, filename } from './other.cjs'; import fs, { readFileSync } from 'node:fs'; import { createRequire } from 'module';",
+        "const tries = [other, filename.endsWith('other.cjs'), fs.readFileSync === readFileSync, import.meta.url.endsWith('app.mjs')];",
+        "for (const name of ['@electron/remote', '@electron/remote/main', '@electron/remote/main/index.js']) {",
+        "  try { const got = await import(name); tries.push(typeof got.enable, typeof got.default.enable); } catch (error) { tries.push(error.message); }",
+        "}",
+        "try { tries.push(typeof createRequire(import.meta.url)('@electron/remote').enable); } catch (error) { tries.push(error.message); }",
+        "export default tries;"].join(''));
+      import(path.join(__dirname, 'app.mjs')).then((got) => report(got.default), (error) => report(error.stack));
+    }`;
+    const names = () => sentByLastApp.filter((frame) => frame.m === 'app.accept').map((frame) => frame.p.name);
+    assert.deepStrictEqual(await runApp(app, () => {}), [1, true, true, true, 'function', 'function', 'function', 'function', 'function', 'function', 'function']);
+    assert.ok(names().length >= 3 && names().every((name) => name === 'remote_package'), String(names()));
+    const { 'app.accept': accept } = accepts;
+    accepts['app.accept'] = () => ({ refused: 'not in this app' });
+    try { assert.deepStrictEqual(await runApp(app, () => {}), [1, true, true, true, ...Array(4).fill('not in this app')]); }
+    finally { accepts['app.accept'] = accept; }
+  },
+
   async 'a preference is found wherever Electron would find it, and read once'() {
     const host = start();
     const { BrowserWindow } = host.electron;
