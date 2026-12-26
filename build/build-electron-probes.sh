@@ -7,9 +7,17 @@
 #          OUTDIR/wkprobe-b.app    mode storage runs: WebKit keys an app's default store by its bundle
 #          OUTDIR/probes/          the driver, the server, its pages and the verifier, and as aquawebkit-version
 #                                  components/aquawebkit/version, which the verifier reads
+#          OUTDIR/probes/panes/    the browser-pane probes (build/build-electron-panes.sh)
 #          OUTDIR/probes/baseline/ what the upstream suites' baseline runs in the guest (electron/tests/baseline):
 #                                  the upstream host built from electron/upstream, its JavaScript and test app,
-#                                  and the report checker
+#                                  and the report checker; also electron-runtime-host, built from
+#                                  electron/runtime, and libelectron-trace.dylib, which traces either host,
+#                                  with its test, trace_hooks.py, and the two programs that runs;
+#                                  and what a stage-1 lane adds: its driver, the trace comparer, and in refactored/
+#                                  electron/runtime's JavaScript beside the same test app
+#          OUTDIR/probes/unit/     the unit programs of electron/tests/unit, with run-unit.sh and slow_server.py
+#          OUTDIR/probes/suites    what the guest runs (electron/tests/probes/selection.py, which also says what stage 4's
+#                                  programs must put at OUTDIR/probes/node/ here)
 #          OUTDIR/probes/node/     stage 4's probes of Node in the app (build/build-electron-node-probes.sh)
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,7 +32,8 @@ eval "$env"
 S="$ROOT/electron/tests/probes"
 rm -rf "$OUT/probes"
 mkdir -p "$OUT/probes"
-cp "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$S/guest-run.sh" "$S/guest.pf" "$OUT/probes/"
+cp "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$S/selection.py" "$S/judge.py" "$S/guest-run.sh" \
+  "$S/guest-lanes.sh" "$S/guest-prepare.sh" "$S/guest_dialogs.py" "$S/guest.pf" "$S/suites" "$OUT/probes/"
 cp "$ROOT/components/aquawebkit/version" "$OUT/probes/aquawebkit-version"
 # spec: electron/tests/probes/verify.py pinned_webkit -- probe.m tests the two versions verify.py derives, so the
 #       pin has one reader
@@ -36,6 +45,7 @@ print("%s %s" % (verify.AQUA_WEBKIT, verify.AQUA_WEBKIT_MAPPED))' "$OUT/probes")
   -DAQUA_WEBKIT="@\"${pinned% *}\"" -DAQUA_WEBKIT_MAPPED="@\"${pinned#* }\"" \
   "$S/probe.m" "$S/report.m" -framework Cocoa -framework WebKit -o "$OUT/wkprobe"
 cp -R "$S/pages" "$OUT/probes/pages"
+sh "$ROOT/build/build-electron-panes.sh" "$OUT/probes/panes"
 sh "$ROOT/build/build-electron-node-probes.sh" "$OUT"
 
 # spec: electron/tests/baseline/CMakeLists.txt -- the host is upstream's own code, so it takes neither clang22's
@@ -46,17 +56,29 @@ else SC="$(command -v shipyard-cmake || echo /usr/local/mavergreen/bin/shipyard-
 SY="$(dirname "$SHIPYARD_SCRIPTS")"
 B="$(mktemp -d "${TMPDIR:-/tmp}/electron-host.XXXXXX")"
 trap 'rm -rf "${B:?}"' EXIT
-"$SC" -S "$ROOT/electron/tests/baseline" -B "$B" -DCMAKE_TOOLCHAIN_FILE="$SY/MavericksToolchain.cmake" \
-  -DCMAKE_OSX_ARCHITECTURES=x86_64 \
-  -DCMAKE_OBJC_COMPILER="$CC" -DCMAKE_OBJC_COMPILER_TARGET=x86_64-apple-macos10.9 \
-  -DCMAKE_OBJC_FLAGS=--no-default-config -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld --ld-path=$CL/bin/ld64.lld" >&2
-"$SC" --build "$B" --target electron-webkit-host >&2
+configure() {
+  "$SC" -S "$1" -B "$2" -DCMAKE_TOOLCHAIN_FILE="$SY/MavericksToolchain.cmake" \
+    -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+    -DCMAKE_OBJC_COMPILER="$CC" -DCMAKE_OBJC_COMPILER_TARGET=x86_64-apple-macos10.9 \
+    -DCMAKE_OBJC_FLAGS=--no-default-config -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld --ld-path=$CL/bin/ld64.lld" \
+    -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld --ld-path=$CL/bin/ld64.lld" >&2
+}
+configure "$ROOT/electron/tests/baseline" "$B"
+"$SC" --build "$B" --target electron-webkit-host --target electron-runtime-host --target electron-trace \
+  --target trace-hooks --target trace-hooks-bare >&2
 H="$OUT/probes/baseline"
 mkdir -p "$H/upstream/runtime" "$H/upstream/tests" "$H/check"
-cp "$B/electron-webkit-host" "$H/"
+cp "$B/electron-webkit-host" "$B/electron-runtime-host" "$B/libelectron-trace.dylib" "$B/trace-hooks" "$B/trace-hooks-bare" \
+  "$ROOT/electron/tests/trace/trace_hooks.py" "$H/"
 cp -R "$ROOT/electron/upstream/runtime/js" "$H/upstream/runtime/js"
 cp -R "$ROOT/electron/upstream/tests/app" "$H/upstream/tests/app"
-cp "$ROOT/electron/tests/baseline/assemble.sh" "$ROOT/electron/tests/baseline/guest-baseline.sh" "$S/pins" "$H/"
+for f in assemble.sh guest-baseline.sh guest-stage1.sh stage1.py bound.py; do
+  cp "$ROOT/electron/tests/baseline/$f" "$H/"
+done
+cp "$ROOT/electron/tests/trace/trace_compare.py" "$S/pins" "$H/"
+mkdir -p "$H/refactored/runtime" "$H/refactored/tests"
+cp -R "$ROOT/electron/runtime/js" "$H/refactored/runtime/js"
+cp -R "$ROOT/electron/upstream/tests/app" "$H/refactored/tests/app"
 cp "$ROOT/tests/electron/check-suite.sh" "$H/check/"
 cp -R "$ROOT/tests/electron/expected" "$H/check/expected"
 # spec: tests/electron/suite-inventory.sh -- it prints expected/suites.txt after holding the sources to the pin with
@@ -66,6 +88,16 @@ cat > "$H/check/suite-inventory.sh" <<'EOF'
 # platform: host-agnostic
 exec cat "$(dirname "$0")/expected/suites.txt"
 EOF
+
+# spec: electron/tests/unit/CMakeLists.txt -- the refactored host's own sources, so linked as the hosts are
+U="$ROOT/electron/tests/unit"
+configure "$U" "$B/unit"
+"$SC" --build "$B/unit" >&2
+mkdir -p "$OUT/probes/unit"
+for f in download_race window_race main_process engine; do
+  cp "$B/unit/$f" "$OUT/probes/unit/"
+done
+cp "$U/run-unit.sh" "$U/slow_server.py" "$OUT/probes/unit/"
 
 for app in a b; do
   contents="$OUT/wkprobe-$app.app/Contents"

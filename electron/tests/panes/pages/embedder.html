@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<!-- spec: ../probes.m, ../pixels.h: the app's page. Its overlays have the structure the pane design cites (a permanent
+     full-window root that takes no pointer events, with a menu, a modal, a toast, a tooltip and a transparent
+     full-window layer opened inside it); the page is the probes' own. -->
+<html><head><meta charset="utf-8"><title>embedder</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; font: 13px sans-serif; }
+  #scroller { position: absolute; left: 0; top: 40px; width: 800px; height: 520px; overflow: auto; }
+  #content { position: relative; height: 1400px; }
+  #box { position: absolute; left: 100px; top: 160px; width: 560px; height: 260px; }
+  #marker { position: absolute; left: 0; top: 0; width: 20px; height: 100%; background: #e60000; }
+  webview { display: block; position: absolute; left: 24px; top: 0; right: 0; height: 100%; background: #0000e6; outline: none; }
+  #meter { position: fixed; left: 100px; top: 0; width: 48px; height: 20px; z-index: 2147483647; pointer-events: none; }
+  #meter i { position: absolute; top: 0; width: 6px; height: 8px; background: #000; }
+  #sentinel { position: absolute; left: 0; top: 10px; width: 20px; height: 10px; background: #fff; }
+  #fields { position: absolute; left: 0; bottom: 0; height: 36px; width: 800px; }
+  #overlay-root { position: fixed; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none; z-index: 1000; }
+  #overlay-root > * { pointer-events: auto; }
+  .paint { background: #e600e6; }
+  .menu { position: absolute; left: 130px; top: 230px; width: 200px; height: 200px; }
+  .menu div { height: 40px; }
+  .modal { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.4); }
+  .modal .paint { position: absolute; left: 120px; top: 150px; width: 560px; height: 300px; }
+  .toast { position: absolute; left: 110px; top: 270px; width: 280px; height: 64px; }
+  #overlay-root > .tooltip { position: absolute; left: 126px; top: 286px; width: 110px; height: 30px; box-sizing: border-box; padding-left: 60px; pointer-events: none; }
+  .transparent { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+  @keyframes drift { from { transform: translateY(0); } to { transform: translateY(120px); } }
+  .drift { animation: drift 0.8s linear infinite alternate; }
+</style></head>
+<body>
+<div id="scroller"><div id="content"><div id="box"><div id="marker"></div></div></div></div>
+<div id="fields"><input id="before" autocomplete="off" autocorrect="off" spellcheck="false"><input id="after" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+<div id="overlay-root"></div>
+<div id="meter"><i style="left:0;background:#fff"></i><i style="left:6px"></i><i style="left:12px"></i><i style="left:18px"></i><i style="left:24px"></i><i style="left:30px"></i><i style="left:36px"></i><i style="left:42px"></i><div id="sentinel"></div></div>
+<script>
+'use strict';
+(function () {
+  var id = function (name) { return document.getElementById(name); };
+  var box = id('box'), scroller = id('scroller'), root = id('overlay-root'), sentinel = id('sentinel');
+  var blocks = id('meter').getElementsByTagName('i'), log = [], frames = 0, motion = null, toggling = 0, shown = null;
+
+  // Tab order: before, the pane, after
+  id('before').tabIndex = 1;
+  id('after').tabIndex = 3;
+  if (location.search.indexOf('pane=no') < 0) {
+    var webview = document.createElement('webview');
+    webview.id = 'pane';
+    webview.tabIndex = 2;
+    box.appendChild(webview);
+  }
+
+  function note(entry) {
+    entry.t = performance.now();
+    entry.wall = Date.now();
+    if (log.length < 5000) log.push(entry);
+  }
+  function rectOf(element) {
+    var r = element.getBoundingClientRect();
+    return [r.left, r.top, r.right, r.bottom];
+  }
+
+  var build = {
+    menu: function () { return '<div class="menu paint"><div>One</div><div>Two</div><div>Three</div></div>'; },
+    modal: function () { return '<div class="modal"><div class="paint"><button>OK</button></div></div>'; },
+    toast: function () { return '<div class="toast paint">Saved</div>'; },
+    tooltip: function () { return '<div class="tooltip paint">A tip</div>'; },
+    transparent: function () { return '<div class="transparent"></div>'; }
+  };
+  function open(kind) {
+    root.innerHTML = build[kind]();
+    sentinel.style.background = '#000';
+    shown = kind;
+    // the transparent layer paints nothing, so its frames are not judged; a tooltip takes no pointer events
+    note({k: 'open', kind: kind, rect: rectOf(root.firstChild), pointer: kind !== 'tooltip'});
+  }
+  function close() {
+    if (!shown) return;
+    root.innerHTML = '';
+    sentinel.style.background = '#fff';
+    note({k: 'close', kind: shown});
+    shown = null;
+  }
+  function toggle(kinds, on, off) {
+    var mine = ++toggling, n = 0;
+    (function next() {
+      if (mine !== toggling) return;
+      if (shown) close(); else open(kinds[n++ % kinds.length]);
+      // the steps are uneven on purpose, so that clicks at an even pace meet every phase of an opening
+      setTimeout(next, (shown ? on : off) + (n * 37) % 90);
+    })();
+  }
+
+  var up = 0, busy = 0;
+  var motions = {
+    // a triangle wave of 4 points a frame, 0 to 200
+    scroll: function () { scroller.scrollTop = Math.abs((up += 4) % 400 - 200); },
+    slide: function () { box.style.top = 60 + Math.abs((up += 4) % 400 - 200) + 'px'; },
+    resize: function () { box.style.height = 160 + Math.abs((up += 4) % 400 - 200) / 2 + 'px'; }
+  };
+  function move(kind) {
+    up = 200;
+    motion = motions[kind] || null;
+    box.className = kind === 'transform' ? 'drift' : '';
+    clearInterval(busy);
+    if (kind === 'wheel-busy')
+      busy = setInterval(function () { var end = performance.now() + 200; while (performance.now() < end) {} }, 400);
+    if (kind === null) { scroller.scrollTop = 0; box.style.top = box.style.height = ''; }
+  }
+
+  requestAnimationFrame(function tick() {
+    frames++;
+    for (var bit = 0; bit < 6; bit++) blocks[1 + bit].style.background = frames >> (5 - bit) & 1 ? '#fff' : '#000';
+    if (motion) motion();
+    requestAnimationFrame(tick);
+  });
+
+  ['mousedown', 'mouseup', 'wheel'].forEach(function (type) {
+    document.addEventListener(type, function (event) {
+      note({k: type, x: event.clientX, y: event.clientY, at: event.target.id || event.target.className || event.target.nodeName});
+    }, {capture: true, passive: true});
+  });
+  ['keydown', 'compositionstart', 'compositionend'].forEach(function (type) {
+    document.addEventListener(type, function (event) {
+      note({k: type, key: event.key, data: event.data, meta: !!event.metaKey, at: event.target.id || event.target.nodeName});
+    }, true);
+  });
+
+  window.probe = {
+    open: open, close: close, toggle: toggle, move: move,
+    settle: function () { toggling++; close(); },
+    take: function () { var taken = log; log = []; return JSON.stringify(taken); },
+    frames: function () { return frames; },
+    focus: function (name) { id(name).focus(); return document.activeElement === id(name); },
+    values: function () { return JSON.stringify([id('before').value, id('after').value, document.activeElement ? document.activeElement.id : '']); },
+    clear: function () { id('before').value = id('after').value = ''; },
+    ballast: function (count) {
+      var holder = document.createElement('div'), html = '';
+      for (var i = 0; i < count / 3; i++) html += '<p><b>row</b> <span>' + i + '</span></p>';
+      holder.id = 'ballast';
+      holder.style.cssText = 'position:absolute;left:0;top:500px;width:90px;height:10px;overflow:hidden';
+      holder.innerHTML = html;
+      if (count) document.body.insertBefore(holder, scroller); else id('ballast').remove();
+      return document.getElementsByTagName('*').length;
+    },
+    park: function (small) {
+      // an inactive tab: a 1 by 1 box holding the element at its full size
+      box.style.cssText = small ? 'width:1px;height:1px;overflow:hidden' : '';
+      var pane = id('pane');
+      if (pane) pane.style.cssText = small ? 'left:0;right:auto;width:536px;height:260px' : '';
+    }
+  };
+})();
+</script>
+</body></html>

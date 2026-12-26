@@ -1,0 +1,6 @@
+{
+ "cxx_runtime": {
+  "min_version": "22.1.8-mavericks.50",
+  "product": "libcxx22"
+ }
+}

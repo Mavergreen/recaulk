@@ -19,7 +19,7 @@ OUT="${PROBES_BUILD_OUT:-$D/out}"
 sh build/build-electron-probes.sh "$OUT"
 CL="$(sh build/fetch-clang22.sh)"
 P="$OUT/wkprobe"
-for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/aquawebkit-version probes/pages/selftest/index.html probes/pages/session/index.html \
+for f in wkprobe probes/suites probes/selection.py probes/judge.py probes/guest-lanes.sh probes/guest-prepare.sh probes/guest_dialogs.py probes/server.py probes/run-probes.sh probes/verify.py probes/aquawebkit-version probes/pages/selftest/index.html probes/pages/session/index.html \
          probes/pages/bridge-world/index.html probes/pages/bridge-world/frame.html \
          probes/pages/context-bridge/index.html probes/pages/context-bridge/bridge.js \
          probes/pages/context-bridge/attack.js probes/pages/context-bridge/late.html probes/pages/sync-path/index.html \
@@ -29,7 +29,14 @@ for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/a
          probes/guest-run.sh probes/guest.pf probes/baseline/electron-webkit-host probes/baseline/assemble.sh \
          probes/baseline/guest-baseline.sh probes/baseline/pins probes/baseline/upstream/runtime/js/bootstrap.js \
          probes/baseline/upstream/tests/app/main.js probes/baseline/check/check-suite.sh \
-         probes/baseline/check/suite-inventory.sh probes/baseline/check/expected/checks.tsv; do
+         probes/baseline/check/suite-inventory.sh probes/baseline/check/expected/checks.tsv \
+         probes/baseline/electron-runtime-host probes/baseline/libelectron-trace.dylib \
+         probes/baseline/trace-hooks probes/baseline/trace-hooks-bare probes/baseline/trace_hooks.py \
+         probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine \
+         probes/unit/run-unit.sh probes/unit/slow_server.py probes/baseline/guest-stage1.sh \
+         probes/baseline/stage1.py probes/baseline/bound.py probes/baseline/trace_compare.py \
+         probes/baseline/check/expected/varying-lanes.txt probes/baseline/refactored/runtime/js/codec.js \
+         probes/baseline/refactored/tests/app/main.js; do
   [ -f "$OUT/$f" ] || bad "the build has no $f"
 done
 
@@ -49,6 +56,25 @@ for_mavericks() {
   [ -z "$foreign" ] || bad "$name loads what 10.9 does not provide: $foreign"
 }
 for_mavericks "$OUT/probes/baseline/electron-webkit-host"
+for_mavericks "$OUT/probes/baseline/electron-runtime-host"
+for_mavericks "$OUT/probes/baseline/libelectron-trace.dylib"
+# spec: electron/tests/trace/trace.m -- dyld applies its replacements only from this section, and Node, which
+#       inherits the variable that inserts it, must not gain AppKit or WebKit from it
+grep -q '^  sectname __interpose$' "$D/load" || bad "libelectron-trace.dylib has no __interpose section"
+! grep -q -e '/AppKit\.framework/' -e '/Cocoa\.framework/' -e '/WebKit\.framework/' "$D/dylibs" ||
+  bad "libelectron-trace.dylib loads $(grep -e AppKit -e Cocoa -e WebKit "$D/dylibs" | xargs)"
+# spec: electron/tests/trace/trace.m -- it sees the host's socket close, and dyld replaces that call, only where close
+#       is libSystem's: clang22's default config links Recaulk's own _close in (measured 2026-12-25)
+for f in electron-webkit-host electron-runtime-host libelectron-trace.dylib; do
+  "$CL/bin/llvm-nm" -u --just-symbol-name "$OUT/probes/baseline/$f" > "$D/undefined"
+  grep -qx _close "$D/undefined" || bad "$f does not take _close from libSystem"
+done
+for_mavericks "$OUT/probes/baseline/trace-hooks"
+for_mavericks "$OUT/probes/baseline/trace-hooks-bare"
+for f in download_race window_race main_process engine; do
+  for_mavericks "$OUT/probes/unit/$f"
+done
+for_mavericks "$OUT/probes/panes/panes.app/Contents/MacOS/panes.dylib"
 for_mavericks "$P"
 grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkprobe does not link WebKit"
 
@@ -84,6 +110,8 @@ fi
 grep -q -e '^/System/Library/Frameworks/Cocoa\.framework/' -e '^/System/Library/Frameworks/AppKit\.framework/' "$D/dylibs" ||
   bad "wkprobe links neither Cocoa nor AppKit"
 
+sh tests/electron/panes-build.sh "$OUT/probes/panes" || bad "the browser-pane probes are not as the guest needs them"
+
 # spec: electron/tests/probes/verify.py apart_by_app -- one executable in two bundles that differ in identifier
 for app in a b; do
   cmp -s "$P" "$OUT/wkprobe-$app.app/Contents/MacOS/wkprobe" || bad "wkprobe-$app.app does not hold wkprobe"
@@ -104,6 +132,10 @@ cmp -s "$D/modes" "$D/rules" || bad "wkprobe accepts [$(tr '\n' ' ' < "$D/modes"
 
 release="$(uname -r)"
 if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then
+  # spec: electron/tests/trace/trace_hooks.py -- under the guest's Python
+  /usr/bin/python -B "$OUT/probes/baseline/trace_hooks.py" "$OUT/probes/baseline" || bad "trace_hooks.py exited $?"
+  # spec: electron/tests/unit/run-unit.sh -- the two that need no server and show no window; the races run in the guest
+  sh "$OUT/probes/unit/run-unit.sh" "$OUT/probes/unit" main_process engine || bad "run-unit.sh exited $?"
   sh "$OUT/probes/run-probes.sh" $(cat "$D/modes") > "$D/log" || bad "run-probes.sh exited $?"
   cat "$D/log"
   # spec: electron/tests/probes/verify.py -- session passes only with the pinned WebKit and a run only with the

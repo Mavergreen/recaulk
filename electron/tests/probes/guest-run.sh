@@ -2,19 +2,21 @@
 # platform: macOS-only -- the disposable 10.9.5 CI guest: it installs system frameworks, swaps the default
 #           keychain and filters the network; POSIX sh and /usr/bin/python 2.7, with no developer tools
 # spec: electron/tests/probes/verify.py -- runs the Electron runtime's stage-0 probes in the lane they are judged in
-#   usage: guest-run.sh INPUTS [MODE...]
-#          INPUTS holds Aqua.WebKit.dmg (build/fetch-electron-probe-inputs.sh). Installs its frameworks, makes
-#          a temporary default keychain, filters the network to loopback and SSH (guest.pf), runs each MODE
-#          (default: every mode verify.py has rules for, in its order, then baseline) in the Aqua session, prints a
-#          ELECTRON-PROBE lane line, and puts the keychain and the packet filter back. It always exits 0: the
-#          verdict is verify.py's, on the job's log. Mode baseline is not wkprobe's: baseline/guest-baseline.sh runs
-#          the upstream suites, after the lane line, in the same filtered network. GUEST_AQUA, GUEST_MARKER, MIP_DIR and PYTHON replace the
-#          guest's paths (test_guest_run.py). Without RECAULK_ELECTRON_PROBES=true in the environment, which
-#          release.yml sets for a probes dispatch, it changes nothing.
+#   usage: guest-run.sh INPUTS [NAME...]
+#          INPUTS holds Aqua.WebKit.dmg (build/fetch-electron-probe-inputs.sh). Installs its frameworks, makes a temporary
+#          default keychain, filters the network to loopback and SSH (guest.pf), runs in the Aqua session what
+#          selection.py makes of the NAMEs, or without one of the file suites, and puts the keychain and the packet filter
+#          back. A selection that cannot run is an error, exit 2, before anything changes. In order: guest_dialogs.py; wkprobe's modes; an
+#          ELECTRON-PROBE lane line; a stage-1 lane (baseline/guest-stage1.sh); the upstream suites
+#          (baseline/guest-baseline.sh); the panes (panes/run_panes.py); node (node/guest-node.sh). Exits 1 when a part of a
+#          stage-1 lane or of node failed, or run_panes.py died, after everything has run, 3 when panes is selected and a dialog that it cannot clear is on screen before any lane, and else 0: the verdicts are the verifiers', which
+#          guest-lanes.sh runs on this log. GUEST_AQUA, GUEST_MARKER, MIP_DIR, PYTHON and NODE_PREPARE_LOG replace the
+#          guest's paths (test_guest_run.py). Without RECAULK_ELECTRON_PROBES=true in the environment, which release.yml sets
+#          for a probes dispatch, it changes nothing.
 set -u
 say() { echo "electron guest-run: $*"; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
-[ $# -ge 1 ] && INPUTS="$(cd "$1" 2>/dev/null && pwd)" || { say "usage: guest-run.sh INPUTS [MODE...]"; exit 0; }
+[ $# -ge 1 ] && INPUTS="$(cd "$1" 2>/dev/null && pwd)" || { say "usage: guest-run.sh INPUTS [NAME...]"; exit 0; }
 shift
 AQUA="${GUEST_AQUA:-/usr/local/bin/guest-macosx-aqua}"
 MARKER="${GUEST_MARKER:-/usr/local/sbin/guest-macosx-shutdown}"
@@ -24,11 +26,14 @@ PYTHON="${PYTHON:-/usr/bin/python}"
 [ -x "$MARKER" ] || { say "no $MARKER: not a disposable mavericks-vm guest, so nothing was changed"; exit 0; }
 # spec: electron/tests/probes/test_guest_run.py -- the second key: the marker alone would let any guest run this
 [ "${RECAULK_ELECTRON_PROBES:-}" = true ] || { say "RECAULK_ELECTRON_PROBES is not true: no probes run asked for this, so nothing was changed"; exit 0; }
-[ $# -gt 0 ] || set -- $(PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -c \
-  'import sys; sys.path.insert(0, sys.argv[1]); import verify; print(" ".join(list(verify.RULES) + ["baseline"]))' "$HERE")
-[ $# -gt 0 ] || { say "no modes to run"; exit 0; }
+# spec: electron/tests/probes/judge.py -- it takes what was selected from this line
+plan="$("$PYTHON" "$HERE/selection.py" plan "$@")" || exit 2
+eval "$plan"
+say "suites selected: $selected ($selected_by)"
 D="$(mktemp -d "${TMPDIR:-/tmp}/guest-run.XXXXXX")" || { say "mktemp failed"; exit 0; }
 
+# spec: electron/tests/probes/test_guest_run.py -- the exit status, which stays 0 in lane stage0
+failed=0
 mounted=
 keychain=
 old_keychain=
@@ -48,16 +53,17 @@ restore() {
   fi
   [ -z "$mounted" ] || hdiutil detach -quiet "$mounted" || say "could not detach $mounted"
   rm -rf "${D:?}"
-  exit 0
+  exit "$failed"
 }
 trap restore EXIT
 trap 'exit 0' HUP INT TERM
 
-probes=
-baseline=
-for mode in "$@"; do
-  if [ "$mode" = baseline ]; then baseline=1; else probes="$probes $mode"; fi
-done
+# spec: electron/tests/probes/verify.py judge_stage1 -- said first, so that a log cut short after this is not taken for stage 0's
+[ -z "$stage1" ] || echo "ELECTRON-PROBE {\"lane\": \"$stage1\", \"mode\": \"stage1\", \"part\": \"lane\"}"
+# platform: 10.9 tells a user of a crash in a dialog, which would be in a later pass's picture of the screen and may take the
+#           keyboard. That it does so in this guest, and that this stops it, are UNVERIFIED
+"$AQUA" defaults write com.apple.CrashReporter DialogType none || say "could not turn crash dialogs off"
+
 suites() { GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" sh "$HERE/baseline/guest-baseline.sh" "$@" ||
   say "guest-baseline.sh exited $?"; }
 
@@ -83,7 +89,8 @@ else
 fi
 
 # spec: electron/tests/baseline/guest-baseline.sh -- what the suites need is installed before the network is filtered
-[ -z "$baseline" ] || suites prepare "$INPUTS" "$D/baseline-prepared"
+# spec: electron/tests/panes/run_panes.py -- P0's TLS server is the Node that prepare installs, and node compares with it
+[ -z "$baseline$panes$node" ] || suites prepare "$INPUTS" "$D/baseline-prepared"
 
 # spec: .superpowers/specs/2026-12-24-electron-runtime-design.md "Stages" -- a default keychain of the run's own,
 #       in the Aqua session, whose securityd is the one the probes reach
@@ -118,9 +125,31 @@ sudo -n pfctl -E > "$D/pfctl" 2>&1 || say "could not enable PF"
 cat "$D/pfctl"
 pf_token="$(sed -n 's/^Token *: *\([0-9][0-9]*\).*/\1/p' "$D/pfctl")"
 
+# spec: electron/tests/probes/guest_dialogs.py -- what it says, and its status in $looked
+dialogs() {
+  looked=0
+  "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" "$PYTHON" "$HERE/baseline/bound.py" 60 \
+    "$PYTHON" "$HERE/guest_dialogs.py" "$@" > "$D/dialogs" 2>&1 || looked=$?
+  cat "$D/dialogs"
+}
+# spec: electron/tests/probes/guest_dialogs.py -- last before the lanes, since an installer may leave a dialog too: G1's first
+#       picture of the screen (run 51867871824) had one over the app's window, from tests/kext-runtime-test.sh
+dialogs
+unclear="$(sed -n '$s/^guest-dialogs: //p' "$D/dialogs")"
+case "$looked:$panes" in
+  0:*) ;;
+  # spec: electron/tests/panes/verify_panes.py -- its verdicts are the ones that judge pixels, which a window left up would cover
+  3:) say "going on, since no pane is measured: $unclear" ;;
+  3:*) # spec: electron/tests/probes/judge.py -- it takes the reason from this line
+     say "stopped before the lanes: $unclear"
+     failed=3
+     exit ;;
+  *) say "guest_dialogs.py exited $looked, so whether a dialog is on screen is not known" ;;
+esac
+
 snapshot pf_before
 # shellcheck disable=SC2086  # mode names hold no spaces
-[ -z "$probes" ] || "$AQUA" env ELECTRON_RESTART_PRINTED="$restart" sh "$HERE/run-probes.sh" $probes || say "run-probes.sh exited $?"
+[ -z "$probes" ] || "$AQUA" env ELECTRON_RESTART_PRINTED="$restart" sh "$HERE/run-probes.sh" $probes || { say "run-probes.sh exited $?"; [ -z "$stage1" ] || failed=1; }
 snapshot pf_after
 
 "$PYTHON" - "$D" "$MIP" "$kc" <<'PY' || say "could not write the lane line"
@@ -152,30 +181,64 @@ lane = {"mode": "lane", "pf_before": pf("pf_before"), "pf_after": pf("pf_after")
 sys.stdout.write("ELECTRON-PROBE %s\n" % json.dumps(lane, sort_keys=True))
 PY
 
-# spec: electron/tests/probes/test_guest_run.py -- the suites run last, with the filter still in force, so that the
-#       probes' lines and the lane's are already in the log however the suites end; the filter is logged again after
-if [ -n "$baseline" ]; then
-  suites run "$D/baseline-prepared"
-  snapshot pf_suites
-  cat "$D/pf_suites.si" "$D/pf_suites.rules" | sed 's/^/electron guest-run: after the suites: /'
-  # spec: electron/tests/probes/verify.py judge_pf -- the filter after the suites, judged as the lane's two are
-  "$PYTHON" - "$D" <<'PY' || say "could not write the lane-suites line"
+# spec: electron/tests/probes/judge.py filter_verdict -- the filter once PART has run, judged as the lane's two are: an
+#       ELECTRON-PROBE lane-PART line
+filter_after() {
+  snapshot "pf_$1"
+  sed "s/^/electron guest-run: after the $1: /" "$D/pf_$1.si" "$D/pf_$1.rules"
+  "$PYTHON" - "$D" "$1" <<'PY' || say "could not write the lane-$1 line"
 import json
 import os
 import sys
 
+directory, part = sys.argv[1:]
+
 
 def lines(name):
     try:
-        with open(os.path.join(sys.argv[1], name)) as dump:
+        with open(os.path.join(directory, name)) as dump:
             return dump.read().splitlines()
     except IOError:
         return []
 
 
-status = lines("pf_suites.si")
+status = lines("pf_%s.si" % part)
 pf = {"enabled": any(line.startswith("Status: Enabled") for line in status), "status": status,
-      "rules": lines("pf_suites.rules")}
-sys.stdout.write("ELECTRON-PROBE %s\n" % json.dumps({"mode": "lane-suites", "pf_after_suites": pf}, sort_keys=True))
+      "rules": lines("pf_%s.rules" % part)}
+sys.stdout.write("ELECTRON-PROBE %s\n" % json.dumps({"mode": "lane-" + part, "pf_after_" + part: pf}, sort_keys=True))
 PY
+}
+
+# spec: electron/tests/probes/test_guest_run.py -- the suites run last, with the filter still in force, so that the
+#       probes' lines and the lane's are already in the log however the suites end; the filter is logged again after
+if [ -n "$baseline" ]; then
+  if [ -n "$stage1" ]; then
+    # spec: .github/workflows/release.yml on-mavericks -- first, because what it records is what this lane is for
+    GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" sh "$HERE/baseline/guest-stage1.sh" "$stage1" \
+      "$D/baseline-prepared" || { say "guest-stage1.sh exited $?"; failed=1; }
+    export BASELINE_WATCHDOG=300 BASELINE_BUDGET=1500
+  fi
+  suites run "$D/baseline-prepared"
+  filter_after suites
+fi
+
+# spec: electron/tests/probes/test_guest_run.py -- the panes go last, so that nothing they leave behind reaches the suites
+# spec: electron/tests/panes/run_panes.py -- it checks for the guest itself, keeps to its own budget, and exits 0 unless it died
+# spec: electron/tests/probes/selection.py PANES_LEAST -- $panes is the seconds the other parts leave it
+if [ -n "$panes" ]; then
+  "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" PANES_BUDGET="$panes" "$PYTHON" "$HERE/panes/run_panes.py" ||
+    { say "run_panes.py exited $?"; failed=1; }
+  filter_after panes
+  # spec: electron/tests/probes/guest_dialogs.py --list -- an alert that came up during the panes would explain a verdict; it changes none
+  say "the windows after the panes:"
+  dialogs --list
+  [ "$looked" = 0 ] || say "guest_dialogs.py --list exited $looked"
+fi
+
+# spec: electron/tests/probes/selection.py node -- last, since it crashes things on purpose. Its verifier reads both halves here
+if [ -n "$node" ]; then
+  kept="${NODE_PREPARE_LOG:-/private/var/tmp/recaulk-electron-node-before-login.log}"
+  cat "$kept" 2>/dev/null || { say "no $kept: nothing ran before the login"; failed=1; }
+  "$AQUA" "$PYTHON" "$HERE/baseline/bound.py" 3600 sh "$HERE/node/guest-node.sh" session || { say "guest-node.sh session exited $?"; failed=1; }
+  filter_after node
 fi

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-# platform: host-agnostic -- python3, off the guest; guest-run.sh also imports it in the guest, for the mode list,
-#           so it stays importable by python 2.7
+# platform: host-agnostic -- python3 off the guest; python 2.7 in it, where judge.py runs it too
 # spec: tests/electron/probes-verify.sh -- turns a run's ELECTRON-PROBE lines into verdicts, failing closed:
 #       a mode or check that did not report, or a negative whose positive control did not hold, never passes
 """usage: verify.py LOG [--rules RULES | --unfinished]
@@ -8,6 +7,8 @@
 LOG is a job log holding one run: the guest's lane line, one line per mode, the server's line, one baseline line
 for each run of the upstream suites and the lane-suites line after them. A log without the baseline's five lines
 and the lane-suites line is never PASS: stage 0 passes only with the upstream suites measured in the same run.
+A log of a stage-1 lane (electron/tests/probes/selection.py) also holds lines of mode stage1. Its verdict is printed as "stage1:
+...", apart from stage0's, and the exit status is 0 only when both pass.
 RULES is a Python file whose RULES replaces the table here.
 Prints one verdict per mode (baseline's with the checks it classifies, one indented line each) and then
 "stage0: PASS|FAIL|INCOMPLETE"; exit 0 only on PASS.
@@ -16,6 +17,7 @@ not (tests/electron/probes-build.sh, on a 10.9 host where the verdicts cannot al
 """
 import argparse
 import collections
+import io
 import json
 import os
 import re
@@ -395,7 +397,7 @@ RULES = collections.OrderedDict([
 ])
 
 # lines that are records about the run, not a probe mode's report
-NOT_MODES = ("lane", "server", "baseline", "lane-suites")
+NOT_MODES = ("lane", "server", "baseline", "lane-suites", "lane-panes", "lane-node", "stage1")
 
 # spec: electron/tests/baseline/guest-baseline.sh -- how many times it runs the upstream suites
 BASELINE_RUNS = 5
@@ -409,17 +411,34 @@ SSH_PASSES = (
 )
 
 
+def ascii_only(text):
+    """TEXT with the rest of Unicode escaped: python 2.7 cannot print it to a pipe, which is what the guest's log is."""
+    text = text.decode("utf-8", "replace") if isinstance(text, bytes) else text
+    return str(text.encode("ascii", "backslashreplace").decode("ascii"))
+
+
+def native(value):
+    """VALUE with python 2.7's unicode strings as str, which is what the rules ask of a string."""
+    if sys.version_info[0] > 2:
+        return value
+    if isinstance(value, dict):
+        return dict((native(name), native(inner)) for name, inner in value.items())
+    if isinstance(value, list):
+        return [native(inner) for inner in value]
+    return value.encode("utf-8") if isinstance(value, type(u"")) else value
+
+
 def read_reports(path):
     """The log's reports by mode (lane and server among them), and the number of lines that are not one."""
     reports, bad = {}, 0
-    with open(path, errors="replace") as log:
+    with io.open(path, encoding="utf-8", errors="replace") as log:
         for line in log:
             text = line.partition(MARK)[2].strip()
             # a job log also echoes the scripts that print these lines
             if not text.startswith("{"):
                 continue
             try:
-                report = json.loads(text)
+                report = native(json.loads(text))
                 mode = report["mode"]
                 if not isinstance(mode, str):
                     raise ValueError(mode)
@@ -562,6 +581,108 @@ def judge_baseline(found):
     return verdict, stable + failing + flaky
 
 
+# spec: tests/electron/baseline.md "Known failing" -- what failed in every run of the untraced host
+KNOWN_FAILING = frozenset(["11-web-contents\ta failed load reports the failure"])
+# spec: electron/tests/baseline/guest-stage1.sh -- the sets of passes each lane runs, and the unit programs
+STAGE1_SETS = {"stage1-before": ("before",), "stage1-final": ("before", "after", "deferred")}
+STAGE1_UNITS = ("download_race", "window_race", "main_process", "engine")
+STAGE1_PARTS = ("lane", "pass", "varying", "compare", "details", "unit", "downloads", "raw", "end")
+
+
+def judge_stage1(found):
+    """The verdict on a stage-1 lane's lines. The guest judges with this too, under python 2.7. A crash in a before
+    pass or in the downloads loop is the unmodified host's, which has one: it is told, and fails nothing."""
+    wrong, missing, notes = [], [], []
+    lanes = sorted(set(str(one.get("lane")) for one in found if one.get("part") == "lane"))
+    if len(lanes) != 1 or lanes[0] not in STAGE1_SETS:
+        return "INCOMPLETE no one lane: %s" % (" ".join(lanes) or "none")
+    lane = lanes[0]
+    for one in found:
+        if one.get("part") not in STAGE1_PARTS:
+            wrong.append("unknown part %s" % one.get("part"))
+
+    def parts(which, **fields):
+        return [one for one in found if one.get("part") == which
+                and all(one.get(key) == value for key, value in fields.items())]
+
+    def only(shown, reports):
+        """The one report of a part that ran, or None and why."""
+        if len(reports) != 1:
+            missing.append("%s: %s" % (shown, "reported %d times" % len(reports) if reports else "no report"))
+        elif reports[0].get("status") != "ok":
+            missing.append("%s: %s" % (shown, reports[0].get("reason")))
+        else:
+            return reports[0]
+        return None
+
+    known = frozenset(expected_checks())
+    complete = []
+    for name in STAGE1_SETS[lane]:
+        whole, short = 0, []
+        for one in parts("pass", set=name):
+            why = unfinished_run(one, known)
+            shown = "%s pass %s" % (name, one.get("attempt"))
+            if why:
+                short.append("%s: %s" % (shown, why))
+                if one.get("crashed"):
+                    (notes if name == "before" else wrong).append("%s crashed" % shown)
+                continue
+            whole += 1
+            complete.append("%s-%s" % (name, one.get("attempt")))
+            failing = frozenset(check for check, seen in one["checks"].items() if seen["value"] == "FAIL")
+            if failing != KNOWN_FAILING:
+                wrong.append("%s: not the known failure alone: %s" % (shown, "; ".join(
+                    ["%s fails" % check.replace("\t", " / ") for check in sorted(failing - KNOWN_FAILING)] +
+                    ["%s passes" % check.replace("\t", " / ") for check in sorted(KNOWN_FAILING - failing)])))
+        if whole != BASELINE_RUNS:
+            missing.append("%s: %d of %d complete passes%s" % (name, whole, BASELINE_RUNS, "".join(
+                " (%s)" % why for why in short)))
+        elif short and name != "before":
+            # no pass of the refactored host is retried
+            missing.append("; ".join(short))
+    varying = only("varying", parts("varying"))
+    if varying:
+        notes.append("%d of %d lanes vary" % (len(varying["lanes"]), varying["of"]))
+    for name in STAGE1_SETS[lane][1:]:
+        compared, details = only("%s traces" % name, parts("compare", set=name)), only(
+            "%s checks" % name, parts("details", set=name))
+        if compared and compared["differences"]:
+            # spec: guest-stage1.sh -- a deferred event is another order, so only the checks are held to the before passes
+            (wrong if name == "after" else notes).append("%s traces: %d difference(s)" % (name, compared["differences"]))
+        if details and details["differences"]:
+            wrong.append("%s checks: %d difference(s)" % (name, details["differences"]))
+    for name in STAGE1_UNITS:
+        said = [str(one.get("status")) for one in parts("unit", name=name)]
+        if said != ["PASS"]:
+            (wrong if [one for one in said if one.startswith("FAIL")] else missing).append(
+                "unit %s: %s" % (name, " ".join(said) or "no report"))
+    if lane == "stage1-before":
+        loop = parts("downloads")
+        crashes = [one.get("attempt") for one in loop if one.get("crashed")]
+        for one in loop:
+            if one.get("status") != "ok" and not one.get("crashed"):
+                missing.append("downloads run %s: %s" % (one.get("attempt"), one.get("reason")))
+        if not loop:
+            missing.append("downloads: no report")
+        notes.append("downloads alone: %d run(s), %s" % (
+            len(loop), "crashed in run %s" % crashes[0] if crashes else "no crash"))
+        failed = [str(one.get("attempt")) for one in loop if one.get("failed")]
+        if failed:
+            notes.append("a check failed in downloads run(s) %s" % " ".join(failed))
+    # spec: electron/tests/baseline/stage1.py raw -- it says "printed" only after a trace's last line
+    printed = set(one.get("name") for one in parts("raw", status="printed"))
+    unprinted = [name for name in complete if name not in printed]
+    if unprinted or not printed:
+        missing.append("raw traces not printed: %s" % (" ".join(unprinted) or "all"))
+    dropped = [str(one.get("name")) for one in parts("raw", status="dropped") if one.get("name") not in complete]
+    if dropped:
+        notes.append("raw traces of incomplete passes dropped: %s" % " ".join(dropped))
+    if not parts("end"):
+        missing.append("it did not reach its end")
+    verdict = "FAIL " + "; ".join(wrong + missing) if wrong else "INCOMPLETE " + "; ".join(missing) if missing else "PASS"
+    return "%s (%s: %s)" % (verdict, lane, "; ".join(notes)) if notes else verdict
+
+
 def judge(found, rules):
     """One mode's verdict, "PASS", "FAIL ..." or "INCOMPLETE ...", from its reports."""
     if not rules:
@@ -690,8 +811,11 @@ def main():
                 print(line)
     kinds = [verdict.split()[0] for _, verdict in verdicts]
     final = "FAIL" if "FAIL" in kinds else "INCOMPLETE" if "INCOMPLETE" in kinds or not kinds else "PASS"
+    stage1 = judge_stage1(reports["stage1"]) if "stage1" in reports else "PASS"
+    if "stage1" in reports:
+        print("stage1: %s" % stage1)
     print("stage0: %s" % final)
-    return 0 if final == "PASS" else 1
+    return 0 if final == "PASS" and stage1.split()[0] == "PASS" else 1
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1 @@
+Recaulk's source now carries the frozen format (I = 1) of the file that tells its planned Electron runtime what each converted app needs; nothing Recaulk installs changes yet.
