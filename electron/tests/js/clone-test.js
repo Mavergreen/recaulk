@@ -114,6 +114,8 @@ const VALUES = {
   'boxed': '[Object(1), Object("ab"), Object(true), Object(2n), Object(-0), Object(NaN), Object.assign(new String("ab"), { z: 1 })]',
   'built-ins with no prototype': '[new Map([[1, 2]]), new Set([3]), new Uint8Array([4]).buffer, new Date(5), /6/g, Object(7n), Object("8"),'
     + ' new Uint8Array([9]), [10], { a: 11 }].map((v) => Object.setPrototypeOf(v, null))',
+  'rows of a database': '[{ id: 1, name: "a", score: 0.5, note: null, data: new Uint8Array([1]) }, { id: 2 }, {}]'
+    + '.map((row) => Object.assign(Object.create(null), row))',
   'old-style errors': '(() => { function Old(m) { this.message = m; } Old.prototype = Object.create(Error.prototype);'
     + ' function Named(m) { this.message = m; } Named.prototype = Object.create(Error.prototype, { constructor: { value: Named } });'
     + ' return [new Old("m"), new Named("n")]; })()',
@@ -196,6 +198,16 @@ function test_differences_from_structured_clone() {
     }
   }
   refused(HERE.clone, Object.create(Date.prototype), 'what only inherits from Date');
+  // What has no prototype but has properties is taken for the plain object it nearly always is, as a database's rows are:
+  // to try what else it may be is slow. So a Map like that crosses as its properties. Without any, it is a Map (VALUES).
+  assert.strictEqual(see(cross(Object.assign(Object.setPrototypeOf(new Map([[1, 2]]), null), { a: 1 }))), '{a=1}');
+  // Properties that would not cross do not count.
+  const hidden = Object.defineProperty(Object.setPrototypeOf(new Map([[1, 2]]), null), 'a', { value: 1 });
+  assert.strictEqual(see(cross(hidden)), 'Map{1=>2}');
+
+  // A Promise with no prototype cannot be told from an empty object without calling it. structuredClone throws.
+  assert.strictEqual(see(cross(Object.setPrototypeOf(Promise.resolve(1), null))), '{}');
+
   // One that lies about being an array's length is refused, not passed on.
   refused(HERE.clone, new Proxy([1, 2], { get: (t, k) => (k === 'length' ? 1 : t[k]) }), 'a lying array');
   refused(HERE.clone, new Proxy([1, 2], { get: (t, k) => (k === 'length' ? -1 : t[k]) }), 'a lying array');

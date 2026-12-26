@@ -14,6 +14,16 @@
 // The first V to name a node names the lowest unused number, so no node is missing or left over, and a node's depth is
 // known when it is read. Neither side calls itself, so a deep value cannot exhaust the stack.
 //
+// Where it differs from structured clone, because nothing in the language tells these apart, or not cheaply:
+//   - a proxy of a plain object or an array crosses as what it answers. One of a Date, an Error or the like is refused,
+//     and so is Object.create(Date.prototype), which looks the same;
+//   - an old-style error, function MyError() {...} with a prototype from Error's, crosses as a plain object, as in
+//     structured clone. So does a proxy of a real Error whose class was compiled to such a function, without its message;
+//   - a Map, Set, ArrayBuffer or boxed BigInt whose prototype was set to null crosses only if it has no properties of its
+//     own. With some, it crosses as those alone;
+//   - a Promise, WeakMap or the like whose prototype was set to null crosses as an empty object.
+// clone-test.js has the others, which are on purpose.
+//
 // Needs no Node and no DOM. Everything it uses of the built-ins is taken when it loads, and nothing it does later asks a
 // prototype: a page that replaces JSON.stringify, or puts a setter on Array.prototype, changes nothing.
 const clone = (() => {
@@ -172,9 +182,13 @@ const clone = (() => {
   }
 
   // Whether only trying tells what it is: it has no prototype, or is from one of the built-ins that only a tag tells
-  // apart, and somebody deleted the tag.
+  // apart, and somebody deleted the tag. Trying is slow, and a database's rows have no prototype either. They have
+  // properties, which a Map hardly ever has, so what has any is not tried.
   function mustTry(value) {
-    if (getPrototypeOf(value) === null) return true;
+    if (getPrototypeOf(value) === null) {
+      for (const name in value) return false;
+      return true;
+    }
     for (let p = getPrototypeOf(value); p !== null; p = getPrototypeOf(p)) {
       if (p === MapPrototype || p === SetPrototype || p === BufferPrototype || p === BigIntPrototype) return true;
     }
