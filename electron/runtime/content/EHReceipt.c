@@ -42,6 +42,12 @@ static const struct { const char *name, *since; } Fuses[] = {{"run_as_node", "12
     {"only_load_app_from_asar", "15.0.0"}, {"load_browser_process_specific_v8_snapshot", "20.3.0"},
     {"grant_file_protocol_extra_privileges", "29.0.0"}, {"wasm_trap_handlers", "41.0.0"}};
 
+int EHIsBundleId(const char *id) {
+    size_t n = id ? strlen(id) : 0;
+    if (!n || n > 255 || id[0] == '.' || id[n - 1] == '.' || strstr(id, "..")) return 0;
+    return strspn(id, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-.") == n;
+}
+
 int EHIsFuse(const char *name) {
     for (size_t f = 0; f < sizeof Fuses / sizeof *Fuses; f++) if (!strcmp(Fuses[f].name, name)) return 1;
     return 0;

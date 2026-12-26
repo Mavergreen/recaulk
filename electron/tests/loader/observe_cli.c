@@ -1,6 +1,6 @@
 // spec: electron/runtime/loader/EHObserve.h -- one JSON request a line on standard input, one number a line on standard output
 //   usage: observe_cli               requests
-//          observe_cli ID COUNT      writes COUNT lines, and says how many EHObserve said it wrote
+//          observe_cli ID COUNT      tries until COUNT lines are written, and says how many tries failed
 #define _DEFAULT_SOURCE
 #include "EHObserve.h"
 #include "EHSchema.h"
@@ -50,13 +50,16 @@ static int answer(const EHJSON *r) {
 int main(int argc, char **argv) {
     if (argc == 3) {
         char digest[65];
-        int written = 0;
+        int written = 0, failed = 0;
         memset(digest, 'a', 64);
         digest[64] = 0;
         EHRun run = {.bundleId = argv[1], .receipt = digest, .build = "1", .modules = 0, .mip = -1};
-        for (int i = 0; i < atoi(argv[2]); i++)
-            written += !EHObserveEvent(&run, &(EHEvent){.kind = "sync-unanswered", .count = getpid(), .origin = "file"});
-        printf("%d\n", written);
+        while (written < atoi(argv[2])) {
+            if (!EHObserveEvent(&run, &(EHEvent){.kind = "sync-unanswered", .count = getpid(), .origin = "file"})) written++;
+            else if (++failed == 60000) return 4;
+            else usleep(1000);
+        }
+        printf("%d\n", failed);
         return 0;
     }
     char *line = NULL;

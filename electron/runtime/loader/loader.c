@@ -48,32 +48,79 @@ const char *EHWebKitVersionOf(const char *plist, char version[65]) {
     return ok ? version : NULL;
 }
 
-// platform: V8 takes one dash or two
-static int hasJitless(const char *flags) {
-    for (const char *at = flags; *at;) {
-        at += strspn(at, " \t\n");
-        size_t n = strcspn(at, " \t\n"), dashes = strspn(at, "-");
-        if ((dashes == 1 || dashes == 2) && n - dashes == strlen("jitless") && !strncmp(at + dashes, "jitless", n - dashes)) return 1;
-        at += n;
-    }
-    return 0;
+// Whether the N characters at TEXT are NAME. As V8 compares its flags, "_" is "-".
+static int isFlag(const char *text, size_t n, const char *name) {
+    size_t i = 0;
+    while (i < n && name[i] && (text[i] == '_' ? '-' : text[i]) == name[i]) i++;
+    return i == n && !name[i];
 }
 
-// spec: grammar amendment 5, part D -- a word on the app's command line is never applied as a switch, so one that weakens
-//       does no harm. Whoever gives one of these expects protection, and would silently not get it. The rest are the app's
-// platform: Chromium takes "-" and "--", and no switch after a bare "--" (read, base/command_line.cc at 83.0.4103.122)
-const char *EHSwitchThatMatters(int argc, char **argv) {
-    static const char *const names[] = {"disable-geolocation", "host-resolver-rules", "host-rules", "isolate-origins",
-        "proxy-pac-url", "proxy-server", "site-per-process", "ssl-version-min"};
-    for (int i = 1; i < argc && strcmp(argv[i], "--"); i++) {
-        const char *name = argv[i] + (argv[i][0] == '-') + (argv[i][0] == '-' && argv[i][1] == '-');
-        size_t n = strcspn(name, "=");
-        if (name == argv[i]) continue;
-        for (size_t k = 0; k < sizeof names / sizeof *names; k++)
-            if (strlen(names[k]) == n && !strncmp(name, names[k], n)) return names[k];
-        if (n == strlen("js-flags") && !strncmp(name, "js-flags=", n + 1) && hasJitless(name + n + 1)) return "js-flags=--jitless";
+// platform: V8 takes one dash or two, and "no" with or without a dash after it (read, src/flags/flags.cc at 12.0.267.17).
+//           All are in src/flags/flag-definitions.h at 8.3.110.13, 12.0.267.17 or e51a6bf0, those of Electron 9, 28 and 44
+static const char *restrictingFlag(const char *flags) {
+    static const char *const restrict_[] = {"disallow-code-generation-from-strings", "jitless", "lite-mode", "regexp-interpret-all",
+        "untrusted-code-mitigations", "wasm-jitless", "wasm-write-protect-code-memory", "write-protect-code-memory"};
+    static const char *const negated[] = {"no-expose-wasm", "no-maglev", "no-opt", "no-sparkplug", "no-turbofan"};
+    static const char between[] = " \t\r\n,\"'";
+    for (const char *at = flags; *at;) {
+        at += strspn(at, between);
+        const char *name = at + (at[0] == '-') + (at[0] == '-' && at[1] == '-');
+        size_t n = strcspn(name, " \t\r\n,\"'=");
+        if (name != at) {
+            for (size_t i = 0; i < sizeof restrict_ / sizeof *restrict_; i++) if (isFlag(name, n, restrict_[i])) return restrict_[i];
+            if (n > 2 && !strncmp(name, "no", 2)) {
+                size_t skip = name[2] == '-' || name[2] == '_' ? 3 : 2;
+                for (size_t i = 0; i < sizeof negated / sizeof *negated; i++) if (isFlag(name + skip, n - skip, negated[i] + 3)) return negated[i];
+            }
+        }
+        at += strcspn(at, between);
     }
     return NULL;
+}
+
+// spec: 2026-12-25, the maintainer -- a protective switch that this runtime can't honour stops the launch with a message.
+//       A word on the app's command line is never applied as a switch (grammar amendment 5, part D), so one that weakens or
+//       opens something does no harm and is only counted. One that may do either is here
+// platform: read in Chromium at 83.0.4103.122, 120.0.6099.291 and 152.0.7977.169, and in Electron at 9.4.4 to 44.12.2.
+//           What each does there is by those files' own words, not measured
+static const char *const Refused[] = {
+    // chrome/common/chrome_switches.cc, components/network_session_configurator/common/network_switch_list.h and
+    // services/network/public/cpp/network_switches.cc: where requests go, and by what
+    "disable-http2", "disable-quic", "host-resolver-rules", "host-rules", "ip-address-space-overrides", "no-pings", "no-proxy-server",
+    "proxy-auto-detect", "proxy-bypass-list", "proxy-pac-url", "proxy-server", "testing-fixed-http-port", "testing-fixed-https-port",
+    // chrome_switches.cc: TLS and credentials. Electron's shell/common/options_switches has auth-server-whitelist
+    "auth-server-allowlist", "auth-server-whitelist", "cipher-suite-blacklist", "ssl-version-min",
+    // content/public/common/content_switches.cc and chrome_switches.cc: WebRTC's addresses and ciphers
+    "enable-webrtc-srtp-aes-gcm", "enable-webrtc-srtp-encrypted-headers", "enforce-webrtc-ip-permission-check",
+    "force-webrtc-ip-handling-policy", "webrtc-ip-handling-policy",
+    // content_switches.cc, sandbox/policy/switches.cc and Electron's options_switches: processes, the sandbox, strictness
+    "enable-potentially-annoying-security-features", "enable-sandbox", "enable-strict-mixed-content-checking",
+    "enable-strict-powerful-feature-restrictions", "gpu-sandbox-failures-fatal", "isolate-origins", "isolation-by-default",
+    "site-per-process",
+    // content_switches.cc: what a page's script has. disable-geolocation is in Electron's docs/api/command-line-switches.md
+    "disable-3d-apis", "disable-blink-features", "disable-databases", "disable-file-system", "disable-geolocation",
+    "disable-javascript-harmony-shipping", "disable-local-storage", "disable-media-session-api", "disable-notifications",
+    "disable-origin-trial-controlled-blink-features", "disable-permissions-api", "disable-presentation-api",
+    "disable-reading-from-canvas", "disable-remote-fonts", "disable-remote-playback-api", "disable-scroll-to-text-fragment",
+    "disable-shared-workers", "disable-speech-api", "disable-speech-synthesis-api", "disable-webgl", "disable-webgl2",
+    // base/base_switches.cc: only the value says what these do, and some values protect
+    "disable-features", "enable-features"};
+
+// platform: Chromium takes "-" and "--", and no switch after a bare "--" (read, base/command_line.cc at 83.0.4103.122).
+//           The Finder gives -psn_
+int EHSwitchThatMatters(int argc, char **argv, char name[64], int *others) {
+    *others = 0;
+    for (int i = 1; i < argc && strcmp(argv[i], "--"); i++) {
+        const char *word = argv[i] + (argv[i][0] == '-') + (argv[i][0] == '-' && argv[i][1] == '-');
+        size_t n = strcspn(word, "=");
+        if (word == argv[i] || !*word || !strncmp(argv[i], "-psn_", 5)) continue;
+        for (size_t k = 0; k < sizeof Refused / sizeof *Refused; k++)
+            if (strlen(Refused[k]) == n && !strncmp(word, Refused[k], n)) return snprintf(name, 64, "%s", Refused[k]), 1;
+        const char *flag = n == strlen("js-flags") && !strncmp(word, "js-flags=", n + 1) ? restrictingFlag(word + n + 1) : NULL;
+        if (flag) return snprintf(name, 64, "js-flags=--%s", flag), 1;
+        ++*others;
+    }
+    return 0;
 }
 
 static int sameFile(const char *a, const char *b) {
@@ -99,24 +146,32 @@ static CoreMain openCore(char *why, size_t size) {
     return (CoreMain)entry;
 }
 
-// Of the app that EHReceiptOpenFor found the receipt in.
+// Of the app that EHReceiptOpenFor found the receipt in. ID is empty if there is none.
 // platform: started through a link to the executable, 10.9's main bundle has no identifier (measured, run.py)
-static const char *bundleId(const char *executable, char id[256]) {
+static void readBundleId(const char *executable, char id[1024]) {
     char path[PATH_MAX];
-    if (!realpath(executable, path)) return NULL;
+    id[0] = 0;
+    if (!realpath(executable, path)) return;
     for (int i = 0; i < 3; i++) *strrchr(path, '/') = 0;    // the receipt was in Contents/Resources, so all three are there
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), true);
     CFBundleRef bundle = url ? CFBundleCreate(NULL, url) : NULL;
     CFStringRef is = bundle ? CFBundleGetIdentifier(bundle) : NULL;
-    int ok = is && CFStringGetCString(is, id, 256, kCFStringEncodingUTF8);
+    if (is && (CFGetTypeID(is) != CFStringGetTypeID() || !CFStringGetCString(is, id, 1024, kCFStringEncodingUTF8))) strcpy(id, "?");
     if (bundle) CFRelease(bundle);
     if (url) CFRelease(url);
-    return ok ? id : NULL;
+}
+
+// spec: Electron's build/fuses/build.py, 19.1.9 to 44.12.2 -- a fuse is on only if its byte is '1', so one that is removed
+//       is off. Before 12.0.0 there is none, and the variable always counts
+static int runsAsNode(const EHReceipt *receipt) {
+    const EHJSON *fuses = EHReceiptApp(receipt, "fuses").value;
+    return !EHHas(fuses, "run_as_node=off") && !EHHas(fuses, "run_as_node=removed");
 }
 
 __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char **argv, char **envp) {
-    char why[1024], executable[PATH_MAX], id[256], text[65];
+    char why[1200], executable[PATH_MAX], id[1024], text[65], given[64];
     uint32_t room = sizeof executable;
+    int others;
     openStandardFiles();
     // spec: electron/launcher/README.md "Asked to run as Node" -- Electron's own test
     const char *variable = getenv("ELECTRON_RUN_AS_NODE");
@@ -125,14 +180,21 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
 
     EHReceipt *receipt = EHReceiptOpenFor(executable, EHContentBuiltIn(), why, sizeof why);
     if (!receipt) return EHRefuse("the app's receipt", why, !asNode);
-    // Not run as an app instead: whoever set the variable wants no window. Stage 4 runs Node here
-    if (asNode && !EHHas(EHReceiptApp(receipt, "fuses").value, "run_as_node=off"))
-        return EHRefuse("ELECTRON_RUN_AS_NODE", "this runtime can't run an app as Node yet", 0);
-    EHAppState *app = EHAppStateMake(EHContentBuiltIn(), receipt);
-    if (!app) return EHRefuse("the app's receipt", "no memory", 1);
+    asNode = asNode && runsAsNode(receipt);
 
-    const char *given = EHSwitchThatMatters(argc, argv);
-    if (given) {
+    readBundleId(executable, id);
+    if (!EHIsBundleId(id)) {
+        if (*id) EHRefused(why, sizeof why, "%.80s is not one that this runtime takes", id);
+        else EHRefused(why, sizeof why, "the app has none");
+        return EHRefuse("CFBundleIdentifier", why, !asNode);
+    }
+    EHAppState *app = EHAppStateMake(EHContentBuiltIn(), receipt, id);
+    if (!app) return EHRefuse("the app's receipt", "no memory", !asNode);
+
+    // Not run as an app instead: whoever set the variable wants no window. Stage 4 runs Node here
+    if (asNode) return EHRefuse("ELECTRON_RUN_AS_NODE", "this runtime can't run an app as Node yet", 0);
+
+    if (EHSwitchThatMatters(argc, argv, given, &others)) {
         snprintf(why, sizeof why, "--%s has no effect here, so the app doesn't start without what it asks for", given);
         return EHRefuse("the command line", why, 1);
     }
@@ -140,8 +202,10 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     // The receipt has no floor of its own yet: EHReceipt.c refuses the field until it takes the whole schema
     const char *floor = EHJSONString(EHJSONMember(EHJSONMember(EHProvisional("requirements.json"), "webkit"), "floor"));
     const char *webkit = EHWebKitVersionOf(WEBKIT_PLIST, text);
+    EHRun run = {.bundleId = EHAppStateBundleId(app), .receipt = EHReceiptDigest(receipt), .build = EH_BUILD, .webkit = webkit, .mip = -1};
+    // before the floor is checked, so that a start that ends there has the line too
+    if (others) EHObserveEvent(&run, &(EHEvent){.kind = "switches-ignored", .count = others});
     if (recaulk_webkit_order(webkit, floor) < RECAULK_WEBKIT_SAME) {
-        EHRun run = {.bundleId = bundleId(executable, id), .receipt = EHReceiptDigest(receipt), .build = EH_BUILD, .webkit = webkit, .mip = -1};
         EHObserveEvent(&run, &(EHEvent){.kind = "requirement-refused", .requirement = "webkit"});
         if (webkit) snprintf(why, sizeof why, "version %s is installed, and %s or later is needed", webkit, floor ? floor : "an unknown one");
         else snprintf(why, sizeof why, "its version can't be read, and %s or later is needed", floor ? floor : "an unknown one");

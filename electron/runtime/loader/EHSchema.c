@@ -42,7 +42,7 @@ static int hasMemberString(const EHJSON *list, const char *key, const char *want
 }
 
 // spec: electron/runtime-support/provisional/provisional.py, Content.known
-static int isKnown(const char *sort, const char *name) {
+int EHIsKnown(const char *sort, const char *name) {
     const EHContent *content = EHContentBuiltIn();
     if (!content || !sort || !name) return 0;
     if (!strcmp(sort, "creation")) return EHHas(EHJSONMember(EHContentFile(content, "constraints.json"), "creations"), name);
@@ -127,7 +127,7 @@ static int fits(const EHJSON *types, const char *name, const EHJSON *v, const ch
         return text && within(type, (int64_t)strlen(text)) && (!pattern || (EHJSONString(pattern) && matches(EHJSONString(pattern), text)));
     }
     if (!strcmp(kind, "word")) return text && EHHas(EHJSONMember(type, "of"), text);
-    if (!strcmp(kind, "known")) return isKnown(EHJSONString(EHJSONMember(type, "of")), text);
+    if (!strcmp(kind, "known")) return EHIsKnown(EHJSONString(EHJSONMember(type, "of")), text);
     if (!strcmp(kind, "integer")) return is == EHJSONIsInteger && within(type, EHJSONInteger(v));
     return !strcmp(kind, "boolean") && is == EHJSONIsBoolean;
 }

@@ -35,4 +35,6 @@ const char *EHCreationKind(const EHJSON *creation);
 const EHJSON *EHCreationValues(const EHJSON *creation);         // by preference, each for EHRecordedValue
 EHRecorded EHRecordedValue(const EHJSON *record);
 int EHIsFuse(const char *name);
+// spec: electron/runtime-support/provisional/receipt-schema.json, bundle-id -- it becomes a directory's name, too
+int EHIsBundleId(const char *id);
 #endif

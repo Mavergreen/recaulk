@@ -17,8 +17,11 @@ trap 'exit 1' HUP INT TERM
 bad() { echo "FAIL: $*"; exit 1; }
 
 python3 -B "$C/embed-content.py" electron/content/I1-C0 "$D/embedded.c"
-python3 -B "$C/embed-content.py" electron/runtime-support/provisional "$D/provisional.c" EHProvisionalEmbedded \
-  observation-schema.json requirements.json
+mkdir "$D/provisional" "$D/shipped" "$D/programs"
+python3 -B "$T/proposed.py" electron/runtime-support/provisional/observation-schema.json "$D/provisional/observation-schema.json"
+cp electron/runtime-support/provisional/requirements.json "$D/provisional/"
+cp "$D/provisional/observation-schema.json" "$D/programs/"
+python3 -B "$C/embed-content.py" "$D/provisional" "$D/provisional.c" EHProvisionalEmbedded observation-schema.json requirements.json
 
 CL="$(sh build/fetch-clang22.sh)"
 . build/msc.sh
@@ -32,7 +35,6 @@ runtime() { # OUT, then what differs between the shipped build and the test's
     "$C"/*.c "$D/embedded.c" "$D/provisional.c" "$L/EHSchema.c" "$L/EHObserve.c" "$L/EHRefusal.c" "$L/loader.c" "$W/webkit_order.c" \
     -framework CoreFoundation "$@" -o "$out"
 }
-mkdir "$D/shipped" "$D/programs"
 runtime "$D/shipped/runtime.dylib" "$L/EHDialog.c"
 
 "$CL/bin/llvm-otool" -l "$D/shipped/runtime.dylib" > "$D/load"
@@ -70,8 +72,9 @@ runtime "$D/programs/runtime.dylib" -DEH_LOADER_TEST "-I$T" "$T/dialog.c"
 # spec: electron/runtime/loader/EHRefusal.h -- no dialog on a developer's screen: nothing that runs here has the one that shows it
 if "$CL/bin/llvm-nm" -u "$D/programs/runtime.dylib" | grep -q CFUserNotification; then bad "the test build can show a dialog"; fi
 "$CL/bin/llvm-nm" -u "$D/shipped/runtime.dylib" | grep -q _CFUserNotificationDisplayAlert || bad "the check for a dialog sees none in the shipped build"
-link -dynamiclib -fvisibility=default "$T/core.c" -framework CoreFoundation -o "$D/programs/core.dylib"
-link -dynamiclib -fvisibility=default -DENTRY=EHOther "$T/core.c" -framework CoreFoundation -o "$D/programs/no-entry.dylib" -Wno-missing-prototypes
+core() { link -dynamiclib -fvisibility=default "$T/core.c" "$C"/*.c "$D/embedded.c" -framework CoreFoundation "$@"; }
+core -o "$D/programs/core.dylib"
+core -DENTRY=EHOther -Wno-missing-prototypes -o "$D/programs/no-entry.dylib"
 link "$T/start.c" -framework CoreFoundation -o "$D/programs/start"
 link "$C/EHJSON.c" "$L/EHRefusal.c" "$T/dialog.c" "$T/refuse.c" -o "$D/programs/refuse"
 link -dynamiclib electron/tests/launcher/stuck-syslog.c -o "$D/programs/stuck-syslog.dylib"

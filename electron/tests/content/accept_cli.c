@@ -118,7 +118,7 @@ static void take(EHReceipt *r, const char *why) {
     EHAppStateFree(app);
     EHReceiptFree(receipt);
     receipt = r;
-    app = EHAppStateMake(content, receipt);
+    app = EHAppStateMake(content, receipt, "dev.mavergreen.test");
     if (r && !app) exit(3);
     answer(r != NULL, r ? "" : why);
 }

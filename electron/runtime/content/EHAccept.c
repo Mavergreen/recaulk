@@ -20,6 +20,7 @@ typedef struct {
 } Done;
 
 struct EHAppState {
+    char bundleId[256];
     const EHContent *content;
     const EHReceipt *receipt;
     const EHJSON *row, *classes;
@@ -635,11 +636,12 @@ static int couldFallIn(const EHAppState *app, const EHJSON *class, const EHJSON 
            couldHavePreload(app, !isNull(field(class, "preload")), field(values, "preload"));
 }
 
-EHAppState *EHAppStateMake(const EHContent *content, const EHReceipt *receipt) {
-    EHAppState *app = content && receipt ? calloc(1, sizeof *app) : NULL;
+EHAppState *EHAppStateMake(const EHContent *content, const EHReceipt *receipt, const char *bundleId) {
+    EHAppState *app = content && receipt && EHIsBundleId(bundleId) ? calloc(1, sizeof *app) : NULL;
     if (!app) return NULL;
     app->content = content;
     app->receipt = receipt;
+    strcpy(app->bundleId, bundleId);     // EHIsBundleId holds it to 255
     app->row = EHContentRow(content, EHReceiptVersion(receipt));
     app->classes = field(EHContentFile(content, "classes.json"), "classes");
     for (const EHJSON *p = EHJSONFirst(field(app->row, "preferences")); p; p = EHJSONNext(p)) app->preferences[app->count++] = p;
@@ -657,6 +659,7 @@ EHAppState *EHAppStateMake(const EHContent *content, const EHReceipt *receipt) {
 }
 
 const EHReceipt *EHAppStateReceipt(const EHAppState *app) { return app->receipt; }
+const char *EHAppStateBundleId(const EHAppState *app) { return app->bundleId; }
 
 void EHAppStateFree(EHAppState *app) {
     if (!app) return;

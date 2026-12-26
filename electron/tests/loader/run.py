@@ -29,6 +29,8 @@ import test_defaults as t  # noqa: E402
 import test_provisional as tp  # noqa: E402
 
 PROGRAMS = os.environ["PROGRAMS"]
+with open(os.path.join(PROGRAMS, "observation-schema.json")) as f:
+    SCHEMA = p.s.check_schema(json.load(f))      # what the programs were built with (proposed.py)
 ID = "dev.mavergreen.test.loader"
 FLOOR = json.load(open(os.path.join(p.HERE, "requirements.json")))["webkit"]["floor"]
 REAL_WEBKIT = "/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist"
@@ -47,7 +49,7 @@ class Base(unittest.TestCase):
         if not os.path.exists(self.file + old):
             return []
         with open(self.file + old, "rb") as f:
-            return [p.read_line(x) for x in f.read().splitlines(True)]
+            return [p.read_line(x, schema=SCHEMA) for x in f.read().splitlines(True)]
 
     def events(self, old=""):
         return [x["event"] for x in self.lines(old)]
@@ -112,7 +114,7 @@ class Observations(Base):
         cases = cases[:len(tp.GOOD)] + r.sample(cases[len(tp.GOOD):], 6000)
         for x in cases:
             try:
-                p._shape(p.OBSERVATION, x, p.CONTENT)
+                p._shape(SCHEMA, x, p.CONTENT)
                 want = 1
             except p.s.Refused:
                 want = 0
@@ -149,7 +151,7 @@ class Observations(Base):
                  {"kind": "configuration-refused", "creation": "browser-window", "reason": "session", "attribute": None, "preferences": []}),
                 ({"kind": "record-refused", "record": "switches"}, None), ({"kind": "requirement-refused", "requirement": "webkit"}, None),
                 ({"kind": "entry-used", "entry": entry, "status": "unverified"}, None),
-                ({"kind": "failure", "entry": entry, "failure": "error"}, None), ({"kind": "outside-preload"}, None),
+                ({"kind": "failure", "entry": entry, "failure": "error"}, None), ({"kind": "switches-ignored", "count": 4}, None), ({"kind": "outside-preload"}, None),
                 ({"kind": "sync-unanswered", "count": 3, "origin": "remote"}, None),
                 ({"kind": "late-message-refused", "count": 2, "origin": "app", "message": "send"}, None),
                 ({"kind": "unrecorded", "preferences": ["plugins"]}, None)):
@@ -181,7 +183,7 @@ class Observations(Base):
     def test_no_free_text_gets_in(self):
         text = "https://example.com/secret"
         for kind, field, rest in (("failure", "entry", {"failure": "error"}), ("failure", "failure", {"entry": "api:app"}),
-                                  ("configuration-refused", "attribute", {"creation": "webview", "reason": "attribute"}),
+                                  ("configuration-refused", "reason", {"creation": "webview"}),
                                   ("record-refused", "record", {}), ("requirement-refused", "requirement", {}),
                                   ("configuration-created", "class", {"creation": "browser-window"}), ("outside-preload", "message", {}),
                                   ("sync-unanswered", "origin", {"count": 1})):
@@ -193,32 +195,46 @@ class Observations(Base):
             self.assertNotIn("secret", f.read())
         self.assertEqual(self.dropped(), [12])
 
+    def test_an_attribute_that_the_app_made_up_is_null(self):
+        for attribute, want in (("data-x", None), ("https://example.com/", None), ("plugins", "plugins"), ("webpreferences", "webpreferences")):
+            self.assertEqual(self.event("configuration-refused", creation="webview", reason="attribute", attribute=attribute, preferences=[]), 0)
+            self.assertEqual(self.events()[-1], {"kind": "configuration-refused", "creation": "webview", "reason": "attribute",
+                                                 "attribute": want, "preferences": []})
+
     def test_a_call_that_only_warned_is_noted_once(self):
         # spec: the maintainer, 2026-12-25 -- a call that returns nothing and can't work goes on, with a warning and one line
         one, other = ("api:crashReporter.addExtraParameter@" + x for x in ("preload", "main"))
         self.ask("room", bytes=0)
-        self.assertEqual(self.event("entry-used", entry=one, status="unavailable"), -1)
+        self.assertEqual(self.event("failure", entry=one, failure="ignored"), -1)
         self.ask("room", bytes=-1)
         for _ in range(3):
             for entry in (one, other):
-                self.assertEqual(self.event("entry-used", entry=entry, status="unavailable"), 0)
+                self.assertEqual(self.event("failure", entry=entry, failure="ignored"), 0)
         self.assertEqual([e.get("entry") for e in self.events()], [None, one, other])
+        for _ in range(2):
+            self.event("entry-used", entry=one, status="unavailable")
+            self.event("failure", entry=one, failure="error")       # each error is a loss of its own
+        self.assertEqual([e["kind"] for e in self.events()[3:]], ["entry-used", "failure", "failure"])
 
     # -- the file
 
     def test_eight_processes_leave_whole_lines(self):
         n = 1000
+        self.ok()
+        d = os.open(self.logs, os.O_RDONLY)
+        fcntl.flock(d, fcntl.LOCK_EX)       # so that some lines are lost, however fast the machine is
         ps = [subprocess.Popen([os.path.join(PROGRAMS, "observe_cli"), ID, str(n)], stdout=subprocess.PIPE, env={"HOME": self.home})
               for _ in range(8)]
-        wrote = [int(x.communicate()[0]) for x in ps]
+        time.sleep(3)
+        os.close(d)
+        failed = [int(x.communicate()[0]) for x in ps]
         self.assertEqual([x.returncode for x in ps], [0] * 8)
         events = self.events(".2") + self.events(".1") + self.events()
-        mine = [e["count"] for e in events if e["kind"] == "sync-unanswered"]
         self.assertGreater(len(self.events(".1")), 1000)
-        self.assertEqual(len(mine), sum(wrote))
-        for x, w in zip(ps, wrote):
-            self.assertEqual(mine.count(x.pid), w)
-        self.assertGreaterEqual(sum(wrote), 7900)
+        mine = [e["count"] for e in events if e["kind"] == "sync-unanswered" and e["count"] != 1]     # 1: ok's
+        self.assertEqual({x: mine.count(x) for x in set(mine)}, {x.pid: n for x in ps})
+        self.assertGreater(sum(failed), 0)
+        self.assertEqual(sum(e["count"] for e in events if e["kind"] == "lines-dropped"), sum(failed))
 
     def test_it_is_rotated_and_two_old_files_are_kept(self):
         self.ok()
@@ -338,14 +354,17 @@ class Loader(Base):
         self.z = os.path.join(self.macos, "z")
         os.makedirs(self.macos)
         shutil.copy(os.path.join(PROGRAMS, "start"), self.z)
-        with open(os.path.join(self.app, "Contents", "Info.plist"), "wb") as f:
-            plistlib.dump({"CFBundleExecutable": "z", "CFBundleIdentifier": ID, "CFBundlePackageType": "APPL"}, f)
+        self.write_info(CFBundleIdentifier=ID)
         self.receipt = {"configurations": {"app": {n: record(v) for n, v in t.no_app(t.PASEO).items()}, "creations": []},
                         "content": 0, "input": {"electron": t.PASEO}, "interface": 1}
         self.write_receipt()
         self.webkit = os.path.join(self.home, "WebKit.plist")
         self.write_webkit(FLOOR)
         self.marker, self.dialog = os.path.join(self.home, "marker"), os.path.join(self.home, "dialog")
+
+    def write_info(self, **more):
+        with open(os.path.join(self.app, "Contents", "Info.plist"), "wb") as f:
+            plistlib.dump(dict(more, CFBundleExecutable="z", CFBundlePackageType="APPL"), f)
 
     def write_receipt(self, digest=None):
         where = os.path.join(self.resources, "drydock-electron")
@@ -404,12 +423,11 @@ class Loader(Base):
 
     def test_the_core_gets_what_the_launcher_gave(self):
         self.assertEqual(self.starts("-psn_0_1", "file", "--disable-web-security", "--lang=en"),
-                         "app=1 envp=1 id=%s next=1 -psn_0_1 file --disable-web-security --lang=en" % ID)
-        self.assertEqual(self.lines(), [])
+                         "app=1 envp=1 id=%s next=1 given=%s -psn_0_1 file --disable-web-security --lang=en" % (ID, ID))
 
     def test_a_link_to_the_executable_has_no_main_bundle(self):
-        """What 10.9 does, for the core to know: only the receipt and the loader's own observation still find the app."""
-        self.assertIn("id=none", self.starts(**self.each_way()["a link"]))
+        """What 10.9 does, for the core to know: it must take the identifier that it is given."""
+        self.assertIn("id=none next=1 given=" + ID, self.starts(**self.each_way()["a link"]))
         for way in ("absolute", "./z", "../MacOS/z", "PATH", "a relative PATH"):
             self.assertIn("id=" + ID, self.starts(**self.each_way()[way]))
 
@@ -441,16 +459,60 @@ class Loader(Base):
         self.assertFalse(os.path.exists(self.logs))
 
     def test_switches_that_ask_for_protection(self):
-        names = ["disable-geolocation", "host-resolver-rules", "host-rules", "isolate-origins", "proxy-pac-url", "proxy-server",
-                 "site-per-process", "ssl-version-min"]
+        names = """auth-server-allowlist auth-server-whitelist cipher-suite-blacklist disable-3d-apis disable-blink-features
+            disable-databases disable-features disable-file-system disable-geolocation disable-http2 disable-javascript-harmony-shipping
+            disable-local-storage disable-media-session-api disable-notifications disable-origin-trial-controlled-blink-features
+            disable-permissions-api disable-presentation-api disable-quic disable-reading-from-canvas disable-remote-fonts
+            disable-remote-playback-api disable-scroll-to-text-fragment disable-shared-workers disable-speech-api
+            disable-speech-synthesis-api disable-webgl disable-webgl2 enable-features enable-potentially-annoying-security-features
+            enable-sandbox enable-strict-mixed-content-checking enable-strict-powerful-feature-restrictions enable-webrtc-srtp-aes-gcm
+            enable-webrtc-srtp-encrypted-headers enforce-webrtc-ip-permission-check force-webrtc-ip-handling-policy
+            gpu-sandbox-failures-fatal host-resolver-rules host-rules ip-address-space-overrides isolate-origins isolation-by-default
+            no-pings no-proxy-server proxy-auto-detect proxy-bypass-list proxy-pac-url proxy-server site-per-process ssl-version-min
+            testing-fixed-http-port testing-fixed-https-port webrtc-ip-handling-policy""".split()
         for given, name in [("--%s=x" % n, n) for n in names] + [("-proxy-server=x", "proxy-server"), ("--site-per-process", "site-per-process"),
-                                                                 ("--js-flags=--jitless", "js-flags"), ("--js-flags=--a -jitless --b", "js-flags")]:
+                                                                 ("--js-flags=--a -jitless --b", "js-flags=--jitless")] + [
+                ("--js-flags=" + given, "js-flags=--" + name) for given, name in (
+                    ("--jitless", "jitless"), ("--lite_mode", "lite-mode"), ("--wasm-jitless", "wasm-jitless"),
+                    ("--disallow_code_generation_from_strings", "disallow-code-generation-from-strings"),
+                    ("--regexp-interpret-all", "regexp-interpret-all"), ("--untrusted-code-mitigations", "untrusted-code-mitigations"),
+                    ("--write-protect-code-memory", "write-protect-code-memory"),
+                    ("--wasm-write-protect-code-memory", "wasm-write-protect-code-memory"), ("--no-expose-wasm", "no-expose-wasm"),
+                    ("--noexpose_wasm", "no-expose-wasm"), ("--a,--no_opt", "no-opt"), ("--noturbofan", "no-turbofan"),
+                    ("--no-sparkplug", "no-sparkplug"), ("--no-maglev", "no-maglev"), ("'--jitless'", "jitless"))]:
             with self.subTest(given):
                 self.assertNotIn("=x", self.refuses("the command line: --" + name, "file", given))
-        for given in (["--", "--proxy-server=x"], ["proxy-server=x"], ["--proxy-server-x"], ["--proxy"], ["--js-flags=--a"],
-                      ["--js-flags=--jitless-x"], ["--js-flags"], ["-"], [""], ["---proxy-server=x"], ["--no-sandbox"]):
+        for given, others in ((["--", "--proxy-server=x", "--x"], 0), (["proxy-server=x"], 0), (["-"], 0), ([""], 0), (["-psn_0_1"], 0),
+                              (["--proxy-server-x"], 1), (["--proxy"], 1), (["--js-flags=--a"], 1), (["--js-flags=--jitless-x"], 1),
+                              (["--js-flags=--expose-wasm --opt --no --nojitless"], 1), (["--js-flags"], 1), (["---proxy-server=x"], 1),
+                              (["--no-sandbox", "file", "-x", "--secret=y"], 3)):
             with self.subTest(given):
+                before = self.events()
                 self.starts(*given)
+                self.assertEqual(self.events()[len(before):], [{"kind": "switches-ignored", "count": others}] if others else [])
+        with open(self.file) as f:
+            self.assertNotIn("secret", f.read())
+        self.write_webkit("9537.1")
+        self.refuses("WebKit: ", "--x")
+        self.assertEqual([e["kind"] for e in self.events()[-2:]], ["switches-ignored", "requirement-refused"])
+
+    def test_the_bundle_identifier(self):
+        cases = [("CFBundleIdentifier: the app has none", {}), ("CFBundleIdentifier: the app has none", {"CFBundleIdentifier": ""})]
+        for bad in ("a b", "a/b", "..", "a..b", ".a", "a.", "caf\u00e9.x", "a" * 256):
+            cases.append(("CFBundleIdentifier: %s is not one" % bad[:80], {"CFBundleIdentifier": bad}))
+        for why, info in cases:
+            self.write_info(**info)
+            for way in ("absolute", "a link"):
+                with self.subTest(info, way=way):
+                    self.refuses(why, "--proxy-server=x", **self.each_way()[way])
+        os.remove(os.path.join(self.app, "Contents", "Info.plist"))
+        self.refuses("CFBundleIdentifier: the app has none")
+        self.refuses("CFBundleIdentifier: the app has none", env={"ELECTRON_RUN_AS_NODE": "1"}, dialogs=0)
+        fuses = self.receipt["configurations"]["app"]["fuses"]["value"]
+        fuses[fuses.index("run_as_node=on")] = "run_as_node=removed"
+        self.write_receipt()
+        self.refuses("CFBundleIdentifier: the app has none", env={"ELECTRON_RUN_AS_NODE": "1"}, dialogs=1)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "Library")))
 
     def test_webkit(self):
         for version in ("9537.86.7", "9625.2.8.11.9.2", "9625.1"):
@@ -518,9 +580,14 @@ class Loader(Base):
         self.write_receipt("0" * 64)
         self.refuses("the app's receipt", env=node, dialogs=0)
         fuses = self.receipt["configurations"]["app"]["fuses"]["value"]
-        fuses[fuses.index("run_as_node=on")] = "run_as_node=off"
+        for state in ("off", "removed"):
+            fuses[[x.startswith("run_as_node") for x in fuses].index(True)] = "run_as_node=" + state
+            self.write_receipt()
+            self.starts(env=node)
+        # Electron 9 has no fuses, and always takes the variable
+        self.receipt["input"]["electron"], self.receipt["configurations"]["app"]["fuses"]["value"] = "9.4.4", []
         self.write_receipt()
-        self.starts(env=node)
+        self.refuses("ELECTRON_RUN_AS_NODE: ", env=node, dialogs=0)
 
     def test_one_dialog_at_most(self):
         self.assertEqual(self.start(start=[os.path.join(PROGRAMS, "refuse")]),

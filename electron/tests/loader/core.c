@@ -19,6 +19,7 @@ int ENTRY(int argc, char **argv, char **envp, EHAppState *app) {
     FILE *f = fopen(getenv("LOADER_TEST_MARKER"), "a");
     if (!f) return 3;
     fprintf(f, "app=%d envp=%d id=%s next=%d", app != NULL, envp && *envp, id, next > 2);
+    fprintf(f, " given=%s", EHAppStateBundleId(app));
     for (int i = 1; i < argc; i++) fprintf(f, " %s", argv[i]);
     fprintf(f, "\n");
     fclose(f);

@@ -7,9 +7,13 @@
 
 // The receipt's app-wide records, and what the app has done since. For one thread. CONTENT and RECEIPT must outlive it.
 typedef struct EHAppState EHAppState;
-EHAppState *EHAppStateMake(const EHContent *content, const EHReceipt *receipt);     // NULL: either is, or no memory
+// BUNDLEID is copied. NULL: any of them is, or it is no bundle identifier, or no memory.
+EHAppState *EHAppStateMake(const EHContent *content, const EHReceipt *receipt, const char *bundleId);
 void EHAppStateFree(EHAppState *app);
 const EHReceipt *EHAppStateReceipt(const EHAppState *app);
+// The app's own CFBundleIdentifier, never NULL. This is what EHStoreIdentifier and EHObserve get. Never ask the main bundle
+// for it: 10.9's has none in an app that was started through a link to its executable (measured, electron/tests/loader/run.py)
+const char *EHAppStateBundleId(const EHAppState *app);
 
 // Each returns 1, or 0 with a reason that names the preference, switch, scheme or record.
 //

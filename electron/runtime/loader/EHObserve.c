@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE         // flock and usleep, under -std=c11 on Linux
 #include "EHObserve.h"
+#include "EHReceipt.h"
 #include "EHSchema.h"
 
 #include <errno.h>
@@ -33,15 +34,18 @@
 #define Count "count"
 #define Entry "entry"
 #define EntryUsed "entry-used"
+#define Failure "failure"
+#define Ignored "ignored"
+#define Attribute "attribute"
 #define LinesDropped "lines-dropped"
 #define Unrecorded "unrecorded"
 typedef enum { Word, Number, Names } FieldIs;
 static const struct { const char *name; size_t at; FieldIs is; } EventFields[] = {
     {"creation", offsetof(EHEvent, creation), Word}, {"class", offsetof(EHEvent, class), Word},
-    {"reason", offsetof(EHEvent, reason), Word}, {"attribute", offsetof(EHEvent, attribute), Word},
+    {"reason", offsetof(EHEvent, reason), Word}, {Attribute, offsetof(EHEvent, attribute), Word},
     {"record", offsetof(EHEvent, record), Word}, {"requirement", offsetof(EHEvent, requirement), Word},
     {Entry, offsetof(EHEvent, entry), Word}, {"status", offsetof(EHEvent, status), Word},
-    {"failure", offsetof(EHEvent, failure), Word}, {"origin", offsetof(EHEvent, origin), Word},
+    {Failure, offsetof(EHEvent, failure), Word}, {"origin", offsetof(EHEvent, origin), Word},
     {"message", offsetof(EHEvent, message), Word}, {Count, offsetof(EHEvent, count), Number},
     {"preferences", offsetof(EHEvent, preferences), Names}};
 
@@ -52,14 +56,7 @@ enum { MaxFile = 1 << 20, OldFiles = 2, LockTries = 1000, LockMicroseconds = 100
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t dropped;
 static int busy;                // the last lock wasn't to be had, so the next line doesn't wait for it
-static EHText used;             // the entries of `entry-used` lines written, a newline before and after each
-
-// spec: receipt-schema.json, bundle-id -- it becomes a directory's name
-static int isBundleId(const char *id) {
-    size_t n = id ? strlen(id) : 0;
-    if (!n || n > 255 || id[0] == '.' || id[n - 1] == '.' || strstr(id, "..")) return 0;
-    return strspn(id, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-.") == n;
-}
+static EHText used;             // the kinds and entries that are written once, a newline before and after each
 
 // Makes ~/Library/Logs/ID/drydock-electron where it isn't there.
 static int directory(const char *id, char path[PATH_MAX]) {
@@ -167,7 +164,7 @@ static char *lossLine(const EHJSON *line) {
 
 static int put(const char *bundleId, const EHJSON *line) {
     char path[PATH_MAX];
-    if (!isBundleId(bundleId) || !isLine(line) || !directory(bundleId, path)) return 0;
+    if (!EHIsBundleId(bundleId) || !isLine(line) || !directory(bundleId, path)) return 0;
     char *text = EHJSONText(line), *loss = dropped ? lossLine(line) : NULL;
     int d = text && (loss || !dropped) ? locked(path) : -1, ok = 0;
     if (d >= 0) {
@@ -184,7 +181,10 @@ int EHObserve(const char *bundleId, const EHJSON *line) {
     const EHJSON *event = EHJSONMember(line, Event);
     const char *kind = EHJSONString(EHJSONMember(event, Kind)), *entry = EHJSONString(EHJSONMember(event, Entry));
     char mark[200];
-    int n = kind && entry && !strcmp(kind, EntryUsed) ? snprintf(mark, sizeof mark, "\n%s\n", entry) : 0, ok;
+    // spec: observation-schema.json, rule bounded
+    const char *failure = EHJSONString(EHJSONMember(event, Failure));
+    int single = kind && entry && (!strcmp(kind, EntryUsed) || (!strcmp(kind, Failure) && failure && !strcmp(failure, Ignored)));
+    int n = single ? snprintf(mark, sizeof mark, "\n%s %s\n", kind, entry) : 0, ok;
     int once = n > 0 && (size_t)n < sizeof mark;
     pthread_mutex_lock(&lock);
     if (once && used.text && strstr(used.text, mark)) ok = 1;
@@ -268,7 +268,9 @@ int EHObserveEvent(const EHRun *run, const EHEvent *event) {
             if (refused || event->preferences) names = preferences(&t, name, event->preferences);
         } else if (EventFields[i].is == Number) {
             if (event->count) number(&t, name, event->count);
-        } else if (text || (refused && !strcmp(name, "attribute"))) word(&t, name, text);
+        } else if (!strcmp(name, Attribute)) {
+            if (text || refused) word(&t, name, EHIsKnown("attribute", text) ? text : NULL);
+        } else if (text) word(&t, name, text);
     }
     EHTextAdd(&t, "}}");
     int result = 0;
