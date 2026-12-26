@@ -16,6 +16,8 @@
      mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine;
 // Whether the page covers the title bar strip.
 - (BOOL)hidesTitleBar;
+// Shows the window, over other apps' too. From then on a load that ends doesn't: it may be minimized, or hidden with its app.
+- (void)bringForward;
 // Hides the window, also from a page that is still loading: only the app shows it again.
 - (void)hideWindow;
 // Stops the page and cuts every path back into this window.

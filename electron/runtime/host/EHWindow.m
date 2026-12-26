@@ -354,6 +354,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     // which is how a stalled startup handshake is diagnosed.
     BOOL forceShow = getenv("EH_FORCE_SHOW") != NULL;
     if ((_showWhenReady || forceShow) && !_closed && ![_window isVisible]) [self showWindow];
+    _showWhenReady = NO;
 }
 
 - (void)view:(id<EHEngineView>)view didFailLoadOfURL:(NSString *)url error:(NSError *)error {
@@ -453,9 +454,14 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 #pragma mark - Window lifecycle
 
-- (void)showWindow {
+- (void)bringForward {
+    _showWhenReady = NO;
     [_window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+}
+
+- (void)showWindow {
+    [self bringForward];
     // A window can only be sent full screen once it is on screen.
     if (_startsFullScreen && ([_window styleMask] & NSFullScreenWindowMask) == 0)
         [_window toggleFullScreen:nil];

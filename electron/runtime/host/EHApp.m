@@ -363,8 +363,8 @@ static NSString *refusal(NSString *partition) {
     }
     if ([method isEqualToString:@"window.show"]) {
         EHWindow *window = [self windowForPayload:payload];
-        [[window window] makeKeyAndOrderFront:nil];
-        [NSApp activateIgnoringOtherApps:YES];
+        if (window) [window bringForward];
+        else [NSApp activateIgnoringOtherApps:YES];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.hide"]) {
