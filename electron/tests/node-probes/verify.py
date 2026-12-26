@@ -613,10 +613,12 @@ def n1_case(report, case, pump):
             misses.append(("Node was late", alike(stalls, a, b, b - a - N1_PERIOD_MS)))
     expected = (end - start) / float(N1_PERIOD_MS)
     fires, control_fires = len(inside(node, start, end)), len(marks)
-    if fires < LATE_SHARE * expected:       # of the fires it is short of, those that the control missed as well
-        missed = sum(int(round((b - a) / float(N1_PERIOD_MS))) - 1 for a, b in gaps(node, start, end)
-                     if b - a > STILL_MS and alike(stalls, a, b, b - a - N1_PERIOD_MS))
-        misses.append(("Node was late", missed >= SIMILAR_SHARE * (expected - fires)))
+    if fires < LATE_SHARE * expected:
+        # Take out the time that the control stood still during Node's own gaps, and ask for the same share of what is left.
+        # setInterval drifts, so the fires that a stall cost can't be told one by one.
+        still = sum(max(0, min(b, d) - max(a, c)) for a, b in stalls if b - a > STILL_MS
+                    for c, d in gaps(node, start, end) if d - c > STILL_MS)
+        misses.append(("Node was late", fires >= LATE_SHARE * (end - start - still) / N1_PERIOD_MS))
     lasted = overlapping(reads, start, end)
     for a, b in lasted:
         if b - a > N1_READ_MS:

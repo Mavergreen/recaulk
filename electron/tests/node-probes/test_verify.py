@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import os
+import random
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,16 @@ def between(times, start, end):
 
 def without(times, start, end):
     return [ms for ms in times if not start <= ms <= end]
+
+
+def drifting(late, stall=None):
+    """setInterval, which sets each fire of a 50 ms timer from the one before, LATE() ms late each time. STALL: the guest stood
+    still from its first to its second."""
+    fires = [0]
+    while fires[-1] < 12000:
+        due = fires[-1] + 50 + late()
+        fires.append(stall[1] + late() if stall and stall[0] <= due < stall[1] else due)
+    return fires
 
 
 def reading(times, took=5):
@@ -581,19 +592,39 @@ class N1(Case):
         for start, end in ((2000, 3000), (4000, 5000), (6000, 7000)):
             self.verdict("FAIL", "Node was late", n1("real", "menu", node=late, control=control(start, end)))
         self.verdict("FAIL", "Node was late", n1("real", "menu", node=without(late, 8001, 8999), control=control(5000, 6000)))
-        # too few fires: the control has to have missed four fifths of the same ones
+        # too few fires: 90% are wanted of the time in which the guest did not stand still during Node's own gaps
         few = [ms for ms in AROUND if ms % 400]                             # 25 missing: 176 fires, 24 short of 200
         def missing(count, at=0):
             return [ms for ms in AROUND if ms % 400 != at or not FROM < ms <= FROM + 400 * count]
-        self.verdict("INCONCLUSIVE", "as the guest was", n1("real", "menu", node=few, control=missing(20)))
-        self.verdict("FAIL", "Node was late", n1("real", "menu", node=few, control=missing(19)))
-        self.verdict("INCONCLUSIVE", "as the guest was", n1("real", "menu", node=[ms for ms in few if ms != FROM], control=missing(20)))
-        # as many at other times, one by one or all at once
+        self.verdict("INCONCLUSIVE", "as the guest was", n1("real", "menu", node=few, control=missing(3)))      # 176 of 174.6
+        self.verdict("FAIL", "Node was late", n1("real", "menu", node=few, control=missing(2)))                      # of 176.4
+        # exactly 90% of it: 171
+        self.verdict("INCONCLUSIVE", "as the guest was", n1("real", "menu", node=[ms for ms in few if ms not in (1050, 1100, 1300, 1350, 1450)], control=missing(5)))
+        # as many at other times
         self.verdict("FAIL", "Node was late", n1("real", "menu", node=few, control=missing(25, 200)))
-        self.verdict("FAIL", "Node was late", n1("real", "menu", node=few, control=control(5000, 6500)))
+        # a stall over four of Node's gaps, and it was on time outside
+        self.verdict("INCONCLUSIVE", "as the guest was", n1("real", "menu", node=few, control=control(5000, 6500)))
         # nor is a timer that runs slow a stalled one
         slow = [FROM + 10000 * n // 170 for n in range(1, 170)]
         self.verdict("FAIL", "Node was late", n1("real", "menu", node=slow, reads=reading(AROUND), control=control(5000, 7000)))
+        # the timer drifts, which a stall must not turn into a failure
+        chance = random.Random(1)
+        for most in (1, 4, 6, 8):
+            some = lambda: chance.randint(0, most)
+            self.passes(n1("real", "menu", node=drifting(some)))
+            for length in (400, 600, 800, 1000):
+                self.verdict("INCONCLUSIVE", "as the guest was",
+                             n1("real", "menu", node=drifting(some, (5010, 5010 + length)), control=control(5000, 5010 + length)))
+        # but over 10% slow is slow, with a stall or without
+        self.verdict("FAIL", "Node 179 fires", n1("real", "menu", node=drifting(lambda: 6)))
+        for more in (7, 12, 20):        # one fire is half a percent, so 6 can be within the limit beside a stall
+            self.verdict("FAIL", "Node was late", n1("real", "menu", node=drifting(lambda: more)))
+            for length in (400, 600, 800, 1000):
+                self.verdict("FAIL", "Node was late",
+                             n1("real", "menu", node=drifting(lambda: more, (5010, 5010 + length)), control=control(5010, 5010 + length)))
+        # 60 ms between two fires is not standing still, for either
+        self.verdict("FAIL", "Node was late", n1("real", "menu", node=drifting(lambda: 10), control=control(5000, 7000)))
+        self.verdict("FAIL", "Node was late", n1("real", "menu", node=few, control=list(range(0, 12001, 60))))
         # a stall as the case begins or ends, where the control has nothing outside it
         self.verdict("INCONCLUSIVE", "as the guest was", n1("real", "menu", node=[ms for ms in AROUND if ms <= 10000],
                                                            reads=reading(AROUND), control=[ms for ms in AROUND if ms <= 10000]))
