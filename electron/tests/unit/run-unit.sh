@@ -1,10 +1,11 @@
 #!/bin/sh
-# platform: 10.9 -- POSIX sh and /usr/bin/python only
-# spec: CMakeLists.txt -- runs the unit programs, each with its own scratch directory and, if it needs one, server
+# platform: macOS-only -- the programs are AppKit and WebKit1 ones; POSIX sh and 10.9's /usr/bin/python only
 #   usage: run-unit.sh BINDIR NAME...
-#   engine is run twice, without RECAULK_ENGINE_DEFER=1 and with it (EHWebKit1Engine.h); both must pass. The others keep
-#   what the caller set.
-#   Prints "UNIT <name> PASS", "UNIT <name> FAIL <why>" or "UNIT <name> NOTRUN <why>" for each; exits 0 only if all pass.
+# spec: electron/tests/unit/CMakeLists.txt -- runs the unit programs built there, each with its own scratch directory
+#       and, if it needs one, server. engine is run twice, without RECAULK_ENGINE_DEFER=1 and with it
+#       (EHWebKit1Engine.h); both must pass. The others keep what the caller set.
+#       Prints "UNIT <name> PASS", "UNIT <name> FAIL <why>" or "UNIT <name> NOTRUN <why>" for each; exits 0 only if all
+#       pass.
 set -u
 [ $# -ge 2 ] || { echo "usage: run-unit.sh BINDIR NAME..." >&2; exit 2; }
 S="$(cd "$(dirname "$0")" && pwd)"
@@ -16,8 +17,7 @@ stop_server() { [ -z "$server" ] || { kill "$server"; wait "$server"; } 2>/dev/n
 trap 'stop_server; rm -rf "${W:?}"' EXIT
 trap 'exit 1' HUP INT TERM
 
-# start_server DIR: sets port, or leaves it empty
-start_server() {
+start_server() {   # start_server DIR: sets port, or leaves it empty
   /usr/bin/python "$S/slow_server.py" "$1/port" 300 & server=$!
   port=; n=0
   while [ -z "$port" ] && [ $n -lt 50 ]; do

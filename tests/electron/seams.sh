@@ -11,8 +11,7 @@ bad() { echo "FAIL: $*"; fail=1; }
 D="$(mktemp -d "${TMPDIR:-/tmp}/seams.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 
-# code FILE: its text without comments. Strings stay: an import, or a class looked up by name, is a use.
-code() {
+code() {   # code FILE: its text without comments. Strings stay: an import, or a class looked up by name, is a use.
   awk '{
     line = $0; out = ""; n = length(line); quote = ""
     for (i = 1; i <= n; i++) {
@@ -29,7 +28,7 @@ code() {
 
 # spec: electron/runtime/host/WebKitLegacy.h -- it declares every WebKit1 message the engine sends; the first word of each
 messages="$(code "$H/WebKitLegacy.h" | sed -n 's/^[-+] *([^:;]*)\([A-Za-z_][A-Za-z_]*\).*/\1/p' | sort -u)"
-# Those that AppKit, Foundation or an id<EHEngineView> answers too
+# spec: electron/runtime/host/EHEngine.h -- those that AppKit, Foundation or an id<EHEngineView> answers too
 shared='canGoBack canGoForward copy cut delete download frameView goBack goForward ignore initWithFrame name paste
   preferences reload request response selectAll setValue title use valueForKey'
 alternatives() { tr -s ' \n' '||' | sed 's/^|//; s/|$//'; }
@@ -37,8 +36,7 @@ shared="$(echo "$shared" | alternatives)"
 messages="$(echo "$messages" | grep -vxE "$shared" | alternatives)"
 
 allow=''   # a sed script, for one rule: takes out of a line what its file may name after all
-# rule WHAT REGEX FILE...: prints each line of code that names WHAT, outside the FILE patterns
-rule() {
+rule() {   # rule WHAT REGEX FILE...: prints each line of code that names WHAT, outside the FILE patterns
   what="$1"; regex="$2"; shift 2
   for f in "$D"/code/*; do
     name="${f##*/}"; allowed=no
@@ -48,32 +46,34 @@ rule() {
   done
 }
 
-# scan DIR: applies every rule to DIR
-scan() {
+scan() {   # scan DIR: applies every rule to DIR
   rm -rf "${D:?}/code"
   mkdir "$D/code"
   for f in "$1"/*.[hm] "$1"/*.mm; do
     [ ! -f "$f" ] || code "$f" > "$D/code/${f##*/}"   # there may be no .mm
   done
   rule 'the fd 3 channel' 'EHChannel' 'EHChannel.*' 'EHChildMainProcess.*'
-  # The rest of the host knows its main process only as an id<EHMainProcess>; main.m makes it.
+  # spec: electron/runtime/host/EHMainProcess.h -- the rest of the host knows its main process only as an
+  #       id<EHMainProcess>; main.m makes it.
   rule 'the child' 'EHChildMainProcess' 'EHChildMainProcess.*' 'main.m'
-  # EHIPCPayload.m implements the wire form.
+  # spec: electron/runtime/host/EHIPCPayload+Wire.h -- EHIPCPayload.m implements the wire form
   rule 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*'
-  # The rest of the host knows its engine only as an id<EHEngine>; EHApp.m makes it, and names no more of it than that.
+  # spec: electron/runtime/host/EHEngine.h -- the rest of the host knows its engine only as an id<EHEngine>;
+  #       EHApp.m makes it, and names no more of it than that.
   rule 'the WebKit1 engine' 'EHWebKit1|EHBridge' 'EHWebKit1*' 'EHApp.m'
   allow='s/EHWebKit1Engine\([^A-Za-z0-9_]\)/\1/g'
   rule 'the inside of the engine' 'EHWebKit1|EHBridge' 'EHWebKit1*'
   allow=''
-  # A class, protocol, header or module of WebKit's, also in a string
+  # spec: electron/runtime/host/WebKitLegacy.h -- a class, protocol, header or module of WebKit's, also in a string
   rule 'WebKit1' 'Web[A-Z]' 'WebKitLegacy.h' 'EHWebKit1*' 'EHWebKitVersion.*'
-  # A message to an object of any type, or its name in a string. This finds a shared one only where it is sent straight to
-  # a page's view. It can't see one sent to that view by way of a variable, a name put together at run time, or a message
-  # that WebKitLegacy.h lacks; the compiler warns of the last, if nothing else declares it.
+  # spec: electron/runtime/host/WebKitLegacy.h -- a message to an object of any type, or its name in a string.
+  #       This finds a shared one only where it is sent straight to a page's view. It can't see one sent to that view by way of a variable, a
+  #       name put together at run time, or a message that WebKitLegacy.h lacks; the compiler warns of the last, if nothing
+  #       else declares it.
   rule 'a WebKit1 message' "($messages)([^A-Za-z0-9_]|\$)|(view\]|([A-Za-z0-9_]*[.])+view)[ ).]*($shared)([^A-Za-z0-9_]|\$)" \
     'WebKitLegacy.h' 'EHWebKit1*' 'EHProtocol.m'
-  # The rest of the host knows a download only as an id<EHEngineDownload>, and schemes, cookies, credentials and the cache only
-  # by a data store.
+  # spec: electron/runtime/host/EHEngine.h -- the rest of the host knows a download only as an
+  #       id<EHEngineDownload>, and schemes, cookies, credentials and the cache only by a data store.
   rule 'a WebKit1 download' 'NSURLDownload' 'EHWebKit1Download.*'
   rule 'the scheme handler' 'EHProtocol|NSURLProtocol' 'EHProtocol.*' 'EHWebKit1DataStore.m' 'EHWebKit1Engine.m'
   rule 'the session' 'NSHTTPCookie|NSURLCredentialStorage|NSURLCache([^A-Za-z0-9_]|$)' 'EHWebKit1DataStore.m'
@@ -82,7 +82,7 @@ scan() {
 found="$(scan "$H")"
 [ -z "$found" ] || bad "$found"
 
-# spec: the rules above -- each sees a planted use, and none sees a comment
+# spec: tests/electron/seams.sh scan -- each rule sees a planted use, and none sees a comment
 mkdir "$D/host"
 planted() {   # planted FILE WHAT TEXT: TEXT, added to FILE (or alone in it, if the host has none), is found as WHAT
   [ ! -f "$H/$1" ] || cp "$H/$1" "$D/host/$1"
