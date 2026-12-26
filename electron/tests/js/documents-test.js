@@ -362,6 +362,22 @@ const cases = {
     is(new Proxy({ sandbox: true }, {}), { explicit: { sandbox: true }, uncarried: { webPreferences: 'a Proxy' } });
   },
 
+  // spec: electron/content/grammar.md "A class record" -- the kinds; a class is for some of them
+  async 'each constructor creates its own kind'() {
+    const host = start();
+    const { BrowserWindow, BrowserView, WebContentsView } = host.electron;
+    let reads = 0;
+    const options = { get webPreferences() { reads++; return { sandbox: false }; } };
+    class Mine extends BrowserWindow {}
+    for (const [make, kind] of [[BrowserWindow, 'browser-window'], [Mine, 'browser-window'], [BrowserView, 'browser-view'], [WebContentsView, 'web-contents-view']]) {
+      reads = 0;
+      new make(options, { kind: 'browser-window-of-an-app' });
+      const { creation } = createdBy(host).pop();
+      assert.deepStrictEqual([creation.kind, creation.explicit, reads], [kind, { sandbox: false }, 1]);
+      if (make !== BrowserWindow && make !== Mine) { new make(); new make(null); }
+    }
+  },
+
   async 'a preference is found wherever Electron would find it, and read once'() {
     const host = start();
     const { BrowserWindow } = host.electron;

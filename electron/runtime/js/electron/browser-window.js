@@ -415,8 +415,11 @@ function createBrowserWindow(ctx) {
     '-content-protection-changed',
   ]);
 
+  // What is made of a BrowserWindow without being one. An app has neither of these objects, so it can't give another kind.
+  const browserView = { kind: 'browser-view' }, webContentsView = { kind: 'web-contents-view' };
+
   class BrowserWindow extends EventEmitter {
-    constructor(options = {}) {
+    constructor(options = {}, as) {
       super();
       this.setMaxListeners(0);
       this.id = nextWindowId++;
@@ -450,7 +453,7 @@ function createBrowserWindow(ctx) {
         height: options.height || 600,
       };
       const { said, session } = preferencesOf(options.webPreferences, ctx.storeOf);
-      const creation = { kind: 'browser-window', handlers: handlersNow(), ...said };
+      const creation = { kind: as === browserView || as === webContentsView ? as.kind : 'browser-window', handlers: handlersNow(), ...said };
       const wireOptions = serializeOptions(options);
       if (process.env.EH_DEBUG)
         console.error('[main] window.create options: ' + JSON.stringify(wireOptions));
@@ -853,8 +856,10 @@ function createBrowserWindow(ctx) {
   // Only JSON-safe option keys cross the wire; the host reads what it supports. webPreferences cross in the creation.
   function serializeOptions(options) {
     const out = {};
-    for (const [key, value] of Object.entries(options)) {
-      if (key !== 'webPreferences' && ['string', 'number', 'boolean'].includes(typeof value)) out[key] = value;
+    for (const key of Object.keys(options)) {
+      if (key === 'webPreferences') continue;
+      const value = options[key];
+      if (['string', 'number', 'boolean'].includes(typeof value)) out[key] = value;
     }
     return out;
   }
@@ -1091,9 +1096,10 @@ function createBrowserWindow(ctx) {
   // backed by the same window object as any other page — the host keeps its
   // web view parented to the host window's content view instead of its own.
   class BrowserView extends EventEmitter {
-    constructor(options = {}) {
+    constructor(options, as) {
       super();
-      this.window = new BrowserWindow({ ...options, show: false });
+      const { webPreferences, ...others } = options || {};
+      this.window = new BrowserWindow({ ...others, webPreferences, show: false }, as === webContentsView ? as : browserView);
       this.webContents = this.window.webContents;
       this.id = this.window.id;
       this.hostWindow = null;
@@ -1121,8 +1127,9 @@ function createBrowserWindow(ctx) {
   // The current name for the same thing, with the view kept separate from the
   // window that shows it.
   class WebContentsView extends BrowserView {
-    constructor(options = {}) {
-      super((options && options.webPreferences) ? { webPreferences: options.webPreferences } : {});
+    constructor(options) {
+      const { webPreferences } = options || {};
+      super({ webPreferences }, webContentsView);
     }
   }
 
