@@ -14,6 +14,7 @@
  "types": {
   "receipt": {"type": "object", "fields": {
    "interface": {"type": "interface", "required": true, "about": "I. Read before anything else, so that a receipt of another I is refused for that and not for a field it has"},
+   "content": {"type": "revision", "required": true, "about": "The C of the content that the app was converted with. One conversion has one"},
    "tool": {"type": "tool", "required": true, "about": "What wrote the receipt. Conformance comparisons leave it out, and no reader decides by it"},
    "input": {"type": "input", "required": true, "about": "The original app"},
    "entry": {"type": "entry", "required": true, "about": "Where the app's JavaScript starts"},
@@ -48,7 +49,7 @@
    "version": {"type": "short-text", "required": true, "about": "CFBundleShortVersionString"},
    "executable": {"type": "file-name", "required": true, "about": "CFBundleExecutable. The launcher takes its name"}
   }},
-  "bundle-id": {"type": "string", "min": 1, "max": 255, "pattern": "[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*"},
+  "bundle-id": {"type": "string", "min": 1, "max": 255, "pattern": "[0-9A-Za-z_-]+(\\.[0-9A-Za-z_-]+)*"},
   "short-text": {"type": "string", "min": 1, "max": 255},
   "file-name": {"type": "string", "min": 1, "max": 255, "pattern": "[^/]+"},
   "slices": {"type": "array", "items": "slice", "min": 0, "max": 10000, "order": "json-text"},
@@ -148,7 +149,7 @@
   }},
   "link": {"type": "object", "fields": {
    "path": {"type": "bundle-path", "required": true, "about": "Where it is"},
-   "target": {"type": "link-target", "required": true, "about": "The link's text. It must stay in the bundle"}
+   "target": {"type": "link-target", "required": true, "about": "The link's text. What it leads to must be in Contents"}
   }},
   "replaced-file": {"type": "object", "fields": {
    "path": {"type": "bundle-path", "required": true, "about": "Where it is"},
@@ -239,14 +240,14 @@
   }},
   "page-creation": {"type": "object", "fields": {
    "source": {"type": "place", "required": true, "about": "The site. For a popup opened by no call of the app's own, the site of its opener"},
-   "class": {"type": "class-id", "required": true, "about": "The class that conversion matched. The runtime reads it for the switches, and works out the class of each creation again"},
-   "values": {"type": "values", "required": true, "about": "Each preference's effective value, and partition as the store's name"},
+   "class": {"type": "class-id", "required": true, "about": "The class that conversion matched, for report and for people. The runtime decides nothing by it: it works out the class from the values"},
+   "values": {"type": "values", "required": true, "about": "The effective value of each preference that the rule recorded says to record, and partition as the store's name"},
    "handlers": {"type": "handler-records", "required": true, "about": "The page's handlers"}
   }},
   "guest-creation": {"type": "object", "fields": {
    "source": {"type": "place", "required": true, "about": "The <webview>, or the script that makes it"},
-   "class": {"type": "class-id", "required": true, "about": "The class that conversion matched. The runtime reads it for the switches, and works out the class of each creation again"},
-   "values": {"type": "values", "required": true, "about": "Each preference's effective value after the hook, and partition as the store's name"},
+   "class": {"type": "class-id", "required": true, "about": "The class that conversion matched, for report and for people. The runtime decides nothing by it: it works out the class from the values"},
+   "values": {"type": "values", "required": true, "about": "The effective value after the hook of each preference that the rule recorded says to record, and partition as the store's name"},
    "handlers": {"type": "handler-records", "required": true, "about": "The guest's handlers"},
    "attributes": {"type": "attributes", "required": true, "about": "Every attribute that the version's row lists, and webpreferences"}
   }},
@@ -260,10 +261,10 @@
   "preference": {"type": "known", "of": "preference"},
   "setting": {"type": "object", "fields": {
    "provenance": {"type": "setting-provenance", "required": true, "about": "default(VERSION), explicit, or unresolved with a null value"},
-   "value": {"type": "setting-value", "required": true, "null": true, "about": "The value, or an array of the several it may be. A preload is relative to Contents/Resources"}
+   "value": {"type": "setting-value", "required": true, "null": true, "about": "The value, or an array of the several it may be; never a list that is one value. A preload is relative to Contents/Resources"}
   }},
   "setting-provenance": {"type": "string", "min": 8, "max": 80, "pattern": "explicit|unresolved|default\\([0-9A-Za-z.-]+\\)"},
-  "setting-value": {"type": "scalar", "of": ["boolean", "integer", "string"], "max": 65536, "several": true},
+  "setting-value": {"type": "scalar", "of": ["boolean", "string"], "max": 65536, "several": true},
   "handler-records": {"type": "object", "fields": {
    "navigation": {"type": "handler", "required": true, "about": "will-navigate, will-frame-navigate or will-redirect"},
    "permission": {"type": "handler", "required": true, "about": "Any of Session's permission handlers"},
@@ -290,17 +291,17 @@
    "event": {"type": "use-name", "required": false, "about": "The use's event, where the id doesn't say it"},
    "member": {"type": "use-name", "required": false, "about": "The use's member, where the id doesn't say it"},
    "outcome": {"type": "outcome", "required": true, "about": "How conversion classed it"},
-   "status": {"type": "status", "required": true, "about": "The entry's status in the content it was judged by"},
-   "content": {"type": "revision", "required": true, "about": "That content's C"},
+   "status": {"type": "status", "required": true, "about": "The entry's status in that content"},
+   "content": {"type": "revision", "required": true, "about": "The C it was judged by, which is the receipt's content"},
    "places": {"type": "places", "required": true, "about": "Where the app uses it"},
    "note": {"type": "note", "required": true, "null": true, "about": "What a person should know of it"}
   }},
   "candidates-finding": {"type": "object", "fields": {
-   "candidates": {"type": "inventory-ids", "required": true, "about": "Every entry that the use could be"},
+   "candidates": {"type": "inventory-ids", "required": true, "about": "Every entry that the use could be. There is no status, because no one entry was relied on"},
    "event": {"type": "use-name", "required": false, "about": "The use's event"},
    "member": {"type": "use-name", "required": false, "null": true, "about": "The use's member, null if only its owner is known"},
    "outcome": {"type": "unresolved-word", "required": true, "about": "unresolved"},
-   "content": {"type": "revision", "required": true, "about": "The C of the content it was judged by"},
+   "content": {"type": "revision", "required": true, "about": "The C it was judged by, which is the receipt's content"},
    "places": {"type": "places", "required": true, "about": "Where the app uses it"},
    "note": {"type": "note", "required": true, "null": true, "about": "What a person should know of it"}
   }},
@@ -333,8 +334,8 @@
    "says": "interface is an I that the reader serves. It is read before the shape is."},
   {"id": "shape", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
    "says": "Every field is there unless it isn't required, no other is, and each has its type and is within its limits."},
-  {"id": "content", "by": ["runtime"], "when": "reading", "wrong": "Refused, asking for a newer Recaulk.",
-   "says": "No finding's content is later than the runtime's own C."},
+  {"id": "content", "by": ["runtime", "report"], "when": "reading", "wrong": "Refused; for a later C, asking for a newer Recaulk by name.",
+   "says": "content isn't later than the reader's own C, and every finding's content equals it. It is read before the shape is, because a later C has names that this one lacks."},
   {"id": "fuses", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
    "says": "input.fuses and configurations.app.fuses are one list, and it is right for the version, as check_fuses says."},
   {"id": "environment", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
@@ -342,9 +343,9 @@
   {"id": "provenance", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
    "says": "A value is null where its provenance is unresolved. default names input.electron.version. Several values are always explicit. A flag, a handler or an attribute is null exactly where it isn't explicit."},
   {"id": "records", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused: one bad record refuses the receipt.",
-   "says": "Each creation has every name that grammar.md freezes (MUST_RECORD) and the version has. session is never one: it is recorded as partition. A guest has exactly its version's attributes, each of its kind. scheme_privileges are as check_privileges says."},
+   "says": "Each creation has every name that grammar.md freezes (MUST_RECORD), the version has, and the content compares. A preference that the version gives the type list never has an array, because that would read as several values. session is never one: it is recorded as partition. A guest has exactly its version's attributes, each of its kind. scheme_privileges are as check_privileges says."},
   {"id": "paths", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
-   "says": "The launcher (Contents/MacOS and the executable's name), the main script, every addon and every image to load are files in files.outputs. An adaptation's file is there as adapted. An addon to load before is in requirements.node. No output is the receipt or its checksum, or lies under another output. No link leaves the bundle."},
+   "says": "The launcher (Contents/MacOS and the executable's name), the main script, every addon and every image to load are files in files.outputs. An adaptation's file is there as adapted. An addon to load before is in requirements.node. No output is the receipt or its checksum, or lies under another output. No link leads out of Contents, or round in a circle, when it is followed as a disk does: through the other links, one name at a time."},
   {"id": "ranges", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
    "says": "No range ends before it starts, a place has at least one byte, and no adaptation's original range shares a byte with, or lies inside, the source of a creation."},
   {"id": "names", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
@@ -355,12 +356,14 @@
   {"id": "addons", "by": ["runtime"], "when": "launch", "wrong": "Refused, naming the addon and what to install, with an observation.",
    "says": "The chosen Node meets every addon's napi or modules, and the C++ runtime it is bound to meets every cxx_runtime, as check_cxx_runtime says."},
   {"id": "presented", "by": ["runtime"], "when": "launch", "wrong": "Refused, with an observation.",
-   "says": "What the runtime presents for process.versions.electron and process.versions.chrome is a presentation that its content serves. For a measured value, the real one is the recorded one, or goes on from it with a full stop. The content lists no presentation yet, so until it does a runtime may not accept any receipt outside tests."},
+   "says": "What the runtime presents for process.versions.electron and process.versions.chrome is a presentation that its content serves. For a measured value, the real one is the recorded one, or goes on from it with a full stop. They are requirements.json's presentations, compared as a pair. The product's list is empty until each version has a test, so it refuses every app. Only a test build has another list, and no switch, variable or file chooses between them."},
   {"id": "statuses", "by": ["runtime"], "when": "launch", "wrong": "strict: refused, asking for a new conversion, with an observation. no-strict: an observation, and the app goes on.",
    "says": "No finding's entry has a worse status in the runtime's own content, for the app's version, as got_worse says."},
   {"id": "creations", "by": ["runtime"], "when": "launch", "wrong": "That creation, call or switch fails as grammar.md says, with an observation.",
    "says": "At each creation and app-wide call, check_recorded, check_guest_attributes, check_app_use, check_switch and check_argument."},
 
+  {"id": "recorded", "by": ["drydock"], "when": "writing", "wrong": "A receipt that lacks one still loads: the class alone decides that preference, and the runtime writes an unrecorded observation.",
+   "says": "A creation's values have every constrained and isolation preference of the version, and every other whose default differs between versions; but only a preference whose types are all boolean or string. One that may be a list, an object or a number is left out, whatever the app gives it, and so is session. All of those are inert today, apart from session, so nothing is decided by them."},
   {"id": "written", "by": ["drydock"], "when": "writing", "wrong": "Conversion refuses.",
    "says": "Names are NFC, and no two differ only in ways that a Mac's disk ignores. Every digest, mode and range is right. requirements.webkit is the pinned content's floor. An unresolved value is there only where grammar.md lets one convert."}
  ]

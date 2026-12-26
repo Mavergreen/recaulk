@@ -1,10 +1,9 @@
 # platform: host-agnostic -- python3 and its standard library
 # spec: electron/runtime-support/provisional/receipt-schema.json, observation-schema.json -- the reference for their rules
-#       that are for reading; the C reader is held to it. PROVISIONAL, as schemalib.py says
+#       that are for reading, and for presented; the C reader is held to it. PROVISIONAL, as schemalib.py says
 import hashlib
 import json
 import os
-import posixpath
 import re
 import sys
 
@@ -22,7 +21,7 @@ def load(name):
         return json.loads(f.read().decode("utf-8"), object_pairs_hook=c._pairs)
 
 
-RECEIPT, OBSERVATION = [s.check_schema(load(n + "-schema.json")) for n in ("receipt", "observation")]
+RECEIPT, OBSERVATION, REQUIREMENTS = [s.check_schema(load(n + "-schema.json")) for n in ("receipt", "observation", "requirements")]
 
 
 def _parses(parse):
@@ -108,10 +107,12 @@ def read_receipt(data, checksum, content=CONTENT, schema=RECEIPT):
     _need(checksum == (hashlib.sha256(data).hexdigest() + "\n").encode(), "file", "it is not the one its checksum is of")
     r = _parse(data, schema)
     _interface(schema, r)
-    for f in r["findings"] if isinstance(r.get("findings"), list) else []:
-        revision = f.get("content") if isinstance(f, dict) else None
-        _need(type(revision) is not int or revision <= content.revision, "content", "it relies on C = %r, and this is C = %d" % (
-            revision, content.revision))
+    own = r.get("content")
+    if type(own) is int:
+        _need(own <= content.revision, "content", "it is of C = %d, and this reader's is C = %d" % (own, content.revision))
+        for f in r["findings"] if isinstance(r.get("findings"), list) else []:
+            its = f.get("content", own) if isinstance(f, dict) else own
+            _need(type(its) is not int or its == own, "content", "a finding is of C = %r, and the receipt of C = %d" % (its, own))
     _shape(schema, r, content)
     for rule, check in RULES:
         try:
@@ -152,7 +153,8 @@ def _provenance(r, content):
 
 def _records(r, content):
     version = r["input"]["electron"]["version"]
-    here = {x["name"] for x in d.version_row(content.table, version)["preferences"]}
+    here = {x["name"]: x["types"] for x in d.version_row(content.table, version)["preferences"]}
+    inert = {x["name"] for x in content.files["preferences.json"]["preferences"] if x["class"] == "inert"}
     for item in r["configurations"]["app"]["scheme_privileges"]["value"]:
         c.check_privileges(item)
     absent = {n: "" for n in d.guest_attributes(content.table, version)}
@@ -161,12 +163,38 @@ def _records(r, content):
             absent[n] = False
     absent.update(allowpopups=False, httpreferrer="", src="", useragent="", instanceId=0)
     for creation in r["configurations"]["creations"]:
-        missing = (set(d.MUST_RECORD) & here) - set(creation["values"])
+        missing = (set(d.MUST_RECORD) & set(here)) - inert - set(creation["values"])
         _need(not missing, "records", "a %s lacks %s" % (creation["kind"], sorted(missing)))
+        for n, x in creation["values"].items():
+            _need(not isinstance(x["value"], list) or "list" not in here.get(n, []), "records", "%s is a list, which is never recorded" % n)
         if creation["kind"] == "webview":
             # spec: electron/content/defaultslib.py check_guest_attributes -- a request with nothing in it leaves its checks
             #       of the record alone
             d.check_guest_attributes(content.table, version, creation["attributes"], absent)
+
+
+def _follow(path, links):
+    """The names of what PATH leads to, from the bundle's root, or None if it leaves Contents or goes round in a circle."""
+    at, left, followed = [], path.split("/"), 0
+    while left:
+        name = left.pop(0)
+        if name in ("", "."):
+            continue
+        if name == "..":
+            at.pop()
+        else:
+            at.append(name)
+        if not at:
+            return None
+        target = links.get("/".join(at))
+        if target is not None:
+            # platform: MAXSYMLINKS is 32 on 10.9 (sys/param.h)
+            followed += 1
+            if followed > 32:
+                return None
+            at.pop()
+            left = target.split("/") + left
+    return at
 
 
 def _paths(r, content):
@@ -188,9 +216,9 @@ def _paths(r, content):
         while "/" in above:
             above = above.rpartition("/")[0]
             _need(above not in outputs, "paths", "%r is under %r" % (n, above))
-        if f["state"] == "linked":
-            to = posixpath.normpath(posixpath.join(posixpath.dirname(n), f["target"]))
-            _need(to.startswith("Contents/"), "paths", "the link %r leaves the bundle" % n)
+    links = {n: f["target"] for n, f in outputs.items() if f["state"] == "linked"}
+    for n in links:
+        _need(_follow(n, links), "paths", "the link %r leaves Contents, or goes round in a circle" % n)
 
 
 def _ranges(r, content):
@@ -226,6 +254,25 @@ def records(r):
         app["switches"].append(d.ENFORCED)
     return app, [{"kind": x["kind"], "values": {n: {"provenance": v["provenance"], "value": value(v)} for n, v in x["values"].items()}}
                  for x in r["configurations"]["creations"]]
+
+
+def read_requirements(x):
+    """X, requirements.json's value, or Refused."""
+    _shape(REQUIREMENTS, x, CONTENT)
+    for i in x["presentations"]:
+        c.parse_test_ref(i["test"])
+    return x
+
+
+def check_presented(r, requirements, real):
+    """spec: receipt-schema.json, rule presented -- Refused, unless REQUIREMENTS present what R's analysis assumed. REAL has
+    the measured values, by the receipt's names for them."""
+    said = r["environment"]
+    pair = said["process.versions.electron"], said["process.versions.chrome"]
+    _need(pair in {(i["electron"], i["chrome"]) for i in requirements["presentations"]}, "presented",
+          "this runtime doesn't present Electron %s with Chrome %s" % pair)
+    for n, value in real.items():
+        _need((value + ".").startswith(said[n] + "."), "presented", "%s is %s, and the app was converted for %s" % (n, value, said[n]))
 
 
 def read_line(data, content=CONTENT, schema=OBSERVATION):

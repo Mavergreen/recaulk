@@ -91,13 +91,11 @@ class Files(unittest.TestCase):
         self.assertEqual({k: p.CONTENT.files["content.json"][k] for k in frozen}, frozen)
 
     def test_each_file_says_that_it_is_provisional(self):
-        for n in ("requirements.json", "receipt-schema.json", "observation-schema.json"):
+        for n in ("requirements.json", "requirements-schema.json", "receipt-schema.json", "observation-schema.json"):
             self.assertEqual(p.load(n)["status"], "provisional", n)
 
     def test_the_floor_is_a_webkit_that_a_guest_run_measured(self):
-        x = p.load("requirements.json")
-        self.assertEqual(sorted(x), ["status", "webkit"])
-        self.assertEqual(sorted(x["webkit"]), ["floor"])
+        x = p.read_requirements(p.load("requirements.json"))
         with open(os.path.join(ELECTRON, "content", "webkit-order.json")) as f:
             order = json.load(f)
         evidence = {v["version"]: v["evidence"] for v in order["versions"]}
@@ -106,10 +104,15 @@ class Files(unittest.TestCase):
         own = p.RECEIPT["types"]["webkit-version"]
         for text in [v["version"] for v in order["versions"]] + [u["version"] for u in order["unknown"]] + ["9625.2.8junk"]:
             self.assertEqual(bool(re.fullmatch(own["pattern"], text)), bool(re.search(order["order"]["form"], text)), text)
+        self.assertEqual(p.REQUIREMENTS["types"]["webkit-version"], own)
+
+    def test_the_product_presents_nothing_yet(self):
+        # spec: 2026-12-25 review of task 4B, Important 2 -- only the test build of guest run C has a list with something in it
+        self.assertEqual(p.load("requirements.json")["presentations"], [], "a shipped runtime would accept converted apps")
 
     def test_patterns_mean_the_same_to_the_c_library(self):
         # platform: POSIX regcomp and Python's re are different languages; grep -E uses the first
-        for schema, document in ((p.RECEIPT, whole()), (p.OBSERVATION, None)):
+        for schema, document in ((p.RECEIPT, whole()), (p.OBSERVATION, None), (p.REQUIREMENTS, presenting((VERSION, "1.2")))):
             strings = {v for _, v in walk(document) if isinstance(v, str)} | {
                 "", "a", "A-b", "1.2", "01.2", "a..b", "a=b", "=", "x=off", "a+b", "built-in", "9625.2.8", "9625.02", "1.2.3-mavericks.4",
                 "1.2.3-beta.1", "2026-12-25T23:59:60Z", "2026-13-25T00:00:00Z", SHA, SHA + "0", "default(1)", "\u00e9", "a/b", "/a"}
@@ -122,6 +125,48 @@ class Files(unittest.TestCase):
                 theirs = {int(line.split(b":")[0]) - 1 for line in got.splitlines()}
                 ours = {i for i, v in enumerate(strings) if re.fullmatch(t["pattern"].encode(), v.encode())}
                 self.assertEqual(ours, theirs, "%s: %s" % (name, t["pattern"]))
+
+
+def presenting(*pairs):
+    """The requirements of a test build that presents these (Electron, Chrome) versions."""
+    items = [{"electron": e, "chrome": v, "reason": "the original's own", "test": "recaulk:tests/x.js#versions"} for e, v in pairs]
+    return dict(p.load("requirements.json"), presentations=sorted(items, key=c.canonical))
+
+
+class Requirements(unittest.TestCase):
+    CHROME = SAMPLE["environment"]["process.versions.chrome"]
+    REAL = {"process.versions.node": "24.24.0", "os.release": "13.4.0", "process.getSystemVersion": "10.9.5"}
+
+    def test_every_field(self):
+        x = presenting((VERSION, self.CHROME), (VERSION, "1.2.3.4"))
+        p.read_requirements(x)
+        shape = Shape()
+        self.assertEqual(shape.reached(p.REQUIREMENTS, [x], p.CONTENT.known), set(p.REQUIREMENTS["types"]))
+        shape.each_field_refuses(p.REQUIREMENTS, x, p.CONTENT.known)
+        for change in ({"test": "somewhere"}, {"test": "drydock:tests/x.js#versions"}, {"reason": ""}, {"electron": "44"}, {"chrome": "x"}):
+            bad = presenting((VERSION, self.CHROME))
+            bad["presentations"][0].update(change)
+            with self.subTest(change), self.assertRaises(s.Refused):
+                p.read_requirements(bad)
+
+    def test_what_is_presented(self):
+        ours = presenting((VERSION, self.CHROME))
+        p.check_presented(SAMPLE, ours, self.REAL)
+        for requirements in (p.load("requirements.json"), presenting((VERSION, "1.2.3.4")), presenting(("28.3.3", self.CHROME))):
+            with self.assertRaisesRegex(s.Refused, "^presented: "):
+                p.check_presented(SAMPLE, requirements, self.REAL)
+        for name, value, good in (("process.versions.node", "24", True), ("process.versions.node", "24.24.0", True),
+                                  ("process.versions.node", "2", False), ("process.versions.node", "24.2", False),
+                                  ("process.versions.node", "24.24.0.1", False), ("process.versions.node", "22", False),
+                                  ("os.release", "12", False), ("process.getSystemVersion", "10.9.4", False)):
+            r = copy.deepcopy(SAMPLE)
+            r["environment"][name] = value
+            with self.subTest(name, value=value):
+                if good:
+                    p.check_presented(r, ours, self.REAL)
+                else:
+                    with self.assertRaisesRegex(s.Refused, "^presented: "):
+                        p.check_presented(r, ours, self.REAL)
 
 
 class Frozen(unittest.TestCase):
@@ -211,7 +256,7 @@ class Shape(unittest.TestCase):
                 t["type"] == "choice" else [t["then"], t["else"]] if t["type"] == "either" else \
                 [t["items"]] if t["type"] == "array" else [t["values"]] if t["type"] == "map" else []
             return (t["type"] not in ("choice", "either")) + max([depth(schema, i) for i in inner] or [0])
-        for x in (p.RECEIPT, p.OBSERVATION):
+        for x in (p.RECEIPT, p.OBSERVATION, p.REQUIREMENTS):
             self.assertLess(depth(x, x["root"]), x["limits"]["depth"])
 
 
@@ -246,6 +291,53 @@ class Receipt(unittest.TestCase):
             with self.assertRaises(c.ContentError):
                 judge(dict(given[x["kind"]], plugins=True))
 
+    def test_the_sample_records_every_name_that_is_compared(self):
+        row = {x["name"]: x["types"] for x in d.version_row(p.CONTENT.table, VERSION)["preferences"]}
+        compared = {x["name"] for x in p.CONTENT.files["preferences.json"]["preferences"] if x["class"] != "inert"} - {"session"}
+        for x in SAMPLE["configurations"]["creations"]:
+            self.assertEqual(set(x["values"]), compared & set(row))
+
+    def test_a_list_is_never_taken_for_several_values(self):
+        for name, value, rule in (("additionalArguments", ["--a", "--b"], "records"), ("additionalArguments", ["--a"], "shape"),
+                                  ("defaultFontFamily", {"standard": "Times"}, "shape"), ("defaultFontSize", 16, "shape"),
+                                  ("offscreen", {}, "shape")):
+            r = copy.deepcopy(SAMPLE)
+            r["configurations"]["creations"][0]["values"][name] = {"provenance": "explicit", "value": value}
+            with self.subTest(name, value=value):
+                self.refused(rule, r)
+        r["configurations"]["creations"][0]["values"].pop("offscreen")
+        r["configurations"]["creations"][0]["values"]["autoplayPolicy"] = {"provenance": "explicit", "value": ["a", "b"]}
+        p.read_receipt(*packed(r))
+
+    def test_a_frozen_name_that_is_inert_by_now_may_be_missing(self):
+        files = copy.deepcopy(variant.BASE)
+        for x in files["preferences.json"]["preferences"]:
+            if x["name"] == "sandbox":
+                x["class"] = "inert"
+        r = copy.deepcopy(SAMPLE)
+        r["configurations"]["creations"][0]["values"].pop("sandbox")
+        self.refused("records", r)
+        p.read_receipt(*packed(r), p.Content(files))
+
+    def test_links_are_followed_as_a_disk_does(self):
+        def linked(**links):
+            r = copy.deepcopy(SAMPLE)
+            r["files"]["outputs"] += [{"path": RES + "zz/" + n, "state": "linked", "target": t} for n, t in links.items()]
+            r["files"]["outputs"].sort(key=lambda f: f["path"])
+            return r
+        for links in ({"d": "../../MacOS", "l": "d/Sample"}, {"l": "../../MacOS/../Info.plist"}, {"l": "../.."}, {"l": "gone/x"}):
+            with self.subTest(links):
+                p.read_receipt(*packed(linked(**links)))
+        for links in ({"l": "../../../x"}, {"l": "../../.."}, {"d": "../app.asar/node_modules/pty", "l": "d/../../../../../x"},
+                      {"d": "../../MacOS", "l": "d/../../etc"}, {"a": "b", "b": "a"}, {"a": "a"}, {"a": "a/x"}):
+            with self.subTest(links):
+                self.refused("paths", linked(**links))
+
+    def test_the_class_decides_nothing(self):
+        r = copy.deepcopy(SAMPLE)
+        r["configurations"]["creations"][0]["class"] = "A3-webview-embedder"
+        self.assertEqual(p.records(r), p.records(SAMPLE))
+
     def test_unresolved_and_several_values_reach_the_reference(self):
         r = whole()
         x = r["configurations"]["creations"][0]
@@ -278,8 +370,9 @@ class Receipt(unittest.TestCase):
         cases = {
             "interface": [lambda r: r.update(interface=2, more=1), lambda r: r.pop("interface"), lambda r: r.update(interface=True),
                           lambda r: r.update(interface="1")],
-            "content": [lambda r: r["findings"][0].update(content=1)],
-            "shape": [lambda r: r.update(more=1), lambda r: r.pop("mode"), lambda r: r.update(mode="lax"),
+            "content": [lambda r: r.update(content=1), lambda r: r["findings"][0].update(content=1),
+                        lambda r: (r.update(content=1), [f.update(content=1) for f in r["findings"]])],
+            "shape": [lambda r: r.update(more=1), lambda r: r.pop("content"), lambda r: r.update(content=True), lambda r: r.pop("mode"), lambda r: r.update(mode="lax"),
                       lambda r: r["requirements"].update(webkit="9625"),
                       lambda r: r["requirements"].update(capabilities=["unheard-of"]),
                       lambda r: r["adaptations"][0].update(entry="unheard-of"),
@@ -332,6 +425,19 @@ class Receipt(unittest.TestCase):
         reading = {r["id"] for r in p.RECEIPT["rules"] if r["when"] == "reading"}
         self.assertEqual(set(cases) | {"file"}, reading, "a rule that no case covers")
 
+    def test_the_content_of_an_older_receipt(self):
+        r = copy.deepcopy(SAMPLE)
+        new = later(lambda files: [files[n].update(content=2) for n in c.FILES if n != "defaults-table.json"])
+        p.read_receipt(*packed(r), new)
+        r["content"] = 1
+        self.refused("content", r, new)
+        for f in r["findings"]:
+            f["content"] = 1
+        r["findings"].sort(key=c.canonical)
+        p.read_receipt(*packed(r), new)
+        with self.assertRaisesRegex(s.Refused, "^content: .*C = 1.*C = 0"):
+            p.read_receipt(*packed(r))
+
     def test_an_edit_beside_a_record_is_fine(self):
         for edit, start, end in (((0, 4), 4, 9), ((0, 4), 5, 9), ((9, 12), 4, 9), ((9, 9), 4, 9), ((4, 4), 4, 9)):
             r = whole()
@@ -381,6 +487,9 @@ GOOD = [
     {"kind": "late-message-refused", "count": 3, "message": "invoke", "origin": "remote"},
     {"kind": "lines-dropped", "count": 12},
     {"kind": "outside-preload"},
+    {"kind": "launched", "mode": "app", "cxx_runtime": "22.1.8-mavericks.51", "snapshot": True, "node_major_differs": False},
+    {"kind": "launched", "mode": "node", "cxx_runtime": None, "snapshot": False, "node_major_differs": True},
+    {"kind": "unclean-end"},
     {"kind": "unrecorded", "fuses": ["run_as_node"]},
     {"kind": "unrecorded", "preferences": ["webgl"]},
 ]
@@ -397,6 +506,9 @@ BAD = {
     "late-message-refused": [{"message": "save-document"}, {"count": -1}, {"channel": "save"}],
     "lines-dropped": [{"count": 0}, {"count": True}],
     "outside-preload": [{"path": "/Users/someone/p.js"}],
+    "launched": [{"mode": "utility"}, {"cxx_runtime": "22"}, {"snapshot": None}, {"node_major_differs": 1},
+                 {"libnode": "/usr/local/mavergreen/node24/lib/libnode.137.dylib"}],
+    "unclean-end": [{"signal": 9}, {"pid": 1}],
     "unrecorded": [{"fuses": ["RunAsNode"]}, {"fuses": [], "preferences": []}, {"preferences": []}],
 }
 
