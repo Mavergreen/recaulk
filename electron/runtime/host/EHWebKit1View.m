@@ -116,6 +116,9 @@ static NSError *pageIsGone(void) {
                            userInfo:@{NSLocalizedDescriptionKey: @"the page is gone"}];
 }
 
+// On the request of loadURL:number:, which its load's data source keeps: @[which call it was, its number]
+static NSString *const EHLoadNumber = @"EHLoadNumber";
+
 @implementation EHWebKit1View {
     EHPageView *_webView;
     EHBridge *_bridge;
@@ -128,10 +131,12 @@ static NSError *pageIsGone(void) {
     BOOL _reportsDragRegions;
     NSArray *_dragRegions;       // rects the page says drag the window
     NSArray *_controlRegions;    // rects inside those that do not
+    NSInteger _provisionalNumber, _committedNumber;   // loadURL:number:'s, of the main frame's two loads
+    NSInteger _lastAsked, _lastStarted;               // which loadURL:number: it was, counted from 1
 }
 
 @synthesize delegate = _delegate, viewId = _viewId, closed = _closed, preloadScripts = _preloadScripts;
-@synthesize userAgent = _userAgent;
+@synthesize userAgent = _userAgent, eventLoadNumber = _eventLoadNumber;
 
 - (id)initWithConfiguration:(EHViewConfiguration *)configuration downloads:(EHWebKit1Downloads *)downloads {
     if (!(self = [super init])) return nil;
@@ -258,8 +263,16 @@ static NSError *pageIsGone(void) {
                                    url:[url absoluteString] origin:originOf(url) world:EHWorldPage attributed:NO];
 }
 
-- (void)tell:(void (^)(id<EHEngineViewDelegate> delegate, EHWebKit1View *view))event {
-    EHLater(self, ^(EHWebKit1View *view) { event([view heldDelegate], view); }, nil);
+- (void)tell:(void (^)(id<EHEngineViewDelegate> delegate, EHWebKit1View *view))event { [self tellOfLoad:0 event:event]; }
+
+- (void)tellOfLoad:(NSInteger)number event:(void (^)(id<EHEngineViewDelegate> delegate, EHWebKit1View *view))event {
+    EHLater(self, ^(EHWebKit1View *view) {
+        id<EHEngineViewDelegate> delegate = [view heldDelegate];
+        NSInteger outer = view->_eventLoadNumber;   // of an event that this one comes inside
+        view->_eventLoadNumber = number;
+        @try { event(delegate, view); }
+        @finally { view->_eventLoadNumber = outer; }
+    }, nil);
 }
 
 // Gives a completion its answer. gone: this view was closed before that could be delivered.
@@ -293,11 +306,19 @@ static NSError *pageIsGone(void) {
 
 #pragma mark - Loading
 
-- (void)loadURL:(NSString *)url {
+- (void)loadURL:(NSString *)url { [self loadURL:url number:0]; }
+
+- (void)loadURL:(NSString *)url number:(NSInteger)number {
     if (_closed) return;
     NSURL *target = [NSURL URLWithString:url];
     if (!target) { NSLog(@"[host] bad URL: %@", url); return; }
-    [[_webView mainFrame] loadRequest:[NSURLRequest requestWithURL:target]];
+    NSURLRequest *request = [NSURLRequest requestWithURL:target];
+    if (number) {
+        NSMutableURLRequest *numbered = [[request mutableCopy] autorelease];
+        [NSURLProtocol setProperty:@[@(++_lastAsked), @(number)] forKey:EHLoadNumber inRequest:numbered];
+        request = numbered;
+    }
+    [[_webView mainFrame] loadRequest:request];
 }
 
 - (void)loadHTML:(NSString *)html baseURL:(NSURL *)base {
@@ -497,7 +518,7 @@ static NSError *pageIsGone(void) {
               [cookies length] ? cookies : @"(none visible to JS)");
     }
     NSString *url = [self currentURL];
-    [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didFinishLoadOfURL:url]; }];
+    [self tellOfLoad:_committedNumber event:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didFinishLoadOfURL:url]; }];
 }
 
 - (NSString *)urlForFrame:(WebFrame *)frame {
@@ -508,11 +529,20 @@ static NSError *pageIsGone(void) {
 
 - (void)webView:(WebView *)sender didStartProvisionalLoadForFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
-    [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate viewDidStartLoading:view]; }];
+    // A reload's request is a copy of the one that loaded the page, with its number, which has started before.
+    NSArray *asked = [NSURLProtocol propertyForKey:EHLoadNumber inRequest:[[frame provisionalDataSource] initialRequest]];
+    BOOL isNew = [[asked firstObject] integerValue] > _lastStarted;
+    _provisionalNumber = isNew ? [[asked lastObject] integerValue] : 0;
+    if (isNew) _lastStarted = [[asked firstObject] integerValue];
+    [self tellOfLoad:_provisionalNumber event:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) {
+        [delegate viewDidStartLoading:view];
+    }];
 }
 
 - (void)webView:(WebView *)sender didCommitLoadForFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
+    _committedNumber = _provisionalNumber;
+    _provisionalNumber = 0;
     NSString *url = [self urlForFrame:frame];
     [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didCommitURL:url]; }];
 }
@@ -531,13 +561,21 @@ static NSError *pageIsGone(void) {
 }
 
 - (void)webView:(WebView *)sender didFailLoadWithError:(NSError *)error forFrame:(WebFrame *)frame {
-    if (frame != [sender mainFrame]) return;
+    if (frame == [sender mainFrame]) [self loadOfFrame:frame number:_committedNumber failed:error];
+}
+
+- (void)loadOfFrame:(WebFrame *)frame number:(NSInteger)number failed:(NSError *)error {
     NSString *url = [[error userInfo] objectForKey:NSURLErrorFailingURLStringErrorKey] ?: [self urlForFrame:frame];
-    [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didFailLoadOfURL:url error:error]; }];
+    [self tellOfLoad:number event:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) {
+        [delegate view:view didFailLoadOfURL:url error:error];
+    }];
 }
 
 - (void)webView:(WebView *)sender didFailProvisionalLoadWithError:(NSError *)error forFrame:(WebFrame *)frame {
-    [self webView:sender didFailLoadWithError:error forFrame:frame];
+    if (frame != [sender mainFrame]) return;
+    NSInteger number = _provisionalNumber;
+    _provisionalNumber = 0;
+    [self loadOfFrame:frame number:number failed:error];
 }
 
 - (void)webView:(WebView *)sender didReceiveTitle:(NSString *)title forFrame:(WebFrame *)frame {

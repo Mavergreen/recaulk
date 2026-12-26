@@ -103,7 +103,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 @synthesize calls = _calls, late = _late, entries = _entries, at = _at, result = _result, found = _found, printed = _printed;
 @synthesize dragsWindow = _dragsWindow, image = _image, pdf = _pdf, delegate = _delegate, viewId = _viewId;
 @synthesize preloadScripts = _preloadScripts, userAgent = _userAgent, zoomFactor = _zoomFactor, spellChecking = _spellChecking;
-@synthesize frozen = _frozen;
+@synthesize frozen = _frozen, eventLoadNumber = _eventLoadNumber;
 
 #define SAY(format, ...) NOTE(@"view %ld " format, (long)_viewId, ##__VA_ARGS__)
 
@@ -144,6 +144,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 - (NSView *)view { return _view; }
 - (BOOL)closed { return _closed; }
 - (void)loadURL:(NSString *)url { SAY(@"loadURL: %@", url); }
+- (void)loadURL:(NSString *)url number:(NSInteger)number { SAY(@"loadURL: %@ number: %ld", url, (long)number); }
 - (void)loadHTML:(NSString *)html baseURL:(NSURL *)base { SAY(@"loadHTML:"); }
 - (void)reloadIgnoringCache:(BOOL)ignoringCache { SAY(@"reloadIgnoringCache: %d", ignoringCache); }
 - (void)stop { SAY(@"stop"); }

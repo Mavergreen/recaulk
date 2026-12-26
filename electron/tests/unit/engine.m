@@ -74,6 +74,7 @@ static void settle(void) { if (gDefers) turn(0.1, nil); }
     void (^onChoose)(id<EHEngineView> view, NSDictionary *options, void (^decision)(NSArray *));
     BOOL intercepts;                              // whether requests below holds what the engine asks and says of them
     NSMutableArray *requests;                     // @[stage, details]
+    NSMutableArray *loads;                        // "start 1": an event of a load, and its eventLoadNumber
     void (^onStage)(id<EHEngineView> view, NSString *stage);
     NSURLRequest *(^onRequest)(id<EHEngineView> view, NSURLRequest *request, NSString *stage, NSDictionary *details);
 }
@@ -89,6 +90,7 @@ static void settle(void) { if (gDefers) turn(0.1, nil); }
     messages = [[NSMutableArray alloc] init];
     frames = [[NSMutableArray alloc] init];
     requests = [[NSMutableArray alloc] init];
+    loads = [[NSMutableArray alloc] init];
     forResponse = EHPolicyAllow;
     return self;
 }
@@ -97,12 +99,15 @@ static void settle(void) { if (gDefers) turn(0.1, nil); }
     [failure release]; [openURL release]; [files release];
     [onMessage release]; [onStart release];
     [onFinish release]; [onSync release]; [onDialog release]; [onOpen release]; [onMenu release]; [onNavigate release];
-    [onChoose release]; [requests release]; [onRequest release]; [onStage release];
+    [onChoose release]; [requests release]; [loads release]; [onRequest release]; [onStage release];
     [super dealloc];
 }
 - (NSUInteger)count:(NSString *)event {
     return [[events indexesOfObjectsPassingTest:^BOOL(id name, NSUInteger i, BOOL *stop) {
         return [name isEqual:event]; }] count];
+}
+- (void)note:(NSString *)event of:(id<EHEngineView>)view {
+    [loads addObject:[NSString stringWithFormat:@"%@ %ld", event, (long)[view eventLoadNumber]]];
 }
 - (void)view:(id<EHEngineView>)view didReceiveMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame {
     [events addObject:@"message"];
@@ -120,18 +125,24 @@ static void settle(void) { if (gDefers) turn(0.1, nil); }
 - (void)view:(id<EHEngineView>)view preloadFailed:(NSString *)message { [events addObject:@"preloadFailed"]; }
 - (void)viewDidStartLoading:(id<EHEngineView>)view {
     [events addObject:@"start"];
+    [self note:@"start" of:view];
     if (onStart) onStart(view);
 }
-- (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url { [events addObject:@"commit"]; }
+- (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url {
+    [events addObject:@"commit"];
+    [self note:@"commit" of:view];
+}
 - (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url { [events addObject:@"inPage"]; }
 - (void)view:(id<EHEngineView>)view willRedirectToURL:(NSString *)url { [events addObject:@"redirect"]; }
 - (void)view:(id<EHEngineView>)view didFinishLoadOfURL:(NSString *)url {
     [events addObject:@"finish"];
+    [self note:@"finish" of:view];
     [finishedURL release]; finishedURL = [url copy];
     if (onFinish) onFinish(view);
 }
 - (void)view:(id<EHEngineView>)view didFailLoadOfURL:(NSString *)url error:(NSError *)error {
     [events addObject:@"fail"];
+    [self note:@"fail" of:view];
     [failedURL release]; failedURL = [url copy];
     [failure release]; failure = [error retain];
 }
@@ -973,6 +984,88 @@ static void files_entering(void) {
 
 static NSURLRequest *requestFor(NSString *url) { return [NSURLRequest requestWithURL:[NSURL URLWithString:url]]; }
 
+#pragma mark - The number of a load
+
+// The address of a page that never answers: something listens there, and takes no connection. close(*listening) ends it.
+static NSString *silentURL(int *listening) {
+    struct sockaddr_in address = {.sin_len = sizeof address, .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t size = sizeof address;
+    *listening = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(bind(*listening, (struct sockaddr *)&address, size) == 0 && listen(*listening, 5) == 0
+          && getsockname(*listening, (struct sockaddr *)&address, &size) == 0);
+    return [NSString stringWithFormat:@"http://127.0.0.1:%d/silent", ntohs(address.sin_port)];
+}
+
+static NSString *nobodysURL(void);
+
+static void load_numbers(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    // Acts, waits for one more of this event, and compares all the events since
+    void (^expect)(NSString *, NSArray *, void (^)(void)) = ^(NSString *event, NSArray *wanted, void (^act)(void)) {
+        NSUInteger before = [host count:event];
+        act();
+        CHECK(turn(10, ^BOOL { return [host count:event] > before; }), @"no %@: %@", event, host->loads);
+        CHECK([host->loads isEqual:wanted], @"%@, not %@", host->loads, wanted);
+        CHECK([view eventLoadNumber] == 0, @"%ld outside an event", (long)[view eventLoadNumber]);
+        [host->loads removeAllObjects];
+    };
+    void (^link)(NSString *) = ^(NSString *url) {
+        value(view, [NSString stringWithFormat:@"var a = document.createElement('a'); a.href = '%@'; "
+            "document.body.appendChild(a); a.click(); ''", url]);
+    };
+    NSArray *none = @[@"start 0", @"commit 0", @"finish 0"];
+    int listening;
+    NSString *silent = silentURL(&listening), *page = served(@"page");
+
+    expect(@"start", @[@"start 1"], ^{ [view loadURL:silent number:1]; });
+    expect(@"finish", @[@"fail 1", @"start 2", @"commit 0", @"finish 2"], ^{ [view loadURL:page number:2]; });
+    // What nobody numbered, though each is a load of a page that had a number
+    expect(@"finish", none, ^{ link(served(@"page?link")); });
+    expect(@"finish", @[@"start 3", @"commit 0", @"finish 3"], ^{ [view loadURL:page number:3]; });
+    expect(@"finish", none, ^{ [view reloadIgnoringCache:NO]; });
+    expect(@"finish", none, ^{ [view reloadIgnoringCache:YES]; });
+    expect(@"finish", none, ^{ value(view, @"location.reload()"); });
+    expect(@"finish", none, ^{ [view reloadInFreshPage]; });
+    expect(@"finish", none, ^{ [view loadURL:served(@"page?plain")]; });
+    expect(@"finish", none, ^{ CHECK([view goBack]); });
+    // Its own end, and not that of what the page began instead
+    expect(@"finish", @[@"start 4", @"commit 0", @"finish 4"], ^{ [view loadURL:served(@"redirect") number:4]; });
+    expect(@"fail", @[@"start 5", @"fail 5"], ^{ [view loadURL:nobodysURL() number:5]; });
+    expect(@"finish", @[@"start 6", @"fail 6", @"start 0", @"commit 0", @"finish 0"], ^{
+        [view loadURL:silent number:6];
+        CHECK(turn(5, ^BOOL { return [host->loads count] == 1; }));
+        link(page);
+    });
+    // One that never started: a place in the page that is shown
+    expect(@"inPage", @[], ^{ [view loadURL:[page stringByAppendingString:@"#there"] number:7]; });
+    expect(@"finish", none, ^{ link(served(@"page?after")); });
+    // One replaced before it started, and one begun inside another's event
+    __block void (^held)(EHPolicy) = nil;
+    host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) {
+        if (held) decision(EHPolicyAllow); else held = [decision copy];
+    } copy];
+    [view loadURL:page number:8];
+    settle();
+    expect(@"finish", @[@"start 9", @"commit 0", @"finish 9"], ^{ [view loadURL:page number:9]; });
+    held(EHPolicyAllow);
+    [held release];
+    turn(0.1, nil);
+    CHECK([host->loads count] == 0, @"%@", host->loads);
+    __block NSInteger after = -1;
+    host->onFinish = [^(id<EHEngineView> from) {
+        if (after >= 0) return;
+        [from loadURL:page number:11];
+        after = [from eventLoadNumber];
+    } copy];
+    [view loadURL:page number:10];
+    CHECK(turn(10, ^BOOL { return [[host->loads lastObject] isEqual:@"finish 11"]; }), @"%@", host->loads);
+    CHECK(after == 10, @"%ld", (long)after);
+    CHECK([host->loads isEqual:(@[@"start 10", @"commit 0", @"finish 10", @"start 11", @"commit 0", @"finish 11"])], @"%@", host->loads);
+    [view close];
+    close(listening);
+}
+
 // On a port that was free a moment ago
 static NSString *nobodysURL(void) {
     struct sockaddr_in address = {.sin_len = sizeof address, .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
@@ -1699,6 +1792,7 @@ static void cookies_round_trip(void) {
 - (NSView *)view { return view; }
 - (void)close {}
 - (void)setDelegate:(id)delegate {}
+- (NSInteger)eventLoadNumber { return 0; }
 - (void)evaluate:(NSString *)source inFrame:(EHFrameRef *)frame world:(EHWorld)world
       completion:(void (^)(EHIPCPayload *result, NSError *error))done {
     script = [source copy];
@@ -2103,6 +2197,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(zoom_round_trip), CASE(find_hit_and_miss), CASE(history), CASE(clear_history), CASE(editing_select_all),
     CASE(capture_size), CASE(pdf_header), CASE(print_operation), CASE(view_lost_during_a_call),
     CASE(freeze_one_view), CASE(files_entering),
+    CASE(load_numbers),
     CASE(request_stages), CASE(request_cancelled), CASE(request_redirected), CASE(request_load_lost),
     CASE(close_inside_headers_received), CASE(scheme_request),
     CASE(download_events), CASE(download_decided_too_late), CASE(download_overwrites_only_if_told),

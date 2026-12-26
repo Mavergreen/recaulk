@@ -30,6 +30,7 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property BOOL found, printed, dragsWindow;
 @property (retain) NSBitmapImageRep *image;
 @property (retain) NSData *pdf;
+@property NSInteger eventLoadNumber;                 // for a test to set round an event
 @end
 
 @interface StandInEngine : NSObject <EHEngine>

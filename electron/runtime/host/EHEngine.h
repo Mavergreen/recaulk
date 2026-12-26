@@ -87,7 +87,11 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @property (readonly) NSView *view;
 @property (readonly) BOOL closed;
 @property (copy) NSArray *preloadScripts;           // takes effect at the next document
-- (void)loadURL:(NSString *)url;
+- (void)loadURL:(NSString *)url;                    // number 0
+- (void)loadURL:(NSString *)url number:(NSInteger)number;
+// Inside viewDidStartLoading:, didFinishLoadOfURL: and didFailLoadOfURL:error:, the number of the load it is about; 0 for one
+// that the page began, a reload or a step through the history, and outside those events.
+@property (readonly) NSInteger eventLoadNumber;
 // Not for a page of the app's: WebKit1 crashes if the view is closed while the engine asks about this load's request (seen on
 // 10.9, in DocumentLoader::tryLoadingSubstituteData). After loadURL: it does not.
 - (void)loadHTML:(NSString *)html baseURL:(NSURL *)base;
