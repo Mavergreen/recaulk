@@ -169,7 +169,11 @@ static void fault(int number) { (void)number; _exit(71); }
 
 int main(void) {
     static const int numbers[] = {SIGALRM, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT};
-    for (size_t i = 0; i < sizeof numbers / sizeof *numbers; i++) signal(numbers[i], fault);
+    static char stack[65536];       // of its own, for a fault that is the stack's end
+    stack_t other = {.ss_sp = stack, .ss_size = sizeof stack};
+    struct sigaction action = {.sa_handler = fault, .sa_flags = SA_ONSTACK};
+    if (sigaltstack(&other, NULL)) return 3;
+    for (size_t i = 0; i < sizeof numbers / sizeof *numbers; i++) if (sigaction(numbers[i], &action, NULL)) return 3;
     NSSetUncaughtExceptionHandler(raised);
     char *line = NULL;
     size_t room = 0;
