@@ -84,6 +84,7 @@ const ipcMain = Object.assign(new EventEmitter(), {
 
 function protocolOf() {
   const all = new Map();
+  const taken = new Map();
   return {
     all,
     handle: (name, f) => { if (all.has(name)) throw new Error('Failed to register protocol'); all.set(name, f); },
@@ -95,6 +96,11 @@ function protocolOf() {
       return true;
     },
     registerSchemesAsPrivileged() {},
+    interceptStringProtocol: (name, f) => { taken.set(name, f); return true; },
+    isProtocolRegistered: (name) => all.has(name),
+    isProtocolIntercepted: (name) => taken.has(name),
+    unregisterProtocol: (name) => all.delete(name),
+    uninterceptProtocol: (name) => taken.delete(name),
   };
 }
 
@@ -110,7 +116,7 @@ function fromPartition(name) {
   const place = persistent ? path.join(data, 'Partitions', encodeURIComponent(name.slice(8).toLowerCase().normalize('NFC'))) : null;
   const ses = Object.assign(new EventEmitter(), {
     storagePath: place, protocol: protocolOf(),
-    kept, preloads: [], asks: null, checks: null, verify: null,
+    kept, watch, preloads: [], asks: null, checks: null, verify: null,
     cookies: {
       flushStore: async () => save(),
       on: (event, f) => watch.on(event, f),
@@ -120,7 +126,7 @@ function fromPartition(name) {
         watch.emit('changed', {}, { name: k, value }, 'explicit', false);
       },
       remove: async (url, k) => { delete (kept.cookies[new URL(url).hostname] || {})[k]; watch.emit('changed', {}, { name: k, value: '' }, 'explicit', true); },
-      get: async ({ name: k }) => Object.values(kept.cookies).filter((all) => k in all).map((all) => ({ name: k, value: all[k] })),
+      get: async ({ name: k }) => Object.values(kept.cookies).flatMap((all) => Object.entries(all)).filter(([n]) => !k || n === k).map(([name, value]) => ({ name, value })),
     },
     flushStorageData: save,
     ...(parseInt(VERSION, 10) >= 35 ? { registerPreloadScript: ({ filePath }) => { ses.preloads.push(filePath); } }
@@ -135,6 +141,15 @@ function fromPartition(name) {
 const protocol = new Proxy({}, { get: (_t, name) => fromPartition('').protocol[name] });
 const session = { fromPartition, get defaultSession() { return fromPartition(''); } };
 
+// What a page or a server sets: a name and a value, or an end.
+function writeCookie({ kept, watch }, at, text) {
+  const [, k, v] = /^([^=]*)=([^;]*)/.exec(text);
+  const over = /max-age=0/i.test(text);
+  const all = kept.cookies[at] = kept.cookies[at] || {};
+  if (over) delete all[k]; else all[k] = v;
+  watch.emit('changed', {}, { name: k, value: v }, over ? 'expired' : 'explicit', over);
+}
+
 // {status, headers, body}, or an exception
 async function load(url, ses) {
   const own = ses.protocol && ses.protocol.all.get(new URL(url).protocol.slice(0, -1));
@@ -145,6 +160,7 @@ async function load(url, ses) {
     get(url, { rejectUnauthorized: !ses.verify, agent: false }, (response) => {
       const parts = [];
       response.on('data', (d) => parts.push(d));
+      for (const text of (ses.watch && response.headers['set-cookie']) || []) writeCookie(ses, new URL(url).hostname, text);
       response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(parts) }));
     }).on('error', reject);
   });
@@ -205,10 +221,7 @@ class Page extends EventEmitter {
       querySelector: () => page.picked,
       addEventListener: (name, f) => page.on(name, f),
       get cookie() { return Object.entries(page.ses.kept.cookies[host()] || {}).map(([k, v]) => `${k}=${v}`).join('; '); },
-      set cookie(text) {
-        const [, k, v] = /^([^=]*)=([^;]*)/.exec(text);
-        (page.ses.kept.cookies[host()] = page.ses.kept.cookies[host()] || {})[k] = v;
-      },
+      set cookie(text) { writeCookie(page.ses, host(), text); },
     };
     return document;
   }
@@ -313,6 +326,7 @@ class Page extends EventEmitter {
       localStorage: { getItem: (k) => (k in local() ? local()[k] : null), setItem: (k, v) => { local()[k] = v; } },
       navigator: {
         sendBeacon: (to) => { http.request(new URL(to, this.url), { method: 'POST' }).on('error', () => {}).end(); return true; },
+        userActivation: { hasBeenActive: false },
         plugins: this.prefs.plugins ? [1] : [],
         permissions: { query: async ({ name }) => ({ state: (page.ses.checks ? page.ses.checks() : FAULTS.has('grants')) ? 'granted' : 'prompt', name }) },
         geolocation: { getCurrentPosition: (yes, no) => this.permission('geolocation').then((how) => {
@@ -443,10 +457,12 @@ class Page extends EventEmitter {
     if (title) this.document.title = title[1];
     const body = /<body>([^<]*)<\/body>/.exec(text);
     if (body) this.document.body.textContent = body[1];
+    for (const [, code] of text.matchAll(/<script>(.*?)<\/script>/g)) vm.runInContext(code, this.window);
     if (this.prefs.javascript !== false) for (const [, src] of text.matchAll(/<script src=["'](.*?)["']>/g)) {
       const got = await load(new URL(src, this.url.startsWith('about:') ? this.parent.url : this.url).href, this.ses);
       vm.runInContext(got.body.toString(), this.window);
     }
+    for (const [, src] of text.matchAll(/<script async src="(.*?)">/g)) await load(new URL(src, this.url).href, this.ses);
     for (const [, how, what] of text.matchAll(/<iframe (src|srcdoc)="(.*?)">/g)) {
       const inner = how === 'src' ? '' : what.replace(/&lt;/g, '<').replace(/&gt;/g, '>');
       const url = how === 'src' ? new URL(what, this.url).href : 'about:srcdoc';
@@ -502,15 +518,22 @@ class Contents extends EventEmitter {
     guest.loadURL(e.src);
     this.emit('did-attach-webview', {}, guest);
   }
+  // false: the page stays.
   leave() {
-    if (this.page) for (const name of ['beforeunload', 'pagehide', 'visibilitychange', 'unload']) this.page.emit(name);
+    if (!this.page) return true;
+    let stays = false;
+    this.page.emit('beforeunload', { preventDefault: () => { stays = true; } });
+    if (stays) this.emit('will-prevent-unload', { preventDefault: () => { stays = false; } });
+    if (stays) return false;
+    for (const name of ['pagehide', 'visibilitychange', 'unload']) this.page.emit(name);
+    return true;
   }
   async loadURL(url, opener = null) {
     if (!URL.canParse(url)) throw Object.assign(new Error(`ERR_INVALID_URL (-300) loading '${url}'`), { code: 'ERR_INVALID_URL', errno: -300 });
     if (FAULTS.has('stray-exception') && this.given.partition === 'memory') setTimeout(() => { throw new Error('a stray one'); }, 0);
     if (FAULTS.has('stray-exception') && this.given.partition === 'memory' || FAULTS.has('stuck-page') && this.given.partition === 'memory') await new Promise(() => {});
+    if (!this.leave()) await new Promise(() => {});
     this.loading = true;
-    this.leave();
     const make = (policy) => { this.page = new Page({ url, prefs: this.prefs, ses: this.ses, contents: this, opener, policy }); };
     // A child's window must be there before its text is.
     if (opener) make('');
@@ -552,7 +575,7 @@ class Contents extends EventEmitter {
   isDestroyed() { return !!this.gone; }
   send(channel, ...values) { if (this.page.tell) this.page.tell(channel, ...values); }
   async insertCSS() { return 'key'; }
-  async executeJavaScript(code) { return cloned(await vm.runInContext(code, this.page.window)); }
+  async executeJavaScript(code, gesture) { if (gesture && this.page.window.navigator) this.page.window.navigator.userActivation.hasBeenActive = true; return cloned(await vm.runInContext(code, this.page.window)); }
   setWindowOpenHandler(f) { this.opensBy = f; }
   opens(page, url, features, _name, how = 'open') {
     const { overrideBrowserWindowOptions: own } = this.opensBy({ url, features, disposition: how === 'open' ? 'new-window' : 'background-tab' });
@@ -587,7 +610,7 @@ class BrowserWindow extends EventEmitter {
   loadURL(url) { return this.webContents.loadURL(url); }
   loadFile(file) { return this.webContents.loadURL(pathToFileURL(file).href); }
   destroy() { this.webContents.gone = true; }
-  close() { this.emit('close', {}); this.webContents.leave(); this.destroy(); this.emit('closed'); }
+  close() { this.emit('close', {}); if (this.webContents.leave()) { this.destroy(); this.emit('closed'); } }
   isDestroyed() { return this.webContents.isDestroyed(); }
 }
 

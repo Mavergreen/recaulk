@@ -160,11 +160,11 @@ def open_text(name):
         return f.read()
 
 
-def outdated(recorded, now, since, texts):
+def outdated(recorded, now, since, texts, code):
     """The fixtures that are not what was recorded, but for those of fixtures-since.json: changed exactly as it says, in code that
-    would have left `never_said` in a record, which none has."""
+    would have left `never_said` in a record, which none has. `code` is each declared file's own text, which must have it."""
     fine = {path for path, one in since.items() if (recorded.get(path), now.get(path)) == (one['recorded'], one['now'])
-            and one['recorded'] != one['now'] and one['never_said'] and not any(one['never_said'] in text for text in texts)}
+            and one['recorded'] != one['now'] and one['never_said'] and one['never_said'] in code.get(path, '') and not any(one['never_said'] in text for text in texts)}
     return sorted(set(take_records.changed(recorded, now)) ^ fine | set(since) - fine)
 
 
@@ -210,7 +210,9 @@ def unrecorded(required, questions, expected, record):
             found += ['question %s: %s' % (q['name'], x) for x in cut_short(q, record)]
         elif not off or record['electron'] in q.get('fuse_off', []):
             said = rejudged('recorded', lambda: one['verdict'] == 'recorded' and r.settled(one, None, question=True))
-            found += ['question %s: %s' % (q['name'], said[0])] if said else []
+            if one and ('never_ended' in one) != (record['electron'] in q.get('never_ended', {})):
+                said.append('it %s, and questions.json says otherwise' % ('never ended' if 'never_ended' in one else 'ended'))
+            found += ['question %s: %s' % (q['name'], '; '.join(said))] if said else []
     return found
 
 
@@ -236,6 +238,8 @@ class Recorded(unittest.TestCase):
             others = [v for v in take_records.pins() if v not in q['cut_short']]
             self.assertTrue(others, 'no whole record says which answers %s has' % q['name'])
             for other in others:
+                # What it had to hold to be believed is in the last line, which a record that was cut short lacks.
+                self.assertFalse(self.record('%s.json' % other)['questions'][q['name']]['controls'], '%s has controls' % q['name'])
                 self.assertEqual(*[sorted(self.record('%s.json' % v)['questions'][q['name']]['notes']) for v in (version, other)])
             for change in ({'verdict': 'recorded'}, {'why': 'exit status 1'}, {'notes': {}}, {'notes': {'a case': 'failed: nothing after 6000 ms'}}):
                 bad = self.record('%s.json' % version)
@@ -247,6 +251,15 @@ class Recorded(unittest.TestCase):
         self.assertEqual(sum(len(unrecorded(self.required, undeclared, self.expected, self.record('%s.json' % v))) for v in take_records.pins()),
                          len(declared))
 
+    def test_a_question_that_never_ended_is_declared(self):
+        record, declared = self.record(), copy.deepcopy(self.questions)
+        one = next(q for q in declared['questions'] if q['name'] == 'loads')
+        one.setdefault('never_ended', {})['44.12.2'] = 'why'
+        self.assertEqual(len(unrecorded(self.required, declared, self.expected, record)), 1)
+        record['questions']['loads']['never_ended'] = 'still running after 40 s'
+        self.assertEqual(self.lacks(record), 1)
+        self.assertEqual(unrecorded(self.required, declared, self.expected, record), [])
+
     def test_they_are_what_these_fixtures_answered(self):
         with open(os.path.join(take_records.EXPECTED, 'source.json'), encoding='utf-8') as f:
             source = json.load(f)
@@ -254,7 +267,11 @@ class Recorded(unittest.TestCase):
         now = {path: one for path, one in take_records.digests(r.FIXTURES).items()
                if path.split(os.sep)[0] not in waiting(self.questions)[1]}
         since = r.load('fixtures-since.json')['files']
-        self.assertEqual(outdated(source['fixtures'], now, since, self.texts()), [],
+        code = {}
+        for path in since:
+            with open(os.path.join(r.FIXTURES, path), encoding='utf-8') as f:
+                code[path] = f.read()
+        self.assertEqual(outdated(source['fixtures'], now, since, self.texts(), code), [],
                          'these fixtures changed after they were recorded: electron-genuine.yml has to run again')
         records = take_records.digests(take_records.EXPECTED)
         del records['source.json'], records['README.md']
@@ -269,11 +286,13 @@ class Recorded(unittest.TestCase):
     def test_only_a_declared_change_since_the_run_is_let_through(self):
         before, now = {'a': '1', 'b': '1'}, {'a': '2', 'b': '1'}
         fine = {'a': {'recorded': '1', 'now': '2', 'never_said': 'stray: ', 'why': 'x'}}
-        self.assertEqual(outdated(before, now, fine, ['some text']), [])
+        code = {'a': "say('stray: ')"}
+        self.assertEqual(outdated(before, now, fine, ['some text'], code), [])
+        self.assertEqual(outdated(before, now, fine, ['some text'], {'a': 'zebra'}), ['a'])
         for changed, since, texts in ((now, {}, ['']), (now, fine, ['some stray: text']), (dict(now, a='3'), fine, ['']),
                                       (before, fine, ['']), (dict(now, b='2'), fine, ['']), ({'b': '1'}, fine, ['']),
                                       (now, {'a': dict(fine['a'], recorded='0')}, ['']), (now, {'a': dict(fine['a'], never_said='')}, [''])):
-            self.assertEqual(len(outdated(before, changed, since, texts)), 1, (changed, since, texts))
+            self.assertEqual(len(outdated(before, changed, since, texts, code)), 1, (changed, since, texts))
 
     def test_a_changed_fixture_is_noticed(self):
         with tempfile.TemporaryDirectory() as own:

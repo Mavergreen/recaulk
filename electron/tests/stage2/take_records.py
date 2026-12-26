@@ -8,7 +8,7 @@
 
 RUN is the run's id, COMMIT the whole commit it ran on, DIRECTORY its unpacked artifact. The fixtures here must be that
 commit's, and every record that genuine.pins and questions.json ask for must be there and complete, with no path of the
-runner's home in it. Afterwards take each "awaits_a_run" and "cut_short" out of
+runner's home in it. Afterwards take each "awaits_a_run", "cut_short" and "never_ended" out of
 questions.json and each file out of fixtures-since.json, and read expected/README.md again.
 """
 import hashlib
@@ -78,6 +78,8 @@ def main(run, commit, directory):
         if name_of(record) != name or record['partial'] or not record['whole']:
             sys.exit('take_records: %s is not a complete record of its name' % name)
         for question, one in record['questions'].items():
+            if 'never_ended' in one:
+                print('%s: question %s never ended by itself: declare it in questions.json, as never_ended' % (name, question))
             if r.went_wrong(one):
                 print('%s: question %s has no answer for: %s' % (name, question, ', '.join(r.went_wrong(one))))
     os.makedirs(EXPECTED, exist_ok=True)

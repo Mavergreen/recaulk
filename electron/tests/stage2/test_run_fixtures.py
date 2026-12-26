@@ -229,12 +229,14 @@ class Stage(WithProgram):
             return f.read()
 
     def test_apps(self):
-        for app in ('a1', 'a2', 'a3', 'questions', 'more'):
+        for app in ('a1', 'a2', 'a3', 'questions', 'more', 'later'):
             r.stage(app, os.path.join(self.own, app))
             self.assertEqual(json.loads(self.read(app, 'package.json'))['main'], 'main.js')
             for name in ('main.js', 'run.js', 'pages/page.html'):
                 self.assertTrue(os.path.exists(os.path.join(self.own, app, name)), name)
             self.assertFalse(os.path.exists(os.path.join(self.own, app, 'leaky.js')))
+        self.assertEqual(self.read('later', 'run.js'), self.read('more', 'run.js'))
+        self.assertNotEqual(self.read('later', 'main.js'), self.read('more', 'main.js'))
 
     def test_unprotected(self):
         r.stage('a1', os.path.join(self.own, 'app'), unprotected=True)

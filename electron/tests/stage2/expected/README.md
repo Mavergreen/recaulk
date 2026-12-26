@@ -14,7 +14,7 @@ Each such record names its fuse in `fuse_off` and has the copy's states in `fuse
 
 `fixtures-since.json` names the fixtures that changed after that run, and why the answers still hold.
 
-`stores` is INCOMPLETE at 44.12.2, and stays so here, because that is what the run said: Electron was still running after 40 s. Every answer had come by then, the same ones as 28.3.3 has. `cut_short` in `questions.json` declares it, and `test_slugs.py` holds the record to that.
+`stores` is INCOMPLETE at 44.12.2, and stays so here, because that is what the run said: Electron was still running after 40 s. Every case had its answer by then: the same 16 as at 28.3.3, of which the four about `changed` events differ. `cut_short` in `questions.json` declares it, and `test_slugs.py` holds the record to that. A later run says `never_ended` instead, once an app has given its whole answer; that has to be declared in the same way.
 
 ## Not Electron's behaviour
 
@@ -36,6 +36,9 @@ Some answers come from how they were asked. Don't build anything on these:
 | `senders`: "the window destroyed" | Asked in the turn that destroyed it, when even `isDestroyed()` was false. It says nothing of later turns. |
 | `guests`: "no hook, though a plain guest after it had one" | `will-attach-webview` didn't come. Why, and what the guest then is, wasn't asked. |
 | `stores`: "there before any cookie: true" | The other cases had already used those partitions. |
+| `stores`: a cookie of `persist:Name` is there for `persist:name` | The second session was first asked after the first had written its file. Whether one that is open sees a later write wasn't asked. |
+| `downloads`: "no file" | None at the path that was set. Whether a partial one is left elsewhere wasn't looked for. |
+| `loads`: "a page whose script moves on" resolves | That page waited for nothing, so it was done first. `moves-on` asks about others. |
 | `nodes`: `NODE_OPTIONS` with `--no-warnings` kept | The app isn't packaged. A packaged one keeps fewer options (read in the source, not run). |
 | `defaults-seen`: `javascript: other` failed | A page without JavaScript can't answer. That it can't is the answer. |
 | Ports, process ids, tokens, handles, clock ticks | That run's. |

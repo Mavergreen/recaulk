@@ -67,8 +67,13 @@ def slugs(required):
 
 
 def stage(app, to, unprotected=False):
-    """One runnable app in the new directory `to`: the shared files, then the app's own over them."""
+    """One runnable app in the new directory `to`: the shared files, those of the app that its package.json says it is "over", and
+    its own over them."""
     shutil.copytree(os.path.join(FIXTURES, 'common'), to)
+    with open(os.path.join(FIXTURES, app, 'package.json'), encoding='utf-8') as f:
+        over = json.load(f).get('over')
+    if over:
+        shutil.copytree(os.path.join(FIXTURES, over), to, dirs_exist_ok=True)
     shutil.copytree(os.path.join(FIXTURES, app), to, dirs_exist_ok=True)
     if unprotected:
         own = os.path.join(FIXTURES, 'unprotected')
