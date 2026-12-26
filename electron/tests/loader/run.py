@@ -29,8 +29,6 @@ import test_defaults as t  # noqa: E402
 import test_provisional as tp  # noqa: E402
 
 PROGRAMS = os.environ["PROGRAMS"]
-with open(os.path.join(PROGRAMS, "observation-schema.json")) as f:
-    SCHEMA = p.s.check_schema(json.load(f))      # what the programs were built with (proposed.py)
 ID = "dev.mavergreen.test.loader"
 FLOOR = json.load(open(os.path.join(p.HERE, "requirements.json")))["webkit"]["floor"]
 REAL_WEBKIT = "/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist"
@@ -49,7 +47,7 @@ class Base(unittest.TestCase):
         if not os.path.exists(self.file + old):
             return []
         with open(self.file + old, "rb") as f:
-            return [p.read_line(x, schema=SCHEMA) for x in f.read().splitlines(True)]
+            return [p.read_line(x) for x in f.read().splitlines(True)]
 
     def events(self, old=""):
         return [x["event"] for x in self.lines(old)]
@@ -58,10 +56,7 @@ class Base(unittest.TestCase):
 class Observations(Base):
     def setUp(self):
         Base.setUp(self)
-        self.open("observe_provisional")
-
-    def open(self, program):
-        self.p = subprocess.Popen([os.path.join(PROGRAMS, program)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.p = subprocess.Popen([os.path.join(PROGRAMS, "observe_cli")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   env={"HOME": self.home})
         self.addCleanup(self.end)
 
@@ -117,7 +112,7 @@ class Observations(Base):
         cases = cases[:len(tp.GOOD)] + r.sample(cases[len(tp.GOOD):], 6000)
         for x in cases:
             try:
-                p._shape(SCHEMA, x, p.CONTENT)
+                p._shape(p.OBSERVATION, x, p.CONTENT)
                 want = 1
             except p.s.Refused:
                 want = 0
@@ -154,6 +149,8 @@ class Observations(Base):
                  {"kind": "configuration-refused", "creation": "browser-window", "reason": "session", "attribute": None, "preferences": []}),
                 ({"kind": "record-refused", "record": "switches"}, None), ({"kind": "requirement-refused", "requirement": "webkit"}, None),
                 ({"kind": "entry-used", "entry": entry, "status": "unverified"}, None),
+                ({"kind": "entry-used", "entry": "api:crashReporter.addExtraParameter@main"},
+                 {"kind": "entry-used", "entry": "api:crashReporter.addExtraParameter@main", "status": None}),
                 ({"kind": "failure", "entry": entry, "failure": "error"}, None), ({"kind": "launch-switches", "count": 4, "refused": True}, None),
                 ({"kind": "launch-switches", "count": 1, "refused": False}, None), ({"kind": "outside-preload"}, None),
                 ({"kind": "sync-unanswered", "count": 3, "origin": "remote"}, None),
@@ -205,18 +202,6 @@ class Observations(Base):
             self.assertEqual(self.events()[-1], {"kind": "configuration-refused", "creation": "webview", "reason": "attribute",
                                                  "attribute": want, "preferences": []})
 
-    @unittest.skipIf("launch-switches" in p.OBSERVATION["types"]["event"]["of"], "the schema has it now")
-    def test_what_is_only_proposed_is_neither_written_nor_lost(self):
-        self.end()
-        self.open("observe_agreed")
-        for refused in (False, True):
-            self.assertEqual(self.event("launch-switches", count=2, refused=refused), 0)
-        self.assertFalse(os.path.exists(os.path.join(self.home, "Library")))
-        for _ in range(3):
-            self.assertEqual(self.event("entry-used", entry="api:crashReporter.addExtraParameter@main", status="unavailable"), 0)
-        with open(self.file, "rb") as f:
-            self.assertEqual([p.read_line(x)["event"]["kind"] for x in f], ["entry-used"])
-
     def test_a_call_that_only_warned_is_noted_once(self):
         # spec: the maintainer, 2026-12-25 -- a call that returns nothing and can't work goes on, with a warning and one line
         one, other = ("api:crashReporter.addExtraParameter@" + x for x in ("preload", "main"))
@@ -239,7 +224,7 @@ class Observations(Base):
         self.ok()
         d = os.open(self.logs, os.O_RDONLY)
         fcntl.flock(d, fcntl.LOCK_EX)       # so that some lines are lost, however fast the machine is
-        ps = [subprocess.Popen([os.path.join(PROGRAMS, "observe_provisional"), ID, str(n)], stdout=subprocess.PIPE, env={"HOME": self.home})
+        ps = [subprocess.Popen([os.path.join(PROGRAMS, "observe_cli"), ID, str(n)], stdout=subprocess.PIPE, env={"HOME": self.home})
               for _ in range(8)]
         time.sleep(3)
         os.close(d)
@@ -486,7 +471,8 @@ class Loader(Base):
             gpu-sandbox-failures-fatal host-resolver-rules host-rules ip-address-space-overrides isolate-origins isolation-by-default
             no-pings no-proxy-server proxy-auto-detect proxy-bypass-list proxy-pac-url proxy-server site-per-process ssl-version-min
             testing-fixed-http-port testing-fixed-https-port user-data-dir webrtc-ip-handling-policy""".split()
-        for given, name in [("--%s=x" % n, n) for n in names] + [("-proxy-server=x", "proxy-server"), ("--site-per-process", "site-per-process"),
+        for given, name in [("--%s=x" % n, n) for n in names] + [("-proxy-server=x", "proxy-server"), (" \t--proxy-server=x", "proxy-server"),
+                                                                 ("--enable-sandbox \n\v\f\r", "enable-sandbox"), ("--site-per-process", "site-per-process"),
                                                                  ("--js-flags=--a -jitless --b", "js-flags=--jitless")] + [
                 ("--js-flags=" + given, "js-flags=--" + name) for given, name in (
                     ("--jitless", "jitless"), ("--lite_mode", "lite-mode"), ("--wasm-jitless", "wasm-jitless"),
@@ -502,7 +488,8 @@ class Loader(Base):
         self.refuses("the command line: --proxy-server has", "-psn_0_1", "--x", "--proxy-server=x", "--js-flags=--jitless --lite-mode",
                      "--no-pings", "--user-data-dir=y", "--", "--host-rules=x")
         self.assertEqual(self.events()[n:], [{"kind": "launch-switches", "count": 4, "refused": True}])
-        for given, others in ((["--", "--proxy-server=x", "--x"], 0), (["proxy-server=x"], 0), (["-"], 0), ([""], 0), (["-psn_0_1"], 0),
+        for given, others in ((["--", "--proxy-server=x", "--x"], 0), (["proxy-server=x"], 0), (["-"], 0), ([""], 0), (["-psn_0_1"], 0), ([" -- ", "--proxy-server=x"], 0),
+                              (["-NSDocumentRevisionsDebugMode", "YES", "-AppleLanguages", "(en)"], 0), ([" ", " -x ", "-NS=--y", "--NSx"], 2),
                               (["--proxy-server-x"], 1), (["--proxy"], 1), (["--js-flags=--a"], 1), (["--js-flags=--jitless-x"], 1),
                               (["--js-flags=--expose-wasm --opt --no --nojitless"], 1), (["--js-flags"], 1), (["---proxy-server=x"], 1),
                               (["--no-sandbox", "file", "-x", "--secret=y"], 3),
@@ -515,8 +502,12 @@ class Loader(Base):
         with open(self.file) as f:
             self.assertNotIn("secret", f.read())
         self.write_webkit("9537.1")
+        n = len(self.events())
         self.refuses("WebKit: ", "--x")
-        self.assertEqual([e["kind"] for e in self.events()[-2:]], ["launch-switches", "requirement-refused"])
+        self.write_webkit(FLOOR)
+        os.remove(os.path.join(self.home, "core.dylib"))
+        self.refuses("Recaulk's Electron runtime: ", "--x")
+        self.assertEqual([e["kind"] for e in self.events()[n:]], ["requirement-refused"])     # false says that the app went on
 
     def test_the_bundle_identifier(self):
         cases = [("CFBundleIdentifier: the app has none", {}), ("CFBundleIdentifier: the app has none", {"CFBundleIdentifier": ""})]

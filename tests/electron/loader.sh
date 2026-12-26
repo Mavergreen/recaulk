@@ -17,12 +17,8 @@ trap 'exit 1' HUP INT TERM
 bad() { echo "FAIL: $*"; exit 1; }
 
 python3 -B "$C/embed-content.py" electron/content/I1-C0 "$D/embedded.c"
-mkdir "$D/provisional" "$D/shipped" "$D/programs"
-python3 -B "$C/embed-content.py" electron/runtime-support/provisional "$D/agreed.c" EHProvisionalEmbedded observation-schema.json requirements.json
-python3 -B "$T/proposed.py" electron/runtime-support/provisional/observation-schema.json "$D/provisional/observation-schema.json"
-cp electron/runtime-support/provisional/requirements.json "$D/provisional/"
-cp "$D/provisional/observation-schema.json" "$D/programs/"
-python3 -B "$C/embed-content.py" "$D/provisional" "$D/provisional.c" EHProvisionalEmbedded observation-schema.json requirements.json
+mkdir "$D/shipped" "$D/programs"
+python3 -B "$C/embed-content.py" electron/runtime-support/provisional "$D/provisional.c" EHProvisionalEmbedded observation-schema.json requirements.json
 
 CL="$(sh build/fetch-clang22.sh)"
 . build/msc.sh
@@ -30,13 +26,13 @@ SDK="$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")"
 mavericks() { "$CL/bin/clang" --no-default-config --target=x86_64-apple-macos10.9 -isysroot "$SDK" -std=c11 -O1 -g -fvisibility=hidden \
   -Wall -Wextra -Wshadow -Wconversion -Werror "-I$C" "-I$L" "-I$W" "$@"; }
 link() { mavericks -fuse-ld=lld "--ld-path=$CL/bin/ld64.lld" "$@"; }
-runtime() { # OUT SCHEMA.c, then what differs between the shipped build and the test's
-  out=$1 schema=$2; shift 2
+runtime() { # OUT, then what differs between the shipped build and the test's
+  out=$1; shift
   link -dynamiclib -install_name /usr/local/mavergreen/recaulk/libexec/electron/runtime.dylib '-DEH_BUILD="20261225.1"' \
-    "$C"/*.c "$D/embedded.c" "$schema" "$L/EHSchema.c" "$L/EHObserve.c" "$L/EHRefusal.c" "$L/loader.c" "$W/webkit_order.c" \
+    "$C"/*.c "$D/embedded.c" "$D/provisional.c" "$L/EHSchema.c" "$L/EHObserve.c" "$L/EHRefusal.c" "$L/loader.c" "$W/webkit_order.c" \
     -framework CoreFoundation "$@" -o "$out"
 }
-runtime "$D/shipped/runtime.dylib" "$D/agreed.c" "$L/EHDialog.c"
+runtime "$D/shipped/runtime.dylib" "$L/EHDialog.c"
 
 "$CL/bin/llvm-otool" -l "$D/shipped/runtime.dylib" > "$D/load"
 loads="$(awk '$1 == "cmd" { dylib = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") } dylib && $1 == "name" { print $2 }' "$D/load" | sort | xargs)"
@@ -62,16 +58,14 @@ if [ "$(uname -s)" = Darwin ]; then sanitize=; else sanitize='-fsanitize=address
 # platform: the host's own compiler, for what runs here: neither the caller's SDK, which may be 10.9's
 observe() { env -u SDKROOT cc -std=c11 -g -O1 $sanitize "-I$C" "-I$L" "$@"; }
 observe -Dwrite=eh_test_write -c "$L/EHObserve.c" -o "$D/EHObserve.o"
-for schema in agreed provisional; do
-  observe "$C"/*.c "$D/embedded.c" "$D/$schema.c" "$L/EHSchema.c" "$D/EHObserve.o" "$T/observe_cli.c" -pthread -o "$D/programs/observe_$schema"
-done
+observe "$C"/*.c "$D/embedded.c" "$D/provisional.c" "$L/EHSchema.c" "$D/EHObserve.o" "$T/observe_cli.c" -pthread -o "$D/programs/observe_cli"
 PROGRAMS="$D/programs" python3 -B "$T/run.py" Observations
 
 if [ "$(uname -s)" != Darwin ] || [ "$(uname -r | cut -d. -f1)" != 13 ]; then
   echo 'loader OK, but NOTRUN on this host: the loader itself, which runs on 10.9 only'
   exit 0
 fi
-runtime "$D/programs/runtime.dylib" "$D/provisional.c" -DEH_LOADER_TEST "-I$T" "$T/dialog.c"
+runtime "$D/programs/runtime.dylib" -DEH_LOADER_TEST "-I$T" "$T/dialog.c"
 # spec: electron/runtime/loader/EHRefusal.h -- no dialog on a developer's screen: nothing that runs here has the one that shows it
 if "$CL/bin/llvm-nm" -u "$D/programs/runtime.dylib" | grep -q CFUserNotification; then bad "the test build can show a dialog"; fi
 "$CL/bin/llvm-nm" -u "$D/shipped/runtime.dylib" | grep -q _CFUserNotificationDisplayAlert || bad "the check for a dialog sees none in the shipped build"

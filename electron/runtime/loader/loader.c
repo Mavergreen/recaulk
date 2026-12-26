@@ -57,6 +57,7 @@ static int isFlag(const char *text, size_t n, const char *name) {
 
 // platform: V8 takes one dash or two, and "no" with or without a dash after it (read, src/flags/flags.cc at 12.0.267.17).
 //           All are in src/flags/flag-definitions.h at 8.3.110.13, 12.0.267.17 or e51a6bf0, those of Electron 9, 28 and 44
+//           A flag counts whatever its value, and even if a later one undoes it: --jitless=false refuses too
 static const char *restrictingFlag(const char *flags) {
     static const char *const restrict_[] = {"disallow-code-generation-from-strings", "jitless", "lite-mode", "regexp-interpret-all",
         "untrusted-code-mitigations", "wasm-jitless", "wasm-write-protect-code-memory", "write-protect-code-memory"};
@@ -105,20 +106,27 @@ static const char *const Refused[] = {
     // Nothing in Electron reads incognito and guest, which are Chrome's
     "user-data-dir"};
 
-// platform: Chromium takes "-" and "--", and no switch after a bare "--" (read, base/command_line.cc at 83.0.4103.122).
-//           The Finder gives -psn_
+// spec: observation-schema.json, rule switches -- what isn't counted. Nor are -NS and -Apple, which are Cocoa's own settings
+// platform: Chromium trims each argument, takes "-" and "--", and no switch after a bare "--" (read, base/command_line.cc at
+//           83.0.4103.122, 120.0.6099.291 and 152.0.7977.169). The Finder gives -psn_
 int EHSwitchesThatMatter(int argc, char **argv, char name[64], int *others) {
     int matter = 0;
     *others = 0;
-    for (int i = 1; i < argc && strcmp(argv[i], "--"); i++) {
-        const char *word = argv[i] + (argv[i][0] == '-') + (argv[i][0] == '-' && argv[i][1] == '-');
-        size_t n = strcspn(word, "=");
-        if (word == argv[i] || !*word || !strncmp(argv[i], "-psn_", 5)) continue;
+    for (int i = 1; i < argc; i++) {
+        static const char blank[] = " \t\n\v\f\r";
+        const char *arg = argv[i] + strspn(argv[i], blank), *word = arg + (arg[0] == '-') + (arg[0] == '-' && arg[1] == '-');
+        size_t length = strlen(word), n;
+        while (length && strchr(blank, word[length - 1])) length--;
+        if (!length && word - arg == 2) break;
+        if (!length || word == arg) continue;
+        n = strcspn(word, "=");
+        if (n > length) n = length;
         const char *is = NULL;
         for (size_t k = 0; k < sizeof Refused / sizeof *Refused; k++)
             if (strlen(Refused[k]) == n && !strncmp(word, Refused[k], n)) is = Refused[k];
         const char *flag = n == strlen("js-flags") && !strncmp(word, "js-flags=", n + 1) ? restrictingFlag(word + n + 1) : NULL;
-        if (!is && !flag) ++*others;
+        int system = !strncmp(arg, "-psn_", 5) || !strncmp(arg, "-NS", 3) || !strncmp(arg, "-Apple", 6);
+        if (!is && !flag) *others += !system;
         else if (!matter++) snprintf(name, 64, "%s%s", flag ? "js-flags=--" : "", flag ? flag : is);
     }
     return matter;
@@ -200,9 +208,8 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     const char *webkit = EHWebKitVersionOf(WEBKIT_PLIST, text);
     EHRun run = {.bundleId = EHAppStateBundleId(app), .receipt = EHReceiptDigest(receipt), .build = EH_BUILD, .webkit = webkit, .mip = -1};
     int matter = EHSwitchesThatMatter(argc, argv, given, &others);
-    // before the floor is checked, so that a start that ends there has the line too
-    if (matter || others) EHObserveEvent(&run, &(EHEvent){.kind = "launch-switches", .count = matter ? matter : others, .refused = matter > 0});
     if (matter) {
+        EHObserveEvent(&run, &(EHEvent){.kind = "launch-switches", .count = matter, .refused = 1});
         snprintf(why, sizeof why, "--%s has no effect here, so the app doesn't start without what it asks for", given);
         return EHRefuse("the command line", why, 1);
     }
@@ -214,5 +221,8 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     }
 
     CoreMain core = openCore(why, sizeof why);
-    return core ? core(argc, argv, envp, app) : EHRefuse("Recaulk's Electron runtime", why, 1);
+    if (!core) return EHRefuse("Recaulk's Electron runtime", why, 1);
+    // only now, because the line says that the app went on
+    if (others) EHObserveEvent(&run, &(EHEvent){.kind = "launch-switches", .count = others});
+    return core(argc, argv, envp, app);
 }
