@@ -216,7 +216,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)dealloc {
     [_page setDelegate:nil];   // closing it can still report a load that ends, and no event may retain this object now
     [self teardown];
-    [_page release]; [_window release]; [_responsesHeld release]; [_partition release]; [_accepted release];
+    [_page release]; [_window release]; [_responsesHeld release]; [_partition release]; [_accepted release]; [_ownPreload release];
 
     [super dealloc];
 }

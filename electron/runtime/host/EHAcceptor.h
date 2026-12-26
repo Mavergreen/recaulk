@@ -20,6 +20,9 @@
 // Each before the call takes effect.
 - (BOOL)acceptUse:(NSString *)name item:(id)item error:(NSError **)error;   // remote_package, scheme_privileges or enable_sandbox
 - (BOOL)acceptSessionPreload:(NSString *)path type:(NSString *)type error:(NSError **)error;
+// An accepted creation's own preload is no longer the file that was accepted, so the window keeps the text that it has. PATH is
+// absolute, and may be missing by now.
+- (void)preloadHasChanged:(NSString *)path;
 - (BOOL)acceptPartition:(NSString *)partition error:(NSError **)error;
 - (BOOL)acceptSessionPathWithError:(NSError **)error;
 // NO: the host ends the app, after finishObservations.

@@ -48,6 +48,7 @@ static void take(NSDictionary *given, NSMutableDictionary *preferences) {
 
 - (BOOL)acceptUse:(NSString *)name item:(id)item error:(NSError **)error { return YES; }
 - (BOOL)acceptSessionPreload:(NSString *)path type:(NSString *)type error:(NSError **)error { return YES; }
+- (void)preloadHasChanged:(NSString *)path { }
 - (BOOL)acceptPartition:(NSString *)partition error:(NSError **)error { return YES; }
 - (BOOL)acceptSessionPathWithError:(NSError **)error { return YES; }
 - (BOOL)acceptSwitch:(NSString *)name value:(NSString *)value error:(NSError **)error { return YES; }

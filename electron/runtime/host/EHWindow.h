@@ -14,6 +14,8 @@
 
 @property (retain) id<EHAccepted> accepted;     // what it was made from, for what its page opens
 
+@property (copy) NSString *ownPreload;          // the text of its own preload script, as it was last read; nil before that
+
 // preferences: EHAccepted's, for the page. nil if the engine can't keep their partition's session apart from the others, or can't
 // make the page
 - (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options preferences:(NSDictionary *)preferences

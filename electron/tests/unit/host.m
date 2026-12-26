@@ -157,6 +157,7 @@ static StandInView *view(void) { return [gEngine lastView]; }
 - (BOOL)acceptSessionPathWithError:(NSError **)error { ASKED(@"path"); }
 - (BOOL)acceptSwitch:(NSString *)name value:(NSString *)value error:(NSError **)error { ASKED(@"switch %@ %@", name, value); }
 - (BOOL)acceptArgument:(NSString *)argument error:(NSError **)error { ASKED(@"argument %@", argument); }
+- (void)preloadHasChanged:(NSString *)path { [gCalls addObject:[@"changed " stringByAppendingString:path]]; }
 - (void)finishObservations { [gCalls addObject:@"finish"]; }
 @end
 

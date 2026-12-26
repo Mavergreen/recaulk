@@ -244,6 +244,30 @@ class Host(unittest.TestCase):
         self.assertEqual(kinds, ["configuration-created", "outside-preload", "configuration-created", "configuration-created", "failure"], self.said)
         self.assertEqual(lines[-1], error("cap:service-worker-preload"))
 
+    def test_an_open_window_keeps_its_own_preload(self):
+        """An open window's scripts are read again whenever its session gets one."""
+        lines = self.run_app("""
+          const window = tried('window', () => new BrowserWindow(page()));
+          const again = async (name) => {
+            tried(name, () => session.defaultSession.registerPreloadScript({ type: 'frame', filePath: inApp('session.js') }));
+            window.loadURL('test:preloads').catch(() => {});
+            await wait(200);
+          };
+          fs.writeFileSync(inApp('session.js'), '// MARK-session');
+          fs.writeFileSync(inApp('preload.js'), '// MARK-changed');
+          await again('changed');
+          fs.unlinkSync(inApp('preload.js'));
+          await again('missing');
+          fs.writeFileSync(path.join(process.env.HOME, 'outside.js'), '// MARK-outside');
+          fs.symlinkSync(path.join(process.env.HOME, 'outside.js'), inApp('preload.js'));
+          await again('outside');
+          await again('outside again');
+        """, session_preloads=True)
+        self.assertEqual(set(self.reports.values()), {"ok"}, self.said)
+        own = [c.split(" ", 2)[2] for c in self.calls if c.startswith("preload ") and "session" not in c]
+        self.assertEqual(own, ["MARK-changed"] * 4, self.said)
+        self.assertEqual([x["kind"] for x in lines], ["configuration-created", "outside-preload"], self.said)
+
     def test_a_session_preload_that_the_receipt_lacks(self):
         lines = self.run_app("""
           tried('session', () => session.defaultSession.setPreloads([inApp('preload.js')]));

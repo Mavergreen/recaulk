@@ -419,12 +419,18 @@ static BOOL isInside(const char *resources, const char *path) {
     BOOL accepted = (!type || json) && EHAcceptAppUse(_state, SessionPreloads, json, why, sizeof why);
     EHJSONFree(json);
     if (!accepted) return [self refuseRecord:SessionPreloads description:@"A preload script for a session wasn't found when the app was converted" why:why error:error];
-    if (![_outside containsObject:path] && !isInside(_start->resources, file)) {
-        [_outside addObject:[[path copy] autorelease]];
-        [self write:(EHEvent){.kind = "outside-preload"}];
-    }
+    [self noteIfOutside:path];
     return YES;
 }
+
+// One line for each path. One that is only missing has none
+- (void)noteIfOutside:(NSString *)path {
+    if ([_outside containsObject:path] || isInside(_start->resources, textOf(path))) return;
+    [_outside addObject:[[path copy] autorelease]];
+    [self write:(EHEvent){.kind = "outside-preload"}];
+}
+
+- (void)preloadHasChanged:(NSString *)path { if (isHere(NULL) && textOf(path)) [self noteIfOutside:path]; }
 
 - (BOOL)acceptPartition:(NSString *)partition error:(NSError **)error {
     if (!isHere(error)) return NO;

@@ -2545,8 +2545,16 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
         else NSLog(@"[host] window %ld: a session's preload script isn't run: %@", (long)[window windowId], [error localizedDescription]);
     }
     NSString *own = [[window accepted] preferences][@"preload"];
-    if ([own isKindOfClass:[NSString class]] && [own length])
-        [source appendString:[self preloadSourceAt:[own hasPrefix:@"/"] ? own : [_resourcePath stringByAppendingPathComponent:own]]];
+    if ([own isKindOfClass:[NSString class]] && [own length]) {
+        NSString *path = [own hasPrefix:@"/"] ? own : [_resourcePath stringByAppendingPathComponent:own];
+        // The first time it has just been accepted. By the next, the path may lead to another file, or to none
+        if (![window ownPreload] || [[self payloadPathOf:path] isEqual:own]) [window setOwnPreload:[self preloadSourceAt:path]];
+        else {
+            NSLog(@"[host] window %ld: its preload script isn't the accepted file any more, so it isn't read again", (long)[window windowId]);
+            [_acceptor preloadHasChanged:path];
+        }
+        [source appendString:[window ownPreload]];
+    }
     EHPreloadScript *preload = [[[EHPreloadScript alloc] init] autorelease];
     [preload setSource:source];
     [preload setWorld:EHWorldPreload];
