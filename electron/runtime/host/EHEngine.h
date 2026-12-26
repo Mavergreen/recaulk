@@ -86,7 +86,6 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // menus send down the responder chain.
 @property (readonly) NSView *view;
 @property (readonly) BOOL closed;
-@property (readonly) NSString *documentId;   // of the main document shown: new before didCommitURL: is told; nil: the engine can't tell (WebKit1), or no document yet
 @property (copy) NSArray *preloadScripts;           // takes effect at the next document
 - (void)loadURL:(NSString *)url;                    // number 0: as the page's own loads, with no promise that it ends
 // The host gives a number to one load only, but for 0. Every load with another number ends with exactly one event in which
@@ -124,6 +123,9 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // After goBack, goForward or goToIndex:, historyURL is the entry being moved to, at once and until that load commits or
 // fails. An engine whose WebKit doesn't say which that is must note it.
 @property (readonly) NSString *currentURL, *historyURL;
+// Of the main document shown, as its messages name it (EHFrameRef): it has changed before didCommitURL: is told. nil: the engine
+// can't tell (WebKit1), or there is no document yet.
+@property (readonly) NSString *documentId;
 @property (copy) NSString *userAgent;
 @property double zoomFactor;
 @property BOOL spellChecking;
