@@ -403,7 +403,7 @@ function createBrowserWindow(ctx) {
     'did-navigate', 'did-navigate-in-page', 'did-frame-navigate', 'did-start-loading',
     'did-stop-loading', 'did-frame-finish-load', 'destroyed', 'crashed',
     'render-process-gone', 'ipc-message', 'console-message', 'before-input-event',
-    'context-menu', 'preload-error', 'unresponsive', 'responsive', 'close',
+    'context-menu', 'preload-error', 'unresponsive', 'responsive', 'close', 'will-prevent-unload',
     'enter-html-full-screen', 'leave-html-full-screen', 'found-in-page',
     'did-create-window', 'media-started-playing', 'media-paused', 'cursor-changed',
     'select-bluetooth-device', 'certificate-error', 'login', 'zoom-changed',
@@ -1066,6 +1066,12 @@ function createBrowserWindow(ctx) {
     },
     'window.close': (w) => w.close(),        // a person asks for it
     'window.stays': () => ctx.windowStays(),     // its page does
+    // spec: the same run and case, unloads: preventDefault lets the page be left. An app that hasn't answered keeps it
+    'window.pagePreventsUnload': (w, { requestId }) => {
+      const leaves = !lets(w.webContents, 'will-prevent-unload');
+      if (!leaves) w.wanted = null;
+      ctx.channel.post('window.answerUnload', { windowId: w.id, requestId, leaves });
+    },
     'window.closed': (w) => {
       w.leave();
       lets(w.webContents, 'destroyed');

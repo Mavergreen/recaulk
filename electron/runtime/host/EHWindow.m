@@ -116,6 +116,8 @@ static BOOL EHReflowsDuringLiveResize(void) {
     BOOL _insetWindowButtons;  // the buttons sit further in, as hiddenInset does
     NSView *_cornerClip;       // clips the page to the window's rounded top
     NSMutableDictionary *_statuses;     // address without its fragment -> HTTP status, of what was answered since the last page came
+    NSMutableDictionary *_unloads;      // requestId -> the engine's block, of a page that asked to stay
+    NSInteger _unloadsAsked;
     NSMutableSet *_responsesHeld;   // requestIds whose headers the app is being asked about, before responseStarted
 }
 
@@ -216,7 +218,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)dealloc {
     [_page setDelegate:nil];   // closing it can still report a load that ends, and no event may retain this object now
     [self teardown];
-    [_page release]; [_window release]; [_responsesHeld release]; [_statuses release]; [_partition release]; [_accepted release]; [_ownPreload release];
+    [_page release]; [_window release]; [_responsesHeld release]; [_statuses release]; [_unloads release]; [_partition release]; [_accepted release]; [_ownPreload release];
 
     [super dealloc];
 }
@@ -225,6 +227,8 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 // Closes the page and cuts every path back into this object.
 - (void)teardown {
+    _closed = YES;             // also a view, which has no window to say so
+    for (id requestId in [_unloads allKeys]) [self answerUnload:requestId leaves:NO];
     [_page close];
     [_window setDelegate:nil];
     if (_dragMonitor) {
@@ -460,6 +464,22 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
           entry[@"sourceURL"] ?: @"?",
           entry[@"lineNumber"] ?: @"?",
           entry[@"message"] ?: entry);
+}
+
+// browser-window.js will-prevent-unload. The app takes the time it needs, as for close.
+- (void)view:(id<EHEngineView>)view pagePreventsUnload:(void (^)(BOOL leaveAnyway))answer {
+    if (!_mainProcess || _closed) { answer(NO); return; }
+    if (!_unloads) _unloads = [[NSMutableDictionary alloc] init];
+    NSNumber *requestId = @(++_unloadsAsked);
+    _unloads[requestId] = [[answer copy] autorelease];
+    [_mainProcess emit:@"window.pagePreventsUnload" payload:@{@"windowId": @(_windowId), @"requestId": requestId}];
+}
+
+- (void)answerUnload:(id)requestId leaves:(BOOL)leaves {
+    void (^answer)(BOOL) = requestId ? [[_unloads[requestId] retain] autorelease] : nil;
+    if (!answer) return;
+    [_unloads removeObjectForKey:requestId];
+    answer(leaves);
 }
 
 // window.close() in the page. The app isn't asked: UNVERIFIED, read in Electron v28.3.3, WebContents::CloseContents

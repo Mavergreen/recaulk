@@ -542,6 +542,10 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
         [[self windowForPayload:payload] closeAfterPage];
         return [NSNull null];
     }
+    if ([method isEqualToString:@"window.answerUnload"]) {
+        [[self windowForPayload:payload] answerUnload:payload[@"requestId"] leaves:[payload[@"leaves"] boolValue]];
+        return [NSNull null];
+    }
     if ([method isEqualToString:@"window.destroy"]) {   // as in Electron, the page isn't asked and isn't told
         [self closeWindow:[self windowForPayload:payload]];
         return [NSNull null];

@@ -472,6 +472,17 @@ const cases = {
       }
     } finally { process.versions.electron = electron; }
   },
+  async 'a page that stays when it would go itself leaves nothing behind for the next load'() {
+    const { window, host, load, events } = page();
+    host('willNavigate', { url: B });
+    host('pagePreventsUnload', { requestId: 1 });
+    assert.deepStrictEqual([events, window.webContents.isLoading(), window.webContents.getURL()], [[], false, FIRST]);
+    const its = load(SLOW);
+    host('didFailLoad', { loadId: its.id, url: SLOW, ...CANCELLED });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await is(its, 'rejected');
+    assert.strictEqual(its.error.url, SLOW);
+  },
   // Not asked there either
   async 'a load that ends, and nobody says why'() {
     const { window, host, load, events } = page();

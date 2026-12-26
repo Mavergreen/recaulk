@@ -983,6 +983,37 @@ static void page_may_keep_its_window(void) {
     }
 }
 
+// spec: EHEngine.h view:pagePreventsUnload: -- answered once, whenever the app does, and at the latest as the window goes
+static void page_would_stay(void) {
+    StandInView *page = [[view() retain] autorelease];
+    id<EHEngineViewDelegate> delegate = [[(id)[page delegate] retain] autorelease];      // it is asked after its window has gone
+    CHECK([delegate respondsToSelector:@selector(view:pagePreventsUnload:)]);
+    void (^ask)(NSString *) = ^(NSString *name) {
+        [delegate view:page pagePreventsUnload:^(BOOL leaves) { [gCalls addObject:[name stringByAppendingString:leaves ? @" leaves" : @" stays"]]; }];
+    };
+    void (^answer)(int, BOOL) = ^(int requestId, BOOL leaves) {
+        command(@"window.answerUnload", @{@"windowId": @(kWindow), @"requestId": @(requestId), @"leaves": @(leaves)});
+    };
+    ask(@"a"); ask(@"b");
+    turn();
+    EXPECT(@"app told window.pagePreventsUnload {requestId: 1, windowId: 5}", @"app told window.pagePreventsUnload {requestId: 2, windowId: 5}");
+    answer(2, YES);
+    EXPECT(@"b leaves", @"reply null");
+    answer(2, NO); answer(3, YES);
+    EXPECT(@"reply null", @"reply null");
+    answer(1, NO);
+    EXPECT(@"a stays", @"reply null");
+    ask(@"c");
+    [gCalls removeAllObjects];
+    command(@"window.destroy", @{@"windowId": @(kWindow)});
+    turn();
+    CHECK([[gCalls filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'c '"]] isEqual:@[@"c stays"]], @"%@", gCalls);
+    CHECK(![gCalls containsObject:@"app told window.stays {windowId: 5}"], @"%@", gCalls);
+    [gCalls removeAllObjects];
+    ask(@"d");                                       // the page can still ask as it goes
+    EXPECT(@"d stays");
+}
+
 // spec: electron/runtime/js/electron/app.js quit -- the app decides, on its own time. A logout waits to hear it, and must not be
 //       told of a cancellation that the app hasn't made
 static void quit_asks_the_app(void) {
@@ -1365,7 +1396,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
-    CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(page_may_keep_its_window), CASE(button_only_tells_the_app), CASE(quit_asks_the_app), CASE(quit_of_the_app), CASE(files_entering),
+    CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(page_may_keep_its_window), CASE(page_would_stay), CASE(button_only_tells_the_app), CASE(quit_asks_the_app), CASE(quit_of_the_app), CASE(files_entering),
     CASE(forced_to_show), CASE(shown_once), CASE(closed_once),
     CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(paused_in_will_download), CASE(found_in_will_download),
     CASE(script_that_fails), CASE(commands_name_a_session), CASE(window_of_a_session), CASE(session_that_cannot_be_kept_apart), CASE(cookie_changes),

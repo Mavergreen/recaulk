@@ -1569,6 +1569,29 @@ const cases = {
       assert.deepStrictEqual([sent(), heard, host.take('window.destroy')], [[], [], []]);
     }
   },
+  // GENUINE: the same run, `unloads`: "after a gesture, and the app has no listener", "... listens", "... lets it go", for close, reload,
+  // loadURL and the page's own move. The engine asks for all four in one way, and then goes on or not by the answer
+  async 'a page that would stay is left if the app prevents that'() {
+    const host = start(), { window, heard } = watched(host), { webContents } = window;
+    let next = 0;
+    const answered = () => {
+      host.emit('window.pagePreventsUnload', { windowId: window.id, requestId: ++next });
+      const [{ requestId, windowId, leaves }, ...more] = host.take('window.answerUnload').map((frame) => frame.p);
+      assert.deepStrictEqual([requestId, windowId, more], [next, window.id, []]);
+      return leaves;
+    };
+    assert.strictEqual(answered(), false);                     // no listener
+    webContents.on('will-prevent-unload', () => heard.push('will-prevent-unload'));
+    assert.deepStrictEqual([answered(), heard.splice(0)], [false, ['will-prevent-unload']]);
+    webContents.once('will-prevent-unload', () => { throw new Error('mine'); });
+    assert.deepStrictEqual(await uncaught(() => assert.strictEqual(answered(), false)), ['mine']);
+    webContents.on('will-prevent-unload', (event) => event.preventDefault());
+    heard.length = 0;
+    window.close();
+    assert.strictEqual(answered(), true);
+    host.emit('window.closed', { windowId: window.id });
+    assert.deepStrictEqual(heard, ['close', 'will-prevent-unload', 'destroyed', 'closed']);
+  },
   async 'destroy() gives closed and no close, also from inside close'() {
     const host = start();
     for (const inside of [false, true]) {
