@@ -647,17 +647,25 @@ static void session_preloads(void) {
     };
     command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": with});
     CHECK([order(6) isEqual:@"03"], @"%@", order(6));
-    command(@"session.setPreloads", @{@"partition": @"persist:a", @"paths": paths});
+    command(@"session.setPreloads", @{@"partition": @"persist:a", @"scripts": @[@{@"path": paths[0]}, @{@"path": paths[1], @"type": @"frame"}]});
     CHECK([order(6) isEqual:@"0123"], @"%@", order(6));
     command(@"window.create", @{@"windowId": @8, @"options": options(), @"creation": with});
     CHECK([order(8) isEqual:@"0123"], @"%@", order(8));
     command(@"window.create", @{@"windowId": @9, @"options": options(), @"creation": creation(@{})});
     CHECK([order(9) isEqual:@"0"], @"%@", order(9));      // of another session
-    command(@"session.setPreloads", @{@"partition": @"persist:a", @"paths": @[paths[1]]});
+    command(@"session.setPreloads", @{@"partition": @"persist:a", @"scripts": @[@{@"path": paths[1]}]});
     CHECK([order(8) isEqual:@"023"], @"%@", order(8));
     [gCalls removeAllObjects];
-    command(@"session.setPreloads", @{@"paths": @[@"/nonexistent/s.js"]});
+    command(@"session.setPreloads", @{@"scripts": @[@{@"path": @"/nonexistent/s.js"}]});
     CHECK(named(@"app told window.preloadError") && [order(9) isEqual:@"0"], @"%@", gCalls);
+    // Asked again, as it was given, before each read; one that is refused then isn't read
+    StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
+    [gApp setAcceptor:acceptor];
+    [gCalls removeAllObjects];
+    command(@"session.setPreloads", @{@"partition": @"persist:a", @"scripts": @[@{@"path": paths[1], @"type": @"frame"}]});
+    NSString *again = [NSString stringWithFormat:@"session preload %@ frame", paths[1]];
+    CHECK([[NSCountedSet setWithArray:gCalls] countForObject:again] == 2, @"%@", gCalls);
+    CHECK([order(6) isEqual:@"03"] && [order(8) isEqual:@"03"], @"%@ %@", order(6), order(8));
     [gCalls removeAllObjects];
 }
 

@@ -57,7 +57,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     NSInteger _nextDownloadId;
     NSMutableDictionary *_processes;         // number -> id<EHAccepted>, until the app has started that process
     NSInteger _lastProcess;
-    NSMutableDictionary *_sessionPreloads;   // partition -> the paths of its preload scripts, in order
+    NSMutableDictionary *_sessionPreloads;   // partition -> its preload scripts, in order: {path, type}
     BOOL _quitting;
     BOOL _nodeReady;
 }
@@ -432,7 +432,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     if ([method isEqualToString:@"app.accept"]) return [self answerToUse:payload];
     if ([method isEqualToString:@"session.setPreloads"]) {
         if (!_sessionPreloads) _sessionPreloads = [[NSMutableDictionary alloc] init];
-        _sessionPreloads[partitionOf(payload)] = payload[@"paths"] ?: @[];
+        _sessionPreloads[partitionOf(payload)] = payload[@"scripts"] ?: @[];
         for (EHWindow *window in [_windows allValues])
             if ([[window partition] isEqual:partitionOf(payload)]) [self givePreloadsTo:window];
         return [NSNull null];
@@ -2513,7 +2513,13 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 // one is only EHTestAcceptor's.
 - (void)givePreloadsTo:(EHWindow *)window {
     NSMutableString *source = [NSMutableString stringWithString:_rendererRuntimeSource ?: @""];
-    for (NSString *path in _sessionPreloads[[window partition]]) [source appendString:[self preloadSourceAt:path]];
+    for (NSDictionary *script in _sessionPreloads[[window partition]]) {
+        // Asked again before each read: what is at the path may be another file than when the app gave it
+        NSError *error = nil;
+        if ([_acceptor acceptSessionPreload:script[@"path"] type:script[@"type"] error:&error])
+            [source appendString:[self preloadSourceAt:script[@"path"]]];
+        else NSLog(@"[host] window %ld: a session's preload script isn't run: %@", (long)[window windowId], [error localizedDescription]);
+    }
     NSString *own = [[window accepted] preferences][@"preload"];
     if ([own isKindOfClass:[NSString class]] && [own length])
         [source appendString:[self preloadSourceAt:[own hasPrefix:@"/"] ? own : [_resourcePath stringByAppendingPathComponent:own]]];

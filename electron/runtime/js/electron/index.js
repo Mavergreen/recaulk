@@ -70,7 +70,7 @@ function build(channel, env) {
     let preloads = [];
     const keepPreloads = (all) => {
       preloads = all;
-      channel.post('session.setPreloads', own({ paths: all.map(({ filePath }) => filePath) }));
+      channel.post('session.setPreloads', own({ scripts: all.map(({ filePath, type }) => ({ path: filePath, type })) }));
     };
     const acceptPreload = (path, type) => {
       askUse(channel, 'sessionPreload', { path, type });
