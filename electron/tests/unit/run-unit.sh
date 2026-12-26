@@ -54,7 +54,7 @@ for name in "$@"; do
     stop_server
     sed 's/^/  /' "$d/out"
     [ $rc = 0 ] && continue
-    # spec: engine.m -- its exit 3
+    # spec: electron/tests/unit/engine.m -- exit 3: this engine cannot be tested here
     [ "$name:$rc" != engine-wk:3 ] || { verdict="NOTRUN $(sed -n 's/^NOTRUN //p' "$d/out")"; break; }
     [ "$verdict" != PASS ] || verdict=FAIL
     verdict="$verdict exit $rc"

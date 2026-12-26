@@ -11,13 +11,12 @@ bad() { echo "FAIL: $*"; fail=1; }
 D="$(mktemp -d "${TMPDIR:-/tmp}/engine-cases.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 
-# The table as the list has it. A line that isn't a case as we know one is kept as it is, and so is found.
+# spec: electron/tests/unit/engine-cases.txt -- the table in its form; a line of no known form stays as it is, and so is found
 table() {
   sed -n '/^#define CASES /,/[^\\]$/p' "$1/engine.m" | sed -e 1d -e 's/ *\\$//' -e 's/^ *//' \
     -e 's/^BOTH(\([a-z0-9_]*\))$/\1 both/' -e 's/^WEBKIT1(\([a-z0-9_]*\), "\(.*\)")$/\1 webkit1 \2/' \
     -e 's/^WK\(_ALONE\)*(\([a-z0-9_]*\), "\(.*\)")$/\2 wk \3/'
 }
-# The cases that FILE has, one that nobody runs included
 written() { sed -n 's/^void \([a-z0-9_]*\)(void) {.*/\1/p' "$1" | sort; }
 
 check() {   # check DIR: prints what is wrong with the table, the list and the cases in DIR
@@ -44,7 +43,6 @@ check() {   # check DIR: prints what is wrong with the table, the list and the c
 found="$(check "$U")"
 [ -z "$found" ] || bad "$found"
 
-# Each way that a case can be lost is seen
 planted() {   # planted WANTED FILE SED-SCRIPT
   rm -rf "${D:?}/unit"
   mkdir "$D/unit"
