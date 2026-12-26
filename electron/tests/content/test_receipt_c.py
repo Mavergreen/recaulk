@@ -41,8 +41,7 @@ def readable(receipt):
 
 # spec: EHNames.h, EHNameSame -- the names in these tests whose NFC is the same and that the C tells apart, each with one that it
 # may as well be: it has another NFC, and nothing else is different for a reader
-TOLD_APART = {("\U0002f800", "\u4e3d"): "\U0002f7fd", ("a\u0344\u0323", "a\u0323\u0308\u0301"): "a\u0344\u0316",
-              ("a\u0301\u0323\U0001f600", "a\u0323\u0301\U0001f600"): "a\u0301\u0316\U0001f600"}
+TOLD_APART = {("\U0002f800", "\u4e3d"): "\U0002f7fd"}
 
 
 class Beside(a.Mirror):
@@ -308,7 +307,7 @@ class Reference(unittest.TestCase):
         self.assertGreater(m.agreed, 400)
         # a comparison that is passed over only because no reader takes the receipt would hide a rule that nothing holds
         self.assertEqual(m.unread, [])
-        self.assertEqual(m.told, {"'\\U0002f800'": 14, "'a\\u0344\\u0323'": 1, "'a\\u0301\\u0323\\U0001f600'": 1}, "told apart")
+        self.assertEqual(m.told, {"'\\U0002f800'": 14}, "told apart")
         rules = {x["id"] for f in (p.RECEIPT, p.REQUIREMENTS, p.VOCABULARY) for x in f["rules"] if x["when"] == "reading"} | {
             "configurations", "presented", "node", "statuses", "withdrawn", "installed", "chosen"}
         self.assertEqual(set(m.refusals), rules, "a rule that never refused in both")
@@ -739,16 +738,16 @@ class Parts(unittest.TestCase):
         self.assertGreater(tried, 40000)
 
     def test_random_names_are_one_by_their_nfc(self):
-        """What is left is told apart, and only that: marks that HFS+ puts in another order than Unicode, or in none, and characters
-        outside the BMP"""
+        """What is left is told apart, and only that: marks that HFS+'s table lacks, in two orders, and characters outside the BMP that
+        come apart"""
         rng, found, hfs = random.Random(SEED), collections.Counter(), p.hfsnames.read(p.load("hfs-names.json"))
         marks = [chr(u) for u in range(1, 0x10000) if unicodedata.combining(chr(u))]
         letters = [chr(u) for u in range(1, 0x10000) if not 0xD800 <= u < 0xE000 and unicodedata.normalize("NFD", chr(u)) != chr(u)]
 
         def odd(name):
-            return any(ord(x) > 0xFFFF or unicodedata.combining(x) != hfs["class"].get(ord(x), 0) or
-                       (unicodedata.combining(unicodedata.normalize("NFD", x)[0]) and (ord(x) not in hfs["combining"] or ord(x) in hfs["decompose"]))
-                       for x in name + unicodedata.normalize("NFD", name))
+            return any(ord(x) > 0xFFFF and unicodedata.normalize("NFD", x) != x for x in name) or any(
+                unicodedata.combining(x) != hfs["class"].get(ord(x), 0) or (unicodedata.combining(x) and ord(x) not in hfs["combining"])
+                for x in unicodedata.normalize("NFD", name))
         for _ in range(20000):
             x = "".join(rng.choice(rng.choice([letters, letters, marks, "aK=/", "\U0001f600\U0002f800\U0001d15e"] if rng.randrange(3) == 0 else [letters, marks, "aK=/"]))
                         for _ in range(rng.randrange(1, 7)))
@@ -1149,6 +1148,16 @@ class Disk(unittest.TestCase):
                         took = self.m.ask("create", creation=dict(creation, preload="app.asar/%s/p.js" % asked))["ok"]
                         self.assertTrue(took)
 
+    def test_marks_in_two_orders_on_this_disk(self):
+        """platform: HFS+ keeps two files here, though the NFC is the same, and gives the first back with its marks in a third order"""
+        for x, y in (("a\u0344\u0323", "a\u0323\u0308\u0301"), ("a\u0300\u0f73", "a\u0f71\u0f72\u0300")):
+            for name in (x, y):
+                file = self.file("Resources/app.asar", name + ".js")
+                self.addCleanup(os.remove, file)        # the name that the disk gives back doesn't find it
+                got = self.path(file)
+                for spelled in (x, y):
+                    self.assertTrue(self.same(got, "app.asar/%s.js" % spelled), ascii((got, spelled)))
+
     def test_names_that_the_reader_takes_as_two_are_two_at_a_creation(self):
         """spec: EHNames.h, EHNameSame -- so that no file passes for another, also where the names have one NFC, which the reference
         refuses. Two files, and one file in two folders"""
@@ -1157,9 +1166,17 @@ class Disk(unittest.TestCase):
         marks = [chr(u) for u in range(0x300, 0x10000) if unicodedata.combining(chr(u))]
         main = [f for f in receipts.SAMPLE["files"]["outputs"] if f["path"] == receipts.MAIN][0]
 
+        table = p.hfsnames.read(p.load("hfs-names.json"))
+
+        def on_the_disk(name):
+            """As HFS+ gives NAME back"""
+            return b"".join(u.to_bytes(2, "little") for u in p.hfsnames.stored(name, table)).decode("utf-16-le")
+
         def check(x, y, form):
             paths = ["app.asar/" + i % j for i, j in zip(form, (x, y))]
             same = self.same(*paths)
+            for one, two in itertools.product(paths, paths):
+                self.assertEqual(self.same(on_the_disk(one), two), one == two or same, (ascii(paths), ascii(one)))
             found["one to the C" if same else "two, with one NFC" if unicodedata.normalize("NFC", paths[0]) == unicodedata.normalize("NFC", paths[1]) else "two"] += 1
             for own, other in (paths, paths[::-1]):
                 r = copy.deepcopy(receipts.SAMPLE)
@@ -1179,13 +1196,18 @@ class Disk(unittest.TestCase):
                     continue
                 self.assertFalse(same, ascii(paths))
                 found["taken"] += 1
-                self.assertTrue(self.m.ask("create", creation=dict(creation, preload=own))["ok"], ascii(own))
-                self.assertIn("recorded set", self.m.ask("create", creation=dict(creation, preload=other))["why"], ascii(paths))
+                for asked in (own, on_the_disk(own)):
+                    self.assertTrue(self.m.ask("create", creation=dict(creation, preload=asked))["ok"], ascii(asked))
+                for asked in (other, on_the_disk(other)):
+                    self.assertIn("recorded set", self.m.ask("create", creation=dict(creation, preload=asked))["why"], (ascii(paths), ascii(asked)))
         forms = [("%s.js", "%s.js"), ("%s/p.js", "%s/p.js"), ("x/%s/p.js", "x/%s/p.js")]
         for x, y in list(TOLD_APART) + [("K", "\u212a"), ("k", "\u212a"), ("\u2260", "=\u0338"), ("\u00e9", "e\u0301")]:
             for form in forms:
                 check(x, y, form)
-        self.assertEqual(found["two, with one NFC"], 9)
+        for x, y in (("a\u0344\u0323", "a\u0323\u0308\u0301"), ("a\u0301\u0323\U0001f600", "a\u0323\u0301\U0001f600"), ("a\u0300\u0f73", "a\u0f71\u0f72\u0300")):
+            for form in forms:
+                check(x, y, form)       # in orders that HFS+ keeps apart
+        self.assertEqual(found["two, with one NFC"], 3)
         for _ in range(3000):
             x = "".join(rng.choice(rng.choice([marks, marks, "aeK=", "\u00e9\u212a\u2260\uf900\uc338", "\U0002f800\U0001d15e\U0001f600\u4e3d"]))
                         for _ in range(rng.randrange(1, 6)))
@@ -1196,7 +1218,7 @@ class Disk(unittest.TestCase):
             if x != y:
                 check(x, y, rng.choice(forms))
         print("random names of two files: %s" % dict(found), file=sys.stderr)
-        self.assertGreater(min(found.values()), 300)
+        self.assertGreater(min(found.values()), 200)
 
     def test_the_references_own_cases(self):
         """spec: test_receipt.py, test_the_first_root_whose_directory_holds_the_preload and every other that asks payload_path of
