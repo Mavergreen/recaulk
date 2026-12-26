@@ -520,7 +520,8 @@ function build(channel, env) {
       } catch (err) {
         let why = 'Error';
         try { why = String(err); } catch { /* it has no text */ }
-        channel.post('window.send', { ...answer, ok: false, value: why });
+        try { channel.post('window.send', { ...answer, ok: false, value: why }); }
+        catch (tooLong) { channel.post('window.send', { ...answer, ok: false, value: String(tooLong) }); }
       }
       return;
     }

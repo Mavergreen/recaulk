@@ -640,18 +640,22 @@ const cases = {
     const { ipcMain, BrowserWindow } = host.electron;
     const { id } = new BrowserWindow();
     ipcMain.handle('long', () => 'x'.repeat(500));
+    ipcMain.handle('fails at length', () => { throw new Error('x'.repeat(500)); });
     const { post } = host.channel;
     host.channel.post = (method, payload) => {
       if (JSON.stringify(payload).length > 400) throw new Error('window.send: the message is too long');
       post.call(host.channel, method, payload);
     };
-    documentOf(host, id, 'd', 'http://a.invalid/').say('invoke', 'long', [], 1);
-    host.emit('ipc.rendererAsync', { channel: 'long', mode: 'invoke', args: [], requestId: 2, windowId: id });   // WebKit1's
-    await settle();
-    const [first, second] = host.take('window.send').map(({ p }) => p);
-    assert.deepStrictEqual([first.requestId, first.ok, first.value], [1, false, 'Error: window.send: the message is too long']);
-    assert.strictEqual(second.channel, '__electron_invoke_reply');
-    assert.match(JSON.stringify(second.args), /too long/);
+    for (const channel of ['long', 'fails at length']) {
+      documentOf(host, id, 'd', 'http://a.invalid/').say('invoke', channel, [], 1);
+      host.emit('ipc.rendererAsync', { channel, mode: 'invoke', args: [], requestId: 2, windowId: id });   // WebKit1's
+      await settle();
+      const [first, second] = host.take('window.send').map(({ p }) => p);
+      assert.deepStrictEqual([first.requestId, first.ok, first.value], [1, false, 'Error: window.send: the message is too long']);
+      assert.strictEqual(second.channel, '__electron_invoke_reply');
+      assert.deepStrictEqual(clone.decode(second.args).slice(0, 2), [2, false]);
+      assert.match(JSON.stringify(second.args), /too long/);
+    }
   },
 
   // spec: electron/runtime/js/renderer.js encodeEnvelope -- in the page too, before the host would drop it
