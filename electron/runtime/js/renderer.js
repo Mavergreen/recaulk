@@ -190,7 +190,7 @@
   var webUtils = {
     getPathForFile: function (file) {
       if (!file) return '';
-      var paths = [];
+      var paths = [], sameTimes = [];
       for (var i = 0; i < notedFiles.length; i++) {
         var noted = notedFiles[i];
         if (noted.name !== file.name) continue;
@@ -204,8 +204,11 @@
         var modified = file.lastModified;
         var sameTime = noted.modified === modified ||
           (modified % 1000 === 0 && noted.modified - noted.modified % 1000 === modified);
-        if (sameTime && paths.indexOf(noted.path) < 0) paths.push(noted.path);
+        if (paths.indexOf(noted.path) < 0) paths.push(noted.path);
+        if (sameTime && sameTimes.indexOf(noted.path) < 0) sameTimes.push(noted.path);
       }
+      // Saved again since it was noted, a file has another time than its note. So the time only tells two apart.
+      if (paths.length > 1 && sameTimes.length) paths = sameTimes;
       if (paths.length > 1)
         throw new Error('webUtils.getPathForFile: cannot tell which file ' + file.name + ' is, of ' + paths.length +
           ' with its name, size and time');

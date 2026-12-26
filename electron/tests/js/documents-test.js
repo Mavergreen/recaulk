@@ -16,6 +16,7 @@ process.env.HOME = home;
 process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }));
 
 const { Channel } = require(path.join(ROOT, 'js/channel.js'));
+const { loadRenderer } = require('./renderer-env');
 const { build } = require(path.join(ROOT, 'js/electron/index.js'));
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
@@ -282,6 +283,26 @@ const cases = {
     host.emit('cookies.changed', { cookie: 2, cause: 'overwrite', removed: true });
     host.emit('cookies.changed', { cookie: 3, cause: 'explicit', partition: 'persist:nobody' });
     assert.deepStrictEqual(heard, [['a', 1, 'explicit', false], ['a again', 1, 'explicit', false], ['default', 2, 'overwrite', true]]);
+  },
+
+  // spec: electron/runtime/js/renderer.js getPathForFile -- a File tells the time that its file has now, the note the one it had
+  async 'a file that was saved again keeps its path, unless it could be another'() {
+    const { window: page } = loadRenderer(path.join(ROOT, 'js/renderer.js'), { log() {}, send() {}, sendSync() {} });
+    const pathOf = (name, size, lastModified) => page.__electronRuntime.electron.webUtils.getPathForFile({ name, size, lastModified });
+    const note = (...files) => page.__electronNoteFilePaths(files.map(([where, size, modified]) =>
+      ({ path: where, name: where.split('/').pop(), size, modified })));
+    note(['/x/a.txt', 3, 1700000000123]);
+    assert.strictEqual(pathOf('a.txt', 3, 1700000050000), '/x/a.txt');
+    assert.strictEqual(pathOf('a.txt', 4, 1700000000123), '');
+    assert.strictEqual(pathOf('b.txt', 3, 1700000000123), '');
+    note(['/x/a.txt', 3, 1700000050000]);
+    assert.strictEqual(pathOf('a.txt', 3, 1700000090000), '/x/a.txt', 'one path, noted twice');
+    note(['/y/a.txt', 3, 1700000070000]);
+    assert.strictEqual(pathOf('a.txt', 3, 1700000070000), '/y/a.txt', 'the time tells two apart');
+    assert.strictEqual(pathOf('a.txt', 3, 1700000050000), '/x/a.txt');
+    assert.throws(() => pathOf('a.txt', 3, 1700000090000), /cannot tell which file a.txt is, of 2/);
+    note(['/z/a.txt', 3, 1700000070000]);
+    assert.throws(() => pathOf('a.txt', 3, 1700000070000), /cannot tell which file a.txt is, of 2/);
   },
 
   // spec: electron/runtime/host/EHChannel.m nextCommand -- it leaves these queued while the host waits for the app
