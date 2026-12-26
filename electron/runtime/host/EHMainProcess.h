@@ -12,8 +12,10 @@ extern NSString *const EHMainProcessWaitMode;   // a run loop mode serviced by a
 
 @protocol EHMainProcessDelegate <NSObject>
 // An exception raised before this returns becomes the error "Name: reason", in place of any reply already made.
+// From stage 2's Task 8 on: a command for which the app waits must be replied to before this returns; only one that it sent
+// with "call" may be replied to later. Until then any may be.
 - (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method
-            payload:(NSDictionary *)payload reply:(EHReply)reply;      // may reply after returning
+            payload:(NSDictionary *)payload reply:(EHReply)reply;
 - (void)mainProcess:(id<EHMainProcess>)process deliverMessage:(EHIPCPayload *)message
              toView:(NSInteger)viewId frame:(EHFrameRef *)frame;       // nil: the sender named no document
 - (void)mainProcess:(id<EHMainProcess>)process didExitWithStatus:(int)status;   // EHExitStatusUnknown from the child
@@ -23,11 +25,19 @@ extern NSString *const EHMainProcessWaitMode;   // a run loop mode serviced by a
 @property (assign) id<EHMainProcessDelegate> delegate;
 - (BOOL)startWithEntry:(NSString *)entry environment:(NSDictionary *)environment error:(NSError **)error;
 // Neither emit: nor sendMessage: runs JavaScript before returning. Both are delivered in order, and not while the app is
-// inside a blocking host call.
+// inside a blocking host call. A command that the app posts in answer is executed on a later turn, or inside a later
+// callSync:; never before emit: returns, if that was called on the main thread.
 - (void)emit:(NSString *)name payload:(NSDictionary *)payload;                      // any thread
 // Waits for the app's answer, executing the commands that arrive meanwhile: any of them may close a window, end a load
-// or cancel a download the caller was working on. nil on timeout or exit. Whether every command sent before the answer
-// has been executed by then is up to the implementation.
+// or cancel a download the caller was working on.
+// - nil on timeout, on exit, and when the app's handler failed. A handler must not give a promise: a child process waits for
+//   it, and in the host's own process it gives nil. A caller must be right either way.
+// - The timeout holds only where the handler can be left running, as in a child process. In the host's own process the call
+//   ends when the handler returns.
+// - From stage 2's Task 8 on: every command that the app sent before its answer has been executed by the time this returns,
+//   except one that waits for a person, which may still be queued. Until then that is up to the implementation.
+// - An engine's completions don't come while this waits, so an answer must not depend on one.
+// - It may enter JavaScript that is already running, as when a page load that a command started asks a listener.
 - (id)callSync:(NSString *)method payload:(NSDictionary *)payload timeout:(NSTimeInterval)timeout;
 - (void)sendMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame;
 // The reply may come before this returns, or on a later turn; nil when the message could not be read. Waiting for it can

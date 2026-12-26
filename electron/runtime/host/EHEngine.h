@@ -99,9 +99,10 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 - (BOOL)goBack;
 - (BOOL)goForward;
 - (BOOL)goToIndex:(NSInteger)index;
-- (void)clearHistory;
+- (void)clearHistory;                               // it may load the current page again
 @property (readonly) BOOL canGoBack, canGoForward;
-// After goBack, goForward or goToIndex:, historyURL is the entry being moved to, until that load commits or fails.
+// After goBack, goForward or goToIndex:, historyURL is the entry being moved to, at once and until that load commits or
+// fails. An engine whose WebKit doesn't say which that is must note it.
 @property (readonly) NSString *currentURL, *historyURL;
 @property (copy) NSString *userAgent;
 @property double zoomFactor;
@@ -121,6 +122,8 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // Called by the host inside filesEntering:, and before it answers chooseFiles:. The preload's world has their paths, names
 // and sizes, and their times, before the page sees the files. Without a preload it does nothing.
 - (void)noteFilePaths:(NSArray *)paths;
+// Answered at once, from what the engine knows now. WebKit1 asks WebKit afresh; another may know only what the page last
+// reported.
 - (BOOL)pointDragsWindow:(NSPoint)windowPoint;
 // The colour at the right end of the page's last row; nil if it isn't opaque or isn't known.
 - (void)edgeColorWithCompletion:(void (^)(NSColor *color))completion;
@@ -130,7 +133,8 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @end
 
 @protocol EHEngineDataStore <NSObject>
-// For existing views, from their next load. WebKit1 takes any scheme, for every store.
+// For existing views, from their next load, which may then replace the page's native view. The app must be told of a NO.
+// WebKit1 takes any scheme, for every store.
 - (BOOL)registerScheme:(NSString *)scheme privileges:(NSSet *)privileges;            // Electron's names; NO if it can't be honoured
 - (void)unregisterScheme:(NSString *)scheme;
 - (BOOL)handlesScheme:(NSString *)scheme;
@@ -149,7 +153,9 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // types: Electron's names; nil or empty: all. nil or empty origin: every one. WebKit1 clears "cookies", its one cache for
 // "cachestorage" or "filesystem", and "localstorage"; it narrows only the cookies to the origin.
 - (void)clearData:(NSArray *)types origin:(NSString *)origin completion:(void (^)(void))completion;
-- (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request;                   // the app started it
+// The app started it. This one's and resumeDownload:path:'s may not have begun when it is returned. Cancelled before that, it
+// never begins, and offers no resume data.
+- (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request;
 // Goes on with a file that an earlier download left at path, and adds to it. It does not ask for a destination: the app was
 // asked when that one began, and must not be asked again. It may tell of no response. WebKit1 does neither (10.9's
 // NSURLDownload, measured: engine.m download_resumed).
