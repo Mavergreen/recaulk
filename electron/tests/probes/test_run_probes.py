@@ -14,6 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RUN = os.path.join(HERE, "run-probes.sh")
 IDS = ("dev.mavergreen.recaulk.probe.a", "dev.mavergreen.recaulk.probe.b")
 
+# spec: tests/no-crash-reports.sh -- 139 is what wait gives run-probes.sh for a probe that SEGV ended
 FAKE = """#!/bin/sh
 mode= a= out= leg= state=
 while [ $# -gt 0 ]; do
@@ -34,7 +35,7 @@ case "$mode" in
           clean) [ "$FAIL_LEG" = "crash:clean" ] || [ -n "$JAR_KEEPS" ] || [ ! -f "$jar" ] || : > "$jar" ;;
         esac
         case "$FAIL_LEG" in
-          "crash:$leg") kill -SEGV $$ ;;
+          "crash:$leg") exit 139 ;;
           "incomplete:$leg") printf '{"mode":"'"$mode"'","status":"incomplete","reason":"page did not load","checks":{}}' > "$out" ;;
           *) printf '{"mode":"'"$mode"'","status":"ok","checks":{"%s":{"value":1}}}' "$leg" > "$out" ;;
         esac ;;
@@ -47,8 +48,8 @@ urlopen(sys.argv[1] + "/selftest/index.html").read()' "$a" || exit 3
         printf '{"mode":"good","status":"ok","checks":{}}' > "$out" ;;
   hang) exec sleep 30 ;;
   interrupted) echo $$ > "$PROBE_PID"; kill -TERM $PPID; exec sleep 30 >/dev/null 2>&1 ;;
-  crash) kill -SEGV $$ ;;
-  late-crash) printf '{"mode":"late-crash","status":"ok","checks":{}}' > "$out"; kill -SEGV $$ ;;
+  crash) exit 139 ;;
+  late-crash) printf '{"mode":"late-crash","status":"ok","checks":{}}' > "$out"; exit 139 ;;
   silent) exit 7 ;;
   marked) : > "${out%/*}/killed"; exit 7 ;;
   kill-server) kill "$(cat "$SERVER_PID")"; sleep 1; printf '{"mode":"kill-server","status":"ok","checks":{}}' > "$out" ;;
