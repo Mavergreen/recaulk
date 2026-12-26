@@ -96,6 +96,10 @@ static NSString *given(NSDictionary *r, NSString *name) { return r[name] == [NSN
 
 static NSDictionary *creation(NSDictionary *r, NSError **error) {
     id asked = r[@"creation"];
+    if ([asked isKindOfClass:[NSDictionary class]] && [asked[@"opener"] isKindOfClass:[NSDictionary class]]) {
+        id of = asked[@"opener"][@"creation"];      // a number is that of an accepted one
+        if ([of isKindOfClass:[NSNumber class]]) asked[@"opener"][@"creation"] = accepted[[of unsignedIntegerValue]];
+    }
     EHAcceptedCreation *a = [acceptance acceptCreation:asked error:error];
     BOOL kept = YES;
     if ([asked isKindOfClass:[NSDictionary class]] && [asked[@"explicit"] isKindOfClass:[NSDictionary class]])

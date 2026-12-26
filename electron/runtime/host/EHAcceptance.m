@@ -1,5 +1,6 @@
 #import "EHAcceptance.h"
 #include "EHDisk.h"
+#include <errno.h>
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
@@ -45,6 +46,27 @@ static const char *textOf(id x) {
     return text && strlen(text) == [x lengthOfBytesUsingEncoding:NSUTF8StringEncoding] ? text : NULL;
 }
 
+@interface EHAcceptedCreation () {
+@public
+    NSDictionary *_preferences;
+    NSString *_kind, *_class;
+    EHJSON *_unrecorded, *_asked;       // the second is the creation itself, for its popups
+    BOOL _made;
+}
+@end
+
+@implementation EHAcceptedCreation
+- (NSDictionary *)preferences { return [[_preferences retain] autorelease]; }
+- (void)dealloc {
+    [_preferences release];
+    [_kind release];
+    [_class release];
+    EHJSONFree(_unrecorded);
+    EHJSONFree(_asked);
+    [super dealloc];
+}
+@end
+
 // NO: X isn't JSON, or is nested deeper than the reader takes, as a list in itself is.
 // platform: 10.9's NSJSONSerialization writes 1.0 / 3 as another number, and raises at half a surrogate pair (measured)
 static BOOL add(EHText *to, id x, int depth) {
@@ -53,6 +75,7 @@ static BOOL add(EHText *to, id x, int depth) {
     if (depth > EHJSONMaxDepth) return NO;
     if (text) EHTextString(to, text);
     else if (x == [NSNull null]) EHTextAdd(to, "null");
+    else if ([x isKindOfClass:[EHAcceptedCreation class]]) EHTextValue(to, ((EHAcceptedCreation *)x)->_asked);
     else if (x == (id)kCFBooleanTrue || x == (id)kCFBooleanFalse) EHTextAdd(to, [x boolValue] ? "true" : "false");
     else if ([x isKindOfClass:[NSNumber class]] && isfinite([x doubleValue])) {
         BOOL isDouble = CFNumberIsFloatType((CFNumberRef)x) != 0;
@@ -88,6 +111,58 @@ static EHJSON *jsonOf(id x) {
     EHJSON *out = add(&t, x, 1) ? EHJSONParse(t.text, t.length, 0, NULL, 0) : NULL;
     free(t.text);
     return out;
+}
+
+// Of what the app gave for a preference: the names of those that aren't JSON, each with what it is, "" for one found here.
+static NSString *const Unnamed = @"a name that can't be read";
+enum { ExplicitDepth = 3, HookDepth = 6 };      // how deep in a creation a preference's value is
+
+// A creation, or a hook's part of one, without `uncarried`. Each value that the app gave and that isn't JSON becomes one that
+// no preference has, so that the C library refuses it wherever a class looks at it; and a preload one that isn't in the
+// payload. nil: it can't be read, or there is no memory.
+static NSMutableDictionary *carriedOf(NSDictionary *given, int depth, NSMutableDictionary *uncarried) {
+    if (![given isKindOfClass:[NSDictionary class]]) return nil;
+    NSDictionary *explicit = given[@"explicit"], *left = given[@"uncarried"], *none = @{@"uncarried": @YES};
+    NSMutableDictionary *whole = [NSMutableDictionary dictionaryWithDictionary:given], *kept = [NSMutableDictionary dictionary];
+    [whole removeObjectForKey:@"uncarried"];
+    if (![explicit isKindOfClass:[NSDictionary class]] || (left && ![left isKindOfClass:[NSDictionary class]])) return nil;
+    for (id name in explicit) {
+        EHText t = {0};
+        BOOL named = textOf(name) != NULL, isJSON = named && add(&t, explicit[name], depth), failed = t.failed != 0;
+        free(t.text);
+        if (failed) return nil;
+        kept[named ? name : Unnamed] = isJSON ? explicit[name] : none;
+        if (!isJSON) uncarried[named ? name : Unnamed] = @"";
+    }
+    for (id name in left) {
+        if (!textOf(name) || !textOf(left[name])) return nil;
+        uncarried[name] = left[name];
+        if ([name isEqual:@"preload"]) whole[name] = @NO;
+        else kept[name] = none;
+    }
+    whole[@"explicit"] = kept;
+    return whole;
+}
+
+// The same, with the hooks of a popup. Its opener is one that was accepted.
+static NSDictionary *wholeOf(NSDictionary *creation, NSMutableDictionary *uncarried) {
+    NSMutableDictionary *whole = carriedOf(creation, ExplicitDepth, uncarried), *hooks = [NSMutableDictionary dictionary];
+    NSDictionary *from = whole[@"opener"];
+    if (!whole || ![from isKindOfClass:[NSDictionary class]]) return whole;
+    if (![from[@"creation"] isKindOfClass:[EHAcceptedCreation class]] || ![from[@"hooks"] isKindOfClass:[NSDictionary class]]) return nil;
+    for (id name in from[@"hooks"]) if (!(hooks[name] = carriedOf(from[@"hooks"][name], HookDepth, uncarried))) return nil;
+    NSMutableDictionary *opener = [NSMutableDictionary dictionaryWithDictionary:from];
+    opener[@"hooks"] = hooks;
+    whole[@"opener"] = opener;
+    return whole;
+}
+
+static NSString *namesOf(NSDictionary *uncarried) {
+    NSMutableArray *each = [NSMutableArray array];
+    for (NSString *name in [[uncarried allKeys] sortedArrayUsingSelector:@selector(compare:)])
+        [each addObject:name == Unnamed ? name : [uncarried[name] length] ? [NSString stringWithFormat:@"%@, which is %@", name, uncarried[name]]
+                                               : [name stringByAppendingString:@", which can't be read"]];
+    return [each componentsJoinedByString:@"; "];
 }
 
 static EHJSON *copyOf(const EHJSON *value) {
@@ -151,35 +226,38 @@ static const char *reasonOf(const EHJSON *names, const EHJSON *explained) {
     return hasClass ? "not-recorded" : "no-class";
 }
 
+static NSString *const BecauseOf = @"This %s isn't available in this converted app because of: %@";
+
 static NSString *descriptionOf(const char *kind, const char *reason, const EHJSON *names) {
     NSString *what = [NSString stringWithFormat:@"This %s", kind], *words = wordsOf(names);
     if (!strcmp(reason, "session")) return [what stringByAppendingString:@"'s session is from neither session.fromPartition nor session.defaultSession"];
     if (!strcmp(reason, "preload")) return [what stringByAppendingString:@"'s preload is not a file in the app"];
     if (!strcmp(reason, "not-recorded"))
-        return [what stringByAppendingString:@"'s preferences, preload or session, taken together, wasn't found when the app was converted"];
+        return [what stringByAppendingString:@"'s preferences, preload or session, taken together, weren't found when the app was converted"];
     if (!strcmp(reason, "always-refused") || ![words length]) return [what stringByAppendingString:@" isn't available in this converted app"];
-    return [what stringByAppendingFormat:@" isn't available in this converted app because of: %@", words];
+    return [NSString stringWithFormat:BecauseOf, kind, words];
 }
 
-@interface EHAcceptedCreation () {
-@public
-    NSDictionary *_preferences;
-    NSString *_kind, *_class;
-    EHJSON *_unrecorded;
-    BOOL _made;
+// Whether PATH, an absolute one, is outside the payload. A file that isn't there is where the nearest directory of its path is
+// that is there. NO also where that can't be told.
+static BOOL isOutside(const char *resources, const char *path) {
+    static const char *const roots[] = {"app", "app.asar", "app.asar.unpacked"};
+    char at[PATH_MAX], real[PATH_MAX], root[PATH_MAX], out[PATH_MAX];
+    if (EHPayloadPath(resources, path, out, sizeof out)) return NO;
+    if (realpath(path, real)) return YES;
+    if ((errno != ENOENT && errno != ENOTDIR) || strstr(path, "/..") || strlen(path) >= sizeof at) return NO;
+    strcpy(at, path);
+    for (char *end = at; (end = strrchr(at, '/')) != at;) {
+        *end = 0;
+        if (!realpath(at, real)) continue;
+        for (size_t i = 0; i < sizeof roots / sizeof *roots; i++) {
+            int n = snprintf(out, sizeof out, "%s/%s", resources, roots[i]);
+            if (n > 0 && (size_t)n < sizeof out && realpath(out, root) && !strcmp(root, real)) return NO;
+        }
+        return !EHPayloadPath(resources, at, out, sizeof out);
+    }
+    return YES;
 }
-@end
-
-@implementation EHAcceptedCreation
-- (NSDictionary *)preferences { return [[_preferences retain] autorelease]; }
-- (void)dealloc {
-    [_preferences release];
-    [_kind release];
-    [_class release];
-    EHJSONFree(_unrecorded);
-    [super dealloc];
-}
-@end
 
 @implementation EHAcceptance {
     EHAppState *_state;
@@ -238,7 +316,8 @@ static NSString *descriptionOf(const char *kind, const char *reason, const EHJSO
     accepted->_kind = [@(kind) copy];
     accepted->_class = [@(class) copy];
     accepted->_unrecorded = copyOf(names);
-    if (preferences && accepted->_unrecorded) return accepted;
+    accepted->_asked = copyOf(asked);
+    if (preferences && accepted->_unrecorded && accepted->_asked) return accepted;
     refuse(error, [NSString stringWithFormat:@"This %s can't be made now", kind], "its preferences can't be read, or there is no memory for them");
     return nil;
 }
@@ -254,12 +333,27 @@ static NSString *descriptionOf(const char *kind, const char *reason, const EHJSO
     EHJSONFree(explained);
 }
 
+// ASKED has another value in place of each that isn't JSON. It is refused all the same where no class looks at them, but then
+// none of the schema's reasons is true.
+- (void)refuseCreation:(const EHJSON *)asked without:(NSDictionary *)uncarried error:(NSError **)error {
+    EHJSON *explained = EHAcceptExplain(_state, asked, NULL, 0);
+    const EHJSON *names = EHJSONMember(explained, "names");
+    const char *kind = explained ? EHJSONString(EHJSONMember(asked, "kind")) : "window or view";
+    if (explained && !EHJSONString(EHJSONMember(explained, "class")))
+        [self write:(EHEvent){.kind = "configuration-refused", .reason = reasonOf(names, explained)} creation:@(kind) class:nil preferences:names];
+    refuse(error, [NSString stringWithFormat:BecauseOf, kind, namesOf(uncarried)], "the app gave a value that isn't JSON");
+    EHJSONFree(explained);
+}
+
 - (EHAcceptedCreation *)acceptCreation:(NSDictionary *)creation error:(NSError **)error {
     if (!isHere(error)) return nil;
-    EHJSON *asked = jsonOf(creation), *effective = NULL;
+    NSMutableDictionary *uncarried = [NSMutableDictionary dictionary];
+    NSDictionary *whole = wholeOf(creation, uncarried);
+    EHJSON *asked = whole ? jsonOf(whole) : NULL, *effective = NULL;
     char why[WhySize] = "", class[EHMaxClassId + 1] = "";
     EHAcceptedCreation *accepted = nil;
     if (!asked) unreadable(error, @"This window or view");
+    else if ([uncarried count]) [self refuseCreation:asked without:uncarried error:error];
     else if (EHAcceptCreation(_state, asked, class, &effective, why, sizeof why)) accepted = [self creation:asked acceptedAs:class with:effective error:error];
     else [self refuseCreation:asked why:why error:error];
     EHJSONFree(effective);
@@ -305,7 +399,7 @@ static NSString *descriptionOf(const char *kind, const char *reason, const EHJSO
 - (BOOL)acceptSessionPreload:(NSString *)path type:(NSString *)type error:(NSError **)error {
     if (!isHere(error)) return NO;
     const char *file = textOf(path), *kind = textOf(type);
-    char why[WhySize] = "", inPayload[PATH_MAX];
+    char why[WhySize] = "";
     if (!file || file[0] != '/' || (type && !kind)) return unreadable(error, @"A session's preload script, which needs an absolute path,");
     if (kind && !strcmp(kind, "service-worker"))
         return [self failEntry:"cap:service-worker-preload" description:@"A session's preload script of type service-worker isn't available in this converted app" error:error];
@@ -313,7 +407,7 @@ static NSString *descriptionOf(const char *kind, const char *reason, const EHJSO
     BOOL accepted = (!type || json) && EHAcceptAppUse(_state, SessionPreloads, json, why, sizeof why);
     EHJSONFree(json);
     if (!accepted) return [self refuseRecord:SessionPreloads description:@"A preload script for a session wasn't found when the app was converted" why:why error:error];
-    if (!EHPayloadPath(_start->resources, file, inPayload, sizeof inPayload)) [self write:(EHEvent){.kind = "outside-preload"}];
+    if (isOutside(_start->resources, file)) [self write:(EHEvent){.kind = "outside-preload"}];
     return YES;
 }
 

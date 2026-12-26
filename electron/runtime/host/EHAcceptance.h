@@ -14,14 +14,18 @@ extern NSString *const EHAcceptanceErrorDomain;
 
 // For the main thread. On another, each of these refuses and nothing is written, and creationWasMade: does nothing.
 // What can't be read, or for which there is no memory, is refused too. A refusal always sets the error: its description is for
-// the app, and its failure reason is the C library's. A creation, a use or text that only a mistake of the host's can give
-// is refused with no observation.
+// the app, and its failure reason is the C library's. There is no observation where none of the schema's reasons is true: for
+// want of memory, for what only a mistake of the host's can give, and for a value that isn't JSON where no class looks at it.
 @interface EHAcceptance : NSObject
 // STATE is what START's launched gave. nil: either is missing, or they are of two receipts.
 + (EHAcceptance *)acceptanceWithState:(EHAppState *)state start:(const EHStart *)start;
 
 // CREATION is as in EHAcceptCreation, in the types that preferences has. Every hook of the app's that can change
-// it has run: this is what is checked, and it is copied. nil: refused.
+// it has run: this is what is checked, and it is copied. nil: refused. It differs in two things:
+// - Beside each `explicit`, a hook's too, there may be `uncarried`: {preference: what it is}, as in {"zoomFactor": "a function"},
+//   for what the app gave that isn't JSON. The host makes it, so nothing that the app writes in `explicit` can pass for it.
+//   Any in it refuses, and so does such a value in `explicit` itself. The error names each. Never leave one out, nor give null.
+// - An opener's `creation` is the EHAcceptedCreation that its opener was made with, never a dictionary.
 - (EHAcceptedCreation *)acceptCreation:(NSDictionary *)creation error:(NSError **)error;
 // Once the engine has made it, because it can still fail to. It writes the class, and what the receipt didn't record, once
 // for each ACCEPTED. One that was never made leaves no line.
@@ -41,6 +45,6 @@ extern NSString *const EHAcceptanceErrorDomain;
 - (BOOL)acceptArgument:(NSString *)argument error:(NSError **)error;
 
 // The lines are written on a queue of their own, because writing one may wait. Before the app ends, this waits for those that
-// are left, for 2 seconds at most in all. After that they may be lost, and the last one torn.
+// are left, for 2 seconds at most each time that it is called. After that they may be lost, and the last one torn.
 - (void)finishObservations;
 @end

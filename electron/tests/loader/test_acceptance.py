@@ -24,6 +24,7 @@ ID = "dev.mavergreen.test.acceptance"
 WINDOW, POPUP = [copy.deepcopy(next(x for x in receipts.SAMPLE["configurations"]["creations"] if x["kind"] == k))
                  for k in ("browser-window", "window-open")]
 PRELOAD = WINDOW["values"]["preload"]["value"]
+HOOK = "setWindowOpenHandler"
 A1, A2, A3 = "A1-sandboxed", "A2-no-preload", "A3-webview-embedder"
 
 
@@ -43,8 +44,13 @@ def asked(**k):
     return d
 
 
-def popup(hooks=None, features=None, opener=None):
-    return asked(kind="window-open", preload=None, opener={"creation": opener or asked(), "features": features or {}, "hooks": hooks or {}, "link": False})
+def popup(opener, hooks=None):
+    """OPENER is the number of an accepted creation."""
+    return asked(kind="window-open", preload=None, opener={"creation": opener, "features": {}, "hooks": hooks or {}, "link": False})
+
+
+def hook(**k):
+    return dict({"explicit": {}, "store": None, "preload": None}, **k)
 
 
 def refused(*names, **k):
@@ -182,7 +188,8 @@ class Acceptance(unittest.TestCase):
     def test_two_creations_overlap_and_are_made_in_either_order(self):
         for order in ((0, 1), (1, 0)):
             self.begin(recorded(lacks=("webgl",)), recorded(POPUP))
-            made = [self.accept(asked()), self.accept(popup())]
+            first = self.accept(asked())
+            made = [first, self.accept(popup(first["accepted"]))]
             self.assertEqual([m["preferences"]["preload"] for m in made], [PRELOAD, None])
             before = len(self.lines())
             for i in order:
@@ -194,8 +201,8 @@ class Acceptance(unittest.TestCase):
 
     def test_one_that_is_never_made_leaves_no_line(self):
         self.begin(recorded(), recorded(POPUP))
-        self.accept(asked())
-        self.ask("made", accepted=self.accept(popup())["accepted"])
+        a = self.accept(asked())["accepted"]
+        self.ask("made", accepted=self.accept(popup(a))["accepted"])
         self.assertEqual(self.lines(), [created(A2, "window-open")])
 
     def test_what_the_app_changes_afterwards_changes_nothing(self):
@@ -212,7 +219,7 @@ class Acceptance(unittest.TestCase):
         said = self.accept(asked(explicit={"webviewTag": True}))
         self.assertIs(said["preferences"]["webviewTag"], True)
         self.ask("made", accepted=said["accepted"])
-        self.refuse(asked(), "wasn't found")
+        self.refuse(asked(), "weren't found")
         self.assertEqual(self.lines(), [created(A3), refused(reason="not-recorded")])
 
     def test_a_refusal_names_the_preference(self):
@@ -224,10 +231,10 @@ class Acceptance(unittest.TestCase):
                 (asked(explicit={"madeUp": 1}), ("madeUp",), refused()),
                 (asked(store=False), ("session",), refused("partition", reason="session")),
                 (asked(preload=False), ("preload",), refused("preload", reason="preload")),
-                (asked(preload=None), ("wasn't found",), refused(reason="not-recorded")),
-                (asked(preload="app.asar/other.js"), ("wasn't found",), refused(reason="not-recorded")),
-                (asked(explicit={"webviewTag": True}), ("wasn't found",), refused(reason="not-recorded")),
-                (asked(store="x"), ("wasn't found",), refused(reason="not-recorded")),
+                (asked(preload=None), ("weren't found",), refused(reason="not-recorded")),
+                (asked(preload="app.asar/other.js"), ("weren't found",), refused(reason="not-recorded")),
+                (asked(explicit={"webviewTag": True}), ("weren't found",), refused(reason="not-recorded")),
+                (asked(store="x"), ("weren't found",), refused(reason="not-recorded")),
                 (asked(store=False, preload=False), ("session",), refused("partition", "preload", reason="session")),
                 (asked(store=False, explicit={"webSecurity": False}), ("webSecurity",), None),
                 (asked(kind="webview", store=False), ("webview",), None)):
@@ -275,13 +282,34 @@ class Acceptance(unittest.TestCase):
 
     def test_a_window_open_handlers_overrides_are_checked(self):
         self.begin(recorded(), recorded(POPUP), recorded(POPUP, cls=A1, preload=PRELOAD))
-        hook = {"explicit": {}, "store": None, "preload": None}
-        hooks = [h["name"] for h in p.d.version_row(p.CONTENT.table, t.PASEO)["window_open"]["handlers"] if h["preferences"]]
-        self.assertTrue(hooks)
-        self.assertEqual(self.accept(popup())["preferences"]["preload"], None)
-        self.assertEqual(self.accept(popup({hooks[0]: dict(hook, preload=PRELOAD)}))["preferences"]["preload"], PRELOAD)
-        self.refuse(popup({hooks[0]: dict(hook, explicit={"nodeIntegration": True})}), "nodeIntegration")
+        a = self.accept(asked())["accepted"]
+        self.assertEqual(self.accept(popup(a))["preferences"]["preload"], None)
+        self.assertEqual(self.accept(popup(a, {HOOK: hook(preload=PRELOAD)}))["preferences"]["preload"], PRELOAD)
+        self.refuse(popup(a, {HOOK: hook(explicit={"nodeIntegration": True})}), "nodeIntegration")
         self.assertEqual(self.lines(), [refused("nodeIntegration", creation="window-open")])
+
+    def test_a_popup_is_judged_by_what_was_accepted_for_its_opener(self):
+        self.begin(recorded(), recorded(POPUP), recorded(POPUP, partition="x"), recorded(partition="x"))
+        a = self.accept(asked(store="x"), change=True)["accepted"]
+        first = self.accept(popup(a))
+        self.assertEqual(first["preferences"]["partition"], "x")
+        second = self.accept(popup(first["accepted"]))          # and a popup's popup
+        self.assertEqual(second["preferences"]["partition"], "x")
+        self.assertEqual(self.lines(), [])
+        for x in (asked(store="x"), None, "x", {}):             # never what the host says of it
+            self.refuse(popup(x), "can't be read")
+        self.assertEqual(self.lines(), [])
+
+    def test_popups_of_popups_end_somewhere(self):
+        self.begin(recorded(), recorded(POPUP))
+        a, n = self.accept(asked())["accepted"], 0
+        while n < 100:
+            said = self.ask("create", creation=popup(a))
+            if not said["ok"]:
+                break
+            a, n = said["accepted"], n + 1
+        print("popups of popups: %d" % n)
+        self.assertTrue(20 < n < 100)
 
     # -- what must not get through
 
@@ -289,11 +317,48 @@ class Acceptance(unittest.TestCase):
         self.begin()
         less = asked()
         del less["decided"]
-        for x in (None, [], "x", {}, less, asked(more=1), asked(kind=None), asked(kind="window"), asked(handlers={}), asked(explicit={"a": "<date>"}),
-                  asked(explicit={"zoomFactor": "<nan>"}), asked(explicit={"zoomFactor": "<deep>"}), asked(store="<nul>"), asked(store="<lone>"), asked(preload="<nul>"),
-                  asked(explicit={"<nul>": 1}), asked(explicit={"<lone>": 1}), asked(preload="/etc/passwd")):
+        for x in (None, [], "x", {}, less, asked(more=1), asked(kind=None), asked(kind="window"), asked(handlers={}), asked(explicit=[]),
+                  asked(uncarried=[]), asked(uncarried=None), asked(uncarried={"zoomFactor": 7}), asked(uncarried={"zoomFactor": "<lone>"}), asked(store="<nul>"), asked(store="<lone>"), asked(preload="<nul>"),
+                  asked(preload="/etc/passwd")):
             self.refuse(x)
         self.assertEqual(self.lines(), [])
+
+    def test_a_value_of_the_apps_that_is_no_json_is_named(self):
+        self.begin(recorded(), recorded(POPUP))
+        a = self.accept(asked())["accepted"]
+        # one that no class could take has a line; one that no class looks at has none, since no reason of the schema's is true
+        for name, line in (("webSecurity", refused("allowRunningInsecureContent", "webSecurity")), ("webgl", refused("webgl")), ("zoomFactor", None),
+                           ("accessibleTitle", None), ("madeUp", refused())):
+            for value in ("<nan>", "<date>", "<lone>", "<nul>", "<deep>", ["<nan>"], {"a": "<lone>"}, {"<nul>": 1}):
+                before = len(self.lines())
+                self.refuse(asked(explicit={name: value, "images": True}), "browser-window", name + ", which can't be read")
+                self.assertEqual(self.lines()[before:], [line] if line else [], (name, value))
+            before = len(self.lines())
+            self.refuse(asked(uncarried={name: "a function"}), "browser-window", name + ", which is a function")
+            self.assertEqual(self.lines()[before:], [line] if line else [], name)
+        before = len(self.lines())
+        self.refuse(asked(explicit={"<lone>": 1}), "a name that can't be read")
+        self.refuse(asked(explicit={"zoomFactor": "<nan>"}, uncarried={"accessibleTitle": "a Date"}), "accessibleTitle, which is a Date; zoomFactor, which can't be read")
+        self.refuse(asked(uncarried={"preload": "a number"}), "preload, which is a number")
+        self.refuse(popup(a, {HOOK: hook(uncarried={"nodeIntegration": "a function"})}), "window-open", "nodeIntegration, which is a function")
+        self.refuse(popup(a, {HOOK: hook(explicit={"zoomFactor": "<nan>"})}), "zoomFactor")
+        self.assertEqual(self.lines()[before:], [refused(), refused("preload", reason="preload"),
+                                                 refused("nodeIntegration", creation="window-open")])
+        self.accept(asked(uncarried={}))
+        self.accept(popup(a, {HOOK: hook(uncarried={})}))
+
+    def test_the_mark_of_such_a_value_cannot_be_forged(self):
+        self.begin()
+        for x in ({"uncarried": "a function"}, {"uncarried": {"zoomFactor": "a function"}}):
+            self.refuse(asked(explicit=x), "because of: uncarried")
+        self.accept(asked(explicit={"zoomFactor": {"uncarried": "a function"}}))
+        self.assertEqual(self.lines(), [refused()] * 2)
+
+    def test_a_number_is_not_a_boolean(self):
+        self.begin()
+        for name, value in (("nodeIntegration", 0), ("nodeIntegration", 0.0), ("sandbox", 1), ("webSecurity", 1.0)):
+            self.refuse(asked(explicit={name: value}), name)
+        self.accept(asked(explicit={"nodeIntegration": False, "sandbox": True, "webSecurity": True}))
 
     def test_an_answer_that_cannot_be_read_refuses(self):
         self.begin()
@@ -374,13 +439,22 @@ class Acceptance(unittest.TestCase):
         for kind in (None, "frame"):
             self.yes("preload", path=inside, type=kind)
         self.assertEqual(len(self.lines()), 2)
+        for path in ("app/missing.js", "app/no/such.js", "app/no/../../../../../outside.js"):       # not there, or it can't be told
+            self.yes("preload", path=os.path.join(self.resources, path), type=None)
+        self.assertEqual(len(self.lines()), 2)
         self.yes("preload", path=outside, type=None)
         self.assertEqual(self.lines()[2:], [{"kind": "outside-preload"}])
+        self.yes("preload", path=os.path.join(self.home, "no", "such.js"), type=None)
+        self.yes("preload", path=os.path.join(self.resources, "no.js"), type=None)
+        self.assertEqual(self.lines()[3:], [{"kind": "outside-preload"}] * 2)
+        for kind in ("worker", "", "Frame"):
+            self.no("preload", path=inside, type=kind)
+        self.assertEqual(self.lines()[5:], [record("session_preloads")] * 3)
         self.no("preload", "service-worker", path=inside, type="service-worker")
-        self.assertEqual(self.lines()[3:], [error("cap:service-worker-preload")])
+        self.assertEqual(self.lines()[8:], [error("cap:service-worker-preload")])
         for path, kind in ((None, None), ("app/p.js", None), ("", None), ("<nul>", None), (7, None), (inside, 7), (inside, "<nul>")):
             self.no("preload", path=path, type=kind)
-        self.assertEqual(len(self.lines()), 4)
+        self.assertEqual(len(self.lines()), 9)
 
     def test_the_uses(self):
         self.begin()
