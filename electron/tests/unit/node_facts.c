@@ -11,8 +11,8 @@ static int read_facts(const char *prefix) {
         printf("refused: %s\n", why);
         return 1;
     }
-    printf("prefix=%s\nrelease=%s\nlibnode=%s\nsnapshot=%s\ncxx_product=%s\ncxx_min=%s\n", f.prefix, f.release, f.libnode,
-           f.snapshot, f.cxx_product, f.cxx_min);
+    printf("prefix=%s\nrelease=%s\nlibnode=%s\nsnapshot=%s\ncxx_product=%s\ncxx_min=%s\nmodules=%lld\n", f.prefix, f.release, f.libnode,
+           f.snapshot, f.cxx_product, f.cxx_min, (long long)f.modules);
     return 0;
 }
 

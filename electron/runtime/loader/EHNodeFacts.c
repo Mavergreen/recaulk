@@ -9,6 +9,8 @@
 #define _XOPEN_SOURCE 700
 #endif
 #include "EHNodeFacts.h"
+#include "EHImage.h"
+#include "EHJSON.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -19,7 +21,6 @@
 #include <sys/stat.h>
 
 #define SCHEMA 1
-#define MODULE_VERSION 137
 
 static int refuse(char *why, size_t size, const char *format, ...) {
     va_list arguments;
@@ -63,107 +64,22 @@ int EHReleaseAtLeast(const char *have, const char *want) {
     return 1;
 }
 
-// --- embedding.json. Schema 1 has exactly the keys below: anything more, less or other is refused, because a reader
-// that skipped a key could miss the one that rules this Node out
+// --- embedding.json
 
-enum kind { NUMBER, TEXT, TEXTS, OBJECT };
-
-struct key {
-    const char *name;
-    enum kind kind;
-    int number;              // a NUMBER's only good value; 0 for any
-    char *text;              // where a TEXT goes
-    size_t size;
-    const struct key *keys;  // an OBJECT's
-    int count;
-};
-
-struct reader {
-    const char *p;
-    const char *file;
-    char *why;
-    size_t size;
-};
-
-static int malformed(struct reader *r, const char *what) { return refuse(r->why, r->size, "%s: %s", r->file, what); }
-
-static void skip_space(struct reader *r) { r->p += strspn(r->p, " \t\r\n"); }
-
-static int take(struct reader *r, char c) {
-    skip_space(r);
-    if (*r->p != c) return 0;
-    r->p++;
-    return 1;
+static int no_fact(char *why, size_t size, const char *file, const char *name) {
+    return refuse(why, size, "%s has no %s that can be read", file, name);
 }
 
-// A string. OUT may be NULL, to pass over it. \u and bytes outside ASCII are refused: nothing here has a use for them.
-static int read_text(struct reader *r, const char *name, char *out, size_t size) {
-    static const char escaped[] = "\"\\/bfnrt", meant[] = "\"\\/\b\f\n\r\t";
-    size_t n = 0;
-    if (!take(r, '"')) return refuse(r->why, r->size, "%s: %s is not a string", r->file, name);
-    for (; *r->p != '"'; r->p++) {
-        char c = *r->p;
-        if (c == '\\') {
-            const char *at = *++r->p ? strchr(escaped, *r->p) : NULL;
-            if (!at) return refuse(r->why, r->size, "%s: %s holds an escape this can't read", r->file, name);
-            c = meant[at - escaped];
-        }
-        if (c < ' ' || c == 0x7f) return refuse(r->why, r->size, "%s: %s holds a character this can't read", r->file, name);
-        if (!out) continue;
-        if (n + 1 >= size) return refuse(r->why, r->size, "%s: %s is too long", r->file, name);
-        out[n++] = c;
-    }
-    r->p++;
-    if (out) out[n] = '\0';
+static int text_of(const EHJSON *object, const char *name, char *out, size_t room, const char *file, char *why, size_t size) {
+    const char *text = EHJSONString(EHJSONMember(object, name));
+    if (!text || !*text || strlen(text) >= room) return no_fact(why, size, file, name);
+    strcpy(out, text);
     return 0;
 }
 
-static int read_number(struct reader *r, const struct key *key) {
-    int value;
-    const char *end;
-    skip_space(r);
-    end = release_number(r->p, &value);
-    if (!end || strchr(".eE", *end)) return refuse(r->why, r->size, "%s: %s is not a whole number", r->file, key->name);
-    r->p = end;
-    if (key->number && value != key->number)
-        return refuse(r->why, r->size, "%s: %s is %d, not %d", r->file, key->name, value, key->number);
-    return 0;
-}
-
-static int read_texts(struct reader *r, const struct key *key) {
-    if (!take(r, '[')) return refuse(r->why, r->size, "%s: %s is not a list", r->file, key->name);
-    if (take(r, ']')) return 0;
-    do
-        if (read_text(r, key->name, NULL, 0) != 0) return -1;
-    while (take(r, ','));
-    return take(r, ']') ? 0 : refuse(r->why, r->size, "%s: %s is not a list", r->file, key->name);
-}
-
-static int read_object(struct reader *r, const struct key *keys, int count) {
-    unsigned seen = 0;
-    int i;
-    if (!take(r, '{')) return malformed(r, "no object where one belongs");
-    do {
-        char name[64];
-        int failed;
-        if (read_text(r, "a key", name, sizeof name) != 0) return -1;
-        for (i = 0; i < count && strcmp(name, keys[i].name) != 0; i++) {}
-        if (i == count) return refuse(r->why, r->size, "%s: %s is not a key of schema %d", r->file, name, SCHEMA);
-        if (seen & 1u << i) return refuse(r->why, r->size, "%s: %s is there twice", r->file, name);
-        seen |= 1u << i;
-        if (!take(r, ':')) return malformed(r, "a key without a value");
-        switch (keys[i].kind) {
-        case NUMBER: failed = read_number(r, &keys[i]); break;
-        case TEXT: failed = read_text(r, name, keys[i].text, keys[i].size); break;
-        case TEXTS: failed = read_texts(r, &keys[i]); break;
-        default: failed = read_object(r, keys[i].keys, keys[i].count); break;
-        }
-        if (failed) return -1;
-    } while (take(r, ','));
-    if (!take(r, '}')) return malformed(r, "an object that doesn't end");
-    for (i = 0; i < count; i++)
-        if (!(seen & 1u << i)) return refuse(r->why, r->size, "%s: %s is missing", r->file, keys[i].name);
-    return 0;
+static int number_of(const EHJSON *object, const char *name, int64_t *out, const char *file, char *why, size_t size) {
+    *out = EHJSONInteger(EHJSONMember(object, name));
+    return *out > 0 ? 0 : no_fact(why, size, file, name);
 }
 
 // The whole of FILE as a string, to free.
@@ -172,7 +88,15 @@ static char *contents(const char *file, char *why, size_t size) {
     char *text = malloc(LIMIT + 1);
     size_t n;
     int failed;
-    FILE *f = fopen(file, "rb");
+    struct stat st;
+    FILE *f;
+    // a FIFO would wait for a writer
+    if (!stat(file, &st) && !S_ISREG(st.st_mode)) {
+        free(text);
+        refuse(why, size, "%s: not a regular file", file);
+        return NULL;
+    }
+    f = fopen(file, "rb");
     if (!f || !text) {
         refuse(why, size, "%s: %s", file, strerror(errno));
         if (f) fclose(f);
@@ -228,70 +152,44 @@ static int find_file(const char *prefix, const char *key, const char *path, int 
     return 0;
 }
 
-static const char *leaf(const char *path) {
-    const char *slash = strrchr(path, '/');
-    return slash ? slash + 1 : path;
+// The text of PREFIX's embedding.json, for free(), and in FACTS the prefix's real path.
+static char *embedding_of(const char *prefix, EHNodeFacts *facts, char file[1024], char *why, size_t size) {
+    char real[PATH_MAX];
+    memset(facts, 0, sizeof *facts);
+    if (!realpath(prefix, real)) refuse(why, size, "%s: %s", prefix, strerror(errno));
+    else if (snprintf(facts->prefix, sizeof facts->prefix, "%s", real) >= (int)sizeof facts->prefix) refuse(why, size, "the prefix is too long");
+    else if (!find_file(facts->prefix, "embedding.json", "share/node/embedding.json", 0, file, why, size)) return contents(file, why, size);
+    return NULL;
+}
+
+static int facts_from(const char *text, const char *file, EHNodeFacts *facts, char *why, size_t size) {
+    char dylib[1024], snapshot[1024], reason[200] = "";
+    EHJSON *e = EHJSONParse(text, strlen(text), 0, reason, sizeof reason);
+    const EHJSON *runtime = EHJSONMember(e, "cxx_runtime");
+    int failed;
+    if (!e) return refuse(why, size, "%s: %s", file, reason);
+    // the schema comes first, because another one's keys may be others, or mean something else
+    failed = EHJSONInteger(EHJSONMember(e, "schema")) != SCHEMA ? refuse(why, size, "%s is not of schema %d", file, SCHEMA)
+        : text_of(e, "release", facts->release, sizeof facts->release, file, why, size) ||
+          text_of(e, "node_version", facts->version, sizeof facts->version, file, why, size) ||
+          number_of(e, "module_version", &facts->modules, file, why, size) || number_of(e, "napi_version", &facts->napi, file, why, size) ||
+          text_of(runtime, "product", facts->cxx_product, sizeof facts->cxx_product, file, why, size) ||
+          text_of(runtime, "min_version", facts->cxx_min, sizeof facts->cxx_min, file, why, size) ||
+          text_of(e, "dylib", dylib, sizeof dylib, file, why, size) ||
+          text_of(e, "startup_snapshot", snapshot, sizeof snapshot, file, why, size) ||
+          find_file(facts->prefix, "dylib", dylib, 0, facts->libnode, why, size) ||
+          find_file(facts->prefix, "startup_snapshot", snapshot, 1, facts->snapshot, why, size);
+    EHJSONFree(e);
+    return failed ? -1 : 0;
 }
 
 int EHNodeFactsRead(const char *prefix, EHNodeFacts *out, char *why, size_t size) {
-    char file[1024], real[PATH_MAX], node[32], arch[32], macos[32], dylib[1024], name[256], snapshot[1024], headers[1024];
+    char file[1024];
     EHNodeFacts facts;
-    const struct key runtime[] = {
-        {"product", TEXT, 0, facts.cxx_product, sizeof facts.cxx_product, NULL, 0},
-        {"min_version", TEXT, 0, facts.cxx_min, sizeof facts.cxx_min, NULL, 0},
-    };
-    const struct key keys[] = {
-        {"schema", NUMBER, SCHEMA, NULL, 0, NULL, 0},
-        {"release", TEXT, 0, facts.release, sizeof facts.release, NULL, 0},
-        {"node_version", TEXT, 0, node, sizeof node, NULL, 0},
-        {"module_version", NUMBER, MODULE_VERSION, NULL, 0, NULL, 0},
-        {"napi_version", NUMBER, 0, NULL, 0, NULL, 0},
-        {"arch", TEXT, 0, arch, sizeof arch, NULL, 0},
-        {"min_macos", TEXT, 0, macos, sizeof macos, NULL, 0},
-        {"dylib", TEXT, 0, dylib, sizeof dylib, NULL, 0},
-        {"install_name", TEXT, 0, name, sizeof name, NULL, 0},
-        {"startup_snapshot", TEXT, 0, snapshot, sizeof snapshot, NULL, 0},
-        {"headers", TEXT, 0, headers, sizeof headers, NULL, 0},
-        {"cxx_runtime", OBJECT, 0, NULL, 0, runtime, sizeof runtime / sizeof *runtime},
-        {"defines", TEXTS, 0, NULL, 0, NULL, 0},
-        {"cxxflags", TEXTS, 0, NULL, 0, NULL, 0},
-    };
-    struct reader r;
-    char *text;
-    int failed;
-
-    memset(&facts, 0, sizeof facts);
-    if (!realpath(prefix, real)) return refuse(why, size, "%s: %s", prefix, strerror(errno));
-    if (snprintf(facts.prefix, sizeof facts.prefix, "%s", real) >= (int)sizeof facts.prefix)
-        return refuse(why, size, "the prefix is too long");
-    if (find_file(facts.prefix, "embedding.json", "share/node/embedding.json", 0, file, why, size) != 0) return -1;
-    text = contents(file, why, size);
-    if (!text) return -1;
-    r.p = text;
-    r.file = file;
-    r.why = why;
-    r.size = size;
-    failed = read_object(&r, keys, sizeof keys / sizeof *keys);
-    if (!failed) {
-        skip_space(&r);
-        if (*r.p) failed = malformed(&r, "more than one object");
-    }
+    char *text = embedding_of(prefix, &facts, file, why, size);
+    int failed = !text || facts_from(text, file, &facts, why, size);
     free(text);
     if (failed) return -1;
-
-    if (strcmp(arch, "x86_64") != 0) return refuse(why, size, "%s: arch is %s, not x86_64", file, arch);
-    if (strcmp(macos, "10.9") != 0) return refuse(why, size, "%s: min_macos is %s, not 10.9", file, macos);
-    if (EHReleaseAtLeast(facts.release, facts.release) != 1)
-        return refuse(why, size, "%s: release is not X.Y.Z-mavericks.N: %s", file, facts.release);
-    if (strncmp(facts.release, node, strlen(node)) != 0 || facts.release[strlen(node)] != '-')
-        return refuse(why, size, "%s: release %s is not of node_version %s", file, facts.release, node);
-    if (EHReleaseAtLeast(facts.cxx_min, facts.cxx_min) != 1)
-        return refuse(why, size, "%s: min_version is not X.Y.Z-mavericks.N: %s", file, facts.cxx_min);
-    if (strncmp(name, "@rpath/", 7) != 0 || strcmp(name + 7, leaf(dylib)) != 0)
-        return refuse(why, size, "%s: install_name is %s, but the dylib is %s", file, name, dylib);
-    if (!stays_inside(headers)) return refuse(why, size, "headers leaves the prefix: %s", headers);
-    if (find_file(facts.prefix, "dylib", dylib, 0, facts.libnode, why, size) != 0) return -1;
-    if (find_file(facts.prefix, "startup_snapshot", snapshot, 1, facts.snapshot, why, size) != 0) return -1;
     *out = facts;
     return 0;
 }
@@ -305,44 +203,21 @@ int EHNodeFactsRead(const char *prefix, EHNodeFacts *out, char *why, size_t size
 
 extern const struct mach_header_64 __dso_handle;   // ld64: the image this file is linked into
 
-struct image {
-    const struct mach_header_64 *header;
-    const char *path;        // as dyld opened it
-};
-
-// Calls EACH for the string of every load command in COMMANDS, until one answers nonzero, and returns that answer.
-static int each_string(const struct mach_header_64 *header, const uint32_t *commands, int (*each)(void *, const char *),
-                       void *context) {
-    const char *p = (const char *)(header + 1);
-    uint32_t i;
-    for (i = 0; i < header->ncmds; i++) {
-        const struct load_command *c = (const struct load_command *)(const void *)p;
-        const uint32_t *wanted;
-        for (wanted = commands; *wanted; wanted++)
-            if (c->cmd == *wanted) {
-                // The string's offset is the field after cmd and cmdsize in both dylib_command and rpath_command
-                int answer = each(context, p + ((const struct rpath_command *)c)->path.offset);
-                if (answer) return answer;
-            }
-        p += c->cmdsize;
-    }
-    return 0;
+static const char *leaf(const char *path) {
+    const char *slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
 }
-
-static const uint32_t loads[] = {LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_LOAD_UPWARD_DYLIB, LC_LAZY_LOAD_DYLIB, 0};
-static const uint32_t rpaths[] = {LC_RPATH, 0};
-static const uint32_t names[] = {LC_ID_DYLIB, 0};
 
 // A libnode is known by its name, in its load command or as a file. A copy with both changed is not seen: that takes
 // somebody who means to, and they could load any other code here.
-static int is_libnode(const char *path) {
+int EHIsLibnode(const char *path) {
     const char *name = leaf(path), *dot = strrchr(name, '.');
     return strncmp(name, "libnode.", 8) == 0 && dot && strcmp(dot, ".dylib") == 0;
 }
 
 static int named_libnode(void *context, const char *name) {
     (void)context;
-    return is_libnode(name);
+    return EHIsLibnode(name);
 }
 
 static int copy_name(void *out, const char *name) { return snprintf(out, PATH_MAX, "%s", name) < PATH_MAX; }
@@ -363,57 +238,13 @@ static int note_libcxx(void *context, const char *name) {
     return 0;
 }
 
-// PATH with a leading @loader_path or @executable_path replaced, or as it is.
-static int expand(const struct image *image, const char *path, char out[PATH_MAX]) {
-    char base[PATH_MAX];
-    const char *rest = path;
-    uint32_t room = sizeof base;
-    base[0] = '\0';
-    if (strncmp(path, "@loader_path/", 13) == 0) {
-        if (snprintf(base, sizeof base, "%s", image->path) >= (int)sizeof base) return -1;
-        rest = path + 12;
-    } else if (strncmp(path, "@executable_path/", 17) == 0) {
-        if (_NSGetExecutablePath(base, &room) != 0) return -1;
-        rest = path + 16;
-    }
-    if (base[0]) {
-        char *slash = strrchr(base, '/');
-        if (!slash) return -1;   // dyld was given a path without a directory
-        *slash = '\0';
-    }
-    return snprintf(out, PATH_MAX, "%s%s", base, rest) < PATH_MAX ? 0 : -1;
-}
-
-struct search {
-    const struct image *image;
-    const char *name;        // what follows @rpath/
-    char *real;
-};
-
-static int try_rpath(void *context, const char *rpath) {
-    struct search *s = context;
-    char directory[PATH_MAX], path[PATH_MAX];
-    if (expand(s->image, rpath, directory) != 0) return 0;
-    if (snprintf(path, sizeof path, "%s/%s", directory, s->name) >= (int)sizeof path) return 0;
-    return realpath(path, s->real) != NULL;
-}
-
 // The real path of the libc++ that IMAGE's own load commands name.
-static int find_libcxx(const struct image *image, char real[PATH_MAX], char *why, size_t size) {
+static int find_libcxx(const EHImage *image, char real[PATH_MAX], char *why, size_t size) {
     struct libcxx_load load = {NULL, 0};
-    char path[PATH_MAX];
-    each_string(image->header, loads, note_libcxx, &load);
+    EHImageEach(image, EHImageLoads, note_libcxx, &load);
     if (load.count == 0) return refuse(why, size, "%s loads no libc++", image->path);
     if (load.count > 1) return refuse(why, size, "%s loads %d libc++ libraries", image->path, load.count);
-    if (strncmp(load.name, "@rpath/", 7) == 0) {
-        struct search s;
-        s.image = image;
-        s.name = load.name + 7;
-        s.real = real;
-        if (each_string(image->header, rpaths, try_rpath, &s)) return 0;
-    } else if (expand(image, load.name, path) == 0 && realpath(path, real)) {
-        return 0;
-    }
+    if (EHImageFind(image, load.name, real)) return 0;
     return refuse(why, size, "%s loads %s, which its rpaths don't find", image->path, load.name);
 }
 
@@ -424,17 +255,18 @@ static int same_name(void *name, const char *other) { return strcmp(name, other)
 static int check_only_libcxx(const char *real, char *why, size_t size) {
     uint32_t i;
     char path[PATH_MAX], name[PATH_MAX];
-    const struct mach_header_64 *found = NULL;
+    EHImage found = {NULL, NULL};
     for (i = 0; i < _dyld_image_count(); i++) {
         const char *opened = _dyld_get_image_name(i);
         if (opened && realpath(opened, path) && strcmp(path, real) == 0)
-            found = (const struct mach_header_64 *)_dyld_get_image_header(i);
+            found.header = (const struct mach_header_64 *)_dyld_get_image_header(i);
     }
-    if (!found) return refuse(why, size, "libnode's libc++ is %s, but another was loaded in its place", real);
-    if (!each_string(found, names, copy_name, name)) return refuse(why, size, "%s has no install name", real);
+    if (!found.header) return refuse(why, size, "libnode's libc++ is %s, but another was loaded in its place", real);
+    if (!EHImageEach(&found, EHImageNames, copy_name, name)) return refuse(why, size, "%s has no install name", real);
     for (i = 0; i < _dyld_image_count(); i++) {
-        const struct mach_header_64 *header = (const struct mach_header_64 *)_dyld_get_image_header(i);
-        if (header && header != found && header->magic == MH_MAGIC_64 && each_string(header, names, same_name, name))
+        EHImage other = {(const struct mach_header_64 *)_dyld_get_image_header(i), NULL};
+        if (other.header && other.header != found.header && other.header->magic == MH_MAGIC_64 &&
+            EHImageEach(&other, EHImageNames, same_name, name))
             return refuse(why, size, "%s is loaded as well as libnode's libc++, %s, and has its name", _dyld_get_image_name(i),
                           real);
     }
@@ -447,8 +279,7 @@ static int plist_text(CFDictionaryRef plist, CFStringRef key, char *out, CFIndex
         CFStringGetCString((CFStringRef)value, out, size, kCFStringEncodingUTF8);
 }
 
-// The product and version of the prefix LIBRARY is in, from the nearest mavergreen.plist above it.
-static int product_of(const char *library, char product[64], char version[64], char *why, size_t size) {
+int EHProductOf(const char *library, char product[64], char version[64], char *why, size_t size) {
     char directory[PATH_MAX], file[PATH_MAX + 32], *slash;
     struct stat st;
     char *text;
@@ -475,19 +306,37 @@ static int product_of(const char *library, char product[64], char version[64], c
     return read ? 0 : refuse(why, size, "%s names no product and version", file);
 }
 
+int EHNodeInstalledRead(const char *prefix, EHNodeInstalled *out, char *why, size_t size) {
+    char file[1024], real[PATH_MAX];
+    EHImage node = {NULL, out->facts.libnode};
+    struct mach_header_64 *header = NULL;
+    memset(out, 0, sizeof *out);
+    if (size) why[0] = '\0';
+    out->embedding = embedding_of(prefix, &out->facts, file, why, size);
+    if (!out->embedding) return 0;
+    out->length = strlen(out->embedding);
+    if (facts_from(out->embedding, file, &out->facts, why, size) != 0) return 0;
+    node.header = header = EHImageRead(out->facts.libnode, why, size);
+    if (header && !find_libcxx(&node, real, why, size) && EHProductOf(real, out->product, out->version, why, size)) {
+        out->product[0] = out->version[0] = '\0';
+    }
+    free(header);
+    return out->product[0] != '\0';
+}
+
 int EHNodeImagesCheck(const EHNodeFacts *facts, char *why, size_t size) {
-    struct image node = {NULL, NULL}, self = {&__dso_handle, NULL};
+    EHImage node = {NULL, NULL}, self = {&__dso_handle, NULL};
     char path[PATH_MAX], node_cxx[PATH_MAX], self_cxx[PATH_MAX], product[64], version[64];
     uint32_t i;
     int at_least;
     for (i = 0; i < _dyld_image_count(); i++) {
         const struct mach_header *header = _dyld_get_image_header(i);
-        struct image image;
+        EHImage image;
         image.header = (const struct mach_header_64 *)header;
         image.path = _dyld_get_image_name(i);
         if (!header || !image.path || header->magic != MH_MAGIC_64) continue;
         if (image.header == self.header) self.path = image.path;
-        if (!is_libnode(image.path) && !each_string(image.header, names, named_libnode, NULL)) continue;
+        if (!EHIsLibnode(image.path) && !EHImageEach(&image, EHImageNames, named_libnode, NULL)) continue;
         if (!realpath(image.path, path) || strcmp(path, facts->libnode) != 0)
             return refuse(why, size, "%s is loaded, and the only libnode may be %s", image.path, facts->libnode);
         if (node.header) return refuse(why, size, "%s is loaded twice", facts->libnode);
@@ -500,7 +349,7 @@ int EHNodeImagesCheck(const EHNodeFacts *facts, char *why, size_t size) {
     if (strcmp(node_cxx, self_cxx) != 0)
         return refuse(why, size, "%s is on %s, but libnode is on %s", self.path, self_cxx, node_cxx);
     if (check_only_libcxx(node_cxx, why, size) != 0) return -1;
-    if (product_of(node_cxx, product, version, why, size) != 0) return -1;
+    if (EHProductOf(node_cxx, product, version, why, size) != 0) return -1;
     if (strcmp(product, facts->cxx_product) != 0)
         return refuse(why, size, "%s is %s, not %s", node_cxx, product, facts->cxx_product);
     at_least = EHReleaseAtLeast(version, facts->cxx_min);

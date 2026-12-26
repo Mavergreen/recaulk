@@ -65,6 +65,18 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -r | cut -d. -f1)" != 13 ]; then
   echo 'loader OK, but NOTRUN on this host: the loader itself, which runs on 10.9 only'
   exit 0
 fi
+link "$C/EHJSON.c" "$L/EHImage.c" "$L/EHNodeFacts.c" "$T/node_cli.c" -framework CoreFoundation -o "$D/programs/node_cli"
+lib() { # OUT INSTALL-NAME [LINK FLAG...]: a small library, for the files of a made-up Node
+  out=$1 name=$2; shift 2
+  link -dynamiclib -install_name "$name" "$T/library.c" "$@" -o "$D/programs/$out"
+}
+lib libcxx.dylib @rpath/libc++.1.dylib
+lib libnode-alone.dylib @rpath/libnode.137.dylib
+cxx="-Wl,-needed_library,$D/programs/libcxx.dylib"
+lib libnode.dylib @rpath/libnode.137.dylib "$cxx" -Wl,-rpath,@loader_path/../../libcxx22/lib
+lib libnode-two-rpaths.dylib @rpath/libnode.137.dylib "$cxx" -Wl,-rpath,@loader_path/none -Wl,-rpath,@loader_path/../../libcxx22/lib
+PROGRAMS="$D/programs" python3 -B "$T/test_node.py"
+
 runtime "$D/programs/runtime.dylib" -DEH_LOADER_TEST "-I$T" "$T/dialog.c"
 # spec: electron/runtime/loader/EHRefusal.h -- no dialog on a developer's screen: nothing that runs here has the one that shows it
 if "$CL/bin/llvm-nm" -u "$D/programs/runtime.dylib" | grep -q CFUserNotification; then bad "the test build can show a dialog"; fi

@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: host-agnostic -- the reader runs on any host; what looks at loaded images builds on any and runs on 10.9
-# spec: electron/runtime/loader/EHNodeFacts.h -- the reader takes the pinned node24's own embedding.json and refuses
-#       every departure from it by name, and a core takes only the libnode that file describes, on the libc++ that
+# spec: electron/runtime/loader/EHNodeFacts.h -- the reader takes the pinned node24's own embedding.json, and refuses
+#       by name what it can't read of one, and a core takes only the libnode that file describes, on the libc++ that
 #       libnode's load commands name
 #   usage: sh tests/electron/node-facts.sh
 #          NODE24_DIR, when set, is where build/fetch-node24.sh puts its trees, and they are kept
@@ -11,6 +11,7 @@ export LC_ALL
 cd "$(dirname "$0")/../.."
 . build/msc.sh
 L=electron/runtime/loader
+C=electron/runtime/content
 U=electron/tests/unit
 fail=0
 count=0
@@ -34,12 +35,13 @@ if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then here=yes; fi
 # platform: --no-default-config, or clang22's clang.cfg adds Recaulk's archives and a libc++ of its own to the link
 apple="--no-default-config --target=x86_64-apple-macos10.9 -isysroot $SDKROOT"
 lld="-fuse-ld=lld --ld-path=$CL/ld64.lld"
-strict="-std=c99 -O1 -Wall -Wextra -Werror -pedantic -I$L"
+strict="-std=c99 -O1 -Wall -Wextra -Werror -pedantic -I$L -I$C"
+parts="$L/EHNodeFacts.c $L/EHImage.c $C/EHJSON.c"
 # shellcheck disable=SC2086
 if [ "$(uname -s)" = Darwin ]; then
-  "$CC" $apple $strict $lld "$U/node_facts.c" "$L/EHNodeFacts.c" -framework CoreFoundation -o "$D/node_facts"
+  "$CC" $apple $strict $lld "$U/node_facts.c" $parts -framework CoreFoundation -o "$D/node_facts"
 else
-  cc $strict "$U/node_facts.c" "$L/EHNodeFacts.c" -o "$D/node_facts"
+  cc $strict "$U/node_facts.c" $parts -o "$D/node_facts"
 fi
 
 E="$N/node24/share/node/embedding.json"
@@ -90,28 +92,17 @@ accepted "release=$pinned" "libnode=$P/lib/libnode.137.dylib"
 P="$D/nothing"; mkdir "$P"; refused 'embedding.json: No such file or directory'
 prefix json-links-out; mv "$P/share/node/embedding.json" "$D/embedding.json"; ln -s "$D/embedding.json" "$P/share/node/"; refused 'embedding.json leaves the prefix'
 prefix json-is-a-pipe; rm "$P/share/node/embedding.json"; mkfifo "$P/share/node/embedding.json"; refused 'not a regular file'
-prefix schema-2; edit '"schema": 1' '"schema": 2'; refused 'schema is 2, not 1'
-prefix module-138; edit '"module_version": 137' '"module_version": 138'; refused 'module_version is 138, not 137'
+prefix schema-2; edit '"schema": 1' '"schema": 2'; refused 'is not of schema 1'
+prefix another-module-version; edit '"module_version": 137' '"module_version": 138'; accepted "modules=138"
 prefix module-text; edit '"module_version": 137' '"module_version": "137"'; refused 'module_version'
 prefix module-fraction; edit '"module_version": 137' '"module_version": 137.0'; refused 'module_version'
-prefix module-huge; edit '"module_version": 137' '"module_version": 4294967433'; refused 'module_version'
-prefix missing-key; edit '  "arch": "x86_64",
-' ''; refused 'arch is missing'
-prefix extra-key; edit '"arch": "x86_64"' '"arch": "x86_64", "sandbox": 1'; refused 'sandbox'
-prefix doubled-key; edit '"arch": "x86_64"' '"arch": "x86_64", "arch": "x86_64"'; refused 'arch is there twice'
-prefix missing-inner; edit '"product": "libcxx22", ' ''; refused 'product is missing'
-prefix extra-inner; edit '"product": "libcxx22"' '"product": "libcxx22", "abi": 1'; refused 'abi'
-prefix doubled-inner; edit '"product": "libcxx22"' '"product": "libcxx22", "product": "libcxx22"'; refused 'product is there twice'
-prefix other-arch; edit '"arch": "x86_64"' '"arch": "arm64"'; refused 'arch is arm64, not x86_64'
-prefix newer-macos; edit '"min_macos": "10.9"' '"min_macos": "10.13"'; refused 'min_macos is 10.13, not 10.9'
-prefix release-unreadable; edit "$pinned" "24.24.0"; refused 'release is not X.Y.Z-mavericks.N: 24.24.0'
-prefix release-of-another; edit "$pinned" "24.23.0-mavericks.15"; refused 'node_version'
-prefix min-unreadable; edit "\"$min\"" '"22"'; refused 'min_version is not X.Y.Z-mavericks.N: 22'
-prefix flags-not-a-list; edit '"cxxflags": [' '"cxxflags": ['; "$PY" - "$P/share/node/embedding.json" <<'EOF'
-import json, sys
-d = json.load(open(sys.argv[1])); d["cxxflags"] = "-std=c++20"; json.dump(d, open(sys.argv[1], "w"))
-EOF
-refused 'cxxflags'
+prefix module-huge; edit '"module_version": 137' '"module_version": 4294967433'; accepted "modules=4294967433"
+prefix missing-key; edit '"node_version": "24.24.0",' ''; refused 'node_version'
+prefix extra-key; edit '"arch": "x86_64"' '"arch": "x86_64", "sandbox": {"a": [1]}'; accepted "release=$pinned"
+prefix doubled-key; edit '"arch": "x86_64"' '"arch": "x86_64", "arch": "x86_64"'; refused 'embedding.json'
+prefix missing-inner; edit '"product": "libcxx22", ' ''; refused 'product'
+prefix extra-inner; edit '"product": "libcxx22"' '"product": "libcxx22", "abi": 1'; accepted "cxx_product=libcxx22"
+prefix doubled-inner; edit '"product": "libcxx22"' '"product": "libcxx22", "product": "libcxx22"'; refused 'embedding.json'
 prefix cut-short; "$PY" -c 'import sys; t = open(sys.argv[1]).read().rstrip(); open(sys.argv[1], "w").write(t[:-1])' "$P/share/node/embedding.json"; refused 'embedding.json'
 prefix trailing; echo '{}' >> "$P/share/node/embedding.json"; refused 'embedding.json'
 prefix not-an-object; echo '[]' > "$P/share/node/embedding.json"; refused 'embedding.json'
@@ -129,10 +120,8 @@ prefix beside; mkdir "$D/beside-it"; : > "$D/beside-it/libnode.137.dylib"; rm "$
 ln -s "$D/beside-it/libnode.137.dylib" "$P/lib/"; refused 'dylib leaves the prefix'
 prefix snapshot-leaves; edit '"startup_snapshot": "lib/' '"startup_snapshot": "../outside/'; refused 'startup_snapshot leaves the prefix'
 prefix snapshot-links-out; ln -s "$outside/libnode.137.dylib" "$P/lib/node/startup.blob"; refused 'startup_snapshot leaves the prefix'
-prefix headers-leave; edit '"headers": "include' '"headers": "../include'; refused 'headers leaves the prefix'
 prefix no-dylib; rm "$P/lib/libnode.137.dylib"; refused 'lib/libnode.137.dylib: No such file or directory'
 prefix dylib-directory; rm "$P/lib/libnode.137.dylib"; mkdir "$P/lib/libnode.137.dylib"; refused 'not a regular file'
-prefix other-name; edit '@rpath/libnode.137' '@rpath/libnode.138'; refused 'install_name'
 
 at_least() {   # at_least HAVE WANT ANSWER
   count=$((count + 1))
@@ -159,10 +148,10 @@ flags="$(tr '\n' ' ' < "$D/flags")"
 # shellcheck disable=SC2086
 core() {   # core NAME LIBCXX-RPATH [LIBNODE-DIR]: a core that finds libc++ in LIBCXX-RPATH, and libnode in LIBNODE-DIR
   lib="${3:-$N/node24/lib}"
-  "$CC" $apple -std=c99 -O1 -Wall -Wextra -Werror -pedantic -I"$L" -fvisibility=hidden -c "$L/EHNodeFacts.c" -o "$D/facts.o"
+  for part in $parts; do "$CC" $apple $strict -fvisibility=hidden -c "$part" -o "$D/$(basename "$part" .c).o"; done
   "$CXX" $apple $flags -O1 -Wall -Wextra -Werror -fvisibility=hidden -isystem "$N/node24/include/node" -I"$L" \
     -c "$U/node_facts_core.cc" -o "$D/core.o"
-  "$CXX" $apple $lld -nostdlib++ -dynamiclib -install_name "@rpath/$1" -o "$D/$1" "$D/core.o" "$D/facts.o" \
+  "$CXX" $apple $lld -nostdlib++ -dynamiclib -install_name "@rpath/$1" -o "$D/$1" "$D/core.o" "$D/EHNodeFacts.o" "$D/EHImage.o" "$D/EHJSON.o" \
     "$lib/libnode.137.dylib" "$N/libcxx22/lib/libc++.1.dylib" -framework CoreFoundation -Wl,-rpath,"$lib" -Wl,-rpath,"$2"
 }
 count=$((count + 1))
@@ -268,10 +257,10 @@ checked libcxx-without-a-version "$P" refused "$D/other-cxx/lib/libc++.1.dylib h
 printf '%s\n' '#include "EHNodeFacts.h"' 'int node_facts_core(const char *prefix, char *why, size_t size) {' \
   '    EHNodeFacts facts;' '    return EHNodeFactsRead(prefix, &facts, why, size) || EHNodeImagesCheck(&facts, why, size);' '}' > "$D/c.c"
 # shellcheck disable=SC2086
-"$CC" $apple $strict $lld -dynamiclib -install_name @rpath/core-c.dylib -o "$D/core-c.dylib" "$D/c.c" "$D/facts.o" \
+"$CC" $apple $strict $lld -dynamiclib -install_name @rpath/core-c.dylib -o "$D/core-c.dylib" "$D/c.c" "$D/EHNodeFacts.o" "$D/EHImage.o" "$D/EHJSON.o" \
   -Wl,-needed_library,"$N/node24/lib/libnode.137.dylib" -framework CoreFoundation -Wl,-rpath,"$N/node24/lib"
 # shellcheck disable=SC2086
-"$CC" $apple $strict $lld -dynamiclib -install_name @rpath/core-alone.dylib -o "$D/core-alone.dylib" "$D/c.c" "$D/facts.o" -framework CoreFoundation
+"$CC" $apple $strict $lld -dynamiclib -install_name @rpath/core-alone.dylib -o "$D/core-alone.dylib" "$D/c.c" "$D/EHNodeFacts.o" "$D/EHImage.o" "$D/EHJSON.o" -framework CoreFoundation
 checked core-without-libcxx "$N/node24" refused 'core-c.dylib loads no libc++' "$D/core-c.dylib"
 checked no-libnode-loaded "$N/node24" refused 'no libnode is loaded' "$D/core-alone.dylib"
 
