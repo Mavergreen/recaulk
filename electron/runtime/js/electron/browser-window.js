@@ -63,6 +63,8 @@ function createBrowserWindow(ctx) {
   }
   let nextWindowId = 1;
   let nextInsertedCSSKey = 1;
+  // Whether this engine tells of a parsed document (EHEngine.h viewDOMDidLoad:). Only its first one shows that it does.
+  let tellsOfParsing = false;
   // How long a loaded page may go without a heartbeat before it counts as
   // stopped. Long enough that ordinary heavy work never trips it.
   const UNRESPONSIVE_AFTER = 30000;
@@ -383,7 +385,9 @@ function createBrowserWindow(ctx) {
       // Load events fire once. Apps that subscribe through a lazily-subscribed
       // stream can attach after the load already finished, and would then wait
       // forever, so a late subscriber is replayed the completed load.
-      if (this.window.loadFinished && this.window.replays && REPLAYED_LOAD_EVENTS.has(event)) {
+      const { loadFinished, replays, document, provisional } = this.window;
+      const over = event === 'dom-ready' ? !!document && document.parsed && !provisional : loadFinished;
+      if (over && replays && REPLAYED_LOAD_EVENTS.has(event)) {
         setImmediate(() => { try { listener.call(this, {}); } catch (err) { /* app handler */ } });
       }
       return result;
@@ -435,7 +439,7 @@ function createBrowserWindow(ctx) {
       this.documentFinished = false;   // the same of the page that is there, which a load replaces only when its own has come
       this.documentURL = '';           // that page's
       this.replays = false;            // whether what the app asked for last is that page, so that a late listener may hear of it
-      this.document = null;            // that page's load: {loadId, finished, ended, left}. ended: the engine has told its end;
+      this.document = null;            // that page's load: {loadId, parsed, finished, ended, left}. ended: the engine has told its end;
                                        // left: the app has stopped or reloaded it, so what ends it isn't its own script
       this.provisional = null;         // the load that has started, and whose page or end hasn't come: {loadId}
       this.starts = 0;                 // how many such, of which only the last can still get a page
@@ -553,13 +557,21 @@ function createBrowserWindow(ctx) {
       this.reloading = this.documentURL ? {} : null;
       if (this.pendingLoad) this.settleLoad(loadError('ERR_ABORTED', -3, this.documentURL || this.pendingLoad.url));
     }
+    // spec: Electron 28.3.3 and 44.12.2 (run 52016099374, moves-on): once, and only for a document whose parsing ended
+    parsed() {
+      const { document } = this;
+      if (!document || document.parsed) return;
+      document.parsed = true;
+      if (this.endsPendingLoad(document) || !this.pendingLoad) this.replays = true;
+      this.webContents.emit('dom-ready');
+    }
     // The page that is there is done, as far as the app can tell.
     finishDocument() {
       this.document.finished = this.documentFinished = this.loadFinished = this.replays = true;
       this.documentURL = this.currentURL;
       const { webContents } = this;
       if (this.endsPendingLoad(this.document)) this.settleLoad();
-      webContents.emit('dom-ready');
+      if (!tellsOfParsing) this.parsed();
       webContents.emit('did-frame-finish-load', {}, true);
       webContents.emit('did-finish-load');
       this.emit('did-finish-load-internal');
@@ -906,7 +918,7 @@ function createBrowserWindow(ctx) {
       const { loadId } = p;
       // Only the load the promise was made for settles it; a load that came
       // before can still be finishing while a newer one is under way.
-      if (!w.document || w.document.loadId !== loadId) w.document = { loadId };
+      if (!w.document || w.document.loadId !== loadId) w.document = { loadId, parsed: !!w.document && !w.document.ended && w.document.parsed };
       if (w.provisional && (w.provisional.loadId === loadId || loadId === undefined)) w.provisional = null;
       if (p.url) w.currentURL = p.url;
       if (switches.debug) {
@@ -934,6 +946,7 @@ function createBrowserWindow(ctx) {
       w.webContents.emit('did-frame-navigate', {}, p.url, status, text, true, 0);
       w.webContents.emit('did-navigate', {}, p.url, status, text);
     },
+    'window.domReady': (w) => { tellsOfParsing = true; w.parsed(); },
     'window.didNavigateInPage': (w, p) => {
       w.currentURL = p.url;
       w.documentURL = p.url;

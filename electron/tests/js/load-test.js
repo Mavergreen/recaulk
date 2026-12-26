@@ -472,6 +472,62 @@ const cases = {
       }
     } finally { process.versions.electron = electron; }
   },
+  // GENUINE, run 52016099374, `moves-on`: dom-ready comes if and only if the parsing ended before the page was left. An engine that has
+  // told of a parsed document tells of each; of one that never has, the end of the load is taken for it
+  async 'dom-ready comes once for a document that was parsed, and never for another'() {
+    const begin = () => {
+      const all = start(), { host, load, window: { webContents } } = all, order = [];
+      for (const name of ['did-navigate', 'dom-ready', 'did-fail-load', 'did-finish-load']) webContents.on(name, () => order.push(name));
+      const loads = (url) => { const its = load(url); starts(host, its.id, url); host('didNavigate', { url }); return its; };
+      return { ...all, webContents, loads, heardOf: () => order.splice(0) };
+    };
+    const NAVIGATE = 'did-navigate', READY = 'dom-ready', FINISH = 'did-finish-load', FAIL = 'did-fail-load';
+    {
+      const { host, load, loads, webContents, heardOf } = begin();
+      let its = loads(A);                                             // an engine that doesn't tell
+      host('didFinishLoad', { loadId: its.id, url: A });
+      assert.deepStrictEqual(heardOf(), [NAVIGATE, READY, FINISH]);
+      its = loads(UNFINISHED);                                        // it does; its image never comes
+      host('domReady'); host('domReady');
+      assert.deepStrictEqual([heardOf(), webContents.isLoading()], [[NAVIGATE, READY], true]);
+      let late = 0;
+      webContents.on('dom-ready', () => late++);                      // one who comes now hears it, as after the end
+      webContents.on('did-finish-load', () => late += 10);
+      await settled();
+      assert.strictEqual(late, 1);
+      host('didFailLoad', { loadId: its.id, url: UNFINISHED, ...CANCELLED });
+      assert.deepStrictEqual(heardOf(), [FAIL]);
+      its = loads(A);
+      host('domReady'); host('didFinishLoad', { loadId: its.id, url: A });
+      assert.deepStrictEqual(heardOf(), [NAVIGATE, READY, FINISH]);
+      its = loads(MOVES);                                             // it moves before it is parsed, and finishes
+      host('didFinishLoad', { loadId: its.id, url: MOVES });
+      assert.deepStrictEqual(heardOf(), [NAVIGATE, FINISH]);
+      late = 0;
+      webContents.on('dom-ready', () => late++);
+      await settled();
+      assert.strictEqual(late, 0);
+      host('didStartLoading'); host('didNavigate', { url: QUICK }); host('domReady'); host('didFinishLoad', { loadId: 0, url: QUICK });
+      assert.deepStrictEqual(heardOf(), [NAVIGATE, READY, FINISH]);
+      load(B);                                                        // the page that is there isn't what the app asked for
+      late = 0;
+      webContents.on('dom-ready', () => late++);
+      await settled();
+      assert.strictEqual(late, 0);
+    }
+    {
+      const { host, loads, webContents, heardOf } = begin();          // a page that is parsed as the app loads another
+      const its = loads(A);
+      webContents.loadURL(B);
+      host('domReady');
+      assert.deepStrictEqual(heardOf(), [NAVIGATE, READY]);
+      let late = 0;
+      webContents.on('dom-ready', () => late++);
+      await settled();
+      assert.strictEqual(late, 0);
+      host('didFailLoad', { loadId: its.id, url: A, ...CANCELLED });
+    }
+  },
   async 'a page that stays when it would go itself leaves nothing behind for the next load'() {
     const { window, host, load, events } = page();
     host('willNavigate', { url: B });

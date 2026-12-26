@@ -534,6 +534,13 @@ static void did_navigate_with_a_status(void) {
     EXPECT(@"app told window.didNavigate {url: \"http://unit.invalid/gone\", windowId: 5}");
 }
 
+// spec: EHEngine.h viewDOMDidLoad: -- of the document that is shown, so it needs no more
+static void dom_ready(void) {
+    CHECK([[view() delegate] respondsToSelector:@selector(viewDOMDidLoad:)]);
+    [[view() delegate] viewDOMDidLoad:view()];
+    EXPECT(@"app told window.domReady {windowId: 5}");
+}
+
 static void did_navigate_in_page(void) {
     [[view() delegate] view:view() didNavigateInPageToURL:@"http://unit.invalid/#there"];
     EXPECT(@"app told window.didNavigateInPage {url: \"http://unit.invalid/#there\", windowId: 5}");
@@ -1391,7 +1398,7 @@ static void ground_beside_a_held_page(void) {
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
-    CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_with_a_status), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
+    CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_with_a_status), CASE(dom_ready), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),

@@ -359,6 +359,8 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
     [_mainProcess emit:@"window.didNavigate" payload:told];
 }
 
+- (void)viewDOMDidLoad:(id<EHEngineView>)view { [_mainProcess emit:@"window.domReady" payload:@{@"windowId": @(_windowId)}]; }
+
 - (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {
     NSInteger loadId = [view eventLoadNumber];
     [_mainProcess emit:@"window.didNavigateInPage" payload:loadId
