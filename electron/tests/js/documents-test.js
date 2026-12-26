@@ -448,6 +448,21 @@ const cases = {
     assert.deepStrictEqual(heard, [true]);
   },
 
+  // spec: electron/runtime/js/bootstrap.js -- a small Buffer is a view of a pool. clone.js sends a Buffer's own bytes only, but
+  //       of a plain view it sends the whole of what it is a view of
+  async "a message carries no other Buffer's bytes"() {
+    const [text] = await runApp(`({ ipcMain, BrowserWindow }, report) => {
+      const { webContents } = new BrowserWindow();
+      Buffer.from('the password of someone else');
+      const plain = (buffer) => new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.length);
+      webContents.send('x', ...[Buffer.from('mine'), Buffer.concat([Buffer.from('m')]), Buffer.allocUnsafe(3).fill(1)].map(plain));
+      setTimeout(() => webContents.send('done'), 0);
+      report([0]);
+    }`, () => {}).then(() => sentByLastApp.filter((frame) => frame.m === 'window.send').map((frame) => frame.p.args));
+    assert.deepStrictEqual(clone.decode(text).map((each) => [Buffer.from(each).toString('latin1'), each.buffer.byteLength]),
+      [['mine', 4], ['m', 1], ['\x01\x01\x01', 3]]);
+  },
+
   // spec: electron/runtime/js/renderer.js getPathForFile -- a File tells the time that its file has now, the note the one it had
   async 'a file that was saved again keeps its path, unless it could be another'() {
     const { window: page } = loadRenderer(path.join(ROOT, 'js/renderer.js'), { log() {}, send() {}, sendSync() {} });

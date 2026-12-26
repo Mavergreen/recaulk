@@ -1,6 +1,9 @@
 'use strict';
 // Runs as the Node main process. Installs the electron shim ahead of the app's
 // own modules, then loads the app's real entry point unmodified.
+// A small Buffer is a view of a pool that others share, and a message carries the whole of what a plain view of it is a view
+// of (clone.js knows only a Buffer itself). So there is no pool, from before anything can take from it.
+Buffer.poolSize = 0;
 const Module = require('module');
 const path = require('path');
 const fs = require('fs');
