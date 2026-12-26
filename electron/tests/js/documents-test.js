@@ -1642,10 +1642,12 @@ const cases = {
     window.close();
     host.emit('window.stays', { windowId: window.id });
     assert.deepStrictEqual(host.take('app.stays'), []);
-    app.on('before-quit', () => app.quit());
+    let asked = 0;
+    app.on('before-quit', () => { asked++; app.quit(); });
+    app.on('quit', () => new host.electron.BrowserWindow().destroy());      // so late, it ends nothing again
     window.on('close', () => window.destroy());
     app.quit();
-    assert.deepStrictEqual([host.take('app.quit').length, host.take('app.stays').length], [1, 0]);
+    assert.deepStrictEqual([asked, host.take('app.quit').length, host.take('app.stays').length], [1, 1, 0]);
   },
 
   // spec: electron/runtime/host/EHChannel.m nextCommand -- it leaves these queued while the host waits for the app
