@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -794,7 +795,9 @@ class Receipt(unittest.TestCase):
             r["files"]["outputs"] += [{"path": RES + "zz/" + n, "state": "linked", "target": t} for n, t in links.items()]
             r["files"]["outputs"].sort(key=lambda f: f["path"])
             return r
-        for links in ({"d": "../../MacOS", "l": "d/Sample"}, {"l": "../../MacOS/../Info.plist"}, {"l": "../.."}, {"l": "gone/x"}):
+        for links in ({"d": "../../MacOS", "l": "d/Sample"}, {"l": "../../MacOS/../Info.plist"}, {"l": "../.."}, {"l": "gone/x"},
+                      # U+212A isn't the link K on a disk, though it is in NFC
+                      {"K": "../../MacOS", "l": "\u212a/../../etc"}):
             with self.subTest(links):
                 p.read_receipt(*packed(linked(**links)))
         for links in ({"l": "../../../x"}, {"l": "../../.."}, {"d": "../app.asar/node_modules/pty", "l": "d/../../../../../x"},
@@ -812,7 +815,7 @@ class Receipt(unittest.TestCase):
                 r = copy.deepcopy(SAMPLE)
                 r["files"]["outputs"] += [{"path": RES + x[n], "state": "linked", "target": "app.asar"} for n in "ab"]
                 r["files"]["outputs"].sort(key=lambda f: f["path"])
-                if x["one"]:
+                if x["one"] or len({unicodedata.normalize("NFC", x[n]) for n in "ab"}) == 1:
                     self.refused("paths", r)
                 else:
                     p.read_receipt(*packed(r))
@@ -924,6 +927,48 @@ class Receipt(unittest.TestCase):
                             self.refused("paths", r)
         says = [x["says"] for x in p.RECEIPT["rules"] if x["id"] == "paths"][0]
         self.assertIn("the same characters, with nothing converted", says)
+
+    def test_no_two_outputs_are_the_same_in_nfc(self):
+        # spec: grammar.md "The recorded set", rule 6 -- at a creation they would be one name, though HFS+ has two files
+        def holding(*outputs, preload="app.asar/preload.js"):
+            r = copy.deepcopy(SAMPLE)
+            for n, target in outputs:
+                r["files"]["outputs"].append(dict({"path": RES + n}, **(
+                    {"state": "linked", "target": target} if target else {"state": "copied", "sha256": SHA, "mode": "0644"})))
+            r["files"]["outputs"].sort(key=lambda f: f["path"])
+            r["configurations"]["creations"][0]["values"]["preload"] = {"provenance": "explicit", "value": preload}
+            r["configurations"]["creations"].sort(key=c.canonical)
+            return r
+        for a, b, one in (("K", "\u212a", False), ("\u2260", "=\u0338", False), ("\u00e9", "e\u0301", True),
+                          ("\U0002f800", "\u4e3d", False)):
+            self.assertEqual(hfsnames.fold(a) == hfsnames.fold(b), one)
+            for a, b in ((a, b), (b, a)):
+                for outputs in ([(a + ".js", None), (b + ".js", None)],                 # two files
+                                [("%s/p.js" % a, None), ("%s/p.js" % b, None)],         # the same file in two folders
+                                [("%s/a.js" % a, None), ("%s/b.js" % b, None)],         # only the folders are the same
+                                [("x/%s/y/a.js" % a, None), ("x/%s/z/b.js" % b, None)],
+                                [(a, "preload.js"), (b, None)],                         # a link and a file
+                                [(a, "node_modules"), (b + "/p.js", None)],             # a link and a folder
+                                [(a, None), (b + "/p.js", None)]):                      # a file and a folder
+                    with self.subTest(outputs):
+                        self.refused("paths", holding(*[("app.asar/" + n, target) for n, target in outputs]))
+            for names in (("%s/a.js" % a, "%s/b.js" % a), ("%s/a.js" % a, "x/%s/a.js" % b)):
+                with self.subTest(names):
+                    p.read_receipt(*packed(holding(*[("app.asar/" + n, None) for n in names])))
+
+        # k and U+212A are neither one name on a disk nor the same in NFC, so a creation must not take one for the other
+        content, kelvin = later(enforced), "app.asar/\u212a.js"
+        for recorded_as, taken in (("app.asar/k.js", {"app.asar/k.js"}), (kelvin, {kelvin, "app.asar/K.js"})):
+            r = holding(("app.asar/k.js", None), (kelvin, None), preload=recorded_as)
+            p.read_receipt(*packed(r))
+            for given in ("app.asar/k.js", "app.asar/K.js", kelvin):
+                with self.subTest(recorded=recorded_as, given=given):
+                    got = accepts(content, VERSION, "browser-window", {"preload": "/A/" + given}, set(), r)
+                    self.assertEqual(got is not None, given in taken)
+
+        says = [x["says"] for x in p.RECEIPT["rules"] if x["id"] == "paths"][0]
+        for word in ("one name on a Mac's disk, or the same in NFC", "of another, or are the same in NFC, for any n"):
+            self.assertIn(word, says)
 
     def test_the_combinations_of_one_record(self):
         flags = [x["name"] for x in d.version_row(p.CONTENT.table, VERSION)["preferences"] if x["types"] == ["boolean"]]
