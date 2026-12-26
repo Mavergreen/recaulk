@@ -808,6 +808,60 @@ static void capture_size(void) {
     CHECK(capture(NSZeroRect) == nil);
 }
 
+static void edge_color(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    __block NSColor *color = nil;
+    __block int times = 0;
+    void (^completion)(NSColor *) = ^(NSColor *given) { times++; color = [[given retain] autorelease]; };
+    // The colour's channels, 0 to 255, or "nil"
+    NSString *(^edge)(void) = ^NSString *{
+        times = 0;
+        color = nil;
+        [view edgeColorWithCompletion:completion];
+        CHECK(times == (gDefers ? 0 : 1), @"%d completions at once", times);
+        turn(5, ^BOOL { return times > 0; });
+        settle();
+        CHECK(times == 1, @"%d completions", times);
+        if (!color) return @"nil";
+        CGFloat channels[4];
+        [[color colorUsingColorSpaceName:NSDeviceRGBColorSpace] getComponents:channels];
+        return [NSString stringWithFormat:@"%.0f %.0f %.0f", channels[0] * 255, channels[1] * 255, channels[2] * 255];
+    };
+    BOOL (^near)(NSString *, int, int, int) = ^BOOL(NSString *got, int red, int green, int blue) {
+        int is[3] = {-9, -9, -9};
+        sscanf([got UTF8String], "%d %d %d", &is[0], &is[1], &is[2]);
+        return abs(is[0] - red) <= 2 && abs(is[1] - green) <= 2 && abs(is[2] - blue) <= 2;
+    };
+    // The last row alone, and only its right end, is the colour; "right" is how far that ends from the edge
+    NSString *(^page)(int) = ^NSString *(int right) {
+        return [NSString stringWithFormat:@"<body style='margin:0'><style>div { position: fixed; bottom: 0; height: 1px }</style>"
+            "<div style='left:0;width:200px;background:rgb(200,0,0)'></div>"
+            "<div style='right:%dpx;width:60px;background:rgb(10,20,30)'></div>", right];
+    };
+    load(host, view, @"a", page(0));
+    NSString *got = edge();
+    CHECK(near(got, 10, 20, 30), @"%@", got);
+    load(host, view, @"b", @"<body>word</body>");
+    got = edge();
+    CHECK(near(got, 255, 255, 255), @"%@", got);
+    [(WebView *)[view view] setDrawsBackground:NO];
+    load(host, view, @"c", @"<body>word</body>");
+    CHECK([edge() isEqual:@"nil"], @"%@", color);
+    load(host, view, @"d", page(20));   // as beside a rounded corner
+    got = edge();
+    CHECK(near(got, 10, 20, 30), @"%@", got);
+    load(host, view, @"e", page(48));   // further in than that
+    CHECK([edge() isEqual:@"nil"], @"%@", color);
+    [(WebView *)[view view] setDrawsBackground:YES];
+    load(host, view, @"f", page(0));
+    times = 0;
+    [view edgeColorWithCompletion:completion];
+    [view close];
+    CHECK(times == 1 && (color == nil) == gDefers, @"%d %@", times, color);
+    CHECK([edge() isEqual:@"nil"], @"%@", color);
+}
+
 static void pdf_header(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
@@ -1793,6 +1847,7 @@ static void cookies_round_trip(void) {
 - (void)close {}
 - (void)setDelegate:(id)delegate {}
 - (NSInteger)eventLoadNumber { return 0; }
+- (void)edgeColorWithCompletion:(void (^)(NSColor *color))done { done(nil); }
 - (void)evaluate:(NSString *)source inFrame:(EHFrameRef *)frame world:(EHWorld)world
       completion:(void (^)(EHIPCPayload *result, NSError *error))done {
     script = [source copy];
@@ -2195,7 +2250,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(close_inside_dialog), CASE(close_twice), CASE(close_while_loading), CASE(released_unclosed),
     CASE(held_decision), CASE(decision_without_delegate), CASE(choose_files), CASE(files_are_noted_before_the_answer),
     CASE(zoom_round_trip), CASE(find_hit_and_miss), CASE(history), CASE(clear_history), CASE(editing_select_all),
-    CASE(capture_size), CASE(pdf_header), CASE(print_operation), CASE(view_lost_during_a_call),
+    CASE(capture_size), CASE(edge_color), CASE(pdf_header), CASE(print_operation), CASE(view_lost_during_a_call),
     CASE(freeze_one_view), CASE(files_entering),
     CASE(load_numbers),
     CASE(request_stages), CASE(request_cancelled), CASE(request_redirected), CASE(request_load_lost),

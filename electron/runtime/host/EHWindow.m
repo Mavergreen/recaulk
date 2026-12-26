@@ -12,48 +12,16 @@
 @interface EHFullFrameView : NSView {
     NSColor *_declaredGround;   // the app's own backgroundColor, if it named one
     NSColor *_ground;           // what to paint while the page is held still
+    NSUInteger _hold;           // changes when the page is held, and when it is let go
 }
 // Electron's backgroundColor, for an app that sets one.
 - (void)setDeclaredGround:(NSColor *)color;
 // The colour to stand in for the page for as long as it is being held still, so
 // that what a drag uncovers beside it carries on from the page rather than
 // interrupting it.
-- (void)holdGroundOfPage:(NSView *)page;
+- (void)holdGroundOfPage:(id<EHEngineView>)page;
 - (void)releaseGround;
 @end
-
-// How far in from the corner the read is willing to look. It has to clear a
-// page's own rounded corner, and there is no asking a page how round it is.
-static const CGFloat EHPageCornerReach = 48.0;
-
-// The colour a page ends on at its bottom-right. The page is made to draw the
-// piece being read, and that happens with the mouse already down and the window
-// not yet following it, so the piece is kept to the shortest run the read can
-// work from: a strip the width of the window is a beat of stillness at the top
-// of every drag. The read walks in from the corner, because a page's corner is
-// usually rounded and the pixels in the curve are half background; the colour
-// wanted is the first one the page painted outright.
-static NSColor *EHEdgeColorOfPage(NSView *page) {
-    NSRect bounds = [page bounds];
-    if (NSIsEmptyRect(bounds)) return nil;
-    // A page's bottommost row is at its highest y when it draws top-down, which
-    // a page, being what it is, does.
-    CGFloat bottom = [page isFlipped] ? NSMaxY(bounds) - 1 : NSMinY(bounds);
-    CGFloat reach = MIN(NSWidth(bounds), EHPageCornerReach);
-    NSRect strip = NSMakeRect(NSMaxX(bounds) - reach, bottom, reach, 1);
-    NSBitmapImageRep *rep = [page bitmapImageRepForCachingDisplayInRect:strip];
-    if (!rep || [rep pixelsWide] < 1 || [rep pixelsHigh] < 1) return nil;
-    [page cacheDisplayInRect:strip toBitmapImageRep:rep];
-
-    for (NSInteger x = [rep pixelsWide] - 1; x >= 0; x--) {
-        NSColor *pixel = [rep colorAtX:x y:0];
-        // A page drawing through its own compositing layers can answer with
-        // nothing at all, and a window filled with nothing would only look
-        // broken; something the app or the window can say stands in for it.
-        if (pixel && [pixel alphaComponent] > 0.99) return pixel;
-    }
-    return nil;
-}
 
 @implementation EHFullFrameView
 
@@ -74,18 +42,28 @@ static NSColor *EHEdgeColorOfPage(NSView *page) {
     [super setFrameSize:window ? [window frame].size : size];
 }
 
-- (void)holdGroundOfPage:(NSView *)page {
+- (void)holdGroundOfPage:(id<EHEngineView>)page {
     [self releaseGround];
     // The page's own edge first. An app's backgroundColor answers a different
     // question — what lies behind the page — and only sometimes the same one:
     // Slack names white for behind a page whose edges are aubergine. The read
     // is of the very pixels the uncovered ground has to sit beside, so it wins,
     // and what the app named is what there is to fall back on.
-    _ground = [(EHEdgeColorOfPage(page) ?: _declaredGround) retain];
+    // Until the engine has answered, which may take it a turn or more, what the app named has to do.
+    _ground = [_declaredGround retain];
+    NSUInteger hold = _hold;
+    __block BOOL late = NO;
+    [page edgeColorWithCompletion:^(NSColor *color) {
+        if (!color || hold != _hold) return;
+        [_ground release]; _ground = [color retain];
+        if (late) [self setNeedsDisplay:YES];
+    }];
+    late = YES;
 }
 
 - (void)releaseGround {
     [_ground release]; _ground = nil;
+    _hold++;
 }
 
 // The title bar this view stands in front of is still drawn underneath it, and
@@ -110,7 +88,7 @@ static void EHSetPagesFrozen(NSView *view, BOOL frozen) {
     if (page && [page isFrozen] != frozen) {
         NSView *parent = [view superview];
         EHFullFrameView *ground = [parent isKindOfClass:[EHFullFrameView class]] ? (EHFullFrameView *)parent : nil;
-        if (frozen) [ground holdGroundOfPage:view];
+        if (frozen) [ground holdGroundOfPage:page];
         else [ground releaseGround];
         [page setFrozen:frozen];
     }

@@ -103,7 +103,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 @synthesize calls = _calls, late = _late, entries = _entries, at = _at, result = _result, found = _found, printed = _printed;
 @synthesize dragsWindow = _dragsWindow, image = _image, pdf = _pdf, delegate = _delegate, viewId = _viewId;
 @synthesize preloadScripts = _preloadScripts, userAgent = _userAgent, zoomFactor = _zoomFactor, spellChecking = _spellChecking;
-@synthesize frozen = _frozen, eventLoadNumber = _eventLoadNumber;
+@synthesize frozen = _frozen, eventLoadNumber = _eventLoadNumber, edgeColor = _edgeColor;
 
 #define SAY(format, ...) NOTE(@"view %ld " format, (long)_viewId, ##__VA_ARGS__)
 
@@ -122,7 +122,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 }
 - (void)dealloc {
     [self close];
-    [_calls release]; [_entries release]; [_result release]; [_image release]; [_pdf release]; [_preloadScripts release];
+    [_calls release]; [_entries release]; [_result release]; [_image release]; [_pdf release]; [_edgeColor release]; [_preloadScripts release];
     [_userAgent release]; [_view release]; [_waiting release];
     [super dealloc];
 }
@@ -177,6 +177,11 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 - (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion {
     SAY(@"captureRect: %@", NSStringFromRect(rect));
     [self finish:^(BOOL gone) { completion(gone ? nil : _image); }];
+}
+- (void)edgeColorWithCompletion:(void (^)(NSColor *color))completion {
+    SAY(@"edgeColor, frozen: %d", _frozen);
+    NSColor *color = [[_edgeColor retain] autorelease];
+    [self finish:^(BOOL gone) { completion(gone ? nil : color); }];
 }
 - (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion {
     SAY(@"PDFWithOptions: %@", standInText(options));

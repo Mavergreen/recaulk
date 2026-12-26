@@ -30,6 +30,7 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property BOOL found, printed, dragsWindow;
 @property (retain) NSBitmapImageRep *image;
 @property (retain) NSData *pdf;
+@property (retain) NSColor *edgeColor;               // as it is when edgeColorWithCompletion: is called
 @property NSInteger eventLoadNumber;                 // for a test to set round an event
 @end
 

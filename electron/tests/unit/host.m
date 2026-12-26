@@ -277,12 +277,92 @@ static void released_without_teardown(void) {
     EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 8", @"view 8 close, delegate nil");
 }
 
+// EHWindow.m's view beside a page that is held still, which writes down each repaint
+@interface EHFullFrameView : NSView
+- (void)setDeclaredGround:(NSColor *)color;
+@end
+@interface Ground : EHFullFrameView
+@end
+@implementation Ground
+- (void)setNeedsDisplay:(BOOL)needs { [gCalls addObject:@"repaint"]; [super setNeedsDisplay:needs]; }
+@end
+// What stands in for a window here, so that none is made
+@interface Frame : NSObject
+@property (retain) NSView *contentView;
+@end
+@implementation Frame
+@synthesize contentView = _contentView;
+- (void)dealloc { [_contentView release]; [super dealloc]; }
+@end
+
+static void ground_beside_a_held_page(void) {
+    NSColor *declared = [NSColor redColor], *first = [NSColor greenColor], *second = [NSColor blueColor];
+    Ground *ground = [[[Ground alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)] autorelease];
+    [ground setDeclaredGround:declared];
+    [ground addSubview:[view() view]];
+    Frame *frame = [[[Frame alloc] init] autorelease];
+    [frame setContentView:[[[NSView alloc] initWithFrame:[ground frame]] autorelease]];
+    [[frame contentView] addSubview:ground];
+    EHWindow *window = [gApp windowWithId:kWindow];
+    [window setValue:frame forKey:@"window"];
+    [gCalls removeAllObjects];
+    // What it paints now
+    NSColor *(^painted)(void) = ^NSColor *{
+        NSBitmapImageRep *image = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:1 pixelsHigh:1 bitsPerSample:8
+            samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0] autorelease];
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:image]];
+        [ground drawRect:NSMakeRect(0, 0, 1, 1)];
+        [NSGraphicsContext restoreGraphicsState];
+        NSColor *pixel = [image colorAtX:0 y:0];
+        return [pixel redComponent] > 0.9 ? declared : [pixel blueComponent] > 0.9 ? second : first;
+    };
+    void (^begin)(void) = ^{ [window windowWillStartLiveResize:nil]; }, (^end)(void) = ^{ [window windowDidEndLiveResize:nil]; };
+    NSString *asked = @"view 5 edgeColor, frozen: 0";   // while the page still covers what is asked about
+
+    [view() setEdgeColor:first];
+    begin();
+    CHECK([view() isFrozen]);
+    CHECK(painted() == (gLate ? declared : first), @"%@", painted());
+    EXPECT(asked);
+    turn();
+    CHECK(painted() == first, @"%@", painted());
+    if (gLate) EXPECT(@"repaint"); else EXPECT();
+    end();
+    CHECK(![view() isFrozen] && painted() == declared, @"%@", painted());
+
+    begin();
+    end();
+    turn();   // the answer comes after the resize has ended
+    CHECK(painted() == declared, @"%@", painted());
+    EXPECT(asked);
+
+    begin();
+    end();
+    [view() setEdgeColor:second];
+    begin();
+    CHECK(painted() == (gLate ? declared : second), @"%@", painted());
+    turn();   // the first resize's answer and the second's
+    CHECK(painted() == second, @"%@", painted());
+    if (gLate) EXPECT(asked, asked, @"repaint"); else EXPECT(asked, asked);
+    end();
+
+    [view() setEdgeColor:nil];
+    begin();
+    turn();
+    CHECK(painted() == declared, @"%@", painted());
+    EXPECT(asked);
+    end();
+    [window setValue:nil forKey:@"window"];
+    [[view() view] removeFromSuperview];
+}
+
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
-    CASE(response_after_destroy), CASE(released_without_teardown),
+    CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
 };
 
 static void runCase(void (*run)(void)) {

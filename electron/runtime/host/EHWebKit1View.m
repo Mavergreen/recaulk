@@ -99,6 +99,39 @@ typedef void (^EHAct)(EHWebKit1View *view, id answer);   // answer nil: none cam
 
 @end
 
+// How far in from the corner the read is willing to look. It has to clear a
+// page's own rounded corner, and there is no asking a page how round it is.
+static const CGFloat EHPageCornerReach = 48.0;
+
+// The colour a page ends on at its bottom-right. The page is made to draw the
+// piece being read, and that happens with the mouse already down and the window
+// not yet following it, so the piece is kept to the shortest run the read can
+// work from: a strip the width of the window is a beat of stillness at the top
+// of every drag. The read walks in from the corner, because a page's corner is
+// usually rounded and the pixels in the curve are half background; the colour
+// wanted is the first one the page painted outright.
+static NSColor *EHEdgeColorOfPage(NSView *page) {
+    NSRect bounds = [page bounds];
+    if (NSIsEmptyRect(bounds)) return nil;
+    // A page's bottommost row is at its highest y when it draws top-down, which
+    // a page, being what it is, does.
+    CGFloat bottom = [page isFlipped] ? NSMaxY(bounds) - 1 : NSMinY(bounds);
+    CGFloat reach = MIN(NSWidth(bounds), EHPageCornerReach);
+    NSRect strip = NSMakeRect(NSMaxX(bounds) - reach, bottom, reach, 1);
+    NSBitmapImageRep *rep = [page bitmapImageRepForCachingDisplayInRect:strip];
+    if (!rep || [rep pixelsWide] < 1 || [rep pixelsHigh] < 1) return nil;
+    [page cacheDisplayInRect:strip toBitmapImageRep:rep];
+
+    for (NSInteger x = [rep pixelsWide] - 1; x >= 0; x--) {
+        NSColor *pixel = [rep colorAtX:x y:0];
+        // A page drawing through its own compositing layers can answer with
+        // nothing at all, and a window filled with nothing would only look
+        // broken; something the app or the window can say stands in for it.
+        if (pixel && [pixel alphaComponent] > 0.99) return pixel;
+    }
+    return nil;
+}
+
 // What a page's own scripts would call its origin, near enough to tell two sites apart. Nothing decides by it.
 static NSString *originOf(NSURL *url) {
     NSString *scheme = [[url scheme] lowercaseString], *host = [[url host] lowercaseString];
@@ -421,6 +454,12 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
     NSBitmapImageRep *image = _closed ? nil : [_webView bitmapImageRepForCachingDisplayInRect:rect];
     if (image) [_webView cacheDisplayInRect:rect toBitmapImageRep:image];
     [self finish:^(BOOL gone) { completion(gone ? nil : image); }];
+}
+
+- (void)edgeColorWithCompletion:(void (^)(NSColor *color))completion {
+    [[self retain] autorelease];
+    NSColor *color = _closed ? nil : EHEdgeColorOfPage(_webView);
+    [self finish:^(BOOL gone) { completion(gone ? nil : color); }];
 }
 
 // The whole of the page, not just what the view shows; nil once the view is closed

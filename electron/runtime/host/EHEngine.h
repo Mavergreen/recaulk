@@ -79,11 +79,9 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @protocol EHEngineView <NSObject>
 @property (assign) id<EHEngineViewDelegate> delegate;
 @property (readonly) NSInteger viewId;
-// For stage 2 to decide: when a drag begins, the host draws one row of this view into a bitmap, to read the page's colour at its
-// edge (EHWindow.m EHEdgeColorOfPage), and uses it at once. WKWebView draws in another process, so its engine needs a
-// question that is answered later, or a snapshot it already has.
-// The same object for the view's whole life, which the host may move, clip, hide or size to zero. It answers zoomPageIn:,
-// zoomPageOut: and resetPageZoom:, which menus send down the responder chain.
+// The same object for the view's whole life, which the host may move, clip, hide or size to zero. The host never
+// reads its pixels; edgeColorWithCompletion: is for that. It answers zoomPageIn:, zoomPageOut: and resetPageZoom:, which
+// menus send down the responder chain.
 @property (readonly) NSView *view;
 @property (readonly) BOOL closed;
 @property (copy) NSArray *preloadScripts;           // takes effect at the next document
@@ -121,6 +119,8 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 - (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion;
 - (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion;
 - (BOOL)pointDragsWindow:(NSPoint)windowPoint;
+// The colour at the right end of the page's last row; nil if it isn't opaque or isn't known.
+- (void)edgeColorWithCompletion:(void (^)(NSColor *color))completion;
 @property (getter=isFrozen) BOOL frozen;            // holds the page still during a live resize
 - (void)askToUnloadWithCompletion:(void (^)(BOOL mayClose))completion;   // WebKit1: YES at once; uncalled in stage 1
 - (void)close;                                      // idempotent; after it no event names this view
