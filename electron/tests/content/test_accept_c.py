@@ -779,6 +779,51 @@ class Receipt(unittest.TestCase):
                       app + "/Contents/Resources/.", "/tmp/Resources"):
             self.refuses("not a bundle's Contents/Resources", where)
 
+    def executable(self, resources):
+        """A new executable of the bundle with these resources."""
+        macos = os.path.join(os.path.dirname(resources), "MacOS")
+        os.mkdir(macos)
+        with open(os.path.join(macos, "z"), "wb"):
+            pass
+        return os.path.join(macos, "z")
+
+    def test_each_way_to_start_an_app(self):
+        """The paths are as _NSGetExecutablePath gives them on 10.9.5 for each start."""
+        z = self.executable(self.bundle())
+        macos, away = os.path.dirname(z), tempfile.mkdtemp(dir=TEMP)
+        os.symlink(z, os.path.join(away, "z"))
+        os.symlink(os.path.dirname(os.path.dirname(macos)), os.path.join(away, "Link.app"))
+        # Contents linked to another app's is that whole app, its code and its receipt
+        os.mkdir(os.path.join(away, "Linked.app"))
+        os.symlink(os.path.dirname(macos), os.path.join(away, "Linked.app", "Contents"))
+        for start in (z, away + "/z", macos + "/./z", macos + "/../MacOS/z", away + "/Link.app/Contents/MacOS/z",
+                      away + "/Linked.app/Contents/MacOS/z"):
+            self.assertEqual(self.cli("start", executable=start), {"ok": True, "why": ""}, start)
+
+    def test_a_start_that_is_refused(self):
+        def refuses(why, executable):
+            got = self.cli("start", executable=executable)
+            self.assertFalse(got["ok"], executable)
+            self.assertIn(why, got["why"])
+        other = self.bundle()
+        for name in ("Resources", "drydock-electron"):      # linked out of the bundle, by each way to start it
+            where = self.bundle()
+            z, out = self.executable(where), where if name == "Resources" else os.path.join(where, name)
+            shutil.rmtree(out)
+            os.symlink(other if name == "Resources" else os.path.join(other, name), out)
+            link = os.path.join(tempfile.mkdtemp(dir=TEMP), "z")
+            os.symlink(z, link)
+            macos = os.path.dirname(z)
+            for start in (z, link, macos + "/./z", macos + "/../MacOS/z"):
+                refuses("a link to a file outside the bundle", start)
+        refuses("the executable: No such file", z + "-none")
+        refuses("the executable: No such file", "")
+        for start in ("/", "/bin/sh", os.path.join(other, "drydock-electron", "receipt.json")):
+            refuses("not in a bundle's Contents/MacOS", start)
+        loose = os.path.join(tempfile.mkdtemp(dir=TEMP), "MacOS")
+        shutil.copytree(macos, loose)
+        refuses("not a bundle's Contents/Resources", loose + "/z")
+
     def test_a_bundle_named_in_another_case(self):
         """On a disk that takes any case. A link inside may spell the bundle otherwise than the path it was started by."""
         where = self.bundle()

@@ -10,9 +10,13 @@ typedef struct EHReceipt EHReceipt;
 
 // spec: Drydock's interfaces design, seam 3 -- RESOURCES is the bundle's Contents/Resources, and the receipt is
 //       drydock-electron/receipt.json there, with its hash in receipt.json.sha256: 64 hexadecimal digits and a newline.
-// RESOURCES is spelled as the app was started, as "/Applications/Some.app/Contents/Resources", and not resolved: the
-// bundle is what is left without its last two names, and neither they nor the receipt may link out of it.
-// CONTENT must outlive the receipt. NULL: refused, and WHY says what.
+// Neither may link out of the bundle. CONTENT must outlive the receipt. NULL: refused, and WHY says what.
+// A runtime calls this one, with the app's own executable as _NSGetExecutablePath names it, by whatever link or ".." it was
+// started. The links to the executable are followed, and then Resources is the one beside its MacOS. So where Contents is a
+// link to another app's, that app is meant, both its code and its receipt.
+EHReceipt *EHReceiptOpenFor(const char *executable, const EHContent *content, char *why, size_t size);
+// For a caller that has RESOURCES already. It must end in exactly "/Contents/Resources", in any letter case, and the bundle
+// is what is left without that. Resources must not have been resolved, or a link out of the bundle can't be seen.
 EHReceipt *EHReceiptOpen(const char *resources, const EHContent *content, char *why, size_t size);
 EHReceipt *EHReceiptRead(const char *bytes, size_t length, const EHContent *content, char *why, size_t size);  // the file's text
 const EHJSON *EHReceiptRoot(const EHReceipt *receipt);
