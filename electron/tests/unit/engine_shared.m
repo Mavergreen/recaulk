@@ -935,6 +935,27 @@ void messages_after_a_number(void) {
     [view close];
 }
 
+// spec: EHEngine.h -- while one view's page waits for the host's answer, another view's load goes ahead
+void others_load_while_one_waits(void) {
+    Host *asks = [[Host new] autorelease], *loads = [[Host new] autorelease];
+    id<EHEngineView> asking = unitView(asks, 1, nil), loading = viewFor(loads, 2, nil);
+    [asking loadURL:served(@"page?asks") number:1];
+    [loading loadURL:served(@"page?first") number:1];
+    CHECK(waitFor(^BOOL { return [endsOf(1, asks->loads) count] && [endsOf(1, loads->loads) count]; }), @"%@ %@", asks->loads, loads->loads);
+    __block BOOL during = NO;
+    asks->onSync = [^(id<EHEngineView> from, NSString *text, void (^reply)(EHIPCPayload *)) {
+        [loading loadURL:served(@"page?second") number:2];
+        during = turn(3, ^BOOL { return [endsOf(2, loads->loads) count] > 0; });
+        reply(nil);
+    } copy];
+    value(asking, @"unit.sendSync('wait'); ''");
+    CHECK([asks count:@"sync"] == 1 && during, @"%@", loads->loads);
+    CHECK(waitFor(^BOOL { return [endsOf(2, loads->loads) count] > 0; }), @"%@", loads->loads);
+    checkOrder(2, loads->loads);
+    [asking close];
+    [loading close];
+}
+
 #pragma mark - Schemes and the cache
 
 void scheme_request(void) {

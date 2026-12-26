@@ -318,13 +318,13 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
 - (void)tell:(void (^)(id<EHEngineViewDelegate> delegate, EHWebKit1View *view))event { [self tellOfLoad:0 event:event]; }
 
 - (void)tellOfLoad:(NSInteger)number event:(void (^)(id<EHEngineViewDelegate> delegate, EHWebKit1View *view))event {
-    EHLater(self, ^(EHWebKit1View *view) {
+    EHTell(self, ^(EHWebKit1View *view) {
         id<EHEngineViewDelegate> delegate = [view heldDelegate];
         NSInteger outer = view->_eventLoadNumber;   // of an event that this one comes inside
         view->_eventLoadNumber = number;
         @try { event(delegate, view); }
         @finally { view->_eventLoadNumber = outer; }
-    }, nil);
+    });
 }
 
 // Gives a completion its answer. gone: this view was closed before that could be delivered.
@@ -721,7 +721,7 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
 - (BOOL)runDialog:(NSString *)kind text:(NSString *)text {
     __block BOOL accepted = NO, answered = NO;
     [[self retain] autorelease];
-    EHAskNow(^{
+    EHAskNow(self, ^{
         [[self heldDelegate] view:self runDialog:kind text:text ?: @"" decision:^(BOOL given) {
             if (!answered) accepted = given;
             answered = YES;
@@ -757,7 +757,7 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
                          ? [element[@"WebElementIsSelected"] boolValue] : NO)};
     __block NSArray *items = defaultMenuItems;
     [[self retain] autorelease];
-    EHAskNow(^{
+    EHAskNow(self, ^{
         id<EHEngineViewDelegate> delegate = [self heldDelegate];
         if ([delegate respondsToSelector:@selector(view:menuItemsForContext:defaults:)])
             items = [delegate view:self menuItemsForContext:context defaults:defaultMenuItems];
@@ -770,7 +770,7 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
     [[self retain] autorelease];
     EHOpenRequest *request = [EHOpenRequest requestWithURL:[url absoluteString] frameName:nil features:nil viaLink:viaLink
                                                     opener:[self sender]];
-    EHAskNow(^{ [[self heldDelegate] view:self openRequested:request]; });
+    EHAskNow(self, ^{ [[self heldDelegate] view:self openRequested:request]; });
 }
 
 // window.open. The engine makes no child views (EHWebKit1Engine.m), so the page is always given nil.

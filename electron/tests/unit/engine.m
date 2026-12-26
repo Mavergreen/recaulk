@@ -74,6 +74,7 @@
     BOTH(load_ends_once) \
     BOTH(replaced_at_its_start) \
     BOTH(messages_after_a_number) \
+    BOTH(others_load_while_one_waits) \
     WK(wk_every_load_ends, "the ends that WebKit doesn't tell of, which this engine makes itself; load_numbers") \
     WK(wk_last_load_wins, "counts what WKWebView is asked, whose race between two loads this is") \
     WK(wk_redirect_title_agent, "this engine watches WKWebView's properties for them") \
@@ -106,6 +107,7 @@
     WEBKIT1(defer_asks_after_what_came_before, "tests WebKit1's switch to answer a turn later") \
     WEBKIT1(defer_evaluate_inside_callsync, "tests WebKit1's switch to answer a turn later") \
     WEBKIT1(defer_close_drops_events_and_completes_once, "tests WebKit1's switch to answer a turn later") \
+    WEBKIT1(blank_page_at_once, "WebKit1 loads one inside the call") \
     WEBKIT1(defer_leaves_webkit_alone_while_it_waits, "tests WebKit1's switch to answer a turn later") \
     HOST(cancelled_download_says_no_more, "EHApp, with a download of the test's own") \
     HOST(pause_answered_late, "EHApp, with a download of the test's own") \
