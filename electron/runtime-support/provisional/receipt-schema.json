@@ -8,7 +8,7 @@
   "Contents/Resources/drydock-electron/receipt.json.sha256: the 64 lower-case hex digits of the SHA-256 of receipt.json, and one newline.",
   "A path is written with / between its names, spelled as in the converted bundle. One that starts with Contents is from the bundle's root. A range is in bytes, from start up to but not including end."
  ],
- "limits": {"bytes": 16777216, "depth": 64, "values": 1048576},
+ "limits": {"bytes": 67108864, "depth": 64, "values": 4194304},
  "wrong": "The whole receipt is refused. The runtime exits with status 78 before any app code runs, and names the rule and the field, in the dialog or on stderr; it writes no observation, because a line needs a valid receipt. drydock-electron report fails and says the same.",
  "root": "receipt",
  "types": {
@@ -46,7 +46,7 @@
   }},
   "bundle": {"type": "object", "fields": {
    "identifier": {"type": "bundle-id", "required": true, "about": "CFBundleIdentifier"},
-   "version": {"type": "short-text", "required": true, "about": "CFBundleShortVersionString"},
+   "version": {"type": "short-text", "required": true, "null": true, "about": "CFBundleShortVersionString, null if there is none"},
    "executable": {"type": "file-name", "required": true, "about": "CFBundleExecutable. The launcher takes its name"}
   }},
   "bundle-id": {"type": "string", "min": 1, "max": 255, "pattern": "[0-9A-Za-z_-]+(\\.[0-9A-Za-z_-]+)*"},
@@ -66,9 +66,11 @@
   }},
   "electron": {"type": "object", "fields": {
    "version": {"type": "electron-version", "required": true, "about": "The original's Electron version. The defaults table's row is chosen by it"},
+   "node": {"type": "node-version", "required": true, "about": "The version of Node in the original's Electron, whole, read from the original. Never what the runtime has"},
    "evidence": {"type": "evidence", "required": true, "about": "What says so, at least one"}
   }},
   "electron-version": {"type": "string", "min": 5, "max": 64, "pattern": "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?"},
+  "node-version": {"type": "string", "min": 5, "max": 64, "pattern": "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?"},
   "evidence": {"type": "array", "items": "evidence-item", "min": 1, "max": 100, "order": "json-text"},
   "evidence-item": {"type": "object", "fields": {
    "path": {"type": "bundle-path", "required": true, "about": "The file, in the original"},
@@ -99,8 +101,8 @@
    "os": {"type": "os-value", "required": true, "about": "10.9"},
    "arch": {"type": "target-arch", "required": true, "about": "x86_64"},
    "webkit": {"type": "webkit-version", "required": true, "about": "The content's WebKit floor when the app was converted. It can raise what the runtime asks for, never lower it"},
-   "node": {"type": "addons", "required": true, "about": "Each native addon and what it needs of Node"},
-   "capabilities": {"type": "capabilities", "required": true, "about": "Named things that the runtime must have. The content defines none yet, so any name is refused"}
+   "node": {"type": "addons", "required": true, "about": "Each x86_64 Mach-O addon of the converted bundle, and what it needs of Node. An addon for another system or processor is only an output"},
+   "capabilities": {"type": "capabilities", "required": true, "about": "Named things that the runtime must have. They are requirements.json's capabilities. It has none yet, so any name is refused"}
   }},
   "os-value": {"type": "word", "of": ["10.9"]},
   "target-arch": {"type": "word", "of": ["x86_64"]},
@@ -112,12 +114,12 @@
   "napi-addon": {"type": "object", "fields": {
    "path": {"type": "bundle-path", "required": true, "about": "The addon, in the converted bundle"},
    "napi": {"type": "napi-version", "required": true, "about": "The N-API version it needs. process.versions.napi must be at least this"},
-   "cxx_runtime": {"type": "cxx-runtime", "required": false, "about": "The C++ runtime it links. Absent only if it links none"}
+   "cxx_runtime": {"type": "cxx-runtime", "required": false, "about": "The C++ runtime that it links, or a library of the payload that it loads does. Absent only if none does"}
   }},
   "node-addon": {"type": "object", "fields": {
    "path": {"type": "bundle-path", "required": true, "about": "The addon, in the converted bundle"},
    "modules": {"type": "modules-version", "required": true, "about": "The NODE_MODULE_VERSION it was built for, never Electron's own. process.versions.modules must be this"},
-   "cxx_runtime": {"type": "cxx-runtime", "required": false, "about": "The C++ runtime it links. Absent only if it links none"}
+   "cxx_runtime": {"type": "cxx-runtime", "required": false, "about": "The C++ runtime that it links, or a library of the payload that it loads does. Absent only if none does"}
   }},
   "napi-version": {"type": "integer", "min": 1, "max": 999},
   "modules-version": {"type": "integer", "min": 1, "max": 99999},
@@ -134,18 +136,22 @@
   "system-word": {"type": "word", "of": ["system"]},
 
   "files": {"type": "object", "fields": {
-   "outputs": {"type": "outputs", "required": true, "about": "Every file and link of the converted bundle, except the receipt and its checksum. A directory has no record of its own"},
+   "outputs": {"type": "outputs", "required": true, "about": "Every file, link and empty directory of the converted bundle, as convert leaves it, except the receipt and its checksum. A directory with something in it has no record of its own"},
    "load_before": {"type": "loads", "required": true, "about": "Images the runtime must load before a named addon"},
    "removed": {"type": "removals", "required": true, "about": "Everything of the original that was left out on purpose"}
   }},
   "outputs": {"type": "array", "items": "output", "min": 1, "max": 200000, "order": "by:path"},
   "output": {"type": "choice", "by": "state", "of": {
-   "adapted": "plain-file", "copied": "plain-file", "linked": "link", "replaced": "replaced-file"
+   "adapted": "plain-file", "copied": "plain-file", "directory": "directory", "linked": "link", "replaced": "replaced-file"
   }},
   "plain-file": {"type": "object", "fields": {
    "path": {"type": "bundle-path", "required": true, "about": "Where it is"},
    "sha256": {"type": "sha256", "required": true, "about": "Of its bytes, as written. The launch doesn't check it; report does"},
-   "mode": {"type": "file-mode", "required": true, "about": "0755 if the original's entry is executable, else 0644"}
+   "mode": {"type": "file-mode", "required": true, "about": "0755 if the original's entry is executable, else 0644"},
+   "original": {"type": "bundle-path", "required": false, "about": "Where it was in the original, whose files in an ASAR are as if it were a directory. Only there if that isn't path"}
+  }},
+  "directory": {"type": "object", "fields": {
+   "path": {"type": "bundle-path", "required": true, "about": "Where it is. Nothing is in it: macOS takes an app's languages from its .lproj directories, empty ones too"}
   }},
   "link": {"type": "object", "fields": {
    "path": {"type": "bundle-path", "required": true, "about": "Where it is"},
@@ -194,7 +200,7 @@
 
   "configurations": {"type": "object", "fields": {
    "app": {"type": "app-records", "required": true, "about": "The app-wide records"},
-   "creations": {"type": "creations", "required": true, "about": "The recorded set: one record for each combination of values at each site. A site of an always refused kind has none, and neither has a popup call that can't be read; each has a finding"}
+   "creations": {"type": "creations", "required": true, "about": "The recorded set: one record for each combination of values at each site. A site of an always refused kind has none, and neither has a popup call that can't be read; each has a finding, the popup's on cap:window-open. A popup that the app's handler denies on every path has none either (Drydock's amendment 11, C): a finding on cap:window-open names its site, with a note. If one opened after all, the check at creation would apply as for any other"}
   }},
   "app-records": {"type": "object", "fields": {
    "enable_sandbox": {"type": "flag-record", "required": true, "about": "app.enableSandbox() is called"},
@@ -228,7 +234,7 @@
   "privilege-item": {"type": "string", "min": 1, "max": 1024, "pattern": "built-in|[A-Za-z]+(\\+[A-Za-z]+)*"},
   "switches-record": {"type": "object", "fields": {
    "provenance": {"type": "switches-word", "required": true, "about": "explicit, or enforced if some switch can't be read"},
-   "value": {"type": "switch-items", "required": true, "about": "Those that can be read: name=value, name= for no value, and name if the value can't be read"}
+   "value": {"type": "switch-items", "required": true, "about": "Those whose name can be read: name=value, name= for no value, and name if the value can't be read"}
   }},
   "switch-items": {"type": "array", "items": "switch-item", "min": 0, "max": 1000, "order": "code-point"},
   "switch-item": {"type": "string", "min": 1, "max": 65536, "pattern": "[^=]+(=.*)?"},
@@ -252,8 +258,8 @@
    "attributes": {"type": "attributes", "required": true, "about": "Every attribute that the version's row lists, and webpreferences"}
   }},
   "place": {"type": "object", "fields": {
-   "path": {"type": "bundle-path", "required": true, "about": "The file, script or HTML, as the converted bundle spells it"},
-   "start": {"type": "offset", "required": true, "about": "The first byte, in the original file"},
+   "path": {"type": "bundle-path", "required": true, "about": "The file, script or HTML: a path of files.outputs, spelled the same, and no link"},
+   "start": {"type": "offset", "required": true, "about": "The first byte, in the original file, which is at that output's original if it has one"},
    "end": {"type": "offset", "required": true, "about": "The byte after the last"}
   }},
   "class-id": {"type": "known", "of": "class"},
@@ -290,7 +296,7 @@
    "id": {"type": "inventory-id", "required": true, "about": "The inventory entry"},
    "event": {"type": "use-name", "required": false, "about": "The use's event, where the id doesn't say it"},
    "member": {"type": "use-name", "required": false, "about": "The use's member, where the id doesn't say it"},
-   "outcome": {"type": "outcome", "required": true, "about": "How conversion classed it"},
+   "outcome": {"type": "outcome", "required": true, "about": "How conversion classed the use, as the rule support says"},
    "status": {"type": "status", "required": true, "about": "The entry's status in that content"},
    "content": {"type": "revision", "required": true, "about": "The C it was judged by, which is the receipt's content"},
    "places": {"type": "places", "required": true, "about": "Where the app uses it"},
@@ -341,30 +347,36 @@
   {"id": "environment", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
    "says": "process.versions.electron is input.electron.version."},
   {"id": "provenance", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
-   "says": "A value is null where its provenance is unresolved. default names input.electron.version. Several values are always explicit. A flag, a handler or an attribute is null exactly where it isn't explicit."},
+   "says": "A value is null where its provenance is unresolved. default names input.electron.version. Several values are always explicit. A flag, a handler or an attribute is null exactly where it isn't explicit. A switch that is a name alone has a value that nobody could read, so the switches are enforced."},
   {"id": "records", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused: one bad record refuses the receipt.",
-   "says": "Each creation has every name that grammar.md freezes (MUST_RECORD), the version has, and the content compares. None has a preference that the version gives any type but boolean and string, whatever its value there: a list would read as several values. session is never one: it is recorded as partition. A guest has exactly its version's attributes, each of its kind. scheme_privileges are as check_privileges says."},
+   "says": "Each creation has every name that grammar.md freezes (MUST_RECORD), the version has, and the content compares. None has a preference that the version gives any type but boolean and string, whatever its value there: a list would read as several values. session is never one: it is recorded as partition. Each value is of a type that the version's row gives that preference. It is null only for preload, or where the row can itself decide null; partition is always text. A guest has exactly its version's attributes, each of its kind. scheme_privileges are as check_privileges says."},
   {"id": "paths", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
-   "says": "The launcher (Contents/MacOS and the executable's name), the main script, every addon and every image to load are files in files.outputs. An adaptation's file is there as adapted. An addon to load before is in requirements.node. No output is the receipt or its checksum, or lies under another output, and no two are one name on a Mac's disk, which takes d and D as one. No link leads out of Contents, or round in a circle, when it is followed as a disk does: through the other links, one name at a time, names compared as such a disk does."},
+   "says": "The launcher (Contents/MacOS and the executable's name), the main script, every addon, every image to load, and the path of every creation's source and every finding's place are files in files.outputs, spelled the same: no links, which conversion follows before it writes, and no directories. A recorded preload is relative to Contents/Resources, and leads to such a file through the links of files.outputs, followed as below. It is spelled as payload_path spells it: it starts with app, app.asar or app.asar.unpacked, with the first of these if two are one directory, and has no other link in it. So where app is a link to app.asar, it is app/preload.js. An output's original isn't its path. An adaptation's file is there as adapted. An addon to load before is in requirements.node. No output is the receipt or its checksum, or lies under another output, a directory included, and no two are one name on a Mac's disk. Names are one there if HFS+ folds them to the same, as hfsnames.py does with hfs-names.json: d and D, \u00e9 in either spelling, and a name with or without a character that HFS+ ignores, such as U+200C; but not \u00df and ss. No link leads out of Contents, or round in a circle, when it is followed as a disk does: through the other links, one name at a time, names compared in the same way."},
   {"id": "ranges", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
-   "says": "No range ends before it starts, a place has at least one byte, and no adaptation's original range shares a byte with, or lies inside, the source of a creation."},
+   "says": "No range ends before it starts, a place has at least one byte, and no adaptation's original range shares a byte with, or lies inside, the source of a creation. Two adaptations of one file share no byte, and neither lies inside the other, in the original or in the output, and they come in the same order in both."},
   {"id": "names", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
    "says": "A finding has event or member and not both, and one with candidates has one of them."},
+  {"id": "support", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
+   "says": "A finding is supported only if its status is full or partial. The outcome is of the use, and doesn't say whether it blocked: what blocks has no receipt. A finding that only informs is unresolved, because conversion settles nothing about it, and its note says what may happen. So in a strict receipt every unresolved finding has a note, and so has every unsupported one, which is there only for a use that the app doesn't need. Examples: a popup whose features can't be read, a switch whose value can't be, an inert preference that isn't recorded."},
 
   {"id": "webkit", "by": ["runtime"], "when": "launch", "wrong": "Refused, asking for the latest Aqua WebKit, with an observation.",
    "says": "CFBundleVersion of the installed WebKit.framework, read from its files, is at least the runtime's own floor and at least requirements.webkit, both by recaulk_webkit_order. A version it can't order refuses."},
   {"id": "addons", "by": ["runtime"], "when": "launch", "wrong": "Refused, naming the addon and what to install, with an observation.",
    "says": "The chosen Node meets every addon's napi or modules, and the C++ runtime it is bound to meets every cxx_runtime, as check_cxx_runtime says."},
   {"id": "presented", "by": ["runtime"], "when": "launch", "wrong": "Refused, with an observation.",
-   "says": "What the runtime presents for process.versions.electron and process.versions.chrome is a presentation that its content serves. For each of the three measured values, the real one is the recorded one, or goes on from it with a full stop; one that can't be read refuses. They are requirements.json's presentations, compared as a pair. The product's list is empty until each version has a test, so it refuses every app. Only a test build has another list, and no switch, variable or file chooses between them."},
+   "says": "What the runtime presents for process.versions.electron and process.versions.chrome is a presentation that its content serves. For each of the three measured values, the real one is the recorded one, or goes on from it with a full stop; one that can't be read refuses. Another major of Node is for the rule node. They are requirements.json's presentations, compared together: one whose ranges have the Electron version, and whose chrome is the recorded one, or null, which takes any. The product's list is empty until each version has a test, so it refuses every app. Only a test build has another list, and no switch, variable or file chooses between them."},
+  {"id": "node", "by": ["runtime"], "when": "launch", "wrong": "strict: refused before any of the app's code, naming the versions, with an observation: requirement-refused, node. no-strict: the app starts, and launched says node_major_differs.",
+   "says": "The major version of the Node that runs is that of input.electron.node and that of environment's process.versions.node (Drydock's amendments 9 and 10). What an addon needs is another rule, and refuses in either mode."},
   {"id": "statuses", "by": ["runtime"], "when": "launch", "wrong": "strict: refused, asking for a new conversion, with an observation. no-strict: an observation, and the app goes on.",
    "says": "No finding's entry has a worse status in the runtime's own content, for the app's version, as got_worse says."},
+  {"id": "configurations", "by": ["runtime"], "when": "launch", "wrong": "Refused in either mode, asking for a new conversion, with an observation: configuration-refused, no-class.",
+   "says": "Every record falls in a class that the runtime's own content enforces for its kind, with the app-wide records and the record's handlers, as classify and check_configurations say. partition and preload are compared as recorded. Any other value that is default(VERSION) is worked out again from the runtime's own table for a window or a view, so that a corrected default needs no new conversion. A popup or a guest gets such values from its opener or its page, which the record doesn't have. So there every value is first compared as recorded. If no class takes them, and content is less than the runtime's own C, which may have corrected a default, one is met by the values that aren't default(VERSION), and the check at creation has the last word. At the same C nothing was corrected, so that refuses."},
   {"id": "creations", "by": ["runtime"], "when": "launch", "wrong": "That creation, call or switch fails as grammar.md says, with an observation.",
    "says": "At each creation and app-wide call, check_recorded, check_guest_attributes, check_app_use, check_switch and check_argument."},
 
   {"id": "recorded", "by": ["drydock"], "when": "writing", "wrong": "A receipt that lacks one still loads: the class alone decides that preference, and the runtime writes an unrecorded observation.",
-   "says": "A creation's values have every constrained and isolation preference of the version, and every other whose default differs between versions; but only a preference whose types are all boolean or string. One that may be a list, an object or a number is left out, whatever the app gives it, and so is session. All of those are inert today, apart from session, so nothing is decided by them. Conversion reports each inert preference that the app sets and the receipt doesn't record: a finding on the API that takes it, such as api:BrowserWindow, with the preference's name in note. This narrows amendment 3, A.2, which records every preference whose default differs; none that is left out differs in today's table."},
+   "says": "A creation's values have every constrained and isolation preference of the version, and every other whose default differs between versions; but only a preference whose types are all boolean or string. One that may be a list, an object or a number is left out, whatever the app gives it, and so is session. All of those are inert today, apart from session, so nothing is decided by them. Conversion reports each inert preference that the app sets and the receipt doesn't record: a finding on the API that takes it, such as api:BrowserWindow, with the preference's name in note. This is Drydock's amendment 10, B, which narrows amendment 3, A.2: none that is left out has a default that differs in today's table, and none may become constrained within I = 1, or isolation, which is compared too."},
   {"id": "written", "by": ["drydock"], "when": "writing", "wrong": "Conversion refuses.",
-   "says": "Names are NFC, and no two differ only in ways that a Mac's disk ignores. Every digest, mode and range is right. requirements.webkit is the pinned content's floor. An unresolved value is there only where grammar.md lets one convert."}
+   "says": "Names are NFC, and no two differ only in ways that a Mac's disk ignores. Every digest, mode and range is right. requirements.webkit is the pinned content's floor. An unresolved value is there only where grammar.md lets one convert. cxx_runtime is absent only where neither the addon nor a library of the payload that it loads links a C++ runtime. The launcher is replaced, and its mode is 0755. A file is adapted if and only if an adaptation is of it, unless it isn't JavaScript. No path that was removed is an output or another's original. report checks these four again; products may add files after conversion, and the receipt doesn't have those."}
  ]
 }
