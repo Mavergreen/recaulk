@@ -632,6 +632,14 @@ static void addresses_as_they_are(void) {
         came(@"content", ^{ [view loadURL:@"data:text/html,<p>x"]; });
     }
     came(@"about:blank", ^{ [view loadURL:@"about:blank"]; });
+    // No host can be so, and a browser refuses it too
+    NSInteger number = 0;
+    for (NSString *none in @[@"http://a b", @"http://a b/", @"http://a|b/?q", @"/page?q=a|b", @""]) {
+        [host->loads removeAllObjects];
+        [view loadURL:none number:++number];
+        NSString *fails = [NSString stringWithFormat:@"fail %ld", (long)number];
+        CHECK(waitFor(^BOOL { return [host->loads count] > 0; }) && [host->loads isEqual:@[fails]] && [host->failure code] == NSURLErrorBadURL, @"%@: %@", none, host->loads);
+    }
     [view close];
 }
 

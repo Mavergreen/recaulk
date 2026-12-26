@@ -462,8 +462,9 @@ static void settle(EHWKLoad *load, BOOL allow) {
 - (void)loadURL:(NSString *)url { [self loadURL:url number:0]; }
 
 // platform: 10.9's NSURL -- URLWithString: gives nil for what a browser takes: http://x/?q=a|b, data:text/html,<p>. This keeps
-//           their bytes, and WebKit loads those (addresses_as_they_are)
+//           their bytes, and WebKit loads those (addresses_as_they_are). http://a b/ stays no address, as for a browser
 static NSURL *escaped(NSString *url) {
+    if ([url rangeOfString:@"://"].location == [url rangeOfString:@":"].location && ![NSURL URLWithString:EHWKSiteOf(url)]) return nil;
     NSData *bytes = [url dataUsingEncoding:NSUTF8StringEncoding];
     return bytes ? [(NSURL *)CFURLCreateAbsoluteURLWithBytes(NULL, [bytes bytes], [bytes length], kCFStringEncodingUTF8, NULL, true) autorelease] : nil;
 }

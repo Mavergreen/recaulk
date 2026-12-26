@@ -240,6 +240,14 @@ NSString *EHWKTextOfURL(NSURL *url) {
     return (bytes ? [[[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding] autorelease] : nil) ?: [url absoluteString];
 }
 
+NSString *EHWKSiteOf(NSString *address) {
+    NSUInteger colon = [address rangeOfString:@":"].location;
+    if (!address || colon == NSNotFound || ![[address substringFromIndex:colon] hasPrefix:@"://"]) return address;
+    NSRange rest = [address rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/?#"] options:0
+                                              range:NSMakeRange(colon + 3, [address length] - colon - 3)];
+    return rest.location == NSNotFound ? address : [address substringToIndex:rest.location];
+}
+
 static NSInteger usualPort(NSString *scheme) {
     static NSDictionary *ports;
     if (!ports) ports = [@{@"http": @80, @"ws": @80, @"https": @443, @"wss": @443, @"ftp": @21} retain];
@@ -263,13 +271,7 @@ static NSString *originOfFrame(WKFrameInfo *frame) {
 // Whether a document at this address may have this origin
 static BOOL mayBe(NSString *origin, NSString *address) {
     if ([origin isEqual:@"null"]) return YES;   // as in a sandboxed page
-    // Without what comes after the host, which NSURL may not be able to parse
-    NSUInteger colon = [address rangeOfString:@":"].location, end = [address length];
-    if (address && colon != NSNotFound && [[address substringFromIndex:colon] hasPrefix:@"://"]) {
-        NSRange rest = [address rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/?#"] options:0 range:NSMakeRange(colon + 3, end - colon - 3)];
-        if (rest.location != NSNotFound) end = rest.location;
-    }
-    NSURL *url = address ? [NSURL URLWithString:[address substringToIndex:end]] : nil;
+    NSURL *url = address ? [NSURL URLWithString:EHWKSiteOf(address)] : nil;
     NSString *scheme = [[url scheme] lowercaseString];
     if (![address length] || [scheme isEqual:@"about"]) return YES;   // it has its opener's
     if ([scheme isEqual:@"blob"]) {
