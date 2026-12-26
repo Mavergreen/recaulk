@@ -16,12 +16,14 @@
 //
 // Where it differs from structured clone, because nothing in the language tells these apart, or not cheaply:
 //   - a proxy of a plain object or an array crosses as what it answers. One of a Date, an Error or the like is refused,
-//     and so is Object.create(Date.prototype), which looks the same;
+//     and so is what looks the same: Object.create(Date.prototype), or an error rebuilt from its prototype, as in
+//     Object.assign(Object.create(MyError.prototype), fields). Send the fields as a plain object, or a new MyError;
 //   - an old-style error, function MyError() {...} with a prototype from Error's, crosses as a plain object, as in
 //     structured clone. So does a proxy of a real Error whose class was compiled to such a function, without its message;
 //   - a Map, Set, ArrayBuffer or boxed BigInt whose prototype was set to null crosses only if it has no properties of its
 //     own. With some, it crosses as those alone;
 //   - a Promise, WeakMap or the like whose prototype was set to null crosses as an empty object.
+// An empty object with no prototype is slow to encode, since only trying tells it from such a Map.
 // clone-test.js has the others, which are on purpose.
 //
 // Needs no Node and no DOM. Everything it uses of the built-ins is taken when it loads, and nothing it does later asks a
@@ -137,7 +139,7 @@ const clone = (() => {
 
   // --- encode
 
-  const cannot = () => { throw cloneError('An object could not be cloned.'); };
+  const cannot = (advice = '') => { throw cloneError(`An object could not be cloned.${advice}`); };
 
   // Whether a getter or method of a kind of object takes this one. It goes by what the object is, not by what it says.
   function takes(read, value) {
@@ -172,7 +174,10 @@ const clone = (() => {
   // with a prototype from Error's, are plain objects, and cross as such.
   function refuseImpostor(value) {
     for (let p = getPrototypeOf(value); p !== null; p = getPrototypeOf(p)) {
-      if (isHolder(p)) cannot();
+      if (isHolder(p)) {
+        cannot(' It inherits from a built-in such as Error or Date but is not one, or is a proxy of one.'
+          + ' Send a plain object, or make it with the constructor.');
+      }
       if (getPrototypeOf(p) === null) return;
       const made = getOwnPropertyDescriptor(p, 'constructor');
       if (!made || !hasOwn(made, 'value') || typeof made.value !== 'function') return;
@@ -213,10 +218,12 @@ const clone = (() => {
     if (takes(mapSize, value)) return 'map';
     if (takes(setSize, value)) return 'set';
     if (takes(bufferLength, value)) return 'buffer';
+    if (takes(bigintValue, value)) return 'boxed';
+    // Without a tag, the language has said that it is none of the rest.
+    if (!tagged) { refuseImpostor(value); return 'object'; }
     if (takes(getTime, value)) return 'date';
     if (takes(regexpSource, value)) return 'regexp';
-    if (takes(numberValue, value) || takes(stringValue, value)) return 'boxed';
-    if (takes(booleanValue, value) || takes(bigintValue, value)) return 'boxed';
+    if (takes(numberValue, value) || takes(stringValue, value) || takes(booleanValue, value)) return 'boxed';
     refuseHostObject(value);
     if (isError && isError(value)) return 'error';
     refuseImpostor(value);
