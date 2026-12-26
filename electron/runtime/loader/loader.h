@@ -30,6 +30,8 @@ typedef struct {
     //   - NODE's module version is the one that the core was built for
     //   - WKWebView and its _close are there by name, and WKWebView's image is the WebKit whose version RUN has
     //   - EHEntry
+    //   - making the engine, which fails for one that has no scripts that it can read
+    //   - Node's own start, which SNAPSHOT is known from
     // It writes that the app was launched, and what the loader found that didn't stop it: those lines say that the app went on,
     // so the loader can't write them. SNAPSHOT is whether Node started from its snapshot. It gives the app's state, which every
     // creation needs. The core must get it here and nowhere else: with one from EHAppStateMake, an app could run and no line

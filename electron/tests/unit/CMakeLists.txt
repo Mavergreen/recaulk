@@ -4,6 +4,8 @@ cmake_minimum_required(VERSION 3.16)
 project(ElectronUnit LANGUAGES OBJC)
 set(host "${CMAKE_CURRENT_SOURCE_DIR}/../../runtime/host")
 file(GLOB host_sources "${host}/*.m")
+# nothing of the host calls it yet, and it needs the C library: tests/electron/acceptance.sh builds it
+list(FILTER host_sources EXCLUDE REGEX "/EHAcceptance[.]m$")
 list(REMOVE_ITEM host_sources "${host}/main.m")
 # spec: electron/runtime/host/EHApp.m payloadPathOf: -- it needs nothing else of the content library. As the host's language, so
 #       that one compiler and its flags build all of it
