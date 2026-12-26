@@ -163,9 +163,10 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 - (void)closeWindow:(EHWindow *)window {
     NSNumber *windowId = @([window windowId]);
     if (!window || _windows[windowId] != window) return;
+    [[window retain] autorelease];
+    [_windows removeObjectForKey:windowId];   // first: a page that was leaving gives its answer inside teardown, and closes again
     [[window window] close];
     [window teardown];
-    [_windows removeObjectForKey:windowId];
 }
 
 - (EHWindow *)windowWithId:(NSInteger)windowId {
@@ -378,7 +379,11 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         [[self windowForPayload:payload] hideWindow];
         return [NSNull null];
     }
-    if ([method isEqualToString:@"window.close"] || [method isEqualToString:@"window.destroy"]) {
+    if ([method isEqualToString:@"window.close"]) {
+        [[self windowForPayload:payload] closeAfterPage];
+        return [NSNull null];
+    }
+    if ([method isEqualToString:@"window.destroy"]) {   // as in Electron, the page isn't asked and isn't told
         [self closeWindow:[self windowForPayload:payload]];
         return [NSNull null];
     }

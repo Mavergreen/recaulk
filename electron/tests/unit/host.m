@@ -259,7 +259,8 @@ static void page_wants_to_close(void) {
         [gCalls removeAllObjects];
         if (!byPage) {
             command(@"window.close", @{@"windowId": @(kWindow)});
-            [gCalls removeLastObject];   // the reply
+            [gCalls removeObject:@"reply null"];
+            turn();
             told = [[gCalls copy] autorelease];
             CHECK([told containsObject:@"close"] && [told containsObject:@"app told window.closed {windowId: 5}"], @"%@", told);
         } else {
@@ -268,10 +269,47 @@ static void page_wants_to_close(void) {
             CHECK(hears);
             if (hears) {
                 @autoreleasepool { [[[(id)delegate retain] autorelease] viewWantsToClose:[[view() retain] autorelease]]; }
+                turn();
                 CHECK([gCalls isEqual:told], @"%@, not %@", gCalls, told);
                 CHECK(![gApp windowWithId:kWindow]);
             }
         }
+        [gCalls removeAllObjects];
+    }
+}
+
+// spec: EHEngine.h askToUnloadWithCompletion: -- the page is told that it is left before the window closes, and first of all;
+//       for destroy(), as in Electron, it isn't. The app hears no more of a window that it destroyed meanwhile.
+static void close_lets_the_page_leave(void) {
+    enum { COMMAND, PAGE, BUTTON, DESTROY, DESTROYED_MEANWHILE, WAYS };
+    for (int way = 0; way < WAYS; way++) {
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        Shown *shown = shownWindow();
+        EHWindow *window = [[shown->owner retain] autorelease];
+        [gCalls removeAllObjects];
+        BOOL now = YES;
+        if (way == COMMAND || way == DESTROYED_MEANWHILE) command(@"window.close", @{@"windowId": @(kWindow)});
+        else if (way == PAGE) [window viewWantsToClose:view()];
+        else if (way == BUTTON) now = [window windowShouldClose:nil];
+        else command(@"window.destroy", @{@"windowId": @(kWindow)});
+        BOOL asks = way != DESTROY;
+        CHECK([gCalls containsObject:@"view 5 askToUnload"] == asks, @"%d: %@", way, gCalls);
+        CHECK(now == !(gLate && way == BUTTON), @"%d", way);
+        if (gLate && asks) {
+            CHECK([gApp windowWithId:kWindow] == window && ![gCalls containsObject:@"close"], @"%d: %@", way, gCalls);
+            if (way == BUTTON) CHECK(![window windowShouldClose:nil], @"pressed again");
+        }
+        if (way == DESTROYED_MEANWHILE) command(@"window.destroy", @{@"windowId": @(kWindow)});
+        turn();
+        if (way == BUTTON && !gLate) [window windowWillClose:nil];   // as AppKit then does
+        NSUInteger closed = 0, closing = 0;
+        for (NSString *each in gCalls) {
+            closed += [each isEqual:@"app told window.closed {windowId: 5}"];
+            closing += [each isEqual:@"app told window.close {windowId: 5}"];
+        }
+        CHECK(closed == 1 && closing == (way == BUTTON), @"%d: %@", way, gCalls);
+        CHECK(way == BUTTON && !gLate ? YES : ![gApp windowWithId:kWindow], @"%d", way);
+        if (asks) CHECK([gCalls indexOfObject:@"view 5 askToUnload"] < [gCalls indexOfObject:@"app told window.closed {windowId: 5}"], @"%d: %@", way, gCalls);
         [gCalls removeAllObjects];
     }
 }
@@ -545,7 +583,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
-    CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(files_entering),
+    CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(files_entering),
 };
 
 static void runCase(void (*run)(void)) {

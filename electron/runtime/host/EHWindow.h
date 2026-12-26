@@ -15,7 +15,9 @@
 - (BOOL)hidesTitleBar;
 // Hides the window, also from a page that is still loading: only the app shows it again.
 - (void)hideWindow;
-// Stops the page and cuts every path back into this window.
+// Closes the window once its page has been told that it is left.
+- (void)closeAfterPage;
+// Stops the page, at once and without telling it, and cuts every path back into this window.
 - (void)teardown;
 - (void)applyOptions:(NSDictionary *)options;
 // #rgb, #rrggbb or #aarrggbb; nil for anything else.

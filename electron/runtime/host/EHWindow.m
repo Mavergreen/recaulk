@@ -106,6 +106,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 @implementation EHWindow {
     BOOL _showWhenReady;
+    BOOL _waitsForPage;        // its button was pressed, and its page hasn't left yet
     BOOL _closed;              // the window has closed, whoever closed it
     BOOL _startsFullScreen;    // the app asked for fullscreen: true
     NSInteger _hostWindowId;   // non-zero when this is a view inside a window
@@ -443,9 +444,12 @@ static BOOL EHReflowsDuringLiveResize(void) {
           entry[@"message"] ?: entry);
 }
 
-- (void)viewWantsToClose:(id<EHEngineView>)view {
+- (void)viewWantsToClose:(id<EHEngineView>)view { [self closeAfterPage]; }
+
+- (void)closeAfterPage {
     [[self retain] autorelease];
-    [(EHApp *)[NSApp delegate] closeWindow:self];
+    void (^leave)(BOOL) = ^(BOOL mayClose) { if (mayClose) [(EHApp *)[NSApp delegate] closeWindow:self]; };
+    if (_page) [_page askToUnloadWithCompletion:leave]; else leave(YES);
 }
 
 #pragma mark - Window lifecycle
@@ -464,8 +468,19 @@ static BOOL EHReflowsDuringLiveResize(void) {
 }
 
 - (BOOL)windowShouldClose:(id)sender {
+    if (_waitsForPage) return NO;
     [_mainProcess emit:@"window.close" payload:@{@"windowId": @(_windowId)}];
-    return YES;
+    if (!_page) return YES;
+    // An engine that answers at once leaves the closing to AppKit. After a later answer it is the host's.
+    __block BOOL inside = YES, now = NO;
+    [_page askToUnloadWithCompletion:^(BOOL mayClose) {
+        if (inside) now = mayClose;
+        else if (mayClose) [(EHApp *)[NSApp delegate] closeWindow:self];
+        else _waitsForPage = NO;
+    }];
+    inside = NO;
+    _waitsForPage = !now;
+    return now;
 }
 
 // Closed by its button, the window is still in the app's table and its page goes on, but a load that ends must not show it.

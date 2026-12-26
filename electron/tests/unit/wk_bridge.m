@@ -165,6 +165,12 @@ static EHFrameRef *lastFrame(Ears *host) {
     return [(Said *)[host->heard lastObject] frame];
 }
 
+static NSString *fileFor(NSString *name, NSString *text) {
+    NSString *path = [gDirectory stringByAppendingPathComponent:name];
+    [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:NULL];
+    CHECK([text writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:NULL], @"%@", path);
+    return path;
+}
 static NSString *const kNames = @"const { ipcRenderer, contextBridge } = require('electron');\n";
 static Ears *ears(void) {   // gives back the first argument, or the list of them for "all"
     Ears *host = [[Ears new] autorelease];
@@ -655,6 +661,71 @@ static void sync_in_beforeunload(void) {
     if (!leaves(@"beforeunload")) gNotRun = "WebKit sent the page no beforeunload";
 }
 
+// spec: EHWKView.m askToUnloadWithCompletion: -- the page's last message comes once, before the answer, and the way there shows
+//       nothing of itself. A page that is only closed, as destroy() does, sends none.
+static void leaves_when_asked(void) {
+    int listening;
+    NSString *silent = silentURL(&listening), *file = [[NSURL fileURLWithPath:fileFor(@"leaves.html", @"<body>x</body>")] absoluteString];
+    enum { ASKED, FROM_A_FILE, WHILE_IT_LOADS, TWICE, CLOSED_MEANWHILE, NOT_ASKED, WAYS };
+    for (int way = 0; way < WAYS; way++) {
+        Ears *host = ears();
+        id<EHEngineView> view = viewOf(host, 1, @"ipcRenderer.send('hello', location.href);\n"
+            "addEventListener('pagehide', () => { const end = Date.now() + 100; while (Date.now() < end); ipcRenderer.send('bye', location.href); });");
+        NSString *page = way == FROM_A_FILE ? file : served(@"page?leaves");
+        show(host, view, page);
+        if (way == WHILE_IT_LOADS) {
+            [view loadURL:silent number:7];
+            CHECK(waitFor(^BOOL { return [host->loads containsObject:@"start 7"]; }), @"%@", host->loads);
+        }
+        letPass(0.1);
+        CHECK([[host on:@"hello"] count] == 1, @"%d: %@", way, host->heard);
+        NSArray *events = [[host->events copy] autorelease], *loads = [[host->loads copy] autorelease];
+        __block int answers = 0;
+        __block NSUInteger byes = 1;   // each time that it was answered
+        void (^answer)(BOOL) = ^(BOOL mayClose) { answers += mayClose ? 1 : 100; byes = MIN(byes, [[host on:@"bye"] count]); };
+        int wanted = way == NOT_ASKED ? 0 : way == TWICE ? 2 : 1;
+        for (int i = 0; i < wanted; i++) [view askToUnloadWithCompletion:answer];
+        if (way == TWICE) { [view loadURL:served(@"page?late")]; [view stop]; [view reloadIgnoringCache:NO]; CHECK(![view goBack]); }
+        CHECK([[view currentURL] isEqual:page], @"%d: %@", way, [view currentURL]);
+        if (way == CLOSED_MEANWHILE || way == NOT_ASKED) {
+            [view close];
+            CHECK(answers == wanted, @"%d: %d answers", way, answers);
+        } else {
+            NSDate *began = [NSDate date];
+            CHECK(waitFor(^BOOL { return answers == wanted; }), @"%d: %d answers", way, answers);
+            printf("  way %d: left in %.0f ms\n", way, -[began timeIntervalSinceNow] * 1000);
+            CHECK(byes == 1 && [[host on:@"bye"] isEqual:@[page]], @"%d: %@", way, host->heard);
+            CHECK([[view currentURL] isEqual:page], @"%d: %@", way, [view currentURL]);
+        }
+        letPass(0.3);
+        [view close];
+        letPass(0.1);
+        CHECK(answers == wanted && [[host on:@"hello"] count] == 1, @"%d: %d answers, %@", way, answers, host->heard);
+        CHECK([[host on:@"bye"] count] == (way == NOT_ASKED || way == CLOSED_MEANWHILE ? 0 : 1), @"%d: %@", way, host->heard);
+        CHECK([host->events isEqual:events] && [host->loads isEqual:loads], @"%d: %@, then %@", way, events, host->events);
+    }
+    close(listening);
+}
+
+// A page that is busy for longer than anyone waits, though not for ever, as its process goes on for that long
+static void stuck_page_still_leaves(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"ipcRenderer.on('stick', () => { ipcRenderer.send('stuck'); const end = Date.now() + 6000; while (Date.now() < end); });");
+    __block int answers = 0;
+    void (^answer)(BOOL) = ^(BOOL mayClose) { answers += mayClose ? 1 : 100; };
+    [view askToUnloadWithCompletion:answer];
+    CHECK(answers == 1, @"%d answers where nothing is shown", answers);
+    show(host, view, served(@"page"));
+    [view pushMessage:wkEvent(@"stick", @[]) toFrame:nil];
+    CHECK(waitFor(^BOOL { return [[host on:@"stuck"] count] == 1; }));
+    NSDate *began = [NSDate date];
+    [view askToUnloadWithCompletion:answer];
+    CHECK(turn(4, ^BOOL { return answers == 2; }), @"%d answers", answers);
+    CHECK(-[began timeIntervalSinceNow] > 1, @"it wasn't stuck");
+    [view close];
+    CHECK(answers == 2, @"%d answers", answers);
+}
+
 static void page_prompt_is_not_ours(void) {
     Ears *host = ears();
     id<EHEngineView> view = viewOf(host, 1, kEcho);
@@ -800,12 +871,6 @@ static void evaluate_under_a_policy(void) {
     [view close];
 }
 
-static NSString *fileFor(NSString *name, NSString *text) {
-    NSString *path = [gDirectory stringByAppendingPathComponent:name];
-    [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:NULL];
-    CHECK([text writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:NULL], @"%@", path);
-    return path;
-}
 
 // A page of the app's may use files from anywhere, as in Electron
 static void file_page_shows_files(void) {
@@ -961,7 +1026,7 @@ static const EHCase kCases[] = {
     CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
     CASE(first_line_sync), CASE(page_has_no_way_in), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
     CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
-    CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
+    CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),
     CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted),
 };

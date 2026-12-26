@@ -5,6 +5,7 @@
 typedef void (^EHWKAnswer)(id answer);
 
 static NSString *const kHandler = @"recaulk";
+static NSString *const kBlank = @"about:blank";
 
 static NSError *failure(NSInteger code, NSString *text) {
     return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: text}];
@@ -83,6 +84,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 - (void)redirected;
 - (void)committed:(WKNavigation *)navigation;
 - (void)finished:(WKNavigation *)navigation;
+- (void)left;
 - (void)failed:(WKNavigation *)navigation error:(NSError *)error;
 - (void)chooseFiles:(WKOpenPanelParameters *)parameters answer:(void (^)(NSArray *))answer;
 - (void)processGone;
@@ -190,6 +192,8 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     NSString *_html; NSURL *_base;  // what loadHTML: last gave, while that is what is shown or loading
     BOOL _asking;                   // inside a call that begins a load, when WebKit changes URL before anything has happened
     BOOL _closing;
+    NSMutableArray *_asked;         // EHWKAnswers that wait until the page has left; nil: it was never told to
+    WKNavigation *_leave;           // to about:blank, for them
     double _zoomFactor;
 }
 @synthesize delegate = _delegate, viewId = _viewId, closed = _closed, preloadScripts = _preloadScripts, userAgent = _userAgent;
@@ -223,7 +227,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     [self close];
     [_link setView:nil];
     [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release]; [_refused release];
-    [_untold release]; [_loadOf release];
+    [_untold release]; [_asked release]; [_leave release]; [_loadOf release];
     [_provisional release]; [_shownURL release]; [_historyTarget release]; [_html release]; [_base release];
     [_preloadScripts release]; [_userAgent release];
     [super dealloc];
@@ -262,7 +266,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 
 - (void)setPreloadScripts:(NSArray *)scripts {
     if (scripts != _preloadScripts) { [_preloadScripts release]; _preloadScripts = [scripts copy]; }
-    if (_closed) return;
+    if (_closed || _asked) return;
     [self injectScripts];
     [self warnOfNoSurface];
 }
@@ -317,7 +321,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 
 - (void)tellOfLoad:(NSInteger)number event:(void (^)(id<EHEngineViewDelegate> delegate))event {
     id<EHEngineViewDelegate> delegate = [self heldDelegate];
-    if (!delegate) return;
+    if (!delegate || _asked) return;   // what a page that leaves for good still says comes as messages
     NSInteger outer = _eventLoadNumber;   // of an event that this one comes inside
     _eventLoadNumber = number;
     @try { event(delegate); }
@@ -355,7 +359,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 - (void)loadURL:(NSString *)url { [self loadURL:url number:0]; }
 
 - (void)loadURL:(NSString *)url number:(NSInteger)number {
-    if (_closed) return;
+    if (_closed || _asked) return;
     EHWKLoad *load = [[[EHWKLoad alloc] init] autorelease];
     load->number = number;
     load->url = [url copy];
@@ -378,7 +382,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 - (void)forgetHTML { [_html release]; _html = nil; [_base release]; _base = nil; }
 
 - (void)loadHTML:(NSString *)html baseURL:(NSURL *)base {
-    if (_closed) return;
+    if (_closed || _asked) return;
     [self forgetHTML];
     _html = [html copy];
     _base = [base retain];
@@ -458,6 +462,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     // No target: a new window, whose request the host is asked about by itself
     if (![action targetFrame]) { answer(WKNavigationActionPolicyAllow); return; }
     BOOL isMainFrame = [[action targetFrame] isMainFrame];
+    if (_asked) { answer(isMainFrame && [url isEqual:kBlank] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel); return; }
     EHWKLoad *load = nil;
     if (isMainFrame && [action navigationType] == WKNavigationTypeOther) {
         for (EHWKLoad *each in [_refused arrayByAddingObjectsFromArray:_loads])
@@ -504,6 +509,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 - (EHWKLoad *)loadOf:(WKNavigation *)navigation { return navigation ? [_loadOf objectForKey:navigation] : nil; }
 
 - (void)started:(WKNavigation *)navigation {
+    if (_asked) return;
     EHWKLoad *load = [self loadOf:navigation];
     if (load && load->ended) {   // it was allowed, and then replaced or stopped
         // platform: Aqua WebKit 9625.2.8.11.9.3 -- seen: the load that replaced it is then dropped without a word
@@ -529,6 +535,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 - (void)setHistoryTarget:(NSString *)url { [_historyTarget autorelease]; _historyTarget = [url copy]; }
 
 - (void)committed:(WKNavigation *)navigation {
+    if (_asked) { [self left]; return; }   // whichever it is, the page is no longer shown
     EHWKLoad *its = [self loadOf:navigation];
     [self setProvisional:nil];
     [self setHistoryTarget:nil];
@@ -543,6 +550,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 }
 
 - (void)finished:(WKNavigation *)navigation {
+    if (_asked) return;
     EHWKLoad *load = [self loadOf:navigation];
     if (load) {
         if (load->ended) return;
@@ -554,6 +562,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 }
 
 - (void)failed:(WKNavigation *)navigation error:(NSError *)error {
+    if (_asked) { if (navigation == _leave) [self left]; return; }
     EHWKLoad *load = [self loadOf:navigation];
     if (navigation == _provisional) { [self setProvisional:nil]; [self setHistoryTarget:nil]; }
     if (load) {
@@ -574,6 +583,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 - (void)processGone {
     if (_closed) return;
     [[self retain] autorelease];
+    if (_asked) { [self left]; return; }
     [self setProvisional:nil];
     [self setHistoryTarget:nil];
     [_bridge expire];
@@ -584,13 +594,13 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 }
 
 - (void)reloadIgnoringCache:(BOOL)ignoringCache {
-    if (_closed) return;
+    if (_closed || _asked) return;
     [self endUnstarted];
     if (ignoringCache) [_page reloadFromOrigin]; else [_page reload];
 }
 
 - (void)stop {
-    if (_closed) return;
+    if (_closed || _asked) return;
     [self endUnstarted];
     [_page stopLoading];
 }
@@ -618,7 +628,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     else if ([url length]) [self loadURL:url];
 }
 
-- (void)reloadInFreshPage { if (!_closed) [self replacePageKeepingHistory:YES]; }
+- (void)reloadInFreshPage { if (!_closed && !_asked) [self replacePageKeepingHistory:YES]; }
 
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- URL is the address of a load that has only been asked for, if there is one
 - (BOOL)isLoadingAnother {
@@ -626,7 +636,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     return _provisional != nil;
 }
 - (NSString *)pageURL { return [[_page URL] absoluteString] ?: @""; }
-- (NSString *)currentURL { return _closed || (_shownURL && [self isLoadingAnother]) ? _shownURL ?: @"" : [self pageURL]; }
+- (NSString *)currentURL { return _closed || _asked || (_shownURL && [self isLoadingAnother]) ? _shownURL ?: @"" : [self pageURL]; }
 
 - (void)setUserAgent:(NSString *)userAgent {
     if (userAgent != _userAgent) { [_userAgent release]; _userAgent = [userAgent copy]; }
@@ -663,7 +673,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 }
 
 - (void)observed:(NSString *)key {
-    if (_closed) return;
+    if (_closed || _asked) return;
     if ([key isEqual:@"title"]) {
         NSString *title = [_page title];   // empty while a new document has none yet
         if ([title length]) [self tellOfLoad:0 event:^(id<EHEngineViewDelegate> delegate) { [delegate view:self didChangeTitle:title]; }];
@@ -684,7 +694,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 #pragma mark - History
 
 - (BOOL)step:(WKBackForwardListItem *)item {
-    if (_closed || !item) return NO;
+    if (_closed || _asked || !item) return NO;
     [self endUnstarted];
     _asking = YES;
     [_page goToBackForwardListItem:item];
@@ -717,7 +727,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 
 // WKWebView can't clear its list, so another one takes its place, and loads the page again.
 - (void)clearHistory {
-    if (_closed || (![_page canGoBack] && ![_page canGoForward])) return;
+    if (_closed || _asked || (![_page canGoBack] && ![_page canGoForward])) return;
     [self replacePageKeepingHistory:NO];
 }
 
@@ -931,7 +941,37 @@ static const CGFloat kCornerReach = 48;
 
 - (BOOL)pointDragsWindow:(NSPoint)windowPoint { return NO; }   // no public API tells which parts of a page do
 
-- (void)askToUnloadWithCompletion:(void (^)(BOOL mayClose))completion { completion(YES); }
+// How long a page may take to leave. A busy one mustn't keep its window open
+static const double kLeaveSeconds = 2;
+
+// The host closes the view once it is answered YES, and WebKit tells a page of that only when its messages can't reach the app any
+// more. So the page is left first, for an empty one, of which nothing is told. No preload runs there: its claim is refused, as the
+// bridge isn't told of that page.
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- the page gets pagehide and visibilitychange, before the new one's commit, but no unload;
+//           and beforeunload only with a private delegate method
+- (void)askToUnloadWithCompletion:(void (^)(BOOL mayClose))completion {
+    if (_closed || (!_asked && ![_shownURL length])) { completion(YES); return; }
+    EHWKAnswer once = [self hold:^(id answer) { completion(YES); }];
+    if (_asked) { if (_leave) [_asked addObject:once]; else once(nil); return; }
+    _asked = [[NSMutableArray alloc] initWithObjects:once, nil];
+    for (EHWKLoad *load in _loads) load->ended = YES;
+    [_loads removeAllObjects];
+    [_refused removeAllObjects];
+    [_untold removeAllObjects];
+    _leave = [[_page loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:kBlank]]] retain];
+    if (!_leave) { [self left]; return; }
+    EHWKLink *link = _link;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kLeaveSeconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [[link view] left]; });
+}
+
+- (void)left {
+    if (_closed || !_asked) return;
+    [[self retain] autorelease];
+    [_leave release]; _leave = nil;
+    NSArray *answers = [[_asked copy] autorelease];
+    [_asked removeAllObjects];
+    for (EHWKAnswer once in answers) once(nil);
+}
 
 #pragma mark - Not built yet: Task 11's
 
