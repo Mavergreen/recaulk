@@ -206,7 +206,8 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @end
 
 @protocol EHEngineDelegate <NSObject>               // EHApp
-// request: "requestId", an NSNumber; "url", "method" and "scheme", strings; "headers"
+// request: "requestId", an NSNumber; "url", "method" and "scheme", strings; "headers"; "partition", the name of the store that it came
+// from, "" for the default one
 - (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request;    // any thread
 - (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download
         inView:(id<EHEngineView>)view;              // nil when the engine isn't told which view
@@ -240,6 +241,12 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
     decision:(void (^)(BOOL allow))decision;                                         // unsent in stage 1
 - (void)view:(id<EHEngineView>)view console:(NSDictionary *)entry;   // "message", "lineNumber", "sourceURL", as WebKit1 has them
 @optional
+// The document that is shown has been parsed: once for each, after didCommitURL:, and never for one whose parsing didn't end. Without
+// this method the host takes the end of the load for it.
+- (void)viewDOMDidLoad:(id<EHEngineView>)view;
+// The page asked to stay, at a load, a reload, its own move or askToUnloadWithCompletion:. Answered once, perhaps later. Without this
+// method the page stays.
+- (void)view:(id<EHEngineView>)view pagePreventsUnload:(void (^)(BOOL leaveAnyway))answer;
 // The page called window.close(). WebKit1 never sends it, as today.
 - (void)viewWantsToClose:(id<EHEngineView>)view;
 // context: "linkURL", "srcURL" and "selectionText", strings; "isEditable", an NSNumber. An engine that can't ask never sends it.
