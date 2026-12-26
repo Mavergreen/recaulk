@@ -1,0 +1,74 @@
+# The engine tests' cases, in engine.m's order: a name, then "both", or the one engine that it is for and why. Where another case
+# has the same purpose on the other engine, that is named last. tests/electron/engine-cases.sh holds engine.m's table to this.
+windowless_page wk the plan's F4: without it no other case can run
+windowless_pdf wk the plan's F4
+commit_before_claim wk the plan's F1, which the engine is built on
+preload_before_page both
+message_in both
+sync_answer webkit1 calls WebKit1's own methods, for now
+sync_close_inside webkit1 looks inside the bridge
+push both
+evaluate both
+document_id_changes both
+push_to_old_document_is_dropped both
+delegate_per_view both
+view_object_is_stable both
+draws_background_by_default webkit1 asks WebKit1's WebView
+event_order both
+close_inside_event both
+close_inside_open_requested webkit1 calls WebKit1's own methods, for now
+close_inside_dialog both
+close_twice both
+close_while_loading both
+released_unclosed webkit1 calls WebKit1's own methods, for now
+held_decision webkit1 calls WebKit1's own methods, for now
+decision_without_delegate webkit1 calls WebKit1's own methods, for now
+choose_files webkit1 calls WebKit1's own methods, for now
+files_are_noted_before_the_answer both
+file_paths_noted both
+zoom_round_trip webkit1 calls WebKit1's own methods, for now
+find_hit_and_miss both
+history both
+clear_history both
+editing_select_all both
+capture_size both
+edge_color webkit1 calls WebKit1's own methods, for now
+pdf_header both
+print_operation both
+view_lost_during_a_call webkit1 replaces methods of WebKit1's classes
+freeze_one_view both
+files_entering webkit1 calls WebKit1's own methods, for now
+menu_items_unasked webkit1 calls WebKit1's own methods, for now
+page_closes_itself both
+load_numbers both
+request_stages webkit1 decideRequest: is optional, and webRequest is stage 3's
+request_cancelled webkit1 decideRequest: is optional, and webRequest is stage 3's
+request_redirected webkit1 decideRequest: is optional, and webRequest is stage 3's
+request_load_lost webkit1 decideRequest: is optional, and webRequest is stage 3's
+close_inside_headers_received webkit1 decideRequest: is optional, and webRequest is stage 3's
+scheme_request both
+download_events both
+download_decided_too_late both
+download_overwrites_only_if_told both
+download_nil_path_cancels both
+download_cancelled_unanswered both
+download_cancelled_while_deciding both
+download_cancel_then_resume both
+download_resumed webkit1 its server is a class inside this program, which only WebKit1's downloads reach
+download_without_delegate both
+response_download both
+download_survives_close both
+webkit_download webkit1 starts one by WebKit1's own method
+app_goes_first both
+defer_is_really_deferred webkit1 tests WebKit1's switch to answer a turn later
+defer_send_then_sync_keeps_order webkit1 tests WebKit1's switch to answer a turn later
+defer_asks_after_what_came_before webkit1 tests WebKit1's switch to answer a turn later
+defer_evaluate_inside_callsync webkit1 tests WebKit1's switch to answer a turn later
+defer_close_drops_events_and_completes_once webkit1 tests WebKit1's switch to answer a turn later
+defer_leaves_webkit_alone_while_it_waits webkit1 tests WebKit1's switch to answer a turn later
+cancelled_download_says_no_more both
+pause_answered_late both
+cache webkit1 calls WebKit1's own methods, for now
+cookies_round_trip webkit1 calls WebKit1's own methods, for now
+stand_in_cookies webkit1 stands in for Foundation's cookies, which only WebKit1 uses
+stand_in_credentials webkit1 stands in for Foundation's credentials, which only WebKit1 uses

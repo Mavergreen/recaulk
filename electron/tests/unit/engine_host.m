@@ -7,7 +7,8 @@
 NSString *gServer, *gDirectory;
 const char *gCase = "main";
 int gFailures;
-const char *gNotRun;
+char gFirstFailure[200];
+const char *gNotRun, *gNoPass;
 BOOL gDefers;
 id<EHEngine> gEngine;
 NSMutableArray *gPrinted;
@@ -18,6 +19,23 @@ BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     while (!(done && done()) && [end timeIntervalSinceNow] > 0)
         @autoreleasepool { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false); }
     return done && done();
+}
+
+BOOL waitFor(BOOL (^done)(void)) {
+    if (turn(10, done)) return YES;
+    checkFailed(__FILE__, __LINE__, "waitFor", @"it did not come in 10 s");
+    return NO;
+}
+
+void checkFailed(const char *file, int line, const char *what, NSString *details) {
+    static const char *last;
+    const char *slash = strrchr(file, '/');
+    if (last != gCase) {
+        last = gCase;
+        snprintf(gFirstFailure, sizeof gFirstFailure, "%s:%d: %s", slash ? slash + 1 : file, line, what);
+    }
+    gFailures++;
+    printf("%s: %s:%d: %s: %s\n", gCase, slash ? slash + 1 : file, line, what, [details UTF8String]);
 }
 
 // What is due by now: at once, or in the next few turns

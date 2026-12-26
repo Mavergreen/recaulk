@@ -4,6 +4,7 @@
 # spec: electron/tests/unit/CMakeLists.txt -- runs the unit programs built there, each with its own scratch directory
 #       and, if it needs one, server. Each is run twice, without RECAULK_ENGINE_DEFER=1 and with it
 #       (EHWebKit1Engine.h); both must pass. host is run once: it has no WebKit1 engine, and does both itself.
+#       engine-wk is the program engine for WKWebView's engine, run once: the switch is WebKit1's.
 #       Prints "UNIT <name> PASS", "UNIT <name> FAIL <why>" or "UNIT <name> NOTRUN <why>" for each; exits 0 only if all
 #       pass.
 set -u
@@ -30,28 +31,31 @@ start_server() {   # start_server DIR: sets port, or leaves it empty
 fail=0
 notrun() { echo "UNIT $1 NOTRUN $2"; fail=1; }
 for name in "$@"; do
-  [ -x "$bin/$name" ] || { notrun "$name" "no program $bin/$name"; continue; }
-  runs=asked
-  [ "$name" = host ] || runs='at-once a-turn-late'
+  program="${name%-wk}"
+  [ -x "$bin/$program" ] || { notrun "$name" "no program $bin/$program"; continue; }
+  case "$name" in host|engine-wk) runs=asked ;; *) runs='at-once a-turn-late' ;; esac
   verdict=PASS
   for run in $runs; do
     d="$W/$name.$run"
     mkdir "$d" "$d/scratch" || { verdict="NOTRUN no scratch directory"; break; }
     case "$name" in
-      download_race|window_race|engine)
+      download_race|window_race|engine|engine-wk)
         start_server "$d"
         [ -n "$port" ] || { stop_server; verdict="NOTRUN slow_server.py did not start"; break; }
         set -- "$port" "$d/scratch" ;;
       *) set -- "$d/scratch" ;;
     esac
+    case "$name" in engine) set -- webkit1 "$@" ;; engine-wk) set -- wk "$@" ;; esac
     [ "$run" = asked ] || echo "  $name, answering $run:"
     (
       case "$run" in at-once) unset RECAULK_ENGINE_DEFER ;; a-turn-late) export RECAULK_ENGINE_DEFER=1 ;; esac
-      exec "$bin/$name" "$@"
+      exec "$bin/$program" "$@"
     ) > "$d/out" 2>&1; rc=$?
     stop_server
     sed 's/^/  /' "$d/out"
     [ $rc = 0 ] && continue
+    # spec: engine.m -- its exit 3
+    [ "$name:$rc" != engine-wk:3 ] || { verdict="NOTRUN $(sed -n 's/^NOTRUN //p' "$d/out")"; break; }
     [ "$verdict" != PASS ] || verdict=FAIL
     verdict="$verdict exit $rc"
     [ "$run" = asked ] || verdict="$verdict $run"

@@ -1,0 +1,61 @@
+#!/bin/sh
+# platform: host-agnostic
+# spec: electron/tests/unit/engine-cases.txt -- engine.m's table has the cases that are listed there, each for the same
+#       engines and with the same reason, so that none stops running on an engine without anyone noticing
+#   usage: sh tests/electron/engine-cases.sh
+set -eu
+cd "$(dirname "$0")/../.."
+U=electron/tests/unit
+fail=0
+bad() { echo "FAIL: $*"; fail=1; }
+D="$(mktemp -d "${TMPDIR:-/tmp}/engine-cases.XXXXXX")"
+trap 'rm -rf "${D:?}"' EXIT
+
+# The table as the list has it. A line that isn't a case as we know one is kept as it is, and so is found.
+table() {
+  sed -n '/^#define CASES /,/[^\\]$/p' "$1/engine.m" | sed -e 1d -e 's/ *\\$//' -e 's/^ *//' \
+    -e 's/^BOTH(\([a-z0-9_]*\))$/\1 both/' -e 's/^WEBKIT1(\([a-z0-9_]*\), "\(.*\)")$/\1 webkit1 \2/' \
+    -e 's/^WK\(_ALONE\)*(\([a-z0-9_]*\), "\(.*\)")$/\2 wk \3/'
+}
+# The cases that FILE has, one that nobody runs included
+written() { sed -n 's/^void \([a-z0-9_]*\)(void) {.*/\1/p' "$1" | sort; }
+
+check() {   # check DIR: prints what is wrong with the table, the list and the cases in DIR
+  table "$1" > "$D/table"
+  grep -v '^#' "$1/engine-cases.txt" > "$D/list" || :
+  [ "$(wc -l < "$D/table")" -gt 60 ] || echo "engine.m's table was not read: $(wc -l < "$D/table") cases"
+  diff "$D/table" "$D/list" | sed -n -e "s/^</only engine.m's table has:/p" -e 's/^>/only engine-cases.txt has:/p'
+  cut -d ' ' -f 1 "$D/table" | sort | uniq -d | sed 's/^/twice: /'
+  grep -vE '^[a-z0-9_]+ (both|(webkit1|wk) .)' "$D/table" | sed 's/^/not a case, or no reason: /' || :
+  for file in shared:both webkit1:webkit1 wk:wk; do
+    awk -v engines="${file#*:}" '$2 == engines { print $1 }' "$D/table" | sort > "$D/wanted"
+    written "$1/engine_${file%:*}.m" | diff "$D/wanted" - |
+      sed -n -e "s/^</not in engine_${file%:*}.m:/p" -e "s/^>/in engine_${file%:*}.m, and not run as such:/p"
+  done
+}
+
+found="$(check "$U")"
+[ -z "$found" ] || bad "$found"
+
+# Each way that a case can be lost is seen
+planted() {   # planted WANTED FILE SED-SCRIPT
+  rm -rf "${D:?}/unit"
+  mkdir "$D/unit"
+  cp "$U"/engine*.m "$U/engine-cases.txt" "$D/unit/"
+  sed "$3" "$U/$2" > "$D/unit/$2"
+  ! cmp -s "$U/$2" "$D/unit/$2" || bad "this changes nothing in $2: $3"
+  check "$D/unit" | grep -qF "$1" || bad "not found in $2: $3"
+}
+planted 'only engine-cases.txt has: history both' engine.m '/^    BOTH(history) /d'
+planted 'only engine-cases.txt has: history both' engine.m 's/^    BOTH(history) /    WEBKIT1(history, "x") /'
+planted 'only engine-cases.txt has: windowless_pdf wk' engine.m '/^    WK_ALONE(windowless_pdf,/d'
+planted "only engine.m's table has: history both" engine-cases.txt '/^history /d'
+planted "only engine.m's table has: history both" engine-cases.txt 's/^history both$/history webkit1 x/'
+planted 'only engine-cases.txt has: history both' engine.m 's/^    BOTH(history) /    OTHER(history) /'
+planted 'twice: history' engine.m 's/^    BOTH(push) /    BOTH(history) /'
+planted 'no reason: draws_background' engine.m 's/^    WEBKIT1(draws_background_by_default, .*") /    WEBKIT1(draws_background_by_default, "") /'
+planted 'not run as such: lost' engine_shared.m 's/^void history(void) {/void lost(void) {/'
+planted 'not in engine_shared.m: history' engine_shared.m 's/^void history(void) {/void lost(void) {/'
+
+[ "$fail" = 0 ] && echo "engine-cases OK"
+exit $fail

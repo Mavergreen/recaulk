@@ -15,7 +15,9 @@ foreach(program download_race window_race main_process engine host store_identif
 endforeach()
 
 target_sources(host PRIVATE stand_in_engine.m)
-target_sources(engine PRIVATE engine_host.m engine_shared.m engine_webkit1.m)
+target_sources(engine PRIVATE engine_host.m engine_shared.m engine_webkit1.m engine_wk.m)
+# engine_wk.m looks WKWebView's classes up, so it needs their declarations and links nothing more
+target_include_directories(engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/include")
 
 # engine gives a page the preload that WebKit1's host does, and carries it, since it also runs where this tree isn't
 set(renderer "${CMAKE_CURRENT_SOURCE_DIR}/../../runtime/js/renderer.js")

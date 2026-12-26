@@ -1001,11 +1001,13 @@ void defer_leaves_webkit_alone_while_it_waits(void) {
 
 #pragma mark -
 
-BOOL prepareWebKit1(void) {
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- WKWebView hands the CFHTTPCookieStorage inside the shared cookie storage to its
+//           network process, and crashes on a stand-in, which has none (seen on 10.9, in identifyingDataFromCookieStorage)
+BOOL prepareWebKit1(BOOL drawing) {
     gJar = [[StandInJar alloc] init];
     gCredentials = [[StandInCredentials alloc] init];
     if (!standIn([NSURLCredentialStorage class], @selector(sharedCredentialStorage), @selector(standIn_storage))
-        || !exchangeCookies()) return NO;
+        || (drawing && !exchangeCookies())) return NO;
     [NSURLProtocol registerClass:[DatedFile class]];
     // platform: WebKit's standard preferences save themselves to the user's defaults unless told not to
     [[WebPreferences standardPreferences] setAutosaves:NO];
