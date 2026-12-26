@@ -32,7 +32,8 @@ function loadError(name, number, url) {
 // what Electron calls a server that isn't there. Other failures keep the engine's code and words.
 const CANCELLED = new Set([-999, 102]);
 const INVALID = -1000;
-// How long, in ms, a load that was cut short waits to hear whether the page goes elsewhere instead. It only decides the error.
+// How long, in ms, a load that was cut short waits to hear whether the page goes elsewhere instead, which only decides the error;
+// and a reload for its start, after the end of what was under way.
 const CUT_LOAD_WAITS = 200;
 const FAILURES = new Map([[-1004, ['ERR_CONNECTION_REFUSED', -102]]]);
 
@@ -245,7 +246,12 @@ function createBrowserWindow(ctx) {
       if (answer && answer.url) this.window.currentURL = answer.url;
     }
     goToOffset(offset) { if (offset < 0) this.goBack(); else if (offset > 0) this.goForward(); }
-    stop() { this.window.leaveDocument(); this.window.stopped = true; this.navigation('stop'); }
+    stop() {
+      this.window.leaveDocument();
+      this.window.stopped = true;
+      this.window.reloading = null;
+      this.navigation('stop');
+    }
     clearHistory() { this.navigation('clearHistory'); }
     getFrameRate() { return 60; }
     setFrameRate() {}
@@ -424,6 +430,7 @@ function createBrowserWindow(ctx) {
       this.starts = 0;                 // how many such, of which only the last can still get a page
       this.wanted = null;              // where the page, or the app, asked to go since the last start
       this.stopped = false;            // by the app, since that start
+      this.reloading = null;           // an object of its own for each reload that the app asked for and that hasn't started
       this.loading = false;            // did-start-loading has been sent, and did-stop-loading hasn't
       this.currentURL = '';
       this.currentTitle = options.title || '';
@@ -511,6 +518,7 @@ function createBrowserWindow(ctx) {
       if (this.documentURL && url.includes('#') && withoutFragment(url) === withoutFragment(this.documentURL)) this.abandonLoad();
       else this.settleLoad(loadError('ERR_ABORTED', -3, url));
       this.replays = false;
+      this.reloading = null;
       this.currentURL = url;
       this.loadFinished = false;
       const loadId = ++this.loadSequence;
@@ -528,6 +536,8 @@ function createBrowserWindow(ctx) {
     leaveDocument() { if (this.document && !this.document.finished) this.document.left = true; }
     leaveForReload() {
       this.leaveDocument();
+      // The engine ends what is under way first, and then tells of the reload's start
+      this.reloading = this.documentURL ? {} : null;
       if (this.pendingLoad) this.settleLoad(loadError('ERR_ABORTED', -3, this.documentURL || this.pendingLoad.url));
     }
     // The page that is there is done, as far as the app can tell.
@@ -549,6 +559,15 @@ function createBrowserWindow(ctx) {
     // Electron tells of one start and one stop, however many loads replaced each other in between.
     stopLoading() {
       if (!this.loading || this.provisional || this.pendingLoad) return;
+      const { reloading } = this;
+      if (reloading) {
+        setTimeout(() => {
+          if (this.reloading !== reloading || this.destroyed) return;
+          this.reloading = null;         // it never started
+          this.stopLoading();
+        }, CUT_LOAD_WAITS);
+        return;
+      }
       this.loading = false;
       this.webContents.emit('did-stop-loading');
     }
@@ -910,6 +929,7 @@ function createBrowserWindow(ctx) {
       if (pendingLoad && !loadId && w.provisional && w.provisional.loadId === pendingLoad.loadId)
         w.settleLoad(loadError('ERR_ABORTED', -3, w.wanted || w.documentURL));
       w.provisional = { loadId };
+      if (!loadId) w.reloading = null;
       w.wanted = null;
       w.stopped = false;
       // The page that was beating is on its way out and the next one has not

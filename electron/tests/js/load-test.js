@@ -291,8 +291,32 @@ const cases = {
       host('didNavigate', { url: FIRST });
       host('didFinishLoad', { loadId: 0, url: FIRST });
       await rejected(its, 'ERR_ABORTED', -3, FIRST);
-      assert.ok(!events.some(([name]) => name === 'fail-load'), JSON.stringify(events));
+      assert.deepStrictEqual(events, [STARTS, ['navigate', FIRST], FINISHES, STOPS]);
     }
+    // Asked for before the start of the load is told; and one that is refused, or stopped, ends what was under way
+    for (const then of ['starts', 'nothing', 'stop', 'another load']) {
+      const { window, host, load, events } = page();
+      const its = load(SLOW);
+      window.webContents.reload();
+      starts(host, its.id, SLOW);
+      host('willNavigate', { url: FIRST });
+      if (then === 'stop') window.webContents.stop();
+      const other = then === 'another load' && load(QUICK);
+      host('didFailLoad', { loadId: its.id, url: SLOW, ...CANCELLED });
+      if (then === 'starts') host('didStartLoading');
+      if (other) arrives(host, other, QUICK);
+      const ended = then === 'stop' || !!other;
+      assert.strictEqual(window.webContents.isLoading(), !ended, then);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.strictEqual(window.webContents.isLoading(), then === 'starts', then);
+      assert.deepStrictEqual(events, [STARTS, ...(other ? [['navigate', QUICK], FINISHES] : []), ...(then === 'starts' ? [] : [STOPS])], then);
+    }
+    // Nothing was under way
+    const { window, host, events } = page();
+    window.webContents.reload();
+    starts(host, 0, FIRST);
+    host('didFailLoad', { loadId: 0, url: FIRST, errorCode: -1005, errorDescription: 'connection lost' });
+    assert.strictEqual(events.at(-1)[0], 'stop-loading');
   },
   async 'reload, over no page'() {
     const { window, host, load } = start();
@@ -300,6 +324,9 @@ const cases = {
     starts(host, its.id, SLOW);
     window.webContents.reload();
     await rejected(its, 'ERR_ABORTED', -3, SLOW);
+    host('didNavigate', { url: SLOW });      // there is nothing to reload: the first load goes on
+    host('didFinishLoad', { loadId: its.id, url: SLOW });
+    assert.strictEqual(window.webContents.isLoading(), false);
   },
   async 'stop'() {
     const { window, host, load, events } = page();
