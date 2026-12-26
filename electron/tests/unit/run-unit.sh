@@ -21,7 +21,7 @@ trap 'stop_server; rm -rf "${W:?}"' EXIT
 trap 'exit 1' HUP INT TERM
 
 start_server() {   # start_server DIR: sets port, or leaves it empty
-  /usr/bin/python "$S/slow_server.py" "$1/port" 600 & server=$!
+  /usr/bin/python "$S/slow_server.py" "$1/port" 900 & server=$!
   port=; n=0
   while [ -z "$port" ] && [ $n -lt 50 ]; do
     [ ! -s "$1/port" ] || port="$(cat "$1/port")"

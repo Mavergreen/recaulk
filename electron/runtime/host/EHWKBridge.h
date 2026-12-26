@@ -6,6 +6,7 @@
 
 // The address as the page has it. absoluteString writes ?q=a%7Cb for ?q=a|b, and %5B for [, though the NSURL still has the bytes as they were
 NSString *EHWKTextOfURL(NSURL *url);
+BOOL EHWKMayMove(NSString *from, NSString *to);   // whether a document at one address may go to the other and stay the same document
 NSString *EHWKSiteOf(NSString *address);       // without what comes after the host, which NSURL may not parse; all of data:... or about:...
 
 // What an engine's views share: the scripts' texts, and what an app's preloads are told of the app.

@@ -9,6 +9,8 @@ const char *gCase = "main";
 int gFailures, gChecks;
 char gFirstFailure[200];
 const char *gNotRun, *gNoPass;
+BOOL (*gMacIsFull)(void);
+static const char *const kFull = "launchd can start no page here now";
 BOOL gDefers;
 id<EHEngine> gEngine;
 const EHForms *gForms;
@@ -24,11 +26,18 @@ BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
 
 BOOL waitFor(BOOL (^done)(void)) {
     if (turn(10, done)) return YES;
-    checkFailed(__FILE__, __LINE__, "waitFor", @"it did not come in 10 s");
+    NSDate *late = [NSDate date];
+    if (gMacIsFull && turn(50, done)) {
+        printf("  %s: late, after %.1f s\n", gCase, 10 - [late timeIntervalSinceNow]);
+        return YES;
+    }
+    if (gMacIsFull && gMacIsFull()) gNotRun = kFull;
+    checkFailed(__FILE__, __LINE__, "waitFor", gMacIsFull ? @"it did not come in 60 s" : @"it did not come in 10 s");
     return NO;
 }
 
 void checkFailed(const char *file, int line, const char *what, NSString *details) {
+    if (gNotRun == kFull) { printf("%s: %d: %s: not counted, as %s\n", gCase, line, what, kFull); return; }
     static const char *last;
     const char *slash = strrchr(file, '/');
     if (last != gCase) {

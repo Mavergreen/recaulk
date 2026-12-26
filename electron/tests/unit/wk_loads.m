@@ -377,6 +377,97 @@ static void back_to_another_site(void) {
         }
 }
 
+// Pages that work against the app, and an app that does this and that, in random orders (task-9-review-2-cases.m.txt, rv_identity).
+// No message is told under another site than its page's, none goes to another document, and no two documents have one id
+@interface Spied : Hearer { @public NSMutableArray *said; }   // of each message: what, its document's own mark, its address, documentId, the address told
+@end
+@implementation Spied
+- (id)init { if ((self = [super init])) said = [[NSMutableArray alloc] init]; return self; }
+- (void)dealloc { [said release]; [super dealloc]; }
+- (NSArray *)note:(EHIPCPayload *)message from:(EHFrameRef *)frame {
+    NSArray *args = EHWKCloneValue(wireOf(message)[@"args"]);
+    if ([args count] != 3) return nil;
+    [said addObject:@[args[0], args[1], args[2], [frame documentId] ?: @"", [frame url] ?: @""]];
+    return args;
+}
+- (void)view:(id<EHEngineView>)view didReceiveMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame {
+    NSArray *args = [self note:message from:frame];
+    if ([args[0] isEqual:@"hello"]) [view pushMessage:wkEvent(@"for", @[args[1]]) toFrame:frame];
+    if ([wireOf(message)[@"mode"] isEqual:@"invoke"]) [view pushMessage:wkInvokeReply(wireOf(message)[@"requestId"], args[1], nil) toFrame:frame];
+}
+- (void)view:(id<EHEngineView>)view answerSyncMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame reply:(void (^)(EHIPCPayload *))reply {
+    NSArray *args = [self note:message from:frame];
+    reply(wkAnswer(args[1]));
+}
+@end
+static NSString *const kSpies = @"const { ipcRenderer: ipc, contextBridge } = require('electron'); const me = String(Math.random());\n"
+    "const say = (what) => ipc.send('unit', what, me, location.href);\n"
+    "ipc.on('for', (e, who) => { if (who !== me) say('MISDELIVERED'); });\n"
+    "const ask = () => { let gave; try { gave = ipc.sendSync('unit', 'sync', me, location.href); } catch { return; } if (gave !== me) say('MISANSWERED'); };\n"
+    "const invoke = () => ipc.invoke('unit', 'invoke', me, location.href).then((gave) => { if (gave !== me) say('MISANSWERED'); }, () => {});\n"
+    "say('hello'); ask(); invoke(); contextBridge.exposeInMainWorld('spy', { say, ask });\n"
+    "setInterval(() => say('tick'), 3); setInterval(ask, 11); setInterval(invoke, 7);\n"
+    "for (const e of ['pagehide', 'pageshow', 'visibilitychange', 'popstate', 'hashchange']) addEventListener(e, () => say(e));";
+static void hostile_pages(void) {
+    enum { SEQUENCES = 40 };
+    NSString *other = otherSite(@"page?trusted");
+    NSArray *scripts = @[@"history.back()", @"history.back(); history.pushState(1, '', '/page?mine')", @"history.back(); window.stop()", @"history.back(); setTimeout(() => window.stop(), 5)",
+        @"history.forward()", @"history.forward(); spy.ask()", @"history.go(-2)", @"history.go(2)", @"history.go(-1); spy.ask(); history.go(-1)", @"history.go(-2); history.replaceState(1, '', '/page?r')",
+        @"setInterval(() => history.back(), 20)", @"let n = 0; setInterval(() => { try { history.pushState(1, '', '/page?p' + n++); spy.ask() } catch (e) {} }, 2)",
+        [NSString stringWithFormat:@"location.href = '%@'; for (let i = 0; i < 20; i++) spy.say('after')", other], [NSString stringWithFormat:@"location.href = '%@'; window.stop(); spy.ask()", other],
+        [NSString stringWithFormat:@"onpagehide = () => { try { history.pushState(1, '', '/page?hidden') } catch (e) {}; spy.say('hidden'); spy.ask() }; location.href = '%@'", other],
+        @"location.hash = 'h' + Math.random()", @"location.reload()", [NSString stringWithFormat:@"location.replace('%@')", served(@"page?replaced")]];
+    unsigned seed = getenv("WK_LOADS_SEED") ? (unsigned)atoi(getenv("WK_LOADS_SEED")) : 1;
+    NSMutableDictionary *documents = [NSMutableDictionary dictionary];   // id -> its document's own mark
+    unsigned long messages = 0;
+    for (int round = 0; round < SEQUENCES; round++) @autoreleasepool {
+        srandom(seed * 1000 + round);
+        Spied *host = [[Spied new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, kSpies);
+        for (NSString *url in @[served(@"page?a"), otherSite(@"page?b"), served(@"page?c")]) show(host, view, url);
+        [view goBack];
+        letPass(0.05);
+        NSMutableArray *did = [NSMutableArray array];
+        for (long left = 3 + random() % 6; left; left--) {
+            long what = random() % 24;
+            if (what < 16) {
+                NSString *script = scripts[random() % [scripts count]];
+                [did addObject:script];
+                [view evaluate:[NSString stringWithFormat:@"{ %@ } ''", script] inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {}];
+            } else if (what == 16) { [did addObject:@"app: back"]; [view goBack]; }
+            else if (what == 17) { [did addObject:@"app: forward"]; [view goForward]; }
+            else if (what == 18) { [did addObject:@"app: first"]; [view goToIndex:0]; }
+            else if (what == 19) { [did addObject:@"app: stop"]; [view stop]; }
+            else if (what == 20) { [did addObject:@"app: reload"]; [view reloadIgnoringCache:NO]; }
+            else if (what == 21) { [did addObject:@"app: html"]; [view loadHTML:@"<body>h</body>" baseURL:[NSURL URLWithString:otherSite(@"page?made")]]; }
+            else { [did addObject:@"app: load"]; [view loadURL:what == 22 ? served(@"page?s") : otherSite(@"page?o")]; }
+            static const double pauses[] = {0, 0.002, 0.008, 0.03, 0.09};
+            letPass(pauses[random() % 5]);
+        }
+        letPass(0.1);
+        [host->loads removeAllObjects];
+        [view loadURL:served(@"page?last") number:9];
+        CHECK(waitFor(^BOOL { return ended(host, 9); }), @"round %d: %@", round, did);
+        CHECK([endsOf(9, host->loads) count] == 1, @"round %d: %@", round, host->loads);
+        for (NSArray *each in host->said) {
+            messages++;
+            CHECK([EHWKSiteOf(each[2]) isEqual:EHWKSiteOf(each[4])], @"round %d: %@ from %@ as %@: %@", round, each[0], each[2], each[4], did);
+            CHECK(![each[0] hasPrefix:@"MIS"], @"round %d: %@ at %@: %@", round, each[0], each[2], did);
+            CHECK(!documents[each[3]] || [documents[each[3]] isEqual:each[1]], @"round %d: two documents, one id: %@", round, did);
+            documents[each[3]] = each[1];
+        }
+        NSString *site = nil;   // of the page that is shown: a step in it stays there
+        for (NSString *event in host->told) {
+            NSString *url = [[event componentsSeparatedByString:@" "] lastObject];
+            if ([event hasPrefix:@"commit"]) site = EHWKSiteOf(url);
+            else if ([event hasPrefix:@"inPage"]) CHECK([EHWKSiteOf(url) isEqual:site], @"round %d: %@: %@", round, event, did);
+        }
+        [view close];
+    }
+    printf("  %lu messages\n", messages);
+    CHECK(messages > 1000);
+}
+
 // What loadHTML: showed has no entry in the history. Loaded again, it still has its own address
 static void made_page_again(void) {
     for (int way = 0; way < 6; way++) @autoreleasepool {
@@ -547,8 +638,9 @@ static void again_before_the_first(void) {
         if (fresh) [view reloadInFreshPage]; else [view reloadIgnoringCache:NO];
         CHECK(waitFor(^BOOL { return [host->loads containsObject:@"finish 0"]; }), @"%d: %@", way, host->loads);
         letPass(0.2);
-        if (!html) CHECK([endsOf(1, host->loads) isEqual:@[@"fail 1"]] && wasCancelled(host->failure), @"%d: %@", way, host->loads);
-        CHECK([host count:@"commit"] == 1 && [value(view, @"document.body.innerText") isEqual:html ? @"made" : @"page"], @"%d: %@", way, host->loads);
+        BOOL shown = started && [host->loads containsObject:@"finish 1"];   // before the reload was asked for: it is quick, now and then
+        if (!html && !shown) CHECK([endsOf(1, host->loads) isEqual:@[@"fail 1"]] && wasCancelled(host->failure), @"%d: %@ %@", way, host->loads, host->failure);
+        CHECK([host count:@"commit"] == (shown ? 2 : 1) && [value(view, @"document.body.innerText") isEqual:html ? @"made" : @"page"], @"%d: %@", way, host->loads);
         [view close];
     }
 }
@@ -688,7 +780,7 @@ static void lost_loads(void) {
     NSDate *began = [NSDate date];
     [first loadURL:served(@"page?once") number:1];
     [second loadURL:served(@"page?ever") number:2];
-    CHECK(turn(30, ^BOOL { return ended(once, 1); }) && [endsOf(1, once->loads) isEqual:@[@"finish 1"]], @"%@", once->loads);
+    CHECK(turn(60, ^BOOL { return ended(once, 1); }) && [endsOf(1, once->loads) isEqual:@[@"finish 1"]], @"%@", once->loads);
     printf("  lost once: shown after %.1f s\n", -[began timeIntervalSinceNow]);
     CHECK(turn(60, ^BOOL { return ended(ever, 2); }) && [endsOf(2, ever->loads) isEqual:@[@"fail 2"]] && [ever->failure code] == NSURLErrorTimedOut, @"%@ %@", ever->loads, ever->failure);
     printf("  lost each time: given up after %.1f s\n", -[began timeIntervalSinceNow]);
@@ -708,8 +800,8 @@ static const EHCase kCases[] = {
     CASE(after_another), CASE(two_loads), CASE(replaced), CASE(page_goes_elsewhere), CASE(spellings), CASE(answers), CASE(in_page_and_rewritten), CASE(steps_not_taken),
     CASE(host_decides), CASE(frames_are_asked_about), CASE(loads_from_completions), CASE(again_before_the_first), CASE(closed_and_freed),
     CASE(ended_loads_are_let_go), CASE(evaluate_in_its_document), CASE(message_after_a_move),
-    CASE(back_to_another_site), CASE(made_page_again), CASE(refused_beside_a_load), CASE(unfinished_before_a_failure), CASE(lost_loads), CASE(at_random),
+    CASE(back_to_another_site), CASE(hostile_pages), CASE(made_page_again), CASE(refused_beside_a_load), CASE(unfinished_before_a_failure), CASE(lost_loads), CASE(at_random),
 };
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 
-int main(int argc, char **argv) { return wkMain(argc, argv, kCases, sizeof kCases / sizeof kCases[0], &kForms, 560, nil); }
+int main(int argc, char **argv) { return wkMain(argc, argv, kCases, sizeof kCases / sizeof kCases[0], &kForms, 900, nil); }

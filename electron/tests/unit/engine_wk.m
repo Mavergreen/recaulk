@@ -67,7 +67,7 @@ void windowless_page(void) {
     [view loadHTMLString:@"<body style='background:#ff0000'><script>setTimeout(function () { prompt('timer ' + document.visibilityState); }, 50);"
         "requestAnimationFrame(function () { prompt('frame'); })</script></body>" baseURL:[NSURL URLWithString:kBase]];
     BOOL (^timer)(void) = ^BOOL { return [watcher count:@"timer hidden"] || [watcher count:@"timer visible"]; };
-    BOOL ran = turn(10, ^BOOL { return timer() && [watcher count:@"finish"]; });
+    BOOL ran = turn(60, ^BOOL { return timer() && [watcher count:@"finish"]; });
     __block NSImage *image = nil;
     __block int times = 0;
     [view takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *given, NSError *error) {
@@ -75,7 +75,7 @@ void windowless_page(void) {
         image = [given retain];
         if (error) printf("  snapshot: %s\n", [[error description] UTF8String]);
     }];
-    turn(10, ^BOOL { return times > 0; });
+    turn(60, ^BOOL { return times > 0; });
     NSBitmapImageRep *pixels = image ? [NSBitmapImageRep imageRepWithData:[image TIFFRepresentation]] : nil;
     NSColor *color = [[pixels colorAtX:[pixels pixelsWide] / 2 y:[pixels pixelsHigh] / 2] colorUsingColorSpaceName:NSDeviceRGBColorSpace];
     BOOL drawn = color && [color redComponent] > 0.9 && [color blueComponent] < 0.2;

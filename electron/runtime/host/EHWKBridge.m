@@ -213,7 +213,8 @@ id EHWKCloneValue(NSString *text) {
 @interface EHWKDocument : NSObject {
 @public
     NSString *identity;
-    NSString *url;                 // EHWKTextOfURL's, which NSURL may not parse
+    NSString *committed;           // EHWKTextOfURL's, which NSURL may not parse: what it was shown at
+    NSString *url;                 // and where it has gone since. Read it by addressOf() only
     NSNumber *began;               // its performance.timeOrigin, as the claims gave it
     NSMutableDictionary *tokens;   // world -> token
     NSMutableDictionary *origins;  // token -> what the claim's frame said its origin was
@@ -229,7 +230,7 @@ id EHWKCloneValue(NSString *text) {
     asked = [[NSMutableSet alloc] init];
     return self;
 }
-- (void)dealloc { [identity release]; [url release]; [began release]; [tokens release]; [origins release]; [asked release]; [super dealloc]; }
+- (void)dealloc { [identity release]; [url release]; [committed release]; [began release]; [tokens release]; [origins release]; [asked release]; [super dealloc]; }
 @end
 
 NSString *EHWKTextOfURL(NSURL *url) {
@@ -246,6 +247,13 @@ NSString *EHWKSiteOf(NSString *address) {
     NSRange rest = [address rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/?#"] options:0
                                               range:NSMakeRange(colon + 3, [address length] - colon - 3)];
     return rest.location == NSNotFound ? address : [address substringToIndex:rest.location];
+}
+
+// about:blank may take its opener's address. No other document can leave its site, and one that has none (data:, blob:) goes to a fragment only
+BOOL EHWKMayMove(NSString *from, NSString *to) {
+    if (![from length] || [from hasPrefix:@"about:"]) return YES;
+    NSString *(^bare)(NSString *) = ^(NSString *address) { return [[EHWKSiteOf(address ?: @"") componentsSeparatedByString:@"#"] firstObject]; };
+    return [bare(from) isEqual:bare(to)];
 }
 
 static NSInteger usualPort(NSString *scheme) {
@@ -288,6 +296,15 @@ static NSString *originClass(NSString *origin) {
     if (![@[@"http", @"https"] containsObject:[url scheme] ?: @""]) return @"app";
     NSString *host = [url host] ?: @"";
     return [host isEqual:@"localhost"] || [host isEqual:@"::1"] || [host hasPrefix:@"127."] ? @"loopback" : @"remote";
+}
+
+// The one place where the address that the app hears of is read. Whatever WebKit or the view took for a document's address, it is never
+// one that this document can't have
+static NSString *addressOf(EHWKDocument *document, NSString *origin) {
+    if (![document->committed length]) return @"";
+    for (NSString *url in @[document->url ?: @"", document->committed])
+        if ([url length] && EHWKMayMove(document->committed, url) && mayBe(origin, url)) return url;
+    return [origin isEqual:@"null"] ? @"" : origin;
 }
 
 static NSString *const kPreload = @"preload", *const kPrivate = @"private";
@@ -379,6 +396,7 @@ static NSDictionary *rulesOf(NSString *kind) {
     [_ended release];
     _ended = _current;
     _current = [[EHWKDocument alloc] init];
+    _current->committed = [url copy];
     _current->url = [url copy];
     [self completeHeld];
 }
@@ -422,7 +440,7 @@ static NSDictionary *rulesOf(NSString *kind) {
     if (![claim isKindOfClass:[NSDictionary class]] || ![claim[@"k"] isEqual:@"claim"]) return nil;
     NSString *world = [claim[@"s"] isKindOfClass:[NSString class]] ? [[_secrets allKeysForObject:claim[@"s"]] firstObject] : nil;
     NSString *origin = originOfFrame(frame);
-    if (!world || ![frame isMainFrame] || !_current || _current->tokens[world] || !mayBe(origin, _current->url)) {
+    if (!world || ![frame isMainFrame] || !_current || _current->tokens[world] || ![addressOf(_current, origin) isEqual:_current->url ?: @""]) {
         NSLog(@"[host] view %ld: a claim was refused", (long)_viewId);
         return nil;
     }
@@ -436,7 +454,7 @@ static NSDictionary *rulesOf(NSString *kind) {
 - (EHFrameRef *)refOfFrame:(WKFrameInfo *)frame {
     BOOL isMain = [frame isMainFrame];
     return [EHFrameRef frameWithViewId:_viewId documentId:isMain ? [self documentId] : nil frameId:isMain ? @"main" : nil isMainFrame:isMain
-                                   url:(isMain && _current ? _current->url : EHWKTextOfURL([[frame request] URL])) ?: @""
+                                   url:(isMain && _current ? addressOf(_current, originOfFrame(frame)) : EHWKTextOfURL([[frame request] URL])) ?: @""
                                 origin:originOfFrame(frame) world:EHWorldPage attributed:YES];
 }
 
@@ -485,7 +503,7 @@ static NSDictionary *rulesOf(NSString *kind) {
     }
     _message = [message retain];
     if (kind) *kind = said;
-    return [EHFrameRef frameWithViewId:_viewId documentId:document->identity frameId:@"main" isMainFrame:YES url:document->url
+    return [EHFrameRef frameWithViewId:_viewId documentId:document->identity frameId:@"main" isMainFrame:YES url:addressOf(document, origin)
                                 origin:origin world:[its isEqual:kPreload] ? EHWorldPreload : EHWorldPage attributed:YES];
 }
 @end

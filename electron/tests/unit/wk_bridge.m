@@ -285,6 +285,42 @@ static void origins(void) {
     }
 }
 
+// Whatever the view tells the bridge, no message has an address that its document can't have
+static void addresses_of_its_own(void) {
+    WKFrameInfo *frame = frameOf(@"http", @"old.invalid", 0, YES);
+    const struct { __unsafe_unretained NSString *moved, *told; } cases[] = {
+        {@"http://old.invalid/b#c", @"http://old.invalid/b#c"}, {@"http://trusted.invalid/", @"http://old.invalid/a"}, {@"https://old.invalid/a", @"http://old.invalid/a"},
+        {@"http://old.invalid:81/a", @"http://old.invalid/a"}, {@"file:///a", @"http://old.invalid/a"}, {@"", @"http://old.invalid/a"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        EHWKBridge *bridge = bridgeAt(@"http://old.invalid/a");
+        NSString *token = claim(bridge, [bridge preloadWorld], frame);
+        [bridge didMoveToURL:at(cases[i].moved)];
+        for (NSString *kind in @[@"send", @"invoke", @"sync"]) {
+            BOOL sync = [kind isEqual:@"sync"];
+            EHFrameRef *from = [bridge frameForText:json(@{@"t": token, @"k": kind, @"id": @1}) frame:frame world:sync ? nil : [bridge preloadWorld] kind:NULL];
+            CHECK([[from url] isEqual:cases[i].told] && [[from origin] isEqual:@"http://old.invalid"], @"%@ after %@: %@", kind, cases[i].moved, [from url]);
+        }
+        CHECK([[[bridge refOfFrame:frame] url] isEqual:cases[i].told], @"%@: %@", cases[i].moved, [[bridge refOfFrame:frame] url]);
+        [bridge didCommitURL:at(@"http://trusted.invalid/")];
+        CHECK([[[bridge frameForText:json(@{@"t": token, @"k": @"send"}) frame:frame world:[bridge preloadWorld] kind:NULL] url] isEqual:cases[i].told], @"late, %@", cases[i].moved);
+    }
+    const struct { __unsafe_unretained NSString *from, *to; BOOL may; } moves[] = {
+        {@"about:blank", @"http://opener.invalid/", YES}, {@"about:blank", @"about:blank#x", YES}, {@"data:text/html,x", @"data:text/html,x#y", YES},
+        {@"data:text/html,x", @"data:text/html,z", NO}, {@"blob:http://a.invalid/1", @"blob:http://a.invalid/1#y", YES}, {@"blob:http://a.invalid/1", @"http://a.invalid/", NO},
+        {@"file:///a", @"file:///b?c", YES}, {@"file:///a", @"http://a.invalid/", NO}, {@"http://a.invalid", @"http://a.invalid/#x", YES},
+        {@"http://a.invalid/", @"about:blank", NO}, {@"http://a.invalid/?q=a|b", @"http://a.invalid/?q=é", YES}, {@"app://host/a", @"app://other/a", NO},
+    };
+    for (size_t i = 0; i < sizeof moves / sizeof moves[0]; i++) CHECK(EHWKMayMove(moves[i].from, moves[i].to) == moves[i].may, @"%@ to %@", moves[i].from, moves[i].to);
+    // A sandboxed page has no origin that could tell
+    EHWKBridge *bridge = bridgeAt(@"http://old.invalid/a");
+    WKFrameInfo *none = frameOf(@"", @"", 0, YES);
+    NSString *token = claim(bridge, [bridge preloadWorld], none);
+    [bridge didMoveToURL:at(@"http://trusted.invalid/")];
+    EHFrameRef *from = [bridge frameForText:json(@{@"t": token ?: @"", @"k": @"send"}) frame:none world:[bridge preloadWorld] kind:NULL];
+    CHECK([[from origin] isEqual:@"null"] && [[from url] isEqual:@"http://old.invalid/a"], @"%@ %@", [from origin], [from url]);
+}
+
 static void late_messages(void) {
     NSArray *kinds = @[@"send", @"sync-unanswered", @"invoke", @"to-host", @"sync", @"zoom", @"preload-error", @"unavailable"];
     WKFrameInfo *old = frameOf(@"http", @"old.invalid", 0, YES), *new = frameOf(@"http", @"127.0.0.1", 0, YES);
@@ -1360,7 +1396,7 @@ static const EHForms kForms = {.resultOf = wkResultOf, .attributed = YES};
 
 #define CASE(name) {#name, name, 0, NULL}
 static const EHCase kCases[] = {
-    CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
+    CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(addresses_of_its_own), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
     CASE(first_line_sync), CASE(page_has_no_way_in), CASE(frames_do_not_speak_as_the_page), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
     CASE(told_of_a_page_before_it_speaks), CASE(told_of_a_move_before_it_speaks), CASE(addresses_as_they_are),
     CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
