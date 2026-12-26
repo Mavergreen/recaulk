@@ -123,9 +123,17 @@ def every_kind(files):
     enforced(files)
 
 
-def corrected(content, rng):
-    """CONTENT, if a later one corrected a default or two of each version."""
+def next_content(content, change=lambda files: None):
+    """The next C after CONTENT, with CHANGE."""
     files = copy.deepcopy(content.files)
+    files["content.json"]["content"] += 1
+    change(files)
+    return p.Content(files)
+
+
+def corrected(content, rng):
+    """The next C, which corrects a default or two of each version."""
+    files = copy.deepcopy(next_content(content).files)
     for row in files["defaults-table.json"]["versions"]:
         for x in rng.sample([x for x in row["preferences"] if x["types"] == ["boolean"]], 2):
             x.update(default=not x["default"], when=[])
@@ -133,11 +141,12 @@ def corrected(content, rng):
 
 
 def popups_and_guests(rng, count, change=None):
-    """({(version, kind): how many a creation accepted}, [those of them that a launch refuses]) of COUNT random ones. With
-    CHANGE, the runtime's content is not the one that the app was converted with."""
+    """({(version, kind): how many a creation accepted}, [those of them that a launch refuses], [those that only a launch
+    accepts]) of COUNT random ones. With CHANGE, the runtime's content is not the one that the app was converted with."""
     contents = [later(enforced), later(every_kind)]
     safe = dict(c.FAMILY_A, enableRemoteModule=False, webviewTag=False)
     accepted, refused = {(v["electron"][0][0], k): 0 for v in contents[0].table["versions"] for k in ("webview", "window-open")}, []
+    let = []
 
     def some(row, odds):
         out = {}
@@ -180,14 +189,18 @@ def popups_and_guests(rng, count, change=None):
         (prefs, decided), (really, by) = made(content.table, make, *args, **more), made(now.table, make, *args, **more)
         unread = [n for n in ("partition", "preload") if rng.random() < 0.1]
         r = recorded(content, version, kind, prefs, decided, app, unread)
-        if accepts(now, version, kind, really, by, r) is None:
-            continue
-        accepted[version, kind] += 1
+        fine = accepts(now, version, kind, really, by, r) is not None
+        accepted[version, kind] += fine
         try:
-            p.check_configurations(p.read_receipt(*packed(r), now), now)
+            if fine:
+                p.read_receipt(*packed(r), now)
+            p.check_configurations(r, now)
+            if not fine:
+                let.append((version, kind, prefs, really, app))
         except s.Refused as e:
-            refused.append((version, kind, prefs, really, app, str(e)))
-    return accepted, refused
+            if fine:
+                refused.append((version, kind, prefs, really, app, str(e)))
+    return accepted, refused, let
 
 
 def walk(value, where=()):
@@ -491,9 +504,16 @@ class Receipt(unittest.TestCase):
                     [(None, None, None, None, {"switches": {"provenance": "explicit", "value": ["x=1"]}})]):
             with self.subTest(bad), self.assertRaisesRegex(s.Refused, "^configurations: "):
                 p.check_configurations(make(*bad[0]), content)
-        # a window's defaults are worked out again, and a popup's may come from its opener, so the creation decides them
-        for good in ([("browser-window", "sandbox", False, own)], [("window-open", "sandbox", False, own)],
-                     [("window-open", "plugins", True, own)], [("window-open", "partition", "a", own)],
+        # a window's defaults are worked out again, and those of an older receipt's popup are left to the creation
+        new = next_content(content)
+        for args in (("window-open", "sandbox", False, own), ("window-open", "plugins", True, own)):
+            with self.subTest(args), self.assertRaisesRegex(s.Refused, "^configurations: "):
+                p.check_configurations(make(*args), content)
+            p.check_configurations(make(*args), new)
+        for args in (("window-open", "sandbox", False), ("window-open", "partition", "persist:a", own)):
+            with self.subTest(args), self.assertRaisesRegex(s.Refused, "^configurations: "):
+                p.check_configurations(make(*args), new)
+        for good in ([("browser-window", "sandbox", False, own)], [("window-open", "partition", "a", own)],
                      [("window-open", "preload", "app.asar/preload.js", own)], [("browser-window", "partition", ["a", "b"])],
                      [("browser-window", "preload", ["app.asar/main.js", "app.asar/preload.js"])],
                      [(None, None, None, None, None, {"provenance": "unresolved", "value": None})]):
@@ -538,6 +558,11 @@ class Receipt(unittest.TestCase):
                     self.assertRaisesRegex(s.Refused, "^(paths|shape): "):
                 p.read_receipt(*packed(bad), content)
         p.read_receipt(*packed(make("app/pty/pty.node", ("app", "app.asar/node_modules"))), content)
+        # spec: 2026-12-26 re-review of 561749e, Minor 1 -- a link may spell its target in another letter case than the disk
+        for target in ("App.Asar", "../Resources/APP.asar"):
+            p.read_receipt(*packed(make("app/preload.js", ("app", target))), content)
+            for v in ("app.asar/preload.js", "App.Asar/preload.js", "app/Preload.js"):
+                self.refused("paths", make(v, ("app", target)), content)
         for name in ("source", "place"):
             r = make("app/preload.js", link)
             (r["configurations"]["creations"][0]["source"] if name == "source" else r["findings"][0]["places"][0])[
@@ -548,10 +573,12 @@ class Receipt(unittest.TestCase):
 
     def test_launch_refuses_nothing_that_a_creation_accepts(self):
         for change in (None, corrected):
-            accepted, refused = popups_and_guests(random.Random(1), 700, change)
+            accepted, refused, let = popups_and_guests(random.Random(1), 700, change)
             with self.subTest(change):
                 self.assertGreater(min(accepted.values()), 0, accepted)
                 self.assertEqual(refused, [])
+                # spec: 2026-12-26 Drydock's re-review of 561749e, question 1 -- only a later content can have corrected one
+                self.assertEqual(bool(let), change is not None)
 
     def test_a_popup_whose_opener_and_handler_both_decide(self):
         # spec: 2026-12-26 re-review of 2b60ae1, Important 2 -- left out, the opener's sandbox makes the handler's value odd
@@ -564,11 +591,11 @@ class Receipt(unittest.TestCase):
         self.assertEqual(accepts(content, "9.4.4", "window-open", prefs, decided, r), "A2-no-preload")
         p.check_configurations(r, content)
         # a later content that corrects a default of another preference
-        files = copy.deepcopy(content.files)
-        for x in d.version_row(files["defaults-table.json"], "9.4.4")["preferences"]:
-            if x["name"] == "webgl":
-                x["default"] = False
-        new = p.Content(files)
+        def correct(files):
+            for x in d.version_row(files["defaults-table.json"], "9.4.4")["preferences"]:
+                if x["name"] == "webgl":
+                    x["default"] = False
+        new = next_content(content, correct)
         self.assertEqual(accepts(new, "9.4.4", "window-open", prefs, decided, r), "A2-no-preload")
         p.check_configurations(r, new)
 
@@ -601,10 +628,12 @@ class Receipt(unittest.TestCase):
         guest["values"]["webviewTag"]["value"] = True
         p.check_configurations(r, content)
         guest["values"]["sandbox"]["value"] = False
-        p.check_configurations(r, content)
-        guest["values"]["sandbox"]["provenance"] = "explicit"
         with self.assertRaisesRegex(s.Refused, "^configurations: a webview"):
             p.check_configurations(r, content)
+        p.check_configurations(r, next_content(content))
+        guest["values"]["sandbox"]["provenance"] = "explicit"
+        with self.assertRaisesRegex(s.Refused, "^configurations: a webview"):
+            p.check_configurations(r, next_content(content))
 
     def test_an_old_app_with_every_default(self):
         """At 9.4.4 a window has the remote module and no isolation, and nobody said so in the app."""
@@ -624,10 +653,12 @@ class Receipt(unittest.TestCase):
         with self.assertRaisesRegex(s.Refused, "^configurations: a browser-window.*"):
             p.check_configurations(r, content)
         r["configurations"]["creations"] = [x for x in r["configurations"]["creations"] if x["kind"] == "window-open"]
-        p.check_configurations(r, content)
-        r["configurations"]["creations"][0]["values"]["enableRemoteModule"] = {"provenance": "explicit", "value": True}
         with self.assertRaisesRegex(s.Refused, "^configurations: a window-open.*"):
             p.check_configurations(r, content)
+        p.check_configurations(r, next_content(content))
+        r["configurations"]["creations"][0]["values"]["enableRemoteModule"] = {"provenance": "explicit", "value": True}
+        with self.assertRaisesRegex(s.Refused, "^configurations: a window-open.*"):
+            p.check_configurations(r, next_content(content))
 
     def test_the_sample_records_every_name_that_is_compared(self):
         row = {x["name"]: x["types"] for x in d.version_row(p.CONTENT.table, VERSION)["preferences"]}
@@ -656,14 +687,15 @@ class Receipt(unittest.TestCase):
         r["findings"].sort(key=c.canonical)
         p.read_receipt(*packed(r))
 
-    def test_no_unrecorded_preference_becomes_constrained(self):
+    def test_no_unrecorded_preference_is_compared(self):
         # spec: Drydock's amendment 10, B -- within I = 1
-        for name in ("additionalArguments", "zoomFactor", "offscreen", "autoplayPolicy"):
+        for name, word in [(n, w) for n in ("additionalArguments", "zoomFactor", "offscreen", "autoplayPolicy")
+                           for w in ("constrained", "isolation")]:
             files = copy.deepcopy(variant.BASE)
             for x in files["preferences.json"]["preferences"]:
                 if x["name"] == name:
-                    x["class"] = "constrained"
-            with self.subTest(name):
+                    x["class"] = word
+            with self.subTest(name, word=word):
                 if name == "autoplayPolicy":
                     p.Content(files)
                 else:
@@ -680,6 +712,17 @@ class Receipt(unittest.TestCase):
                     if x["kind"] == kind:
                         x["values"]["sandbox"] = {"provenance": "enforced", "value": value}
                 self.refused("shape", r)
+
+    def test_a_popup_that_is_always_denied(self):
+        # spec: Drydock's amendment 11, C -- no record, and a finding that names the site. One that opens all the same refuses
+        content, r = later(enforced), copy.deepcopy(SAMPLE)
+        denied = [x for x in r["configurations"]["creations"] if x["kind"] == "window-open"][0]
+        r["configurations"]["creations"].remove(denied)
+        told = [f for f in r["findings"] if f.get("id") == "cap:window-open"][0]
+        self.assertTrue(told["note"] and denied["source"] in told["places"])
+        p.check_configurations(p.read_receipt(*packed(r), content), content)
+        self.assertEqual(accepts(content, VERSION, "window-open", {}, set(), SAMPLE), "A2-no-preload")
+        self.assertIsNone(accepts(content, VERSION, "window-open", {}, set(), r))
 
     def test_a_frozen_name_that_is_inert_by_now_may_be_missing(self):
         files = copy.deepcopy(variant.BASE)
@@ -789,6 +832,10 @@ class Receipt(unittest.TestCase):
 
         def guest(r):
             return [x for x in r["configurations"]["creations"] if x["kind"] == "webview"][0]
+        def noted(r):
+            r["mode"] = "strict"
+            [f.update(note="x") for f in r["findings"]]
+
         def edits(r, *pairs):
             one = r["adaptations"][0]
             r["adaptations"] = sorted((dict(one, original=dict(start=a[0], end=a[1]), output=dict(start=b[0], end=b[1])) for a, b in pairs),
@@ -860,7 +907,8 @@ class Receipt(unittest.TestCase):
                                   r["adaptations"][0]["original"].update(start=4, end=4))],
             "support": [lambda r: [f for f in r["findings"] if "id" in f][0].update(outcome="supported"),
                         lambda r: [f for f in r["findings"] if "id" in f][0].update(outcome="supported", status="unavailable"),
-                        lambda r: (r.update(mode="strict"), [f for f in r["findings"] if "candidates" in f][0].update(note=None))],
+                        lambda r: (noted(r), [f for f in r["findings"] if "candidates" in f][0].update(note=None)),
+                        lambda r: (noted(r), [f for f in r["findings"] if f["outcome"] == "unsupported"][0].update(note=None))],
             "names": [lambda r: r["findings"][0].update(event="a", member="b"),
                       lambda r: [f for f in r["findings"] if "candidates" in f][0].pop("member")],
         }
@@ -904,7 +952,7 @@ class Receipt(unittest.TestCase):
         r["input"]["bundle"]["version"] = None
         r["mode"] = "strict"
         for f in r["findings"]:
-            if f["outcome"] == "unresolved":
+            if f["outcome"] in ("unresolved", "unsupported"):
                 f["note"] = "x"
         r["findings"].sort(key=c.canonical)
         p.read_receipt(*packed(r), with_vocabulary())
@@ -958,6 +1006,8 @@ GOOD = [
     {"kind": "entry-used", "entry": "api:app", "status": None},
     {"kind": "failure", "entry": "cap:opaque-electron-use", "failure": "error"},
     {"kind": "failure", "entry": "api:crashReporter.addExtraParameter@main", "failure": "ignored"},
+    {"kind": "launch-switches", "count": 1, "refused": True},
+    {"kind": "launch-switches", "count": 2, "refused": False},
     {"kind": "sync-unanswered", "count": 1, "origin": "app"},
     {"kind": "late-message-refused", "count": 3, "message": "invoke", "origin": "remote"},
     {"kind": "lines-dropped", "count": 12},
@@ -980,6 +1030,7 @@ BAD = {
     "sync-unanswered": [{"count": 0}, {"channel": "save"}, {"origin": "https://example.com"}],
     "late-message-refused": [{"message": "save-document"}, {"count": -1}, {"channel": "save"}],
     "lines-dropped": [{"count": 0}, {"count": True}],
+    "launch-switches": [{"count": 0}, {"refused": None}, {"switch": "proxy-server"}, {"value": "x"}],
     "outside-preload": [{"path": "/Users/someone/p.js"}],
     "launched": [{"mode": "utility"}, {"cxx_runtime": "22"}, {"snapshot": None}, {"node_major_differs": 1},
                  {"libnode": "/usr/local/mavergreen/node24/lib/libnode.137.dylib"}],
@@ -1037,12 +1088,13 @@ class Observation(unittest.TestCase):
         self.refused(new)
 
     def test_a_line_holds_only_what_it_may(self):
-        # spec: Drydock's amendment 10, D -- digests, times, versions, counts, and names from the schema or the content
+        # spec: Drydock's amendment 10, D -- digests, times, versions, counts, and names from the schema or the content;
+        #       and amendment 11, D, a true or false
         types = p.OBSERVATION["types"]
         free = {n for n, t in types.items() if t["type"] in ("string", "integer", "scalar", "path", "ranges")}
         self.assertEqual(free, {"sha256", "time", "version-text", "product-release", "interface", "revision", "modules-version", "count"})
         for n in ("sha256", "time", "version-text", "product-release"):
-            for text in ("a page's title", "/Users/someone", "https://example.com", "channel:save"):
+            for text in ("a page's title", "/Users/someone", "https://example.com", "channel:save", "example.com", "save-file"):
                 self.assertIsNone(re.fullmatch(types[n]["pattern"], text), "%s takes %s" % (n, text))
 
     def test_the_longest_line_is_within_its_limit(self):
