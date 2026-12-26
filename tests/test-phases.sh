@@ -25,6 +25,7 @@ mkdir -p "$F/tests"
 ln -s "$R/tests/helpers" "$F/tests/helpers"
 ln -s "$R/tests/guest" "$F/tests/guest"
 ln -s "$R/build" "$F/build"
+ln -s "$R/components" "$F/components"
 cat > "$F/tests/fake.sh" <<'EOF'
 #!/bin/sh
 # platform: macOS-only -- a fake; runs on 10.9 (RECAULK_TEST_PHASE)

@@ -1271,8 +1271,8 @@ removes it; a kext that depends on it then fails to load.
 
 `sh build/build-kext.sh OUT` compiles it with clang22 and links it on any host. The kernel's loader on 10.9
 accepts only `MH_KEXT_BUNDLE`, which needs ld64's `-kext`: clang22's lld writes no such file. So the link uses
-Mavergreen cctools' ld64, pinned in `components/cctools/version` and fetched into `OUT/tools`; `RECAULK_KEXT_LD`
-names another. Two builds are byte-identical, `LC_UUID` included.
+Mavergreen cctools' ld64, pinned in `components/cctools/version` and fetched into `OUT/tools`. The build itself
+is shipyard's `build-kext.sh`, which Ringbuoy shares. Two builds are byte-identical, `LC_UUID` included.
 
 The fixes for the 10.9.5 kernel's own bugs are a separate product, [Ringbuoy](https://github.com/Mavergreen/ringbuoy).
 
