@@ -5,6 +5,27 @@
 static const unsigned char kNamespace[16] = {0x77, 0x9F, 0xED, 0x26, 0xA9, 0xFB, 0x46, 0x55,
                                              0x97, 0x50, 0x95, 0x27, 0x3E, 0x77, 0x4C, 0xFB};
 
+EHPartitionKind EHPartitionForm(NSString *partition, NSString **form) {
+    static const unichar kPrefix[] = {'p', 'e', 'r', 's', 'i', 's', 't', ':'};
+    enum { kPrefixLength = sizeof kPrefix / sizeof kPrefix[0] };
+    NSUInteger length = [partition length];
+    *form = @"";
+    if (!length) return EHPartitionStored;
+    // platform: by code unit, because lowercaseString changes other alphabets' letters too
+    NSMutableData *text = [NSMutableData dataWithLength:length * sizeof(unichar)];
+    unichar *units = [text mutableBytes];
+    [partition getCharacters:units range:NSMakeRange(0, length)];
+    if (length < kPrefixLength || memcmp(units, kPrefix, sizeof kPrefix)) {
+        *form = nil;
+        return EHPartitionInMemory;
+    }
+    if (length == kPrefixLength) return EHPartitionStored;
+    for (NSUInteger i = kPrefixLength; i < length; i++)
+        if (units[i] >= 'A' && units[i] <= 'Z') units[i] += 'a' - 'A';
+    *form = [NSString stringWithCharacters:units length:length];
+    return EHPartitionStored;
+}
+
 // Its UTF-8 bytes, or nil where it has none or holds a NUL.
 static NSData *nameBytes(NSString *name) {
     NSData *bytes = [name dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];

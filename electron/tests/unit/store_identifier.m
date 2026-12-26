@@ -58,6 +58,58 @@ static void known(void) {
     CHECK([all count] == kPairCount, @"%lu of %d differ", (unsigned long)[all count], kPairCount);
 }
 
+// spec: electron/runtime/host/EHWKDataStore.h -- EHPartitionForm: what Electron does with each; a nil form is one in memory
+static NSString *const kForms[][2] = {   // as the app wrote it, its form
+    {nil, @""},
+    {@"", @""},
+    {@"persist:", @""},
+    {@"persist:main", @"persist:main"},
+    {@"persist:Main", @"persist:main"},
+    {@"persist:MAIN", @"persist:main"},
+    {@"persist:@AZ[`az{09", @"persist:@az[`az{09"},
+    {@"persist:persist:", @"persist:persist:"},
+    {@"persist: Main ", @"persist: main "},
+    {@"persist:../A\\b", @"persist:../a\\b"},
+    // no letter outside ASCII changes: E acute, dotted I, the Kelvin sign, sharp S, fullwidth A, Deseret capital long I
+    {@"persist:\u00c9\u0130\u212a\u1e9e\uff21\U00010400", @"persist:\u00c9\u0130\u212a\u1e9e\uff21\U00010400"},
+    {@"persist:Cafe\u0301", @"persist:cafe\u0301"},
+    // an accent on the colon, which a comparison by whole characters would take for another prefix
+    {@"persist:\u0301A", @"persist:\u0301a"},
+    {@"main", nil},
+    {@"Main", nil},
+    {@"persist", nil},
+    {@"Persist:main", nil},
+    {@"PERSIST:", nil},
+    {@" persist:main", nil},
+    {@"\ufeffpersist:main", nil},
+    {@"per\u017fist:main", nil},   // a long s, which some case folding makes an s
+};
+
+static void forms(void) {
+    for (size_t i = 0; i < sizeof kForms / sizeof kForms[0]; i++) {
+        NSString *form = @"left as it was", *want = kForms[i][1];
+        EHPartitionKind kind = EHPartitionForm(kForms[i][0], &form);
+        CHECK(kind == (want ? EHPartitionStored : EHPartitionInMemory), @"form %zu is of kind %ld", i, (long)kind);
+        // isEqualToString: compares code units, so composed and decomposed differ
+        CHECK(want ? [form isEqualToString:want] : !form, @"form %zu is %@, not %@", i, form, want);
+        if (!want) { CHECK(!EHStoreIdentifier(@"com.example.app", form), @"form %zu has an identifier", i); continue; }
+        NSString *again = nil;
+        CHECK(EHPartitionForm(form, &again) == EHPartitionStored && [again isEqualToString:want], @"form %zu, twice: %@", i, again);
+    }
+    // the two together: these are kPairs' identifiers of "" and of persist:main
+    NSString *form = nil;
+    EHPartitionForm(@"persist:", &form);
+    CHECK([[EHStoreIdentifier(@"com.example.app", form) UUIDString] isEqualToString:@"4692B26B-D172-5E58-B747-7793854566E6"]);
+    EHPartitionForm(@"persist:Main", &form);
+    CHECK([[EHStoreIdentifier(@"com.example.app", form) UUIDString] isEqualToString:@"97BC3B74-998B-59B6-8131-6A28B5BFF973"]);
+    // what has no identifier still has none
+    const unichar nul[] = {'p', 'e', 'r', 's', 'i', 's', 't', ':', 'A', 0}, half[] = {'p', 'e', 'r', 's', 'i', 's', 't', ':', 0xD83D};
+    EHPartitionForm([NSString stringWithCharacters:nul length:10], &form);
+    CHECK([form length] == 10 && !EHStoreIdentifier(@"com.example.app", form), @"a NUL");
+    EHPartitionForm([NSString stringWithCharacters:half length:9], &form);
+    CHECK([form length] == 9 && !EHStoreIdentifier(@"com.example.app", form), @"half a pair");
+}
+
 static NSString *units(const unichar *characters, NSUInteger count) {
     return [NSString stringWithCharacters:characters length:count];
 }
@@ -94,6 +146,9 @@ int main(int argc, char **argv) {
         int before = gFailures;
         refused();
         printf("store_identifier refused: %s\n", gFailures == before ? "ok" : "FAIL");
+        before = gFailures;
+        forms();
+        printf("store_identifier forms: %s\n", gFailures == before ? "ok" : "FAIL");
     }
     return gFailures ? 1 : 0;
 }
