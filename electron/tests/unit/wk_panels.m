@@ -110,6 +110,11 @@ static void open_tells_the_host(void) {
     value(view, @"history.pushState(1, '', '/page?moved'); say('before'); open('/page?b'); ''");
     CHECK([host->events count] >= 3 && [host->events indexOfObject:@"inPage"] < [host->events indexOfObject:@"open"], @"%@", host->events);
     CHECK([[last()[@"opener"] url] isEqual:served(@"page?moved")], @"%@", [last()[@"opener"] url]);
+    for (int i = 0; i < 10; i++) {   // and with nothing between them
+        [host->events removeAllObjects];
+        value(view, [NSString stringWithFormat:@"history.pushState(1, '', '/page?moved%d'); open('/page?b'); ''", i]);
+        CHECK([host->events count] == 2 && [host->events[0] isEqual:@"inPage"], @"%@", host->events);
+    }
 
     // A frame of another site has no document that the app could be told of
     NSString *other = [gServer stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:@"localhost"];
@@ -192,6 +197,7 @@ static void blank_child(void) {
         CHECK([value(gChild, @"`${document.getElementById('p') && document.getElementById('p').textContent} ${window.ran} ${opener !== null}`") isEqual:@"written function true"],
               @"%@: %@", call, value(gChild, @"document.documentElement.outerHTML"));
         CHECK([child->messages count] > 0 && [child->messages[0] isEqual:@"preload at about:blank"], @"%@: %@", call, child->messages);
+        CHECK([child->decided count] == 0, @"%@: %@", call, child->decided);   // the host has allowed it with the child
         CHECK([child count:@"preloadFailed"] == 0 && [child count:@"commit"] == 1, @"%@: %@", call, child->events);
         value(gChild, @"say('still'); ''");
         CHECK(waitFor(^BOOL { return [child->messages containsObject:@"still"]; }), @"%@: %@", call, child->messages);
@@ -342,10 +348,18 @@ static void dialogs_answered_late(void) {
         decide([decisions count] - 1, accepted);
         CHECK(waitFor(^BOOL { return times > 0; }) && [gave isEqual:accepted ? @"true" : @"false"], @"%@", gave);
     }
+    for (int i = 0; i < 10; i++) {   // a move, and nothing between it and the dialog
+        [host->events removeAllObjects];
+        asks([NSString stringWithFormat:@"history.pushState(1, '', '/page?m%d'); alert('moved'); ''", i]);
+        CHECK([host->events count] == 2 && [host->events[0] isEqual:@"inPage"], @"%@", host->events);
+        decide([decisions count] - 1, YES);
+        CHECK(waitFor(^BOOL { return times > 0; }));
+    }
+    [decisions removeAllObjects];
     // The page's own prompt() has no panel in Electron
-    CHECK([value(view, @"String(prompt('who?'))") isEqual:@"null"] && [decisions count] == 3);
+    CHECK([value(view, @"String(prompt('who?'))") isEqual:@"null"] && [decisions count] == 0);
     [view setDelegate:nil];
-    CHECK([value(view, @"alert('x'); String(confirm('y'))") isEqual:@"false"] && [decisions count] == 3);
+    CHECK([value(view, @"alert('x'); String(confirm('y'))") isEqual:@"false"] && [decisions count] == 0);
     [view setDelegate:host];
     for (NSString *script in @[@"alert('last'); 'x'", @"String(confirm('last'))"]) {
         if ([view closed]) { view = viewFor(host, 1, nil); show(host, view, served(@"page")); }
@@ -684,8 +698,11 @@ static void ended_inside_its_events(void) {
         __block int times = 0;
         id<EHEngineDownload> download = fetch(@"whole.bin", fetcher);
         fetcher->onDecide = [^(id<EHEngineDownload> asking) {
-            if (cancels) for (int i = 0; i < 2; i++) [asking cancelWithResumeData:^(NSData *data) { times++; }];
-            else [asking setDelegate:nil];
+            if (cancels) {
+                for (int i = 0; i < 2; i++) [asking cancelWithResumeData:^(NSData *data) { times++; }];
+                // One that fails before WebKit has cancelled it
+                [(id<WKDownloadDelegate>)asking download:(id)[NSNull null] didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil] resumeData:nil];
+            } else [asking setDelegate:nil];
         } copy];
         CHECK(waitFor(^BOOL { return cancels ? times == 2 : [fileAt(fetcher->path) isEqual:wholeFile()]; }), @"%d: %d %@", cancels, times, fetcher->events);
         letPass(0.2);

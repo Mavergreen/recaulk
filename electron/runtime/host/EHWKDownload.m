@@ -146,7 +146,7 @@ static NSError *failed(NSInteger code, NSString *text) {
     [[self retain] autorelease];
     [_answer autorelease];
     _answer = nil;
-    if (_over || _cancels || !path) {
+    if (_over || !path) {
         if (!_cancels) [self end];   // the delegate has asked for this, and hears no more
         handler(nil);
         return;
