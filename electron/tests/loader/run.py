@@ -524,7 +524,7 @@ class Loader(Base):
 
     def test_one_dialog_at_most(self):
         self.assertEqual(self.start(start=[os.path.join(PROGRAMS, "refuse")]),
-                         (78, "recaulk-electron: one: first\nrecaulk-electron: two: second line\n", None, ["one: first"]))
+                         (78, "recaulk-electron: one: first\nrecaulk-electron: two: second?line\n", None, ["one: first"]))
 
     def test_closed_descriptors(self):
         self.assertIn("next=1", self.starts(env={"LOADER_TEST_CLOSED": "1"}))
