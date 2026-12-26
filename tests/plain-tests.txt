@@ -139,6 +139,7 @@ tests/rename-maps.sh
 tests/kext-libraries.sh
 tests/macports-own-verdict.sh
 tests/electron-node-probes.sh
+tests/electron-record-snapshot.sh
 tests/electron-content.sh
 tests/electron-vendored.sh
 tests/electron-runtime.sh
