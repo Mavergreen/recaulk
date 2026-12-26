@@ -352,6 +352,30 @@ static void exception_becomes_error(void) {
     CHECK([decode(line) isEqual:(@{@"t": @"res", @"id": @1, @"ok": @NO, @"e": @"SomeName: some reason"})], @"%@", line);
 }
 
+// spec: electron/runtime/host/EHChannel.m answerCommand: -- the app's call fails, and the commands after it still run
+static void result_that_json_cannot_hold(void) {
+    Pair p = start();
+    NSArray *results = @[[NSDate date], @{@1: @"a key that isn't text"}, @[@(NAN)]];
+    p.host->answer = [^id(NSString *method, NSDictionary *payload, NSString **error) {
+        return payload[@"which"] ? results[[payload[@"which"] unsignedIntegerValue]] : @"done";
+    } copy];
+    for (NSUInteger i = 0; i < [results count]; i++) {
+        sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"cmd\",\"id\":%lu,\"m\":\"x\",\"p\":{\"which\":%lu}}",
+                          (unsigned long)(10 + i), (unsigned long)i]);
+        NSString *line = nil;
+        @try { line = answerLine(p.node); }
+        @catch (NSException *exception) { CHECK(NO, @"it left the channel: %@", exception); }
+        NSDictionary *frame = line ? decode(line) : nil;
+        CHECK([frame[@"id"] isEqual:@(10 + i)] && [frame[@"ok"] isEqual:@NO] && [frame[@"e"] length], @"%@", line);
+        sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"cmd\",\"id\":%lu,\"m\":\"x\"}", (unsigned long)(20 + i)]);
+        turn(1, ^BOOL { return p.host->commands == (int)(2 * i + 2); });
+        CHECK(p.host->commands == (int)(2 * i + 2), @"the channel is stuck: %d commands", p.host->commands);
+        if (p.host->commands != (int)(2 * i + 2)) return;
+        line = readLine(p.node, 1);
+        CHECK([decode(line) isEqual:(@{@"t": @"res", @"id": @(20 + i), @"ok": @YES, @"r": @"done"})], @"%@", line);
+    }
+}
+
 static void peer_exit_ends_callsync(void) {
     Pair p = start();
     onThread(^{ readLine(p.node, 5); close(p.node); });
@@ -432,7 +456,8 @@ static void spawned_child(void) {
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message),
     CASE(reentrant_command), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
-    CASE(frame_equality), CASE(late_reply), CASE(exception_becomes_error), CASE(peer_exit_ends_callsync),
+    CASE(frame_equality), CASE(late_reply), CASE(exception_becomes_error), CASE(result_that_json_cannot_hold),
+    CASE(peer_exit_ends_callsync),
     CASE(stop_completes_once), CASE(release_in_completion),
     CASE(spawned_child),
 };
