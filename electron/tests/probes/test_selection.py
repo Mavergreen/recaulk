@@ -236,7 +236,7 @@ class TimeTest(unittest.TestCase):
                 seconds = re.findall(r"kChildSeconds = (\d+)", source)
                 listed, = re.findall(r"\bkCases\[\] = \{(.*?)\};", source, re.S)
                 cases = len(re.findall(r'\{"[\w-]+", @|(?<!@)"[\w-]+"(?=[,}]|$)', listed))
-                self.assertEqual(cases, {"window_race": 10, "download_race": 4}[name])
+                self.assertEqual(cases, {"window_race": 11, "download_race": 4}[name])
             worst = (int(seconds[0]) * cases + (10 if name in server.split("|") else 0)) * (1 if name == "host" else 2)
             self.assertGreaterEqual(limit, worst, name)
         # G1, run 51867871824: a pass took up to 127 s from its line to the next. The final lane makes 18 at the most
