@@ -4,7 +4,7 @@
 #
 # A schema file has a root type and named types. A type is one of these, with exactly these keys:
 #   object   fields: {name: {type, required, about, and null: true if null is allowed too}}. No other field may be there
-#   choice   by, of: the text of the field BY picks the object type for the rest of the fields
+#   choice   by, of: the text of the field BY picks the object, choice or either for the rest of the fields
 #   either   has, then, else: an object with the field HAS is of the type THEN, and one without it of ELSE
 #   map      keys (a known type), values, min, max
 #   array    items, min, max, order: "code-point" (strings), "json-text", "by:NAME" (strings of that field), each with none
@@ -16,7 +16,6 @@
 #   scalar   of ("boolean", "integer", "string"), max; several: or an array of two or more of them and null, by JSON text
 #   integer  min, max
 #   boolean
-import hashlib
 import os
 import re
 import sys
@@ -24,7 +23,6 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "content")))
 import contentlib as c  # noqa: E402
-import defaultslib as d  # noqa: E402
 
 KEYS = {"object": {"fields"}, "choice": {"by", "of"}, "either": {"else", "has", "then"},
         "map": {"keys", "max", "min", "values"}, "array": {"items", "max", "min", "order"}, "string": {"max", "min"},
@@ -110,7 +108,8 @@ def _check_type(name, t, types):
               t["of"] == sorted(set(t["of"])) and (kind == "word" or set(t["of"]) <= set(SCALARS)), name, "its words")
     for u in uses:
         _need(isinstance(u, str) and u in types, name, "uses %r, which is no type here" % (u,))
-        _need(kind not in ("choice", "either") or types[u].get("type") == "object", name, "%s is no object" % u)
+        _need(kind not in ("choice", "either") or types[u].get("type") in ("choice", "either", "object"), name,
+              "%s is no object" % u)
     return uses
 
 
@@ -207,7 +206,8 @@ def check(schema, value, known, newer=False, name=None, where=""):
         _ordered(t, value, where)
     elif kind == "string":
         _text(value, where, t["min"], t["max"])
-        _need("pattern" not in t or re.fullmatch(t["pattern"].encode(), value.encode("utf-8", "surrogatepass")), where,
+        _need("pattern" not in t or re.fullmatch(
+            t["pattern"].encode(), value.encode("utf-8", "surrogatepass"), re.DOTALL), where,
               "%r is not of the form %s" % (value, t.get("pattern")))
     elif kind == "path":
         _check_path(t, value, where)

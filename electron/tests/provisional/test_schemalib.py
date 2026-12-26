@@ -58,6 +58,8 @@ class Dialect(unittest.TestCase):
         t["root"]["pattern"] = "[a-z]+"
         self.good(t, "ab", "abcd")
         self.bad(t, "aB", "ab\n", "\nab", "a b")
+        # platform: regexec's "." matches a newline unless REG_NEWLINE is given
+        self.good({"root": {"type": "string", "min": 0, "max": 9, "pattern": "a.*"}}, "a\nb", "ab\n")
 
     def test_path(self):
         t = {"root": {"type": "path", "under": "Contents", "max": 20}}
