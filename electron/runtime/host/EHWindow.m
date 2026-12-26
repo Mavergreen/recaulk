@@ -440,6 +440,11 @@ static BOOL EHReflowsDuringLiveResize(void) {
 }
 
 #pragma mark - Window lifecycle
+- (void)viewWantsToClose:(id<EHEngineView>)view {
+    [[self retain] autorelease];
+    [(EHApp *)[NSApp delegate] closeWindow:self];
+}
+
 
 - (void)showWindow {
     [_window makeKeyAndOrderFront:nil];

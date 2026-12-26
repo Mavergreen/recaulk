@@ -160,6 +160,14 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     return _windows[@([payload[@"windowId"] integerValue])];
 }
 
+- (void)closeWindow:(EHWindow *)window {
+    NSNumber *windowId = @([window windowId]);
+    if (!window || _windows[windowId] != window) return;
+    [[window window] close];
+    [window teardown];
+    [_windows removeObjectForKey:windowId];
+}
+
 - (EHWindow *)windowWithId:(NSInteger)windowId {
     return _windows[@(windowId)];
 }
@@ -371,10 +379,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.close"] || [method isEqualToString:@"window.destroy"]) {
-        EHWindow *window = [self windowForPayload:payload];
-        [[window window] close];
-        [window teardown];
-        [_windows removeObjectForKey:@([payload[@"windowId"] integerValue])];
+        [self closeWindow:[self windowForPayload:payload]];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.setBounds"]) {

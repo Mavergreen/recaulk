@@ -14,6 +14,8 @@
 @property (copy) NSString *rendererRuntimeSource;
 @property (retain) NSMenu *dockMenu;
 - (EHWindow *)windowWithId:(NSInteger)windowId;
+// Closes the window and its page, and forgets both.
+- (void)closeWindow:(EHWindow *)window;
 // The page that is drawn in this very view; nil if none is.
 - (id<EHEngineView>)pageInView:(NSView *)view;
 

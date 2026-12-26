@@ -62,6 +62,26 @@ static StandInEngine *gEngine;
 + (id<EHEngine>)standIn_engine { return gEngine; }
 @end
 
+// spec: this machine may be someone's desktop -- a window that is asked to show itself takes no focus
+@interface NSApplication (Host)
+- (void)standIn_activateIgnoringOtherApps:(BOOL)flag;
+@end
+@implementation NSApplication (Host)
+- (void)standIn_activateIgnoringOtherApps:(BOOL)flag { [gCalls addObject:@"activate"]; }
+@end
+
+// What stands in for a window that would show itself. Closed, it tells its EHWindow so, as AppKit does.
+@interface Shown : NSObject { @public EHWindow *owner; BOOL visible; }
+@end
+@implementation Shown
+- (void)makeKeyAndOrderFront:(id)sender { visible = YES; [gCalls addObject:@"front"]; }
+- (void)orderOut:(id)sender { visible = NO; [gCalls addObject:@"out"]; }
+- (BOOL)isVisible { return visible; }
+- (NSUInteger)styleMask { return 0; }
+- (void)setDelegate:(id)delegate { if (!delegate) owner = nil; }
+- (void)close { visible = NO; [gCalls addObject:@"close"]; [owner windowWillClose:nil]; }
+@end
+
 #pragma mark - The host, set up for one case
 
 static EHApp *gApp;
@@ -203,6 +223,40 @@ static void context_menu(void) {
     CHECK([given isEqual:items], @"%@", given);
     EXPECT(@"app told window.contextMenu {isEditable: 1, linkURL: \"http://unit.invalid/link\", selectionText: \"word\", "
             "srcURL: \"http://unit.invalid/image\", windowId: 5}");
+}
+
+// The window that the app made, with a stand-in for the native one that its options() leave out
+static Shown *shownWindow(void) {
+    Shown *shown = [[[Shown alloc] init] autorelease];
+    shown->owner = [gApp windowWithId:kWindow];
+    [shown->owner setValue:shown forKey:@"window"];
+    return shown;
+}
+
+// spec: EHEngine.h viewWantsToClose: -- as the app's own window.close
+static void page_wants_to_close(void) {
+    NSArray *told = nil;
+    for (int byPage = 0; byPage < 2; byPage++) {
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        shownWindow();
+        [gCalls removeAllObjects];
+        if (!byPage) {
+            command(@"window.close", @{@"windowId": @(kWindow)});
+            [gCalls removeLastObject];   // the reply
+            told = [[gCalls copy] autorelease];
+            CHECK([told containsObject:@"close"] && [told containsObject:@"app told window.closed {windowId: 5}"], @"%@", told);
+        } else {
+            id<EHEngineViewDelegate> delegate = [view() delegate];
+            BOOL hears = [delegate respondsToSelector:@selector(viewWantsToClose:)];
+            CHECK(hears);
+            if (hears) {
+                @autoreleasepool { [[[(id)delegate retain] autorelease] viewWantsToClose:[[view() retain] autorelease]]; }
+                CHECK([gCalls isEqual:told], @"%@, not %@", gCalls, told);
+                CHECK(![gApp windowWithId:kWindow]);
+            }
+        }
+        [gCalls removeAllObjects];
+    }
 }
 
 // spec: EHEngine.h noteFilePaths: -- before filesEntering: returns, as the drop can come in the same turn
@@ -450,7 +504,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
-    CASE(stand_in_ends_each_load), CASE(menu_roles), CASE(files_entering),
+    CASE(stand_in_ends_each_load), CASE(menu_roles), CASE(page_wants_to_close), CASE(files_entering),
 };
 
 static void runCase(void (*run)(void)) {
@@ -493,6 +547,7 @@ int main(int argc, char **argv) {
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
         if (!standInFor([[[NSAlert alloc] init] autorelease], @selector(runModal), @selector(standIn_runModal))
             || !standInFor([NSWorkspace sharedWorkspace], @selector(openURL:), @selector(standIn_openURL:))
+            || !standInFor(NSApp, @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:))
             || !standIn([EHWebKit1Engine class], @selector(engine), @selector(standIn_engine))) {
             fprintf(stderr, "host: a stand-in is not in place\n");
             return 2;
