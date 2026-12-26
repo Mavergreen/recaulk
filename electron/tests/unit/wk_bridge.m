@@ -484,12 +484,15 @@ static void quick_navigations(void) {
     for (int i = 0; i < 400; i++) {
         BOOL sites = i < 200;
         NSString *path = [NSString stringWithFormat:@"page?%d", i], *url = sites && i % 2 ? otherSite(path) : served(path);
-        NSUInteger commits = [host count:@"commit"], heard = [host->heard count];
+        NSUInteger commits = [host count:@"commit"];
         [view loadURL:url];
         if (i % 4 == 3) continue;                         // replaced at once
         CHECK(waitFor(^BOOL { return [host count:@"commit"] > commits; }), @"%d", i);
         if (i % 4 == 2) continue;                         // as soon as it is shown
-        CHECK(waitFor(^BOOL { return [host->heard count] >= heard + 3; }), @"%d: %@", i, [host->heard lastObject]);
+        // from this page: the one before may have been shown after all, and is then the one that says and commits something
+        CHECK(waitFor(^BOOL { return [[host->heard indexesOfObjectsPassingTest:^BOOL(Said *said, NSUInteger at, BOOL *stop) {
+            return [[[said frame] url] isEqual:url]; }] count] >= 3; }), @"%d: %@; shown: %@; %@", i, [host->heard lastObject], [view currentURL],
+              [host->events subarrayWithRange:NSMakeRange([host->events count] - MIN([host->events count], 8), MIN([host->events count], 8))]);
         full++;
         EHFrameRef *last = lastFrame(host);
         [view pushMessage:wkEvent(@"yours", @[[last url] ?: @""]) toFrame:last];
