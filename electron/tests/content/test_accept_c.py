@@ -534,6 +534,8 @@ TABLES = "it is about ids, aliases, findings and statuses, which are the analyze
 BUILD = "it is about the content's own text or how a later one may differ, which is its builder's to check"
 NOT_IN_C = {
     "test_content": {
+        "Arrays.test_the_grammar_gives_the_order_of_every_array": "test_the_built_in_files_are_the_committed_ones: the C takes the same files",
+        "Arrays.test_the_schemas_say_the_same": "both read the schemas",
         "Files.test_canonical_and_complete": "JSON.test_the_content reads the same files",
         "Files.test_manifest_digests": "Content.test_the_built_in_files_are_the_committed_ones",
         "Files.test_build_is_what_is_committed": BUILD,
@@ -542,7 +544,7 @@ NOT_IN_C = {
         "Classes.test_records": BUILD,
         "CxxRuntime.test_an_addon_recorded_as_pure_c": "the loader checks an addon's libraries",
         "CxxRuntime.test_check": "test_receipt_c.py's Launch.test_addons",
-        "Revisions.test_each_content_keeps_every_earlier_id": BUILD,
+        "Revisions.test_an_id_that_informs_never_gets_worse": BUILD,
         "Revisions.test_the_check_can_fail": BUILD,
         "Spi.test_table_matches_the_document": BUILD,
     },

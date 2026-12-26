@@ -1,5 +1,5 @@
 // spec: electron/content/grammar.md "The recorded set" -- what Drydock recorded of the app, read from its bundle.
-//       PROVISIONAL, as electron/runtime-support/provisional/receipt-schema.json is, whose shape and rules for reading it has
+//       It has the shape of electron/content/schemas/receipt-schema.json, and obeys its rules for reading
 #ifndef EHRECEIPT_H
 #define EHRECEIPT_H
 #include "EHContent.h"

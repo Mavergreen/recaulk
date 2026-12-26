@@ -72,7 +72,7 @@ static int provenance(const Reading *r, char *why, size_t size) {
     return 1;
 }
 
-// spec: provisional.py, _nullable -- what the row can itself decide to be null
+// spec: receiptlib.py, _nullable -- what the row can itself decide to be null
 static int isNullable(const EHJSON *preference, const char *name) {
     if (!strcmp(name, "preload")) return 1;
     if (!strcmp(name, "partition")) return 0;
@@ -427,10 +427,98 @@ static int support(const Reading *r, char *why, size_t size) {
     return 1;
 }
 
+// One adaptation, and whether a finding names its use
+typedef struct { const char *path; int64_t start, end; const EHJSON *entry; int used; } Edit;
+
+static int byEdit(const void *a, const void *b) {
+    const Edit *x = a, *y = b;
+    int order = strcmp(x->path, y->path);
+    return order ? order : x->start < y->start ? -1 : x->start > y->start;
+}
+
+// The first of the edits, which share no byte, that is of PATH and ends after START; or of a later path
+static Edit *firstAfter(Edit *edits, size_t count, const char *path, int64_t start) {
+    size_t low = 0, high = count;
+    while (low < high) {
+        size_t middle = (low + high) / 2;
+        int order = strcmp(edits[middle].path, path);
+        if (order < 0 || (!order && edits[middle].end <= start)) low = middle + 1;
+        else high = middle;
+    }
+    return edits + low;
+}
+
+static int allFit(const Reading *r, const EHJSON *finding, const char *world) {
+    const char *id = EHTextAt(finding, F(id-finding, "id"));
+    if (id) {
+        // spec: grammar.md "Findings", rule 2 -- a use whose owner its code doesn't have names that owner alone, in any world
+        int alone = !strncmp(id, "api:", 4) && !strpbrk(id, ".#");
+        return (alone && is(EHTextAt(finding, F(id-finding, "outcome")), "unresolved")) || EHContentFits(r->content, id, world);
+    }
+    EACH(i, EHAt(finding, F(candidates-finding, "candidates"))) if (!EHContentFits(r->content, EHJSONString(i), world)) return 0;
+    return 1;
+}
+
+static int vocabularyOf(const Reading *r, Edit *edits, size_t count, char *why, size_t size) {
+    EACH(f, EHAt(r->root, F(receipt, "findings"))) {
+        const EHJSON *candidates = EHAt(f, F(candidates-finding, "candidates"));
+        const char *id = candidates ? EHJSONString(EHJSONFirst(candidates)) : EHTextAt(f, F(id-finding, "id"));
+        const char *outcome = EHTextAt(f, F(id-finding, "outcome"));
+        int adapts = is(outcome, "will-adapt");
+        EACH(p, EHAt(f, F(id-finding, "places"))) {
+            Span s = span(EHAt(p, F(place, "path")), p);
+            Edit *e = firstAfter(edits, count, s.path, s.start);
+            int exact = e < edits + count && !strcmp(e->path, s.path) && e->start == s.start && e->end == s.end;
+            if (adapts != exact)
+                return EHRefused(why, size, "%s is %s at %lld in %.200s, and that use is %sedited", id, outcome, (long long)s.start, s.path, exact ? "" : "not ");
+            if (exact) {
+                if (!EHHas(EHAt(e->entry, F(entry, "implements")), id))
+                    return EHRefused(why, size, "%s doesn't implement %s", EHTextAt(e->entry, F(entry, "name")), id);
+                e->used = 1;
+                continue;
+            }
+            for (; e < edits + count && !strcmp(e->path, s.path) && e->start < s.end; e++) {
+                if (!(e->start <= s.start && s.end <= e->end) && !(s.start <= e->start && e->end <= s.end))
+                    return EHRefused(why, size, "the use of %s at %lld in %.200s crosses an edge of an adaptation", id, (long long)s.start, s.path);
+                if (!allFit(r, f, EHTextAt(e->entry, F(entry, "world"))))
+                    return EHRefused(why, size, "%.200s is edited at %lld, in code that runs outside %s, as %s says", s.path, (long long)e->start,
+                                     EHTextAt(e->entry, F(entry, "world")), id);
+            }
+        }
+    }
+    for (size_t i = 0; i < count; i++)
+        if (!edits[i].used) return EHRefused(why, size, "the adaptation of %.200s at %lld is of no use that a finding names", edits[i].path, (long long)edits[i].start);
+    return 1;
+}
+
+static int vocabulary(const Reading *r, char *why, size_t size) {
+    const EHJSON *adaptations = EHAt(r->root, F(receipt, "adaptations"));
+    size_t count = 0;
+    Edit *edits = calloc(EHJSONCount(adaptations) + 1, sizeof *edits);
+    if (!edits) return EHRefused(why, size, "no memory");
+    int ok = 1;
+    EACH(a, adaptations) {
+        const char *name = EHTextAt(a, F(adaptation, "entry")), *world = EHTextAt(a, F(adaptation, "world"));
+        const EHJSON *entry = EHContentAdaptation(r->content, name), *withdrawn = EHAt(entry, F(entry, "withdrawn"));
+        Span s = span(EHAt(a, F(adaptation, "path")), EHAt(a, F(adaptation, "original"))), o = span(NULL, EHAt(a, F(adaptation, "output")));
+        if (!is(world, EHTextAt(entry, F(entry, "world")))) ok = EHRefused(why, size, "%s is not defined in %s", name, world);
+        else if (withdrawn && EHReceiptContent(r->receipt) >= EHJSONInteger(withdrawn)) ok = EHRefused(why, size, "%s was withdrawn before the app was converted", name);
+        else if (o.start >= o.end) ok = EHRefused(why, size, "an adaptation of %.200s leaves nothing", s.path);
+        else if (s.start >= s.end) ok = EHRefused(why, size, "an adaptation of %.200s replaces nothing, so it is of no use", s.path);
+        if (!ok) break;
+        edits[count++] = (Edit){.path = s.path, .start = s.start, .end = s.end, .entry = entry};
+    }
+    // the rule ranges was checked, so none of a file's edits overlap
+    qsort(edits, count, sizeof *edits, byEdit);
+    ok = ok && vocabularyOf(r, edits, count, why, size);
+    free(edits);
+    return ok;
+}
+
 int EHReceiptObeys(const EHReceipt *receipt, const EHContent *content, char *why, size_t size) {
     static const struct { const char *id; int (*obeys)(const Reading *, char *, size_t); } rules[] = {
         {"fuses", fuses}, {"environment", environment}, {"provenance", provenance}, {"records", records}, {"paths", paths},
-        {"ranges", ranges}, {"names", names}, {"support", support}};
+        {"ranges", ranges}, {"names", names}, {"support", support}, {"vocabulary", vocabulary}};
     Reading r = {receipt, EHReceiptRoot(receipt), content, EHReceiptVersion(receipt)};
     char what[700];
     for (size_t i = 0; i < sizeof rules / sizeof *rules; i++)

@@ -7,7 +7,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "runtime-support", "provisional")))
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "content")))
 import schemalib  # noqa: E402
 
 TAKES = {"boolean": 1, "integer": 2, "string": 4}

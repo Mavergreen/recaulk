@@ -1,46 +1,21 @@
 # platform: host-agnostic -- python3 and its standard library
-# spec: electron/runtime-support/provisional/receipt-schema.json -- whole receipts for tests, from an app's records alone
+# spec: electron/content/schemas/receipt-schema.json -- whole receipts for tests, from an app's records alone
 import copy
 import hashlib
+import json
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.normpath(os.path.join(HERE, "..", "..", "runtime-support", "provisional"))]
-import provisional as p  # noqa: E402
+sys.path[:0] = [os.path.normpath(os.path.join(HERE, "..", "..", "content"))]
+import receiptlib as p  # noqa: E402
 
 c, d = p.c, p.d
-SAMPLE = p.load("sample-receipt.json")
+with open(os.path.join(HERE, "sample-receipt.json"), encoding="utf-8") as f:
+    SAMPLE = json.load(f)
 RES = "Contents/Resources/"
 MAIN = RES + "app.asar/main.js"
 NOBODY = {"provenance": "enforced", "value": None}
-
-
-def _one_spelling(r, content, was):
-    was(r, content)
-    seen = {}
-    for f in r["files"]["outputs"]:
-        names, folded = f["path"].split("/"), p.hfsnames.fold_path(f["path"])
-        for n in range(1, len(names) + 1):
-            if seen.setdefault(folded[:n], names[:n]) != names[:n]:
-                p._refuse("paths", "%r is spelled in two ways" % "/".join(names[:n]))
-
-
-def _few_combinations(r, content, was):
-    was(r, content)
-    for x in r["configurations"]["creations"]:
-        lists = [v["value"] for part in ("values", "handlers") for v in x[part].values() if isinstance(v["value"], list)]
-        n = 1
-        for v in lists:
-            n *= len(v)
-        if n > 4096:
-            p._refuse("records", "a %s has %d combinations of values" % (x["kind"], n))
-
-
-# spec: Drydock's agreement of 2026-12-26 on two rules -- in provisional.py's place until its schema has them
-if not any("spelled in one way in all of files.outputs" in x["says"] for x in p.RECEIPT["rules"]):
-    more = {"paths": _one_spelling, "records": _few_combinations}
-    p.RULES = tuple((n, (lambda r, content, more=more[n], was=was: more(r, content, was)) if n in more else was) for n, was in p.RULES)
 
 
 def record(value):

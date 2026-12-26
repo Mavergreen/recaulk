@@ -1,7 +1,7 @@
 # platform: host-agnostic -- python3 and its standard library
-# spec: electron/runtime-support/provisional/hfs-names.json -- its tables as a C source for the library, with the notice
+# spec: electron/content/schemas/hfs-names.json -- its tables as a C source for the library, with the notice
 #       that README.md's "Licences" describes, because they are Apple's under the APSL 2.0
-#   usage: python3 embed-names.py electron/runtime-support/provisional/hfs-names.json OUT.c
+#   usage: python3 embed-names.py electron/content/schemas/hfs-names.json OUT.c
 import json
 import sys
 

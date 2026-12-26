@@ -1,33 +1,60 @@
-// spec: electron/runtime-support/provisional/receipt-schema.json -- its rules for a launch. PROVISIONAL, as the schema is
+// spec: electron/content/schemas/receipt-schema.json, requirements-schema.json -- their rules for a launch
 //
 // A receipt that EHReceiptOpenFor reads has been held to every rule for reading it, and to none of these. The loader must
 // make every one of these checks, before any of the app's code runs, and go on only if each returns 1. The library can't
 // tell when one was left out.
 //   webkit           the loader's own: the WebKit that is installed is at least EHReceiptWebKit, and at least the floor in
-//                    EHContentRequirements; one that can't be ordered refuses
-//   presented        EHLaunchPresented
+//                    EHContentRequirements, by recaulk_webkit_order (webkit_order.h); one that it can't order refuses
+//   chosen           EHLaunchChosen, which looks at each Node by the rule installed. The next three are of the one it gives
 //   node             EHLaunchNode
 //   addons           EHLaunchAddons
+//   presented        EHLaunchPresented
+//   bound            the loader's own: the core is opened with RTLD_NOW, and a name that the chosen Node lacks refuses, giving
+//                    that Node's release. No other Node is tried then
+//   withdrawn        EHLaunchWithdrawn
 //   statuses         EHLaunchStatuses
 //   configurations   EHAcceptConfigurations, in EHAccept.h
+// One more comes later, whenever an addon is opened: files.load_before, by EHBundlePath (EHDisk.h) and EHNameSame (EHNames.h).
 // The rule creations is for the engine, at each creation, call and switch: the rest of EHAccept.h.
 #ifndef EHLAUNCH_H
 #define EHLAUNCH_H
 #include "EHReceipt.h"
 
-// Each returns 1, or 0 with a reason that starts with the rule's id. What couldn't be read is NULL, and refuses. WHY may be
-// NULL; DIFFERS and WORSE may not.
+// Each returns 1, or 0 with a reason that starts with the rule's id. What couldn't be read is NULL. That refuses, but for an
+// addon's needs: a PRODUCT, NAPI or MODULES that couldn't be read refuses only where an addon needs it. WHY may be NULL; no
+// other pointer that a result goes to may.
+
+// A Node that is installed, as the loader reads it from the files, before any of them is loaded
+typedef struct {
+    int64_t major;                      // of the product, as 24 for node24
+    const char *embedding;              // the text of its share/node/embedding.json, or NULL if there is none that can be read
+    size_t length;
+    const char *product, *version;      // the C++ library that its libnode's load commands lead to, by the mavergreen.plist of
+                                        // the prefix that holds its real path; NULL if that can't be read
+} EHInstalled;
+// spec: requirements-schema.json, rule chosen -- CHOSEN gets the one of INSTALLED, which has COUNT, that the app runs on. Of two
+// with one major, only the first is looked at. It refuses in either mode, saying what is wrong with each Node that the content
+// lists, and then CHOSEN is NULL. ADDON is then 1 if one of them would do but for an addon's needs, and the observation says
+// `addon`, and not `node`.
+int EHLaunchChosen(const EHContent *content, const EHReceipt *receipt, const EHInstalled *installed, size_t count, const EHInstalled **chosen,
+                   int *addon, char *why, size_t size);
+// The rule installed by itself, of one Node, for a report. EHLaunchChosen looks at each Node by it.
+int EHLaunchInstalled(const EHContent *content, const EHInstalled *node, char *why, size_t size);
 
 typedef struct { const char *node, *osRelease, *systemVersion; } EHMeasured;
 int EHLaunchPresented(const EHContent *content, const EHReceipt *receipt, const EHMeasured *real, char *why, size_t size);
-// Whether NODE, the running one, has another major than the original's or than the one that the app was converted for goes
+// NODE is process.versions.node of the one that runs, as "24.24.0", without a "v". Whether it has another major than the original's or than the one that the app was converted for goes
 // to DIFFERS, for the observation. Such a Node refuses a strict app only. One whose version couldn't be read refuses an app
 // in either mode, and then DIFFERS is 0.
 int EHLaunchNode(const EHReceipt *receipt, const char *node, int *differs, char *why, size_t size);
 // PRODUCT is "system", or a Mavergreen product with its VERSION. NAPI and MODULES are the running Node's,
 // and 0 for one that couldn't be read.
 int EHLaunchAddons(const EHReceipt *receipt, int64_t napi, int64_t modules, const char *product, const char *version, char *why, size_t size);
-// WORSE gets a list of {"before", "entry", "now"}, by entry, each for an observation: NOW is null where the content's entry
+// NAMES gets a list of the entries of the vocabulary that the app calls and the content has withdrawn, sorted, each for an
+// observation. An empty list means none. It is set also where this refuses, and is the caller's, for EHJSONFree. It is NULL
+// without memory, which refuses either mode; an entry that is withdrawn, a strict app only.
+int EHLaunchWithdrawn(const EHContent *content, const EHReceipt *receipt, EHJSON **names, char *why, size_t size);
+// WORSE gets a list of {"before", "entry", "now"}, by entry and then by "before", each once, each for an observation: NOW is null where the content's entry
 // doesn't cover the app's version. An empty list means that nothing got worse. It is set also where this refuses, and is the
 // caller's, for EHJSONFree. It is NULL without memory, which refuses either mode; an entry that got worse, a strict app only.
 int EHLaunchStatuses(const EHContent *content, const EHReceipt *receipt, EHJSON **worse, char *why, size_t size);

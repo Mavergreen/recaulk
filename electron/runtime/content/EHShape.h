@@ -1,5 +1,5 @@
-// spec: electron/runtime-support/provisional/schemalib.py -- whether a value is what a schema says, by the tables that
-//       embed-schema.py makes from the schema itself. PROVISIONAL, as the schemas are
+// spec: electron/content/schemalib.py -- whether a value is what a schema says, by the tables that
+//       embed-schema.py makes from the schema itself
 #ifndef EHSHAPE_H
 #define EHSHAPE_H
 #include "EHContent.h"
@@ -24,7 +24,7 @@ struct EHSchema {
     int64_t bytes, depth, values;   // its limits
 };
 
-extern const EHSchema EHReceiptSchema, EHRequirementsSchema;    // embed-schema.py writes them
+extern const EHSchema EHReceiptSchema, EHRequirementsSchema, EHVocabularySchema;    // embed-schema.py writes them
 
 // A name must be one that CONTENT defines. 0: refused, and WHY names the field.
 int EHShapeIs(const EHSchema *schema, const EHJSON *value, const EHContent *content, char *why, size_t size);

@@ -1,0 +1,18 @@
+{
+  "app": "questions",
+  "questions": [
+    {"name": "surface", "asks": "What a sandboxed preload can require, see and call: one row of electron/runtime/js/sandbox-surface.json, and where webFrame keeps its methods."},
+    {"name": "clone", "asks": "What each kind of value is after invoke, in both directions, and after sendSync; and the message when one cannot cross."},
+    {"name": "answers", "asks": "What undefined, null, a thrown value and a missing handler become in the preload."},
+    {"name": "bridge", "asks": "What each kind of value is after contextBridge, in both directions; exposing twice, or over a name the page has."},
+    {"name": "quiet", "asks": "Whether each call that has no answer returns at a preload's top level, and what."},
+    {"name": "preloads", "asks": "In what order preloads run, what a throwing one stops, and who hears of it."},
+    {"name": "policy", "asks": "What a page's content policy stops in the preload and in executeInMainWorld, executeJavaScript and insertCSS."},
+    {"name": "style", "asks": "Whether insertCSS shows in the page's document, and whether it or an equal rule of the page wins."},
+    {"name": "process", "asks": "What pid, argv, execPath and getSystemVersion are in a preload; zoom factors and levels; the main frame's relatives."},
+    {"name": "files", "asks": "What File.path and getPathForFile give for a picked file, a made one, a changed one, and one handed over the bridge."},
+    {"name": "closing", "asks": "Whether sendSync and send still work while a document closes, for each way to leave it."},
+    {"name": "fetch-file", "asks": "What fetch, XMLHttpRequest, a frame and a script get from a file: URL.",
+     "fuse_off": ["44.12.2"]}
+  ]
+}

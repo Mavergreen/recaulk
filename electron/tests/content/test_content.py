@@ -1,11 +1,14 @@
 # platform: host-agnostic
 # spec: electron/content/grammar.md -- the committed content of I = 1, C = 0 is what the document says it is
-import glob
+import copy
 import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -13,11 +16,12 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 CONTENT = os.path.join(ROOT, "electron", "content")
 sys.path[:0] = [CONTENT, HERE]
 import contentlib as c  # noqa: E402
+import receiptlib  # noqa: E402
 import variant  # noqa: E402
 
 C0 = os.path.join(CONTENT, "I1-C0")
 FILES = ["aliases.json", "classes.json", "constraints.json", "defaults-table.json", "inventory.json",
-         "preferences.json", "runtime.json"]
+         "preferences.json", "requirements.json", "runtime.json", "vocabulary.json"]
 
 
 def read(path):
@@ -50,8 +54,21 @@ class Files(unittest.TestCase):
     def test_an_unknown_or_missing_file_refuses(self):
         # spec: grammar.md "The content's files" (Drydock's freeze review of c8ffdab, B1)
         self.variant(lambda d: None)
-        for f in (lambda d: d.update({"vocabulary.json": {"content": 0, "interface": 1}}), lambda d: d.pop("runtime.json"),
+        for f in (lambda d: d.update({"another.json": {"content": 0, "interface": 1}}), lambda d: d.pop("runtime.json"),
+                  lambda d: d.pop("requirements.json"), lambda d: d.pop("vocabulary.json"),
                   lambda d: d["runtime.json"].update(webkit={"floor": "1"})):
+            with self.assertRaises(c.ContentError):
+                self.variant(f)
+
+    def test_the_requirements_and_the_vocabulary_are_read(self):
+        entry = {"name": "a", "world": "main", "parameters": [], "returns": ["undefined"], "implements": ["api:app"], "meaning": "x",
+                 "tests": ["recaulk:tests/x.js#a"]}
+        self.variant(lambda d: d["vocabulary.json"]["entries"].append(entry))
+        for f in (lambda d: d["requirements.json"].update(node=[]), lambda d: d["requirements.json"]["node"][0].update(more=1),
+                  lambda d: d["requirements.json"].pop("capabilities"), lambda d: d["requirements.json"].update(webkit={"floor": "1"}),
+                  lambda d: d["runtime.json"]["cxx_runtime"].update(product="libcxx30"),
+                  lambda d: d["vocabulary.json"]["entries"].append(dict(entry, implements=["api:nothing"])),
+                  lambda d: d["vocabulary.json"]["entries"].append(dict(entry, world="page")), lambda d: d["vocabulary.json"].pop("entries")):
             with self.assertRaises(c.ContentError):
                 self.variant(f)
 
@@ -89,6 +106,78 @@ class Files(unittest.TestCase):
                 self.variant(f)
 
 
+def arrays(value, at):
+    """(path, array) for each array in VALUE, as grammar.md's table names them: a constraint by its kind, and a range's pair
+    never."""
+    if isinstance(value, dict):
+        kind = value.get("kind")
+        for n, v in value.items():
+            named = n in ("allowed", "values") and kind in ("one-of", "partition", "subset")
+            yield from arrays(v, "a `%s`'s `%s`" % (kind, n) if named else at + "." + n if at else n)
+    elif isinstance(value, list):
+        yield at, value
+        if at.rpartition(".")[2] != "electron":
+            for v in value:
+                yield from arrays(v, at + "[]")
+
+
+def schema_arrays(schema, name=None, at=""):
+    """(path, order) for each array that SCHEMA allows, in the same way."""
+    t = schema["types"][name or schema["root"]]
+    if t["type"] == "object":
+        for n, f in t["fields"].items():
+            yield from schema_arrays(schema, f["type"], at + "." + n if at else n)
+    elif t["type"] == "array":
+        yield at, t["order"]
+        yield from schema_arrays(schema, t["items"], at + "[]")
+    elif t["type"] == "ranges":
+        yield at, "version"
+
+
+class Arrays(unittest.TestCase):
+    WORDS = {"code point": "code-point", "JSON text": "json-text", "version": "version", "kept": "kept"}
+
+    def setUp(self):
+        with open(os.path.join(CONTENT, "grammar.md"), encoding="utf-8") as f:
+            table = f.read().split("<!-- arrays -->")[1].split("<!-- /arrays -->")[0]
+        self.said = {}
+        for file, name, order in re.findall(r"^\| `([a-z-]+\.json)` \| (.+?) \| ([^|:,]+?)(?:[:,][^|]*)? \|$", table, re.M):
+            name = name if name.startswith("a ") else name.strip("`")
+            self.assertNotIn((file, name), self.said)
+            self.said[file, name] = self.WORDS.get(order) or "by:" + re.fullmatch("by `([a-z]+)`", order)[1]
+
+    def test_the_grammar_gives_the_order_of_every_array(self):
+        # spec: 2026-12-26 review of 25d902d, 1 -- a reader written from grammar.md alone refuses what this one does
+        for file in c.FILES:
+            for at, value in arrays(c.load(file), ""):
+                with self.subTest(file, at=at):
+                    order = self.said[file, at]
+                    keys = [c.version_key(v if isinstance(v, str) else v["electron"][0][0] if isinstance(v, dict) else v[0]) for v in value] \
+                        if order == "version" else [c.canonical(v).decode("utf-8") for v in value] if order == "json-text" else \
+                        [v[order[3:]] for v in value] if order.startswith("by:") else value if order == "code-point" else []
+                    self.assertTrue(all(a < b for a, b in zip(keys, keys[1:])), order)
+
+    def test_the_schemas_say_the_same(self):
+        for file, schema in (("requirements.json", receiptlib.REQUIREMENTS), ("vocabulary.json", receiptlib.VOCABULARY)):
+            self.assertEqual({at: o for (f, at), o in self.said.items() if f == file}, dict(schema_arrays(schema)))
+
+    def test_no_order_that_is_said_is_left_unchecked(self):
+        # the first array of each name that has two elements is turned round
+        turned = set()
+        for file in set(c.FILES) - {"requirements.json", "vocabulary.json"}:
+            first = {}
+            for n, (at, value) in enumerate(arrays(variant.BASE[file], "")):
+                if len(value) > 1 and self.said[file, at] != "kept":
+                    first.setdefault(at, n)
+            for at, n in first.items():
+                def change(x):
+                    [v for _, v in arrays(x[file], "")][n].reverse()
+                turned.add((file, at))
+                with self.subTest(file, at=at), self.assertRaises(c.ContentError):
+                    variant.validated(change)
+        self.assertGreater(len(turned), 20)
+
+
 class Inventory(unittest.TestCase):
     def setUp(self):
         self.inv = c.load("inventory.json")
@@ -101,6 +190,12 @@ class Inventory(unittest.TestCase):
             self.assertEqual(sorted(e), ["electron", "failure", "id", "status", "tests"], e["id"])
             self.assertEqual((e["status"], e["failure"], e["tests"]), ("unverified", "error", []), e["id"])
             c.check_ranges(e["electron"])
+
+    def test_the_supplement_gives_every_cap(self):
+        # platform: the rest of the inventory needs 480 MB of Electron's files (tests/electron/content-regenerate.sh); this doesn't
+        caps = json.loads(read(os.path.join(CONTENT, "supplement.json")).decode())["caps"]
+        want = {"cap:" + x["name"] + ("@" + i if i else ""): x["electron"] for x in caps for i in x["contexts"] or [None]}
+        self.assertEqual({e["id"]: e["electron"] for e in self.inv["entries"] if e["id"].startswith("cap:")}, want)
 
     def test_context_is_written_exactly_when_the_owner_has_several(self):
         # spec: grammar.md "Contexts" -- decided for good in C = 0
@@ -441,24 +536,146 @@ class CxxRuntime(unittest.TestCase):
             c.check_addon_links(need, plain + [lib])
 
 
+def first(d):
+    """D as C = 1 could be."""
+    test = "recaulk:tests/x.js#a"
+    status = {e["id"]: e for e in d["inventory.json"]["entries"]}
+    status["api:app.quit"]["status"], status["api:app.focus"]["status"] = "unavailable", "full"
+    d["inventory.json"]["entries"].append(dict(status["cap:node-minor"], id="cap:made-up"))
+    d["inventory.json"]["entries"].sort(key=lambda e: e["id"])
+    d["requirements.json"].update(
+        capabilities=[{"meaning": "x", "name": "made-up", "test": test}],
+        node=[dict(d["requirements.json"]["node"][0], floor="24.30.0-mavericks.1", napi=11),
+              {"cxx_runtime": {"min_version": "30.1.0-mavericks.2", "product": "libcxx30"}, "floor": "26.1.0-mavericks.1", "modules": 147,
+               "napi": 11}],
+        presentations=[{"chrome": None, "electron": [["44.12.2", "44.12.3"]], "reason": "x", "test": test}])
+    d["vocabulary.json"]["entries"].append({
+        "implements": ["api:shell.openExternal@main"], "meaning": "x", "name": "open-url",
+        "parameters": [{"name": "url", "types": ["string"]}, {"name": "options", "types": ["object", "undefined"]}],
+        "returns": ["promise"], "tests": [test], "world": "main"})
+
+
+def second(d):
+    """C = 2 on that."""
+    d["vocabulary.json"]["entries"][0]["withdrawn"] = 2
+
+
 class Revisions(unittest.TestCase):
     def ids(self, d):
         """The inventory's ids and the classes' (N3)."""
         return {e["id"] for e in c.load("inventory.json", d)["entries"]}, {
             x["id"] for x in c.load("classes.json", d)["classes"]}
 
-    def test_each_content_keeps_every_earlier_id(self):
-        # spec: grammar.md "Ids are never removed" -- a receipt that names an id must stay readable
-        by = {}
-        for d in glob.glob(os.path.join(CONTENT, "I*-C*")):
-            i, n = os.path.basename(d)[1:].split("-C")
-            by.setdefault(int(i), []).append((int(n), d))
-        self.assertIn(1, by)
-        for dirs in by.values():
-            dirs.sort()
-            for (_, a), (_, b) in zip(dirs, dirs[1:]):
-                for old, new in zip(self.ids(a), self.ids(b)):
-                    c.check_superset(old, new)
+    def test_the_committed_contents(self):
+        # spec: grammar.md "Ids are never removed", "The schemas" -- each of them whole, each step, and the export lists
+        c.validate_all(CONTENT)
+
+    def tree(self, *changes, lists=None):
+        """The contents after each of CHANGES, one on the other, and the lists of what their Nodes export; checked whole."""
+        with tempfile.TemporaryDirectory() as t:
+            shutil.copytree(C0, os.path.join(t, "I1-C0"))
+            now, floors = variant.BASE, {n["floor"] for n in variant.BASE["requirements.json"]["node"]}
+            for n, change in enumerate(changes, 1):
+                now = copy.deepcopy(now)
+                for name in set(now) - {"defaults-table.json"}:
+                    now[name]["content"] = n
+                change(now)
+                variant.write(now, os.path.join(t, "I1-C%d" % n))
+                nodes = now.get("requirements.json", {}).get("node", [])
+                floors |= {x["floor"] for x in nodes if isinstance(x, dict) and "floor" in x}
+            os.mkdir(os.path.join(t, "node-exports"))
+            for floor in floors if lists is None else lists:
+                with open(os.path.join(t, "node-exports", floor + ".txt"), "w") as f:
+                    f.write("_napi_create_function\n")
+            c.validate_all(t)
+
+    def test_a_later_content(self):
+        # spec: 2026-12-26 review of 25d902d, 2 -- made up: C = 1 raises the floor, and adds a second major, an entry, a
+        #       capability, a presentation and an id. A status gets worse, and one better. C = 2 withdraws the entry
+        old, new = "24.24.0-mavericks.15", ["24.30.0-mavericks.1", "26.1.0-mavericks.1"]
+        self.tree()
+        self.tree(first)
+        self.tree(first, second)
+        for lists in ([old], [old, new[0]], new, [old] + new + ["24.31.0-mavericks.1"]):
+            with self.subTest(lists), self.assertRaisesRegex(c.ContentError, "node-exports"):
+                self.tree(first, lists=lists)
+
+    def test_an_old_receipt_with_the_later_contents(self):
+        # made up: a C = 0 receipt that relied on app.quit, whose status is worse at C = 1. The sample relied on neither change
+        with open(os.path.join(HERE, "sample-receipt.json"), encoding="utf-8") as f:
+            sample = json.load(f)
+        relied = copy.deepcopy(sample)
+        relied["findings"].append(dict([x for x in sample["findings"] if x.get("id") == "cap:window-open"][0], id="api:app.quit"))
+        relied["findings"].sort(key=c.canonical)
+        files = copy.deepcopy(variant.BASE)
+        for n, change in enumerate((first, second), 1):
+            for name in set(files) - {"defaults-table.json"}:
+                files[name]["content"] = n
+            change(files)
+            content = receiptlib.Content(files)
+            for r, worse in ((sample, []), (relied, [("api:app.quit", "unverified", "unavailable")])):
+                data = c.canonical(r)
+                receiptlib.read_receipt(data, (hashlib.sha256(data).hexdigest() + "\n").encode(), content)
+                self.assertEqual(receiptlib.check_statuses(r, content), worse)
+                self.assertEqual(receiptlib.check_withdrawn(r, content), [])
+            with self.assertRaisesRegex(receiptlib.s.Refused, "^statuses: .*api:app.quit"):
+                receiptlib.check_statuses(dict(relied, mode="strict"), content)
+            called = dict(sample, adaptations=[{"entry": "open-url"}])
+            self.assertEqual(receiptlib.check_withdrawn(called, content), ["open-url"] if n == 2 else [])
+
+    def test_a_later_content_that_is_broken(self):
+        def entry(d, ident):
+            return [e for e in d["inventory.json"]["entries"] if e["id"] == ident][0]
+
+        def owner(d, name):
+            return [o for o in d["inventory.json"]["owners"] if o["name"] == name][0]
+        # an owner may come to more contexts, and keep its bare one
+        self.tree(lambda d: (first(d), owner(d, "powerMonitor").update(contexts=["main", "utility"])))
+        broken = {
+            "aliases.json": [lambda d: d["aliases.json"]["aliases"][0].update(via=["jump"])],
+            "classes.json": [lambda d: d["classes.json"]["classes"][0]["creations"].reverse(), lambda d: d["classes.json"]["classes"].pop()],
+            "constraints.json": [lambda d: d["constraints.json"]["provenance"].pop()],
+            "content.json": [lambda d: d["content.json"].update(content=2), lambda d: d["content.json"].update(more=1)],
+            "defaults-table.json": [lambda d: d["defaults-table.json"].update(format=2)],
+            "inventory.json": [lambda d: d["inventory.json"]["entries"].remove(entry(d, "api:app.quit")),
+                               lambda d: entry(d, "cap:node-minor").update(status="unavailable"),
+                               lambda d: owner(d, "ipcMain").update(bare_context="utility", contexts=["main", "utility"])],
+            "preferences.json": [lambda d: d["preferences.json"]["preferences"][0].update({"class": "other"})],
+            "requirements.json": [lambda d: d["requirements.json"]["node"].pop(0), lambda d: d["requirements.json"]["node"][0].update(napi=9)],
+            "runtime.json": [lambda d: d["runtime.json"].clear(), lambda d: d["runtime.json"]["cxx_runtime"].update(product="libcxx30")],
+            "vocabulary.json": [lambda d: d["vocabulary.json"]["entries"][0].update(world="page"),
+                                lambda d: d["vocabulary.json"]["entries"][0].update(withdrawn=2)],
+        }
+        self.assertEqual(set(broken), set(c.FILES))
+        for file, changes in broken.items():
+            for n, change in enumerate(changes):
+                with self.subTest(file, n=n), self.assertRaises(c.ContentError):
+                    self.tree(lambda d: (first(d), change(d)))
+            with self.subTest(file, gone=True), self.assertRaises(c.ContentError):
+                self.tree(lambda d: (first(d), d.pop(file)))
+        for change in (lambda d: d["vocabulary.json"]["entries"].clear(), lambda d: d["vocabulary.json"]["entries"][0].update(meaning="y"),
+                       lambda d: d["requirements.json"]["capabilities"].clear(),
+                       lambda d: d["requirements.json"]["node"].pop(), lambda d: d["requirements.json"]["node"][0].update(modules=138)):
+            with self.assertRaisesRegex(c.ContentError, "kept: "):
+                self.tree(first, lambda d: (second(d), change(d)))
+
+    def test_an_id_that_informs_never_gets_worse(self):
+        # spec: grammar.md "Ids" -- a strict app would be refused for something that no runtime can lack
+        old = c.load("inventory.json")
+
+        def changed(ident, **more):
+            new = copy.deepcopy(old)
+            [e.update(more) for e in new["entries"] if e["id"] == ident]
+            return new
+        c.check_next_inventory(old, old)
+        for ident in c.INFORMING:
+            c.check_next_inventory(old, changed(ident, status="full"))
+            for more in ({"status": "unavailable"}, {"electron": [["4.0.0", "45.0.0"]]}):
+                with self.subTest(ident, more=more), self.assertRaisesRegex(c.ContentError, ident):
+                    c.check_next_inventory(old, changed(ident, **more))
+        c.check_next_inventory(old, changed("cap:service-worker-preload", status="unavailable"))
+        with self.assertRaises(c.ContentError):
+            c.check_next_inventory(old, dict(old, entries=[e for e in old["entries"] if e["id"] != "cap:node-minor"]))
 
     def test_the_check_can_fail(self):
         c.check_superset({"api:app"}, {"api:app", "api:app.quit"})

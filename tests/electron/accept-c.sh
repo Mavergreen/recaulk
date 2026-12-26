@@ -2,15 +2,15 @@
 # platform: host-agnostic -- clang22 builds it for 10.9 on any host; the host's own compiler builds what runs, except on 10.9
 # spec: electron/content/grammar.md "The recorded set" -- electron/runtime/content is C that a loader can link: x86_64 for
 #       10.9, with only the C library. It agrees with the Python reference on the reference's own cases, on 20,000
-#       random creations, on 12,000 damaged receipts and on 2,000 popups and guests twice, and its readers stay inside their
-#       blocks on every truncation of a receipt
+#       random creations, on 12,000 damaged receipts and on 2,000
+#       popups and guests twice, and its readers stay inside their blocks on every truncation of a receipt
 #   usage: sh tests/electron/accept-c.sh
 set -eu
 cd "$(dirname "$0")/../.."
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: no python3 to run the reference"; exit 1; }
 S=electron/runtime/content
 T=electron/tests/content
-P=electron/runtime-support/provisional
+X=electron/content/schemas
 D="$(mktemp -d "${TMPDIR:-/tmp}/accept-c.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -18,18 +18,18 @@ fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 
 python3 -B "$S/embed-content.py" electron/content/I1-C0 "$D/embedded.c"
-python3 -B "$S/embed-content.py" "$P" "$D/requirements.c" EHRequirementsEmbedded requirements.json
-python3 -B "$S/embed-names.py" "$P/hfs-names.json" "$D/names.c"
-python3 -B "$S/embed-schema.py" "$D/schema.c" "receipt=$P/receipt-schema.json" "requirements=$P/requirements-schema.json"
-# spec: electron/runtime-support/provisional/receipt-schema.json, limits -- a receipt at the real ones needs about 400 MB.
+python3 -B "$S/embed-names.py" "$X/hfs-names.json" "$D/names.c"
+set -- "requirements=$X/requirements-schema.json" "vocabulary=$X/vocabulary-schema.json"
+python3 -B "$S/embed-schema.py" "$D/schema.c" "receipt=$X/receipt-schema.json" "$@"
+# spec: electron/content/schemas/receipt-schema.json, limits -- a receipt at the real ones needs about 400 MB.
 #       These just hold the content, which is read within them too
 python3 -B -c 'import json, sys
 x = json.load(open(sys.argv[1]))
 x["limits"].update(bytes=1000000, values=30000)
-json.dump(x, open(sys.argv[2], "w"))' "$P/receipt-schema.json" "$D/small.json"
+json.dump(x, open(sys.argv[2], "w"))' "$X/receipt-schema.json" "$D/small.json"
 mkdir "$D/small"
-python3 -B "$S/embed-schema.py" "$D/small/schema.c" "receipt=$D/small.json" "requirements=$P/requirements-schema.json"
-set -- -std=c11 -g -O1 "-I$S" "$S"/*.c "$D/embedded.c" "$D/requirements.c" "$D/names.c" "$T/accept_cli.c"
+python3 -B "$S/embed-schema.py" "$D/small/schema.c" "receipt=$D/small.json" "$@"
+set -- -std=c11 -g -O1 "-I$S" "$S"/*.c "$D/embedded.c" "$D/names.c" "$T/accept_cli.c"
 
 CL="$(sh build/fetch-clang22.sh)"
 . build/msc.sh

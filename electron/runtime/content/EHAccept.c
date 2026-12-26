@@ -684,7 +684,7 @@ void EHAppStateFree(EHAppState *app) {
     free(app);
 }
 
-// spec: provisional.py, check_configurations -- which of a record's values are looked at. The table's are those that it
+// spec: receiptlib.py, check_configurations -- which of a record's values are looked at. The table's are those that it
 // says are default(VERSION), but never partition and preload: grammar.md "The recorded set", rule 4, excuses neither
 typedef enum { NotTheTables, All, NotTheTablesIsolation } Which;
 // Each value that may be one of several, and where the one goes that is tried.

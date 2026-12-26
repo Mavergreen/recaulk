@@ -1,5 +1,5 @@
 # platform: host-agnostic -- python3, and the accept_cli that tests/electron/accept-c.sh builds, named by ACCEPT_CLI
-# spec: electron/runtime-support/provisional/provisional.py -- the C reads a receipt, and judges it at launch, with the
+# spec: electron/content/receiptlib.py -- the C reads a receipt, and judges it at launch, with the
 #       verdict and the rule of the reference: over the reference's own fixtures, over receipts with random damage, and over
 #       random popups and guests
 #   usage: ACCEPT_CLI=PROGRAM python3 test_receipt_c.py [TestCase...]
@@ -18,10 +18,11 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.normpath(os.path.join(HERE, "..", "provisional"))]
+sys.path[:0] = [HERE]
 import test_accept_c as a  # noqa: E402
 import receipts  # noqa: E402
-import test_provisional as tp  # noqa: E402
+import test_receipt as tr  # noqa: E402
+import test_node_and_vocabulary as tn  # noqa: E402
 import variant  # noqa: E402
 
 p, c, d, s = receipts.p, receipts.c, receipts.d, receipts.p.s
@@ -38,26 +39,31 @@ def readable(receipt):
 
 
 class Beside(a.Mirror):
-    """The C beside the functions of provisional.py. Each is given what the reference was, and its verdict is compared."""
+    """The C beside the functions of receiptlib.py. Each is given what the reference was, and its verdict is compared."""
 
     def __init__(self):
         super().__init__()
         self.opened = {}
         self.beside = {}            # what was last put beside the content of each directory
 
+    @staticmethod
+    def files(content):
+        """CONTENT's files, by the names that Mirror.content takes. The reference takes C from one file, and the C reader wants it
+        in each."""
+        return {n[:-5].replace("-", "_"): dict(x, content=content.revision) if "content" in x else x for n, x in content.files.items()}
+
     def open(self, content, requirements=None):
         """Opens the same content in C, with the capabilities and the vocabulary that CONTENT, a reference's, has."""
-        sets = content.known.sets
-        requirements = dict(requirements or p.load("requirements.json"))
-        requirements["capabilities"] = requirements["capabilities"] or [
-            {"meaning": "x", "name": n, "test": "recaulk:tests/x.js#capability"} for n in sorted(sets["capability"])]
-        # the reference takes C from one file, and the C reader wants it in each
-        files = {n[:-5].replace("-", "_"): dict(x, content=content.revision) if "content" in x else x for n, x in content.files.items()}
+        requirements = dict(requirements or content.files["requirements.json"], content=content.revision)
+        own = {x["name"]: x for x in requirements["capabilities"]}
+        requirements["capabilities"] = [own.get(n) or {"meaning": "x", "name": n, "test": "recaulk:tests/x.js#capability"}
+                                        for n in sorted(content.known.sets["capability"] | set(own))]
+        vocabulary = {"content": content.revision, "entries": [content.entries[n] for n in sorted(content.entries)], "interface": 1}
         if id(content) in self.opened:
             _, self.key = self.opened[id(content)]
             got = self.ask("content", directory=self.directories[self.key])
         else:
-            got = self.content(True, built_in=False, **files)
+            got = self.content(True, built_in=False, **self.files(content))
         if not got["ok"]:
             # one that a test only made to be read beside
             with contextlib.suppress(c.ContentError):
@@ -66,9 +72,9 @@ class Beside(a.Mirror):
             self.skipped["a content that its builder refuses"] += 1
             return False
         self.opened[id(content)] = content, self.key        # it is kept, so that no other gets its id
-        put = c.canonical([requirements, sorted(sets["vocabulary"])])
+        put = c.canonical([requirements, vocabulary])
         if self.beside.get(self.key) != put:
-            got = self.ask("beside", requirements=requirements, vocabulary=sorted(sets["vocabulary"]))
+            got = self.ask("beside", requirements=requirements, vocabulary=vocabulary)
             assert got["ok"], got
             self.beside[self.key] = put
         return True
@@ -119,6 +125,70 @@ class Beside(a.Mirror):
         self.open(p.CONTENT)
         return self.ask("node", node=real.get("process.versions.node")) if self.read(r) else None
 
+    def judged(self, r, content):
+        """Whether the C has R open, for a launch rule that no output, load_before, note or order of R has a part in. The tests change those
+        with less care than a reader takes them."""
+        r = copy.deepcopy(r)
+        there = {f["path"]: f for f in r["files"]["outputs"]}
+        for x in r["requirements"]["node"]:
+            there.setdefault(x["path"], dict(there[receipts.MAIN], path=x["path"], state="copied"))
+        r["files"]["outputs"] = [there[n] for n in sorted(there)]
+        for f in r["findings"]:
+            f["note"] = f["note"] or "x"
+        for x in (r["findings"], r["adaptations"]):
+            x.sort(key=c.canonical)
+        r["requirements"]["node"].sort(key=lambda x: x["path"])
+        addons = {x["path"] for x in r["requirements"]["node"]}
+        r["files"]["load_before"] = [x for x in r["files"]["load_before"] if x["addon"] in addons]
+        self.now = content
+        return self.open(content) and self.read(r)
+
+    def ask_check_statuses(self, r, content=p.CONTENT):
+        return self.ask("statuses") if self.judged(r, content) else None
+
+    def ask_check_withdrawn(self, r, content=p.CONTENT):
+        return self.ask("withdrawn") if self.judged(r, content) else None
+
+    @staticmethod
+    def node(major, embedding, library):
+        """A Node that is installed, as the loader reads it: a library whose plist isn't right couldn't be read."""
+        plist = library if isinstance(library, dict) else {}
+        product, version = [plist.get(n) if isinstance(plist.get(n), str) else None for n in ("product", "version")]
+        return {"major": major, "embedding": None if embedding is None else json.dumps(embedding).encode("ascii").hex(), "product": product, "version": version}
+
+    def ask_check_installed(self, node, embedding, library):
+        self.open(p.CONTENT, dict(p.CONTENT.files["requirements.json"], node=[node]))
+        return self.ask("installed", installed=[self.node(p.major(node), embedding, library)])
+
+    def ask_choose_node(self, nodes, r, installed):
+        if not self.judged(r, p.CONTENT):
+            return None
+        self.open(p.CONTENT, dict(p.CONTENT.files["requirements.json"], node=sorted(nodes, key=c.canonical)))
+        return self.ask("chosen", installed=[self.node(n, *x) for n, x in installed.items()])
+
+    def whole(self, content, name, data):
+        """Opens CONTENT with DATA, bytes, as its file NAME. The content's own number is in the others."""
+        files = dict({n: c.canonical(x) for n, x in variant.BASE.items()}, **{
+            n.replace("_", "-") + ".json": c.canonical(x) for n, x in self.files(content).items()})
+        files[name] = data
+        m = json.loads(files.pop("content.json"))
+        m["files"] = {n: a.sha(b) for n, b in files.items()}
+        m["defaults_table"]["sha256"] = m["files"]["defaults-table.json"]
+        where = a.tempfile.mkdtemp(dir=a.TEMP)
+        for n, b in dict(files, **{"content.json": c.canonical(m)}).items():
+            with open(os.path.join(where, n), "wb") as f:
+                f.write(b)
+        got = self.ask("content", directory=where)
+        # the C names the file first, and says less of what every file of the content has
+        got["why"] = got["why"].partition(": ")[2] if got["why"].startswith(name + ": ") else got["why"]
+        return got
+
+    def ask_read_requirements(self, x, content=p.CONTENT):
+        return self.whole(content, "requirements.json", c.canonical(x))
+
+    def ask_read_vocabulary(self, data, content=p.CONTENT):
+        return self.whole(content, "vocabulary.json", data)
+
     @contextlib.contextmanager
     def watching(self):
         """In place of the reference's functions, for as long as a test runs."""
@@ -135,7 +205,7 @@ class Beside(a.Mirror):
                     result = error = None
                     try:
                         result = real(*args, **more)
-                    except s.Refused as e:
+                    except (s.Refused, c.ContentError) as e:
                         error = e
                     got = ask(*args, **more)
                     if got is not None:
@@ -147,34 +217,44 @@ class Beside(a.Mirror):
                     inside.pop()
             return mock.patch.object(p, name, both)
         with contextlib.ExitStack() as every:
-            for name in ("read_receipt", "check_configurations", "check_presented", "check_node"):
+            for name in WATCHED:
                 every.enter_context(wrap(name))
             yield
 
     def same(self, name, result, error, got):
         assert got["ok"] == (error is None), (name, "the reference: %s" % error, got)
         if error:
-            rule = str(error).split(":")[0]
-            assert got["why"].startswith(rule + ": "), (name, "the reference: %s" % error, got)
+            rule = str(error).split(":")[0] if isinstance(error, s.Refused) else "file"
+            # the C looks at a content file's own numbers first, whatever else is wrong with it
+            own = name.startswith("read_") and re.match(r"(requirements|vocabulary)\.json is not of I = ", got["why"])
+            if not own and (name not in ("read_requirements", "read_vocabulary") or rule in ("nodes", "entries", "worlds", "shape")):
+                assert got["why"].startswith(rule + ": "), (name, "the reference: %s" % error, got)
             self.refusals[rule] += 1
         elif name == "check_node":
             assert got["differs"] == result, (result, got)
+        elif name == "check_withdrawn":
+            assert got["names"] == result, (result, got)
+        elif name == "check_statuses":
+            assert [(x["entry"], x["before"], x["now"]) for x in got["worse"]] == result, (result, got)
+        elif name == "choose_node":
+            assert got["major"] == p.major(result), (result, got)
         self.agreed = getattr(self, "agreed", 0) + 1
 
 
-# The cases of test_provisional.py that ask the C nothing
-NOT_IN_C = ("Files.", "Frozen.", "Observation.", "Shape.", "Requirements.test_every_field", "Requirements.test_capabilities")
+# The functions of receiptlib.py that the C has
+WATCHED = ("read_receipt", "check_configurations", "check_presented", "check_node", "check_statuses", "check_withdrawn", "check_installed",
+           "choose_node", "read_requirements", "read_vocabulary")
 
 
 class Reference(unittest.TestCase):
-    def test_provisional(self):
-        """Every case of test_provisional.py about a receipt, with the C beside the reference."""
+    def test_the_cases_of_the_schemas(self):
+        """Every case of test_receipt.py and test_node_and_vocabulary.py, with the C beside the reference."""
         m, silent = Beside(), []
 
         def flat(suite):
             for x in suite:
                 yield from flat(x) if isinstance(x, unittest.TestSuite) else (x,)
-        for case in flat(unittest.defaultTestLoader.loadTestsFromModule(tp)):
+        for case in [x for module in (tr, tn) for x in flat(unittest.defaultTestLoader.loadTestsFromModule(module))]:
             before, result = m.asked, unittest.TestResult()
             with m.watching():
                 case.run(result)
@@ -184,10 +264,11 @@ class Reference(unittest.TestCase):
             if m.asked == before:
                 silent.append(case.id().partition(".")[2])
         m.cli.close()
-        print("test_provisional: %d requests of the C; same verdicts: %d; refusals: %s; not asked: %s; cases without the C: %s" % (
+        print("test_receipt and test_node_and_vocabulary: %d requests of the C; same verdicts: %d; refusals: %s; not asked: %s; cases without the C: %s" % (
             m.asked, m.agreed, dict(m.refusals), dict(m.skipped), silent), file=sys.stderr)
         self.assertGreater(m.agreed, 400)
-        rules = {x["id"] for x in p.RECEIPT["rules"] if x["when"] == "reading"} | {"configurations", "presented", "node"}
+        rules = {x["id"] for f in (p.RECEIPT, p.REQUIREMENTS, p.VOCABULARY) for x in f["rules"] if x["when"] == "reading"} | {
+            "configurations", "presented", "node", "statuses", "withdrawn", "installed", "chosen"}
         self.assertEqual(set(m.refusals), rules, "a rule that never refused in both")
 
 
@@ -204,7 +285,7 @@ class Damaged(unittest.TestCase):
     def setUp(self):
         if self._testMethodName != "test_random_damage" and os.environ.get("SHARD", "1/1").split("/")[0] != "1":
             self.skipTest("the first part has it")
-        self.m, self.content = Beside(), tp.with_vocabulary()
+        self.m, self.content = Beside(), tr.with_vocabulary()
         self.addCleanup(self.m.cli.close)
         self.found = collections.Counter()
 
@@ -224,7 +305,7 @@ class Damaged(unittest.TestCase):
 
     def test_every_field(self):
         """Each field in turn is missing, of another type, null, or beside a field that is not known."""
-        whole = tp.whole()
+        whole = tr.whole()
         self.assertTrue(self.both(whole))
         for n in range(len(list(walk(whole)))):
             for how in ("missing", "null", "strange", "more"):
@@ -278,8 +359,8 @@ class Damaged(unittest.TestCase):
         """spec: defaultslib.check_guest_attributes -- each value beside each provenance, of one of each kind"""
         for name in ("plugins", "partition", "webpreferences"):
             for value in (None, True, False, "", "x", [None, "x"], ["", "x"], [True, None], [False, True], ["x", "y"]):
-                for word in ("explicit", "unresolved", "enforced", "default(%s)" % tp.VERSION):
-                    r = tp.whole()
+                for word in ("explicit", "unresolved", "enforced", "default(%s)" % tr.VERSION):
+                    r = tr.whole()
                     guest = [x for x in r["configurations"]["creations"] if x["kind"] == "webview"][0]
                     guest["attributes"][name] = {"provenance": word, "value": sorted(value, key=c.canonical) if isinstance(value, list) else value}
                     self.sort(r)
@@ -299,7 +380,7 @@ class Damaged(unittest.TestCase):
         r["findings"].append(dict(told, id="cap:window-open", outcome="unsupported", status="full", note="The handler denies it."))
         self.sort(r)
         self.assertTrue(self.both(r))
-        content = tp.later(tp.enforced)
+        content = tr.later(tr.enforced)
         self.assertEqual(p.check_configurations(r, content), None)
         self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": ""})
         [f for f in r["findings"] if f["note"] == "The handler denies it."][0]["note"] = None
@@ -307,7 +388,7 @@ class Damaged(unittest.TestCase):
         self.assertFalse(self.both(r))
 
     def test_an_item_given_twice(self):
-        whole, tried = tp.whole(), 0
+        whole, tried = tr.whole(), 0
         for n, (holder, key) in enumerate(list(walk(whole))):
             if isinstance(holder[key], list) and holder[key]:
                 r = copy.deepcopy(whole)
@@ -319,7 +400,7 @@ class Damaged(unittest.TestCase):
         self.assertGreater(tried, 15)
 
     def test_a_place_with_nothing_in_it(self):
-        r = tp.whole()
+        r = tr.whole()
         place = [f for f in r["findings"] if f["places"]][0]["places"][0]
         place["end"] = place["start"]
         self.sort(r)
@@ -329,16 +410,16 @@ class Damaged(unittest.TestCase):
     def test_a_preload_is_compared_as_recorded(self):
         """spec: grammar.md "The recorded set", rule 4 -- though its provenance is a default, and though C is later"""
         def only(files):
-            tp.enforced(files)
+            tr.enforced(files)
             for x in files["classes.json"]["classes"]:
                 x["fixtures"] = x["fixtures"] if x["id"] == "A2-no-preload" else {"negative": [], "positive": []}
-        content = tp.later(only)
-        for runtime in (content, tp.next_content(content)):
+        content = tr.later(only)
+        for runtime in (content, tr.next_content(content)):
             for kind in ("browser-window", "window-open"):
                 for value in (None, "app.asar/preload.js"):
                     r = copy.deepcopy(receipts.SAMPLE)
                     r["configurations"]["creations"] = [x for x in r["configurations"]["creations"] if x["kind"] == kind]
-                    r["configurations"]["creations"][0]["values"]["preload"] = {"provenance": "default(%s)" % tp.VERSION, "value": value}
+                    r["configurations"]["creations"][0]["values"]["preload"] = {"provenance": "default(%s)" % tr.VERSION, "value": value}
                     error = None
                     try:
                         p.check_configurations(r, runtime)
@@ -353,12 +434,12 @@ class Damaged(unittest.TestCase):
         r = copy.deepcopy(receipts.SAMPLE)
         main = [f for f in r["files"]["outputs"] if f["path"] == receipts.MAIN][0]
         for x in paths:
-            r["files"]["outputs"].append(dict(main, path=tp.RES + x, **originals))
+            r["files"]["outputs"].append(dict(main, path=tr.RES + x, **originals))
         self.sort(r)
         return r
 
     def test_a_directory_is_spelled_in_one_way(self):
-        """spec: Drydock's agreement of 2026-12-26, A -- names in an ASAR tell cases apart, and the disk doesn't"""
+        """spec: receipt-schema.json, rule paths -- names in an ASAR tell cases apart, and the disk doesn't"""
         for paths, fine in ((("app.asar/Lib/a.js", "app.asar/Lib/b.js"), True), (("app.asar/Lib/a.js", "app.asar/lib/b.js"), False),
                             (("app.asar/lib/a.js", "app.asar/LIB/b.js", "app.asar/lib/c.js"), False), (("App.asar/x.js",), False),
                             (("app.asar/\u00e9/a.js", "app.asar/\u00e9/b.js"), True), (("app.asar/\u00e9/a.js", "app.asar/e\u0301/b.js"), False),
@@ -368,7 +449,7 @@ class Damaged(unittest.TestCase):
             with self.subTest(paths):
                 self.assertEqual(self.both(self.outputs(*paths)), fine)
         # an original is as the ASAR has it
-        self.assertTrue(self.both(self.outputs("app.asar/lib/a.js", original=tp.RES + "APP.asar/LIB/a.js")))
+        self.assertTrue(self.both(self.outputs("app.asar/lib/a.js", original=tr.RES + "APP.asar/LIB/a.js")))
 
     def lists(self, kind="browser-window", provenance="explicit", handlers=0, flags=(), partitions=0):
         """The sample, whose creation of KIND may have any of these values."""
@@ -384,8 +465,8 @@ class Damaged(unittest.TestCase):
         return r
 
     def test_how_many_combinations_a_record_may_have(self):
-        """spec: Drydock's agreement of 2026-12-26, B"""
-        types = {x["name"]: x["types"] for x in d.version_row(p.CONTENT.table, tp.VERSION)["preferences"]}
+        """spec: receipt-schema.json, rule records"""
+        types = {x["name"]: x["types"] for x in d.version_row(p.CONTENT.table, tr.VERSION)["preferences"]}
         flags = sorted(n for n, x in types.items() if x == ["boolean"])
         self.assertGreater(len(flags), 13)
         for kind in ("browser-window", "window-open"):
@@ -398,11 +479,11 @@ class Damaged(unittest.TestCase):
                     self.assertEqual(dict(self.found), {"taken" if fine else "records": 1})
         # a value that is a default is never several, so no window's defaults come to a number of combinations
         self.found.clear()
-        self.assertFalse(self.both(self.lists(provenance="default(%s)" % tp.VERSION, flags=flags[:13])))
+        self.assertFalse(self.both(self.lists(provenance="default(%s)" % tr.VERSION, flags=flags[:13])))
         self.assertEqual(self.found, {"provenance": 1})
 
     def test_as_many_combinations_as_a_record_may_have_are_judged_at_launch(self):
-        content = tp.later(tp.every_kind)
+        content = tr.later(tr.every_kind)
         r = self.lists(partitions=4096)
         p.read_receipt(*packed(r), content)
         p.check_configurations(r, content)
@@ -412,7 +493,7 @@ class Damaged(unittest.TestCase):
         """platform: MAXSYMLINKS is 32 on 10.9 (sys/param.h)"""
         for n, fine in ((32, True), (33, False)):
             r = copy.deepcopy(receipts.SAMPLE)
-            r["files"]["outputs"] += [{"path": tp.RES + "zz/%02d" % i, "state": "linked", "target": "%02d" % (i + 1) if i + 1 < n else "../app.asar"}
+            r["files"]["outputs"] += [{"path": tr.RES + "zz/%02d" % i, "state": "linked", "target": "%02d" % (i + 1) if i + 1 < n else "../app.asar"}
                                       for i in range(n)]
             self.sort(r)
             with self.subTest(n):
@@ -420,11 +501,12 @@ class Damaged(unittest.TestCase):
 
     def test_an_edit_in_a_source_that_another_is_in(self):
         for start, end, fine in ((50, 60, False), (12, 14, False), (100, 110, True), (0, 5, False)):
-            r = tp.whole()
+            r = tr.whole()
             one = r["configurations"]["creations"][0]
             r["configurations"]["creations"] = [dict(copy.deepcopy(one), source={"path": receipts.MAIN, "start": x, "end": y})
                                                 for x, y in ((0, 100), (10, 20))]
             r["adaptations"][0].update(original={"start": start, "end": end}, output={"start": 0, "end": 9})
+            [f.update(places=[{"path": receipts.MAIN, "start": start, "end": end}]) for f in r["findings"] if f["outcome"] == "will-adapt"]
             self.sort(r)
             self.found.clear()
             with self.subTest(start):
@@ -454,7 +536,7 @@ class Damaged(unittest.TestCase):
             # a path that is under another, or is there twice, is nearly always refused, and other tests have those
             for x in sorted(files | set(links)):
                 key = p.hfsnames.fold_path(x)
-                at = [p.hfsnames.fold_path(f["path"][len(tp.RES):]) for f in r["files"]["outputs"] if f["path"].startswith(tp.RES)]
+                at = [p.hfsnames.fold_path(f["path"][len(tr.RES):]) for f in r["files"]["outputs"] if f["path"].startswith(tr.RES)]
                 if any(key[:len(i)] == i or i[:len(key)] == key for i in at) and rng.randrange(20):
                     continue
                 # and so is a directory that is spelled in two ways
@@ -462,9 +544,9 @@ class Damaged(unittest.TestCase):
                 for count in range(1, len(spelled) + 1) if rng.randrange(20) else ():
                     for f in r["files"]["outputs"]:
                         there = f["path"].split("/")[2:2 + count]
-                        if f["path"].startswith(tp.RES) and [p.hfsnames.fold(i) for i in there] == [p.hfsnames.fold(i) for i in spelled[:count]]:
+                        if f["path"].startswith(tr.RES) and [p.hfsnames.fold(i) for i in there] == [p.hfsnames.fold(i) for i in spelled[:count]]:
                             spelled[:count] = there
-                path = tp.RES + "/".join(spelled)
+                path = tr.RES + "/".join(spelled)
                 r["files"]["outputs"].append({"path": path, "state": "linked", "target": links[x]} if x in links else dict(main, path=path))
             for x in r["configurations"]["creations"]:
                 x["values"]["preload"] = {"provenance": "explicit", "value": preload}
@@ -476,7 +558,7 @@ class Damaged(unittest.TestCase):
 
     def test_random_damage(self):
         shard, shards = (int(n) for n in os.environ.get("SHARD", "1/1").split("/"))
-        wholes = [tp.whole(), receipts.SAMPLE]
+        wholes = [tr.whole(), receipts.SAMPLE]
         for n in range(shard - 1, DAMAGED, shards):
             rng = random.Random("%d.%d" % (SEED, n))
             r = copy.deepcopy(rng.choice(wholes))
@@ -513,17 +595,17 @@ class Popups(unittest.TestCase):
             m.same("configurations", None, error, m.ask_check_configurations(given, content))
             launched["%s %s" % (kind, "refused" if error else "taken")] += 1
             return real(content, version, kind, prefs, decided, receipt)
-        real = tp.accepts
+        real = tr.accepts
 
         def newer(content, rng):
-            changed = tp.corrected(content, rng)
+            changed = tr.corrected(content, rng)
             for n in c.FILES:
                 if n != "defaults-table.json":
                     changed.files[n]["content"] = 1
             return p.Content(changed.files)
-        with mock.patch.object(tp, "accepts", judged), m.watching():
+        with mock.patch.object(tr, "accepts", judged), m.watching():
             for change in (None, newer):
-                tp.popups_and_guests(random.Random("%d.%d" % (SEED, shard)), POPUPS // shards, change)
+                tr.popups_and_guests(random.Random("%d.%d" % (SEED, shard)), POPUPS // shards, change)
         m.cli.close()
         print("random popups and guests: %s" % dict(launched), file=sys.stderr)
         for word in ("taken", "refused"):
@@ -540,7 +622,7 @@ class Parts(unittest.TestCase):
         """spec: hfsnames.py -- the same units, for every character and for random names"""
         def same(name):
             self.assertEqual(self.m.cli("fold", name=name), list(p.hfsnames.fold(name)), ascii(name))
-        for x in p.load("hfs-names-cases.json")["cases"]:
+        for x in tr.fixture("hfs-names-cases.json")["cases"]:
             same(x["a"])
             same(x["b"])
         for start in range(1, 0x10000, 32):
@@ -567,11 +649,11 @@ class Parts(unittest.TestCase):
     def test_patterns(self):
         """Each pattern of the schemas, over strings near those that it takes."""
         rng, taken = random.Random(SEED), 0
-        texts = sorted({holder[key] for r in (tp.whole(), tp.presenting((tp.EXACT, "1.2"))) for holder, key in walk(r) if isinstance(holder[key], str)} |
+        texts = sorted({holder[key] for r in (tr.whole(), tr.presenting((tr.EXACT, "1.2"))) for holder, key in walk(r) if isinstance(holder[key], str)} |
                        {"", "a", "A-b", "1.2", "01.2", "a=b", "=", "x=off", "a+b", "built-in", "9625.2.8", "9625.02", "1.2.3-mavericks.4",
                         "1.2.3-beta.1", "2026-12-25T23:59:60Z", "default(1)", "\u00e9", "a/b", "v24", "24.24.0", "0644", "0755"})
         texts = [x for x in texts if len(x) < 200]
-        for schema in (p.RECEIPT, p.REQUIREMENTS):
+        for schema in (p.RECEIPT, p.REQUIREMENTS, p.VOCABULARY, p.OBSERVATION):
             for name, x in schema["types"].items():
                 if "pattern" not in x:
                     continue
@@ -642,11 +724,11 @@ class Disk(unittest.TestCase):
         # and a creation with it is the recorded one
         r = copy.deepcopy(receipts.SAMPLE)
         main = [f for f in r["files"]["outputs"] if f["path"] == receipts.MAIN][0]
-        r["files"]["outputs"].append(dict(main, path=tp.RES + recorded))
+        r["files"]["outputs"].append(dict(main, path=tr.RES + recorded))
         window = [x for x in r["configurations"]["creations"] if x["kind"] == "browser-window"][0]
         window["values"]["preload"] = {"provenance": "explicit", "value": recorded}
         Damaged.sort(r)
-        self.assertTrue(self.m.open(tp.later(tp.every_kind)))
+        self.assertTrue(self.m.open(tr.later(tr.every_kind)))
         self.assertEqual(self.m.ask("receipt", hex=packed(r)[0].hex()), {"ok": True, "why": ""})
         creation = {"decided": [], "explicit": {n: v["value"] for n, v in window["values"].items() if n not in ("partition", "preload") and
                                                 v["provenance"] == "explicit"},
@@ -655,6 +737,41 @@ class Disk(unittest.TestCase):
         took = self.m.ask("create", creation=creation)
         self.assertTrue(took["ok"], took)
         self.assertIn("recorded set", self.m.ask("create", creation=dict(creation, preload="app.asar/e/p.js"))["why"])
+        # spec: receipt-schema.json, rule paths -- the receipt has the characters of its file, and a creation compares in NFC. But
+        # K and U+212A, which HFS+ holds as two names, are told apart, as EHNames.h says
+        for composed, other in (("\u00e9", "e\u0301"), ("K", "\u212a"), ("\ud55c", "\u1112\u1161\u11ab")):
+            for output in (composed, other):
+                for asked in (composed, other):
+                    path = "app.asar/%s/p.js" % output
+                    mine = copy.deepcopy(r)
+                    [f.update(path=tr.RES + path) for f in mine["files"]["outputs"] if f["path"] == tr.RES + recorded]
+                    [x["values"]["preload"].update(value=path) for x in mine["configurations"]["creations"] if x["values"].get("preload", {}).get("value") == recorded]
+                    Damaged.sort(mine)
+                    with self.subTest(output=output, asked=asked):
+                        self.assertEqual(self.m.ask("receipt", hex=packed(mine)[0].hex()), {"ok": True, "why": ""})
+                        took = self.m.ask("create", creation=dict(creation, preload="app.asar/%s/p.js" % asked))["ok"]
+                        self.assertEqual(took, output == asked or composed != "K")
+
+    def test_the_references_own_cases(self):
+        """spec: test_receipt.py, test_the_first_root_whose_directory_holds_the_preload and every other that asks payload_path of
+        a real disk -- what the C reads and what it finds, both"""
+        real, asked = d.payload_path, []
+
+        def both(path, directory, roots, *resolve):
+            want = real(path, directory, roots, *resolve)
+            if not resolve:
+                got = self.path(path, resources=directory)
+                asked.append(want)
+                self.assertTrue(got is want is None or self.same(got, want), (path, got, want))
+            return want
+        names = ("test_the_first_root_whose_directory_holds_the_preload", "test_a_directory_is_spelled_in_one_way", "test_a_payload_with_two_names")
+        for name in names:
+            result, before = unittest.TestResult(), self.m.asked
+            with mock.patch.object(d, "payload_path", both), self.m.watching():
+                tr.Receipt(name).run(result)
+            self.assertEqual([x for _, x in result.failures + result.errors], [], name)
+            self.assertGreater(self.m.asked, before + 5, name)
+        self.assertGreater(len([x for x in asked if x]), 100)
 
     def test_as_the_reference_has_it(self):
         """spec: defaultslib.payload_path -- links, "..", and two roots that are one"""
@@ -706,7 +823,7 @@ class Disk(unittest.TestCase):
 
 
 class Launch(unittest.TestCase):
-    """The launch rules that provisional.py has no function for."""
+    """The launch rules, over more than the reference's own cases."""
 
     def setUp(self):
         self.m, self.r = Beside(), copy.deepcopy(receipts.SAMPLE)
@@ -721,12 +838,12 @@ class Launch(unittest.TestCase):
     def test_both_floors(self):
         self.r["requirements"]["webkit"] = "9625.2.8.11.10"
         self.put()
-        self.assertEqual(self.m.cli("floors")["why"], "9625.2.8.11.10 " + p.load("requirements.json")["webkit"]["floor"])
+        self.assertEqual(self.m.cli("floors")["why"], "9625.2.8.11.10 " + tr.requirements()["webkit"]["floor"])
 
     def test_statuses(self):
         """spec: contentlib.got_worse, over each status that a receipt can have and each that the content can"""
         inventory = variant.BASE["inventory.json"]
-        entry = [x for x in inventory["entries"] if c.in_ranges(x["electron"], tp.VERSION)][0]
+        entry = [x for x in inventory["entries"] if c.in_ranges(x["electron"], tr.VERSION)][0]
         told = [f for f in self.r["findings"] if "id" in f][0]
         for before in c.STATUSES:
             for now in c.STATUSES + (None,):
@@ -737,7 +854,7 @@ class Launch(unittest.TestCase):
                     own["electron"] = [["1.0.0", "1.0.1"]]
                 for mode in ("strict", "no-strict"):
                     self.r["mode"] = mode
-                    one = dict(told, id=entry["id"], outcome="unsupported", status=before, note="x")
+                    one = dict(told, id=entry["id"], outcome="unresolved", status=before, note="x")
                     self.r["findings"] = [one, dict(one, note="y")]
                     opened = self.m.content(True, inventory=changed)
                     self.assertTrue(opened["ok"], opened)

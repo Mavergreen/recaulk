@@ -124,10 +124,12 @@ static void beside(const EHJSON *request) {
     if (content == EHContentBuiltIn()) { answer(0, "the built-in content can't be changed"); return; }
     for (Opened *o = opened; o; o = o->next) {
         if (o->content != content) continue;
-        const EHJSON *r = of(request, "requirements"), *vocabulary = of(request, "vocabulary");
-        char *bytes = r ? EHJSONText(r) : NULL;
-        int ok = EHContentBeside(o->content, bytes, bytes ? strlen(bytes) : 0, vocabulary, why, sizeof why);
-        free(bytes);
+        char *requirements = EHJSONText(of(request, "requirements")), *vocabulary = EHJSONText(of(request, "vocabulary"));
+        if (!requirements || !vocabulary) exit(3);
+        int ok = EHContentBeside(o->content, "vocabulary.json", vocabulary, strlen(vocabulary), why, sizeof why) &&
+                 EHContentBeside(o->content, "requirements.json", requirements, strlen(requirements), why, sizeof why);
+        free(requirements);
+        free(vocabulary);
         answer(ok, ok ? "" : why);
         return;
     }
@@ -143,6 +145,39 @@ static void statuses(void) {
     printf("}\n");
     free(list);
     EHJSONFree(worse);
+}
+
+static void withdrawn(void) {
+    char why[1000] = "unset";
+    EHJSON *names = NULL;
+    int ok = EHLaunchWithdrawn(content, receipt, &names, why, sizeof why);
+    char *list = EHJSONText(names);
+    printf("{\"ok\":%s,\"names\":%s,", ok ? "true" : "false", list ? list : "null");
+    say("why", why);
+    printf("}\n");
+    free(list);
+    EHJSONFree(names);
+}
+
+// The request's `installed`, each with `embedding` in hexadecimal, or null. ALONE: the first by itself, by the rule installed
+static void chosen(const EHJSON *request, int alone) {
+    enum { Most = 20 };
+    EHInstalled installed[Most];
+    char *texts[Most], why[1500] = "unset";
+    size_t count = 0;
+    for (const EHJSON *i = EHJSONFirst(of(request, "installed")); i && count < Most; i = EHJSONNext(i), count++) {
+        size_t length = 0;
+        texts[count] = text(i, "embedding") ? block(text(i, "embedding"), &length) : NULL;
+        installed[count] = (EHInstalled){EHJSONInteger(of(i, "major")), texts[count], length, text(i, "product"), text(i, "version")};
+    }
+    const EHInstalled *one = installed;
+    int addon = 2, ok = alone ? EHLaunchInstalled(content, installed, why, sizeof why) :
+        EHLaunchChosen(content, receipt, installed, count, &one, &addon, why, sizeof why);
+    if (!alone && (ok ? !one || addon : !!one)) exit(4);
+    printf("{\"ok\":%s,\"major\":%lld,\"addon\":%d,", ok ? "true" : "false", one ? (long long)one->major : -1, addon);
+    say("why", why);
+    printf("}\n");
+    while (count) free(texts[--count]);
 }
 
 static void node(const EHJSON *request) {
@@ -259,6 +294,10 @@ static void one(const char *op, const EHJSON *request) {
         free(bytes);
     }
     else if (!strcmp(op, "statuses")) statuses();
+    else if (!strcmp(op, "withdrawn")) withdrawn();
+    else if (!strcmp(op, "installed")) chosen(request, 1);
+    else if (!strcmp(op, "chosen")) chosen(request, 0);
+    else if (!strcmp(op, "fits")) answer(EHContentFits(content, text(request, "id"), text(request, "world")), "");
     else if (!strcmp(op, "same-name")) answer(EHNameSame(text(request, "a"), text(request, "b")), "");
     else if (!strcmp(op, "path")) path(request);
     else if (!strcmp(op, "node")) node(request);

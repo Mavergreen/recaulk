@@ -1,9 +1,9 @@
-// spec: electron/runtime-support/provisional/receipt-schema.json -- its rules for reading, after its shape. PROVISIONAL
+// spec: electron/content/schemas/receipt-schema.json -- its rules for reading, after its shape
 #ifndef EHRECEIPTRULES_H
 #define EHRECEIPTRULES_H
 #include "EHReceipt.h"
 
-// The name of a FIELD of the schema's TYPE. tests/electron/provisional.sh finds each of these in the schema, so a name that
+// The name of a FIELD of the schema's TYPE. electron/tests/content/test_c_names.py finds each of these in the schema, so a name that
 // changes there fails here.
 #define F(type, field) field
 static inline const EHJSON *EHAt(const EHJSON *object, const char *name) { return EHJSONMember(object, name); }
