@@ -1,4 +1,4 @@
-// One partition's store. Its downloads are Task 11's: until then there are none.
+// One partition's store.
 #import "EHEngine.h"
 #import "EHWKSchemes.h"
 

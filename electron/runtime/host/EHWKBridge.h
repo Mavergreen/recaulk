@@ -39,6 +39,8 @@ NSString *EHWKSiteOf(NSString *address);       // without what comes after the h
 // Who sent this message, and its kind; nil: refuse it. world nil: it came by prompt, and the token says which. text is a
 // posted message, or what EHWKPromptText gives of a prompt.
 - (EHFrameRef *)frameForText:(NSString *)text frame:(WKFrameInfo *)frame world:(WKContentWorld *)world kind:(NSString **)kind;
+// A frame that asks for something of WebKit itself. Only the main frame's document has an identity here
+- (EHFrameRef *)refOfFrame:(WKFrameInfo *)frame;
 @property (readonly) NSDictionary *message;    // what frameForText: read last: "c", "id" and "a", strings but for the number id
 // A block that gives answer to completion the first time it is called. The end of the current document calls it with nil.
 - (void (^)(id answer))hold:(void (^)(id answer))completion;

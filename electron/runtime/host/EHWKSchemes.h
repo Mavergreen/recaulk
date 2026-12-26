@@ -10,6 +10,6 @@
 - (BOOL)add:(NSString *)scheme;            // NO for one that WebKit wouldn't take, or that is here already
 - (void)remove:(NSString *)scheme;         // a page that knows it already is refused by this
 - (BOOL)has:(NSString *)scheme;
-- (NSSet *)addTo:(WKWebViewConfiguration *)configuration;      // gives those that it added
+- (NSSet *)addTo:(WKWebViewConfiguration *)configuration;      // gives those that it has now
 - (void)complete:(NSNumber *)requestId with:(NSDictionary *)response;
 @end

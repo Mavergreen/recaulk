@@ -1,5 +1,7 @@
 #import <sys/stat.h>
 #import "EHWKView.h"
+#import "EHWKDownload.h"
+#import "EHWKPanels.h"
 #import "EHIPCPayload+Wire.h"
 
 typedef void (^EHWKAnswer)(id answer);
@@ -119,6 +121,10 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
 - (void)failed:(WKNavigation *)navigation error:(NSError *)error;
 - (void)chooseFiles:(WKOpenPanelParameters *)parameters answer:(void (^)(NSArray *))answer;
 - (void)processGone;
+- (void)becameDownload:(WKDownload *)native ofPage:(BOOL)ofPage;
+- (WKWebView *)openWith:(WKWebViewConfiguration *)configuration action:(WKNavigationAction *)action features:(WKWindowFeatures *)features;
+- (void)runDialog:(NSString *)kind text:(NSString *)text answer:(void (^)(BOOL accepted))answer;
+- (void)decidePermission:(NSString *)permission frame:(WKFrameInfo *)frame answer:(void (^)(WKPermissionDecision))answer;
 @end
 
 @implementation EHWKContainer
@@ -195,6 +201,33 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSArray *))handler {
     if (_view) [_view chooseFiles:parameters answer:handler]; else handler(nil);
 }
+- (void)webView:(WKWebView *)page navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)download {
+    [_view becameDownload:download ofPage:NO];
+}
+- (void)webView:(WKWebView *)page navigationResponse:(WKNavigationResponse *)response didBecomeDownload:(WKDownload *)download {
+    [_view becameDownload:download ofPage:[response isForMainFrame]];
+}
+- (WKWebView *)webView:(WKWebView *)page createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
+   forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
+    return [_view openWith:configuration action:action features:features];
+}
+- (void)webView:(WKWebView *)page runJavaScriptAlertPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame
+    completionHandler:(void (^)(void))handler {
+    if (_view) [_view runDialog:@"alert" text:message answer:^(BOOL accepted) { handler(); }]; else handler();
+}
+- (void)webView:(WKWebView *)page runJavaScriptConfirmPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame
+    completionHandler:(void (^)(BOOL))handler {
+    if (_view) [_view runDialog:@"confirm" text:message answer:handler]; else handler(NO);
+}
+// Without these two methods WebKit would ask the user itself
+- (void)webView:(WKWebView *)page requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin initiatedByFrame:(WKFrameInfo *)frame
+           type:(WKMediaCaptureType)type decisionHandler:(void (^)(WKPermissionDecision))handler {
+    if (_view) [_view decidePermission:@"media" frame:frame answer:handler]; else handler(WKPermissionDecisionDeny);
+}
+- (void)webView:(WKWebView *)page requestGeolocationPermissionForOrigin:(WKSecurityOrigin *)origin initiatedByFrame:(WKFrameInfo *)frame
+    decisionHandler:(void (^)(WKPermissionDecision))handler {
+    if (_view) [_view decidePermission:@"geolocation" frame:frame answer:handler]; else handler(WKPermissionDecisionDeny);
+}
 - (void)webViewDidClose:(WKWebView *)page {
     EHWKView *view = [[_view retain] autorelease];
     id<EHEngineViewDelegate> delegate = [view heldDelegate];
@@ -241,6 +274,8 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     NSUInteger _news;               // how many times something that the app must hear before any message is still to be told
     NSMutableArray *_early;         // EHWKAnswers: the messages that came meanwhile, in order
     NSString *_documentId;          // of the page that the app was last told of
+    NSMutableArray *_moves;         // blocks: the steps in the page that are told on a later turn
+    BOOL _isChild;                  // of window.open, and WebKit loads it first
     BOOL _stayed;                   // since the last start of a load, one was prevented by the page's beforeunload
     double _zoomFactor;
 }
@@ -260,13 +295,16 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     _early = [[NSMutableArray alloc] init];
     _dropped = [[NSMutableArray alloc] init];
     _retired = [[NSMutableArray alloc] init];
+    _moves = [[NSMutableArray alloc] init];
     _zoomFactor = 1;
     _link = [[EHWKLink alloc] init];
     [_link setView:self];
     _container = [[EHWKContainer alloc] initWithFrame:[configuration frame]];
     [_container setLink:_link];
     _preloadScripts = [[configuration preloadScripts] copy];
-    [self makePage];
+    EHWKOpenRequest *request = (EHWKOpenRequest *)[configuration openRequest];
+    _isChild = request != nil;
+    [self makePageWith:[request configuration]];
     [self warnOfNoSurface];
     return self;
 }
@@ -276,7 +314,7 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     [self close];
     [_link setView:nil];
     [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release];
-    [_dropped release]; [_retired release]; [_untold release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_early release]; [_documentId release];
+    [_dropped release]; [_retired release]; [_untold release]; [_moves release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_early release]; [_documentId release];
     [_shownURL release]; [_entryURL release]; [_stoppedURL release]; [_html release]; [_base release];
     [_preloadScripts release]; [_userAgent release]; [_schemes release];
     [super dealloc];
@@ -287,12 +325,17 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
 
 #pragma mark - The page
 
-- (void)makePage {
+- (void)makePage { [self makePageWith:nil]; }
+
+// given: WebKit's, for a child. It has the opener's store and schemes, and the opener's own user scripts and handlers, which mustn't be the
+// child's: they have its secrets
+- (void)makePageWith:(WKWebViewConfiguration *)given {
     _pages++;
     _clearing = NO;
     [self setStoppedURL:nil];
-    WKWebViewConfiguration *configuration = [[[WKWebViewConfiguration alloc] init] autorelease];
-    [configuration setWebsiteDataStore:[_store native]];
+    WKWebViewConfiguration *configuration = given ?: [[[WKWebViewConfiguration alloc] init] autorelease];
+    if (given) [configuration setUserContentController:[[[WKUserContentController alloc] init] autorelease]];
+    else [configuration setWebsiteDataStore:[_store native]];
     [_schemes release];
     _schemes = [[[_store schemes] addTo:configuration] retain];
     [[configuration preferences] setJavaScriptCanOpenWindowsAutomatically:YES];
@@ -755,9 +798,13 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 
 - (void)decideAction:(WKNavigationAction *)action answer:(void (^)(WKNavigationActionPolicy))answer {
     NSString *url = EHWKTextOfURL([[action request] URL]) ?: @"";
+    // <a download>, which Electron begins without asking about a navigation; the app is asked where it goes
+    if ([action shouldPerformDownload]) { answer(WKNavigationActionPolicyDownload); return; }
     // No target: a new window, whose request the host is asked about by itself
     if (![action targetFrame]) { answer(WKNavigationActionPolicyAllow); return; }
     BOOL isMainFrame = [[action targetFrame] isMainFrame];
+    // What a child begins with. The host has allowed it with the child, and an opener writes in it at once
+    if (_isChild && isMainFrame && !_shownURL && [url isEqual:kBlank]) { answer(WKNavigationActionPolicyAllow); return; }
     if (_asked && isMainFrame) {
         [self setAllowed:url];
         answer([url isEqual:kBlank] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
@@ -785,14 +832,19 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
         once = [self hold:^(NSNumber *policy) {
             if (load->asks != asks || !load->answer) return;   // WebKit has its answer: another load took this one's place
             EHWKView *view = [link view];
-            BOOL allow = [policy integerValue] == EHPolicyAllow;   // a download is Task 11's
+            BOOL allow = [policy integerValue] == EHPolicyAllow;
+            if ([policy integerValue] == EHPolicyDownload) {   // and for the load, as if it wasn't allowed
+                void (^become)(WKNavigationActionPolicy) = [load->answer autorelease];
+                load->answer = nil;
+                become(WKNavigationActionPolicyDownload);
+            }
             if (view && isIn(view->_loads, load)) [view load:load mayGo:allow to:url]; else settle(load, NO);
         }];
     } else once = [self hold:^(NSNumber *policy) {
         BOOL allow = [policy integerValue] == EHPolicyAllow;
         EHWKView *view = [link view];
         if (allow && view && !view->_asked) [view setAllowed:nil];
-        answer(allow ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+        answer(allow ? WKNavigationActionPolicyAllow : [policy integerValue] == EHPolicyDownload ? WKNavigationActionPolicyDownload : WKNavigationActionPolicyCancel);
     }];
     id<EHEngineViewDelegate> delegate = [self heldDelegate];
     if (!delegate) { once(@(EHPolicyCancel)); return; }
@@ -825,12 +877,23 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 
 - (void)decideResponse:(WKNavigationResponse *)response answer:(void (^)(WKNavigationResponsePolicy))answer {
     EHWKAnswer once = [self hold:^(NSNumber *policy) {
-        // A download is Task 11's: until then it is refused, and the load fails
-        answer([policy integerValue] == EHPolicyAllow ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+        NSInteger way = [policy integerValue];
+        answer(way == EHPolicyAllow ? WKNavigationResponsePolicyAllow : way == EHPolicyDownload ? WKNavigationResponsePolicyDownload : WKNavigationResponsePolicyCancel);
     }];
     id<EHEngineViewDelegate> delegate = [self heldDelegate];
     if (!delegate) { once(@(EHPolicyCancel)); return; }
     [delegate view:self decideResponse:[response response] canShow:[response canShowMIMEType] decision:^(EHPolicy policy) { once(@(policy)); }];
+}
+
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- for a page's own response this comes before the load fails, with "frame load interrupted"
+- (void)becameDownload:(WKDownload *)native ofPage:(BOOL)ofPage {
+    [[self retain] autorelease];
+    EHWKLoad *load = ofPage ? [self provisional] : nil;
+    if (load) load->refused = YES;
+    EHWKDownload *download = [EHWKDownload downloadWithNative:native];
+    EHWKEngine *engine = [_store engine];
+    [[engine delegate] engine:engine startedDownload:download inView:self];
+    [download begin];
 }
 
 // A navigation that WebKit hasn't told of yet, and that isn't one of those let go
@@ -1075,10 +1138,18 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     if (_asking || _asked || [self isURLOfStopped] || [self isLoadingAnother] || !url || [url isEqual:_shownURL]) return;
     NSString *document = [_bridge documentId];
     _news++;
-    [self later:^(EHWKView *view) {
+    [_moves addObject:[[^(EHWKView *view) {
         if (![view provisional] && [document isEqual:[view->_bridge documentId]] && ![url isEqual:view->_shownURL]) [view movedToURL:url number:0];
         [view newsTold];
-    }];
+    } copy] autorelease]];
+    [self later:^(EHWKView *view) { [view tellMoves]; }];
+}
+- (void)tellMoves {
+    while (!_closed && [_moves count]) {
+        void (^tell)(EHWKView *) = [[_moves[0] retain] autorelease];
+        [_moves removeObjectAtIndex:0];
+        tell(self);
+    }
 }
 
 // spec: electron/runtime/js/electron/browser-window.js frameOf -- a document's first message from an address that the app hasn't been told
@@ -1312,6 +1383,51 @@ static NSString *const kEvaluate =
     else once(nil);
 }
 
+- (void)runDialog:(NSString *)kind text:(NSString *)text answer:(void (^)(BOOL accepted))answer {
+    EHWKLink *link = _link;
+    if (_news) {   // or the app would hear of it before what the page said and did first
+        [self holdEarly:^(id told) { EHWKView *view = told ? [link view] : nil; if (view) [view runDialog:kind text:text answer:answer]; else answer(NO); }];
+        return;
+    }
+    EHWKAnswer once = [self hold:^(NSNumber *accepted) { answer([accepted boolValue]); }];
+    id<EHEngineViewDelegate> delegate = _asked ? nil : [self heldDelegate];   // a page that is told to leave can't hold that up
+    if (delegate) [delegate view:self runDialog:kind text:text ?: @"" decision:^(BOOL accepted) { once(@(accepted)); }];
+    else once(nil);
+}
+
+- (void)decidePermission:(NSString *)permission frame:(WKFrameInfo *)frame answer:(void (^)(WKPermissionDecision))answer {
+    EHWKAnswer once = [self hold:^(NSNumber *allow) { answer([allow boolValue] ? WKPermissionDecisionGrant : WKPermissionDecisionDeny); }];
+    id<EHEngineViewDelegate> delegate = [self heldDelegate];
+    if (delegate) [delegate view:self decidePermission:permission from:[_bridge refOfFrame:frame] decision:^(BOOL allow) { once(@(allow)); }];
+    else once(nil);
+}
+
+#pragma mark - Children
+
+// WebKit waits here, and makes nothing by itself: window.open gives the page null unless this gives a WKWebView made of its configuration
+- (WKWebView *)openWith:(WKWebViewConfiguration *)configuration action:(WKNavigationAction *)action features:(WKWindowFeatures *)features {
+    [self tellMoves];   // the app must hear first what came before
+    [self tellEnds];
+    id<EHEngineViewDelegate> delegate = _asked ? nil : [self heldDelegate];
+    if (!delegate) return nil;
+    NSString *url = EHWKTextOfURL([[action request] URL]);
+    WKNavigationType type = [action navigationType];
+    // No public API gives the frame's name
+    EHWKOpenRequest *request = (EHWKOpenRequest *)[EHWKOpenRequest requestWithURL:[url length] ? url : kBlank frameName:nil features:EHWKFeatures(features)
+        viaLink:type == WKNavigationTypeLinkActivated || type == WKNavigationTypeFormSubmitted || type == WKNavigationTypeFormResubmitted
+         opener:[_bridge refOfFrame:[action sourceFrame]]];
+    [request setConfiguration:configuration];
+    [request setStore:_store];
+    id<EHEngineView> given = [delegate view:self openRequested:request];
+    EHWKView *made = [[[request made] retain] autorelease];
+    [request setConfiguration:nil];   // the host may keep the request
+    [request setMade:nil];
+    if (!made) return nil;
+    if (given == made && !_closed && !made->_closed && made->_pages == 1) return made->_page;
+    [made close];
+    return nil;
+}
+
 #pragma mark - The window's part
 
 - (BOOL)isFrozen { return [_container frozen]; }
@@ -1325,12 +1441,8 @@ static const CGFloat kCornerReach = 48;
     EHWKAnswer once = [self hold:^(NSColor *color) { completion(color); }];
     if (_closed || NSWidth(bounds) < 1 || NSHeight(bounds) < 1) { once(nil); return; }
     CGFloat reach = MIN(NSWidth(bounds), kCornerReach);
-    WKSnapshotConfiguration *row = [[[WKSnapshotConfiguration alloc] init] autorelease];
-    [row setRect:NSMakeRect(NSWidth(bounds) - reach, NSHeight(bounds) - 1, reach, 1)];   // measured from the top
-    [row setAfterScreenUpdates:NO];
-    [_page takeSnapshotWithConfiguration:row completionHandler:^(NSImage *image, NSError *error) {
-        CGImageRef drawn = [image CGImageForProposedRect:NULL context:nil hints:nil];   // a TIFF would lose its colour space
-        NSBitmapImageRep *pixels = drawn ? [[[NSBitmapImageRep alloc] initWithCGImage:drawn] autorelease] : nil;
+    NSRect row = NSMakeRect(NSWidth(bounds) - reach, NSHeight(bounds) - 1, reach, 1);
+    EHWKCapture(_page, row, NO, ^(NSBitmapImageRep *pixels) {
         NSColor *found = nil;
         for (NSInteger x = [pixels pixelsWide] - 1; x >= 0 && !found; x--) {
             // platform: 10.9 colorAtX:y: -- gives the bitmap's own numbers, but calls them calibrated ones
@@ -1340,7 +1452,7 @@ static const CGFloat kCornerReach = 48;
             if (is[3] > 0.99) found = [NSColor colorWithColorSpace:[pixels colorSpace] components:is count:4];
         }
         once(found);
-    }];
+    });
 }
 
 - (BOOL)pointDragsWindow:(NSPoint)windowPoint { return NO; }   // no public API tells which parts of a page do
@@ -1420,16 +1532,32 @@ static const double kLeaveSeconds = 0.5;
     for (void (^tell)(void) in kept) tell();
 }
 
-#pragma mark - Not built yet: Task 11's
+#pragma mark - What is made of the page
 
-static NSError *notBuilt(void) { return failure(NSFeatureUnsupportedError, @"not available in this engine yet"); }
-
-- (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion { completion(NO); }
-- (void)stopFind { [self performEditingCommand:@"unselect"]; }
-- (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion { completion(nil); }
-- (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion {
-    completion(nil, _closed ? pageIsGone() : notBuilt());
+- (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion {
+    EHWKAnswer once = [self hold:^(NSNumber *found) { completion([found boolValue]); }];
+    if (_closed) once(nil); else EHWKFind(_page, text, options, ^(BOOL found) { once(@(found)); });
 }
-- (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion { completion(NO); }
+- (void)stopFind { [self performEditingCommand:@"unselect"]; }
+
+- (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion {
+    EHWKAnswer once = [self hold:^(NSBitmapImageRep *image) { completion(image); }];
+    if (NSEqualRects(rect, NSZeroRect)) rect = [_page bounds];
+    if (_closed || NSIsEmptyRect(rect)) once(nil); else EHWKCapture(_page, rect, YES, ^(NSBitmapImageRep *pixels) { once(pixels); });
+}
+
+- (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion {
+    EHWKAnswer once = [self hold:^(id answer) {
+        BOOL made = [answer isKindOfClass:[NSData class]];
+        completion(made ? answer : nil, made ? nil : answer ?: pageIsGone());
+    }];
+    if (_closed) once(nil); else [_page createPDFWithConfiguration:nil completionHandler:^(NSData *pdf, NSError *error) { once(pdf ?: (id)error); }];
+}
+
+- (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion {
+    [[self retain] autorelease];   // the panel runs the loop, and the host can let go of this view meanwhile
+    EHWKAnswer once = [self hold:^(NSNumber *printed) { completion([printed boolValue]); }];
+    if (_closed) once(nil); else EHWKPrint(_page, [_page window], showsPanel, ^(BOOL printed) { once(@(printed)); });
+}
 
 @end

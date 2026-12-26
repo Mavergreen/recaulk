@@ -1,5 +1,6 @@
 #import <arpa/inet.h>
 #import "EHWKStore.h"
+#import "EHWKDownload.h"
 #import "EHWKEngine.h"
 
 @class EHWKWipe;
@@ -89,6 +90,7 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
     BOOL _reading, _changed;        // one for WebKit's news is under way; and the cookies have changed since it was asked for
     NSMutableArray *_turns;         // what is to be done with the cookies, in the app's order: the first is under way
     NSMutableArray *_wipes;         // EHWKWipes under way
+    WKWebView *_loader;             // starts the downloads that no page began. It shows nothing, and loads nothing
 }
 @synthesize native = _native, engine = _engine, schemes = _schemes;
 
@@ -104,7 +106,8 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
 - (void)dealloc {
     if (_observer) [[_native httpCookieStore] removeObserver:self];
     [_schemes setStore:nil];
-    [_native release]; [_schemes release]; [_observer release]; [_known release]; [_wipes release]; [_turns release];
+    [_loader _close];
+    [_loader release]; [_native release]; [_schemes release]; [_observer release]; [_known release]; [_wipes release]; [_turns release];
     [super dealloc];
 }
 
@@ -346,6 +349,24 @@ static NSArray *keyOf(NSHTTPCookie *cookie) { return @[[cookie name] ?: @"", [[c
 }
 - (void)wipeEnded:(EHWKWipe *)wipe { [_wipes removeObjectIdenticalTo:wipe]; }
 
-- (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request { return nil; }
-- (id<EHEngineDownload>)resumeDownload:(NSData *)resumeData path:(NSString *)path { return nil; }
+#pragma mark - Downloads
+
+- (WKWebView *)loader {
+    if (_loader) return _loader;
+    WKWebViewConfiguration *configuration = [[[WKWebViewConfiguration alloc] init] autorelease];
+    [configuration setWebsiteDataStore:_native];
+    return _loader = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:configuration];
+}
+
+- (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request {
+    return [EHWKDownload downloadOfURL:EHWKTextOfURL([request URL]) ?: @"" had:0 by:^(EHWKTakeNative take) {
+        [[self loader] startDownloadUsingRequest:request completionHandler:take];
+    }];
+}
+
+- (id<EHEngineDownload>)resumeDownload:(NSData *)resumeData path:(NSString *)path {
+    return [EHWKDownload downloadOfURL:EHWKResumeURL(resumeData) had:EHWKResumeOffset(resumeData) by:^(EHWKTakeNative take) {
+        [[self loader] resumeDownloadFromResumeData:EHWKResumeData(resumeData, path) completionHandler:take];
+    }];
+}
 @end

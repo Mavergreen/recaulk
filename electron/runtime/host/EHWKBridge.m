@@ -433,6 +433,13 @@ static NSDictionary *rulesOf(NSString *kind) {
     return EHWKPromptAnswer(@{@"t": token, @"d": _current->identity});
 }
 
+- (EHFrameRef *)refOfFrame:(WKFrameInfo *)frame {
+    BOOL isMain = [frame isMainFrame];
+    return [EHFrameRef frameWithViewId:_viewId documentId:isMain ? [self documentId] : nil frameId:isMain ? @"main" : nil isMainFrame:isMain
+                                   url:(isMain && _current ? _current->url : EHWKTextOfURL([[frame request] URL])) ?: @""
+                                origin:originOfFrame(frame) world:EHWorldPage attributed:YES];
+}
+
 - (EHFrameRef *)refuse:(NSString *)kind token:(NSString *)token {
     NSString *origin = nil;
     for (NSArray *dead in _dead) if ([dead[0] isEqual:token]) origin = dead[1];

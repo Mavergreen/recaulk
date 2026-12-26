@@ -1,5 +1,6 @@
 #import "EHWKEngine.h"
 #import "EHWKDataStore.h"
+#import "EHWKPanels.h"
 #import "EHWKStore.h"
 #import "EHWKView.h"
 
@@ -46,12 +47,25 @@
     return YES;
 }
 
-// No child of window.open yet: that is Task 11's, and nil is what a page is given when there is none.
 - (id<EHEngineView>)createViewWithConfiguration:(EHViewConfiguration *)configuration {
-    if ([configuration openRequest] || !_setup) return nil;
     id<EHEngineDataStore> store = [configuration dataStore] ?: _defaultStore;
-    if (![(id)store isKindOfClass:[EHWKStore class]]) return nil;
-    return [[[EHWKView alloc] initWithConfiguration:configuration setup:_setup store:(EHWKStore *)store] autorelease];
+    if (!_setup || ![(id)store isKindOfClass:[EHWKStore class]]) return nil;
+    EHWKOpenRequest *request = (EHWKOpenRequest *)[configuration openRequest];
+    if (request && ![self mayMake:configuration for:request in:store]) return nil;
+    EHWKView *view = [[[EHWKView alloc] initWithConfiguration:configuration setup:_setup store:(EHWKStore *)store] autorelease];
+    [request setMade:view];
+    return view;
+}
+
+- (BOOL)mayMake:(EHViewConfiguration *)configuration for:(EHWKOpenRequest *)request in:(id<EHEngineDataStore>)store {
+    NSString *why = nil;
+    if (![request isKindOfClass:[EHWKOpenRequest class]] || ![request configuration] || [request made]) why = @"it is asked for once, and at once";
+    else if ([request store] != store) why = @"its data store isn't its opener's";
+    // platform: Aqua WebKit 9625.2.8.11.9.3 -- the child then stays in the document that it begins with, where no script of ours runs
+    else if ([[configuration preloadScripts] count] && [[[request url] lowercaseString] hasPrefix:@"javascript:"])
+        why = @"no preload would run at a javascript: address";
+    if (why) NSLog(@"[host] view %ld: not made for window.open: %@", (long)[configuration viewId], why);
+    return !why;
 }
 
 - (id<EHEngineDataStore>)dataStoreForPartition:(NSString *)partition {

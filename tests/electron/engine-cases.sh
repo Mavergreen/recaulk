@@ -2,7 +2,7 @@
 # platform: host-agnostic
 # spec: electron/tests/unit/engine-cases.txt -- engine.m's table has the cases that are listed there, each for the same
 #       engines and with the same reason, so that none stops running on an engine without anyone noticing; nor may one be NOTRUN
-#       that isn't listed so, and one that waits for a file of the host is listed only until that file is there
+#       that isn't listed so
 #   usage: sh tests/electron/engine-cases.sh
 set -eu
 cd "$(dirname "$0")/../.."
@@ -19,12 +19,11 @@ table() {
     -e 's/^BOTH(\([a-z0-9_]*\))$/\1 both/' -e 's/^WEBKIT1(\([a-z0-9_]*\), "\(.*\)")$/\1 webkit1 \2/' \
     -e 's/^HOST(\([a-z0-9_]*\), "\(.*\)")$/\1 host \2/' -e 's/^WK\(_ALONE\)*(\([a-z0-9_]*\), "\(.*\)")$/\2 wk \3/'
   sed -n '/^#define NOTRUNS /,/[^\\]$/p' "$1/engine.m" | sed -e 1d -e 's/ *\\$//' -e 's/^ *//' -e 's/(WEBKIT1, /(webkit1, /' \
-    -e 's/(WK, /(wk, /' -e 's/^MAY_NOTRUN(\([a-z0-9]*\), \([a-z0-9_]*\), "\(.*\)")$/notrun \1 \2 \3/' \
-    -e 's/^NOTRUN_UNTIL(\([a-z0-9]*\), \([a-z0-9_]*\), "\(.*\)")$/notrun \1 \2 until \3/'
+    -e 's/(WK, /(wk, /' -e 's/^MAY_NOTRUN(\([a-z0-9]*\), \([a-z0-9_]*\), "\(.*\)")$/notrun \1 \2 \3/'
 }
 written() { sed -n 's/^void \([a-z0-9_]*\)(void) {.*/\1/p' "$1" | sort; }
 
-check() {   # check DIR HOST-DIR: prints what is wrong with the table, the list and the cases in DIR
+check() {   # check DIR: prints what is wrong with the table, the list and the cases in DIR
   table "$1" > "$D/all"
   grep -v '^#' "$1/engine-cases.txt" > "$D/list" || :
   grep -v '^notrun ' "$D/all" > "$D/table" || :
@@ -36,13 +35,6 @@ check() {   # check DIR HOST-DIR: prints what is wrong with the table, the list 
   awk 'NR == FNR { on[$1] = $2; next }
     NF < 4 || !($3 in on) || (on[$3] != $2 && on[$3] != "both" && on[$3] != "host") || seen[$2, $3]++ {
       print "not a case of that engine, listed twice, or no reason: " $0 }' "$D/table" "$D/notrun"
-  # spec: electron/runtime/host/EHEngineChoice.m -- it lets an app have the engine for WKWebView, and by then nothing may wait
-  while read -r _ engine name until file; do
-    [ "$until" = until ] || continue
-    for there in "$file" EHEngineChoice.m; do
-      [ ! -e "$2/$there" ] || echo "$there is there, so $name must run on $engine: take it off the list"
-    done
-  done < "$D/notrun"
   for file in 'shared:both|host' webkit1:webkit1 wk:wk; do
     awk -v engines="^(${file#*:})\$" '$2 ~ engines { print $1 }' "$D/table" | sort > "$D/wanted"
     written "$1/engine_${file%:*}.m" | diff "$D/wanted" - |
@@ -67,7 +59,7 @@ lanes() {   # lanes HOST-DIR GUEST-STAGE1 VERIFY: prints which of the two leaves
 LANE=electron/tests/baseline/guest-stage1.sh
 VERIFY=electron/tests/probes/verify.py
 
-found="$(check "$U" "$H"; lanes "$H" "$LANE" "$VERIFY")"
+found="$(check "$U"; lanes "$H" "$LANE" "$VERIFY")"
 [ -z "$found" ] || bad "$found"
 
 planted() {   # planted WANTED FILE SED-SCRIPT
@@ -76,7 +68,7 @@ planted() {   # planted WANTED FILE SED-SCRIPT
   cp "$U"/engine*.[hm] "$U/engine-cases.txt" "$D/unit/"
   sed "$3" "$U/$2" > "$D/unit/$2"
   ! cmp -s "$U/$2" "$D/unit/$2" || bad "this changes nothing in $2: $3"
-  check "$D/unit" "$H" | grep -F "$1" > /dev/null || bad "not found in $2: $3"
+  check "$D/unit" | grep -F "$1" > /dev/null || bad "not found in $2: $3"
 }
 planted 'only engine-cases.txt has: history both' engine.m '/^    BOTH(history) /d'
 planted 'only engine-cases.txt has: history both' engine.m 's/^    BOTH(history) /    WEBKIT1(history, "x") /'
@@ -94,16 +86,13 @@ planted 'engine_host.m knows one engine' engine_host.m '$s/$/ static EHWebKit1Vi
 planted 'engine_shared.m waits for turns' engine_shared.m 's/letPass(0.3);/turn(0.3, nil);/'
 planted "only engine.m's table has: app_goes_first host" engine-cases.txt 's/^app_goes_first host .*/app_goes_first both/'
 planted "only engine.m's table has: notrun webkit1 cookies_round_trip" engine-cases.txt '/^notrun webkit1 cookies_round_trip /d'
-planted 'only engine-cases.txt has: notrun wk find_hit_and_miss' engine.m '/^    NOTRUN_UNTIL(WK, find_hit_and_miss,/d'
+planted 'only engine-cases.txt has: notrun wk cache' engine.m '/^    MAY_NOTRUN(WK, cache,/d'
 planted 'not a case of that engine, listed twice, or no reason: notrun wk one_session' engine.m \
-  's/^    NOTRUN_UNTIL(WK, find_hit_and_miss,/    NOTRUN_UNTIL(WK, one_session,/'
-planted 'listed twice, or no reason: notrun wk capture_size' engine.m 's/^    NOTRUN_UNTIL(WK, find_hit_and_miss,/    NOTRUN_UNTIL(WK, capture_size,/'
-for there in EHWKPanels.m EHEngineChoice.m; do
-  rm -rf "${D:?}/host"
-  mkdir "$D/host"
-  : > "$D/host/$there"
-  check "$U" "$D/host" | grep -F "$there is there, so find_hit_and_miss must run on wk" > /dev/null || bad "a case may wait for $there for ever"
-done
+  's/^    MAY_NOTRUN(WK, cache,/    MAY_NOTRUN(WK, one_session,/'
+planted 'listed twice, or no reason: notrun webkit1 cookies_round_trip' engine.m \
+  's/^    MAY_NOTRUN(WK, cache,/    MAY_NOTRUN(WEBKIT1, cookies_round_trip,/'
+mkdir "$D/host"
+: > "$D/host/EHEngineChoice.m"
 sed "s/^UNITS='/&engine-wk:140 /" "$LANE" > "$D/lane"
 sed 's/^STAGE1_UNITS = (/&"engine-wk", /' "$VERIFY" > "$D/verify"
 [ -z "$(lanes "$D/host" "$D/lane" "$D/verify")" ] || bad "a lane that runs engine-wk is refused"
