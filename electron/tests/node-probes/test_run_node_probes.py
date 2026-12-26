@@ -1,0 +1,374 @@
+# platform: host-agnostic -- python3; no probe runs, only programs like sh and sleep
+# spec: run_node_probes.py -- what it prints is what verify.py reads: a good answer passes, and a planted fault does not. No
+#       fault of a probe's stops the others, or leaves its case without a report
+import contextlib
+import io
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import run_node_probes as r  # noqa: E402
+import test_verify as t  # noqa: E402
+import verify as v  # noqa: E402
+
+BARE = ("probe", "case", "status", "seq", "attempt")
+PYTHON2 = "/usr/bin/python2.7"      # the guest's
+
+
+def bare(report):
+    return dict((name, value) for name, value in report.items() if name not in BARE)
+
+
+def stalled_n1():
+    """The guest stood still for 600 ms, and Node and the control with it."""
+    still = t.without(t.AROUND, 3001, 3599)
+    return t.n1("real", "panel", node=still, reads=t.reading(still), control=still)
+
+
+def silent_n1():
+    return t.n1("real", "panel", node=t.without(t.AROUND, 3001, 6999))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp(prefix="run-node-probes."))
+        self.addCleanup(shutil.rmtree, self.dir)
+        os.makedirs(os.path.join(self.dir, "here", "apps", "recaulk-electron"))
+        self.addCleanup(setattr, r, "HERE", r.HERE)
+        r.HERE = os.path.join(self.dir, "here")
+        self.state = os.path.join(self.dir, "state")
+        os.mkdir(self.state)
+
+    def probes(self, half="session"):
+        probes = r.Probes(half, self.state)
+        probes.verifier = v
+        self.addCleanup(probes.close)
+        return probes
+
+    def printed(self, work):
+        """The lines WORK prints."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            work()
+        return out.getvalue().splitlines()
+
+    def verdict(self, lines, probe):
+        return [(kind, words) for name, kind, words in v.judge(lines) if name == probe][0]
+
+
+class Reports(Base):
+    def test_a_whole_good_run_passes(self):
+        def work():
+            printer = r.Printer(self.state)
+            for report in t.GOOD:
+                more = {"attempt": report["attempt"]} if "attempt" in report else {}
+                printer(report["probe"], report["case"], dict(bare(report), **more))
+        lines = self.printed(work)
+        self.assertEqual(len(lines), len(t.GOOD))
+        self.assertEqual([one for one in v.judge(lines) if one[1] != "PASS"], [])
+
+    def test_seq_goes_on_after_the_restart(self):
+        self.printed(lambda: r.Printer(self.state)("jitter", "nobody", {}))
+        lines = self.printed(lambda: r.Printer(self.state)("jitter", "session", {}))
+        self.assertIn('"seq":2', lines[0])
+
+    def test_what_a_log_can_not_carry_is_incomplete(self):
+        for wrong in ({"reads": [[n, n] for n in range(3000)]}, {"rss": float("nan")}):
+            report = dict(bare(t.n1("real", "panel")), attempt=1, **wrong)
+            lines = self.printed(lambda: r.Printer(self.state)("n1", "real:panel", report))
+            self.assertEqual(len(lines), 1)
+            self.assertLess(len(lines[0]), v.LINE_MOST)
+            reports, bad = v.read_log(lines)
+            self.assertEqual((reports["n1", "real:panel"][0]["status"], bad), ("timeout", []))
+
+    def test_the_marker_is_nowhere_in_the_sources(self):
+        for name in os.listdir(HERE):
+            if name.endswith((".sh", ".py", ".js", ".m", ".c", ".h")) and name not in ("verify.py", "test_verify.py"):
+                with open(os.path.join(HERE, name), encoding="utf-8") as source:
+                    self.assertNotIn(v.MARK + "{", source.read(), name)
+
+    def test_control(self):
+        zero = 1000.0
+        ticks = [zero + 50 * n + 0.4 for n in range(100)]
+        good = r.control_of(ticks, zero)
+        self.assertEqual(v.control_of({"control": good}, 1000, 3000), [])
+        late = r.control_of(ticks[:40] + [one + 300 for one in ticks[40:]], zero)
+        self.assertEqual(v.control_of({"control": late}, 1000, 3000), [(1950, 2300)])
+        with self.assertRaises(r.Missing):
+            r.control_of([], zero)
+
+
+class Trying(Base):
+    def test_a_fault_of_the_probes_own_is_incomplete_and_the_rest_goes_on(self):
+        probes = self.probes()
+
+        def broken():
+            raise KeyError("nothing")
+        lines = self.printed(lambda: (probes.try_it("n6", ["main:on"], 1, broken),
+                                      probes.try_it("n6", ["worker:on"], 1, lambda: [bare(t.MAKE["n6"]("worker:on"))])))
+        kind, words = self.verdict(lines, "n6")
+        self.assertEqual(kind, "INCOMPLETE")
+        self.assertIn("main:on: it did not finish: timeout, not a timeout: KeyError", words)
+        self.assertNotIn("worker:on", words)
+
+    def test_a_crash_is_a_failure(self):
+        probes = self.probes()
+
+        def crashed():
+            raise r.Crashed("signal 11", pids=[7], crash_reports=[{"name": "Node Probe", "pid": 7}])
+        kind, words = self.verdict(self.printed(lambda: probes.try_it("n4", ["with_node"], 1, crashed)), "n4")
+        self.assertEqual(kind, "FAIL")
+        self.assertIn("signal 11", words)
+
+    def test_nothing_starts_past_the_budget(self):
+        probes = self.probes()
+        probes.budget = 0
+        kind, words = self.verdict(self.printed(lambda: probes.try_it("n7b", ["open"], 1, lambda: 1 / 0)), "n7b")
+        self.assertEqual(kind, "INCOMPLETE")
+        self.assertIn("not started", words)
+
+    def tries(self, *reports):
+        """What REPEAT prints of a case that gives REPORTS in turn: the attempts' numbers and the verdict's kind."""
+        probes, given = self.probes(), [bare(report) for report in reports]
+        lines = self.printed(lambda: probes.repeat("n1", ["real:panel"], 1, lambda: [given.pop(0)]))
+        found = v.read_log(lines)[0]["n1", "real:panel"]
+        judged = v.settle(*v.Run({("n1", "real:panel"): found}).attempts("n1", "real:panel") + (
+            lambda one: v.n1_case(one, "panel", "common"),))
+        return [one["attempt"] for one in found], judged[0]
+
+    def test_only_an_inconclusive_case_is_tried_again(self):
+        good, slow, bad = t.n1("real", "panel"), stalled_n1(), silent_n1()
+        no_menu = dict(good, modes=[t.DEFAULT, "another"])
+        self.assertEqual(self.tries(good), ([1], "PASS"))
+        self.assertEqual(self.tries(bad), ([1], "FAIL"))
+        self.assertEqual(self.tries(no_menu), ([1], "INCOMPLETE"))
+        self.assertEqual(self.tries(slow, good), ([1, 2], "PASS"))
+        self.assertEqual(self.tries(slow, bad), ([1, 2], "FAIL"))
+        self.assertEqual(self.tries(slow, slow, slow), ([1, 2, 3], "INCONCLUSIVE"))
+
+    def test_n1b_and_n2_are_judged_by_verify(self):
+        still = t.stalled(5000, 6000, until=32000)
+        waits = [5] * 300
+        waits[50] = 1000                    # posted at 5000
+        slow = [t.n1b("idle"), t.n1b("busy", waits, control=still)]
+        self.assertEqual(v.n1b_pair(slow)[0], "INCONCLUSIVE")
+        self.assertTrue(r.inconclusive(v, slow))
+        self.assertFalse(r.inconclusive(v, [t.n1b("idle"), t.n1b("busy")]))
+        self.assertFalse(r.inconclusive(v, [t.MAKE["n2"]("covered:held")]))
+        node = [one if one < 50000 else one + 2000 for one in t.MAKE["n2"]("covered:held")["node"]]
+        late = dict(t.MAKE["n2"]("covered:held"), node=node)
+        self.assertFalse(r.inconclusive(v, [late]))
+        at = [one for one in node if one < 50000][-1]
+        self.assertTrue(r.inconclusive(v, [dict(late, control=t.stalled(at, at + 3000, until=125000))]))
+
+    @unittest.skipUnless(os.path.exists(PYTHON2), "only 10.9 has the guest's Python 2.7")
+    def test_the_guests_python_judges_as_this_one(self):
+        samples = [[t.n1("real", "panel")], [stalled_n1()], [silent_n1()], [t.planted("menu")],
+                   [t.n1b("idle"), t.n1b("busy")], [t.MAKE["n2"]("hidden:held")]]
+        with open(os.path.join(self.dir, "samples"), "w") as out:
+            json.dump(samples, out)
+        script = ("import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1])\n"
+                  "import run_node_probes as r; v = r.load_verifier()\n"
+                  "print(json.dumps([r.inconclusive(v, one) for one in json.load(open(sys.argv[2]))]))\n"
+                  "print(v.n1_case(json.load(open(sys.argv[2]))[0][0], 'panel', 'common')[0])")
+        got = subprocess.check_output([PYTHON2, "-c", script, HERE, os.path.join(self.dir, "samples")]).decode().splitlines()
+        self.assertEqual(json.loads(got[0]), [r.inconclusive(v, one) for one in samples])
+        self.assertEqual(got[1], "PASS")
+
+
+class Processes(Base):
+    def test_children(self):
+        probes = self.probes()
+        child = r.Child(probes, "sh", ["/bin/sh", "-c", "echo out; kill -ABRT $$"])
+        self.assertTrue(child.wait(10))
+        self.assertEqual((child.ended(), child.read()), ({"exit": None, "signal": int(signal.SIGABRT)}, "out\n"))
+        child = r.Child(probes, "sh", ["/bin/sh", "-c", "exit 7"], closed=[0, 1, 2])
+        self.assertTrue(child.wait(10))
+        self.assertEqual(child.ended(), {"exit": 7, "signal": None})
+        child = r.Child(probes, "sleep", ["/bin/sleep", "60"])
+        self.assertFalse(child.wait(0.2))
+        child.stop()
+        self.assertFalse(child.alive())
+
+    def app(self, script):
+        """An App whose program is SCRIPT, for which $REPORT and $NOTES are where they go."""
+        probes = self.probes()
+        path = os.path.join(self.dir, "program")
+        with open(path, "w") as out:
+            out.write("#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in --report) REPORT=$2 ;; --notes) NOTES=$2 ;; esac; shift 2; done\n"
+                      + script)
+        os.chmod(path, 0o755)
+        probes.launcher = lambda app="Node Probe": path
+        return r.App(probes, "hello")
+
+    def ends(self, script, limit=10):
+        why = []
+
+        def work():
+            try:
+                why.append(self.app(script).reports(limit))
+            except r.Missing as error:
+                why.append((type(error).__name__, str(error)))
+        self.printed(work)
+        return why[0]
+
+    def test_an_apps_answer(self):
+        self.assertEqual(self.ends("echo '[{\"a\": 1}]' > $REPORT"), [{"a": 1}])
+        self.assertEqual(self.ends("kill -SEGV $$")[0], "Crashed")
+        self.assertIn("after its report", self.ends("echo '[]' > $REPORT; echo '1.0 reported ' >> $NOTES; kill -SEGV $$")[1])
+        self.assertEqual(self.ends("echo '1.0 failed no WKWebView' >> $NOTES; exit 71"),
+                         ("Missing", "not a timeout: it ended with status 71: no WKWebView"))
+        self.assertEqual(self.ends("sleep 30", limit=0.3), ("Missing", "no report within 0 s"))
+        self.assertEqual(self.ends("echo '[{}]' > $REPORT; sleep 30", limit=0.5), [{}])
+
+
+class Texts(unittest.TestCase):
+    """What programs of 10.9.5 wrote, 2026-12-25."""
+
+    def test_crash_report(self):
+        text = ("Process:         Node Probe [79833]\nPath:            /tmp/x\n\n"
+                "Exception Type:  EXC_BAD_ACCESS (SIGSEGV)\nException Codes: KERN_INVALID_ADDRESS at 0x0000000000000010\n")
+        self.assertEqual(r.crash_of(text), ({"name": "Node Probe", "pid": 79833}, 11))
+        self.assertIsNone(r.crash_of("Proc"))
+
+    def test_sandbox_log(self):
+        log = ("Dec 25 20:17:22 host sandboxd[161] ([17115]) <Notice>: ask(17115) deny mach-lookup com.apple.windowserver.active\n")
+        self.assertEqual(r.denials_of(log, 17115), ["mach-lookup com.apple.windowserver.active"])
+        self.assertEqual(r.denials_of(log, 1711), [])
+
+    def test_lsappinfo(self):
+        listing = '    pid = 86 type="UIElement" flavor=3 Version="9.0"\n'
+        self.assertEqual((r.lists(listing, 86), r.lists(listing, 8)), (True, False))
+
+    def test_images(self):
+        self.assertEqual(r.images_of("dyld: loaded: /usr/lib/libSystem.B.dylib\nwarning\ndyld: loaded: /a b/libnode.137.dylib\n"),
+                         ["/usr/lib/libSystem.B.dylib", "/a b/libnode.137.dylib"])
+
+
+class Plan(Base):
+    def test_every_case_is_run_once_and_in_an_order_that_verify_takes(self):
+        """With every probe's work replaced by a good report."""
+        good = dict(((report["probe"], report["case"]), report) for report in t.GOOD)
+        lines = []
+        for half in ("nobody", "session"):
+            probes = self.probes(half)
+            probes.beside_first = lambda: None
+            probes.begin_guest = lambda: None
+
+            def try_it(probe, cases, limit, work, probes=probes):
+                names = cases[0] if isinstance(cases, tuple) else cases
+                more = {"attempt": cases[1]} if isinstance(cases, tuple) else {}
+                return [probes.printed(probe, case, dict(bare(good[probe, case]), **more)) for case in names]
+            probes.try_it = try_it
+            lines += self.printed(lambda: probes.run([]))
+        self.assertEqual([one for one in v.judge(lines) if one[1] != "PASS"], [])
+
+    def test_the_limits_fit_the_budget(self):
+        spent = {}
+        for half in ("nobody", "session"):
+            probes = self.probes(half)
+            probes.beside_first = lambda: None
+            probes.begin_guest = lambda: None
+            probes.budget = 0
+            limits = []
+            probes.try_it = lambda probe, cases, limit, work: limits.append(limit) or [{"status": "timeout"}]
+            self.printed(lambda: probes.run([]))
+            spent[half] = sum(limits)
+        # what guest-node.sh may leave of the 600 s it gets before the login, after it has installed everything
+        self.assertLess(spent["nobody"], 300)
+        self.assertLess(r.BUDGET["nobody"], 600)
+        self.assertLess(r.BUDGET["session"], 3600)
+
+    def test_n5_waits_as_long_as_there_is_time(self):
+        for left, wants in ((5000, 420), (900, 230), (100, 90)):
+            probes, limits = self.probes(), []
+            probes.budget = r.time.time() + left
+            probes.try_it = lambda probe, cases, limit, work: limits.append(limit)
+            probes.n5("addon_no_libnode")
+            self.assertLessEqual(abs(limits[0] - 70 - wants), 1)
+
+    def test_a_kept_machine_is_left_alone(self):
+        os.environ.pop("RECAULK_ELECTRON_PROBES", None)
+        lines = self.printed(lambda: r.main(["session", os.path.join(self.dir, "none")]))
+        self.assertEqual(len(lines), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "none")))
+
+
+class GuestNode(unittest.TestCase):
+    """guest-node.sh, with a PATH of stand-ins alone: no sudo, installer, pfctl or keychain of this machine's is in reach."""
+
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp(prefix="guest-node."))
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.bin, self.called = os.path.join(self.dir, "bin"), os.path.join(self.dir, "called")
+        here, inputs = os.path.join(self.dir, "work", "probes", "node"), os.path.join(self.dir, "electron-probe-inputs")
+        for path in (self.bin, here, os.path.join(inputs, "node")):
+            os.makedirs(path)
+        for name in ("sh", "date", "cat", "sed", "mkdir", "rm", "ls", "dirname"):
+            os.symlink(shutil.which(name), os.path.join(self.bin, name))
+        for name, says in (("sudo", "[ $2:$3 != pfctl:-E ] || echo 'Token : 42'"), ("defaults", ""), ("python", 'echo "$NODE_PROBES_BUDGET"'),
+                           ("security", 'echo "    \\"$DEFAULT_KEYCHAIN\\""')):
+            with open(os.path.join(self.bin, name), "w") as out:
+                out.write('#!/bin/sh\necho "%s $*" >> "%s"\n%s\n' % (name, self.called, says))
+                out.write('[ %s != python ] || echo "keychain ${NODE_PROBES_KEYCHAIN:-none}"\n' % name)
+            os.chmod(os.path.join(self.bin, name), 0o755)
+        shutil.copy(os.path.join(HERE, "guest-node.sh"), here)
+        with open(os.path.join(here, "node24-version"), "w") as out:
+            out.write("1.2.3-mavericks.4\n")
+        # the directory the build is unpacked in is beside the inputs
+        for name in ("ca-certs-1", "openssl35-1", "node/openssl35-2", "node/libcxx22-1", "node/nodejs-1.2.3-mavericks.4"):
+            open(os.path.join(inputs, name + ".pkg"), "w").close()
+        self.script = os.path.join(here, "guest-node.sh")
+
+    def run_half(self, *arguments, **more):
+        env = {"PATH": self.bin, "HOME": self.dir, "PYTHON": os.path.join(self.bin, "python"), "RECAULK_ELECTRON_PROBES": "true",
+               "GUEST_MARKER": os.path.join(self.bin, "sh"), "NODE_PROBES_STATE": os.path.join(self.dir, "state"),
+               "DEFAULT_KEYCHAIN": "/x/electron-probes.keychain"}
+        env.update(more)
+        ran = subprocess.run([os.path.join(self.bin, "sh"), self.script] + list(arguments), env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT)
+        self.assertEqual(ran.returncode, 0, ran.stdout)
+        calls = []
+        if os.path.exists(self.called):
+            with open(self.called) as lines:
+                calls = lines.read().splitlines()
+            os.remove(self.called)
+        return ran.stdout.decode(), calls
+
+    def test_before_login(self):
+        said, calls = self.run_half("before-login")
+        installed = [os.path.basename(one.split()[4]) for one in calls if " installer " in one]
+        self.assertEqual(installed, ["ca-certs-1.pkg", "libcxx22-1.pkg", "openssl35-1.pkg", "openssl35-2.pkg",
+                                     "nodejs-1.2.3-mavericks.4.pkg"])
+        pf = [one.split("pfctl ")[1].replace(self.dir, "") for one in calls if "pfctl" in one]
+        self.assertEqual(pf, ["-f " + os.path.dirname(self.script).replace(self.dir, "") + "/../guest.pf", "-F states", "-E",
+                              "-f /etc/pf.conf", "-X 42"])
+        driver = [one for one in calls if one.startswith("python")]
+        self.assertTrue(driver[0].endswith("run_node_probes.py before-login %s/state" % self.dir))
+        self.assertLess(calls.index(driver[0]), len(calls) - 2)
+        budget = [int(line) for line in said.splitlines() if line.isdigit()]
+        self.assertTrue(540 <= budget[0] <= 560, said)
+
+    def test_session(self):
+        said, calls = self.run_half("session")
+        self.assertEqual([one.split()[0] for one in calls], ["defaults", "sudo", "sudo", "security", "python"])
+        self.assertIn("nodejs-1.2.3-mavericks.4.pkg", calls[2])
+        self.assertIn("keychain /x/electron-probes.keychain", said)
+        self.assertIn("keychain none", self.run_half("session", DEFAULT_KEYCHAIN="/x/login.keychain")[0])
+
+    def test_nothing_changes_elsewhere(self):
+        for arguments, more in ((["session"], {"GUEST_MARKER": "/nonexistent"}), (["session"], {"RECAULK_ELECTRON_PROBES": ""}),
+                                (["nobody"], {}), ([], {}), (["session", "x"], {})):
+            said, calls = self.run_half(*arguments, **more)
+            self.assertEqual((calls, os.path.exists(os.path.join(self.dir, "state"))), ([], False), said)
+
+
+if __name__ == "__main__":
+    unittest.main()
