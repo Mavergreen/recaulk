@@ -52,11 +52,15 @@
     {"name": "chrome-extensions", "contexts": [], "electron": [["9.0.0", null]], "source": "docs/api/extensions.md@v9.0.0: the chrome.* APIs an extension sees"},
     {"name": "command-line-switches", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/api/chrome-command-line-switches.md@v4.0.0, docs/api/command-line-switches.md@v45.8.2"},
     {"name": "corner-smoothing-css", "contexts": [], "electron": [["36.0.0", null]], "source": "docs/api/corner-smoothing-css.md@v36.0.0"},
+    {"name": "cxx-runtime-relinked", "contexts": [], "electron": [["4.0.0", null]], "source": "Drydock's amendment 4: a Node addon that conversion relinked from 10.9's own C++ library to the runtime's"},
     {"name": "default-permission-grant", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/tutorial/security.md@v44.12.2: Electron approves every permission request when the app has no handler; the runtime design denies them"},
     {"name": "drag-regions", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/api/frameless-window.md@v4.0.0, docs/tutorial/custom-window-interactions.md@v45.8.2: app-region"},
     {"name": "environment-variables", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/api/environment-variables.md@v4.0.0"},
     {"name": "file-path", "contexts": [], "electron": [["4.0.0", "32.0.0"]], "source": "docs/api/file-object.md@v4.0.0 to v31.7.7: File's path property"},
+    {"name": "node-addon-lookup", "contexts": [], "electron": [["4.0.0", null]], "source": "schemas/requirements-schema.json's rule imports: a Node addon that imports dlopen or dlsym, so its import table may not show all that it uses"},
     {"name": "node-keychain", "contexts": [], "electron": [["4.0.0", null]], "source": "Drydock's interfaces design, seam 2: a Node addon that uses the Keychain, such as keytar"},
+    {"name": "node-major", "contexts": [], "electron": [["4.0.0", null]], "source": "Drydock's amendment 9: the app's own Node has another major version than the one it is converted for"},
+    {"name": "node-minor", "contexts": [], "electron": [["4.0.0", null]], "source": "Drydock's review of d115952, question 2: the app's own Node is of the same major and a later minor version than the lowest release that the runtime takes"},
     {"name": "opaque-electron-use", "contexts": [], "electron": [["4.0.0", null]], "source": "Drydock's review of fb33efa, N1: electron[name](), or the module passed on whole"},
     {"name": "original-fs", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/tutorial/application-packaging.md@v4.0.0 line 105"},
     {"name": "partition-memory", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/api/session.md@v4.0.0"},
@@ -64,6 +68,7 @@
     {"name": "remote-package", "contexts": [], "electron": [["4.0.0", null]], "source": "Drydock's amendment 3: an app that requires @electron/remote, a package of its own and not part of Electron"},
     {"name": "renderer-node-integration", "contexts": [], "electron": [["4.0.0", null]], "source": "Drydock's interfaces design, seam 4"},
     {"name": "run-as-node", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/api/environment-variables.md@v4.0.0: ELECTRON_RUN_AS_NODE, which child_process.fork also sets"},
+    {"name": "service-worker-preload", "contexts": [], "electron": [["35.0.0", null]], "source": "docs/api/structures/preload-script-registration.md@v35.0.0: the type service-worker, which Session's registerPreloadScript takes"},
     {"name": "sync-require", "contexts": ["preload", "renderer"], "electron": [["4.0.0", null]], "source": "Drydock's interfaces design, seam 4"},
     {"name": "window-open", "contexts": [], "electron": [["4.0.0", null]], "source": "docs/api/window-open.md@v4.0.0"}
   ]

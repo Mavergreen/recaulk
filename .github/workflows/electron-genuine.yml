@@ -1,0 +1,72 @@
+name: electron-genuine
+
+# spec: electron/tests/stage2/run_fixtures.py -- genuine Electron's own answers to the conformance fixtures, which the
+#       Electron runtime's are then held against. Started by a person, by hand, when the fixtures or the pinned versions
+#       change; never by a push, a pull request, a release or a schedule (tests/electron-genuine-workflow.sh). Its
+#       artifact is read, and committed under electron/tests/stage2/expected/, by hand
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: electron-genuine
+  cancel-in-progress: false
+
+jobs:
+  # spec: electron/tests/stage2/test_flows.py -- a slip in a fixture shows here, and costs no macOS runner
+  flows:
+    if: github.event_name == 'workflow_dispatch' && github.event.sender.type == 'User'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sh tests/electron-fixtures.sh
+      - run: sh tests/electron-fixture-flows.sh
+
+  genuine:
+    needs: [flows]
+    if: github.event_name == 'workflow_dispatch' && github.event.sender.type == 'User'
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      RUN: electron/tests/stage2/run_fixtures.py
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch the pinned Electrons
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/answers"
+          for v in 28.3.3 44.12.2; do sh electron/tests/stage2/fetch-genuine.sh "$v" arm64 "$RUNNER_TEMP/genuine"; done
+      # spec: electron/tests/stage2/run_fixtures.py -- each run writes its record whatever it finds, so one that fails
+      #       keeps none of the others from running, and the budgets leave the job time to upload what there is
+      # platform: Chromium's cookie store asks for a Keychain item, which can show a dialog that nobody answers here;
+      #       --use-mock-keychain keeps it from asking
+      - name: Electron 28.3.3
+        run: >-
+          python3 -B "$RUN" --record --version 28.3.3 --extra=--use-mock-keychain --budget 780
+          --electron "$RUNNER_TEMP/genuine/28.3.3/Electron.app/Contents/MacOS/Electron"
+          --out "$RUNNER_TEMP/answers/28.3.3.json"
+      - name: Electron 44.12.2
+        if: ${{ !cancelled() }}
+        run: >-
+          python3 -B "$RUN" --record --version 44.12.2 --extra=--use-mock-keychain --budget 780
+          --electron "$RUNNER_TEMP/genuine/44.12.2/Electron.app/Contents/MacOS/Electron"
+          --out "$RUNNER_TEMP/answers/44.12.2.json"
+      - name: Electron 44.12.2, with no extra privileges for file pages
+        if: ${{ !cancelled() }}
+        run: >-
+          python3 -B "$RUN" --record --version 44.12.2 --extra=--use-mock-keychain --budget 120 --file-fuse-off
+          --electron "$RUNNER_TEMP/genuine/44.12.2/Electron.app/Contents/MacOS/Electron"
+          --out "$RUNNER_TEMP/answers/44.12.2-fuse-off.json"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: electron-genuine
+          path: ${{ runner.temp }}/answers
+          if-no-files-found: error

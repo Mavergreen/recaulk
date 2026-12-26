@@ -257,6 +257,14 @@ job build | grep -qxF '          (cd "$RUNNER_TEMP/electron-probes" && tar -czf 
 job build | grep -qxF '          sh tests/electron/probes-build.sh' && job build | grep -qxF '          sh tests/electron/probes-verify.sh' \
   && [ "$(job build | steps 'tests/electron/probes-' | grep -c .)" -eq 1 ] && ! job build | steps 'tests/electron/probes-' | grep -qx gated \
   || { echo "the build job must run tests/electron/probes-build.sh and probes-verify.sh on every run"; exit 1; }
+# spec: tests/electron/accept-c.sh -- likewise
+job build | grep -qxF '        run: sh tests/electron/accept-c.sh' && [ "$(job build | steps 'tests/electron/accept-c' | grep -c .)" -eq 1 ] \
+  && ! job build | steps 'tests/electron/accept-c' | grep -qx gated \
+  || { echo "the build job must run tests/electron/accept-c.sh on every run"; exit 1; }
+# spec: tests/electron/loader.sh -- likewise
+job build | grep -qxF '        run: sh tests/electron/loader.sh' && [ "$(job build | steps 'tests/electron/loader' | grep -c .)" -eq 1 ] \
+  && ! job build | steps 'tests/electron/loader' | grep -qx gated \
+  || { echo "the build job must run tests/electron/loader.sh on every run"; exit 1; }
 [ "$(printf '%s\n' "$om" | steps 'electron-probe|MavericksShipyard|shipyard/|apt-get' | grep -vxF '      - name: Install this run'"'"'s pkg on Mac OS X 10.9, run the runtime tests against it and launch the updater' | tr '\n' ' ')" = 'gated gated gated gated gated ' ] \
   || { echo "on-mavericks: the shipyard install and the probes' download, unpack, selection and fetch run only when asked"; exit 1; }
 printf '%s\n' "$om" | grep -qxF '          name: electron-probes' \
@@ -344,5 +352,34 @@ sed "/WebKit declarations are/,/run:/s/publish != 'yes'/publish == 'yes'/" "$w" 
 for m in source-gone source-publishing source-only-publishing; do
   ! cmp -s "$w" "$tmp/$m.yml" || { echo "mutant $m changed nothing, so it tests nothing"; exit 1; }
   ! checks_source "$tmp/$m.yml" || { echo "the WebKit declarations check accepts mutant $m"; exit 1; }
+done
+# spec: build/fetch-node24.sh -- checks_node24 FILE: FILE's build job builds the Electron runtime's Node parts by exactly
+#       this step, on every run that doesn't publish. Nothing a release ships uses node24, so its host being down must not
+#       stop one
+checks_node24() {
+  [ "$(awk '
+    function judge() { if (step ~ /node-facts|runasnode|NODE24_DIR/) printf "%s", step }
+    /^  [a-z-]*:$/ { judge(); step = ""; on = ($0 == "  build:"); next }
+    !on || /^ *#/ || /^ *$/ { next }
+    /^      - / { judge(); step = "" }
+    { step = step $0 "\n" }
+    END { judge() }' "$1")" = \
+  '      - name: The Electron runtime'"'"'s Node parts build against the pinned node24
+        if: needs.version-check.outputs.publish != '"'"'yes'"'"'
+        env:
+          NODE24_DIR: ${{ runner.temp }}/node24
+        run: |
+          set -eu
+          sh tests/electron/node-facts.sh' ] \
+    && [ "$(grep -cE 'node-facts|runasnode|fetch-node24' "$1")" -eq 1 ]
+}
+checks_node24 "$w" || { echo "the build job must build the Electron runtime's Node parts on every run that doesn't publish, and on no other"; exit 1; }
+# spec: build/fetch-node24.sh -- the check above must see the step gone, its condition gone, and pull requests skipped
+sed "/^      - name: The Electron runtime's Node parts/,/node-facts\.sh/d" "$w" > "$tmp/node24-no-step.yml"
+sed "/^      - name: The Electron runtime's Node parts/{n;d;}" "$w" > "$tmp/node24-always.yml"
+sed "/^      - name: The Electron runtime's Node parts/{n;s/if: /if: github.event_name != 'pull_request' \&\& /;}" "$w" > "$tmp/node24-no-pr.yml"
+for m in node24-no-step node24-always node24-no-pr; do
+  ! cmp -s "$w" "$tmp/$m.yml" || { echo "mutant $m changed nothing, so it tests nothing"; exit 1; }
+  ! checks_node24 "$tmp/$m.yml" || { echo "the node24 step's check accepts mutant $m"; exit 1; }
 done
 echo "workflow OK"

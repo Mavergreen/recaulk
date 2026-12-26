@@ -54,6 +54,15 @@ set +f
 grep -q -- '^- release-input:components/aquawebkit/\*: [^ ]' INGREDIENTS.md \
   || bad "INGREDIENTS.md does not declare components/aquawebkit/* a release-input deviation"
 
+# spec: INGREDIENTS.md "node24" -- only the Electron runtime, which nothing ships yet, is built against it
+set -f
+for d in $declared; do
+  case components/node24/version in ${d%%:*}) bad "the declared state names $d, which holds components/node24/version: a node24 bump would cut a Recaulk release that changes no shipped byte" ;; esac
+done
+set +f
+grep -q -- '^- release-input:components/node24/\*: [^ ]' INGREDIENTS.md \
+  || bad "INGREDIENTS.md does not declare components/node24/* a release-input deviation"
+
 grep -qx -- '- self-upstream-exclude:components/clang22/linux-sha256: [^ ].*' INGREDIENTS.md \
   || bad "INGREDIENTS.md does not exclude components/clang22/linux-sha256 from own code, so the pins bot's digest commit would date a new Recaulk version"
 

@@ -1,12 +1,12 @@
 # The interface artifact's grammars and content, `I = 1, C = 0`
 
-Provisional until Recaulk's first Electron release. Recaulk owns these grammars and Drydock reviews them (interfaces design, "Conformance fixtures"). Phases 5 and 6 may replace them only by bumping to `I = 2` before any release. `C = 0` claims no support: every inventory entry in it is `unverified`, and no class in it is enforced.
+Recaulk owns these grammars and Drydock reviews them (interfaces design, "Conformance fixtures"). Drydock agreed the ten files and the four schemas on 2026-12-26. Phases 5 and 6 may replace them only by bumping to `I = 2` before any release. `C = 0` claims no support: every inventory entry in it is `unverified`, and no class in it is enforced.
 
 It answers Drydock's reviews of a619db2 (findings F1 to F20), fb33efa (N1 to N16) and ed409dd (R1 to R6), cited here by number, and its amendment 3. The later reviews' numbers are explained where they are used.
 
-The grammars use ABNF (RFC 5234) with RFC 7405's `%s"…"` for case-sensitive literals. Every id is case-sensitive ASCII and at most 128 bytes. A reader that meets an id the grammar does not produce, or that the pinned content does not define, refuses the whole document (interfaces design, "Unknowns fail closed"). So does one that meets an unknown field, an unknown constraint kind, or an array that should be a sorted set and is not.
+The grammars use ABNF (RFC 5234) with RFC 7405's `%s"…"` for case-sensitive literals. Every id is case-sensitive ASCII and at most 128 bytes. A reader that meets an id the grammar does not produce, or that the pinned content does not define, refuses the whole document (interfaces design, "Unknowns fail closed"). So does one that meets an unknown field, an unknown constraint kind, or an array that isn't in its order ("Arrays", below).
 
-A claim about Electron here was read from Electron's source or from its `electron-api.json` at the tag named, unless it is marked UNVERIFIED.
+A claim about Electron here was read from Electron's source or from its `electron-api.json` at the tag named, unless it is marked UNVERIFIED. "The table's versions" are the defaults table's at `C = 0`: 9.4.4, 19.1.9, 28.3.3 and 44.12.2.
 
 ## The content's files
 
@@ -20,32 +20,108 @@ A claim about Electron here was read from Electron's source or from its `electro
 | `preferences.json` | every `webPreferences` name, with its class: `constrained`, `isolation` or `inert` |
 | `constraints.json` | the constraint kinds, the kinds of creation, the app-wide and handler records with their types, and the words for where a value came from |
 | `classes.json` | the configuration classes, and the kinds of creation that are always refused |
-| `runtime.json` | what the runtime requires and reports: the C++ runtime |
+| `runtime.json` | the C++ runtime of the Node with the lowest major in `requirements.json` |
+| `requirements.json` | what the runtime asks of the target (WebKit's floor, and each Node it takes) and what it presents to an app |
+| `vocabulary.json` | the functions of the runtime's that an adapted file may call. At `C = 0` there is none |
 | `defaults-table.json` | a stand-in for Drydock's defaults table, in the format `defaults-table.md` defines |
 
 **Encoding.** Each file is RFC 8785 canonical JSON in UTF-8 with no trailing newline, like the receipt. There are no floats, host paths or timestamps, and every integer is one a double holds exactly.
 
-**Arrays (F8).** RFC 8785 sorts an object's keys but not an array. Every array here that is a set is sorted by its elements' code points (records by their `id`, `name`, `from`, `kind` or `selector`), with no duplicates. Four kinds of array are not sets and keep a meaningful order: version ranges and releases, in version order; an alias's `via`, and the hooks of a defaults-table row, in the order Electron runs them.
+**Arrays (F8).** RFC 8785 sorts an object's keys but not an array. So each array has an order here, and a reader refuses one that isn't in it:
 
-A set whose elements may be something other than strings (a condition's `in`, and `one-of`'s `values`) is sorted by each element's canonical JSON text, by code point, strings included. So `"a"` comes before `false`, `null` and `true` (N12, N14).
+- **code point:** strings, compared by code point.
+- **by a field:** records, by that field's text, compared in the same way.
+- **JSON text:** by each element's canonical JSON text, compared by code point, strings included (N12, N14). So `"a"` comes before `false`, `null` and `true`. This is for elements that may be something other than strings, and for records that no one field tells apart.
+- **version:** oldest first, by SemVer 2.0.0 precedence. Version ranges come in the order of their versions and don't touch (`electron`, in "The inventory"). In a range, the two ends are a pair and not a set.
+- **kept:** the order means what the table says, so no reader sorts it, and only a rule of its file can say which order is right. One does: a row's hooks, `handlers`, are Electron's, in the order it runs them (`defaults-table.md`), and any other order is refused.
+
+In all but the last, no two elements have the same key, which is what they are sorted by: the string, the field, the JSON text or the version. So two records with one `name` are refused, whatever else they hold. These are all the arrays of the ten files:
+
+<!-- arrays -->
+| File | Array | Order |
+|---|---|---|
+| `aliases.json` | `aliases` | by `from` |
+| `aliases.json` | `aliases[].via` | kept: what to do, first to last |
+| `classes.json` | `always_refused` | code point |
+| `classes.json` | `classes` | by `id` |
+| `classes.json` | `classes[].creations` | code point |
+| `classes.json` | `classes[].fixtures.negative` | code point |
+| `classes.json` | `classes[].fixtures.positive` | code point |
+| `classes.json` | `classes[].worlds` | code point |
+| `classes.json` | a `one-of`'s `values` | JSON text |
+| `classes.json` | a `partition`'s `allowed` | code point |
+| `classes.json` | a `subset`'s `values` | code point |
+| `constraints.json` | `creations` | code point |
+| `constraints.json` | `kinds` | by `kind` |
+| `constraints.json` | `kinds[].fields` | code point |
+| `constraints.json` | `provenance` | code point |
+| `defaults-table.json` | `versions` | version, of each row's first range |
+| `defaults-table.json` | `versions[].electron` | version |
+| `defaults-table.json` | `versions[].preferences` | by `name` |
+| `defaults-table.json` | `versions[].preferences[].types` | code point |
+| `defaults-table.json` | `versions[].preferences[].when` | kept: tried first to last, and no two have the same `if` |
+| `defaults-table.json` | `versions[].preferences[].when[].if` | by `name` |
+| `defaults-table.json` | `versions[].preferences[].when[].if[].in` | JSON text |
+| `defaults-table.json` | `versions[].after_defaults` | kept: applied first to last |
+| `defaults-table.json` | `versions[].after_defaults[].if` | by `name` |
+| `defaults-table.json` | `versions[].after_defaults[].if[].in` | JSON text |
+| `defaults-table.json` | `versions[].app` | kept: applied first to last. Format 1 has one |
+| `defaults-table.json` | `versions[].ignored` | by `name` |
+| `defaults-table.json` | `versions[].window_open.features` | code point |
+| `defaults-table.json` | `versions[].window_open.handlers` | kept: as Electron runs the hooks |
+| `defaults-table.json` | `versions[].window_open.inherit` | by `name` |
+| `defaults-table.json` | `versions[].window_open.sources` | kept: for people, in any order |
+| `defaults-table.json` | `versions[].link_open.features` | code point |
+| `defaults-table.json` | `versions[].link_open.handlers` | kept: as Electron runs the hooks |
+| `defaults-table.json` | `versions[].link_open.inherit` | by `name` |
+| `defaults-table.json` | `versions[].link_open.sources` | kept: for people, in any order |
+| `defaults-table.json` | `versions[].webview.attributes` | by `name` |
+| `defaults-table.json` | `versions[].webview.handlers` | kept: as Electron runs the hooks |
+| `defaults-table.json` | `versions[].webview.inherit` | by `name` |
+| `defaults-table.json` | `versions[].webview.sources` | kept: for people, in any order |
+| `inventory.json` | `entries` | by `id` |
+| `inventory.json` | `entries[].electron` | version |
+| `inventory.json` | `entries[].tests` | code point |
+| `inventory.json` | `owners` | by `name` |
+| `inventory.json` | `owners[].contexts` | code point |
+| `inventory.json` | `releases` | version |
+| `preferences.json` | `preferences` | by `name` |
+| `preferences.json` | `preferences[].electron` | version |
+| `requirements.json` | `capabilities` | by `name` |
+| `requirements.json` | `node` | JSON text |
+| `requirements.json` | `presentations` | JSON text |
+| `requirements.json` | `presentations[].electron` | version |
+| `vocabulary.json` | `entries` | by `name` |
+| `vocabulary.json` | `entries[].implements` | code point |
+| `vocabulary.json` | `entries[].parameters` | kept: as in the call |
+| `vocabulary.json` | `entries[].parameters[].types` | code point |
+| `vocabulary.json` | `entries[].returns` | code point |
+| `vocabulary.json` | `entries[].tests` | code point |
+<!-- /arrays -->
+
+`content.json` and `runtime.json` have none. For the receipt and an observation, the schemas give each array's `order` in the same words: `code-point`, `by:NAME`, `json-text` and `kept`. A type `ranges` is in version order.
 
 **The numbers.** `interface` is 1 and `content` is a whole number, and both are the same in every file that has them. `defaults-table.json` has neither: it has its own `format`, and `content.json` pins it by digest. A change to its format or meaning needs a new `format` and a new `I`. A reader refuses any other number, and any file it does not know or does not find.
 
 ## What `I = 1` freezes
 
-**Only the format and meaning of the eight files above, as this document and `defaults-table.md` give them.** These parts of the interfaces design are not defined yet:
+**The format and meaning of the ten files above, of the receipt and of an observation,** as this document, `defaults-table.md` and the schemas give them. That includes the WebKit floor, the Node facts, the environment presentations and the adaptation vocabulary. A file or a field that these don't have is refused.
 
-- the WebKit floor, and the order of WebKit versions;
-- the environment presentations;
-- the Node facts;
-- the adaptation vocabulary;
-- the schemas of the receipt and of an observation.
-
-They join `I = 1` before anything with `I = 1` is published. Until then a file or field for one of them is refused.
-
-**These are closed, and a new one needs a new `I`:** the files and their fields, contexts, constraint kinds, the kinds of creation, the kinds of partition, the statuses, provenance words, the app-wide and handler records, the types a preference takes, the words of a defaults-table row, the values every A class has, the names a creation's record must have (`MUST_RECORD`), and which fuses a version's receipt must have (`FUSES`).
+**These are closed, and a new one needs a new `I`:** the files and their fields, the schemas' fields, words and rules (but for a rule that says itself how it may change, as `worlds` does), contexts, constraint kinds, the kinds of creation, the kinds of partition, the statuses, provenance words, the app-wide and handler records, the types a preference takes, the words of a defaults-table row, the values every A class has, the names a creation's record must have (`MUST_RECORD`), and which fuses a version's receipt must have (`FUSES`).
 
 **These lists of the reference code are facts about Electron, and may grow within `I = 1`** with a `C` that needs it, so a reader must not take them as frozen: `ALWAYS_INHERITED`, `APP_RECORDS`, `CHANGES`, `GUEST_ATTRIBUTES`, `LAST_BEFORE_20`, `LATER_FUSES`, `REFUSABLE` (the entries, not the kinds), `STRICT_TRUE` and `VALUED_SWITCHES`. An addition must leave every committed `C` valid, with the same answers.
+
+## The schemas
+
+`schemas/` holds one for the receipt, the observation, `requirements.json` and `vocabulary.json`: every field, its type and limits, and every rule, with who holds to it and what happens when it is broken. `schemalib.py` says what their language means, and `receiptlib.py` is the reference reader. Beside them, and part of the interface artifact too:
+
+- `schemas/hfs-names.json`, by which two names are one on a Mac's disk (`hfsnames.py`);
+- `webkit-order.json`, the versions of WebKit that are known, oldest first, and examples of ones that have no order. The version is `CFBundleVersion` of `WebKit.framework`:
+  - One has an order only if it is of `order`'s `form`: 9 and three more digits, then one or more numbers, each after a full stop and with no leading zero. Any other is unknown, whether or not `unknown` lists it, and a check that needs its order refuses.
+  - Two are compared number by number from the left, each as a whole number of any length, and the first that differs decides. A longer version that starts with all of a shorter one is newer, so `9625.2.8.11.9` is older than `9625.2.8.11.9.1`. `webkit_key` is the reference;
+- `node-exports/FLOOR.txt`, one for each Node in `requirements.json`: what that release's libnode exports, one name a line, in byte order. The rule `imports` uses it. `make-node-exports.sh` makes it from the released package.
+
+None of these is a file of the content, so `content.json` doesn't name them. **A new `C` that raises a Node's floor, or adds a Node, comes with its list.**
 
 ## Common rules
 
@@ -88,6 +164,12 @@ The module or class before the separator is the id's **owner**.
 - **`cap:`** is a property of the runtime that is not one API, or a documented surface that no module or class owns: `cap:partition-memory`, `cap:partition-persist`, `cap:renderer-node-integration`, `cap:window-open`, `cap:drag-regions`, `cap:sync-require@preload`, `cap:sync-require@renderer`.
   - `cap:remote-package` is the finding for an app that requires `@electron/remote`, and `cap:node-keychain` for a Node addon that uses the Keychain.
   - `cap:opaque-electron-use` is a use of Electron that names nothing ("Findings").
+  - `cap:service-worker-preload` is a session preload of `type: 'service-worker'`, which the runtime doesn't have at `C = 0`: the call fails, and its finding is `unsupported`, with a note.
+  - **Four ids inform:** they say something of the app, and nothing that a runtime can lack. **So their status never gets worse in a later `C`**, and neither do their versions change. Each finding is `unresolved`, with a note.
+    - `cap:node-major`: the app's own Node has another major version than the one it is converted for (amendment 9). Only a `no-strict` app has it, because `strict` refuses.
+    - `cap:node-minor`: the app's own Node is of the same major and of a later minor version than the lowest release that the runtime takes, so the app may use something that isn't there.
+    - `cap:cxx-runtime-relinked`: a Node addon that conversion relinked from 10.9's own C++ library to the runtime's (amendment 4).
+    - `cap:node-addon-lookup`: a Node addon that imports `dlopen` or `dlsym`, so its import table may not show all that it uses.
   - `cap:default-permission-grant` is an app that has a page and no permission handler. Electron then approves every request, and the runtime denies it (N16).
 
 ### One surface, one spelling (F1)
@@ -153,13 +235,13 @@ A context is where the code that uses the surface runs:
 - `node`: a process that runs Electron's binary as plain Node: `ELECTRON_RUN_AS_NODE` is set, as `child_process.fork` sets it (`lib/node/init.ts` at v28.3.3). It has Node, asar paths, and a few of Electron's `process` members.
 - `worker`: a thread that a script started and that has Node: a web worker or a worklet under `nodeIntegrationInWorker`, or a Node `worker_threads` worker in any process. A web worker with no Node has no Electron, so nothing in it is a use.
 
-`node` and `worker` are defined in `C = 0` because the list of contexts is closed, and adding one later needs `I = 2`. Only `process` has entries in them yet. Electron's documentation says that none of its built-in modules can be used in a worker (`docs/tutorial/multithreading.md` at v44.12.2), though its worker bundle is built to resolve `electron` to the renderer's modules (`build/webpack/webpack.config.worker.js` at v28.3.3). A use of one there is reported against its owner ("Findings", rule 2). Every class refuses `nodeIntegrationInWorker`. UNVERIFIED: which members a `worker_threads` worker sees, and all of this at run time.
+`node` and `worker` are defined in `C = 0` because the list of contexts is closed, and adding one later needs `I = 2`. At `C = 0` only `process` has entries in them. Electron's documentation says that none of its built-in modules can be used in a worker (`docs/tutorial/multithreading.md` at v44.12.2), though its worker bundle is built to resolve `electron` to the renderer's modules (`build/webpack/webpack.config.worker.js` at v28.3.3). A use of one there is reported against its owner ("Findings", rule 2). At `C = 0` every class refuses `nodeIntegrationInWorker`. UNVERIFIED: which members a `worker_threads` worker sees, and all of this at run time.
 
 **When an id carries one.** Each owner in `inventory.json` lists its `contexts` and a `bare_context`.
 
 - An id with no `@context` is the surface in its owner's `bare_context`. An id for any other context carries it. The one with `@` and the bare context is not defined, so each surface in each context has one spelling.
 - `C = 0` gives an owner a `bare_context` exactly when Electron has it in one context only. Every other owner has null, and all its ids carry a context.
-- Every split is decided here, in `C = 0`. An owner's `bare_context` never changes within an `I`. If a later Electron brings `screen`'s methods to the utility process, their new ids carry `@utility`, and the bare ones still mean `main`.
+- Every split is decided here, in `C = 0`. An owner's `bare_context` never changes within an `I`. If a later Electron brings `powerMonitor`'s methods to the utility process, their new ids carry `@utility`, and the bare ones still mean `main`.
 - For a `cap:` id, no `@context` means the whole app. A `cap:` that has none in `C = 0` never gets one.
 
 **Which contexts Drydock emits.** A use counts once in each context whose entry graph reaches the file, so a bundled module can give several ids. A use in a file that no known entry reaches is `unresolved`, and names candidates in every context ("Findings", rule 3).
@@ -172,9 +254,9 @@ Within an `I`, each `C`'s ids include every earlier `C`'s. An id is never rename
 
 An entry's fields are the ones interfaces seam 4 names: `id`, `status`, `electron`, `failure`, `tests`, and `notes` for a `partial` entry and no other. Every entry of `C = 0` is `unverified`, with `failure` `error` and no tests.
 
-**It is the whole surface (F3):** 2431 entries. `generate-inventory.py` takes the union of every module, class, member and event in `electron-api.json`, which Electron publishes with each release, over the releases `electron-api.pins` names. An API that a later release dropped keeps its entry. `api:remote@renderer`, for one, has the range 4.0.0 up to 14.0.0.
+**It is the whole surface (F3):** 2436 entries at `C = 0`. `generate-inventory.py` takes the union of every module, class, member and event in `electron-api.json`, which Electron publishes with each release, over the releases `electron-api.pins` names. An API that a later release dropped keeps its entry. `api:remote@renderer`, for one, has the range 4.0.0 up to 14.0.0.
 
-- **The releases:** 307 of them, from 4.0.0 to 45.8.2. They are the first stable release of each minor version, the last release of each major version, and 44.12.2. `inventory.json`'s `releases` lists them, and `electron-api.pins` has the SHA-256 of each file.
+- **The releases:** at `C = 0`, 307 of them, from 4.0.0 to 45.8.2. They are the first stable release of each minor version, the last release of each major version, and 44.12.2. `inventory.json`'s `releases` lists them, and `electron-api.pins` has the SHA-256 of each file.
   - 44.12.2 is Paseo's: `packages/desktop/package.json` at getpaseo/paseo v0.22.4, the version the installed Mavericks Paseo was converted from, has `"electron": "44.12.2"`.
   - 4.0.0 is the first release that does not run on 10.9. `atom/browser/resources/mac/Info.plist` has `LSMinimumSystemVersion` 10.9.0 at v3.1.13 and 10.10.0 at v4.0.0. An app on an earlier one may need no conversion.
   - Checked 2026-12-25: `gh api repos/electron/electron/releases/latest` listed `electron-api.json`, 2097205 bytes, `sha256:d479aa43…`, for v45.8.2; and all 307 downloaded.
@@ -251,7 +333,7 @@ The maintainer accepted A3, and session preloads in A1 and A3, on 2026-12-25.
 - **Session preloads.** The runtime runs each frame preload that the app registers for a session in the same isolated world as the creation's own, before it, in the order they were registered, and with the same surface. They run in the main frame only. For Electron 16 to 19 the defaults table takes the sandbox off a page with one, as Electron does, so such a page matches only if the app sets `sandbox` or calls `app.enableSandbox()`.
 - **A3 is a window that may hold a `<webview>`.** It does not cover `window-open`. A page can ask for `webviewTag=yes` when its opener has it, and with a session preload such a popup would otherwise match A3. It matches no class, and is refused.
 - **A3 says nothing about the guest**, which is a creation of its own. No `C = 0` class lists `webview` and no kind is always refused, so a site that creates one blocks conversion.
-- **Neither is enforced yet.** They have no fixtures, so nothing converts against them. Those that come must cover session preloads, and for A3 also a window with `webviewTag` true whose popup asks for it and is refused.
+- **At `C = 0` neither is enforced.** They have no fixtures there, so nothing converts against them. Those that come must cover session preloads, and for A3 also a window with `webviewTag` true whose popup asks for it and is refused.
 
 **Every A class has A1's values for the first six (N6):** `contextIsolation`, `sandbox` and `webSecurity` true, and `nodeIntegration`, `nodeIntegrationInWorker` and `allowRunningInsecureContent` false. It also takes no `@electron/remote`, and its preload, if it has one, is in a world of its own with the sandboxed surface. A class that covers only `utility-process` has no page, so its `worlds` are not held to this. It fixes `webviewTag` and `nodeIntegrationInSubFrames` to one value each, and its preload's `frames` are `all` exactly where the second is true. The validator refuses any other, so no later `C` can loosen family A by mistake.
 
@@ -276,7 +358,7 @@ Configurations a class does not name are refused, including `contextIsolation` f
 
 `all`, `node` and `page+preload` are used by no `C = 0` class. They are there so that family B needs no `I` bump to say what it is.
 
-**Kinds of creation (N3).** `browser-view`, `browser-window`, `utility-process`, `web-contents-view`, `webview` (a `<webview>`'s guest) and `window-open` (a window a page opened, by script or by a link). A creation's record has its kind, and matches only a class that lists it. A1 and A2 list the four that are neither a guest nor a process, and no page of theirs can have a guest, because `webviewTag` is false. A3 lists the same without `window-open`.
+**Kinds of creation (N3).** `browser-view`, `browser-window`, `utility-process`, `web-contents-view`, `webview` (a `<webview>`'s guest) and `window-open` (a window a page opened, by script or by a link). A creation's record has its kind, and matches only a class that lists it. At `C = 0`, A1 and A2 list the four that are neither a guest nor a process, and no page of theirs can have a guest, because `webviewTag` is false. A3 lists the same without `window-open`.
 
 **No configuration can fall in two classes (N11).** The validator requires it: two classes must share no kind of creation, or differ in whether there is a preload, or have a constraint each that no value can meet both of.
 
@@ -317,26 +399,26 @@ A boolean record takes `any`, `equals` or `none`, and a record of strings takes 
 
 `C = 0` allows `default` and `memory`, which stage 0 measured. It does not allow `persist`: an app would need a second identified store, and run 51723460031 measured only one identifier for each bundle (F9; `../sdk/evidence/run-51723460031.probe-lines`, line 8).
 
-**Handlers.** `navigation` is a listener for `will-navigate`, `will-frame-navigate` or `will-redirect`. `permission` is any of `Session`'s permission handlers: `setPermissionRequestHandler`, `setPermissionCheckHandler`, `setDevicePermissionHandler`, `setDisplayMediaRequestHandler`, `setBluetoothPairingHandler` and `setUSBProtectedClassesHandler`. `window_open` is `setWindowOpenHandler` or a `new-window` listener. They are `any`, because a permission, navigation or window-open handler can only narrow what a page may do. With no permission handler, the runtime denies. That is the runtime design's rule, and differs from Electron, which approves every request then (`docs/tutorial/security.md` at v44.12.2). What a window-open handler creates is a creation of its own and is matched like any other.
+**Handlers.** `navigation` is a listener for `will-navigate`, `will-frame-navigate` or `will-redirect`. `permission` is any of `Session`'s permission handlers: `setPermissionRequestHandler`, `setPermissionCheckHandler`, `setDevicePermissionHandler`, `setDisplayMediaRequestHandler`, `setBluetoothPairingHandler` and `setUSBProtectedClassesHandler`. `window_open` is `setWindowOpenHandler` or a `new-window` listener. At `C = 0` they are `any`, because a permission, navigation or window-open handler can only narrow what a page may do. With no permission handler, the runtime denies. That is the runtime design's rule, and differs from Electron, which approves every request then (`docs/tutorial/security.md` at v44.12.2). What a window-open handler creates is a creation of its own and is matched like any other.
 
 ### Every preference is classed (F4, amendment 3)
 
-`preferences.json` lists all 53 `webPreferences` names in those releases, with their ranges, and gives each one of three classes:
+`preferences.json` lists all `webPreferences` names in those releases, 53 at `C = 0`, with their ranges, and gives each one of three classes:
 
 - **`constrained`:** a class says what it must be.
 - **`isolation`:** no class names it, and either its value could weaken isolation, or ignoring its value could (N9). Its effective value must be the one the configuration would have had without setting it.
 - **`inert`:** any value. It says only that neither the value, nor ignoring it, gives a page anything more to run, read or reach. Whether the runtime honours it is the inventory's business, in the `notes` of the API that takes it.
 
-`javascript`, `images`, `webgl`, `webaudio` and `enableWebSQL` are `isolation` for that second reason: an app that turns one off showed its page with less. `devTools: false` is `inert`, because it limits the user and not the page. A later `C` may move a name between the classes.
+At `C = 0`, `javascript`, `images`, `webgl`, `webaudio` and `enableWebSQL` are `isolation` for that second reason: an app that turns one off showed its page with less. `devTools: false` is `inert` there, because it limits the user and not the page. A later `C` may move a name between the classes.
 
 Drydock resolves and records every `constrained` and `isolation` name, and every name whose default differs between versions. A name that the defaults table lists as `ignored` for the app's version has no effect, whatever its value (N6). Any other name the table lacks is `unresolved`, and refused at runtime. That includes names Electron reads and does not document: `web_contents_preferences.cc` at v28.3.3 reads `commandLineSwitches`.
 
 ### `remote` (F7, amendment 3)
 
-`remote` is a derived value, `available` or `unavailable`, and all three classes require `unavailable`. The defaults table says, for each version, which preference turns the built-in module on. Where one does, `remote` is `available` unless its effective value is exactly false, and unresolved when that value is (N7). Where the version has no such module, it is `unavailable`. Every class of `I = 1` must have `equals` `unavailable` here, and the validator refuses any other (N16). A family-B class that allows `remote` would need amendment 3 changed first.
+`remote` is a derived value, `available` or `unavailable`, and every class requires `unavailable`. The defaults table says, for each version, which preference turns the built-in module on. Where one does, `remote` is `available` unless its effective value is exactly false, and unresolved when that value is (N7). Where the version has no such module, it is `unavailable`. Every class of `I = 1` must have `equals` `unavailable` here, and the validator refuses any other (N16). A family-B class that allows `remote` would need amendment 3 changed first.
 
-- `enableRemoteModule` is in Electron's documentation from 4.0.0, the first version the inventory covers, to 13.6.9, and its default was true until 10.0.0. So no version here has `remote` with no preference for it.
-- From 14.0.0, `remote` comes from the package `@electron/remote`. An app that requires it has the app-wide record `remote_package`, which every class refuses.
+- `enableRemoteModule` is in Electron's documentation from 4.0.0, the first version that the inventory covers at `C = 0`, to 13.6.9, and its default was true until 10.0.0. So no version there has `remote` with no preference for it.
+- From 14.0.0, `remote` comes from the package `@electron/remote`. An app that requires it has the app-wide record `remote_package`, which every class refuses at `C = 0`.
 - `enableRemoteModule` true, or unresolved, or `remote_package`, refuses in every mode, with no waiver and no recipe override. On a version that ignores `enableRemoteModule`, it does nothing. That exception is Drydock's amendment 4 (revision 3, approved 2026-12-25). Nothing converts with `remote` removed.
 
 ### App-wide records
@@ -349,7 +431,7 @@ A configuration has every one of these, and all three handler records. One that 
 | `fuses` | strings | every fuse of the original, with its state ("Fuses") | `any`: the runtime honours them as recorded |
 | `remote_package` | boolean | the app requires `@electron/remote` | `none` |
 | `scheme_privileges` | strings | for each scheme given to `registerSchemesAsPrivileged`, or to one of the calls that 4.x had instead, its whole list of privileges | `subset` of nothing: the runtime enforces none yet |
-| `session_preloads` | boolean | a preload for frames is given to any session, by `session.setPreloads` or `registerPreloadScript`. One registered with `type: 'service-worker'` is not in this record, and its call fails (below); one whose `type` cannot be read is unresolved | `any` in A1 and A3, `none` in A2 |
+| `session_preloads` | boolean | a preload for frames is given to any session, by `session.setPreloads` or `registerPreloadScript`. One registered with `type: 'service-worker'` is not in this record, and has a rule of its own (below); one whose `type` cannot be read is unresolved | `any` in A1 and A3, `none` in A2 |
 | `switches` | strings | each switch given to `app.commandLine.appendSwitch`, or to `appendArgument` as a switch, as `name=value`. With no value or an empty one it is `name=`, and with a value that cannot be read it is `name` | `subset` of nothing: a switch is refused until it is listed |
 | `web_contents_created` | boolean | the app has a `web-contents-created` hook | `any`: the hook runs first, and the result is matched |
 | `will_attach_webview` | boolean | the app has a `will-attach-webview` hook | `any`, likewise |
@@ -371,7 +453,7 @@ So a class accepts `codeCache+secure+standard+supportFetchAPI` as one thing, and
 
 **`session_preloads` does not identify the script.** It says only that there is one, so another script, or a second one, is not refused. Each gets the surface and the world that the class gives a preload. Drydock reports the paths it can read as findings, and the runtime writes an observation when a script outside the payload is registered.
 
-**A session preload with `type: 'service-worker'` is not available in `C = 0`.** The call fails with `error`, and an observation, whatever this record says. A later `C` can give it a `cap:` id.
+**A session preload with `type: 'service-worker'` is not available in `C = 0`.** The call fails with `error`, and an observation, whatever this record says. Its finding is `cap:service-worker-preload`.
 
 ### Fuses
 
@@ -394,7 +476,7 @@ The converted app no longer has Electron's framework, so the runtime knows only 
 | `grant_file_protocol_extra_privileges` | 29.0.0 |
 | `wasm_trap_handlers` | 41.0.0 |
 
-- They were read from `build/fuses/fuses.json5` at all 307 releases of `electron-api.pins` (`fuses.json` in 12.x). Before 12.0.0 there is no such file, so the record is empty, and the app has its version's fixed behaviour.
+- They were read from `build/fuses/fuses.json5` at the 307 releases that `electron-api.pins` has at `C = 0` (`fuses.json` in 12.x). Before 12.0.0 there is no such file, so the record is empty, and the app has its version's fixed behaviour.
 - The names are that file's, and not the ones `@electron/fuses` uses, such as `RunAsNode`.
 - A record that lacks one of its version's fuses is refused, and so is one that names a fuse its version does not have, or a state that cannot be read.
 - **A later `C` may learn of a fuse that this table lacks.** It then names the fuse's stricter state. An older receipt that lacks it is not refused: the runtime takes that state, and writes an observation.
@@ -489,7 +571,7 @@ At every creation the runtime works out the effective values, and accepts it onl
 1. **The class comes first, on the real values**, whatever was recorded. An unknown preference refuses there. The app-wide records are the receipt's, with what the app has done added to two of them:
    - `switches` are the receipt's and those applied so far, each with its real name and value. So one that Drydock could not read counts as what it turned out to be.
    - `enable_sandbox` is true if the receipt says so or the app has called it. Otherwise a page that Electron would sandbox could run without.
-   - **The runtime refuses, at the call, a scheme's privileges, a session preload or a use of `@electron/remote` that the receipt doesn't record.** Otherwise a receipt that leaves one out would have the app judged as if it did not do it, and be accepted for more. A scheme's list is compared whole. A session preload recorded as unresolved may come. One with `type: 'service-worker'` is always refused ("App-wide records"). `check_app_use` is the reference. Switches have their own check at the call ("Switches whose names cannot be read").
+   - **The runtime refuses, at the call, a scheme's privileges, a session preload or a use of `@electron/remote` that the receipt doesn't record.** Otherwise a receipt that leaves one out would have the app judged as if it did not do it, and be accepted for more. A scheme's list is compared whole. A session preload recorded as unresolved may come. At `C = 0`, one with `type: 'service-worker'` is refused whatever the receipt says ("App-wide records"). `check_app_use` is the reference. Switches have their own check at the call ("Switches whose names cannot be read").
 2. **The creation then matches one record as a whole**, of the same kind, and never part of one and part of another. Each recorded value has its provenance ("Where a value came from"). Where a record holds several values for a preference, any of them will do. A branch that leaves a preference unset, as in `flag ? {plugins: false} : {}`, is a record of its own, so that the default there keeps its provenance.
 3. It compares every `constrained` and `isolation` preference that the app's version has. `inert` ones are not compared, and one that is `inert` by now is passed over in an older record.
 4. **A recorded unresolved value matches any value, if the class accepts it unresolved.** That is so for a preference or a partition with the constraint `any`, and for `preload` where the class has one and `session_preloads` is true. In any other class such a record matches nothing. "`session_preloads` is true" is about the receipt's app-wide record, and not the state at that moment, so a window opened before the app registers its session preload is treated like any other.
@@ -500,7 +582,7 @@ At every creation the runtime works out the effective values, and accepts it onl
    - The name belongs to the session object, however the app got hold of it. `contents.session` has the name of the store it came from.
    - A session that came neither from `fromPartition` nor from the default one has no name, and refuses, even beside a record that is unresolved.
    - A popup is compared by the store it really gets, which is its opener's where the row's `session` is `opener`, and not by what its handler asked for.
-6. **`preload` is compared as a path relative to the payload**, after symbolic links and `..` are resolved. It starts with the payload's root, `app`, `app.asar` or `app.asar.unpacked`, as in `app.asar/dist/preload.js`, and is relative to the directory that holds them. The path is resolved, and spelled as in the converted payload, as the disk gives the names. If two roots are one directory, the first by code point is the one written. The runtime loads the file it compared. A preload outside the payload refuses, even where the record is unresolved or has none. `payload_path` is the reference.
+6. **`preload` is compared as a path relative to the payload**, after symbolic links and `..` are resolved. It starts with the payload's root, `app`, `app.asar` or `app.asar.unpacked`, as in `app.asar/dist/preload.js`, and is relative to the directory that holds them. The root that is written is the first of these, by code point, whose directory holds the file, however deep. So where `app` is a link to `app.asar/lib`, the file `app.asar/lib/k.js` is `app/k.js`. The path is resolved, and spelled as in the converted payload, as the disk gives the names, but **at a creation, names are compared as the same in NFC:** two are one name if their NFC is the same. A receipt's are NFC, and HFS+ gives them back decomposed: `é`, `ṩ` and a Hangul syllable, measured on 10.9.5 on 2026-12-26, which in NFC were what had been written. For other names that is UNVERIFIED. This is about a name from the disk. When a receipt is read, its preload is compared with the paths in `files.outputs` as they are spelled, with nothing converted (`receipt-schema.json`, rule `paths`). The runtime loads the file it compared. A preload outside the payload refuses, even where the record is unresolved or has none. `payload_path` is the reference.
    - This is the `preload` preference only. A session preload may be anywhere: `electron-log` 5.4.3 writes its own into `userData` when it does not find its file, as when it is bundled (`src/main/initialize.js`). Drydock cannot read one outside the payload, so it reports a finding at conversion, which does not block.
 7. **A record that lacks one of these names is refused**, if the app's version has it and the current `C` compares it: `partition`, `preload`, `webviewTag`, `sandbox`, `contextIsolation`, `webSecurity`, `allowRunningInsecureContent`, `nodeIntegration`, `nodeIntegrationInSubFrames`, `nodeIntegrationInWorker`. The list is frozen for `I = 1`. The class alone decides any other name that the record lacks, with an observation. That is an older receipt, from before a `C` moved the name out of `inert`. A record with a name that `preferences.json` lacks is refused, and so is one with `session`, which is recorded as the partition.
 
@@ -570,7 +652,7 @@ The identifier is a Mavergreen product's name, because the product is the librar
   - The limit: a C++ library linked in statically does not show in load commands. Refusing that is Drydock's part, at conversion.
 - A release is `X.Y.Z-mavericks.N`, exactly four numbers, compared number by number.
 
-`runtime.json` holds the runtime's own requirement, `22.1.8-mavericks.50`. It is the lowest release node24's libnode package takes (its session's findings, 2026-12-25), and moves with the node24 the runtime binds.
+`runtime.json` holds the same `cxx_runtime` as the item of `requirements.json`'s `node` with the lowest major, and moves only with it. At `C = 0` that is node24's, `22.1.8-mavericks.50`, the lowest release its libnode package takes (its session's findings, 2026-12-25). **With two Nodes, `runtime.json` is about the one with the lowest major alone.** For an app, the `cxx_runtime` that counts is that of the item it is converted for, and then of the Node it runs on (`requirements-schema.json`, the rules `nodes`, `installed` and `chosen`).
 
 ## Storage
 
