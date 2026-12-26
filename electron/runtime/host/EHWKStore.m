@@ -264,7 +264,7 @@ static NSString *forSubdomains(NSString *domain) {
 
 // Nothing, if the observer has changed since the command was given: what it did may be in what the new one starts from
 - (void)tellOfSetting:(NSHTTPCookie *)cookie since:(NSUInteger)round then:(void (^)(void))act {   // nil: of whatever has changed
-    if (!_observer || round != _round) { act(); return; }
+    if (!_observer) { act(); return; }
     [self readCookies:^(NSArray *cookies) {
         if (round == _round) [self compareWith:cookies set:cookie];
         act();

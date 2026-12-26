@@ -606,6 +606,21 @@ void wk_cookies(void) {
     CHECK(waitFor(^BOOL { return [told count] >= 2; }), @"%@", told);
     letPass(0.3);
     CHECK([[told sortedArrayUsingSelector:@selector(compare:)] isEqual:(@[@"+mine=1 explicit", @"+page=1 explicit"])], @"%@", told);
+    // ... many times, while the page goes on: WebKit's news of either mustn't be told before the command's own, and again by it
+    [told removeAllObjects];
+    value(view, @"window.n = 0; window.ticks = setInterval(() => { document.cookie = 'tick=' + ++n; }, 3); ''");
+    NSMutableArray *mine = [NSMutableArray array];
+    for (int i = 2; i < 80; i++) {
+        putCookies(store, @[of(@"mine", [NSString stringWithFormat:@"%d", i])]);
+        letPass((i % 5) * 0.002);
+        [mine addObject:[NSString stringWithFormat:@"-mine=%d overwrite", i - 1]];
+        [mine addObject:[NSString stringWithFormat:@"+mine=%d explicit", i]];
+    }
+    value(view, @"clearInterval(ticks); document.cookie = 'tick=0; max-age=0'; ''");
+    letPass(0.3);
+    CHECK([told count] > [mine count], @"the page's were told as well");
+    CHECK([[told filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF CONTAINS 'mine='"]] isEqual:mine], @"%@", told);
+    putCookies(store, @[of(@"mine", @"1")]);
     // ... and one of the app's that a page's script can't read
     putCookies(store, @[@{@"url": served(@""), @"name": @"hidden", @"value": @"1", @"httpOnly": @YES}, @{@"url": served(@""), @"name": @"seen", @"value": @"1"}]);
     CHECK([value(view, @"document.cookie.split('; ').sort().join()") isEqual:@"page=1,seen=1"], @"%@", value(view, @"document.cookie"));
@@ -711,23 +726,27 @@ void wk_scheme_answers(void) {
         if (cases[i].wanted) CHECK([got hasPrefix:cases[i].wanted], @"%@: %@", cases[i].with, got);
         else if (cases[i].with[@"redirect"]) CHECK([got hasPrefix:@"200|text/html"] && [got hasSuffix:@"|unit://Host/x"], @"%@", got);
     }
-    // Nothing is touched after the task was stopped, nor by a second answer
+    // Nothing is touched after the task was stopped, nor by a second answer; and no address is fetched for it
+    NSDictionary *late = @{@"redirect": served(@"cached/late")};
     value(view, @"window.stopper = new AbortController(); fetch('gone', { signal: stopper.signal }).catch(() => 0); ''");
     NSNumber *gone = asked(owner, number++)[@"requestId"];
     value(view, @"stopper.abort(); ''");
     letPass(0.2);
-    [gEngine completeSchemeRequest:gone with:@{@"data": based(@"late")}];
+    [gEngine completeSchemeRequest:gone with:late];
     [view loadURL:@"unit://host/never" number:7];
     NSNumber *never = asked(owner, number++)[@"requestId"];
     [view stop];
     CHECK(waitFor(^BOOL { return [host->loads containsObject:@"fail 7"]; }), @"%@", host->loads);
-    [gEngine completeSchemeRequest:never with:@{@"data": based(@"late")}];
+    [gEngine completeSchemeRequest:never with:late];
     [view loadURL:@"unit://host/closed"];
     NSNumber *closed = asked(owner, number++)[@"requestId"];
     [view close];
     letPass(0.2);
-    [gEngine completeSchemeRequest:closed with:@{@"data": based(@"late")}];
+    [gEngine completeSchemeRequest:closed with:late];
     [gEngine completeSchemeRequest:closed with:@{@"error": @"late"}];
+    letPass(0.3);
+    NSString *times = [NSString stringWithContentsOfURL:[NSURL URLWithString:served(@"cached/late")] encoding:NSUTF8StringEncoding error:NULL];
+    CHECK([times isEqual:@"1"], @"this is the first to ask for it: %@", times);
     CHECK([owner->schemeRequests count] == number, @"%lu asked, not %lu", (unsigned long)[owner->schemeRequests count], (unsigned long)number);
     [store unregisterScheme:@"unit"];
     [gEngine setDelegate:nil];

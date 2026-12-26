@@ -730,7 +730,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     if (next && next->inPage && next->stage == EHWKAllowed) [self load:next movedTo:next->written];   // and its listeners now go on
     else if (next && next->stage == EHWKAsked) [self giveUpUnstarted];   // the page doesn't wait for the host's answer
     else if (next) {   // the host's replaces it, but may not have started: WebKit then drops it
-        if (next->stage == EHWKAllowed) [self doubt:next];
+        if (next->stage == EHWKAllowed) [self doubt:next];   // a second line of defence: no test fails without it, as the watch does it later
         return nil;
     }
     if (_closed || _asked || [self next]) return nil;
@@ -1053,7 +1053,8 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     //           load that the page began, just before that is told of. What is left is a step in the page.
     NSString *url = [[_page URL] absoluteString];
     if (_asking || _asked || [self isURLOfStopped] || [self isLoadingAnother] || !url || [url isEqual:_shownURL]) return;
-    [_bridge didMoveToURL:[_page URL]];   // for a message that comes before the next turn; a load's commit replaces it
+    // For a message that comes before the next turn; a load's commit replaces it. A second line of defence: no test fails without it
+    [_bridge didMoveToURL:[_page URL]];
     NSString *document = [_bridge documentId];
     [self later:^(EHWKView *view) {
         if ([view provisional] || ![document isEqual:[view->_bridge documentId]] || [url isEqual:view->_shownURL]) return;
@@ -1376,7 +1377,7 @@ static const double kLeaveSeconds = 0.5;
     [_leave release]; _leave = nil;
     [self noteStopped];
     [self sweep];
-    [self observed:@"URL"];
+    [self observed:@"URL"];   // the page may have moved while it was asked. A second line of defence: WebKit's own news came later in every test
     for (EHWKAnswer once in answers) once(@YES);
     for (void (^tell)(void) in kept) tell();
 }
