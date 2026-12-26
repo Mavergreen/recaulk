@@ -496,7 +496,7 @@ def classify(classes, constraints, preferences, table, version, creation, app):
 def payload_path(path, directory, roots, resolve=os.path.realpath):
     """spec: grammar.md "The recorded set" -- the absolute PATH as one relative to DIRECTORY, which holds the payload's
     ROOTS ("app", "app.asar", "app.asar.unpacked"), or None outside them. RESOLVE follows symbolic links and "..", and
-    the runtime's gives the names as the disk spells them, and so does the answer. Of two roots that are one directory, the first by name wins."""
+    the runtime's gives the names as the disk spells them, and so does the answer. The first root by name whose directory holds the file wins."""
     real = resolve(path)
     for r in sorted(roots):
         base = resolve(os.path.join(directory, r)) + "/"

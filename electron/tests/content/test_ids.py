@@ -208,7 +208,7 @@ class Document(unittest.TestCase):
         # spec: Drydock's re-review of eb03d34, the clauses that are text only
         text = self.section("The recorded set")
         for x in ("the receipt's app-wide record, and not the state at that moment", "spelled as in the converted payload",
-                  "first by code point"):
+                  "the first of these, by code point, whose directory holds the file, however deep"):
             self.assertIn(x, text)
         self.assertIn("needs a new `format` and a new `I`", " ".join(self.text.split()))
 

@@ -853,6 +853,40 @@ class Receipt(unittest.TestCase):
             with self.subTest(path):
                 self.refused("paths", r)
 
+    def test_the_first_root_whose_directory_holds_the_preload(self):
+        # spec: 2026-12-26 re-review of 69de1c5, 1 -- one root may lead to a directory inside another. A disk gives the same
+        inside, deeper = "app.asar/lib/k.js", "app.asar/lib/z/k.js"
+        for links, file, wanted in (({"app": "app.asar/lib"}, inside, "app/k.js"), ({"app": "app.asar/lib"}, deeper, "app/z/k.js"),
+                                    ({"app": "app.asar/other"}, inside, inside), ({"app.asar.unpacked": "app.asar/lib"}, inside, inside),
+                                    ({"app": "app.asar/lib/z", "app.asar.unpacked": "app.asar/lib"}, deeper, "app/k.js"),
+                                    ({"app": "app.asar/lib/z", "app.asar.unpacked": "app.asar/lib"}, inside, inside),
+                                    ({"app": "app.asar/lib", "app.asar.unpacked": "app.asar/lib/z"}, deeper, "app/z/k.js"),
+                                    ({"app": "app.asar.unpacked", "app.asar.unpacked": "app.asar/lib"}, inside, "app/k.js"),
+                                    ({"app": "app.asar/here", "app.asar/here": "lib"}, inside, "app/k.js")):
+            files = [inside, deeper, "app.asar/other/x.js"]
+            for spelled in sorted({r + "/" + rest for r in p.ROOTS for rest in ("k.js", "z/k.js", "lib/k.js", "lib/z/k.js", "here/k.js")}):
+                r = copy.deepcopy(SAMPLE)
+                r["files"]["outputs"] += [{"path": RES + n, "state": "linked", "target": to} for n, to in links.items()]
+                r["files"]["outputs"] += [{"path": RES + n, "state": "copied", "sha256": SHA, "mode": "0644"} for n in files]
+                r["files"]["outputs"].sort(key=lambda f: f["path"])
+                r["configurations"]["creations"][0]["values"]["preload"] = {"provenance": "explicit", "value": spelled}
+                r["configurations"]["creations"].sort(key=c.canonical)
+                with tempfile.TemporaryDirectory() as t:
+                    for n in files:
+                        os.makedirs(os.path.dirname(os.path.join(t, n)), exist_ok=True)
+                        open(os.path.join(t, n), "x").close()
+                    for n, to in links.items():
+                        os.symlink(to, os.path.join(t, n))
+                    self.assertEqual(d.payload_path(os.path.join(t, file), t, p.ROOTS), wanted)
+                    leads = os.path.realpath(os.path.join(t, spelled)) == os.path.realpath(os.path.join(t, file))
+                with self.subTest(links, file=file, spelled=spelled):
+                    if spelled == wanted:
+                        p.read_receipt(*packed(r))
+                    elif leads:
+                        self.refused("paths", r)
+        says = [x["says"] for x in p.RECEIPT["rules"] if x["id"] == "paths"][0]
+        self.assertIn("the first of these, by code point, whose directory holds the file, however deep", says)
+
     def test_a_directory_is_spelled_in_one_way(self):
         def holding(*names, preload=None):
             r = copy.deepcopy(SAMPLE)
