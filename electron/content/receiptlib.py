@@ -8,6 +8,7 @@ import math
 import os
 import re
 import sys
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -265,12 +266,16 @@ def _paths(r, content):
     for n in sorted(n for n, f in outputs.items() if f["state"] == "linked"):
         _need(_follow(n, links), "paths", "the link %r leaves Contents, or goes round in a circle" % n)
 
-    spelled = {}
+    # spec: electron/content/grammar.md "The recorded set", rule 6 -- a creation takes two names as one if their NFC is the
+    #       same, and a disk may have both, so neither way of comparing covers the other
+    spelled, composed = {}, {}
     for n in sorted(outputs):
-        names, folds = n.split("/"), fold(n)
-        for i in range(1, len(names) + 1):
-            have = spelled.setdefault(folds[:i], "/".join(names[:i]))
-            _need(have == "/".join(names[:i]), "paths", "a directory is spelled %r and %r" % (have, "/".join(names[:i])))
+        names = n.split("/")
+        for keys, known in ((fold(n), spelled), (tuple(unicodedata.normalize("NFC", i) for i in names), composed)):
+            for i in range(1, len(names) + 1):
+                here = "/".join(names[:i])
+                have = known.setdefault(keys[:i], here)
+                _need(have == here, "paths", "one path is spelled %r and %r" % (have, here))
 
     def real(path):
         # platform: a link may spell a name in another letter case than the disk has it, and the runtime gets the disk's
