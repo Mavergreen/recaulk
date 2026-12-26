@@ -384,6 +384,73 @@ const cases = {
     assert.deepStrictEqual(host.take('window.executeJavaScript').map(({ p }) => [p.script, p.documentId]), [['1', 'd1'], ['2', undefined]]);
   },
 
+  // spec: electron/tests/stage2, genuine run 51949593053, questions.senders -- senderFrame === sender.mainFrame as a message from the
+  //       main frame arrives, at 28.3.3 and 44.12.2
+  async "a document's frame is one object, and mainFrame while the document is there"() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const window = new BrowserWindow();
+    const { id, webContents } = window;
+    const navigate = (url) => host.emit('window.didNavigate', { windowId: id, url });
+    const from = [];
+    const hear = (event) => { from.push([event.senderFrame, event.senderFrame === event.sender.mainFrame]); event.returnValue = 1; };
+    ipcMain.on('x', hear);
+    ipcMain.handle('x', hear);
+    const held = webContents.mainFrame;
+    const all = (page) => {
+      from.length = 0;
+      page.say('send', 'x', []); page.say('invoke', 'x', [], 1); page.ask('x', []);
+      return from.slice();
+    };
+    const one = documentOf(host, id, 'd1', 'http://one.invalid/'), two = documentOf(host, id, 'd2', 'http://two.invalid/');
+    navigate('http://one.invalid/');
+    const first = all(one);
+    assert.deepStrictEqual(first.map(([frame, same]) => [frame === held, same]), [[true, true], [true, true], [true, true]]);
+    // The page moves within itself: the same document
+    host.emit('window.didNavigateInPage', { windowId: id, url: 'http://one.invalid/#x' });
+    assert.strictEqual(held.url, 'http://one.invalid/#x');
+    assert.ok(all(one).every(([frame, same]) => frame === held && same));
+    // The app asks for another page: the one that is there still speaks as itself
+    window.loadURL('http://two.invalid/');
+    assert.ok(all(one).every(([frame, same]) => frame === held && same && frame.url === 'http://one.invalid/'));
+
+    // The next document's first message comes before the news of it, or after
+    const second = all(two)[0];
+    assert.ok(second[1] && second[0] !== held);
+    navigate('http://two.invalid/');
+    assert.ok(all(two).every(([frame, same]) => frame === second[0] && same));
+    // What the old one still says is its own
+    assert.ok(all(one).every(([frame, same]) => frame === held && !same));
+    assert.deepStrictEqual([held.url, held.isDestroyed(), webContents.mainFrame.isDestroyed()], ['http://one.invalid/', true, false]);
+
+    navigate('http://two.invalid/');     // reloaded
+    assert.notStrictEqual(webContents.mainFrame, second[0]);
+    assert.strictEqual(second[0].isDestroyed(), true);
+    const third = all(documentOf(host, id, 'd3', 'http://two.invalid/'))[0];
+    assert.ok(third[1] && third[0] !== second[0]);
+
+    navigate('http://two.invalid/');     // and again
+    assert.notStrictEqual(webContents.mainFrame, third[0]);
+    const fourth = all(documentOf(host, id, 'd4', 'http://two.invalid/'))[0];
+
+    // Two frames of one page
+    const frames = ['f1', 'f2'].map((frameId) => {
+      const sub = documentOf(host, id, 'd4', 'http://ads.invalid/');
+      Object.assign(sub.frame, { isMainFrame: false, frameId });
+      return all(sub);
+    });
+    assert.ok(frames.every((said) => said.every(([frame, same]) => frame === said[0][0] && !same)));
+    assert.notStrictEqual(frames[0][0][0], frames[1][0][0]);
+    // However many there have been, the page that is there keeps its own
+    for (let i = 0; i < 100; i++) {
+      const sub = documentOf(host, id, `s${i}`, 'http://ads.invalid/');
+      Object.assign(sub.frame, { isMainFrame: false, frameId: `s${i}` });
+      sub.say('send', 'x', []);
+    }
+    assert.ok(webContents.frames.size <= 64, String(webContents.frames.size));
+    assert.ok(all(documentOf(host, id, 'd4', 'http://two.invalid/')).every(([frame, same]) => frame === fourth[0] && same));
+  },
+
   async 'a message from a subframe is not one from the main frame'() {
     const host = startAttributed();
     const { ipcMain, BrowserWindow, webFrameMain } = host.electron;

@@ -441,55 +441,21 @@ function build(channel, env) {
     return window ? window.webContents : { send: () => {}, id: windowId };
   }
 
-  // A number for each subframe that has sent something; the main frame's is 1 (browser-window.js mainFrame).
-  const subframes = new Map();
-  function subframeNumber(frameId) {
-    if (!subframes.has(frameId)) subframes.set(frameId, subframes.size + 2);
-    return subframes.get(frameId);
-  }
-
-  // The document that sent a message, as it was then: another may be in the page by the time an app asks.
-  function senderFrameOf(payload, sender) {
-    const { documentId, frameId, isMainFrame, url, origin } = payload.frame;
-    const send = (channelName, ...args) => channel.post('window.send',
-      { windowId: payload.windowId, documentId, channel: channelName, args: codec.encodeArgs(args, true) });
-    const frame = Object.create(sender.mainFrame, Object.getOwnPropertyDescriptors({
-      url, origin, send, postMessage: (channelName, message) => send(channelName, message),
-      executeJavaScript: (code) => sender.executeJavaScript(code, false, documentId),
-    }));
-    if (!isMainFrame) {
-      const number = subframeNumber(frameId);
-      Object.assign(frame, { parent: sender.mainFrame, routingId: number, frameTreeNodeId: number });
-    }
-    return frame;
-  }
-
   function makeEvent(payload) {
     const sender = senderFor(payload.windowId);
-    if (payload.frame) {
-      const senderFrame = senderFrameOf(payload, sender);
-      return {
-        sender, senderFrame,
-        frameId: senderFrame.routingId,
-        processId: senderFrame.processId,
-        returnValue: undefined,
-        ports: [],
-        reply: senderFrame.send,
-        preventDefault: () => {},
-      };
-    }
+    const senderFrame = payload.frame ? sender.frameOf(payload.frame) : sender.mainFrame;
     return {
       sender,
       // Apps validate the originating frame before trusting a message; without
       // this they reject their own IPC as coming from nowhere.
-      senderFrame: sender.mainFrame,
+      senderFrame,
       // Apps cross-check these against the frame to detect a navigation between
       // send and receive, so they must agree with senderFrame.
-      frameId: sender.mainFrame.routingId,
-      processId: sender.mainFrame.processId,
+      frameId: senderFrame.routingId,
+      processId: senderFrame.processId,
       returnValue: undefined,
       ports: [],
-      reply: (channelName, ...args) => sender.send(channelName, ...args),
+      reply: (channelName, ...args) => (payload.frame ? senderFrame : sender).send(channelName, ...args),
       preventDefault: () => {},
     };
   }
