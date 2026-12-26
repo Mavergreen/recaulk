@@ -473,13 +473,13 @@ static BOOL EHReflowsDuringLiveResize(void) {
     if (!_page) return YES;
     // An engine that answers at once leaves the closing to AppKit. After a later answer it is the host's.
     __block BOOL inside = YES, now = NO;
+    _waitsForPage = YES;
     [_page askToUnloadWithCompletion:^(BOOL mayClose) {
+        _waitsForPage = NO;
         if (inside) now = mayClose;
         else if (mayClose) [(EHApp *)[NSApp delegate] closeWindow:self];
-        else _waitsForPage = NO;
     }];
     inside = NO;
-    _waitsForPage = !now;
     return now;
 }
 

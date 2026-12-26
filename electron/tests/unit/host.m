@@ -314,6 +314,30 @@ static void close_lets_the_page_leave(void) {
     }
 }
 
+// spec: EHEngine.h askToUnloadWithCompletion: -- NO: the window stays open, and can be closed later
+static void page_may_keep_its_window(void) {
+    enum { COMMAND, PAGE, BUTTON, WAYS };
+    for (int way = 0; way < WAYS; way++) {
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        EHWindow *window = [[shownWindow()->owner retain] autorelease];
+        for (int stays = 1; stays >= 0; stays--) {
+            [(StandInView *)view() setStays:stays];
+            [gCalls removeAllObjects];
+            BOOL now = NO;
+            if (way == COMMAND) command(@"window.close", @{@"windowId": @(kWindow)});
+            else if (way == PAGE) [window viewWantsToClose:view()];
+            else now = [window windowShouldClose:nil];
+            turn();
+            CHECK([gCalls containsObject:@"view 5 askToUnload"], @"%d %d: %@", way, stays, gCalls);
+            CHECK(now == (way == BUTTON && !stays && !gLate), @"%d %d", way, stays);
+            if (now) continue;   // AppKit closes it
+            CHECK(([gApp windowWithId:kWindow] == window) == stays, @"%d %d", way, stays);
+            CHECK([gCalls containsObject:@"app told window.closed {windowId: 5}"] == !stays && [gCalls containsObject:@"close"] == !stays, @"%d %d: %@", way, stays, gCalls);
+        }
+        [gCalls removeAllObjects];
+    }
+}
+
 // spec: EHEngine.h noteFilePaths: -- before filesEntering: returns, as the drop can come in the same turn
 static void files_entering(void) {
     [[view() delegate] view:view() filesEntering:@[@"/etc/hosts", @"/etc/services"]];
@@ -583,7 +607,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
-    CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(files_entering),
+    CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(page_may_keep_its_window), CASE(files_entering),
 };
 
 static void runCase(void (*run)(void)) {

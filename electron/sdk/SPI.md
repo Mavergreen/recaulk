@@ -66,6 +66,18 @@ These selectors only recorded where a store keeps its data: `paths.a_configured`
 | `-[_WKWebsiteDataStoreConfiguration generalStorageDirectory]` | `_WKWebsiteDataStoreConfiguration.h` | as above; `…/<bundle-id>/WebsiteData/Default` |
 | `-[_WKWebsiteDataStoreConfiguration networkCacheDirectory]` | `_WKWebsiteDataStoreConfiguration.h` | as above; `~/Library/Caches/<bundle-id>/WebKit/NetworkCache` |
 
+## Implemented, never called
+
+The runtime's `WKUIDelegate` has one private method, which WebKit calls and the runtime never sends. The maintainer approved it on 2026-12-26, and nothing more (not `_tryClose`). No probe sent it, so `spi.json` doesn't list it.
+
+| Selector | Declared in | Implemented by | Evidence |
+|---|---|---|---|
+| `-[WKUIDelegate _webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:]` | `WKUIDelegatePrivate.h` | `EHWKView.m`, `EHWKLink` | `electron/tests/unit/wk_bridge.m`, cases `sync_in_beforeunload`, `page_may_stay_open`, `page_may_refuse_to_go` and `frame_may_refuse_to_go`, on 10.9.5 with 9625.2.8.11.9.3, 2026-12-26. Without the method the first of them found that the page got no `beforeunload`. |
+
+- **What is lost if WebKit drops it:** pages no longer get `beforeunload`, and so can't prevent a close or a load. Nothing else depends on it.
+- It shows no dialog. It is called when the page has prevented its `beforeunload`, and answers NO: the page stays.
+- WebKit sends no `beforeunload` when the page goes to another site, with the method or without it.
+
 ## Private functions the host calls
 
 The host's files call these C functions, which no public header declares. `EHWebKit1*` files are left out: they are WebKit1's, and never go into the core. Found by reading, 2026-12-26: each `extern`, `dlsym` and `CFBundleGetFunctionPointerForName` in `electron/runtime/host/`.

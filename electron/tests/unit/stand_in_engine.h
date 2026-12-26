@@ -31,6 +31,7 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property NSInteger at;
 @property (retain) EHIPCPayload *result;             // evaluate:'s
 @property BOOL found, printed, dragsWindow;
+@property BOOL stays;                                // its page prevents its beforeunload
 @property (retain) NSBitmapImageRep *image;
 @property (retain) NSData *pdf;
 @property (retain) NSColor *edgeColor;               // as it is when edgeColorWithCompletion: is called

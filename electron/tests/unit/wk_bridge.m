@@ -655,10 +655,155 @@ static BOOL leaves(NSString *event) {
     return told;
 }
 static void sync_in_pagehide(void) { CHECK(leaves(@"pagehide")); }
-// platform: Aqua WebKit 9625.2.8.11.9.3 -- it sends beforeunload only if its UI delegate has the private
-//           _webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:, which ours doesn't have
-static void sync_in_beforeunload(void) {
-    if (!leaves(@"beforeunload")) gNotRun = "WebKit sent the page no beforeunload";
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- it sends beforeunload only because our UI delegate has the private
+//           _webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler: (electron/sdk/SPI.md)
+static void sync_in_beforeunload(void) { CHECK(leaves(@"beforeunload")); }
+
+// spec: electron/sdk/SPI.md, implemented and never called -- a page that prevents its beforeunload stays, without a dialog
+static NSString *const kStays = @"let holds = true, busy = 0;\n"
+    "ipcRenderer.on('let', () => { holds = false; ipcRenderer.send('lets'); });\n"
+    "ipcRenderer.on('busy', (event, ms) => { busy = ms; ipcRenderer.send('isBusy'); });\n"
+    "addEventListener('beforeunload', (e) => {\n"
+    "  ipcRenderer.send('asked', location.href);\n"
+    "  const end = Date.now() + busy; while (Date.now() < end);\n"
+    "  if (holds) e.preventDefault();\n});\n"
+    "addEventListener('pagehide', () => ipcRenderer.send('bye', location.href));\n";
+static void tell(Ears *host, id<EHEngineView> view, NSString *channel, id argument, NSString *heard) {
+    [host->heard removeAllObjects];
+    [view pushMessage:wkEvent(channel, argument ? @[argument] : @[]) toFrame:nil];
+    CHECK(waitFor(^BOOL { return [[host on:heard] count] == 1; }), @"%@: %@", channel, host->heard);
+    [host->heard removeAllObjects];
+}
+
+static void page_may_stay_open(void) {
+    int listening;
+    NSString *silent = [silentURL(&listening) stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:@"localhost"], *page = served(@"page?stays");
+    for (int loading = 0; loading < 2; loading++) {
+        Ears *host = ears();
+        id<EHEngineView> view = viewOf(host, 1, [kEcho stringByAppendingString:kStays]);
+        show(host, view, page);
+        if (loading) {   // to another site, of which the page isn't asked
+            [view loadURL:silent number:7];
+            CHECK(waitFor(^BOOL { return [host->loads containsObject:@"start 7"]; }), @"%@", host->loads);
+        }
+        letPass(0.1);
+        [host->heard removeAllObjects];
+        [host->loads removeAllObjects];
+        __block int yes = 0, no = 0;
+        void (^answer)(BOOL) = ^(BOOL mayClose) { if (mayClose) yes++; else no++; };
+        [view askToUnloadWithCompletion:answer];
+        [view askToUnloadWithCompletion:answer];
+        [view loadURL:served(@"page?late") number:8];
+        CHECK(waitFor(^BOOL { return no == 2; }), @"%d: %d yes, %d no", loading, yes, no);
+        letPass(0.2);
+        CHECK(yes == 0 && no == 2 && [[host on:@"asked"] isEqual:@[page]] && [[host on:@"bye"] count] == 0, @"%d: %d %d %@", loading, yes, no, host->heard);
+        NSArray *ends = [host->loads sortedArrayUsingSelector:@selector(compare:)];
+        CHECK([ends isEqual:(loading ? @[@"fail 7", @"fail 8"] : @[@"fail 8"])] && [host->failure code] == NSURLErrorCancelled, @"%d: %@", loading, host->loads);
+        CHECK([[view currentURL] isEqual:page], @"%d: %@", loading, [view currentURL]);
+        checkWorks(host, view, @"the page that stayed");
+        [host->loads removeAllObjects];
+        value(view, @"history.pushState(1, '', 'page?moved')");
+        CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?moved")]; }) && [host->loads isEqual:@[@"inPage 0"]], @"%d: %@ %@", loading, [view currentURL], host->loads);
+        // The time limit is each asking's own
+        tell(host, view, @"busy", @1300, @"isBusy");
+        [view askToUnloadWithCompletion:answer];
+        CHECK(waitFor(^BOOL { return yes + no == 3; }) && yes == 0, @"%d: %d %d", loading, yes, no);
+        [view askToUnloadWithCompletion:answer];
+        CHECK(waitFor(^BOOL { return yes + no == 4; }) && yes == 0, @"%d: %d %d", loading, yes, no);
+        tell(host, view, @"busy", @0, @"isBusy");
+        if (loading) {   // closed while it is asked, and never answered NO
+            [view askToUnloadWithCompletion:answer];
+            [view close];
+            CHECK(yes == 1 && no == 4, @"%d %d", yes, no);
+        } else {
+            tell(host, view, @"let", nil, @"lets");
+            [view askToUnloadWithCompletion:answer];
+            CHECK(waitFor(^BOOL { return yes == 1; }) && no == 4, @"%d %d", yes, no);
+            CHECK([[host on:@"asked"] count] == 1 && [[host on:@"bye"] count] == 1, @"%@", host->heard);
+            [view close];
+        }
+        letPass(0.2);
+        CHECK(yes == 1 && no == 4, @"%d %d", yes, no);
+    }
+    close(listening);
+}
+
+// Each load that the page stops ends once, as one that never started; WebKit says nothing of it
+static void page_may_refuse_to_go(void) {
+    enum { RELOAD, LOAD, UNNUMBERED, BACK, ITS_OWN, WAYS };
+    for (int way = 0; way < WAYS; way++) {
+        Ears *host = ears();
+        id<EHEngineView> view = viewOf(host, 1, [kEcho stringByAppendingString:kStays]);
+        NSString *other = served(@"page?other"), *page = served(@"page?stays");
+        if (way == BACK) {
+            show(host, view, other);
+            tell(host, view, @"let", nil, @"lets");
+        }
+        show(host, view, page);
+        value(view, @"1");   // as a person's touch
+        [host->heard removeAllObjects];
+        [host->loads removeAllObjects];
+        void (^go)(NSInteger) = ^(NSInteger number) {
+            if (way == RELOAD) [view reloadIgnoringCache:NO];
+            else if (way == LOAD) [view loadURL:other number:number];
+            else if (way == UNNUMBERED) [view loadURL:other];
+            else if (way == BACK) CHECK([view goBack] && [[view historyURL] isEqual:other], @"%@", [view historyURL]);
+            else value(view, @"location.href = 'page?other'; ''");
+        };
+        go(7);
+        CHECK(waitFor(^BOOL { return [host->loads count] > 0; }), @"%d: %@", way, host->heard);
+        letPass(0.3);
+        CHECK([host->loads isEqual:@[way == LOAD ? @"fail 7" : @"fail 0"]] && [host->failure code] == NSURLErrorCancelled
+              && [[host->failure domain] isEqual:NSURLErrorDomain], @"%d: %@ %@", way, host->loads, host->failure);
+        CHECK([host->failedURL isEqual:way == RELOAD ? page : other], @"%d: %@", way, host->failedURL);
+        CHECK([[host on:@"asked"] isEqual:@[page]] && [[host on:@"bye"] count] == 0, @"%d: %@", way, host->heard);
+        CHECK([[view currentURL] isEqual:page] && [[view historyURL] isEqual:page], @"%d: %@ %@", way, [view currentURL], [view historyURL]);
+        checkWorks(host, view, @"the page that stayed");
+        // platform: Aqua WebKit 9625.2.8.11.9.3 -- after a step back that was stopped, a step in the page takes the place of the
+        //           entry that wasn't gone to
+        if (way != BACK) {
+            value(view, @"location.hash = 'there'; ''");
+            CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:[page stringByAppendingString:@"#there"]]; }) && [host->loads count] == 2, @"%d: %@ %@", way, [view currentURL], host->loads);
+        }
+        tell(host, view, @"let", nil, @"lets");
+        [host->loads removeAllObjects];
+        go(8);
+        CHECK(waitFor(^BOOL { return [host->loads count] == 3; }) && [host->loads isEqual:(way == LOAD ? @[@"start 8", @"commit 0", @"finish 8"] : @[@"start 0", @"commit 0", @"finish 0"])],
+              @"%d: %@", way, host->loads);
+        CHECK([[host on:@"asked"] count] == 1 && [[host on:@"bye"] count] == 1, @"%d: %@", way, host->heard);
+        [view close];
+        letPass(0.1);
+        CHECK([[host on:@"asked"] count] == 1, @"%d: asked when only closed: %@", way, host->heard);
+    }
+    // Another site: the page isn't asked, and can't stay
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, [kEcho stringByAppendingString:kStays]);
+    show(host, view, served(@"page?stays"));
+    value(view, @"1");
+    show(host, view, otherSite(@"page?other"));
+    CHECK([[host on:@"asked"] count] == 0, @"%@", host->heard);
+    [view close];
+}
+
+// A frame that won't go is no load of the page's; but when the page is to go, a frame of it can keep it
+static void frame_may_refuse_to_go(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"");
+    show(host, view, served(@"page?frames"));
+    value(view, @"window.asked = 0; new Promise((done) => { const f = document.createElement('iframe'); f.src = 'page?in'; f.onload = done; document.body.append(f); })"
+        ".then(() => { frames[0].addEventListener('beforeunload', (e) => { asked++; e.preventDefault(); }); return ''; })");
+    [host->loads removeAllObjects];
+    value(view, @"frames[0].location.href = 'page?away'; ''");
+    CHECK(waitFor(^BOOL { return [value(view, @"String(asked)") isEqual:@"1"]; }), @"asked %@", value(view, @"String(asked)"));
+    letPass(0.2);
+    CHECK([value(view, @"frames[0].location.search") isEqual:@"?in"], @"%@", value(view, @"frames[0].location.search"));
+    CHECK([host->loads count] == 0 && [[view currentURL] isEqual:served(@"page?frames")], @"%@", host->loads);
+    __block int yes = 0, no = 0;
+    [view askToUnloadWithCompletion:^(BOOL mayClose) { if (mayClose) yes++; else no++; }];
+    CHECK(waitFor(^BOOL { return yes + no == 1; }));
+    printf("  a frame that prevents it: the window %s\n", no ? "stays" : "closes");
+    CHECK(no == 1);
+    [view close];
 }
 
 // spec: EHWKView.m askToUnloadWithCompletion: -- the page's last message comes once, before the answer, and the way there shows
@@ -1026,7 +1171,7 @@ static const EHCase kCases[] = {
     CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
     CASE(first_line_sync), CASE(page_has_no_way_in), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
     CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
-    CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
+    CASE(page_may_stay_open), CASE(page_may_refuse_to_go), CASE(frame_may_refuse_to_go), CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),
     CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted),
 };

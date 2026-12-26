@@ -4,6 +4,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -499,6 +500,19 @@ class Spi(unittest.TestCase):
                 if s["selector"] == "-[WKWebView _webProcessIdentifier]" and got["mode"] in ("session", "sandbox"):
                     continue
                 self.assertIn(s["selector"], json.dumps(got), e)
+
+    def test_private_methods_it_implements(self):
+        # spec: electron/sdk/SPI.md, Implemented, never called -- each private method that the runtime's own classes have
+        with open(os.path.join(ROOT, "electron", "sdk", "SPI.md"), encoding="utf-8") as f:
+            part = f.read().split("## Implemented, never called", 1)[1].split("\n## ", 1)[0]
+        host = os.path.join(ROOT, "electron", "runtime", "host")
+        have = set()
+        for n in sorted(os.listdir(host)):
+            if n.startswith("EHWK") and n.endswith(".m"):
+                with open(os.path.join(host, n), encoding="utf-8") as f:
+                    for m in re.findall(r"^[-+] \([^)\n]*\)(_\w*:[^{;]*)\{", f.read(), re.M):
+                        have.add("".join(re.findall(r"(\w+:)\(", m)))
+        self.assertEqual(have, set(re.findall(r"-\[\w+ (_[\w:]+)\]", part)))
 
 
 if __name__ == "__main__":
