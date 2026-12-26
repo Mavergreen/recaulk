@@ -16,13 +16,19 @@ or "PASS"; it exits 0 on PASS, 1 on FAIL, 2 on INCOMPLETE, which wins over FAIL.
 line, "#" starts a comment), and is then compared by the set of frames seen, whatever ids they carry: an --after pass
 may hold no frame that no --before pass held, and must hold every frame that all of them did. Heartbeats are not
 compared, except that a stream which had any must still have one.
+What the clock, the kernel, WebKit or Quartz makes differ between two passes of one host is masked by lane and field;
+the comments below "What follows" say what and why.
 """
 import argparse
+import base64
 import collections
+import hashlib
 import json
 import os
 import re
+import struct
 import sys
+import zlib
 
 STREAMS = ("fd3.in", "fd3.out", "bridge.jsonl")
 TEXT = type(u"")
@@ -225,8 +231,7 @@ class Masks(object):
         self.names = Names()
 
     # A lane that comes and goes can take the first use of a value from a stable lane that shares it, and so make the
-    # stable one vary too. If the share of frames in varying lanes is high in the first guest run that traces, number
-    # values by how many lanes use them instead; that run's raw traces must be saved, so that it takes no other run
+    # stable one vary too. No lane of guest run G1 did
     def name(self, kind, value, lane):
         return mark(kind, u"%s#%d" % self.names.of(kind, value, lane))
 
@@ -254,6 +259,237 @@ class Masks(object):
         return value
 
 
+# What follows is what differed among the five traced passes of the unmodified host in guest run G1 (51867871824), each
+# taken out as narrowly as its cause allows. A value that has not the shape its cause gives it is left as it is, and so
+# differs.
+
+SYNC, FINDINGS = u"api-test-sync", u"api-test-findings"
+INVOKE_REPLY = u"__electron_invoke_reply"
+
+
+def payload(frame):
+    return frame["p"] if isinstance(frame.get("p"), dict) else {}
+
+
+def unbase64(text):
+    if not isinstance(text, TEXT) or not re.match(r"(?:[A-Za-z0-9+/]{4})+(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$|"
+                                                  r"(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)$", text):
+        return None
+    return base64.b64decode(text.encode("ascii"))
+
+
+def idle_seconds(value):
+    """How long the guest has been idle is up to the clock; that it is some seconds, and less than a day, is not."""
+    if isinstance(value, INTEGERS) and not isinstance(value, bool) and 0 < value < 86400:
+        return u"<idle seconds>"
+    return value
+
+
+# platform: Quartz PDFContext -- a font subset's tag, the document's ID and its dates are new in every PDF. The tag is
+#           in the packed font too, whose packed length moves every offset after it
+PDF_TAG = re.compile(br"(?<![A-Z])[A-Z]{6}(?=\+[A-Za-z])")
+PDF_DATE = re.compile(br"\(D:20\d{12}Z00'00'\)")
+PDF_ID = re.compile(br"/ID \[ <([0-9a-f]{32})>\s<\1> \]")
+PDF_STREAM = re.compile(br"/Length (\d+) 0 R(?P<rest>[^>]*>>\s+stream\r?\n)(?P<packed>.*?)\r?\nendstream", re.S)
+
+
+def font_parts(font):
+    """FONT without what is between its table directory and its first table, which Quartz leaves as it finds it: up to
+    16 bytes of its own memory."""
+    if font[:4] != b"true" or len(font) < 12:
+        return font
+    end = 12 + 16 * struct.unpack(">H", font[4:6])[0]
+    first = min([struct.unpack(">L", font[at + 8:at + 12])[0] for at in range(12, end, 16)] or [0]) \
+        if end <= len(font) else 0
+    return font[:end] + b"<gap>" + font[first:] if end < first <= end + 16 else font
+
+
+def pdf_parts(text):
+    """The PDF in TEXT without what Quartz makes up, once its lengths and offsets are seen to be right."""
+    data = unbase64(text)
+    if data is None:
+        return text
+    body, found, tail = data.rpartition(b"\nxref\n")
+    table = re.match(br"0 (\d+)\n0000000000 65535 f \n((?:\d{10} 00000 n \n)*)"
+                     br"(trailer\n.*\nstartxref\n)(\d+)(\n%%EOF\n?)$", tail, re.S)
+    if not found or not table or int(table.group(4)) != len(body) + 1:
+        return text
+    places = [int(place) for place in re.findall(br"(\d{10}) 00000 n ", table.group(2))]
+    if len(places) + 1 != int(table.group(1)) or not all(
+            re.match(b"%d 0 obj\\b" % number, data[place:place + 20]) for number, place in enumerate(places, 1)):
+        return text
+    streams, tags = [], []
+
+    def untagged(some):
+        def name(match):
+            if match.group(0) not in tags:
+                tags.append(match.group(0))
+            return b"<tag %d>" % (tags.index(match.group(0)) + 1)
+        return PDF_TAG.sub(name, some)
+
+    outline = PDF_STREAM.sub(lambda match: b"/Length <right>" + match.group("rest") + b"endstream", body)
+    outline = untagged(outline)
+    for match in PDF_STREAM.finditer(body):
+        length = b"\n%s 0 obj\n%d\nendobj" % (match.group(1), len(match.group("packed")))
+        if body.count(length) != 1:
+            return text
+        outline = outline.replace(length, b"\n%s 0 obj\n<right>\nendobj" % match.group(1))
+        try:
+            unpacked = zlib.decompress(match.group("packed"))
+        except zlib.error:
+            return text
+        streams.append([len(unpacked), hashlib.sha1(untagged(font_parts(unpacked))).hexdigest()])
+    outline += b"\n" + table.group(3)
+    return {u"pdf": PDF_ID.sub(b"/ID <made up>", PDF_DATE.sub(b"(<date>)", outline)).decode("latin-1"),
+            u"streams": streams}
+
+
+def png_rows(data):
+    """([width, height, colour type], [[name, digest] of each chunk without pixels], bytes a pixel, rows), or None."""
+    if data is None or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    at, packed, others, shape = 8, [], [], None
+    while at + 12 <= len(data):
+        length, name = struct.unpack(">I4s", data[at:at + 8])
+        chunk = data[at + 8:at + 8 + length]
+        if name == b"IDAT":
+            packed.append(chunk)
+        else:
+            others.append([name.decode("latin-1"), hashlib.sha1(chunk).hexdigest()])
+        if name == b"IHDR" and length == 13:
+            shape = struct.unpack(">IIBBBBB", chunk)
+        at += 12 + length
+    if not shape or shape[2] != 8 or shape[3] not in (2, 6) or shape[4:] != (0, 0, 0) or others[-1][0] != u"IEND":
+        return None
+    width, height, size = shape[0], shape[1], 3 if shape[3] == 2 else 4
+    try:
+        flat = bytearray(zlib.decompress(b"".join(packed)))
+    except zlib.error:
+        return None
+    line = width * size
+    if len(flat) != height * (line + 1):
+        return None
+    rows, above = [], bytearray(line)
+    for start in range(0, len(flat), line + 1):
+        kind, row = flat[start], flat[start + 1:start + 1 + line]
+        if kind == 1:
+            for x in range(size, line):
+                row[x] = (row[x] + row[x - size]) & 255
+        elif kind == 2:
+            row = bytearray([(a + b) & 255 for a, b in zip(row, above)])
+        elif kind == 3:
+            for x in range(line):
+                row[x] = (row[x] + ((row[x - size] if x >= size else 0) + above[x]) // 2) & 255
+        elif kind == 4:
+            for x in range(line):
+                left, corner = (row[x - size], above[x - size]) if x >= size else (0, 0)
+                over = above[x]
+                to_left, to_over = abs(over - corner), abs(left - corner)
+                to_corner = abs(left + over - corner - corner)
+                near = left if to_left <= to_over and to_left <= to_corner else over if to_over <= to_corner else corner
+                row[x] = (row[x] + near) & 255
+        elif kind != 0:
+            return None
+        rows.append(row)
+        above = row
+    return [width, height, shape[3]], others, size, rows
+
+
+def screen_picture(text):
+    """A picture of the whole screen without the menu bar's right half, which has the clock, and the Dock, which has the
+    Trash and the Downloads stack: all else on the screen was the same, pixel for pixel, in every pass of G1."""
+    read = png_rows(unbase64(text))
+    if read is None:
+        return text
+    shape, others, size, rows = read
+    width, height = shape[:2]
+    digest = hashlib.sha1()
+    # the menu bar is 22 of the guest's 800 rows, and the Dock's icons begin at 732; making a thumbnail spreads each by
+    # up to two of its own rows
+    menu_bar, dock = (height * 3 + 99) // 100 + 2, height * 9 // 10 - 2
+    for y, row in enumerate(rows[:max(dock, 0)]):
+        digest.update(bytes(row[:width // 2 * size] if y < menu_bar else row))
+    return {u"screen": shape, u"chunks": others, u"pixels": digest.hexdigest()}
+
+
+# spec: electron/upstream/tests/app/suites/14-downloads.js -- it leaves the download it cancels in ~/Downloads, so each
+#       pass finds one more there, and the host numbers on from it
+SLOW_DOWNLOAD = re.compile(r"(?:^|(?<=/))api-test-slow(?:-([1-9]\d*))?\.bin$")
+
+
+class Settled(object):
+    """Takes out of single frames of fd3 what G1 saw differ."""
+
+    def __init__(self):
+        self.ciphers = Names()
+        self.first_slow = None
+        self.received = {}
+        self.requests = {}
+        self.latest = None
+
+    def cipher(self, value):
+        data = unbase64(value)
+        # platform: AES in CBC -- a new IV each time, and whole blocks
+        if not data or len(data) % 16:
+            return value
+        return u"%s of %d bytes" % (mark("cipher", u"%d" % self.ciphers.of("cipher", value)[1]), len(data))
+
+    def result(self, method, value):
+        if method == "power.getSystemIdleTime":
+            return idle_seconds(value)
+        if method == "safeStorage.encrypt":
+            return self.cipher(value)
+        if method == "window.printToPDF" and isinstance(value, dict) and "pdf" in value:
+            return dict(value, pdf=pdf_parts(value["pdf"]))
+        if method == "desktop.capture" and isinstance(value, dict) and "png" in value:
+            return dict(value, png=screen_picture(value["png"]))
+        if method == "desktop.getSources" and isinstance(value, dict) and isinstance(value.get("sources"), list):
+            return dict(value, sources=[
+                dict(source, thumbnail=screen_picture(source["thumbnail"]))
+                if isinstance(source, dict) and "thumbnail" in source and TEXT(source.get("id")).startswith(u"screen:")
+                else source for source in value["sources"]])
+        return value
+
+    def download(self, part):
+        """PART with a leftover's number counted from the first one this pass was given."""
+        path = part.get("savePath")
+        slow = SLOW_DOWNLOAD.search(path) if isinstance(path, TEXT) else None
+        if not slow:
+            return part
+        number = int(slow.group(1) or 0)
+        if self.first_slow is None:
+            self.first_slow = number
+        name = u"api-test-slow<first%+d>.bin" % (number - self.first_slow)
+        part = dict(part, savePath=path[:slow.start()] + name)
+        if part.get("filename") == slow.group(0):
+            part["filename"] = name
+        return part
+
+    def is_extra_part(self, part):
+        """Whether PART says that some of a body the server wrote at once has come: how many reads that takes is up to
+        the kernel. A body that takes longer still has every report compared."""
+        ident, count, total = part.get("downloadId"), part.get("receivedBytes"), part.get("totalBytes")
+        if not isinstance(count, INTEGERS) or not isinstance(total, INTEGERS):
+            return False
+        ident = json.dumps(ident)
+        before, self.received[ident] = self.received.get(ident, 0), count
+        # spec: electron/upstream/tests/app/server.js /download -- 65536 bytes in one response.end()
+        return part.get("state") == "progressing" and total == 65536 and before < count < total
+
+    # spec: electron/runtime/host/EHWindow.m describeRequest: -- the id is an object's hash, which is its address, and
+    #       WebKit makes a new request where an old one was. So an id that comes back, after another, for another URL
+    #       or for a stage it has had, is a new request's; one that every request had would come back at once
+    def web_request(self, ident, part):
+        known = self.requests.setdefault(json.dumps(ident), [0, part.get("url"), []])
+        if self.latest != ident and known[2] and (known[1] != part.get("url") or part.get("stage") in known[2]):
+            known[0] += 1
+            known[2] = []
+        known[1] = part.get("url")
+        known[2].append(part.get("stage"))
+        self.latest = ident
+        return [ident, known[0]] if known[0] else ident
+
+
 def lane_name(*parts):
     return u" ".join(json.dumps(part)[1:-1] for part in parts if part)
 
@@ -261,6 +497,7 @@ def lane_name(*parts):
 def normalize(streams):
     """[(lane, frame, frame without its numbered names)], each stream's heartbeats as one frame. Two frames are the same when their text
     is: JSON with sorted keys, where 1, 1.0 and true all differ, as Python's == does not say."""
+    settled = Settled()
     opaque, bridges = Names(), Names()
     found, beating = [], set()
 
@@ -295,6 +532,31 @@ def normalize(streams):
         seen = window(part["windowId"]) if part.get("windowId") is not None else None
         return (frame.get("m") or frame.get("n"), channel_of(part), seen)
 
+    # platform: preload.js -- it reports once its invokes have settled, and again at DOMContentLoaded if that is still
+    #           to come, so a page load has one report or two that are alike. Both must be passed on
+    reports, reported = {"fd3.out": 0, "bridge.jsonl": 0}, {}
+
+    def is_second_report(stream, who, channel, value):
+        if channel == SYNC:
+            reported[(stream, who)] = None
+        if channel != FINDINGS:
+            return False
+        reports[stream] += 1
+        said, last = json.dumps(value, sort_keys=True), reported.get((stream, who))
+        reported[(stream, who)] = said if last is None else True
+        return last == said
+
+    # spec: electron/runtime/js/electron/index.js __electron_invoke_reply -- Node answers the preload's two invokes as
+    #       each settles, in either order; the page must get them in the order Node sent them
+    replies = {"fd3.in": [], "bridge.jsonl": []}
+    answered = collections.defaultdict(list)
+
+    def reply(stream, lane, message):
+        replies[stream].append(json.dumps(message, sort_keys=True))
+        arguments = message.get("args")
+        answered[lane].append((len(found), json.dumps(arguments[0]) if isinstance(arguments, list) and arguments
+                               else None))
+
     numbers = Names()
     requests = {}
     for stream, reply_stream in (("fd3.in", "fd3.out"), ("fd3.out", "fd3.in")):
@@ -316,14 +578,35 @@ def normalize(streams):
                 about, number = requests.get((stream, json.dumps(frame["id"])), ((u"?",), None))
             elif "id" in frame:
                 number = numbers.of((stream, about), frame["id"])[1]
+            part = payload(frame)
+            if is_second_report(stream, about[2] if len(about) > 2 else None, channel_of(part), part):
+                continue
+            if frame.get("n") == "download.updated" and settled.is_extra_part(part):
+                continue
+            if frame.get("n") == "cookies.changed" and isinstance(part.get("cookie"), dict):
+                # spec: electron/runtime/host/EHApp.m cookiesChanged: -- one notification may stand for several
+                #       changes, and it then reports what was set before what was removed; each cookie's own events are
+                #       in order either way
+                about += tuple(part["cookie"].get(key) if isinstance(part["cookie"].get(key), TEXT) else u"?"
+                               for key in ("domain", "name"))
             lane = lane_name(stream, frame["t"], *about)
             family = ((about[0] or "").split(".")[0], about[2] if about[0].startswith("ipc.") else None)
             frame = dict(frame)
             if "id" in frame:
                 frame["id"] = mark("id", number if number else u"?%s" % json.dumps(frame["id"]))
+            if stream == "fd3.out" and family[0] == "webRequest" and part.get("requestId") is not None:
+                frame["p"] = dict(part, requestId=settled.web_request(part["requestId"], part))
+            elif stream == "fd3.out" and family[0] == "download" and part:
+                frame["p"] = settled.download(part)
+            elif stream == "fd3.out" and frame["t"] == "res" and "r" in frame:
+                frame["r"] = settled.result(about[0], frame["r"])
+            elif stream == "fd3.in" and frame.get("m") == "safeStorage.decrypt" and "data" in part:
+                frame["p"] = dict(part, data=settled.cipher(part["data"]))
             for key in ("p", "r"):
                 if key in frame:
                     frame[key] = named(frame[key], family, lane)
+            if stream == "fd3.in" and frame.get("m") == "window.send" and channel_of(part) == INVOKE_REPLY:
+                reply(stream, lane, part)
             add(lane, frame)
 
     waiting = collections.defaultdict(list)
@@ -336,7 +619,7 @@ def normalize(streams):
         # spec: electron/tests/trace/trace.m numberOf -- it numbers bridges and web views apart
         view = u"view%d" % bridges.of("page" if kind == "script" else "bridge", record["view"])[1]
         if kind == "script":
-            channel = u"evaluate"
+            channel, message = u"evaluate", value[1] if reads == "parts" else None
             if reads == "parts":
                 channel = channel_of(value[1]) or u"paths"
                 value[1] = named(value[1], ("bridge", view), u"bridge.out")
@@ -347,9 +630,26 @@ def normalize(streams):
                 waiting[view].append(channel or u"?")
             elif kind == "reply":
                 channel = waiting[view].pop() if waiting[view] else u"?"
+            if is_second_report("bridge.jsonl", view, channel if kind != "reply" else None, value):
+                continue
             value = named(value, ("bridge", view), u"bridge.in")
         rest = dict((key, record[key]) for key in record if key not in ("seq", "dir", "kind", "view", "text"))
-        add(lane_name(u"bridge." + record["dir"], kind, channel, view), dict(rest, text=[reads, value]))
+        lane = lane_name(u"bridge." + record["dir"], kind, channel, view)
+        if kind == "script" and channel == INVOKE_REPLY:
+            reply("bridge.jsonl", lane, message)
+        add(lane, dict(rest, text=[reads, value]))
+
+    for lane, places in answered.items():
+        number = 0
+        while number + 1 < len(places):
+            (one, first), (two, second) = places[number:number + 2]
+            if (first, second) == ("2", "1"):
+                found[one], found[two] = found[two], found[one]
+            number += 2 if set((first, second)) == set(("1", "2")) else 1
+    if any(reports.values()):
+        add(lane_name(FINDINGS, u"passed on"), reports["fd3.out"] == reports["bridge.jsonl"])
+    if any(replies.values()):
+        add(lane_name(INVOKE_REPLY, u"in the order Node sent them"), replies["fd3.in"] == replies["bridge.jsonl"])
 
     # masked lane by lane, so that which lane went first, which is not compared, numbers nothing
     masks, made = Masks(), [None] * len(found)

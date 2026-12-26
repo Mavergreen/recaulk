@@ -1,12 +1,15 @@
 # platform: host-agnostic -- python 2.7 and python3 (tests/electron/trace-compare.sh runs it under both where both are)
 # spec: electron/tests/trace/trace_compare.py -- a trace that recorded too little is INCOMPLETE, never PASS
+import base64
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 
 try:
     from StringIO import StringIO
@@ -523,6 +526,232 @@ class TraceCompare(unittest.TestCase):
         found = trace_compare.lanes(trace_compare.normalize(trace_compare.read_frames(self.put(run))))
         for channel, value in (("a", "outer"), ("b", "inner")):
             self.assertIn(value, found[u"bridge.out reply %s view1" % channel][0][0])
+
+    # What differed among the five traced passes of guest run G1 (51867871824), each with a change that must still fail
+
+    def answers(self, method, *results):
+        """A run whose app asks METHOD once for each of RESULTS, and is answered with it."""
+        run = Run()
+        for ident, result in enumerate(results, 50):
+            run.fd3_in.append(cmd(method, ident))
+            run.fd3_out.append(res(ident, result))
+        return run
+
+    def test_idle_seconds_are_masked(self):
+        def idle(*seconds):
+            return [self.answers("power.getSystemIdleTime", *seconds)]
+        self.expect("PASS", idle(400, 400), idle(881, 882))
+        for other in (0, -1, 400000, 400.5, "400", None, True):
+            self.expect("FAIL", idle(400, 400), idle(400, other), why="power.getSystemIdleTime")
+        self.expect("FAIL", [self.answers("power.other", 400)], [self.answers("power.other", 401)])
+
+    def test_ciphertexts_are_numbered(self):
+        def stored(first, second, opened):
+            run = self.answers("safeStorage.encrypt", *[base64.b64encode(text).decode("ascii")
+                                                       for text in (first, second)])
+            run.fd3_in.append(cmd("safeStorage.decrypt", 90, data=base64.b64encode(opened).decode("ascii")))
+            return [run]
+        a, b, c, d = b"a" * 32, b"b" * 48, b"c" * 32, b"d" * 48
+        self.expect("PASS", stored(a, b, b), stored(c, d, d))
+        self.expect("FAIL", stored(a, b, b), stored(c, d, c), why="fd3.in cmd safeStorage.decrypt")
+        self.expect("FAIL", stored(a, b, b), stored(c, d, b"e" * 48), why="fd3.in cmd safeStorage.decrypt")
+        self.expect("FAIL", stored(a, a, a), stored(c, b"d" * 32, c), why="fd3.out res safeStorage.encrypt")
+        for wrong in (b"d" * 64, b"plain", b""):
+            self.expect("FAIL", stored(a, b, a), stored(c, wrong, c), why="fd3.out res safeStorage.encrypt")
+
+    @staticmethod
+    def pdf(tag=b"BZPGEM", second=None, day=b"20261226003125Z00'00'", ident=b"d8" * 16, page=b"q Q", off=0, more=0,
+            gap=b"\0" * 16):
+        objects = [b"<< /BaseFont /%s+Times-Roman >>" % tag, None, None, b"(D:%s)" % day]
+        font = b"true" + struct.pack(">HHHH", 1, 0, 0, 0) + b"name" + struct.pack(">LLL", 0, 28 + len(gap), 21)
+        packed = zlib.compress(font + gap + b" " + (second or tag) + b"+Times-Roman" + page)
+        objects[1] = b"<< /Length 3 0 R /Filter /FlateDecode >>\nstream\n" + packed + b"\nendstream"
+        objects[2] = b"%d" % (len(packed) + more)
+        text, places = b"%PDF-1.3\n", []
+        for number, thing in enumerate(objects, 1):
+            places.append(len(text) + off)
+            text += b"%d 0 obj\n%s\nendobj\n" % (number, thing)
+        start = len(text)
+        text += b"xref\n0 5\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % place for place in places)
+        text += b"trailer\n<< /Size 5 /ID [ <%s>\n<%s> ] >>\nstartxref\n%d\n%%%%EOF\n" % (ident, ident, start)
+        return {"pdf": base64.b64encode(text).decode("ascii")}
+
+    def test_what_quartz_makes_up_in_a_pdf_is_masked(self):
+        def printed(**parts):
+            return [self.answers("window.printToPDF", self.pdf(**parts))]
+        one = printed()
+        self.expect("PASS", one, printed(tag=b"QRSTUV", day=b"20261226004131Z00'00'", ident=b"41" * 16,
+                                       gap=b"\x20\xe7\x42\x7a\xff\x7f" + b"\0" * 10))
+        for wrong in (dict(page=b"q  Q"), dict(tag=b"QRSTUV", second=b"ABCDEF"), dict(day=b""), dict(off=1),
+                      dict(more=1), dict(ident=b"41"), dict(gap=b"\0" * 20)):
+            self.expect("FAIL", one, printed(**wrong), why="fd3.out res window.printToPDF")
+        self.expect("FAIL", one, [self.answers("window.printToPDF", {"pdf": ""})])
+        self.expect("FAIL", one, [self.answers("window.printToPDF", {})])
+
+    @staticmethod
+    def png(width=100, height=100, spots=(), kind=2, filtered=0):
+        size = {2: 3, 6: 4}[kind]
+        rows = [bytearray(b"\x40" * (width * size)) for _ in range(height)]
+        for x, y in spots:
+            rows[y][x * size] = 200
+        data, above = bytearray(), bytearray(width * size)
+        for row in rows:
+            data.append(filtered)
+            for x, value in enumerate(row):
+                left = row[x - size] if x >= size else 0
+                corner = above[x - size] if x >= size else 0
+                near = sorted(((abs(above[x] - corner), 0, left), (abs(left - corner), 1, above[x]),
+                               (abs(left + above[x] - 2 * corner), 2, corner)))[0][2]
+                data.append((value - (0, left, above[x], (left + above[x]) // 2, near)[filtered]) & 255)
+            above = row
+
+        def chunk(name, body):
+            return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body) & 0xffffffff)
+        head = struct.pack(">IIBBBBB", width, height, 8, kind, 0, 0, 0)
+        return base64.b64encode(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(bytes(data)))
+                                + chunk(b"IEND", b"")).decode("ascii")
+
+    def test_the_menu_bar_clock_and_the_dock_are_masked(self):
+        def captured(**parts):
+            return [self.answers("desktop.capture", {"png": self.png(**parts)})]
+
+        def listed(name, **parts):
+            return [self.answers("desktop.getSources", {"sources": [{"id": name, "thumbnail": self.png(**parts)}]})]
+        clock, dock, window = (90, 1), (70, 95), (50, 50)
+        for show in (captured, lambda **parts: listed("screen:1:0", **parts)):
+            self.expect("PASS", show(), show(spots=[clock, dock]))
+            for wrong in (dict(spots=[window]), dict(spots=[(10, 1)]), dict(spots=[(90, 5)]), dict(spots=[(70, 87)]),
+                          dict(width=101), dict(height=99), dict(kind=6)):
+                self.expect("FAIL", show(), show(**wrong), why="fd3.out res desktop")
+        for filtered in (1, 2, 3, 4):
+            self.expect("PASS", captured(spots=[window]), captured(spots=[window, clock], filtered=filtered))
+            self.expect("FAIL", captured(spots=[window]), captured(spots=[(51, 50)], filtered=filtered))
+        for wrong in ("", None, "iVBORw0KGgo=", "%%%"):
+            self.expect("FAIL", captured(), [self.answers("desktop.capture", {"png": wrong})])
+        # a window's own picture holds neither
+        self.expect("FAIL", listed("window:1:0"), listed("window:1:0", spots=[clock]))
+
+    def test_leftover_downloads_only_shift_the_number(self):
+        def saved(*names):
+            run = Run()
+            for name in names:
+                run.fd3_out.append(evt("download.done", filename=name, savePath="/Users/v/Downloads/" + name))
+            return [run]
+        first = saved("api-test-slow.bin", "api-test-slow-1.bin", "api-test-slow-1.bin")
+        self.expect("PASS", first, saved("api-test-slow-2.bin", "api-test-slow-3.bin", "api-test-slow-3.bin"))
+        for wrong in (saved("api-test-slow-2.bin", "api-test-slow-2.bin", "api-test-slow-2.bin"),
+                      saved("api-test-slow-2.bin", "api-test-slow-3.bin", "api-test-slow-4.bin"),
+                      saved("api-test-slow-2.bin", "api-test-slow-3.bin", "api-test-slow.bin"),
+                      saved("api-test-slow-2.bin", "api-test-slow-3.bin", "api-test-slow-3 2.bin")):
+            self.expect("FAIL", first, wrong, why="fd3.out evt download.done")
+        both = saved("api-test-slow-2.bin")
+        both[0].fd3_out[-1]["p"]["filename"] = "api-test-slow.bin"
+        self.expect("FAIL", saved("api-test-slow.bin"), both, why="fd3.out evt download.done")
+
+    def test_a_small_download_may_come_in_parts(self):
+        def progress(total, *received):
+            run = Run()
+            for count in received:
+                run.fd3_out.append(evt("download.updated", downloadId=1, state="progressing", receivedBytes=count,
+                                       totalBytes=total))
+            return [run]
+        whole = progress(65536, 0, 65536)
+        self.expect("PASS", whole, progress(65536, 0, 65209, 65536))
+        self.expect("PASS", whole, progress(65536, 0, 100, 65209, 65536))
+        for wrong in ((0,), (65536,), (0, 65209), (0, 65536, 65209), (0, 200, 100, 65536), (0, 70000, 65536)):
+            self.expect("FAIL", whole, progress(65536, *wrong), why="fd3.out evt download.updated")
+        self.expect("FAIL", progress(524288, 0, 524288), progress(524288, 0, 65536, 524288))
+
+    def test_cookies_are_ordered_one_by_one(self):
+        def changed(*names):
+            run = Run()
+            for name, removed in names:
+                run.fd3_out.append(evt("cookies.changed", removed=removed, cookie={"name": name, "domain": "d"}))
+            return [run]
+        usual = changed(("a", False), ("a", True), ("b", False), ("b", True))
+        self.expect("PASS", usual, changed(("a", False), ("b", False), ("a", True), ("b", True)))
+        for wrong in ((("a", True), ("a", False), ("b", False), ("b", True)),
+                      (("a", False), ("b", False), ("b", True)),
+                      (("a", False), ("a", True), ("b", False), ("b", True), ("b", True))):
+            self.expect("FAIL", usual, changed(*wrong), why="fd3.out evt cookies.changed d")
+
+    def test_a_request_id_may_be_used_again(self):
+        def asked(*requests):
+            run = Run()
+            for ident, stage, url in requests:
+                run.fd3_out.append(call("webRequest.dispatch", len(run.fd3_out), windowId=1, requestId=ident,
+                                        stage=stage, url=url))
+            return [run]
+        usual = asked(("1", "before", "a"), ("2", "before", "b"), ("3", "before", "c"), ("4", "before", "a"))
+        self.expect("PASS", usual, asked(("7", "before", "a"), ("8", "before", "b"), ("7", "before", "c"),
+                                         ("8", "before", "a")))
+        self.expect("PASS", usual, asked(("7", "before", "a"), ("8", "before", "b"), ("9", "before", "c"),
+                                         ("7", "before", "a")))
+        # one id for every request is no reuse
+        self.expect("FAIL", usual, asked(("7", "before", "a"), ("7", "before", "b"), ("7", "before", "c"),
+                                         ("7", "before", "a")), why="webRequest.dispatch")
+        stages = asked(("1", "before", "a"), ("2", "before", "b"), ("1", "headers", "a"))
+        self.expect("PASS", stages, asked(("8", "before", "a"), ("7", "before", "b"), ("8", "headers", "a")))
+        self.expect("FAIL", stages, asked(("8", "before", "a"), ("7", "before", "b"), ("7", "headers", "a")))
+        self.expect("FAIL", stages, asked(("8", "before", "a"), ("7", "before", "b"), ("9", "headers", "a")))
+
+    PRELOAD = u"window.__electronRuntime = {}; /* the preload */"
+
+    def loads(self, run, urls, replies=(1, 2), reports=1):
+        """RUN with a page load for each of URLS: what the suites' preload sends, and what comes back."""
+        for url in urls:
+            ident = 100 + len(run.fd3_out)
+            run.fd3_out.append(evt("window.didNavigate", windowId=1, url=url))
+            self.preloads(run, ident, replies, reports)
+        return run
+
+    def preloads(self, run, ident, replies=(1, 2), reports=1):
+        def sends(channel, **more):
+            message = dict(channel=channel, args=[], **more)
+            run.bridge.append(page("send", message))
+            run.fd3_out.append(evt("ipc.rendererAsync", windowId=1, **message))
+        run.bridge += [page("script", self.PRELOAD), page("sendSync", {"channel": "api-test-sync", "args": []}),
+                       page("reply", {"value": "sync"})]
+        run.fd3_out.append(call("ipc.rendererSync", ident, windowId=1, channel="api-test-sync", args=[]))
+        run.fd3_in.append(res(ident, "sync"))
+        sends("api-test-invoke", requestId=1)
+        sends("api-test-invoke-throws", requestId=2)
+        for number in replies:
+            answer = dict(windowId=1, channel="__electron_invoke_reply", args=[number, number == 1, "text"])
+            run.fd3_in.append(cmd("window.send", **answer))
+            run.bridge.append(dispatch(answer))
+        for _ in range(reports):
+            sends("api-test-findings")
+
+    def test_two_invokes_may_be_answered_in_either_order(self):
+        usual = [self.loads(Run(), "ab")]
+        for replies in ((2, 1), (1, 2)):
+            self.expect("PASS", usual, [self.loads(self.loads(Run(), "a", replies), "b")])
+        for replies in ((1,), (2,), (1, 1), (2, 2), (1, 2, 1), (1, 3)):
+            self.expect("FAIL", usual, [self.loads(self.loads(Run(), "a", replies), "b")],
+                        why="__electron_invoke_reply")
+        # Node answers in either order, but the page must see the one Node chose
+        swapped = self.loads(Run(), "ab")
+        at = [n for n, record in enumerate(swapped.bridge) if "__electron_invoke_reply" in record["text"]]
+        swapped.bridge[at[0]], swapped.bridge[at[1]] = swapped.bridge[at[1]], swapped.bridge[at[0]]
+        self.expect("FAIL", usual, [swapped], why="in the order Node sent them")
+
+    def test_a_preload_may_report_twice(self):
+        usual = [self.loads(Run(), "ab")]
+        self.expect("PASS", usual, [self.loads(self.loads(Run(), "a", reports=2), "b")])
+        self.expect("PASS", [self.loads(Run(), "ab", reports=2)], usual)
+        for reports in (0, 3):
+            self.expect("FAIL", usual, [self.loads(self.loads(Run(), "a", reports=reports), "b")],
+                        why="api-test-findings")
+        # two reports that differ are two frames
+        other = self.loads(self.loads(Run(), "a", reports=2), "b")
+        at = [n for n, frame in enumerate(other.fd3_out) if frame.get("p", {}).get("channel") == "api-test-findings"]
+        other.fd3_out[at[1]] = evt("ipc.rendererAsync", windowId=1, channel="api-test-findings", args=[1])
+        self.expect("FAIL", usual, [other], why="api-test-findings")
+        # one of two that the host does not pass on
+        once = self.loads(self.loads(Run(), "a", reports=2), "b")
+        del once.fd3_out[at[1]]
+        self.expect("FAIL", usual, [once], why="api-test-findings passed on")
 
     def test_lanes_prints_the_varying_ones(self):
         a, b = self.put(self.resized(1, 2)), self.put(self.resized(2, 1))
