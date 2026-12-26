@@ -43,6 +43,9 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     NSMutableDictionary *_trays;             // trayId -> NSStatusItem
     NSMutableDictionary *_webRequestFilters;  // stage -> URL patterns
     NSMutableDictionary *_downloadResumeData; // downloadId -> engine resume blob
+    NSMutableDictionary *_downloadPartitions; // downloadId -> its session's partition
+    NSMutableArray *_cookieStores;           // of [store, [partition]]: whose changes the app hears of, and for which sessions
+    NSMutableDictionary *_pausing;           // downloadId -> the replies of the resumes that wait for the engine to stop
     NSMenu *_popupMenu;                       // the menu a popup is showing
     BOOL _popupCancelled;
     NSMutableDictionary *_hotKeys;           // shortcutId -> hot key record
@@ -71,12 +74,12 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [[self dataStore] setCookieObserver:nil];
+    [self stopCookieMonitor];
     [_engine setDelegate:nil];
     for (id<EHEngineDownload> download in [_downloads allValues]) [download setDelegate:nil];
     [_powerBlockers release];
     [_trays release]; [_hotKeys release];
-    [_downloads release]; [_downloadInfo release];
+    [_downloads release]; [_downloadInfo release]; [_pausing release]; [_downloadPartitions release];
     [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release];
     [_rendererRuntimeSource release];
     [super dealloc];
@@ -103,7 +106,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [control setTitle:@"CONTROL"];
     // A page in a window that does not exist, and that says nothing to the app; never released, like the window.
     EHWindow *source = [[EHWindow alloc] initWithId:-1 options:@{@"width": @420, @"height": @320, @"show": @NO,
-        @"hostedInWindowId": @-1} mainProcess:nil engine:_engine];
+        @"hostedInWindowId": @-1} partition:nil mainProcess:nil engine:_engine];
     [[source page] loadHTML:@"<body style='margin:0;background:#0a7d3a;height:100%'></body>" baseURL:nil];
     [control setContentView:[[source page] view]];
     [control makeKeyAndOrderFront:nil];
@@ -179,11 +182,23 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     return nil;
 }
 
-// The app's session. Commands name no other: they carry no partition.
-- (id<EHEngineDataStore>)dataStore { return [_engine dataStoreForPartition:nil]; }
+// The partition that a command names; @"" for the default session, which it needn't name.
+static NSString *partitionOf(NSDictionary *payload) {
+    return [payload[@"partition"] isKindOfClass:[NSString class]] ? payload[@"partition"] : @"";
+}
+- (id<EHEngineDataStore>)storeOf:(NSString *)partition { return [_engine dataStoreForPartition:[partition length] ? partition : nil]; }
+static NSString *refusal(NSString *partition) {
+    return [NSString stringWithFormat:@"the session \"%@\" can't be kept apart from the others here", partition];
+}
 
 - (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method
             payload:(NSDictionary *)payload reply:(EHReply)reply {
+    NSString *partition = partitionOf(payload);
+    // Never another session's store in its place. window.create says so by its answer.
+    if ([partition length] && ![method isEqualToString:@"window.create"] && ![self storeOf:partition]) {
+        reply(nil, refusal(partition));
+        return;
+    }
     if ([self askEngine:method payload:payload reply:reply]) return;
     NSString *error = nil;
     id result = [self resultForCommand:method payload:payload error:&error];
@@ -194,9 +209,17 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 - (BOOL)askEngine:(NSString *)method payload:(NSDictionary *)payload reply:(EHReply)reply {
     id<EHEngineView> page = [[self windowForPayload:payload] page];   // nil once its window is destroyed
     if ([method isEqualToString:@"window.executeJavaScript"]) {
-        if (!page) { reply([NSNull null], nil); return YES; }
-        [page evaluate:payload[@"script"] inFrame:nil world:EHWorldPage
-            completion:^(EHIPCPayload *value, NSError *failure) { reply(value ?: [NSNull null], nil); }];
+        if (!page) { reply([NSNull null], payload[@"reports"] ? @"Object has been destroyed" : nil); return YES; }
+        // reports: the value is as the engine wrote it, and the app is told what went wrong. Without it our own script has
+        // said so in the value (browser-window.js executeJavaScript).
+        BOOL reports = [payload[@"reports"] boolValue];
+        NSString *document = payload[@"documentId"];
+        EHFrameRef *frame = ![document isKindOfClass:[NSString class]] || ![document length] ? nil
+            : [EHFrameRef frameWithViewId:[payload[@"windowId"] integerValue] documentId:document frameId:nil isMainFrame:YES
+                                      url:nil origin:nil world:EHWorldPage attributed:YES];
+        [page evaluate:payload[@"script"] inFrame:frame world:EHWorldPage completion:^(EHIPCPayload *value, NSError *failure) {
+            reply(value ?: [NSNull null], reports ? [failure localizedDescription] : nil);
+        }];
         return YES;
     }
     if ([method isEqualToString:@"window.findInPage"]) {
@@ -234,62 +257,38 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return YES;
     }
     if ([method isEqualToString:@"session.clearCache"]) {
-        [[self dataStore] clearCacheWithCompletion:^{ reply([NSNull null], nil); }];
+        [[self storeOf:partitionOf(payload)] clearCacheWithCompletion:^{ reply([NSNull null], nil); }];
         return YES;
     }
     if ([method isEqualToString:@"session.getCacheSize"]) {
-        [[self dataStore] cacheSizeWithCompletion:^(unsigned long long bytes) { reply(@(bytes), nil); }];
+        [[self storeOf:partitionOf(payload)] cacheSizeWithCompletion:^(unsigned long long bytes) { reply(@(bytes), nil); }];
         return YES;
     }
     if ([method isEqualToString:@"session.clearAuthCache"]) {
-        [[self dataStore] clearCredentialsWithCompletion:^{ reply([NSNull null], nil); }];
+        [[self storeOf:partitionOf(payload)] clearCredentialsWithCompletion:^{ reply([NSNull null], nil); }];
         return YES;
     }
     if ([method isEqualToString:@"session.clearStorageData"]) {
         NSArray *types = payload[@"storages"];
-        [[self dataStore] clearData:[types isKindOfClass:[NSArray class]] ? types : nil origin:payload[@"origin"]
+        [[self storeOf:partitionOf(payload)] clearData:[types isKindOfClass:[NSArray class]] ? types : nil origin:payload[@"origin"]
                          completion:^{ reply([NSNull null], nil); }];
         return YES;
     }
     if ([method isEqualToString:@"cookies.get"]) {
-        [[self dataStore] cookiesMatching:payload completion:^(NSArray *cookies) { reply(cookies, nil); }];
+        [[self storeOf:partitionOf(payload)] cookiesMatching:payload completion:^(NSArray *cookies) { reply(cookies, nil); }];
         return YES;
     }
     if ([method isEqualToString:@"cookies.set"]) {
-        [[self dataStore] setCookie:payload completion:^(NSString *failure) { reply(@(failure == nil), nil); }];
+        [[self storeOf:partitionOf(payload)] setCookie:payload completion:^(NSString *failure) { reply(@(failure == nil), nil); }];
         return YES;
     }
     if ([method isEqualToString:@"cookies.remove"]) {
-        [[self dataStore] removeCookieNamed:payload[@"name"] url:payload[@"url"]
+        [[self storeOf:partitionOf(payload)] removeCookieNamed:payload[@"name"] url:payload[@"url"]
                                  completion:^{ reply([NSNull null], nil); }];
         return YES;
     }
-    // Pausing keeps the bytes already fetched so the transfer can pick up where
-    // it left off. The engine's own resume data is used when it offers any;
-    // otherwise the rest is asked for with a range request and joined onto what
-    // is already on disk.
-    if ([method isEqualToString:@"download.pause"]) {
-        NSNumber *key = @([payload[@"downloadId"] integerValue]);
-        id<EHEngineDownload> download = _downloads[key];
-        NSMutableDictionary *info = _downloadInfo[key];
-        if (!download || ![info[@"resumable"] boolValue]) { reply(@{@"paused": @NO}, nil); return YES; }
-        [download cancelWithResumeData:^(NSData *resumeData) {
-            if (_downloads[key] != download) { reply(@{@"paused": @NO}, nil); return; }   // cancelled meanwhile
-            if (resumeData) {
-                if (!_downloadResumeData) _downloadResumeData = [[NSMutableDictionary alloc] init];
-                _downloadResumeData[key] = resumeData;
-            }
-            info[@"paused"] = @YES;
-            [_downloads removeObjectForKey:key];
-
-            // Whatever reached disk is what the rest will be added to.
-            NSString *savePath = info[@"savePath"] ?: @"";
-            NSDictionary *attributes = [[NSFileManager defaultManager]
-                attributesOfItemAtPath:savePath error:NULL];
-            info[@"resumeFrom"] = attributes[NSFileSize] ?: @0;
-            [self updateDownload:key with:@{@"state": @"progressing", @"paused": @YES}];
-            reply(@{@"paused": @YES}, nil);
-        }];
+    if ([method isEqualToString:@"download.resume"]) {
+        [self resumeDownload:@([payload[@"downloadId"] integerValue]) reply:reply];
         return YES;
     }
     return NO;
@@ -348,8 +347,10 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         }
         EHWindow *window = [[EHWindow alloc] initWithId:windowId
                                                 options:payload[@"options"] ?: @{}
+                                              partition:partitionOf(payload)
                                             mainProcess:_mainProcess
                                                  engine:_engine];
+        if (!window) return @{@"refused": refusal(partitionOf(payload))};
         EHPreloadScript *preload = [[[EHPreloadScript alloc] init] autorelease];
         [preload setSource:[self preloadSourceFor:payload[@"options"]]];
         [preload setWorld:EHWorldPreload];
@@ -371,8 +372,8 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     }
     if ([method isEqualToString:@"window.show"]) {
         EHWindow *window = [self windowForPayload:payload];
-        [[window window] makeKeyAndOrderFront:nil];
-        [NSApp activateIgnoringOtherApps:YES];
+        if (window) [window bringForward];
+        else [NSApp activateIgnoringOtherApps:YES];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.hide"]) {
@@ -1471,46 +1472,18 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     if ([method isEqualToString:@"download.start"]) {
         NSURL *url = [NSURL URLWithString:payload[@"url"] ?: @""];
         if (!url) { *error = @"invalid download URL"; return nil; }
-        [self registerDownload:[[self dataStore] downloadRequest:[NSURLRequest requestWithURL:url]]];
+        [self registerDownload:[[self storeOf:partitionOf(payload)] downloadRequest:[NSURLRequest requestWithURL:url]]
+                            of:partitionOf(payload)];
         return [NSNull null];
     }
-    if ([method isEqualToString:@"download.resume"]) {
-        NSNumber *key = @([payload[@"downloadId"] integerValue]);
-        NSMutableDictionary *info = _downloadInfo[key];
-        if (!info || ![info[@"paused"] boolValue]) return @{@"resumed": @NO};
-
-        id<EHEngineDownload> download = nil;
-        NSData *resumeData = _downloadResumeData[key];
-        if (resumeData) {
-            download = [[self dataStore] resumeDownload:resumeData path:info[@"savePath"] ?: @""];
-        }
-        if (!download) {
-            // Ask for the part that is missing and add it to the file that is
-            // already there.
-            long long from = [info[@"resumeFrom"] longLongValue];
-            NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
-                [NSURL URLWithString:info[@"url"] ?: @""]];
-            [request setValue:[NSString stringWithFormat:@"bytes=%lld-", from]
-           forHTTPHeaderField:@"Range"];
-            NSString *partPath = [(info[@"savePath"] ?: @"")
-                stringByAppendingPathExtension:@"part"];
-            info[@"appendTo"] = info[@"savePath"] ?: @"";
-            info[@"partPath"] = partPath;
-            download = [[self dataStore] downloadRequest:request];
-        }
-        if (!download) return @{@"resumed": @NO};
-
-        [self followDownload:download as:key];
-        [_downloadResumeData removeObjectForKey:key];
-        info[@"paused"] = @NO;
-        [self updateDownload:key with:@{@"state": @"progressing", @"paused": @NO}];
-        return @{@"resumed": @YES};
+    if ([method isEqualToString:@"download.pause"]) {
+        return @{@"paused": [self pauseDownload:@([payload[@"downloadId"] integerValue])] ? @YES : @NO};
     }
     if ([method isEqualToString:@"download.canResume"]) {
         NSNumber *key = @([payload[@"downloadId"] integerValue]);
         NSMutableDictionary *info = _downloadInfo[key];
-        return @([info[@"paused"] boolValue] &&
-                 (_downloadResumeData[key] != nil || info[@"resumeFrom"] != nil));
+        return @(_pausing[key] != nil || ([info[@"paused"] boolValue] &&
+                 (_downloadResumeData[key] != nil || info[@"resumeFrom"] != nil)));
     }
     if ([method isEqualToString:@"download.cancel"]) {
         NSNumber *key = @([payload[@"downloadId"] integerValue]);
@@ -1528,18 +1501,23 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
 
+    if ([method isEqualToString:@"cookies.observe"]) {
+        [self tellOfCookiesIn:partitionOf(payload)];
+        return [NSNull null];
+    }
+
     // --- custom URL schemes ---
     if ([method isEqualToString:@"protocol.register"]) {
         // The app says only whether it asked for privileges, not which.
-        return @([[self dataStore] registerScheme:payload[@"scheme"]
+        return @([[self storeOf:partitionOf(payload)] registerScheme:payload[@"scheme"]
             privileges:[payload[@"privileged"] boolValue] ? [NSSet setWithObject:@"standard"] : [NSSet set]]);
     }
     if ([method isEqualToString:@"protocol.unregister"]) {
-        [[self dataStore] unregisterScheme:payload[@"scheme"]];
+        [[self storeOf:partitionOf(payload)] unregisterScheme:payload[@"scheme"]];
         return @YES;
     }
     if ([method isEqualToString:@"protocol.isRegistered"]) {
-        return @([[self dataStore] handlesScheme:payload[@"scheme"]]);
+        return @([[self storeOf:partitionOf(payload)] handlesScheme:payload[@"scheme"]]);
     }
     if ([method isEqualToString:@"protocol.respond"]) {
         [_engine completeSchemeRequest:payload[@"requestId"] with:payload];
@@ -2129,13 +2107,17 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 }
 
 - (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download inView:(id<EHEngineView>)view {
-    [self registerDownload:download];
+    NSString *partition = nil;   // that of the window whose page began it
+    for (EHWindow *window in [_windows allValues]) if (view && [window page] == view) partition = [window partition];
+    [self registerDownload:download of:partition];
 }
 
 #pragma mark - Downloads
 
-- (void)registerDownload:(id<EHEngineDownload>)download {
+- (void)registerDownload:(id<EHEngineDownload>)download of:(NSString *)partition {
     NSNumber *key = @(_nextDownloadId++);
+    if (!_downloadPartitions) _downloadPartitions = [[NSMutableDictionary alloc] init];
+    _downloadPartitions[key] = partition ?: @"";
     _downloadInfo[key] = [NSMutableDictionary dictionaryWithDictionary:@{
         @"downloadId": key, @"url": [download url], @"receivedBytes": @0,
         @"totalBytes": @0, @"state": @"progressing", @"filename": @""}];
@@ -2152,6 +2134,77 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 - (NSNumber *)keyForDownload:(id<EHEngineDownload>)download {
     NSNumber *key = objc_getAssociatedObject(download, @selector(followDownload:as:));
     return key && _downloads[key] == download ? key : nil;
+}
+
+// Pausing keeps the bytes already fetched so the transfer can pick up where it left off. The engine's own resume data is
+// used when it offers any; otherwise the rest is asked for with a range request and joined onto what is already on disk.
+// NO: it can't be paused. YES may come before the engine has stopped: until then the download is in _pausing, its bytes may
+// still come, and it may even end.
+- (BOOL)pauseDownload:(NSNumber *)key {
+    NSMutableDictionary *info = _downloadInfo[key];
+    if (_pausing[key]) {   // whatever was to resume it after that won't now
+        for (EHReply resumed in _pausing[key]) resumed(@{@"resumed": @NO}, nil);
+        [_pausing[key] removeAllObjects];
+        return YES;
+    }
+    id<EHEngineDownload> download = _downloads[key];
+    if (!download || ![info[@"resumable"] boolValue]) return [info[@"paused"] boolValue];
+    if (!_pausing) _pausing = [[NSMutableDictionary alloc] init];
+    _pausing[key] = [NSMutableArray array];
+    [download cancelWithResumeData:^(NSData *resumeData) {
+        NSArray *resumes = [[_pausing[key] retain] autorelease];
+        [_pausing removeObjectForKey:key];
+        if (_downloads[key] == download) {   // otherwise it ended or was cancelled meanwhile
+            if (resumeData) {
+                if (!_downloadResumeData) _downloadResumeData = [[NSMutableDictionary alloc] init];
+                _downloadResumeData[key] = resumeData;
+            }
+            info[@"paused"] = @YES;
+            [_downloads removeObjectForKey:key];
+
+            // Whatever reached disk is what the rest will be added to.
+            NSString *savePath = info[@"savePath"] ?: @"";
+            NSDictionary *attributes = [[NSFileManager defaultManager]
+                attributesOfItemAtPath:savePath error:NULL];
+            info[@"resumeFrom"] = attributes[NSFileSize] ?: @0;
+            [self updateDownload:key with:@{@"state": @"progressing", @"paused": @YES}];
+        }
+        for (EHReply resumed in resumes) [self resumeDownload:key reply:resumed];
+    }];
+    return YES;
+}
+
+- (void)resumeDownload:(NSNumber *)key reply:(EHReply)reply {
+    if (_pausing[key]) { [_pausing[key] addObject:[[reply copy] autorelease]]; return; }
+    NSMutableDictionary *info = _downloadInfo[key];
+    if (!info || ![info[@"paused"] boolValue]) { reply(@{@"resumed": @NO}, nil); return; }
+
+    id<EHEngineDownload> download = nil;
+    NSData *resumeData = _downloadResumeData[key];
+    if (resumeData) {
+        download = [[self storeOf:_downloadPartitions[key]] resumeDownload:resumeData path:info[@"savePath"] ?: @""];
+    }
+    if (!download) {
+        // Ask for the part that is missing and add it to the file that is
+        // already there.
+        long long from = [info[@"resumeFrom"] longLongValue];
+        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
+            [NSURL URLWithString:info[@"url"] ?: @""]];
+        [request setValue:[NSString stringWithFormat:@"bytes=%lld-", from]
+       forHTTPHeaderField:@"Range"];
+        NSString *partPath = [(info[@"savePath"] ?: @"")
+            stringByAppendingPathExtension:@"part"];
+        info[@"appendTo"] = info[@"savePath"] ?: @"";
+        info[@"partPath"] = partPath;
+        download = [[self storeOf:_downloadPartitions[key]] downloadRequest:request];
+    }
+    if (!download) { reply(@{@"resumed": @NO}, nil); return; }
+
+    [self followDownload:download as:key];
+    [_downloadResumeData removeObjectForKey:key];
+    info[@"paused"] = @NO;
+    [self updateDownload:key with:@{@"state": @"progressing", @"paused": @NO}];
+    reply(@{@"resumed": @YES}, nil);
 }
 
 - (void)updateDownload:(NSNumber *)key with:(NSDictionary *)changes {
@@ -2227,7 +2280,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     NSMutableDictionary *info = _downloadInfo[key];
     info[@"filename"] = filename ?: @"";
     id answer = [_mainProcess callSync:@"download.willDownload" payload:info timeout:10.0];
-    if (_downloads[key] != download) { decision(nil, NO); return; }   // cancelled or paused meanwhile
+    if (_downloads[key] != download || _pausing[key]) { decision(nil, NO); return; }   // cancelled or paused meanwhile
     if ([answer isKindOfClass:[NSDictionary class]]) {
         if ([answer[@"cancelled"] boolValue]) {
             decision(nil, NO);
@@ -2295,11 +2348,31 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     [_downloads removeObjectForKey:key];
 }
 
-- (void)startCookieMonitor {
+- (void)startCookieMonitor { [self tellOfCookiesIn:@""]; }
+
+// Each change goes to the app once for every session that its store serves and that the app listens to. WebKit1 has one store.
+- (void)tellOfCookiesIn:(NSString *)partition {
+    id<EHEngineDataStore> store = [self storeOf:partition];
+    if (!store) return;
+    for (NSArray *each in _cookieStores) if (each[0] == store) {
+        if (![each[1] containsObject:partition]) [each[1] addObject:partition];
+        return;
+    }
+    if (!_cookieStores) _cookieStores = [[NSMutableArray alloc] init];
+    NSMutableArray *partitions = [NSMutableArray arrayWithObject:partition];
+    [_cookieStores addObject:@[store, partitions]];
     __block EHApp *app = self;   // which clears this before it goes
-    [[self dataStore] setCookieObserver:^(NSDictionary *change) {
-        [app->_mainProcess emit:@"cookies.changed" payload:change];
+    [store setCookieObserver:^(NSDictionary *change) {
+        for (NSString *each in [[partitions copy] autorelease]) {
+            NSMutableDictionary *named = [NSMutableDictionary dictionaryWithDictionary:change];
+            named[@"partition"] = each;
+            [app->_mainProcess emit:@"cookies.changed" payload:[each length] ? named : change];
+        }
     }];
+}
+- (void)stopCookieMonitor {
+    for (NSArray *each in _cookieStores) [each[0] setCookieObserver:nil];
+    [_cookieStores release]; _cookieStores = nil;
 }
 
 - (NSString *)standardPathFor:(NSString *)name {

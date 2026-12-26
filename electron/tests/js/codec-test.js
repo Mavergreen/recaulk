@@ -440,8 +440,9 @@ async function test_every_codec_result_arrives() {
     Object.assign(console, saved);
   }
   // A function whose mark lands nowhere is unused, or is on a path this test lacks.
+  // main.decodeResult reads what an engine that names its documents gives: documents-test.js.
   for (const name of names) {
-    if (!marks.some((mark) => mark.includes(name))) wrong.push(`${name} marked nothing that arrived`);
+    if (name !== 'main.decodeResult' && !marks.some((mark) => mark.includes(name))) wrong.push(`${name} marked nothing that arrived`);
   }
   assert.strictEqual(wrong.length, 0, `\n  ${wrong.join('\n  ')}`);
 }
@@ -461,17 +462,17 @@ async function test_codec_is_the_only_encoder() {
 
   const index = read('electron/index.js');
   // The debug log prints the wire's own text, which passes nothing on.
-  const passed = index.replace(/codec\.decodeArgs\(payload\.args\)/g, '').replace(/JSON\.stringify\(payload\.args\)/g, '');
+  const passed = index.replace(/codec\.decodeArgs\(payload\.args(, (!!payload\.frame|true))?\)/g, '').replace(/JSON\.stringify\(payload\.args\)/g, '');
   if (/payload\.args/.test(passed)) wrong.push('index.js passes payload.args on without codec.decodeArgs');
-  if ((index.match(/codec\.encodeResult\(/g) || []).length !== 2) {
-    wrong.push('index.js does not encode both the sendSync and the invoke result with codec.encodeResult');
+  if ((index.match(/codec\.encodeResult\(/g) || []).length !== 4) {
+    wrong.push('index.js does not encode the sendSync result and the three of an invoke with codec.encodeResult');
   }
 
   const browserWindow = read('electron/browser-window.js');
   if (/[{,]\s*args\s*(:\s*args\s*)?\}/.test(browserWindow) || /payload\.args/.test(browserWindow)) {
     wrong.push('browser-window.js passes args on without codec.encodeArgs');
   }
-  if (!browserWindow.includes('codec.encodeArgs(args)')) wrong.push('browser-window.js never calls codec.encodeArgs');
+  if (!browserWindow.includes('codec.encodeArgs(args, ctx.attributed)')) wrong.push('browser-window.js never calls codec.encodeArgs');
   if (/JSON\.parse\(raw/.test(browserWindow)) wrong.push('browser-window.js parses an eval result itself');
 
   if (!read('electron/message-channel.js').includes('codec.clonePortMessage(message)')) {

@@ -1,0 +1,674 @@
+'use strict';
+// spec: electron/runtime/host/EHMainProcess.h, electron/runtime/js/channel.js -- what our JavaScript puts on fd 3 and makes of
+//       what comes: which commands wait for a person, which the host may answer late, whose session a command is about,
+//       and which document a message came from and goes to. The host is a stand-in. What Electron does is by reading where a case
+//       says so, and UNVERIFIED: no genuine run has been asked.
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '../../runtime');
+for (const name of ['EH_DEBUG', 'EH_TRACE', 'EH_DEFAULT_UA']) delete process.env[name];
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'documents-test.'));
+process.env.HOME = home;
+process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }));
+
+const { Channel } = require(path.join(ROOT, 'js/channel.js'));
+const { loadRenderer } = require('./renderer-env');
+const { build } = require(path.join(ROOT, 'js/electron/index.js'));
+const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve)); };
+
+// The whole of our electron module on a channel whose other end is this test. sent: every frame but callSync's; asked: callSync's
+// methods and payloads, which answers[method] answers.
+function start(environment = {}) {
+  Object.assign(process.env, environment);
+  const channel = Object.create(Channel.prototype);
+  Object.assign(channel, { buffer: '', nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
+  const host = { channel, sent: [], asked: [], answers: {} };
+  channel.socket = { write: (line) => host.sent.push(JSON.parse(line)) };
+  channel.callSync = (method, payload) => {
+    host.asked.push([method, payload]);
+    return host.answers[method] ? host.answers[method](payload) : null;
+  };
+  const feed = (frame) => channel.onData(Buffer.from(`${JSON.stringify(frame)}\n`));
+  host.emit = (n, p) => feed({ t: 'evt', n, p });
+  host.answer = (frame, r) => feed({ t: 'res', id: frame.id, ok: true, r });
+  host.fail = (frame, e) => feed({ t: 'res', id: frame.id, ok: false, e });
+  host.take = (method) => {       // the frames of that method so far, which are then forgotten
+    const taken = host.sent.filter((frame) => frame.m === method);
+    host.sent = host.sent.filter((frame) => frame.m !== method);
+    return taken;
+  };
+  host.electron = build(channel, {
+    appPath: home, resourcePath: home, bundlePath: home, appName: 'DocumentsTest', appVersion: '1',
+  });
+  for (const name of Object.keys(environment)) delete process.env[name];
+  return host;
+}
+
+// An engine that says which document speaks, as EHWKEngine.h writes its messages: arguments and values are clone.js's text.
+// A page of it: say(mode, channel, args) sends as that document, and got is what the host was given for the view.
+const clone = require(path.join(ROOT, 'js/clone.js'));
+const startAttributed = () => start({ EH_ATTRIBUTED: '1' });
+function documentOf(host, windowId, documentId, url) {
+  const frame = { documentId, frameId: 'main', isMainFrame: true, url, origin: new URL(url).origin, attributed: true };
+  const payload = (mode, channel, args, requestId) => ({
+    channel, mode, args: clone.encode(args), windowId, frame: { ...frame }, ...(requestId === undefined ? {} : { requestId }),
+  });
+  return {
+    frame,
+    say: (mode, channel, args, requestId) => host.emit('ipc.rendererAsync', payload(mode, channel, args, requestId)),
+    ask: (channel, args) => host.channel.handlers.get('ipc.rendererSync')(payload('sendSync', channel, args)),
+  };
+}
+const sentTo = (host) => host.take('window.send').map(({ p }) => ({
+  ...p, ...(p.args === undefined ? {} : { args: clone.decode(p.args) }), ...(p.ok ? { value: clone.decode(p.value) } : {}),
+}));
+
+// A real Channel. What it writes goes to sent; what is written to `end` is what callSync reads.
+function wired() {
+  const file = path.join(home, `wire${wired.next = (wired.next || 0) + 1}`);
+  const end = fs.openSync(file, 'w'), fd = fs.openSync(file, 'r');
+  const channel = Object.create(Channel.prototype);
+  const sent = [];
+  Object.assign(channel, { fd, buffer: '', nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
+  channel.socket = { pause() {}, resume() {}, write: (line) => sent.push(JSON.parse(line)) };
+  return { channel, end, sent };
+}
+
+// bootstrap.js itself in a child, with this app and a real socket on fd 3, whose other end is this test: hears(frame, write)
+// gets each frame the child sends. The app calls report(value) once; that's the result.
+let apps = 0;
+let sentByLastApp = [];
+function runApp(main, hears) {
+  sentByLastApp = [];
+  const appPath = path.join(home, `app${++apps}`);
+  fs.mkdirSync(appPath);
+  fs.writeFileSync(path.join(appPath, 'index.js'),
+    `const report = (value) => console.log('REPORT ' + JSON.stringify(value));\n(${main})(require('electron'), report);\n`);
+  const child = spawn(process.execPath, [path.join(ROOT, 'js/bootstrap.js')], {
+    stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
+    env: { ...process.env, EH_ATTRIBUTED: '1', HOME: home, EH_APP_PATH: appPath, EH_RESOURCE_PATH: home, EH_BUNDLE_PATH: home, EH_APP_NAME: 'Unit' },
+  });
+  const socket = child.stdio[3];
+  const write = (frame) => socket.write(`${JSON.stringify(frame)}\n`);
+  let frames = '';
+  socket.setEncoding('utf8');
+  socket.on('error', () => {});
+  socket.on('data', (text) => {
+    const lines = (frames + text).split('\n');
+    frames = lines.pop();
+    for (const line of lines) { sentByLastApp.push(JSON.parse(line)); hears(JSON.parse(line), write); }
+  });
+  let said = '';
+  return new Promise((resolve, reject) => {
+    const end = (how, value) => { clearTimeout(timer); socket.destroy(); child.kill(); how(value); };
+    const timer = setTimeout(() => end(reject, new Error(`no report in 15 s: ${said}`)), 15000);
+    child.stderr.on('data', (text) => { said += text; });
+    child.stdout.on('data', (text) => {
+      said += text;
+      const report = /^REPORT (.*)\n/m.exec(said);
+      if (report) end(resolve, JSON.parse(report[1]));
+    });
+    child.on('exit', () => end(reject, new Error(`it exited: ${said}`)));
+  });
+}
+
+const cases = {
+  // spec: electron/runtime/host/EHMainProcess.h didReceiveCommand: -- the app waits only for what is answered before that returns
+  async 'no command that the host may answer late is sent by callSync'() {
+    const sync = new Set();
+    for (const name of fs.readdirSync(path.join(ROOT, 'js'), { recursive: true })) {
+      if (!name.endsWith('.js') || name === 'channel.js') continue;
+      const text = fs.readFileSync(path.join(ROOT, 'js', name), 'utf8');
+      const named = [...text.matchAll(/callSync\(\s*'([^']+)'/g)].map((match) => match[1]);
+      assert.strictEqual((text.match(/callSync\(/g) || []).length, named.length, `${name} hides which command it sends`);
+      named.forEach((method) => sync.add(method));
+    }
+    const host = fs.readFileSync(path.join(ROOT, 'host/EHApp.m'), 'utf8');
+    const asks = /\n- \(BOOL\)askEngine:[\s\S]*?\n}\n/.exec(host)[0];
+    const late = [...asks.matchAll(/\[method isEqualToString:@"([^"]+)"\]/g)].map((match) => match[1]);
+    assert.ok(sync.has('window.state') && late.includes('window.executeJavaScript'), 'it reads neither list');
+    assert.deepStrictEqual(late.filter((method) => sync.has(method)), []);
+  },
+
+  async 'a page is searched, captured and made a PDF while the app goes on'() {
+    const host = start();
+    const { webContents } = new host.electron.BrowserWindow();
+    const heard = [];
+    webContents.on('found-in-page', (event, { requestId, matches }) => heard.push(`find ${requestId}: ${matches}`));
+    assert.deepStrictEqual([webContents.findInPage('a'), webContents.findInPage('b')], [1, 2]);
+    webContents.capturePage().then((image) => heard.push(`image ${image.toPNG()}`));
+    webContents.printToPDF().then((pdf) => heard.push(`pdf ${pdf}`));
+    webContents.printToPDF().catch((error) => heard.push(error.message));
+    await settle();
+    assert.deepStrictEqual(heard, []);
+    const [a, b] = host.take('window.findInPage'), [image] = host.take('window.capturePage'), pdfs = host.take('window.printToPDF');
+    host.answer(a, { found: true });
+    await settle();
+    host.answer(b, { found: false });
+    host.answer(image, { png: Buffer.from('png').toString('base64') });
+    host.answer(pdfs[0], { pdf: Buffer.from('pdf').toString('base64') });
+    host.answer(pdfs[1], { pdf: '' });
+    await settle();
+    assert.deepStrictEqual(heard.sort(), ['find 1: 1', 'find 2: 0', 'image png', 'pdf pdf', 'the page could not be rendered to PDF']);
+  },
+
+  // spec: EHMainProcess.h callSync: -- an engine's completion doesn't come while the host waits for the app, so an app that
+  //       waited for one inside a handler would hold both up until a timeout
+  async 'a search inside will-download holds up neither the download nor the app'() {
+    const began = [];
+    let find = null;
+    const report = await runApp(`({ BrowserWindow, session }, report) => {
+      const window = new BrowserWindow();
+      window.webContents.on('found-in-page', (event, result) => report(result.matches));
+      session.defaultSession.on('will-download', (event, item) => { window.webContents.findInPage('x'); item.setSavePath('/there'); });
+      setTimeout(() => window.setTitle('ready'), 0);
+    }`, (frame, write) => {
+      if (frame.m === 'window.setTitle') {
+        began.push(Date.now());
+        write({ t: 'call', id: 1, m: 'download.willDownload', p: { downloadId: 1, filename: 'x' } });
+      } else if (frame.m === 'window.findInPage') find = frame;
+      else if (frame.t === 'res' && frame.id === 1) {
+        began.push(Date.now(), frame.r.savePath);
+        setTimeout(() => write({ t: 'res', id: find.id, ok: true, r: { found: true } }), 200);   // the engine is slow
+      }
+    });
+    assert.strictEqual(report, 1);
+    assert.strictEqual(began[2], '/there');
+    assert.ok(began[1] - began[0] < 5000, `the handler returned after ${began[1] - began[0]} ms`);
+  },
+
+  // spec: EHApp.m resumeDownload:reply: -- the host answers once it knows, which may take as long as the engine takes to pause
+  async 'a download is resumed without waiting, and is paused again if it could not be'() {
+    const host = start();
+    let item = null;
+    host.electron.session.defaultSession.on('will-download', (event, given) => { item = given; });
+    host.channel.handlers.get('download.willDownload')({ downloadId: 1, filename: 'x' });
+    host.answers['download.pause'] = () => ({ paused: true });
+    item.pause();
+    assert.strictEqual(item.isPaused(), true);
+    item.resume();
+    assert.strictEqual(item.isPaused(), false);
+    let [frame] = host.take('download.resume');
+    host.answer(frame, { resumed: true });
+    await settle();
+    assert.strictEqual(item.isPaused(), false);
+
+    item.pause();
+    item.resume();
+    [frame] = host.take('download.resume');
+    host.answer(frame, { resumed: false });
+    await settle();
+    assert.strictEqual(item.isPaused(), true, 'it was not resumed');
+
+    // The answer to an earlier resume says nothing about a later one
+    item.resume();
+    item.pause();
+    item.resume();
+    const [first, second] = host.take('download.resume');
+    host.answer(first, { resumed: false });
+    await settle();
+    assert.strictEqual(item.isPaused(), false);
+    host.fail(second, 'x');
+    await settle();
+    assert.strictEqual(item.isPaused(), true, 'it was not resumed either');
+
+    host.answers['download.pause'] = () => ({ paused: false });
+    item.pause();
+    assert.strictEqual(item.isPaused(), false, 'it can not be paused');
+  },
+
+  // spec: electron/runtime/host/EHEngine.h registerScheme:privileges: -- "the app must be told of a NO". Electron 44.12.2,
+  //       lib/browser/api/protocol.ts, by reading: handle gives nothing, so it throws; the others give false
+  async 'a scheme that the engine refuses is refused to the app'() {
+    const host = start();
+    const { protocol } = host.electron;
+    host.answers['protocol.register'] = ({ scheme }) => (scheme === 'mine' ? 1 : 0);
+    assert.strictEqual(protocol.registerFileProtocol('mine', () => {}), true);
+    assert.strictEqual(protocol.isProtocolRegistered('mine'), true);
+    for (const name of ['File', 'String', 'Buffer', 'Http', 'Stream']) {
+      assert.strictEqual(protocol[`register${name}Protocol`]('https', () => {}), false, name);
+      assert.strictEqual(protocol[`intercept${name}Protocol`]('https', () => {}), false, name);
+    }
+    assert.throws(() => protocol.handle('https', () => {}), /https/);
+    assert.strictEqual(protocol.isProtocolRegistered('https'), false);
+
+    // The handler that was there stays
+    let asked = 0;
+    protocol.handle('mine', () => { asked++; return { data: 'x' }; });
+    host.answers['protocol.register'] = () => 0;
+    assert.strictEqual(protocol.registerStringProtocol('mine', () => { asked = -9; }), false);
+    host.emit('protocol.request', { requestId: 1, scheme: 'mine', url: 'mine://x' });
+    await settle();
+    assert.strictEqual(asked, 1);
+  },
+
+  // spec: electron/runtime/host/EHApp.m partitionOf -- a command that names no partition is about the default session
+  async 'each session names itself in its commands, and the default one names none'() {
+    const host = start();
+    const { session, net, BrowserWindow, BrowserView } = host.electron;
+    host.answers['protocol.register'] = () => 1;
+    host.answers['window.create'] = () => ({});
+    const use = async (one, webPreferences) => {
+      host.sent = []; host.asked = [];
+      one.cookies.get({}); one.cookies.set({ url: 'http://a' }); one.cookies.remove('http://a', 'n'); one.cookies.flushStore();
+      one.clearCache(); one.getCacheSize(); one.clearAuthCache(); one.clearData({}); one.clearStorageData();
+      one.resolveProxy('http://a'); one.downloadURL('http://a');
+      one.protocol.handle('mine', () => {}); one.protocol.unhandle('mine');
+      new BrowserWindow({ webPreferences }).webContents.downloadURL('http://a');
+      new BrowserView({ webPreferences });
+      net.request({ url: 'http://unit.invalid/', ...webPreferences }).on('error', () => {}).end();
+      await settle();
+      const all = [...host.sent.map((frame) => [frame.m, frame.p]), ...host.asked];
+      const of = {};
+      for (const [method, payload] of all) (of[method] = of[method] || []).push(payload.partition);
+      return of;
+    };
+    const names = ['cookies.get', 'cookies.set', 'cookies.remove', 'cookies.flushStore', 'session.clearCache', 'session.getCacheSize',
+      'session.clearAuthCache', 'session.clearStorageData', 'session.resolveProxy', 'download.start', 'protocol.register',
+      'protocol.unregister', 'window.create'];
+    const a = session.fromPartition('persist:a');
+    const wanted = (partition) => Object.fromEntries(names.map((name) => [name,
+      Array(['cookies.get', 'session.clearStorageData', 'download.start', 'window.create'].includes(name) ? 2 : 1).fill(partition)]));
+    const sorted = (of) => Object.fromEntries(names.map((name) => [name, of[name]]));
+    assert.deepStrictEqual(sorted(await use(a, { session: a })), wanted('persist:a'));
+    assert.deepStrictEqual(sorted(await use(a, { partition: 'persist:a' })), wanted('persist:a'));
+    assert.deepStrictEqual(sorted(await use(session.defaultSession, {})), wanted(undefined));
+    assert.deepStrictEqual(sorted(await use(session.fromPartition(''), { session: session.defaultSession })), wanted(undefined));
+    assert.deepStrictEqual(sorted(await use(session.fromPath('/p'), { session: session.fromPath('/p') })), wanted('path:/p'));
+  },
+
+  async 'a window has the session of its partition'() {
+    const { session, BrowserWindow } = start().electron;
+    const of = (webPreferences) => new BrowserWindow({ webPreferences }).webContents.session;
+    assert.strictEqual(of({ partition: 'persist:a' }), session.fromPartition('persist:a'));
+    assert.strictEqual(of({ partition: 'x', session: session.fromPartition('persist:a') }), session.fromPartition('persist:a'));
+    assert.strictEqual(of({}), session.defaultSession);
+    assert.strictEqual(of(undefined), session.defaultSession);
+  },
+
+  // spec: EHEngine.h dataStoreForPartition: -- "nil if it can't be kept apart, and then the window must be refused"
+  async 'a window whose session can not be kept apart is refused'() {
+    const host = start();
+    const { BrowserWindow } = host.electron;
+    host.answers['window.create'] = () => ({ refused: 'the session "x" can not be kept apart' });
+    assert.throws(() => new BrowserWindow({ webPreferences: { partition: 'x' } }), /the session "x"/);
+    assert.deepStrictEqual(BrowserWindow.getAllWindows(), []);
+    host.answers['window.create'] = () => ({ windowId: 2 });
+    new BrowserWindow({ webPreferences: { partition: 'y' } });
+    assert.strictEqual(BrowserWindow.getAllWindows().length, 1);
+  },
+
+  // spec: EHApp.m tellOfCookiesIn: -- the host tells a session of its changes once the app listens to it
+  async 'each session hears of its own cookies'() {
+    const host = start();
+    const { session } = host.electron;
+    const heard = [];
+    const listen = (one, name) => one.cookies.on('changed', (event, cookie, cause, removed) => heard.push([name, cookie, cause, removed]));
+    const a = session.fromPartition('persist:a');
+    assert.deepStrictEqual(host.take('cookies.observe'), []);
+    listen(a, 'a'); listen(a, 'a again');
+    listen(session.defaultSession, 'default');
+    assert.deepStrictEqual(host.take('cookies.observe').map((frame) => frame.p), [{ partition: 'persist:a' }]);
+    host.emit('cookies.changed', { cookie: 1, cause: 'explicit', partition: 'persist:a' });
+    host.emit('cookies.changed', { cookie: 2, cause: 'overwrite', removed: true });
+    host.emit('cookies.changed', { cookie: 3, cause: 'explicit', partition: 'persist:nobody' });
+    assert.deepStrictEqual(heard, [['a', 1, 'explicit', false], ['a again', 1, 'explicit', false], ['default', 2, 'overwrite', true]]);
+  },
+
+  async 'an invoke is answered to the document that asked'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const { id } = new BrowserWindow();
+    const waiting = [];
+    ipcMain.handle('ask', (event, name) => new Promise((resolve) => waiting.push(() => resolve(`${name}'s`))));
+    const one = documentOf(host, id, 'd1', 'http://one.invalid/'), two = documentOf(host, id, 'd2', 'http://two.invalid/');
+    one.say('invoke', 'ask', ['one'], 1);
+    two.say('invoke', 'ask', ['two'], 1);       // the same id, in the document that replaced it
+    await settle();
+    waiting[1](); waiting[0]();
+    await settle();
+    assert.deepStrictEqual(sentTo(host), [
+      { windowId: id, documentId: 'd2', requestId: 1, ok: true, value: "two's" },
+      { windowId: id, documentId: 'd1', requestId: 1, ok: true, value: "one's" },   // the engine drops it: that one has gone
+    ]);
+  },
+
+  // spec: Electron 44.12.2, lib/browser/api/web-contents.ts, by reading: a handler's error crosses as its text
+  async 'an invoke that fails says why, whatever failed'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const { id } = new BrowserWindow();
+    const page = documentOf(host, id, 'd', 'http://a.invalid/');
+    ipcMain.handle('throws', () => { throw new RangeError('no'); });
+    ipcMain.handle('text', () => { throw 'just text'; });
+    ipcMain.handle('function', () => () => {});
+    ['throws', 'text', 'function', 'nobody'].forEach((channel, at) => page.say('invoke', channel, [], at));
+    host.emit('ipc.rendererAsync', { channel: 'throws', mode: 'invoke', requestId: 9, args: 'not clone text', windowId: id, frame: page.frame });
+    await settle();
+    const answers = new Map(sentTo(host).map((each) => [each.requestId, each]));
+    for (const [at, why] of [[0, /^RangeError: no$/], [1, /^just text$/], [2, /could not be cloned/], [3, /^Error: No handler registered for 'nobody'$/], [9, /deserialize/]]) {
+      assert.strictEqual(answers.get(at).ok, false, String(at));
+      assert.match(answers.get(at).value, why);
+    }
+  },
+
+  // spec: Electron 44.12.2, by reading: event.reply goes to the frame that sent, event.sender.send to the page there is now
+  async 'event.reply answers the document that sent, event.sender.send the one that is there'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const { id } = new BrowserWindow();
+    const page = documentOf(host, id, 'd1', 'http://one.invalid/a');
+    let event = null;
+    ipcMain.on('hello', (given) => { event = given; });
+    page.say('send', 'hello', []);
+    host.emit('window.didNavigate', { windowId: id, url: 'http://two.invalid/' });
+    event.reply('to', 1);
+    event.sender.send('to', 2);
+    event.senderFrame.send('to', 3);
+    assert.deepStrictEqual(sentTo(host), [
+      { windowId: id, documentId: 'd1', channel: 'to', args: [1] },
+      { windowId: id, channel: 'to', args: [2] },
+      { windowId: id, documentId: 'd1', channel: 'to', args: [3] },
+    ]);
+    // The sender is as it was then, though the page has moved on
+    assert.strictEqual(event.senderFrame.url, 'http://one.invalid/a');
+    assert.strictEqual(event.senderFrame.origin, 'http://one.invalid');
+    assert.strictEqual(event.sender.mainFrame.url, 'http://two.invalid/');
+    assert.strictEqual(event.frameId, event.senderFrame.routingId);
+    event.senderFrame.executeJavaScript('1').catch(() => {});
+    event.sender.executeJavaScript('2').catch(() => {});
+    assert.deepStrictEqual(host.take('window.executeJavaScript').map(({ p }) => [p.script, p.documentId]), [['1', 'd1'], ['2', undefined]]);
+  },
+
+  // spec: electron/tests/stage2, genuine run 51949593053, questions.senders -- senderFrame === sender.mainFrame as a message from the
+  //       main frame arrives, at 28.3.3 and 44.12.2
+  async "a document's frame is one object, and mainFrame while the document is there"() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const window = new BrowserWindow();
+    const { id, webContents } = window;
+    const navigate = (url) => host.emit('window.didNavigate', { windowId: id, url });
+    const from = [];
+    const hear = (event) => { from.push([event.senderFrame, event.senderFrame === event.sender.mainFrame]); event.returnValue = 1; };
+    ipcMain.on('x', hear);
+    ipcMain.handle('x', hear);
+    const held = webContents.mainFrame;
+    const all = (page) => {
+      from.length = 0;
+      page.say('send', 'x', []); page.say('invoke', 'x', [], 1); page.ask('x', []);
+      return from.slice();
+    };
+    const one = documentOf(host, id, 'd1', 'http://one.invalid/'), two = documentOf(host, id, 'd2', 'http://two.invalid/');
+    navigate('http://one.invalid/');
+    const first = all(one);
+    assert.deepStrictEqual(first.map(([frame, same]) => [frame === held, same]), [[true, true], [true, true], [true, true]]);
+    // The page moves within itself: the same document
+    host.emit('window.didNavigateInPage', { windowId: id, url: 'http://one.invalid/#x' });
+    assert.strictEqual(held.url, 'http://one.invalid/#x');
+    assert.ok(all(one).every(([frame, same]) => frame === held && same));
+    // The app asks for another page: the one that is there still speaks as itself
+    window.loadURL('http://two.invalid/');
+    assert.ok(all(one).every(([frame, same]) => frame === held && same && frame.url === 'http://one.invalid/'));
+
+    // The next document's first message comes before the news of it, or after
+    const second = all(two)[0];
+    assert.ok(second[1] && second[0] !== held);
+    navigate('http://two.invalid/');
+    assert.ok(all(two).every(([frame, same]) => frame === second[0] && same));
+    // What the old one still says is its own
+    assert.ok(all(one).every(([frame, same]) => frame === held && !same));
+    assert.deepStrictEqual([held.url, held.isDestroyed(), webContents.mainFrame.isDestroyed()], ['http://one.invalid/', true, false]);
+
+    navigate('http://two.invalid/');     // reloaded
+    assert.notStrictEqual(webContents.mainFrame, second[0]);
+    assert.strictEqual(second[0].isDestroyed(), true);
+    const third = all(documentOf(host, id, 'd3', 'http://two.invalid/'))[0];
+    assert.ok(third[1] && third[0] !== second[0]);
+
+    navigate('http://two.invalid/');     // and again
+    assert.notStrictEqual(webContents.mainFrame, third[0]);
+    const fourth = all(documentOf(host, id, 'd4', 'http://two.invalid/'))[0];
+
+    // Two frames of one page
+    const frames = ['f1', 'f2'].map((frameId) => {
+      const sub = documentOf(host, id, 'd4', 'http://ads.invalid/');
+      Object.assign(sub.frame, { isMainFrame: false, frameId });
+      return all(sub);
+    });
+    assert.ok(frames.every((said) => said.every(([frame, same]) => frame === said[0][0] && !same)));
+    assert.notStrictEqual(frames[0][0][0], frames[1][0][0]);
+    // However many there have been, the page that is there keeps its own
+    for (let i = 0; i < 100; i++) {
+      const sub = documentOf(host, id, `s${i}`, 'http://ads.invalid/');
+      Object.assign(sub.frame, { isMainFrame: false, frameId: `s${i}` });
+      sub.say('send', 'x', []);
+    }
+    assert.ok(webContents.frames.size <= 64, String(webContents.frames.size));
+    assert.ok(all(documentOf(host, id, 'd4', 'http://two.invalid/')).every(([frame, same]) => frame === fourth[0] && same));
+  },
+
+  async 'a message from a subframe is not one from the main frame'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow, webFrameMain } = host.electron;
+    const { id } = new BrowserWindow();
+    const page = documentOf(host, id, 'd', 'http://ads.invalid/');
+    const events = [];
+    ipcMain.on('x', (event) => events.push(event));
+    page.say('send', 'x', []);
+    Object.assign(page.frame, { isMainFrame: false, frameId: 'f7' });
+    page.say('send', 'x', []);
+    const [main, sub] = events;
+    assert.strictEqual(main.senderFrame.parent, null);
+    assert.strictEqual(webFrameMain.fromId(main.processId, main.frameId), main.sender.mainFrame);
+    assert.notStrictEqual(sub.senderFrame.parent, null);
+    assert.notStrictEqual(sub.frameId, main.frameId);
+    assert.strictEqual(sub.frameId, sub.senderFrame.routingId);
+    assert.strictEqual(webFrameMain.fromId(sub.processId, sub.frameId), null);
+  },
+
+  // spec: Paseo's writeAttachmentBytes, which sends a file's bytes to the main process
+  async 'bytes arrive as bytes, both ways'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const { id, webContents } = new BrowserWindow();
+    const page = documentOf(host, id, 'd', 'http://a.invalid/');
+    const bytes = Uint8Array.of(137, 80, 0, 255);
+    const heard = [];
+    ipcMain.handle('writeAttachmentBytes', (event, input) => { heard.push(input.bytes); return input.bytes; });
+    ipcMain.on('sync', (event, given) => { heard.push(given); event.returnValue = given; });
+    ipcMain.on('send', (event, given) => { heard.push(given); event.reply('back', given); });
+    page.say('invoke', 'writeAttachmentBytes', [{ name: 'a.png', bytes }], 1);
+    assert.deepStrictEqual(clone.decode(page.ask('sync', [bytes])), bytes);
+    page.say('send', 'send', [bytes]);
+    await settle();
+    webContents.send('unasked', bytes, new Map([[1, undefined]]));
+    for (const each of heard) assert.ok(each instanceof Uint8Array, String(each));
+    assert.deepStrictEqual(heard, [bytes, bytes, bytes]);
+    const sent = sentTo(host);
+    assert.deepStrictEqual(sent.find((each) => each.requestId === 1).value, bytes);
+    assert.deepStrictEqual(sent.find((each) => each.channel === 'back').args, [bytes]);
+    assert.deepStrictEqual(sent.find((each) => each.channel === 'unasked').args, [bytes, new Map([[1, undefined]])]);
+    assert.strictEqual(clone.decode(page.ask('nobody', [])), null);
+    assert.throws(() => webContents.send('x', () => {}), /could not be cloned/);
+    assert.throws(() => { ipcMain.once('f', (event) => { event.returnValue = () => {}; }); page.ask('f', []); }, /could not be cloned/);
+  },
+
+  // spec: electron/runtime/host/EHWKEngine.h -- it awaits a promise itself, and gives the value's text or an error
+  async 'a script gives its value, or its error'() {
+    const host = startAttributed();
+    const { webContents } = new host.electron.BrowserWindow();
+    const value = webContents.executeJavaScript('new Set([1])');
+    const thrown = webContents.executeJavaScript('nobody');
+    const [first, second] = host.take('window.executeJavaScript');
+    assert.deepStrictEqual([first.p.script, first.p.reports], ['new Set([1])', true]);
+    host.answer(first, clone.encode(new Set([1])));
+    host.fail(second, 'ReferenceError: nobody');
+    assert.deepStrictEqual(await value, new Set([1]));
+    await assert.rejects(thrown, { message: 'ReferenceError: nobody' });
+  },
+
+  async "the runtime's own messages are not the app's"() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const window = new BrowserWindow();
+    const page = documentOf(host, window.id, 'd', 'http://a.invalid/');
+    const heard = [];
+    ipcMain.emit = (channel) => { heard.push(channel); };
+    window.webContents.on('audio-state-changed', (event) => heard.push(event.audible));
+    page.say('send', '__electron_heartbeat', []);
+    page.say('send', '__electron_audio_state', [{ audible: true }]);
+    await settle();
+    assert.strictEqual(window.rendererInitialized, true);
+    assert.deepStrictEqual(heard, [true]);
+  },
+
+  // spec: UTF-8 -- a character may be cut in two by the end of what one read gave
+  async 'a character that comes in two parts is one character'() {
+    const { channel, end } = wired();
+    const heard = [];
+    channel.on('event:x', (payload) => heard.push(payload.text));
+    const frame = (text) => Buffer.from(JSON.stringify({ t: 'evt', n: 'x', p: { text } }) + '\n');
+    for (const byte of frame('caf\u00e9 \ud83d\ude00')) channel.onData(Buffer.of(byte));
+    // One starts in what the socket gave, and ends in what callSync reads
+    const cut = frame('\ud83d\ude00').indexOf(0x98);
+    channel.onData(frame('\ud83d\ude00').subarray(0, cut));
+    fs.writeSync(end, Buffer.concat([frame('\ud83d\ude00').subarray(cut), Buffer.from('{"t":"res","id":1,"ok":true,"r":"\u00e9"}\n')]));
+    assert.strictEqual(channel.callSync('y'), '\u00e9');
+    await settle();
+    assert.deepStrictEqual(heard, ['caf\u00e9 \ud83d\ude00', '\ud83d\ude00']);
+  },
+
+  // spec: electron/runtime/js/channel.js limit -- the caller sees that a message is too long, whoever the caller is
+  async 'what is too long to cross is refused to whoever sent it'() {
+    const { channel, sent } = wired();
+    assert.strictEqual(channel.limit, 2 ** 28);
+    channel.limit = 300;
+    const long = 'x'.repeat(300);
+    assert.throws(() => channel.post('window.send', { args: [long] }), /too long/);
+    assert.throws(() => channel.callSync('window.send', { args: [long] }), /too long/);
+    await assert.rejects(channel.call('window.send', { args: [long] }), /too long/);
+    assert.strictEqual(channel.pending.size, 0);
+    assert.deepStrictEqual(sent, []);
+    channel.handle('now', () => long);
+    channel.handle('later', async () => long);
+    channel.handle('fails', () => { throw new Error('no'); });
+    channel.handle('fails at length', () => { throw new Error(long); });
+    ['now', 'later', 'fails', 'fails at length'].forEach((m, id) => channel.route({ t: 'call', id, m }));
+    await settle();
+    sent.sort((a, b) => a.id - b.id);
+    assert.deepStrictEqual(sent.map(({ id, ok, refused }) => [id, ok, refused]),
+      [[0, false, true], [1, false, true], [2, false, undefined], [3, false, true]]);
+    assert.match(sent[0].e, /too long/);
+    channel.limit = 100;
+    const text = (length) => 'y'.repeat(length - JSON.stringify({ t: 'cmd', m: 'x', p: { text: '' } }).length);
+    assert.throws(() => channel.post('x', { text: text(100) }), /too long/);
+    channel.post('x', { text: text(99) });
+    assert.strictEqual(JSON.stringify(sent.pop()).length, 99);
+  },
+
+  async 'an invoke whose answer is too long is told so'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const { id } = new BrowserWindow();
+    ipcMain.handle('long', () => 'x'.repeat(500));
+    const { post } = host.channel;
+    host.channel.post = (method, payload) => {
+      if (JSON.stringify(payload).length > 400) throw new Error('window.send: the message is too long');
+      post.call(host.channel, method, payload);
+    };
+    documentOf(host, id, 'd', 'http://a.invalid/').say('invoke', 'long', [], 1);
+    host.emit('ipc.rendererAsync', { channel: 'long', mode: 'invoke', args: [], requestId: 2, windowId: id });   // WebKit1's
+    await settle();
+    const [first, second] = host.take('window.send').map(({ p }) => p);
+    assert.deepStrictEqual([first.requestId, first.ok, first.value], [1, false, 'Error: window.send: the message is too long']);
+    assert.strictEqual(second.channel, '__electron_invoke_reply');
+    assert.match(JSON.stringify(second.args), /too long/);
+  },
+
+  // spec: electron/runtime/js/renderer.js encodeEnvelope -- in the page too, before the host would drop it
+  async 'a page is told that its message is too long'() {
+    const sent = [];
+    let reply = null;
+    const page = loadRenderer(path.join(ROOT, 'js/renderer.js'), { log() {}, send: (text) => sent.push(text), sendSync: () => reply });
+    const ipc = page.window.__electronRuntime.electron.ipcRenderer;
+    reply = '{"error":"sendSync: the answer is too long"}';
+    assert.throws(() => ipc.sendSync('x'), { message: 'sendSync: the answer is too long' });
+    for (const none of [null, undefined, 'null', '', '{']) { reply = none; assert.strictEqual(ipc.sendSync('x'), undefined); }
+    reply = '{"value":{"error":"the app\'s own"}}';
+    assert.strictEqual(ipc.sendSync('x').error, "the app's own");
+    page.run('var real = JSON.stringify; JSON.stringify = function () { return { length: 268435456 }; }');
+    assert.throws(() => ipc.send('x'), /too long/);
+    assert.throws(() => ipc.sendSync('x'), /too long/);
+    await assert.rejects(ipc.invoke('x'), /too long/);
+    assert.deepStrictEqual(sent, []);
+    page.run('JSON.stringify = function () { return { length: 268435455 }; }');
+    ipc.send('x');
+    assert.strictEqual(sent.length, 1);
+  },
+
+  // spec: electron/runtime/js/bootstrap.js -- a small Buffer is a view of a pool. clone.js sends a Buffer's own bytes only, but
+  //       of a plain view it sends the whole of what it is a view of
+  async "a message carries no other Buffer's bytes"() {
+    const [text] = await runApp(`({ ipcMain, BrowserWindow }, report) => {
+      const { webContents } = new BrowserWindow();
+      Buffer.from('the password of someone else');
+      const plain = (buffer) => new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.length);
+      webContents.send('x', ...[Buffer.from('mine'), Buffer.concat([Buffer.from('m')]), Buffer.allocUnsafe(3).fill(1)].map(plain));
+      ipcMain.on('seen', () => report(1));
+    }`, (frame, write) => {
+      if (frame.m === 'window.send') write({ t: 'evt', n: 'ipc.rendererAsync', p: { windowId: frame.p.windowId, channel: 'seen', args: [] } });
+    }).then(() => sentByLastApp.filter((frame) => frame.m === 'window.send').map((frame) => frame.p.args));
+    assert.deepStrictEqual(clone.decode(text).map((each) => [Buffer.from(each).toString('latin1'), each.buffer.byteLength]),
+      [['mine', 4], ['m', 1], ['\x01\x01\x01', 3]]);
+  },
+
+  // spec: electron/runtime/js/renderer.js getPathForFile -- a File tells the time that its file has now, the note the one it had
+  async 'a file that was saved again keeps its path, unless it could be another'() {
+    const { window: page } = loadRenderer(path.join(ROOT, 'js/renderer.js'), { log() {}, send() {}, sendSync() {} });
+    const pathOf = (name, size, lastModified) => page.__electronRuntime.electron.webUtils.getPathForFile({ name, size, lastModified });
+    const note = (...files) => page.__electronNoteFilePaths(files.map(([where, size, modified]) =>
+      ({ path: where, name: where.split('/').pop(), size, modified })));
+    note(['/x/a.txt', 3, 1700000000123]);
+    assert.strictEqual(pathOf('a.txt', 3, 1700000050000), '/x/a.txt');
+    assert.strictEqual(pathOf('a.txt', 4, 1700000000123), '');
+    assert.strictEqual(pathOf('b.txt', 3, 1700000000123), '');
+    note(['/x/a.txt', 3, 1700000050000]);
+    assert.strictEqual(pathOf('a.txt', 3, 1700000090000), '/x/a.txt', 'one path, noted twice');
+    note(['/y/a.txt', 3, 1700000070000]);
+    assert.strictEqual(pathOf('a.txt', 3, 1700000070000), '/y/a.txt', 'the time tells two apart');
+    assert.strictEqual(pathOf('a.txt', 3, 1700000050000), '/x/a.txt');
+    assert.throws(() => pathOf('a.txt', 3, 1700000090000), /cannot tell which file a.txt is, of 2/);
+    note(['/z/a.txt', 3, 1700000070000]);
+    assert.throws(() => pathOf('a.txt', 3, 1700000070000), /cannot tell which file a.txt is, of 2/);
+  },
+
+  // spec: electron/runtime/host/EHChannel.m nextCommand -- it leaves these queued while the host waits for the app
+  async 'a command that waits for a person says so, unless the app waits with it'() {
+    const host = start();
+    const { dialog, BrowserWindow } = host.electron;
+    const options = { message: 'x', certificate: { data: '' } };
+    for (const name of ['showMessageBox', 'showOpenDialog', 'showSaveDialog', 'showCertificateTrustDialog']) {
+      dialog[name](options);
+      const frames = host.take(`dialog.${name}`);
+      assert.deepStrictEqual(frames.map((frame) => frame.waits), [true], name);
+    }
+    const { webContents } = new BrowserWindow();
+    webContents.print();
+    webContents.print({ silent: true });
+    assert.deepStrictEqual(host.take('window.print').map((frame) => frame.waits), [true, undefined]);
+    assert.deepStrictEqual(host.sent.filter((frame) => frame.waits), []);
+  },
+};
+
+(async () => {
+  let failed = 0;
+  for (const [name, run] of Object.entries(cases)) {
+    try { await run(); console.log(`ok ${name}`); }
+    catch (err) { failed++; console.log(`FAIL ${name}: ${err && err.stack}`); }
+  }
+  process.exit(failed ? 1 : 0);   // the shim holds timers
+})();

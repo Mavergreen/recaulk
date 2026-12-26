@@ -23,17 +23,32 @@ function traceMethods(prototype, label) {
 }
 
 // The error that loadURL's promise rejects with, as Electron makes it.
-// spec: electron 44.12.2, lib/browser/api/web-contents.ts, _awaitNextLoad -- by reading; UNVERIFIED against a genuine run
+// spec: load-test.js, GENUINE -- what Electron 28.3.3 and 44.12.2 did
 function loadError(name, number, url) {
   return Object.assign(new Error(`${name} (${number}) loading '${String(url).slice(0, 2048)}'`),
     { errno: number, code: name, url });
 }
-// What Electron calls the two failures by which the engine tells of a load that never got to a server: one that was
-// stopped, refused or replaced, and one whose address isn't valid. Apps ignore the first by its number.
-const FAILURES = new Map([[-999, ['ERR_ABORTED', -3]], [-1000, ['ERR_INVALID_URL', -300]]]);
+// The engine's code (NSURLError) for a load that was stopped, refused or replaced, WebKit's for one that became a download, and
+// what Electron calls a server that isn't there. Other failures keep the engine's code and words.
+const CANCELLED = new Set([-999, 102]);
+const INVALID = -1000;
+// How long, in ms, a load that was cut short waits to hear whether the page goes elsewhere instead. It only decides the error.
+const CUT_LOAD_WAITS = 200;
+const FAILURES = new Map([[-1004, ['ERR_CONNECTION_REFUSED', -102]]]);
+
+const withoutFragment = (url) => {
+  try { url = new URL(url).href; } catch { /* as it is, then */ }
+  return url.split('#')[0];
+};
 
 function createBrowserWindow(ctx) {
   const windows = new Map();
+  // A number for each subframe that has sent something
+  const subframes = new Map();
+  function subframeNumber(frameId) {
+    if (!subframes.has(frameId)) subframes.set(frameId, subframes.size + 2);
+    return subframes.get(frameId);
+  }
   let nextWindowId = 1;
   let nextInsertedCSSKey = 1;
   // How long a loaded page may go without a heartbeat before it counts as
@@ -46,11 +61,13 @@ function createBrowserWindow(ctx) {
       this.setMaxListeners(0);
       this.window = window;
       this.id = window.id;
+      this.frames = new Map();         // by document and frame, those that have sent something
+      this.main = this.newFrame(1);
       // A window created with its own session must report that session, not the
       // default one; apps use the difference as a trust signal.
-      const requested = window.options && window.options.webPreferences
-        && window.options.webPreferences.session;
-      this.session = requested || ctx.session;
+      const { session: requested, partition } = (window.options && window.options.webPreferences) || {};
+      this.session = requested || (partition ? ctx.fromPartition(String(partition)) : ctx.session);
+      this.partition = requested || partition ? ctx.partitionOf(this.session) : '';
       // Remembered for the process's lifetime: an app may create a short-lived
       // window, close it, and still expect session events from work it started.
       if (this.session && ctx.knownSessions) ctx.knownSessions.add(this.session);
@@ -62,13 +79,21 @@ function createBrowserWindow(ctx) {
     send(channel, ...args) {
       if (process.env.EH_DEBUG && !/heartbeat|ping/i.test(channel))
         console.error(`[main] -> renderer ${this.window.id}: ${channel}`);
+      this.sendTo(undefined, channel, args);
+    }
+    // documentId: to no other document than that one, or undefined.
+    sendTo(documentId, channel, args) {
       ctx.channel.post('window.send',
-        { windowId: this.window.id, channel, args: codec.encodeArgs(args) });
+        { windowId: this.window.id, documentId, channel, args: codec.encodeArgs(args, ctx.attributed) });
     }
     postMessage(channel, message) { this.send(channel, message); }
     // WebKit hands back a string, so the result is serialised in the page and
     // parsed here. A promise is left pending until the page reports it settled.
-    executeJavaScript(script, userGesture) {
+    // documentId: not in any other document than that one.
+    executeJavaScript(script, userGesture, documentId) {
+      if (ctx.attributed)      // EHWKEngine.h: the engine awaits the value itself, and says what a script threw
+        return ctx.channel.call('window.executeJavaScript', { windowId: this.window.id, documentId, script: String(script), reports: true })
+          .then((text) => codec.decodeResult(text));
       const wrapped =
         `(function(){var __r;try{__r=(0,eval)(${JSON.stringify(String(script))});}` +
         `catch(e){return JSON.stringify({e:String((e&&e.message)||e)});}` +
@@ -92,16 +117,17 @@ function createBrowserWindow(ctx) {
     // the back and forward list produces, so this never has to ask the host.
     getURL() { return this.window.currentURL || ''; }
     getTitle() { return this.window.currentTitle || ''; }
-    isLoading() { return !this.window.loadFinished; }
-    isLoadingMainFrame() { return !this.window.loadFinished; }
+    isLoading() { return !!this.window.pendingLoad || this.window.loading; }
+    isLoadingMainFrame() { return this.isLoading(); }
     isDestroyed() { return this.window.destroyed; }
     openDevTools() { ctx.channel.post('window.openDevTools', { windowId: this.window.id }); }
     closeDevTools() {}
     isDevToolsOpened() { return false; }
-    reload() { ctx.channel.post('window.reload', { windowId: this.window.id }); }
+    reload() { this.window.leaveForReload(); ctx.channel.post('window.reload', { windowId: this.window.id }); }
     // Apps force-reload to recover from a dropped connection; without this the
     // recovery path itself throws and the app never reconnects.
     reloadIgnoringCache() {
+      this.window.leaveForReload();
       ctx.channel.post('window.reloadIgnoringCache', { windowId: this.window.id });
     }
     // Zoom is WebKit's page size multiplier; Electron's "level" is its
@@ -117,18 +143,19 @@ function createBrowserWindow(ctx) {
     setVisualZoomLevelLimits() { return Promise.resolve(); }
 
     findInPage(text, options = {}) {
-      this.findRequestId = (this.findRequestId || 0) + 1;
-      const result = ctx.channel.callSync('window.findInPage', {
+      const requestId = this.findRequestId = (this.findRequestId || 0) + 1;
+      ctx.channel.call('window.findInPage', {
         windowId: this.window.id, text: String(text),
         backward: options.forward === false, matchCase: !!options.matchCase,
-      }) || {};
-      setImmediate(() => this.emit('found-in-page', {}, {
-        requestId: this.findRequestId,
-        activeMatchOrdinal: result.found ? 1 : 0,
-        matches: result.found ? 1 : 0,
+      }).catch((err) => {
+        console.error('[main] findInPage failed:', err && err.message);
+      }).then((result) => this.emit('found-in-page', {}, {
+        requestId,
+        activeMatchOrdinal: result && result.found ? 1 : 0,
+        matches: result && result.found ? 1 : 0,
         selectionArea: {}, finalUpdate: true,
       }));
-      return this.findRequestId;
+      return requestId;
     }
     stopFindInPage() { ctx.channel.post('window.stopFindInPage', { windowId: this.window.id }); }
 
@@ -152,19 +179,18 @@ function createBrowserWindow(ctx) {
     replaceMisspelling(text) { return this.replace(text); }
 
     capturePage(rect) {
-      const result = ctx.channel.callSync('window.capturePage',
-        { windowId: this.window.id, ...(rect || {}) }) || {};
-      return Promise.resolve(ctx.nativeImage.createFromBuffer(
-        result.png ? Buffer.from(result.png, 'base64') : Buffer.alloc(0)));
+      return ctx.channel.call('window.capturePage', { windowId: this.window.id, ...(rect || {}) })
+        .then((result) => ctx.nativeImage.createFromBuffer(
+          result && result.png ? Buffer.from(result.png, 'base64') : Buffer.alloc(0)));
     }
     printToPDF() {
-      const result = ctx.channel.callSync('window.printToPDF', { windowId: this.window.id }) || {};
-      return result.pdf
-        ? Promise.resolve(Buffer.from(result.pdf, 'base64'))
-        : Promise.reject(new Error('the page could not be rendered to PDF'));
+      return ctx.channel.call('window.printToPDF', { windowId: this.window.id }).then((result) => {
+        if (!result || !result.pdf) throw new Error('the page could not be rendered to PDF');
+        return Buffer.from(result.pdf, 'base64');
+      });
     }
     print(options = {}, callback) {
-      ctx.channel.post('window.print', { windowId: this.window.id, silent: !!options.silent });
+      ctx.channel.post('window.print', { windowId: this.window.id, silent: !!options.silent }, !options.silent);
       if (typeof callback === 'function') setImmediate(() => callback(true));
     }
     focus() { this.window.focus(); }
@@ -203,6 +229,7 @@ function createBrowserWindow(ctx) {
     // A step through history can restore a page rather than load it, so the
     // URL it moved to is taken from the answer.
     stepHistory(what) {
+      this.window.leaveDocument();
       const answer = this.navigation(what);
       if (answer && answer.url) {
         this.window.currentURL = answer.url;
@@ -211,12 +238,13 @@ function createBrowserWindow(ctx) {
       return !!(answer && answer.ok);
     }
     goToIndex(index) {
+      this.window.leaveDocument();
       const answer = ctx.channel.callSync('window.goToIndex',
         { windowId: this.window.id, index });
       if (answer && answer.url) this.window.currentURL = answer.url;
     }
     goToOffset(offset) { if (offset < 0) this.goBack(); else if (offset > 0) this.goForward(); }
-    stop() { this.navigation('stop'); }
+    stop() { this.window.leaveDocument(); this.window.stopped = true; this.navigation('stop'); }
     clearHistory() { this.navigation('clearHistory'); }
     getFrameRate() { return 60; }
     setFrameRate() {}
@@ -253,37 +281,80 @@ function createBrowserWindow(ctx) {
         files: item && (item.files || (item.file ? [item.file] : [])),
       });
     }
-    downloadURL(url) { ctx.channel.post('download.start', { url: String(url) }); }
+    downloadURL(url) {
+      ctx.channel.post('download.start', { url: String(url), partition: this.partition || undefined });
+    }
     // The page runs in this process, so what the app gets is the page being
     // torn down and loaded again, which is the state it is asking to reach.
     forcefullyCrashRenderer() {
       this.window.rendererInitialized = false;
       this.emit('render-process-gone', { reason: 'killed', exitCode: 0 });
+      this.window.leaveForReload();
       ctx.channel.post('window.reloadRenderer', { windowId: this.window.id });
     }
     setIgnoreMenuShortcuts() {}
     setWindowOpenHandler(handler) { this.windowOpenHandler = handler || null; }
     // A stand-in for WebFrameMain. Apps read url/origin off this to decide
     // whether an IPC message can be trusted.
-    get mainFrame() {
+    get mainFrame() { return this.main.frame; }
+    // number: 1 for a main frame. said: what the engine says of the frame's document (EHEngine.h EHFrameRef), once it has. A document's
+    // frame is one object, since apps compare it: the main frame's is mainFrame until another document is there, and after
+    // that it keeps the address of the last message.
+    newFrame(number) {
       const self = this;
-      if (!this._mainFrame) {
-        this._mainFrame = {
-          frameTreeNodeId: 0, routingId: 1, processId: process.pid, osProcessId: process.pid,
-          name: '', frames: [], framesInSubtree: [], parent: null, visibilityState: 'visible',
-          get url() { return self.getURL(); },
-          get origin() {
-            try { return new URL(self.getURL()).origin; } catch (err) { return ''; }
-          },
-          get top() { return self._mainFrame; },
-          executeJavaScript: (code) => self.executeJavaScript(code),
-          send: (channel, ...args) => self.send(channel, ...args),
-          postMessage: (channel, message) => self.send(channel, message),
-          reload: () => self.reload(),
-          isDestroyed: () => self.isDestroyed(),
-        };
+      const known = { said: null, gone: false };
+      const documentId = () => (known.said ? known.said.documentId : undefined);
+      known.frame = {
+        frameTreeNodeId: number === 1 ? 0 : number, routingId: number, processId: process.pid, osProcessId: process.pid,
+        name: '', frames: [], framesInSubtree: [], parent: number === 1 ? null : self.mainFrame, visibilityState: 'visible',
+        get url() { return known.said ? known.said.url : self.getURL(); },
+        get origin() {
+          if (known.said) return known.said.origin;
+          try { return new URL(self.getURL()).origin; } catch (err) { return ''; }
+        },
+        get top() { return number === 1 ? known.frame : self.mainFrame; },
+        executeJavaScript: (code) => self.executeJavaScript(code, false, documentId()),
+        send: (channel, ...args) => self.sendTo(documentId(), channel, args),
+        postMessage: (channel, message) => self.sendTo(documentId(), channel, [message]),
+        reload: () => self.reload(),
+        isDestroyed: () => known.gone || self.isDestroyed(),
+      };
+      return known;
+    }
+    // The frame that a message is from. Its document's first message can come before didNavigate tells of the document.
+    frameOf(said) {
+      const key = `${said.documentId} ${said.frameId}`;
+      let known = this.frames.get(key);
+      if (!known) {
+        if (!said.isMainFrame) known = this.newFrame(subframeNumber(said.frameId));
+        else {
+          const early = !!this.main.said || !this.main.navigated;
+          if (this.main.said) this.replaceMainFrame();
+          known = this.main;
+          known.early = early;
+        }
+        this.frames.set(key, known);
+        for (const [old, { gone }] of this.frames) {     // the late ones of a page that has gone are few
+          if (this.frames.size <= 64) break;
+          if (gone || !old.startsWith(`${this.main.said && this.main.said.documentId} `)) this.frames.delete(old);
+        }
       }
-      return this._mainFrame;
+      known.said = { ...said };
+      return known.frame;
+    }
+    replaceMainFrame() {
+      this.main.gone = true;
+      this.main = this.newFrame(1);
+    }
+    // Another document is there.
+    documentCame(url) {
+      if (!ctx.attributed) return;
+      if (this.main.early && withoutFragment(this.main.said.url) === withoutFragment(url)) {
+        this.main.early = false;
+        return;
+      }
+      if (this.main.said) this.replaceMainFrame();
+      this.main.navigated = true;
     }
     on(event, listener) {
       if (process.env.EH_DEBUG) console.error(`[main] webContents.on(${event})`);
@@ -292,7 +363,7 @@ function createBrowserWindow(ctx) {
       // Load events fire once. Apps that subscribe through a lazily-subscribed
       // stream can attach after the load already finished, and would then wait
       // forever, so a late subscriber is replayed the completed load.
-      if (this.window.loadFinished && REPLAYED_LOAD_EVENTS.has(event)) {
+      if (this.window.loadFinished && this.window.replays && REPLAYED_LOAD_EVENTS.has(event)) {
         setImmediate(() => { try { listener.call(this, {}); } catch (err) { /* app handler */ } });
       }
       return result;
@@ -338,7 +409,16 @@ function createBrowserWindow(ctx) {
       this.options = options;
       this.destroyed = false;
       this.loadFinished = false;
-      this.documentFinished = false;   // as loadFinished, but loadURL alone doesn't change it
+      this.documentFinished = false;   // the same of the page that is there, which a load replaces only when its own has come
+      this.documentURL = '';           // that page's
+      this.replays = false;            // whether what the app asked for last is that page, so that a late listener may hear of it
+      this.document = null;            // that page's load: {loadId, finished, ended, left}. ended: the engine has told its end;
+                                       // left: the app has stopped or reloaded it, so what ends it isn't its own script
+      this.provisional = null;         // the load that has started, and whose page or end hasn't come: {loadId}
+      this.starts = 0;                 // how many such, of which only the last can still get a page
+      this.wanted = null;              // where the page, or the app, asked to go since the last start
+      this.stopped = false;            // by the app, since that start
+      this.loading = false;            // did-start-loading has been sent, and did-stop-loading hasn't
       this.currentURL = '';
       this.currentTitle = options.title || '';
       this.alwaysOnTop = !!options.alwaysOnTop;
@@ -355,11 +435,17 @@ function createBrowserWindow(ctx) {
         height: options.height || 600,
       };
       this.webContents = new WebContents(this);
-      windows.set(this.id, this);
       const wireOptions = serializeOptions(options);
       if (process.env.EH_DEBUG)
         console.error('[main] window.create options: ' + JSON.stringify(wireOptions));
-      ctx.channel.post('window.create', { windowId: this.id, options: wireOptions });
+      const { partition } = this.webContents;
+      if (!partition) ctx.channel.post('window.create', { windowId: this.id, options: wireOptions });
+      else {
+        // The engine may not be able to keep that session apart, and then there is no window, in this one or another
+        const answer = ctx.channel.callSync('window.create', { windowId: this.id, options: wireOptions, partition });
+        if (answer && answer.refused) throw new Error(answer.refused);
+      }
+      windows.set(this.id, this);
       // Apps hang lifecycle registration off these app-level events; without
       // them a window is never registered and everything gated on its load
       // state waits forever.
@@ -407,9 +493,18 @@ function createBrowserWindow(ctx) {
     // Resolves when the load actually finishes. Apps sequence real work off this
     // — closing a hidden window once a file has been fetched, for instance — so
     // resolving straight away tears the page down before it has done anything.
-    loadURL(url) {
-      // A load still waiting when another one starts has been abandoned.
-      this.settleLoad(loadError('ERR_ABORTED', -3, url));
+    loadURL(address) {
+      const url = String(address);
+      if (this.destroyed) {
+        // Electron's methods throw this; what an app awaits, and may not be watching, rejects
+        const gone = Promise.reject(new TypeError('Object has been destroyed'));
+        gone.catch(() => {});
+        return gone;
+      }
+      // A load still waiting when another one starts has been abandoned; a place in the page that is there only stops it.
+      if (this.documentURL && url.includes('#') && withoutFragment(url) === withoutFragment(this.documentURL)) this.abandonLoad();
+      else this.settleLoad(loadError('ERR_ABORTED', -3, url));
+      this.replays = false;
       this.currentURL = url;
       this.loadFinished = false;
       const loadId = ++this.loadSequence;
@@ -423,6 +518,33 @@ function createBrowserWindow(ctx) {
     // Whether an event is the end of the load that the promise waits for. Without a number, it is taken to be.
     endsPendingLoad(p) {
       return !!this.pendingLoad && (!p || p.loadId === undefined || p.loadId === this.pendingLoad.loadId);
+    }
+    leaveDocument() { if (this.document && !this.document.finished) this.document.left = true; }
+    leaveForReload() {
+      this.leaveDocument();
+      if (this.pendingLoad) this.settleLoad(loadError('ERR_ABORTED', -3, this.documentURL || this.pendingLoad.url));
+    }
+    // The page that is there is done, as far as the app can tell.
+    finishDocument() {
+      this.document.finished = this.documentFinished = this.loadFinished = this.replays = true;
+      this.documentURL = this.currentURL;
+      const { webContents } = this;
+      if (this.endsPendingLoad(this.document)) this.settleLoad();
+      webContents.emit('dom-ready');
+      webContents.emit('did-frame-finish-load', {}, true);
+      webContents.emit('did-finish-load');
+      this.emit('did-finish-load-internal');
+    }
+    startLoading() {
+      if (this.loading) return;
+      this.loading = true;
+      this.webContents.emit('did-start-loading');
+    }
+    // Electron tells of one start and one stop, however many loads replaced each other in between.
+    stopLoading() {
+      if (!this.loading || this.provisional || this.pendingLoad) return;
+      this.loading = false;
+      this.webContents.emit('did-stop-loading');
     }
     // The window is gone, and the host tells no more of its load.
     abandonLoad() {
@@ -704,13 +826,26 @@ function createBrowserWindow(ctx) {
     return out;
   }
 
+  // A failure that isn't a cancellation, as the promise's error and as the event's first two arguments.
+  function failureOf(p, url) {
+    const [name, number] = FAILURES.get(p.errorCode) || [];
+    if (name) return { error: loadError(name, number, url), told: [number, name] };
+    const { errorCode, errorDescription } = p;
+    return {
+      error: Object.assign(new Error(errorDescription || 'load failed'), { errno: errorCode, code: errorCode, url }),
+      told: [errorCode, errorDescription],
+    };
+  }
+
   // Host events are routed to the matching window instance.
   const routes = {
     'window.didFinishLoad': (w, p) => {
+      const { loadId } = p;
       // Only the load the promise was made for settles it; a load that came
       // before can still be finishing while a newer one is under way.
-      if (p && p.url) w.currentURL = p.url;
-      if (w.endsPendingLoad(p)) w.settleLoad();
+      if (!w.document || w.document.loadId !== loadId || w.document.ended) w.document = { loadId };
+      if (w.provisional && (w.provisional.loadId === loadId || loadId === undefined)) w.provisional = null;
+      if (p.url) w.currentURL = p.url;
       if (process.env.EH_DEBUG) {
         console.error(`[main] didFinishLoad w=${w.id} listeners: dom-ready=${
           w.webContents.listenerCount('dom-ready')} did-finish-load=${
@@ -718,63 +853,140 @@ function createBrowserWindow(ctx) {
           w.webContents.listenerCount('did-frame-finish-load')} did-navigate=${
           w.webContents.listenerCount('did-navigate')}`);
       }
-      w.loadFinished = true;
-      w.documentFinished = true;
-      w.webContents.emit('dom-ready');
-      w.webContents.emit('did-frame-finish-load', {}, true);
-      w.webContents.emit('did-finish-load');
-      w.webContents.emit('did-stop-loading');
-      w.emit('did-finish-load-internal');
+      w.document.ended = true;
+      w.starts = 0;
+      w.finishDocument();
+      w.stopLoading();
     },
     'window.didNavigate': (w, p) => {
       w.currentURL = p.url;
+      w.documentURL = p.url;
+      w.documentFinished = false;
+      w.document = { loadId: w.provisional ? w.provisional.loadId : 0 };
+      w.provisional = null;
+      w.starts = 0;
+      w.webContents.documentCame(p.url);
       w.webContents.emit('did-navigate', {}, p.url, 200, '');
       w.webContents.emit('did-frame-navigate', {}, p.url, 200, '', true, 0);
     },
     'window.didNavigateInPage': (w, p) => {
       w.currentURL = p.url;
+      w.documentURL = p.url;
+      w.wanted = null;
+      if (w.webContents.main.said) w.webContents.main.said.url = p.url;
       // Only a load of the app's has a number here; the page's own steps settle nothing.
-      if (p.loadId !== undefined && w.endsPendingLoad(p)) {
-        w.loadFinished = w.documentFinished;
-        w.settleLoad();
-      }
+      const its = p.loadId !== undefined && w.endsPendingLoad(p);
+      if (its) w.startLoading();
+      if (its) w.loadFinished = w.documentFinished;
+      if (its) w.settleLoad();
       w.webContents.emit('did-navigate-in-page', {}, p.url, true, 0);
+      if (its) w.stopLoading();
     },
-    'window.willNavigate': (w, p) =>
-      w.webContents.emit('will-navigate', { preventDefault: () => {} }, p.url),
-    'window.willRedirect': (w, p) =>
-      w.webContents.emit('will-redirect', { preventDefault: () => {} }, p.url),
-    'window.didStartLoading': (w) => {
+    'window.willNavigate': (w, p) => {
+      w.wanted = p.url;
+      if (w.pendingLoad && w.pendingLoad.cut) w.settleLoad(loadError('ERR_ABORTED', -3, p.url));
+      w.webContents.emit('will-navigate', { preventDefault: () => {} }, p.url);
+    },
+    'window.willRedirect': (w, p) => {
+      w.wanted = null;      // the engine asked about the address that the same load goes on to
+      w.webContents.emit('will-redirect', { preventDefault: () => {} }, p.url);
+    },
+    'window.didStartLoading': (w, p) => {
+      const loadId = p.loadId || 0;
+      // The page's own script or link moves on, and its end is still to come
+      if (w.document && !loadId) {
+        w.document.next = w.wanted;
+        // One of the page's own has no number to know its end by, and may have none (EHEngine.h)
+        if (!w.document.loadId) w.document.ended = true;
+      }
+      // Or it does so in place of a load whose page never came
+      const { pendingLoad } = w;
+      if (pendingLoad && !loadId && w.provisional && w.provisional.loadId === pendingLoad.loadId)
+        w.settleLoad(loadError('ERR_ABORTED', -3, w.wanted || w.documentURL));
+      w.provisional = { loadId };
+      w.wanted = null;
+      w.stopped = false;
       // The page that was beating is on its way out and the next one has not
       // run yet, so there is nothing to judge until it has loaded and beaten.
       w.rendererInitialized = false;
       w.loadFinished = false;
-      w.documentFinished = false;
+      w.starts++;
       w.lastHeartbeat = Date.now();
-      w.webContents.emit('did-start-loading');
+      w.startLoading();
     },
     'window.didFailLoad': (w, p) => {
-      const [name, number] = FAILURES.get(p.errorCode) || [];
+      const { document, webContents } = w;
+      const { loadId, errorCode } = p;
+      const url = p.url || w.currentURL;
+      const its = w.endsPendingLoad(p);
+      const settle = (error) => { if (its) w.settleLoad(error); };
+      const tell = (...failure) => webContents.emit('did-fail-load', {}, ...failure, true);
+      const backToDocument = () => { if (its && w.documentFinished) w.currentURL = w.documentURL; };
+
+      if (errorCode === INVALID) {        // it never started
+        settle(loadError('ERR_INVALID_URL', -300, ''));
+        backToDocument();
+        if (!w.pendingLoad && !w.provisional) w.loadFinished = w.documentFinished;
+        tell(-300, 'ERR_INVALID_URL', '');
+        return;
+      }
+      const cancelled = CANCELLED.has(errorCode);
       // A cancellation without a number belongs to a load nobody is waiting on
       // any more: the one that was abandoned has already been told.
-      const cancelled = p.errorCode === -999 && p.loadId === undefined;
-      if (w.endsPendingLoad(p) && !cancelled) {
-        let error;
-        if (name) {
-          error = loadError(name, number, p.url || w.currentURL);
+      if (cancelled && loadId === undefined) return;
+
+      // The page that is there, cut short. By a cancellation if both it and the next load could be meant: WebKit ends the page's first
+      if (document && !document.ended && document.loadId === loadId && (cancelled || !w.provisional)) {
+        document.ended = true;
+        // Its own script or link moves on before it was finished: WebKit1 ends one that has nothing outstanding as finished
+        // (engine_webkit1.m page_goes_elsewhere). UNVERIFIED: that Electron rejects here is by its source.
+        const next = !document.left && (document.next || w.wanted);
+        if (cancelled) {
+          settle(next ? loadError('ERR_ABORTED', -3, next) : loadError('', -3, url));
+          tell(-3, '', url);
+          if (next) return;               // whose start comes, if it hasn't
         } else {
-          error = new Error(p.errorDescription || 'load failed');
-          error.errno = p.errorCode;
-          error.code = p.errorCode;
-          error.url = w.currentURL;
+          const { error, told } = failureOf(p, url);
+          settle(error);
+          tell(...told, url);
         }
-        // One that never started leaves the page that was there.
-        w.loadFinished = w.documentFinished;
-        w.settleLoad(error);
+        w.stopLoading();
+        return;
       }
-      // A cancelled load is seldom the latest one, so its own address goes with it.
-      if (name) w.webContents.emit('did-fail-load', {}, number, name, p.url || w.currentURL);
-      else w.webContents.emit('did-fail-load', {}, p.errorCode, p.errorDescription, w.currentURL);
+
+      // One whose page never came: of two in a row the end can be the first one's
+      if (w.starts > 1 && !loadId) w.starts--;
+      else if (w.provisional && (w.provisional.loadId === loadId || loadId === undefined)) { w.provisional = null; w.starts = 0; }
+      if (cancelled) {
+        // By the page's going elsewhere, or else by stop() or a refusal. WebKit1 ends the load before it asks where the page goes
+        // (engine_webkit1.m page_goes_elsewhere), so that may be the next thing to come.
+        if (w.wanted && w.wanted !== url) {
+          settle(loadError('ERR_ABORTED', -3, w.wanted));
+          // Its start comes next; a place in the page has none
+          if (withoutFragment(w.wanted) !== withoutFragment(w.documentURL)) return;
+        } else if (its && w.documentURL && !w.stopped) {
+          const load = w.pendingLoad;
+          load.cut = true;
+          setTimeout(() => {
+            if (w.pendingLoad !== load) return;
+            settle(loadError('ERR_FAILED', -2, url));
+            backToDocument();
+            if (!w.provisional) w.loadFinished = w.documentFinished;
+            w.stopLoading();
+          }, CUT_LOAD_WAITS);
+          return;
+        } else settle(loadError('ERR_FAILED', -2, url));
+        backToDocument();
+      } else {
+        const { error, told } = failureOf(p, url);
+        settle(error);
+        webContents.emit('did-fail-provisional-load', {}, ...told, url, true);
+        tell(...told, url);
+        // Electron then shows a page of its own that says so
+        if (!w.pendingLoad) webContents.emit('did-finish-load');
+      }
+      if (!w.pendingLoad && !w.provisional) w.loadFinished = w.documentFinished;
+      w.stopLoading();
     },
     'window.pageTitleUpdated': (w, p) => {
       w.currentTitle = p.title;

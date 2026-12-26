@@ -183,6 +183,229 @@ static void menu_roles(void) {
     }
 }
 
+// What was recorded since the last look, each without its details
+static NSString *recorded(void) {
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSString *each in gCalls) [names addObject:[each hasPrefix:@"app told"] ? [each componentsSeparatedByString:@" {"][0] : each];
+    [gCalls removeAllObjects];
+    return [names componentsJoinedByString:@"; "];
+}
+#define RECORDED(...) do { NSString *got = recorded(); CHECK([got isEqual:__VA_ARGS__], @"%@", got); } while (0)
+
+// spec: electron/runtime/host/EHMainProcess.h didReceiveCommand: -- the app waits for the answer to a pause, which so can't wait
+//       for the engine; what the app then asks of the download does
+static StandInDownload *startedDownload(void) {
+    command(@"download.start", @{@"url": @"http://unit.invalid/file"});
+    StandInDownload *download = [[gEngine store] lastDownload];
+    [download setResumeData:[@"resume" dataUsingEncoding:NSUTF8StringEncoding]];
+    [[download delegate] download:download didReceiveResponse:[[[NSHTTPURLResponse alloc] initWithURL:
+        [NSURL URLWithString:@"http://unit.invalid/file"] statusCode:200 HTTPVersion:@"HTTP/1.1"
+        headerFields:@{@"Accept-Ranges": @"bytes", @"ETag": @"x"}] autorelease]];
+    [gCalls removeAllObjects];
+    return download;
+}
+static NSString *const kResumed = @"engine dataStoreForPartition: null; store resumeDownload:path: ; app told download.updated; "
+    "reply {resumed: true}";
+static void pause_and_resume(void) {
+    NSDictionary *which = @{@"downloadId": @1};
+    startedDownload();
+    command(@"download.pause", which);
+    if (!gLate) RECORDED(@"download cancelWithResumeData:; app told download.updated; reply {paused: true}");
+    else RECORDED(@"download cancelWithResumeData:; reply {paused: true}");
+    command(@"download.canResume", which);
+    RECORDED(@"reply 1");
+    command(@"download.resume", which);
+    if (gLate) {
+        RECORDED(@"");
+        turn();
+        RECORDED([@"app told download.updated; " stringByAppendingString:kResumed]);
+    } else RECORDED(kResumed);
+    command(@"download.resume", which);
+    RECORDED(@"reply {resumed: false}");   // it isn't paused
+}
+// Paused again before the engine has stopped: it stays paused, and can still be resumed
+static void pause_twice(void) {
+    NSDictionary *which = @{@"downloadId": @1};
+    startedDownload();
+    for (NSString *method in @[@"download.pause", @"download.pause", @"download.resume", @"download.pause"]) command(method, which);
+    if (gLate) {
+        RECORDED(@"download cancelWithResumeData:; reply {paused: true}; reply {paused: true}; reply {resumed: false}; reply {paused: true}");
+        turn();
+        RECORDED(@"app told download.updated");
+        command(@"download.pause", which);
+        RECORDED(@"reply {paused: true}");
+        command(@"download.resume", which);
+        RECORDED(kResumed);
+    } else {
+        [gCalls removeAllObjects];
+    }
+}
+static void cancelled_while_pausing(void) {
+    NSDictionary *which = @{@"downloadId": @1};
+    startedDownload();
+    for (NSString *method in @[@"download.pause", @"download.resume", @"download.cancel"]) command(method, which);
+    turn();
+    if (gLate) RECORDED(@"download cancelWithResumeData:; reply {paused: true}; download cancelWithResumeData:; "
+        "app told download.updated; app told download.done; reply null; reply {resumed: false}");
+    else [gCalls removeAllObjects];
+    command(@"download.canResume", which);
+    RECORDED(@"reply 0");
+}
+// spec: EHApp.m download:decideDestinationForName: -- paused in the app's will-download handler: no destination is given
+static void paused_in_will_download(void) {
+    StandInDownload *download = startedDownload();
+    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) {
+        command(@"download.pause", @{@"downloadId": @1});
+        return @{@"savePath": @"/there"};
+    }];
+    __block NSString *path = @"unanswered";
+    [[download delegate] download:download decideDestinationForName:@"x" decision:^(NSString *given, BOOL overwrite) { path = [given copy]; }];
+    CHECK(!path, @"%@", path);
+    turn();
+    [gCalls removeAllObjects];
+}
+
+// spec: electron/runtime/js/electron/browser-window.js findInPage -- called inside will-download: its answer comes after the
+//       handler has returned, and the handler's own waits for nothing
+static void found_in_will_download(void) {
+    StandInDownload *download = startedDownload();
+    [view() setFound:YES];
+    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) {
+        command(@"window.findInPage", @{@"windowId": @(kWindow), @"text": @"x"});
+        return @{@"savePath": @"/there"};
+    }];
+    __block NSString *path = nil;
+    [[download delegate] download:download decideDestinationForName:@"x" decision:^(NSString *given, BOOL overwrite) { path = [given copy]; }];
+    CHECK([path isEqual:@"/there"], @"%@", path);
+    BOOL answered = [gCalls containsObject:@"reply {found: true}"];
+    CHECK(answered == !gLate, @"%@", gCalls);
+    turn();
+    CHECK([gCalls containsObject:@"reply {found: true}"], @"%@", gCalls);
+    [gCalls removeAllObjects];
+}
+
+// spec: electron/runtime/js/electron/browser-window.js executeJavaScript -- "reports", with an engine that says what a script
+//       threw; and a script for a document is for no other
+static void script_that_fails(void) {
+    NSError *why = [NSError errorWithDomain:@"unit" code:1 userInfo:@{NSLocalizedDescriptionKey: @"Error: no"}];
+    for (int reports = 0; reports < 2; reports++) {
+        [view() setFailure:why];
+        command(@"window.executeJavaScript", reports ? @{@"windowId": @(kWindow), @"script": @"x", @"reports": @YES, @"documentId": @"d1"}
+                                                     : @{@"windowId": @(kWindow), @"script": @"x"});
+        turn();
+        EXPECT(reports ? @"view 5 evaluate: x world: 0 in d1" : @"view 5 evaluate: x world: 0",
+               reports ? @"reply null error Error: no" : @"reply null");
+        [view() setFailure:nil];
+    }
+    command(@"window.executeJavaScript", @{@"windowId": @99, @"script": @"x", @"reports": @YES});
+    EXPECT(@"reply null error Object has been destroyed");
+}
+
+#pragma mark - Sessions
+
+static BOOL named(NSString *start) {   // whether something recorded starts so
+    for (NSString *each in gCalls) if ([each hasPrefix:start]) return YES;
+    return NO;
+}
+// spec: electron/runtime/host/EHEngine.h dataStoreForPartition: -- each command goes to the store of the session that it names,
+//       and to the default one if it names none
+static void commands_name_a_session(void) {
+    [gEngine setKeepsApart:YES];
+    NSDictionary *details = @{@"url": @"http://unit.invalid/", @"name": @"n", @"value": @"v", @"scheme": @"mine"};
+    for (NSString *method in @[@"cookies.get", @"cookies.set", @"cookies.remove", @"session.clearCache", @"session.getCacheSize",
+                               @"session.clearAuthCache", @"session.clearStorageData", @"protocol.register", @"protocol.unregister",
+                               @"protocol.isRegistered", @"download.start"]) {
+        for (NSString *partition in @[@"persist:a", @""]) {
+            NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:details];
+            payload[@"partition"] = partition;
+            command(method, payload);
+            turn();
+            CHECK(named(@"store persist:a ") == [partition isEqual:@"persist:a"], @"%@ in \"%@\": %@", method, partition, gCalls);
+            CHECK([gCalls containsObject:@"engine dataStoreForPartition: null"] == [partition isEqual:@""], @"%@: %@", method, gCalls);
+            [gCalls removeAllObjects];
+        }
+    }
+    command(@"cookies.set", @{@"name": @"n", @"partition": @"persist:a"});
+    [gEngine setKeepsApart:NO];
+    command(@"cookies.set", @{@"name": @"n", @"partition": @"persist:a"});
+    turn();
+    CHECK(named(@"store persist:a setCookie:") && named(@"store setCookie:"), @"%@", gCalls);   // an engine with one store
+    [gCalls removeAllObjects];
+}
+
+static void window_of_a_session(void) {
+    [gEngine setKeepsApart:YES];
+    CHECK([view() dataStore] == [gEngine store]);
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"partition": @"persist:a"});
+    EXPECT(@"engine dataStoreForPartition: \"persist:a\"", @"engine createView: 6", @"reply {windowId: 6}");
+    CHECK([view() dataStore] == [gEngine storeOf:@"persist:a"]);
+
+    // A download that its page begins goes on in the same session, which needs its cookies
+    StandInDownload *download = [[[StandInDownload alloc] initWithURL:@"http://unit.invalid/file" calls:gCalls] autorelease];
+    [download setResumeData:[NSData data]];
+    [gApp engine:gEngine startedDownload:download inView:view()];
+    [gApp download:download didReceiveResponse:[[[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"http://unit.invalid/file"]
+        statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{@"Accept-Ranges": @"bytes", @"ETag": @"x"}] autorelease]];
+    command(@"download.pause", @{@"downloadId": @1});
+    [gCalls removeAllObjects];
+    command(@"download.resume", @{@"downloadId": @1});
+    CHECK(named(@"store persist:a resumeDownload:path:") && !named(@"store resume"), @"%@", gCalls);
+    [gCalls removeAllObjects];
+}
+
+// spec: EHEngine.h dataStoreForPartition: -- "nil if it can't be kept apart, and then the window must be refused"
+static void session_that_cannot_be_kept_apart(void) {
+    [gEngine setKeepsApart:YES];
+    [gEngine setRefused:@"persist:no"];
+    StandInView *before = view();
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"partition": @"persist:no"});
+    CHECK([[gCalls lastObject] hasPrefix:@"reply {refused: "] && [[gCalls lastObject] rangeOfString:@"persist:no"].length, @"%@", gCalls);
+    CHECK(view() == before && ![gApp windowWithId:6]);
+    for (NSString *method in @[@"cookies.get", @"cookies.set", @"session.clearCache", @"protocol.register", @"download.start"]) {
+        [gCalls removeAllObjects];
+        command(method, @{@"url": @"http://unit.invalid/", @"partition": @"persist:no"});
+        turn();
+        CHECK([[gCalls lastObject] hasPrefix:@"reply null error "] && [[gCalls lastObject] rangeOfString:@"persist:no"].length
+              && !named(@"store "), @"%@: %@", method, gCalls);
+    }
+    [gCalls removeAllObjects];
+}
+
+static void tellOfChange(StandInStore *store, NSDictionary *change) {
+    CHECK([store observer]);
+    if ([store observer]) [store observer](change);
+}
+// Each session hears of its own cookies. An engine with one store tells every session that listens, as it always has.
+static void cookie_changes(void) {
+    NSDictionary *change = @{@"cause": @"explicit"};
+    for (int apart = 1; apart >= 0; apart--) {
+        [gEngine setKeepsApart:apart];
+        NSString *partition = apart ? @"persist:a" : @"persist:b";
+        if (apart) [gApp performSelector:@selector(startCookieMonitor)];
+        command(@"cookies.observe", @{@"partition": partition});
+        command(@"cookies.observe", @{@"partition": partition});
+        [gCalls removeAllObjects];
+        tellOfChange([gEngine store], change);
+        NSString *plain = @"app told cookies.changed {cause: \"explicit\"}";
+        NSString *with = [NSString stringWithFormat:@"app told cookies.changed {cause: \"explicit\", partition: \"%@\"}", partition];
+        if (!apart) { EXPECT(plain, with); continue; }
+        EXPECT(plain);
+        tellOfChange([gEngine storeOf:partition], change);
+        EXPECT(with);
+    }
+    [gEngine setRefused:@"persist:no"];
+    command(@"cookies.observe", @{@"partition": @"persist:no"});
+    CHECK([[gCalls lastObject] hasPrefix:@"reply null error "], @"%@", gCalls);
+    // Gone, the app is no longer told by any store
+    StandInStore *a = nil, *one = [gEngine store];
+    [gEngine setKeepsApart:YES];
+    a = [gEngine storeOf:@"persist:a"];
+    [gEngine setKeepsApart:NO];
+    [gApp performSelector:@selector(stopCookieMonitor)];
+    CHECK(![a observer] && ![one observer]);
+    [gCalls removeAllObjects];
+}
+
 #pragma mark - Events
 
 static void will_redirect(void) {
@@ -248,6 +471,46 @@ static void stays_closed_or_hidden(void) {
     }
     command(@"window.show", @{@"windowId": @(kWindow)});   // hidden, but not for good
     EXPECT(@"front", @"activate", @"reply null");
+}
+
+// spec: electron/runtime/host/EHWindow.m view:didFinishLoadOfURL: -- EH_FORCE_SHOW is for a window that the app never showed
+static void forced_to_show(void) {
+    setenv("EH_FORCE_SHOW", "1", 1);
+    for (int closed = 0; closed < 2; closed++) {
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        shownWindow();
+        if (closed) [[gApp windowWithId:kWindow] windowWillClose:nil];
+        else command(@"window.hide", @{@"windowId": @(kWindow)});
+        [gCalls removeAllObjects];
+        [view() finish:0 url:@"http://unit.invalid/"];
+        CHECK([gCalls containsObject:@"front"] == !closed, @"%@", gCalls);
+    }
+    unsetenv("EH_FORCE_SHOW");
+    [gCalls removeAllObjects];
+}
+
+// The same place: a window waits for its first page only. Minimized later, or hidden with its app, it isn't visible either.
+static void shown_once(void) {
+    for (int byApp = 0; byApp < 3; byApp++) {      // 2: by something else, before its first page came
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        Shown *shown = shownWindow();
+        if (byApp == 1) command(@"window.show", @{@"windowId": @(kWindow)});
+        if (byApp == 2) shown->visible = YES;
+        if (byApp != 1) [view() finish:0 url:@"http://unit.invalid/"];
+        if (byApp != 2) CHECK([gCalls containsObject:@"front"] && [gCalls containsObject:@"activate"], @"%@", gCalls);
+        shown->visible = NO;
+        [gCalls removeAllObjects];
+        [view() finish:0 url:@"http://unit.invalid/link"];
+        CHECK(![gCalls containsObject:@"front"] && ![gCalls containsObject:@"activate"], @"%d: %@", byApp, gCalls);
+    }
+    [gCalls removeAllObjects];
+}
+
+static void closed_once(void) {
+    shownWindow();
+    EHWindow *window = [[[gApp windowWithId:kWindow] retain] autorelease];
+    for (int i = 0; i < 2; i++) [gApp closeWindow:window];
+    EXPECT(@"close", @"app told window.closed {windowId: 5}", @"view 5 close, delegate set");
 }
 
 // spec: EHEngine.h viewWantsToClose: -- as the app's own window.close
@@ -433,7 +696,7 @@ static void response_after_destroy(void) {
 //       being freed must not hear of it
 static void released_without_teardown(void) {
     @autoreleasepool {
-        [[[EHWindow alloc] initWithId:8 options:options() mainProcess:gProcess engine:gEngine] release];
+        [[[EHWindow alloc] initWithId:8 options:options() partition:nil mainProcess:gProcess engine:gEngine] release];
     }
     EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 8", @"view 8 close, delegate nil");
 }
@@ -509,9 +772,12 @@ static void load_numbers(void) {
     [gCalls removeAllObjects];
     command(@"window.hide", @{@"windowId": @(kWindow)});   // so that the end of a load doesn't show it
     [gCalls removeAllObjects];
+    [view() start:2];
+    [view() start:0];
     [view() finish:0 url:@"a:link"];
     [view() finish:2 url:nil];
-    EXPECT(@"app told window.didFinishLoad {loadId: 0, url: \"a:link\", windowId: 5}",
+    EXPECT(@"app told window.didStartLoading {loadId: 2, windowId: 5}", @"app told window.didStartLoading {windowId: 5}",
+           @"app told window.didFinishLoad {loadId: 0, url: \"a:link\", windowId: 5}",
            @"app told window.didFinishLoad {loadId: 2, url: \"a:2\", windowId: 5}");
     command(@"window.loadURL", @{@"windowId": @(kWindow), @"url": @"a:2#x", @"loadId": @3});
     [view() move:3 url:nil];
@@ -608,6 +874,9 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
     CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(page_may_keep_its_window), CASE(files_entering),
+    CASE(forced_to_show), CASE(shown_once), CASE(closed_once),
+    CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(paused_in_will_download), CASE(found_in_will_download),
+    CASE(script_that_fails), CASE(commands_name_a_session), CASE(window_of_a_session), CASE(session_that_cannot_be_kept_apart), CASE(cookie_changes),
 };
 
 static void runCase(void (*run)(void)) {

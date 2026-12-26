@@ -9,10 +9,15 @@
 @property (readonly) id<EHEngineView> page;
 @property (assign) id<EHMainProcess> mainProcess;
 
-- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options
+@property (readonly) NSString *partition;       // its session's; @"" for the default one
+
+// nil if the engine can't keep the partition's session apart from the others
+- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options partition:(NSString *)partition
      mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine;
 // Whether the page covers the title bar strip.
 - (BOOL)hidesTitleBar;
+// Shows the window, over other apps' too. From then on a load that ends doesn't: it may be minimized, or hidden with its app.
+- (void)bringForward;
 // Hides the window, also from a page that is still loading: only the app shows it again.
 - (void)hideWindow;
 // Closes the window once its page has been told that it is left.

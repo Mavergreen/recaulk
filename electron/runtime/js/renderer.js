@@ -102,10 +102,18 @@
       // An invoke's result arrives through both encodeResult and encodeArgs in the
       // main process, and only decodeResult is applied to it here.
       decodeResult: function (value) { return value; },
-      encodeEnvelope: function (envelope) { return JSON.stringify(envelope); },
+      encodeEnvelope: function (envelope) {
+        var text = JSON.stringify(envelope);
+        // The host drops one as long as this (EHChildMainProcess.m), and nobody would hear of it
+        if (text.length >= 268435456) throw new Error('the message is too long');
+        return text;
+      },
       // The host wraps the reply so that a bare value still travels as JSON.
       decodeSyncReply: function (raw) {
-        try { return decodeValue(JSON.parse(raw).value); } catch (e) { return undefined; }
+        var reply;
+        try { reply = JSON.parse(raw); } catch (e) { return undefined; }
+        if (reply && reply.error !== undefined) throw new Error(reply.error);
+        try { return decodeValue(reply.value); } catch (e) { return undefined; }
       },
     };
   })();
@@ -125,9 +133,9 @@
       var args = codec.encodeArgs(Array.prototype.slice.call(arguments, 1));
       var requestId = nextRequestId++;
       return new Promise(function (resolve, reject) {
+        var text = codec.encodeEnvelope({ channel: channel, args: args, mode: 'invoke', requestId: requestId });
         invokeCallbacks[requestId] = { resolve: resolve, reject: reject };
-        bridge.send(codec.encodeEnvelope({
-          channel: channel, args: args, mode: 'invoke', requestId: requestId }));
+        bridge.send(text);
       });
     },
     postMessage: function (channel, message) { ipcRenderer.send(channel, message); },
@@ -190,7 +198,7 @@
   var webUtils = {
     getPathForFile: function (file) {
       if (!file) return '';
-      var paths = [];
+      var paths = [], sameTimes = [];
       for (var i = 0; i < notedFiles.length; i++) {
         var noted = notedFiles[i];
         if (noted.name !== file.name) continue;
@@ -204,8 +212,11 @@
         var modified = file.lastModified;
         var sameTime = noted.modified === modified ||
           (modified % 1000 === 0 && noted.modified - noted.modified % 1000 === modified);
-        if (sameTime && paths.indexOf(noted.path) < 0) paths.push(noted.path);
+        if (paths.indexOf(noted.path) < 0) paths.push(noted.path);
+        if (sameTime && sameTimes.indexOf(noted.path) < 0) sameTimes.push(noted.path);
       }
+      // Saved again since it was noted, a file has another time than its note. So the time only tells two apart.
+      if (paths.length > 1 && sameTimes.length) paths = sameTimes;
       if (paths.length > 1)
         throw new Error('webUtils.getPathForFile: cannot tell which file ' + file.name + ' is, of ' + paths.length +
           ' with its name, size and time');

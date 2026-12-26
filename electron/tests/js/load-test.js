@@ -3,11 +3,15 @@
 //       stand-in that writes down what it is sent. Each load has a number, which its one end carries (EHEngine.h
 //       loadURL:number:); the number is 0 for a load that the page began.
 //
-// What Electron does is read in its lib/browser/api/web-contents.ts at v44.12.2, _awaitNextLoad and loadURL. UNVERIFIED: no
-// genuine run has been asked yet.
+// GENUINE: what Electron 28.3.3 and 44.12.2 did, alike, in GitHub run 51949593053 (questions.loads.notes; the pages are
+// electron/tests/stage2/fixtures/more/slow.js on electron-s2-fixtures). Each case of it here has its name there. `its` is the
+// first loadURL's promise, `other` that of the second.
 //   - The error is `ERR_ABORTED (-3) loading 'url'`, with errno -3, code 'ERR_ABORTED' and url.
-//   - A load that another replaces rejects with ERR_ABORTED, and one whose window goes with ERR_FAILED (-2).
-//   - The promise has a handler of Electron's own, so an app that ignores it hears of no unhandled rejection.
+//   - A load that another replaces rejects with ERR_ABORTED and the other's address; one that is stopped before its page came,
+//     or whose window goes, with ERR_FAILED (-2) and its own.
+// Not as there: did-start-navigation, which this runtime doesn't have; did-navigate's status, always 200 here; and the two at
+// DIFFERS. UNVERIFIED, by its source alone: the promise has a handler of Electron's own, so an app that ignores it hears of no
+// unhandled rejection; and a load that becomes a download ends as a stopped one.
 const assert = require('assert');
 const { EventEmitter } = require('events');
 const { createBrowserWindow } = require('../../runtime/js/electron/browser-window.js');
@@ -26,14 +30,21 @@ function start() {
   const heard = [];
   window.on('ready-to-show', () => heard.push('ready-to-show'));
   window.on('closed', () => heard.push('closed'));
-  window.webContents.on('did-fail-load', (event, code, text, url) => heard.push(`failed ${code} ${text} ${url}`));
+  window.webContents.on('did-fail-load', (event, code, text, url, main) => heard.push(`failed ${code} ${text} ${url}${main === true ? '' : ' ' + main}`));
+  // As the genuine record lists them
+  const events = [];
+  for (const name of ['did-start-loading', 'did-navigate', 'did-navigate-in-page', 'did-fail-provisional-load', 'did-fail-load', 'did-finish-load', 'did-stop-loading'])
+    window.webContents.emit = ((emit) => function (event, ...args) {
+      if (event === name) events.push([name.slice(4), ...args.slice(1).filter((each) => !(name === 'did-navigate' && each !== args[1]) && each !== 0)]);
+      return emit.call(this, event, ...args);
+    })(window.webContents.emit);
   return {
-    window, heard, sent,
+    window, heard, sent, events,
     host: (name, payload) => channel.emit('event', `window.${name}`, { windowId: window.id, ...payload }),
     // How the load stands, once every promise that can run has
-    load: (url) => {
+    load: (url, begin = () => window.loadURL(url)) => {
       const load = { state: 'pending' };
-      const promise = window.loadURL(url);
+      const promise = begin();
       load.id = sent[sent.length - 1][1].loadId;
       promise.then(() => { load.state = 'resolved'; }, (error) => { load.state = 'rejected'; load.error = error; });
       return load;
@@ -47,6 +58,23 @@ async function rejected(load, name, number, url) {
   const { message, errno, code } = load.error;
   assert.deepStrictEqual({ message, errno, code, url: load.error.url },
     { message: `${name} (${number}) loading '${url}'`, errno: number, code: name, url });
+}
+
+const SLOW = 'http://unit.invalid/slow', QUICK = 'http://unit.invalid/quick', FIRST = `${QUICK}?first`;
+const MOVES = 'http://unit.invalid/moves', UNFINISHED = 'http://unit.invalid/unfinished';
+const STARTS = ['start-loading'], FINISHES = ['finish-load'], STOPS = ['stop-loading'];
+const CANCELLED = { errorCode: -999, errorDescription: 'cancelled' };
+function starts(host, loadId, url) { host('willNavigate', { url }); host('didStartLoading', { loadId }); }
+function arrives(host, load, url) {
+  starts(host, load.id, url);
+  host('didNavigate', { url });
+  host('didFinishLoad', { loadId: load.id, url });
+}
+function page() {
+  const all = start();
+  arrives(all.host, all.load(FIRST), FIRST);
+  all.events.length = all.heard.length = 0;
+  return all;
 }
 
 const cases = {
@@ -80,54 +108,66 @@ const cases = {
     await is(a, 'resolved');
     const b = load(B);
     host('didFailLoad', { url: B, errorCode: -1004, errorDescription: 'could not connect' });
-    await is(b, 'rejected');
-    assert.deepStrictEqual([b.error.message, b.error.code, b.error.errno], ['could not connect', -1004, -1004]);
+    await rejected(b, 'ERR_CONNECTION_REFUSED', -102, B);
   },
   async 'another loadURL aborts it, and only its own end settles the other'() {
-    const { host, load, heard } = start();
+    const { host, load } = start();
     const a = load(A), b = load(B);
     await rejected(a, 'ERR_ABORTED', -3, B);
     host('didFailLoad', { loadId: a.id, url: A, errorCode: -999, errorDescription: 'cancelled' });
     await is(b, 'pending');
     host('didFinishLoad', { loadId: a.id, url: A });   // no engine does both; neither is b's
     await is(b, 'pending');
-    assert.strictEqual(heard[0], `failed -3 ERR_ABORTED ${A}`);
     host('didFinishLoad', { loadId: b.id, url: B });
     await is(b, 'resolved');
   },
-  async 'a cancellation aborts it'() {
+  async 'a failure that has no name of Electron\'s here keeps its code'() {
     const { host, load, heard } = start();
     const a = load(A);
-    host('didFailLoad', { loadId: a.id, url: A, errorCode: -999, errorDescription: 'cancelled' });
-    await rejected(a, 'ERR_ABORTED', -3, A);
-    assert.deepStrictEqual(heard, [`failed -3 ERR_ABORTED ${A}`]);
-  },
-  async 'an address that is none'() {
-    const { window, host, load, heard } = start();
-    const bad = load('http://a b/');
-    host('didFailLoad', { loadId: bad.id, url: 'http://a b/', errorCode: -1000, errorDescription: 'bad URL' });
-    await rejected(bad, 'ERR_INVALID_URL', -300, 'http://a b/');
-    assert.deepStrictEqual(heard, ["failed -300 ERR_INVALID_URL http://a b/"]);
-    assert.strictEqual(window.webContents.isLoading(), true);   // no page has finished here yet
-  },
-  async 'another failure keeps its code'() {
-    const { window, host, load, heard } = start();
-    const a = load(A);
-    host('didFailLoad', { loadId: a.id, url: A, errorCode: -1004, errorDescription: 'could not connect' });
+    host('didStartLoading', { loadId: a.id });
+    host('didFailLoad', { loadId: a.id, url: A, errorCode: -1005, errorDescription: 'connection lost' });
     await is(a, 'rejected');
-    assert.deepStrictEqual([a.error.message, a.error.code, a.error.errno], ['could not connect', -1004, -1004]);
-    assert.deepStrictEqual(heard, [`failed -1004 could not connect ${A}`]);
-    // One that started has replaced the page, so there is none that finished, as always
-    host('didFinishLoad', { loadId: 0, url: A });
-    const b = load(B);
+    assert.deepStrictEqual([a.error.message, a.error.code, a.error.errno, a.error.url], ['connection lost', -1005, -1005, A]);
+    assert.deepStrictEqual(heard, [`failed -1005 connection lost ${A}`]);
+  },
+  // spec: electron/runtime/host/EHEngine.h -- only didCommitURL: says that the page has been replaced
+  async 'a load that ends before its page came leaves the one that is there'() {
+    const { window, host, load } = start();
+    const { webContents } = window;
+    const a = load(A);
+    host('didStartLoading', { loadId: a.id }); host('didNavigate', { url: A });
+    assert.strictEqual(webContents.isLoading(), true);
+    host('didFinishLoad', { loadId: a.id, url: A });
+    for (const errorCode of [-999, -1004]) {
+      const b = load(B);
+      host('didStartLoading', { loadId: b.id });
+      assert.strictEqual(webContents.isLoading(), true);
+      if (errorCode === -999) webContents.stop();
+      host('didFailLoad', { loadId: b.id, url: B, errorCode, errorDescription: 'no' });
+      assert.strictEqual(webContents.isLoading(), false, String(errorCode));
+      // stopped, it is at the old address again; one that failed can be asked for again by its own
+      assert.strictEqual(webContents.getURL(), errorCode === -999 ? A : B);
+    }
+    // A link that became a download, and two in a row, of which the first one's end comes late
     host('didStartLoading');
-    host('didFailLoad', { loadId: b.id, url: B, errorCode: -1004, errorDescription: 'could not connect' });
-    assert.strictEqual(window.webContents.isLoading(), true);
+    host('didFailLoad', { loadId: 0, url: B, errorCode: 102, errorDescription: 'interrupted' });
+    assert.strictEqual(webContents.isLoading(), false);
+    host('didStartLoading'); host('didStartLoading');
+    host('didFailLoad', { loadId: 0, url: B, errorCode: -999, errorDescription: 'cancelled' });
+    assert.strictEqual(webContents.isLoading(), true);
+    host('didFinishLoad', { loadId: 0, url: B });
+    assert.strictEqual(webContents.isLoading(), false);
+    // One whose page came and didn't finish has replaced it
+    const c = load(A);
+    host('didStartLoading', { loadId: c.id }); host('didNavigate', { url: A });
+    host('didFailLoad', { loadId: c.id, url: A, errorCode: -999, errorDescription: 'cancelled' });
+    assert.strictEqual(webContents.isLoading(), false);
+    assert.strictEqual(webContents.getURL(), A);
   },
   async 'a place in the page resolves it, and the page is as loaded as it was'() {
     const { window, host, load } = start();
     const a = load(A);
-    host('didStartLoading');
+    host('didStartLoading', { loadId: a.id });
     host('didFinishLoad', { loadId: a.id, url: A });
     assert.strictEqual(window.webContents.isLoading(), false);
     const place = load(`${A}#x`);
@@ -136,6 +176,319 @@ const cases = {
     assert.strictEqual(window.webContents.isLoading(), false);
     const bad = load('http://a b/');
     host('didFailLoad', { loadId: bad.id, url: 'http://a b/', errorCode: -1000, errorDescription: 'bad URL' });
+    assert.strictEqual(window.webContents.isLoading(), false);
+  },
+  // --- GENUINE. page: one that is there. The engine's events are WebKit1's, whose cancellations come before the next start; where
+  // EHEngine.h allows the other order too, both are asked.
+
+  async "nothing in its way"() {
+    const { host, load, events } = start();
+    const its = load(SLOW);
+    arrives(host, its, SLOW);
+    await is(its, 'resolved');
+    assert.deepStrictEqual(events, [STARTS, ['navigate', SLOW], FINISHES, STOPS]);
+  },
+  async 'a page that is missing'() {      // for the engine it is a page like others
+    const { host, load } = start();
+    const its = load(A);
+    arrives(host, its, A);
+    await is(its, 'resolved');
+  },
+  async 'a page whose script moves on'() {        // and owes nothing: the engine finishes it
+    for (const late of [false, true]) {
+      const { host, load, events, heard } = start();
+      const its = load(MOVES);
+      const ends = () => host('didFinishLoad', { loadId: its.id, url: MOVES });
+      starts(host, its.id, MOVES);
+      host('didNavigate', { url: MOVES });
+      if (!late) { ends(); assert.deepStrictEqual(events.pop(), STOPS); }   // Electron doesn't stop in between; we can't know what comes
+      host('willNavigate', { url: QUICK });
+      host('didStartLoading');
+      if (!late) assert.deepStrictEqual(events.pop(), STARTS);
+      if (late) ends();
+      // to a slow one: it has resolved, and nothing more is told
+      await is(its, 'resolved');
+      assert.deepStrictEqual(events, [STARTS, ['navigate', MOVES], FINISHES]);
+      host('didNavigate', { url: QUICK });
+      host('didFinishLoad', { loadId: 0, url: QUICK });
+      assert.deepStrictEqual(events.slice(3), [['navigate', QUICK], FINISHES, STOPS]);
+      assert.deepStrictEqual(heard, ['ready-to-show']);
+    }
+  },
+  async 'a page whose script moves to a fragment'() {
+    const { host, load, events } = start();
+    const its = load(MOVES);
+    starts(host, its.id, MOVES);
+    host('didNavigate', { url: MOVES });
+    host('willNavigate', { url: `${MOVES}#itself` });
+    host('didNavigateInPage', { url: `${MOVES}#itself` });
+    await is(its, 'pending');
+    host('didFinishLoad', { loadId: its.id, url: `${MOVES}#itself` });
+    await is(its, 'resolved');
+    assert.deepStrictEqual(events, [STARTS, ['navigate', MOVES], ['navigate-in-page', `${MOVES}#itself`, true], FINISHES, STOPS]);
+  },
+  async 'an address that is none'() {
+    for (const over of [false, true]) {
+      const { window, host, load, events } = over ? page() : start();
+      const its = load('http://a b/');
+      host('didFailLoad', { loadId: its.id, url: 'http://a b/', errorCode: -1000, errorDescription: 'bad URL' });
+      await rejected(its, 'ERR_INVALID_URL', -300, '');
+      // A listener that comes now must not hear of the page that is there, as one that comes after its end does
+      let late = 0;
+      window.webContents.on('did-finish-load', () => late++);
+      await settled();
+      assert.strictEqual(late, 0);
+      assert.deepStrictEqual(events, [['fail-load', -300, 'ERR_INVALID_URL', '', true]]);
+      assert.strictEqual(window.webContents.isLoading(), false);
+      assert.strictEqual(window.webContents.getURL(), over ? FIRST : 'http://a b/');
+    }
+  },
+  async 'loadURL, loadURL in the same turn, of the same address, loadFile, over a page'() {
+    for (const begin of [start, page]) for (const url of [QUICK, SLOW, 'file:///pages/here.html']) for (const started of [true, false]) {
+      const { window, host, load, events } = begin();
+      const its = load(SLOW);
+      if (started) starts(host, its.id, SLOW);
+      const other = load(url, url.startsWith('file:') ? () => window.loadFile('/pages/here.html') : undefined);
+      host('willNavigate', { url });
+      host('didFailLoad', { loadId: its.id, url: SLOW, ...CANCELLED });
+      arrives(host, other, url);
+      await rejected(its, 'ERR_ABORTED', -3, url);
+      await is(other, 'resolved');
+      assert.deepStrictEqual(events, [STARTS, ['navigate', url], FINISHES, STOPS]);
+    }
+  },
+  async 'loadURL, once its document is there'() {
+    for (const late of [false, true]) {
+      const { host, load, events } = start();
+      const its = load(UNFINISHED);
+      starts(host, its.id, UNFINISHED);
+      host('didNavigate', { url: UNFINISHED });
+      const other = load(QUICK);
+      host('willNavigate', { url: QUICK });
+      if (late) host('didStartLoading', { loadId: other.id });
+      host('didFailLoad', { loadId: its.id, url: UNFINISHED, ...CANCELLED });
+      if (!late) host('didStartLoading', { loadId: other.id });
+      host('didNavigate', { url: QUICK });
+      host('didFinishLoad', { loadId: other.id, url: QUICK });
+      await rejected(its, 'ERR_ABORTED', -3, QUICK);
+      // DIFFERS: there the second one rejects with the first one's failure, though its page comes
+      await is(other, 'resolved');
+      const failed = ['fail-load', -3, '', UNFINISHED, true];
+      assert.deepStrictEqual(events, [STARTS, ['navigate', UNFINISHED], failed, ['navigate', QUICK], FINISHES, STOPS]);
+    }
+  },
+  async 'reload, over a page'() {
+    for (const reload of ['reload', 'reloadIgnoringCache', 'forcefullyCrashRenderer']) {
+      const { window, host, load, events } = page();
+      const its = load(SLOW);
+      starts(host, its.id, SLOW);
+      if (window.webContents[reload]) window.webContents[reload](); else window.webContents.reload();
+      host('willNavigate', { url: FIRST });
+      host('didFailLoad', { loadId: its.id, url: SLOW, ...CANCELLED });
+      host('didStartLoading');
+      host('didNavigate', { url: FIRST });
+      host('didFinishLoad', { loadId: 0, url: FIRST });
+      await rejected(its, 'ERR_ABORTED', -3, FIRST);
+      assert.ok(!events.some(([name]) => name === 'fail-load'), JSON.stringify(events));
+    }
+  },
+  async 'reload, over no page'() {
+    const { window, host, load } = start();
+    const its = load(SLOW);
+    starts(host, its.id, SLOW);
+    window.webContents.reload();
+    await rejected(its, 'ERR_ABORTED', -3, SLOW);
+  },
+  async 'stop'() {
+    const { window, host, load, events } = page();
+    const its = load(SLOW);
+    starts(host, its.id, SLOW);
+    window.webContents.stop();
+    host('didFailLoad', { loadId: its.id, url: SLOW, ...CANCELLED });
+    await rejected(its, 'ERR_FAILED', -2, SLOW);
+    assert.deepStrictEqual(events, [STARTS, STOPS]);
+    assert.strictEqual(window.webContents.isLoading(), false);
+  },
+  async 'stop, once its document is there'() {
+    for (const asked of [null, QUICK]) {      // also if the page was about to go elsewhere
+      const { window, host, load, events } = start();
+      const its = load(UNFINISHED);
+      starts(host, its.id, UNFINISHED);
+      host('didNavigate', { url: UNFINISHED });
+      if (asked) host('willNavigate', { url: asked });
+      window.webContents.stop();
+      host('didFailLoad', { loadId: its.id, url: UNFINISHED, ...CANCELLED });
+      await rejected(its, '', -3, UNFINISHED);
+      assert.deepStrictEqual(events, [STARTS, ['navigate', UNFINISHED], ['fail-load', -3, '', UNFINISHED, true], STOPS]);
+    }
+  },
+  async 'a fragment of the page that is there, and only a fragment'() {
+    for (const over of [true, false]) {
+      const { host, load, events } = page();
+      const its = over && load(SLOW);
+      if (over) starts(host, its.id, SLOW);
+      const other = load(`${FIRST}#part`);
+      if (over) host('didFailLoad', { loadId: its.id, url: SLOW, ...CANCELLED });
+      host('didNavigateInPage', { loadId: other.id, url: `${FIRST}#part` });
+      if (over) await rejected(its, 'ERR_FAILED', -2, SLOW);
+      await is(other, 'resolved');
+      assert.deepStrictEqual(events, [STARTS, ['navigate-in-page', `${FIRST}#part`, true], STOPS]);
+    }
+  },
+  async 'the page goes itself'() {
+    for (const order of ['cut short before the question', 'before the start', 'after']) {
+      const { host, load, events } = page();
+      const its = load(SLOW);
+      const ends = () => host('didFailLoad', { loadId: its.id, url: SLOW, ...CANCELLED });
+      starts(host, its.id, SLOW);
+      if (order === 'cut short before the question') { ends(); await is(its, 'pending'); }
+      host('willNavigate', { url: QUICK });
+      if (order === 'before the start') ends();
+      host('didStartLoading');
+      if (order === 'after') ends();
+      await rejected(its, 'ERR_ABORTED', -3, QUICK);
+      host('didNavigate', { url: QUICK });
+      host('didFinishLoad', { loadId: 0, url: QUICK });
+      assert.deepStrictEqual(events, [STARTS, ['navigate', QUICK], FINISHES, STOPS]);
+    }
+  },
+  // DIFFERS: WebKit1 ends the load for that (engine_webkit1.m page_goes_elsewhere), so there it rejects. This is an engine that doesn't.
+  async 'the page goes to a fragment'() {
+    {
+      const { window, host, load, events } = page();
+      const its = load(SLOW);
+      starts(host, its.id, SLOW);
+      host('willNavigate', { url: `${FIRST}#itself` });
+      host('didFailLoad', { loadId: its.id, url: SLOW, ...CANCELLED });
+      host('didNavigateInPage', { url: `${FIRST}#itself` });
+      await rejected(its, 'ERR_ABORTED', -3, `${FIRST}#itself`);
+      assert.strictEqual(window.webContents.isLoading(), false);
+      assert.deepStrictEqual(events, [STARTS, STOPS, ['navigate-in-page', `${FIRST}#itself`, true]]);
+    }
+    const { host, load } = page();
+    const its = load(SLOW);
+    starts(host, its.id, SLOW);
+    host('willNavigate', { url: `${FIRST}#itself` });
+    host('didNavigateInPage', { url: `${FIRST}#itself` });
+    await is(its, 'pending');
+    host('didNavigate', { url: SLOW });
+    host('didFinishLoad', { loadId: its.id, url: SLOW });
+    await is(its, 'resolved');
+  },
+  async 'no answer from the server'() {
+    const { window, host, load, events, heard } = start();
+    const its = load(A);
+    starts(host, its.id, A);
+    host('didFailLoad', { loadId: its.id, url: A, errorCode: -1004, errorDescription: 'Could not connect to the server.' });
+    await rejected(its, 'ERR_CONNECTION_REFUSED', -102, A);
+    const failure = [-102, 'ERR_CONNECTION_REFUSED', A, true];
+    assert.deepStrictEqual(events, [STARTS, ['fail-provisional-load', ...failure], ['fail-load', ...failure], FINISHES, STOPS]);
+    assert.strictEqual(window.webContents.isLoading(), false);
+    assert.strictEqual(heard.length, 1);
+  },
+  // Not asked there. By Electron's source, _awaitNextLoad: UNVERIFIED
+  async 'a page that waits for something, and moves on'() {
+    for (const late of [false, true]) {
+      const { host, load, events } = start();
+      const its = load(UNFINISHED);
+      const ends = () => host('didFailLoad', { loadId: its.id, url: UNFINISHED, ...CANCELLED });
+      starts(host, its.id, UNFINISHED);
+      host('didNavigate', { url: UNFINISHED });
+      host('willNavigate', { url: QUICK });
+      if (!late) ends();
+      host('didStartLoading');
+      if (late) ends();
+      await rejected(its, 'ERR_ABORTED', -3, QUICK);
+      host('didNavigate', { url: QUICK });
+      host('didFinishLoad', { loadId: 0, url: QUICK });
+      assert.deepStrictEqual(events, [STARTS, ['navigate', UNFINISHED], ['fail-load', -3, '', UNFINISHED, true], ['navigate', QUICK], FINISHES, STOPS]);
+    }
+  },
+  // Not asked there either
+  async 'a load that ends, and nobody says why'() {
+    const { window, host, load, events } = page();
+    const its = load(SLOW);
+    starts(host, its.id, SLOW);
+    host('didFailLoad', { loadId: its.id, url: SLOW, ...CANCELLED });
+    await is(its, 'pending');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await rejected(its, 'ERR_FAILED', -2, SLOW);
+    assert.deepStrictEqual(events, [STARTS, STOPS]);
+    assert.strictEqual(window.webContents.getURL(), FIRST);
+    assert.strictEqual(window.webContents.isLoading(), false);
+    // The app's next load has nothing to do with it
+    const cut = load(SLOW);
+    starts(host, cut.id, SLOW);
+    host('didFailLoad', { loadId: cut.id, url: SLOW, ...CANCELLED });
+    const next = load(B);
+    await rejected(cut, 'ERR_ABORTED', -3, B);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await is(next, 'pending');
+  },
+  async 'a link that becomes a download is no failure'() {
+    const { window, host, events } = page();
+    host('willNavigate', { url: B });
+    host('didStartLoading');
+    host('didFailLoad', { loadId: 0, url: B, errorCode: 102, errorDescription: 'Frame load interrupted' });
+    assert.deepStrictEqual(events, [STARTS, STOPS]);
+    assert.strictEqual(window.webContents.getURL(), FIRST);
+  },
+  async 'a redirect is not another load'() {
+    for (const url of [A, B]) {     // whichever the engine says it was
+      const { window, host, load } = start();
+      const its = load(A);
+      starts(host, its.id, A);
+      host('willNavigate', { url: B });
+      host('willRedirect', { url: B });
+      window.webContents.stop();
+      host('didFailLoad', { loadId: its.id, url, ...CANCELLED });
+      await rejected(its, 'ERR_FAILED', -2, url);
+    }
+  },
+  async 'a load that was refused before its start'() {
+    const { host, load, events } = start();
+    const its = load(A);
+    host('willNavigate', { url: A });
+    host('didFailLoad', { loadId: its.id, url: A, ...CANCELLED });
+    await rejected(its, 'ERR_FAILED', -2, A);
+    assert.deepStrictEqual(events, []);
+  },
+  async 'a page that stops itself, one that the app reloads, and one of its own that goes on and is stopped'() {
+    const { window, host, load, events } = start();
+    const its = load(UNFINISHED);
+    starts(host, its.id, UNFINISHED);
+    host('didNavigate', { url: UNFINISHED });
+    host('didFailLoad', { loadId: its.id, url: UNFINISHED, ...CANCELLED });
+    const failed = ['fail-load', -3, '', UNFINISHED, true];
+    assert.deepStrictEqual(events, [STARTS, ['navigate', UNFINISHED], failed, STOPS]);
+    await rejected(its, '', -3, UNFINISHED);
+
+    const again = load(UNFINISHED);
+    starts(host, again.id, UNFINISHED);
+    host('didNavigate', { url: UNFINISHED });
+    events.length = 0;
+    window.webContents.reload();
+    host('didStartLoading');
+    host('didFailLoad', { loadId: again.id, url: UNFINISHED, ...CANCELLED });
+    assert.deepStrictEqual(events, [failed]);
+    await rejected(again, 'ERR_ABORTED', -3, UNFINISHED);
+
+    host('didNavigate', { url: UNFINISHED });
+    host('willNavigate', { url: SLOW });
+    host('didStartLoading');
+    events.length = 0;
+    host('didFailLoad', { loadId: 0, url: SLOW, ...CANCELLED });
+    assert.deepStrictEqual(events, [STOPS]);
+  },
+  async 'a load is under way from the call to its end, at its own address'() {
+    const { window, host, load } = page();
+    const its = load(A);
+    assert.strictEqual(window.webContents.isLoading(), true);
+    const other = load(B);
+    host('didFailLoad', { loadId: its.id, url: A, ...CANCELLED });
+    assert.strictEqual(window.webContents.getURL(), B);
+    assert.strictEqual(window.webContents.isLoading(), true);
+    arrives(host, other, B);
     assert.strictEqual(window.webContents.isLoading(), false);
   },
   async "the window's closing fails it, and it is never ready to show"() {
@@ -152,6 +505,16 @@ const cases = {
     window.destroy();
     await rejected(a, 'ERR_FAILED', -2, A);
   },
+  async 'a window that has gone loads nothing, and says so'() {
+    for (const go of [({ window }) => window.destroy(), ({ host }) => host('closed')]) {
+      const all = start();
+      go(all);
+      all.sent.length = 0;
+      for (const what of [all.window, all.window.webContents])
+        await assert.rejects(Promise.race([what.loadURL(A), settled().then(() => 'pending')]), { message: 'Object has been destroyed' });
+      assert.deepStrictEqual(all.sent, []);
+    }
+  },
   async 'an app that ignores the promise hears nothing'() {
     const { window, host, sent } = start();
     const unhandled = [];
@@ -159,6 +522,9 @@ const cases = {
     process.on('unhandledRejection', listen);
     window.loadURL(A);
     window.loadURL(B);
+    const gone = start().window;
+    gone.destroy();
+    gone.loadURL(A);
     host('didFailLoad', { loadId: sent[sent.length - 1][1].loadId, url: B, errorCode: -1004, errorDescription: 'no' });
     await settled();
     await settled();
@@ -170,7 +536,7 @@ const cases = {
 (async () => {
   let failed = 0;
   for (const [name, run] of Object.entries(cases)) {
-    try { await run(); } catch (error) { failed++; console.error(`FAIL: ${name}: ${error.message}`); }
+    try { await run(); } catch (error) { failed++; console.error(`FAIL: ${name}: ${error.stack}`); }
   }
   if (failed) process.exit(1);
   console.log(`load OK (${Object.keys(cases).length} cases)`);

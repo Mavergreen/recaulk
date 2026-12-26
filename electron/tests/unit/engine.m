@@ -109,6 +109,8 @@
     WEBKIT1(defer_evaluate_inside_callsync, "tests WebKit1's switch to answer a turn later") \
     WEBKIT1(defer_close_drops_events_and_completes_once, "tests WebKit1's switch to answer a turn later") \
     WEBKIT1(blank_page_at_once, "WebKit1 loads one inside the call") \
+    WEBKIT1(page_goes_elsewhere, "WebKit1's own order") \
+    WEBKIT1(question_inside_another, "EHAskNow is WebKit1's engine's") \
     WEBKIT1(defer_leaves_webkit_alone_while_it_waits, "tests WebKit1's switch to answer a turn later") \
     HOST(cancelled_download_says_no_more, "EHApp, with a download of the test's own") \
     HOST(pause_answered_late, "EHApp, with a download of the test's own") \

@@ -15,6 +15,8 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 
 @interface StandInDownload : NSObject <EHEngineDownload>
 - (id)initWithURL:(NSString *)url calls:(NSMutableArray *)calls;
+@property BOOL late;                                 // cancelWithResumeData:'s completion
+@property (retain) NSData *resumeData;               // and what it gives
 @end
 
 @interface StandInStore : NSObject <EHEngineDataStore>
@@ -22,6 +24,9 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property BOOL late;
 @property (copy) NSArray *cookies;
 @property unsigned long long cacheSize;
+@property (readonly) StandInDownload *lastDownload;
+@property (copy) NSString *name;                     // what its calls are written down as: "store", or "store " and its partition
+@property (copy) void (^observer)(NSDictionary *change);
 @end
 
 @interface StandInView : NSObject <EHEngineView>
@@ -30,6 +35,8 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property (copy) NSArray *entries;                   // the history's URLs; at: which one is shown
 @property NSInteger at;
 @property (retain) EHIPCPayload *result;             // evaluate:'s
+@property (retain) NSError *failure;                 // evaluate:'s too, if there is one
+@property (readonly) StandInStore *dataStore;        // what it was made with
 @property BOOL found, printed, dragsWindow;
 @property BOOL stays;                                // its page prevents its beforeunload
 @property (retain) NSBitmapImageRep *image;
@@ -47,7 +54,10 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 - (id)initWithCalls:(NSMutableArray *)calls;
 @property (readonly) NSMutableArray *calls;
 @property (nonatomic) BOOL late;                     // also of the store, and of each view it makes from now on
-@property (readonly) StandInStore *store;            // for every partition
+@property (readonly) StandInStore *store;            // for every partition, as WebKit1's
+@property BOOL keepsApart;                           // or for the default session only: each other partition has its own
+@property (copy) NSString *refused;                  // the partition that it can't keep apart
+- (StandInStore *)storeOf:(NSString *)partition;
 @property (readonly) StandInView *lastView;
 @end
 

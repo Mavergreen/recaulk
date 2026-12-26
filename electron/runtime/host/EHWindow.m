@@ -118,9 +118,12 @@ static BOOL EHReflowsDuringLiveResize(void) {
     NSMutableSet *_responsesHeld;   // requestIds whose headers the app is being asked about, before responseStarted
 }
 
-- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options
+- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options partition:(NSString *)partition
      mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine {
     if (!(self = [super init])) return nil;
+    id<EHEngineDataStore> store = [engine dataStoreForPartition:[partition length] ? partition : nil];
+    if (!store) { [self release]; return nil; }
+    _partition = [partition ?: @"" copy];
     _windowId = windowId;
     _mainProcess = mainProcess;
 
@@ -169,7 +172,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
     [configuration setViewId:windowId];
     [configuration setFrame:NSMakeRect(0, 0, width, height)];
-    [configuration setDataStore:[engine dataStoreForPartition:nil]];
+    [configuration setDataStore:store];
     [configuration setWebPreferences:options[@"webPreferences"]];
     [configuration setReportsDragRegions:_hidesTitleBar];
     [configuration setDelegate:self];
@@ -212,7 +215,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)dealloc {
     [_page setDelegate:nil];   // closing it can still report a load that ends, and no event may retain this object now
     [self teardown];
-    [_page release]; [_window release]; [_responsesHeld release];
+    [_page release]; [_window release]; [_responsesHeld release]; [_partition release];
 
     [super dealloc];
 }
@@ -326,15 +329,18 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 // Navigation lifecycle. Apps drive auth and routing off these, so a converted
 // app that never sees them silently stops mid-flow.
+// loadId: which of the app's loads an event is about, 0 for one that the page began. Here and in a move within the page only a
+// load of the app's puts it.
 - (void)viewDidStartLoading:(id<EHEngineView>)view {
-    [_mainProcess emit:@"window.didStartLoading" payload:@{@"windowId": @(_windowId)}];
+    NSInteger loadId = [view eventLoadNumber];
+    [_mainProcess emit:@"window.didStartLoading" payload:loadId
+        ? @{@"windowId": @(_windowId), @"loadId": @(loadId)} : @{@"windowId": @(_windowId)}];
 }
 
 - (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url {
     [_mainProcess emit:@"window.didNavigate" payload:@{@"windowId": @(_windowId), @"url": url}];
 }
 
-// loadId: which of the app's loads an event is about, 0 for one that the page began. Only a load of the app's puts it here.
 - (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {
     NSInteger loadId = [view eventLoadNumber];
     [_mainProcess emit:@"window.didNavigateInPage" payload:loadId
@@ -352,6 +358,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     // which is how a stalled startup handshake is diagnosed.
     BOOL forceShow = getenv("EH_FORCE_SHOW") != NULL;
     if ((_showWhenReady || forceShow) && !_closed && ![_window isVisible]) [self showWindow];
+    _showWhenReady = NO;
 }
 
 - (void)view:(id<EHEngineView>)view didFailLoadOfURL:(NSString *)url error:(NSError *)error {
@@ -454,9 +461,14 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 #pragma mark - Window lifecycle
 
-- (void)showWindow {
+- (void)bringForward {
+    _showWhenReady = NO;
     [_window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+}
+
+- (void)showWindow {
+    [self bringForward];
     // A window can only be sent full screen once it is on screen.
     if (_startsFullScreen && ([_window styleMask] & NSFullScreenWindowMask) == 0)
         [_window toggleFullScreen:nil];

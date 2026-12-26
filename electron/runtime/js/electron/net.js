@@ -12,7 +12,7 @@ const compat = require('../compat');
 
 const MAX_REDIRECTS = 20;
 
-function createNet(channel, recordEntry) {
+function createNet(channel, recordEntry, partitionOf) {
   class ClientRequest extends EventEmitter {
     constructor(options) {
       super();
@@ -57,7 +57,8 @@ function createNet(channel, recordEntry) {
       // page and an authenticated download see the same session.
       if (this.options.useSessionCookies !== false) {
         try {
-          const cookies = await channel.call('cookies.get', { url: parsed.origin + parsed.pathname });
+          const cookies = await channel.call('cookies.get',
+            { url: parsed.origin + parsed.pathname, partition: partitionOf(this.options) || undefined });
           if (Array.isArray(cookies) && cookies.length) {
             const jar = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
             const existing = headers.Cookie || headers.cookie;

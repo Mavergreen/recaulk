@@ -4,6 +4,7 @@
 const net = require('net');
 const fs = require('fs');
 const { EventEmitter } = require('events');
+const { StringDecoder } = require('string_decoder');
 
 class Channel extends EventEmitter {
   constructor(fd) {
@@ -22,8 +23,14 @@ class Channel extends EventEmitter {
     this.socket.on('error', (err) => this.emit('disconnect', err));
   }
 
+  // The text of what was read. A character can be cut in two by the end of a read, whoever does the next one.
+  textOf(chunk) {
+    this.decoder = this.decoder || new StringDecoder('utf8');
+    return this.decoder.write(chunk);
+  }
+
   onData(chunk) {
-    this.buffer += chunk.toString('utf8');
+    this.buffer += this.textOf(chunk);
     let index;
     while ((index = this.buffer.indexOf('\n')) >= 0) {
       const line = this.buffer.slice(0, index);
@@ -51,9 +58,15 @@ class Channel extends EventEmitter {
     }
     if (frame.t === 'call') {
       const handler = this.handlers.get(frame.m);
-      const reply = (ok, value) => this.write(
-        ok ? { t: 'res', id: frame.id, ok: true, r: value === undefined ? null : value }
-           : { t: 'res', id: frame.id, ok: false, e: String(value) });
+      // refused: the answer is there, and too long. The host tells whoever asked (EHChannel.h callSync:).
+      const reply = (ok, value) => {
+        try {
+          this.write(ok ? { t: 'res', id: frame.id, ok: true, r: value === undefined ? null : value }
+                        : { t: 'res', id: frame.id, ok: false, e: String(value) });
+        } catch (err) {
+          this.write({ t: 'res', id: frame.id, ok: false, refused: true, e: err.message });
+        }
+      };
       if (!handler) return reply(false, `no node handler for ${frame.m}`);
       try {
         const result = handler(frame.p || {});
@@ -77,17 +90,20 @@ class Channel extends EventEmitter {
       console.error(`[main] cannot encode frame for ${frame.m || frame.n || frame.t}: ${err && err.message}`);
       return;
     }
+    if (encoded && encoded.length >= this.limit)
+      throw new Error(`${frame.m || frame.n || 'the answer'}: the message is too long, ${encoded.length} characters`);
     try { this.socket.write(encoded + '\n'); }
     catch (err) { /* socket closed during shutdown */ }
   }
 
-  // Call into the host and await its reply.
-  call(method, payload) {
+  // Call into the host and await its reply. waits: the command waits for a person, so the host may not run it while it waits
+  // for this process itself (EHChannel.m drainCommands).
+  call(method, payload, waits) {
     const id = this.nextId++;
     const startedAt = Date.now();
     return new Promise((resolve, reject) => {
+      this.write({ t: 'cmd', id, m: method, p: payload || {}, waits: waits || undefined });
       this.pending.set(id, { resolve, reject });
-      this.write({ t: 'cmd', id, m: method, p: payload || {} });
     }).then((result) => {
       this.trace(method, startedAt);
       return result;
@@ -97,9 +113,9 @@ class Channel extends EventEmitter {
     });
   }
 
-  // Call into the host without awaiting a reply.
-  post(method, payload) {
-    this.write({ t: 'cmd', m: method, p: payload || {} });
+  // Call into the host without awaiting a reply. waits: as in call.
+  post(method, payload, waits) {
+    this.write({ t: 'cmd', m: method, p: payload || {}, waits: waits || undefined });
     this.trace(method, Date.now());
   }
 
@@ -139,7 +155,7 @@ class Channel extends EventEmitter {
           throw err;
         }
         if (read === 0) break;
-        this.buffer += chunk.slice(0, read).toString('utf8');
+        this.buffer += this.textOf(chunk.slice(0, read));
         let index;
         while ((index = this.buffer.indexOf('\n')) >= 0) {
           const line = this.buffer.slice(0, index);
@@ -172,5 +188,8 @@ class Channel extends EventEmitter {
     return result;
   }
 }
+
+// Of one frame, in characters. A string can be twice as long here, and a page's half of a message can grow on its way.
+Channel.prototype.limit = 2 ** 28;
 
 module.exports = { Channel };

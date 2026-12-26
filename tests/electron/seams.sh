@@ -11,7 +11,9 @@ bad() { echo "FAIL: $*"; fail=1; }
 D="$(mktemp -d "${TMPDIR:-/tmp}/seams.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 
-code() {   # code FILE: its text without comments. Strings stay: an import, or a class looked up by name, is a use.
+# spec: tests/electron/seams.sh -- code FILE: its text without comments. Strings stay: an import, or a class looked up by name, is a
+#       use. A name whose argument starts on a later line is joined with it; empty lines after that keep the numbers of the rest.
+code() {
   awk '{
     line = $0; out = ""; n = length(line); quote = ""
     for (i = 1; i <= n; i++) {
@@ -22,8 +24,12 @@ code() {   # code FILE: its text without comments. Strings stay: an import, or a
       else if (two == "/*") { comment = 1; i++ }
       else { out = out c; if (c == "\"" || c == "\047") quote = c }
     }
-    print out
-  }' "$1"
+    if (held != "") { out = held " " out; owed++ }
+    if (out ~ /(NSSelectorFromString|sel_registerName)[ \t]*[(]?[ \t]*$/) { held = out; next }
+    held = ""; print out
+    for (; owed > 0; owed--) print ""
+  }
+  END { if (held != "") print held }' "$1"
 }
 
 # spec: electron/runtime/host/WebKitLegacy.h -- it declares every WebKit1 message the engine sends; the first word of each
@@ -52,7 +58,8 @@ scan() {   # scan DIR: applies every rule to DIR
   rm -rf "${D:?}/code"
   mkdir "$D/code"
   for f in "$1"/*.[hm] "$1"/*.mm; do
-    [ ! -f "$f" ] || code "$f" > "$D/code/${f##*/}"   # there may be no .mm
+    [ -f "$f" ] || continue   # there may be no .mm
+    code "$f" > "$D/code/${f##*/}" || echo "${f##*/} was not read whole: awk failed, as on a full disk"
   done
   rule 'the fd 3 channel' 'EHChannel' 'EHChannel.*' 'EHChildMainProcess.*'
   # spec: electron/runtime/host/EHMainProcess.h -- the rest of the host knows its main process only as an
@@ -159,6 +166,11 @@ for use in 'item.action = NSSelectorFromString(name);' 'SEL s = NSSelectorFromSt
     'method_setImplementation(m, imp);' 'method_exchangeImplementations(a, b);' 'IMP i = method_getImplementation(m);'; do
   planted EHWindow.m 'what drydock-objc refuses' "$use"
 done
+planted EHWindow.m 'what drydock-objc refuses' 'SEL s = NSSelectorFromString(
+    name);'
+planted EHWindow.m 'what drydock-objc refuses' 'SEL s = sel_registerName   // a comment
+
+  (name);'
 planted EHApp.m 'a WebKit1 message' 'id v = [page view]; [v stringByEvaluatingJavaScriptFromString:@"1"];'
 planted EHWindow.m 'a WebKit1 message' '[[(id)[_page view] mainFrame] stopLoading];'
 planted EHWindow.m 'a WebKit1 message' 'SEL s = NSSelectorFromString(@"setCustomUserAgent:");'
@@ -170,6 +182,7 @@ cp "$H/main.m" "$D/host/main.m"
 scan "$D/host" > "$D/before"
 printf '%s\n' '// EHChannel, a WebView' '/* EHIPCPayload+Wire.h' '   WebFrame, a WKWebView, an EHWKView */' >> "$D/host/main.m"
 printf '%s\n' 'SEL s = NSSelectorFromString(@"x:"); SEL t = sel_registerName("y:");' >> "$D/host/main.m"
+printf '%s\n' 'SEL u = NSSelectorFromString(' '  @"z:");' >> "$D/host/main.m"
 scan "$D/host" | cmp -s "$D/before" - || bad "a comment or a selector spelled out counts as a use"
 
 [ "$fail" = 0 ] && echo "seams OK"

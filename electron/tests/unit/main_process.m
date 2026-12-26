@@ -235,6 +235,34 @@ static void sync_message_reply(void) {
     CHECK(calls == 2, @"%d", calls);
 }
 
+// spec: electron/runtime/host/EHChildMainProcess.h messageLimit, electron/runtime/js/channel.js limit
+static void message_too_long(void) {
+    Pair p = start();
+    CHECK([p.process messageLimit] == 1 << 28);
+    EHIPCPayload *message = [EHIPCPayload payloadWithWire:@"{\"channel\":\"c\"}"];
+    __block NSString *wire = nil;
+    void (^reply)(EHIPCPayload *) = ^(EHIPCPayload *payload) { wire = [[payload wire] retain]; };
+    [p.process setMessageLimit:15];
+    [p.process sendMessage:message from:frameOfView(3)];
+    [p.process sendSyncMessage:message from:frameOfView(3) timeout:0.05 reply:reply];
+    CHECK([wire isEqual:@"{\"error\":\"the message is too long\"}"], @"%@", wire);
+    CHECK(!readLine(p.node, 0.1));
+    [p.process setMessageLimit:16];
+    [p.process sendMessage:message from:frameOfView(3)];
+    CHECK(readLine(p.node, 2));
+
+    // The app's answer: an error of its own is as it was, one that can't cross says so
+    for (int refused = 0; refused < 2; refused++) {
+        onThread(^{
+            id callId = decode(readLine(p.node, 5))[@"id"];
+            sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"res\",\"id\":%@,\"ok\":false,%@\"e\":\"why\"}", callId,
+                              refused ? @"\"refused\":true," : @""]);
+        });
+        [p.process sendSyncMessage:message from:frameOfView(3) timeout:5 reply:reply];
+        CHECK([wire isEqual:refused ? @"{\"error\":\"why\"}" : @"{\"value\":null}"], @"%@", wire);
+    }
+}
+
 static void undecodable_message(void) {
     Pair p = start();
     __block int calls = 0;
@@ -264,6 +292,51 @@ static void reentrant_command(void) {
     CHECK([result isEqual:@{@"done": @YES}], @"%@", result);
     CHECK([decode(answer) isEqual:(@{@"t": @"res", @"id": @41, @"ok": @YES, @"r": @"inside"})], @"%@", answer);
     CHECK(p.host->commands == 1, @"%d", p.host->commands);
+}
+
+// What Node writes while callSync: waits, all of it there before the wait looks again for the answer: "ANSWER" becomes one.
+static NSMutableArray *callSyncWhileNodeWrites(Pair p, NSString *lines) {
+    NSMutableArray *ran = [NSMutableArray array];
+    p.host->answer = [^id(NSString *method, NSDictionary *payload, NSString **error) {
+        [ran addObject:method];
+        if ([method isEqual:@"modal"]) turn(0.05, nil);   // as a dialog's own loop, which services what waits for the main thread
+        return method;
+    } copy];
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), (CFStringRef)EHMainProcessWaitMode, ^{
+        NSString *answer = [NSString stringWithFormat:@"{\"t\":\"res\",\"id\":%@,\"ok\":true,\"r\":5}", decode(readLine(p.node, 5))[@"id"]];
+        sendLine(p.node, [lines stringByReplacingOccurrencesOfString:@"ANSWER" withString:answer]);
+        usleep(100000);
+    });
+    id result = [p.process callSync:@"ask" payload:@{} timeout:5];
+    CHECK([result isEqual:@5], @"%@", result);
+    return ran;
+}
+
+// spec: electron/runtime/host/EHMainProcess.h callSync: -- what the app sent before its answer has been executed by then
+static void earlier_commands_run_first(void) {
+    Pair p = start();
+    NSArray *ran = callSyncWhileNodeWrites(p, @"{\"t\":\"cmd\",\"m\":\"window.setTitle\"}\n{\"t\":\"cmd\",\"m\":\"window.show\"}\nANSWER");
+    CHECK([ran isEqual:(@[@"window.setTitle", @"window.show"])], @"%@", ran);
+}
+
+// The same place: except one that waits for a person, which runs once nobody waits for the app. The app itself may wait for
+// one, as in showMessageBoxSync, and that has to run at once.
+static void command_for_a_person_waits(void) {
+    Pair p = start();
+    NSString *person = @"{\"t\":\"cmd\",\"id\":1,\"m\":\"person\",\"waits\":true}\n";
+    NSMutableArray *ran = callSyncWhileNodeWrites(p, [person stringByAppendingString:
+        @"{\"t\":\"cmd\",\"id\":2,\"m\":\"sync\"}\n{\"t\":\"cmd\",\"m\":\"window.setTitle\"}\nANSWER"]);
+    CHECK([ran isEqual:(@[@"sync", @"window.setTitle"])], @"%@", ran);
+    CHECK([decode(readLine(p.node, 1))[@"id"] isEqual:@2]);
+    turn(1, ^BOOL { return [ran count] == 3; });
+    CHECK([[ran lastObject] isEqual:@"person"] && [ran count] == 3, @"%@", ran);
+    CHECK([decode(readLine(p.node, 1))[@"id"] isEqual:@1]);
+
+    // A dialog's loop inside the wait has already used up the turn that would have run it
+    ran = callSyncWhileNodeWrites(p, [person stringByAppendingString:@"{\"t\":\"cmd\",\"m\":\"modal\"}\nANSWER"]);
+    CHECK([ran isEqual:@[@"modal"]], @"%@", ran);
+    turn(1, ^BOOL { return [ran count] == 2; });
+    CHECK([ran isEqual:(@[@"modal", @"person"])], @"it is still queued: %@", ran);
 }
 
 // EHMainProcessWaitMode is serviced by the wait, and by nothing else.
@@ -307,6 +380,37 @@ static void message_names_no_document(void) {
     line = answerLine(p.node);
     CHECK([decode(line) isEqual:(@{@"t": @"res", @"id": @9, @"ok": @YES, @"r": [NSNull null]})], @"%@", line);
     CHECK(p.host->view == 4 && p.host->commands == 0, @"%ld, %d", (long)p.host->view, p.host->commands);
+}
+
+// spec: EHEngine.h EHFrameRef attributed -- with an engine that knows it, the app learns which document speaks, and answers that one
+static void message_names_its_document(void) {
+    Pair p = start();
+    EHFrameRef *from = [EHFrameRef frameWithViewId:3 documentId:@"d1" frameId:@"f" isMainFrame:YES url:@"http://a.invalid/x"
+                                            origin:@"http://a.invalid" world:EHWorldPreload attributed:YES];
+    EHIPCPayload *message = [EHIPCPayload payloadWithWire:@"{\"channel\":\"c\",\"args\":\"TEXT\",\"frame\":{\"url\":\"a lie\"}}"];
+    NSDictionary *frame = @{@"documentId": @"d1", @"frameId": @"f", @"isMainFrame": @YES, @"url": @"http://a.invalid/x",
+                            @"origin": @"http://a.invalid", @"attributed": @YES};
+    [p.process sendMessage:message from:from];
+    NSDictionary *line = decode(readLine(p.node, 2));
+    CHECK([line[@"p"] isEqual:(@{@"channel": @"c", @"args": @"TEXT", @"windowId": @3, @"frame": frame})], @"%@", line);
+    [p.process sendSyncMessage:message from:from timeout:0.01 reply:^(EHIPCPayload *reply) {}];
+    line = decode(readLine(p.node, 2));
+    CHECK([line[@"p"][@"frame"] isEqual:frame], @"%@", line);
+    // A page of an engine that doesn't know can't say it does
+    [p.process sendMessage:message from:frameOfView(3)];
+    line = decode(readLine(p.node, 2));
+    CHECK(line && !line[@"p"][@"frame"], @"%@", line);
+
+    sendLine(p.node, @"{\"t\":\"cmd\",\"m\":\"window.send\",\"p\":{\"windowId\":3,\"documentId\":\"d1\",\"requestId\":1,\"ok\":true}}");
+    turn(5, ^BOOL { return p.host->message != nil; });
+    CHECK(p.host->view == 3 && [[p.host->frame documentId] isEqual:@"d1"] && [p.host->frame attributed], @"%@", p.host->frame);
+    CHECK([decode([p.host->message wire]) isEqual:(@{@"windowId": @3, @"requestId": @1, @"ok": @YES})], @"%@", [p.host->message wire]);
+    for (NSString *none in @[@"\"\"", @"null", @"7"]) {
+        p.host->message = nil;
+        sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"cmd\",\"m\":\"window.send\",\"p\":{\"windowId\":3,\"documentId\":%@}}", none]);
+        turn(5, ^BOOL { return p.host->message != nil; });
+        CHECK(p.host->message && !p.host->frame, @"%@", none);
+    }
 }
 
 static void frame_equality(void) {
@@ -374,6 +478,14 @@ static void result_that_json_cannot_hold(void) {
         line = readLine(p.node, 1);
         CHECK([decode(line) isEqual:(@{@"t": @"res", @"id": @(20 + i), @"ok": @YES, @"r": @"done"})], @"%@", line);
     }
+}
+
+// The same place: a question that JSON can't hold was never asked, so nobody will answer it
+static void question_that_json_cannot_hold(void) {
+    Pair p = start();
+    NSDate *begun = [NSDate date];
+    CHECK(![p.process callSync:@"ask" payload:@{@"when": begun} timeout:3]);
+    CHECK(-[begun timeIntervalSinceNow] < 1, @"it waited");
 }
 
 static void peer_exit_ends_callsync(void) {
@@ -454,9 +566,12 @@ static void spawned_child(void) {
 
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
-    CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message),
-    CASE(reentrant_command), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
+    CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message), CASE(message_too_long),
+    CASE(reentrant_command), CASE(earlier_commands_run_first),
+    CASE(command_for_a_person_waits), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
+    CASE(message_names_its_document),
     CASE(frame_equality), CASE(late_reply), CASE(exception_becomes_error), CASE(result_that_json_cannot_hold),
+    CASE(question_that_json_cannot_hold),
     CASE(peer_exit_ends_callsync),
     CASE(stop_completes_once), CASE(release_in_completion),
     CASE(spawned_child),

@@ -7,6 +7,9 @@
 #         /sjis         a page in Shift_JIS, which says U+3042
 #         /nocontent, /resetcontent, /notmodified, /auth, /empty: an answer of that kind; /loop goes to itself; /hangup
 #                       says nothing; /refresh a page with a Refresh header, which goes to /page
+#         /moves/PATH   a page whose script goes to /PATH, or to a place in it if that begins with #
+#         /unfinished   a page with an image that never arrives
+#         /late         a small page, a second later
 #         /cached/NAME  how many times it was asked for, which a cache may keep
 #         /closed/NAME  "yes" once a client has hung up on /NAME, else "no"
 #         /NAME         a resumable file. /whole.bin arrives; of any other the first part does and the rest never, so a
@@ -60,6 +63,16 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path in PAGES:
             headers, body = PAGES[self.path]
             self.answer(200, dict(headers, **{"Content-Length": str(len(body))}), body)
+        elif self.path.startswith("/moves/"):
+            to = self.path[len("/moves/"):].replace("%23", "#")
+            body = ("<html><script>location = '%s'</script><body>and more</body></html>" % (to if to[0] == "#" else "/" + to)).encode("ascii")
+            self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(body))}, body)
+        elif self.path == "/unfinished":
+            body = b"<html><body><img src='/never.bin'></body></html>"
+            self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(body))}, body)
+        elif self.path == "/late":
+            time.sleep(1)
+            self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(PAGE))}, PAGE)
         elif self.path.startswith("/cached/"):
             asked[self.path] = asked.get(self.path, 0) + 1
             body = str(asked[self.path]).encode("ascii")
