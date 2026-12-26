@@ -118,7 +118,7 @@ function runApp(main, hears, environment = {}, asksFirst = () => null) {
       const question = asksFirst(frame);
       if (question) write(question);
       if (accepts[frame.m]) write({ t: 'res', id: frame.id, ok: true, r: accepts[frame.m](frame.p) });
-      hears(frame, write);
+      hears(frame, write, child);
     }
   });
   let said = saidByLastApp = '';
@@ -558,7 +558,23 @@ const cases = {
       assert.deepStrictEqual(asked(), [{ what: 'switch', name: 'cut', uncarried: { value: 'text that is cut or has a NUL in it' } }]);
       assert.deepStrictEqual([commandLine.hasSwitch('bad'), commandLine.hasSwitch('cut'), commandLine.getArguments()], [false, false, ['--argument']]);
       assert.deepStrictEqual(ends, [1, 1, 1, 1, 1]);
+      process.exit = () => {};       // an app's own, which does nothing, or does it later
+      host.answers['app.accept'] = () => ({ refused: 'not in this app' });
+      assert.throws(() => commandLine.appendSwitch('bad'), { message: 'not in this app' });
+      assert.throws(() => commandLine.appendArgument('--bad'), { message: 'not in this app' });
+      assert.deepStrictEqual([commandLine.hasSwitch('bad'), commandLine.getArguments()], [false, ['--argument']]);
     } finally { process.exit = exit; }
+  },
+
+  // spec: electron/runtime/host/EHMainProcess.h stopWithCompletion: -- the host asks for it by closing the channel
+  async "the app's process ends with the channel, whatever the app has for process.exit"() {
+    let code = null;
+    await assert.rejects(runApp(`() => { process.exit = () => {}; setInterval(() => {}, 1000); new (require('electron').BrowserWindow)(); }`, (frame, write, child) => {
+      child.on('exit', (status) => { code = status; });
+      child.stdio[3].end();
+      setTimeout(() => child.kill('SIGKILL'), 3000);
+    }), /it exited/);
+    assert.strictEqual(code, 0);
   },
 
   async 'a utility process starts once it is accepted, and the host hears that it has'() {

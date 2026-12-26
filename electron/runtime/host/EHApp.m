@@ -58,6 +58,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     NSMutableDictionary *_processes;         // number -> id<EHAccepted>, until the app has started that process
     NSInteger _lastProcess;
     NSMutableDictionary *_sessionPreloads;   // partition -> its preload scripts, in order: {path, type}
+    NSString *_refusal;                      // of a switch or argument, which ends the app: from then on nothing is accepted
     BOOL _quitting;
     BOOL _nodeReady;
 }
@@ -86,7 +87,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [_powerBlockers release];
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release]; [_pausing release]; [_downloadPartitions release];
-    [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release]; [_acceptor release]; [_processes release]; [_sessionPreloads release];
+    [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release]; [_acceptor release]; [_processes release]; [_sessionPreloads release]; [_refusal release];
     [_rendererRuntimeSource release]; [_userAgent release];
     [super dealloc];
 }
@@ -142,6 +143,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return NO; }
 
 - (void)mainProcess:(id<EHMainProcess>)process didExitWithStatus:(int)status {
+    if (_refusal) return;            // as in app.quit
     NSLog(@"[host] node process disconnected; terminating");
     _quitting = YES;
     [NSApp terminate:nil];
@@ -324,6 +326,7 @@ static NSString *refusal(NSString *partition) {
 }
 
 - (id<EHAccepted>)accept:(NSDictionary *)creation why:(NSString **)why {
+    if (_refusal) { *why = _refusal; return nil; }
     NSError *error = nil;
     id<EHAccepted> accepted = [_acceptor acceptCreation:creation error:&error];
     if (!accepted) *why = [error localizedDescription] ?: @"Nothing can be created now";
@@ -380,6 +383,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
 
 // What the app is about to use, before it does (ask-host.js askUse): {} or {refused: why}.
 - (NSDictionary *)answerToUse:(NSDictionary *)payload {
+    if (_refusal) return refusedBecause(_refusal);
     NSError *error = nil;
     NSString *what = payload[@"what"], *why = [self refusalOf:payload[@"uncarried"] in:what];
     BOOL accepted = NO, endsTheApp = [what isEqual:@"switch"] || [what isEqual:@"argument"];
@@ -393,13 +397,26 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     if (accepted) return @{};
     why = why ?: [error localizedDescription] ?: @"Nothing can be used now";
     NSLog(@"[host] refused: %@", why);
-    if (endsTheApp) {
-        // On a later turn, so that the app gets the answer, and ends too
-        [_acceptor finishObservations];
-        _quitting = YES;
-        [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
-    }
+    if (endsTheApp) [self endBecause:why];
     return refusedBecause(why);
+}
+
+// Whatever the app does then: its own process.exit is only the polite way (app.js endUnlessAccepted). On a later turn, so that it
+// gets the answer first.
+- (void)endBecause:(NSString *)why {
+    _refusal = [why copy];
+    [_acceptor finishObservations];
+    [self performSelector:@selector(endRefused) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
+}
+- (void)endRefused {
+    [_mainProcess stopWithCompletion:^(int status) {}];
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    [alert setAlertStyle:NSCriticalAlertStyle];
+    [alert setMessageText:@"This app can’t go on."];
+    [alert setInformativeText:_refusal];
+    [alert runModal];
+    _quitting = YES;
+    [NSApp terminate:nil];
 }
 
 // Its preferences are worked out from its opener's and from what each hook of the app's gave (EHAccept.h `opener`). No answer
@@ -428,6 +445,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
 
     // --- app ---
     if ([method isEqualToString:@"app.quit"]) {
+        if (_refusal) return [NSNull null];         // endRefused, which has something to say first
         _quitting = YES;
         [NSApp terminate:nil];
         return [NSNull null];

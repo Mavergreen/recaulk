@@ -11,6 +11,7 @@ const { Channel } = require('./channel');
 const switches = require('./switches');
 const compat = require('./compat');
 const { askUse } = require('./electron/ask-host');
+const exit = process.exit.bind(process);      // the app may put another in its place
 
 // spec: electron/runtime/host/EHMainProcess.h startWithEntry: values -- as this script's one argument, which the app doesn't get to see
 const [text] = process.argv.splice(2, 1);
@@ -31,7 +32,7 @@ const parentWatch = setInterval(() => {
   if (process.ppid === parentPid) return;
   console.error('[main] host process is gone; exiting');
   compat.flush();
-  process.exit(0);
+  exit(0);
 }, 2000);
 parentWatch.unref();
 channel.on('disconnect', (err) => {
@@ -39,7 +40,7 @@ channel.on('disconnect', (err) => {
   clearInterval(keepAlive);
   clearInterval(parentWatch);
   compat.flush();
-  process.exit(0);
+  exit(0);
 });
 if (switches.debug) {
   channel.on('event', (name) => console.error(`[main] host event: ${name}`));

@@ -35,7 +35,10 @@ static EHApp *gApp;
 @end
 @implementation NSObject (AcceptanceHost)
 + (id<EHEngine>)standIn_engine { return gEngine; }
-- (NSInteger)standIn_runModal { [gCalls addObject:@"alert"]; return NSAlertSecondButtonReturn; }
+- (NSInteger)standIn_runModal {
+    [gCalls addObject:[NSString stringWithFormat:@"alert %@ %@", [(NSAlert *)self messageText], [(NSAlert *)self informativeText]]];
+    return NSAlertSecondButtonReturn;
+}
 - (BOOL)standIn_openURL:(NSURL *)url { [gCalls addObject:[@"browser " stringByAppendingString:[url absoluteString]]]; return YES; }
 - (void)standIn_activateIgnoringOtherApps:(BOOL)flag { [gCalls addObject:@"activate"]; }
 - (void)standIn_makeKeyAndOrderFront:(id)sender { [gCalls addObject:@"front"]; }

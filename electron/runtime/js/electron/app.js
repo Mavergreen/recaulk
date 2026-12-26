@@ -38,6 +38,7 @@ function createApp(ctx) {
     catch (error) {
       console.error(`[main] ${error.message}; the app ends`);
       process.exit(1);
+      throw error;         // the app has another process.exit. The host ends it all the same (EHApp.m endBecause:)
     }
   };
   let appPath = ctx.appPath;

@@ -49,7 +49,7 @@ class Host(unittest.TestCase):
     def run_app(self, body, *creations, **k):
         """What the app reported, by name; the calls to stand-ins; and the events written."""
         self.write(self.app, "index.js", APP % body)
-        how = k.pop("how", None)
+        how, alerts = k.pop("how", None), k.pop("alerts", 0)
         if how is None:
             how = os.path.join(self.home, "receipt.json")
             app = dict(t.t.no_app(t.t.PASEO), **k)
@@ -61,7 +61,9 @@ class Host(unittest.TestCase):
         self.said = done.stdout + done.stderr
         self.assertEqual(done.returncode, 0, self.said)
         self.calls = re.findall(r"^CALL (.*)$", done.stdout, re.M)
-        self.assertFalse([c for c in self.calls if c in ("alert", "front")], self.said)    # AppKit itself activates, as the program starts
+        self.assertNotIn("front", self.calls, self.said)       # AppKit itself activates, here a stand-in, as the program starts
+        self.alerts = [c[len("alert "):] for c in self.calls if c.startswith("alert ")]
+        self.assertEqual(len(self.alerts), alerts, self.said)
         self.reports = dict(json.loads(x) for x in re.findall(r"^REPORT (.*)$", done.stdout, re.M))
         self.assertNotIn("failed", self.reports, self.said)
         name = os.path.join(self.home, "Library", "Logs", ID, "drydock-electron", "observations.jsonl")
@@ -172,12 +174,50 @@ class Host(unittest.TestCase):
               report('before', 1);
               try { app.commandLine.%s; } catch (error) { report('caught', error.message); }
               report('after', 1);
-            """ % call)
+            """ % call, alerts=1)
             self.assertEqual(self.reports, {"before": 1}, self.said)
             self.assertEqual(lines, [record("switches")])
         shutil.rmtree(os.path.join(self.home, "Library"))
         self.assertEqual(self.run_app("tried('plain', () => app.commandLine.appendArgument('plain'));"), [])
         self.assertEqual(self.reports, {"plain": "ok"})
+
+    def test_a_refused_switch_is_final_whatever_the_app_does(self):
+        for exits in (False, True):
+            shutil.rmtree(os.path.join(self.home, "Library"), ignore_errors=True)
+            lines = self.run_app("""
+              report('pid', process.pid);
+              const make = (name) => {
+                tried(name, () => new BrowserWindow(page()));
+                tried(name + ' use', () => session.fromPartition('x'));
+              };
+              %s
+              tried('switch', () => app.commandLine.appendSwitch('no-sandbox'));
+              report('has it', app.commandLine.hasSwitch('no-sandbox'));
+              make('at once');
+              setInterval(() => {}, 1000);
+              await wait(1000);
+              make('later');
+            """ % ("process.on('exit', () => make('in exit'));" if exits else "process.exit = () => {};"),
+                recorded(), recorded(partition="x"), alerts=1)
+            pid = self.reports.pop("pid")
+            why = "The command-line switch no-sandbox isn't available in this converted app"
+            self.assertEqual(self.alerts, ["This app can\u2019t go on. " + why])
+            # The host answers no more once it has ended its side
+            names = ("in exit", "in exit use") if exits else ("switch", "at once", "at once use", "has it")
+            self.assertEqual(sorted(self.reports), sorted(names), self.said)
+            self.assertFalse(self.reports.pop("has it", False), self.said)
+            self.assertEqual(self.reports.get("switch", why), why)
+            for name, said in self.reports.items():
+                self.assertTrue(said == why or "there is no answer" in said, self.said)
+            self.assertEqual((lines, self.made()), ([record("switches")], []), self.said)
+            for _ in range(50):
+                try:
+                    os.kill(pid, 0)
+                except OSError:
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail("the app's process goes on")
 
     def test_a_session_preload(self):
         body = """

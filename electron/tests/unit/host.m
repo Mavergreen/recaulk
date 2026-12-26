@@ -605,28 +605,69 @@ static void uses(void) {
         [acceptor setEffective:accepts ? @{} : nil];
         [gApp setAcceptor:acceptor];
         for (NSArray *one in each) {
+            if (!accepts && ([one[1] hasPrefix:@"switch"] || [one[1] hasPrefix:@"argument"])) continue;      // refused_for_good
             command(@"app.accept", one[0]);
-            BOOL ends = [one[1] hasPrefix:@"switch"] || [one[1] hasPrefix:@"argument"];
-            NSString *reply = accepts ? @"reply {}" : [NSString stringWithFormat:@"reply {refused: \"%@\"}", one[1]];
-            if (accepts || !ends) EXPECT(one[1], reply);
-            else {
-                EXPECT(one[1], @"finish", reply);
-                turn();
-                EXPECT(@"terminate");
-            }
+            EXPECT(one[1], accepts ? @"reply {}" : [NSString stringWithFormat:@"reply {refused: \"%@\"}", one[1]]);
         }
     }
     command(@"app.accept", @{@"what": @"another"});
     EXPECT(@"reply {refused: \"Nothing can be used now\"}");
-    // Not as if the app had given no value, by which another switch may be accepted
-    [acceptor setEffective:@{}];
-    command(@"app.accept", @{@"what": @"switch", @"name": @"a", @"uncarried": @{@"value": @"cut"}});
-    EXPECT(@"finish", @"reply {refused: \"This switch isn't available in this converted app because of: value, which is cut\"}");
-    turn();
-    EXPECT(@"terminate");
     [gApp setAcceptor:nil];
     command(@"app.accept", @{@"what": @"partition", @"name": @"a"});
     EXPECT(@"reply {refused: \"Nothing can be used now\"}");
+}
+
+// The host ends the app itself, once, and accepts nothing from the refusal on, whatever the app does: its process may have ended by
+// then, or it may go on.
+static void open_requested(BOOL viaLink);
+static void refused_for_good(NSDictionary *use, NSString *asked, NSString *why, BOOL accepts) {
+    for (int exits = 0; exits < 2; exits++) {
+        EHApp *before = gApp;
+        gApp = [[[EHApp alloc] init] autorelease];
+        [NSApp setDelegate:gApp];
+        [gProcess setDelegate:gApp];
+        [gApp setMainProcess:gProcess];
+        StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
+        [acceptor setEffective:@{@"partition": @""}];
+        [gApp setAcceptor:acceptor];
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options(), @"creation": creation(@{})});
+        [gCalls removeAllObjects];
+        if (!accepts) [acceptor setEffective:nil];
+        command(@"app.accept", use);
+        [acceptor setEffective:@{@"partition": @""}];        // it would accept what comes now
+        NSString *reply = [NSString stringWithFormat:@"reply {refused: \"%@\"}", why];
+        command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{})});
+        command(@"process.accept", @{@"creation": creation(@{@"kind": @"utility-process"})});
+        command(@"app.accept", @{@"what": @"partition", @"name": @"a"});
+        command(@"app.accept", use);
+        if (asked) EXPECT(asked, @"finish", reply, reply, reply, reply, reply);
+        else EXPECT(@"finish", reply, reply, reply, reply, reply);
+        CHECK(![gApp windowWithId:6]);
+        [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return @{@"action": @"allow", @"hooks": @{}}; }];
+        open_requested(NO);                                  // nor may a page that is there open one
+        [gProcess setAnswer:nil];
+        EXPECT(@"app asked window.openRequest {frameName: \"\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s");
+        if (exits) [gApp mainProcess:gProcess didExitWithStatus:1];
+        else command(@"app.quit", @{});
+        if (exits) EXPECT(); else EXPECT(@"reply null");
+        turn();
+        turn();
+        EXPECT(@"app stop", @"alert \"This app can’t go on.\" []", @"terminate");
+        command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{})});
+        EXPECT(reply);
+        command(@"window.destroy", @{@"windowId": @(kWindow)});
+        [gCalls removeAllObjects];
+        gApp = before;
+        [NSApp setDelegate:gApp];
+        [gProcess setDelegate:gApp];
+    }
+}
+static void refused_switch(void) {
+    refused_for_good(@{@"what": @"switch", @"name": @"a", @"value": @""}, @"switch a ", @"switch a ", NO);
+    refused_for_good(@{@"what": @"argument", @"value": @"--b"}, @"argument --b", @"argument --b", NO);
+    // Not as if the app had given no value, by which another switch may be accepted
+    refused_for_good(@{@"what": @"switch", @"name": @"a", @"uncarried": @{@"value": @"cut"}}, nil,
+                     @"This switch isn't available in this converted app because of: value, which is cut", YES);
 }
 
 // spec: Electron's session.setPreloads -- the scripts of a session run in each page of it, before the window's own
@@ -1153,7 +1194,7 @@ static void ground_beside_a_held_page(void) {
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
-    CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
+    CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_as_accepted), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
