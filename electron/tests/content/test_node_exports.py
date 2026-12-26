@@ -51,10 +51,12 @@ class Lister(unittest.TestCase):
 
 class Lists(unittest.TestCase):
     def test_each_node_has_its_list(self):
-        nodes = c.load("requirements.json")["node"]
-        self.assertEqual(sorted(os.listdir(os.path.join(CONTENT, "node-exports"))), sorted(n["floor"] + ".txt" for n in nodes))
-        for n in nodes:
-            with open(os.path.join(CONTENT, "node-exports", n["floor"] + ".txt"), "rb") as f:
+        # which lists there have to be is validate_all's, for every content together
+        c.validate_all(CONTENT)
+        lists = sorted(os.listdir(os.path.join(CONTENT, "node-exports")))
+        self.assertIn("24.24.0-mavericks.15.txt", lists)
+        for n in lists:
+            with open(os.path.join(CONTENT, "node-exports", n), "rb") as f:
                 data = f.read()
             names = data.split(b"\n")
             self.assertEqual(names.pop(), b"")

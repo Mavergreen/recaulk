@@ -1,13 +1,14 @@
 # platform: host-agnostic
 # spec: electron/content/grammar.md -- the committed content of I = 1, C = 0 is what the document says it is
 import copy
-import glob
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -535,31 +536,99 @@ class CxxRuntime(unittest.TestCase):
             c.check_addon_links(need, plain + [lib])
 
 
+def first(d):
+    """D as C = 1 could be."""
+    test = "recaulk:tests/x.js#a"
+    status = {e["id"]: e for e in d["inventory.json"]["entries"]}
+    status["api:app.quit"]["status"], status["api:app.focus"]["status"] = "unavailable", "full"
+    d["inventory.json"]["entries"].append(dict(status["cap:node-minor"], id="cap:made-up"))
+    d["inventory.json"]["entries"].sort(key=lambda e: e["id"])
+    d["requirements.json"].update(
+        capabilities=[{"meaning": "x", "name": "made-up", "test": test}],
+        node=[dict(d["requirements.json"]["node"][0], floor="24.30.0-mavericks.1", napi=11),
+              {"cxx_runtime": {"min_version": "30.1.0-mavericks.2", "product": "libcxx30"}, "floor": "26.1.0-mavericks.1", "modules": 147,
+               "napi": 11}],
+        presentations=[{"chrome": None, "electron": [["44.12.2", "44.12.3"]], "reason": "x", "test": test}])
+    d["vocabulary.json"]["entries"].append({
+        "implements": ["api:shell.openExternal@main"], "meaning": "x", "name": "open-url",
+        "parameters": [{"name": "url", "types": ["string"]}, {"name": "options", "types": ["object", "undefined"]}],
+        "returns": ["promise"], "tests": [test], "world": "main"})
+
+
+def second(d):
+    """C = 2 on that."""
+    d["vocabulary.json"]["entries"][0]["withdrawn"] = 2
+
+
 class Revisions(unittest.TestCase):
     def ids(self, d):
         """The inventory's ids and the classes' (N3)."""
         return {e["id"] for e in c.load("inventory.json", d)["entries"]}, {
             x["id"] for x in c.load("classes.json", d)["classes"]}
 
-    def test_each_content_keeps_every_earlier_id(self):
-        # spec: grammar.md "Ids are never removed" -- a receipt that names an id must stay readable
-        by = {}
-        for d in glob.glob(os.path.join(CONTENT, "I*-C*")):
-            i, n = os.path.basename(d)[1:].split("-C")
-            by.setdefault(int(i), []).append((int(n), d))
-        self.assertIn(1, by)
-        for dirs in by.values():
-            dirs.sort()
-            for (_, a), (_, b) in zip(dirs, dirs[1:]):
-                for old, new in zip(self.ids(a), self.ids(b)):
-                    c.check_superset(old, new)
+    def test_the_committed_contents(self):
+        # spec: grammar.md "Ids are never removed", "The schemas" -- each of them whole, each step, and the export lists
+        c.validate_all(CONTENT)
 
-    def test_each_content_keeps_the_rest_that_receipts_rely_on(self):
-        dirs = sorted(glob.glob(os.path.join(CONTENT, "I1-C*")), key=lambda d: int(d.rpartition("C")[2]))
-        for a, b in zip(dirs, dirs[1:]):
-            c.check_next_inventory(c.load("inventory.json", a), c.load("inventory.json", b))
-            receiptlib.check_next_node(c.load("requirements.json", a), c.load("requirements.json", b))
-            receiptlib.check_next_vocabulary(c.load("vocabulary.json", a), c.load("vocabulary.json", b))
+    def tree(self, *changes, lists=None):
+        """The contents after each of CHANGES, one on the other, and the lists of what their Nodes export; checked whole."""
+        with tempfile.TemporaryDirectory() as t:
+            shutil.copytree(C0, os.path.join(t, "I1-C0"))
+            now, floors = variant.BASE, {n["floor"] for n in variant.BASE["requirements.json"]["node"]}
+            for n, change in enumerate(changes, 1):
+                now = copy.deepcopy(now)
+                for name in set(now) - {"defaults-table.json"}:
+                    now[name]["content"] = n
+                change(now)
+                variant.write(now, os.path.join(t, "I1-C%d" % n))
+                nodes = now.get("requirements.json", {}).get("node", [])
+                floors |= {x["floor"] for x in nodes if isinstance(x, dict) and "floor" in x}
+            os.mkdir(os.path.join(t, "node-exports"))
+            for floor in floors if lists is None else lists:
+                with open(os.path.join(t, "node-exports", floor + ".txt"), "w") as f:
+                    f.write("_napi_create_function\n")
+            c.validate_all(t)
+
+    def test_a_later_content(self):
+        # spec: 2026-12-26 review of 25d902d, 2 -- made up: C = 1 raises the floor, and adds a second major, an entry, a
+        #       capability, a presentation and an id. A status gets worse, and one better. C = 2 withdraws the entry
+        old, new = "24.24.0-mavericks.15", ["24.30.0-mavericks.1", "26.1.0-mavericks.1"]
+        self.tree()
+        self.tree(first)
+        self.tree(first, second)
+        for lists in ([old], [old, new[0]], new, [old] + new + ["24.31.0-mavericks.1"]):
+            with self.subTest(lists), self.assertRaisesRegex(c.ContentError, "node-exports"):
+                self.tree(first, lists=lists)
+
+    def test_a_later_content_that_is_broken(self):
+        def entry(d, ident):
+            return [e for e in d["inventory.json"]["entries"] if e["id"] == ident][0]
+        broken = {
+            "aliases.json": [lambda d: d["aliases.json"]["aliases"][0].update(via=["jump"])],
+            "classes.json": [lambda d: d["classes.json"]["classes"][0]["creations"].reverse(), lambda d: d["classes.json"]["classes"].pop()],
+            "constraints.json": [lambda d: d["constraints.json"]["provenance"].pop()],
+            "content.json": [lambda d: d["content.json"].update(content=2), lambda d: d["content.json"].update(more=1)],
+            "defaults-table.json": [lambda d: d["defaults-table.json"].update(format=2)],
+            "inventory.json": [lambda d: d["inventory.json"]["entries"].remove(entry(d, "api:app.quit")),
+                               lambda d: entry(d, "cap:node-minor").update(status="unavailable")],
+            "preferences.json": [lambda d: d["preferences.json"]["preferences"][0].update({"class": "other"})],
+            "requirements.json": [lambda d: d["requirements.json"]["node"].pop(0), lambda d: d["requirements.json"]["node"][0].update(napi=9)],
+            "runtime.json": [lambda d: d["runtime.json"].clear(), lambda d: d["runtime.json"]["cxx_runtime"].update(product="libcxx30")],
+            "vocabulary.json": [lambda d: d["vocabulary.json"]["entries"][0].update(world="page"),
+                                lambda d: d["vocabulary.json"]["entries"][0].update(withdrawn=2)],
+        }
+        self.assertEqual(set(broken), set(c.FILES))
+        for file, changes in broken.items():
+            for n, change in enumerate(changes):
+                with self.subTest(file, n=n), self.assertRaises(c.ContentError):
+                    self.tree(lambda d: (first(d), change(d)))
+            with self.subTest(file, gone=True), self.assertRaises(c.ContentError):
+                self.tree(lambda d: (first(d), d.pop(file)))
+        for change in (lambda d: d["vocabulary.json"]["entries"].clear(), lambda d: d["vocabulary.json"]["entries"][0].update(meaning="y"),
+                       lambda d: d["requirements.json"]["capabilities"].clear(),
+                       lambda d: d["requirements.json"]["node"].pop(), lambda d: d["requirements.json"]["node"][0].update(modules=138)):
+            with self.assertRaisesRegex(c.ContentError, "kept: "):
+                self.tree(first, lambda d: (second(d), change(d)))
 
     def test_an_id_that_informs_never_gets_worse(self):
         # spec: grammar.md "Ids" -- a strict app would be refused for something that no runtime can lack

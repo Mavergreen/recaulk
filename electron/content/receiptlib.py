@@ -426,6 +426,16 @@ def check_next_node(old, new, left=()):
         _need(before < after or not changed, "kept", "node%d has another %s, and the same floor" % (major(n), ", ".join(changed)))
 
 
+def check_next_requirements(old, new, left=()):
+    """spec: requirements-schema.json, rule kept -- Refused, unless NEW, a later content's, keeps what OLD's node and
+    capabilities promise. LEFT is as for check_next_node."""
+    check_next_node(old, new, left)
+    there = {x["name"]: x["meaning"] for x in new["capabilities"]}
+    for x in old["capabilities"]:
+        _need(x["name"] in there, "kept", "the capability %s is gone" % x["name"])
+        _need(there[x["name"]] == x["meaning"], "kept", "the capability %s has another meaning" % x["name"])
+
+
 def major(node):
     """The major version of an item of requirements.json's node."""
     return c.product_key(node["floor"])[0][0]

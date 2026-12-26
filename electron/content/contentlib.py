@@ -708,3 +708,37 @@ def validate_content(directory):
         receiptlib.check_content(d)
     except receiptlib.s.Refused as e:
         raise ContentError(str(e))
+
+
+# spec: requirements-schema.json, rule kept -- the majors of Node that the maintainer decided, on record, to drop
+LEFT_NODES = frozenset()
+
+
+def validate_all(directory):
+    """DIRECTORY holds each content of this I, I1-C0 and on, and node-exports/. Each is valid whole, each keeps what the one
+    before it promised to receipts, and there is a list for each Node of any of them, and no other."""
+    import receiptlib
+    prefix, found, floors, before = "I%d-C" % INTERFACE, {}, set(), None
+    for n in os.listdir(directory):
+        if n.startswith(prefix):
+            found[int(_full("0|[1-9][0-9]*", n[len(prefix):], "content's number")[0])] = os.path.join(directory, n)
+    if 0 not in found:
+        raise ContentError("there is no %s0" % prefix)
+    for revision, d in sorted(found.items()):
+        validate_content(d)
+        now = {n: load(n, d) for n in FILES}
+        if now["content.json"]["content"] != revision:
+            raise ContentError("%s holds C = %d" % (d, now["content.json"]["content"]))
+        if before:
+            check_next_inventory(before["inventory.json"], now["inventory.json"])
+            check_superset(*[{x["id"] for x in y["classes.json"]["classes"]} for y in (before, now)])
+            try:
+                receiptlib.check_next_requirements(before["requirements.json"], now["requirements.json"], LEFT_NODES)
+                receiptlib.check_next_vocabulary(before["vocabulary.json"], now["vocabulary.json"])
+            except receiptlib.s.Refused as e:
+                raise ContentError(str(e))
+        floors |= {x["floor"] + ".txt" for x in now["requirements.json"]["node"]}
+        before = now
+    lists = set(os.listdir(os.path.join(directory, "node-exports")))
+    if lists != floors:
+        raise ContentError("node-exports lacks %s, and has %s that no content names" % (sorted(floors - lists), sorted(lists - floors)))

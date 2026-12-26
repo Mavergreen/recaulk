@@ -153,6 +153,20 @@ class Node(unittest.TestCase):
         with self.assertRaisesRegex(s.Refused, "^chosen: .*takes no Node 24"):
             choose_node([NODE26], receipt(mode="strict", addons=()), {24: EMBEDDING, 26: EMBEDDING26})
 
+    def test_a_later_content_keeps_each_capability(self):
+        def of(*items):
+            return dict(t.requirements(), capabilities=[dict({"meaning": "x", "test": "recaulk:tests/x.js#a"}, **i) for i in items])
+        a, b = {"name": "a"}, {"name": "b"}
+        for old, new in ((of(), of(a)), (of(a), of(a)), (of(a), of(a, b)), (of(b), of(a, b)), (of(a), of(dict(a, test="recaulk:tests/y.js#b")))):
+            p.check_next_requirements(old, new)
+        for old, new, says in ((of(a), of(), "a is gone"), (of(a, b), of(b), "a is gone"), (of(a), of(dict(a, meaning="y")), "a has another meaning")):
+            with self.subTest(new=new), self.assertRaisesRegex(s.Refused, "^kept: .*" + says):
+                p.check_next_requirements(old, new)
+        with self.assertRaisesRegex(s.Refused, "^kept: node24"):
+            p.check_next_requirements(of(), dict(of(), node=[NODE26]))
+        says = [x["says"] for x in p.REQUIREMENTS["rules"] if x["id"] == "kept"][0]
+        self.assertIn("every capability of an earlier one, with the same meaning", says)
+
     def test_the_findings_that_the_rules_ask_for(self):
         # spec: electron/content/grammar.md "Ids" -- C = 0 has an id for each
         at = {e["id"]: e["electron"] for e in p.CONTENT.files["inventory.json"]["entries"]}
