@@ -205,6 +205,12 @@ static void context_menu(void) {
             "srcURL: \"http://unit.invalid/image\", windowId: 5}");
 }
 
+// spec: EHEngine.h noteFilePaths: -- before filesEntering: returns, as the drop can come in the same turn
+static void files_entering(void) {
+    [[view() delegate] view:view() filesEntering:@[@"/etc/hosts", @"/etc/services"]];
+    EXPECT(@"view 5 noteFilePaths: [\"/etc/hosts\", \"/etc/services\"]");
+}
+
 static void dialog(NSString *kind, NSInteger clicked) {
     gClicked = clicked;
     [[view() delegate] view:view() runDialog:kind text:@"Sure?" decision:^(BOOL accepted) {
@@ -444,7 +450,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
-    CASE(stand_in_ends_each_load), CASE(menu_roles),
+    CASE(stand_in_ends_each_load), CASE(menu_roles), CASE(files_entering),
 };
 
 static void runCase(void (*run)(void)) {

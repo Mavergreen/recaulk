@@ -681,31 +681,10 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 // A File object carries no path, so the paths are captured where they enter:
 // a drop onto the page, and the panel behind a file input. The page is then
-// able to answer webUtils.getPathForFile by name.
-// done: called once the page knows them.
-- (void)notePaths:(NSArray *)paths then:(void (^)(void))done {
-    if (![paths count]) { done(); return; }
-    NSMutableArray *entries = [NSMutableArray array];
-    for (NSString *path in paths) {
-        NSDictionary *attributes = [[NSFileManager defaultManager]
-            attributesOfItemAtPath:path error:NULL];
-        [entries addObject:@{
-            @"path": path,
-            @"name": [path lastPathComponent],
-            @"size": attributes[NSFileSize] ?: @0,
-        }];
-    }
-    NSData *json = [NSJSONSerialization dataWithJSONObject:entries options:0 error:NULL];
-    NSString *encoded = [[[NSString alloc] initWithData:json
-                                               encoding:NSUTF8StringEncoding] autorelease];
-    [_page evaluate:[NSString stringWithFormat:
-        @"if(window.__electronNoteFilePaths)window.__electronNoteFilePaths(%@)", encoded]
-            inFrame:nil world:EHWorldPreload completion:^(EHIPCPayload *result, NSError *error) { done(); }];
-}
-
+// able to answer webUtils.getPathForFile. The engine has them before the page
+// can hold a file of them, as a drop can come in the turn its drag enters.
 - (void)view:(id<EHEngineView>)view filesEntering:(NSArray *)paths {
-    [[self retain] autorelease];
-    [self notePaths:paths then:^{ }];
+    if ([paths count]) [_page noteFilePaths:paths];
 }
 
 - (void)view:(id<EHEngineView>)view chooseFiles:(NSDictionary *)options decision:(void (^)(NSArray *paths))decision {
@@ -717,7 +696,8 @@ static BOOL EHReflowsDuringLiveResize(void) {
     if ([panel runModal] != NSFileHandlingPanelOKButton) { decision(nil); return; }
     NSMutableArray *paths = [NSMutableArray array];
     for (NSURL *url in [panel URLs]) [paths addObject:[url path]];
-    [self notePaths:paths then:^{ decision(paths); }];
+    if ([paths count]) [_page noteFilePaths:paths];
+    decision(paths);
 }
 
 // Whether a press at this point in the window should move the window rather
