@@ -4,6 +4,7 @@
 import itertools
 import os
 import re
+import unicodedata
 import urllib.parse
 
 import contentlib as c
@@ -495,12 +496,12 @@ def classify(classes, constraints, preferences, table, version, creation, app):
 def payload_path(path, directory, roots, resolve=os.path.realpath):
     """spec: grammar.md "The recorded set" -- the absolute PATH as one relative to DIRECTORY, which holds the payload's
     ROOTS ("app", "app.asar", "app.asar.unpacked"), or None outside them. RESOLVE follows symbolic links and "..", and
-    the runtime's gives the names as the disk spells them. Of two roots that are one directory, the first by name wins."""
+    the runtime's gives the names as the disk spells them, which HFS+ does decomposed: the answer is in NFC. Of two roots that are one directory, the first by name wins."""
     real = resolve(path)
     for r in sorted(roots):
         base = resolve(os.path.join(directory, r)) + "/"
         if real.startswith(base):
-            return r + "/" + real[len(base):]
+            return r + "/" + unicodedata.normalize("NFC", real[len(base):])
     return None
 
 

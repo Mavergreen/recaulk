@@ -1332,6 +1332,16 @@ class Recorded(Base):
                 for r in roots:
                     self.assertEqual(d.payload_path(os.path.join(root, r, "p.js"), root, roots), "app/p.js")
 
+    def test_a_payload_path_is_in_nfc(self):
+        # platform: HFS+ gives a name back decomposed, and a receipt's names are NFC (receipt-schema.json, rule written)
+        def at(p, resolve=lambda p: p):
+            return d.payload_path(p, "/R", self.ROOTS, resolve)
+        self.assertEqual(at("/R/app.asar/e\u0301/p.js"), "app.asar/\u00e9/p.js")
+        self.assertEqual(at("/R/app.asar/\u00e9/p.js"), "app.asar/\u00e9/p.js")
+        self.assertEqual(at("/R/app.asar/\u00e9/p.js", lambda p: p.replace("\u00e9", "e\u0301")), "app.asar/\u00e9/p.js")
+        # the directory that holds the payload may be spelled in any way
+        self.assertEqual(d.payload_path("/e\u0301/app.asar/p.js", "/e\u0301", self.ROOTS, lambda p: p), "app.asar/p.js")
+
     def test_a_name_the_record_lacks(self):
         bare = self.record()
         for n in ("images", "plugins"):
