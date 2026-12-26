@@ -709,9 +709,12 @@ static void load_numbers(void) {
     [gCalls removeAllObjects];
     command(@"window.hide", @{@"windowId": @(kWindow)});   // so that the end of a load doesn't show it
     [gCalls removeAllObjects];
+    [view() start:2];
+    [view() start:0];
     [view() finish:0 url:@"a:link"];
     [view() finish:2 url:nil];
-    EXPECT(@"app told window.didFinishLoad {loadId: 0, url: \"a:link\", windowId: 5}",
+    EXPECT(@"app told window.didStartLoading {loadId: 2, windowId: 5}", @"app told window.didStartLoading {windowId: 5}",
+           @"app told window.didFinishLoad {loadId: 0, url: \"a:link\", windowId: 5}",
            @"app told window.didFinishLoad {loadId: 2, url: \"a:2\", windowId: 5}");
     command(@"window.loadURL", @{@"windowId": @(kWindow), @"url": @"a:2#x", @"loadId": @3});
     [view() move:3 url:nil];

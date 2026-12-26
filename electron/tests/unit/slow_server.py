@@ -2,6 +2,9 @@
 # spec: download_race.m, window_race.m, engine.m -- a loopback server. By path:
 #         /redirect     goes to /page
 #         / or /page... a small page
+#         /moves/PATH   a page whose script goes to /PATH, or to a place in it if that begins with #
+#         /unfinished   a page with an image that never arrives
+#         /late         a small page, a second later
 #         /cached/NAME  how many times it was asked for, which a cache may keep
 #         /closed/NAME  "yes" once a client has hung up on /NAME, else "no"
 #         /NAME         a resumable file. /whole.bin arrives; of any other the first part does and the rest never, so a
@@ -35,6 +38,16 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/redirect":
             self.answer(302, {"Location": "/page", "Content-Length": "0"}, b"")
         elif self.path == "/" or self.path.startswith("/page"):
+            self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(PAGE))}, PAGE)
+        elif self.path.startswith("/moves/"):
+            to = self.path[len("/moves/"):].replace("%23", "#")
+            body = ("<html><script>location = '%s'</script><body>and more</body></html>" % (to if to[0] == "#" else "/" + to)).encode("ascii")
+            self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(body))}, body)
+        elif self.path == "/unfinished":
+            body = b"<html><body><img src='/never.bin'></body></html>"
+            self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(body))}, body)
+        elif self.path == "/late":
+            time.sleep(1)
             self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(PAGE))}, PAGE)
         elif self.path.startswith("/cached/"):
             asked[self.path] = asked.get(self.path, 0) + 1

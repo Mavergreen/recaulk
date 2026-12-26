@@ -328,15 +328,18 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 // Navigation lifecycle. Apps drive auth and routing off these, so a converted
 // app that never sees them silently stops mid-flow.
+// loadId: which of the app's loads an event is about, 0 for one that the page began. Here and in a move within the page only a
+// load of the app's puts it.
 - (void)viewDidStartLoading:(id<EHEngineView>)view {
-    [_mainProcess emit:@"window.didStartLoading" payload:@{@"windowId": @(_windowId)}];
+    NSInteger loadId = [view eventLoadNumber];
+    [_mainProcess emit:@"window.didStartLoading" payload:loadId
+        ? @{@"windowId": @(_windowId), @"loadId": @(loadId)} : @{@"windowId": @(_windowId)}];
 }
 
 - (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url {
     [_mainProcess emit:@"window.didNavigate" payload:@{@"windowId": @(_windowId), @"url": url}];
 }
 
-// loadId: which of the app's loads an event is about, 0 for one that the page began. Only a load of the app's puts it here.
 - (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {
     NSInteger loadId = [view eventLoadNumber];
     [_mainProcess emit:@"window.didNavigateInPage" payload:loadId

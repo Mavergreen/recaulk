@@ -1182,6 +1182,50 @@ void question_inside_another(void) {
     EHForget(owner);
 }
 
+// spec: electron/runtime/js/electron/browser-window.js didStartLoading, didFailLoad -- what they derive from WebKit's order: measured
+//       on 10.9.5
+static NSArray *loadsOf(NSString *first, NSString *second, void (^then)(id<EHEngineView> view), NSString *last) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) { [host->loads addObject:@"asked"]; decision(EHPolicyAllow); } copy];
+    [view loadURL:served(first) number:1];
+    if (second) {
+        CHECK(waitFor(^BOOL { return [host->loads containsObject:@"finish 1"]; }), @"%@", host->loads);
+        [host->loads removeAllObjects];
+        [view loadURL:served(second) number:2];
+    }
+    if (then) {
+        CHECK(waitFor(^BOOL { return [host->loads containsObject:second ? @"start 2" : @"commit 0"]; }), @"%@", host->loads);
+        then(view);
+    }
+    CHECK(waitFor(^BOOL { return [host->loads containsObject:last]; }), @"%@", host->loads);
+    settle();
+    NSArray *loads = [[host->loads copy] autorelease];
+    [view close];
+    return loads;
+}
+void page_goes_elsewhere(void) {
+    void (^goes)(id<EHEngineView>) = ^(id<EHEngineView> view) { valueInWebView([view view], @"location = '/page/other'; ''"); };
+    void (^goesToPlace)(id<EHEngineView>) = ^(id<EHEngineView> view) { valueInWebView([view view], @"location = '#place'; ''"); };
+    void (^stops)(id<EHEngineView>) = ^(id<EHEngineView> view) { [view stop]; };
+    NSArray *cases = @[   // what, the events in order; the number is the load's
+        @[@"a page whose script moves on", loadsOf(@"moves/page", nil, nil, @"finish 0"),
+          @"asked, start 1, commit 0, finish 1, asked, start 0, commit 0, finish 0"],
+        @[@"to a late one", loadsOf(@"moves/late", nil, nil, @"finish 0"),
+          @"asked, start 1, commit 0, finish 1, asked, start 0, commit 0, finish 0"],
+        @[@"to a place in it", loadsOf(@"moves/%23x", nil, nil, @"finish 1"), @"asked, start 1, commit 0, asked, finish 1, inPage 0"],
+        // here the end comes even before the question
+        @[@"the page goes itself during a load", loadsOf(@"page", @"late", goes, @"finish 0"),
+          @"asked, start 2, fail 2, asked, start 0, commit 0, finish 0"],
+        @[@"it goes to a place in it", loadsOf(@"page", @"late", goesToPlace, @"inPage 0"), @"asked, start 2, asked, fail 2, inPage 0"],
+        @[@"an unfinished page goes", loadsOf(@"unfinished", nil, goes, @"finish 0"),
+          @"asked, start 1, commit 0, asked, fail 1, start 0, commit 0, finish 0"],
+        @[@"it is stopped", loadsOf(@"unfinished", nil, stops, @"fail 1"), @"asked, start 1, commit 0, fail 1"],
+    ];
+    for (NSArray *each in cases)
+        CHECK([[each[1] componentsJoinedByString:@", "] isEqual:each[2]], @"%@: %@", each[0], [each[1] componentsJoinedByString:@", "]);
+}
+
 #pragma mark - What the shared cases need of this engine
 
 static NSString *textOf(EHIPCPayload *message) {

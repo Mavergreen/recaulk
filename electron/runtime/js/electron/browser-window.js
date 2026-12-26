@@ -23,14 +23,23 @@ function traceMethods(prototype, label) {
 }
 
 // The error that loadURL's promise rejects with, as Electron makes it.
-// spec: electron 44.12.2, lib/browser/api/web-contents.ts, _awaitNextLoad -- by reading; UNVERIFIED against a genuine run
+// spec: load-test.js, GENUINE -- what Electron 28.3.3 and 44.12.2 did
 function loadError(name, number, url) {
   return Object.assign(new Error(`${name} (${number}) loading '${String(url).slice(0, 2048)}'`),
     { errno: number, code: name, url });
 }
-// What Electron calls the two failures by which the engine tells of a load that never got to a server: one that was
-// stopped, refused or replaced, and one whose address isn't valid. Apps ignore the first by its number.
-const FAILURES = new Map([[-999, ['ERR_ABORTED', -3]], [-1000, ['ERR_INVALID_URL', -300]]]);
+// The engine's code (NSURLError) for a load that was stopped, refused or replaced, WebKit's for one that became a download, and
+// what Electron calls a server that isn't there. Other failures keep the engine's code and words.
+const CANCELLED = new Set([-999, 102]);
+const INVALID = -1000;
+// How long, in ms, a load that was cut short waits to hear whether the page goes elsewhere instead. It only decides the error.
+const CUT_LOAD_WAITS = 200;
+const FAILURES = new Map([[-1004, ['ERR_CONNECTION_REFUSED', -102]]]);
+
+const withoutFragment = (url) => {
+  try { url = new URL(url).href; } catch { /* as it is, then */ }
+  return url.split('#')[0];
+};
 
 function createBrowserWindow(ctx) {
   const windows = new Map();
@@ -96,16 +105,17 @@ function createBrowserWindow(ctx) {
     // the back and forward list produces, so this never has to ask the host.
     getURL() { return this.window.currentURL || ''; }
     getTitle() { return this.window.currentTitle || ''; }
-    isLoading() { return !this.window.loadFinished; }
-    isLoadingMainFrame() { return !this.window.loadFinished; }
+    isLoading() { return !!this.window.pendingLoad || this.window.loading; }
+    isLoadingMainFrame() { return this.isLoading(); }
     isDestroyed() { return this.window.destroyed; }
     openDevTools() { ctx.channel.post('window.openDevTools', { windowId: this.window.id }); }
     closeDevTools() {}
     isDevToolsOpened() { return false; }
-    reload() { ctx.channel.post('window.reload', { windowId: this.window.id }); }
+    reload() { this.window.leaveForReload(); ctx.channel.post('window.reload', { windowId: this.window.id }); }
     // Apps force-reload to recover from a dropped connection; without this the
     // recovery path itself throws and the app never reconnects.
     reloadIgnoringCache() {
+      this.window.leaveForReload();
       ctx.channel.post('window.reloadIgnoringCache', { windowId: this.window.id });
     }
     // Zoom is WebKit's page size multiplier; Electron's "level" is its
@@ -207,6 +217,7 @@ function createBrowserWindow(ctx) {
     // A step through history can restore a page rather than load it, so the
     // URL it moved to is taken from the answer.
     stepHistory(what) {
+      this.window.leaveDocument();
       const answer = this.navigation(what);
       if (answer && answer.url) {
         this.window.currentURL = answer.url;
@@ -215,12 +226,13 @@ function createBrowserWindow(ctx) {
       return !!(answer && answer.ok);
     }
     goToIndex(index) {
+      this.window.leaveDocument();
       const answer = ctx.channel.callSync('window.goToIndex',
         { windowId: this.window.id, index });
       if (answer && answer.url) this.window.currentURL = answer.url;
     }
     goToOffset(offset) { if (offset < 0) this.goBack(); else if (offset > 0) this.goForward(); }
-    stop() { this.navigation('stop'); }
+    stop() { this.window.leaveDocument(); this.window.stopped = true; this.navigation('stop'); }
     clearHistory() { this.navigation('clearHistory'); }
     getFrameRate() { return 60; }
     setFrameRate() {}
@@ -265,6 +277,7 @@ function createBrowserWindow(ctx) {
     forcefullyCrashRenderer() {
       this.window.rendererInitialized = false;
       this.emit('render-process-gone', { reason: 'killed', exitCode: 0 });
+      this.window.leaveForReload();
       ctx.channel.post('window.reloadRenderer', { windowId: this.window.id });
     }
     setIgnoreMenuShortcuts() {}
@@ -298,7 +311,7 @@ function createBrowserWindow(ctx) {
       // Load events fire once. Apps that subscribe through a lazily-subscribed
       // stream can attach after the load already finished, and would then wait
       // forever, so a late subscriber is replayed the completed load.
-      if (this.window.loadFinished && REPLAYED_LOAD_EVENTS.has(event)) {
+      if (this.window.loadFinished && this.window.replays && REPLAYED_LOAD_EVENTS.has(event)) {
         setImmediate(() => { try { listener.call(this, {}); } catch (err) { /* app handler */ } });
       }
       return result;
@@ -346,7 +359,14 @@ function createBrowserWindow(ctx) {
       this.loadFinished = false;
       this.documentFinished = false;   // the same of the page that is there, which a load replaces only when its own has come
       this.documentURL = '';           // that page's
-      this.starts = 0;                 // loads that have started, and whose page or end hasn't come
+      this.replays = false;            // whether what the app asked for last is that page, so that a late listener may hear of it
+      this.document = null;            // that page's load: {loadId, finished, ended, left}. ended: the engine has told its end;
+                                       // left: the app has stopped or replaced it, so what ends it isn't its own script
+      this.provisional = null;         // the load that has started, and whose page or end hasn't come: {loadId}
+      this.starts = 0;                 // how many such, of which only the last can still get a page
+      this.wanted = null;              // where the page, or the app, asked to go since the last start
+      this.stopped = false;            // by the app, since that start
+      this.loading = false;            // did-start-loading has been sent, and did-stop-loading hasn't
       this.currentURL = '';
       this.currentTitle = options.title || '';
       this.alwaysOnTop = !!options.alwaysOnTop;
@@ -421,15 +441,21 @@ function createBrowserWindow(ctx) {
     // Resolves when the load actually finishes. Apps sequence real work off this
     // — closing a hidden window once a file has been fetched, for instance — so
     // resolving straight away tears the page down before it has done anything.
-    loadURL(url) {
+    loadURL(address) {
+      const url = String(address);
       if (this.destroyed) {
         // Electron's methods throw this; what an app awaits, and may not be watching, rejects
         const gone = Promise.reject(new TypeError('Object has been destroyed'));
         gone.catch(() => {});
         return gone;
       }
-      // A load still waiting when another one starts has been abandoned.
-      this.settleLoad(loadError('ERR_ABORTED', -3, url));
+      // A load still waiting when another one starts has been abandoned; a place in the page that is there only stops it.
+      if (this.documentURL && url.includes('#') && withoutFragment(url) === withoutFragment(this.documentURL)) this.abandonLoad();
+      else {
+        this.settleLoad(loadError('ERR_ABORTED', -3, url));
+        this.leaveDocument();
+      }
+      this.replays = false;
       this.currentURL = url;
       this.loadFinished = false;
       const loadId = ++this.loadSequence;
@@ -443,6 +469,33 @@ function createBrowserWindow(ctx) {
     // Whether an event is the end of the load that the promise waits for. Without a number, it is taken to be.
     endsPendingLoad(p) {
       return !!this.pendingLoad && (!p || p.loadId === undefined || p.loadId === this.pendingLoad.loadId);
+    }
+    leaveDocument() { if (this.document && !this.document.finished) this.document.left = true; }
+    leaveForReload() {
+      this.leaveDocument();
+      if (this.pendingLoad) this.settleLoad(loadError('ERR_ABORTED', -3, this.documentURL || this.pendingLoad.url));
+    }
+    // The page that is there is done, as far as the app can tell.
+    finishDocument() {
+      this.document.finished = this.documentFinished = this.loadFinished = this.replays = true;
+      this.documentURL = this.currentURL;
+      const { webContents } = this;
+      if (this.endsPendingLoad(this.document)) this.settleLoad();
+      webContents.emit('dom-ready');
+      webContents.emit('did-frame-finish-load', {}, true);
+      webContents.emit('did-finish-load');
+      this.emit('did-finish-load-internal');
+    }
+    startLoading() {
+      if (this.loading) return;
+      this.loading = true;
+      this.webContents.emit('did-start-loading');
+    }
+    // Electron tells of one start and one stop, however many loads replaced each other in between.
+    stopLoading() {
+      if (!this.loading || this.provisional) return;
+      this.loading = false;
+      this.webContents.emit('did-stop-loading');
     }
     // The window is gone, and the host tells no more of its load.
     abandonLoad() {
@@ -724,13 +777,30 @@ function createBrowserWindow(ctx) {
     return out;
   }
 
+  // A failure that isn't a cancellation, as the promise's error and as the event's first two arguments.
+  function failureOf(p, url) {
+    const [name, number] = FAILURES.get(p.errorCode) || [];
+    if (name) return { error: loadError(name, number, url), told: [number, name] };
+    const { errorCode, errorDescription } = p;
+    return {
+      error: Object.assign(new Error(errorDescription || 'load failed'), { errno: errorCode, code: errorCode, url }),
+      told: [errorCode, errorDescription],
+    };
+  }
+
   // Host events are routed to the matching window instance.
   const routes = {
     'window.didFinishLoad': (w, p) => {
+      const { loadId } = p;
+      if (w.document && w.document.finished && !w.document.ended && w.document.loadId === loadId) {   // told already, below
+        w.document.ended = true;
+        return;
+      }
       // Only the load the promise was made for settles it; a load that came
       // before can still be finishing while a newer one is under way.
-      if (p && p.url) w.currentURL = p.url;
-      if (w.endsPendingLoad(p)) w.settleLoad();
+      if (!w.document || w.document.loadId !== loadId || w.document.ended) w.document = { loadId };
+      if (w.provisional && (w.provisional.loadId === loadId || loadId === undefined)) w.provisional = null;
+      if (p.url) w.currentURL = p.url;
       if (process.env.EH_DEBUG) {
         console.error(`[main] didFinishLoad w=${w.id} listeners: dom-ready=${
           w.webContents.listenerCount('dom-ready')} did-finish-load=${
@@ -738,20 +808,17 @@ function createBrowserWindow(ctx) {
           w.webContents.listenerCount('did-frame-finish-load')} did-navigate=${
           w.webContents.listenerCount('did-navigate')}`);
       }
-      w.loadFinished = true;
-      w.documentFinished = true;
-      w.documentURL = w.currentURL;
+      w.document.ended = true;
       w.starts = 0;
-      w.webContents.emit('dom-ready');
-      w.webContents.emit('did-frame-finish-load', {}, true);
-      w.webContents.emit('did-finish-load');
-      w.webContents.emit('did-stop-loading');
-      w.emit('did-finish-load-internal');
+      w.finishDocument();
+      w.stopLoading();
     },
     'window.didNavigate': (w, p) => {
       w.currentURL = p.url;
       w.documentURL = p.url;
       w.documentFinished = false;
+      w.document = { loadId: w.provisional ? w.provisional.loadId : 0 };
+      w.provisional = null;
       w.starts = 0;
       w.webContents.emit('did-navigate', {}, p.url, 200, '');
       w.webContents.emit('did-frame-navigate', {}, p.url, 200, '', true, 0);
@@ -759,50 +826,118 @@ function createBrowserWindow(ctx) {
     'window.didNavigateInPage': (w, p) => {
       w.currentURL = p.url;
       w.documentURL = p.url;
+      w.wanted = null;
       // Only a load of the app's has a number here; the page's own steps settle nothing.
-      if (p.loadId !== undefined && w.endsPendingLoad(p)) {
-        w.loadFinished = w.documentFinished;
-        w.settleLoad();
-      }
+      const its = p.loadId !== undefined && w.endsPendingLoad(p);
+      if (its) w.startLoading();
+      if (its) w.loadFinished = w.documentFinished;
+      if (its) w.settleLoad();
       w.webContents.emit('did-navigate-in-page', {}, p.url, true, 0);
+      if (its) w.stopLoading();
     },
-    'window.willNavigate': (w, p) =>
-      w.webContents.emit('will-navigate', { preventDefault: () => {} }, p.url),
-    'window.willRedirect': (w, p) =>
-      w.webContents.emit('will-redirect', { preventDefault: () => {} }, p.url),
-    'window.didStartLoading': (w) => {
+    'window.willNavigate': (w, p) => {
+      w.wanted = p.url;
+      if (w.pendingLoad && w.pendingLoad.cut) w.settleLoad(loadError('ERR_ABORTED', -3, p.url));
+      w.webContents.emit('will-navigate', { preventDefault: () => {} }, p.url);
+    },
+    'window.willRedirect': (w, p) => {
+      w.wanted = null;      // the engine asked about the address that the same load goes on to
+      w.webContents.emit('will-redirect', { preventDefault: () => {} }, p.url);
+    },
+    'window.didStartLoading': (w, p) => {
+      const loadId = p.loadId || 0;
+      // The page's own script or link moves on. Electron has then said that the page is done; WebKit cuts it short, now or later.
+      if (w.document && !w.document.finished && !w.document.ended && !w.document.left && !loadId) {
+        w.finishDocument();
+        // Its end is still to come, but one of the page's own has no number to know it by, and may never come (EHEngine.h)
+        w.document.ended = !w.document.loadId;
+      }
+      // Or it does so in place of a load whose page never came
+      const { pendingLoad } = w;
+      if (pendingLoad && !loadId && w.provisional && w.provisional.loadId === pendingLoad.loadId)
+        w.settleLoad(loadError('ERR_ABORTED', -3, w.wanted || w.documentURL));
+      w.provisional = { loadId };
+      w.wanted = null;
+      w.stopped = false;
       // The page that was beating is on its way out and the next one has not
       // run yet, so there is nothing to judge until it has loaded and beaten.
       w.rendererInitialized = false;
       w.loadFinished = false;
       w.starts++;
       w.lastHeartbeat = Date.now();
-      w.webContents.emit('did-start-loading');
+      w.startLoading();
     },
     'window.didFailLoad': (w, p) => {
-      const [name, number] = FAILURES.get(p.errorCode) || [];
+      const { document, webContents } = w;
+      const { loadId, errorCode } = p;
+      const url = p.url || w.currentURL;
+      const its = w.endsPendingLoad(p);
+      const settle = (error) => { if (its) w.settleLoad(error); };
+      const tell = (...failure) => webContents.emit('did-fail-load', {}, ...failure, true);
+      const backToDocument = () => { if (its && w.documentFinished) w.currentURL = w.documentURL; };
+
+      if (errorCode === INVALID) {        // it never started
+        settle(loadError('ERR_INVALID_URL', -300, ''));
+        backToDocument();
+        if (!w.pendingLoad && !w.provisional) w.loadFinished = w.documentFinished;
+        tell(-300, 'ERR_INVALID_URL', '');
+        return;
+      }
+      const cancelled = CANCELLED.has(errorCode);
       // A cancellation without a number belongs to a load nobody is waiting on
       // any more: the one that was abandoned has already been told.
-      const cancelled = p.errorCode === -999 && p.loadId === undefined;
-      if (w.endsPendingLoad(p) && !cancelled) {
-        let error;
-        if (name) {
-          error = loadError(name, number, p.url || w.currentURL);
-        } else {
-          error = new Error(p.errorDescription || 'load failed');
-          error.errno = p.errorCode;
-          error.code = p.errorCode;
-          error.url = w.currentURL;
+      if (cancelled && loadId === undefined) return;
+
+      // The page that is there, cut short. By a cancellation if both it and the next load could be meant: WebKit ends the page's first
+      if (document && !document.ended && document.loadId === loadId && (cancelled || !w.provisional)) {
+        document.ended = true;
+        if (document.finished) return;    // told already, when the next one started
+        if (cancelled && !document.left && w.wanted) {
+          w.finishDocument();             // its own script or link moves on, and the start of that comes next
+          return;
         }
-        w.settleLoad(error);
-        w.starts = 0;
-        // One that was stopped before its page came leaves the one that was there.
-        if (name && w.documentFinished) w.currentURL = w.documentURL;
-      } else if (w.starts) w.starts--;
-      if (!w.pendingLoad && !w.starts) w.loadFinished = w.documentFinished;
-      // A cancelled load is seldom the latest one, so its own address goes with it.
-      if (name) w.webContents.emit('did-fail-load', {}, number, name, p.url || w.currentURL);
-      else w.webContents.emit('did-fail-load', {}, p.errorCode, p.errorDescription, w.currentURL);
+        if (cancelled) {
+          settle(loadError('', -3, url));
+          tell(-3, '', url);
+        } else {
+          const { error, told } = failureOf(p, url);
+          settle(error);
+          tell(...told, url);
+        }
+        w.stopLoading();
+        return;
+      }
+
+      // One whose page never came: of two in a row the end can be the first one's
+      if (w.starts > 1 && !loadId) w.starts--;
+      else if (w.provisional && (w.provisional.loadId === loadId || loadId === undefined)) { w.provisional = null; w.starts = 0; }
+      if (cancelled) {
+        // By the page's going elsewhere, or else by stop() or a refusal. WebKit1 ends the load before it asks where the page goes
+        // (engine_webkit1.m page_goes_elsewhere), so that may be the next thing to come.
+        if (w.wanted && w.wanted !== url) settle(loadError('ERR_ABORTED', -3, w.wanted));
+        else if (its && w.documentURL && !w.stopped) {
+          const load = w.pendingLoad;
+          load.cut = true;
+          setTimeout(() => {
+            if (w.pendingLoad !== load) return;
+            settle(loadError('ERR_FAILED', -2, url));
+            backToDocument();
+            if (!w.provisional) w.loadFinished = w.documentFinished;
+            w.stopLoading();
+          }, CUT_LOAD_WAITS);
+          return;
+        } else settle(loadError('ERR_FAILED', -2, url));
+        backToDocument();
+      } else {
+        const { error, told } = failureOf(p, url);
+        settle(error);
+        webContents.emit('did-fail-provisional-load', {}, ...told, url, true);
+        tell(...told, url);
+        // Electron then shows a page of its own that says so
+        if (!w.pendingLoad) webContents.emit('did-finish-load');
+      }
+      if (!w.pendingLoad && !w.provisional) w.loadFinished = w.documentFinished;
+      w.stopLoading();
     },
     'window.pageTitleUpdated': (w, p) => {
       w.currentTitle = p.title;
