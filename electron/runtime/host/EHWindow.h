@@ -9,7 +9,10 @@
 @property (readonly) id<EHEngineView> page;
 @property (assign) id<EHMainProcess> mainProcess;
 
-- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options
+@property (readonly) NSString *partition;       // its session's; @"" for the default one
+
+// nil if the engine can't keep the partition's session apart from the others
+- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options partition:(NSString *)partition
      mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine;
 // Whether the page covers the title bar strip.
 - (BOOL)hidesTitleBar;

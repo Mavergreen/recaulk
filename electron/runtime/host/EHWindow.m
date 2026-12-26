@@ -117,9 +117,12 @@ static BOOL EHReflowsDuringLiveResize(void) {
     NSMutableSet *_responsesHeld;   // requestIds whose headers the app is being asked about, before responseStarted
 }
 
-- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options
+- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options partition:(NSString *)partition
      mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine {
     if (!(self = [super init])) return nil;
+    id<EHEngineDataStore> store = [engine dataStoreForPartition:[partition length] ? partition : nil];
+    if (!store) { [self release]; return nil; }
+    _partition = [partition ?: @"" copy];
     _windowId = windowId;
     _mainProcess = mainProcess;
 
@@ -168,7 +171,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
     [configuration setViewId:windowId];
     [configuration setFrame:NSMakeRect(0, 0, width, height)];
-    [configuration setDataStore:[engine dataStoreForPartition:nil]];
+    [configuration setDataStore:store];
     [configuration setWebPreferences:options[@"webPreferences"]];
     [configuration setReportsDragRegions:_hidesTitleBar];
     [configuration setDelegate:self];
@@ -211,7 +214,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)dealloc {
     [_page setDelegate:nil];   // closing it can still report a load that ends, and no event may retain this object now
     [self teardown];
-    [_page release]; [_window release]; [_responsesHeld release];
+    [_page release]; [_window release]; [_responsesHeld release]; [_partition release];
 
     [super dealloc];
 }

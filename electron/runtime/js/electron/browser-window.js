@@ -48,9 +48,9 @@ function createBrowserWindow(ctx) {
       this.id = window.id;
       // A window created with its own session must report that session, not the
       // default one; apps use the difference as a trust signal.
-      const requested = window.options && window.options.webPreferences
-        && window.options.webPreferences.session;
-      this.session = requested || ctx.session;
+      const { session: requested, partition } = (window.options && window.options.webPreferences) || {};
+      this.session = requested || (partition ? ctx.fromPartition(String(partition)) : ctx.session);
+      this.partition = requested || partition ? ctx.partitionOf(this.session) : '';
       // Remembered for the process's lifetime: an app may create a short-lived
       // window, close it, and still expect session events from work it started.
       if (this.session && ctx.knownSessions) ctx.knownSessions.add(this.session);
@@ -253,7 +253,9 @@ function createBrowserWindow(ctx) {
         files: item && (item.files || (item.file ? [item.file] : [])),
       });
     }
-    downloadURL(url) { ctx.channel.post('download.start', { url: String(url) }); }
+    downloadURL(url) {
+      ctx.channel.post('download.start', { url: String(url), partition: this.partition || undefined });
+    }
     // The page runs in this process, so what the app gets is the page being
     // torn down and loaded again, which is the state it is asking to reach.
     forcefullyCrashRenderer() {
@@ -355,11 +357,17 @@ function createBrowserWindow(ctx) {
         height: options.height || 600,
       };
       this.webContents = new WebContents(this);
-      windows.set(this.id, this);
       const wireOptions = serializeOptions(options);
       if (process.env.EH_DEBUG)
         console.error('[main] window.create options: ' + JSON.stringify(wireOptions));
-      ctx.channel.post('window.create', { windowId: this.id, options: wireOptions });
+      const { partition } = this.webContents;
+      if (!partition) ctx.channel.post('window.create', { windowId: this.id, options: wireOptions });
+      else {
+        // The engine may not be able to keep that session apart, and then there is no window, in this one or another
+        const answer = ctx.channel.callSync('window.create', { windowId: this.id, options: wireOptions, partition });
+        if (answer && answer.refused) throw new Error(answer.refused);
+      }
+      windows.set(this.id, this);
       // Apps hang lifecycle registration off these app-level events; without
       // them a window is never registered and everything gated on its load
       // state waits forever.

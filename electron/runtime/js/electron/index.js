@@ -43,14 +43,36 @@ function build(channel, env) {
   // WebKit keeps this per web view, so the session-wide setting is remembered
   // here and applied to every window.
   let spellCheckingEnabled = true;
+  // What a session does in the engine, each command with the partition whose session it is; the default one, '', isn't named.
+  // On WebKit1 the engine has one session, and all of these are about that.
+  const sessionCommands = (partition) => {
+    const own = (payload) => (partition ? { ...payload, partition } : payload || {});
+    const cookies = Object.assign(new EventEmitter(), {
+      get: (filter) => channel.call('cookies.get', own(filter)),
+      set: (details) => channel.call('cookies.set', own(details)),
+      remove: (url, name) => channel.call('cookies.remove', own({ url, name })),
+      flushStore: () => channel.call('cookies.flushStore', own()),
+    });
+    if (partition) {
+      // The host tells of the default session's changes unasked
+      cookies.once('newListener', () => channel.post('cookies.observe', own()));
+    }
+    const clear = (options) => channel.call('session.clearStorageData', own(options)).then(() => {});
+    return {
+      cookies,
+      clearCache: () => channel.call('session.clearCache', own()).then(() => {}),
+      getCacheSize: () => channel.call('session.getCacheSize', own()).then((size) => size || 0),
+      clearAuthCache: () => channel.call('session.clearAuthCache', own()).then(() => {}),
+      clearData: clear,
+      clearStorageData: clear,
+      // The system proxy configuration is what URL loading actually consults.
+      resolveProxy: (url) => channel.call('session.resolveProxy', own({ url: String(url) }))
+        .then((result) => result || 'DIRECT'),
+      downloadURL: (url) => channel.post('download.start', own({ url: String(url) })),
+    };
+  };
   const defaultSession = Object.assign(new EventEmitter(), {
-    // Real cookies, shared with the WebViews.
-    cookies: Object.assign(new EventEmitter(), {
-      get: (filter) => channel.call('cookies.get', filter || {}),
-      set: (details) => channel.call('cookies.set', details || {}),
-      remove: (url, name) => channel.call('cookies.remove', { url, name }),
-      flushStore: () => channel.call('cookies.flushStore', {}),
-    }),
+    ...sessionCommands(''),
     webRequest: createWebRequest(channel),
     // Records network activity to a file, which is what netLog is for.
     netLog: {
@@ -89,15 +111,8 @@ function build(channel, env) {
     setDevicePermissionHandler() {},
     setBluetoothPairingHandler() {},
     setCertificateVerifyProc(proc) { defaultSession.certificateVerifyProc = proc || null; },
-    clearCache: () => Promise.resolve(channel.call('session.clearCache', {})).then(() => {}),
-    getCacheSize: () => channel.call('session.getCacheSize', {}).then((size) => size || 0),
-    clearAuthCache: () => Promise.resolve(channel.call('session.clearAuthCache', {})).then(() => {}),
     clearHostResolverCache: () => Promise.resolve(),
     clearCodeCaches: () => Promise.resolve(),
-    clearData: (options) => Promise.resolve(
-      channel.call('session.clearStorageData', options || {})).then(() => {}),
-    clearStorageData: (options) => Promise.resolve(
-      channel.call('session.clearStorageData', options || {})).then(() => {}),
     flushStorageData: () => {},
     getStoragePath: () => `${process.env.HOME}/Library/Caches/${env.appName}`,
     getBlobData: () => Promise.resolve(Buffer.alloc(0)),
@@ -127,26 +142,35 @@ function build(channel, env) {
         channel.post('window.setSpellChecking', { windowId: window.id, enabled: !!enabled });
     },
     isSpellCheckerEnabled: () => spellCheckingEnabled,
-    // The system proxy configuration is what URL loading actually consults.
     setProxy: () => Promise.resolve(),
-    resolveProxy: (url) => channel.call('session.resolveProxy', { url: String(url) })
-      .then((result) => result || 'DIRECT'),
     setDownloadPath: (path) => { downloadPath = path; },
-    downloadURL: (url) => channel.post('download.start', { url: String(url) }),
   });
   defaultSession.setMaxListeners(0);
   let downloadPath = null;
   const guardedSession = compat.guard('session', defaultSession);
   const partitionSessions = new Map();
+  const partitions = new WeakMap();        // session -> partition
   const netLogState = { path: null, entries: [] };
   // Every session object handed to a window, kept even after the window closes.
   const knownSessions = new Set();
   ctx.session = guardedSession;
+  ctx.partitionOf = (session) => partitions.get(session) || '';
+  ctx.fromPartition = (partition) => {
+    if (!partition) return guardedSession;
+    if (!partitionSessions.has(partition)) {
+      const session = compat.guard(`session(${partition})`, Object.assign(Object.create(defaultSession),
+        sessionCommands(partition), { protocol: createProtocol(partition) }));
+      partitionSessions.set(partition, session);
+      partitions.set(session, partition);
+    }
+    return partitionSessions.get(partition);
+  };
   ctx.knownSessions = knownSessions;
 
   // Apps listen for cookie changes to detect sign-in.
-  channel.on('event:cookies.changed', ({ cookie, cause, removed }) => {
-    defaultSession.cookies.emit('changed', {}, cookie, cause, !!removed);
+  channel.on('event:cookies.changed', ({ cookie, cause, removed, partition }) => {
+    const session = partition ? partitionSessions.get(partition) : defaultSession;
+    if (session) session.cookies.emit('changed', {}, cookie, cause, !!removed);
   });
 
   const app = createApp(ctx);
@@ -286,52 +310,57 @@ function build(channel, env) {
   const schemeHandlers = new Map();
   const privilegedSchemes = new Set();
 
-  function registerScheme(scheme, handler) {
+  // The handlers are the app's, whichever session it gave them to: a request doesn't say which session its page is in.
+  function registerScheme(partition, scheme, handler) {
     const name = String(scheme).toLowerCase();
     const before = schemeHandlers.get(name);
     schemeHandlers.set(name, handler);     // first: a page may ask as soon as the engine has it
-    if (channel.callSync('protocol.register', { scheme: name, privileged: privilegedSchemes.has(name) })) return true;
+    if (channel.callSync('protocol.register', {
+      scheme: name, privileged: privilegedSchemes.has(name), partition: partition || undefined,
+    })) return true;
     if (before) schemeHandlers.set(name, before); else schemeHandlers.delete(name);
     return false;
   }
 
-  const protocolModule = {
+  function unregisterScheme(partition, scheme) {
+    const name = String(scheme).toLowerCase();
+    schemeHandlers.delete(name);
+    channel.post('protocol.unregister', { scheme: name, partition: partition || undefined });
+    return true;
+  }
+
+  const createProtocol = (partition) => ({
     registerSchemesAsPrivileged(schemes) {
       for (const entry of schemes || []) {
         if (entry && entry.scheme) privilegedSchemes.add(String(entry.scheme).toLowerCase());
       }
     },
     // Each variant differs only in what the handler is allowed to hand back.
-    registerFileProtocol: (scheme, handler) => registerScheme(scheme, handler),
-    registerStringProtocol: (scheme, handler) => registerScheme(scheme, handler),
-    registerBufferProtocol: (scheme, handler) => registerScheme(scheme, handler),
-    registerHttpProtocol: (scheme, handler) => registerScheme(scheme, handler),
-    registerStreamProtocol: (scheme, handler) => registerScheme(scheme, handler),
+    registerFileProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
+    registerStringProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
+    registerBufferProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
+    registerHttpProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
+    registerStreamProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
     handle: (scheme, handler) => {
-      if (!registerScheme(scheme, handler)) throw new Error(`Failed to register protocol: ${scheme}`);
+      if (!registerScheme(partition, scheme, handler)) throw new Error(`Failed to register protocol: ${scheme}`);
       return true;
     },
-    unhandle: (scheme) => protocolModule.unregisterProtocol(scheme),
-    interceptFileProtocol: (scheme, handler) => registerScheme(scheme, handler),
-    interceptStringProtocol: (scheme, handler) => registerScheme(scheme, handler),
-    interceptBufferProtocol: (scheme, handler) => registerScheme(scheme, handler),
-    interceptHttpProtocol: (scheme, handler) => registerScheme(scheme, handler),
-    interceptStreamProtocol: (scheme, handler) => registerScheme(scheme, handler),
-    uninterceptProtocol: (scheme) => protocolModule.unregisterProtocol(scheme),
-    unregisterProtocol(scheme) {
-      const name = String(scheme).toLowerCase();
-      schemeHandlers.delete(name);
-      channel.post('protocol.unregister', { scheme: name });
-      return true;
-    },
+    unhandle: (scheme) => unregisterScheme(partition, scheme),
+    interceptFileProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
+    interceptStringProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
+    interceptBufferProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
+    interceptHttpProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
+    interceptStreamProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
+    uninterceptProtocol: (scheme) => unregisterScheme(partition, scheme),
+    unregisterProtocol: (scheme) => unregisterScheme(partition, scheme),
     isProtocolRegistered: (scheme) => schemeHandlers.has(String(scheme).toLowerCase()),
     isProtocolHandled: (url) => {
       try { return Promise.resolve(schemeHandlers.has(new URL(url).protocol.replace(':', ''))); }
       catch (err) { return Promise.resolve(false); }
     },
     isProtocolIntercepted: (scheme) => schemeHandlers.has(String(scheme).toLowerCase()),
-  };
-  // Sessions expose the same protocol registry.
+  });
+  const protocolModule = createProtocol('');
   defaultSession.protocol = protocolModule;
 
   // Turns whatever a handler produced — Electron accepts several shapes — into
@@ -1059,7 +1088,7 @@ function build(channel, env) {
   // request of its own.
   const net = createNet(channel, (entry) => {
     if (netLogState.path) netLogState.entries.push(entry);
-  });
+  }, (options) => ctx.partitionOf(options.session || ctx.fromPartition(options.partition)));
 
   // What contentTracing collects while it is recording.
   const traceState = { recording: false, events: [], startedAt: 0 };
@@ -1419,14 +1448,7 @@ function build(channel, env) {
       // Electron returns a distinct Session per partition, and apps compare
       // identity against defaultSession to decide how much to trust a message.
       // Handing back one shared object collapses that distinction.
-      fromPartition: (partition) => {
-        if (!partition) return guardedSession;
-        if (!partitionSessions.has(partition)) {
-          partitionSessions.set(partition, compat.guard(`session(${partition})`,
-            Object.create(defaultSession)));
-        }
-        return partitionSessions.get(partition);
-      },
+      fromPartition: ctx.fromPartition,
       fromPath: (path) => electron.session.fromPartition(`path:${path}`),
     },
     protocol: protocolModule,

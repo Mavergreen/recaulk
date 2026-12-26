@@ -211,6 +211,79 @@ const cases = {
     assert.strictEqual(asked, 1);
   },
 
+  // spec: electron/runtime/host/EHApp.m partitionOf -- a command that names no partition is about the default session
+  async 'each session names itself in its commands, and the default one names none'() {
+    const host = start();
+    const { session, net, BrowserWindow, BrowserView } = host.electron;
+    host.answers['protocol.register'] = () => 1;
+    host.answers['window.create'] = () => ({});
+    const use = async (one, webPreferences) => {
+      host.sent = []; host.asked = [];
+      one.cookies.get({}); one.cookies.set({ url: 'http://a' }); one.cookies.remove('http://a', 'n'); one.cookies.flushStore();
+      one.clearCache(); one.getCacheSize(); one.clearAuthCache(); one.clearData({}); one.clearStorageData();
+      one.resolveProxy('http://a'); one.downloadURL('http://a');
+      one.protocol.handle('mine', () => {}); one.protocol.unhandle('mine');
+      new BrowserWindow({ webPreferences }).webContents.downloadURL('http://a');
+      new BrowserView({ webPreferences });
+      net.request({ url: 'http://unit.invalid/', ...webPreferences }).on('error', () => {}).end();
+      await settle();
+      const all = [...host.sent.map((frame) => [frame.m, frame.p]), ...host.asked];
+      const of = {};
+      for (const [method, payload] of all) (of[method] = of[method] || []).push(payload.partition);
+      return of;
+    };
+    const names = ['cookies.get', 'cookies.set', 'cookies.remove', 'cookies.flushStore', 'session.clearCache', 'session.getCacheSize',
+      'session.clearAuthCache', 'session.clearStorageData', 'session.resolveProxy', 'download.start', 'protocol.register',
+      'protocol.unregister', 'window.create'];
+    const a = session.fromPartition('persist:a');
+    const wanted = (partition) => Object.fromEntries(names.map((name) => [name,
+      Array(['cookies.get', 'session.clearStorageData', 'download.start', 'window.create'].includes(name) ? 2 : 1).fill(partition)]));
+    const sorted = (of) => Object.fromEntries(names.map((name) => [name, of[name]]));
+    assert.deepStrictEqual(sorted(await use(a, { session: a })), wanted('persist:a'));
+    assert.deepStrictEqual(sorted(await use(a, { partition: 'persist:a' })), wanted('persist:a'));
+    assert.deepStrictEqual(sorted(await use(session.defaultSession, {})), wanted(undefined));
+    assert.deepStrictEqual(sorted(await use(session.fromPartition(''), { session: session.defaultSession })), wanted(undefined));
+    assert.deepStrictEqual(sorted(await use(session.fromPath('/p'), { session: session.fromPath('/p') })), wanted('path:/p'));
+  },
+
+  async 'a window has the session of its partition'() {
+    const { session, BrowserWindow } = start().electron;
+    const of = (webPreferences) => new BrowserWindow({ webPreferences }).webContents.session;
+    assert.strictEqual(of({ partition: 'persist:a' }), session.fromPartition('persist:a'));
+    assert.strictEqual(of({ partition: 'x', session: session.fromPartition('persist:a') }), session.fromPartition('persist:a'));
+    assert.strictEqual(of({}), session.defaultSession);
+    assert.strictEqual(of(undefined), session.defaultSession);
+  },
+
+  // spec: EHEngine.h dataStoreForPartition: -- "nil if it can't be kept apart, and then the window must be refused"
+  async 'a window whose session can not be kept apart is refused'() {
+    const host = start();
+    const { BrowserWindow } = host.electron;
+    host.answers['window.create'] = () => ({ refused: 'the session "x" can not be kept apart' });
+    assert.throws(() => new BrowserWindow({ webPreferences: { partition: 'x' } }), /the session "x"/);
+    assert.deepStrictEqual(BrowserWindow.getAllWindows(), []);
+    host.answers['window.create'] = () => ({ windowId: 2 });
+    new BrowserWindow({ webPreferences: { partition: 'y' } });
+    assert.strictEqual(BrowserWindow.getAllWindows().length, 1);
+  },
+
+  // spec: EHApp.m tellOfCookiesIn: -- the host tells a session of its changes once the app listens to it
+  async 'each session hears of its own cookies'() {
+    const host = start();
+    const { session } = host.electron;
+    const heard = [];
+    const listen = (one, name) => one.cookies.on('changed', (event, cookie, cause, removed) => heard.push([name, cookie, cause, removed]));
+    const a = session.fromPartition('persist:a');
+    assert.deepStrictEqual(host.take('cookies.observe'), []);
+    listen(a, 'a'); listen(a, 'a again');
+    listen(session.defaultSession, 'default');
+    assert.deepStrictEqual(host.take('cookies.observe').map((frame) => frame.p), [{ partition: 'persist:a' }]);
+    host.emit('cookies.changed', { cookie: 1, cause: 'explicit', partition: 'persist:a' });
+    host.emit('cookies.changed', { cookie: 2, cause: 'overwrite', removed: true });
+    host.emit('cookies.changed', { cookie: 3, cause: 'explicit', partition: 'persist:nobody' });
+    assert.deepStrictEqual(heard, [['a', 1, 'explicit', false], ['a again', 1, 'explicit', false], ['default', 2, 'overwrite', true]]);
+  },
+
   // spec: electron/runtime/host/EHChannel.m nextCommand -- it leaves these queued while the host waits for the app
   async 'a command that waits for a person says so, unless the app waits with it'() {
     const host = start();

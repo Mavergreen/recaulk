@@ -284,6 +284,111 @@ static void found_in_will_download(void) {
     [gCalls removeAllObjects];
 }
 
+#pragma mark - Sessions
+
+static BOOL named(NSString *start) {   // whether something recorded starts so
+    for (NSString *each in gCalls) if ([each hasPrefix:start]) return YES;
+    return NO;
+}
+// spec: electron/runtime/host/EHEngine.h dataStoreForPartition: -- each command goes to the store of the session that it names,
+//       and to the default one if it names none
+static void commands_name_a_session(void) {
+    [gEngine setKeepsApart:YES];
+    NSDictionary *details = @{@"url": @"http://unit.invalid/", @"name": @"n", @"value": @"v", @"scheme": @"mine"};
+    for (NSString *method in @[@"cookies.get", @"cookies.set", @"cookies.remove", @"session.clearCache", @"session.getCacheSize",
+                               @"session.clearAuthCache", @"session.clearStorageData", @"protocol.register", @"protocol.unregister",
+                               @"protocol.isRegistered", @"download.start"]) {
+        for (NSString *partition in @[@"persist:a", @""]) {
+            NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:details];
+            payload[@"partition"] = partition;
+            command(method, payload);
+            turn();
+            CHECK(named(@"store persist:a ") == [partition isEqual:@"persist:a"], @"%@ in \"%@\": %@", method, partition, gCalls);
+            CHECK([gCalls containsObject:@"engine dataStoreForPartition: null"] == [partition isEqual:@""], @"%@: %@", method, gCalls);
+            [gCalls removeAllObjects];
+        }
+    }
+    command(@"cookies.set", @{@"name": @"n", @"partition": @"persist:a"});
+    [gEngine setKeepsApart:NO];
+    command(@"cookies.set", @{@"name": @"n", @"partition": @"persist:a"});
+    turn();
+    CHECK(named(@"store persist:a setCookie:") && named(@"store setCookie:"), @"%@", gCalls);   // an engine with one store
+    [gCalls removeAllObjects];
+}
+
+static void window_of_a_session(void) {
+    [gEngine setKeepsApart:YES];
+    CHECK([view() dataStore] == [gEngine store]);
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"partition": @"persist:a"});
+    EXPECT(@"engine dataStoreForPartition: \"persist:a\"", @"engine createView: 6", @"reply {windowId: 6}");
+    CHECK([view() dataStore] == [gEngine storeOf:@"persist:a"]);
+
+    // A download that its page begins goes on in the same session, which needs its cookies
+    StandInDownload *download = [[[StandInDownload alloc] initWithURL:@"http://unit.invalid/file" calls:gCalls] autorelease];
+    [download setResumeData:[NSData data]];
+    [gApp engine:gEngine startedDownload:download inView:view()];
+    [gApp download:download didReceiveResponse:[[[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"http://unit.invalid/file"]
+        statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{@"Accept-Ranges": @"bytes", @"ETag": @"x"}] autorelease]];
+    command(@"download.pause", @{@"downloadId": @1});
+    [gCalls removeAllObjects];
+    command(@"download.resume", @{@"downloadId": @1});
+    CHECK(named(@"store persist:a resumeDownload:path:") && !named(@"store resume"), @"%@", gCalls);
+    [gCalls removeAllObjects];
+}
+
+// spec: EHEngine.h dataStoreForPartition: -- "nil if it can't be kept apart, and then the window must be refused"
+static void session_that_cannot_be_kept_apart(void) {
+    [gEngine setKeepsApart:YES];
+    [gEngine setRefused:@"persist:no"];
+    StandInView *before = view();
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"partition": @"persist:no"});
+    CHECK([[gCalls lastObject] hasPrefix:@"reply {refused: "] && [[gCalls lastObject] rangeOfString:@"persist:no"].length, @"%@", gCalls);
+    CHECK(view() == before && ![gApp windowWithId:6]);
+    for (NSString *method in @[@"cookies.get", @"cookies.set", @"session.clearCache", @"protocol.register", @"download.start"]) {
+        [gCalls removeAllObjects];
+        command(method, @{@"url": @"http://unit.invalid/", @"partition": @"persist:no"});
+        turn();
+        CHECK([[gCalls lastObject] hasPrefix:@"reply null error "] && [[gCalls lastObject] rangeOfString:@"persist:no"].length
+              && !named(@"store "), @"%@: %@", method, gCalls);
+    }
+    [gCalls removeAllObjects];
+}
+
+static void tellOfChange(StandInStore *store, NSDictionary *change) {
+    CHECK([store observer]);
+    if ([store observer]) [store observer](change);
+}
+// Each session hears of its own cookies. An engine with one store tells every session that listens, as it always has.
+static void cookie_changes(void) {
+    NSDictionary *change = @{@"cause": @"explicit"};
+    for (int apart = 1; apart >= 0; apart--) {
+        [gEngine setKeepsApart:apart];
+        NSString *partition = apart ? @"persist:a" : @"persist:b";
+        if (apart) [gApp performSelector:@selector(startCookieMonitor)];
+        command(@"cookies.observe", @{@"partition": partition});
+        command(@"cookies.observe", @{@"partition": partition});
+        [gCalls removeAllObjects];
+        tellOfChange([gEngine store], change);
+        NSString *plain = @"app told cookies.changed {cause: \"explicit\"}";
+        NSString *with = [NSString stringWithFormat:@"app told cookies.changed {cause: \"explicit\", partition: \"%@\"}", partition];
+        if (!apart) { EXPECT(plain, with); continue; }
+        EXPECT(plain);
+        tellOfChange([gEngine storeOf:partition], change);
+        EXPECT(with);
+    }
+    [gEngine setRefused:@"persist:no"];
+    command(@"cookies.observe", @{@"partition": @"persist:no"});
+    CHECK([[gCalls lastObject] hasPrefix:@"reply null error "], @"%@", gCalls);
+    // Gone, the app is no longer told by any store
+    StandInStore *a = nil, *one = [gEngine store];
+    [gEngine setKeepsApart:YES];
+    a = [gEngine storeOf:@"persist:a"];
+    [gEngine setKeepsApart:NO];
+    [gApp performSelector:@selector(stopCookieMonitor)];
+    CHECK(![a observer] && ![one observer]);
+    [gCalls removeAllObjects];
+}
+
 #pragma mark - Events
 
 static void will_redirect(void) {
@@ -472,7 +577,7 @@ static void response_after_destroy(void) {
 //       being freed must not hear of it
 static void released_without_teardown(void) {
     @autoreleasepool {
-        [[[EHWindow alloc] initWithId:8 options:options() mainProcess:gProcess engine:gEngine] release];
+        [[[EHWindow alloc] initWithId:8 options:options() partition:nil mainProcess:gProcess engine:gEngine] release];
     }
     EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 8", @"view 8 close, delegate nil");
 }
@@ -648,6 +753,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
     CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(files_entering),
     CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(paused_in_will_download), CASE(found_in_will_download),
+    CASE(commands_name_a_session), CASE(window_of_a_session), CASE(session_that_cannot_be_kept_apart), CASE(cookie_changes),
 };
 
 static void runCase(void (*run)(void)) {

@@ -1360,7 +1360,7 @@ void pause_answered_late(void) {
 
 @implementation LateEngine
 - (id)createViewWithConfiguration:(EHViewConfiguration *)configuration { return page; }
-- (id)dataStoreForPartition:(NSString *)partition { return nil; }
+- (id)dataStoreForPartition:(NSString *)partition { return @"a store"; }
 @end
 
 // spec: EHWindow.m chooseFiles: -- the page's change event may run as soon as the panel is answered, and asks for the
@@ -1368,7 +1368,7 @@ void pause_answered_late(void) {
 void files_are_noted_before_the_answer(void) {
     LateEngine *engine = [[LateEngine new] autorelease];
     engine->page = [[LateView new] autorelease];
-    EHWindow *window = [[[EHWindow alloc] initWithId:1 options:@{@"hostedInWindowId": @99} mainProcess:nil
+    EHWindow *window = [[[EHWindow alloc] initWithId:1 options:@{@"hostedInWindowId": @99} partition:nil mainProcess:nil
                                               engine:(id<EHEngine>)engine] autorelease];
     __block int times = 0;
     __block NSArray *answer = nil, *known = nil;
