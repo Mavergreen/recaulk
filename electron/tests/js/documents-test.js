@@ -459,6 +459,37 @@ const cases = {
     }
   },
 
+  // spec: electron/runtime/host/EHAcceptor.h acceptSessionPreload: -- each before any of a call is kept
+  async 'a session keeps the preload scripts that are accepted'() {
+    const host = start();
+    const { session } = host.electron;
+    const one = session.fromPartition('x'), other = session.defaultSession;
+    const kept = () => host.take('session.setPreloads').map((frame) => frame.p);
+    const asked = () => host.asked.splice(0).filter(([, { what }]) => what === 'sessionPreload').map(([, { path, type }]) => [path, type]);
+    one.setPreloads(['/a.js', '/b.js']);
+    assert.deepStrictEqual([asked(), kept(), one.getPreloads(), other.getPreloads()],
+      [[['/a.js', undefined], ['/b.js', undefined]], [{ partition: 'x', paths: ['/a.js', '/b.js'] }], ['/a.js', '/b.js'], []]);
+    const id = one.registerPreloadScript({ type: 'frame', filePath: '/c.js' });
+    assert.strictEqual(one.registerPreloadScript({ type: 'frame', filePath: '/d.js', id: 'mine' }), 'mine');
+    assert.deepStrictEqual([asked(), kept().pop().paths], [[['/c.js', 'frame'], ['/d.js', 'frame']], ['/a.js', '/b.js', '/c.js', '/d.js']]);
+    assert.deepStrictEqual(one.getPreloadScripts(), [{ id, type: 'frame', filePath: '/c.js' }, { id: 'mine', type: 'frame', filePath: '/d.js' }]);
+    one.unregisterPreloadScript(id);
+    one.setPreloads([]);
+    assert.deepStrictEqual(kept().pop(), { partition: 'x', paths: ['/d.js'] });
+    asked();
+    assert.throws(() => one.registerPreloadScript({ type: 'frame', filePath: '/e.js', id: 'mine' }), /'mine'/);
+    assert.throws(() => one.unregisterPreloadScript(id));
+    assert.throws(() => one.registerPreloadScript({ type: 'service-worker', filePath: '/e.js' }), /service-worker/);
+    assert.deepStrictEqual(asked(), [['/e.js', 'service-worker']]);
+    host.answers['app.accept'] = ({ path }) => (path === '/ok.js' ? {} : { refused: 'not in this app' });
+    assert.throws(() => one.setPreloads(['/ok.js', '/bad.js']), { message: 'not in this app' });
+    assert.throws(() => one.registerPreloadScript({ type: 'frame', filePath: '/bad.js' }), { message: 'not in this app' });
+    assert.deepStrictEqual([kept(), one.getPreloads()], [[], ['/d.js']]);
+    host.answers['app.accept'] = accepts['app.accept'];
+    other.setPreloads(['/z.js']);
+    assert.deepStrictEqual([kept(), one.getPreloads()], [[{ paths: ['/z.js'] }], ['/d.js']]);
+  },
+
   // spec: electron/content/grammar.md "Switches whose names cannot be read" -- the app terminates at the call
   async 'a switch or argument that is refused ends the app at the call'() {
     const host = start();

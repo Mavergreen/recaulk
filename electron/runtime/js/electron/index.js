@@ -1,6 +1,7 @@
 'use strict';
 // Assembles the object returned by require('electron') in the main process.
 const { EventEmitter } = require('events');
+const { randomUUID } = require('crypto');
 const path = require('path');
 const os = require('os');
 const codec = require('../codec');
@@ -63,7 +64,34 @@ function build(channel, env) {
       cookies.once('newListener', () => channel.post('cookies.observe', own()));
     }
     const clear = (options) => channel.call('session.clearStorageData', own(options)).then(() => {});
+    // The scripts that every page of the session runs before its own window's, from its next document on
+    let preloads = [];
+    const keepPreloads = (all) => {
+      preloads = all;
+      channel.post('session.setPreloads', own({ paths: all.map(({ filePath }) => filePath) }));
+    };
+    const acceptPreload = (path, type) => {
+      askUse(channel, 'sessionPreload', { path, type });
+      if (type === 'service-worker') throw new Error("A session's preload script of type service-worker isn't available here");
+    };
     return {
+      getPreloads: () => preloads.map(({ filePath }) => filePath),
+      setPreloads(paths) {
+        const all = [...paths];
+        for (const path of all) acceptPreload(path);
+        keepPreloads([...preloads.filter(({ id }) => id !== undefined), ...all.map((filePath) => ({ filePath }))]);
+      },
+      getPreloadScripts: () => preloads.filter(({ id }) => id !== undefined).map((script) => ({ ...script })),
+      registerPreloadScript({ id = randomUUID(), type, filePath }) {
+        if (preloads.some((script) => script.id === id)) throw new Error(`Cannot register preload script with existing ID '${id}'`);
+        acceptPreload(filePath, type);
+        keepPreloads([...preloads, { id, type, filePath }]);
+        return id;
+      },
+      unregisterPreloadScript(id) {
+        if (id === undefined || !preloads.some((script) => script.id === id)) throw new Error(`Cannot unregister preload script with non-existing ID '${id}'`);
+        keepPreloads(preloads.filter((script) => script.id !== id));
+      },
       cookies,
       clearCache: () => channel.call('session.clearCache', own()).then(() => {}),
       getCacheSize: () => channel.call('session.getCacheSize', own()).then((size) => size || 0),
@@ -139,8 +167,6 @@ function build(channel, env) {
     allowNTLMCredentialsForDomains: () => {},
     setSSLConfig: () => {},
     isPersistent: () => true,
-    getPreloads: () => [],
-    setPreloads: () => {},
     getSpellCheckerLanguages: () => ['en-US'],
     setSpellCheckerLanguages: () => {},
     getSpellCheckerDictionaryDownloadURL: () => '',

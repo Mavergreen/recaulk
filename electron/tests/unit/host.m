@@ -581,6 +581,7 @@ static void uses(void) {
     NSArray *each = @[@[@{@"what": @"partition", @"name": @"persist:a"}, @"partition persist:a"], @[@{@"what": @"path"}, @"path"],
         @[@{@"what": @"use", @"name": @"scheme_privileges", @"item": @"none"}, @"use scheme_privileges none"],
         @[@{@"what": @"use", @"name": @"enable_sandbox"}, @"use enable_sandbox (null)"],
+        @[@{@"what": @"sessionPreload", @"path": @"/p.js", @"type": @"frame"}, @"session preload /p.js frame"],
         @[@{@"what": @"switch", @"name": @"a", @"value": @""}, @"switch a "], @[@{@"what": @"switch", @"name": @"a"}, @"switch a (null)"],
         @[@{@"what": @"argument", @"value": @"--b"}, @"argument --b"]];
     for (int accepts = 1; accepts >= 0; accepts--) {
@@ -609,6 +610,38 @@ static void uses(void) {
     [gApp setAcceptor:nil];
     command(@"app.accept", @{@"what": @"partition", @"name": @"a"});
     EXPECT(@"reply {refused: \"Nothing can be used now\"}");
+}
+
+// spec: Electron's session.setPreloads -- the scripts of a session run in each page of it, before the window's own
+static void session_preloads(void) {
+    [gEngine setKeepsApart:YES];
+    [gApp setResourcePath:gHome];
+    [gApp setRendererRuntimeSource:@"/*0*/"];
+    NSArray *paths = @[payloadFile(@"s1.js", @"/*1*/"), payloadFile(@"s2.js", @"/*2*/")];
+    NSDictionary *with = creation(@{@"store": @"persist:a", @"preload": payloadFile(@"own.js", @"/*3*/")});
+    NSString *(^order)(NSInteger) = ^(NSInteger windowId) {
+        NSString *source = preloadOf((StandInView *)[[gApp windowWithId:windowId] page]);
+        NSMutableString *found = [NSMutableString string];
+        [[NSRegularExpression regularExpressionWithPattern:@"/\\*([0-9])\\*/" options:0 error:NULL] enumerateMatchesInString:source ?: @"" options:0
+            range:NSMakeRange(0, [source length]) usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags flags, BOOL *stop) {
+                [found appendString:[source substringWithRange:[match rangeAtIndex:1]]];
+            }];
+        return (NSString *)found;
+    };
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": with});
+    CHECK([order(6) isEqual:@"03"], @"%@", order(6));
+    command(@"session.setPreloads", @{@"partition": @"persist:a", @"paths": paths});
+    CHECK([order(6) isEqual:@"0123"], @"%@", order(6));
+    command(@"window.create", @{@"windowId": @8, @"options": options(), @"creation": with});
+    CHECK([order(8) isEqual:@"0123"], @"%@", order(8));
+    command(@"window.create", @{@"windowId": @9, @"options": options(), @"creation": creation(@{})});
+    CHECK([order(9) isEqual:@"0"], @"%@", order(9));      // of another session
+    command(@"session.setPreloads", @{@"partition": @"persist:a", @"paths": @[paths[1]]});
+    CHECK([order(8) isEqual:@"023"], @"%@", order(8));
+    [gCalls removeAllObjects];
+    command(@"session.setPreloads", @{@"paths": @[@"/nonexistent/s.js"]});
+    CHECK(named(@"app told window.preloadError") && [order(9) isEqual:@"0"], @"%@", gCalls);
+    [gCalls removeAllObjects];
 }
 
 // spec: electron/content/grammar.md, the kinds of creation -- the app starts it itself, once it may
@@ -1085,7 +1118,7 @@ static void ground_beside_a_held_page(void) {
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
-    CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
+    CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_as_accepted), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),

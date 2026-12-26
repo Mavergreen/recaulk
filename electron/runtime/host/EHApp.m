@@ -56,6 +56,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     NSInteger _nextDownloadId;
     NSMutableDictionary *_processes;         // number -> id<EHAccepted>, until the app has started that process
     NSInteger _lastProcess;
+    NSMutableDictionary *_sessionPreloads;   // partition -> the paths of its preload scripts, in order
     BOOL _quitting;
     BOOL _nodeReady;
 }
@@ -84,7 +85,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [_powerBlockers release];
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release]; [_pausing release]; [_downloadPartitions release];
-    [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release]; [_acceptor release]; [_processes release];
+    [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release]; [_acceptor release]; [_processes release]; [_sessionPreloads release];
     [_rendererRuntimeSource release];
     [super dealloc];
 }
@@ -373,10 +374,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
                                          mainProcess:_mainProcess engine:_engine] autorelease];
     if (!window) return refusedBecause([self storeOf:partition] ? [NSString stringWithFormat:@"This %@ can't be made", kind] : refusal(partition));
     [window setAccepted:accepted];
-    EHPreloadScript *preload = [[[EHPreloadScript alloc] init] autorelease];
-    [preload setSource:[self preloadSourceAt:preferences[@"preload"]]];
-    [preload setWorld:EHWorldPreload];
-    [[window page] setPreloadScripts:@[preload]];
+    [self givePreloadsTo:window];
     _windows[windowId] = window;
     [_acceptor creationWasMade:accepted];
     return @{@"windowId": windowId, @"partition": partition};
@@ -403,6 +401,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     else if ([what isEqual:@"partition"]) accepted = [_acceptor acceptPartition:payload[@"name"] error:&error];
     else if ([what isEqual:@"path"]) accepted = [_acceptor acceptSessionPathWithError:&error];
     else if ([what isEqual:@"use"]) accepted = [_acceptor acceptUse:payload[@"name"] item:payload[@"item"] error:&error];
+    else if ([what isEqual:@"sessionPreload"]) accepted = [_acceptor acceptSessionPreload:payload[@"path"] type:payload[@"type"] error:&error];
     else if ([what isEqual:@"switch"]) accepted = [_acceptor acceptSwitch:payload[@"name"] value:payload[@"value"] error:&error];
     else if ([what isEqual:@"argument"]) accepted = [_acceptor acceptArgument:payload[@"value"] error:&error];
     if (accepted) return @{};
@@ -448,6 +447,13 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
         return [NSNull null];
     }
     if ([method isEqualToString:@"app.accept"]) return [self answerToUse:payload];
+    if ([method isEqualToString:@"session.setPreloads"]) {
+        if (!_sessionPreloads) _sessionPreloads = [[NSMutableDictionary alloc] init];
+        _sessionPreloads[partitionOf(payload)] = payload[@"paths"] ?: @[];
+        for (EHWindow *window in [_windows allValues])
+            if ([[window partition] isEqual:partitionOf(payload)]) [self givePreloadsTo:window];
+        return [NSNull null];
+    }
     if ([method isEqualToString:@"process.accept"]) return [self acceptProcess:payload];
     if ([method isEqualToString:@"process.made"]) {
         NSNumber *number = @([payload[@"accepted"] integerValue]);
@@ -2520,12 +2526,24 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     return [home stringByAppendingPathComponent:@"Library/Application Support"];
 }
 
-// PATH is as EHAccepted's preferences have it; an absolute one is only EHTestAcceptor's.
-- (NSString *)preloadSourceAt:(id)path {
+// Our own script, its session's preloads, and the one that it was accepted with. As that has it, the path is relative; an absolute
+// one is only EHTestAcceptor's.
+- (void)givePreloadsTo:(EHWindow *)window {
+    NSMutableString *source = [NSMutableString stringWithString:_rendererRuntimeSource ?: @""];
+    for (NSString *path in _sessionPreloads[[window partition]]) [source appendString:[self preloadSourceAt:path]];
+    NSString *own = [[window accepted] preferences][@"preload"];
+    if ([own isKindOfClass:[NSString class]] && [own length])
+        [source appendString:[self preloadSourceAt:[own hasPrefix:@"/"] ? own : [_resourcePath stringByAppendingPathComponent:own]]];
+    EHPreloadScript *preload = [[[EHPreloadScript alloc] init] autorelease];
+    [preload setSource:source];
+    [preload setWorld:EHWorldPreload];
+    [[window page] setPreloadScripts:@[preload]];
+}
+
+// The script at a path of the disk's as a page runs it; "" if it can't be read, which the app is told.
+- (NSString *)preloadSourceAt:(NSString *)preloadPath {
     NSMutableString *source = [NSMutableString string];
-    if ([_rendererRuntimeSource length]) [source appendString:_rendererRuntimeSource];
-    if ([path isKindOfClass:[NSString class]] && [path length]) {
-        NSString *preloadPath = [path hasPrefix:@"/"] ? path : [_resourcePath stringByAppendingPathComponent:path];
+    if ([preloadPath hasPrefix:@"/"]) {
         NSString *preload = [NSString stringWithContentsOfFile:preloadPath
                                                       encoding:NSUTF8StringEncoding error:NULL];
         if (preload) {

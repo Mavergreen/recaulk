@@ -48,7 +48,8 @@ static void take(NSDictionary *given, NSMutableDictionary *preferences) {
 
 - (BOOL)goesOnWithout:(NSDictionary *)uncarried {
     NSLog(@"[host] left out: %@", uncarried);
-    return !uncarried[@"partition"] && !uncarried[@"name"];       // without it, it would be another session, or another switch
+    // Without one of these it would be another session, switch or script
+    return !uncarried[@"partition"] && !uncarried[@"name"] && !uncarried[@"path"];
 }
 - (id)preloadOutsidePayload:(NSString *)path { return path; }
 
