@@ -31,12 +31,12 @@ loads="$(awk '$1 == "cmd" { dylib = ($2 ~ /_DYLIB$/) } dylib && $1 == "name" { p
 
 if [ "$(uname -s)" = Darwin ] && [ "$(uname -r | cut -d. -f1)" = 13 ]; then
   # platform: clang22 22.1.8 has no AddressSanitizer runtime for 10.9, and Apple's clang 6.0 has no -fsanitize=address:
-  #           there undefined behaviour traps, and Guard Malloc puts each block of the receipt's tests at the end of a page
+  #           there undefined behaviour traps, and Guard Malloc puts each block of the readers' tests at the end of a page
   echo "accept-c: no AddressSanitizer on 10.9; Guard Malloc and UndefinedBehaviorSanitizer's traps instead"
   "$CL/bin/clang" -isysroot "$SDK" -fsanitize=undefined -fsanitize-trap=undefined "$@" -o "$D/accept_cli"
   [ -f /usr/lib/libgmalloc.dylib ] || bad "no /usr/lib/libgmalloc.dylib"
   # platform: Guard Malloc greets on standard error
-  printf '#!/bin/sh\nMALLOC_STRICT_SIZE=1 DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib exec "%s" 2>/dev/null\n' "$D/accept_cli" > "$D/guarded"
+  printf '#!/bin/sh\nMALLOC_STRICT_SIZE=1 DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib exec "%s" "$@" 2>/dev/null\n' "$D/accept_cli" > "$D/guarded"
   chmod +x "$D/guarded"
   guarded="$D/guarded"
 else
@@ -45,13 +45,13 @@ else
 fi
 
 # spec: electron/runtime/content/EHJSON.h -- what watches the readers must see a read one byte past a block
-printf '#include <stdlib.h>\nint main(int n, char **v) { (void)v; volatile char *p = malloc(31); p[0] = 1; return p[30 + n] & 0; }\n' > "$D/past.c"
+status=0
+"$guarded" --read-past < /dev/null > "$D/past" 2>&1 || status=$?
 if [ "$guarded" = "$D/guarded" ]; then
-  "$CL/bin/clang" -isysroot "$SDK" "$D/past.c" -o "$D/past"
-  ! (MALLOC_STRICT_SIZE=1 DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib "$D/past") >/dev/null 2>&1 || bad "Guard Malloc sees no read past a block"
+  # spec: electron/tests/content/accept_cli.c -- it catches the fault, says so and exits with 70, so nothing crashes here
+  [ "$status" = 70 ] || bad "Guard Malloc let a read past a block through: status $status"
 else
-  cc -fsanitize=address "$D/past.c" -o "$D/past"
-  ! "$D/past" >/dev/null 2>&1 || bad "AddressSanitizer sees no read past a block"
+  grep -q heap-buffer-overflow "$D/past" || { bad "AddressSanitizer let a read past a block through: status $status"; cat "$D/past"; }
 fi
 
 pids=
@@ -60,8 +60,8 @@ run() { # NAME PROGRAM SHARD TestCase...
   ACCEPT_CLI="$program" SHARD="$shard" python3 -B "$T/test_accept_c.py" "$@" > "$D/$name.log" 2>&1 &
   pids="$pids $name:$!"
 }
-run readers "$guarded" 1/1 Receipt
-run content "$D/accept_cli" 1/1 JSON Content State
+run readers "$guarded" 1/1 Receipt JSON State
+run content "$D/accept_cli" 1/1 Content
 run reference "$D/accept_cli" 1/1 Reference
 for n in 1 2 3 4; do run "random-$n" "$D/accept_cli" "$n/4" Random; done
 for p in $pids; do
