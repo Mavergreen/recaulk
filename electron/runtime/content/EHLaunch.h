@@ -58,6 +58,7 @@ int EHLaunchChosen(const EHContent *content, const EHReceipt *receipt, const EHI
 int EHLaunchInstalled(const EHContent *content, const EHInstalled *node, char *why, size_t size);
 
 typedef struct { const char *node, *osRelease, *systemVersion; } EHMeasured;
+// The observation requirement-refused says `environment` for whatever this refuses.
 int EHLaunchPresented(const EHContent *content, const EHReceipt *receipt, const EHMeasured *real, char *why, size_t size);
 // NODE is the version of the Node that was chosen, as "24.24.0", without a "v": node_version in its embedding.json, which is
 // process.versions.node once it runs. Whether it has another major than the original's, or than the one that the app was
@@ -65,8 +66,11 @@ int EHLaunchPresented(const EHContent *content, const EHReceipt *receipt, const 
 // read refuses an app in either mode, and then DIFFERS is 0.
 int EHLaunchNode(const EHReceipt *receipt, const char *node, int *differs, char *why, size_t size);
 // PRODUCT is "system", or a Mavergreen product with its VERSION. NAPI and MODULES are the chosen Node's,
-// and 0 for one that couldn't be read.
-int EHLaunchAddons(const EHReceipt *receipt, int64_t napi, int64_t modules, const char *product, const char *version, char *why, size_t size);
+// and 0 for one that couldn't be read. REQUIREMENT gets the word for the observation requirement-refused, of which there is one
+// however many addons lack something: `addon` if NAPI or MODULES won't do for any of them, and `cxx-runtime` if only the C++
+// library won't. It isn't to free, and it is NULL if this returns 1. WHY names the first addon that the word is for.
+int EHLaunchAddons(const EHReceipt *receipt, int64_t napi, int64_t modules, const char *product, const char *version, const char **requirement,
+                   char *why, size_t size);
 // NAMES gets a list of the entries of the vocabulary that the app calls and the content has withdrawn, sorted, each for an
 // observation. An empty list means none. It is set also where this refuses, and is the caller's, for EHJSONFree. It is NULL
 // without memory, which refuses either mode; an entry that is withdrawn, a strict app only.

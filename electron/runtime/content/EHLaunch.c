@@ -52,14 +52,20 @@ static int isRelease(const char *version) {
     return dash && EHIsVersion(version) && !strncmp(dash, "-mavericks.", 11) && strspn(dash + 11, "0123456789") == strlen(dash + 11);
 }
 
-// What ADDON needs that a Node with these numbers, on PRODUCT, doesn't have. PRODUCT's version is not looked at
-static int isMet(const EHJSON *addon, int64_t napi, int64_t modules, const char *product, char *why, size_t size) {
-    const char *path = EHTextAt(addon, F(napi-addon, "path")), *its = EHTextAt(EHAt(addon, F(napi-addon, "cxx_runtime")), F(cxx-product, "product"));
+// What ADDON needs that a Node with these numbers doesn't have
+static int areItsNumbersMet(const EHJSON *addon, int64_t napi, int64_t modules, char *why, size_t size) {
+    const char *path = EHTextAt(addon, F(napi-addon, "path"));
     const EHJSON *needsNapi = EHAt(addon, F(napi-addon, "napi")), *needs = EHAt(addon, F(node-addon, "modules"));
     if (needsNapi && napi < EHJSONInteger(needsNapi))
         return EHRefused(why, size, "%.300s needs N-API %lld, and this Node has %lld", path, (long long)EHJSONInteger(needsNapi), (long long)napi);
     if (!needsNapi && modules != EHJSONInteger(needs))
         return EHRefused(why, size, "%.300s needs a Node of module version %lld, and this one's is %lld", path, (long long)EHJSONInteger(needs), (long long)modules);
+    return 1;
+}
+
+// What ADDON needs that PRODUCT isn't. Its version is not looked at
+static int isItsProductMet(const EHJSON *addon, const char *product, char *why, size_t size) {
+    const char *path = EHTextAt(addon, F(napi-addon, "path")), *its = EHTextAt(EHAt(addon, F(napi-addon, "cxx_runtime")), F(cxx-product, "product"));
     return !its || (product && !strcmp(its, product)) ||
            EHRefused(why, size, "%.300s needs the C++ runtime %s, and this Node is on %.64s", path, its, product ? product : "none that can be read");
 }
@@ -68,16 +74,23 @@ static const EHJSON *addonsOf(const EHReceipt *receipt) {
     return EHAt(EHAt(EHReceiptRoot(receipt), F(receipt, "requirements")), F(requirements, "node"));
 }
 
-int EHLaunchAddons(const EHReceipt *receipt, int64_t napi, int64_t modules, const char *product, const char *version, char *why, size_t size) {
+int EHLaunchAddons(const EHReceipt *receipt, int64_t napi, int64_t modules, const char *product, const char *version, const char **requirement,
+                   char *why, size_t size) {
     char what[600];
     if (why && size) why[0] = 0;
+    // of every addon first, because the word is of all of them
+    *requirement = "addon";
+    for (const EHJSON *a = EHJSONFirst(addonsOf(receipt)); a; a = EHJSONNext(a))
+        if (!areItsNumbersMet(a, napi, modules, what, sizeof what)) return EHRefused(why, size, "addons: %s", what);
+    *requirement = "cxx-runtime";
     for (const EHJSON *a = EHJSONFirst(addonsOf(receipt)); a; a = EHJSONNext(a)) {
-        if (!isMet(a, napi, modules, product, what, sizeof what)) return EHRefused(why, size, "addons: %s", what);
+        if (!isItsProductMet(a, product, what, sizeof what)) return EHRefused(why, size, "addons: %s", what);
         const char *least = EHTextAt(EHAt(a, F(napi-addon, "cxx_runtime")), F(cxx-product, "min_version"));
         if (least && (!isRelease(version) || EHVersionOrder(version, least) < 0))
             return EHRefused(why, size, "addons: %.300s needs the C++ runtime %s %s, and this runtime has %.64s", EHTextAt(a, F(napi-addon, "path")), product, least,
                              version ? version : "none that it can read");
     }
+    *requirement = NULL;
     return 1;
 }
 
@@ -179,8 +192,9 @@ int EHLaunchChosen(const EHContent *content, const EHReceipt *receipt, const EHI
         int isOwn = EHSameMajor(recorded, floor), ok = takes(i, node, &embedding, what, sizeof what), forAddon = 0;
         listed |= isOwn;
         for (const EHJSON *a = EHJSONFirst(addonsOf(receipt)); ok && a; a = EHJSONNext(a)) {
-            ok = isMet(a, EHJSONInteger(EHJSONMember(embedding, "napi_version")), EHJSONInteger(EHJSONMember(embedding, "module_version")),
-                       fact(EHJSONMember(embedding, "cxx_runtime"), "product"), what, sizeof what);
+            ok = areItsNumbersMet(a, EHJSONInteger(EHJSONMember(embedding, "napi_version")), EHJSONInteger(EHJSONMember(embedding, "module_version")),
+                                  what, sizeof what) &&
+                 isItsProductMet(a, fact(EHJSONMember(embedding, "cxx_runtime"), "product"), what, sizeof what);
             // a strict app runs on its own major alone, so no other one's lack of an addon's needs is why it can't
             *addon |= !ok && (isOwn || !EHReceiptIsStrict(receipt));
             forAddon = !ok;

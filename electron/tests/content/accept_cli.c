@@ -204,6 +204,19 @@ static void node(const EHJSON *request) {
     printf("}\n");
 }
 
+static void addons(const EHJSON *request) {
+    char why[1000] = "";
+    const char *requirement = "unset";
+    int ok = EHLaunchAddons(receipt, EHJSONInteger(of(request, "napi")), EHJSONInteger(of(request, "modules")), text(request, "product"),
+                            text(request, "version"), &requirement, why, sizeof why);
+    printf("{\"ok\":%s,", ok ? "true" : "false");
+    if (requirement) say("requirement", requirement);
+    else printf("\"requirement\":null");
+    printf(",");
+    say("why", why);
+    printf("}\n");
+}
+
 static void fold(const char *name, size_t length) {
     uint16_t *units = malloc((3 * length + 1) * sizeof *units);
     if (!units) exit(3);
@@ -349,10 +362,10 @@ static void one(const char *op, const EHJSON *request) {
         else if (!strcmp(op, "presented")) {
             EHMeasured real = {text(request, "node"), text(request, "osRelease"), text(request, "systemVersion")};
             ok = EHLaunchPresented(content, receipt, &real, why, sizeof why);
-        } else if (!strcmp(op, "addons"))
-            ok = EHLaunchAddons(receipt, EHJSONInteger(of(request, "napi")), EHJSONInteger(of(request, "modules")), text(request, "product"),
-                                text(request, "version"), why, sizeof why);
-        else if (!strcmp(op, "matches")) ok = EHShapeMatches(text(request, "pattern"), text(request, "text"));
+        } else if (!strcmp(op, "addons")) {
+            addons(request);
+            return;
+        } else if (!strcmp(op, "matches")) ok = EHShapeMatches(text(request, "pattern"), text(request, "text"));
         else if (!strcmp(op, "floors")) {
             snprintf(why, sizeof why, "%s %s", EHReceiptWebKit(receipt), EHJSONString(of(of(EHContentRequirements(content), "webkit"), "floor")));
             ok = 1;

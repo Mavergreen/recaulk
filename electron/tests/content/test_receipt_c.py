@@ -1422,6 +1422,36 @@ class Launch(unittest.TestCase):
         self.assertGreater(refused, 10)
         self.assertRegex(self.addon(product=None, version=None)["why"], "^addons: ")
 
+    def test_what_the_addons_lack(self):
+        """spec: observation-schema.json, requirement-refused -- one word for all of them: `addon` if a Node of other numbers is
+        needed for any, wherever it is in the list, and `cxx-runtime` if another C++ library is all that is"""
+        def on(product, *least):
+            return {"napi": 1, "cxx_runtime": dict({"product": product}, **{"min_version": v for v in least})}
+        paths = [x["path"] for x in self.r["requirements"]["node"]]
+        self.assertEqual(len(paths), 3)
+
+        def put(needs):
+            """NEEDS, in the receipt's order, and then addons that every Node will do for"""
+            self.r["requirements"]["node"] = [dict(n, path=x) for n, x in zip(needs + [{"napi": 1}] * 3, paths)]
+            self.put()
+        fine, newer, other = on("libcxx22", "22.1.8-mavericks.2"), on("libcxx22", "22.1.8-mavericks.60"), on("system")
+        numbers, module, both = {"napi": 11}, {"modules": 136}, dict(on("system"), napi=11)
+        words = collections.Counter()
+        for needs, want, at in (([], None, None), ([fine], None, None), ([newer], "cxx-runtime", 0), ([fine, other], "cxx-runtime", 1),
+                                ([numbers], "addon", 0), ([module], "addon", 0), ([both], "addon", 0),
+                                ([newer, numbers], "addon", 1), ([other, fine, module], "addon", 2), ([numbers, newer], "addon", 0)):
+            with self.subTest(needs):
+                put(needs)
+                got = self.addon()
+                self.assertEqual((got["ok"], got["requirement"]), (want is None, want), got)
+                self.assertEqual([i for i, x in enumerate(paths) if x in got["why"]], [] if at is None else [at], got)
+                words[want] += 1
+        self.assertEqual(words, {None: 2, "cxx-runtime": 2, "addon": 6})
+        # the files' library would do, and the one that dyld took is older
+        put([newer])
+        self.assertEqual(self.addon(version="22.1.8-mavericks.60")["requirement"], None)
+        self.assertEqual(self.addon(version="22.1.8-mavericks.55")["requirement"], "cxx-runtime")
+
 
 class Limits(unittest.TestCase):
     """spec: receipt-schema.json, limits -- what is over one is refused. The product's own would need 400 MB, so this is a
