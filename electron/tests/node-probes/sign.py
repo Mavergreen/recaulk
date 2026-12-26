@@ -5,12 +5,38 @@
 #       Command Line Tools, tests/electron/node-probes-build.sh holds the result beside codesign's own
 """usage: sign.py [--named] IDENTIFIER MACHO [INFO.PLIST]    signs MACHO, a thin x86_64 executable without a signature, in place
 
-INFO.PLIST, the bundle's, is bound by the signature when it is given. Measured on 10.9.5, 2026-12-25: `codesign -v` refuses the
-program in its bundle either way (without: "invalid Info.plist"; with: "code has no resources but signature indicates they must be
-present"), and `codesign -v PID` accepts the running process either way.
+INFO.PLIST, the bundle's, is bound by the signature when it is given. --named adds an explicit designated requirement: `identifier
+"IDENTIFIER"`, and nothing else. Without one, an ad hoc signature's is its own cdhash.
 
---named adds an explicit designated requirement: `identifier "IDENTIFIER"`, and nothing else. Without one, an ad hoc signature's is
-its own cdhash. The requirement's bytes are laid out as those in 10.9.5's own /bin/ls, read 2026-12-26."""
+What 10.9.5 made of these signatures. "Here" is a Mac with 10.9.5, 2026-12-25 and 26; "guest" is run 51919168244, 2026-12-26, a stock
+10.9.5 whose log has codesign's description of each app; the names are those of the Node Keys apps in it.
+
+codesign
+- It reads every one: `Signature=adhoc`, flags=0x2, the identifier, and `Sealed Resources=none` (guest).
+- A program in a bundle whose Info.plist it doesn't bind, or binds another's: `Info.plist=not bound`, and `codesign -v` refuses the
+  file, "invalid Info.plist (plist or signature have been modified)" (E, C; guest).
+- One that binds it: `Info.plist entries=8`, and `codesign -v` still refuses the file, "code has no resources but signature indicates
+  they must be present" (all the others; guest). Only a sealed bundle could satisfy it, and this makes none.
+- `codesign -v PID` accepts the running process either way (here).
+- The requirement of --named reads back as `designated => identifier "IDENTIFIER"`, and without it as `cdhash H"..."` (guest). Its
+  bytes are what 10.9.5's csreq compiles from `identifier "..."`, for identifiers of each length modulo 4 (here). They are laid out
+  as in 10.9.5's own /bin/ls.
+
+The kernel ran every one but H, started by exec from a parent (guest), and by `open` one that binds no Info.plist.
+
+The Keychain, an item of securityd's default access, with interaction off (guest)
+- A program that doesn't bind its Info.plist can't read its own item: -25293, errSecAuthFailed (E). So bind it.
+- One that does can (A, B), also after a library that it loads has changed; another program can't (B, A's). An exact copy of the whole
+  bundle can (A copied); the same program in a bundle with another Info.plist can't (C).
+- The same program signed anew for an Info.plist with another version can't read the old one's item (F): its cdhash is another.
+- With --named, an update signed the same way can (G updated), and a program that claims neither can't (A). Whether another program
+  that claims the same identifier and requirement can is not measured (H, whose file was not executable): assume that it can.
+
+Not tried: Gatekeeper and quarantine, a sealed bundle, entitlements, any flag but adhoc, a version of the code directory but 0x20100,
+hashes but SHA-1, pages but 4096, a library or a bundle instead of a program, a universal file, a program that is signed already
+(refused here), and any system but 10.9.5.
+
+The file needs 16 free bytes after its load commands, for LC_CODE_SIGNATURE: build-electron-node-probes.sh links with -headerpad."""
 import hashlib
 import struct
 import sys
