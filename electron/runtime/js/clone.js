@@ -28,15 +28,22 @@
 //   ONLY A PAGE'S SIDE MAY USE forRelease. The app's side always uses clone.encode: there it would take Node's own objects,
 //   such as a MessagePort, for a page's, and send them empty.
 //   - What a page's own process holds for it, a DOM node, a Blob, a File or a DOMException, is refused up to Electron 30 and
-//     arrives as an empty object from 31.0.0. Measured at 28.3.3 and 44.12.2; the release is from the source. V8 refuses an
-//     object with internal fields (value-serializer.cc, IsHostObject), and Chromium's 04bd00feaa86, "Use v8::Object::Wrap()/
-//     Unwrap() instead of internal fields for DOM wrappers", first in 126.0.6438.0, took them from its wrappers. Electron
-//     30.5.1 has Chromium 124, and 31.0.0 has 126.0.6478.36.
-//     Not quite empty: properties that a program gave it cross. The items of a list (NodeList, FileList) don't, nor anything
-//     of a Storage or of an HTMLCollection (a form's `elements`, a select's `options`), not even what a program gave it.
-//     What Electron does with those is UNVERIFIED; the items stay behind by V8's source (WriteJSObject). Here a
-//     DOMException also leaves out where WebKit says it was thrown. An element's `dataset` is refused at every release,
-//     since nothing marks it as a page's; Electron from 31 probably sends an empty object (UNVERIFIED).
+//     arrives as an empty object from 31.0.0. Measured at 28.3.3 and 44.12.2 only. That it changed at 31.0.0 is read in the
+//     source, UNVERIFIED in any release between those two. V8 refuses an object with internal fields (value-serializer.cc,
+//     IsHostObject), and Chromium's 04bd00feaa86, "Use v8::Object::Wrap()/Unwrap() instead of internal fields for DOM
+//     wrappers", first in 126.0.6438.0, took them from its wrappers. Electron 30.5.1 has Chromium 124, and 31.0.0 has
+//     126.0.6478.36.
+//     Not quite empty: its own properties cross, such as what a program gave it, or an Event's `isTrusted` as it is. Here
+//     a DOMException leaves out where WebKit says it was thrown.
+//   - One that answers for items or names by itself is refused at every release. V8 gives an object whose template has an
+//     indexed or named handler, or an access check, a type of its own (api-natives.cc, JS_SPECIAL_API_OBJECT_TYPE), and
+//     WriteJSReceiver refuses that type without asking IsHostObject, at 126 as at 152. Chromium makes such a handler for
+//     every interface with an indexed or named getter in its IDL (bind_gen/interface.py).
+//     Measured at 28.3.3 and 44.12.2: NodeList, HTMLCollection, a form's `elements`, `attributes`, FileList, localStorage,
+//     sessionStorage and `dataset`, some of them empty, with a property added, or inside an object.
+//     By the source only, UNVERIFIED in Electron: every other list, CSSStyleDeclaration, DOMTokenList, a window and its
+//     location; also a form, a select, an object and an embed element, though other elements cross.
+//     Refused here though V8 would take it: an object that a program made to inherit from one of those.
 //   - The app's own DOMException arrives as an Error without a message, as at 44.12.2. At 28.3.3 it is an empty object: it
 //     became a real Error with Node's e679e38b252e, in 22.20.0 and 24.3.0. Not followed: the exception is lost either way.
 // A resizable buffer arrives with a fixed length, though every release measured keeps it resizable: clone-test.js says why.
@@ -67,6 +74,7 @@ const clone = (() => {
   const [ArrayBuffer_, BigInt_, Date_, Error_, Map_, Object_, RegExp_, Set_, Uint8Array_] =
     [ArrayBuffer, BigInt, Date, Error, Map, Object, RegExp, Set, Uint8Array];
   const TAG = Symbol.toStringTag;
+  const ITERATOR = Symbol.iterator;
 
   const method = (owner, name) => uncurry(owner[name]);
   const getter = (owner, name) => uncurry(getOwnPropertyDescriptor(owner, name).get);
@@ -180,41 +188,46 @@ const clone = (() => {
     return false;
   }
 
+  // The Web interfaces with a named getter or an access check, and no items. (HTMLCollection and others have both.)
+  const NAMED = table(['Storage', 'DOMStringMap', 'HTMLObjectElement', 'HTMLEmbedElement', 'Window', 'Location'], () => true);
+
+  // Whether a Web interface's objects answer for items or names by themselves. Those with items show it: the standards
+  // give each both a `length` and an iterator. A set has a `size` instead, and a text no iterator.
+  function isExotic(prototype, tag) {
+    return typeof tag === 'string' && NAMED[tag] || hasOwn(prototype, 'length') && hasOwn(prototype, ITERATOR);
+  }
+
   // Promises, iterators, DOM nodes and the like hold what cannot be copied, and would look empty. Each inherits a tag as
   // the standards define theirs, beside a constructor that is not written in JavaScript, or none. All of them are refused,
-  // or with `emptied` all but a page's. True for one of those, which may show it only further up: a span adds nothing.
+  // or with `emptied` all but a page's that is not exotic. True for one of those, which may show it only further up: a span
+  // adds nothing, and nor does a form's `elements` to HTMLCollection.
   function isEmptied(value, emptied) {
     let refuse = false;
+    let page = false;
     for (let p = getPrototypeOf(value); p !== null; p = getPrototypeOf(p)) {
       const tag = getOwnPropertyDescriptor(p, TAG);
       if (!tag || !hasOwn(tag, 'value') || tag.writable || tag.enumerable || !tag.configurable) continue;
       const made = getOwnPropertyDescriptor(p, 'constructor');
       const by = made && hasOwn(made, 'value') ? made.value : undefined;
       if (typeof by !== 'function' || indexOf(sourceOfFunction(by), '[native code]') >= 0) {
-        if (!emptied) cannot();
-        if (isWebInterface(p, tag.value)) return true;
+        if (!emptied || isExotic(p, tag.value)) cannot();
+        if (!page && isWebInterface(p, tag.value)) page = true;
         refuse = true;
       }
     }
-    if (refuse) cannot();
-    return false;
+    if (refuse && !page) cannot();
+    return page;
   }
 
-  // Which properties of a page's object stay behind: the items of a list; all that a Storage holds, so that nothing a page
-  // has stored is sent by accident; all of an HTMLCollection of any kind, which can have its members by name too, as a
-  // form's `elements` does; and what WebKit adds to a DOMException that it throws, since the URL can be a file's.
+  // Which properties of a page's object stay behind: what WebKit adds to a DOMException that it throws, since the URL can
+  // be a file's.
   function staysBehind(value) {
-    let all = false;
     let exception = false;
     for (let p = getPrototypeOf(value); p !== null; p = getPrototypeOf(p)) {
       const tag = getOwnPropertyDescriptor(p, TAG);
-      if (!tag || !hasOwn(tag, 'value')) continue;
-      // Every kind of collection inherits from HTMLCollection but document.all's, which is refused itself, by its type.
-      if (tag.value === 'Storage' || tag.value === 'HTMLCollection' || tag.value === 'HTMLAllCollection') all = true;
-      if (tag.value === 'DOMException') exception = true;
+      if (tag && hasOwn(tag, 'value') && tag.value === 'DOMException') exception = true;
     }
-    return (name) => all || indexOfKey(name) >= 0
-      || exception && (name === 'line' || name === 'column' || name === 'sourceURL');
+    return (name) => exception && (name === 'line' || name === 'column' || name === 'sourceURL');
   }
 
   // The built-in prototypes whose objects are more than their properties, and which isEmptied cannot tell by a tag.
@@ -825,7 +838,7 @@ const clone = (() => {
   // --- the release
 
   const RELEASE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-  // From 31.0.0. Not its own prereleases, some of which are older than the change: refusing says so, and {} doesn't.
+  // From 31.0.0, by the source: see the top. Not its own prereleases, some of which are older than the change: refusing says so, and {} doesn't.
   function emptiesPageObjects(release) {
     const parts = typeof release === 'string' && release.length <= 64 ? match(RELEASE, release) : null;
     if (parts === null) return false;
