@@ -170,6 +170,13 @@ jobs:
         if: needs.version-check.outputs.publish != 'yes' && !inputs.electron_probes
         run: sh build/fetch-electron-probe-inputs.sh --aqua-webkit "$RUNNER_TEMP/aqua-webkit"
 
+      # spec: electron/sdk/webkit-source -- the declarations against WebKit's own files at the recorded commit. A run that
+      #       publishes skips it: GitHub's raw host or WebKit's repository being down must not stop a release, and
+      #       tests/electron-sdk.sh holds the declarations to the committed record on every run
+      - name: The Electron runtime's WebKit declarations are WebKit's
+        if: needs.version-check.outputs.publish != 'yes'
+        run: sh tests/electron/sdk-declarations-source.sh
+
       # spec: electron/tests/probes/guest-run.sh -- the probes the guest runs when a dispatch asks, in an artifact
       #       of their own: recaulk-tests is what every run tests. They are the build probes-build.sh just tested
       - name: The Electron runtime's stage-0 probes, when a dispatch asks

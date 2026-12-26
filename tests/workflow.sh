@@ -326,4 +326,23 @@ for m in no-step no-pr probes-only; do
   ! cmp -s "$w" "$tmp/$m.yml" || { echo "mutant $m changed nothing, so it tests nothing"; exit 1; }
   ! checks_pin "$tmp/$m.yml" || { echo "the Aqua WebKit pin check accepts mutant $m"; exit 1; }
 done
+# spec: tests/electron/sdk-declarations-source.sh -- checks_source FILE: FILE's build job compares the WebKit declarations
+#       with WebKit's source by exactly this step, on every run that does not publish, and no other step does
+checks_source() {
+  [ "$(grep -v '^ *#' "$1" | grep -c 'sdk-declarations-source')" -eq 1 ] && [ "$(awk '
+    /^  [a-z-]*:$/ { on = ($0 == "  build:"); show = 0 }
+    on && /^      - / { show = /WebKit declarations are/ }
+    show && !/^ *#/ && !/^ *$/' "$1")" = \
+  '      - name: The Electron runtime'"'"'s WebKit declarations are WebKit'"'"'s
+        if: needs.version-check.outputs.publish != '"'"'yes'"'"'
+        run: sh tests/electron/sdk-declarations-source.sh' ]
+}
+checks_source "$w" || { echo "the build job must compare the WebKit declarations with WebKit's source on every run that does not publish, and on no other"; exit 1; }
+sed '/sdk-declarations-source/d' "$w" > "$tmp/source-gone.yml"
+awk '/WebKit declarations are/ { print; getline; next } { print }' "$w" > "$tmp/source-publishing.yml"
+sed "/WebKit declarations are/,/run:/s/publish != 'yes'/publish == 'yes'/" "$w" > "$tmp/source-only-publishing.yml"
+for m in source-gone source-publishing source-only-publishing; do
+  ! cmp -s "$w" "$tmp/$m.yml" || { echo "mutant $m changed nothing, so it tests nothing"; exit 1; }
+  ! checks_source "$tmp/$m.yml" || { echo "the WebKit declarations check accepts mutant $m"; exit 1; }
+done
 echo "workflow OK"

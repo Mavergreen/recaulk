@@ -1,0 +1,41 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols:
+      [ _WKWebsiteDataTypeCookies,
+        _WKWebsiteDataTypeDiskCache,
+        _WKWebsiteDataTypeFetchCache,
+        _WKWebsiteDataTypeFileSystem,
+        _WKWebsiteDataTypeIndexedDBDatabases,
+        _WKWebsiteDataTypeLocalStorage,
+        _WKWebsiteDataTypeMemoryCache,
+        _WKWebsiteDataTypeServiceWorkerRegistrations,
+        _WKWebsiteDataTypeWebSQLDatabases ]
+    objc-classes:
+      [ WKBackForwardList,
+        WKBackForwardListItem,
+        WKContentWorld,
+        WKDownload,
+        WKFindConfiguration,
+        WKFindResult,
+        WKFrameInfo,
+        WKHTTPCookieStore,
+        WKNavigation,
+        WKNavigationAction,
+        WKNavigationResponse,
+        WKOpenPanelParameters,
+        WKPreferences,
+        WKScriptMessage,
+        WKSecurityOrigin,
+        WKSnapshotConfiguration,
+        WKUserContentController,
+        WKUserScript,
+        WKWebView,
+        WKWebViewConfiguration,
+        WKWebsiteDataRecord,
+        WKWebsiteDataStore,
+        WKWindowFeatures ]
+...

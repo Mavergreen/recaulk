@@ -585,7 +585,7 @@ def judge_baseline(found):
 KNOWN_FAILING = frozenset(["11-web-contents\ta failed load reports the failure"])
 # spec: electron/tests/baseline/guest-stage1.sh -- the sets of passes each lane runs, and the unit programs
 STAGE1_SETS = {"stage1-before": ("before",), "stage1-final": ("before", "after", "deferred")}
-STAGE1_UNITS = ("download_race", "window_race", "main_process", "engine", "host")
+STAGE1_UNITS = ("download_race", "window_race", "main_process", "engine", "host", "store_identifier")
 STAGE1_PARTS = ("lane", "pass", "varying", "compare", "details", "unit", "downloads", "raw", "end")
 
 

@@ -21,7 +21,7 @@ import test_guest_baseline as fake  # noqa: E402
 
 TRACE = os.path.join(fake.ROOT, "electron", "tests", "trace")
 STREAMS = ("fd3.in", "fd3.out", "bridge.jsonl")
-UNITS = ("download_race", "window_race", "main_process", "engine", "host")
+UNITS = ("download_race", "window_race", "main_process", "engine", "host", "store_identifier")
 KNOWN = "a failed load reports the failure"
 FIRST = "getName and getVersion come from the bundle"
 # a run of 14-downloads alone
@@ -332,7 +332,7 @@ class GuestStage1Test(fake.Fixture):
         code, out, parts, hosts = self.stage1("stage1-before", HOOKS_STATUS="7")
         self.assertEqual([one["reason"] for one in parts["pass"]], ["the trace hooks failed their test"])
         self.assertEqual(len(parts["trace-hooks"]), 1)
-        self.assertEqual([one["status"] for one in parts["unit"]], ["PASS"] * 5)
+        self.assertEqual([one["status"] for one in parts["unit"]], ["PASS"] * 6)
         self.assertEqual(len(parts["downloads"]), 2)
         self.assertTrue(all("suites=14-downloads" in h and "insert=unset trace=unset" in h for h in hosts), hosts)
         self.assertEqual(code, 1)
@@ -343,7 +343,7 @@ class GuestStage1Test(fake.Fixture):
         self.unit_says("main_process", "no verdict\n")
         code, out, parts, _ = self.stage1("stage1-before")
         self.assertEqual([one["status"] for one in parts["unit"]],
-                         ["FAIL exit 1", "PASS", "NOTRUN run-unit.sh gave no verdict and exited 1", "PASS", "PASS"])
+                         ["FAIL exit 1", "PASS", "NOTRUN run-unit.sh gave no verdict and exited 1", "PASS", "PASS", "PASS"])
         self.assertIn("  late: signal 11", out.splitlines())
         self.assertEqual((code, len(parts["downloads"])), (1, 2))
         self.assertTrue(self.verdict(out).startswith("FAIL unit download_race: FAIL exit 1; unit main_process: NOTRUN"),

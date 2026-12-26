@@ -65,7 +65,12 @@ scan() {   # scan DIR: applies every rule to DIR
   rule 'the inside of the engine' 'EHWebKit1|EHBridge' 'EHWebKit1*'
   allow=''
   # spec: electron/runtime/host/WebKitLegacy.h -- a class, protocol, header or module of WebKit's, also in a string
+  #       electron/sdk/include/WebKit's headers, all named WK*, are the other engine's
+  allow='s/<WebKit\/WK[A-Za-z]*[.]h>//'
   rule 'WebKit1' 'Web[A-Z]' 'WebKitLegacy.h' 'EHWebKit1*' 'EHWebKitVersion.*'
+  allow=''
+  # spec: electron/runtime/host/EHWKImports.h -- a header imported before it makes its classes and constants strong imports
+  rule 'a WebKit header' 'WebKit/WK' 'EHWKImports.h'
   # spec: electron/runtime/host/WebKitLegacy.h -- a message to an object of any type, or its name in a string.
   #       This finds a shared one only where it is sent straight to a page's view. It can't see one sent to that view by way of a variable, a
   #       name put together at run time, or a message that WebKitLegacy.h lacks; the compiler warns of the last, if nothing
@@ -101,6 +106,10 @@ planted EHWindow.h 'the WebKit1 engine' '@class EHBridge;'
 planted main.m 'WebKit1' '#import "WebKitLegacy.h"'
 planted main.m 'WebKit1' '#import <WebKit/WebKit.h>'
 planted main.m 'WebKit1' 'static NSString *const url = @"http://x"; static WebView *planted;'
+planted EHWKImports.h 'WebKit1' '#import <WebKit/WebView.h>'
+planted EHWKImports.h 'WebKit1' '#import <WebKit/WKWebView.h> static WebView *planted;'
+planted EHWKPlanted.m 'a WebKit header' '#import <WebKit/WKWebView.h>'
+planted main.m 'a WebKit header' '#import<WebKit/WKWebView.h>'
 planted EHProtocol.h 'WebKit1' '@class WebFrame;'
 planted EHApp.m 'WebKit1' 'static WebView *planted;'
 planted EHWindow.h 'WebKit1' '#import "WebKitLegacy.h"'

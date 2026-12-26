@@ -61,7 +61,7 @@ compared() {
 # spec: electron/tests/unit/run-unit.sh -- one at a time, so that one that hangs costs only itself. Each with its seconds: what
 #       its own alarms allow it (window_race has ten cases of 30 s), twice for all but host, since run-unit.sh runs
 #       them both ways, and a little more
-UNITS='download_race:270 window_race:640 main_process:130 engine:270 host:70'
+UNITS='download_race:270 window_race:640 main_process:130 engine:270 host:70 store_identifier:20'
 units() {
   for unit in $UNITS; do
     name="${unit%:*}" status=0
