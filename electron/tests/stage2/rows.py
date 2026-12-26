@@ -170,7 +170,10 @@ class Findings(object):
 
     def gap(self, words):
         """What could not be brought about, though the row's own controls ran."""
-        (self.gaps if words in self.allowed.get(self.row, []) else self.doubts).append(words)
+        logged, here = words in self.allowed.get(self.row, []), words in GAPS.get(self.row, [])
+        if logged and not here:
+            words += ", which only the log's list allows"
+        (self.gaps if logged and here else self.doubts).append(words)
 
     def note(self, words):
         self.notes.append(words)
@@ -294,6 +297,34 @@ def f5_denied(found, seen, _):
     found.need(flag(seen["asked"]) and flag(seen["null"]), "a denied child did not give null")
 
 
+def f5_early(found, seen, _):
+    """What a preload may call at document start: each answer is only told."""
+    zoom, css, style = seen["zoom"], seen["css"], seen["style"]
+    found.note("at document start %s, the zoom gave %s" % ("with no document element" if seen["root"] is False else "with a document element",
+                                                          "1 and then what was set" if zoom == [1, 1.5] else zoom))
+    if css != "ok" or not isinstance(style, list) or len(style) != 2 or style[1] != "7px":
+        found.note("insertCSS gave %s%s" % (css, ", and its style is not there: %s" % style if css == "ok" else ""))
+    else:
+        found.note("insertCSS holds, and its rule %s" % {"rgb(4, 5, 6)": "loses to an equal one of the page's", "rgb(1, 2, 3)": "wins over an equal one of the page's"}.get(
+            style[0], "and the page's give %s" % style[0]))
+
+
+def f6_time(found, seen, _):
+    """getPathForFile knows a file by its time, so what WebKit says of one from 2001 is told."""
+    said, own, now = seen["file"], number(seen["stat"]), number(seen["now"])
+    if said is None:
+        words = "does not tell its time"
+    elif number(said) == own:
+        words = "has its file's time" + ("" if own % 1000 else ", of whole seconds on this volume")
+    elif said == own - own % 1000:
+        words = "has its file's time cut to the second"
+    elif abs(said - now) < 600000:
+        words = "has the present time, by which getPathForFile finds nothing"
+    else:
+        words = "has the time %s, and its file %s" % (said, own)
+    found.note("a dropped File " + words)
+
+
 def f6_drops(found, seen, checks):
     dropped, right, times = number(seen["dropped"]), number(seen["found"]), [number(one) for one in seen["entered_to_drop_ms"]]
     if dropped == 0:
@@ -309,6 +340,8 @@ def f6_drops(found, seen, checks):
         return
     found.want(right >= dropped, "%d of %d drops did not find their path" % (dropped - right, dropped))
     found.need(dropped >= 50, "%d drops arrived, not 50" % dropped)
+    found.need(min(number(seen["entered"]), len(times)) >= dropped, "the view counted %d drags entered and %d let go, fewer than the page's %d drops" % (
+        seen["entered"], len(times), dropped))
     found.note("%d drags posted, %d entered; %d of %d let go within %d ms of entering, the slowest after %s" % (
         number(seen["posted"]), number(seen["entered"]), len([one for one in times if one <= QUICK]), len(times), QUICK, max(times) if times else "?"))
 
@@ -429,7 +462,9 @@ def f13_same(found, seen, _):
 
 
 def f13_open(found, seen, _):
-    found.note("after document.open(): %d commits, scripts %sinjected again" % (number(seen["commits"]), "" if flag(seen["injected_again"]) else "not "))
+    found.note("after document.open(): %d commits, scripts %sinjected again, in %s window and %s document" % (
+        number(seen["commits"]), "" if flag(seen["injected_again"]) else "not ", "the same" if flag(seen["same_window"]) else "another",
+        "the same" if flag(seen["same_document"]) else "another"))
 
 
 def f13_navigation(found, seen, _):
@@ -635,8 +670,8 @@ ROWS = [
     row("F2", "closing", "", [("f2", [("closing", f2_closing), ("loaded", f2_loaded), ("crossed", f2_crossed)])]),
     row("F3", "order", "the engine must number its messages", [("f3", [("pairs", f3_pairs), ("reversed", f3_reversed)])], DESIGN),
     row("F4", "no window", "tests and hidden downloads need a window off screen", [("f4", [("windowless", f4_windowless), ("windowed", f4_windowed)])]),
-    row("F5", "child", "children are refused", [("f5", [("child", f5_child), ("blank", f5_blank), ("denied", f5_denied)])]),
-    row("F6", "drop", "a drop is held until its script has answered", [("f6", [("drops", f6_drops), ("slow", f6_slow), ("simulated", f6_simulated)])]),
+    row("F5", "child", "children are refused", [("f5", [("child", f5_child), ("blank", f5_blank), ("denied", f5_denied), ("early", f5_early)])]),
+    row("F6", "drop", "a drop is held until its script has answered", [("f6", [("drops", f6_drops), ("slow", f6_slow), ("simulated", f6_simulated), ("file_time", f6_time)])]),
     row("F7", "history", "a new scheme waits for a load that starts a new entry", [("f7", [("history", f7_history), ("bad_state", f7_bad), ("reload", f7_reload)])]),
     row("F8", "kept pages", "", [("f8", [("back", f8_back), ("reload", f8_reload)])]),
     row("F9", "eval under a policy", "preloads cannot run from a string",
@@ -700,7 +735,8 @@ def another_webkit(report):
 
 
 def judge(one, reports, allowed, kinds=KINDS):
-    """ROW's findings, by REPORTS, {run: [its reports]}, and ALLOWED, the gaps that the log lists."""
+    """ROW's findings, by REPORTS, {run: [its reports]}, and ALLOWED, the gaps that the log lists. One counts only if this verifier's own
+    list has it too."""
     found = Findings()
     found.kinds, found.row, found.allowed = kinds, one.name, allowed
     for run, rules in one.runs.items():

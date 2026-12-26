@@ -4,6 +4,8 @@
 #import <mach/mach.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import <sys/stat.h>
+#import <sys/time.h>
 
 static NSString *const PLAIN = @"/plain.html";
 static id preloadWorld(void) { return factsWorld(@"recaulk-preload"); }
@@ -215,9 +217,20 @@ static void f4(void) {
 static NSString *whoIs(NSString *name) {
     return [NSString stringWithFormat:@"require('electron').contextBridge.exposeInMainWorld('who', '%@')", name];
 }
+// spec: electron/runtime/js/world-preload.js insertCSS, zoom -- what a preload may call before the page has begun. Only told
+static NSString *const EARLY =
+    @";\nconst { webFrame } = require('electron');\n"
+    @"const early = global.early = { root: document.documentElement !== null };\n"
+    @"try { const first = webFrame.getZoomFactor(); webFrame.setZoomFactor(1.5); early.zoom = [first, webFrame.getZoomFactor()]; } catch (e) { early.zoom = '' + e.message; }\n"
+    @"try { webFrame.insertCSS('p { color: rgb(1, 2, 3); text-indent: 7px }'); early.css = 'ok'; } catch (e) { early.css = '' + e.message; }\n";
+// the page's own rule comes after insertCSS's, and is equal to it but for the colour
+static NSString *const STYLED =
+    @"(() => { const style = document.createElement('style'); style.textContent = 'p { color: rgb(4, 5, 6) }'; document.head.append(style);\n"
+    @"const seen = getComputedStyle(document.querySelector('p')); return JSON.stringify([seen.color, seen.textIndent]); })()";
+
 static void f5(void) {
     FactsHost *host = [[FactsHost alloc] initWithStore:nil];
-    FactsBridge *bridge = [[FactsBridge alloc] initWithHost:host preload:whoIs(@"parent") privateFirst:NO];
+    FactsBridge *bridge = [[FactsBridge alloc] initWithHost:host preload:[whoIs(@"parent") stringByAppendingString:EARLY] privateFirst:NO];
     if (![host load:factsURL(factsA, PLAIN)]) factsFinish(@"incomplete", @"the page did not load");
     __block FactsHost *child = nil;
     __block FactsBridge *childs = nil;
@@ -247,6 +260,10 @@ static void f5(void) {
     allowed = asked = NO;
     id isNull = [host in:nil run:@"window.open('/plain.html?denied') === null"];
     factsCheck(@"denied", @{@"asked": @(asked), @"null": @(yes(isNull))});
+
+    NSDictionary *early = factsParsed([host in:preloadWorld() run:@"JSON.stringify(window.early)"]);
+    factsCheck(@"early", @{@"root": factsOrNull([early objectForKey:@"root"]), @"zoom": factsOrNull([early objectForKey:@"zoom"]),
+                           @"css": factsOrNull([early objectForKey:@"css"]), @"style": factsOrNull(factsParsed([host in:nil run:STYLED]))});
 }
 
 // ---- F6: does a path pushed in -performDragOperation:, before WebKit has the drop, reach the page before its drop event? A second
@@ -280,13 +297,14 @@ static BOOL performDrag(id self, SEL _cmd, id<NSDraggingInfo> info) {
     return ((perform_call)(void (*)(void))objc_msgSendSuper)(&super, _cmd, info);
 }
 static NSString *const DROPS =
-    @"window.paths = new Set(); window.dropped = 0; window.found = 0;\n"
+    @"window.paths = new Set(); window.dropped = 0; window.found = 0; window.modified = null;\n"
     @"addEventListener('dragover', (e) => e.preventDefault(), true);\n"
     @"addEventListener('dragenter', (e) => e.preventDefault(), true);\n"
     @"addEventListener('drop', (e) => {\n"
     @"  e.preventDefault(); dropped++;\n"
     @"  const file = e.dataTransfer.files[0];\n"
     @"  if (file && paths.has(file.name)) found++;\n"
+    @"  if (file) modified = file.lastModified;\n"
     @"}, true);\n";
 
 // {dropped, found}, by the page's own count since it loaded.
@@ -338,11 +356,14 @@ static int postDrags(int count, NSString *prefix, int rest) {
 - (void)enumerateDraggingItemsWithOptions:(NSEnumerationOptions)options forView:(NSView *)view classes:(NSArray *)classes
                             searchOptions:(NSDictionary *)search usingBlock:(void (^)(NSDraggingItem *item, NSInteger index, BOOL *stop))block {}
 @end
+// 2001, so that the present is no answer; with milliseconds, which HFS+ drops
+static const struct timeval OLD[2] = {{1000000000, 789000}, {1000000000, 789000}};
 static NSArray *handDrags(int count, NSString *prefix) {
     afresh();
     for (int n = 0; n < count; n++) {
         NSString *file = [factsState stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%d.txt", prefix, n]];
         [@"stage2 drop\n" writeToFile:file atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+        utimes([file fileSystemRepresentation], OLD);
         NSPasteboard *board = [NSPasteboard pasteboardWithName:NSDragPboard];
         [board clearContents];
         [board writeObjects:@[[NSURL fileURLWithPath:file]]];
@@ -392,6 +413,12 @@ static void f6(void) {
     NSArray *handed = handDrags(10, @"handed");
     factsCheck(@"simulated", @{@"dropped": [handed objectAtIndex:0], @"found": [handed objectAtIndex:1], @"slow_dropped": [lates objectAtIndex:0],
                                @"slow_found": [lates objectAtIndex:1]});
+    // spec: electron/runtime/js/world-preload.js getPathForFile -- finds a File's path by the time that WebKit gives it
+    struct stat old = {0};
+    stat([[factsState stringByAppendingPathComponent:@"handed-0.txt"] fileSystemRepresentation], &old);
+    factsCheck(@"file_time", @{@"stat": @(old.st_mtimespec.tv_sec * 1000LL + old.st_mtimespec.tv_nsec / 1000000),
+                               @"file": factsOrNull([dropHost in:preloadWorld() run:@"window.modified"]),
+                               @"now": @((long long)([[NSDate date] timeIntervalSince1970] * 1000))});
 }
 
 // ---- F7: does interactionState carry a history to another view? What does a state it cannot read do? Control: an ordinary reload, which
@@ -635,10 +662,13 @@ static void f13(void) {
     factsCheck(@"same_document", same);
     int before = host->commits;
     double injected = count([host in:preloadWorld() run:@"window.injected"]);
+    [host in:preloadWorld() run:@"window.before = document.before = true"];
     [host in:nil run:@"document.open(); document.write('<p>written</p>'); document.close(); 1"];
     factsSpin(0.7);
-    factsCheck(@"document_open", @{@"commits": @(host->commits - before),
-                                   @"injected_again": @(count([host in:preloadWorld() run:@"window.injected"]) > injected)});
+    BOOL sameWindow = yes([host in:preloadWorld() run:@"window.before === true"]);
+    factsCheck(@"document_open", @{@"commits": @(host->commits - before), @"same_window": @(sameWindow),
+                                   @"same_document": @(yes([host in:preloadWorld() run:@"document.before === true"])),
+                                   @"injected_again": @(count([host in:preloadWorld() run:@"window.injected"]) > (sameWindow ? injected : 0))});
     before = host->commits;
     [host in:preloadWorld() run:@"window.old = true"];
     [host load:factsURL(factsA, @"/plain.html?next")];

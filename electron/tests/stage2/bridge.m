@@ -24,6 +24,7 @@ static NSString *script(NSString *world, NSDictionary *argument) {
 
 @implementation FactsBridge {
     NSDictionary *secrets;  // {secret: world}
+    NSString *zoom;         // the factor last set, as clone.js has it. The view itself keeps its own
 }
 
 - (id)initWithHost:(FactsHost *)one preload:(NSString *)source privateFirst:(BOOL)first {
@@ -32,6 +33,7 @@ static NSString *script(NSString *world, NSDictionary *argument) {
     tokens = [NSMutableDictionary new];
     claimed = [NSMutableSet new];
     NSString *ofPreload = hex(), *ofPrivate = hex(), *nonce = hex();
+    zoom = @"{\"v\":1,\"root\":1,\"nodes\":[]}";
     secrets = [@{ofPreload: @"preload", ofPrivate: @"private"} retain];
     NSDictionary *surfaces = [factsParsed(file(@"sandbox-surface.json")) objectForKey:@"rows"];
     NSString *version = [[[surfaces allKeys] sortedArrayUsingSelector:@selector(localizedStandardCompare:)] lastObject];
@@ -40,7 +42,7 @@ static NSString *script(NSString *world, NSDictionary *argument) {
     void (^private)(void) = ^{ [host preload:script(@"private", @{@"secret": ofPrivate}) world:factsWorld(@"recaulk-private") everyFrame:NO]; };
     if (first) private();
     [host preload:script(@"preload", @{@"secret": ofPreload, @"nonce": nonce, @"viewId": @1, @"surface": [surfaces objectForKey:version],
-                                       @"versions": @{@"electron": version, @"node": @"24.6.0"}, @"argv": @[@"/stage2"], @"env": @{},
+                                       @"versions": @{@"electron": version, @"node": @"24.6.0"}, @"systemVersion": @"10.9.5", @"argv": @[@"/stage2"], @"env": @{},
                                        @"preloads": @[@{@"path": @"/stage2/preload.js", @"source": source}]})
             world:factsWorld(@"recaulk-preload") everyFrame:NO];
     if (!first) private();
@@ -57,7 +59,7 @@ static NSString *script(NSString *world, NSDictionary *argument) {
     if (![text hasPrefix:@"recaulk:"]) return asked ? asked(text) : nil;
     NSDictionary *said = factsParsed([[text substringFromIndex:8] stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding]), *answer = nil;
     if ([[said objectForKey:@"k"] isEqual:@"claim"]) answer = [self claim:[said objectForKey:@"s"]];
-    else if ([self take:said]) answer = @{@"a": [said objectForKey:@"a"]};
+    else if ([self take:said]) answer = @{@"a": [[said objectForKey:@"k"] isEqual:@"zoom"] ? zoom : factsOrNull([said objectForKey:@"a"])};
     if (!answer) return nil;
     // spec: electron/runtime/js/world-common.js ask -- encodeURIComponent's set
     return [(id)CFURLCreateStringByAddingPercentEscapes(NULL, (CFStringRef)json(answer), NULL, CFSTR(";/?:@&=+$,#[]%\"\\"), kCFStringEncodingUTF8) autorelease];
@@ -82,6 +84,9 @@ static NSString *script(NSString *world, NSDictionary *argument) {
         refused++;
         return NO;
     }
+    NSString *kind = [said objectForKey:@"k"];
+    if ([kind isEqual:@"zoom"] && [said objectForKey:@"a"]) zoom = [[said objectForKey:@"a"] copy];
+    if ([kind isEqual:@"preload-error"]) fprintf(stderr, "stage2: the preload failed: %s\n", [[[said objectForKey:@"a"] description] UTF8String]);
     if (heard) heard([said objectForKey:@"k"], [said objectForKey:@"c"], [said objectForKey:@"a"], [[known objectAtIndex:1] intValue] != host->commits);
     return YES;
 }

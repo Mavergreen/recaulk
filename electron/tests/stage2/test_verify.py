@@ -65,9 +65,11 @@ GOOD = {
     "f3": {"pairs": {"pairs": 1000, "seen": 2000, "first_wrong": None}, "reversed": {"first_wrong": 0}},
     "f4": {"windowless": drawn(), "windowed": drawn()},
     "f5": {"child": {"own_bridge": True, "own_secret": True, "opener": True}, "blank": {"scripts_ran": False},
-           "denied": {"asked": True, "null": True}},
+           "denied": {"asked": True, "null": True},
+           "early": {"root": False, "zoom": [1, 1.5], "css": "ok", "style": ["rgb(4, 5, 6)", "7px"]}},
     "f6": {"drops": {"posted": 60, "entered": 58, "dropped": 52, "found": 52, "entered_to_drop_ms": [1] * 50 + [40, 900]}, "slow": {"dropped": 3, "found": 0},
-           "simulated": {"dropped": 10, "found": 10, "slow_dropped": 3, "slow_found": 0}},
+           "simulated": {"dropped": 10, "found": 10, "slow_dropped": 3, "slow_found": 0},
+           "file_time": {"stat": 1000000000000, "file": 1000000000000, "now": 1798300000000}},
     "f7": {"history": {"before": ["/1", "/2", "/3"], "after": ["/1", "/2", "/3"], "at_before": 1, "at_after": 1},
            "bad_state": {"raised": False, "entries": 0}, "reload": {"before": ["/1", "/2", "/3"], "after": ["/1", "/2", "/3"]}},
     "f8": {"back": {"persisted": True, "state_kept": True}, "reload": {"persisted": False, "state_kept": False}},
@@ -76,7 +78,7 @@ GOOD = {
     "f11": {"progress": {"steps": 12, "completed": 4000000, "total": 4000000, "main_thread": False}, "file": {"bytes": 4000000, "served": 4000000}},
     "f12": {"no_handler": "denied", "handler_denies": {"asked": True, "geolocation": "denied"}, "notifications": "denied",
             "handler_grants": {"asked": True, "geolocation": "timed out"}},
-    "f13": {"same_document": {"pushState": 0, "fragment": 0}, "document_open": {"commits": 0, "injected_again": True},
+    "f13": {"same_document": {"pushState": 0, "fragment": 0}, "document_open": {"commits": 0, "injected_again": True, "same_window": True, "same_document": True},
             "navigation": {"commits": 1, "injected_again": True}},
     "f14": {"shift_jis": {"character_set": "Shift_JIS", "to_host": True, "to_page": True},
             "euc_jp": {"character_set": "EUC-JP", "to_host": True, "to_page": True}, "raw": {"shift_jis": "changed", "euc_jp": "changed"},
@@ -115,7 +117,7 @@ def never_began(state, tried=("script", "click"), call=True):
 def no_drag(entered=0, let_go=(), posted=20, **simulated):
     """F6's report where the page saw no posted drag dropped, though the view had ENTERED of them, and LET_GO, their times."""
     checks = {"drops": {"posted": posted, "entered": entered, "dropped": 0, "found": 0, "entered_to_drop_ms": list(let_go)}, "slow": {"dropped": 0, "found": 0},
-              "simulated": dict(GOOD["f6"]["simulated"], **simulated)}
+              "simulated": dict(GOOD["f6"]["simulated"], **simulated), "file_time": GOOD["f6"]["file_time"]}
     return report("f6", checks)
 
 
@@ -232,6 +234,24 @@ class ProgramsTest(unittest.TestCase):
         for run, checks in GOOD.items():
             for check in checks:
                 self.assertIn('@"%s"' % check, said, run)
+
+    def test_the_worlds_scripts_are_joined_as_their_own_tests_join_them(self):
+        def text(*path):
+            with io.open(os.path.join(HERE, os.pardir, os.pardir, *path), encoding="utf-8") as source:
+                return source.read()
+        bridge, env = text("tests", "stage2", "bridge.m"), text("tests", "js", "worlds-env.js")
+        ours = re.search(r'stringWithFormat:@"(\(function \(module\).*?)", (.*?)\];', bridge, re.S)
+        self.assertEqual(re.sub(r"\s+", " ", ours.group(2)), 'file(@"clone.js"), file(@"world-common.js"), '
+                         'file([NSString stringWithFormat:@"world-%@.js", world]), json(argument)')
+        theirs = re.search(r"return `(\(function \(module\).*?)`;", env, re.S).group(1)
+        for name in ("read('clone.js')", "read('world-common.js')", "read(`world-${world}.js`)"):
+            self.assertIn("${%s}" % name, theirs)
+            theirs = theirs.replace("${%s}" % name, "%@")
+        self.assertEqual(ours.group(1), re.sub(r"\$\{\s*JSON\.stringify\(argument\)\}", "%@", theirs))
+        for world in ("page", "preload", "private"):
+            takes = re.search(r"^function \(\{ (.*?) \}\) \{", text("runtime", "js", "world-%s.js" % world), re.M).group(1).split(", ")
+            given = re.search(r'script\(@"%s", @\{(.*?)\}\)( world|\n)' % world, bridge, re.S).group(1)
+            self.assertEqual(set(takes), set(re.findall(r'@"(\w+)":', given)) - {"electron", "node", "path", "source"}, world)
 
     def test_what_may_leave_a_question_on_the_screen_comes_last(self):
         # f12 has the system asked where it is; the two before it need the pointer
@@ -350,7 +370,7 @@ UNCONTROLLED = [
     ("p5", "frames/srcdoc/page_sees", "no answer"), ("p5", "frames/data/handler_in_page", "no answer"), ("p5", "frames/main/reply", "none"),
     ("p5", "crossing/tried", 12), ("p5", "twins/told_by_asking", "no answer"), ("p5", "twins/told_after_leaving", None),
     ("p6", "own/fetch", "failed"), ("p6", "own/frame", "blocked"), ("p6", "own/image", "failed"),
-    ("f6", "drops/entered", None), ("f15", "popup/tried", None),
+    ("f6", "drops/entered", None), ("f6", "drops/entered", 51), ("f6", "drops/entered_to_drop_ms", [1] * 51), ("f15", "popup/tried", None),
     ("f3", "reversed/first_wrong", False), ("f3", "pairs/pairs", 10), ("f4", "windowed/ticks", 0), ("f4", "windowed/pdf", False),
     ("f5", "denied/asked", False), ("f5", "denied/null", False), ("f5", "blank/scripts_ran", "maybe"),
     ("f6", "drops", {"posted": 49, "entered": 49, "dropped": 49, "found": 49, "entered_to_drop_ms": [1] * 49}), ("f6", "slow/found", 3), ("f6", "slow/dropped", 0),
@@ -426,10 +446,13 @@ class AnswerTest(Case):
             self.assertEqual(self.kind(found, "stage2-facts"), kind)
             self.assertEqual(found["allowed gaps"], "PASS as the log lists them, which is not the list beside this verifier")
         self.assertEqual(self.judge(lines(reports()))["allowed gaps"], "PASS")
-        # a list of today's says nothing of a run that ended before it
-        kept, rows.GAPS = rows.GAPS, {"F9": ["anything"]}
+
+    def test_a_gap_that_only_the_logs_list_allows_is_incomplete(self):
+        kept, rows.GAPS = rows.GAPS, {"F6": ["no drag arrived"]}
         try:
-            self.assertEqual(self.kind(self.judge(lines(reports(f15=never_began("popup")), gaps=kept)), "stage2-facts"), "PASS")
+            found = self.judge(lines(reports(f15=never_began("popup"), f6=no_drag()), gaps=kept))
+            self.assertEqual((self.kind(found, "F6"), self.kind(found, "F15"), found["stage2-facts"]), ("GAP", "INCOMPLETE", "INCOMPLETE F15"))
+            self.assertIn("popup never began, which only the log's list allows", found["F15"])
         finally:
             rows.GAPS = kept
 
@@ -460,6 +483,13 @@ class AnswerTest(Case):
                 ("f2", "closing/reload/unload", cell(sent=False), "no sign of: reload unload"),
                 ("f14", "raw_back/euc_jp", "changed", "back to a euc_jp page changed"), ("f1", "loads", {"Cphg": 100}, "one order of the worlds"),
                 ("p5", "twins/told_by_asking", False, "asking its frame does not"), ("p5", "twins/replay_accepted", False, "is refused"),
+                ("f5", "early/zoom", "webFrame: no answer", "the zoom gave webFrame: no answer"),
+                ("f5", "early/css", "the page does not allow the style", "insertCSS gave the page does not allow the style"),
+                ("f5", "early/style", ["rgb(1, 2, 3)", "7px"], "wins over an equal one of the page's"),
+                ("f5", "early/style", ["rgb(4, 5, 6)", "0px"], "insertCSS gave ok, and its style is not there"),
+                ("f6", "file_time/file", 1798300000100, "a dropped File has the present time"),
+                ("f6", "file_time/stat", 1000000000789, "a dropped File has its file's time cut to the second"),
+                ("f13", "document_open/same_window", False, "in another window"),
                 ("f1", "crossed/restored", 0, "2 from another site, 0 of them in another web process"),
                 ("p1-clear", "found/persist:one/credentials", "a/persist:one", "not cleared by the public call, so clearCredentials stays partial"),
                 ("p1-after", "found/persist:one/credentials", "a/persist:one", "there after a relaunch, though their store was cleared"),

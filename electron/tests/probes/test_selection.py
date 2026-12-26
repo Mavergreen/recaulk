@@ -341,11 +341,11 @@ class LanesTest(Case):
         self.assertEqual(self.lanes("stage2-facts", gaps[1:], **fresh)[-1], "INCOMPLETE")
         self.assertEqual(self.lanes("stage2-facts", unfiltered(gaps), **fresh)[-1], "FAIL")
         self.assertEqual(self.lanes("stage2-facts", gaps, status=1, **fresh)[-1], "FAIL")
-        # the list is the one the log ran with, not the one beside the verifier
+        # a gap is on the list the log ran with, and on the one beside the verifier
         without = [line for line in gaps if not line.startswith(facts_test().rows.GAPS_MARK)]
         self.assertEqual(self.lanes("stage2-facts", without, **fresh)[-1], "INCOMPLETE")
         os.unlink(os.path.join(self.probes, "stage2", "allowed-gaps.json"))
-        self.assertEqual(self.lanes("stage2-facts", gaps, **fresh)[-1], "PASS WITH GAPS (F15: popup never began)")
+        self.assertEqual(self.lanes("stage2-facts", gaps, **fresh)[-1], "INCOMPLETE")
         found = self.lanes("stage2-facts", fact_lines()[1:], **fresh)
         self.assertIn("fresh-user: INCOMPLETE no report", found)
         self.assertEqual(found[-1], "INCOMPLETE")
