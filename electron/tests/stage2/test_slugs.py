@@ -132,15 +132,33 @@ class Slugs(unittest.TestCase):
         if not used:
             self.skipTest('no runtime here that has a handler')
 
-    def test_each_question_is_the_apps(self):
+    def test_each_question_is_its_apps(self):
         questions = r.load('questions.json')
-        with open(os.path.join(r.FIXTURES, 'questions/main.js'), encoding='utf-8') as f:
-            has = re.findall(r"^  (?:async )?'?([a-z-]+)'?(?:\(r(?:, \{ scratch \})?\) \{|: simply)", f.read(), re.M)
-        self.assertEqual(sorted(has), sorted(q['name'] for q in questions['questions']))
+        for app in {q.get('app', questions['app']) for q in questions['questions']}:
+            with open(os.path.join(r.FIXTURES, app, 'main.js'), encoding='utf-8') as f:
+                has = re.findall(r"^  (?:async )?'?([a-z-]+)'?(?:\(r(?:, \{ scratch \})?\) \{|: simply)", f.read(), re.M)
+            self.assertEqual(sorted(has), sorted(q['name'] for q in questions['questions']
+                                                 if q.get('app', questions['app']) == app), app)
+
+
+def waiting(questions):
+    """(the questions that no run has been asked yet, the apps that have no others)"""
+    app = lambda q: q.get('app', questions['app'])  # noqa: E731
+    names = {q['name'] for q in questions['questions'] if q.get('awaits_a_run')}
+    return names, {app(q) for q in questions['questions']} - {app(q) for q in questions['questions'] if q['name'] not in names}
+
+
+def rejudged(verdict, judge):
+    """Nothing if today's judge gives a record the verdict it has, else what to say."""
+    try:
+        now = judge()
+    except (r.Incomplete, KeyError, TypeError) as e:
+        now = 'INCOMPLETE: %r' % e
+    return [] if now == verdict else ['recorded as %s, and today it is %s' % (verdict, now)]
 
 
 def unrecorded(required, questions, expected, record):
-    """What a committed record of a genuine Electron lacks, by today's lists."""
+    """What a committed record of a genuine Electron lacks, by today's lists and today's judging."""
     off = record['fuse_off']
     found = ['it is a partial run'] if record['partial'] else []
     found += [] if record['whole'] else ['it was cut short']
@@ -148,19 +166,21 @@ def unrecorded(required, questions, expected, record):
         known = r.expectation(expected, record['electron'], about)
         one = record['fixtures'].get(cls, {}).get(slug, {})
         verdict = one.get('verdict')
-        if verdict != ('differs, expected' if known else 'holds'):
-            found.append('fixtures %s %s: %s' % (cls, slug, verdict))
-        elif known and not r.same({n: one['claims'][n]['got'] for n in r.differing(one)}, known):
-            found.append('fixtures %s %s: other answers than expected-differences.json has' % (cls, slug))
+        said = [] if verdict == ('differs, expected' if known else 'holds') else ['%s' % verdict]
+        said += rejudged(verdict, lambda: r.settled(one, known, negative))
         if negative and not known and about not in required['never_unprotected']:
-            twin = record['unprotected'].get(cls, {}).get(slug, {})
-            blind = set(twin.get('unnoticed', [])) - set(required['only_told'].get(about, {}))
-            if twin.get('verdict') != 'noticed' or blind:
-                found.append('unprotected %s %s: %s %s' % (cls, slug, twin.get('verdict'), sorted(blind)))
+            twin, told = record['unprotected'].get(cls, {}).get(slug, {}), required['only_told'].get(about, {})
+            said += [] if twin.get('verdict') == 'noticed' else ['unprotected: %s' % twin.get('verdict')]
+            said += rejudged((twin.get('verdict'), twin.get('unnoticed')), lambda: r.twin_settled(one, twin, told))
+        found += ['%s %s: %s' % (cls, slug, '; '.join(said))] if said else []
+    awaited = waiting(questions)[0]
     for q in questions['questions']:
-        if (not off or record['electron'] in q.get('fuse_off', [])) and \
-                record['questions'].get(q['name'], {}).get('verdict') != 'recorded':
-            found.append('question %s' % q['name'])
+        one = record['questions'].get(q['name'])
+        if q['name'] in awaited:
+            found += ['question %s is recorded, and still awaits a run' % q['name']] if one else []
+        elif not off or record['electron'] in q.get('fuse_off', []):
+            said = rejudged('recorded', lambda: one['verdict'] == 'recorded' and r.settled(one, None, question=True))
+            found += ['question %s: %s' % (q['name'], said[0])] if said else []
     return found
 
 
@@ -173,7 +193,7 @@ class Recorded(unittest.TestCase):
     def test_committed_records_are_whole(self):
         pins, off = take_records.pins(), [v for q in self.questions['questions'] for v in q.get('fuse_off', [])]
         wanted = {'%s.json' % v for v in pins} | {'%s-fuse-off.json' % v for v in off}
-        self.assertEqual(set(os.listdir(take_records.EXPECTED)), wanted | {'source.json'})
+        self.assertEqual(set(os.listdir(take_records.EXPECTED)), wanted | {'source.json', 'README.md'})
         for name in sorted(wanted):
             with open(os.path.join(take_records.EXPECTED, name), encoding='utf-8') as f:
                 record = json.load(f)
@@ -183,10 +203,13 @@ class Recorded(unittest.TestCase):
     def test_they_are_what_these_fixtures_answered(self):
         with open(os.path.join(take_records.EXPECTED, 'source.json'), encoding='utf-8') as f:
             source = json.load(f)
-        self.assertEqual(take_records.changed(source['fixtures'], take_records.digests(r.FIXTURES)), [],
+        # Files that only questions without an answer use are not what the records are the answers of.
+        now = {path: one for path, one in take_records.digests(r.FIXTURES).items()
+               if path.split(os.sep)[0] not in waiting(self.questions)[1]}
+        self.assertEqual(take_records.changed(source['fixtures'], now), [],
                          'these fixtures changed after they were recorded: electron-genuine.yml has to run again')
         records = take_records.digests(take_records.EXPECTED)
-        del records['source.json']
+        del records['source.json'], records['README.md']
         self.assertEqual(records, source['records'])
         self.assertEqual(source['electron'], take_records.pins())
         self.assertRegex(source['commit'], r'^[0-9a-f]{40}$')
@@ -210,35 +233,67 @@ class Recorded(unittest.TestCase):
         self.assertEqual(take_records.without_place('["/Users/runner/x/1.2.3/Electron.app/Contents/a b", "/x", "OWN/app"]'),
                          '["ELECTRON/Electron.app/Contents/a b", "/x", "OWN/app"]')
 
+    def test_a_path_of_the_runner_is_refused(self):
+        with self.assertRaises(ValueError):
+            take_records.without_place('["Error: no\\n    at f (/Users/runner/x/1.2.3/main.js:1:2)"]')
+
+    def test_what_awaits_a_run(self):
+        names = waiting(self.questions)[0]
+        if names:
+            self.skipTest('no answers yet, until electron-genuine.yml runs again: %s' % ', '.join(sorted(names)))
+
+    def record(self, name='44.12.2.json'):
+        with open(os.path.join(take_records.EXPECTED, name), encoding='utf-8') as f:
+            return json.load(f)
+
+    def lacks(self, record, **other):
+        lists = dict(required=self.required, questions=self.questions, expected=self.expected, **other)
+        return len(unrecorded(record=record, **lists))
+
     def test_a_gap_is_noticed(self):
-        record = {'electron': '44.12.2', 'partial': False, 'whole': True, 'fuse_off': False, 'fixtures': {}, 'unprotected': {},
-                  'questions': {q['name']: {'verdict': 'recorded'} for q in self.questions['questions']}}
-        for cls, _app, slug, negative, about in r.slugs(self.required):
-            record['fixtures'].setdefault(cls, {})[slug] = {'verdict': 'holds'}
-            known = r.expectation(self.expected, '44.12.2', about)
-            if known:
-                record['fixtures'][cls][slug] = {'verdict': 'differs, expected',
-                                                 'claims': {n: {'got': got, 'want': 'other'} for n, got in known.items()}}
-            elif negative and about not in self.required['never_unprotected']:
-                record['unprotected'].setdefault(cls, {})[slug] = {'verdict': 'noticed'}
-        self.assertEqual(unrecorded(self.required, self.questions, self.expected, record), [])
+        good = self.record()
+        self.assertEqual(self.lacks(good), 0)
         for group, key, verdict in (('fixtures', 'browser-window-sync', 'INCOMPLETE'),
                                     ('fixtures', 'browser-window-sync', 'differs'), ('fixtures', 'browser-window-permission', 'holds'),
                                     ('unprotected', 'browser-window-subframe', 'unnoticed')):
-            bad = copy.deepcopy(record)
+            bad = copy.deepcopy(good)
             bad[group]['A1-sandboxed'][key]['verdict'] = verdict
-            self.assertEqual(len(unrecorded(self.required, self.questions, self.expected, bad)), 1)
+            self.assertEqual(self.lacks(bad), 1)
             del bad[group]['A1-sandboxed'][key]
-            self.assertEqual(len(unrecorded(self.required, self.questions, self.expected, bad)), 1)
-        other = copy.deepcopy(record)
-        other['fixtures']['A1-sandboxed']['browser-window-permission']['claims']['geolocation with no handler']['got'] = 'error 2'
-        self.assertEqual(len(unrecorded(self.required, self.questions, self.expected, other)), 1)
-        blind = copy.deepcopy(record)
-        blind['unprotected']['A1-sandboxed']['browser-window-cross-origin']['unnoticed'] = ["a frame's document"]
-        self.assertEqual(len(unrecorded(self.required, self.questions, self.expected, blind)), 1)
-        self.assertTrue(unrecorded(self.required, self.questions, self.expected, dict(record, questions={})))
-        self.assertTrue(unrecorded(self.required, self.questions, self.expected, dict(record, partial=True)))
-        self.assertTrue(unrecorded(self.required, self.questions, self.expected, dict(record, whole=False)))
+            self.assertEqual(self.lacks(bad), 1)
+        for change in (dict(partial=True), dict(whole=False)):
+            self.assertEqual(self.lacks(dict(good, **change)), 1)
+        self.assertGreater(self.lacks(dict(good, questions={})), 5)
+
+    def test_an_answer_that_no_longer_fits_its_verdict_is_noticed(self):
+        record, tried = self.record(), 0
+
+        def noticed(one, answer, what):
+            before, one['got'] = one['got'], answer
+            self.assertEqual(self.lacks(record), 1, what)
+            one['got'] = before
+            return 1
+        for cls, slugs in record['fixtures'].items():
+            for slug, one in slugs.items():
+                twin = record['unprotected'].get(cls, {}).get(slug)
+                for part in ('claims', 'controls'):
+                    for name in one[part]:
+                        tried += noticed(one[part][name], 'another answer', (slug, name))
+                for name in set(one['claims']) - set(twin['unnoticed']) if twin else ():
+                    tried += noticed(twin['claims'][name], one['claims'][name]['got'], (slug, name, 'unprotected'))
+        self.assertGreater(tried, 200)
+        self.assertEqual(self.lacks(record), 0)
+
+    def test_a_judge_that_changed_is_noticed(self):
+        real = r.judge
+        self.addCleanup(setattr, r, 'judge', real)
+        r.judge = lambda said, negative=False, question=False: 'recorded' if question else 'differs'
+        self.assertGreater(self.lacks(self.record()), 20)
+
+    def test_an_answer_to_an_awaiting_question_is_noticed(self):
+        awaiting = copy.deepcopy(self.questions)
+        awaiting['questions'][0]['awaits_a_run'] = True
+        self.assertEqual(len(unrecorded(self.required, awaiting, self.expected, self.record())), 1)
 
 
 if __name__ == '__main__':

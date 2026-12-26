@@ -1,0 +1,24 @@
+# Genuine Electron's answers
+
+`<version>.json` is what the fixtures and questions of this directory's parent heard from that Electron, and
+`<version>-fuse-off.json` what a copy without the `file:` fuse said. `source.json` says which run they are from.
+`take_records.py` writes them; nobody edits them.
+
+## Not Electron's behaviour
+
+Some answers come from how they were asked. Don't build anything on these:
+
+| Answer | Why it isn't Electron's |
+|---|---|
+| `secure: true` for an `http:` page | The page is on 127.0.0.1, which counts as secure. An ordinary `http:` page isn't. |
+| `clone`, `bridge`: `buffer` from the page, "throws ... reading 'from'" | The page has no `Buffer`, so the fixture failed to make one. The bridge was never asked. |
+| `clone`, `bridge`: `sharedBuffer`, "this world has none" | The page isn't cross-origin isolated, so there was none to send. Only the app's side was asked. |
+| `Electron Helper`, `Electron Helper (Renderer)`, the app's directory in `argv` | The app isn't packaged. A packaged one has helpers of its own name and no such argument (inferred). |
+| The security warning on the console | It says itself that a packaged app doesn't show it. |
+| Offsets of a `Buffer`, such as 21328 of 65536 | A place in Node's pool, different each time. That the whole pool's `ArrayBuffer` arrives does hold. |
+| "an insecure image: refused", with the protection out too | Chromium probably asks for it by `https:`, which that server doesn't speak (inferred). |
+| Geolocation `granted` | Electron's state alone. Whether a page gets a position is also macOS's decision, and wasn't asked. |
+| `getSystemVersion`, the feature lists in `argv` | That Mac's and that build's. |
+| Ports, process ids, tokens, handles, clock ticks | That run's. |
+
+Every window had `show: false`, and Electron ran with a mock keychain, on arm64.

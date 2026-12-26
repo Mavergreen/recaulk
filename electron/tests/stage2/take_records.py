@@ -7,7 +7,8 @@
   take_records.py RUN COMMIT DIRECTORY
 
 RUN is the run's id, COMMIT the whole commit it ran on, DIRECTORY its unpacked artifact. The fixtures here must be that
-commit's, and every record that genuine.pins and questions.json ask for must be there and complete.
+commit's, and every record that genuine.pins and questions.json ask for must be there and complete, with no path of the
+runner's home in it. Afterwards take each "awaits_a_run" out of questions.json, and read expected/README.md again.
 """
 import hashlib
 import json
@@ -51,7 +52,10 @@ def name_of(record):
 
 def without_place(text):
     """A record's text without the directory that the runner had unpacked Electron in."""
-    return re.sub(r'"/[^"]*/Electron\.app/', '"ELECTRON/Electron.app/', text)
+    text = re.sub(r'"/[^"]*/Electron\.app/', '"ELECTRON/Electron.app/', text)
+    if '/Users/' in text:
+        raise ValueError('it has a path of the runner: %s' % text[max(0, text.index('/Users/') - 60):][:160])
+    return text
 
 
 def main(run, commit, directory):
@@ -65,7 +69,10 @@ def main(run, commit, directory):
     for name in sorted(names):
         with open(os.path.join(directory, name), 'rb') as f:
             data = f.read()
-        uploaded[name], texts[name] = hashlib.sha256(data).hexdigest(), without_place(data.decode('utf-8'))
+        try:
+            uploaded[name], texts[name] = hashlib.sha256(data).hexdigest(), without_place(data.decode('utf-8'))
+        except ValueError as e:
+            sys.exit('take_records: %s: %s' % (name, e))
         record = json.loads(texts[name])
         if name_of(record) != name or record['partial'] or not record['whole']:
             sys.exit('take_records: %s is not a complete record of its name' % name)

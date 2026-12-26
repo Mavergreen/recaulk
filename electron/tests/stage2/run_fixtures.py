@@ -220,6 +220,21 @@ def judge(said, negative=False, question=False):
     return 'holds' if not differing(said) else 'differs'
 
 
+def settled(record, known, negative=False, question=False):
+    """The verdict of a complete record, where a version that is known to differ gives the answers `known`."""
+    verdict = judge(record, negative, question)
+    if known and same({n: record['claims'][n]['got'] for n in differing(record)}, known):
+        return 'differs, expected'
+    return 'no longer differs' if known and verdict == 'holds' else verdict
+
+
+def twin_settled(record, twin, only_told):
+    """(the verdict of a twin whose protection is out, the claims that did not notice)"""
+    judge(twin, True)
+    blind = unnoticed(record, twin)
+    return 'unnoticed' if set(blind) - set(only_told) or len(blind) == len(record['claims']) else 'noticed', blind
+
+
 class Runner:
     def __init__(self, electron, version, seconds=40, budget=900, extra=(), grace=5, clock=time.monotonic):
         self.electron, self.version, self.seconds, self.extra, self.clock = electron, version, seconds, list(extra), clock
@@ -332,10 +347,7 @@ def run(runner, required, questions, only='', fuse_off=False, expected=None, say
             if 'claims' in record:
                 record['told'] = sorted('%s: refused' % n for n, c in record['claims'].items()
                                         if 'one_of' in c and c['got'] == 'refused')
-                if known and same({n: record['claims'][n]['got'] for n in differing(record)}, known):
-                    record['verdict'] = 'differs, expected'
-                elif known and record['verdict'] == 'holds':
-                    record['verdict'] = 'no longer differs'
+                record['verdict'] = settled(record, known, negative)
             result['fixtures'].setdefault(cls, {})[slug] = record
             note(cls, slug, record)
             if not negative or known or about in required['never_unprotected']:
@@ -345,13 +357,12 @@ def run(runner, required, questions, only='', fuse_off=False, expected=None, say
                 if 'claims' not in record:
                     twin = {'verdict': 'INCOMPLETE', 'why': 'the protected one is INCOMPLETE, so there is nothing to compare'}
                 else:
-                    twin['unnoticed'] = unnoticed(record, twin)
-                    blind = set(twin['unnoticed']) - set(required['only_told'].get(about, {}))
-                    twin['verdict'] = 'unnoticed' if blind or len(twin['unnoticed']) == len(record['claims']) else 'noticed'
+                    twin['verdict'], twin['unnoticed'] = twin_settled(record, twin, required['only_told'].get(about, {}))
             result['unprotected'].setdefault(cls, {})[slug] = twin
             note(cls, slug + ', unprotected', twin)
+    apps = {q['name']: q.get('app', questions['app']) for q in questions['questions']}
     for name in asked(questions, runner.version, only, fuse_off):
-        record = runner.fixture(questions['app'], name, question=True)
+        record = runner.fixture(apps[name], name, question=True)
         result['questions'][name] = record
         note('question', name, record)
     return result
