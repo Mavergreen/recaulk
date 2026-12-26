@@ -16,13 +16,15 @@ codesign
 - A program in a bundle whose Info.plist it doesn't bind, or binds another's: `Info.plist=not bound`, and `codesign -v` refuses the
   file, "invalid Info.plist (plist or signature have been modified)" (E, C; guest).
 - One that binds it: `Info.plist entries=8`, and `codesign -v` still refuses the file, "code has no resources but signature indicates
-  they must be present" (all the others; guest). Only a sealed bundle could satisfy it, and this makes none.
-- `codesign -v PID` accepts the running process either way (here).
+  they must be present" (all the others; guest). That only a sealed bundle would satisfy it is an inference; this makes none.
+- `codesign -v PID` accepts the running process of a program that doesn't bind its Info.plist (here). For one that does it is not
+  recorded.
 - The requirement of --named reads back as `designated => identifier "IDENTIFIER"`, and without it as `cdhash H"..."` (guest). Its
-  bytes are what 10.9.5's csreq compiles from `identifier "..."`, for identifiers of each length modulo 4 (here). They are laid out
-  as in 10.9.5's own /bin/ls.
+  bytes are what 10.9.5's csreq compiles from `identifier "..."`, for identifiers of each length modulo 4, 0 included (here). They are
+  laid out as in 10.9.5's own /bin/ls.
 
-The kernel ran every one but H, started by exec from a parent (guest), and by `open` one that binds no Info.plist.
+The kernel ran every one that was started: by exec from a parent (guest), and by `open` one that binds no Info.plist. H never ran, for
+its file was not executable; that says nothing of its signature.
 
 The Keychain, an item of securityd's default access, with interaction off (guest)
 - A program that doesn't bind its Info.plist can't read its own item: -25293, errSecAuthFailed (E). So bind it.
@@ -33,8 +35,8 @@ The Keychain, an item of securityd's default access, with interaction off (guest
   that claims the same identifier and requirement can is not measured (H, whose file was not executable): assume that it can.
 
 Not tried: Gatekeeper and quarantine, a sealed bundle, entitlements, any flag but adhoc, a version of the code directory but 0x20100,
-hashes but SHA-1, pages but 4096, a library or a bundle instead of a program, a universal file, a program that is signed already
-(refused here), and any system but 10.9.5.
+hashes but SHA-1 (Drydock has measured SHA-256 on 10.9.5, for its drydock-codesign), pages but 4096, a library or a bundle instead of
+a program, a universal file, a program that is signed already (refused here), and any system but 10.9.5.
 
 The file needs 16 free bytes after its load commands, for LC_CODE_SIGNATURE: build-electron-node-probes.sh links with -headerpad."""
 import hashlib
