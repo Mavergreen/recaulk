@@ -32,7 +32,7 @@ function print(what) {
 }
 
 class Report {
-  constructor() { this.claims = {}; this.controls = {}; this.notes = {}; }
+  constructor() { this.claims = {}; this.controls = {}; this.notes = {}; this.active = new Set(); this.strays = 0; }
   static add(to, name, value) {
     if (name in to) throw new Error(`${name} is reported twice`);
     to[name] = value;
@@ -43,7 +43,8 @@ class Report {
     Report.add(this.notes, name, plain(got));
     print({ noted: [name, this.notes[name]] });
   }
-  // The same of what `work` gives, or why it gave nothing within `ms`. Gives the answer, or null.
+  // The same of what `work` gives, or why it gave nothing within `ms`. Gives the answer, or null. `work` is given `own`: a
+  // listener or a timer that own() wraps fails this case if it throws.
   async case(name, work, ms = 6000) {
     const left = Math.min(ms, UNTIL - Date.now());
     if (left < 500) {
@@ -51,9 +52,17 @@ class Report {
       return null;
     }
     let timer;
-    const late = new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`nothing after ${left} ms`)), left); });
+    let stop;
+    const stopped = new Promise((_resolve, reject) => {
+      stop = reject;
+      timer = setTimeout(() => reject(new Error(`nothing after ${left} ms`)), left);
+    });
+    const own = (f) => (...values) => {
+      try { return f(...values); } catch (e) { stop(new Error(`uncaught: ${(e && e.message) || e}`)); return undefined; }
+    };
+    this.active.add(stop);
     try {
-      const got = await Promise.race([Promise.resolve().then(work), late]);
+      const got = await Promise.race([Promise.resolve().then(() => work(own)), stopped]);
       this.note(name, got);
       return got;
     } catch (e) {
@@ -61,14 +70,21 @@ class Report {
       return null;
     } finally {
       clearTimeout(timer);
+      this.active.delete(stop);
     }
+  }
+  // An exception that nothing caught. Its case is the one that runs. Of several nobody can tell which, so none is believed.
+  stray(error) {
+    const why = `uncaught: ${(error && error.message) || error}`;
+    if (!this.active.size) this.note(`outside every case, ${this.strays += 1}`, `failed: ${why}`);
+    for (const stop of this.active) stop(new Error(this.active.size > 1 ? `${why}, in this case or one beside it` : why));
   }
   // Several cases, `atOnce` at a time: {name: answer}.
   async cases(names, work, { atOnce = 1, ms = 6000 } = {}) {
     const got = {};
     const left = [...names];
     await Promise.all(Array.from({ length: atOnce }, async () => {
-      while (left.length) { const name = left.shift(); got[name] = await this.case(name, () => work(name), ms); }
+      while (left.length) { const name = left.shift(); got[name] = await this.case(name, (own) => work(name, own), ms); }
     }));
     return got;
   }
@@ -86,8 +102,8 @@ function run(fixtures) {
   const report = new Report();
   const fail = (error) => { tell(report, error || new Error('failed')); app.exit(1); };
   // platform: Electron shows a dialog for an exception that nothing catches
-  process.on('uncaughtException', fail);
-  process.on('unhandledRejection', fail);
+  process.on('uncaughtException', (error) => report.stray(error));
+  process.on('unhandledRejection', (error) => report.stray(error));
   if (args.data) app.setPath('userData', args.data);
   app.on('window-all-closed', () => {});
   app.whenReady().then(async () => {

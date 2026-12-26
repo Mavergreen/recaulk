@@ -21,8 +21,8 @@ function program(command, { env = {}, ms = 4000, now = () => {} } = {}) {
     child.stdout.on('data', (d) => {
       out = lines(out + d, (line) => {
         if (!line.startsWith('said ')) return;
-        said.push(JSON.parse(line.slice(5)));
-        if (said[said.length - 1] === 'now') now(child);
+        try { said.push(JSON.parse(line.slice(5))); } catch (e) { errors.push(`no JSON: ${line}`); }
+        if (said[said.length - 1] === 'now') Promise.resolve().then(() => now(child)).catch((e) => errors.push(`no signal: ${e.message}`));
       });
     });
     child.stderr.on('data', (d) => { err = lines(err + d, (line) => { if (line.trim() && !THEIRS.test(line)) errors.push(line); }); });

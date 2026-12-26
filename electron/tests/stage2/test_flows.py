@@ -99,6 +99,39 @@ class Flows(unittest.TestCase):
         self.assertIn('no webPreferences at all', got['notes'])
         self.assertNotIn('null ones', got['notes'])
 
+    def question(self, name, faults):
+        record = self.run_as(only='questions/' + name, faults=faults)['questions'][name]
+        self.assertEqual(record['verdict'], 'recorded', record)
+        return record
+
+    def test_the_end_of_a_first_page_is_not_in_a_case(self):
+        # The stand-in says of which address its did-stop-loading is.
+        record = self.question('loads', 'late-stop')
+        self.assertEqual(r.went_wrong(record), [])
+        stops = {name: [e[1] for e in one['events'] if e[0] == 'did-stop-loading'] for name, one in record['notes'].items()}
+        # The reload is of that page, and has an end of its own.
+        self.assertEqual({name: of.count('SITE/quick?first') for name, of in stops.items() if 'SITE/quick?first' in of}, {'reload, over a page': 1})
+        self.assertEqual(stops['only a fragment'], ['SITE/quick?first#part'])
+
+    def test_a_late_hook_is_no_other_guests(self):
+        notes = self.question('guests', 'late-hook')['notes']
+        self.assertEqual(notes['a preload: a bad escape'], 'no hook, though a plain guest after it had one')
+        self.assertEqual(notes['a preload: dots'], {'preload': 'file:///a/../b/./c.js'})
+        self.assertEqual([x['preload'] for x in notes['hooks that came after "no hook" was said']], ['file:///a%zzb.js'])
+
+    def test_directories_are_compared_once_they_are_there(self):
+        notes = self.question('stores', '')['notes']
+        for what, one in (('differ in case', True), ('differ in Unicode form', True), ('differ', False)):
+            self.assertEqual(notes['two that %s: are they in one directory' % what],
+                             {'there before any cookie': [False, False], 'there after one in each': [True, True], 'one directory': one})
+
+    def test_a_stray_exception_costs_its_own_case(self):
+        for name, faults, case, count in (('downloads', 'throwing-item', 'paused inside, and resumed later', 6),
+                                          ('defaults', 'stray-exception', 'partition memory', 17)):
+            record = self.question(name, faults)
+            self.assertEqual((r.went_wrong(record), len(record['notes'])), ([case], count))
+            self.assertEqual(record['notes'][case], 'failed: uncaught: a stray one')
+
     def differs(self, faults, slug, *claims):
         result = self.run_as(only='A1-sandboxed/' + slug, faults=faults)
         record = result['fixtures']['A1-sandboxed'][slug]

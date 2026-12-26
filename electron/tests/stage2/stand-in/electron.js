@@ -101,12 +101,12 @@ function fromPartition(name) {
   if (stores[name]) return stores[name];
   const file = name === '' && data && path.join(data, 'store.json');
   const kept = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { cookies: {}, local: {}, database: {} };
-  const save = () => { if (file) fs.writeFileSync(file, JSON.stringify(kept)); };
+  // The directory comes with what is kept in it.
+  const save = () => { if (place) fs.mkdirSync(place, { recursive: true }); if (file) fs.writeFileSync(file, JSON.stringify(kept)); };
   const watch = new EventEmitter();
   const persistent = name.startsWith('persist:') && data;
   // As a disk that ignores case has it.
   const place = persistent ? path.join(data, 'Partitions', encodeURIComponent(name.slice(8).toLowerCase().normalize('NFC'))) : null;
-  if (place) fs.mkdirSync(place, { recursive: true });
   const ses = Object.assign(new EventEmitter(), {
     storagePath: place, protocol: protocolOf(),
     kept, preloads: [], asks: null, checks: null, verify: null,
@@ -488,6 +488,11 @@ class Contents extends EventEmitter {
   getLastWebPreferences() { return this.given; }
   stop() {}
   attach(e) {
+    // Late enough to come while the next guest waits for its own.
+    const late = FAULTS.has('late-hook') && e.preload ? { 'file:///a%zzb.js': 1700, 'file:///a/../b/./c.js': 400 }[e.preload] : 0;
+    if (late) setTimeout(() => this.attachNow(e), late); else this.attachNow(e);
+  }
+  attachNow(e) {
     const given = { nodeIntegration: 'nodeintegration' in e, partition: e.partition, ...(e.preload ? { preload: e.preload } : {}) };
     let stopped = false;
     this.emit('will-attach-webview', { preventDefault: () => { stopped = true; } }, given, { src: e.src });
@@ -501,7 +506,8 @@ class Contents extends EventEmitter {
   }
   async loadURL(url, opener = null) {
     if (!URL.canParse(url)) throw Object.assign(new Error(`ERR_INVALID_URL (-300) loading '${url}'`), { code: 'ERR_INVALID_URL', errno: -300 });
-    if (FAULTS.has('stuck-page') && this.given.partition === 'memory') await new Promise(() => {});
+    if (FAULTS.has('stray-exception') && this.given.partition === 'memory') setTimeout(() => { throw new Error('a stray one'); }, 0);
+    if (FAULTS.has('stray-exception') && this.given.partition === 'memory' || FAULTS.has('stuck-page') && this.given.partition === 'memory') await new Promise(() => {});
     this.loading = true;
     this.leave();
     const make = (policy) => { this.page = new Page({ url, prefs: this.prefs, ses: this.ses, contents: this, opener, policy }); };
@@ -511,8 +517,9 @@ class Contents extends EventEmitter {
     if (!opener) make(got.headers['content-security-policy']);
     this.emit('did-navigate', {}, url);
     await this.page.start(got.body.toString());
-    this.loading = false;
     this.emit('dom-ready');
+    if (!FAULTS.has('late-stop')) this.loading = false;
+    else setTimeout(() => { this.loading = false; this.emit('did-stop-loading', {}, url); }, 80);
   }
   get mainFrame() {
     const contents = this;
@@ -522,7 +529,7 @@ class Contents extends EventEmitter {
   isOffscreen() { return !!this.prefs.offscreen; }
   downloadURL(url) {
     const item = Object.assign(new EventEmitter(), { state: 'progressing', paused: false, pause: () => { item.paused = true; }, resume: () => { item.paused = false; },
-      cancel: () => { item.state = 'cancelled'; setImmediate(() => item.emit('done', {}, item.state)); }, isPaused: () => item.paused, canResume: () => true,
+      cancel: () => { item.state = 'cancelled'; setImmediate(() => item.emit('done', {}, item.state)); }, isPaused: () => item.paused, canResume: () => { if (FAULTS.has('throwing-item')) throw new Error('a stray one'); return true; },
       getState: () => item.state, getReceivedBytes: () => 0, getTotalBytes: () => 0, setSavePath: (to) => { item.to = to; } });
     load(url, this.ses).then((got) => {
       let stopped = false;

@@ -3,6 +3,7 @@
 //       that no file changes that the answers already recorded are the answers of
 const { BrowserWindow, ipcMain, session } = require('electron');
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
 const { run } = require('./run.js');
 const { ownAddress, serve } = require('./server.js');
@@ -28,6 +29,15 @@ const sessionOf = (contents, others = {}) => (contents.session === session.defau
 const outcome = (promise, ms) => Promise.race([
   promise.then(() => 'resolves', (e) => ({ rejects: String(e.code), number: String(e.errno), message: e.message, url: String(e.url) })),
   wait(ms).then(() => `still pending after ${ms} ms`)]);
+
+// An address of this machine where nobody listens any more.
+async function closed() {
+  const server = net.createServer();
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  const { port } = server.address();
+  await new Promise((resolve) => { server.close(resolve); });
+  return `http://127.0.0.1:${port}/`;
+}
 
 const EVENTS = ['did-start-loading', 'did-start-navigation', 'did-navigate', 'did-navigate-in-page', 'did-fail-provisional-load',
   'did-fail-load', 'did-finish-load', 'did-stop-loading', 'destroyed'];
@@ -73,7 +83,7 @@ run({
       'reload, over no page': [false, 'slow', 100, (win) => win.webContents.reload()],
       'stop': [false, 'slow', 100, (win) => win.webContents.stop()],
       'stop, once its document is there': [false, 'unfinished', 100, (win) => win.webContents.stop()],
-      'a fragment of the page that is there': [true, 'slow', 100, (win, at) => win.loadURL(at('quick#part'))],
+      'a fragment of the page that is there': [true, 'slow', 100, (win, at) => win.loadURL(at('quick?first#part'))],
       'the page goes itself': [true, 'slow', 100, { page: `location.href = '/quick?itself'` }],
       'the page goes to a fragment': [true, 'slow', 100, { page: `location.hash = 'itself'` }],
       'a page whose script moves on': [false, 'moves?to=/quick', 0, null],
@@ -82,20 +92,25 @@ run({
       'close': [false, 'slow', 100, (win) => win.close()],
       'close, over a page': [true, 'slow', 100, (win) => win.close()],
       'destroy': [false, 'slow', 100, (win) => win.destroy()],
-      'only a fragment': [true, 'quick#part', 300, null],
+      'only a fragment': [true, 'quick?first#part', 300, null],
       'an address that is none': [false, 'no address', 0, null],
-      'no answer from the server': [false, 'http://127.0.0.1:1/', 0, null],
+      'no answer from the server': [false, null, 0, null],
       'a page that is missing': [false, 'missing', 0, null],
     };
     const got = await r.cases(Object.keys(cases), async (name) => {
       const [first, what, ms, inTheWay] = cases[name];
       const site = await slow();
       const at = (one) => `${site.origin}/${one}`;
-      const address = name === 'an address that is none' || what.startsWith('http:') ? what : at(what);
+      const address = what === null ? await closed() : name === 'an address that is none' ? what : at(what);
       const win = make();
       const { webContents } = win;
       try {
-        if (first) await win.loadURL(at('quick'));
+        if (first) {
+          await win.loadURL(at('quick?first'));
+          // The promise comes with did-finish-load, and did-stop-loading may come after it.
+          await until('the first page to be done', () => !webContents.isLoading(), 2500);
+          await new Promise((resolve) => { setImmediate(resolve); });
+        }
         const events = [];
         for (const event of EVENTS) {
           webContents.on(event, (_event, ...values) => { events.push([event, ...values.filter((v) => ['boolean', 'number', 'string'].includes(typeof v)).slice(0, 4)]); });
@@ -121,7 +136,7 @@ run({
         const answer = { its: await its, ...(other ? { other: await other } : {}) };
         await wait(inTheWay && inTheWay.page ? 400 : 100);
         if (inTheWay && inTheWay.page && !(site.meanwhile.moves || []).includes('/slow')) throw new Error('it is not certain that it was still loading');
-        return JSON.parse(JSON.stringify({ ...answer, events: events.slice(0, 24) }).split(site.origin).join('SITE'));
+        return JSON.parse(JSON.stringify({ ...answer, events: events.slice(0, 24) }).split(site.origin).join('SITE').split(address.slice(0, -1)).join(what === null ? 'NOBODY' : address.slice(0, -1)));
       } finally {
         if (!win.isDestroyed()) win.destroy();
       }
@@ -287,37 +302,50 @@ run({
   async guests(r) {
     const site = await serve();
     const win = make({ webPreferences: { webviewTag: true } });
-    let heard = null;
-    let keep = false;
+    // By the guest's own address, so that a hook that comes late is no other guest's.
+    const heard = new Map();
+    const missed = [];
+    let count = 0;
+    let keep = '';
     let guest = null;
-    win.webContents.on('will-attach-webview', (event, given) => {
-      heard = simply(given);
-      if (!keep) event.preventDefault();
+    win.webContents.on('will-attach-webview', (event, given, params) => {
+      heard.set(params.src, simply(given));
+      if (params.src !== keep) event.preventDefault();
     });
     win.webContents.on('did-attach-webview', (_event, contents) => { guest = contents; });
     await win.loadURL(`${site.origin}/page.html`);
-    const attach = async (attributes) => {
-      heard = null;
+    const add = async (attributes, kept) => {
+      const src = `${site.origin}/page.html?guest=${count += 1}`;
+      if (kept) keep = src;
       await ask(win, `(() => { const e = document.createElement('webview');
-        for (const [k, v] of Object.entries(${JSON.stringify({ src: `${site.origin}/page.html?guest`, ...attributes })})) e.setAttribute(k, v);
+        for (const [k, v] of Object.entries(${JSON.stringify({ src, ...attributes })})) e.setAttribute(k, v);
         document.body.appendChild(e); })()`);
-      await until('the hook', () => heard, 1500).catch(() => {});
-      return heard || 'no hook';
+      await until('the hook', () => heard.has(src), 1500).catch(() => {});
+      return src;
+    };
+    // That it has no hook is only known once a plain guest, added after it, has had one.
+    const attach = async (attributes, kept) => {
+      const src = await add(attributes, kept);
+      if (heard.has(src)) return heard.get(src);
+      if (!heard.has(await add({}))) throw new Error('no hook came, and none for a plain guest after it');
+      if (heard.has(src)) return heard.get(src);
+      missed.push(src);
+      return 'no hook, though a plain guest after it had one';
     };
     for (const [name, preload] of Object.entries(preloads)) {
       await r.case(`a preload: ${name}`, async () => {
         const got = await attach({ preload });
-        return got === 'no hook' ? got : { preload: String(got.preload) };
+        return typeof got === 'string' ? got : { preload: String(got.preload) };
       });
     }
     await r.case('every flag, bare', () => attach({ nodeintegration: '', nodeintegrationinsubframes: '', disablewebsecurity: '', plugins: '', partition: 'memory' }));
     await r.case('webpreferences', () => attach({ webpreferences: 'contextIsolation=no, sandbox=0, webSecurity=false, nodeIntegration, javascript=yes' }));
-    keep = true;
-    await r.case('no attribute', () => attach({}));
+    await r.case('no attribute', () => attach({}, true));
     await r.case('the guest', async () => {
-      await until('the guest', () => guest && guest.getURL().endsWith('?guest') && !guest.isLoading());
+      await until('the guest', () => guest && guest.getURL() === keep && !guest.isLoading());
       return { session: sessionOf(guest), last: last(guest), page: await guest.executeJavaScript(FACTS) };
     });
+    r.note('hooks that came after "no hook" was said', missed.filter((src) => heard.has(src)).map((src) => heard.get(src)));
   },
 
   async switches(r, { scratch }) {
@@ -361,17 +389,26 @@ run({
     r.note('where each is kept', Object.fromEntries(['', 'name', 'persist:', 'persist:Name', 'persist:name', 'persist:\u00e9', 'persist:e\u0301',
       'persist:a/b c'].map((name) => [name, String(of(name).storagePath)])));
     // Whether two sessions are one store on a disk that takes both names for one.
+    const there = (name) => fs.existsSync(of(name).storagePath);
     const place = (name) => { const { dev, ino } = fs.statSync(of(name).storagePath); return `${dev} ${ino}`; };
+    const keep = async (name, kept) => {
+      await of(name).cookies.set({ url: 'http://127.0.0.1/', name: kept, value: 'one', expirationDate: 4e9 });
+      await of(name).cookies.flushStore();
+    };
     for (const [what, one, other] of [['differ in case', 'persist:Name', 'persist:name'], ['differ in Unicode form', 'persist:\u00e9', 'persist:e\u0301'],
       ['differ', 'persist:one', 'persist:other']]) {
-      await r.case(`two that ${what} are in one directory`, async () => {
-        await until('their directories', () => [one, other].every((name) => fs.existsSync(of(name).storagePath)), 3000);
-        return place(one) === place(other);
-      });
+      const both = [one, other];
+      const early = both.map(there);
       await r.case(`two that ${what}: a cookie of the one is there for the other`, async () => {
-        await of(one).cookies.set({ url: 'http://127.0.0.1/', name: 'kept', value: 'one', expirationDate: 4e9 });
-        await of(one).cookies.flushStore();
+        await keep(one, 'kept');
         return { one: (await of(one).cookies.get({ name: 'kept' })).length, other: (await of(other).cookies.get({ name: 'kept' })).length };
+      });
+      // A session has only the name of its directory until something is kept in it.
+      await r.case(`two that ${what}: are they in one directory`, async () => {
+        for (const name of both) await keep(name, 'to make it');
+        await until('their directories', () => both.every(there), 3000).catch(() => {});
+        const now = both.map(there);
+        return { 'there before any cookie': early, 'there after one in each': now, 'one directory': now.every(Boolean) ? place(one) === place(other) : 'not known' };
       });
     }
     const changes = async (name, work) => {
@@ -395,8 +432,8 @@ run({
     const load = async (ses, address) => {
       const win = make({ webPreferences: { session: ses } });
       try {
-        await win.loadURL(address);
-        return await ask(win, 'document.body.textContent');
+        const how = await outcome(win.loadURL(address), 1500);
+        return how === 'resolves' ? await Promise.race([ask(win, 'document.body.textContent'), wait(1000).then(() => 'the page is silent')]) : how;
       } catch (e) { return `rejects ${e.code || e.message}`; } finally { win.destroy(); }
     };
     await r.case('protocol.handle twice', async () => {
@@ -431,11 +468,11 @@ run({
       'cancelled inside': (item) => item.cancel(),
       'refused by preventDefault': (_item, event) => event.preventDefault(),
       'paused and resumed inside': (item) => { item.pause(); item.resume(); },
-      'paused inside, and resumed later': (item, _event, say) => { item.pause(); setTimeout(() => { say(['resume', item.isPaused(), item.canResume()]); item.resume(); }, 900); },
-      'paused inside, and cancelled later': (item, _event, say) => { item.pause(); setTimeout(() => { say(['cancel', item.isPaused()]); item.cancel(); }, 300); },
+      'paused inside, and resumed later': (item, _event, say, own) => { item.pause(); setTimeout(own(() => { say(['resume', item.isPaused(), item.canResume()]); item.resume(); }), 900); },
+      'paused inside, and cancelled later': (item, _event, say, own) => { item.pause(); setTimeout(own(() => { say(['cancel', item.isPaused()]); item.cancel(); }), 300); },
     };
     const names = Object.keys(inside);
-    await r.cases(names, async (name) => {
+    await r.cases(names, async (name, own) => {
       const site = await slow();
       const ses = session.fromPartition(`download ${names.indexOf(name)}`);
       const win = make({ webPreferences: { session: ses } });
@@ -443,15 +480,15 @@ run({
       const order = [];
       const say = (what) => { if (order.length < 30) order.push(what); };
       let over = false;
-      ses.on('will-download', (event, item) => {
+      ses.on('will-download', own((event, item) => {
         say(['will-download', item.getState(), item.getReceivedBytes() > 0 ? 'has bytes' : 'no bytes', item.getTotalBytes()]);
         item.setSavePath(to);
         // Progress may be told any number of times.
-        item.on('updated', (_event, state) => { const now = ['updated', state, item.isPaused()]; if (String(order[order.length - 1]) !== String(now)) say(now); });
-        item.on('done', (_event, state) => { say(['done', state, item.getState()]); over = true; });
-        inside[name](item, event, say);
+        item.on('updated', own((_event, state) => { const now = ['updated', state, item.isPaused()]; if (String(order[order.length - 1]) !== String(now)) say(now); }));
+        item.on('done', own((_event, state) => { say(['done', state, item.getState()]); over = true; }));
+        inside[name](item, event, say, own);
         say(['the listener returns', item.getState(), item.isPaused()]);
-      });
+      }));
       await win.loadURL(`${site.origin}/quick`);
       win.webContents.downloadURL(`${site.origin}/file`);
       say(['downloadURL returned']);

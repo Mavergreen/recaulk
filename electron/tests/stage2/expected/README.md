@@ -1,8 +1,16 @@
 # Genuine Electron's answers
 
 `<version>.json` is what the fixtures and questions of this directory's parent heard from that Electron, and
-`<version>-fuse-off.json` what a copy without the `file:` fuse said. `source.json` says which run they are from.
-`take_records.py` writes them; nobody edits them.
+`<version>-fuse-off.json` what copies of it said, each with one fuse off and all others as they were:
+
+| Copy without | Questions |
+|---|---|
+| `grant_file_protocol_extra_privileges` (`file`) | `fetch-file` |
+| `node_options` | `nodes` |
+| `node_cli_inspect` (`inspect`) | `signals` |
+
+Each such record names its fuse in `fuse_off` and has the copy's states in `fuses`. The first run had only the first copy.
+`source.json` says which run the records are from. `take_records.py` writes them; nobody edits them.
 
 ## Not Electron's behaviour
 
