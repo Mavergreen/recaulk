@@ -16,5 +16,8 @@
 int EHPayloadPath(const char *resources, const char *path, char *out, size_t room);
 // For the loader: relative to the bundle, as files.outputs has it. It compares this by EHNameSame with the paths in
 // files.load_before and requirements.node when an addon is opened. The library makes no such comparison itself.
+// 0 is the same for a file that isn't there, one outside the bundle and one without ROOM, so give PATH_MAX. RESOURCES must not
+// end in "/". For an addon that is being opened, 0 means that no receipt speaks of it: the loader refuses to open it, and goes on
+// to neither the comparison nor dlopen. A directory gets a name too, and matches no record.
 int EHBundlePath(const char *resources, const char *path, char *out, size_t room);
 #endif
