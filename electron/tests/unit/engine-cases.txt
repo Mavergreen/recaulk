@@ -1,5 +1,7 @@
 # The engine tests' cases, in engine.m's order: a name, then "both", or the one engine that it is for and why. Where another case
-# has the same purpose on the other engine, that is named last. tests/electron/engine-cases.sh holds engine.m's table to this.
+# has the same purpose on the other engine, that is named last. "host": it runs with either engine, and tests the host, not that.
+# Then the cases that may be NOTRUN on an engine: any other that is, fails. Each has the only reason it may give, or "until" and
+# the host's file that it waits for. tests/electron/engine-cases.sh holds engine.m to this, and ends the wait with that file.
 windowless_page wk measures that a page runs and is drawn in no window, or no other case can run
 windowless_pdf wk measures that a page in no window gives a PDF
 commit_before_claim wk measures the order that the engine's claims rest on
@@ -35,7 +37,7 @@ decision_without_delegate both
 policy_listener_without_delegate webkit1 calls its delegate method with a listener of its own; decision_without_delegate
 choose_files both
 file_listener_kinds webkit1 calls its delegate methods, one for each kind of listener; choose_files
-files_are_noted_before_the_answer both
+files_are_noted_before_the_answer host EHWindow, with an engine of the test's own
 file_paths_noted both
 file_paths_noted_without_time webkit1 the host's older way, by a script in its page
 zoom_round_trip both
@@ -79,17 +81,42 @@ download_without_delegate both
 response_download both
 download_survives_close both
 webkit_download webkit1 starts one by a private method of its WebView
-app_goes_first both
+app_goes_first host EHApp's end, with the tested engine in it
 defer_is_really_deferred webkit1 tests WebKit1's switch to answer a turn later
 defer_send_then_sync_keeps_order webkit1 tests WebKit1's switch to answer a turn later
 defer_asks_after_what_came_before webkit1 tests WebKit1's switch to answer a turn later
 defer_evaluate_inside_callsync webkit1 tests WebKit1's switch to answer a turn later
 defer_close_drops_events_and_completes_once webkit1 tests WebKit1's switch to answer a turn later
 defer_leaves_webkit_alone_while_it_waits webkit1 tests WebKit1's switch to answer a turn later
-cancelled_download_says_no_more both
-pause_answered_late both
+cancelled_download_says_no_more host EHApp, with a download of the test's own
+pause_answered_late host EHApp, with a download of the test's own
 cache both
 foundations_cache webkit1 looks into Foundation's cache, which only it uses; cache
 cookies_round_trip both
 stand_in_cookies webkit1 stands in for Foundation's cookies, which only it uses
 stand_in_credentials webkit1 stands in for Foundation's credentials, which only it uses
+notrun webkit1 cookies_round_trip not the guest
+notrun wk cookies_round_trip until EHWKSchemes.m
+notrun wk cache until EHWKSchemes.m
+notrun wk scheme_request until EHWKSchemes.m
+notrun wk close_inside_open_requested until EHWKPanels.m
+notrun wk wk_open_by_script until EHWKPanels.m
+notrun wk close_inside_dialog until EHWKPanels.m
+notrun wk choose_files until EHWKPanels.m
+notrun wk file_paths_noted until EHWKPanels.m
+notrun wk find_hit_and_miss until EHWKPanels.m
+notrun wk capture_size until EHWKPanels.m
+notrun wk edge_color until EHWKPanels.m
+notrun wk pdf_header until EHWKPanels.m
+notrun wk print_operation until EHWKPanels.m
+notrun wk download_events until EHWKDownload.m
+notrun wk wk_download_decided_late until EHWKDownload.m
+notrun wk download_overwrites_only_if_told until EHWKDownload.m
+notrun wk download_nil_path_cancels until EHWKDownload.m
+notrun wk download_cancelled_unanswered until EHWKDownload.m
+notrun wk download_cancelled_while_deciding until EHWKDownload.m
+notrun wk download_cancel_then_resume until EHWKDownload.m
+notrun wk wk_download_resumed until EHWKDownload.m
+notrun wk download_without_delegate until EHWKDownload.m
+notrun wk response_download until EHWKDownload.m
+notrun wk download_survives_close until EHWKDownload.m

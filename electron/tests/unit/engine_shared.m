@@ -1,5 +1,5 @@
 // The cases that every engine must pass. They know an engine only by EHEngine.h, and wait for what must come with waitFor, never
-// for a number of turns; tests/electron/engine-cases.sh sees to both. The last few test the host itself.
+// for a number of turns; tests/electron/engine-cases.sh sees to both. Those listed as "host" test the host.
 #import "engine_host.h"
 #import "EHApp.h"
 #import "EHWindow.h"
@@ -948,8 +948,11 @@ void file_paths_noted(void) {
     [view noteFilePaths:noted];
     id<EHEngineView> plain = viewFor(host, 2, nil);
     load(host, plain, @"c", @"<body></body>");
+    // Without a preload, noting leaves nothing in the page
+    NSString *names = @"Object.getOwnPropertyNames(window).sort().join()", *before = value(plain, names);
     [plain noteFilePaths:noted];
-    CHECK([value(plain, @"document.body.innerHTML") isEqual:@""], @"%@", value(plain, @"document.body.innerHTML"));
+    NSString *after = value(plain, names);
+    CHECK([before length] && [after isEqual:before], @"%lu, then %lu", (unsigned long)[before length], (unsigned long)[after length]);
     [plain close];
 }
 
@@ -975,7 +978,13 @@ void cookies_round_trip(void) { gForms->withCookies(useCookies); }
 // The engine and its downloads may outlive the app object, and hold no reference to it.
 void app_goes_first(void) {
     EHApp *app = [[EHApp alloc] init];
-    id<EHEngine> engine = [[object_getIvar(app, class_getInstanceVariable([EHApp class], "_engine")) retain] autorelease];
+    // The app has made WebKit1's; it is given the tested one instead, as it would have made that
+    Ivar its = class_getInstanceVariable([EHApp class], "_engine");
+    id<EHEngine> made = object_getIvar(app, its), engine = gEngine;
+    [made setDelegate:nil];
+    object_setIvar(app, its, [engine retain]);
+    [made release];
+    [engine setDelegate:app];
     IdleDownload *download = [[IdleDownload new] autorelease];
     [app engine:engine startedDownload:download inView:nil];
     CHECK([engine delegate] == app && [download delegate] == app);

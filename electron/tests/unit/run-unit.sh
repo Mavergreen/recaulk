@@ -5,6 +5,8 @@
 #       and, if it needs one, server. Each is run twice, without RECAULK_ENGINE_DEFER=1 and with it
 #       (EHWebKit1Engine.h); both must pass. host is run once: it has no WebKit1 engine, and does both itself.
 #       engine-wk is the program engine for WKWebView's engine, run once: the switch is WebKit1's.
+#       A PASS of engine or engine-wk names the cases that were NOTRUN, all of which engine-cases.txt lists; so it isn't "PASS"
+#       alone, which is what the guest's lanes ask for: "UNIT <name> PASS, 2 NOTRUN: <case> <case>".
 #       Prints "UNIT <name> PASS", "UNIT <name> FAIL <why>" or "UNIT <name> NOTRUN <why>" for each; exits 0 only if all
 #       pass.
 set -u
@@ -60,7 +62,12 @@ for name in "$@"; do
     verdict="$verdict exit $rc"
     [ "$run" = asked ] || verdict="$verdict $run"
   done
-  echo "UNIT $name $verdict"
   [ "$verdict" = PASS ] || fail=1
+  cases="$(cat "$W/$name".*/out 2>/dev/null | sed -n 's/^CASE [a-z0-9]* \([a-z0-9_]*\) NOTRUN .*/\1/p' | sort -u)"
+  case "$verdict:$cases" in
+    NOTRUN*|*:) ;;
+    *) verdict="$verdict, $(echo "$cases" | wc -l | tr -d ' ') NOTRUN: $(echo $cases)" ;;
+  esac
+  echo "UNIT $name $verdict"
 done
 exit $fail

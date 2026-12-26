@@ -522,6 +522,11 @@ void file_paths_noted_without_time(void) {
     CHECK([pathFor(one) isEqual:twin], @"%@", pathFor(one));
 
     [view close];
+    id<EHEngineView> plain = viewFor(host, 2, nil);
+    load(host, plain, @"c", @"<body></body>");
+    [plain noteFilePaths:@[one]];
+    CHECK([value(plain, @"typeof __electronNoteFilePaths") isEqual:@"undefined"]);
+    [plain close];
 }
 
 #pragma mark - Requests
