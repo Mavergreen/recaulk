@@ -198,25 +198,23 @@
   var webUtils = {
     getPathForFile: function (file) {
       if (!file) return '';
-      var paths = [], sameTimes = [];
+      // spec: world-preload.js getPathForFile -- WebKit's File may tell its time in whole seconds, so every file of that
+      // second is meant.
+      var isTheFiles = function (modified) {
+        var its = file.lastModified;
+        return typeof modified === 'number' && (modified === its || (its % 1000 === 0 && modified - modified % 1000 === its));
+      };
+      var paths = [];
       for (var i = 0; i < notedFiles.length; i++) {
         var noted = notedFiles[i];
-        if (noted.name !== file.name) continue;
+        if (noted.name !== file.name || paths.indexOf(noted.path) >= 0) continue;
         // A name on its own can be ambiguous, so the size settles it when the
         // File reports one.
         if (typeof file.size === 'number' && noted.size !== file.size) continue;
-        // spec: EHWindow.m notePaths: -- it tells no time, and then the last one noted is meant.
-        if (typeof noted.modified !== 'number') return paths[0] || noted.path;
-        // spec: world-preload.js getPathForFile -- WebKit's File may tell its time in whole seconds, so every file of
-        // that second is meant.
-        var modified = file.lastModified;
-        var sameTime = noted.modified === modified ||
-          (modified % 1000 === 0 && noted.modified - noted.modified % 1000 === modified);
-        if (paths.indexOf(noted.path) < 0) paths.push(noted.path);
-        if (sameTime && sameTimes.indexOf(noted.path) < 0) sameTimes.push(noted.path);
+        // A File tells the time that its file has now, or had when it came. One that the page made itself, or that nobody
+        // noted, has another.
+        if (isTheFiles(noted.modified) || isTheFiles(bridge.timeOfNotedPath(noted.path))) paths.push(noted.path);
       }
-      // Saved again since it was noted, a file has another time than its note. So the time only tells two apart.
-      if (paths.length > 1 && sameTimes.length) paths = sameTimes;
       if (paths.length > 1)
         throw new Error('webUtils.getPathForFile: cannot tell which file ' + file.name + ' is, of ' + paths.length +
           ' with its name, size and time');

@@ -493,7 +493,8 @@ static NSString *renderer(void) {
     return [[[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding] autorelease];
 }
 
-void file_paths_noted_without_time(void) {
+// spec: electron/runtime/js/renderer.js getPathForFile -- no path is better than another file's
+void file_paths_checked(void) {
     Host *host = [[Host new] autorelease];
     CHECK([renderer() length] > 0);
     id<EHEngineView> view = viewFor(host, 1, renderer());
@@ -513,13 +514,29 @@ void file_paths_noted_without_time(void) {
             "document.querySelector('input').files[0]); } catch (e) { return String(e); } })()");
     };
     time_t then = 1700000000;
-    NSString *one = datedFile(@"one/same.txt", @"12345", then), *twin = datedFile(@"twin/same.txt", @"abcde", then);
-    // spec: EHWindow.m notePaths: -- as the host itself notes them today: no time, and the last one noted counts
+    NSString *one = datedFile(@"one/same.txt", @"12345", then), *twin = datedFile(@"twin/same.txt", @"abcde", then + 60);
     load(host, view, @"b", @"<body></body>");
     CHECK([pathFor(one) isEqual:@""], @"%@", pathFor(one));         // a new document knows of none
-    for (NSString *path in @[one, twin])
-        value(view, [NSString stringWithFormat:@"__electronNoteFilePaths([{path: '%@', name: 'same.txt', size: 5}])", path]);
-    CHECK([pathFor(one) isEqual:twin], @"%@", pathFor(one));
+    NSString *(^timeOf)(NSString *) = ^NSString *(NSString *path) {
+        return value(view, [NSString stringWithFormat:@"String(__electronHostBridge.timeOfNotedPath(%@))", path]);
+    };
+    NSString *quoted = [NSString stringWithFormat:@"'%@'", one], *none = timeOf(@"'/etc/hosts'");
+    CHECK([none length] && [timeOf(quoted) isEqual:none] && [none integerValue] == 0, @"%@ %@", none, timeOf(quoted));
+    [view noteFilePaths:@[one]];
+    CHECK([timeOf(quoted) isEqual:@"1700000000000"], @"%@", timeOf(quoted));
+    for (NSString *other in @[@"'/etc/hosts'", @"{}", @"undefined", @"7"]) CHECK([timeOf(other) isEqual:none], @"%@", timeOf(other));
+    CHECK([pathFor(one) isEqual:one], @"%@", pathFor(one));
+    // Never noted: another file of that name and size, and one that the page makes
+    CHECK([pathFor(twin) isEqual:@""], @"%@", pathFor(twin));
+    NSString *made = value(view, @"__electronRuntime.electron.webUtils.getPathForFile(new File(['12345'], 'same.txt'))");
+    CHECK([made isEqual:@""], @"%@", made);
+    // Saved again since
+    datedFile(@"one/same.txt", @"54321", then + 30);
+    CHECK([pathFor(one) isEqual:one], @"%@", pathFor(one));
+    // Another one, copied over it with its time
+    [view noteFilePaths:@[twin]];
+    datedFile(@"one/same.txt", @"abcde", then + 60);
+    CHECK([pathFor(one) hasPrefix:@"Error: webUtils.getPathForFile: cannot tell which file"], @"%@", pathFor(one));
 
     [view close];
     id<EHEngineView> plain = viewFor(host, 2, nil);

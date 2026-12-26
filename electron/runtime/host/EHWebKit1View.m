@@ -165,6 +165,10 @@ static NSError *pageIsGone(void) {
 // On the request of loadURL:number:, which its load's data source keeps: which call it was, the key in _unstarted
 static NSString *const EHLoadNumber = @"EHLoadNumber";
 
+static NSNumber *modified(const struct stat *file) {
+    return @(file->st_mtimespec.tv_sec * 1000LL + file->st_mtimespec.tv_nsec / 1000000);
+}
+
 @implementation EHWebKit1View {
     EHPageView *_webView;
     EHBridge *_bridge;
@@ -182,6 +186,7 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
     NSInteger _lastKey;
     NSMutableDictionary *_unstarted;   // key -> EHUnstarted
     NSNumber *_following;              // the key of the load that WebKit is being allowed
+    NSMutableSet *_notedPaths;         // of noteFilePaths:
 }
 
 @synthesize delegate = _delegate, viewId = _viewId, closed = _closed, preloadScripts = _preloadScripts;
@@ -244,7 +249,7 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
     [self close];
     EHForget(self);   // also what came after an earlier close
     [_bridge release]; [_requests release]; [_downloads release]; [_webView release]; [_documentId release]; [_held release];
-    [_unstarted release]; [_committedURL release];
+    [_unstarted release]; [_committedURL release]; [_notedPaths release];
     [_preloadScripts release]; [_userAgent release]; [_dragRegions release]; [_controlRegions release];
     [super dealloc];
 }
@@ -584,14 +589,21 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
     for (NSString *path in paths) {
         struct stat file;
         if (stat([path UTF8String], &file) != 0) continue;   // the file a link names, as WebKit's File has it
-        long long modified = file.st_mtimespec.tv_sec * 1000LL + file.st_mtimespec.tv_nsec / 1000000;
+        if (!_notedPaths) _notedPaths = [[NSMutableSet alloc] init];
+        [_notedPaths addObject:path];
         [entries addObject:@{@"path": path, @"name": [path lastPathComponent], @"size": @((long long)file.st_size),
-                             @"modified": @(modified)}];
+                             @"modified": modified(&file)}];
     }
     NSData *json = [NSJSONSerialization dataWithJSONObject:entries options:0 error:NULL];
     NSString *encoded = [[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] autorelease];
     [_webView stringByEvaluatingJavaScriptFromString:[NSString stringWithFormat:
         @"if(window.__electronNoteFilePaths)window.__electronNoteFilePaths(%@)", encoded]];
+}
+
+- (NSNumber *)timeOfNotedPath:(NSString *)path {
+    struct stat file;
+    if (![path isKindOfClass:[NSString class]] || ![_notedPaths containsObject:path]) return nil;
+    return stat([path UTF8String], &file) == 0 ? modified(&file) : nil;
 }
 
 #pragma mark - WebFrameLoadDelegate

@@ -9,4 +9,5 @@
 - (void)send:(NSString *)payloadJSON;
 - (void)log:(NSString *)message;
 - (void)preloadFailed:(NSString *)message;
+- (NSNumber *)timeOfNotedPath:(NSString *)path;   // EHWebKit1View.h
 @end

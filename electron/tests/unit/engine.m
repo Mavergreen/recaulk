@@ -50,7 +50,7 @@
     WEBKIT1(file_listener_kinds, "calls its delegate methods, one for each kind of listener; choose_files") \
     HOST(files_are_noted_before_the_answer, "EHWindow, with an engine of the test's own") \
     BOTH(file_paths_noted) \
-    WEBKIT1(file_paths_noted_without_time, "the host's older way, by a script in its page") \
+    WEBKIT1(file_paths_checked, "the page asks the host for the time that a noted file has now") \
     BOTH(zoom_round_trip) \
     BOTH(find_hit_and_miss) \
     BOTH(history) \

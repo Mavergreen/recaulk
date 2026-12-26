@@ -732,20 +732,35 @@ const cases = {
 
   // spec: electron/runtime/js/renderer.js getPathForFile -- a File tells the time that its file has now, the note the one it had
   async 'a file that was saved again keeps its path, unless it could be another'() {
-    const { window: page } = loadRenderer(path.join(ROOT, 'js/renderer.js'), { log() {}, send() {}, sendSync() {} });
+    const now = {};       // the time that each file has, for the host
+    const { window: page } = loadRenderer(path.join(ROOT, 'js/renderer.js'),
+      { log() {}, send() {}, sendSync() {}, timeOfNotedPath: (where) => now[where] });
     const pathOf = (name, size, lastModified) => page.__electronRuntime.electron.webUtils.getPathForFile({ name, size, lastModified });
-    const note = (...files) => page.__electronNoteFilePaths(files.map(([where, size, modified]) =>
-      ({ path: where, name: where.split('/').pop(), size, modified })));
+    const note = (...files) => page.__electronNoteFilePaths(files.map(([where, size, modified]) => {
+      now[where] = modified;
+      return { path: where, name: where.split('/').pop(), size, modified };
+    }));
     note(['/x/a.txt', 3, 1700000000123]);
-    assert.strictEqual(pathOf('a.txt', 3, 1700000050000), '/x/a.txt');
+    assert.strictEqual(pathOf('a.txt', 3, 1700000050000), '', 'one that the page made, or that was never noted');
+    // To the second, if the File tells no more; 1700000000000 is one
+    assert.strictEqual(pathOf('a.txt', 3, 1700000000000), '/x/a.txt');
+    assert.strictEqual(pathOf('a.txt', 3, 1700000000122), '');
+    assert.strictEqual(pathOf('a.txt', 3, 1700000001000), '');
+    now['/x/a.txt'] = 1700000050000;
+    assert.strictEqual(pathOf('a.txt', 3, 1700000050000), '/x/a.txt', 'saved again');
+    assert.strictEqual(pathOf('a.txt', 3, 1700000000123), '/x/a.txt', 'a File that tells the time it had');
     assert.strictEqual(pathOf('a.txt', 4, 1700000000123), '');
     assert.strictEqual(pathOf('b.txt', 3, 1700000000123), '');
     note(['/x/a.txt', 3, 1700000050000]);
-    assert.strictEqual(pathOf('a.txt', 3, 1700000090000), '/x/a.txt', 'one path, noted twice');
+    assert.strictEqual(pathOf('a.txt', 3, 1700000050000), '/x/a.txt', 'one path, noted twice');
     note(['/y/a.txt', 3, 1700000070000]);
     assert.strictEqual(pathOf('a.txt', 3, 1700000070000), '/y/a.txt', 'the time tells two apart');
     assert.strictEqual(pathOf('a.txt', 3, 1700000050000), '/x/a.txt');
-    assert.throws(() => pathOf('a.txt', 3, 1700000090000), /cannot tell which file a.txt is, of 2/);
+    assert.strictEqual(pathOf('a.txt', 3, 1700000090000), '');
+    now['/x/a.txt'] = 1700000070000;        // the other one, copied over it with its time
+    assert.throws(() => pathOf('a.txt', 3, 1700000070000), /cannot tell which file a.txt is, of 2/);
+    now['/x/a.txt'] = undefined;            // gone
+    assert.strictEqual(pathOf('a.txt', 3, 1700000070000), '/y/a.txt');
     note(['/z/a.txt', 3, 1700000070000]);
     assert.throws(() => pathOf('a.txt', 3, 1700000070000), /cannot tell which file a.txt is, of 2/);
   },

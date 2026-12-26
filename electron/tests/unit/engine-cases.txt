@@ -39,7 +39,7 @@ choose_files both
 file_listener_kinds webkit1 calls its delegate methods, one for each kind of listener; choose_files
 files_are_noted_before_the_answer host EHWindow, with an engine of the test's own
 file_paths_noted both
-file_paths_noted_without_time webkit1 the host's older way, by a script in its page
+file_paths_checked webkit1 the page asks the host for the time that a noted file has now
 zoom_round_trip both
 find_hit_and_miss both
 history both

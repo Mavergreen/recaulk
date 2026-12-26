@@ -10,7 +10,8 @@
     return !(selector == @selector(sendSync:) ||
              selector == @selector(send:) ||
              selector == @selector(log:) ||
-             selector == @selector(preloadFailed:));
+             selector == @selector(preloadFailed:) ||
+             selector == @selector(timeOfNotedPath:));
 }
 
 + (NSString *)webScriptNameForSelector:(SEL)selector {
@@ -18,6 +19,7 @@
     if (selector == @selector(send:)) return @"send";
     if (selector == @selector(log:)) return @"log";
     if (selector == @selector(preloadFailed:)) return @"preloadFailed";
+    if (selector == @selector(timeOfNotedPath:)) return @"timeOfNotedPath";
     return nil;
 }
 
@@ -60,6 +62,8 @@
         [delegate view:view didReceiveMessage:message from:sender];
     }];
 }
+
+- (NSNumber *)timeOfNotedPath:(NSString *)path { return [_owner timeOfNotedPath:path]; }
 
 - (void)log:(NSString *)message { NSLog(@"[renderer] %@", message); }
 

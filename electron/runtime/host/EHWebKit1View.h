@@ -10,4 +10,7 @@
 - (void)tell:(void (^)(id<EHEngineViewDelegate> delegate, EHWebKit1View *view))event;
 // The page's main document now, as the sender of a message: WebKit1 doesn't say which frame called.
 - (EHFrameRef *)sender;
+// When the file at a path was last modified, in ms, as a File's lastModified; nil if there is none, or noteFilePaths: never had
+// that path: a page may ask only about files that a person gave it.
+- (NSNumber *)timeOfNotedPath:(NSString *)path;
 @end
