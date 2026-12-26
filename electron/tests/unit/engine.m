@@ -75,6 +75,7 @@
     BOTH(replaced_at_its_start) \
     BOTH(messages_after_a_number) \
     WK(wk_every_load_ends, "the ends that WebKit doesn't tell of, which this engine makes itself; load_numbers") \
+    WK(wk_last_load_wins, "counts what WKWebView is asked, whose race between two loads this is") \
     WK(wk_redirect_title_agent, "this engine watches WKWebView's properties for them") \
     WK(wk_steps_in_the_page, "this engine watches WKWebView's address for them") \
     WK(wk_fresh_page, "only this engine puts another page in its view's place") \

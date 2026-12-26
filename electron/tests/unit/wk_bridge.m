@@ -472,6 +472,24 @@ static void changes_in_a_document(void) {
 }
 
 // No page is ever given another's messages, nor says anything as another
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- WKWebView's URL is already the next load's, and changes again as that is sent elsewhere
+static void shown_while_another_loads(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"setInterval(() => ipcRenderer.send('at', location.href), 20);");
+    NSString *page = served(@"page?shown");
+    show(host, view, page);
+    int listening;
+    [view loadURL:[served(@"redirect?") stringByAppendingString:silentURL(&listening)]];
+    CHECK([[view currentURL] isEqual:page], @"%@", [view currentURL]);
+    CHECK(waitFor(^BOOL { return [host count:@"redirect"] == 1; }), @"%@", host->events);
+    [host->heard removeAllObjects];
+    CHECK(waitFor(^BOOL { return [[host on:@"at"] count] >= 5; }), @"%@", host->events);
+    for (Said *said in host->heard) CHECK([[[said frame] url] isEqual:page] && [[said first] isEqual:page], @"%@ from %@", said, [[said frame] url]);
+    CHECK([[view currentURL] isEqual:page] && [host count:@"commit"] == 1 && [host count:@"inPage"] == 0, @"%@ %@", [view currentURL], host->events);
+    [view close];
+    close(listening);
+}
+
 static void quick_navigations(void) {
     Ears *host = ears();
     id<EHEngineView> view = viewOf(host, 1,
@@ -942,7 +960,7 @@ static const EHForms kForms = {.resultOf = resultOf, .attributed = YES};
 static const EHCase kCases[] = {
     CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
     CASE(first_line_sync), CASE(page_has_no_way_in), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
-    CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
+    CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
     CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),
     CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted),

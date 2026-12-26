@@ -31,19 +31,21 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 
 #pragma mark - What the view is made of
 
+@class EHWKPage;
+
 // One loadURL: or loadHTML:. What the page or the history begins has none.
 @interface EHWKLoad : NSObject {
 @public
     NSInteger number;
-    NSString *url;
+    NSString *url, *written;   // as the host wrote it, and as WebKit does: http://host#x is http://host/#x
+    WKNavigation *(^act)(EHWKPage *page);   // asks WebKit for it
     BOOL asked, watched, started, committed, ended;   // asked: WebKit has asked about its request; watched: see watchInPage:
+    BOOL again;                // the host has allowed it, and WebKit is asked for it once more: see started:
 }
 @end
 @implementation EHWKLoad
-- (void)dealloc { [url release]; [super dealloc]; }
+- (void)dealloc { [url release]; [written release]; [act release]; [super dealloc]; }
 @end
-
-@class EHWKPage;
 
 // What WebKit is given instead of the view: it may keep this, and answer it after the view has gone.
 @interface EHWKLink : NSObject <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
@@ -178,6 +180,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     WKUserContentController *_controller;   // the page's
     NSMutableArray *_held;          // EHWKAnswers that only the end of the view gives for the host
     NSMutableArray *_loads;         // EHWKLoads that haven't ended, in the order they were asked for
+    NSMutableArray *_refused;       // EHWKLoads that ended before WebKit asked about them, and that it may still ask about
     NSMapTable *_loadOf;            // WKNavigation -> EHWKLoad
     WKNavigation *_provisional;     // one that has started, and hasn't committed or failed
     NSString *_shownURL;            // the document's, as the last commit or move in the page left it
@@ -199,6 +202,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     _userAgent = [[configuration userAgent] copy];
     _held = [[NSMutableArray alloc] init];
     _loads = [[NSMutableArray alloc] init];
+    _refused = [[NSMutableArray alloc] init];
     _loadOf = [[NSMapTable strongToStrongObjectsMapTable] retain];
     _zoomFactor = 1;
     _link = [[EHWKLink alloc] init];
@@ -215,7 +219,8 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     _delegate = nil;                // a host that let go without closing has given up its events too
     [self close];
     [_link setView:nil];
-    [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release]; [_loadOf release];
+    [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release]; [_refused release];
+    [_loadOf release];
     [_provisional release]; [_shownURL release]; [_historyTarget release]; [_html release]; [_base release];
     [_preloadScripts release]; [_userAgent release];
     [super dealloc];
@@ -270,6 +275,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 - (void)endPage {
     for (EHWKLoad *load in _loads) load->ended = YES;
     [_loads removeAllObjects];
+    [_refused removeAllObjects];
     [_loadOf removeAllObjects];
     [_provisional release]; _provisional = nil;
     EHWKPage *page = [_page autorelease];
@@ -381,17 +387,46 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 - (void)begin:(EHWKLoad *)load by:(WKNavigation *(^)(EHWKPage *page))act {
     [self endUnstarted];
     [_loads addObject:load];
+    load->act = [act copy];
     [self setHistoryTarget:nil];
+    [self ask:load];
+}
+
+// What its first request still brings belongs to a load that has ended.
+- (void)askAgain:(EHWKLoad *)load {
+    EHWKLoad *first = [[[EHWKLoad alloc] init] autorelease];
+    first->ended = YES;
+    for (WKNavigation *each in [[_loadOf keyEnumerator] allObjects]) if ([_loadOf objectForKey:each] == load) [_loadOf setObject:first forKey:each];
+    load->asked = NO;
+    load->again = YES;
+    [self ask:load];
+}
+
+- (void)ask:(EHWKLoad *)load {
     _asking = YES;
-    WKNavigation *navigation = act(_page);
+    WKNavigation *navigation = load->act(_page);
     _asking = NO;
+    [load->written release];
+    load->written = [[self pageURL] copy];   // while a load has only been asked for, that is its address
     if (navigation) [_loadOf setObject:load forKey:navigation];
     else [self end:load error:cancelled()];
 }
 
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- a load that is stopped, refused or replaced before it starts ends without a word
 - (void)endUnstarted {
-    for (EHWKLoad *load in [[_loads copy] autorelease]) if (!load->started) [self end:load error:cancelled()];
+    NSUInteger refused = [_refused count];
+    for (EHWKLoad *load in [[_loads copy] autorelease]) if (!load->started) {
+        if (!load->asked) [_refused addObject:load];
+        [self end:load error:cancelled()];
+    }
+    if ([_refused count] == refused) return;
+    // WebKit has asked about them, if it is going to, before it runs a script that is sent now
+    NSArray *these = [[_refused copy] autorelease];
+    EHWKLink *link = _link;
+    [_page evaluateJavaScript:@"0" inFrame:nil inContentWorld:[_bridge privateWorld] completionHandler:^(id value, NSError *error) {
+        EHWKView *view = [[[link view] retain] autorelease];
+        if (view) [view->_refused removeObjectsInArray:these];
+    }];
 }
 
 // The end of a load that WebKit won't tell of: on a later turn, and only to who numbered it
@@ -413,9 +448,18 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     if (![action targetFrame]) { answer(WKNavigationActionPolicyAllow); return; }
     BOOL isMainFrame = [[action targetFrame] isMainFrame];
     EHWKLoad *load = nil;
-    if (isMainFrame && [action navigationType] == WKNavigationTypeOther)
-        for (EHWKLoad *each in _loads) if (!load && !each->asked && [self load:each isOf:url]) load = each;
+    if (isMainFrame && [action navigationType] == WKNavigationTypeOther) {
+        for (EHWKLoad *each in [_refused arrayByAddingObjectsFromArray:_loads])
+            if (!load && !each->asked && ([url isEqual:each->url] || [url isEqual:each->written])) load = each;
+        [[load retain] autorelease];
+        // WebKit asks in the order in which it was asked. If it were let begin one that has been replaced, that one could win.
+        if (load) while ([_refused count]) { BOOL found = _refused[0] == load; [_refused removeObjectAtIndex:0]; if (found) break; }
+    }
     if (load) load->asked = YES;
+    if (load && (load->ended || load->again)) {
+        answer(load->ended ? WKNavigationActionPolicyCancel : WKNavigationActionPolicyAllow);
+        return;
+    }
     EHWKLink *link = _link;
     EHWKAnswer once = [self hold:^(NSNumber *policy) {
         EHWKView *view = [link view];
@@ -429,10 +473,6 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     if (!delegate) { once(@(EHPolicyCancel)); return; }
     [delegate view:self decideNavigationToURL:url isMainFrame:isMainFrame decision:^(EHPolicy policy) { once(@(policy)); }];
 }
-
-// WebKit writes some addresses in another way than the host did, http://host#x as http://host/#x. While a load has only been asked
-// for, its own URL is that address, as it writes it.
-- (BOOL)load:(EHWKLoad *)load isOf:(NSString *)url { return [url isEqual:load->url] || [url isEqual:[self pageURL]]; }
 
 - (void)decideResponse:(WKNavigationResponse *)response answer:(void (^)(WKNavigationResponsePolicy))answer {
     EHWKAnswer once = [self hold:^(NSNumber *policy) {
@@ -454,7 +494,13 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 
 - (void)started:(WKNavigation *)navigation {
     EHWKLoad *load = [self loadOf:navigation];
-    if (load && load->ended) return;
+    if (load && load->ended) {   // it was allowed, and then replaced or stopped
+        // platform: Aqua WebKit 9625.2.8.11.9.3 -- seen: the load that replaced it is then dropped without a word
+        EHWKLoad *last = [_loads lastObject];
+        if (last && !last->started && last->asked && !last->watched && !last->again) [self askAgain:last];
+        else if (!last) [_page stopLoading];
+        return;
+    }
     if (load) load->started = YES;
     // platform: Aqua WebKit 9625.2.8.11.9.3 -- it drops, without a word, a load that it had asked about and that another overtook
     for (EHWKLoad *each in [[_loads copy] autorelease]) if (each->asked && !each->started && !each->watched) [self end:each error:cancelled()];
@@ -479,8 +525,9 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     NSString *url = [self pageURL];
     [self setShownURL:url];
     [_bridge didCommitURL:[_page URL]];
-    // A load that was shown before this one, and whose end WebKit leaves out
-    for (EHWKLoad *load in [[_loads copy] autorelease]) if (load != its && load->started) [self end:load error:cancelled()];
+    // A load that was shown before this one, and whose end WebKit leaves out; or one that a load which had ended won over after all
+    for (EHWKLoad *load in [[_loads copy] autorelease])
+        if (load != its && (load->started || (its && its->ended && load->asked))) [self end:load error:cancelled()];
     [self tellOfLoad:0 event:^(id<EHEngineViewDelegate> delegate) { [delegate view:self didCommitURL:url]; }];
 }
 

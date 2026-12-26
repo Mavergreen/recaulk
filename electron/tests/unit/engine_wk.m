@@ -228,6 +228,13 @@ void wk_optional_left_out(void) {
 
 #pragma mark - Loads and places
 
+static NSArray *endsOf(NSInteger number, NSArray *loads) {
+    return [loads filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *event, NSDictionary *bindings) {
+        return ([event hasPrefix:@"finish "] || [event hasPrefix:@"fail "] || [event hasPrefix:@"inPage "])
+            && [event hasSuffix:[NSString stringWithFormat:@" %ld", (long)number]];
+    }]];
+}
+
 // spec: electron/runtime/host/EHEngine.h -- each load with a number ends with one event of that number, on a later turn, unless
 //       the view closes first
 void wk_every_load_ends(void) {
@@ -235,23 +242,17 @@ void wk_every_load_ends(void) {
     id<EHEngineView> view = viewFor(host, 1, nil);
     int listening;
     NSString *silent = silentURL(&listening), *page = served(@"page");
-    NSArray *(^endsOf)(NSInteger) = ^NSArray *(NSInteger number) {
-        return [host->loads filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *event, NSDictionary *bindings) {
-            return ([event hasPrefix:@"finish "] || [event hasPrefix:@"fail "] || [event hasPrefix:@"inPage "])
-                && [event hasSuffix:[NSString stringWithFormat:@" %ld", (long)number]];
-        }]];
-    };
     __block NSInteger number = 100;
     void (^ends)(NSString *, NSString *, void (^)(void)) = ^(NSString *how, NSString *url, void (^then)(void)) {
         NSInteger mine = ++number;
         [host->loads removeAllObjects];
         [view loadURL:url number:mine];
-        CHECK([endsOf(mine) count] == 0, @"%@ ended inside the call", url);
+        CHECK([endsOf(mine, host->loads) count] == 0, @"%@ ended inside the call", url);
         if (then) then();
-        CHECK([endsOf(mine) count] == 0, @"%@ ended inside a call", url);
-        CHECK(waitFor(^BOOL { return [endsOf(mine) count] > 0; }), @"%@: %@", url, host->loads);
+        CHECK([endsOf(mine, host->loads) count] == 0, @"%@ ended inside a call: %@", url, host->events);
+        CHECK(waitFor(^BOOL { return [endsOf(mine, host->loads) count] > 0; }), @"%@: %@", url, host->loads);
         letPass(0.2);
-        CHECK([endsOf(mine) isEqual:(@[[NSString stringWithFormat:@"%@ %ld", how, (long)mine]])], @"%@: %@", url, host->loads);
+        CHECK([endsOf(mine, host->loads) isEqual:(@[[NSString stringWithFormat:@"%@ %ld", how, (long)mine]])], @"%@: %@", url, host->loads);
         CHECK([view eventLoadNumber] == 0);
     };
     void (^start)(void) = ^{ CHECK(waitFor(^BOOL { return [host->loads count] > 0; })); };
@@ -283,7 +284,7 @@ void wk_every_load_ends(void) {
     ends(@"fail", page, ^{ CHECK(waitFor(^BOOL { return held != nil; })); [view stop]; });
     held(EHPolicyAllow);
     letPass(0.2);
-    CHECK([endsOf(number) count] == 1, @"%@", host->loads);
+    CHECK([endsOf(number, host->loads) count] == 1, @"%@", host->loads);
     // The view closes first: then there is no end
     host->onNavigate = nil;
     [host->loads removeAllObjects];
@@ -293,6 +294,99 @@ void wk_every_load_ends(void) {
     letPass(0.3);
     CHECK([host->loads count] == 0, @"%@", host->loads);
     close(listening);
+}
+
+// The WKNavigation of each request that the engine gives WebKit
+static NSMutableArray *gNavigations;
+static WKNavigation *(*gLoadRequest)(id, SEL, NSURLRequest *);
+static WKNavigation *noteRequest(id self, SEL _cmd, NSURLRequest *request) {
+    WKNavigation *navigation = gLoadRequest(self, _cmd, request);
+    if (navigation) [gNavigations addObject:navigation];
+    return navigation;
+}
+
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- seen now and then on a busy machine, page only just shown: of two loads, the first to another
+//           site, both allowed, WebKit started the first and dropped the second without a word. So the first must not be allowed
+//           once it is replaced (or stopped), and if it had been and starts, the second is asked for again.
+void wk_last_load_wins(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    WKWebView *page = [[[view view] subviews] lastObject];
+    NSString *other = [gServer stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:@"localhost"];
+    gNavigations = [NSMutableArray array];
+    Method method = class_getInstanceMethod([WKWebView class], @selector(loadRequest:));
+    gLoadRequest = (void *)method_setImplementation(method, (IMP)noteRequest);
+    enum { AT_ONCE, SAME_ADDRESS, ONCE_ALLOWED, STARTS_ANYWAY, KINDS };
+    for (int i = 0; i < 10 * KINDS; i++) {
+        int kind = i % KINDS;
+        NSString *shown = served([NSString stringWithFormat:@"page?%d", i]), *last = served([NSString stringWithFormat:@"page?last%d", i]);
+        NSString *first = kind == SAME_ADDRESS ? last : [other stringByAppendingFormat:@"page?first%d", i];
+        NSUInteger commits = [host count:@"commit"];
+        [view loadURL:shown];
+        CHECK(waitFor(^BOOL { return [host count:@"commit"] > commits; }), @"%d", i);   // no more: it is still finishing
+        [host->loads removeAllObjects];
+        [gNavigations removeAllObjects];
+        __block int asked = 0;
+        [host->onNavigate release];
+        host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) {
+            decision(EHPolicyAllow);
+            asked++;
+            if (kind == ONCE_ALLOWED || kind == STARTS_ANYWAY) if (asked == 1) [from loadURL:last number:2 * i + 2];
+            if (kind == STARTS_ANYWAY && asked == 2) [[page navigationDelegate] webView:page didStartProvisionalNavigation:gNavigations[0]];
+        } copy];
+        [view loadURL:first number:2 * i + 1];
+        if (kind == AT_ONCE) [view loadURL:[other stringByAppendingFormat:@"page?between%d", i]];
+        if (kind == AT_ONCE || kind == SAME_ADDRESS) [view loadURL:last number:2 * i + 2];
+        CHECK(waitFor(^BOOL { return [endsOf(2 * i + 1, host->loads) count] && [endsOf(2 * i + 2, host->loads) count]; }), @"%d: %@", i, host->loads);
+        NSArray *failed = @[[NSString stringWithFormat:@"fail %d", 2 * i + 1]], *finished = @[[NSString stringWithFormat:@"finish %d", 2 * i + 2]];
+        CHECK([endsOf(2 * i + 1, host->loads) isEqual:failed] && [endsOf(2 * i + 2, host->loads) isEqual:finished], @"%d: %@", i, host->loads);
+        NSString *start = [NSString stringWithFormat:@"start %d", 2 * i + 1];
+        CHECK(![host->loads containsObject:start], @"%d: %@", i, host->loads);
+        CHECK([[view currentURL] isEqual:last], @"%d: %@", i, [view currentURL]);
+        CHECK(asked == (kind == AT_ONCE || kind == SAME_ADDRESS ? 1 : 2), @"%d: asked %d times", i, asked);
+        CHECK([gNavigations count] == (kind == STARTS_ANYWAY || kind == AT_ONCE ? 3 : 2), @"%d: %lu requests", i, (unsigned long)[gNavigations count]);
+        [host->onNavigate release]; host->onNavigate = nil;
+        if (![[view currentURL] isEqual:last]) break;
+    }
+    // If the first is shown all the same, the second still has its end, and only one
+    [host->loads removeAllObjects];
+    [gNavigations removeAllObjects];
+    __block int asked = 0;
+    host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) {
+        decision(EHPolicyAllow);
+        if (++asked == 1) [from loadURL:served(@"page?second") number:81];
+        else if (asked == 2) [[page navigationDelegate] webView:page didCommitNavigation:gNavigations[0]];
+    } copy];
+    [view loadURL:[other stringByAppendingString:@"page?first"] number:80];
+    CHECK(waitFor(^BOOL { return [endsOf(80, host->loads) count] && [endsOf(81, host->loads) count]; }), @"%@", host->loads);
+    letPass(0.3);
+    CHECK([endsOf(80, host->loads) isEqual:(@[@"fail 80"])] && [endsOf(81, host->loads) isEqual:@[@"fail 81"]], @"%@", host->loads);
+    [host->onNavigate release];
+    // One that was allowed, and that an address which can't be loaded replaced, isn't shown
+    NSString *replaced = served(@"page?replaced");
+    host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) {
+        decision(EHPolicyAllow);
+        [from loadURL:@"javascript:1" number:86];
+    } copy];
+    NSUInteger commits = [host count:@"commit"];
+    [view loadURL:replaced number:85];
+    CHECK(waitFor(^BOOL { return [endsOf(85, host->loads) count] && [endsOf(86, host->loads) count]; }), @"%@", host->loads);
+    letPass(0.3);
+    CHECK([host count:@"commit"] == commits && ![[view currentURL] isEqual:replaced], @"%@ %@", [view currentURL], host->loads);
+    [host->onNavigate release]; host->onNavigate = nil;
+    // Nor does the refusal outlive the load: the page may go there itself
+    NSString *stopped = served(@"page?stopped");
+    [view loadURL:stopped number:90];
+    [view stop];
+    CHECK(waitFor(^BOOL { return [endsOf(90, host->loads) count] == 1; }), @"%@", host->loads);
+    letPass(0.3);
+    CHECK(![[view currentURL] isEqual:stopped]);
+    [page evaluateJavaScript:[NSString stringWithFormat:@"location.href = '%@'", stopped] inFrame:nil
+        inContentWorld:[WKContentWorld pageWorld] completionHandler:nil];
+    CHECK(waitFor(^BOOL { return [host->finishedURL isEqual:stopped]; }), @"%@", host->events);
+    method_setImplementation(method, (IMP)gLoadRequest);
+    gNavigations = nil;
+    [view close];
 }
 
 // What a load of an address tells beyond its number, and what of the view a page can see
