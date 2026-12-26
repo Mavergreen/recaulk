@@ -519,6 +519,21 @@ static void did_navigate(void) {
     EXPECT(@"app told window.didNavigate {documentId: \"d1\", url: \"http://unit.invalid/\", windowId: 5}");
 }
 
+static void answers(NSString *url, NSInteger status) {
+    NSHTTPURLResponse *response = [[[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:url] statusCode:status HTTPVersion:@"HTTP/1.1"
+        headerFields:@{}] autorelease];
+    [[view() delegate] view:view() decideResponse:response canShow:YES decision:^(EHPolicy policy) {}];
+}
+// The page's own answer, which a frame's can come after: only an address tells them apart
+static void did_navigate_with_a_status(void) {
+    answers(@"http://unit.invalid/gone", 404);
+    answers(@"http://unit.invalid/frame", 200);
+    [[view() delegate] view:view() didCommitURL:@"http://unit.invalid/gone#part"];
+    EXPECT(@"app told window.didNavigate {status: 404, url: \"http://unit.invalid/gone#part\", windowId: 5}");
+    [[view() delegate] view:view() didCommitURL:@"http://unit.invalid/gone"];         // from the page cache, say: nobody answered
+    EXPECT(@"app told window.didNavigate {url: \"http://unit.invalid/gone\", windowId: 5}");
+}
+
 static void did_navigate_in_page(void) {
     [[view() delegate] view:view() didNavigateInPageToURL:@"http://unit.invalid/#there"];
     EXPECT(@"app told window.didNavigateInPage {url: \"http://unit.invalid/#there\", windowId: 5}");
@@ -1339,7 +1354,7 @@ static void ground_beside_a_held_page(void) {
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
-    CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
+    CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_with_a_status), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),

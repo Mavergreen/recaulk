@@ -115,6 +115,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     BOOL _hidesWindowButtons;  // the app draws its own close and minimise
     BOOL _insetWindowButtons;  // the buttons sit further in, as hiddenInset does
     NSView *_cornerClip;       // clips the page to the window's rounded top
+    NSMutableDictionary *_statuses;     // address without its fragment -> HTTP status, of what was answered since the last page came
     NSMutableSet *_responsesHeld;   // requestIds whose headers the app is being asked about, before responseStarted
 }
 
@@ -215,7 +216,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)dealloc {
     [_page setDelegate:nil];   // closing it can still report a load that ends, and no event may retain this object now
     [self teardown];
-    [_page release]; [_window release]; [_responsesHeld release]; [_partition release]; [_accepted release]; [_ownPreload release];
+    [_page release]; [_window release]; [_responsesHeld release]; [_statuses release]; [_partition release]; [_accepted release]; [_ownPreload release];
 
     [super dealloc];
 }
@@ -337,10 +338,21 @@ static BOOL EHReflowsDuringLiveResize(void) {
         ? @{@"windowId": @(_windowId), @"loadId": @(loadId)} : @{@"windowId": @(_windowId)}];
 }
 
+static NSString *withoutFragment(NSString *url) { return [url componentsSeparatedByString:@"#"][0]; }
+// It can be a frame's too, which the engine doesn't say. Only a page that adds frames for ever reaches the limit.
+- (void)noteStatusOf:(NSHTTPURLResponse *)response {
+    if (![response URL]) return;
+    if (!_statuses || [_statuses count] >= 64) { [_statuses release]; _statuses = [[NSMutableDictionary alloc] init]; }
+    _statuses[withoutFragment([[response URL] absoluteString])] = @([response statusCode]);
+}
+
 - (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url {
-    NSString *document = [view documentId];
-    [_mainProcess emit:@"window.didNavigate" payload:document
-        ? @{@"windowId": @(_windowId), @"documentId": document, @"url": url} : @{@"windowId": @(_windowId), @"url": url}];
+    NSMutableDictionary *told = [NSMutableDictionary dictionaryWithDictionary:@{@"windowId": @(_windowId), @"url": url}];
+    if ([view documentId]) told[@"documentId"] = [view documentId];
+    NSNumber *status = _statuses[withoutFragment(url)];
+    if (status) told[@"status"] = status;
+    [_statuses removeAllObjects];
+    [_mainProcess emit:@"window.didNavigate" payload:told];
 }
 
 - (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {
@@ -398,6 +410,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
         NSString *disposition = [[(NSHTTPURLResponse *)response allHeaderFields]
                                  objectForKey:@"Content-Disposition"];
         attachment = [[disposition lowercaseString] hasPrefix:@"attachment"];
+        [self noteStatusOf:(NSHTTPURLResponse *)response];
     }
     if (EHSwitch("EH_DEBUG"))
         NSLog(@"[host] MIME policy: %@ canShow=%d attachment=%d",

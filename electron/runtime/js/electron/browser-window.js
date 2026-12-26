@@ -1,5 +1,6 @@
 'use strict';
 const { EventEmitter } = require('events');
+const { STATUS_CODES } = require('http');
 const codec = require('../codec');
 const compat = require('../compat');
 const switches = require('../switches');
@@ -239,7 +240,7 @@ function createBrowserWindow(ctx) {
       this.window.leaveDocument();
       if (answer.url) {
         this.window.currentURL = answer.url;
-        this.emit('did-navigate', {}, answer.url, 200, '');
+        this.emit('did-navigate', {}, answer.url, 200, 'OK');
       }
       return true;
     }
@@ -922,8 +923,10 @@ function createBrowserWindow(ctx) {
       w.provisional = null;
       w.starts = 0;
       w.webContents.documentCame(p.documentId, p.url);
-      w.webContents.emit('did-navigate', {}, p.url, 200, '');
-      w.webContents.emit('did-frame-navigate', {}, p.url, 200, '', true, 0);
+      // The status is the server's where it is known; its text is that status's usual one, since the engine doesn't tell the server's
+      const { status = 200 } = p, text = STATUS_CODES[status] || '';
+      w.webContents.emit('did-frame-navigate', {}, p.url, status, text, true, 0);
+      w.webContents.emit('did-navigate', {}, p.url, status, text);
     },
     'window.didNavigateInPage': (w, p) => {
       w.currentURL = p.url;

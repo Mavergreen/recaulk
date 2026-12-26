@@ -9,7 +9,7 @@
 //   - The error is `ERR_ABORTED (-3) loading 'url'`, with errno -3, code 'ERR_ABORTED' and url.
 //   - A load that another replaces rejects with ERR_ABORTED and the other's address; one that is stopped before its page came,
 //     or whose window goes, with ERR_FAILED (-2) and its own.
-// Not as there: did-start-navigation, which this runtime doesn't have; did-navigate's status, always 200 here; and the two at
+// Not as there: did-start-navigation, which this runtime doesn't have; and the two at
 // DIFFERS. UNVERIFIED, by its source alone: the promise has a handler of Electron's own, so an app that ignores it hears of no
 // unhandled rejection; and a load that becomes a download ends as a stopped one.
 const assert = require('assert');
@@ -191,10 +191,20 @@ const cases = {
     assert.deepStrictEqual(events, [STARTS, ['navigate', SLOW], FINISHES, STOPS]);
   },
   async 'a page that is missing'() {      // for the engine it is a page like others
-    const { host, load } = start();
+    const { window, host, load } = start();
+    const told = [];
+    for (const name of ['did-frame-navigate', 'did-navigate']) window.webContents.on(name, (event, ...rest) => told.push([name, ...rest]));
     const its = load(A);
-    arrives(host, its, A);
+    starts(host, its.id, A);
+    host('didNavigate', { url: A, status: 404 });
+    host('didFinishLoad', { loadId: its.id, url: A });
     await is(its, 'resolved');
+    // The order is first-message's, in run 52016099374
+    assert.deepStrictEqual(told, [['did-frame-navigate', A, 404, 'Not Found', true, 0], ['did-navigate', A, 404, 'Not Found']]);
+    for (const [status, ...says] of [[200, 200, 'OK'], [undefined, 200, 'OK'], [299, 299, '']]) {
+      host('didNavigate', { url: B, status });
+      assert.deepStrictEqual(told.pop(), ['did-navigate', B, ...says]);
+    }
   },
   async 'a page whose script moves on'() {        // and owes nothing: the engine finishes it
     for (const late of [false, true]) {
