@@ -75,6 +75,7 @@ void windowless_page(void) {
     printf("  told: %s; snapshot %ld x %ld of %s\n", [[watcher->told componentsJoinedByString:@", "] UTF8String], (long)[pixels pixelsWide],
            (long)[pixels pixelsHigh], [[color description] UTF8String]);
     if (!ran || !drawn) gNotRun = gNoPass = "a WKWebView in no window doesn't run or draw a page here";
+    else CHECK(times == 1, @"%d snapshots", times);
     [image release];
     closePlain(view);
 }

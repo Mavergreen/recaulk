@@ -203,7 +203,7 @@ int main(int argc, char **argv) {
         if (!gEngine) gNoPass = "no engine";
         for (size_t i = 0; i < sizeof kCases / sizeof kCases[0]; i++) {
             const EHCase *each = &kCases[i];
-            int before = gFailures;
+            int before = gFailures, checked = gChecks;
             gCase = each->name;
             gNotRun = NULL;
             const NotRun *listed = mayNotRun(gCase);
@@ -214,6 +214,8 @@ int main(int argc, char **argv) {
             else @autoreleasepool {
                 @try { each->run(); }
                 @catch (NSException *e) { CHECK(NO, @"%@", e); }
+                BOOL checkedSomething = gChecks > checked || gNotRun;
+                CHECK(checkedSomething);
                 CHECK([[NSApp windows] count] == 0);
                 if (gNotRun && !gNoPass)
                     CHECK(listed && strcmp(listed->why, gNotRun) == 0, @"NOTRUN %s, which engine-cases.txt doesn't have", gNotRun);

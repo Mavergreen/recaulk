@@ -57,7 +57,17 @@ check() {   # check DIR HOST-DIR: prints what is wrong with the table, the list 
   sed 's|\([^:]\)//.*|\1|' "$1/engine_shared.m" | grep -nE 'settle\(|gDefers|turn\([^;]*nil\)' | sed 's/^/engine_shared.m waits for turns: /'
 }
 
-found="$(check "$U" "$H")"
+# spec: electron/runtime/host/EHEngineChoice.m -- from then on a lane must run the WKWebView cases in the guest, and its verifier ask
+#       for them
+lanes() {   # lanes HOST-DIR GUEST-STAGE1 VERIFY: prints which of the two leaves engine-wk out
+  [ -e "$1/EHEngineChoice.m" ] || return 0
+  grep -qE "^UNITS='([^']* )?engine-wk:" "$2" || echo "EHEngineChoice.m is there, so UNITS in $2 must name engine-wk"
+  grep -qE '^STAGE1_UNITS = \(.*"engine-wk"' "$3" || echo "EHEngineChoice.m is there, so STAGE1_UNITS in $3 must name engine-wk"
+}
+LANE=electron/tests/baseline/guest-stage1.sh
+VERIFY=electron/tests/probes/verify.py
+
+found="$(check "$U" "$H"; lanes "$H" "$LANE" "$VERIFY")"
 [ -z "$found" ] || bad "$found"
 
 planted() {   # planted WANTED FILE SED-SCRIPT
@@ -94,6 +104,11 @@ for there in EHWKSchemes.m EHEngineChoice.m; do
   : > "$D/host/$there"
   check "$U" "$D/host" | grep -F "$there is there, so scheme_request must run on wk" > /dev/null || bad "a case may wait for $there for ever"
 done
+sed "s/^UNITS='/&engine-wk:140 /" "$LANE" > "$D/lane"
+sed 's/^STAGE1_UNITS = (/&"engine-wk", /' "$VERIFY" > "$D/verify"
+[ -z "$(lanes "$D/host" "$D/lane" "$D/verify")" ] || bad "a lane that runs engine-wk is refused"
+lanes "$D/host" "$LANE" "$D/verify" | grep -F "UNITS in $LANE" > /dev/null || bad "no lane need run engine-wk"
+lanes "$D/host" "$D/lane" "$VERIFY" | grep -F "STAGE1_UNITS in $VERIFY" > /dev/null || bad "no verifier need ask for engine-wk"
 
 [ "$fail" = 0 ] && echo "engine-cases OK"
 exit $fail

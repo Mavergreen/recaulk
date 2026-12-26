@@ -33,7 +33,7 @@ BOOL prepareWebKit1(BOOL drawing);
 
 extern NSString *gServer, *gDirectory;   // slow_server.py's address, and this program's own directory
 extern const char *gCase;
-extern int gFailures;
+extern int gFailures, gChecks;           // gChecks: how many CHECKs were made
 extern char gFirstFailure[];             // of this case
 extern const char *gNotRun;              // why the case did nothing
 extern const char *gNoPass;              // why no case after this one can run
@@ -41,7 +41,7 @@ extern BOOL gDefers;                     // RECAULK_ENGINE_DEFER=1, which only W
 
 void checkFailed(const char *file, int line, const char *what, NSString *details);
 #define CHECK(condition, ...) \
-    do { if (!(condition)) checkFailed(__FILE__, __LINE__, #condition, [NSString stringWithFormat:@"" __VA_ARGS__]); } while (0)
+    do { gChecks++; if (!(condition)) checkFailed(__FILE__, __LINE__, #condition, [NSString stringWithFormat:@"" __VA_ARGS__]); } while (0)
 
 BOOL turn(NSTimeInterval seconds, BOOL (^done)(void));   // runs the loop until done, or for so long. NO: it never was
 BOOL waitFor(BOOL (^done)(void));        // the same for at most 10 s, after which the case has failed

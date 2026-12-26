@@ -989,7 +989,11 @@ void app_goes_first(void) {
     [app engine:engine startedDownload:download inView:nil];
     CHECK([engine delegate] == app && [download delegate] == app);
     [app release];
-    CHECK([engine delegate] == nil && [download delegate] == nil);
+    // Cleared before this can fail: the later cases use the engine too, and must not find a delegate that is gone
+    BOOL cleared = [engine delegate] == nil && [download delegate] == nil;
+    [engine setDelegate:nil];
+    [download setDelegate:nil];
+    CHECK(cleared);
 }
 
 // The app's main process, which only remembers what it is told

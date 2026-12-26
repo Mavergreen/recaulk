@@ -6,7 +6,7 @@
 
 NSString *gServer, *gDirectory;
 const char *gCase = "main";
-int gFailures;
+int gFailures, gChecks;
 char gFirstFailure[200];
 const char *gNotRun, *gNoPass;
 BOOL gDefers;
