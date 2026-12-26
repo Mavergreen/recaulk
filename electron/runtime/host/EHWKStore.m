@@ -86,7 +86,8 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
     void (^_observer)(NSDictionary *change);
     NSDictionary *_known;           // key -> the cookies as the observer last knew them; nil: they haven't been read for it yet
     NSUInteger _round;              // of the last reading for it; what an earlier one gives is dropped
-    BOOL _reading, _changed;        // that one is under way; and the cookies have changed since it was asked for
+    BOOL _reading, _changed;        // one for WebKit's news is under way; and the cookies have changed since it was asked for
+    NSMutableArray *_turns;         // what is to be done with the cookies, in the app's order: the first is under way
     NSMutableArray *_wipes;         // EHWKWipes under way
 }
 @synthesize native = _native, engine = _engine, schemes = _schemes;
@@ -97,12 +98,13 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
     store->_schemes = [[EHWKSchemes alloc] init];
     [store->_schemes setStore:store];
     store->_wipes = [[NSMutableArray alloc] init];
+    store->_turns = [[NSMutableArray alloc] init];
     return store;
 }
 - (void)dealloc {
     if (_observer) [[_native httpCookieStore] removeObserver:self];
     [_schemes setStore:nil];
-    [_native release]; [_schemes release]; [_observer release]; [_known release]; [_wipes release];
+    [_native release]; [_schemes release]; [_observer release]; [_known release]; [_wipes release]; [_turns release];
     [super dealloc];
 }
 
@@ -114,6 +116,21 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
 - (BOOL)handlesScheme:(NSString *)scheme { return [_schemes has:scheme]; }
 
 #pragma mark - Cookies
+
+// One command at a time, each once WebKit has answered the last: a removal must read before it can ask, and a cookie set after it
+// mustn't be the one removed.
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- a reading asked for right after a removal mostly shows it, but not always (wk_cookies)
+- (void)inTurn:(void (^)(void (^next)(void)))act {
+    [_turns addObject:[[act copy] autorelease]];
+    if ([_turns count] == 1) [self takeTurn];
+}
+- (void)takeTurn {
+    void (^act)(void (^)(void)) = [[_turns[0] retain] autorelease];
+    act(^{
+        [_turns removeObjectAtIndex:0];
+        if ([_turns count]) [self takeTurn];
+    });
+}
 
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- it still gives cookies that have expired
 - (void)readCookies:(void (^)(NSArray *cookies))act {
@@ -152,12 +169,15 @@ static NSDictionary *described(NSHTTPCookie *cookie) {
 - (void)cookiesMatching:(NSDictionary *)filter completion:(void (^)(NSArray *cookies))completion {
     NSString *address = [filter[@"url"] length] ? filter[@"url"] : nil, *name = filter[@"name"], *domain = filter[@"domain"];
     NSURL *url = address ? [NSURL URLWithString:address] : nil;
-    [self readCookies:^(NSArray *cookies) {
-        NSMutableArray *found = [NSMutableArray array];
-        for (NSHTTPCookie *cookie in cookies)
-            if ((!address || isSentTo(cookie, url)) && (!name || [[cookie name] isEqual:name])
-                && (!domain || [[cookie domain] rangeOfString:domain].location != NSNotFound)) [found addObject:described(cookie)];
-        completion(found);
+    [self inTurn:^(void (^next)(void)) {
+        [self readCookies:^(NSArray *cookies) {
+            NSMutableArray *found = [NSMutableArray array];
+            for (NSHTTPCookie *cookie in cookies)
+                if ((!address || isSentTo(cookie, url)) && (!name || [[cookie name] isEqual:name])
+                    && (!domain || [[cookie domain] rangeOfString:domain].location != NSNotFound)) [found addObject:described(cookie)];
+            next();
+            completion(found);
+        }];
     }];
 }
 
@@ -179,18 +199,26 @@ static NSString *forSubdomains(NSString *domain) {
     if (details[@"expirationDate"]) properties[NSHTTPCookieExpires] = [NSDate dateWithTimeIntervalSince1970:[details[@"expirationDate"] doubleValue]];
     NSHTTPCookie *cookie = [NSHTTPCookie cookieWithProperties:properties];
     if (!cookie) { completion(@"not a cookie"); return; }
-    [[_native httpCookieStore] setCookie:cookie completionHandler:^{ completion(nil); }];
+    [self inTurn:^(void (^next)(void)) {
+        NSUInteger round = _round;
+        [[_native httpCookieStore] setCookie:cookie completionHandler:^{
+            [self tellOfSetting:cookie since:round then:^{ next(); completion(nil); }];
+        }];
+    }];
 }
 
 - (void)removeCookiesPassing:(BOOL (^)(NSHTTPCookie *cookie))test completion:(void (^)(void))completion {
-    [self readCookies:^(NSArray *cookies) {
-        dispatch_group_t all = dispatch_group_create();
-        for (NSHTTPCookie *cookie in cookies) if (test(cookie)) {
-            dispatch_group_enter(all);
-            [[_native httpCookieStore] deleteCookie:cookie completionHandler:^{ dispatch_group_leave(all); }];
-        }
-        dispatch_group_notify(all, dispatch_get_main_queue(), completion);
-        dispatch_release(all);
+    [self inTurn:^(void (^next)(void)) {
+        NSUInteger round = _round;
+        [self readCookies:^(NSArray *cookies) {
+            dispatch_group_t all = dispatch_group_create();
+            for (NSHTTPCookie *cookie in cookies) if (test(cookie)) {
+                dispatch_group_enter(all);
+                [[_native httpCookieStore] deleteCookie:cookie completionHandler:^{ dispatch_group_leave(all); }];
+            }
+            dispatch_group_notify(all, dispatch_get_main_queue(), ^{ [self tellOfSetting:nil since:round then:^{ next(); completion(); }]; });
+            dispatch_release(all);
+        }];
     }];
 }
 
@@ -199,8 +227,11 @@ static NSString *forSubdomains(NSString *domain) {
     [self removeCookiesPassing:^BOOL(NSHTTPCookie *cookie) { return [[cookie name] isEqual:name] && isSentTo(cookie, address); } completion:completion];
 }
 
+// The app's own changes are told from a reading made right after each: that has the cookie as WebKit keeps it, and tells whatever else
+// has changed by then. For what pages and servers change there is only WebKit's news, and a reading then. Every reading is compared
+// with the one before, so nothing is told twice.
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- it says only that something has changed, once for two changes in one turn, and nothing
-//           when a cookie expires. So what is there is compared with what was; an expired one is found missing at the next change.
+//           when a cookie expires; an expired one is found missing at the next change
 - (void)setCookieObserver:(void (^)(NSDictionary *change))observer {
     if (!!observer != !!_observer) {
         if (observer) [[_native httpCookieStore] addObserver:self];
@@ -210,35 +241,59 @@ static NSString *forSubdomains(NSString *domain) {
     _observer = [observer copy];
     [_known release];
     _known = nil;
-    if (_observer) [self readForObserver]; else { _round++; _reading = NO; }
+    _round++;
+    _reading = NO;
+    if (_observer) [self readForNews];
 }
 
-- (void)cookiesDidChangeInCookieStore:(WKHTTPCookieStore *)store { if (_reading) _changed = YES; else if (_observer) [self readForObserver]; }
+- (void)cookiesDidChangeInCookieStore:(WKHTTPCookieStore *)store { if (_reading) _changed = YES; else if (_observer) [self readForNews]; }
 
-- (void)readForObserver {
-    NSUInteger round = ++_round;
+- (void)readForNews {
+    NSUInteger round = _round;
     _reading = YES;
-    _changed = NO;
-    [self readCookies:^(NSArray *cookies) {
-        if (round != _round) return;
-        _reading = NO;
-        [self compareWith:cookies];
-        if (round == _round && _observer && _changed) [self readForObserver];
+    [self inTurn:^(void (^next)(void)) {   // or it might tell of a command's change before the command does
+        if (round == _round) _changed = NO;
+        [self tellOfSetting:nil since:round then:^{
+            next();
+            if (round != _round) return;
+            _reading = NO;
+            if (_changed) [self readForNews];
+        }];
     }];
 }
 
-- (void)compareWith:(NSArray *)cookies {
+// Nothing, if the observer has changed since the command was given: what it did may be in what the new one starts from
+- (void)tellOfSetting:(NSHTTPCookie *)cookie since:(NSUInteger)round then:(void (^)(void))act {   // nil: of whatever has changed
+    if (!_observer || round != _round) { act(); return; }
+    [self readCookies:^(NSArray *cookies) {
+        if (round == _round) [self compareWith:cookies set:cookie];
+        act();
+    }];
+}
+
+static NSArray *keyOf(NSHTTPCookie *cookie) { return @[[cookie name] ?: @"", [[cookie domain] lowercaseString] ?: @"", [cookie path] ?: @"/"]; }
+
+// spec: net/cookies/cookie_monster.cc at 152.0.7977.169, by reading -- a cookie that takes another's place first removes that, as
+//       "overwrite"; genuine Electron does so at 28.3.3 and 44.12.2 (run 51949593053, stores). sameSite isn't in this: 10.9 has none
+- (void)compareWith:(NSArray *)cookies set:(NSHTTPCookie *)cookie {
     void (^observer)(NSDictionary *) = [[_observer retain] autorelease];
     NSDictionary *before = [_known autorelease];
     NSMutableDictionary *now = [NSMutableDictionary dictionary];
-    for (NSHTTPCookie *cookie in cookies) now[@[[cookie name] ?: @"", [cookie domain] ?: @"", [cookie path] ?: @"/"]] = described(cookie);
+    for (NSHTTPCookie *each in cookies) now[keyOf(each)] = described(each);
     _known = [now retain];
     if (!before) return;
+    NSArray *set = cookie ? keyOf(cookie) : nil;
+    // Not kept, or changed again already: then it is a change like any other
+    if (set && ![now[set][@"value"] isEqual:[cookie value]]) set = nil;
     NSMutableArray *changes = [NSMutableArray array];
-    for (NSArray *key in before) if (!now[key])
-        [changes addObject:@{@"cookie": @{@"name": key[0], @"domain": key[1], @"path": key[2], @"value": @""}, @"cause": @"explicit", @"removed": @YES}];
-    for (NSArray *key in now) if (![now[key] isEqual:before[key]])
-        [changes addObject:@{@"cookie": now[key], @"cause": before[key] ? @"overwrite" : @"explicit", @"removed": @NO}];
+    for (NSArray *key in before) if (!now[key]) [changes addObject:@{@"cookie": before[key], @"cause": @"explicit", @"removed": @YES}];
+    for (NSArray *key in now) {
+        NSDictionary *is = now[key], *was = before[key];
+        if ([is isEqual:was] && ![key isEqual:set]) continue;
+        if (was) [changes addObject:@{@"cookie": was, @"cause": @"overwrite", @"removed": @YES}];
+        NSString *cause = !was || ![is[@"value"] isEqual:was[@"value"]] ? @"explicit" : [is isEqual:was] ? @"unchanged" : @"unchanged-value";
+        [changes addObject:@{@"cookie": is, @"cause": cause, @"removed": @NO}];
+    }
     for (NSDictionary *change in changes) if (_observer == observer) observer(change);   // it may stop inside one
 }
 

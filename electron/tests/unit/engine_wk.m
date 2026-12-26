@@ -543,24 +543,50 @@ static void putCookies(id<EHEngineDataStore> store, NSArray *all) {   // asked f
     CHECK(waitFor(^BOOL { return done == [all count]; }));
 }
 
+// What the app's own cookies.set and remove tell it, in memory sessions: genuine Electron 28.3.3 and 44.12.2 (run 51949593053, stores);
+// EHEngine.h setCookieObserver: has the causes. Of pages' cookies nobody has asked it yet: those are by reading.
 void wk_cookies(void) {
     id<EHEngineDataStore> store = [gEngine dataStoreForPartition:@"cookies"];
     NSMutableArray *told = [NSMutableArray array];
     void (^hear)(NSDictionary *) = ^(NSDictionary *change) {
         [told addObject:[NSString stringWithFormat:@"%@%@=%@ %@", [change[@"removed"] boolValue] ? @"-" : @"+", change[@"cookie"][@"name"], change[@"cookie"][@"value"], change[@"cause"]]];
     };
+    void (^expect)(NSString *, NSArray *) = ^(NSString *what, NSArray *wanted) {   // in this order, and no more
+        CHECK(waitFor(^BOOL { return [told count] >= [wanted count]; }), @"%@: %@", what, told);
+        letPass(0.3);
+        CHECK([told isEqual:wanted], @"%@: %@", what, told);
+        [told removeAllObjects];
+    };
     NSString *site = @"http://a.unit.invalid/";
-    putCookies(store, @[@{@"url": site, @"name": @"before", @"value": @"0"}]);
+    NSDictionary *(^of)(NSString *, NSString *) = ^NSDictionary *(NSString *name, NSString *text) { return @{@"url": site, @"name": name, @"value": text}; };
+    __block int removed = 0;
+    void (^removeIt)(NSString *) = ^(NSString *name) { [store removeCookieNamed:name url:site completion:^{ removed++; }]; };
+    putCookies(store, @[of(@"before", @"0")]);
     [store setCookieObserver:hear];
-    letPass(0.3);
-    CHECK([told count] == 0, @"what was there already: %@", told);
-    // Two changes in one turn: WebKit says once that something has changed
-    putCookies(store, @[@{@"url": site, @"name": @"one", @"value": @"1"}, @{@"url": site, @"name": @"before", @"value": @"2"}]);
-    CHECK(waitFor(^BOOL { return [told count] >= 2; }));
-    letPass(0.3);
-    CHECK([[told sortedArrayUsingSelector:@selector(compare:)] isEqual:(@[@"+before=2 overwrite", @"+one=1 explicit"])], @"%@", told);
-    [told removeAllObjects];
-    // One that a page sets
+    expect(@"what was there already", @[]);
+    // Changes in one turn: WebKit says once that something has changed
+    putCookies(store, @[of(@"one", @"1"), of(@"before", @"2")]);
+    expect(@"two", @[@"+one=1 explicit", @"-before=0 overwrite", @"+before=2 explicit"]);
+    putCookies(store, @[of(@"twice", @"1"), of(@"twice", @"2")]);
+    expect(@"one twice", @[@"+twice=1 explicit", @"-twice=1 overwrite", @"+twice=2 explicit"]);
+    putCookies(store, @[of(@"twice", @"2")]);
+    expect(@"as it was", @[@"-twice=2 overwrite", @"+twice=2 unchanged"]);
+    putCookies(store, @[@{@"url": site, @"name": @"twice", @"value": @"2", @"expirationDate": @([[NSDate date] timeIntervalSince1970] + 9999)}]);
+    expect(@"another end", @[@"-twice=2 overwrite", @"+twice=2 unchanged-value"]);
+    [store setCookie:of(@"short", @"1") completion:^(NSString *error) {}];
+    removeIt(@"short");
+    expect(@"set and removed", @[@"+short=1 explicit", @"-short=1 explicit"]);
+    removeIt(@"twice");
+    [store setCookie:of(@"twice", @"3") completion:^(NSString *error) {}];
+    CHECK([cookiesOf(store, @{@"name": @"twice"}) isEqual:@[@"twice=3"]], @"the set came after the removal");
+    expect(@"removed and set", @[@"-twice=2 explicit", @"+twice=3 explicit"]);
+    removeIt(@"twice");
+    removeIt(@"nobody");
+    expect(@"removed", @[@"-twice=3 explicit"]);
+    CHECK(removed == 4, @"%d", removed);
+    putCookies(store, @[@{@"url": site, @"name": @"over", @"value": @"1", @"expirationDate": @1}]);
+    expect(@"one that has ended", @[]);
+    // Those that a page sets
     Host *host = [[Host new] autorelease];
     EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
     [configuration setViewId:1];
@@ -569,14 +595,43 @@ void wk_cookies(void) {
     id<EHEngineView> view = [gEngine createViewWithConfiguration:configuration];
     show(host, view, served(@"page"));
     value(view, @"document.cookie = 'page=1'; ''");
-    CHECK(waitFor(^BOOL { return [told count] > 0; }) && [told isEqual:@[@"+page=1 explicit"]], @"%@", told);
+    expect(@"a page's", @[@"+page=1 explicit"]);
+    value(view, @"document.cookie = 'page=2'; ''");
+    expect(@"a page's, changed", @[@"-page=1 overwrite", @"+page=2 explicit"]);
+    value(view, @"document.cookie = 'page=2; max-age=0'; ''");
+    expect(@"a page's, ended", @[@"-page=2 explicit"]);
+    // One of each at about the same time: each once, in whichever order
+    value(view, @"document.cookie = 'page=1'; ''");
+    putCookies(store, @[of(@"mine", @"1")]);
+    CHECK(waitFor(^BOOL { return [told count] >= 2; }), @"%@", told);
+    letPass(0.3);
+    CHECK([[told sortedArrayUsingSelector:@selector(compare:)] isEqual:(@[@"+mine=1 explicit", @"+page=1 explicit"])], @"%@", told);
     // ... and one of the app's that a page's script can't read
     putCookies(store, @[@{@"url": served(@""), @"name": @"hidden", @"value": @"1", @"httpOnly": @YES}, @{@"url": served(@""), @"name": @"seen", @"value": @"1"}]);
     CHECK([value(view, @"document.cookie.split('; ').sort().join()") isEqual:@"page=1,seen=1"], @"%@", value(view, @"document.cookie"));
     [view close];
-    [store setCookieObserver:nil];
+    // A reading that was asked for before the observer changed says nothing to the new one, and isn't what it starts from
     letPass(0.3);
     [told removeAllObjects];
+    [store setCookieObserver:hear];
+    [store setCookieObserver:nil];
+    putCookies(store, @[of(@"mine", @"2")]);
+    [store setCookieObserver:hear];
+    expect(@"observed anew", @[]);
+    [store setCookieObserver:nil];
+    [store setCookieObserver:hear];
+    [store setCookieObserver:nil];
+    [store setCookie:of(@"mine", @"3") completion:^(NSString *error) {}];
+    [store setCookieObserver:hear];
+    expect(@"observed anew, in one turn", @[]);
+    [store setCookieObserver:nil];
+    [store setCookieObserver:hear];
+    putCookies(store, @[of(@"mine", @"4")]);
+    expect(@"set as soon as it is observed", @[@"-mine=3 overwrite", @"+mine=4 explicit"]);
+    [store setCookieObserver:nil];
+    for (NSString *name in @[@"mine", @"over"]) removeIt(name);
+    CHECK(waitFor(^BOOL { return removed == 6; }));
+    letPass(0.3);
     NSDate *soon = [NSDate dateWithTimeIntervalSinceNow:1.2];
     putCookies(store, @[
         @{@"url": site, @"name": @"soon", @"value": @"1", @"expirationDate": @([soon timeIntervalSince1970])},

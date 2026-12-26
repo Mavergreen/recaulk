@@ -474,8 +474,17 @@ void useCookies(void) {
     CHECK([told[@"cause"] isEqual:@"explicit"] && [told[@"removed"] isEqual:@NO] && [told[@"cookie"][@"value"] isEqual:@"1"],
           @"%@", told);
     set(@{@"url": @"http://unit.invalid/", @"name": @"one", @"value": @"2"});
+    // WebKit1's engine says it in one, WKWebView's as Electron does: the old one goes, the new one comes. EHEngine.h setCookieObserver:
+    waitFor(^BOOL { return [[changes lastObject][@"cookie"][@"value"] isEqual:@"2"]; });
+    BOOL inTwo = [changes count] == 2;
+    if (inTwo) {
+        told = changes[0];
+        CHECK([told[@"cause"] isEqual:@"overwrite"] && [told[@"removed"] isEqual:@YES] && [told[@"cookie"][@"value"] isEqual:@"1"], @"%@", told);
+        [changes removeObjectAtIndex:0];
+    }
     told = change();
-    CHECK([told[@"cause"] isEqual:@"overwrite"] && [told[@"cookie"][@"value"] isEqual:@"2"], @"%@", told);
+    CHECK([told[@"cause"] isEqual:inTwo ? @"explicit" : @"overwrite"] && [told[@"removed"] isEqual:@NO] && [told[@"cookie"][@"value"] isEqual:@"2"],
+          @"%@", told);
     NSNumber *then = @(floor([[NSDate date] timeIntervalSince1970]) + 300 * 86400);   // WebKit keeps none for more than 400 days
     set(@{@"url": @"http://unit.invalid/", @"name": @"two", @"value": @"3", @"expirationDate": then});
     change();
