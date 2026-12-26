@@ -85,8 +85,10 @@ n2      covered:held, hidden:held, covered:free, hidden:free    with the NSProce
   from, to; node: [MS...], the fires of Node's 1 s timer; control: CONTROL
   state          [[MS, bool]...]: whether the window was covered (occlusionState) or the app hidden, before "from" and at each
                  notification of a change
-  seen           recorded, not judged: what the window server listed above the window before it was covered, at "from" and after "to",
-                 and whether that hid all of it; whether AppKit called it visible, and the app active; and the screens
+  seen           [before Node Cover came, just before "from", after "to"], each with "ms" and "covered": whether Node Cover's window
+                 hid all of the case's, by the window server's list. The case counts as covered if "state" says so, or if these are
+                 false, true and true; then covered:held passes only if covered:free naps in the same run. The rest is recorded:
+                 the windows above, AppKit's occlusionState, whether the app was active, the screens and the displays
 n3      quit, logout, exit_menu, exit_modal, exit_will_quit, exit_webkit_delegate, term_twice, int, hup, fatal
                  The app sets process.exitCode to 23 first, and the exit_ cases call process.exit(24). An AppKit ending gives
                  0, so the status tells which it was. fatal is an exception that nothing catches
@@ -801,8 +803,19 @@ def held(report, start, end):
     return bool(before) and before[-1] and all(on for ms, on in changes if start < ms <= end)
 
 
+def listed(report, start, end):
+    """Whether Node Cover's window hid all of the case's at START and after END, and not before Node Cover came."""
+    if "seen" not in report:
+        return False
+    seen = list_of(report, "seen", lambda one: isinstance(one, dict) and number(one.get("ms")) and "covered" in one, "looks")
+    return ([one["covered"] for one in seen] == [False, True, True] and
+            seen[0]["ms"] < seen[1]["ms"] <= start and end <= seen[2]["ms"])
+
+
 def judge_n2(run, found):
-    napped = []
+    """AppKit's word that the window was covered is enough. In run 51905742901 it never came, so the window server's list is too, but
+    then only a covered:free that naps shows that the cover did anything."""
+    napped, needs_nap, passed = [], [], {}
 
     def attempt(report):
         """One attempt, for settle, by "N1b's and N2's verdicts"."""
@@ -811,7 +824,11 @@ def judge_n2(run, found):
         still = max([b - a for a, b in stalls] or [STILL_MS])
         words = "longest gap %d ms, the control's %d at most" % (longest_gap(node, start, end), still)
         excused = [alike(stalls, a, b, b - a - N2_PERIOD_MS) for a, b in gaps(node, start, end) if b - a > N2_GAP_MS]
-        if not held(report, start, end):
+        by_appkit = held(report, start, end)
+        by_list = not by_appkit and case.startswith("covered:") and listed(report, start, end)
+        if case.startswith("covered:"):
+            words += ", covered as %s" % ("AppKit says" if by_appkit else "only the window server lists it")
+        if not by_appkit and not by_list:
             state = "the window was not %s all through" % case.partition(":")[0]
             if case.endswith(":held"):
                 raise Incomplete(state)
@@ -822,15 +839,20 @@ def judge_n2(run, found):
             napped.append(case)
         elif excused and case.endswith(":held"):
             return "INCONCLUSIVE", "Node was late as the guest was: " + words
+        passed.setdefault(case, by_list)
         return "PASS", words
 
     def judge(case):
         kind, words = settle(*run.attempts("n2", case) + (attempt,))
+        if kind == "PASS" and case.endswith(":held") and passed[case]:
+            needs_nap.append(case)
         if kind == "PASS":
             found.note("%s: %s" % (case, words))
         else:
             found.add(kind, "%s: %s" % (case, words))
     each(found, CASES["n2"], judge)
+    if needs_nap and "covered:free" not in napped:
+        found.add("INCOMPLETE", "covered:held: only the window server lists its window as covered, and covered:free did not nap")
     found.notes.insert(0, "App Nap seen without the activity" if napped else "App Nap not seen")
 
 

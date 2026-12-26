@@ -354,8 +354,20 @@ static NSDictionary *look(NSWindow *which) {
                              @"alpha": [one objectForKey:(id)kCGWindowAlpha] ?: @0, @"bounds": numbers(bounds)}];
     }
     for (NSScreen *screen in [NSScreen screens]) [screens addObject:numbers(NSRectToCGRect([screen frame]))];
+    // the main display even if it is not among those online
+    CGDirectDisplayID online[8], first = CGMainDisplayID();
+    uint32_t count = 0;
+    NSMutableArray *ids = [NSMutableArray arrayWithObject:@(first)], *displays = [NSMutableArray array];
+    if (CGGetOnlineDisplayList(8, online, &count) != kCGErrorSuccess) count = 0;
+    for (uint32_t n = 0; n < count; n++) if (online[n] != first) [ids addObject:@(online[n])];
+    for (NSNumber *one in ids) {
+        CGDirectDisplayID display = [one unsignedIntValue];
+        [displays addObject:@{@"id": one, @"main": @(display == first), @"active": @(!!CGDisplayIsActive(display)),
+                              @"online": @(!!CGDisplayIsOnline(display)), @"asleep": @(!!CGDisplayIsAsleep(display)),
+                              @"bounds": numbers(CGDisplayBounds(display))}];
+    }
     return @{@"ms": ms(probe_now()), @"occlusion": @([which occlusionState]), @"active": @([NSApp isActive]),
-             @"number": @([which windowNumber]), @"screens": screens, @"windows": windows};
+             @"number": @([which windowNumber]), @"screens": screens, @"displays": displays, @"windows": windows};
 }
 
 static void cover(void) {       // another app's, above every normal window, until it is killed
@@ -397,8 +409,10 @@ static void n2(void) {
         [[[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
                                                         reason:@"Node's timers"] retain];
     tell(@"n2", nil);
-    [looks addObject:look(window)];
-    note(@"ready", @"");        // run_node_probes.py starts the window that covers this one
+    after(1000, ^{              // when the window server has the window in its list
+        [looks addObject:look(window)];
+        note(@"ready", @"");    // run_node_probes.py starts the window that covers this one
+    });
     after(3000, ^{
         if (hiding) [NSApp hide:nil];
         __block int tries = 0;

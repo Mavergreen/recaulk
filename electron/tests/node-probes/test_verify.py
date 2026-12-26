@@ -976,6 +976,34 @@ class N2(Case):
         self.assertIn("hidden:free: the window was not hidden", self.passes(n2("hidden:free", state=[])))
         self.verdict("INCOMPLETE", "it lasted 119999 ms", n2("hidden:held", to=120499))
 
+    def test_a_window_that_only_the_window_server_calls_covered(self):
+        visible = [[0, False]]
+        looks = lambda *covered, **ms: [{"ms": at, "covered": one} for at, one in zip(ms.get("ms", (0, 499, 120501)), covered)]
+        listed = lambda case, **more: n2(case, **dict(dict(state=visible, seen=looks(False, True, True)), **more))
+        naps = n2("covered:free", node=slow(9000))
+        said = self.passes(listed("covered:held"), naps)
+        self.assertIn("covered:held: longest gap 1000 ms, the control's 60 at most, covered as only the window server lists it", said)
+        self.assertIn("covered:free: longest gap 9000 ms, the control's 60 at most, covered as AppKit says", said)
+        self.passes(listed("covered:held"), listed("covered:free", node=slow(9000)))
+        # the app must be seen to nap when it is covered, and no other nap will do
+        for free in (n2("covered:free"), listed("covered:free"), n2("covered:free", node=slow(9000), state=visible),
+                     n2("covered:free", node=slow(9000), control=stalled(49000, 58000)), n2("hidden:free", node=slow(9000))):
+            self.verdict("INCOMPLETE", "covered:free did not nap", listed("covered:held"), free)
+        self.passes(n2("covered:held"), n2("covered:free"))             # AppKit's word needs no nap
+        self.passes(n2("covered:held", seen="nothing"), n2("covered:free"))
+        self.verdict("FAIL", "covered as only the window server lists it", listed("covered:held", node=slow(9000)), naps)
+        for wrong in (looks(True, True, True), looks(None, True, True), looks(False, False, True), looks(False, True, False),
+                      looks(False, True, None), looks(False, True), looks(False, True, True, ms=(0, 501, 120501)),
+                      looks(False, True, True, ms=(0, 499, 120499)), looks(False, True, True, ms=(499, 400, 120501))):
+            self.verdict("INCOMPLETE", "the window was not covered all through", listed("covered:held", seen=wrong), naps)
+        for wrong in ("x", [5, 5, 5], [{"ms": 1}] * 3, [{"ms": "x", "covered": True}] * 3):
+            self.verdict("INCOMPLETE", "seen is not a list", listed("covered:held", seen=wrong), naps)
+        self.verdict("INCOMPLETE", "the window was not hidden", n2("hidden:held", state=visible, seen=looks(False, True, True)), naps)
+        # the attempt that decides is the one whose cover counts
+        late = listed("covered:held", node=slow(2000), control=stalled(49000, 51000))
+        self.passes(late, n2("covered:held", attempt=2), n2("covered:free"))
+        self.verdict("INCOMPLETE", "did not nap", dict(late, state=[[0, True]]), listed("covered:held", attempt=2), n2("covered:free"))
+
     def test_whether_this_guest_naps(self):
         self.assertEqual("App Nap not seen", judged()["n2"][1].split(";")[0])
         for case in ("covered:free", "hidden:free"):

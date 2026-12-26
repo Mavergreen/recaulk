@@ -118,9 +118,10 @@ def report_line(report):
     return text
 
 
-def seen_of(look):
+def seen_of(look, cover):
     """What cases.m saw of N2's window: whether AppKit calls it visible, and whether the window server, which lists windows from the
-    front, has one of another process above it that is not transparent and hides all of it. None if ours is not in the list."""
+    front, has one of the process COVER above it that is not transparent and hides all of it. None if ours is not in the list.
+    Only COVER's count: this 10.9.5 Mac's own list has an opaque window of the window server's, over the whole screen."""
     windows = look["windows"]
     ours = [n for n, one in enumerate(windows) if one["number"] == look["number"]]
     above, covered = [], None
@@ -133,10 +134,10 @@ def seen_of(look):
         meets = lambda e: e[0] < right and e[2] > left and e[1] < bottom and e[3] > top
         above = [one for one in windows[:ours[0]] if meets(edges(one))]
         covered = any(e[0] <= left and e[1] <= top and e[2] >= right and e[3] >= bottom and one["alpha"] >= 1 and
-                      one["pid"] != windows[ours[0]]["pid"] for one, e in [(one, edges(one)) for one in above])
+                      one["pid"] == cover for one, e in [(one, edges(one)) for one in above])
     # platform: NSWindowOcclusionStateVisible is 2; 10.9's AppKit always sets 0x2000 as well
     return {"ms": look["ms"], "visible": bool(look["occlusion"] & 2), "active": look["active"], "covered": covered, "above": above,
-            "screens": look["screens"]}
+            "screens": look["screens"], "displays": look["displays"]}
 
 
 class Missing(Exception):
@@ -914,7 +915,7 @@ class Probes(object):
                 if cover and not cover.alive():
                     cover.complain()
                     raise Missing("not a timeout: Node Cover ended before the case did")
-                report["seen"] = [seen_of(one) for one in report.pop("looks")]
+                report["seen"] = [seen_of(one, cover and cover.process.pid) for one in report.pop("looks")]
                 return [dict(report, zero=int(zero), control=control_of(tick.fires(), zero))]
             finally:
                 tick.stop()

@@ -421,20 +421,25 @@ class Covered(Base):
     OURS = {"number": 5, "pid": 50, "owner": "Node Probe", "layer": 0, "alpha": 1, "bounds": [80, 100, 600, 442]}
     OVER = {"number": 9, "pid": 90, "owner": "Node Cover", "layer": 3, "alpha": 1, "bounds": [0, 0, 1024, 768]}
 
+    # as this 10.9.5 Mac lists it, whatever apps run
+    SYSTEM = {"number": 2, "pid": 60, "owner": "Window Server", "layer": 2147483646, "alpha": 1, "bounds": [0, 0, 1024, 768]}
+
     def looked(self, *windows, **more):
         return dict({"ms": 7, "occlusion": 8194, "active": False, "number": 5,
-                     "screens": [[0, 0, 1024, 768]], "windows": list(windows)}, **more)
+                     "screens": [[0, 0, 1024, 768]], "displays": [], "windows": list(windows)}, **more)
 
     def test_what_the_window_server_says(self):
         for windows, covered, above in (
                 ([self.OVER, self.OURS], True, 1), ([self.OURS], False, 0), ([self.OURS, self.OVER], False, 0),
                 ([dict(self.OVER, alpha=0.9), self.OURS], False, 1), ([dict(self.OVER, bounds=[0, 0, 0, 0]), self.OURS], False, 0),
                 ([dict(self.OVER, bounds=[0, 0, 1024, 541]), self.OURS], False, 1), ([dict(self.OVER, pid=50), self.OURS], False, 1),
-                ([dict(self.OVER, bounds=[0, 0, 1024, 22]), self.OVER, self.OURS], True, 1), ([self.OVER], None, 0), ([], None, 0)):
-            seen = r.seen_of(self.looked(*windows))
+                ([dict(self.OVER, bounds=[0, 0, 1024, 22]), self.OVER, self.OURS], True, 1), ([self.SYSTEM, self.OURS], False, 1),
+                ([self.SYSTEM, self.OVER, self.OURS], True, 2), ([self.OVER], None, 0), ([], None, 0)):
+            seen = r.seen_of(self.looked(*windows), 90)
             self.assertEqual((seen["covered"], len(seen["above"])), (covered, above), windows)
         self.assertEqual((seen["ms"], seen["visible"], seen["active"]), (7, True, False))
-        self.assertFalse(r.seen_of(self.looked(self.OURS, occlusion=8192))["visible"])
+        self.assertFalse(r.seen_of(self.looked(self.OURS, occlusion=8192), 90)["visible"])
+        self.assertIs(r.seen_of(self.looked(self.OVER, self.OURS), None)["covered"], False)     # a case without a cover
 
     def attempt(self, covering="(1.0, '{}')", ends=False):
         """What N2 covered:free reports, with stand-ins for both apps and the control."""
@@ -443,6 +448,7 @@ class Covered(Base):
 
         class App(object):
             stopped = []
+            process = type("Process", (), {"pid": 90})
 
             def __init__(self, probes, case, **more):
                 self.case = case
