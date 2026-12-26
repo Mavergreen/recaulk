@@ -33,9 +33,9 @@
 //     Unwrap() instead of internal fields for DOM wrappers", first in 126.0.6438.0, took them from its wrappers. Electron
 //     30.5.1 has Chromium 124, and 31.0.0 has 126.0.6478.36.
 //     Not quite empty: properties that a program gave it cross. The items of a list (NodeList, FileList) don't, nor anything
-//     of a Storage. That is by V8's source (WriteJSObject), UNVERIFIED in Electron. Here a DOMException also leaves out
-//     where WebKit says it was thrown. An element's `dataset` is refused at every release, since nothing marks it as a
-//     page's; Electron from 31 probably sends an empty object (UNVERIFIED).
+//     of a Storage or of a form's `elements`. That is by V8's source (WriteJSObject), UNVERIFIED in Electron. Here a
+//     DOMException also leaves out where WebKit says it was thrown. An element's `dataset` is refused at every release,
+//     since nothing marks it as a page's; Electron from 31 probably sends an empty object (UNVERIFIED).
 //   - The app's own DOMException arrives as an Error without a message, as at 44.12.2. At 28.3.3 it is an empty object: it
 //     became a real Error with Node's e679e38b252e, in 22.20.0 and 24.3.0. Not followed: the exception is lost either way.
 // A resizable buffer arrives with a fixed length, though every release measured keeps it resizable: clone-test.js says why.
@@ -200,17 +200,18 @@ const clone = (() => {
   }
 
   // Which properties of a page's object stay behind: the items of a list; all that a Storage holds, so that nothing a page
-  // has stored is sent by accident; and what WebKit adds to a DOMException that it throws, since the URL can be a file's.
+  // has stored is sent by accident; all of a form's `elements`, which has its fields by name too; and what WebKit adds to a
+  // DOMException that it throws, since the URL can be a file's.
   function staysBehind(value) {
-    let storage = false;
+    let all = false;
     let exception = false;
     for (let p = getPrototypeOf(value); p !== null; p = getPrototypeOf(p)) {
       const tag = getOwnPropertyDescriptor(p, TAG);
       if (!tag || !hasOwn(tag, 'value')) continue;
-      if (tag.value === 'Storage') storage = true;
+      if (tag.value === 'Storage' || tag.value === 'HTMLFormControlsCollection') all = true;
       if (tag.value === 'DOMException') exception = true;
     }
-    return (name) => storage || indexOfKey(name) >= 0
+    return (name) => all || indexOfKey(name) >= 0
       || exception && (name === 'line' || name === 'column' || name === 'sourceURL');
   }
 

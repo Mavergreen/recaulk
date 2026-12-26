@@ -326,10 +326,13 @@ function test_what_a_page_holds_crosses_as_the_release_has_it() {
     const thrown = { line: 1, column: 2, sourceURL: 'file:///private/x.html', mark: 3 };
     const Exception = make('DOMException', Error.prototype);
     return { storage: Object.assign(Object.create(make('Storage', Object.prototype)), { token: 'private', 0: 'private', f: () => 1 }),
+      // form.elements names its fields, and a framework may have put a function on one.
+      fields: Object.assign(Object.create(make('HTMLFormControlsCollection', make('HTMLCollection', Object.prototype))),
+        { password: Object.assign(web.span, { onset: () => 1 }), 0: 1 }),
       exception: Object.assign(Object.create(Exception), thrown),
       quota: Object.assign(Object.create(make('QuotaExceededError', Exception)), thrown),
       element: Object.assign(web.element, { line: 1 }) }; })()`);
-  assert.strictEqual(see(HERE.clone.decode(at44(kept))), '{storage={},exception={mark=3},quota={mark=3},element={line=1}}');
+  assert.strictEqual(see(HERE.clone.decode(at44(kept))), '{storage={},fields={},exception={mark=3},quota={mark=3},element={line=1}}');
   // The same names of a plain object are its own affair.
   assert.strictEqual(see(HERE.clone.decode(at44({ line: 1, sourceURL: 'x', 0: 2 }))), '{0=2,line=1,sourceURL="x"}');
   // A prototype that lists a member and then denies it.
