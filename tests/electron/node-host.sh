@@ -8,8 +8,8 @@
 #     status: N            the exit status; 0 if not said
 #     stdout: LINE         all of stdout, if said at all
 #     stderr: TEXT         stderr holds it
-#     seconds: MIN MAX     how long the process took
-#     arguments: ...       the app's arguments; limit: SECONDS, how long it has to end; repeat: N, how often it runs
+#     seconds: MIN MAX     how long the process took; ending: MIN MAX, how much of that came after Node began to end
+#     arguments: ...       the app's arguments; repeat: N, how often it runs
 #     guest: WHY           runs in the disposable 10.9 guest only, and says so elsewhere
 set -eu
 LC_ALL=C
@@ -69,13 +69,14 @@ said() { sed -n "s,^// $2: ,,p" "$1"; }
 mkfifo "$D/fifo"
 one() {   # CASE-FILE: runs it once
   case_file="$1"
-  want="$(said "$case_file" status)"; limits="$(said "$case_file" seconds)"; limit="$(said "$case_file" limit)"
+  want="$(said "$case_file" status)"; limits="$(said "$case_file" seconds)"
   from="$("$PY" -c 'import time; print(time.time())')"
   rc=0
   # shellcheck disable=SC2046
-  env EH_CASE="$case_file" EH_FIFO="$D/fifo" EH_LIMIT="${limit:-15}" "$D/node_host" $(said "$case_file" arguments) \
+  env EH_CASE="$case_file" EH_FIFO="$D/fifo" perl -e 'alarm 40; exec @ARGV' "$D/node_host" $(said "$case_file" arguments) \
     < /dev/null > "$D/out" 2> "$D/err" || rc=$?
   why=""
+  to="$("$PY" -c 'import time; print(time.time())')"; endings="$(said "$case_file" ending)"
   [ "$rc" = "${want:-0}" ] || why="exit $rc, not ${want:-0}"
   if grep -q '^// stdout: ' "$case_file"; then
     said "$case_file" stdout > "$D/want"
@@ -83,11 +84,13 @@ one() {   # CASE-FILE: runs it once
   fi
   said "$case_file" stderr > "$D/want"
   while read -r text; do grep -qF -- "$text" "$D/err" || why="$why; stderr lacks: $text"; done < "$D/want"
+  if [ -n "$endings" ]; then from="$(sed -n 's/^ending at //p' "$D/err")"; limits="$endings"; fi
   if [ -n "$limits" ]; then
-    why="$why$("$PY" -c 'import sys, time
-took = time.time() - float(sys.argv[1]); low, high = map(float, sys.argv[2:])
-print("" if low <= took <= high else "; took %.2f s" % took)' "$from" $limits)"
+    why="$why$("$PY" -c 'import sys
+took = float(sys.argv[2]) - float(sys.argv[1] or 0); low, high = map(float, sys.argv[3:])
+print("" if low <= took <= high else "; took %.2f s" % took)' "$from" "$to" $limits)"
   fi
+  if grep -q '^failed: ' "$D/out"; then why="$why; a check failed"; fi
   [ -z "$why" ]
 }
 for case_file in "$PWD/$U"/node_host/*.js; do   # each also fails if uv_run was ever entered twice
@@ -117,7 +120,9 @@ ask() {
   while :; do case "$1" in [A-Z]*=*) printf '%s\n' "$1" >> "$D/env"; shift ;; *) break ;; esac; done
   question="$1"; shift
   (
-    run() { exec perl -e 'alarm 30; exec @ARGV' "$@"; }   # an inspector may wait for a debugger that never comes
+    # spec: tests/electron/node-host.sh -- 30 s, since an inspector may wait for a debugger that never comes. ARGV0 is what
+    #       the program is told its name is
+    run() { exec perl -e 'alarm 30; my $p = shift; exec {$p} (delete $ENV{ARGV0} || $p), @ARGV' "$@"; }
     while IFS= read -r setting; do export "$setting"; done < "$D/env"
     export EH_KEY="$D/key.pem" EH_CERT="$D/cert.pem"
     case "$program" in
@@ -153,7 +158,7 @@ if [ $# = 0 ]; then
   way repl_module_fuse_off
   app NODE_REPL_EXTERNAL_MODULE=/nowhere starts; is "$name" "started;"
   app EH_UNFILTERED=1 NODE_REPL_EXTERNAL_MODULE=/nowhere starts
-  case "$got" in "refused: "*NODE_REPL_EXTERNAL_MODULE*"exit 3;") ;; *) is "$name, control" "a refusal" ;; esac
+  case "$got" in "refused: "*NODE_REPL_EXTERNAL_MODULE*"exit 98;") ;; *) is "$name, control" "a refusal" ;; esac
   passed
 
   way global_paths
@@ -187,6 +192,31 @@ if [ $# = 0 ]; then
   node inspect "--env-file=$D/open.env"; is "$name, control" "ws://127.0.0.1:PORT;"
   passed
 
+  # platform: Node looks for a file of settings in argv[0] too, which whoever starts the app chooses
+  way argument_zero
+  echo '{"nodeOptions": {"inspect": "0"}}' > "$D/config.json"
+  for first in "--env-file=$D/open.env" "--env-file=$D/wait.env" --inspect=0 "--require=$D/planted.js" "--experimental-config-file=$D/config.json"; do
+    app EH_FUSES=options ARGV0="$first" inspect; is "$name, $first" "no inspector;"
+  done
+  app EH_FUSES=options ARGV0=--env-file inspect "$D/open.env"; is "$name, apart" "no inspector;"
+  node ARGV0="--env-file=$D/open.env" inspect; is "$name, control" "ws://127.0.0.1:PORT;"
+  passed
+
+  way unfiltered_is_refused
+  app EH_UNFILTERED=known starts; is "$name" "refused: the environment was not filtered for an app;exit 98;"
+  app starts; is "$name, control" "started;"
+  passed
+
+  way set_aside_and_kept
+  app EH_FUSES=options,inspect OPENSSL_CONF=/c OPENSSL_MODULES=/m OPENSSL_ENGINES=/e SSL_CERT_FILE=/f aside
+  is "$name" "undefined unset /c;undefined unset /m;undefined unset /e;undefined unset /f;undefined unset undefined;"
+  node OPENSSL_MODULES=/m OPENSSL_ENGINES=/e SSL_CERT_FILE=/f SSL_CERT_DIR=/d aside
+  is "$name, control" "undefined unset no host;/m /m no host;/e /e no host;/f /f no host;/d /d no host;"
+  "$CL/llvm-nm" -u "$D/host.o" > "$D/undefined"   # the host never touches the environment, beside WebKit's threads
+  if grep -E '(^| )_(getenv|setenv|unsetenv|putenv|_NSGetEnviron)$' "$D/undefined"; then bad "$name: EHNodeHost.cc uses the environment"; ok=no; fi
+  grep -qE '(^| )_pthread_create$' "$D/undefined" || { bad "$name, control: no list of what EHNodeHost.cc calls"; ok=no; }
+  passed
+
   way argument_require
   app EH_FUSES=options,inspect arguments -r "$D/planted.js" "--require=$D/planted.js" -e "console.log('PLANTED')" --trace-warnings
   is "$name" "warnings traced;"
@@ -218,9 +248,9 @@ if [ $# = 0 ]; then
 
   way openssl_conf
   printf '%s\n' 'nodejs_conf = conf' '[conf]' 'ssl_conf = ssl' '[ssl]' 'system_default = all' '[all]' 'Groups = P-384' > "$D/groups.cnf"
-  app EH_FUSES=options,inspect group; usual="${got#child unset;}"
-  app EH_FUSES=options,inspect OPENSSL_CONF="$D/groups.cnf" group; is "$name" "child $D/groups.cnf;$usual"
-  node OPENSSL_CONF="$D/groups.cnf" group; is "$name, control" "child $D/groups.cnf;secp384r1;"
+  app EH_FUSES=options,inspect group; usual="$got"
+  app EH_FUSES=options,inspect OPENSSL_CONF="$D/groups.cnf" group; is "$name" "$usual"
+  node OPENSSL_CONF="$D/groups.cnf" group; is "$name, control" "secp384r1;"
   passed
 
   for variable in SSL_CERT_FILE="$D/ca.pem" SSL_CERT_DIR="$D/certs"; do
@@ -270,7 +300,6 @@ if [ $# = 0 ]; then
   way shipped_object_has_no_probe_mode
   "$CL/llvm-nm" "$D/host.o" > "$D/shipped"; "$CL/llvm-nm" "$D/probe.o" > "$D/probed"
   if grep -q "$marker" "$D/shipped"; then bad "$name: $marker is in it"; ok=no; fi
-  if grep -q ' _getenv$' "$D/shipped"; then bad "$name: it reads the environment itself"; ok=no; fi
   if ! grep -q " S _$marker\$" "$D/probed"; then bad "$name, control: the probe's object has no $marker"; ok=no; fi
   passed
 
@@ -296,10 +325,11 @@ open(sys.argv[2], "w").write(text.replace(guard, "if (h->depth) h->counts.refuse
 
   # platform: Node ends the process on some snapshots it can't use, so these are for the guest until they have passed there
   other=/usr/local/mavergreen/node24
-  for name in snapshot_garbage snapshot_of_another_version snapshot_of_another_release; do
+  for name in snapshot_garbage snapshot_garbage_after_magic snapshot_of_another_version snapshot_of_another_release; do
     way "$name"
     if [ ! -x "$GUEST" ]; then skip "$name, outside the disposable guest: it may crash"; continue; fi
     case "$name" in
+      *magic) { head -c 4 "$D/marked.blob"; head -c 100000 /dev/urandom; } > "$D/$name.blob" ;;
       *garbage) head -c 100000 /dev/urandom > "$D/$name.blob" ;;
       *version) "$PY" -c 'import sys
 blob = open(sys.argv[1], "rb").read()
@@ -322,5 +352,7 @@ open(sys.argv[2], "wb").write(blob.replace(b"24.24.0", b"24.23.9"))' "$D/marked.
   done
 fi
 
-[ "$fail" = 0 ] && echo "node-host OK ($count checks, $left not run)"
+[ "$count" != 0 ] || bad "no such case: $*"
+if [ "$fail" = 0 ]; then echo "node-host OK ($count checks, $left not run)"
+else echo "node-host FAILED ($count checks, $left not run)"; fi
 exit "$fail"

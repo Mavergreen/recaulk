@@ -1,5 +1,5 @@
 // status: 5
-// seconds: 1.9 6
+// ending: 1.9 4
 // stdout: loaded 0
 // stdout: exiting 5
 // open() of a FIFO nobody writes to holds a thread of the pool, which Node's teardown would wait for

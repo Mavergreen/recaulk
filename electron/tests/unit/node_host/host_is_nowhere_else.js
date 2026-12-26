@@ -1,4 +1,5 @@
-same(Object.keys(host), ['post', 'call', 'callSync', 'receive', 'loaded']);
+same(Object.keys(host), ['post', 'call', 'callSync', 'receive', 'loaded', 'kept']);
+same(host.kept, {}, 'nothing was set aside');
 same(globalThis.eval('typeof host'), 'undefined', 'the global scope');
 for (const name of Object.getOwnPropertyNames(globalThis)) check(globalThis[name] !== host, name);
 same(thrown(() => host.receive()).name, 'TypeError', 'no receiver');

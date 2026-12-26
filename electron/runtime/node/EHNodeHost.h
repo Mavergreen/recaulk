@@ -9,6 +9,8 @@
 //   host.callSync(method, payload)       runs the command now and returns its value. Throws an Error with code
 //                                        EH_HOST_ERROR if it failed, EH_LATE_REPLY if it returned without replying
 //   host.receive(receiver)               once, before the app's entry
+//   host.kept                            {name: value} of the variables set aside, for the child_process wrapper only:
+//                                        this process must never set them again
 //   host.loaded()                        once, when the entry has loaded or its failure has been reported
 //   receiver.event(name, payload)
 //   receiver.reply(id, error, value)     error: null, or the host's text, and then value is undefined
@@ -31,15 +33,23 @@ extern "C" {
 #endif
 
 typedef struct EHNodeHost EHNodeHost;
+// No exception may leave any of them. command has V8's frames below it, and there one ends the process or worse.
 typedef struct {
     void *context;
     // post, call and callSync. id is 0 except for EHNodeAsyncCall. The first two only queue, and return EHNodeDone.
     // For EHNodeSyncCall: EHNodeDone sets *result, EHNodeFailed sets *error (malloc'd), EHNodeLate sets neither.
-    // *result is retained. No exception may leave this function: V8's frames are below it.
+    // *result is retained.
     int (*command)(void *context, int kind, int64_t id, const char *method, CFTypeRef payload,
                    CFTypeRef *result, char **error);
     // No JavaScript is on the stack: the caller may empty its inbox. Returns how much the host still owes: commands
-    // queued, calls not yet replied to, and inbox items left. Not called again from inside itself.
+    // queued, calls not yet replied to, and inbox items left. It is called
+    // - after every turn of Node's, so EHNodeWake brings it about, from any thread;
+    // - before EHNodeEvent, EHNodeReply and an outermost EHNodeRequest return: a dialog opened here may open inside the
+    //   AppKit or WebKit callback that made that call;
+    // - by EHNodeHostRun while the app loads, at least every 0.25 s.
+    // It is never called from inside itself. While it runs a dialog, Node goes on but idle does not come: what must arrive
+    // under a dialog needs a run-loop source of the caller's own. Every item delivered may cost a turn of 4 ms, so a long
+    // inbox must be emptied a part at a time.
     int (*idle)(void *context);
     // Node is ending: flush, expire, close views, then return. From here on EHNodeEvent, EHNodeReply and EHNodeRequest do
     // nothing, and all of it, with Node's own ending, has 2 s.
@@ -52,21 +62,37 @@ enum {                                        // from the receipt's fuses. Zero 
     EHNodeInspect         = 1 << 1            // the inspect fuse is on
 };
 
-// EHNodeFilter.c: what may reach Node from outside. It needs no Node, so the loader can hold it.
+// EHNodeFilter.c: what may reach Node from outside. It needs no Node: the loader calls EHNodeFilterEnvironment, before it
+// opens the core or runasnode.
 
-// Changes the real environment, removes the runtime's own seven EH_ names from it and, with the inspect fuse off, blocks SIGUSR1 on this thread. Call it before WebKit is
-// loaded: loading that leaves 3 threads running on 10.9.5, and changing the environment beside threads isn't safe.
-void EHNodeFilterEnvironment(unsigned flags);
-// The arguments Node may parse, argv[0] first. out has room for argc pointers, and gets argv's own. Returns their count.
+enum { EHNodeFilterApp = 1, EHNodeFilterNode = 2 };   // EHNodeKept.mode is 0 while nothing was filtered
+enum { EHNodeKeptCount = 5 };
+// What was set aside. The caller owns it; the strings last as long as the process.
+typedef struct {
+    int mode;
+    unsigned flags;
+    struct { const char *name; char *value; } variables[EHNodeKeptCount];   // value is NULL if it was not set
+} EHNodeKept;
+
+// The only change to the environment that the runtime makes. Once per process, while it has one thread: loading WebKit
+// leaves 3 running on 10.9.5, and getenv on one of them would race with it. 0, or -1 and *error (malloc'd), with nothing
+// changed, if it was called before.
+//
+// App:  Electron's rules for a packaged app, by flags. Sets aside OPENSSL_CONF, OPENSSL_MODULES, OPENSSL_ENGINES,
+//       SSL_CERT_FILE and SSL_CERT_DIR, for good. With the inspect fuse off, blocks SIGUSR1 on this thread.
+// Node: Electron's rules for ELECTRON_RUN_AS_NODE. NODE_OPTIONS stays whole if this same program started this one. Sets
+//       aside OPENSSL_CONF only, and the caller puts it back once Node has started.
+// Both: removes the names the runtime once set for its own child, and the libraries it once inserted into one.
+int EHNodeFilterEnvironment(int mode, unsigned flags, EHNodeKept *kept, char **error);
+// The app's arguments that Node may parse. out has room for argc pointers, and gets argv's own, but for argv[0]: Node looks
+// for options there too, so one that begins with "-" becomes "node". Returns their count.
 int EHNodeFilterArguments(int argc, char **argv, unsigned flags, char **out);
-// The value of OPENSSL_CONF, SSL_CERT_FILE or SSL_CERT_DIR that EHNodeFilterEnvironment set aside, or NULL. It works in
-// another image than the one that filtered: until the first call, the values wait in the environment.
-const char *EHNodeFilterKept(const char *name);
 
 // EHNodeHost.cc
 
-// Starts Node, with argv the launcher's own. NULL and *error (malloc'd) if it can't. Once per process.
-EHNodeHost *EHNodeHostCreate(const EHNodeFacts *, int argc, char **argv, unsigned flags, EHNodeCallbacks, char **error);
+// Starts Node, with argv the launcher's own, and the fuses that kept was filtered by. NULL and *error (malloc'd) if it
+// can't, or if kept is not from EHNodeFilterApp. Once per process.
+EHNodeHost *EHNodeHostCreate(const EHNodeFacts *, int argc, char **argv, const EHNodeKept *, EHNodeCallbacks, char **error);
 // Runs the bootstrap, then pumps until the app's entry has loaded. settings: a CFDictionary, or NULL for an empty one.
 // 0: loaded, or its failure was reported. -1: the bootstrap threw, and stderr says what
 // 1: nothing is left that could finish it: libuv has nothing alive, and idle returned 0 on two passes running
@@ -81,7 +107,8 @@ int EHNodeRequest(EHNodeHost *, const char *method, CFTypeRef payload, CFTypeRef
 // replies wait for a receiver as they wait for the stack; idle is called once it drops to 0.
 int EHNodeDepth(EHNodeHost *);
 void EHNodeWake(EHNodeHost *);                // any thread: Node takes a turn, then idle is called
-int EHNodeHostStop(EHNodeHost *);             // Node's exit events; its status
+// Node's exit events; its status. Not bounded: a listener that never returns holds the app.
+int EHNodeHostStop(EHNodeHost *);
 // The ending: exiting, then Node's own teardown and exit(code), or _exit(code) after 2 s. Doesn't return.
 void EHNodeHostEnd(EHNodeHost *, int code) __attribute__((noreturn));
 
@@ -90,6 +117,7 @@ typedef struct {
     unsigned long refused;                    // wakeups that came while it already had it
     unsigned long nested;                     // times uv_run was entered while it already ran: always 0, or the host is wrong
     double longest;                           // the longest turn, in seconds
+    double longestCPU;                        // the most CPU time this thread spent in one
 } EHNodeCounts;
 EHNodeCounts EHNodeHostCounts(EHNodeHost *);
 

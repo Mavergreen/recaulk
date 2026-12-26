@@ -3,12 +3,12 @@
 //
 //   usage: EH_CASE=CASE.js node_host [ARGUMENT...]     the arguments are the app's own, and reach Node as an app's would
 //   environment: EH_FUSES=options,inspect     the fuses that are on; none by default
-//                EH_UNFILTERED=1              leaves out EHNodeFilterEnvironment, for a control
+//                EH_UNFILTERED=1              leaves out EHNodeFilterEnvironment, for a control; =known, and says so
 //                EH_SNAPSHOT=PATH             the startup snapshot
 //                EH_LIMIT=SECONDS             how long the case has to end after it loaded; 15 by default
 //                EH_UNGUARDED=1               the host was built without its guard: uv_run entered twice is no failure
-//   prelude.js, beside the case, goes in front of it. The case ends with end(). Exit: its status, or 1 if a check failed,
-//   124 if it never ended.
+//   prelude.js, beside the case, goes in front of it. The case ends with end(). Exit: its status. The harness's own
+//   ends are none that a case may have: 97 no such case, 98 the host refused to start, 99 a check failed, 124 no end().
 #import <Foundation/Foundation.h>
 #include <mach/mach.h>
 #include <pthread.h>
@@ -17,8 +17,7 @@
 static EHNodeHost *gHost;
 static NSMutableArray *gInbox;        // blocks, each one EHNodeEvent or EHNodeReply
 static int gOwed, gFailures;
-static BOOL gDone, gExiting;
-static double gEnded;
+static BOOL gDone, gExiting, gRaise;
 
 static void say(NSString *line) { printf("%s\n", [line UTF8String]); fflush(stdout); }
 static void later(void (^item)(void)) { [gInbox addObject:[[item copy] autorelease]]; EHNodeWake(gHost); }
@@ -43,7 +42,7 @@ static int panelMode(double seconds) {   // how often a timer of our own fired i
 static id counts(void) {
     EHNodeCounts c = EHNodeHostCounts(gHost);
     return @{@"turns": @(c.turns), @"refused": @(c.refused), @"nested": @(c.nested),
-             @"longest": @(c.longest), @"depth": @(EHNodeDepth(gHost))};
+             @"longest": @(c.longest), @"longestCPU": @(c.longestCPU), @"depth": @(EHNodeDepth(gHost))};
 }
 static NSString *typeOf(id value) {   // what the host was given, which JavaScript could not tell
     if (!value) return @"nothing";
@@ -124,7 +123,13 @@ static id run(int kind, int64_t identifier, NSString *method, id payload, int *s
         double start = CFAbsoluteTimeGetCurrent();
         EHNodeEvent(gHost, "after", (CFTypeRef)@(start));
     });
-    else if ([method isEqual:@"nest"]) {   // a modal run: this frame stays on the stack
+    else if ([method isEqual:@"raiseInIdle"]) gRaise = YES;
+    else if ([method isEqual:@"nestAwake"]) {   // as nest, and libuv is woken in it
+        id before = counts();
+        after(0.02, ^{ EHNodeWake(gHost); });
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, [payload doubleValue], false);
+        return @[before, counts()];
+    } else if ([method isEqual:@"nest"]) {   // a modal run: this frame stays on the stack
         id before = counts();
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, [payload doubleValue], false);
         return @[before, counts()];
@@ -182,6 +187,7 @@ static int command(void *context, int kind, int64_t identifier, const char *name
         return status;
     }
 }
+static BOOL gRaising;   // the main loop is there to catch it
 static int idle(void *context) {
     @autoreleasepool {
         while ([gInbox count] && EHNodeDepth(gHost) == 0) {
@@ -190,11 +196,13 @@ static int idle(void *context) {
             item();
             [item release];
         }
+        if (gRaise && gRaising) [NSException raise:NSGenericException format:@"out of idle"];
         return gOwed + (int)[gInbox count];
     }
 }
 static void exiting(void *context, int code) {
     gExiting = YES;
+    fprintf(stderr, "ending at %.3f\n", CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970);
     if (!getenv("EH_UNGUARDED") && EHNodeHostCounts(gHost).nested) { gFailures++; say(@"failed: uv_run was entered twice"); }
     say([NSString stringWithFormat:@"exiting %d", code]);
     EHNodeEvent(gHost, "never", NULL);   // does nothing now
@@ -206,33 +214,49 @@ int main(int argc, char **argv) {
         NSString *fuses = @(getenv("EH_FUSES") ?: ""), *path = @(getenv("EH_CASE") ?: "");
         unsigned flags = ([fuses rangeOfString:@"options"].length ? EHNodeOptionsVariable : 0)
             | ([fuses rangeOfString:@"inspect"].length ? EHNodeInspect : 0);
-        if (!getenv("EH_UNFILTERED")) EHNodeFilterEnvironment(flags);
+        char *error = NULL;
+        EHNodeKept kept;
+        memset(&kept, 0, sizeof kept);
+        if (!getenv("EH_UNFILTERED")) EHNodeFilterEnvironment(EHNodeFilterApp, flags, &kept, &error);
+        else if (strcmp(getenv("EH_UNFILTERED"), "1") == 0) {   // it says it was, or Node would not start
+            kept.mode = EHNodeFilterApp;
+            kept.flags = flags;
+            for (int i = 0; i < EHNodeKeptCount; i++) kept.variables[i].name = "";
+        }
 
         EHNodeFacts facts;
         memset(&facts, 0, sizeof facts);
         strlcpy(facts.snapshot, getenv("EH_SNAPSHOT") ?: "", sizeof facts.snapshot);
         EHNodeCallbacks callbacks = {NULL, command, idle, exiting};
-        char *error = NULL;
         double start = CFAbsoluteTimeGetCurrent();
-        gHost = EHNodeHostCreate(&facts, argc, argv, flags, callbacks, &error);
-        if (!gHost) { say([NSString stringWithFormat:@"refused: %s", error]); return 3; }
+        gHost = EHNodeHostCreate(&facts, argc, argv, &kept, callbacks, &error);
+        if (!gHost) { say([NSString stringWithFormat:@"refused: %s", error]); return 98; }
         if (getenv("EH_TIMING")) fprintf(stderr, "started in %.0f ms\n", (CFAbsoluteTimeGetCurrent() - start) * 1000);
 
         NSString *prelude = [[path stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"prelude.js"];
         NSString *body = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
-        if (!body) { say([@"no case " stringByAppendingString:path]); return 2; }
+        if (!body) { say([@"no case " stringByAppendingString:path]); return 97; }
         // On one line, so that a line number in an error is the case's own
         prelude = [[NSString stringWithContentsOfFile:prelude encoding:NSUTF8StringEncoding error:NULL]
                    stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
         NSDictionary *settings = @{@"cases": [path stringByDeletingLastPathComponent], @"three": @3};
         int loaded = EHNodeHostRun(gHost, [[prelude stringByAppendingString:body] UTF8String], settings);
         say([NSString stringWithFormat:@"loaded %d", loaded]);
+        if (loaded < 0) EHNodeHostEnd(gHost, gFailures ? 99 : 0);   // nothing of the case is there to go on
         later(^{ EHNodeEvent(gHost, "ready", (CFTypeRef)@(loaded)); });
 
-        gEnded = CFAbsoluteTimeGetCurrent() + (getenv("EH_LIMIT") ? atof(getenv("EH_LIMIT")) : 15);
-        while (!gDone && CFAbsoluteTimeGetCurrent() < gEnded) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+        double ended = CFAbsoluteTimeGetCurrent() + (getenv("EH_LIMIT") ? atof(getenv("EH_LIMIT")) : 15);
+        while (!gDone && CFAbsoluteTimeGetCurrent() < ended) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+            if (!gRaise) continue;
+            // Not from a callout of the run loop's, which would leave this one in a state only AppKit repairs
+            @try { gRaising = YES; EHNodeEvent(gHost, "nothing", NULL); }
+            @catch (NSException *e) { say(@"raised and caught"); }
+            gRaise = gRaising = NO;
+            EHNodeEvent(gHost, "raised", NULL);
+        }
         if (!gDone) { say(@"failed: the case never ended"); fflush(stdout); _exit(124); }
         int code = EHNodeHostStop(gHost);
-        EHNodeHostEnd(gHost, gFailures ? 1 : code);
+        EHNodeHostEnd(gHost, gFailures ? 99 : code);
     }
 }

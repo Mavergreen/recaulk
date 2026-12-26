@@ -50,5 +50,11 @@ const questions = {
       .on('message', ([answer]) => { print(answer); quit(); });
   },
   trustAfterChild() { child('HOME'); connect(0); },
-  group() { print(`child ${child('OPENSSL_CONF')}`); connect(1); }};
+  // The app's own environment, a child's, and what the child_process wrapper could give a child
+  aside() {
+    for (const name of ['OPENSSL_CONF', 'OPENSSL_MODULES', 'OPENSSL_ENGINES', 'SSL_CERT_FILE', 'SSL_CERT_DIR'])
+      print([process.env[name], child(name), app ? host.kept[name] : 'no host'].map(String).join(' '));
+    quit();
+  },
+  group() { connect(1); }};
 if (app) { on.ready = questions[process.env.EH_QUESTION]; start(); } else questions[process.argv[2]]();

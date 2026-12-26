@@ -5,6 +5,7 @@
 // give libuv a turn. A turn never starts inside another, nor under any JavaScript.
 #include "EHNodeHost.h"
 
+#include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
 #include <signal.h>
@@ -35,6 +36,7 @@ using v8::Value;
 
 struct EHNodeHost {
     EHNodeCallbacks callbacks;
+    const EHNodeKept *kept;
     std::unique_ptr<node::CommonEnvironmentSetup> setup;
     node::MultiIsolatePlatform *platform;
     Isolate *isolate;
@@ -46,7 +48,7 @@ struct EHNodeHost {
     CFFileDescriptorRef backend;
     CFRunLoopTimerRef timer;
     int depth;                  // turns, and entries into JavaScript, on the stack
-    bool running, idling, loaded, exited, ending;
+    bool running, idling, waiting, loaded, exited, ending;
     int code;
     EHNodeCounts counts;
 };
@@ -72,6 +74,16 @@ double Now() {
     return mach_absolute_time() * 1e-9 * base.numer / base.denom;
 }
 
+// platform: 10.9 has no clock_gettime, so no CLOCK_THREAD_CPUTIME_ID
+double CPUTime() {
+    thread_basic_info_data_t info;
+    mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+    if (thread_info(pthread_mach_thread_np(pthread_self()), THREAD_BASIC_INFO, (thread_info_t)&info, &count) != KERN_SUCCESS)
+        return 0;
+    return info.user_time.seconds + info.system_time.seconds
+        + (info.user_time.microseconds + info.system_time.microseconds) * 1e-6;
+}
+
 // What every use of V8 from the host needs. The isolate stays locked and entered from EHNodeHostCreate on.
 struct Scope {
     HandleScope handles;
@@ -82,6 +94,11 @@ struct Depth {
     EHNodeHost *h;
     explicit Depth(EHNodeHost *host) : h(host) { h->depth++; }
     ~Depth() { h->depth--; }
+};
+struct Flag {   // true as long as this lives, also when an exception passes
+    bool &flag;
+    explicit Flag(bool &f) : flag(f) { flag = true; }
+    ~Flag() { flag = false; }
 };
 
 Local<String> Text(Isolate *isolate, const char *text) {
@@ -270,7 +287,7 @@ bool Alive(EHNodeHost *h) {
 void Turn(EHNodeHost *h) {
     if (Over(h)) return;
     if (h->depth) { h->counts.refused++; return; }
-    double start = Now(), spent;
+    double start = Now(), startCPU = CPUTime(), spent;
     {
         Depth depth(h);
         Scope scope(h);
@@ -286,6 +303,8 @@ void Turn(EHNodeHost *h) {
     }
     h->counts.turns++;
     if (spent > h->counts.longest) h->counts.longest = spent;
+    double worked = CPUTime() - startCPU;
+    if (worked > h->counts.longestCPU) h->counts.longestCPU = worked;
 }
 void OnTimer(CFRunLoopTimerRef, void *h);
 CFRunLoopTimerRef MakeTimer(EHNodeHost *h, double wait) {
@@ -307,10 +326,8 @@ void Arm(EHNodeHost *h) {
 }
 int Idle(EHNodeHost *h) {
     if (Over(h) || h->idling || EHNodeDepth(h) > 0) return 0;
-    h->idling = true;
-    int owed = h->callbacks.idle(h->callbacks.context);
-    h->idling = false;
-    return owed;
+    Flag idling(h->idling);
+    return h->callbacks.idle(h->callbacks.context);
 }
 // After any JavaScript, or a wakeup. Armed before idle is called, since that may run a dialog, during which Node goes on.
 void Settle(EHNodeHost *h) {
@@ -318,6 +335,7 @@ void Settle(EHNodeHost *h) {
     Turn(h);
     Arm(h);
     Idle(h);
+    if (h->loaded && h->waiting && !h->idling) CFRunLoopStop(CFRunLoopGetMain());   // EHNodeHostRun's own run, no nested one
 }
 void OnBackend(CFFileDescriptorRef, CFOptionFlags, void *h) { Settle(static_cast<EHNodeHost *>(h)); }
 void OnTimer(CFRunLoopTimerRef, void *h) { Settle(static_cast<EHNodeHost *>(h)); }
@@ -393,6 +411,11 @@ Local<Object> MakeHost(EHNodeHost *h) {
     for (auto &f : functions)
         host->CreateDataProperty(context, Text(h->isolate, f.name),
                                  Function::New(context, f.function, self).ToLocalChecked()).Check();
+    Local<Object> kept = Object::New(h->isolate);
+    for (auto &variable : h->kept->variables)
+        if (variable.value) kept->CreateDataProperty(context, Text(h->isolate, variable.name),
+                                                     Text(h->isolate, variable.value)).Check();
+    host->CreateDataProperty(context, Text(h->isolate, "kept"), kept).Check();
     return host;
 }
 
@@ -470,7 +493,9 @@ void Run(EHNodeHost *h, const char *bootstrap, void *settings, bool *threw) {
     Scope scope(h);
     // Through Node's own CommonJS compiler, which gives the bootstrap a working import().
     std::string source = std::string("return function (host, settings, require) {") + bootstrap + "\n};";
+    bool ran = false;
     (void)node::LoadEnvironment(h->env, [&](const node::StartExecutionCallbackInfo &info) -> MaybeLocal<Value> {
+        ran = true;
         Isolate *isolate = h->isolate;
         Local<Context> context = isolate->GetCurrentContext();
         h->process.Reset(isolate, info.process_object);
@@ -490,6 +515,9 @@ void Run(EHNodeHost *h, const char *bootstrap, void *settings, bool *threw) {
             fprintf(stderr, "electron: the bootstrap threw: %s\n", Utf8(isolate, caught.Exception()).c_str());
         return v8::Undefined(isolate);
     });
+    if (ran) return;
+    fprintf(stderr, "electron: Node could not run the bootstrap\n");
+    *threw = true;
 }
 
 void *EndLater(void *code) {
@@ -502,8 +530,10 @@ void *EndLater(void *code) {
 
 }  // namespace
 
-EHNodeHost *EHNodeHostCreate(const EHNodeFacts *facts, int argc, char **argv, unsigned flags, EHNodeCallbacks callbacks,
+EHNodeHost *EHNodeHostCreate(const EHNodeFacts *facts, int argc, char **argv, const EHNodeKept *kept, EHNodeCallbacks callbacks,
                              char **error) {
+    if (!kept || kept->mode != EHNodeFilterApp) return Refuse(error, {"the environment was not filtered for an app"});
+    const unsigned flags = kept->flags;
     std::vector<char *> allowed(argc + 1);
     int count = EHNodeFilterArguments(argc, argv, flags, allowed.data());
     std::vector<std::string> arguments(allowed.begin(), allowed.begin() + count), own;
@@ -513,14 +543,12 @@ EHNodeHost *EHNodeHostCreate(const EHNodeFacts *facts, int argc, char **argv, un
     for (int i = 0; i < argc; i++) if (i == 0 || strncmp(argv[i], "-psn_", 5) != 0) own.push_back(argv[i]);
     if (own.empty()) own.push_back("node");
 
-    const char *conf = EHNodeFilterKept("OPENSSL_CONF");
     namespace Process = node::ProcessInitializationFlags;
     uint32_t process = Process::kNoStdioInitialization | Process::kNoDefaultSignalHandling | Process::kNoAdjustResourceLimits
         | Process::kNoUseLargePages | Process::kNoParseGlobalDebugVariables;
     if (!(flags & EHNodeOptionsVariable)) process |= Process::kDisableNodeOptionsEnv;
     std::shared_ptr<node::InitializationResult> started =
         node::InitializeOncePerProcess(arguments, (Process::Flags)process);
-    if (conf) setenv("OPENSSL_CONF", conf, 1);   // for the app's children: Node reads it only as it starts
     if (started->early_return()) return Refuse(error, started->errors());
     for (const std::string &warning : started->errors()) fprintf(stderr, "electron: %s\n", warning.c_str());
 
@@ -536,6 +564,7 @@ EHNodeHost *EHNodeHostCreate(const EHNodeFacts *facts, int argc, char **argv, un
 
     EHNodeHost *h = new EHNodeHost();
     h->callbacks = callbacks;
+    h->kept = kept;
     h->platform = started->platform();
     h->isolate = setup->isolate();
     h->env = setup->env();
@@ -568,14 +597,18 @@ int EHNodeHostRun(EHNodeHost *h, const char *bootstrap, void *settings) {
     for (int quiet = 0; !h->loaded; ) {
         int owed = Idle(h);
         if (!Alive(h) && !Over(h)) {   // V8 may still be compiling something for a promise
-            Depth depth(h);
-            Scope scope(h);
-            h->platform->DrainTasks(h->isolate);
+            {
+                Depth depth(h);
+                Scope scope(h);
+                h->platform->DrainTasks(h->isolate);
+            }
+            Settle(h);   // that ran JavaScript, under which a wakeup may have been refused
         }
         if (h->loaded) break;
         quiet = owed == 0 && !Alive(h) ? quiet + 1 : 0;
         if (quiet == 2) return 1;
         // A pass with nothing to wait for still serves what is ready. The limit only bounds how late idle is asked again.
+        Flag waiting(h->waiting);
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, quiet ? 0 : 0.25, true);
     }
     return 0;
