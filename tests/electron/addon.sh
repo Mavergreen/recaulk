@@ -36,6 +36,8 @@ done
 lib last "-Wl,-needed_library,$SDK/usr/lib/libc++.1.dylib"
 link -dynamiclib -install_name @executable_path/../Resources/app.asar/lib/last.dylib "$T/library.c" -o "$D/at-executable.dylib"
 lib on-executable "-Wl,-needed_library,$D/at-executable.dylib"
+link -dynamiclib -install_name @loader_path/lib/last.dylib "$T/library.c" -o "$D/at-loader.dylib"
+lib on-loader "-Wl,-needed_library,$D/at-loader.dylib"
 lib middle "-Wl,-needed_library,$D/last.dylib"
 lib through "-Wl,-needed_library,$D/middle.dylib" -Wl,-rpath,@loader_path/none -Wl,-rpath,@loader_path/lib
 link -dynamiclib -install_name @rpath/last.dylib "$T/library.c" -o "$D/last-plain.dylib"

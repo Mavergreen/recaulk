@@ -19,14 +19,17 @@
 int recaulk_electron_main(int argc, char **argv, char **envp);
 // What the loader found, for the core. All of it stays for as long as the process runs.
 typedef struct {
-    EHAppState *app;            // with a receipt that was accepted
+    const EHReceipt *receipt;   // which was accepted
     // For EHObserveEvent. Its bundleId is the app's own CFBundleIdentifier, for EHStoreIdentifier too. Never ask the main bundle
     // for it: 10.9's has none in an app that was started through a link to its executable (measured, electron/tests/loader/run.py)
     EHRun run;
     const char *resources;      // as EHReceiptOpen takes it, for EHEntry, EHAddonPrepare and EHPayloadPath
     const EHNodeFacts *node;    // of the Node that was chosen, whose libnode the core is on
-    const char *cxxRelease;     // of the C++ library that is loaded for it
-    int nodeMajorDiffers;       // spec: receipt-schema.json, rule node -- for `launched`
+    // The core calls it once, after the last check of its own that can refuse, and just before the app's main script. It writes
+    // that the app was launched, and what the loader found that didn't stop it: those lines say that the app went on, so the
+    // loader can't write them. SNAPSHOT is whether Node started from its snapshot. It gives the app's state, without which
+    // nothing of the engine's can be made. A second call gives the same, and writes nothing
+    EHAppState *(*launched)(int snapshot);
 } EHStart;
 // The core's. What it returns is the process's status.
 int EHCoreMain(int argc, char **argv, char **envp, const EHStart *start);

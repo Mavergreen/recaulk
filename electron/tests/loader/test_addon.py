@@ -321,6 +321,27 @@ class Addon(Bundle):
         shutil.copy(os.path.join(PROGRAMS, "addon_cli"), program)
         self.refuses(self.addon("app.asar/a.node", "on-executable.dylib"), "last.dylib loads /usr/lib/libc++.1.dylib", program=program)
 
+    def test_a_library_beside_a_link_to_the_addon(self):
+        """platform: dyld takes a @loader_path that isn't an rpath's from the path it opened, and then from the real one
+        (measured on 10.9.5)"""
+        real = self.addon("app.asar/a.node", "on-loader.dylib")
+        self.library("app.asar/lib/last.dylib", "last-plain.dylib")
+        self.library("app.asar/by/lib/last.dylib", "last.dylib")
+        self.link("app.asar/by/b.node", "../a.node")
+        link = os.path.join(self.resources, "app.asar", "by", "b.node")
+        self.opens(real)
+        self.refuses(link, "by/lib/last.dylib loads /usr/lib/libc++.1.dylib")
+        self.put("app.asar/by/lib/last.dylib", b"text")
+        self.opens(link)
+        self.put("app.asar/lib/last.dylib", b"text")
+        self.library("app.asar/by/lib/last.dylib", "last-plain.dylib")
+        self.opens(link)
+
+    def test_a_link_in_a_circle(self):
+        for name, to in (("b.node", "c.node"), ("c.node", "b.node")):
+            os.symlink(to, os.path.join(self.resources, "app.asar", name))
+        self.fails(os.path.join(self.resources, "app.asar", "b.node"))
+
     def test_libraries_that_load_each_other(self):
         self.library("app.asar/lib/ping.dylib", "ping.dylib")
         self.library("app.asar/lib/pong.dylib", "pong.dylib")

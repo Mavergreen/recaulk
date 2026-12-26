@@ -80,6 +80,7 @@ lib() { # OUT INSTALL-NAME [LINK FLAG...]: a small library, for the files of a m
   link -dynamiclib -install_name "$name" "$T/library.c" "$@" -o "$D/programs/$out"
 }
 lib libcxx.dylib @rpath/libc++.1.dylib
+lib libcxx-rewrites.dylib @rpath/libc++.1.dylib -DREWRITES
 lib libnode-alone.dylib @rpath/libnode.137.dylib
 cxx="-Wl,-needed_library,$D/programs/libcxx.dylib"
 lib libnode.dylib @rpath/libnode.137.dylib "$cxx" -Wl,-rpath,@loader_path/../../libcxx22/lib
@@ -103,6 +104,7 @@ core -DENTRY=EHOther -Wno-missing-prototypes -o "$D/programs/no-entry.dylib"
 link "$T/start.c" -framework CoreFoundation -o "$D/programs/start"
 link "$C/EHJSON.c" "$L/EHRefusal.c" "$T/dialog.c" "$T/refuse.c" -o "$D/programs/refuse"
 link -dynamiclib electron/tests/launcher/stuck-syslog.c -o "$D/programs/stuck-syslog.dylib"
+link -dynamiclib "$T/other-kernel.c" -o "$D/programs/other-kernel.dylib"
 # spec: electron/content/schemas/requirements-schema.json, rule bound -- cores that take a name from a libnode, or from another library
 prefixes=-Wl,-rpath,@loader_path/prefixes
 libnode() { # OUT MODULES [FLAG...]

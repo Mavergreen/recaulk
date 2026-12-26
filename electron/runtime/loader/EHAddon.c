@@ -46,7 +46,7 @@ typedef struct Library {
     const struct Library *by;
     EHImage image;
     struct mach_header_64 *header;
-    char path[PATH_MAX];
+    char path[PATH_MAX], real[PATH_MAX];    // as dyld opens it, and the file
 } Library;
 
 typedef struct {
@@ -58,7 +58,10 @@ typedef struct {
 } Walk;
 
 static void add(Walk *w, const char *path) {
-    for (Library *l = w->first; l; l = l->next) if (!strcmp(l->path, path)) return;
+    char real[PATH_MAX];
+    // platform: dyld loads a file once, by the first path that led to it
+    int is = realpath(path, real) != NULL;
+    for (Library *l = w->first; is && l; l = l->next) if (!strcmp(l->real, real)) return;
     Library *l = calloc(1, sizeof *l);
     if (!l || !(l->header = EHImageRead(path, w->why, w->size))) {
         if (!l) EHRefused(w->why, w->size, "there is no memory");
@@ -67,6 +70,7 @@ static void add(Walk *w, const char *path) {
         return;
     }
     snprintf(l->path, sizeof l->path, "%s", path);
+    snprintf(l->real, sizeof l->real, "%s", is ? real : path);
     l->image = (EHImage){l->header, l->path};
     l->by = w->now;
     if (w->last) w->last->next = l;
@@ -81,18 +85,18 @@ static int isCxx(const char *name) {
     return !strncmp(name, "libc++", 6) || !strncmp(name, "libstdc++", 9);
 }
 
-// 1 ends the search for the library that dyld would load: it is REAL, or the addon is refused.
-static int consider(void *context, const char *real) {
+// 1 ends the search for the library that dyld would load: it is PATH, or the addon is refused.
+static int consider(void *context, const char *path) {
     Walk *w = context;
     char inside[PATH_MAX];
     struct stat s;
     // platform: dlopen of a FIFO waits for a writer
-    if (stat(real, &s) || !S_ISREG(s.st_mode)) return 0;
+    if (stat(path, &s) || !S_ISREG(s.st_mode)) return 0;
     // platform: dyld goes on to the next rpath from a file that it can't load. It says no here also to a library that needs
     //           another's rpaths, so one that can be read is looked at whatever it says, and then the next one too
-    int loads = EHImageHas(real) && dlopen_preflight(real);
-    struct mach_header_64 *header = EHImageRead(real, NULL, 0);
-    if ((header || loads) && EHBundlePath(w->resources, real, inside, sizeof inside)) add(w, real);
+    int loads = EHImageHas(path) && dlopen_preflight(path);
+    struct mach_header_64 *header = EHImageRead(path, NULL, 0);
+    if ((header || loads) && EHBundlePath(w->resources, path, inside, sizeof inside)) add(w, path);
     free(header);
     return w->refused || loads;
 }
@@ -110,9 +114,9 @@ static int look(void *context, const char *name) {
     return w->refused;      // one that isn't there is for dyld to say, if it is needed
 }
 
-static int hasNoCxx(const char *resources, const char *real, char *why, size_t size) {
+static int hasNoCxx(const char *resources, const char *path, char *why, size_t size) {
     Walk w = {.resources = resources, .why = why, .size = size};
-    add(&w, real);
+    add(&w, path);
     for (w.now = w.first; !w.refused && w.now; w.now = w.now->next) EHImageEach(&w.now->image, EHImageLoads, look, &w);
     for (Library *l = w.first, *next; l; l = next) {
         next = l->next;
@@ -146,7 +150,7 @@ EHAddonAnswer EHAddonPrepare(const EHReceipt *receipt, const char *resources, co
     const EHJSON *root = EHReceiptRoot(receipt), *addon = NULL;
     const EHJSON *addons = EHAt(EHAt(root, F(receipt, "requirements")), F(requirements, "node"));
     const EHJSON *loads = EHAt(EHAt(root, F(receipt, "files")), F(files, "load_before"));
-    char name[PATH_MAX], real[PATH_MAX];
+    char name[PATH_MAX];
     if (!path || path[0] != '/') return EHRefused(why, size, "%s isn't an absolute path", path ? path : "nothing"), EHAddonRefused;
     if (!EHImageHas(path)) {
         EHRefused(why, size, "%s isn't there, or has no x86_64 image", path);
@@ -155,8 +159,8 @@ EHAddonAnswer EHAddonPrepare(const EHReceipt *receipt, const char *resources, co
     }
     if (EHBundlePath(resources, path, name, sizeof name))
         for (addon = EHJSONFirst(addons); addon && !EHNameSame(EHTextAt(addon, F(node-addon, "path")), name);) addon = EHJSONNext(addon);
-    if (!addon || !realpath(path, real)) return EHRefused(why, size, "%s is no addon that the app's receipt has", path), EHAddonRefused;
-    if (!EHAt(addon, F(node-addon, "cxx_runtime")) && !hasNoCxx(resources, real, why, size)) return EHAddonRefused;
+    if (!addon) return EHRefused(why, size, "%s is no addon that the app's receipt has", path), EHAddonRefused;
+    if (!EHAt(addon, F(node-addon, "cxx_runtime")) && !hasNoCxx(resources, path, why, size)) return EHAddonRefused;
     for (int open = 0; open < 2; open++)
         for (const EHJSON *load = EHJSONFirst(loads); load; load = EHJSONNext(load))
             if (EHNameSame(EHTextAt(load, F(load, "addon")), name) && !loadBefore(resources, EHAt(load, F(load, "images")), open, why, size))

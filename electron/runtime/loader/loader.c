@@ -43,6 +43,7 @@ static const char *versionOf(const char *plist, CFStringRef key, char version[65
     CFTypeRef value = list && CFGetTypeID(list) == CFDictionaryGetTypeID() ? CFDictionaryGetValue(list, key) : NULL;
     int ok = value && CFGetTypeID(value) == CFStringGetTypeID() && CFStringGetCString(value, version, 65, kCFStringEncodingASCII) && *version;
     // spec: observation-schema.json, version-text
+    ok = ok && *version >= '0' && *version <= '9';
     for (const char *c = version; ok && *c; c++)
         ok = (*c >= '0' && *c <= '9') || (*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || strchr(".+_-", *c);
     if (list) CFRelease(list);
@@ -269,14 +270,33 @@ static void noteWorse(const EHRun *run, const EHJSON *worse, int refused) {
             .before = EHJSONString(EHJSONMember(i, "before")), .now = EHJSONString(EHJSONMember(i, "now"))});
 }
 
+// What a launch leaves for the core to say, once the core lets the app go on
+static struct {
+    int done;
+    EHRun run;
+    EHAppState *app;
+    EHJSON *withdrawn, *worse;
+    int others, differs;
+    char cxxRelease[64];
+} through;
+
+static EHAppState *launched(int snapshot) {
+    if (through.done++) return through.app;
+    EHObserveEvent(&through.run, &(EHEvent){.kind = "launched", .mode = "app", .cxx_runtime = through.cxxRelease, .snapshot = snapshot,
+                                            .node_major_differs = through.differs});
+    noteWithdrawn(&through.run, through.withdrawn, 0);
+    noteWorse(&through.run, through.worse, 0);
+    if (through.others) EHObserveEvent(&through.run, &(EHEvent){.kind = "launch-switches", .count = through.others});
+    return through.app;
+}
+
 __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char **argv, char **envp) {
     const EHContent *content = EHContentBuiltIn();
     // spec: EHLaunch.h, EHLaunchChosen -- 700 bytes for each Node of the content, and 200 more
     const size_t size = 1200 + (content ? 700 * EHJSONCount(EHJSONMember(EHContentRequirements(content), "node")) : 0);
     char *why = malloc(size), executable[PATH_MAX], text[65], system[65], given[64];
-    static char id[1024], resources[PATH_MAX], cxxProduct[64], cxxRelease[64];      // the core has them
+    static char id[1024], resources[PATH_MAX], cxxProduct[64];     // the core has the first two
     uint32_t room = sizeof executable;
-    int others = 0;
     openStandardFiles();
     // spec: electron/launcher/README.md "Asked to run as Node" -- Electron's own test
     const char *variable = getenv("ELECTRON_RUN_AS_NODE");
@@ -294,14 +314,14 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
         else EHRefused(why, size, "the app has none");
         return EHRefuse("CFBundleIdentifier", why, !asNode);
     }
-    EHAppState *app = EHAppStateMake(content, receipt);
-    if (!app) return EHRefuse("the app's receipt", "no memory", !asNode);
+    through.app = EHAppStateMake(content, receipt);
+    if (!through.app) return EHRefuse("the app's receipt", "no memory", !asNode);
 
     // spec: EHLaunch.h -- every check of a launch. A run as Node has no switches and no windows, and has every other one
     const char *webkit = EHWebKitVersionOf(WEBKIT_PLIST, text);
     Launch l = {.run = {.bundleId = id, .receipt = EHReceiptDigest(receipt), .build = EH_BUILD, .webkit = webkit, .mip = -1},
                 .dialog = !asNode, .why = why};
-    int matter = asNode ? 0 : EHSwitchesThatMatter(argc, argv, given, &others);
+    int matter = asNode ? 0 : EHSwitchesThatMatter(argc, argv, given, &through.others);
     if (matter) {
         EHObserveEvent(&l.run, &(EHEvent){.kind = "launch-switches", .count = matter, .refused = 1});
         EHRefused(why, size, "--%s has no effect here, so the app doesn't start without what it asks for", given);
@@ -312,21 +332,21 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     const char *floor = EHJSONString(EHJSONMember(EHJSONMember(EHContentRequirements(content), "webkit"), "floor"));
     if (recaulk_webkit_order(EHReceiptWebKit(receipt), floor) > RECAULK_WEBKIT_SAME) floor = EHReceiptWebKit(receipt);
     if (recaulk_webkit_order(webkit, floor) < RECAULK_WEBKIT_SAME) {
-        if (webkit) EHRefused(why, size, "version %s is installed, and %s or later is needed", webkit, floor ? floor : "an unknown one");
-        else EHRefused(why, size, "its version can't be read, and %s or later is needed", floor ? floor : "an unknown one");
+        if (webkit) EHRefused(why, size, "version %s is installed, and %s or later is needed: install the latest Aqua WebKit", webkit, floor ? floor : "an unknown one");
+        else EHRefused(why, size, "its version can't be read, and %s or later is needed: install the latest Aqua WebKit", floor ? floor : "an unknown one");
         return refuseFor(&l, "webkit", "WebKit", 0);
     }
 
     size_t count;
     EHInstalled *installed;
     const EHInstalled *chosen;
-    int forAddon, differs;
+    int forAddon;
     const EHNodeInstalled *read = installedNodes(&installed, &count);
     if (!read) return EHRefuse("the app", "no memory", l.dialog);
     if (!EHLaunchChosen(content, receipt, installed, count, &chosen, &forAddon, why, size))
         return refuseFor(&l, forAddon ? "addon" : "node", "Node", 1);
     const EHNodeFacts *node = &read[chosen - installed].facts;
-    if (!EHLaunchNode(receipt, node->version, &differs, why, size)) return refuseFor(&l, "node", "Node", 1);
+    if (!EHLaunchNode(receipt, node->version, &through.differs, why, size)) return refuseFor(&l, "node", "Node", 1);
     // the numbers were held to the addons' needs in choosing, so only the C++ library's release can fail here
     if (!EHLaunchAddons(receipt, node->napi, node->modules, chosen->product, chosen->version, why, size))
         return refuseFor(&l, "cxx-runtime", "the app's addons", 1);
@@ -335,13 +355,14 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     EHMeasured real = {.node = node->version, .osRelease = uname(&kernel) ? NULL : kernel.release,
                        .systemVersion = versionOf(SYSTEM_PLIST, CFSTR("ProductVersion"), system)};
     if (!EHLaunchPresented(content, receipt, &real, why, size)) return refuseFor(&l, "environment", "the app", 1);
-    EHJSON *withdrawn, *worse;
-    if (!EHLaunchWithdrawn(content, receipt, &withdrawn, why, size)) return noteWithdrawn(&l.run, withdrawn, 1), refuseLaunch(&l, "the app");
-    if (!EHLaunchStatuses(content, receipt, &worse, why, size)) return noteWorse(&l.run, worse, 1), refuseLaunch(&l, "the app");
+    if (!EHLaunchWithdrawn(content, receipt, &through.withdrawn, why, size)) return noteWithdrawn(&l.run, through.withdrawn, 1), refuseLaunch(&l, "the app");
+    if (!EHLaunchStatuses(content, receipt, &through.worse, why, size)) return noteWorse(&l.run, through.worse, 1), refuseLaunch(&l, "the app");
     const char *kind;
     if (!asNode && !EHAcceptConfigurations(content, receipt, &kind, why, size)) {
         // PREFERENCES is empty until the content library gives their names
         if (kind) EHObserveEvent(&l.run, &(EHEvent){.kind = "configuration-refused", .creation = kind, .reason = "no-class"});
+        size_t used = strlen(why);
+        if (kind) snprintf(why + used, size - used, ": a new conversion is needed");
         return refuseLaunch(&l, "the app");
     }
 
@@ -349,20 +370,16 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     CoreMain core = openCore(node, &isNodes, why, size);
     if (isNodes) return refuseFor(&l, "node", "Node", 0);
     if (!core) return EHRefuse("Recaulk's Electron runtime", why, l.dialog);
-    EHNodeLoad loaded = EHNodeLoadedCheck(node, cxxProduct, cxxRelease, why, size);
+    EHNodeLoad loaded = EHNodeLoadedCheck(node, cxxProduct, through.cxxRelease, why, size);
     if (loaded == EHNodeNotLoaded) return refuseFor(&l, "node", "Node", 0);
     if (loaded == EHNodeCxxWrong) return refuseFor(&l, "cxx-runtime", "the C++ runtime", 0);
-    if (!EHLaunchAddons(receipt, node->napi, node->modules, cxxProduct, cxxRelease, why, size))
+    if (!EHLaunchAddons(receipt, node->napi, node->modules, cxxProduct, through.cxxRelease, why, size))
         return refuseFor(&l, "cxx-runtime", "the app's addons", 1);
     l.run.node = node->version;
     l.run.modules = node->modules;
 
     // Not run as an app instead: whoever set the variable wants no window. Stage 4 runs Node here
     if (asNode) return EHRefuse("ELECTRON_RUN_AS_NODE", "this runtime can't run an app as Node yet", 0);
-    // only now, because these lines say that the app went on
-    noteWithdrawn(&l.run, withdrawn, 0);
-    noteWorse(&l.run, worse, 0);
-    if (others) EHObserveEvent(&l.run, &(EHEvent){.kind = "launch-switches", .count = others});
-    return core(argc, argv, envp, &(EHStart){.app = app, .run = l.run, .resources = resources, .node = node, .cxxRelease = cxxRelease,
-                                             .nodeMajorDiffers = differs});
+    through.run = l.run;
+    return core(argc, argv, envp, &(EHStart){.receipt = receipt, .run = l.run, .resources = resources, .node = node, .launched = launched});
 }

@@ -72,7 +72,7 @@ static int find(int f, off_t *at) {
 int EHImageHas(const char *file) {
     struct stat s;
     off_t at;
-    if (stat(file, &s)) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+    if (stat(file, &s)) return errno == ENOENT || errno == ENOTDIR || errno == ELOOP ? 0 : -1;
     if (S_ISDIR(s.st_mode)) return 0;
     if (!S_ISREG(s.st_mode)) return -1;
     int f = open(file, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -114,13 +114,14 @@ int EHImageEach(const EHImage *image, const uint32_t *commands, int (*each)(void
     return 0;
 }
 
-// PATH with a leading @loader_path or @executable_path replaced, or as it is.
-static int expand(const EHImage *image, const char *path, char out[PATH_MAX]) {
+// PATH with a leading @loader_path or @executable_path replaced, or as it is. REAL is whether @loader_path is where the
+// image's file really is, and not a link to it.
+static int expand(const EHImage *image, const char *path, int real, char out[PATH_MAX]) {
     char base[PATH_MAX] = "";
     const char *rest = path;
     uint32_t room = sizeof base;
     if (!strncmp(path, "@loader_path/", 13)) {
-        if (snprintf(base, sizeof base, "%s", image->path) >= (int)sizeof base) return 0;
+        if (real ? !realpath(image->path, base) : snprintf(base, sizeof base, "%s", image->path) >= (int)sizeof base) return 0;
         rest = path + 12;
     } else if (!strncmp(path, "@executable_path/", 17)) {
         if (_NSGetExecutablePath(base, &room)) return 0;
@@ -143,18 +144,22 @@ typedef struct {
 
 static int tryRpath(void *context, const char *rpath) {
     const Search *s = context;
-    char directory[PATH_MAX], path[PATH_MAX], real[PATH_MAX];
-    return expand(s->image, rpath, directory) && snprintf(path, sizeof path, "%s/%s", directory, s->name) < (int)sizeof path &&
-           realpath(path, real) ? s->each(s->context, real) : 0;
+    char directory[PATH_MAX], path[PATH_MAX];
+    return expand(s->image, rpath, 1, directory) && snprintf(path, sizeof path, "%s/%s", directory, s->name) < (int)sizeof path ?
+           s->each(s->context, path) : 0;
 }
 
 int EHImageEachFile(const EHImage *image, const char *name, int (*each)(void *, const char *), void *context) {
-    char path[PATH_MAX], real[PATH_MAX];
-    if (strncmp(name, "@rpath/", 7)) return expand(image, name, path) && realpath(path, real) ? each(context, real) : 0;
-    return EHImageEach(image, rpaths, tryRpath, &(Search){image, name + 7, each, context});
+    char path[PATH_MAX];
+    int answer = 0;
+    if (!strncmp(name, "@rpath/", 7)) return EHImageEach(image, rpaths, tryRpath, &(Search){image, name + 7, each, context});
+    // platform: for an image that was opened by a link, dyld takes an rpath's @loader_path from the real file alone. In a name
+    //           without @rpath it is the link's directory first, and then the real file's (measured on 10.9.5)
+    for (int real = 0; real < 2 && !answer; real++) if (expand(image, name, real, path)) answer = each(context, path);
+    return answer;
 }
 
-static int takeImage(void *real, const char *file) { return EHImageHas(file) == 1 && snprintf(real, PATH_MAX, "%s", file) > 0; }
+static int takeImage(void *real, const char *file) { return EHImageHas(file) == 1 && realpath(file, real); }
 
 int EHImageFind(const EHImage *image, const char *name, char real[PATH_MAX]) { return EHImageEachFile(image, name, takeImage, real); }
 #endif
