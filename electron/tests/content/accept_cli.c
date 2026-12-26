@@ -1,7 +1,7 @@
 // spec: electron/runtime/content/*.h -- the C reader and acceptance, one JSON request a line on standard input and one
 //       JSON answer a line on standard output, for test_accept_c.py to compare with the Python reference
 #define _DEFAULT_SOURCE        // getline, under -std=c11 on Linux
-#include "EHJSON.h"
+#include "EHAccept.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +50,141 @@ static void json(const EHJSON *request) {
     EHJSONFree(value);
 }
 
+typedef struct Opened { struct Opened *next; char *directory; EHContent *content; } Opened;
+static Opened *opened;
+static const EHContent *content;
+static EHReceipt *receipt;
+static EHAppState *app;
+
+static const EHJSON *of(const EHJSON *request, const char *name) { return EHJSONMember(request, name); }
+static const char *text(const EHJSON *request, const char *name) { return EHJSONString(EHJSONMember(request, name)); }
+
+// Each directory is opened once, and stays open. No directory is the content built in.
+static void useContent(const EHJSON *request) {
+    char why[300] = "unset";
+    const char *directory = text(request, "directory");
+    if (!directory) {
+        content = EHContentBuiltIn();
+        answer(content != NULL, content ? "" : "the built-in content is not whole");
+        return;
+    }
+    Opened *o = opened;
+    while (o && strcmp(o->directory, directory)) o = o->next;
+    if (!o) {
+        EHContent *c = EHContentOpen(directory, why, sizeof why);
+        if (!c) { answer(0, why); return; }
+        o = malloc(sizeof *o);
+        if (!o || !(o->directory = malloc(strlen(directory) + 1))) exit(3);
+        strcpy(o->directory, directory);
+        o->content = c;
+        o->next = opened;
+        opened = o;
+    }
+    content = o->content;
+    answer(1, "");
+}
+
+static void take(EHReceipt *r, const char *why) {
+    EHAppStateFree(app);
+    EHReceiptFree(receipt);
+    receipt = r;
+    app = EHAppStateMake(content, receipt);
+    if (r && !app) exit(3);
+    answer(r != NULL, r ? "" : why);
+}
+
+static void creation(const EHJSON *request) {
+    char why[2000] = "unset", id[64] = "unset";
+    EHJSON *effective = NULL;
+    int ok = EHAcceptCreation(app, of(request, "creation"), id, &effective, why, sizeof why);
+    char *value = EHJSONText(effective ? effective : &EHJSONNull);
+    if (!value) exit(3);
+    printf("{\"class\":\"%s\",\"effective\":%s,\"ok\":%s,", id, value, ok ? "true" : "false");
+    say("why", why);
+    printf("}\n");
+    free(value);
+    EHJSONFree(effective);
+}
+
+static void explain(const EHJSON *request) {
+    char why[300] = "unset";
+    EHJSON *e = EHAcceptExplain(app, of(request, "creation"), why, sizeof why);
+    if (!e) { answer(0, why); return; }
+    char *value = EHJSONText(e);
+    printf("{\"ok\":true,\"said\":%s}\n", value);
+    free(value);
+    EHJSONFree(e);
+}
+
+// Every start of a receipt, each in a block of its own size, and how many of them are read. 0 is right.
+static void truncations(const EHJSON *request) {
+    size_t length = 0;
+    char why[300], *bytes = block(text(request, "hex"), &length);
+    int json = 0, receipts = 0;
+    for (size_t n = 0; n < length; n++) {
+        char *part = malloc(n);
+        if (n && !part) exit(3);
+        if (n) memcpy(part, bytes, n);
+        for (int canonical = 0; canonical < 2; canonical++) {
+            EHJSON *value = EHJSONParse(part, n, canonical, why, sizeof why);
+            json += value != NULL;
+            EHJSONFree(value);
+        }
+        EHReceipt *r = EHReceiptRead(part, n, content, why, sizeof why);
+        receipts += r != NULL;
+        EHReceiptFree(r);
+        free(part);
+    }
+    free(bytes);
+    printf("{\"json\":%d,\"receipts\":%d,\"tried\":%zu}\n", json, receipts, length);
+}
+
+static void embedded(void) {
+    printf("{");
+    for (size_t i = 0; i < EHContentEmbeddedCount; i++) {
+        char hash[65];
+        EHSHA256(EHContentEmbedded[i].bytes, EHContentEmbedded[i].length, hash);
+        printf("%s\"%s\":\"%s\"", i ? "," : "", EHContentEmbedded[i].name, hash);
+    }
+    printf("}\n");
+}
+
+static void one(const char *op, const EHJSON *request) {
+    char why[2000] = "unset", hash[65];
+    size_t length = 0;
+    if (!strcmp(op, "json")) json(request);
+    else if (!strcmp(op, "content")) useContent(request);
+    else if (!strcmp(op, "embedded")) embedded();
+    else if (!strcmp(op, "sha256")) {
+        char *bytes = block(text(request, "hex"), &length);
+        EHSHA256(bytes, length, hash);
+        free(bytes);
+        answer(1, hash);
+    } else if (!strcmp(op, "version")) {
+        const char *a = text(request, "a"), *b = text(request, "b");
+        int ok = EHIsVersion(a) && EHIsVersion(b), order = ok ? EHVersionOrder(a, b) : 0;
+        answer(ok, order < 0 ? "<" : order ? ">" : "=");
+    } else if (!strcmp(op, "receipt")) {
+        char *bytes = block(text(request, "hex"), &length);
+        EHReceipt *r = EHReceiptRead(bytes, length, content, why, sizeof why);
+        free(bytes);
+        take(r, why);
+    } else if (!strcmp(op, "open")) {
+        EHReceipt *r = EHReceiptOpen(text(request, "resources"), content, why, sizeof why);
+        take(r, why);
+    } else if (!strcmp(op, "truncations")) truncations(request);
+    else if (!strcmp(op, "create")) creation(request);
+    else if (!strcmp(op, "explain")) explain(request);
+    else {
+        int ok = 0;
+        if (!strcmp(op, "use")) ok = EHAcceptAppUse(app, text(request, "name"), of(request, "item"), why, sizeof why);
+        else if (!strcmp(op, "switch")) ok = EHAcceptSwitch(app, text(request, "name"), text(request, "value"), why, sizeof why);
+        else if (!strcmp(op, "argument")) ok = EHAcceptArgument(app, text(request, "argument"), why, sizeof why);
+        else { fprintf(stderr, "accept_cli: no operation %s\n", op); exit(3); }
+        answer(ok, why);
+    }
+}
+
 int main(void) {
     char *line = NULL, why[200];
     size_t room = 0;
@@ -58,11 +193,19 @@ int main(void) {
         EHJSON *request = EHJSONParse(line, (size_t)got, 0, why, sizeof why);
         const char *op = EHJSONString(EHJSONMember(request, "op"));
         if (!op) { answer(0, why); fprintf(stderr, "accept_cli: a request it cannot read: %s\n", why); return 3; }
-        if (!strcmp(op, "json")) json(request);
-        else { fprintf(stderr, "accept_cli: no operation %s\n", op); return 3; }
+        one(op, request);
         fflush(stdout);
         EHJSONFree(request);
     }
     free(line);
+    EHAppStateFree(app);
+    EHReceiptFree(receipt);
+    while (opened) {
+        Opened *next = opened->next;
+        EHContentFree(opened->content);
+        free(opened->directory);
+        free(opened);
+        opened = next;
+    }
     return 0;
 }
