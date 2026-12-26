@@ -2,10 +2,11 @@
 # platform: macOS-only -- the disposable 10.9.5 CI guest, in its Aqua session, under /usr/bin/python 2.7 and its own PyObjC
 # spec: electron/tests/probes/guest-run.sh -- run before any lane: a dialog that something before it left covers what the lanes
 #       measure and take pictures of
-"""usage: guest_dialogs.py
+"""usage: guest_dialogs.py [--list]
 
 Names every dialog on screen that the system put there, ends the program that shows it, and looks again. Exits 0 when none is
-left, 3 when one is, and 0, saying so, when it cannot look: that must not waste a run. It ends nothing unless
+left, 3 when one is, and 0, saying so, when it cannot look: that must not waste a run. With --list it only names the dialogs and
+the windows of other programs, and exits 0. It ends nothing unless
 RECAULK_ELECTRON_PROBES is true and GUEST_MARKER is there, as for guest-run.sh.
 
 In G1 (run 51867871824) the screen before the first pass showed kextd's "Kernel extension is not from an identified developer",
@@ -101,12 +102,27 @@ def clear():
         dialogs, _ = look()
 
 
-def main():
+def tell():
+    dialogs, others = look()
+    for pid in sorted(dialogs):
+        say("a dialog of %s" % dialogs[pid])
+    for words in others:
+        say("on screen: %s" % words)
+    if not dialogs:
+        say("no dialog is on screen")
+
+
+def main(arguments):
+    if arguments not in ([], ["--list"]):
+        sys.exit(__doc__)
     marker = os.environ.get("GUEST_MARKER", "/usr/local/sbin/guest-macosx-shutdown")
     if not os.access(marker, os.X_OK) or os.environ.get("RECAULK_ELECTRON_PROBES") != "true":
         say("not a disposable guest that was asked for probes, so nothing was looked at")
         return 0
     try:
+        if arguments:
+            tell()
+            return 0
         return 0 if clear() else 3
     except Exception as error:
         say("could not tell whether a dialog is on screen, so the run goes on: %r" % error)
@@ -114,4 +130,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

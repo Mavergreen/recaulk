@@ -62,9 +62,9 @@ raise SystemExit(int(os.environ.get("PANES_STATUS", "0")))
 
 
 # the check itself is test_guest_dialogs.py's
-DIALOGS = """import os
+DIALOGS = """import os, sys
 with open(os.environ["LOG"], "a") as log:
-    log.write("dialogs %s %s\\n" % (os.environ["RECAULK_ELECTRON_PROBES"], os.environ["GUEST_MARKER"]))
+    log.write("dialogs %s %s %s\\n" % (os.environ["RECAULK_ELECTRON_PROBES"], os.environ["GUEST_MARKER"], sys.argv[1:]))
 print("guest-dialogs: found a dialog of SecurityAgent (PID 7)")
 print("guest-dialogs: a dialog could not be cleared: SecurityAgent (PID 7)" if os.environ.get("DIALOGS_STATUS") == "3" else "guest-dialogs: done")
 raise SystemExit(int(os.environ.get("DIALOGS_STATUS", "0")))
@@ -210,7 +210,7 @@ class GuestRunTest(unittest.TestCase):
 
     def test_a_dialog_left_on_screen_is_looked_for_before_any_lane(self):
         out, log, _ = self.run_guest("inputs")
-        look = self.index(log, "dialogs true " + self.marker)
+        look = self.index(log, "dialogs true %s []" % self.marker)
         self.assertIn("guest-macosx-aqua ", log[look - 1])
         # an installer may leave one too
         self.assertLess(self.index(log, "guest-baseline prepare "), look)
@@ -227,6 +227,26 @@ class GuestRunTest(unittest.TestCase):
         self.index(log, "security delete-keychain ")
         self.index(log, "pfctl -X 4242")
         self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
+
+    def test_a_dialog_that_stays_is_only_told_when_no_pane_is_to_be_drawn(self):
+        for names in (["stage0"], ["session"]):
+            out, log, lanes = self.run_guest("inputs", *names, DIALOGS_STATUS="3")
+            self.index(log, "run-probes ")
+            self.assertEqual(len(lanes), 1)
+            self.assertNotIn("stopped before the lanes", out)
+            self.assertIn("electron guest-run: going on, since no pane is measured: a dialog could not be cleared: SecurityAgent (PID 7)",
+                          out.splitlines())
+            self.assertEqual(len([l for l in log if l.startswith("dialogs ")]), 1)
+
+    def test_the_windows_are_listed_after_the_panes_and_that_decides_nothing(self):
+        for status in ("0", "1", "124"):
+            code, out, log, _ = self.run_to_status("inputs", "panes", DIALOGS_STATUS=status)
+            self.assertEqual(code, 0, out)
+            listed = self.index(log, "dialogs true %s ['--list']" % self.marker)
+            self.assertLess(self.index(log, "run_panes "), listed)
+            self.assertIn("guest-macosx-aqua ", log[listed - 1])
+            self.assertIn("electron guest-run: the windows after the panes:", out.splitlines())
+            self.assertEqual(len(self.after(out, "panes")), 1)
 
     def test_a_check_for_dialogs_that_breaks_stops_nothing(self):
         for status in ("1", "124"):

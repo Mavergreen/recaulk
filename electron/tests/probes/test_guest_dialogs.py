@@ -29,7 +29,7 @@ def windows():
 def end(pid, hard):
     print("END %%d %%s" %% (pid, "KILL" if hard else "TERM"))
 dialogs.time, dialogs.windows, dialogs.end = Clock(), windows, end
-raise SystemExit(dialogs.main())
+raise SystemExit(dialogs.main(sys.argv[1:]))
 """ % HERE
 
 
@@ -53,10 +53,13 @@ class DialogsTest(unittest.TestCase):
             os.chmod(path, 0o755)
 
     def look(self, *screens, **env):
+        return self.run_it([], *screens, **env)
+
+    def run_it(self, arguments, *screens, **env):
         """(exit status, what it said, what it ended), the same under each Python."""
         found = []
         for python in PYTHONS:
-            p = subprocess.Popen([python, "-B", self.driver], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            p = subprocess.Popen([python, "-B", self.driver] + arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  env=dict(dict(os.environ, SCREENS=json.dumps(screens), GUEST_MARKER=self.marker,
                                                RECAULK_ELECTRON_PROBES="true"), **env))
             out, err = p.communicate()
@@ -67,6 +70,14 @@ class DialogsTest(unittest.TestCase):
         # but for how each writes an exception
         self.assertEqual(*[(code, [l.split("goes on: ")[0] for l in said], ended) for code, said, ended in (found[0], found[-1])])
         return found[0]
+
+    def test_a_list_ends_nothing(self):
+        code, said, ended = self.run_it(["--list"], DESKTOP + [DIALOG, window("TextEdit", 9, "Untitled")])
+        self.assertEqual((code, ended), (0, []))
+        self.assertEqual(said, ["a dialog of UserNotificationCenter (PID 300) at 430,144, 420 by 220, layer 8, with no title",
+                                "on screen: TextEdit (PID 9) at 430,144, 420 by 220, layer 0, titled Untitled"])
+        self.assertEqual(self.run_it(["--list"], DESKTOP), (0, ["no dialog is on screen"], []))
+        self.assertTrue(self.run_it(["--list"], "error")[1][0].startswith("could not tell whether a dialog is on screen"))
 
     def test_an_empty_desktop(self):
         self.assertEqual(self.look(DESKTOP), (0, ["no dialog is on screen"], []))
