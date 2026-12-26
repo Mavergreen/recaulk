@@ -31,7 +31,15 @@ const char *EHJSONString(const EHJSON *value);
 int64_t EHJSONInteger(const EHJSON *value);
 int EHJSONIs(const EHJSON *value, int truth);   // whether it is the boolean TRUTH
 int EHJSONSame(const EHJSON *a, const EHJSON *b);   // same type and value: false is not 0
+// Marks a value that is not known. It is compared by its address: to every function here it is a null.
+extern const EHJSON EHJSONUnread;
 extern const EHJSON EHJSONNull, EHJSONFalse, EHJSONTrue, EHJSONEmptyString;
+
+// JSON text in the making. FAILED: no memory, and TEXT is not whole.
+typedef struct { char *text; size_t length, room; int failed; } EHText;
+void EHTextAdd(EHText *to, const char *text);           // as it is
+void EHTextString(EHText *to, const char *string);      // as a JSON string
+void EHTextValue(EHText *to, const EHJSON *value);
 
 // Writes a reason of at most SIZE bytes, whole UTF-8 and with no control character in it, and returns 0.
 int EHRefused(char *why, size_t size, const char *format, ...) __attribute__((format(printf, 3, 4)));

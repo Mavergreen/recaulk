@@ -17,7 +17,7 @@ struct EHJSON {
     size_t count;
 };
 
-const EHJSON EHJSONNull = {.type = EHJSONIsNull}, EHJSONFalse = {.type = EHJSONIsBoolean},
+const EHJSON EHJSONUnread = {.type = EHJSONIsNull}, EHJSONNull = {.type = EHJSONIsNull}, EHJSONFalse = {.type = EHJSONIsBoolean},
              EHJSONTrue = {.type = EHJSONIsBoolean, .truth = 1}, EHJSONEmptyString = {.type = EHJSONIsString, .text = ""};
 
 enum { ChunkValues = 1024 };
@@ -429,4 +429,32 @@ int EHJSONSame(const EHJSON *a, const EHJSON *b) {
     for (; x && y; x = x->next, y = y->next)
         if ((a->type == EHJSONIsObject && strcmp(x->key, y->key)) || !EHJSONSame(x, y)) return 0;
     return 1;
+}
+
+static void add(EHText *to, const char *bytes, size_t n) {
+    if (to->failed) return;
+    if (n >= to->room - to->length) {
+        size_t room = (to->length + n + 1) * 2;
+        char *text = room > n ? realloc(to->text, room) : NULL;
+        if (!text) { to->failed = 1; return; }
+        to->text = text;
+        to->room = room;
+    }
+    memcpy(to->text + to->length, bytes, n);
+    to->length += n;
+    to->text[to->length] = 0;
+}
+
+void EHTextAdd(EHText *to, const char *text) { add(to, text, strlen(text)); }
+
+void EHTextValue(EHText *to, const EHJSON *value) {
+    char *text = EHJSONText(value);
+    if (text) add(to, text, strlen(text));
+    else to->failed = 1;
+    free(text);
+}
+
+void EHTextString(EHText *to, const char *string) {
+    EHJSON value = {.type = EHJSONIsString, .text = string, .length = strlen(string)};
+    EHTextValue(to, &value);
 }
