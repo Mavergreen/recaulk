@@ -8,7 +8,8 @@
 
 RUN is the run's id, COMMIT the whole commit it ran on, DIRECTORY its unpacked artifact. The fixtures here must be that
 commit's, and every record that genuine.pins and questions.json ask for must be there and complete, with no path of the
-runner's home in it. Afterwards take each "awaits_a_run" out of questions.json, and read expected/README.md again.
+runner's home in it. Afterwards take each "awaits_a_run" and "cut_short" out of
+questions.json and each file out of fixtures-since.json, and read expected/README.md again.
 """
 import hashlib
 import json

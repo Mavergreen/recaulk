@@ -134,6 +134,10 @@ def stop(group, seconds):
     return False
 
 
+class StillRunning(Incomplete):
+    """It didn't end by itself in the time it had."""
+
+
 def launch(command, seconds, grace=5):
     """(exit status, stdout, stderr's end). Raises Incomplete if it is still running after `seconds`, or if anything that it
     started is still running `grace` seconds after it ended. However this ends, nothing in the launch's own process group is
@@ -152,7 +156,7 @@ def launch(command, seconds, grace=5):
             process.wait()
             stop(process.pid, 0)
             if isinstance(e, subprocess.TimeoutExpired):
-                raise Incomplete('still running after %g s; stderr ends: %s' % (seconds, text(err, 400).strip()), text(out))
+                raise StillRunning('still running after %g s; stderr ends: %s' % (seconds, text(err, 400).strip()), text(out))
             raise
         if stop(process.pid, grace):
             raise Incomplete('exit status %d, and it left a program running for %g s more; stderr ends: %s'
@@ -187,6 +191,15 @@ def answer(status, out, err, slug, step, version):
                                                  or key == 'claims' and set(one) == {'got', 'one_of'}):
                 raise Incomplete('%s %r is not a got and a want' % (key, name))
     return said
+
+
+def whole(out, slug, step, version):
+    """Whether a question's launch had said all it had to say."""
+    try:
+        judge(answer(0, out, '', slug, step, version), question=True)
+    except Incomplete:
+        return False
+    return True
 
 
 def noted(out):
@@ -299,7 +312,15 @@ class Runner:
             if left <= 0:
                 raise Incomplete('out of time before it could start')
             command = [self.electron] + self.extra + [staged, 'fixture=%s' % slug, 'step=%d' % step] + words
-            status, out, err = launch(command, min(self.seconds, left), self.grace)
+            try:
+                status, out, err = launch(command, min(self.seconds, left), self.grace)
+            except StillRunning as e:
+                # Its last line comes after every answer, and only the quit after that. How an app ends is no part of the question
+                # here: the questions that ask it do so of apps of their own.
+                if not question or not whole(e.out, slug, step, self.version):
+                    raise
+                status, out, err = 0, e.out, ''
+                said['never_ended'] = str(e).split(';')[0]
             try:
                 one = answer(status, out, err, slug, step, self.version)
                 if question:
@@ -307,7 +328,7 @@ class Runner:
             except Incomplete as e:
                 e.out = out
                 raise
-            for key in said:
+            for key in ('claims', 'controls', 'notes'):
                 for name in one[key]:
                     if name in said[key]:
                         raise Incomplete('two launches both report %r' % name)
@@ -372,7 +393,8 @@ def run(runner, required, questions, only='', fuse=None, expected=None, say=prin
         if where == 'question' and record.get('notes'):
             wrong = went_wrong(record)
             why = '; '.join([why] * bool(why) + ['%d answers' % len(record['notes'])] * (record['verdict'] == 'INCOMPLETE')
-                            + ['no answer for: ' + ', '.join(wrong)] * bool(wrong))
+                            + ['no answer for: ' + ', '.join(wrong)] * bool(wrong)
+                            + ['every answer came, but it was %s' % record.get('never_ended')] * ('never_ended' in record))
         say('%-10s %s %s%s' % (record['verdict'], where, name, ': ' + why if why else ''))
         keep(result)
 

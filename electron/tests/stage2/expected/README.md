@@ -12,6 +12,8 @@
 Each such record names its fuse in `fuse_off` and has the copy's states in `fuses`.
 `source.json` says which run the records are from. `take_records.py` writes them; nobody edits them.
 
+`fixtures-since.json` names the fixtures that changed after that run, and why the answers still hold.
+
 `stores` is INCOMPLETE at 44.12.2, and stays so here, because that is what the run said: Electron was still running after 40 s. Every answer had come by then, the same ones as 28.3.3 has. `cut_short` in `questions.json` declares it, and `test_slugs.py` holds the record to that.
 
 ## Not Electron's behaviour

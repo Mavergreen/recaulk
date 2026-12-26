@@ -132,6 +132,13 @@ class Flows(unittest.TestCase):
             self.assertEqual((r.went_wrong(record), len(record['notes'])), ([case], count))
             self.assertEqual(record['notes'][case], 'failed: uncaught: a stray one')
 
+    def test_a_stray_exception_beside_others_stops_none(self):
+        record = self.question('downloads', 'stray-beside')
+        self.assertEqual((r.went_wrong(record), len(record['notes'])), (['outside every case, 1'], 7))
+        told = record['notes']['outside every case, 1']
+        self.assertTrue(told.startswith('failed: uncaught: a stray one, while these ran: '), told)
+        self.assertEqual(set(told.split(': ')[-1].split('; ')), {'left alone', 'cancelled inside', 'refused by preventDefault'})
+
     def differs(self, faults, slug, *claims):
         result = self.run_as(only='A1-sandboxed/' + slug, faults=faults)
         record = result['fixtures']['A1-sandboxed'][slug]

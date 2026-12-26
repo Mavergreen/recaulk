@@ -16,6 +16,7 @@ const { fileURLToPath, pathToFileURL } = require('url');
 // spec: ../test_flows.py -- faults to plant, by name: what a runtime could get wrong and a fixture must notice; and what
 //       genuine Electron does otherwise than our design
 const FAULTS = new Set((process.env.STAND_IN_FAULTS || '').split(',').filter(Boolean));
+let strayed = false;
 const VERSION = process.env.STAND_IN_VERSION || '44.12.2';
 const APP = path.resolve(process.argv.slice(2).find((a) => !a.startsWith('-')));
 Object.defineProperty(process.versions, 'electron', { value: VERSION });
@@ -531,6 +532,7 @@ class Contents extends EventEmitter {
     const item = Object.assign(new EventEmitter(), { state: 'progressing', paused: false, pause: () => { item.paused = true; }, resume: () => { item.paused = false; },
       cancel: () => { item.state = 'cancelled'; setImmediate(() => item.emit('done', {}, item.state)); }, isPaused: () => item.paused, canResume: () => { if (FAULTS.has('throwing-item')) throw new Error('a stray one'); return true; },
       getState: () => item.state, getReceivedBytes: () => 0, getTotalBytes: () => 0, setSavePath: (to) => { item.to = to; } });
+    if (FAULTS.has('stray-beside') && !strayed) { strayed = true; setTimeout(() => { throw new Error('a stray one'); }, 0); }
     load(url, this.ses).then((got) => {
       let stopped = false;
       this.ses.emit('will-download', { preventDefault: () => { stopped = true; } }, item, this);

@@ -1,0 +1,11 @@
+{
+ "about": "Fixtures that changed after the run of expected/source.json, where its answers stand all the same: only code changed that leaves never_said in an answer whenever it runs, and no record has that. test_slugs.py holds them to both digests. The next run empties this.",
+ "files": {
+  "more/run.js": {
+   "recorded": "da449814d5ef4240810178c4e483275c1f56da5c6b396e1c50e45ec615fe5d21",
+   "now": "48704d63093a2930d49f3dbeaa8e26974767d7772cadad0a5e3d2c3392fe1149",
+   "never_said": "uncaught: ",
+   "why": "stray(), for an exception that nothing caught while several cases ran: it is noted once, and stops none of them."
+  }
+ }
+}

@@ -32,7 +32,7 @@ function print(what) {
 }
 
 class Report {
-  constructor() { this.claims = {}; this.controls = {}; this.notes = {}; this.active = new Set(); this.strays = 0; }
+  constructor() { this.claims = {}; this.controls = {}; this.notes = {}; this.active = new Map(); this.strays = 0; }
   static add(to, name, value) {
     if (name in to) throw new Error(`${name} is reported twice`);
     to[name] = value;
@@ -60,7 +60,7 @@ class Report {
     const own = (f) => (...values) => {
       try { return f(...values); } catch (e) { stop(new Error(`uncaught: ${(e && e.message) || e}`)); return undefined; }
     };
-    this.active.add(stop);
+    this.active.set(stop, name);
     try {
       const got = await Promise.race([Promise.resolve().then(() => work(own)), stopped]);
       this.note(name, got);
@@ -73,11 +73,16 @@ class Report {
       this.active.delete(stop);
     }
   }
-  // An exception that nothing caught. Its case is the one that runs. Of several nobody can tell which, so none is believed.
+  // An exception that nothing caught. Its case is the one that runs. Of several nobody can tell which, so it is noted by itself,
+  // with their names, and they go on: the one that needed what threw ends by its own time.
   stray(error) {
     const why = `uncaught: ${(error && error.message) || error}`;
-    if (!this.active.size) this.note(`outside every case, ${this.strays += 1}`, `failed: ${why}`);
-    for (const stop of this.active) stop(new Error(this.active.size > 1 ? `${why}, in this case or one beside it` : why));
+    if (this.active.size === 1) {
+      for (const stop of this.active.keys()) stop(new Error(why));
+      return;
+    }
+    const names = [...this.active.values()].join('; ');
+    this.note(`outside every case, ${this.strays += 1}`, `failed: ${why}${names && `, while these ran: ${names}`}`);
   }
   // Several cases, `atOnce` at a time: {name: answer}.
   async cases(names, work, { atOnce = 1, ms = 6000 } = {}) {

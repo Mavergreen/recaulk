@@ -72,6 +72,15 @@ class OneFixture(WithProgram):
         self.incomplete('say(); time.sleep(60)', 'still running after', seconds=1)
         self.assertLess(time.monotonic() - start, 20)
 
+    def test_a_question_that_never_ends_keeps_a_whole_answer(self):
+        got = self.fixture("say(notes={'a': 1}); time.sleep(60)", question=True, seconds=1)
+        self.assertEqual([got.get(k) for k in ('verdict', 'notes', 'never_ended', 'why')],
+                         ['recorded', {'a': 1}, 'still running after 1 s', None])
+        self.assertNotIn('never_ended', self.fixture("say(notes={'a': 1})", question=True))
+        for body in ("print(json.dumps({'noted': ['a', 1]}), flush=True)", 'say(notes={})', "say(notes={'a': 1}, error='x')",
+                     "say(notes={'a': 1}); say(notes={'a': 1})", "say(notes={'a': 1}, controls={'c': {'got': 1, 'want': 2}})"):
+            self.incomplete(body + '; time.sleep(60)', 'still running after', question=True, seconds=1)
+
     def test_a_hang_takes_its_children_along(self):
         mark = os.path.join(self.own, 'child')
         self.incomplete('''
