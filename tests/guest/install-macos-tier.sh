@@ -65,7 +65,7 @@ t0=$(date +%s)
 # spec: shipyard scripts/fetch_sdk.sh -- its cache, unless MAVERICKS_SDK_CACHE moves it
 c="${MAVERICKS_SDK_CACHE:-$HOME/Library/Caches/mavericks-sdk}"
 mkdir -p "$c" && tar -xzf "$D/sdk-cache.tgz" -C "$c"
-# spec: build/fetch-cctools.sh -- a finished extraction of the pinned version, which it reuses
+# spec: shipyard scripts/fetch_cctools.sh -- a finished extraction of the pinned version, which it reuses
 mkdir -p "$RECAULK_BUILD/tools" && cp -Rp "$D/cctools" "$RECAULK_BUILD/tools/"
 echo "unpacked the SDK cache and cctools in $(( $(date +%s) - t0 ))s"
 total=$(( $(date +%s) - start ))

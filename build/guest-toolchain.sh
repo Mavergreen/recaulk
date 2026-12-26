@@ -163,7 +163,7 @@ printf 'pkg recaulk %s pkgs/recaulk-%s.pkg\n' "$RECAULK" "$RECAULK" >> "$plan"
 
 # spec: build/lib.sh recaulk_tools -- every test that compiles takes nmedit from the pinned cctools, unpacked from its
 #       Mac pkg here, where stevedore reads it
-CCTOOLS_HOST=mac sh "$SELF/fetch-cctools.sh" "$D" > /dev/null || die "could not fetch cctools $CCTOOLS"
+CCTOOLS_HOST=mac sh "$SHIPYARD_SCRIPTS/fetch_cctools.sh" "$ROOT/components/cctools" "$D/cctools" > /dev/null || die "could not fetch cctools $CCTOOLS"
 
 mv "$plan" "$D/plan"
 chmod -R u+w "$W" 2>/dev/null || :

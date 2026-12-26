@@ -48,7 +48,7 @@ failrun() {
   seedrun "$_fr_root" SDK="$d/no-sdk" NMEDIT="$nmedit" "$@"
 }
 # spec: tests/release-build-seed.sh header -- the pinned nmedit, fetched once, so no failrun fetches cctools again
-nmedit="$(sh build/fetch-cctools.sh "$d/cctools")/bin/nmedit"
+nmedit="$(sh "$SHIPYARD_SCRIPTS/fetch_cctools.sh" components/cctools "$d/cctools")/bin/nmedit"
 # spec: tests/release-build-seed.sh header -- built_since DIR STAMP: files under DIR's stage and work newer than STAMP;
 #       a seed keeps the fixture's mtimes, so a run that built leaves some
 built_since() {
