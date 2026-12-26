@@ -445,6 +445,7 @@ static NSNumber *modified(const struct stat *file) {
 
 // The URL the main frame is showing, which is authoritative however the page
 // was reached — a load, a redirect, or a step through the back/forward list.
+- (NSString *)documentId { return nil; }     // _documentId isn't of the frame that sent, so nothing may rest on it
 - (NSString *)currentURL { return [_webView mainFrameURL] ?: @""; }
 
 - (void)setUserAgent:(NSString *)userAgent {

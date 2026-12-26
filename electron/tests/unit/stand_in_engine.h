@@ -41,6 +41,7 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property BOOL found, printed, dragsWindow;
 @property (retain) NSBitmapImageRep *image;
 @property (retain) NSData *pdf;
+@property (copy) NSString *shownDocument;            // documentId; nil, as WebKit1's, until a test sets it
 @property (retain) NSColor *edgeColor;               // as it is when edgeColorWithCompletion: is called
 // Each tells the delegate at once, with this number. Raises for a load that has ended or never began, and for a second start; 0
 // is one that the page began. finish: and move: (to a place in the page) name the load's own address, or url for 0.

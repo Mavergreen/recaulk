@@ -338,7 +338,9 @@ static BOOL EHReflowsDuringLiveResize(void) {
 }
 
 - (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url {
-    [_mainProcess emit:@"window.didNavigate" payload:@{@"windowId": @(_windowId), @"url": url}];
+    NSString *document = [view documentId];
+    [_mainProcess emit:@"window.didNavigate" payload:document
+        ? @{@"windowId": @(_windowId), @"documentId": document, @"url": url} : @{@"windowId": @(_windowId), @"url": url}];
 }
 
 - (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {

@@ -113,7 +113,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 @synthesize dragsWindow = _dragsWindow, image = _image, pdf = _pdf, delegate = _delegate, viewId = _viewId;
 @synthesize preloadScripts = _preloadScripts, userAgent = _userAgent, zoomFactor = _zoomFactor, spellChecking = _spellChecking;
 @synthesize frozen = _frozen, eventLoadNumber = _eventLoadNumber, edgeColor = _edgeColor, dataStore = _dataStore,
-    webPreferences = _webPreferences;
+    webPreferences = _webPreferences, shownDocument = _shownDocument;
 
 #define SAY(format, ...) NOTE(@"view %ld " format, (long)_viewId, ##__VA_ARGS__)
 
@@ -138,7 +138,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
     [self close];
     [_calls release]; [_entries release]; [_result release]; [_image release]; [_pdf release]; [_edgeColor release]; [_preloadScripts release];
     [_failure release]; [_userAgent release]; [_view release]; [_waiting release]; [_loads release];
-    [_started release]; [_dataStore release]; [_webPreferences release];
+    [_started release]; [_shownDocument release]; [_dataStore release]; [_webPreferences release];
     [super dealloc];
 }
 
@@ -156,6 +156,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
     return gone ? [NSError errorWithDomain:@"StandInView" code:1 userInfo:nil] : nil;
 }
 
+- (NSString *)documentId { return _shownDocument; }
 - (NSView *)view { return _view; }
 - (BOOL)closed { return _closed; }
 - (void)loadURL:(NSString *)url { SAY(@"loadURL: %@", url); [self replaceWith:url number:0]; }

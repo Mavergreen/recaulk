@@ -27,6 +27,7 @@ void message_in(void) {
     EHFrameRef *frame = [host->frames firstObject];
     CHECK([frame viewId] == 41 && [frame attributed] == gForms->attributed);
     CHECK([[frame documentId] length] && ([frame attributed] ? [frame isMainFrame] : ![frame frameId]));
+    CHECK([frame attributed] ? [[view documentId] isEqual:[frame documentId]] : ![view documentId], @"%@", [view documentId]);
     CHECK([[frame url] isEqual:@"http://unit.invalid/a"], @"%@", [frame url]);
     CHECK([[frame origin] isEqual:@"http://unit.invalid"], @"%@", [frame origin]);
     [view close];

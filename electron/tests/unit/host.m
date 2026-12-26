@@ -493,6 +493,16 @@ static void will_redirect(void) {
     EXPECT(@"app told window.willRedirect {url: \"http://unit.invalid/next\", windowId: 5}");
 }
 
+// spec: EHEngine.h documentId -- the app tells the page that is there from one that has gone by this alone
+static void did_navigate(void) {
+    [[view() delegate] view:view() didCommitURL:@"http://unit.invalid/?q=a|b"];
+    EXPECT(@"app told window.didNavigate {url: \"http://unit.invalid/?q=a|b\", windowId: 5}");
+    [view() setShownDocument:@"d1"];
+    [[view() delegate] view:view() didCommitURL:@"http://unit.invalid/"];
+    [view() setShownDocument:nil];
+    EXPECT(@"app told window.didNavigate {documentId: \"d1\", url: \"http://unit.invalid/\", windowId: 5}");
+}
+
 static void did_navigate_in_page(void) {
     [[view() delegate] view:view() didNavigateInPageToURL:@"http://unit.invalid/#there"];
     EXPECT(@"app told window.didNavigateInPage {url: \"http://unit.invalid/#there\", windowId: 5}");
@@ -1118,7 +1128,7 @@ static void ground_beside_a_held_page(void) {
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
-    CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
+    CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_as_accepted), CASE(attachment),

@@ -711,7 +711,7 @@ const cases = {
     let event = null;
     ipcMain.on('hello', (given) => { event = given; });
     page.say('send', 'hello', []);
-    host.emit('window.didNavigate', { windowId: id, url: 'http://two.invalid/' });
+    host.emit('window.didNavigate', { windowId: id, documentId: 'd2', url: 'http://two.invalid/' });
     event.reply('to', 1);
     event.sender.send('to', 2);
     event.senderFrame.send('to', 3);
@@ -737,7 +737,7 @@ const cases = {
     const { ipcMain, BrowserWindow } = host.electron;
     const window = new BrowserWindow();
     const { id, webContents } = window;
-    const navigate = (url) => host.emit('window.didNavigate', { windowId: id, url });
+    const navigate = (documentId, url) => host.emit('window.didNavigate', { windowId: id, documentId, url });
     const from = [];
     const hear = (event) => { from.push([event.senderFrame, event.senderFrame === event.sender.mainFrame]); event.returnValue = 1; };
     ipcMain.on('x', hear);
@@ -749,7 +749,7 @@ const cases = {
       return from.slice();
     };
     const one = documentOf(host, id, 'd1', 'http://one.invalid/'), two = documentOf(host, id, 'd2', 'http://two.invalid/');
-    navigate('http://one.invalid/');
+    navigate('d1', 'http://one.invalid/');
     const first = all(one);
     assert.deepStrictEqual(first.map(([frame, same]) => [frame === held, same]), [[true, true], [true, true], [true, true]]);
     // The page moves within itself: the same document
@@ -760,25 +760,25 @@ const cases = {
     window.loadURL('http://two.invalid/');
     assert.ok(all(one).every(([frame, same]) => frame === held && same && frame.url === 'http://one.invalid/'));
 
-    // The next document's first message comes before the news of it: it could be of one that has gone, so it's taken for that
+    // The next document's first message comes before the news of it. It isn't there yet, and is once it's named
     const before = all(two);
     assert.ok(before.every(([frame, same]) => frame === before[0][0] && !same && frame.isDestroyed() && frame.url === 'http://two.invalid/'));
     assert.strictEqual(webContents.mainFrame, held);
-    navigate('http://two.invalid/');
+    navigate('d2', 'http://two.invalid/');
     const second = all(two)[0];
-    assert.ok(second[1] && second[0] !== held && second[0] !== before[0][0]);
+    assert.ok(second[1] && second[0] !== held && second[0] === before[0][0] && !second[0].isDestroyed());
     assert.ok(all(two).every(([frame, same]) => frame === second[0] && same));
     // What the old one still says is its own
     assert.ok(all(one).every(([frame, same]) => frame === held && !same));
     assert.deepStrictEqual([held.url, held.isDestroyed(), webContents.mainFrame.isDestroyed()], ['http://one.invalid/', true, false]);
 
-    navigate('http://two.invalid/');     // reloaded
+    navigate('d3', 'http://two.invalid/');     // reloaded
     assert.notStrictEqual(webContents.mainFrame, second[0]);
     assert.strictEqual(second[0].isDestroyed(), true);
     const third = all(documentOf(host, id, 'd3', 'http://two.invalid/'))[0];
     assert.ok(third[1] && third[0] !== second[0]);
 
-    navigate('http://two.invalid/');     // and again
+    navigate('d4', 'http://two.invalid/');     // and again
     assert.notStrictEqual(webContents.mainFrame, third[0]);
     const fourth = all(documentOf(host, id, 'd4', 'http://two.invalid/'))[0];
 
@@ -801,58 +801,86 @@ const cases = {
   },
 
   async 'a page that speaks once the next one is there is not that one'() {
-    const host = startAttributed();
-    const { ipcMain, BrowserWindow } = host.electron;
-    const { id, webContents } = new BrowserWindow();
-    const navigate = (url) => host.emit('window.didNavigate', { windowId: id, url });
-    let event = null;
-    ipcMain.on('x', (given) => { event = given; });
-    const says = (page) => { page.say('send', 'x', []); return event.senderFrame; };
-    const one = documentOf(host, id, 'd1', 'http://one.invalid/'), two = documentOf(host, id, 'd2', 'http://two.invalid/#a');
-    navigate('http://one.invalid/');       // it only listens
-    navigate('http://two.invalid/');
-    const { mainFrame } = webContents;
-    const late = says(one);                // from its pagehide
-    assert.deepStrictEqual([late === mainFrame, late.isDestroyed(), late.url], [false, true, 'http://one.invalid/']);
-    assert.strictEqual(webContents.mainFrame, mainFrame);
-    webContents.mainFrame.send('to', 1);
-    event.reply('to', 2);
-    assert.deepStrictEqual(sentTo(host).map((each) => [each.documentId, each.args]), [[undefined, [1]], ['d1', [2]]]);
-    assert.strictEqual(says(two), mainFrame);
-    assert.strictEqual(says(one), late);
-    // Reloaded: the old one has gone at once, not when the new one speaks
-    navigate('http://two.invalid/');
-    assert.notStrictEqual(webContents.mainFrame, mainFrame);
-    assert.strictEqual(mainFrame.isDestroyed(), true);
+    // Two pages may have one address
+    for (const [first, second] of [['http://one.invalid/', 'http://two.invalid/#a'], ['http://two.invalid/', 'http://two.invalid/']]) {
+      const host = startAttributed();
+      const { ipcMain, BrowserWindow } = host.electron;
+      const { id, webContents } = new BrowserWindow();
+      const navigate = (documentId, url) => host.emit('window.didNavigate', { windowId: id, documentId, url });
+      let event = null;
+      ipcMain.on('x', (given) => { event = given; });
+      const says = (page) => { page.say('send', 'x', []); return event.senderFrame; };
+      const one = documentOf(host, id, 'd1', first), two = documentOf(host, id, 'd2', second);
+      navigate('d1', first);       // it only listens
+      const silent = webContents.mainFrame;
+      navigate('d2', second);
+      const { mainFrame } = webContents;
+      assert.deepStrictEqual([silent === mainFrame, silent.isDestroyed(), silent.url], [false, true, first]);
+      const late = says(one);                // from its pagehide
+      assert.deepStrictEqual([late === silent, late.isDestroyed(), late.url], [true, true, first]);
+      assert.strictEqual(webContents.mainFrame, mainFrame);
+      webContents.mainFrame.send('to', 1);
+      event.reply('to', 2);
+      webContents.send('to', 3);
+      assert.deepStrictEqual(sentTo(host).map((each) => [each.documentId, each.args]), [['d2', [1]], ['d1', [2]], [undefined, [3]]]);
+      assert.strictEqual(says(two), mainFrame);
+      assert.strictEqual(says(one), late);
+      // Reloaded: the old one has gone at once, not when the new one speaks
+      navigate('d3', second);
+      assert.notStrictEqual(webContents.mainFrame, mainFrame);
+      assert.strictEqual(mainFrame.isDestroyed(), true);
+      // A step back can bring the very page
+      navigate('d2', second);
+      assert.deepStrictEqual([webContents.mainFrame === mainFrame, mainFrame.isDestroyed(), says(two) === mainFrame], [true, false, true]);
+      // An engine that names none has said nothing to take a page's word for
+      navigate(undefined, second);
+      for (const page of [one, two, documentOf(host, id, 'd9', second)]) assert.notStrictEqual(says(page), webContents.mainFrame);
+      assert.strictEqual(webContents.mainFrame.isDestroyed(), false);
+    }
+  },
+
+  // spec: EHWKBridge.m on electron-s2-wk -- a message's address is NSURL's text, "" if it takes none; didNavigate has WebKit's own
+  async 'a page is there whatever its messages say its address is'() {
+    for (const [url, its] of [['http://x.invalid/?q=a|b', ''], ['http://x.invalid/a%zz', ''], ['http://x.invalid/?a[0]=1', 'http://x.invalid/?a%5B0%5D=1']]) {
+      const host = startAttributed();
+      const { ipcMain, BrowserWindow } = host.electron;
+      const { id, webContents } = new BrowserWindow();
+      let frame = null;
+      ipcMain.on('x', (event) => { frame = event.senderFrame; });
+      const page = documentOf(host, id, 'd1', 'http://x.invalid/');
+      page.frame.url = its;
+      host.emit('window.didNavigate', { windowId: id, documentId: 'd1', url });
+      for (let i = 0; i < 2; i++) {
+        page.say('send', 'x', []);
+        assert.deepStrictEqual([frame === webContents.mainFrame, frame.isDestroyed(), frame.url, frame.origin], [true, false, its || url, 'http://x.invalid']);
+      }
+    }
   },
 
   async "a window's first page may speak before the news of it"() {
     const host = startAttributed();
     const { ipcMain, BrowserWindow } = host.electron;
     const { id, webContents } = new BrowserWindow();
+    const navigate = (documentId) => host.emit('window.didNavigate', { windowId: id, documentId, url: 'http://one.invalid/' });
     let frame = null;
     ipcMain.on('x', (event) => { frame = event.senderFrame; });
-    const page = documentOf(host, id, 'd1', 'http://one.invalid/');
+    const says = (documentId) => { documentOf(host, id, documentId, 'http://one.invalid/').say('send', 'x', []); return frame; };
     const { mainFrame } = webContents;
-    page.say('send', 'x', []);
-    assert.strictEqual(frame, mainFrame);
-    host.emit('window.didNavigate', { windowId: id, url: 'http://one.invalid/' });
+    assert.strictEqual(says('d1'), mainFrame);
+    navigate('d1');
     assert.strictEqual(webContents.mainFrame, mainFrame);
-    page.say('send', 'x', []);
-    assert.deepStrictEqual([frame === mainFrame, frame.isDestroyed()], [true, false]);
+    assert.deepStrictEqual([says('d1') === mainFrame, mainFrame.isDestroyed()], [true, false]);
     // The same address again, and the new page speaks first
-    documentOf(host, id, 'd2', 'http://one.invalid/').say('send', 'x', []);
-    const second = webContents.mainFrame;
-    assert.ok(frame === second && second !== mainFrame);
-    host.emit('window.didNavigate', { windowId: id, url: 'http://one.invalid/' });
-    assert.strictEqual(webContents.mainFrame, second);
-    // And again, over a page whose news came first
-    host.emit('window.didNavigate', { windowId: id, url: 'http://one.invalid/' });
-    documentOf(host, id, 'd3', 'http://one.invalid/').say('send', 'x', []);
-    documentOf(host, id, 'd4', 'http://one.invalid/').say('send', 'x', []);
-    const fourth = webContents.mainFrame;
-    host.emit('window.didNavigate', { windowId: id, url: 'http://one.invalid/' });
-    assert.ok(frame === fourth && webContents.mainFrame === fourth);
+    const second = says('d2');
+    assert.deepStrictEqual([second === mainFrame, second.isDestroyed(), webContents.mainFrame === mainFrame], [false, true, true]);
+    navigate('d2');
+    assert.deepStrictEqual([webContents.mainFrame === second, second.isDestroyed(), mainFrame.isDestroyed()], [true, false, true]);
+    // The page that spoke first of all wasn't the one that came
+    const other = new BrowserWindow();
+    documentOf(host, other.id, 'e1', 'http://one.invalid/').say('send', 'x', []);
+    const early = frame;
+    host.emit('window.didNavigate', { windowId: other.id, documentId: 'e2', url: 'http://one.invalid/' });
+    assert.deepStrictEqual([early === other.webContents.mainFrame, early.isDestroyed()], [false, true]);
   },
 
   async 'a message from a subframe is not one from the main frame'() {

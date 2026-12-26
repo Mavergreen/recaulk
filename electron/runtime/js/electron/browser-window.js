@@ -307,20 +307,20 @@ function createBrowserWindow(ctx) {
     // A stand-in for WebFrameMain. Apps read url/origin off this to decide
     // whether an IPC message can be trusted.
     get mainFrame() { return this.main.frame; }
-    // number: 1 for a main frame. said: what the engine says of the frame's document (EHEngine.h EHFrameRef), once it has. A document's
-    // frame is one object, since apps compare it: the main frame's is mainFrame until another document is there, and after
-    // that it keeps the address of the last message.
+    // number: 1 for a main frame. A document's frame is one object, since apps compare it: the main frame's is mainFrame until
+    // another document is there, and after that it keeps what was last known of its own.
     newFrame(number) {
       const self = this;
-      const known = { said: null, gone: false };
-      const documentId = () => (known.said ? known.said.documentId : undefined);
+      // document: its id (EHEngine.h); null until one is known, and '' if the engine couldn't tell
+      const known = { document: null, url: null, origin: null, gone: false };
+      const documentId = () => known.document || undefined;
       known.frame = {
         frameTreeNodeId: number === 1 ? 0 : number, routingId: number, processId: process.pid, osProcessId: process.pid,
         name: '', frames: [], framesInSubtree: [], parent: number === 1 ? null : self.mainFrame, visibilityState: 'visible',
-        get url() { return known.said ? known.said.url : self.getURL(); },
+        get url() { return known.url === null ? self.getURL() : known.url; },
         get origin() {
-          if (known.said) return known.said.origin;
-          try { return new URL(self.getURL()).origin; } catch (err) { return ''; }
+          if (known.origin) return known.origin;
+          try { return new URL(known.frame.url).origin; } catch (err) { return ''; }
         },
         get top() { return number === 1 ? known.frame : self.mainFrame; },
         executeJavaScript: (code) => self.executeJavaScript(code, false, documentId()),
@@ -331,45 +331,41 @@ function createBrowserWindow(ctx) {
       };
       return known;
     }
-    // The frame that a message is from. Its document's first message can come before didNavigate tells of the document, or once
-    // the next one is there, if it only listened until then: only an address says which. The one that isn't at the address of
-    // the page that is there has a frame that has gone, until didNavigate says that its page has come.
+    // The frame that a message is from. The main frame's document is the one that didNavigate named; any other has gone, or isn't
+    // there yet. Before the first of them the page that speaks is taken for the one that is coming.
     frameOf(said) {
-      const key = `${said.documentId} ${said.frameId}`;
+      const { documentId } = said;
+      const key = said.isMainFrame ? documentId : `${documentId} ${said.frameId}`;
       let known = this.frames.get(key);
-      if (!known || known.elsewhere) {
-        const { documentURL } = this.window;
+      if (!known) {
         if (!said.isMainFrame) known = this.newFrame(subframeNumber(said.frameId));
-        else if (documentURL && withoutFragment(said.url) !== withoutFragment(documentURL))
-          known = known || Object.assign(this.newFrame(1), { gone: true, elsewhere: true });
-        else {
-          const early = !!this.main.said || !this.main.navigated;
-          if (this.main.said) this.replaceMainFrame();
-          known = this.main;
-          known.early = early;
-        }
-        this.frames.set(key, known);
-        for (const [old, { gone }] of this.frames) {     // the late ones of a page that has gone are few
-          if (this.frames.size <= 64) break;
-          if (gone || !old.startsWith(`${this.main.said && this.main.said.documentId} `)) this.frames.delete(old);
-        }
+        else if (this.main.document === null) known = this.main;
+        else known = Object.assign(this.newFrame(1), { gone: true });
+        known.document = documentId;
+        this.keepFrame(key, known);
       }
-      known.said = { ...said };
+      // The engine's address can be empty where the page has one: NSURL doesn't take every address that WebKit does
+      if (said.url || known.url === null) known.url = said.url;
+      if (said.origin) known.origin = said.origin;
       return known.frame;
     }
-    replaceMainFrame() {
-      this.main.gone = true;
-      this.main = this.newFrame(1);
-    }
-    // Another document is there.
-    documentCame(url) {
-      if (!ctx.attributed) return;
-      if (this.main.early && withoutFragment(this.main.said.url) === withoutFragment(url)) {
-        this.main.early = false;
-        return;
+    keepFrame(key, known) {
+      this.frames.set(key, known);
+      const { document } = this.main;
+      for (const [old, { gone }] of this.frames) {     // the late ones of a page that has gone are few
+        if (this.frames.size <= 64) break;
+        if (gone || (old !== document && !old.startsWith(`${document} `))) this.frames.delete(old);
       }
-      if (this.main.said) this.replaceMainFrame();
-      this.main.navigated = true;
+    }
+    // Another document is there: documentId, which may have spoken already.
+    documentCame(documentId, url) {
+      if (!ctx.attributed) return;
+      const { main } = this;
+      if (documentId && main.document === documentId) { main.url = main.url || url; return; }
+      const known = this.frames.get(documentId) || (main.document === null ? main : this.newFrame(1));
+      if (known !== main) main.gone = true;
+      this.main = Object.assign(known, { document: documentId || '', url: known.url || url, gone: false });
+      if (documentId) this.keepFrame(documentId, known);
     }
     on(event, listener) {
       if (switches.debug) console.error(`[main] webContents.on(${event})`);
@@ -904,7 +900,7 @@ function createBrowserWindow(ctx) {
       w.document = { loadId: w.provisional ? w.provisional.loadId : 0 };
       w.provisional = null;
       w.starts = 0;
-      w.webContents.documentCame(p.url);
+      w.webContents.documentCame(p.documentId, p.url);
       w.webContents.emit('did-navigate', {}, p.url, 200, '');
       w.webContents.emit('did-frame-navigate', {}, p.url, 200, '', true, 0);
     },
@@ -912,7 +908,7 @@ function createBrowserWindow(ctx) {
       w.currentURL = p.url;
       w.documentURL = p.url;
       w.wanted = null;
-      if (w.webContents.main.said) w.webContents.main.said.url = p.url;
+      if (w.webContents.main.url !== null) w.webContents.main.url = p.url;
       // Only a load of the app's has a number here; the page's own steps settle nothing.
       const its = p.loadId !== undefined && w.endsPendingLoad(p);
       if (its) w.startLoading();

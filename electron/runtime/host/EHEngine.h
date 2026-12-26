@@ -123,6 +123,9 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // After goBack, goForward or goToIndex:, historyURL is the entry being moved to, at once and until that load commits or
 // fails. An engine whose WebKit doesn't say which that is must note it.
 @property (readonly) NSString *currentURL, *historyURL;
+// Of the main document shown, as its messages name it (EHFrameRef): it has changed before didCommitURL: is told. nil: the engine
+// can't tell (WebKit1), or there is no document yet.
+@property (readonly) NSString *documentId;
 @property (copy) NSString *userAgent;
 @property double zoomFactor;
 @property BOOL spellChecking;
