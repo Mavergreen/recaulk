@@ -10,6 +10,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import run_fixtures as r  # noqa: E402
+import table_answers  # noqa: E402
 
 STAND_IN = os.path.join(HERE, 'stand-in/electron.sh')
 
@@ -30,7 +31,7 @@ class Flows(unittest.TestCase):
     def test_all(self):
         result = self.run_as()
         found = r.verdicts(result)
-        self.assertEqual({v: found.count(v) for v in set(found)}, {'holds': 42, 'noticed': 30, 'recorded': 12},
+        self.assertEqual({v: found.count(v) for v in set(found)}, {'holds': 42, 'noticed': 30, 'recorded': 26},
                          self.why(result, 'holds', 'noticed'))
         # Here, where everything can be taken out, a claim that is only told of Electron has to be noticed too.
         for cls in result['unprotected'].values():
@@ -60,6 +61,18 @@ class Flows(unittest.TestCase):
             record = result['fixtures']['A1-sandboxed'][slug]
             self.assertEqual(record['claims'][claim]['got'], answer, faults)
             self.assertEqual(record['verdict'], 'differs', faults)
+
+    def test_the_defaults_and_the_table(self):
+        # The stand-in was told the defaults apart from the table, so a slip in either the questions or the check shows.
+        table = table_answers.d.c.load('defaults-table.json')
+        for version in ('28.3.3', '44.12.2'):
+            result = self.run_as(version, 'questions/defaults', 'child-store,webview-popup')
+            result['questions'].update(self.run_as(version, 'questions/popups', 'child-store,webview-popup')['questions'])
+            record = dict(result, electron=version)
+            self.assertEqual(table_answers.contradictions(table, record, ('defaults', 'defaults-insecure-content', 'popups')), [])
+        other = dict(self.run_as(only='questions/defaults', faults='no-sandbox-default'), electron='44.12.2')
+        self.assertTrue(any('only a preload, preload, sandboxed: got false' in x
+                            for x in table_answers.contradictions(table, other, ('defaults',))))
 
     def differs(self, faults, slug, *claims):
         result = self.run_as(only='A1-sandboxed/' + slug, faults=faults)

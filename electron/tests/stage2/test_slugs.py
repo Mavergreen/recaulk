@@ -16,6 +16,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '../../content'))
 import contentlib  # noqa: E402
 import run_fixtures as r  # noqa: E402
+import table_answers  # noqa: E402
 import take_records  # noqa: E402
 
 SOURCE = 'recaulk:electron/tests/stage2/fixtures/%s/main.js#%s'
@@ -241,6 +242,13 @@ class Recorded(unittest.TestCase):
         names = waiting(self.questions)[0]
         if names:
             self.skipTest('no answers yet, until electron-genuine.yml runs again: %s' % ', '.join(sorted(names)))
+
+    def test_they_bear_out_the_defaults_table(self):
+        table, awaited = contentlib.load('defaults-table.json'), waiting(self.questions)[0]
+        decided = {key[0] for version in take_records.pins() for key in table_answers.expected(table, version)}
+        self.assertLessEqual(decided, {q['name'] for q in self.questions['questions']})
+        for version in take_records.pins():
+            self.assertEqual(table_answers.contradictions(table, self.record('%s.json' % version), decided - awaited), [], version)
 
     def record(self, name='44.12.2.json'):
         with open(os.path.join(take_records.EXPECTED, name), encoding='utf-8') as f:

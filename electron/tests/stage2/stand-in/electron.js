@@ -11,7 +11,7 @@ const Module = require('module');
 const path = require('path');
 const vm = require('vm');
 
-const { fileURLToPath } = require('url');
+const { fileURLToPath, pathToFileURL } = require('url');
 
 // spec: ../test_flows.py -- faults to plant, by name: what a runtime could get wrong and a fixture must notice; and what
 //       genuine Electron does otherwise than our design
@@ -19,6 +19,7 @@ const FAULTS = new Set((process.env.STAND_IN_FAULTS || '').split(',').filter(Boo
 const VERSION = process.env.STAND_IN_VERSION || '44.12.2';
 const APP = path.resolve(process.argv.slice(2).find((a) => !a.startsWith('-')));
 Object.defineProperty(process.versions, 'electron', { value: VERSION });
+process.execPath = path.join(__dirname, 'electron.sh');
 
 let data = null;
 const stores = {};
@@ -33,12 +34,40 @@ const cloned = (v) => {
 
 // ---- the app's side
 
+const switches = new Set();
+let sandboxAll = false;
 const app = Object.assign(new EventEmitter(), {
   setPath: (_name, to) => { data = to; },
   whenReady: () => new Promise((resolve) => { setImmediate(resolve); }),
-  quit: () => process.exit(0),
+  quit() {
+    let stopped = false;
+    app.emit('before-quit', { preventDefault: () => { stopped = true; } });
+    if (stopped) return;
+    app.emit('will-quit', {});
+    app.emit('quit', {}, process.exitCode || 0);
+    process.exit();
+  },
   exit: (status) => process.exit(status),
+  enableSandbox: () => { sandboxAll = true; },
+  isPackaged: false,
+  commandLine: { appendSwitch: (name) => switches.add(name), appendArgument() {}, hasSwitch: (name) => switches.has(name) },
 });
+// It shows nothing: a box that waits is answered at once.
+const dialog = {
+  showMessageBoxSync: () => 0,
+  showMessageBox: ({ signal }) => new Promise((resolve) => { signal.addEventListener('abort', () => resolve({ response: 0 })); }),
+};
+
+// Each window's preferences with what it left out.
+function whole(given) {
+  const prefs = Object.fromEntries(Object.entries(given || {}).filter(([, v]) => v !== undefined && v !== null));
+  const node = prefs.nodeIntegration || prefs.nodeIntegrationInWorker;
+  const all = { contextIsolation: true, sandbox: !node, webSecurity: true, ...prefs };
+  if (sandboxAll) all.sandbox = true;
+  if (switches.has('disable-web-security')) all.webSecurity = false;
+  if (FAULTS.has('no-sandbox-default') && prefs.sandbox === undefined) all.sandbox = false;
+  return { allowRunningInsecureContent: !all.webSecurity, ...all };
+}
 
 const handlers = new Map();
 const ipcMain = Object.assign(new EventEmitter(), {
@@ -55,7 +84,11 @@ function fromPartition(name) {
   const save = () => { if (file) fs.writeFileSync(file, JSON.stringify(kept)); };
   const ses = {
     kept, preloads: [], asks: null, checks: null, verify: null,
-    cookies: { flushStore: async () => save() },
+    cookies: {
+      flushStore: async () => save(),
+      set: async ({ url, name: k, value }) => { const at = new URL(url).hostname; (kept.cookies[at] = kept.cookies[at] || {})[k] = value; },
+      get: async ({ name: k }) => Object.values(kept.cookies).filter((all) => k in all).map((all) => ({ name: k, value: all[k] })),
+    },
     flushStorageData: save,
     ...(parseInt(VERSION, 10) >= 35 ? { registerPreloadScript: ({ filePath }) => { ses.preloads.push(filePath); } }
       : { setPreloads: (files) => { ses.preloads = files; } }),
@@ -131,7 +164,7 @@ class Page extends EventEmitter {
     const host = () => new URL(page.url).hostname;
     const body = { appendChild: (e) => page.append(e), textContent: '' };
     const document = {
-      title: '', readyState: 'loading', body, head: body, documentElement: { outerHTML: '' }, styleSheets: [], all: undefined,
+      title: '', readyState: 'loading', characterSet: 'windows-1252', body, head: body, documentElement: { outerHTML: '' }, styleSheets: [], all: undefined,
       createElement: (tag) => page.element(tag),
       querySelector: () => page.picked,
       addEventListener: (name, f) => page.on(name, f),
@@ -157,12 +190,17 @@ class Page extends EventEmitter {
         return { data: [0, 0, 0, 0] };
       } });
     }
-    if (tag === 'webview' && this.prefs.webviewTag) e[Symbol.toStringTag] = 'WebView';
+    if (tag === 'webview' && this.prefs.webviewTag) {
+      e[Symbol.toStringTag] = 'WebView';
+      e.setAttribute = (k, v) => { e[k] = v; };
+    }
+    if (tag === 'a') e.dispatchEvent = () => { this.contents.opens(this, e.href, '', '', 'link'); };
     return e;
   }
 
   append(e) {
-    if (e.src) this.fetchFor(e);
+    if (e.tag === 'webview') this.contents.attach(e);
+    else if (e.src) this.fetchFor(e);
     return e;
   }
 
@@ -212,7 +250,8 @@ class Page extends EventEmitter {
         }
       }, ms),
       addEventListener: (name, f) => this.on(name, f),
-      getComputedStyle: () => ({ color: '', marginTop: '' }),
+      getComputedStyle: (e) => ({ color: '', marginTop: '', fontSize: e && e.tag === 'pre' ? '13px' : '16px' }),
+      crypto: this.secure ? crypto : {},
       isSecureContext: this.secure,
     });
     window.window = window;
@@ -230,7 +269,8 @@ class Page extends EventEmitter {
     const local = () => (page.ses.kept.local[page.origin] = page.ses.kept.local[page.origin] || {});
     Object.assign(this.window, {
       origin: this.origin, Notification: { requestPermission: () => this.permission('notifications') },
-      open: (url) => this.contents.opens(this, url || ''),
+      open: (url, _name, features) => this.contents.opens(this, url || '', features || ''),
+      MouseEvent: class {},
       prompt: () => { throw new Error('prompt() is not supported.'); },
       fetch: (url, options) => this.read(url, options),
       localStorage: { getItem: (k) => (k in local() ? local()[k] : null), setItem: (k, v) => { local()[k] = v; } },
@@ -256,6 +296,11 @@ class Page extends EventEmitter {
         return request;
       } },
     });
+    if (this.prefs.webviewTag) this.window.WebView = class WebView {};
+    if (this.prefs.nodeIntegration && !this.isolated && !this.prefs.sandbox) {
+      const electron = this.renderer();
+      Object.assign(this.window, { require: (name) => (name === 'electron' ? electron : require(name)), process, Buffer, module: {} });
+    }
     this.window.Image = function Image() {
       const image = page.element('img');
       Object.defineProperty(image, 'src', { set(url) {
@@ -280,6 +325,11 @@ class Page extends EventEmitter {
   // ---- the preload's side
 
   renderer() {
+    this.electron = this.electron || this.electronOfPage();
+    return this.electron;
+  }
+
+  electronOfPage() {
     const event = { sender: null };
     const ask = (channel, values, returns) => {
       if (typeof channel !== 'string') throw new TypeError('channel');
@@ -318,6 +368,7 @@ class Page extends EventEmitter {
       executeJavaScript: async (code) => vm.runInContext(code, this.window),
       executeJavaScriptInIsolatedWorld: async () => 'nothing',
       insertCSS: () => 'key', removeInsertedCSS() {}, setZoomLevel() {}, setZoomFactor() {}, getZoomLevel: () => 0, getZoomFactor: () => 1,
+      getWebPreference: (name) => this.prefs[name],
     };
     return { contextBridge: { exposeInMainWorld: expose }, ipcRenderer: this.ipc, webFrame,
       webUtils: { getPathForFile: () => '' }, crashReporter: { addExtraParameter() {} } };
@@ -328,8 +379,10 @@ class Page extends EventEmitter {
     const electron = this.renderer();
     const world = this.isolated ? this.fill(vm.createContext({})) && this.lastWorld : this.window;
     this.preloadRealm = vm.runInContext(REALM, world);
-    const modules = { electron, events: require('events'), timers: require('timers'), url: require('url') };
-    const own = { argv: process.argv, pid: process.pid, execPath: process.execPath, type: 'renderer', versions: process.versions, sandboxed: true };
+    if (this.isolated) Object.assign(world, { location: this.window.location, fetch: (url, options) => this.read(url, options) });
+    const modules = { electron, events: require('events'), timers: require('timers'), url: require('url'), ...(this.prefs.sandbox ? {} : { fs }) };
+    const own = { argv: process.argv, pid: process.pid, execPath: process.execPath, type: 'renderer', versions: process.versions, sandboxed: this.prefs.sandbox,
+      contextIsolated: this.isolated, isMainFrame: !this.parent };
     for (const file of files) {
       const text = fs.readFileSync(file, 'utf8');
       try {
@@ -367,7 +420,7 @@ class Page extends EventEmitter {
 
   preloads() {
     if (this.parent && !this.prefs.nodeIntegrationInSubFrames) return [];
-    return this.ses.preloads.concat(this.prefs.preload || []);
+    return this.ses.preloads.concat(path.isAbsolute(this.prefs.preload || '') ? this.prefs.preload : []);
   }
 }
 // Fills a new world, and remembers it: the page's own fill gives the page back.
@@ -380,7 +433,8 @@ let contents = 0;
 class Contents extends EventEmitter {
   constructor(prefs, ses) {
     super();
-    this.prefs = prefs;
+    this.given = prefs;
+    this.prefs = whole(prefs);
     this.ses = ses || fromPartition(prefs.partition || '');
     this.id = contents += 1;
     this.loading = false;
@@ -389,10 +443,23 @@ class Contents extends EventEmitter {
       return { root: { nodeId: 1 }, nodeId: 2 };
     } };
   }
+  get session() { return this.ses; }
+  getLastWebPreferences() { return this.given; }
+  stop() {}
+  attach(e) {
+    const given = { nodeIntegration: 'nodeintegration' in e, partition: e.partition, ...(e.preload ? { preload: e.preload } : {}) };
+    let stopped = false;
+    this.emit('will-attach-webview', { preventDefault: () => { stopped = true; } }, given, { src: e.src });
+    if (stopped) return;
+    const guest = new Contents(given);
+    guest.loadURL(e.src);
+    this.emit('did-attach-webview', {}, guest);
+  }
   leave() {
     if (this.page) for (const name of ['beforeunload', 'pagehide', 'visibilitychange', 'unload']) this.page.emit(name);
   }
   async loadURL(url, opener = null) {
+    if (!URL.canParse(url)) throw Object.assign(new Error(`ERR_INVALID_URL (-300) loading '${url}'`), { code: 'ERR_INVALID_URL', errno: -300 });
     this.loading = true;
     this.leave();
     const make = (policy) => { this.page = new Page({ url, prefs: this.prefs, ses: this.ses, contents: this, opener, policy }); };
@@ -400,25 +467,32 @@ class Contents extends EventEmitter {
     if (opener) make('');
     const got = url === 'about:blank' ? { headers: {}, body: '' } : await load(url, this.ses);
     if (!opener) make(got.headers['content-security-policy']);
+    this.emit('did-navigate', {}, url);
     await this.page.start(got.body.toString());
     this.loading = false;
     this.emit('dom-ready');
   }
   get mainFrame() { return { url: this.page ? this.page.url : '', executeJavaScript: (code) => this.executeJavaScript(code) }; }
-  reload() { this.loadURL(this.page.url); }
-  getURL() { return this.page.url; }
+  reload() { if (this.page) this.loadURL(this.page.url); }
+  getURL() { return this.page ? this.page.url : ''; }
   isLoading() { return this.loading; }
   isDestroyed() { return !!this.gone; }
   send(channel, ...values) { if (this.page.tell) this.page.tell(channel, ...values); }
   async insertCSS() { return 'key'; }
   async executeJavaScript(code) { return cloned(await vm.runInContext(code, this.page.window)); }
   setWindowOpenHandler(f) { this.opensBy = f; }
-  opens(page, url) {
-    const { overrideBrowserWindowOptions: options } = this.opensBy({ url });
+  opens(page, url, features, _name, how = 'open') {
+    const { overrideBrowserWindowOptions: own } = this.opensBy({ url, features, disposition: how === 'open' ? 'new-window' : 'background-tab' });
+    const asked = Object.fromEntries([...features.matchAll(/(contextIsolation|nodeIntegration|webviewTag)=(yes|no)/g)].map(([, k, v]) => [k, v === 'yes']));
+    // What the opener lacks the page can't ask for.
+    if (this.prefs.contextIsolation) asked.contextIsolation = true;
+    for (const name of ['nodeIntegration', 'webviewTag']) if (!this.prefs[name]) asked[name] = false;
+    const options = { ...own, webPreferences: { ...asked, ...(this.prefs.sandbox ? { sandbox: true } : {}), ...own.webPreferences } };
     if (options.webPreferences.webviewTag && !FAULTS.has('webview-popup')) return null;
     if (!url && FAULTS.has('null-child')) return null;
     if (!url && FAULTS.has('throwing-child')) throw new Error('no child');
-    let ses = FAULTS.has('child-store') ? this.ses : null;
+    const its = how === 'link' && parseInt(VERSION, 10) < 44;
+    let ses = FAULTS.has('child-store') && !its ? this.ses : null;
     if (options.webPreferences.partition === 'other') {
       if (FAULTS.has('throwing-other')) throw new Error('no child');
       if (FAULTS.has('child-database')) ses = { ...this.ses, kept: { cookies: {}, local: {}, database: this.ses.kept.database } };
@@ -431,19 +505,21 @@ class Contents extends EventEmitter {
   }
 }
 
-class BrowserWindow {
-  constructor({ webPreferences }, ses) {
+class BrowserWindow extends EventEmitter {
+  constructor({ webPreferences = {} }, ses) {
+    super();
     this.webContents = new Contents(webPreferences, ses);
     app.emit('browser-window-created', {}, this);
   }
   loadURL(url) { return this.webContents.loadURL(url); }
+  loadFile(file) { return this.webContents.loadURL(pathToFileURL(file).href); }
   destroy() { this.webContents.gone = true; }
-  close() { this.webContents.leave(); this.destroy(); }
+  close() { this.emit('close', {}); this.webContents.leave(); this.destroy(); this.emit('closed'); }
   isDestroyed() { return this.webContents.isDestroyed(); }
 }
 
 process.getSystemVersion = () => '0';
 const real = Module._load;
-Module._load = (name, ...rest) => (name === 'electron' ? { app, BrowserWindow, ipcMain, session } : real(name, ...rest));
+Module._load = (name, ...rest) => (name === 'electron' ? { app, BrowserWindow, dialog, ipcMain, session } : real(name, ...rest));
 const { main } = JSON.parse(fs.readFileSync(path.join(APP, 'package.json'), 'utf8'));
 require(path.join(APP, main));

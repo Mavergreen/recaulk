@@ -198,7 +198,7 @@ class Stage(WithProgram):
             return f.read()
 
     def test_apps(self):
-        for app in ('a1', 'a2', 'a3', 'questions'):
+        for app in ('a1', 'a2', 'a3', 'questions', 'more'):
             r.stage(app, os.path.join(self.own, app))
             self.assertEqual(json.loads(self.read(app, 'package.json'))['main'], 'main.js')
             for name in ('main.js', 'run.js', 'pages/page.html'):

@@ -11,7 +11,7 @@ Some answers come from how they were asked. Don't build anything on these:
 | Answer | Why it isn't Electron's |
 |---|---|
 | `secure: true` for an `http:` page | The page is on 127.0.0.1, which counts as secure. An ordinary `http:` page isn't. |
-| `clone`, `bridge`: `buffer` from the page, "throws ... reading 'from'" | The page has no `Buffer`, so the fixture failed to make one. The bridge was never asked. |
+| `bridge`: `buffer` from the page, "throws ... reading 'from'" | The page has no `Buffer`, so the fixture failed to make one. The bridge was never asked. |
 | `clone`, `bridge`: `sharedBuffer`, "this world has none" | The page isn't cross-origin isolated, so there was none to send. Only the app's side was asked. |
 | `Electron Helper`, `Electron Helper (Renderer)`, the app's directory in `argv` | The app isn't packaged. A packaged one has helpers of its own name and no such argument (inferred). |
 | The security warning on the console | It says itself that a packaged app doesn't show it. |
