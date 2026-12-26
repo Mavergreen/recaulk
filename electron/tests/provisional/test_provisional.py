@@ -155,6 +155,10 @@ class Requirements(unittest.TestCase):
         for requirements in (p.load("requirements.json"), presenting((VERSION, "1.2.3.4")), presenting(("28.3.3", self.CHROME))):
             with self.assertRaisesRegex(s.Refused, "^presented: "):
                 p.check_presented(SAMPLE, requirements, self.REAL)
+        for name in self.REAL:
+            for real in ({n: v for n, v in self.REAL.items() if n != name}, dict(self.REAL, **{name: None})):
+                with self.subTest(name, real=real), self.assertRaisesRegex(s.Refused, "^presented: "):
+                    p.check_presented(SAMPLE, ours, real)
         for name, value, good in (("process.versions.node", "24", True), ("process.versions.node", "24.24.0", True),
                                   ("process.versions.node", "2", False), ("process.versions.node", "24.2", False),
                                   ("process.versions.node", "24.24.0.1", False), ("process.versions.node", "22", False),
@@ -300,13 +304,22 @@ class Receipt(unittest.TestCase):
     def test_a_list_is_never_taken_for_several_values(self):
         for name, value, rule in (("additionalArguments", ["--a", "--b"], "records"), ("additionalArguments", ["--a"], "shape"),
                                   ("defaultFontFamily", {"standard": "Times"}, "shape"), ("defaultFontSize", 16, "shape"),
+                                  ("zoomFactor", None, "records"), ("zoomFactor", "1.5", "records"), ("offscreen", True, "records"),
                                   ("offscreen", {}, "shape")):
             r = copy.deepcopy(SAMPLE)
             r["configurations"]["creations"][0]["values"][name] = {"provenance": "explicit", "value": value}
             with self.subTest(name, value=value):
                 self.refused(rule, r)
-        r["configurations"]["creations"][0]["values"].pop("offscreen")
+        r = copy.deepcopy(SAMPLE)
         r["configurations"]["creations"][0]["values"]["autoplayPolicy"] = {"provenance": "explicit", "value": ["a", "b"]}
+        p.read_receipt(*packed(r))
+
+    def test_a_finding_can_tell_of_a_preference_that_is_not_recorded(self):
+        r = copy.deepcopy(SAMPLE)
+        told = copy.deepcopy([f for f in r["findings"] if f.get("id") == "api:BrowserWindow"][0])
+        for name in ("additionalArguments", "zoomFactor"):
+            r["findings"].append(dict(told, note=name))
+        r["findings"].sort(key=c.canonical)
         p.read_receipt(*packed(r))
 
     def test_a_frozen_name_that_is_inert_by_now_may_be_missing(self):
@@ -329,9 +342,19 @@ class Receipt(unittest.TestCase):
             with self.subTest(links):
                 p.read_receipt(*packed(linked(**links)))
         for links in ({"l": "../../../x"}, {"l": "../../.."}, {"d": "../app.asar/node_modules/pty", "l": "d/../../../../../x"},
-                      {"d": "../../MacOS", "l": "d/../../etc"}, {"a": "b", "b": "a"}, {"a": "a"}, {"a": "a/x"}):
+                      {"d": "../../MacOS", "l": "d/../../etc"}, {"D": "../../MacOS", "l": "d/../../etc"},
+                      {"\u00c9": "../../MacOS", "l": "e\u0301/../../etc"}, {"D": "../../MacOS", "d": "../app.asar"},
+                      {"DRYDOCK": "gone", "drydock": "gone"}, {"a": "b", "b": "a"}, {"a": "a"}, {"a": "a/x"}):
             with self.subTest(links):
                 self.refused("paths", linked(**links))
+
+    def test_paths_that_a_mac_takes_as_one(self):
+        for path in (RES + "app.asar/MAIN.js", RES + "app.asar/LINK/x", RES + "Drydock-Electron/Receipt.json"):
+            r = copy.deepcopy(SAMPLE)
+            r["files"]["outputs"].append({"path": path, "state": "copied", "sha256": SHA, "mode": "0644"})
+            r["files"]["outputs"].sort(key=lambda f: f["path"])
+            with self.subTest(path):
+                self.refused("paths", r)
 
     def test_the_class_decides_nothing(self):
         r = copy.deepcopy(SAMPLE)

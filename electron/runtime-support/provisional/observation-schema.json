@@ -46,7 +46,7 @@
    "unclean-end": "unclean-end", "unrecorded": "unrecorded"
   }},
   "launched": {"type": "object", "fields": {
-   "mode": {"type": "launch-mode", "required": true, "about": "app, or node if the app was asked to run as plain Node"},
+   "mode": {"type": "launch-mode", "required": true, "about": "How the run began: app, or node if it was asked to run as plain Node"},
    "cxx_runtime": {"type": "product-release", "required": true, "null": true, "about": "The release of libcxx22 that Node is bound to, null if it couldn't be read"},
    "snapshot": {"type": "flag", "required": true, "about": "Whether Node started from its snapshot"},
    "node_major_differs": {"type": "flag", "required": true, "about": "Whether the original's Electron had another major version of Node"}
@@ -139,6 +139,6 @@
   {"id": "bounded", "by": ["runtime"], "when": "writing", "wrong": "Counted, and said in the next line that can be written.",
    "says": "A line that can't be written is counted, and lines-dropped gives the number. entry-used is written once for each entry and run."},
   {"id": "ends", "by": ["runtime"], "when": "writing", "wrong": "No line.",
-   "says": "launched is written once for each process that runs the app or runs as Node. unclean-end is written at the next launch after one that didn't end cleanly: a crash, but also a forced quit or a power cut."}
+   "says": "launched is written once for each run of the app, when it starts. A process that runs as Node writes one only if neither the app nor another such process started it: an app may start many, and their lines would push out the others. unclean-end is written at the next launch after one that didn't end cleanly: a crash, but also a forced quit or a power cut."}
  ]
 }

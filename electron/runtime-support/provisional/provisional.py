@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -14,6 +15,7 @@ import defaultslib as d  # noqa: E402
 
 c = s.c
 RECEIPT_PATH = "Contents/Resources/drydock-electron/receipt.json"
+MEASURED = ("os.release", "process.getSystemVersion", "process.versions.node")
 
 
 def load(name):
@@ -166,15 +168,22 @@ def _records(r, content):
         missing = (set(d.MUST_RECORD) & set(here)) - inert - set(creation["values"])
         _need(not missing, "records", "a %s lacks %s" % (creation["kind"], sorted(missing)))
         for n, x in creation["values"].items():
-            _need(not isinstance(x["value"], list) or "list" not in here.get(n, []), "records", "%s is a list, which is never recorded" % n)
+            _need(set(here.get(n, [])) <= {"boolean", "string"}, "records", "%s may be more than a boolean or a string, so it is never recorded" % n)
         if creation["kind"] == "webview":
             # spec: electron/content/defaultslib.py check_guest_attributes -- a request with nothing in it leaves its checks
             #       of the record alone
             d.check_guest_attributes(content.table, version, creation["attributes"], absent)
 
 
+def _fold(path):
+    # platform: a Mac's disk usually takes names that differ in case, or in how an accent is spelled, as one. HFS+ has a table
+    #           of its own for that. Python's stands in for it here, and where the two differ is UNVERIFIED
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", path).casefold())
+
+
 def _follow(path, links):
-    """The names of what PATH leads to, from the bundle's root, or None if it leaves Contents or goes round in a circle."""
+    """The names of what PATH leads to, from the bundle's root, or None if it leaves Contents or goes round in a circle.
+    LINKS has each target by its folded path."""
     at, left, followed = [], path.split("/"), 0
     while left:
         name = left.pop(0)
@@ -186,7 +195,7 @@ def _follow(path, links):
             at.append(name)
         if not at:
             return None
-        target = links.get("/".join(at))
+        target = links.get(_fold("/".join(at)))
         if target is not None:
             # platform: MAXSYMLINKS is 32 on 10.9 (sys/param.h)
             followed += 1
@@ -210,14 +219,16 @@ def _paths(r, content):
     _need(not strange, "paths", "these are no addons of requirements.node: %s" % strange)
     edited = {a["path"] for a in r["adaptations"]}
     _need(all(outputs.get(n, {}).get("state") == "adapted" for n in edited), "paths", "an adaptation is of a file that isn't adapted")
-    _need(not {RECEIPT_PATH, RECEIPT_PATH + ".sha256"} & set(outputs), "paths", "it lists itself")
+    folded = {_fold(n) for n in outputs}
+    _need(len(folded) == len(outputs), "paths", "two outputs are one on a Mac's disk")
+    _need(not {_fold(RECEIPT_PATH), _fold(RECEIPT_PATH + ".sha256")} & folded, "paths", "it lists itself")
     for n, f in outputs.items():
-        above = n
+        above = _fold(n)
         while "/" in above:
             above = above.rpartition("/")[0]
-            _need(above not in outputs, "paths", "%r is under %r" % (n, above))
-    links = {n: f["target"] for n, f in outputs.items() if f["state"] == "linked"}
-    for n in links:
+            _need(above not in folded, "paths", "%r is under %r" % (n, above))
+    links = {_fold(n): f["target"] for n, f in outputs.items() if f["state"] == "linked"}
+    for n in set(outputs) - files:
         _need(_follow(n, links), "paths", "the link %r leaves Contents, or goes round in a circle" % n)
 
 
@@ -271,7 +282,9 @@ def check_presented(r, requirements, real):
     pair = said["process.versions.electron"], said["process.versions.chrome"]
     _need(pair in {(i["electron"], i["chrome"]) for i in requirements["presentations"]}, "presented",
           "this runtime doesn't present Electron %s with Chrome %s" % pair)
-    for n, value in real.items():
+    for n in MEASURED:
+        value = real.get(n)
+        _need(isinstance(value, str), "presented", "the runtime couldn't read its own %s" % n)
         _need((value + ".").startswith(said[n] + "."), "presented", "%s is %s, and the app was converted for %s" % (n, value, said[n]))
 
 
