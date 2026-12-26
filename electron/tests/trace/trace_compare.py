@@ -272,6 +272,14 @@ PRELOAD_SENDS = (SYNC, u"api-test-invoke", u"api-test-invoke-throws", FINDINGS)
 INVOKE_REPLY = u"__electron_invoke_reply"
 
 
+# spec: reload_note -- the window and the views are the suites' first
+RELOAD_LANES = frozenset(
+    [u"fd3.out evt window.didNavigate w1", u"fd3.out loads and IPC in order w1", u"fd3.out call ipc.rendererSync %s w1" % SYNC,
+     u"fd3.in res ipc.rendererSync %s w1" % SYNC, u"fd3.in cmd window.send %s w1" % INVOKE_REPLY,
+     u"bridge.out script preload view1", u"bridge.in sendSync %s view1" % SYNC, u"bridge.out reply %s view1" % SYNC,
+     u"bridge.out script %s view1" % INVOKE_REPLY] +
+    [u"fd3.out evt ipc.rendererAsync %s w1" % channel for channel in PRELOAD_SENDS[1:]] +
+    [u"bridge.in send %s view1" % channel for channel in PRELOAD_SENDS[1:]])
 LOAD_EVENTS = ("window.willNavigate", "window.didStartLoading", "window.didNavigate", "window.didNavigateInPage",
                "window.didFinishLoad", "window.didFailLoad")
 
@@ -924,6 +932,7 @@ class Pass(collections.OrderedDict):
     """lanes() of one pass, with what overtaken_loads noted of it."""
 
     history = None
+    reload_showed = False
 
 
 def say_history(before, after):
@@ -943,28 +952,69 @@ def say_history(before, after):
             shares[0] + shares[1]))
 
 
+def reload_showed(streams):
+    """Whether the page of a window.reload showed before a load of the same URL replaced it."""
+    if not any(frame.get("m") == "window.reload" for frame in streams["fd3.in"]):
+        return False
+    shown, failed = {}, {}
+    for frame in streams["fd3.out"]:
+        part, name = payload(frame), frame.get("n")
+        window, url = json.dumps(part.get("windowId")), part.get("url")
+        if name == "window.willNavigate":
+            if failed.pop(window, None) == (url,):
+                return True
+            shown[window] = False
+        elif name == "window.didNavigate":
+            shown[window] = True
+        elif name == "window.didFailLoad" and part.get("errorCode") == -999 and shown.get(window):
+            failed[window] = (url,)
+    return False
+
+
+def reload_note(before, after, varying):
+    """What to tell a reader when every lane that differs is one that suite 11's reload can change, or None. The verdict stays.
+
+    spec: electron/upstream/tests/app/suites/11-web-contents.js "reload fires a fresh load" -- its wait ends early, so the
+          next loadURL replaces the reload, whose page may show first. It did so in none of G1's 5 passes, so there is no
+          trace to make a rule from; these are the lanes that planting it in one of them changed.
+    """
+    lanes_ = set(lane for lane, _ in differing(before, after, varying))
+    if not lanes_ or lanes_ - RELOAD_LANES:
+        return None
+    before, after = ([one.reload_showed for one in passes] for passes in (before, after))
+    return (u"only lanes that suite 11's \"reload fires a fresh load\" can change by chance; the reload's page showed in "
+            u"%d of %d passes before and %d of %d after%s" % (
+                sum(before), len(before), sum(after), len(after),
+                u"" if any(before + after) else u", so it does not explain them"))
+
+
 def compare(before, after, varying):
     """The reasons AFTER is not BEFORE, each a list of lanes() results, as "lane ..." lines; none when it is."""
     say_history(before, after)
+    return ["lane %s%s" % found for found in differing(before, after, varying)]
+
+
+def differing(before, after, varying):
+    """[(lane, what is wrong with it)]."""
     wrong = []
     unstable = set(varying_lanes(before))
     for lane in every_lane(before + after):
         if lane in unstable and lane not in varying:
-            wrong.append("lane %s varies before the change and is not listed" % lane)
+            wrong.append((lane, " varies before the change and is not listed"))
             continue
         for number, one in enumerate(after, 1):
             got = one.get(lane, [])
             if lane not in unstable:
                 want = before[0].get(lane, [])
                 if [exact for exact, _ in want] != [exact for exact, _ in got]:
-                    wrong.append("lane %s: after pass %d: %s" % (lane, number, difference(want, got)))
+                    wrong.append((lane, ": after pass %d: %s" % (number, difference(want, got))))
                 continue
             held = [set(loose for _, loose in earlier.get(lane, [])) for earlier in before]
             frames = set(loose for _, loose in got)
             for text, odd in (("a frame no earlier pass held", frames - set.union(*held)),
                               ("no frame every earlier pass held", set.intersection(*held) - frames)):
                 if odd:
-                    wrong.append("lane %s: after pass %d: %s: %s" % (lane, number, text, shorten(min(odd))))
+                    wrong.append((lane, ": after pass %d: %s: %s" % (number, text, shorten(min(odd)))))
     return wrong
 
 
@@ -977,6 +1027,7 @@ def read_passes(directories):
             one = Pass(lanes(normalize(frames)))
             one.history = []
             overtaken_loads(frames, one.history)
+            one.reload_showed = reload_showed(frames)
             read.append(one)
         except Incomplete as reason:
             wrong.append("%s: %s" % (directory, reason))
@@ -1040,6 +1091,9 @@ def main(arguments):
     print("%d lanes are listed as varying, %d of them in no pass; the others hold %s" % (
         len(varying), len(varying - set(every_lane(before + after))), share(before + after, varying)))
     differences = compare(before, after, varying)
+    note = reload_note(before, after, varying)
+    if note:
+        print("NOTE %s" % note)
     say("FAIL", differences)
     if differences:
         return 1

@@ -126,7 +126,10 @@ def do_compare(name, before, after, listing):
     differences = trace_compare.compare(old, new, varying)
     for line in differences[:SHOWN]:
         say("stage1 %s traces: %s" % (name, line))
-    part("compare", set=name, status="ok", differences=len(differences))
+    note = trace_compare.reload_note(old, new, varying)
+    if note:
+        say("stage1 %s traces: NOTE %s" % (name, note))
+    part("compare", set=name, status="ok", differences=len(differences), **({"note": note} if note else {}))
     return 0
 
 

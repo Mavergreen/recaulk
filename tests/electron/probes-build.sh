@@ -32,7 +32,7 @@ for f in wkprobe probes/suites probes/selection.py probes/judge.py probes/guest-
          probes/baseline/check/suite-inventory.sh probes/baseline/check/expected/checks.tsv \
          probes/baseline/electron-runtime-host probes/baseline/libelectron-trace.dylib \
          probes/baseline/trace-hooks probes/baseline/trace-hooks-bare probes/baseline/trace_hooks.py \
-         probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine \
+         probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine probes/unit/host \
          probes/unit/run-unit.sh probes/unit/slow_server.py probes/baseline/guest-stage1.sh \
          probes/baseline/stage1.py probes/baseline/bound.py probes/baseline/trace_compare.py \
          probes/baseline/check/expected/varying-lanes.txt probes/baseline/refactored/runtime/js/codec.js \
@@ -68,7 +68,7 @@ for f in electron-webkit-host electron-runtime-host libelectron-trace.dylib; do
 done
 for_mavericks "$OUT/probes/baseline/trace-hooks"
 for_mavericks "$OUT/probes/baseline/trace-hooks-bare"
-for f in download_race window_race main_process engine; do
+for f in download_race window_race main_process engine host; do
   for_mavericks "$OUT/probes/unit/$f"
 done
 for_mavericks "$OUT/probes/panes/panes.app/Contents/MacOS/panes.dylib"
@@ -131,8 +131,8 @@ release="$(uname -r)"
 if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then
   # spec: electron/tests/trace/trace_hooks.py -- under the guest's Python
   /usr/bin/python -B "$OUT/probes/baseline/trace_hooks.py" "$OUT/probes/baseline" || bad "trace_hooks.py exited $?"
-  # spec: electron/tests/unit/run-unit.sh -- the two that need no server and show no window; the races run in the guest
-  sh "$OUT/probes/unit/run-unit.sh" "$OUT/probes/unit" main_process engine || bad "run-unit.sh exited $?"
+  # spec: electron/tests/unit/run-unit.sh -- those that show no window; the races run in the guest
+  sh "$OUT/probes/unit/run-unit.sh" "$OUT/probes/unit" main_process engine host || bad "run-unit.sh exited $?"
   sh "$OUT/probes/run-probes.sh" $(cat "$D/modes") > "$D/log" || bad "run-probes.sh exited $?"
   cat "$D/log"
   # spec: electron/tests/probes/verify.py -- session passes only with the pinned WebKit and a run only with the

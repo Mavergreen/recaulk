@@ -585,7 +585,7 @@ def judge_baseline(found):
 KNOWN_FAILING = frozenset(["11-web-contents\ta failed load reports the failure"])
 # spec: electron/tests/baseline/guest-stage1.sh -- the sets of passes each lane runs, and the unit programs
 STAGE1_SETS = {"stage1-before": ("before",), "stage1-final": ("before", "after", "deferred")}
-STAGE1_UNITS = ("download_race", "window_race", "main_process", "engine")
+STAGE1_UNITS = ("download_race", "window_race", "main_process", "engine", "host")
 STAGE1_PARTS = ("lane", "pass", "varying", "compare", "details", "unit", "downloads", "raw", "end")
 
 
@@ -649,6 +649,9 @@ def judge_stage1(found):
         if compared and compared["differences"]:
             # spec: guest-stage1.sh -- a deferred event is another order, so only the checks are held to the before passes
             (wrong if name == "after" else notes).append("%s traces: %d difference(s)" % (name, compared["differences"]))
+            # spec: electron/tests/trace/trace_compare.py reload_note -- for whoever reads the verdict, which it leaves as it is
+            if compared.get("note"):
+                notes.insert(0, "%s traces: %s" % (name, compared["note"]))
         if details and details["differences"]:
             wrong.append("%s checks: %d difference(s)" % (name, details["differences"]))
     for name in STAGE1_UNITS:

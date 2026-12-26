@@ -21,7 +21,7 @@ import test_guest_baseline as fake  # noqa: E402
 
 TRACE = os.path.join(fake.ROOT, "electron", "tests", "trace")
 STREAMS = ("fd3.in", "fd3.out", "bridge.jsonl")
-UNITS = ("download_race", "window_race", "main_process", "engine")
+UNITS = ("download_race", "window_race", "main_process", "engine", "host")
 KNOWN = "a failed load reports the failure"
 FIRST = "getName and getVersion come from the bundle"
 # a run of 14-downloads alone
@@ -233,7 +233,7 @@ class GuestStage1Test(fake.Fixture):
         self.assertIn("before: 4 of 5 complete passes", self.verdict(out))
         self.assertIn("the system wrote no crash report", out)
         # and the parts after it ran
-        self.assertEqual((len(parts["unit"]), len(parts["downloads"]), len(hosts)), (4, 2, 10))
+        self.assertEqual((len(parts["unit"]), len(parts["downloads"]), len(hosts)), (5, 2, 10))
 
     def test_crashed_after_pass_fails(self):
         self.plan(7, status="139")
@@ -255,6 +255,24 @@ class GuestStage1Test(fake.Fixture):
         self.assertEqual(code, 1, out)
         self.assertTrue(self.verdict(out).startswith("FAIL after traces: 1 difference(s)"), self.verdict(out))
         self.assertIn("app.ready", [l for l in out.splitlines() if l.startswith("stage1 after traces: lane ")][0])
+
+    def test_a_reload_that_showed_still_fails_and_the_verdict_says_what_it_may_be(self):
+        load = [{"t": "evt", "n": "window.%s" % name, "p": dict({"windowId": 1, "url": "a"}, **more)} for name, more in (
+            ("willNavigate", {}), ("didNavigate", {}), ("didFailLoad", {"errorCode": -999}), ("willNavigate", {}), ("didNavigate", {}))]
+
+        def reloads(*events):
+            usual = trace(extra=({"t": "cmd", "m": "window.reload", "p": {"windowId": 1}},))
+            return dict(usual, **{"fd3.out": usual["fd3.out"] + lines(*events)})
+        for host in ("electron-webkit-host", "electron-runtime-host"):
+            self.plan(host, **reloads(load[0], *load[2:]))
+        self.plan(8, **reloads(*load))
+        code, out, parts, _ = self.stage1("stage1-final")
+        self.assertEqual(code, 1, out)
+        said = self.verdict(out)
+        self.assertTrue(said.startswith("FAIL after traces: 2 difference(s) ("), said)
+        self.assertIn("after traces: only lanes that suite 11's \"reload fires a fresh load\" can change by chance; the reload's "
+                      "page showed in 0 of 5 passes before and 1 of 5 after", said)
+        self.assertNotIn("note", parts["compare"][1])
 
     def test_a_changed_trace_is_only_told_of_deferred(self):
         self.plan(12, **trace("goodbye"))
@@ -314,7 +332,7 @@ class GuestStage1Test(fake.Fixture):
         code, out, parts, hosts = self.stage1("stage1-before", HOOKS_STATUS="7")
         self.assertEqual([one["reason"] for one in parts["pass"]], ["the trace hooks failed their test"])
         self.assertEqual(len(parts["trace-hooks"]), 1)
-        self.assertEqual([one["status"] for one in parts["unit"]], ["PASS"] * 4)
+        self.assertEqual([one["status"] for one in parts["unit"]], ["PASS"] * 5)
         self.assertEqual(len(parts["downloads"]), 2)
         self.assertTrue(all("suites=14-downloads" in h and "insert=unset trace=unset" in h for h in hosts), hosts)
         self.assertEqual(code, 1)
@@ -325,7 +343,7 @@ class GuestStage1Test(fake.Fixture):
         self.unit_says("main_process", "no verdict\n")
         code, out, parts, _ = self.stage1("stage1-before")
         self.assertEqual([one["status"] for one in parts["unit"]],
-                         ["FAIL exit 1", "PASS", "NOTRUN run-unit.sh gave no verdict and exited 1", "PASS"])
+                         ["FAIL exit 1", "PASS", "NOTRUN run-unit.sh gave no verdict and exited 1", "PASS", "PASS"])
         self.assertIn("  late: signal 11", out.splitlines())
         self.assertEqual((code, len(parts["downloads"])), (1, 2))
         self.assertTrue(self.verdict(out).startswith("FAIL unit download_race: FAIL exit 1; unit main_process: NOTRUN"),
@@ -353,7 +371,7 @@ class GuestStage1Test(fake.Fixture):
         self.assertEqual(hosts, [])
         self.assertIn("no room for another run", parts["pass"][0]["reason"])
         self.assertIn("no room for another run", parts["downloads"][0]["reason"])
-        self.assertEqual(len(parts["unit"]), 4)
+        self.assertEqual(len(parts["unit"]), 5)
         self.assertEqual((code, len(parts["end"])), (1, 1))
 
     def test_raw_traces_round_trip(self):

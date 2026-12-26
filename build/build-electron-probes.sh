@@ -92,7 +92,7 @@ U="$ROOT/electron/tests/unit"
 configure "$U" "$B/unit"
 "$SC" --build "$B/unit" >&2
 mkdir -p "$OUT/probes/unit"
-for f in download_race window_race main_process engine; do
+for f in download_race window_race main_process engine host; do
   cp "$B/unit/$f" "$OUT/probes/unit/"
 done
 cp "$U/run-unit.sh" "$U/slow_server.py" "$OUT/probes/unit/"

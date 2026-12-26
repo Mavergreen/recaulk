@@ -1002,6 +1002,46 @@ class TraceCompare(unittest.TestCase):
             run.fd3_in.append(run.fd3_in.pop(at))
         self.expect("FAIL", usual, self.history(True, answered_late), why="window.didNavigate w1")
 
+    def reloaded(self, showed, spoil=lambda run: None):
+        """A page is reloaded, and loaded again at once. SHOWED: the reload's page showed before it was replaced."""
+        run = self.loads(Run(), "a")
+        starts = [evt("window.willNavigate", windowId=1, url="a"), evt("window.didStartLoading", windowId=1)]
+        run.fd3_in.append(cmd("window.reload", windowId=1))
+        run.fd3_out += starts
+        if showed:
+            self.loads(run, "a")
+        run.fd3_out.append(evt("window.didFailLoad", windowId=1, url="a", errorCode=-999))
+        run.fd3_in.append(cmd("window.loadURL", windowId=1, url="a", loadId=2))
+        run.fd3_out += starts
+        self.loads(run, "a")
+        spoil(run)
+        return run
+
+    def test_a_reload_that_showed_is_said_to_be_perhaps_no_fault(self):
+        note = "NOTE only lanes that suite 11's \"reload fires a fresh load\" can change by chance; the reload's page showed in "
+        no, yes = self.reloaded(False), self.reloaded(True)
+        first = evt("window.didNavigate", windowId=1, url="a")
+
+        def shows_only(run):
+            """The page showed, and was replaced before its preload ran."""
+            run.fd3_out.insert([n for n, frame in enumerate(run.fd3_out) if frame.get("n") == "window.didFailLoad"][0], first)
+        for before, after, counts in (([no, no], [no, yes], "0 of 2 passes before and 1 of 2 after"),
+                                      ([no, yes], [no, no], "1 of 2 passes before and 0 of 2 after"),
+                                      ([no], [self.reloaded(False, shows_only)], "0 of 1 passes before and 1 of 1 after")):
+            lines = self.expect("FAIL", before, after)
+            self.assertEqual([line for line in lines if line.startswith("NOTE")], [note + counts])
+            self.assertTrue(lines[lines.index(note + counts) + 1].startswith("FAIL "), lines)
+        # the same lanes, and no reload to put it down to
+        lost = self.reloaded(False, lambda run: run.fd3_out.remove(first))
+        lines = self.expect("FAIL", [no], [lost])
+        self.assertIn(note + "0 of 1 passes before and 0 of 1 after, so it does not explain them", lines)
+        # nothing differs, or something else does too
+        self.assertFalse([line for line in self.expect("PASS", [yes], [yes]) if "NOTE" in line])
+
+        def also(run):
+            run.fd3_out.append(evt("window.closed", windowId=1))
+        self.assertFalse([line for line in self.expect("FAIL", [no], [self.reloaded(True, also)]) if "NOTE" in line])
+
     def test_lanes_prints_the_varying_ones(self):
         a, b = self.put(self.resized(1, 2)), self.put(self.resized(2, 1))
         # Run holds 9 lanes of one frame each, and LANE two frames
