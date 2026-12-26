@@ -278,3 +278,21 @@ EHReceipt *EHReceiptOpen(const char *resources, const EHContent *content, char *
     free(bytes);
     return receipt;
 }
+
+EHReceipt *EHReceiptOpenFor(const char *executable, const EHContent *content, char *why, size_t size) {
+    static const char macos[] = "/MacOS", beside[] = "/Resources";
+    char path[PATH_MAX + sizeof beside];
+    if (why && size) why[0] = 0;
+    if (!realpath(executable, path)) {
+        EHRefused(why, size, "the executable: %s", strerror(errno));
+        return NULL;
+    }
+    *strrchr(path, '/') = 0;        // a resolved path has one
+    char *last = strrchr(path, '/');
+    if (!last || strcasecmp(last, macos)) {
+        EHRefused(why, size, "the executable is not in a bundle's Contents/MacOS");
+        return NULL;
+    }
+    memcpy(last, beside, sizeof beside);
+    return EHReceiptOpen(path, content, why, size);
+}

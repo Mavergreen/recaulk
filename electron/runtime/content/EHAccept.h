@@ -29,6 +29,8 @@ void EHAppStateFree(EHAppState *app);
 int EHAcceptCreation(EHAppState *app, const EHJSON *creation, char classId[64], EHJSON **effective, char *why, size_t size);
 // The preferences and records that the last EHAcceptCreation refused for or, after one that it accepted, that the matching
 // records lack: a list of names, for an observation. It is empty where the reason is another. Until the next one; not to free.
+// It has at most 320 names, and does not say that it left some out. It is NULL before the first creation, and where there
+// was no memory for it. That creation was refused, whatever the reason.
 const EHJSON *EHAcceptNames(const EHAppState *app);
 // Before the call takes effect. NAME is remote_package; scheme_privileges, with ITEM the scheme's whole list as the
 // receipt writes it; session_preloads, with ITEM its type or null; or enable_sandbox, which is always allowed.

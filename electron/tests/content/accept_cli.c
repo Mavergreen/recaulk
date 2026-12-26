@@ -204,6 +204,9 @@ static void one(const char *op, const EHJSON *request) {
     } else if (!strcmp(op, "open")) {
         EHReceipt *r = EHReceiptOpen(text(request, "resources"), content, why, sizeof why);
         take(r, why);
+    } else if (!strcmp(op, "start")) {
+        EHReceipt *r = EHReceiptOpenFor(text(request, "executable"), content, why, sizeof why);
+        take(r, why);
     } else if (!strcmp(op, "truncations")) truncations(request);
     else if (!strcmp(op, "create")) creation(request);
     else if (!strcmp(op, "explain")) explain(request);
