@@ -197,7 +197,18 @@ function test_differences_from_structured_clone() {
       refused(page.clone, [{ a: proxy }], `a proxy of ${name}, deeper`);
     }
   }
-  refused(HERE.clone, Object.create(Date.prototype), 'what only inherits from Date');
+  // An error rebuilt from its prototype looks like a proxy too. structuredClone copies its properties. Here the message
+  // says what to send instead, and both of those do cross.
+  const advice = 'An object could not be cloned. It inherits from a built-in such as Error or Date but is not one, or is a proxy of one.'
+    + ' Send a plain object, or make it with the constructor.';
+  class MyError extends Error {}
+  const fields = { message: 'm', code: 7 };
+  for (const value of [Object.create(Date.prototype), Object.assign(Object.create(MyError.prototype), fields),
+    Object.assign(Object.create(Error.prototype), fields), new Proxy(new Error('m'), {})]) {
+    assert.throws(() => HERE.clone.encode([value]), (err) => err.name === 'DataCloneError' && err.message === advice);
+  }
+  assert.strictEqual(see(cross({ ...Object.assign(Object.create(MyError.prototype), fields) })), '{message="m",code=7}');
+  assert.strictEqual(cross(new MyError('m')).message, 'm');
   // What has no prototype but has properties is taken for the plain object it nearly always is, as a database's rows are:
   // to try what else it may be is slow. So a Map like that crosses as its properties. Without any, it is a Map (VALUES).
   assert.strictEqual(see(cross(Object.assign(Object.setPrototypeOf(new Map([[1, 2]]), null), { a: 1 }))), '{a=1}');
@@ -214,7 +225,7 @@ function test_differences_from_structured_clone() {
 }
 
 function isCloneError(err, clone) {
-  return err.name === 'DataCloneError' && err.message === 'An object could not be cloned.'
+  return err.name === 'DataCloneError' && err.message.startsWith('An object could not be cloned.')
     && Object.keys(err).length === 0 && (clone !== HERE.clone || err instanceof Error);
 }
 function refused(clone, value, name) {
