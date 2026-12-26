@@ -24,17 +24,24 @@ THE LOG FORMAT. A report is one line of compact JSON, in whole milliseconds, any
 - "seq" counts the reports of the whole run, in the order they ran. "first" runs before every other probe, N1's planted
   cases before its real ones, and N5 last, since its crashes can be reported late.
 - "status" is "ok", "timeout" or "crashed", with a "reason" beside the last two. A probe that can't report is reported by
-  what started it. A crash is FAIL in any run with Node in it; N5's own, made on purpose, is not a "status".
-- Each case is reported once. A case of n1 (but idle), n1b (both halves) or n2 whose control was late may be tried again, at
-  most twice, and every try is reported with its "attempt": 1, 2 or 3. The first whose control was on time decides.
-  N1's silence is final: a case in which Node was silent is not tried again, whatever the control did elsewhere.
+  what started it. A crash is FAIL in any run with Node in it. N5's own, made on purpose, is a "signal" with status "ok";
+  there "crashed" says that the measurement was lost.
+- Each case is reported once. Only an INCONCLUSIVE case of n1 (but idle), n1b (both halves) or n2 may be tried again, at most
+  twice, and every try is reported with its "attempt": 1, 2 or 3. The first that is not INCONCLUSIVE decides, but a FAIL in any
+  try is FAIL. A case is INCONCLUSIVE when Node missed a limit and the control stood still for 80% as long at the same time:
+    n1   Node's timer had a gap over 250 ms or under 90% of its fires, or a read took over 250 ms
+    n1b  a wait over 100 ms, or over 50 ms at the 95th percentile, in the busy half
+    n2   Node's timer had a gap over 1500 ms
+  or when a control passed its own limit: in n1 those of Node's timer; in n1b the idle half, those of the busy one.
 - Numbers are finite; no key appears twice in an object. A value that could not be had is left out, never made up.
 - "MS" is a time in ms since the report's own "zero", which is a time on the clock that every process of the guest shares
-  (mach_absolute_time). Lists of times are in order, and go on for a second before "from" and after "to".
+  (mach_absolute_time). Every report with an MS in it has a "zero", from before all of them: no MS is negative. Lists of times
+  are in order, and go on for a second before "from" and after "to".
 - "from" and "to" are the MS between which a case was in the state it is about. A shorter case is no case, so hold N1's for
   11 s, idle for 31 s, N1b's halves for 31 s, N2's for 121 s and N4's for 10 minutes and 5 s.
 - CONTROL is what a 50 ms timer in a process of its own, with no window, reports: {"first": MS, "last": MS, "fires": N,
-  "gaps": [[MS, MS]...]}, the gaps being every stretch over 100 ms between two fires.
+  "gaps": [[MS, MS]...]}, the gaps being every stretch over 60 ms between two fires. It starts before "from" and ends after
+  "to".
 - CRASHES is [{"name": ..., "pid": N}...], the new crash reports, whoever's; "pids" lists the host and its WebKit children.
   Only a crash of one of those counts.
 
@@ -68,7 +75,8 @@ n1b     idle, busy         one process, idle first
   pid, from, to
   events         [[POSTED, HANDLED]...]: the same events in both, posted every 50 ms from another process or thread, of a kind
                  that AppKit doesn't merge (keys, not mouse moves). HANDLED is null for one that never was
-  immediates, reads    setImmediate callbacks run, and file reads completed, between from and to
+  immediates, reads    setImmediate callbacks run, and file reads completed, between from and to. None in the idle half, and in
+                 the busy one at least 30000 and 10000
   control        busy only: CONTROL
 n2      covered:held, hidden:held, covered:free, hidden:free    with the NSProcessInfo activity, and without it
   from, to; node: [MS...], the fires of Node's 1 s timer; control: CONTROL
@@ -85,15 +93,17 @@ n3      quit, logout, exit_menu, exit_modal, exit_will_quit, exit_webkit_delegat
   logout_answer  logout only: what applicationShouldTerminate: returned, "NSTerminateLater" for one
   held           term_twice only: a synchronous dialog still held the quit back at the second signal
   load           {"views": live WKWebViews, "prompt_waiting": bool, "worker_busy": bool, "file": N, "crypto": N, "gc": N}, the
-                 last three being operations finished in the 2 s before the request
+                 last three being operations finished in the 2 s before the request: at least 100, 20 and 2
 n4      with_node, without_node
   from, to
   rss            [[MS, KB]...], the host's resident memory, once a second
-  pages_opened, pages_closed; pages_per_minute: [N...], those closed in each minute from "from" on, the last one cut short
+  pages_opened, pages_closed; pages_per_minute: [N...], those really closed in each minute from "from" on, the last one
+                 cut short. At least 6 in each of the first ten
   pids; crash_reports: CRASHES
   work           with_node only: {"file", "socket", "worker", "kevent64"}, each {"begun": N, "done": N, "bad": N, "per_minute":
                  [N...]}. An operation is a file read or written, a message there and back through a socket or to a worker,
-                 or an event delivered; bad counts wrong checksums
+                 or an event delivered; bad counts wrong checksums. At
+                 least 600 of each kind in each of the first ten minutes
 n5      addon, addon_no_libnode, app
   signal         what ended the crashed process
   waited_ms      how long the probe waited for what follows; a null below means that it had not happened by then
@@ -138,10 +148,11 @@ _spec.loader.exec_module(probes)
 LATE_SHARE = 0.9              # N1: a timer is late under this share of the expected fires,
 LATE_GAP_MS = 250             # or with a gap over this
 N1_PERIOD_MS = CONTROL_PERIOD_MS = 50
-# What excuses a miss: the control stood still at the same time, for at least this share of how late Node was. After a stall
+# What excuses a miss: the control stood still during it, for at least this share of how late Node was. After a stall
 # timers fire within a few ms of each other, and a control that polls every 50 ms may notice it 50 ms late, a fifth of the
 # shortest miss. Half would excuse a Node that was twice as late as its guest.
 SIMILAR_SHARE = 0.8
+STILL_MS = 60                 # ours: a control fires every 50 ms; past this it stood still
 ATTEMPTS = 3                  # the first, and at most two repeats
 LINE_MOST = 16000
 N1_CASE_MS = 10000
@@ -196,7 +207,7 @@ N4_SAMPLES = 20               # ours: the fewest in those 30 s
 N4_GROWTH_KB = 50 * 1024
 N4_OVER_CONTROL_KB = 25 * 1024
 N4_WORK_A_MINUTE = 600        # ours: the fewest operations of each kind, 10 a second, in each of the ten minutes
-N4_PAGES_A_MINUTE = 20        # ours: the plan's 20 pages, in each of them
+N4_PAGES_A_MINUTE = 6         # ours, and unmeasured: nobody has timed a page cycle beside this load
 N4_PAGES_APART = 0.1          # ours: how far apart the two runs' page counts may be, as a share of Node's
 N4_WORK = ("file", "socket", "worker", "kevent64")
 
@@ -232,7 +243,7 @@ CASES = {
 # reports that stand beside the probes, or come from before the login: they have no place in the order
 UNORDERED = (("guest", "session"), ("guest", "nobody"), ("jitter", "session"), ("jitter", "nobody"), ("n7", "nobody"))
 # runs with no Node in them: a crash there is not Node's
-WITHOUT_NODE = UNORDERED[:4] + (("n4", "without_node"), ("n5", "addon_no_libnode"))
+WITHOUT_NODE = UNORDERED[:4] + (("n4", "without_node"),)
 
 KINDS = ("FAIL", "INCOMPLETE", "INCONCLUSIVE", "VIEW LEAK", "MAINTAINER", "PASS")
 
@@ -402,10 +413,8 @@ def stretches(control, start, end):
 
 
 def alike(stalls, start, end, lateness):
-    """Whether the control stood still somewhere between START and END, for about as long as LATENESS. A stretch of up to two
-    periods is a control that fires, not one that stands still."""
-    return any(b - a > 2 * CONTROL_PERIOD_MS and a < end and b > start and b - a >= SIMILAR_SHARE * lateness
-               for a, b in stalls)
+    """Whether one time that the control stood still covers, between START and END, about as much as LATENESS."""
+    return any(b - a > STILL_MS and min(b, end) - max(a, start) >= SIMILAR_SHARE * lateness for a, b in stalls)
 
 
 def control_of(report, start, end):
@@ -417,7 +426,7 @@ def control_of(report, start, end):
         raise Incomplete("gaps is not all closed")
     if first > start or last < end:
         raise Incomplete("the control did not run all through")
-    if fires < (last - first - sum(b - a for a, b in pauses)) / (2.0 * CONTROL_PERIOD_MS):
+    if fires < (last - first - sum(b - a for a, b in pauses)) / float(STILL_MS):
         raise Incomplete("the control's %d fires can't be all, or it left gaps out" % fires)
     return [(a, b) for a, b in pauses if a < end and b > start]
 
@@ -433,19 +442,20 @@ def finished(report):
     return report
 
 
-def settle(tries, judge_one):
-    """(kind, words, row) of the first of TRIES that is final, or the worst when none is. JUDGE_ONE gives (kind, words, row,
-    whether it may be tried again), which takes a late control. One that is INCOMPLETE ends it: that is no reason to try again."""
+def settle(tries, wrong, judge_one):
+    """(kind, words) for the TRIES at a case, all of them judged: JUDGE_ONE gives (kind, words) for each. A FAIL in any is
+    FAIL. Otherwise the first that is not INCONCLUSIVE decides. WRONG says what is wrong with the attempts themselves."""
     seen = []
     for one in tries:
-        kind, words, row, again = judge_one(one)
-        seen.append((kind, words, row))
-        if not again:
-            break
-    chosen = seen[-1] if not again else min(seen, key=lambda one: KINDS.index(one[0]))
-    if len(tries) == 1:
-        return chosen
-    return chosen[0], "; ".join("attempt %d: %s, %s" % (n, kind, words) for n, (kind, words, _) in enumerate(seen, 1)), chosen[2]
+        try:
+            seen.append(judge_one(one))
+        except Incomplete as why:
+            seen.append(("INCOMPLETE", str(why)))
+    kinds = [kind for kind, _ in seen]
+    kind = "FAIL" if "FAIL" in kinds else "INCOMPLETE" if wrong else ([one for one in kinds if one != "INCONCLUSIVE"] + kinds)[0]
+    if len(seen) == 1 and not wrong:
+        return seen[0]
+    return kind, "; ".join([wrong] * bool(wrong) + ["attempt %d: %s, %s" % ((n,) + one) for n, one in enumerate(seen, 1)])
 
 
 class Run(object):
@@ -462,15 +472,18 @@ class Run(object):
         return finished(found[0])
 
     def attempts(self, probe, case):
-        """The reports of a case that may be repeated, in turn."""
+        """The reports of a case that may be repeated, in turn, and what is wrong with their numbers, if anything."""
         found = self.reports.get((probe, case), [])
         if not found:
             raise Incomplete("no report")
-        found = sorted(found, key=lambda report: count_of(report, "attempt"))
+        try:
+            found = sorted(found, key=lambda report: count_of(report, "attempt"))
+        except Incomplete as why:
+            return found, str(why)
         numbers = [report["attempt"] for report in found]
         if numbers != list(range(1, len(found) + 1)) or len(found) > ATTEMPTS:
-            raise Incomplete("attempts %s, not 1 to %d at most" % (", ".join(map(str, numbers)), ATTEMPTS))
-        return found
+            return found, "attempts %s, not 1 to %d at most" % (", ".join(map(str, numbers)), ATTEMPTS)
+        return found, None
 
     def jitter(self, half):
         try:
@@ -561,6 +574,7 @@ def overlapping(reads, start, end):
 def n1_case(report, case, pump):
     """One attempt, for settle, by "N1's verdict", whose first row judge_n1 has already read."""
     finished(report)
+    text_of(report, "program")
     if text_of(report, "pump") != pump:
         raise Incomplete("Node's pump was in the %s modes, not the %s" % (report["pump"], pump))
     count_of(report, "uv_run_nested")
@@ -587,12 +601,11 @@ def n1_case(report, case, pump):
     if not control_reads:
         raise Incomplete("the control read nothing")
 
-    control_late = late(control, start, end, N1_PERIOD_MS) or any(b - a > N1_READ_MS for a, b in control_reads)
     signs = sorted(node + [ended for _, ended in reads if ended is not None])  # of life
     for a, b in [gap for gap in gaps(signs, start, end) if gap[1] - gap[0] > N1_SILENT_MS]:
         still = longest_gap(control, a, b)
         if b - a - still >= N1_SILENT_MS:
-            return "FAIL", "Node was silent for %d ms, %d of them the guest's" % (b - a, still), "silent", False      # final
+            return "FAIL", "Node was silent for %d ms, %d of them the guest's" % (b - a, still)
 
     stalls, misses = stretches(control, start, end), []     # misses: (words, whether the guest was as late)
     for a, b in gaps(node, start, end):
@@ -600,8 +613,10 @@ def n1_case(report, case, pump):
             misses.append(("Node was late", alike(stalls, a, b, b - a - N1_PERIOD_MS)))
     expected = (end - start) / float(N1_PERIOD_MS)
     fires, control_fires = len(inside(node, start, end)), len(marks)
-    if fires < LATE_SHARE * expected:
-        misses.append(("Node was late", expected - control_fires >= SIMILAR_SHARE * (expected - fires)))
+    if fires < LATE_SHARE * expected:       # of the fires it is short of, those that the control missed as well
+        missed = sum(int(round((b - a) / float(N1_PERIOD_MS))) - 1 for a, b in gaps(node, start, end)
+                     if b - a > STILL_MS and alike(stalls, a, b, b - a - N1_PERIOD_MS))
+        misses.append(("Node was late", missed >= SIMILAR_SHARE * (expected - fires)))
     lasted = overlapping(reads, start, end)
     for a, b in lasted:
         if b - a > N1_READ_MS:
@@ -611,15 +626,15 @@ def n1_case(report, case, pump):
         max([b - a for a, b in lasted] or [0]), max(b - a for a, b in control_reads))
     for words, excused in misses:
         if not excused:
-            return "FAIL", "%s: %s" % (words, numbers), "late", control_late
+            return "FAIL", "%s: %s" % (words, numbers)
     if misses:
-        return "INCONCLUSIVE", "%s as the guest was: %s" % (misses[0][0], numbers), "stalled", True
+        return "INCONCLUSIVE", "%s as the guest was: %s" % (misses[0][0], numbers)
     if late(control, start, end, N1_PERIOD_MS):
-        return "INCONCLUSIVE", "the control was late: " + numbers, "control", control_late
+        return "INCONCLUSIVE", "the control was late: " + numbers
     begun = len(inside([began for began, _ in reads], start, end))
     if begun < LATE_SHARE * expected:
         raise Incomplete("only %d reads were begun" % begun)
-    return "PASS", numbers, "pass", control_late
+    return "PASS", numbers
 
 
 def n1_idle(run, found):
@@ -647,26 +662,34 @@ def judge_n1(run, found):
     programs, verdicts, wrong = set(), {}, []
     for case in CASES["n1"][:-1]:
         kind, _, name = case.partition(":")
+        odd = []        # a planted FAIL has to be the one it was planted for, in every try
+
+        def judge(report):
+            got, words = n1_case(report, name, "default" if kind == "planted" else "common")
+            programs.add(report["program"])
+            fired = len([ms for ms in report["node"] if report["from"] < ms < report["to"]])
+            if got == "FAIL" == N1_PLANTED[name]:
+                if not words.startswith("Node was silent"):
+                    odd.append("%s did not fail by Node's silence (%s)" % (case, words))
+                elif fired:
+                    odd.append("%s: Node fired %d times, with a pump that can't have run" % (case, fired))
+            return got, words
         try:
-            tries = run.attempts("n1", case)
-            programs.update(text_of(report, "program") for report in tries)
-            verdicts[case] = settle(tries, lambda report: n1_case(report, name, "default" if kind == "planted" else "common"))
-            fired = sum(len([ms for ms in report["node"] if report["from"] < ms < report["to"]]) for report in tries)
+            tries, amiss = run.attempts("n1", case)
+            verdicts[case] = settle(tries, amiss, judge)
+            odd += ["%s: %s" % (case, amiss)] * (amiss is not None)
         except Incomplete as why:
-            verdicts[case] = ("INCOMPLETE", str(why), None)
+            verdicts[case] = ("INCOMPLETE", str(why))
+        got, words = verdicts[case]
+        if kind == "planted" and got != N1_PLANTED[name]:
+            wrong.append("%s came out %s, not %s (%s)" % (case, got, N1_PLANTED[name], words))
         if kind == "planted":
-            got, words, row = verdicts[case]
-            if got != N1_PLANTED[name]:
-                wrong.append("%s came out %s, not %s (%s)" % (case, got, N1_PLANTED[name], words))
-            elif got == "FAIL" and row != "silent":
-                wrong.append("%s did not fail by Node's silence (%s)" % (case, words))
-            elif got == "FAIL" and fired:
-                wrong.append("%s: Node fired %d times, with a pump that can't have run" % (case, fired))
+            wrong += odd
     if len(programs) > 1:
         wrong.append("the planted and the real cases ran different programs")
     if wrong:
         found.add("INCOMPLETE", "the probe was not seen to fail as it must: " + "; ".join(wrong))
-    for case, (kind, words, _) in verdicts.items():
+    for case, (kind, words) in verdicts.items():
         if case.startswith("real:"):
             # a probe that is not seen to fail says nothing, for or against
             if wrong:
@@ -711,28 +734,25 @@ def n1b_pair(pair):
             for posted, handled in probe]       # as if what the guest held up had not waited
     limits, before, seen, own = (N1B_95TH_MS, N1B_MOST_MS), waited(control), waited(probe), waited(calm)
     words = "95th percentile and longest wait: idle %.0f and %.0f ms, busy %.0f and %.0f ms" % (before + seen)
-    control_late = any(a > limit for a, limit in zip(before, limits)) or any(b - a > N1B_MOST_MS for a, b in stalls)
     # a control that was late excuses a probe that was about as late, and no more
     over = [limit < a and a >= SIMILAR_SHARE * b for a, b, limit in zip(before, own, limits) if b > limit]
     if False in over:
-        return "FAIL", words, "late", control_late
+        return "FAIL", words
     if any(a > limit for a, limit in zip(before, limits)):
-        return "INCONCLUSIVE", "the control was late: " + words, "control", True
+        return "INCONCLUSIVE", "the control was late: " + words
     if any(b > limit for b, limit in zip(seen, limits)):
-        return "INCONCLUSIVE", "Node busy was late as the guest was: " + words, "stalled", True
+        return "INCONCLUSIVE", "Node busy was late as the guest was: " + words
     # a light load can only have helped, so it undoes a pass and not a failure
     if count_of(busy, "reads") < N1B_READS or count_of(busy, "immediates") < N1B_IMMEDIATES:
         raise Incomplete("Node was not busy: %d reads, %d immediates" % (busy["reads"], busy["immediates"]))
-    return "PASS", words, "pass", control_late
+    return "PASS", words
 
 
 def judge_n1b(run, found):
     def judge(_):
-        idle, busy = (run.attempts("n1b", part) for part in ("idle", "busy"))
-        if len(idle) != len(busy):
-            raise Incomplete("idle ran %d times and busy %d" % (len(idle), len(busy)))
-        kind, words, _ = settle(list(zip(idle, busy)), n1b_pair)
-        found.add(kind, words)
+        (idle, wrong), (busy, also) = (run.attempts("n1b", part) for part in ("idle", "busy"))
+        apart = "idle ran %d times and busy %d" % (len(idle), len(busy)) if len(idle) != len(busy) else None
+        found.add(*settle(list(zip(idle, busy)), "; ".join(filter(None, (wrong, also, apart))), n1b_pair))
     each(found, ("both halves",), judge)
 
 
@@ -754,26 +774,24 @@ def judge_n2(run, found):
         """One attempt, for settle, by "N1b's and N2's verdicts"."""
         start, end = window_of(finished(report), N2_MS)
         node, stalls, case = times_of(report, "node"), control_of(report, start, end), report["case"]
-        still = max([b - a for a, b in stalls] or [2 * CONTROL_PERIOD_MS])
+        still = max([b - a for a, b in stalls] or [STILL_MS])
         words = "longest gap %d ms, the control's %d at most" % (longest_gap(node, start, end), still)
         excused = [alike(stalls, a, b, b - a - N2_PERIOD_MS) for a, b in gaps(node, start, end) if b - a > N2_GAP_MS]
-        # a stall this long could have made Node's timer late
-        control_late = still > N2_GAP_MS - N2_PERIOD_MS
         if not held(report, start, end):
             state = "the window was not %s all through" % case.partition(":")[0]
             if case.endswith(":held"):
                 raise Incomplete(state)
-            return "PASS", state, "recorded", False
+            return "PASS", state
         if False in excused:
             if case.endswith(":held"):
-                return "FAIL", words, "late", control_late
+                return "FAIL", words
             napped.append(case)
         elif excused and case.endswith(":held"):
-            return "INCONCLUSIVE", "Node was late as the guest was: " + words, "stalled", control_late
-        return "PASS", words, "pass", control_late
+            return "INCONCLUSIVE", "Node was late as the guest was: " + words
+        return "PASS", words
 
     def judge(case):
-        kind, words, _ = settle(run.attempts("n2", case), attempt)
+        kind, words = settle(*run.attempts("n2", case) + (attempt,))
         if kind == "PASS":
             found.note("%s: %s" % (case, words))
         else:
@@ -897,6 +915,8 @@ def judge_n4(run, found):
     def memory(case):
         report = run.one("n4", case)
         opened, (grew, peak) = pages(report), growth(report)
+        found.note("closed %d to %d pages a minute" % (min(report["pages_per_minute"][:N4_TO_MINUTE]),
+                                                        max(report["pages_per_minute"][:N4_TO_MINUTE])))
         words = "grew %.1f MB with Node, peak %.0f" % (grew / 1024.0, peak / 1024.0)
         try:
             control_grew, control_peak = without_node(opened)
@@ -1075,7 +1095,9 @@ def judge_crashes(run, probe, found):
     for (name, case), reports in run.reports.items():
         for report in reports if name == probe else []:
             for words in crashes_of(report):
-                if (name, case) in WITHOUT_NODE:
+                if name == "n5":    # which is only recorded; judge_n5 finds the measurement missing
+                    found.head("%s: it crashed, and not as it was meant to%s" % (case, words))
+                elif (name, case) in WITHOUT_NODE:
                     found.head("%s: it crashed without Node%s" % (case, words))
                 else:
                     found.add("FAIL", "%s: it crashed%s" % (case, words))

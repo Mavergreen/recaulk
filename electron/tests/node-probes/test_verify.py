@@ -54,7 +54,7 @@ def planted(case):
 def ticks(times):
     """What a control in a process of its own reports: a 50 ms timer that fired at TIMES."""
     return {"first": times[0], "last": times[-1], "fires": len(times),
-            "gaps": [[a, b] for a, b in zip(times, times[1:]) if b - a > 100]}
+            "gaps": [[a, b] for a, b in zip(times, times[1:]) if b - a > 60]}
 
 
 def stalled(start, end, until=122000):
@@ -373,7 +373,7 @@ class TheLog(Case):
 
     def test_a_crash_in_any_probe_fails(self):
         for report in GOOD:
-            if (report["probe"], report["case"]) in v.WITHOUT_NODE:
+            if (report["probe"], report["case"]) in v.WITHOUT_NODE or report["probe"] == "n5":
                 continue
             found = judged(dict(report, status="crashed", reason="signal 11"))
             self.assertEqual("FAIL", found[report["probe"]][0], (report["probe"], report["case"]))
@@ -383,9 +383,11 @@ class TheLog(Case):
 
     def test_a_crash_without_node_is_not_nodes(self):
         self.assertEqual({("guest", "session"), ("guest", "nobody"), ("jitter", "session"), ("jitter", "nobody"),
-                          ("n4", "without_node"), ("n5", "addon_no_libnode")}, set(v.WITHOUT_NODE))
-        for report in (guest("session"), n5("addon_no_libnode")):
-            self.verdict("INCOMPLETE", "%s: it crashed without Node: signal 11" % report["case"], dict(report, status="crashed", reason="signal 11"))
+                          ("n4", "without_node")}, set(v.WITHOUT_NODE))
+        self.verdict("INCOMPLETE", "session: it crashed without Node: signal 11", dict(guest("session"), status="crashed", reason="signal 11"))
+        # N5 crashes on purpose, and says so in "signal"; this one lost the measurement
+        for case in v.CASES["n5"]:
+            self.verdict("INCOMPLETE", "%s: it crashed, and not as it was meant to: signal 11" % case, dict(n5(case), status="crashed", reason="signal 11"))
         for crashed in (dict(n4("without_node"), status="crashed", reason="signal 11"), n4("without_node", crash_reports=[CRASH])):
             # named first; it matters where the control does
             self.assertTrue(self.passes(crashed).startswith("without_node: it crashed without Node"))
@@ -431,12 +433,12 @@ class Limits(unittest.TestCase):
         """A limit changes in two places or not at all."""
         self.assertEqual((0.9, 250, 50, 10000, 2000, 250, 30000, 1.0), (
             v.LATE_SHARE, v.LATE_GAP_MS, v.N1_PERIOD_MS, v.N1_CASE_MS, v.N1_SILENT_MS, v.N1_READ_MS, v.N1_IDLE_MS, v.N1_IDLE_PERCENT))
-        self.assertEqual((0.8, 50, 3, 16000), (v.SIMILAR_SHARE, v.CONTROL_PERIOD_MS, v.ATTEMPTS, v.LINE_MOST))
+        self.assertEqual((0.8, 50, 60, 3, 16000), (v.SIMILAR_SHARE, v.CONTROL_PERIOD_MS, v.STILL_MS, v.ATTEMPTS, v.LINE_MOST))
         self.assertEqual((30000, 50, 100, 10000, 250, 0.1, 30000, 10000), (
             v.N1B_MS, v.N1B_95TH_MS, v.N1B_MOST_MS, v.N1B_READS, v.N1B_EVENTS, v.N1B_EVENTS_APART, v.N1B_IMMEDIATES, v.N1B_BETWEEN_MS))
         self.assertEqual((120000, 1500, 1000, 5000, 30000, 2, {"file": 100, "crypto": 20, "gc": 2}), (
             v.N2_MS, v.N2_GAP_MS, v.N2_PERIOD_MS, v.N3_HANG_MS, v.N3_WAIT_MS, v.N3_VIEWS, v.N3_LOAD))
-        self.assertEqual((600, 20), (v.N4_WORK_A_MINUTE, v.N4_PAGES_A_MINUTE))
+        self.assertEqual((600, 6), (v.N4_WORK_A_MINUTE, v.N4_PAGES_A_MINUTE))
         self.assertEqual((23, 24, 1), (v.EXIT_CODE, v.EXIT_CALL, v.FATAL_STATUS))
         # SecBase.h: errSecAuthFailed, errSecInteractionNotAllowed; errSecItemNotFound
         self.assertEqual((("-25293", "-25308"), "-25300"), (v.N8_DENIED, v.N8_ABSENT))
@@ -570,20 +572,28 @@ class N1(Case):
         late = without(AROUND, 5001, 5999)          # 1000 ms, of which 950 are lateness
         def control(start, end):
             return sorted(set(without(AROUND, start, end)) | {start, end})
-        for start, end in ((5000, 5760), (4300, 5060), (5940, 6700)):       # 760 ms, anywhere that touches it
+        for start, end in ((5000, 5760), (4300, 5760), (5240, 6700)):       # which share 760 ms with it
             self.verdict("INCONCLUSIVE", "Node was late as the guest was", n1("real", "menu", node=late, control=control(start, end)))
         self.verdict("FAIL", "Node was late", n1("real", "menu", node=late, control=control(5000, 5759)))
+        for start, end in ((4300, 5759), (5241, 6700), (4000, 5001), (5999, 7000)):
+            self.verdict("FAIL", "Node was late", n1("real", "menu", node=late, control=control(start, end)))
         # a stall somewhere else explains nothing, nor one of two gaps the other
         for start, end in ((2000, 3000), (4000, 5000), (6000, 7000)):
             self.verdict("FAIL", "Node was late", n1("real", "menu", node=late, control=control(start, end)))
         self.verdict("FAIL", "Node was late", n1("real", "menu", node=without(late, 8001, 8999), control=control(5000, 6000)))
-        # too few fires: the control has to have missed four fifths as many
-        few = [ms for ms in AROUND if ms % 400]                             # 25 of 200 missing
-        def missing(count):
-            return [ms for ms in AROUND if not (ms % 400 == 200 and ms > FROM) or ms > FROM + 400 * count]
-        self.verdict("INCONCLUSIVE", "as the guest was", n1("real", "menu", node=few, control=missing(21)))
-        self.verdict("INCONCLUSIVE", "as the guest was", n1("real", "menu", node=[ms for ms in few if ms != FROM], control=missing(21)))
-        self.verdict("FAIL", "Node was late", n1("real", "menu", node=few, control=missing(17)))
+        # too few fires: the control has to have missed four fifths of the same ones
+        few = [ms for ms in AROUND if ms % 400]                             # 25 missing: 176 fires, 24 short of 200
+        def missing(count, at=0):
+            return [ms for ms in AROUND if ms % 400 != at or not FROM < ms <= FROM + 400 * count]
+        self.verdict("INCONCLUSIVE", "as the guest was", n1("real", "menu", node=few, control=missing(20)))
+        self.verdict("FAIL", "Node was late", n1("real", "menu", node=few, control=missing(19)))
+        self.verdict("INCONCLUSIVE", "as the guest was", n1("real", "menu", node=[ms for ms in few if ms != FROM], control=missing(20)))
+        # as many at other times, one by one or all at once
+        self.verdict("FAIL", "Node was late", n1("real", "menu", node=few, control=missing(25, 200)))
+        self.verdict("FAIL", "Node was late", n1("real", "menu", node=few, control=control(5000, 6500)))
+        # nor is a timer that runs slow a stalled one
+        slow = [FROM + 10000 * n // 170 for n in range(1, 170)]
+        self.verdict("FAIL", "Node was late", n1("real", "menu", node=slow, reads=reading(AROUND), control=control(5000, 7000)))
         # a stall as the case begins or ends, where the control has nothing outside it
         self.verdict("INCONCLUSIVE", "as the guest was", n1("real", "menu", node=[ms for ms in AROUND if ms <= 10000],
                                                            reads=reading(AROUND), control=[ms for ms in AROUND if ms <= 10000]))
@@ -605,9 +615,9 @@ class N1(Case):
         self.assertIn("slowest read 250 ms", self.passes(n1("real", "panel", reads=reads((5000, 5250)))))
         # the disk, or the guest, was as slow for a thread that has nothing to do with Node
         slow = reads((5000, 5400))
-        for same in ((5000, 5400), (5050, 5370), (4700, 5020), (5350, 5670), (5000, None)):
+        for same in ((5000, 5400), (5050, 5370), (4700, 5320), (5080, 5670), (5000, None)):
             self.verdict("INCONCLUSIVE", "a read was slow as the guest was", n1("real", "menu", reads=slow, control_reads=reads(same)))
-        for other in ((5050, 5369), (4600, 5000), (5400, 5800)):
+        for other in ((5050, 5369), (4600, 5319), (5081, 5700), (4600, 5000), (5400, 5800)):
             self.verdict("FAIL", "a read was slow", n1("real", "menu", reads=slow, control_reads=reads(other)))
         self.verdict("INCONCLUSIVE", "a read was slow as the guest was",
                      n1("real", "menu", reads=slow, control=without(AROUND, 5051, 5399)))
@@ -625,32 +635,40 @@ class N1(Case):
             self.verdict("INCONCLUSIVE", "the control was late", n1("real", case, control=few))
 
     def test_repeats(self):
-        """A case may be tried again when its control was late. The first try whose control was on time decides."""
+        """Only an INCONCLUSIVE case may be tried again. The first try that is not decides, and a FAIL in any."""
         gap = without(AROUND, 5001, 5299)
         late = lambda attempt, case="menu", **changes: n1("real", case, control=gap, attempt=attempt, **changes)
         good = lambda attempt: n1("real", "menu", attempt=attempt)
         bad = lambda attempt: n1("real", "menu", node=[], attempt=attempt)
         missed = lambda **changes: n1("real", "menu", node=without(AROUND, 8001, 8299), **changes)      # late, and not silent
-        # exactly at a limit is on time, so there is nothing to try again
+        # exactly at a limit is on time
         for control in (without(AROUND, 5001, 5249), [ms for ms in AROUND if ms % 500 or not FROM <= ms <= TO]):
-            self.verdict("FAIL", "Node was late", missed(control=control), good(2))
-        self.verdict("FAIL", "Node was late", dict(missed(), control_reads=reading(AROUND[:100]) + [[5000, 5250]] + reading(AROUND[105:])), good(2))
-        # only the control's reads were late
-        self.passes(dict(missed(), control_reads=reading(AROUND[:100]) + [[5000, 5400]] + reading(AROUND[101:])), good(2))
+            self.passes(n1("real", "menu", control=control))
         self.passes(late(1), good(2))
         self.assertIn("real:menu: attempt 1: INCONCLUSIVE", self.passes(late(1), late(2), good(3)))
         self.verdict("INCONCLUSIVE", "attempt 3", late(1), late(2), late(3))
         self.verdict("FAIL", "silent", late(1), bad(2))
         self.verdict("FAIL", "silent", late(1), late(2, node=[]), late(3))
-        # a control read that was slow is a late control
         slow = n1("real", "menu", reads=reading(AROUND[:100]) + [[5000, 5400]] + reading(AROUND[101:]),
                   control_reads=reading(AROUND[:100]) + [[5000, 5400]] + reading(AROUND[101:]))
         self.passes(slow, good(2))
-        self.passes(missed(control=gap), good(2))
-        # silence is final, though the control was late elsewhere
+        # a FAIL is final, though the control was late elsewhere
+        self.verdict("FAIL", "attempt 1: FAIL, Node was late", missed(control=gap), good(2))
+        self.verdict("FAIL", "attempt 1: FAIL, Node was late", dict(missed(), control_reads=slow["control_reads"]), good(2))
         self.verdict("FAIL", "silent", late(1, node=[]), good(2))
         self.verdict("FAIL", "silent", late(1), late(2, node=[]), good(3))
         self.verdict("FAIL", "silent", dict(bad(1), control_reads=slow["control_reads"]), good(2))
+        # and so is one that nobody asked for
+        self.verdict("FAIL", "attempt 2: FAIL, Node was silent", good(1), bad(2))
+        self.verdict("FAIL", "attempt 3: FAIL, Node was silent", late(1), good(2), bad(3))
+        self.verdict("FAIL", "attempt 2: FAIL", dict(good(1), status="timeout"), bad(2))
+        self.verdict("FAIL", "attempts 1, 1", good(1), dict(bad(1), seq=SEQ["n1", "real:menu"] + 1))
+        for second in (late(2), dict(good(2), status="timeout"), n1("real", "menu", mode=DEFAULT, attempt=2)):
+            self.assertIn("real:menu: attempt 1: PASS", self.passes(good(1), second))
+        self.verdict("INCOMPLETE", "attempt 2: INCOMPLETE", late(1), dict(good(2), status="timeout"), good(3))
+        planted_again = lambda node: n1("planted", "panel", node=node, attempt=2)
+        self.passes(planted("panel"), planted_again(without(AROUND, FROM, TO)))
+        self.verdict("INCOMPLETE", "planted:panel", planted("panel"), planted_again(without(AROUND, 5001, 5299)))
         # never a failure repeated away
         self.verdict("FAIL", "silent", bad(1), good(2))
         self.verdict("INCOMPLETE", "never seen", n1("real", "menu", mode=DEFAULT), good(2))
@@ -659,6 +677,9 @@ class N1(Case):
             self.verdict("INCOMPLETE", "attempts %s" % ", ".join(map(str, attempts)), *[
                 dict(late(attempt), seq=SEQ["n1", "real:menu"] + n) for n, attempt in enumerate(attempts)])
         self.verdict("INCOMPLETE", "attempt is not a count", dict(placed(good(1)), attempt="1"))
+        # what one case lacks doesn't hide another's failure
+        unnamed = dict((k, x) for k, x in good(1).items() if k != "program")
+        self.verdict("FAIL", "real:panel: Node was silent", n1("real", "panel", node=[]), unnamed)
         # one hiccup in the planted sheet no longer hides a real failure
         self.verdict("FAIL", "real:panel", n1("planted", "sheet", control=gap), n1("planted", "sheet", attempt=2), n1("real", "panel", node=[]))
         # only a case that has such a control
@@ -773,17 +794,21 @@ class N1b(Case):
         self.passes(n1b("busy", (50,) * 300))
         self.passes(n1b("idle", (5,) * 299 + (100,)))
         self.passes(n1b("idle", (50,) * 300))
+        self.verdict("INCONCLUSIVE", "was late", n1b("idle", (5,) * 299 + (101,)))
 
     def test_the_guest_stalled_with_node_busy(self):
         one = (5,) * 100 + (200,) + (5,) * 199      # posted at 10000
-        for start, end in ((10000, 10160), (9850, 10010), (10190, 10350)):
+        for start, end in ((10000, 10160), (9850, 10160), (10040, 10350)):
             self.verdict("INCONCLUSIVE", "as the guest was", n1b("busy", one, control=stalled(start, end, 31000)))
-        for start, end in ((10000, 10159), (9800, 10000), (10200, 10400), (20000, 21000)):
+        for start, end in ((10000, 10159), (9800, 10159), (10041, 10400), (9650, 10001), (9800, 10000), (10200, 10400), (20000, 21000)):
             self.verdict("FAIL", "busy 5 and 200 ms", n1b("busy", one, control=stalled(start, end, 31000)))
-        # fires 100 ms apart are not a stall, however short the wait
+        # fires 60 ms apart are not a stall, however short the wait
         many = (5,) * 280 + (60,) * 20
-        steady = {"first": 0, "last": 31000, "fires": 400, "gaps": [[100 * n, 100 * n + 100] for n in range(280, 310)]}
-        self.verdict("FAIL", "busy 60 and 60 ms", n1b("busy", many, control=steady))
+        for apart, kind in ((60, "FAIL"), (61, "INCONCLUSIVE")):
+            steady = {"first": 0, "last": 31000, "fires": 600, "gaps": [[100 * n, 100 * n + apart] for n in range(280, 310)]}
+            self.verdict(kind, "busy 60 and 60 ms", n1b("busy", many, control=steady))
+        # a stall of 95 ms, and an ordinary wait of 20 besides
+        self.verdict("INCONCLUSIVE", "busy 5 and 115 ms", n1b("busy", (5,) * 100 + (115,) + (5,) * 199, control=stalled(10005, 10100, 31000)))
         # an event that never came did not merely wait
         self.verdict("FAIL", "inf", n1b("busy", (5,) * 299 + (None,), control=stalled(29900, 31000, 31000)))
         # a stall that harmed nothing
@@ -805,16 +830,11 @@ class N1b(Case):
         again = lambda n, idle=(5,) * 300, busy=(5,) * 300: (n1b("idle", idle, attempt=n), n1b("busy", busy, attempt=n))
         self.passes(*again(1, late) + again(2))
         self.passes(n1b("idle"), n1b("busy", late, control=stalled(29900, 30100, 31000)), *again(2))
-        # a control at its limits, or one that stood still outside the window, was on time
-        self.verdict("FAIL", "busy 5 and 101", *again(1, (5,) * 299 + (100,), late) + again(2))
-        self.verdict("FAIL", "busy 5 and 101", *again(1, (50,) * 300, late) + again(2))
-        steady = {"first": 0, "last": 36000, "fires": 700}
-        moved = dict(again(1, busy=(5,) * 200 + (101,) + (5,) * 199)[1], **{"from": 5000, "to": 35000})
-        for gap in ([10000, 10100], [4000, 5000], [35000, 36000]):
-            self.verdict("FAIL", "busy 5 and 101", n1b("idle"), dict(moved, control=dict(steady, gaps=[gap])), *again(2))
-        # a FAIL may be tried again when either control was late
-        self.passes(*again(1, late, (900,) * 300) + again(2))
-        self.passes(n1b("idle"), n1b("busy", late, control=stalled(10000, 11000, 31000)), *again(2))
+        # a FAIL is final, however late either control was, and so is one that nobody asked for
+        self.verdict("FAIL", "attempt 1: FAIL", *again(1, late, (900,) * 300) + again(2))
+        self.verdict("FAIL", "attempt 1: FAIL", n1b("idle"), n1b("busy", late, control=stalled(10000, 11000, 31000)), *again(2))
+        self.verdict("FAIL", "attempt 2: FAIL", *again(1) + again(2, busy=late))
+        self.verdict("FAIL", "idle ran 1 times and busy 2", *again(1, busy=late) + again(2)[1:])
         self.verdict("INCONCLUSIVE", "was late", *again(1, late) + again(2, late) + again(3, late))
         self.verdict("FAIL", "busy 5 and 101", *again(1, busy=late) + again(2))
         self.verdict("INCOMPLETE", "idle ran 2 times and busy 1", *again(1, late) + again(2)[:1])
@@ -826,12 +846,12 @@ class N1b(Case):
 
     def test_the_busy_halfs_control(self):
         for control, words in (({"first": 1}, "did not run all through"), ({"last": 29999}, "did not run all through"),
-                               ({"fires": 309}, "309 fires can't be all"), ({"gaps": [[5, 1]]}, "gaps is not"),
+                               ({"fires": 516}, "516 fires can't be all"), ({"gaps": [[5, 1]]}, "gaps is not"),
                                ({"gaps": [[5, None]]}, "gaps is not"), ({"gaps": [[900, 1200], [5, 300]]}, "gaps is not in order")):
             self.verdict("INCOMPLETE", words, n1b("busy", control=dict(n1b("busy")["control"], **control)))
-        self.passes(n1b("busy", control={"first": 0, "last": 30000, "fires": 300, "gaps": []}))
+        self.passes(n1b("busy", control={"first": 0, "last": 30000, "fires": 500, "gaps": []}))
         # what the gaps take away needs no fires
-        self.passes(n1b("busy", control={"first": 0, "last": 30000, "fires": 200, "gaps": [[5000, 15000]]}))
+        self.passes(n1b("busy", control={"first": 0, "last": 30000, "fires": 334, "gaps": [[5000, 15000]]}))
 
 
 class N2(Case):
@@ -839,19 +859,21 @@ class N2(Case):
         for case in ("covered:held", "hidden:held"):
             self.verdict("INCOMPLETE", "did not run all through", n2(case, control=dict(TICKS, first=501)))
             self.verdict("INCOMPLETE", "did not run all through", n2(case, control=dict(TICKS, last=120499), node=slow(9000)))
-            self.verdict("INCOMPLETE", "can't be all", n2(case, control=dict(TICKS, fires=1219)))
+            self.verdict("INCOMPLETE", "can't be all", n2(case, control=dict(TICKS, fires=2033)))
             self.verdict("FAIL", case + ": longest gap 1501 ms", n2(case, node=slow(1501)))
             self.verdict("FAIL", "longest gap 120000 ms", n2(case, node=[]))
             self.passes(n2(case, node=slow(1500)))
             # 2000 ms, 1000 of them lateness
-            for start, end in ((49000, 49800), (48210, 49010), (50990, 51790)):
+            for start, end in ((49000, 49800), (48210, 49800), (50200, 51790)):
                 self.verdict("INCONCLUSIVE", "as the guest was", n2(case, node=slow(2000), control=stalled(start, end)))
-            for start, end in ((49000, 49799), (48000, 49000), (51000, 52000), (90000, 99000)):
+            for start, end in ((49000, 49799), (48210, 49799), (50201, 51790), (48000, 49000), (51000, 52000), (90000, 99000)):
                 self.verdict("FAIL", "longest gap 2000 ms", n2(case, node=slow(2000), control=stalled(start, end)))
             twice = without(slow(2000), 80001, 81999)
             self.verdict("FAIL", "longest gap 2000 ms", n2(case, node=twice, control=stalled(49000, 51000)))
-            # a stall that harmed nothing
-            self.passes(n2(case, control=stalled(49000, 51000)))
+            # a stall that harmed nothing, and one outside the window, which isn't mentioned
+            self.assertIn(case + ": longest gap 1000 ms, the control's 2000 at most", self.passes(n2(case, control=stalled(49000, 51000))))
+            for start, end in ((0, 500), (120500, 122000)):
+                self.assertIn(case + ": longest gap 1000 ms, the control's 60 at most", self.passes(n2(case, control=stalled(start, end))))
 
     def test_repeats(self):
         late = lambda n: n2("hidden:held", node=slow(2000), control=stalled(49000, 51000), attempt=n)
@@ -859,10 +881,9 @@ class N2(Case):
         self.verdict("INCONCLUSIVE", "as the guest was", late(1), late(2), late(3))
         self.verdict("FAIL", "gap 9000", n2("hidden:held", node=slow(9000)), n2("hidden:held", attempt=2))
         self.verdict("FAIL", "gap 9000", late(1), n2("hidden:held", node=slow(9000), attempt=2))
-        # a stall of 500 ms could have made Node late, so its attempt may be repeated; a shorter one could not
-        for length, kind in ((501, "FAIL"), (500, "PASS")):
-            self.assertEqual(kind, judged(n2("hidden:held", control=stalled(49000, 49000 + length)),
-                                          n2("hidden:held", node=slow(9000), attempt=2))["n2"][0])
+        self.verdict("FAIL", "gap 9000", n2("hidden:held"), n2("hidden:held", node=slow(9000), attempt=2))
+        # 505 ms late in a stall that its control saw as 490
+        self.passes(n2("hidden:held", node=slow(1505), control=stalled(49950, 50440)), n2("hidden:held", attempt=2))
 
     def test_the_state(self):
         for state in ([], [[501, True]], [[0, False]], [[0, True], [5000, False], [5001, True]], [[0, True], [120500, False]],
@@ -995,6 +1016,10 @@ class N4(Case):
                                (n4("without_node", rss=[]), "without_node: only 0 memory samples")):
             self.verdict("INCOMPLETE", words, grew, control)
             self.assertIn("without_node: ", self.passes(control))
+        # the fewest pages a minute, and what there were
+        few = dict(pages_opened=60, pages_closed=60)
+        self.assertIn("6 to 6 pages a minute", self.passes(n4("with_node", pages_per_minute=[6] * 10, **few)))
+        self.verdict("INCOMPLETE", "too few pages", n4("with_node", pages_per_minute=[5] + [6] * 8 + [7], **few))
         for count in (360, 440):
             self.verdict("FAIL", "grew 60.0", grew, n4("without_node", **pages(count)))
         gone = [one for one in GOOD if one["case"] != "without_node"]
@@ -1002,12 +1027,12 @@ class N4(Case):
         at_limit = [placed(n4("with_node", grew=50)) if one["case"] == "with_node" else one for one in gone]
         self.assertEqual("PASS", v.judge(log(at_limit))[-1][1])
         made = [placed(grew) if one["case"] == "with_node" else one for one in gone]
-        self.assertIn(("n4", "INCOMPLETE", "without_node: no report"), v.judge(log(made)))
+        self.assertIn(("n4", "INCOMPLETE", "without_node: no report; closed 40 to 40 pages a minute"), v.judge(log(made)))
 
     def test_what_was_measured(self):
         self.verdict("INCOMPLETE", "it lasted 599999 ms", n4("with_node", to=599999))
         self.verdict("INCOMPLETE", "400 pages opened and 399 closed", n4("with_node", pages_closed=399))
-        for minutes in ([19] + [40] * 9, [40] * 9 + [19], [40] * 9):
+        for minutes in ([5] + [40] * 9, [40] * 9 + [5], [40] * 9):
             self.verdict("INCOMPLETE", "too few pages", n4("with_node", pages_per_minute=minutes))
         self.passes(n4("with_node", pages_opened=200, pages_closed=200, pages_per_minute=[20] * 10 + [0]), n4(
             "without_node", pages_opened=200, pages_closed=200, pages_per_minute=[20] * 10))
