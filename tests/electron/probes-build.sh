@@ -33,6 +33,9 @@ for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/a
   [ -f "$OUT/$f" ] || bad "the build has no $f"
 done
 
+# spec: tests/electron/node-probes-build.sh -- stage 4's programs, which it also checks alone
+sh tests/electron/node-probes-build.sh "$OUT/probes" || fail=1
+
 # spec: build/build-electron-probes.sh -- BINARY is x86_64 for 10.9 and loads only what 10.9 provides
 for_mavericks() {
   name=${1##*/}

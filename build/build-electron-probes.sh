@@ -10,6 +10,7 @@
 #          OUTDIR/probes/baseline/ what the upstream suites' baseline runs in the guest (electron/tests/baseline):
 #                                  the upstream host built from electron/upstream, its JavaScript and test app,
 #                                  and the report checker
+#          OUTDIR/probes/node/     stage 4's probes of Node in the app (build/build-electron-node-probes.sh)
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: sh build/build-electron-probes.sh OUTDIR" >&2; exit 2; }
@@ -35,6 +36,7 @@ print("%s %s" % (verify.AQUA_WEBKIT, verify.AQUA_WEBKIT_MAPPED))' "$OUT/probes")
   -DAQUA_WEBKIT="@\"${pinned% *}\"" -DAQUA_WEBKIT_MAPPED="@\"${pinned#* }\"" \
   "$S/probe.m" "$S/report.m" -framework Cocoa -framework WebKit -o "$OUT/wkprobe"
 cp -R "$S/pages" "$OUT/probes/pages"
+sh "$ROOT/build/build-electron-node-probes.sh" "$OUT"
 
 # spec: electron/tests/baseline/CMakeLists.txt -- the host is upstream's own code, so it takes neither clang22's
 #       default config nor Recaulk; configured as build/build-updater.sh configures its CMake build

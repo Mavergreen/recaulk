@@ -11,6 +11,7 @@
 #                                               against the pinned SHA-256 (needs cpio and gzip to unpack)
 #          OUTDIR/openssl35-<tag>.pkg           what that node24 pkg requires, each against its pinned SHA-256
 #          OUTDIR/ca-certs-<tag>.pkg
+#          OUTDIR/node/                         what electron/tests/node-probes install (build/fetch-electron-node-inputs.sh)
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 only=no
@@ -44,6 +45,9 @@ fetch "openssl35 $OPENSSL35_TAG" "$releases/openssl-35/releases/download/$OPENSS
 fetch "ca-certs $CACERTS_TAG" "$releases/ca-certs/releases/download/$CACERTS_TAG/ca-certs-$CACERTS_TAG.pkg" \
   "$CACERTS_SHA256" "ca-certs-$CACERTS_TAG.pkg"
 PKG="$(sh "$SHIPYARD_SCRIPTS/fetch-release-pkg.sh" nodejs-24 "$NODE24_TAG" "nodejs-$NODE24_TAG.pkg" "$OUT")"
+
+# spec: electron/tests/baseline/guest-baseline.sh -- in a directory of their own, as it installs OUTDIR/nodejs-*.pkg
+sh "$ROOT/build/fetch-electron-node-inputs.sh" "$OUT/node"
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/probe-inputs.XXXXXX")"
 trap 'rm -rf "${tmp:?}"' EXIT
