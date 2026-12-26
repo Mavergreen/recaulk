@@ -381,6 +381,33 @@ static void dialog_during_a_wait(void) {
     }
 }
 
+// spec: electron/runtime/host/EHMainProcess.h callSync: -- "Every command that the app sent before its answer has been executed by
+//       the time this returns", also when a command is what asks; and those that come later run as ever, one at a time
+static void command_that_asks(void) {
+    Pair p = start();
+    NSMutableArray *ran = [NSMutableArray array];
+    __block id answer = nil;
+    p.host->answer = [^id(NSString *method, NSDictionary *payload, NSString **error) {
+        [ran addObject:method];
+        if ([method isEqual:@"asks"]) {
+            answer = [[p.process callSync:@"ask" payload:@{} timeout:2] retain];
+            sendLine(p.node, @"{\"t\":\"cmd\",\"m\":\"after\"}");
+            turn(0.1, nil);        // as a dialog's own loop
+        }
+        [ran addObject:[method stringByAppendingString:@" done"]];
+        return method;
+    } copy];
+    onThread(^{
+        sendLine(p.node, @"{\"t\":\"cmd\",\"m\":\"asks\"}");
+        id callId = decode(readLine(p.node, 5))[@"id"];
+        sendLine(p.node, @"{\"t\":\"cmd\",\"m\":\"inside\"}");
+        sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"res\",\"id\":%@,\"ok\":true,\"r\":5}", callId]);
+    });
+    turn(5, ^BOOL { return [ran count] == 6; });
+    CHECK([ran isEqual:(@[@"asks", @"inside", @"inside done", @"asks done", @"after", @"after done"])] && [answer isEqual:@5],
+          @"%@, %@", ran, answer);
+}
+
 // A frame may have 2 ** 28 characters, and comes 65536 bytes at a time
 static NSUInteger (*gLineEndIn)(id, SEL, NSRange);
 static NSUInteger gLooked;
@@ -684,7 +711,7 @@ static void spawned_from_another_app(void) {
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message), CASE(message_too_long),
     CASE(reentrant_command), CASE(earlier_commands_run_first),
-    CASE(command_for_a_person_waits), CASE(dialog_during_a_wait),
+    CASE(command_for_a_person_waits), CASE(dialog_during_a_wait), CASE(command_that_asks),
     CASE(long_frame), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
     CASE(message_names_its_document),
     CASE(frame_equality), CASE(late_reply), CASE(exception_becomes_error), CASE(result_that_json_cannot_hold),
