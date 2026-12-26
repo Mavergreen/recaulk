@@ -9,7 +9,8 @@
 RUN is the run's id, COMMIT the whole commit it ran on, DIRECTORY its unpacked artifact. The fixtures here must be that
 commit's, and every record that genuine.pins and questions.json ask for must be there and complete, with no path of the
 runner's home in it. Afterwards take each "awaits_a_run", "cut_short" and "never_ended" out of
-questions.json and each file out of fixtures-since.json, and read expected/README.md again.
+questions.json and each file out of fixtures-since.json, and read expected/README.md again. A question that is INCOMPLETE and
+can't be "cut_short" goes on awaiting a run in the records that it is so in, as "awaits_a_run": ["44.12.2"].
 """
 import hashlib
 import json

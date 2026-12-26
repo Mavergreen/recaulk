@@ -148,11 +148,12 @@ class Slugs(unittest.TestCase):
         self.assertEqual(set(names[-3:]), {'signals', 'endings', 'boxes'})
 
 
-def waiting(questions):
-    """(the questions that no run has been asked yet, the apps that have no others)"""
+def waiting(questions, record=None):
+    """(the questions that await a run, the apps that have no others). "awaits_a_run" is true, or names the records whose answer to
+    the question isn't believed. With such a name, the questions that await one for that record."""
     app = lambda q: q.get('app', questions['app'])  # noqa: E731
-    names = {q['name'] for q in questions['questions'] if q.get('awaits_a_run')}
-    return names, {app(q) for q in questions['questions']} - {app(q) for q in questions['questions'] if q['name'] not in names}
+    names = {q['name'] for q in questions['questions'] for a in [q.get('awaits_a_run')] if a is True or a and record in (None, *a)}
+    return names, {app(q) for q in questions['questions']} - {app(q) for q in questions['questions'] if q.get('awaits_a_run') is not True}
 
 
 def open_text(name):
@@ -201,11 +202,12 @@ def unrecorded(required, questions, expected, record):
             said += [] if twin.get('verdict') == 'noticed' else ['unprotected: %s' % twin.get('verdict')]
             said += rejudged((twin.get('verdict'), twin.get('unnoticed')), lambda: r.twin_settled(one, twin, told))
         found += ['%s %s: %s' % (cls, slug, '; '.join(said))] if said else []
-    awaited = waiting(questions)[0]
+    awaited = waiting(questions, take_records.name_of(record)[:-5])[0]
     for q in questions['questions']:
         one = record['questions'].get(q['name'])
         if q['name'] in awaited:
-            found += ['question %s is recorded, and still awaits a run' % q['name']] if one else []
+            # One that was cut short stays as the run left it, and nothing believes it.
+            found += ['question %s is recorded, and still awaits a run' % q['name']] if one and one['verdict'] != 'INCOMPLETE' else []
         elif not off and record['electron'] in q.get('cut_short', {}):
             found += ['question %s: %s' % (q['name'], x) for x in cut_short(q, record)]
         elif not off or record['electron'] in q.get('fuse_off', []):
@@ -322,11 +324,11 @@ class Recorded(unittest.TestCase):
             self.skipTest('no answers yet, until electron-genuine.yml runs again: %s' % ', '.join(sorted(names)))
 
     def test_they_bear_out_the_defaults_table(self):
-        table, awaited = contentlib.load('defaults-table.json'), waiting(self.questions)[0]
+        table = contentlib.load('defaults-table.json')
         decided = {key[0] for version in take_records.pins() for key in table_answers.expected(table, version)}
         self.assertLessEqual(decided, {q['name'] for q in self.questions['questions']})
         for version in take_records.pins():
-            record = self.record('%s.json' % version)
+            record, awaited = self.record('%s.json' % version), waiting(self.questions, version)[0]
             self.assertEqual(table_answers.contradictions(table, record, decided - awaited), [], version)
             if 'defaults-seen' not in awaited:
                 self.assertEqual(table_answers.seen(table, record)[0], [], version)
@@ -409,6 +411,18 @@ class Recorded(unittest.TestCase):
         self.addCleanup(setattr, r, 'judge', real)
         r.judge = lambda said, negative=False, question=False: 'recorded' if question else 'differs'
         self.assertGreater(self.lacks(self.record()), 20)
+
+    def test_a_cut_short_answer_is_kept_while_its_question_awaits_a_run(self):
+        short, awaiting = self.record(), copy.deepcopy(self.questions)
+        one = next(q for q in awaiting['questions'] if q['name'] == 'page-objects')
+        record = short['questions']['page-objects']
+        short['questions']['page-objects'] = {'verdict': 'INCOMPLETE', 'why': 'still running after 40 s', 'notes': record['notes']}
+        found = lambda record: len(unrecorded(self.required, awaiting, self.expected, record))  # noqa: E731
+        for awaits, wanted in ((None, [1, 0, 0]), (True, [0, 1, 1]), (['44.12.2'], [0, 1, 0]), (['28.3.3'], [1, 0, 1])):
+            one['awaits_a_run'] = awaits
+            self.assertEqual([found(x) for x in (short, self.record(), self.record('28.3.3.json'))], wanted, awaits)
+            self.assertNotIn('more', waiting(awaiting)[1])
+        self.assertEqual([('page-objects' in waiting(awaiting, x)[0]) for x in (None, '28.3.3', '44.12.2')], [True, True, False])
 
     def test_an_answer_to_an_awaiting_question_is_noticed(self):
         awaiting = copy.deepcopy(self.questions)

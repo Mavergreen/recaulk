@@ -14,7 +14,7 @@ Each such record names its fuse in `fuse_off` and has the copy's states in `fuse
 
 `fixtures-since.json` names the fixtures that changed after that run, and why the answers still hold.
 
-`stores` is INCOMPLETE at 44.12.2, and stays so here, because that is what the run said: Electron was still running after 40 s. Every case had its answer by then: the same 16 as at 28.3.3, of which the four about `changed` events differ. `cut_short` in `questions.json` declares it, and `test_slugs.py` holds the record to that. A later run says `never_ended` instead, once an app has given its whole answer; that has to be declared in the same way.
+`stores` is INCOMPLETE at 44.12.2, and stays so here, because that is what the run said: Electron was still running after 40 s. Every case had its answer by then: the same 16 as at 28.3.3, of which the four about `changed` events differ. `cut_short` in `questions.json` declares it, and `test_slugs.py` holds the record to that. A later run says `never_ended` instead, once an app has given its whole answer; that has to be declared in the same way. An INCOMPLETE answer whose question still `awaits_a_run`, everywhere or in that record, is kept and not believed.
 
 ## Not Electron's behaviour
 
@@ -31,13 +31,16 @@ Some answers come from how they were asked. Don't build anything on these:
 | "an insecure image: refused", with the protection out too | Chromium probably asks for it by `https:`, which that server doesn't speak (inferred). |
 | Geolocation `granted` | Electron's state alone. Whether a page gets a position is also macOS's decision, and wasn't asked. |
 | `getSystemVersion`, the feature lists in `argv` | That Mac's and that build's. |
-| `endings`, `boxes`, `starts`: "still running after ... ms" | The fixture ended the app then. That a dialog held it is inferred: nobody looked at the screen. What comes after somebody answers it wasn't asked. |
+| `endings`, `boxes`, `starts`: "still running after ... ms" | The fixture ended the app then. That a dialog held it is inferred: nobody looked at the screen. The box that doesn't wait had a `signal`; one without wasn't asked. What comes after somebody answers it wasn't asked. |
 | `boxes` at 28.3.3: the page said nothing | The page never got as far as asking. That `sendSync` isn't answered meanwhile shows at 44.12.2 alone. |
 | `senders`: "the window destroyed" | Asked in the turn that destroyed it, when even `isDestroyed()` was false. It says nothing of later turns. |
 | `guests`: "no hook, though a plain guest after it had one" | `will-attach-webview` didn't come. Why, and what the guest then is, wasn't asked. |
 | `stores`: "there before any cookie: true" | The other cases had already used those partitions. |
 | `stores`: a cookie of `persist:Name` is there for `persist:name` | The second session was first asked after the first had written its file. Whether one that is open sees a later write wasn't asked. |
 | `downloads`: "no file" | None at the path that was set. Whether a partial one is left elsewhere wasn't looked for. |
+| `page-objects`: `isTrusted: false` | A script made every Event that was asked. One of a person's wasn't. |
+| `unloads`: "no gesture", for `close` | No answers yet. Electron itself counts a gesture before it closes a window (read in its source), so a page may stop that though nobody touched it. Its `the page had a gesture` was read before the close. |
+| `unloads`: a page that stays, and went | No answers yet. Chromium lets a page go that is silent for 500 ms (read). If the app listened and heard no `will-prevent-unload`, after a gesture or by `close`, the page may have been only slow. |
 | `loads`: "a page whose script moves on" resolves | That page waited for nothing, so it was done first. `moves-on` asks about others. |
 | `nodes`: `NODE_OPTIONS` with `--no-warnings` kept | The app isn't packaged. A packaged one keeps fewer options (read in the source, not run). |
 | `defaults-seen`: `javascript: other` failed | A page without JavaScript can't answer. That it can't is the answer. |

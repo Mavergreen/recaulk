@@ -181,6 +181,11 @@ run({
   },
 
   // A page that would rather stay. Nothing here may use ask(), which counts as a person's gesture: only the cases with one do.
+  // platform: Electron's own close handler calls NotifyUserActivation() before beforeunload (read: electron_api_browser_window.cc,
+  //       v28.3.3:187, v44.12.2:171), so no `close` is without a gesture: that a page stops one says nothing of Chromium's rule.
+  // platform: Chromium lets a page go that hasn't answered beforeunload in 500 ms (read: kUnloadTimeout), except by the page's
+  //       own move. Where the app listens, a page that stays, after a gesture or by `close`, and that went without a
+  //       will-prevent-unload, may have been only slow. Where nobody listens, compare the case with the one that listens
   async unloads(r) {
     const ways = {
       close: (win) => { win.close(); return null; },
@@ -193,7 +198,7 @@ run({
       cases[`${way}: the page lets it go`] = { way, stays: false, gesture: true, app: 'listens' };
       for (const gesture of [false, true]) {
         for (const app of ['has no listener', 'listens', 'lets it go']) {
-          cases[`${way}: ${gesture ? 'after a gesture' : 'no gesture'}, and the app ${app}`] = { way, stays: true, gesture, app };
+          cases[`${way}: ${gesture ? 'after a gesture' : way === 'close' ? 'no gesture but Electron\'s own' : 'no gesture'}, and the app ${app}`] = { way, stays: true, gesture, app };
         }
       }
     }
@@ -221,7 +226,7 @@ run({
       } finally {
         if (!win.isDestroyed()) win.destroy();
       }
-    }, { atOnce: 7, ms: 7000 });
+    }, { atOnce: 4, ms: 7000 });
     r.control('a page that lets it go is closed', (got['close: the page lets it go'] || {})['the window is there'], false);
   },
 });
