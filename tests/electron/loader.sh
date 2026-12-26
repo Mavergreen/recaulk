@@ -70,6 +70,7 @@ observe "$C"/*.c "$D/embedded.c" "$D/names.c" "$D/schema.c" "$D/EHObserve.o" "$T
 PROGRAMS="$D/programs" python3 -B "$T/run.py" Observations
 
 sh tests/electron/addon.sh
+sh tests/electron/acceptance.sh
 if [ "$(uname -s)" != Darwin ] || [ "$(uname -r | cut -d. -f1)" != 13 ]; then
   echo 'loader OK, but NOTRUN on this host: the loader itself, which runs on 10.9 only'
   exit 0
