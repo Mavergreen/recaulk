@@ -370,6 +370,7 @@ static NSError *pageIsGone(void) {
 - (void)setSpellChecking:(BOOL)spellChecking { [_webView setContinuousSpellCheckingEnabled:spellChecking]; }
 
 - (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion {
+    [[self retain] autorelease];
     BOOL found = !_closed && [_webView searchFor:text direction:![options[@"backward"] boolValue]
                                    caseSensitive:[options[@"matchCase"] boolValue] wrap:YES];
     [self finish:^(BOOL gone) { completion(found && !gone); }];
@@ -394,6 +395,7 @@ static NSError *pageIsGone(void) {
 #pragma mark - Capture, PDF and print
 
 - (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion {
+    [[self retain] autorelease];
     if (NSEqualRects(rect, NSZeroRect)) rect = [_webView bounds];
     NSBitmapImageRep *image = _closed ? nil : [_webView bitmapImageRepForCachingDisplayInRect:rect];
     if (image) [_webView cacheDisplayInRect:rect toBitmapImageRep:image];
@@ -406,6 +408,7 @@ static NSError *pageIsGone(void) {
 }
 
 - (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion {
+    [[self retain] autorelease];
     NSView *document = [self documentView];
     NSData *pdf = [document dataWithPDFInsideRect:[document bounds]];
     [self finish:^(BOOL gone) {
@@ -415,6 +418,7 @@ static NSError *pageIsGone(void) {
 }
 
 - (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion {
+    [[self retain] autorelease];   // the panel runs the loop, and the host can let go of this view meanwhile
     NSView *document = [self documentView];
     BOOL printed = NO;
     if (document) {
@@ -434,6 +438,7 @@ static NSError *pageIsGone(void) {
 // WebKit1 has one world, and evaluates in the main frame.
 - (void)evaluate:(NSString *)script inFrame:(EHFrameRef *)frame world:(EHWorld)world
       completion:(void (^)(EHIPCPayload *result, NSError *error))completion {
+    [[self retain] autorelease];   // the script can call the host, which can let go of this view
     BOOL lost = [self isGone:frame];
     NSString *result = lost ? nil : [_webView stringByEvaluatingJavaScriptFromString:script];
     EHIPCPayload *payload = result ? [EHIPCPayload payloadWithWire:result] : nil;

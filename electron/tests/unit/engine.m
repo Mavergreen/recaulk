@@ -850,6 +850,66 @@ static void print_operation(void) {
     CHECK([gPrinted count] == 0 && times == 3 && !printed, @"%@ %d", gPrinted, times);
 }
 
+static BOOL gCalling, gFreedInCall;
+static int gFreed;
+static void (*gViewDealloc)(id, SEL);
+// In place of the view's dealloc: a view let go too soon is noted and its memory kept, so that a later use does no harm.
+static void notedDealloc(id self, SEL command) {
+    gFreed++;
+    if (!gCalling) { gViewDealloc(self, command); return; }
+    gFreedInCall = YES;
+    [self close];
+}
+
+// spec: electron/runtime/host/EHApp.m askEngine: -- it holds neither page nor window, and either can go while WebKit or a
+//       panel runs the loop: a page's timer calls sendSync, and Node destroys the window before it answers
+static void view_lost_during_a_call(void) {
+    for (NSString *what in @[@"print", @"evaluate", @"find", @"capture", @"PDF"]) {
+        Host *host = [[Host new] autorelease];
+        __block id<EHEngineView> view = nil;
+        __block int times = 0, lost = 0;
+        @autoreleasepool {
+            view = [viewFor(host, 1, nil) retain];
+            load(host, view, @"a", @"<body>word</body>");
+            settle();
+        }
+        Class page = [[view view] class];
+        Class document = [[(WebFrameView *)[[(WebView *)[view view] mainFrame] frameView] documentView] class];
+        Method method = [what isEqual:@"print"] ? class_getInstanceMethod([FakePrint class], @selector(runOperation))
+            : [what isEqual:@"evaluate"] ? class_getInstanceMethod(page, @selector(stringByEvaluatingJavaScriptFromString:))
+            : [what isEqual:@"find"] ? class_getInstanceMethod(page, @selector(searchFor:direction:caseSensitive:wrap:))
+            : [what isEqual:@"capture"] ? class_getInstanceMethod(page, @selector(cacheDisplayInRect:toBitmapImageRep:))
+            : class_getInstanceMethod(document, @selector(dataWithPDFInsideRect:));
+        Method dealloc = class_getInstanceMethod([(id)view class], @selector(dealloc));
+        CHECK(method && dealloc, @"%@", what);
+        if (!method || !dealloc) { [view close]; [view release]; continue; }
+        // What WebKit or the panel would do meanwhile, in a pool of its own as the loop has; its result is nothing
+        IMP real = method_setImplementation(method, imp_implementationWithBlock(^id(id receiver) {
+            if (lost++) return nil;
+            @autoreleasepool { [view close]; [view release]; }
+            return nil;
+        }));
+        gViewDealloc = (void (*)(id, SEL))method_setImplementation(dealloc, (IMP)notedDealloc);
+        gFreed = 0;
+        gFreedInCall = NO;
+        @autoreleasepool {
+            gCalling = YES;
+            if ([what isEqual:@"print"]) [view printShowingPanel:NO completion:^(BOOL printed) { times++; }];
+            else if ([what isEqual:@"evaluate"])
+                [view evaluate:@"1" inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) { times++; }];
+            else if ([what isEqual:@"find"]) [view find:@"word" options:nil completion:^(BOOL found) { times++; }];
+            else if ([what isEqual:@"capture"]) [view captureRect:NSZeroRect completion:^(NSBitmapImageRep *image) { times++; }];
+            else [view PDFWithOptions:nil completion:^(NSData *pdf, NSError *error) { times++; }];
+            gCalling = NO;
+        }
+        method_setImplementation(method, real);
+        settle();
+        method_setImplementation(dealloc, (IMP)gViewDealloc);
+        CHECK(!gFreedInCall, @"%@: the view was freed inside its own method", what);
+        CHECK(lost == 1 && gFreed == 1 && times == 1, @"%@: %d %d %d", what, lost, gFreed, times);
+    }
+}
+
 static void freeze_one_view(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> first = viewFor(host, 1, nil), second = viewFor(host, 2, nil);
@@ -1398,8 +1458,8 @@ static void webkit_download(void) {
     [gEngine setDelegate:nil];
 }
 
-// A download that does nothing by itself, not even answer a cancel
-@interface IdleDownload : NSObject <EHEngineDownload> { @public void (^cancelled)(NSData *); }
+// A download that does nothing by itself, not even answer a cancel, unless told to report a failure inside it
+@interface IdleDownload : NSObject <EHEngineDownload> { @public void (^cancelled)(NSData *); BOOL failsInside; }
 @end
 @implementation IdleDownload
 @synthesize delegate = _delegate;
@@ -1407,6 +1467,8 @@ static void webkit_download(void) {
 - (NSString *)url { return @""; }
 - (void)cancelWithResumeData:(void (^)(NSData *resumeData))completion {
     [cancelled release]; cancelled = [completion copy];
+    if (failsInside) [_delegate download:self didFailWithError:
+        [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]];
 }
 @end
 
@@ -1969,26 +2031,29 @@ static void defer_leaves_webkit_alone_while_it_waits(void) {
 
 // spec: EHApp.m download.cancel -- the app is told at once that the download is over; the engine may stop it only later
 static void cancelled_download_says_no_more(void) {
-    EHApp *app = [[EHApp new] autorelease];
-    Told *told = [[Told new] autorelease];
-    [app setMainProcess:(id<EHMainProcess>)told];
-    IdleDownload *download = [[IdleDownload new] autorelease];
-    [app engine:gEngine startedDownload:download inView:nil];
-    [app downloadDidBegin:download];
-    [app mainProcess:nil didReceiveCommand:@"download.cancel" payload:@{@"downloadId": @1} reply:^(id result, NSString *error) {}];
-    NSArray *all = @[@"download.started progressing", @"download.updated cancelled", @"download.done cancelled"];
-    CHECK([told->names isEqual:all], @"%@", told->names);
-    __block int decisions = 0;
-    __block NSString *path = @"unanswered";
-    [app download:download decideDestinationForName:@"x" decision:^(NSString *given, BOOL overwrite) { decisions++; path = given; }];
-    CHECK(decisions == 1 && !path, @"%d %@", decisions, path);
-    [app downloadDidBegin:download];
-    [app download:download didReceiveResponse:[[[NSURLResponse alloc] init] autorelease]];
-    [app download:download didReceiveBytes:5];
-    [app downloadDidFinish:download];
-    [app download:download didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]];
-    CHECK([told->names isEqual:all], @"%@", told->names);
-    [app setMainProcess:nil];
+    for (int inside = 0; inside < 2; inside++) {   // the cancel itself, reporting a failure
+        EHApp *app = [[EHApp new] autorelease];
+        Told *told = [[Told new] autorelease];
+        [app setMainProcess:(id<EHMainProcess>)told];
+        IdleDownload *download = [[IdleDownload new] autorelease];
+        download->failsInside = inside;
+        [app engine:gEngine startedDownload:download inView:nil];
+        [app downloadDidBegin:download];
+        [app mainProcess:nil didReceiveCommand:@"download.cancel" payload:@{@"downloadId": @1} reply:^(id result, NSString *error) {}];
+        NSArray *all = @[@"download.started progressing", @"download.updated cancelled", @"download.done cancelled"];
+        CHECK([told->names isEqual:all], @"%d %@", inside, told->names);
+        __block int decisions = 0;
+        __block NSString *path = @"unanswered";
+        [app download:download decideDestinationForName:@"x" decision:^(NSString *given, BOOL overwrite) { decisions++; path = given; }];
+        CHECK(decisions == 1 && !path, @"%d %@", decisions, path);
+        [app downloadDidBegin:download];
+        [app download:download didReceiveResponse:[[[NSURLResponse alloc] init] autorelease]];
+        [app download:download didReceiveBytes:5];
+        [app downloadDidFinish:download];
+        [app download:download didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]];
+        CHECK([told->names isEqual:all], @"%d %@", inside, told->names);
+        [app setMainProcess:nil];
+    }
 }
 
 // spec: EHApp.m download.pause -- nothing is said to be paused before the engine has stopped, or once it has ended first
@@ -2024,7 +2089,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(close_inside_dialog), CASE(close_twice), CASE(close_while_loading), CASE(released_unclosed),
     CASE(held_decision), CASE(decision_without_delegate), CASE(choose_files), CASE(files_are_noted_before_the_answer),
     CASE(zoom_round_trip), CASE(find_hit_and_miss), CASE(history), CASE(clear_history), CASE(editing_select_all),
-    CASE(capture_size), CASE(pdf_header), CASE(print_operation),
+    CASE(capture_size), CASE(pdf_header), CASE(print_operation), CASE(view_lost_during_a_call),
     CASE(freeze_one_view), CASE(files_entering),
     CASE(request_stages), CASE(request_cancelled), CASE(request_redirected), CASE(request_load_lost),
     CASE(close_inside_headers_received), CASE(scheme_request),

@@ -1504,10 +1504,11 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     }
     if ([method isEqualToString:@"download.cancel"]) {
         NSNumber *key = @([payload[@"downloadId"] integerValue]);
-        [(id<EHEngineDownload>)_downloads[key] cancelWithResumeData:^(NSData *resumeData) {}];
+        id<EHEngineDownload> download = [[_downloads[key] retain] autorelease];
+        [_downloads removeObjectForKey:key];   // first: the engine may report the end inside the cancel
+        [download cancelWithResumeData:^(NSData *resumeData) {}];
         [self updateDownload:key with:@{@"state": @"cancelled"}];
         [_mainProcess emit:@"download.done" payload:_downloadInfo[key]];
-        [_downloads removeObjectForKey:key];
         return [NSNull null];
     }
     if ([method isEqualToString:@"download.setSavePath"]) {
