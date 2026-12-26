@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-# platform: host-agnostic -- python3, off the guest
+# platform: host-agnostic -- python3, and the guest's python 2.7
 # spec: .superpowers/plans/2026-12-25-electron-stage4.md "Run A" -- the limits and the verdict tables are the plan's.
 #       A limit marked "ours" is one the plan leaves open. test_verify.py holds a failing log for each rule
 """usage: verify.py LOG
 
-Judges run A of the Electron runtime's stage 4 from its job log: one verdict per probe, then "run A: KIND". Exit 0
-only when that is PASS. The kinds, worst first:
+Judges run A of the Electron runtime's stage 4 from its job log: one verdict per probe, then "run A: KIND", then the line that
+electron/tests/probes/judge.py reads, "node: " with PASS, FAIL or INCOMPLETE. Exit 0 only when that is PASS. The kinds, worst first:
 
   FAIL          a limit was passed, or something happened that must not
   INCOMPLETE    something is missing: a line, a field, a control, the state a case is about, or time ran out
@@ -130,18 +130,27 @@ n8      addon, safestorage    who made the item. Each answer is "read", or the O
   runtime_before, runtime_after    the SHA-256 of the runtime's changed file
   copied_launcher_reads_a          recorded for the maintainer, not judged
 """
-import importlib.util
+from __future__ import division, print_function
+
+import io
 import json
 import math
 import os
 import re
 import sys
+import types
 
 MARK = "ELECTRON-NODE-PROBE "
 HERE = os.path.dirname(os.path.abspath(__file__))
-_spec = importlib.util.spec_from_file_location("probes_verify", os.path.join(HERE, os.pardir, "probes", "verify.py"))
-probes = importlib.util.module_from_spec(_spec)  # the lane's rules and the pinned WebKit
-_spec.loader.exec_module(probes)
+# the lane's rules and the pinned WebKit: in the checkout, or in a build, where this is probes/node/
+_path = [path for path in (os.path.join(HERE, os.pardir, "probes", "verify.py"), os.path.join(HERE, os.pardir, "verify.py"))
+         if os.path.isfile(path)][0]
+probes = types.ModuleType("probes_verify")
+probes.__file__ = _path
+with open(_path, "rb") as _source:
+    exec(compile(_source.read(), _path, "exec", 0, True), probes.__dict__)
+
+TEXT = (str, type(u""))     # python 2.7's json gives the second
 
 # ---- the limits, set before the run
 
@@ -251,6 +260,9 @@ KINDS = ("FAIL", "INCOMPLETE", "INCONCLUSIVE", "VIEW LEAK", "MAINTAINER", "PASS"
 class Incomplete(Exception):
     """What a verdict needs is not there."""
 
+    def __init__(self, words):      # in ASCII, or python 2.7 could not make a str of it
+        Exception.__init__(self, words.encode("ascii", "backslashreplace").decode("ascii"))
+
 
 class Findings(object):
     """What was found about one probe; the worst kind is its verdict."""
@@ -284,7 +296,7 @@ def once(pairs):
 
 def finite(text):
     value = float(text)
-    if not math.isfinite(value):
+    if math.isinf(value) or math.isnan(value):
         raise ValueError(text)
     return value
 
@@ -305,7 +317,7 @@ def read_log(lines):
             bad.append("a line can't be read (%s): %s" % (error, text[:60]))
             continue
         name = (report.get("probe"), report.get("case"))
-        if not isinstance(name[0], str) or name[1] not in CASES.get(name[0], ()):
+        if not isinstance(name[0], TEXT) or name[1] not in CASES.get(name[0], ()):
             bad.append("no such case: %s %s" % name)
             continue
         reports.setdefault(name, []).append(report)
@@ -343,7 +355,7 @@ def flag_of(report, name):
 
 
 def text_of(report, name):
-    return field(report, name, lambda value: isinstance(value, str) and value, "text")
+    return field(report, name, lambda value: isinstance(value, TEXT) and value, "text")
 
 
 def list_of(report, name, right, what):
@@ -355,7 +367,7 @@ def object_of(report, name):
 
 
 def names_of(report, name):
-    return list_of(report, name, lambda one: isinstance(one, str) and one, "names")
+    return list_of(report, name, lambda one: isinstance(one, TEXT) and one, "names")
 
 
 def maybe(report, name, right=number, what="a number or null"):
@@ -808,7 +820,7 @@ def check_crashes(report):
     """judge_run reads whose the crash reports are; here, that they can be read."""
     if not list_of(report, "pids", whole, "process ids"):
         raise Incomplete("pids names no process")
-    list_of(report, "crash_reports", lambda one: isinstance(one, dict) and isinstance(one.get("name"), str) and whole(one.get("pid")),
+    list_of(report, "crash_reports", lambda one: isinstance(one, dict) and isinstance(one.get("name"), TEXT) and whole(one.get("pid")),
             "names and pids")
 
 
@@ -987,7 +999,7 @@ def judge_n7(run, found):
         if (text_of(report, "console_owner") == "root") != (case == "nobody"):
             raise Incomplete("the console's owner was %s" % report["console_owner"])
         status = maybe(report, "exit", whole, "a status or null")
-        said = field(report, "stdout", lambda value: isinstance(value, str), "text")
+        said = field(report, "stdout", lambda value: isinstance(value, TEXT), "text")
         if status != 0 or said.strip() != N7_SAYS:
             found.add("FAIL", "%s: status %s, and it said %.60r" % (case, status, said))
         images = names_of(report, "images")
@@ -1117,7 +1129,7 @@ def judge(lines):
 def judge_run(reports, bad):
     """[(probe, kind, words)...] for what read_log gave, the whole run's last."""
     run, verdicts = Run(reports), []
-    for probe in list(CASES) + ["order"]:
+    for probe in sorted(CASES) + ["order"]:    # python 2.7 keeps no order of its own
         found = Findings()
         judge_crashes(run, probe, found)
         try:
@@ -1137,11 +1149,13 @@ def main(arguments):
     if len(arguments) != 1:
         print(__doc__)
         return 2
-    with open(arguments[0], encoding="utf-8", errors="replace") as log:
+    with io.open(arguments[0], encoding="utf-8", errors="replace") as log:
         verdicts = judge(log)
     for probe, kind, words in verdicts:
-        print(("%s: %s  %s" % (probe, kind, words)).rstrip())
-    return 0 if verdicts[-1][1] == "PASS" else 1
+        print(("%s: %s  %s" % (probe, kind, words)).rstrip().encode("ascii", "backslashreplace").decode("ascii"))
+    kind = verdicts[-1][1]
+    print("node: %s" % (kind if kind in ("PASS", "FAIL", "INCOMPLETE") else "INCOMPLETE run A is %s" % kind))
+    return 0 if kind == "PASS" else 1
 
 
 if __name__ == "__main__":

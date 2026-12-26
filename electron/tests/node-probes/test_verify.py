@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import verify as v  # noqa: E402
 
+PYTHON2 = "/usr/bin/python2.7"      # the guest's
 PANEL, TRACKING, DEFAULT = "NSModalPanelRunLoopMode", "NSEventTrackingRunLoopMode", "kCFRunLoopDefaultMode"
 MODE = {"panel": PANEL, "menu": TRACKING, "resize": TRACKING, "sheet": DEFAULT}
 FROM, TO = 1000, 11000
@@ -416,7 +417,11 @@ class TheLog(Case):
         self.assertIn("a line has 16001 characters", found[-2][2])
 
     def test_the_program(self):
-        for lines, status, last in ((log(GOOD), 0, "run A: PASS"), (log(GOOD[1:]), 1, "run A: INCOMPLETE"), ([], 1, "run A: INCOMPLETE")):
+        for lines, status, last in ((log(GOOD), 0, "node: PASS"), (log(GOOD[1:]), 1, "node: INCOMPLETE"), ([], 1, "node: INCOMPLETE"),
+                                    (log([n1("real", "panel", node=without(AROUND, 3001, 6999)) if (one["probe"], one["case"]) == ("n1", "real:panel")
+                                          else one for one in GOOD]), 1, "node: FAIL"),
+                                    (log([dict(one, waited_ms=99000, held_ms=99000) if one["probe"] == "n5" and "held_ms" in one
+                                          else one for one in GOOD]), 1, "node: INCOMPLETE run A is MAINTAINER")):
             with tempfile.NamedTemporaryFile("w", suffix=".log") as made, contextlib.redirect_stdout(io.StringIO()) as out:
                 made.write("".join(lines))
                 made.flush()
@@ -429,7 +434,27 @@ class TheLog(Case):
             made.write("nothing\n")
             made.flush()
             ran = subprocess.run([sys.executable, "-B", v.__file__, made.name], stdout=subprocess.PIPE)
-        self.assertEqual((1, b"run A: INCOMPLETE"), (ran.returncode, ran.stdout.splitlines()[-1]))
+        self.assertEqual((1, b"node: INCOMPLETE"), (ran.returncode, ran.stdout.splitlines()[-1]))
+
+    @unittest.skipUnless(os.path.exists(PYTHON2), "only 10.9 has the guest's Python 2.7")
+    def test_the_guests_python_says_the_same(self):
+        """Every report left out, spoiled or crashed in turn: a verdict must not depend on who reads the log."""
+        chance = random.Random(4)
+        logs = [log(GOOD), []]
+        for n, one in enumerate(GOOD):
+            names = [name for name in sorted(one) if name not in ("probe", "case", "seq")]
+            spoiled = [dict(one, status="crashed", reason="signal 11 \u00e9")]
+            for wrong in chance.sample([None, 0, -1, 7.5, 10 ** 400, 2 ** 53, 10 ** 6, True, "text", [], {}], 3):
+                spoiled.append(dict(one, **{chance.choice(names): wrong}))
+            logs += [log(GOOD[:n] + GOOD[n + 1:])] + [log(GOOD[:n] + [bad] + GOOD[n + 1:]) for bad in spoiled]
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as made:
+            json.dump(logs, made)
+            made.flush()
+            script = ("import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import verify\n"
+                      "print(json.dumps([[one[1] for one in verify.judge(lines)] for lines in json.load(open(sys.argv[2]))]))")
+            theirs = json.loads(subprocess.check_output([PYTHON2, "-c", script, HERE, made.name]).decode())
+        for lines, kinds in zip(logs, theirs):
+            self.assertEqual([one[1] for one in v.judge(lines)], kinds)
 
     def test_what_counts_as_a_number(self):
         self.assertEqual([True, True, False, False, False], [v.whole(one) for one in (0, 7, 7.0, True, -1)])
