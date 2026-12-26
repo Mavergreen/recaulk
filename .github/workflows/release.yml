@@ -365,9 +365,8 @@ jobs:
     needs: [build]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    # spec: electron/tests/baseline/guest-baseline.sh -- a probes dispatch adds five runs of the upstream suites,
-    #       within a budget of 4500 s: 75 minutes at worst beside the job's own. A stage-1 lane (electron/tests/probes/lane)
-    #       has 3600 s, and its five untraced runs 1500: 85 minutes
+    # spec: electron/tests/probes/selection.py ROOM -- a probes dispatch may add 6300 s, 105 minutes, to the job's own; a
+    #       selection that may take longer is refused
     timeout-minutes: ${{ inputs.electron_probes && 120 || 60 }}
     permissions:
       contents: read
@@ -398,6 +397,11 @@ jobs:
         with:
           name: electron-probes
           path: ${{ runner.temp }}
+      # spec: electron/tests/probes/selection.py -- a selection the guest could not run stops the job here
+      - name: Read what the probes run
+        if: inputs.electron_probes
+        id: probes
+        run: python3 electron/tests/probes/selection.py output >> "$GITHUB_OUTPUT"
       - name: Unpack the probes into the workspace the guest gets
         if: inputs.electron_probes
         run: mkdir electron-probes && tar -xzf "$RUNNER_TEMP/electron-probes.tgz" -C electron-probes
@@ -421,6 +425,10 @@ jobs:
           debug-on-error: true
           # spec: README.md "Tests" -- the provider's real-delivery tests launch apps, which needs an Aqua session
           aqua-session: true
+          # spec: electron/tests/probes/selection.py node -- half of it runs before the login, and both halves measure time
+          prepare: ${{ steps.probes.outputs.node == 'true' && 'sh electron-probes/probes/guest-prepare.sh' || '' }}
+          watch-processes: ${{ steps.probes.outputs.node != 'true' }}
+          cache-after-prepare: false
           run: |
             set -eu
             sw_vers
@@ -443,7 +451,7 @@ jobs:
             trap '[ -z "$late" ] || { echo "FAIL: after the pkg was installed, these failed:$late; see above"; exit 1; }' EXIT
             RECAULK_BUILD="$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh || late="$late run-runtime-tests.sh"
             sh build/launch-updater.sh || late="$late launch-updater.sh"
-            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
+            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-lanes.sh electron-probe-inputs; fi
             [ "$early" = 0 ] || { echo "FAIL: the tests that ran before the pkg was installed exited $early; see above"; exit 1; }
 
   # spec: tests/guest/run-macos-tier.sh -- the macOS-only tests that need only family packages run on a pristine 10.9.5

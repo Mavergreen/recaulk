@@ -19,7 +19,7 @@ OUT="${PROBES_BUILD_OUT:-$D/out}"
 sh build/build-electron-probes.sh "$OUT"
 CL="$(sh build/fetch-clang22.sh)"
 P="$OUT/wkprobe"
-for f in wkprobe probes/suites probes/server.py probes/run-probes.sh probes/verify.py probes/aquawebkit-version probes/pages/selftest/index.html probes/pages/session/index.html \
+for f in wkprobe probes/suites probes/selection.py probes/judge.py probes/guest-lanes.sh probes/guest-prepare.sh probes/server.py probes/run-probes.sh probes/verify.py probes/aquawebkit-version probes/pages/selftest/index.html probes/pages/session/index.html \
          probes/pages/bridge-world/index.html probes/pages/bridge-world/frame.html \
          probes/pages/context-bridge/index.html probes/pages/context-bridge/bridge.js \
          probes/pages/context-bridge/attack.js probes/pages/context-bridge/late.html probes/pages/sync-path/index.html \
@@ -33,7 +33,7 @@ for f in wkprobe probes/suites probes/server.py probes/run-probes.sh probes/veri
          probes/baseline/electron-runtime-host probes/baseline/libelectron-trace.dylib \
          probes/baseline/trace-hooks probes/baseline/trace-hooks-bare probes/baseline/trace_hooks.py \
          probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine \
-         probes/unit/run-unit.sh probes/unit/slow_server.py probes/lane probes/baseline/guest-stage1.sh \
+         probes/unit/run-unit.sh probes/unit/slow_server.py probes/baseline/guest-stage1.sh \
          probes/baseline/stage1.py probes/baseline/bound.py probes/baseline/trace_compare.py \
          probes/baseline/check/expected/varying-lanes.txt probes/baseline/refactored/runtime/js/codec.js \
          probes/baseline/refactored/tests/app/main.js; do

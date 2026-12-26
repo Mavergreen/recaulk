@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-# platform: host-agnostic -- python3, off the guest; guest-run.sh also imports it in the guest, for the mode list,
-#           so it stays importable by python 2.7
+# platform: host-agnostic -- python3 off the guest; python 2.7 in it, where judge.py runs it too
 # spec: tests/electron/probes-verify.sh -- turns a run's ELECTRON-PROBE lines into verdicts, failing closed:
 #       a mode or check that did not report, or a negative whose positive control did not hold, never passes
 """usage: verify.py LOG [--rules RULES | --unfinished]
@@ -8,7 +7,7 @@
 LOG is a job log holding one run: the guest's lane line, one line per mode, the server's line, one baseline line
 for each run of the upstream suites and the lane-suites line after them. A log without the baseline's five lines
 and the lane-suites line is never PASS: stage 0 passes only with the upstream suites measured in the same run.
-A log of a stage-1 lane (electron/tests/probes/lane) also holds lines of mode stage1. Its verdict is printed as "stage1:
+A log of a stage-1 lane (electron/tests/probes/selection.py) also holds lines of mode stage1. Its verdict is printed as "stage1:
 ...", apart from stage0's, and the exit status is 0 only when both pass.
 RULES is a Python file whose RULES replaces the table here.
 Prints one verdict per mode (baseline's with the checks it classifies, one indented line each) and then
@@ -18,6 +17,7 @@ not (tests/electron/probes-build.sh, on a 10.9 host where the verdicts cannot al
 """
 import argparse
 import collections
+import io
 import json
 import os
 import re
@@ -411,17 +411,28 @@ SSH_PASSES = (
 )
 
 
+def native(value):
+    """VALUE with python 2.7's unicode strings as str, which is what the rules ask of a string."""
+    if sys.version_info[0] > 2:
+        return value
+    if isinstance(value, dict):
+        return dict((native(name), native(inner)) for name, inner in value.items())
+    if isinstance(value, list):
+        return [native(inner) for inner in value]
+    return value.encode("utf-8") if isinstance(value, type(u"")) else value
+
+
 def read_reports(path):
     """The log's reports by mode (lane and server among them), and the number of lines that are not one."""
     reports, bad = {}, 0
-    with open(path, errors="replace") as log:
+    with io.open(path, encoding="utf-8", errors="replace") as log:
         for line in log:
             text = line.partition(MARK)[2].strip()
             # a job log also echoes the scripts that print these lines
             if not text.startswith("{"):
                 continue
             try:
-                report = json.loads(text)
+                report = native(json.loads(text))
                 mode = report["mode"]
                 if not isinstance(mode, str):
                     raise ValueError(mode)

@@ -2,25 +2,21 @@
 # platform: macOS-only -- the disposable 10.9.5 CI guest: it installs system frameworks, swaps the default
 #           keychain and filters the network; POSIX sh and /usr/bin/python 2.7, with no developer tools
 # spec: electron/tests/probes/verify.py -- runs the Electron runtime's stage-0 probes in the lane they are judged in
-#   usage: guest-run.sh INPUTS [MODE...]
-#          INPUTS holds Aqua.WebKit.dmg (build/fetch-electron-probe-inputs.sh). Installs its frameworks, makes
-#          a temporary default keychain, filters the network to loopback and SSH (guest.pf), runs each MODE
-#          in the Aqua session, prints a ELECTRON-PROBE lane line, and puts the keychain and the packet filter
-#          back. With no MODE it takes those the file suites beside it names, and with none there every mode
-#          verify.py has rules for, in its order, then baseline and panes. The log says which it runs. A MODE it
-#          does not know is an error, exit 2, before anything changes; otherwise it exits 0: the verdict is verify.py's, on the job's log. Mode panes runs panes/run_panes.py last, whose lines
-#          panes/verify_panes.py judges and verify.py ignores. Mode baseline is not wkprobe's: baseline/guest-baseline.sh runs
-#          the upstream suites, after the lane line, in the same filtered network. GUEST_AQUA, GUEST_MARKER, MIP_DIR and PYTHON replace the
-#          guest's paths (test_guest_run.py). Without RECAULK_ELECTRON_PROBES=true in the environment, which
-#          release.yml sets for a probes dispatch, it changes nothing.
-#          The file lane beside this one says what mode baseline does. stage0, or no such file: the above.
-#          stage1-before or stage1-final: baseline/guest-stage1.sh runs that lane first, then the untraced suites, each
-#          run under a shorter deadline and all in 1500 s, so that both fit in the job. In these two lanes this exits 1
-#          when guest-stage1.sh, run-probes.sh or the lane file failed, after everything has run.
+#   usage: guest-run.sh INPUTS [NAME...]
+#          INPUTS holds Aqua.WebKit.dmg (build/fetch-electron-probe-inputs.sh). Installs its frameworks, makes a temporary
+#          default keychain, filters the network to loopback and SSH (guest.pf), runs in the Aqua session what
+#          selection.py makes of the NAMEs, or without one of the file suites, and puts the keychain and the packet filter
+#          back. A selection that cannot run is an error, exit 2, before anything changes. In order: wkprobe's modes; an
+#          ELECTRON-PROBE lane line; a stage-1 lane (baseline/guest-stage1.sh); the upstream suites
+#          (baseline/guest-baseline.sh); the panes (panes/run_panes.py); node (node/guest-node.sh). Exits 1 when a part of a
+#          stage-1 lane or of node failed, after everything has run, and else 0: the verdicts are the verifiers', which
+#          guest-lanes.sh runs on this log. GUEST_AQUA, GUEST_MARKER, MIP_DIR, PYTHON and NODE_PREPARE_LOG replace the
+#          guest's paths (test_guest_run.py). Without RECAULK_ELECTRON_PROBES=true in the environment, which release.yml sets
+#          for a probes dispatch, it changes nothing.
 set -u
 say() { echo "electron guest-run: $*"; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
-[ $# -ge 1 ] && INPUTS="$(cd "$1" 2>/dev/null && pwd)" || { say "usage: guest-run.sh INPUTS [MODE...]"; exit 0; }
+[ $# -ge 1 ] && INPUTS="$(cd "$1" 2>/dev/null && pwd)" || { say "usage: guest-run.sh INPUTS [NAME...]"; exit 0; }
 shift
 AQUA="${GUEST_AQUA:-/usr/local/bin/guest-macosx-aqua}"
 MARKER="${GUEST_MARKER:-/usr/local/sbin/guest-macosx-shutdown}"
@@ -30,24 +26,10 @@ PYTHON="${PYTHON:-/usr/bin/python}"
 [ -x "$MARKER" ] || { say "no $MARKER: not a disposable mavericks-vm guest, so nothing was changed"; exit 0; }
 # spec: electron/tests/probes/test_guest_run.py -- the second key: the marker alone would let any guest run this
 [ "${RECAULK_ELECTRON_PROBES:-}" = true ] || { say "RECAULK_ELECTRON_PROBES is not true: no probes run asked for this, so nothing was changed"; exit 0; }
-every="$(PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -c \
-  'import sys; sys.path.insert(0, sys.argv[1]); import verify; print(" ".join(list(verify.RULES) + ["baseline", "panes"]))' "$HERE")" ||
-  { say "error: verify.py names no modes"; exit 2; }
-asked_by="its arguments"
-if [ $# -eq 0 ]; then
-  asked_by="the file suites"
-  [ -f "$HERE/suites" ] || { say "error: the build left out $HERE/suites, which says what to run"; exit 2; }
-  set -- $(sed 's/#.*//' "$HERE/suites")
-fi
-if [ $# -eq 0 ]; then
-  asked_by="no selection, so every suite"
-  # shellcheck disable=SC2086  # mode names hold no spaces
-  set -- $every
-fi
-for mode in "$@"; do
-  case " $every " in *" $mode "*) ;; *) say "error: no suite is named $mode; there are: $every"; exit 2 ;; esac
-done
-say "suites selected: $* ($asked_by)"
+# spec: electron/tests/probes/judge.py -- it takes what was selected from this line
+plan="$("$PYTHON" "$HERE/selection.py" plan "$@")" || exit 2
+eval "$plan"
+say "suites selected: $selected ($selected_by)"
 D="$(mktemp -d "${TMPDIR:-/tmp}/guest-run.XXXXXX")" || { say "mktemp failed"; exit 0; }
 
 # spec: electron/tests/probes/test_guest_run.py -- the exit status, which stays 0 in lane stage0
@@ -76,21 +58,6 @@ restore() {
 trap restore EXIT
 trap 'exit 0' HUP INT TERM
 
-probes=
-panes=
-baseline=
-for mode in "$@"; do
-  if [ "$mode" = baseline ]; then baseline=1; elif [ "$mode" = panes ]; then panes=1; else probes="$probes $mode"; fi
-done
-# spec: electron/tests/probes/test_guest_run.py -- lane says what mode baseline is; it runs nothing when baseline is not among the modes
-stage1=
-lane="$(cat "$HERE/lane" 2>/dev/null)" || lane=stage0
-case "$lane" in
-  stage0) ;;
-  stage1-before|stage1-final)
-    [ -z "$baseline" ] || stage1="$lane" ;;
-  *) say "probes/lane names no lane: $lane; running stage0"; failed=1 ;;
-esac
 # spec: electron/tests/probes/verify.py judge_stage1 -- said first, so that a log cut short after this is not taken for stage 0's
 [ -z "$stage1" ] || echo "ELECTRON-PROBE {\"lane\": \"$stage1\", \"mode\": \"stage1\", \"part\": \"lane\"}"
 # platform: 10.9 tells a user of a crash in a dialog, which would be in a later pass's picture of the screen and may take the
@@ -122,8 +89,8 @@ else
 fi
 
 # spec: electron/tests/baseline/guest-baseline.sh -- what the suites need is installed before the network is filtered
-# spec: electron/tests/panes/run_panes.py -- P0's TLS server is the Node that prepare installs
-[ -z "$baseline$panes" ] || suites prepare "$INPUTS" "$D/baseline-prepared"
+# spec: electron/tests/panes/run_panes.py -- P0's TLS server is the Node that prepare installs, and node compares with it
+[ -z "$baseline$panes$node" ] || suites prepare "$INPUTS" "$D/baseline-prepared"
 
 # spec: .superpowers/specs/2026-12-24-electron-runtime-design.md "Stages" -- a default keychain of the run's own,
 #       in the Aqua session, whose securityd is the one the probes reach
@@ -230,4 +197,10 @@ fi
 # spec: electron/tests/panes/run_panes.py -- it checks for the guest itself, and keeps to its own budget
 [ -z "$panes" ] || "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" "$PYTHON" "$HERE/panes/run_panes.py" ||
   say "run_panes.py exited $?"
-exit 0
+
+# spec: electron/tests/probes/selection.py node -- last, since it crashes things on purpose. Its verifier reads both halves here
+if [ -n "$node" ]; then
+  kept="${NODE_PREPARE_LOG:-/private/var/tmp/recaulk-electron-node-before-login.log}"
+  cat "$kept" 2>/dev/null || { say "no $kept: nothing ran before the login"; failed=1; }
+  "$AQUA" "$PYTHON" "$HERE/baseline/bound.py" 3600 sh "$HERE/node/guest-node.sh" session || { say "guest-node.sh session exited $?"; failed=1; }
+fi

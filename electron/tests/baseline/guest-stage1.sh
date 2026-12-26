@@ -3,7 +3,7 @@
 # spec: electron/tests/probes/verify.py judge_stage1 -- records how the Electron host behaves, traced from outside it
 #   usage: guest-stage1.sh LANE STATE
 #          STATE is what guest-baseline.sh prepare wrote. guest-run.sh calls this with the network filtered, when
-#          probes/lane names one of these LANEs:
+#          probes/suites selects one of these LANEs:
 #            stage1-before  5 complete traced passes of the unmodified host in at most 8 attempts, each printed raw; the
 #                           lanes that vary among them; the unit programs; and suite 14-downloads alone up to 20 times,
 #                           until it crashes

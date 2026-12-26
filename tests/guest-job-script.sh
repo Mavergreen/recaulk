@@ -34,7 +34,7 @@ stub usr/libexec/PlistBuddy 'case " $BREAK " in *" version "*) echo 9.9.9 ;; *) 
 stub usr/local/bin/guest-macosx-aqua 'exec "$@"'
 stub work/tests/guest/run-runtime-tests.sh "NAME=suites; if [ \"\${1:-}\" = --before-install ]; then NAME=before; fi; $says"
 stub work/build/launch-updater.sh "NAME=updater; $says"
-stub work/electron-probes/probes/guest-run.sh "NAME=probes; $says"
+stub work/electron-probes/probes/guest-lanes.sh "NAME=probes; $says"
 
 # spec: tests/guest-job-script.sh -- run_with BREAK PROBES: the script's status in rc, and what ran in ran
 run_with() {

@@ -65,9 +65,9 @@ class GuestRunTest(unittest.TestCase):
         self.log = os.path.join(self.dir, "log")
         self.probes = os.path.join(self.dir, "probes")
         os.mkdir(self.probes)
-        for name in ("guest-run.sh", "guest.pf", "verify.py"):
+        for name in ("guest-run.sh", "guest.pf", "verify.py", "selection.py"):
             shutil.copy(os.path.join(HERE, name), self.probes)
-        self.write(os.path.join(self.probes, "suites"), "# none\n")
+        self.write(os.path.join(self.probes, "suites"), "stage0\npanes\n")
         self.write(os.path.join(self.probes, "run-probes.sh"), RUN_PROBES)
         os.mkdir(os.path.join(self.probes, "baseline"))
         self.write(os.path.join(self.probes, "baseline", "guest-baseline.sh"), BASELINE)
@@ -154,8 +154,8 @@ class GuestRunTest(unittest.TestCase):
         self.assertLess(panes, self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain"))
         # no crash may put a dialog over them
         self.assertLess(self.index(log, "defaults write com.apple.CrashReporter DialogType none"), run)
-        self.assertIn("electron guest-run: suites selected: selftest session bridge-world context-bridge sync-path storage "
-                      "storage-named storage-identified sandbox baseline panes (no selection, so every suite)", out.splitlines())
+        # said first of all, for judge.py
+        self.assertEqual("electron guest-run: suites selected: stage0 panes (the file suites)", out.splitlines()[0])
         self.assertLess(run, suites)
         self.assertEqual(log[prepare].split()[3], log[suites].split()[2])
         lines = out.splitlines()
@@ -181,24 +181,19 @@ class GuestRunTest(unittest.TestCase):
                         [i for i, l in enumerate(lines) if '"lane-suites"' in l][0])
         self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
 
-    def lane(self, name):
-        self.write(os.path.join(self.probes, "lane"), name + "\n")
-
     def test_default_lane_is_unchanged(self):
-        # spec: guest-run.sh -- stage0, and no lane file at all: what stage 0's runs did, and nothing of stage 1
-        for name in (None, "stage0"):
-            if name:
-                self.lane(name)
-            out, log, _ = self.run_guest("inputs", STAGE1_STATUS="1", PROBES_STATUS="3")
-            self.assertNotIn("stage1", out)
-            self.assertEqual([l.split()[0] for l in log if l.startswith(("run-probes", "guest-"))
-                              and not l.startswith("guest-macosx-aqua")],
-                             ["guest-baseline", "run-probes", "guest-baseline"])
-            self.assertTrue(log[self.index(log, "guest-baseline run ")].endswith(" watchdog= budget="), log)
+        # spec: guest-run.sh -- stage0: what stage 0's runs did, and nothing of stage 1
+        self.select("stage0")
+        out, log, _ = self.run_guest("inputs", STAGE1_STATUS="1", PROBES_STATUS="3")
+        self.assertNotIn("stage1", out)
+        self.assertEqual([l.split()[0] for l in log if l.startswith(("run-probes", "guest-", "run_panes"))
+                          and not l.startswith("guest-macosx-aqua")],
+                         ["guest-baseline", "run-probes", "guest-baseline"])
+        self.assertTrue(log[self.index(log, "guest-baseline run ")].endswith(" watchdog= budget="), log)
 
     def test_a_stage1_lane_runs_before_the_untraced_suites(self):
         for name in ("stage1-before", "stage1-final"):
-            self.lane(name)
+            self.select(name)
             code, out, log, _ = self.run_to_status("inputs")
             self.assertEqual(code, 0, out)
             stage1, suites = self.index(log, "guest-stage1 " + name), self.index(log, "guest-baseline run ")
@@ -207,39 +202,65 @@ class GuestRunTest(unittest.TestCase):
             self.assertEqual(log[stage1].split()[2], log[suites].split()[2])
             self.assertTrue(log[suites].endswith(" watchdog=300 budget=1500"), log)
             self.assertLess(suites, self.index(log, "pfctl -f /etc/pf.conf"))
-            # the first line of all, so that no log cut short is taken for stage 0's
-            self.assertEqual(json.loads(out.splitlines()[0][len("ELECTRON-PROBE "):]),
+            # the first line but one, so that no log cut short is taken for stage 0's
+            self.assertEqual(json.loads(out.splitlines()[1][len("ELECTRON-PROBE "):]),
                              {"mode": "stage1", "part": "lane", "lane": name})
 
     def test_a_part_that_fails_in_a_stage1_lane_stops_nothing_and_fails_the_job(self):
-        self.lane("stage1-before")
+        self.select("stage1-before panes")
         for broken in ({"STAGE1_STATUS": "1"}, {"PROBES_STATUS": "3"}, {"HDIUTIL_STATUS": "1", "STAGE1_STATUS": "1"}):
             code, out, log, lanes = self.run_to_status("inputs", **broken)
             self.assertEqual(code, 1, out)
             self.index(log, "guest-stage1 stage1-before")
             self.index(log, "guest-baseline run ")
+            self.index(log, "run_panes ")
             self.index(log, "pfctl -X 4242")
             self.index(log, "security delete-keychain ")
             self.assertEqual(len(lanes), 1)
 
-    def test_a_stage1_lane_without_the_baseline_runs_only_what_was_named(self):
-        self.lane("stage1-before")
+    def test_a_mode_alone_runs_only_what_was_named(self):
+        self.select("stage1-before")
         out, log, _ = self.run_guest("inputs", "session", STAGE1_STATUS="1")
         self.assertFalse([l for l in log if l.startswith(("guest-stage1", "guest-baseline"))], log)
         self.assertNotIn("stage1", out)
 
-    def test_an_unknown_lane_runs_stage0_and_fails_the_job(self):
-        self.lane("stage9")
-        code, out, log, _ = self.run_to_status("inputs")
-        self.assertEqual(code, 1)
-        self.assertIn("electron guest-run: probes/lane names no lane: stage9; running stage0", out.splitlines())
-        self.index(log, "guest-baseline run ")
-        self.assertFalse([l for l in log if l.startswith("guest-stage1")], log)
+    def node_programs(self):
+        os.mkdir(os.path.join(self.probes, "node"))
+        self.write(os.path.join(self.probes, "node", "guest-node.sh"),
+                   '#!/bin/sh\necho "guest-node $*" >> "$LOG"\necho "node says $1"\nexit ${NODE_STATUS:-0}\n')
+        self.write(os.path.join(self.probes, "node", "verify.py"), "")
 
-    def test_this_branchs_lane_is_one_it_knows(self):
-        with open(os.path.join(HERE, "lane")) as named:
-            self.lane(named.read().strip())
-        self.run_guest("inputs")
+    def test_node_runs_last_in_the_same_lane_after_what_ran_before_the_login(self):
+        self.node_programs()
+        shutil.copy(os.path.join(HERE, "..", "baseline", "bound.py"), os.path.join(self.probes, "baseline"))
+        self.select("panes node")
+        kept = os.path.join(self.dir, "kept")
+        self.write(kept, "the first half's log\n")
+        for status in ("0", "5"):
+            code, out, log, lanes = self.run_to_status("inputs", NODE_PREPARE_LOG=kept, NODE_STATUS=status)
+            self.assertEqual(code, 0 if status == "0" else 1, out)
+            node = self.index(log, "guest-node session")
+            self.assertLess(self.index(log, "guest-baseline prepare "), self.index(log, "pfctl -E"))
+            self.assertLess(self.index(log, "run_panes "), node)
+            self.assertLess(self.index(log, "pfctl -E"), node)
+            self.assertLess(node, self.index(log, "pfctl -f /etc/pf.conf"))
+            self.assertLess(node, self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain"))
+            self.assertIn("guest-macosx-aqua ", log[node - 1])
+            lines = out.splitlines()
+            self.assertLess(lines.index("the first half's log"), lines.index("node says session"))
+            self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline run"))], log)
+            self.assertEqual(len(lanes), 1)
+        os.unlink(kept)
+        code, out, log, _ = self.run_to_status("inputs", NODE_PREPARE_LOG=kept)
+        self.assertEqual(code, 1)
+        self.assertIn("nothing ran before the login", out)
+        self.index(log, "guest-node session")
+
+    def test_node_without_its_programs_changes_nothing(self):
+        self.select("node")
+        code, out, log, lanes = self.run_to_status("inputs")
+        self.assertEqual((code, log, lanes), (2, [], []))
+        self.assertIn("error: node is selected and its programs are not in this build", out)
 
     def test_with_no_default_keychain_it_makes_none(self):
         # spec: guest-run.sh -- a default it cannot put back would be left naming a deleted keychain
@@ -314,22 +335,21 @@ class GuestRunTest(unittest.TestCase):
 
     def test_a_selection_it_cannot_follow_is_an_error_and_changes_nothing(self):
         self.select("session\npains\n")
-        out, log, lanes = self.run_guest("inputs", status=2)
+        out, log, lanes = self.refused("inputs")
         self.assertEqual((log, lanes), ([], []))
-        self.assertIn("error: no suite is named pains; there are: selftest ", out)
-        out, log, _ = self.run_guest("inputs", "panes", "-x", status=2)
+        self.assertIn("error: no suite is named pains; there are: stage0 ", out)
+        out, log, _ = self.refused("inputs", "panes", "-x")
         self.assertEqual(log, [])
         self.assertIn("error: no suite is named -x", out)
         os.unlink(os.path.join(self.probes, "suites"))
-        out, log, _ = self.run_guest("inputs", status=2)
+        out, log, _ = self.refused("inputs")
         self.assertEqual(log, [])
-        self.assertIn("error: the build left out ", out)
+        self.assertIn("error: no file ", out)
 
-    def test_this_branchs_selection_is_one_it_can_follow(self):
-        # a wrong name is found here, by the build job, and not in the guest
-        shutil.copy(os.path.join(HERE, "suites"), self.probes)
-        out, _, _ = self.run_guest("inputs")
-        self.assertIn("electron guest-run: suites selected: ", out)
+    def refused(self, *args):
+        code, out, log, lanes = self.run_to_status(*args)
+        self.assertEqual(code, 2, out)
+        return out, log, lanes
 
     def test_changes_nothing_outside_a_disposable_guest(self):
         out, log, lanes = self.run_guest("inputs", GUEST_MARKER=os.path.join(self.dir, "absent"))

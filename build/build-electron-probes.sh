@@ -16,7 +16,8 @@
 #                                  and what a stage-1 lane adds: its driver, the trace comparer, and in refactored/
 #                                  electron/runtime's JavaScript beside the same test app
 #          OUTDIR/probes/unit/     the unit programs of electron/tests/unit, with run-unit.sh and slow_server.py
-#          OUTDIR/probes/lane      which of guest-run.sh's lanes the guest runs
+#          OUTDIR/probes/suites    what the guest runs (electron/tests/probes/selection.py, which also says what stage 4's
+#                                  programs must put at OUTDIR/probes/node/ here)
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: sh build/build-electron-probes.sh OUTDIR" >&2; exit 2; }
@@ -30,7 +31,8 @@ eval "$env"
 S="$ROOT/electron/tests/probes"
 rm -rf "$OUT/probes"
 mkdir -p "$OUT/probes"
-cp "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$S/guest-run.sh" "$S/guest.pf" "$S/suites" "$OUT/probes/"
+cp "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$S/selection.py" "$S/judge.py" "$S/guest-run.sh" \
+  "$S/guest-lanes.sh" "$S/guest-prepare.sh" "$S/guest.pf" "$S/suites" "$OUT/probes/"
 cp "$ROOT/components/aquawebkit/version" "$OUT/probes/aquawebkit-version"
 # spec: electron/tests/probes/verify.py pinned_webkit -- probe.m tests the two versions verify.py derives, so the
 #       pin has one reader
