@@ -343,6 +343,8 @@ function build(channel, env) {
     return true;
   }
 
+  const isHandled = (scheme) => schemeHandlers.has(String(scheme).toLowerCase());
+
   const createProtocol = (partition) => ({
     registerSchemesAsPrivileged(schemes) {
       for (const entry of schemes || []) {
@@ -357,9 +359,11 @@ function build(channel, env) {
     registerStreamProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
     handle: (scheme, handler) => {
       if (!registerScheme(partition, scheme, handler)) throw new Error(`Failed to register protocol: ${scheme}`);
-      return true;
     },
-    unhandle: (scheme) => unregisterScheme(partition, scheme),
+    unhandle: (scheme) => {
+      if (!isHandled(scheme)) throw new Error(`Failed to unhandle protocol: ${scheme}`);
+      unregisterScheme(partition, scheme);
+    },
     interceptFileProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
     interceptStringProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
     interceptBufferProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
@@ -367,12 +371,9 @@ function build(channel, env) {
     interceptStreamProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
     uninterceptProtocol: (scheme) => unregisterScheme(partition, scheme),
     unregisterProtocol: (scheme) => unregisterScheme(partition, scheme),
-    isProtocolRegistered: (scheme) => schemeHandlers.has(String(scheme).toLowerCase()),
-    isProtocolHandled: (url) => {
-      try { return Promise.resolve(schemeHandlers.has(new URL(url).protocol.replace(':', ''))); }
-      catch (err) { return Promise.resolve(false); }
-    },
-    isProtocolIntercepted: (scheme) => schemeHandlers.has(String(scheme).toLowerCase()),
+    isProtocolRegistered: isHandled,
+    isProtocolHandled: isHandled,
+    isProtocolIntercepted: isHandled,
   });
   const protocolModule = createProtocol('');
   defaultSession.protocol = protocolModule;

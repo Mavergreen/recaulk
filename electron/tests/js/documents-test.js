@@ -246,6 +246,24 @@ const cases = {
     assert.strictEqual(asked, 1);
   },
 
+  // Genuine 28.3.3 and 44.12.2 (run 51949593053, schemes). They weren't asked what the older calls answer, or isProtocolHandled for a
+  // scheme without a handler
+  async 'protocol.handle, unhandle and isProtocolHandled answer as Electron does'() {
+    const host = start();
+    const { protocol } = host.electron;
+    host.answers['protocol.register'] = () => 1;
+    assert.strictEqual(protocol.isProtocolHandled('kept'), false);
+    assert.strictEqual(protocol.handle('kept', () => {}), undefined);
+    assert.strictEqual(protocol.isProtocolHandled('kept'), true);
+    assert.throws(() => protocol.unhandle('none'), { name: 'Error', message: 'Failed to unhandle protocol: none' });
+    assert.deepStrictEqual(host.take('protocol.unregister'), []);
+    assert.strictEqual(protocol.unhandle('kept'), undefined);
+    assert.deepStrictEqual(host.take('protocol.unregister').map((frame) => frame.p.scheme), ['kept']);
+    assert.strictEqual(protocol.isProtocolHandled('kept'), false);
+    assert.throws(() => protocol.unhandle('kept'), /Failed to unhandle protocol: kept/);
+    for (const older of ['unregisterProtocol', 'uninterceptProtocol']) assert.strictEqual(protocol[older]('none'), true, older);
+  },
+
   // spec: electron/runtime/host/EHApp.m partitionOf -- a command that names no partition is about the default session
   async 'each session names itself in its commands, and the default one names none'() {
     const host = start();
