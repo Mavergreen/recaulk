@@ -171,8 +171,10 @@ class Node(unittest.TestCase):
     def test_a_library_that_the_runtime_was_not_built_for(self):
         rule = [x for x in p.REQUIREMENTS["rules"] if x["id"] == "bound"][0]
         self.assertEqual((rule["by"], rule["when"]), (["runtime"], "launch"))
-        for word in ("before any of the app's code", "either mode", "by name", "RTLD_NOW", "UNVERIFIED", "amendment 13, A"):
+        for word in ("before any of the app's code", "either mode", "by name", "RTLD_NOW", "UNVERIFIED", "amendment 13, A",
+                     "recorded decision of the maintainer", "not installed"):
             self.assertIn(word, rule["says"] + rule["wrong"])
+        self.assertNotIn("a list", rule["says"])
 
     def test_what_imports_says(self):
         says = [x for x in p.REQUIREMENTS["rules"] if x["id"] == "imports"][0]["says"]
