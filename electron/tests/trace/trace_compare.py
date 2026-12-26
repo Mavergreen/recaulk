@@ -972,7 +972,10 @@ def reload_showed(streams):
 
 
 def reload_note(before, after, varying):
-    """What to tell a reader when every lane that differs is one that suite 11's reload can change, or None. The verdict stays.
+    """What to tell a reader when suite 11's reload can be all that differs, or None. The verdict stays.
+
+    It can when every lane that differs is one it changes, and none does once the passes whose reload showed are left out.
+    A fault in those lanes that only such a pass has is not told apart from it.
 
     spec: electron/upstream/tests/app/suites/11-web-contents.js "reload fires a fresh load" -- its wait ends early, so the
           next loadURL replaces the reload, whose page may show first. It did so in none of G1's 5 passes, so there is no
@@ -981,11 +984,12 @@ def reload_note(before, after, varying):
     lanes_ = set(lane for lane, _ in differing(before, after, varying))
     if not lanes_ or lanes_ - RELOAD_LANES:
         return None
-    before, after = ([one.reload_showed for one in passes] for passes in (before, after))
+    unshown = [[one for one in passes if not one.reload_showed] for passes in (before, after)]
+    if not all(unshown) or differing(unshown[0], unshown[1], varying):
+        return None
     return (u"only lanes that suite 11's \"reload fires a fresh load\" can change by chance; the reload's page showed in "
-            u"%d of %d passes before and %d of %d after%s" % (
-                sum(before), len(before), sum(after), len(after),
-                u"" if any(before + after) else u", so it does not explain them"))
+            u"%d of %d passes before and %d of %d after; without those passes nothing differs" % (
+                len(before) - len(unshown[0]), len(before), len(after) - len(unshown[1]), len(after)))
 
 
 def compare(before, after, varying):

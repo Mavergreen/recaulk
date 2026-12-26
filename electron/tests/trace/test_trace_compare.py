@@ -1027,14 +1027,21 @@ class TraceCompare(unittest.TestCase):
             run.fd3_out.insert([n for n, frame in enumerate(run.fd3_out) if frame.get("n") == "window.didFailLoad"][0], first)
         for before, after, counts in (([no, no], [no, yes], "0 of 2 passes before and 1 of 2 after"),
                                       ([no, yes], [no, no], "1 of 2 passes before and 0 of 2 after"),
-                                      ([no], [self.reloaded(False, shows_only)], "0 of 1 passes before and 1 of 1 after")):
+                                      ([no], [no, self.reloaded(False, shows_only)], "0 of 1 passes before and 1 of 2 after")):
+            counts += "; without those passes nothing differs"
             lines = self.expect("FAIL", before, after)
             self.assertEqual([line for line in lines if line.startswith("NOTE")], [note + counts])
             self.assertTrue(lines[lines.index(note + counts) + 1].startswith("FAIL "), lines)
-        # the same lanes, and no reload to put it down to
+        # the same lanes differ in a pass whose reload did not show, whatever another pass showed
         lost = self.reloaded(False, lambda run: run.fd3_out.remove(first))
-        lines = self.expect("FAIL", [no], [lost])
-        self.assertIn(note + "0 of 1 passes before and 0 of 1 after, so it does not explain them", lines)
+
+        def elsewhere(run):
+            [frame for frame in run.fd3_out if frame.get("n") == "window.didNavigate"][-1]["p"]["url"] = "b"
+        wrong, both = self.reloaded(False, elsewhere), self.reloaded(True, elsewhere)
+        for before, after in (([no], [lost]), ([no, no], [lost, yes]), ([no, yes], [lost, lost]), ([no, no], [wrong, both]),
+                              # and with no pass left on one side, nothing shows that the rest is the same
+                              ([no, no], [yes, yes]), ([yes, yes], [no, no])):
+            self.assertFalse([line for line in self.expect("FAIL", before, after) if "NOTE" in line])
         # nothing differs, or something else does too
         self.assertFalse([line for line in self.expect("PASS", [yes], [yes]) if "NOTE" in line])
 
