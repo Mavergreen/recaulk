@@ -154,6 +154,17 @@ class Host(unittest.TestCase):
                                         "menu": [["before-quit"], 2], "close, let": [["close2", "destroyed2", "closed2"], 1],
                                         "the end": order}, self.said)
 
+    def test_the_last_window_that_a_person_closes_ends_the_app(self):
+        self.run_app("""
+          const heard = [], window = new BrowserWindow(page());
+          for (const name of ['before-quit', 'will-quit']) app.on(name, () => heard.push(name));
+          window.on('closed', () => heard.push('closed'));
+          app.on('quit', () => report('the end', heard));
+          window.loadURL('test:press').catch(() => {});
+          await wait(20000);
+        """)
+        self.assertEqual(self.reports, {"the end": ["closed", "before-quit", "will-quit"]}, self.said)
+
     def popup(self, handler, how, *creations):
         return self.run_app("""
           const window = new BrowserWindow(page());

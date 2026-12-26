@@ -81,7 +81,13 @@ function createApp(ctx) {
     for (const window of open.reverse()) window.close();
   };
   ctx.windowStays = () => { if (quitting) stay(); };
-  ctx.windowClosed = () => { if (quitting && ![...ctx.windows.values()].some((window) => !window.isView)) end(); };
+  // spec: the same run and case: the last window has closed, not for a quit, and an app that doesn't listen quits. How, is read in both
+  //       releases' lib/browser/init.ts: by a listener of Electron's own, so removeAllListeners keeps the app running.
+  app.on('window-all-closed', () => { if (app.listenerCount('window-all-closed') === 1) quit(); });
+  ctx.windowClosed = () => {
+    if ([...ctx.windows.values()].some((window) => !window.isView)) return;
+    if (quitting) end(); else lets(app, 'window-all-closed');
+  };
   ctx.channel.on('event:app.beforeQuit', quit);        // a person or the system asks for it
   // Electron delivers custom-scheme launches through open-url; apps use it to
   // complete a browser-based sign-in handoff.

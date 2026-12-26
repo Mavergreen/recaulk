@@ -1621,6 +1621,7 @@ const cases = {
       const host = start(), { app } = host.electron, all = [];
       const first = watched(host, all, '1 '), second = watched(host, all, '2 ');
       const refuses = (event) => event.preventDefault();
+      app.on('window-all-closed', () => all.push('all closed'));
       const by = who === 'close' ? second.window : app;
       if (who !== 'the page') by.once(who, refuses);
       app.quit();
@@ -1630,8 +1631,10 @@ const cases = {
       if (who === 'close') assert.deepStrictEqual(all, ['2 close', '1 close']);
       if (who !== 'will-quit') {
         host.emit('window.closed', { windowId: first.window.id });
+        assert.ok(!all.includes('all closed'));
         host.emit('window.closed', { windowId: second.window.id });   // closing the rest later doesn't quit
       }
+      assert.strictEqual(all.filter((each) => each === 'all closed').length, who === 'will-quit' ? 0 : 1, who);
       assert.strictEqual(host.take('app.quit').length, 0, who);
       app.quit();
       assert.strictEqual(host.take('app.quit').length, 1, who);
@@ -1648,6 +1651,65 @@ const cases = {
     window.on('close', () => window.destroy());
     app.quit();
     assert.deepStrictEqual([asked, host.take('app.quit').length, host.take('app.stays').length], [1, 1, 0]);
+  },
+
+  // GENUINE: 28.3.3 and 44.12.2 alike, run 52016099374, `endings`: "the last window closes", "the last window closes, and somebody
+  // listens", "nothing left to do". What isn't there is by the source: init.ts and window_list.cc
+  async 'the last window that closes ends an app that does not listen for it'() {
+    const ENDS = ['before-quit', 'will-quit', 'quit'], STAYS = ['window-all-closed'];
+    const begin = () => {
+      const host = start(), { app } = host.electron, all = [];
+      for (const name of ENDS) app.on(name, () => all.push(name));
+      const listen = () => app.on('window-all-closed', () => all.push('window-all-closed'));
+      return { host, app, all, listen, quits: () => host.take('app.quit').length };
+    };
+    for (const listens of [false, true]) for (const by of ['a person', 'destroy()']) {
+      const { host, all, listen, quits } = begin();
+      if (listens) listen();
+      const first = watched(host, all), second = watched(host, all);
+      const { BrowserView } = host.electron;
+      new BrowserView();                                               // a view is no window
+      const ends = ({ window }) => (by === 'destroy()' ? window.destroy() : host.emit('window.closed', { windowId: window.id }));
+      const gone = by === 'destroy()' ? ['closed'] : ['destroyed', 'closed'];
+      ends(first);
+      assert.deepStrictEqual([all.splice(0), quits()], [gone, 0]);
+      ends(second);
+      assert.deepStrictEqual([all.splice(0), quits()], [[...gone, ...(listens ? STAYS : ENDS)], listens ? 0 : 1], by);
+      if (!listens) continue;
+      ends(watched(host));                                             // and each time that there is none again
+      assert.deepStrictEqual([all.splice(0), quits()], [STAYS, 0]);
+    }
+    {
+      const { host, app, all, quits } = begin();                        // one that never had a window, and one that has a view only
+      host.emit('app.ready');
+      new host.electron.BrowserView().destroy();
+      await settle();
+      assert.deepStrictEqual([all, quits()], [[], 0]);
+      new host.electron.BrowserWindow();
+      app.quit();                                                       // the quit goes on by itself
+      app.on('window-all-closed', () => all.push('window-all-closed'));
+      host.emit('window.closed', { windowId: host.electron.BrowserWindow.getAllWindows().find((window) => !window.isView).id });
+      assert.deepStrictEqual([all, quits()], [ENDS, 1]);
+    }
+    for (const where of ['window-all-closed', 'closed']) {             // a window is made in the listener
+      const { host, app, all, listen, quits } = begin(), { window } = watched(host);
+      let made;
+      const makes = () => { made = made || watched(host).window; };
+      if (where === 'closed') window.on('closed', makes); else app.on('window-all-closed', makes);
+      host.emit('window.closed', { windowId: window.id });
+      assert.deepStrictEqual([all, quits(), made.isDestroyed()], [[], 0, false], where);
+      listen();
+      host.emit('window.closed', { windowId: made.id });
+      assert.deepStrictEqual([all, quits()], [STAYS, 0], where);
+    }
+    {
+      const { host, app, all, quits } = begin();                        // called off, it runs on without a window
+      app.once('before-quit', (event) => event.preventDefault());
+      watched(host).window.destroy();
+      assert.deepStrictEqual([all.splice(0), quits()], [['before-quit'], 0]);
+      app.once('window-all-closed', () => { throw new Error('mine'); });
+      assert.deepStrictEqual([await uncaught(() => watched(host).window.destroy()), all, quits()], [['mine'], [], 0]);
+    }
   },
 
   // spec: electron/runtime/host/EHChannel.m nextCommand -- it leaves these queued while the host waits for the app
