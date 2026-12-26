@@ -1,8 +1,8 @@
 // spec: engine_host.h
 #import <netinet/in.h>
 #import <sys/socket.h>
+#import <sys/time.h>
 #import "engine_host.h"
-#import "WebKitLegacy.h"
 
 NSString *gServer, *gDirectory;
 const char *gCase = "main";
@@ -11,6 +11,7 @@ char gFirstFailure[200];
 const char *gNotRun, *gNoPass;
 BOOL gDefers;
 id<EHEngine> gEngine;
+const EHForms *gForms;
 NSMutableArray *gPrinted;
 NSArray *gPanelURLs;
 
@@ -38,8 +39,7 @@ void checkFailed(const char *file, int line, const char *what, NSString *details
     printf("%s: %s:%d: %s: %s\n", gCase, slash ? slash + 1 : file, line, what, [details UTF8String]);
 }
 
-// What is due by now: at once, or in the next few turns
-void settle(void) { if (gDefers) turn(0.1, nil); }
+void letPass(NSTimeInterval seconds) { turn(seconds, nil); }
 
 #pragma mark - The host's end
 
@@ -70,17 +70,21 @@ void settle(void) { if (gDefers) turn(0.1, nil); }
     [loads addObject:[NSString stringWithFormat:@"%@ %ld", event, (long)[view eventLoadNumber]]];
 }
 - (void)view:(id<EHEngineView>)view didReceiveMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame {
+    NSString *text = gForms->textOf(message);
+    if (!text) return;
     [events addObject:@"message"];
-    [messages addObject:[message wire]];
+    [messages addObject:text];
     [frames addObject:frame];
-    if (onMessage) onMessage(view, [message wire]);
+    if (onMessage) onMessage(view, text);
 }
 - (void)view:(id<EHEngineView>)view answerSyncMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame
        reply:(void (^)(EHIPCPayload *reply))reply {
+    NSString *text = gForms->textOf(message);
+    if (!text) { reply(nil); return; }
     [events addObject:@"sync"];
-    [messages addObject:[message wire]];
+    [messages addObject:text];
     [frames addObject:frame];
-    if (onSync) onSync(view, [message wire], reply); else reply(nil);
+    if (onSync) onSync(view, text, reply); else reply(nil);
 }
 - (void)view:(id<EHEngineView>)view preloadFailed:(NSString *)message { [events addObject:@"preloadFailed"]; }
 - (void)viewDidStartLoading:(id<EHEngineView>)view {
@@ -170,22 +174,52 @@ void settle(void) { if (gDefers) turn(0.1, nil); }
 
 @implementation PlainHost
 - (BOOL)respondsToSelector:(SEL)selector {
-    return selector != @selector(view:menuItemsForContext:defaults:) && [super respondsToSelector:selector];
+    return selector != @selector(view:menuItemsForContext:defaults:) && selector != @selector(viewWantsToClose:)
+        && [super respondsToSelector:selector];
 }
 @end
 
-id<EHEngineView> viewFor(Host *host, NSInteger viewId, NSString *preload) {
+NSString *const kUnit =
+    @"const { ipcRenderer, contextBridge, webUtils } = require('electron');\n"
+    "let got = '';\n"
+    "ipcRenderer.on('unit', (event, text) => { got += text; });\n"
+    "const unit = {\n"
+    "  send: (text) => { ipcRenderer.send('unit', text); },\n"
+    "  sendSync: (text) => {\n"
+    "    let answer;\n"
+    "    try { answer = ipcRenderer.sendSync('unit', text); } catch (e) { /* none came */ }\n"
+    "    return answer === undefined ? null : answer;\n"
+    "  },\n"
+    "  got: () => got,\n"
+    "  pathFor: (file) => webUtils.getPathForFile(file),\n"
+    "};\n"
+    "contextBridge.exposeInMainWorld('unit', unit);\n";
+
+static EHPreloadScript *preloadScript(NSString *source) {
+    EHPreloadScript *script = [[[EHPreloadScript alloc] init] autorelease];
+    [script setSource:source];
+    [script setWorld:EHWorldPreload];
+    return script;
+}
+NSArray *preloads(NSArray *sources) {
+    NSMutableArray *scripts = [NSMutableArray array];
+    if (gForms->runtime) [scripts addObject:preloadScript(gForms->runtime())];
+    for (NSString *source in sources) [scripts addObject:preloadScript(source)];
+    return scripts;
+}
+static id<EHEngineView> viewWith(Host *host, NSInteger viewId, NSArray *scripts) {
     EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
     [configuration setViewId:viewId];
     [configuration setFrame:NSMakeRect(0, 0, 300, 200)];
     [configuration setDelegate:host];
-    if (preload) {
-        EHPreloadScript *script = [[[EHPreloadScript alloc] init] autorelease];
-        [script setSource:preload];
-        [script setWorld:EHWorldPreload];
-        [configuration setPreloadScripts:@[script]];
-    }
+    [configuration setPreloadScripts:scripts];
     return [gEngine createViewWithConfiguration:configuration];
+}
+id<EHEngineView> viewFor(Host *host, NSInteger viewId, NSString *preload) {
+    return viewWith(host, viewId, preload ? @[preloadScript(preload)] : nil);
+}
+id<EHEngineView> unitView(Host *host, NSInteger viewId, NSString *more) {
+    return viewWith(host, viewId, preloads(@[[kUnit stringByAppendingString:more ?: @""]]));
 }
 
 NSString *served(NSString *path) { return [gServer stringByAppendingString:path]; }
@@ -197,42 +231,36 @@ void begin(id<EHEngineView> view, NSString *name, NSString *html) {
 void load(Host *host, id<EHEngineView> view, NSString *name, NSString *html) {
     NSUInteger before = [host count:@"finish"];
     begin(view, name, html);
-    CHECK(turn(10, ^BOOL { return [host count:@"finish"] > before; }), @"%@ did not load: %@", name, host->events);
+    CHECK(waitFor(^BOOL { return [host count:@"finish"] > before; }), @"%@ did not load: %@", name, host->events);
 }
 
 // What a script gives, as the engine's evaluate: reports it
 NSString *value(id<EHEngineView> view, NSString *script) {
-    __block NSString *wire = nil;
+    __block NSString *given = nil;
     __block int times = 0;
     [view evaluate:script inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {
         times++;
-        wire = [[result wire] retain];
+        given = result ? [gForms->resultOf(result) retain] : nil;
     }];
-    turn(5, ^BOOL { return times > 0; });
+    waitFor(^BOOL { return times > 0; });
     CHECK(times == 1, @"%d completions", times);
-    return [wire autorelease];
+    return [given autorelease];
 }
-
-// The same, for a view that is closed
-NSString *valueInWebView(NSView *webView, NSString *script) {
-    return [(WebView *)webView stringByEvaluatingJavaScriptFromString:script];
-}
-
-EHIPCPayload *payload(NSString *wire) { return [EHIPCPayload payloadWithWire:wire]; }
 
 // After a close, nothing more may come: long enough for what a page still had to do
 void quiet(Host *host, id<EHEngineView> view) {
     NSArray *before = [[host->events copy] autorelease];
-    valueInWebView([view view], @"window.__electronHostBridge && __electronHostBridge.send('after'); document.title = 'after'");
-    turn(0.3, nil);
+    if ([view closed] && gForms->poke) gForms->poke(view);
+    letPass(0.3);
     CHECK([host->events isEqual:before], @"%@, then %@", before, host->events);
 }
 
-// The last page shown, once the view has finished showing it
+// Loads this address, and returns once it has finished. Another load may finish first: clearHistory may begin one.
 void show(Host *host, id<EHEngineView> view, NSString *url) {
     NSUInteger before = [host count:@"finish"];
     [view loadURL:url];
-    CHECK(turn(10, ^BOOL { return [host count:@"finish"] > before; }), @"%@ did not load: %@", url, host->events);
+    CHECK(waitFor(^BOOL { return [host count:@"finish"] > before && [host->finishedURL isEqual:url]; }), @"%@ did not load: %@",
+          url, host->events);
 }
 
 @implementation Drag
@@ -259,6 +287,17 @@ NSString *nobodysURL(void) {
     CHECK(bind(s, (struct sockaddr *)&address, size) == 0 && getsockname(s, (struct sockaddr *)&address, &size) == 0);
     close(s);
     return [NSString stringWithFormat:@"http://127.0.0.1:%d/none", ntohs(address.sin_port)];
+}
+
+// A file of this program's own, whose name is the last part, with this text and this time
+NSString *datedFile(NSString *place, NSString *text, time_t modified) {
+    NSString *path = [gDirectory stringByAppendingPathComponent:place];
+    [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent]
+                              withIntermediateDirectories:YES attributes:nil error:NULL];
+    struct timeval times[2] = {{modified, 0}, {modified, 0}};
+    CHECK([text writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:NULL] && utimes([path UTF8String], times) == 0,
+          @"%@", path);
+    return path;
 }
 
 #pragma mark - What is never shown, or printed
@@ -385,7 +424,7 @@ NSData *fileAt(NSString *path) { return [NSData dataWithContentsOfFile:path]; }
 NSArray *cookiesFor(NSDictionary *filter) {
     __block NSArray *found = nil;
     [[gEngine dataStoreForPartition:nil] cookiesMatching:filter completion:^(NSArray *cookies) { found = [cookies retain]; }];
-    CHECK(turn(5, ^BOOL { return found != nil; }));
+    CHECK(waitFor(^BOOL { return found != nil; }));
     return [found autorelease];
 }
 
@@ -398,12 +437,12 @@ void useCookies(void) {
     void (^set)(NSDictionary *) = ^(NSDictionary *details) {
         int before = answered;
         [store setCookie:details completion:^(NSString *error) { answered++; failure = [[error copy] autorelease]; }];
-        CHECK(turn(5, ^BOOL { return answered > before; }) && answered == before + 1);
+        CHECK(waitFor(^BOOL { return answered > before; }) && answered == before + 1);
     };
     // the one change that the observer is told of, once, since the last call
     NSDictionary *(^change)(void) = ^NSDictionary * {
-        turn(5, ^BOOL { return [changes count] > 0; });
-        turn(0.2, nil);
+        waitFor(^BOOL { return [changes count] > 0; });
+        letPass(0.2);
         CHECK([changes count] == 1, @"%@", changes);
         NSDictionary *one = [[[changes firstObject] retain] autorelease];
         [changes removeAllObjects];
@@ -433,15 +472,15 @@ void useCookies(void) {
 
     __block int removed = 0;
     [store removeCookieNamed:@"one" url:@"http://unit.invalid/" completion:^{ removed++; }];
-    CHECK(turn(5, ^BOOL { return removed > 0; }) && removed == 1);
+    CHECK(waitFor(^BOOL { return removed > 0; }) && removed == 1);
     told = change();
     CHECK([told[@"removed"] isEqual:@YES] && [told[@"cookie"][@"name"] isEqual:@"one"], @"%@", told);
     CHECK([cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 1);
     __block int cleared = 0;
     [store clearData:@[@"cookies"] origin:@"http://other.invalid" completion:^{ cleared++; }];
-    CHECK(turn(5, ^BOOL { return cleared == 1; }) && [cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 1);
+    CHECK(waitFor(^BOOL { return cleared == 1; }) && [cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 1);
     [store clearData:@[@"cookies"] origin:@"http://unit.invalid" completion:^{ cleared++; }];
-    CHECK(turn(5, ^BOOL { return cleared == 2; }) && [cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 0);
+    CHECK(waitFor(^BOOL { return cleared == 2; }) && [cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 0);
     change();
     [store setCookieObserver:^(NSDictionary *one) { [changes addObject:one]; [store setCookieObserver:nil]; }];
     set(@{@"url": @"http://unit.invalid/", @"name": @"last", @"value": @"1"});
@@ -449,6 +488,6 @@ void useCookies(void) {
     [store removeCookieNamed:@"last" url:@"http://unit.invalid/" completion:^{}];
     set(@{@"url": @"http://unit.invalid/", @"name": @"unheard", @"value": @"1"});
     [store removeCookieNamed:@"unheard" url:@"http://unit.invalid/" completion:^{ removed++; }];
-    turn(0.3, nil);
+    letPass(0.3);
     CHECK(removed == 2 && [changes count] == 0, @"%@", changes);
 }

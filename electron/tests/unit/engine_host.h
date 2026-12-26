@@ -1,7 +1,7 @@
 // What the engine tests share: the host's end of an engine, which records what it is told, and the helpers of the cases.
 #import <objc/runtime.h>
 #import "EHEngine.h"
-#import "EHIPCPayload+Wire.h"
+#import "EHIPCPayload.h"
 
 // why: for a case of one engine only
 typedef struct { const char *name; void (*run)(void); unsigned engines; const char *why; } EHCase;
@@ -11,6 +11,23 @@ extern id<EHEngine> gEngine;             // makeTestEngine's
 id<EHEngine> makeTestEngine(void);       // the one that the program was asked for; nil: there is none yet
 id<EHEngine> makeWebKit1Engine(void);
 id<EHEngine> makeWKEngine(void);
+
+// Where the engines differ in what a test must give a page, or read of what it said. A page made by unitView has kUnit's
+// `unit`, on either engine.
+typedef struct {
+    NSString *(*runtime)(void);                  // what a page needs before kUnit; NULL where the engine gives it that itself
+    NSString *(*textOf)(EHIPCPayload *message);  // a message's or question's: what unit.send was given; nil: the runtime's own
+    NSString *(*resultOf)(EHIPCPayload *result); // evaluate:'s: a string as it is, a number as JavaScript writes it
+    EHIPCPayload *(*push)(NSString *text);       // what unit.got then has
+    EHIPCPayload *(*reply)(NSString *text);      // what unit.sendSync then gives
+    void (*poke)(id<EHEngineView> closed);       // has the page of a closed view do what the host would hear of; NULL: it can't
+    void (*withCookies)(void (*use)(void));      // calls it, if the engine's own cookies may be used here
+    void (*withCache)(void (*use)(void));        // calls it, with a cache that keeps what pages fetch
+    BOOL attributed;                             // EHFrameRef's
+    BOOL failsBeforeNext;                        // a load that another replaces has failed before that one starts
+} EHForms;
+extern const EHForms kWebKit1Forms, kWKForms;
+extern const EHForms *gForms;            // the tested engine's
 // Before anything could reach the user's cookies or keychain. drawing: WebKit1's engine is the one under test.
 BOOL prepareWebKit1(BOOL drawing);
 
@@ -20,7 +37,7 @@ extern int gFailures;
 extern char gFirstFailure[];             // of this case
 extern const char *gNotRun;              // why the case did nothing
 extern const char *gNoPass;              // why no case after this one can run
-extern BOOL gDefers;                     // RECAULK_ENGINE_DEFER=1
+extern BOOL gDefers;                     // RECAULK_ENGINE_DEFER=1, which only WebKit1 has
 
 void checkFailed(const char *file, int line, const char *what, NSString *details);
 #define CHECK(condition, ...) \
@@ -28,21 +45,21 @@ void checkFailed(const char *file, int line, const char *what, NSString *details
 
 BOOL turn(NSTimeInterval seconds, BOOL (^done)(void));   // runs the loop until done, or for so long. NO: it never was
 BOOL waitFor(BOOL (^done)(void));        // the same for at most 10 s, after which the case has failed
-void settle(void);
+void letPass(NSTimeInterval seconds);    // so that what must not come could
 
 // Records what one view reports. A block, where there is one, answers or acts for the host.
 @interface Host : NSObject <EHEngineViewDelegate> {
 @public
-    NSMutableArray *events, *messages, *frames;   // names; wires; EHFrameRefs
+    NSMutableArray *events, *messages, *frames;   // names; gForms->textOf; EHFrameRefs
     NSString *finishedURL, *failedURL;
     NSError *failure;
     NSString *openURL;
     BOOL openViaLink;
     NSArray *files;
-    void (^onMessage)(id<EHEngineView> view, NSString *wire);
+    void (^onMessage)(id<EHEngineView> view, NSString *text);
     void (^onStart)(id<EHEngineView> view);
     void (^onFinish)(id<EHEngineView> view);
-    void (^onSync)(id<EHEngineView> view, NSString *wire, void (^reply)(EHIPCPayload *));
+    void (^onSync)(id<EHEngineView> view, NSString *text, void (^reply)(EHIPCPayload *));
     void (^onDialog)(id<EHEngineView> view, void (^decision)(BOOL));
     void (^onOpen)(id<EHEngineView> view);
     void (^onMenu)(id<EHEngineView> view);
@@ -104,19 +121,27 @@ static NSString *const kBase = @"http://unit.invalid/";   // named by the pages,
 extern NSMutableArray *gPrinted;         // what was asked of the print operation
 extern NSArray *gPanelURLs;              // what the open panel gives; nil: it is cancelled
 
-id<EHEngineView> viewFor(Host *host, NSInteger viewId, NSString *preload);
+// spec: electron/runtime/js/world-preload.js -- a preload as an app writes one, so that it does the same on either engine. It
+//       leaves `unit` in the page:
+//         send(TEXT), and sendSync(TEXT), which gives null if there is no answer
+//         got()          the texts that gForms->push sent to this document, joined
+//         pathFor(FILE)  webUtils.getPathForFile
+extern NSString *const kUnit;
+
+id<EHEngineView> viewFor(Host *host, NSInteger viewId, NSString *preload);   // preload: one script, or nil
+id<EHEngineView> unitView(Host *host, NSInteger viewId, NSString *more);     // with kUnit, and then more in the same script
+NSArray *preloads(NSArray *sources);     // EHPreloadScripts, with what the runtime needs before them
 NSString *served(NSString *path);
 void begin(id<EHEngineView> view, NSString *name, NSString *html);
 void load(Host *host, id<EHEngineView> view, NSString *name, NSString *html);
 NSString *value(id<EHEngineView> view, NSString *script);
-NSString *valueInWebView(NSView *webView, NSString *script);
-EHIPCPayload *payload(NSString *wire);
 void quiet(Host *host, id<EHEngineView> view);
 void show(Host *host, id<EHEngineView> view, NSString *url);
 NSURLRequest *requestFor(NSString *url);
 NSString *silentURL(int *listening);
 NSString *nobodysURL(void);
 Fetcher *fetcherTo(NSString *file);
+NSString *datedFile(NSString *place, NSString *text, time_t modified);
 NSMutableURLRequest *fetchRequest(NSString *name);
 id<EHEngineDownload> fetch(NSString *name, Fetcher *fetcher);
 NSData *wholeFile(void);

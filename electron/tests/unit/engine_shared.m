@@ -1,74 +1,100 @@
-// The cases that every engine must pass.
-#import <mach-o/getsect.h>
-#import <mach-o/ldsyms.h>
-#import <sys/time.h>
+// The cases that every engine must pass. They know an engine only by EHEngine.h, and wait for what must come with waitFor, never
+// for a number of turns; tests/electron/engine-cases.sh sees to both. The last few test the host itself.
 #import "engine_host.h"
 #import "EHApp.h"
 #import "EHWindow.h"
 
 void preload_before_page(void) {
     Host *host = [[Host new] autorelease];
-    id<EHEngineView> view = viewFor(host, 1, @"window.order = 'preload'");
-    load(host, view, @"a", @"<script>window.order += ' page'</script>");
-    CHECK([value(view, @"window.order") isEqual:@"preload page"], @"%@", value(view, @"window.order"));
-    EHPreloadScript *first = [[EHPreloadScript new] autorelease], *second = [[EHPreloadScript new] autorelease];
-    [first setSource:@"window.order = 'one'"];
-    [second setSource:@"window.order += ' two'"];
-    [view setPreloadScripts:@[first, second]];
-    CHECK([value(view, @"window.order") isEqual:@"preload page"], @"it changed the document already there");
-    load(host, view, @"b", @"");
-    CHECK([value(view, @"window.order") isEqual:@"one two"], @"%@", value(view, @"window.order"));
+    id<EHEngineView> view = unitView(host, 1, @"unit.send('preload');");
+    NSString *page = @"<script>unit.send('page')</script>";
+    load(host, view, @"a", page);
+    CHECK([host->messages isEqual:(@[@"preload", @"page"])], @"%@", host->messages);
+    [view setPreloadScripts:preloads(@[[kUnit stringByAppendingString:@"unit.send('one');"],
+                                       @"require('electron').ipcRenderer.send('unit', 'two');"])];
+    letPass(0.3);
+    CHECK([host->messages count] == 2, @"it changed the document already there: %@", host->messages);
+    load(host, view, @"b", page);
+    CHECK([host->messages isEqual:(@[@"preload", @"page", @"one", @"two", @"page"])], @"%@", host->messages);
     [view close];
 }
 
 void message_in(void) {
     Host *host = [[Host new] autorelease];
-    id<EHEngineView> view = viewFor(host, 41, nil);
-    NSString *sent = @"{\"channel\": \"a\",  \"args\":[\"\u2028\\u2028\u00e9\"]}";
-    load(host, view, @"a", [NSString stringWithFormat:@"<meta charset=utf-8><script>__electronHostBridge.send('%@')</script>",
-        [sent stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]]);
-    CHECK([host->messages isEqual:@[sent]], @"%@", host->messages);
+    id<EHEngineView> view = unitView(host, 41, nil);
+    load(host, view, @"a", @"<meta charset=utf-8><script>unit.send('\"\\\\ \\n\\u2028 \u00e9')</script>");
+    CHECK([host->messages isEqual:@[@"\"\\ \n\u2028 \u00e9"]], @"%@", host->messages);
     EHFrameRef *frame = [host->frames firstObject];
-    CHECK([frame viewId] == 41 && ![frame attributed]);
-    CHECK([[frame documentId] length] && ![frame frameId]);
+    CHECK([frame viewId] == 41 && [frame attributed] == gForms->attributed);
+    CHECK([[frame documentId] length] && ([frame attributed] ? [frame isMainFrame] : ![frame frameId]));
     CHECK([[frame url] isEqual:@"http://unit.invalid/a"], @"%@", [frame url]);
     CHECK([[frame origin] isEqual:@"http://unit.invalid"], @"%@", [frame origin]);
     [view close];
 }
 
-static NSString *const kReceiver =
-    @"<script>window.got = ''; window.__electronRuntime = {dispatch: function (m) { got += JSON.stringify(m); }};</script>";
+void sync_answer(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = unitView(host, 1, nil);
+    load(host, view, @"a", @"");
+    __block void (^late)(EHIPCPayload *) = nil;
+    host->onSync = [^(id<EHEngineView> from, NSString *text, void (^reply)(EHIPCPayload *)) {
+        if ([text isEqual:@"nil"]) { late = [reply copy]; reply(nil); return; }
+        reply(gForms->reply([@"to " stringByAppendingString:text]));
+        reply(gForms->reply(@"a second reply"));
+    } copy];
+    CHECK([value(view, @"unit.sendSync('q')") isEqual:@"to q"], @"%@", value(view, @"unit.sendSync('q')"));
+    CHECK([value(view, @"String(unit.sendSync('nil'))") isEqual:@"null"], @"%@", host->messages);
+    if (late) late(gForms->reply(@"too late"));
+    [late release];
+    // what was sent before the question comes before it
+    [host->messages removeAllObjects];
+    CHECK([value(view, @"unit.send('1'); unit.send('2'); unit.sendSync('3')") isEqual:@"to 3"]);
+    CHECK([host->messages isEqual:(@[@"1", @"2", @"3"])], @"%@", host->messages);
+    [view close];
+}
+
+// What has been pushed to the page, once it is as long as wanted, or never is
+static NSString *gotten(id<EHEngineView> view, NSString *wanted) {
+    __block NSString *got = nil;
+    turn(2, ^BOOL { got = value(view, @"unit.got()"); return [got length] >= [wanted length]; });
+    return got;
+}
 
 void push(void) {
     Host *host = [[Host new] autorelease];
-    id<EHEngineView> view = viewFor(host, 1, nil);
-    load(host, view, @"a", kReceiver);
-    [view pushMessage:payload(@"{\"channel\":\"c\",\"args\":[1,\"x\"]}") toFrame:nil];
-    CHECK([value(view, @"got") isEqual:@"{\"channel\":\"c\",\"args\":[1,\"x\"]}"], @"%@", value(view, @"got"));
+    id<EHEngineView> view = unitView(host, 1, nil);
+    load(host, view, @"a", @"");
+    NSString *text = @"\"\\ \n\u2028 \u00e9";
+    [view pushMessage:gForms->push(text) toFrame:nil];
+    CHECK([gotten(view, text) isEqual:text], @"%@", value(view, @"unit.got()"));
+    [view setPreloadScripts:@[]];
     load(host, view, @"b", @"");
-    [view pushMessage:payload(@"1") toFrame:nil];   // a page without the runtime: nothing happens
+    [view pushMessage:gForms->push(@"x") toFrame:nil];   // a page without the runtime: nothing happens
+    CHECK([value(view, @"typeof unit") isEqual:@"undefined"]);
     [view close];
-    [view pushMessage:payload(@"1") toFrame:nil];
+    [view pushMessage:gForms->push(@"x") toFrame:nil];
 }
 
 void evaluate(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
-    load(host, view, @"a", @"");
+    load(host, view, @"a", @"<script>var x = 'the page\\'s';</script>");
     CHECK([value(view, @"1+1") isEqual:@"2"], @"%@", value(view, @"1+1"));
-    CHECK([value(view, @"undefined") isEqual:@""] , @"%@", value(view, @"undefined"));   // as WebKit1 gives it
+    CHECK([value(view, @"var y = 1; x") isEqual:@"the page's"], @"%@", value(view, @"x"));
     [view close];
 }
 
 void document_id_changes(void) {
     Host *host = [[Host new] autorelease];
-    id<EHEngineView> view = viewFor(host, 1, @"__electronHostBridge.send('preload')");
-    NSString *page = @"<iframe></iframe><script>frames[0].x = 1; __electronHostBridge.send('page')</script>";
+    id<EHEngineView> view = unitView(host, 1, @"unit.send('preload');");
+    NSString *page = @"<iframe></iframe><script>frames[0].x = 1; unit.send('page')</script>";
     load(host, view, @"a", page);
     load(host, view, @"b", page);
+    CHECK([host->messages count] == 4, @"%@", host->messages);
     NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSet];
     for (EHFrameRef *frame in host->frames) [ids addObject:[frame documentId]];
     CHECK([ids count] == 2, @"%@ from %@", ids, host->messages);
+    if ([ids count] != 2) return;
     CHECK([[[host->frames firstObject] documentId] isEqual:ids[0]] && [[[host->frames lastObject] documentId] isEqual:ids[1]]);
     CHECK([[(EHFrameRef *)[host->frames firstObject] url] hasSuffix:@"/a"]);
     CHECK([[(EHFrameRef *)[host->frames lastObject] url] hasSuffix:@"/b"]);
@@ -77,27 +103,27 @@ void document_id_changes(void) {
 
 void push_to_old_document_is_dropped(void) {
     Host *host = [[Host new] autorelease];
-    id<EHEngineView> view = viewFor(host, 1, nil);
-    NSString *page = [kReceiver stringByAppendingString:@"<script>__electronHostBridge.send('here')</script>"];
+    id<EHEngineView> view = unitView(host, 1, nil);
+    NSString *page = @"<script>unit.send('here')</script>";
     load(host, view, @"a", page);
     EHFrameRef *old = [host->frames lastObject];
     load(host, view, @"b", page);
-    [view pushMessage:payload(@"1") toFrame:old];
-    CHECK([value(view, @"got") isEqual:@""], @"%@", value(view, @"got"));
-    [view pushMessage:payload(@"2") toFrame:nil];
-    [view pushMessage:payload(@"3") toFrame:[host->frames lastObject]];
-    CHECK([value(view, @"got") isEqual:@"23"], @"%@", value(view, @"got"));
+    [view pushMessage:gForms->push(@"1") toFrame:old];
+    [view pushMessage:gForms->push(@"2") toFrame:nil];
+    [view pushMessage:gForms->push(@"3") toFrame:[host->frames lastObject]];
+    CHECK([gotten(view, @"23") isEqual:@"23"], @"%@", value(view, @"unit.got()"));
     [view close];
 }
 
 void delegate_per_view(void) {
     Host *one = [[Host new] autorelease], *two = [[Host new] autorelease];
-    id<EHEngineView> first = viewFor(one, 1, nil), second = viewFor(two, 2, nil);
+    id<EHEngineView> first = unitView(one, 1, nil), second = unitView(two, 2, nil);
     CHECK([first viewId] == 1 && [second viewId] == 2 && [first delegate] == one && [second delegate] == two);
-    load(one, first, @"a", @"<title>one</title><script>__electronHostBridge.send('1')</script>");
+    load(one, first, @"a", @"<title>one</title><script>unit.send('1')</script>");
+    CHECK(waitFor(^BOOL { return [one count:@"title one"] > 0; }), @"%@", one->events);
     CHECK([two->events count] == 0, @"%@", two->events);
     NSArray *before = [[one->events copy] autorelease];
-    load(two, second, @"b", @"<title>two</title><script>__electronHostBridge.send('2')</script>");
+    load(two, second, @"b", @"<title>two</title><script>unit.send('2')</script>");
     CHECK([one->events isEqual:before], @"%@", one->events);
     CHECK([one->messages isEqual:@[@"1"]] && [two->messages isEqual:@[@"2"]]);
     CHECK([[two->frames lastObject] viewId] == 2);
@@ -112,10 +138,10 @@ void view_object_is_stable(void) {
     NSView *object = [view view];
     CHECK(object != nil && NSEqualRects([object frame], NSMakeRect(0, 0, 300, 200)));
     [view loadURL:@"about:blank"];
-    CHECK(turn(10, ^BOOL { return [host count:@"finish"] == 1; }), @"%@", host->events);
+    CHECK(waitFor(^BOOL { return [host count:@"finish"] == 1; }), @"%@", host->events);
     CHECK([[view currentURL] isEqual:@"about:blank"], @"%@", [view currentURL]);
     [view reloadInFreshPage];
-    CHECK(turn(10, ^BOOL { return [host count:@"finish"] == 2; }), @"%@", host->events);
+    CHECK(waitFor(^BOOL { return [host count:@"finish"] == 2; }), @"%@", host->events);
     CHECK([view view] == object);
     // spec: EHEngine.h view -- what menus send down the responder chain
     for (NSString *action in @[@"zoomPageIn:", @"zoomPageOut:", @"resetPageZoom:"])
@@ -129,7 +155,7 @@ void event_order(void) {
     id<EHEngineView> view = viewFor(host, 1, nil);
     load(host, view, @"a", @"<title>T</title>");
     // platform: Aqua WebKit 9625.2.8.11.9.3 -- the title comes on a timer of its own, before or after the finish
-    CHECK(turn(5, ^BOOL { return [host count:@"title T"] > 0; }), @"%@", host->events);
+    CHECK(waitFor(^BOOL { return [host count:@"title T"] > 0; }), @"%@", host->events);
     CHECK([host->events count] == 4 && [host->events indexOfObject:@"title T"] > 1, @"%@", host->events);
     [host->events removeObject:@"title T"];
     CHECK([host->events isEqual:(@[@"start", @"commit", @"finish"])], @"%@", host->events);
@@ -150,7 +176,20 @@ void close_inside_event(void) {
         [view reloadIgnoringCache:NO];
         quiet(host, view);
     }
-    turn(0.1, nil);   // and now without the view
+    letPass(0.1);   // and now without the view
+}
+
+void close_inside_open_requested(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<a id=a href='http://unit.invalid/new' target=_blank>x</a>");
+    host->onOpen = [^(id<EHEngineView> from) { [from close]; } copy];
+    [view evaluate:@"document.getElementById('a').click(); ''" inFrame:nil world:EHWorldPage
+        completion:^(EHIPCPayload *result, NSError *error) {}];
+    CHECK(waitFor(^BOOL { return host->openURL != nil; }));
+    CHECK([host->openURL isEqual:@"http://unit.invalid/new"] && host->openViaLink, @"%@", host->openURL);
+    CHECK([view closed]);
+    quiet(host, view);
 }
 
 void close_inside_dialog(void) {
@@ -158,11 +197,16 @@ void close_inside_dialog(void) {
         Host *host = [[Host new] autorelease];
         id<EHEngineView> view = viewFor(host, 1, nil);
         load(host, view, @"a", @"");
-        host->onDialog = [^(id<EHEngineView> from, void (^decision)(BOOL)) { [from close]; decision(accepted); } copy];
+        host->onDialog = [^(id<EHEngineView> from, void (^decision)(BOOL)) { decision(accepted); decision(!accepted); } copy];
         NSString *given = value(view, @"String(confirm('sure?'))");
         CHECK([given isEqual:accepted ? @"true" : @"false"], @"%@", given);
-        CHECK([[host->events lastObject] isEqual:@"confirm sure?"]);
-        CHECK([view closed]);
+        [host->onDialog release];
+        host->onDialog = [^(id<EHEngineView> from, void (^decision)(BOOL)) { [from close]; decision(accepted); } copy];
+        __block int times = 0;
+        [view evaluate:@"String(confirm('really?'))" inFrame:nil world:EHWorldPage
+            completion:^(EHIPCPayload *result, NSError *error) { times++; }];
+        CHECK(waitFor(^BOOL { return [view closed] && times > 0; }) && times == 1, @"%d completions", times);
+        CHECK([[host->events lastObject] isEqual:@"confirm really?"], @"%@", host->events);
         quiet(host, view);
     }
 }
@@ -180,30 +224,170 @@ void close_twice(void) {
         times++;
         failed = !result && error;
     }];
-    turn(0.3, nil);
+    letPass(0.3);
     CHECK(times == 1 && failed, @"%d completions", times);
 }
 
-// spec: EHWindow.m teardown, before there was an engine -- the page is stopped while its delegates still listen, so the
-//       host hears of the load that ends
+// The page is stopped while its delegate still listens, so the host may hear by then that the load failed; and never later.
 void close_while_loading(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
-    if (gDefers) {   // the failure could only come after the close, and so never does
-        host->onStart = [^(id<EHEngineView> from) { [from close]; } copy];
-        [view loadURL:served(@"page")];   // not loadHTML:, which EHEngine.h excepts from a close at this moment
-        CHECK(turn(5, ^BOOL { return [view closed]; }));
-        quiet(host, view);
-        CHECK([host->events isEqual:@[@"start"]], @"%@", host->events);
-        return;
-    }
-    begin(view, @"a", @"");
-    CHECK([host->events isEqual:@[@"start"]], @"%@", host->events);
+    int listening;
+    [view loadURL:silentURL(&listening)];
+    CHECK(waitFor(^BOOL { return [host count:@"start"] > 0; }), @"%@", host->events);
     [view close];
-    CHECK([host->events isEqual:(@[@"start", @"fail"])], @"%@", host->events);
-    CHECK([host->failure code] == NSURLErrorCancelled && [host->failedURL isEqual:@"http://unit.invalid/a"],
-          @"%@ %@", host->failure, host->failedURL);
+    CHECK([host->events isEqual:@[@"start"]] || [host->events isEqual:(@[@"start", @"fail"])], @"%@", host->events);
     quiet(host, view);
+    close(listening);
+}
+
+// Tells when what it is attached to has gone
+@interface Gone : NSObject { @public BOOL *flag; }
+@end
+@implementation Gone
+- (void)dealloc { *flag = YES; [super dealloc]; }
+@end
+
+// A host that lets go without closing gets no event from it
+void released_unclosed(void) {
+    Host *host = [[Host new] autorelease];
+    static BOOL gone;
+    gone = NO;
+    int listening;
+    @autoreleasepool {
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        load(host, view, @"a", @"<script>setInterval(function () { document.title += 'x'; }, 20)</script>");
+        [view loadURL:silentURL(&listening)];
+        Gone *mark = [[Gone new] autorelease];
+        mark->flag = &gone;
+        objc_setAssociatedObject(view, &gone, mark, OBJC_ASSOCIATION_RETAIN);
+    }
+    CHECK(waitFor(^BOOL { return gone; }), @"the view is still there");
+    NSArray *before = [[host->events copy] autorelease];
+    letPass(0.3);
+    CHECK([host->events isEqual:before], @"%@, then %@", before, host->events);
+    close(listening);
+}
+
+// spec: EHEngine.h -- a decision may come on a later turn, once; and close gives the ones that have not come
+void held_decision(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"");
+    __block void (^held)(EHPolicy) = nil;
+    __block int asked = 0;
+    host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) {
+        asked++;
+        [held release]; held = [decision copy];
+    } copy];
+    [host->loads removeAllObjects];
+    [view loadURL:served(@"page?held")];
+    CHECK(waitFor(^BOOL { return asked == 1; }));
+    letPass(0.3);
+    CHECK([host->loads count] == 0, @"it did not wait: %@", host->loads);
+    if (!held) return;
+    held(EHPolicyAllow);
+    held(EHPolicyCancel);
+    CHECK(waitFor(^BOOL { return [host->loads count] == 3; }), @"%@", host->loads);
+    CHECK([host->finishedURL isEqual:served(@"page?held")], @"%@", host->finishedURL);
+    [view loadURL:served(@"page?refused")];
+    CHECK(waitFor(^BOOL { return asked == 2; }));
+    held(EHPolicyCancel);
+    held(EHPolicyAllow);
+    letPass(0.3);
+    CHECK([value(view, @"location.search") isEqual:@"?held"], @"%@", value(view, @"location.href"));
+    [view loadURL:served(@"page?closed")];
+    CHECK(waitFor(^BOOL { return asked == 3; }));
+    [view close];
+    held(EHPolicyAllow);
+    quiet(host, view);
+    [held release];
+}
+
+// Nobody would ever answer, so nothing is loaded
+void decision_without_delegate(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page?one"));
+    [view setDelegate:nil];
+    [view loadURL:served(@"page?two")];
+    letPass(0.5);
+    CHECK([value(view, @"location.search") isEqual:@"?one"], @"%@", value(view, @"location.href"));
+    [view setDelegate:host];
+    show(host, view, served(@"page?three"));
+    [view close];
+}
+
+void choose_files(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    __block NSArray *paths = nil;
+    __block NSMutableArray *held = nil;   // the decisions, if they are kept
+    __block NSNumber *multiple = nil;
+    __block int asked = 0;
+    host->onChoose = [^(id<EHEngineView> from, NSDictionary *options, void (^decision)(NSArray *)) {
+        asked++;
+        multiple = options[@"multiple"];
+        if (held) { [held addObject:[[decision copy] autorelease]]; return; }
+        decision(paths);
+        decision(@[@"/etc/hosts"]);
+    } copy];
+    NSString *const names = @"[].map.call(document.querySelector('input').files, function (f) { return f.name; }).join()";
+    void (^ask)(NSString *) = ^(NSString *input) {   // a new input, and a click on it
+        int before = asked;
+        value(view, [NSString stringWithFormat:@"document.body.innerHTML = '%@'; document.querySelector('input').click(); ''", input]);
+        CHECK(waitFor(^BOOL { return asked > before; }) && asked == before + 1, @"asked %d", asked - before);
+    };
+    void (^has)(NSString *) = ^(NSString *wanted) {
+        turn(5, ^BOOL { return [value(view, names) isEqual:wanted]; });
+        letPass(0.1);   // and stays so
+        CHECK([value(view, names) isEqual:wanted], @"%@, not %@", value(view, names), wanted);
+    };
+    NSString *const one = @"<input type=file>", *const many = @"<input type=file multiple>";
+    NSString *a = datedFile(@"a.txt", @"a", 1700000000), *b = datedFile(@"b.txt", @"b", 1700000000);
+    load(host, view, @"a", @"<body></body>");
+    ask(one);
+    CHECK([multiple isEqual:@NO], @"%@", multiple);
+    has(@"");
+    paths = @[a];
+    ask(one);
+    has(@"a.txt");
+    paths = @[a, b];
+    ask(many);
+    CHECK([multiple isEqual:@YES], @"%@", multiple);
+    has(@"a.txt,b.txt");
+
+    held = [NSMutableArray array];
+    ask(many);
+    has(@"");
+    CHECK([held count] == 1);
+    if ([held count] != 1) return;
+    ((void (^)(NSArray *))held[0])(paths);
+    ((void (^)(NSArray *))held[0])(nil);
+    has(@"a.txt,b.txt");
+    ask(many);
+    [view close];
+    ((void (^)(NSArray *))[held lastObject])(paths);
+    quiet(host, view);
+}
+
+void zoom_round_trip(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    CHECK([view zoomFactor] == 1);
+    load(host, view, @"a", @"<body>x</body>");
+    BOOL (^wide)(int) = ^BOOL(int width) { return abs([value(view, @"innerWidth") intValue] - width) <= 1; };
+    CHECK(wide(300), @"%@", value(view, @"innerWidth"));
+    [view setZoomFactor:1.5];
+    CHECK([view zoomFactor] == 1.5, @"%f", [view zoomFactor]);
+    CHECK(waitFor(^BOOL { return wide(200); }), @"%@", value(view, @"innerWidth"));
+    [view setZoomFactor:1];
+    CHECK(waitFor(^BOOL { return wide(300); }), @"%@", value(view, @"innerWidth"));
+    [view setSpellChecking:YES];
+    CHECK([view spellChecking]);
+    [view setSpellChecking:NO];
+    CHECK(![view spellChecking]);
+    [view close];
 }
 
 // What find: gives, and whether it gave it once
@@ -211,7 +395,7 @@ static BOOL found(id<EHEngineView> view, NSString *text, NSDictionary *options) 
     __block int times = 0;
     __block BOOL result = NO;
     [view find:text options:options completion:^(BOOL given) { times++; result = given; }];
-    turn(5, ^BOOL { return times > 0; });
+    waitFor(^BOOL { return times > 0; });
     CHECK(times == 1, @"%d completions", times);
     return result;
 }
@@ -250,7 +434,7 @@ void history(void) {
     CHECK([[view historyURL] isEqual:three], @"%@", [view historyURL]);
     // spec: EHEngine.h historyURL -- the entry being moved to, before that load commits
     void (^arrives)(NSString *) = ^(NSString *text) {
-        CHECK(turn(5, ^BOOL { return [value(view, @"document.body.innerText") isEqual:text]; }), @"not at %@", text);
+        CHECK(waitFor(^BOOL { return [value(view, @"document.body.innerText") isEqual:text]; }), @"not at %@", text);
     };
     CHECK([view goBack] && [[view historyURL] isEqual:two], @"%@", [view historyURL]);
     arrives(@"two");
@@ -305,7 +489,7 @@ void capture_size(void) {
     NSBitmapImageRep *(^capture)(NSRect) = ^NSBitmapImageRep *(NSRect rect) {
         times = 0;
         [view captureRect:rect completion:^(NSBitmapImageRep *given) { times++; image = [[given retain] autorelease]; }];
-        turn(5, ^BOOL { return times > 0; });
+        waitFor(^BOOL { return times > 0; });
         CHECK(times == 1, @"%d completions", times);
         return image;
     };
@@ -317,6 +501,38 @@ void capture_size(void) {
     CHECK(NSEqualSizes([capture(NSMakeRect(10, 20, 40, 30)) size], NSMakeSize(40, 30)), @"%@", image);
     [view close];
     CHECK(capture(NSZeroRect) == nil);
+}
+
+void edge_color(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    __block NSColor *color = nil;
+    __block int times = 0;
+    void (^completion)(NSColor *) = ^(NSColor *given) { times++; color = [[given retain] autorelease]; };
+    BOOL (^near)(int, int, int) = ^BOOL(int red, int green, int blue) {   // whether the edge has this colour
+        times = 0;
+        color = nil;
+        [view edgeColorWithCompletion:completion];
+        waitFor(^BOOL { return times > 0; });
+        letPass(0.1);
+        CHECK(times == 1, @"%d completions", times);
+        if (!color) return NO;
+        CGFloat is[4];
+        [[color colorUsingColorSpaceName:NSDeviceRGBColorSpace] getComponents:is];
+        return fabs(is[0] * 255 - red) <= 2 && fabs(is[1] * 255 - green) <= 2 && fabs(is[2] * 255 - blue) <= 2;
+    };
+    // The last row alone, and only its right end, is the colour
+    NSString *page = @"<body style='margin:0'><style>div { position: fixed; bottom: 0; height: 1px }</style>"
+        "<div style='left:0;width:200px;background:rgb(200,0,0)'></div><div style='right:0;width:60px;background:rgb(10,20,30)'></div>";
+    load(host, view, @"a", page);
+    CHECK(near(10, 20, 30), @"%@", color);
+    load(host, view, @"b", @"<body>word</body>");
+    CHECK(near(255, 255, 255), @"%@", color);
+    times = 0;
+    [view edgeColorWithCompletion:completion];
+    [view close];
+    CHECK(times == 1, @"%d completions", times);
+    CHECK(!near(0, 0, 0) && !color, @"%@", color);
 }
 
 void pdf_header(void) {
@@ -332,11 +548,11 @@ void pdf_header(void) {
         failure = [[error retain] autorelease];
     };
     [view PDFWithOptions:nil completion:completion];
-    turn(5, ^BOOL { return times > 0; });
+    waitFor(^BOOL { return times > 0; });
     CHECK(times == 1 && !failure && [pdf length] > 4 && memcmp([pdf bytes], "%PDF", 4) == 0, @"%d %@", times, failure);
     [view close];
     [view PDFWithOptions:nil completion:completion];
-    turn(5, ^BOOL { return times > 1; });
+    waitFor(^BOOL { return times > 1; });
     CHECK(times == 2 && !pdf && failure, @"%d %@", times, failure);
 }
 
@@ -348,18 +564,19 @@ void print_operation(void) {
     __block int times = 0;
     __block BOOL printed = NO;
     void (^completion)(BOOL) = ^(BOOL given) { times++; printed = given; };
-    [view printShowingPanel:YES completion:completion];
-    settle();
-    CHECK([gPrinted isEqual:(@[@YES, @"run"])] && times == 1 && printed, @"%@ %d", gPrinted, times);
-    [gPrinted removeAllObjects];
-    [view printShowingPanel:NO completion:completion];
-    settle();
-    CHECK([gPrinted isEqual:(@[@NO, @"run"])] && times == 2 && !printed, @"%@ %d", gPrinted, times);
+    for (NSNumber *panel in @[@YES, @NO]) {
+        times = 0;
+        [gPrinted removeAllObjects];
+        [view printShowingPanel:[panel boolValue] completion:completion];
+        CHECK(waitFor(^BOOL { return times > 0; }));
+        CHECK([gPrinted isEqual:(@[panel, @"run"])] && times == 1 && printed == [panel boolValue], @"%@ %d", gPrinted, times);
+    }
+    times = 0;
     [gPrinted removeAllObjects];
     [view close];
     [view printShowingPanel:YES completion:completion];
-    settle();
-    CHECK([gPrinted count] == 0 && times == 3 && !printed, @"%@ %d", gPrinted, times);
+    CHECK(waitFor(^BOOL { return times > 0; }));
+    CHECK([gPrinted count] == 0 && times == 1 && !printed, @"%@ %d", gPrinted, times);
 }
 
 void freeze_one_view(void) {
@@ -369,49 +586,58 @@ void freeze_one_view(void) {
     for (id<EHEngineView> view in @[first, second]) {
         [[view view] setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
         [parent addSubview:[view view]];
+        load(host, view, @"a", @"<body>x</body>");
     }
+    NSString *(^size)(id<EHEngineView>) = ^NSString *(id<EHEngineView> view) { return value(view, @"innerWidth + ' ' + innerHeight"); };
+    CHECK([size(first) isEqual:@"300 200"] && [size(second) isEqual:@"300 200"], @"%@, %@", size(first), size(second));
     CHECK(![first isFrozen]);
     [first setFrozen:YES];
     CHECK([first isFrozen] && ![second isFrozen]);
     [parent setFrameSize:NSMakeSize(400, 260)];
-    CHECK(NSEqualRects([[second view] frame], NSMakeRect(0, 0, 400, 260)), @"%@", NSStringFromRect([[second view] frame]));
-    // its size held, and its top left corner where it was
-    CHECK(NSEqualRects([[first view] frame], NSMakeRect(0, 60, 300, 200)), @"%@", NSStringFromRect([[first view] frame]));
+    CHECK(waitFor(^BOOL { return [size(second) isEqual:@"400 260"]; }), @"%@", size(second));
+    CHECK([size(first) isEqual:@"300 200"], @"%@", size(first));
     [parent setFrameSize:NSMakeSize(420, 250)];
-    CHECK(NSEqualRects([[first view] frame], NSMakeRect(0, 50, 300, 200)), @"%@", NSStringFromRect([[first view] frame]));
     [first setFrozen:NO];
     CHECK(![first isFrozen]);
-    CHECK(NSEqualRects([[first view] frame], NSMakeRect(0, 0, 420, 250)), @"%@", NSStringFromRect([[first view] frame]));
-    CHECK(NSEqualRects([[second view] frame], NSMakeRect(0, 0, 420, 250)), @"%@", NSStringFromRect([[second view] frame]));
+    CHECK(waitFor(^BOOL { return [size(first) isEqual:@"420 250"] && [size(second) isEqual:@"420 250"]; }), @"%@, %@", size(first),
+          size(second));
     [first close];
     [second close];
 }
 
-// spec: EHEngine.h viewWantsToClose: -- WebKit1 doesn't tell the host of it
-void page_closes_itself(void) {
-    Host *host = [[Host new] autorelease];
-    id<EHEngineView> view = viewFor(host, 1, nil);
-    load(host, view, @"a", @"<body>word</body>");
-    value(view, @"window.close(); ''");
-    turn(0.2, nil);
-    CHECK([host->events count] && [host count:@"wantsToClose"] == 0 && ![view closed], @"%@", host->events);
-    [view close];
-}
-
 #pragma mark - The number of a load
+
+// Of the events in loads, those of the load with this number. A commit carries none.
+static NSArray *eventsOf(NSInteger number, NSArray *loads) {
+    NSString *end = [NSString stringWithFormat:@" %ld", (long)number];
+    return [loads filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *event, NSDictionary *bindings) {
+        return [event hasSuffix:end] && ![event hasPrefix:@"commit"];
+    }]];
+}
+// Acts, waits for these events and for one more of the kind named, if any, and then compares each load's own. How the events of
+// two loads mix isn't promised, but an engine that keeps an order (gForms->failsBeforeNext) is held to it.
+static void expectLoads(Host *host, id<EHEngineView> view, NSString *kind, NSArray *wanted, void (^act)(void)) {
+    NSUInteger before = kind ? [host count:kind] : 0;
+    [host->loads removeAllObjects];
+    act();
+    CHECK(waitFor(^BOOL { return [host->loads count] >= [wanted count] && (!kind || [host count:kind] > before); }), @"%@, not %@",
+          host->loads, wanted);
+    letPass(0.05);
+    NSMutableSet *numbers = [NSMutableSet set];
+    for (NSString *event in [wanted arrayByAddingObjectsFromArray:host->loads])
+        [numbers addObject:@([[[event componentsSeparatedByString:@" "] lastObject] integerValue])];
+    for (NSNumber *number in numbers) {
+        NSArray *its = eventsOf([number integerValue], host->loads);
+        CHECK([its isEqual:eventsOf([number integerValue], wanted)], @"load %@: %@, not %@", number, host->loads, wanted);
+    }
+    if (gForms->failsBeforeNext) CHECK([host->loads isEqual:wanted], @"%@, not %@", host->loads, wanted);
+    CHECK([view eventLoadNumber] == 0, @"%ld outside an event", (long)[view eventLoadNumber]);
+}
 
 void load_numbers(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
-    // Acts, waits for one more of this event, and compares all the events since
-    void (^expect)(NSString *, NSArray *, void (^)(void)) = ^(NSString *event, NSArray *wanted, void (^act)(void)) {
-        NSUInteger before = [host count:event];
-        act();
-        CHECK(turn(10, ^BOOL { return [host count:event] > before; }), @"no %@: %@", event, host->loads);
-        CHECK([host->loads isEqual:wanted], @"%@, not %@", host->loads, wanted);
-        CHECK([view eventLoadNumber] == 0, @"%ld outside an event", (long)[view eventLoadNumber]);
-        [host->loads removeAllObjects];
-    };
+    void (^expect)(NSArray *, void (^)(void)) = ^(NSArray *wanted, void (^act)(void)) { expectLoads(host, view, nil, wanted, act); };
     void (^link)(NSString *) = ^(NSString *url) {
         value(view, [NSString stringWithFormat:@"var a = document.createElement('a'); a.href = '%@'; "
             "document.body.appendChild(a); a.click(); ''", url]);
@@ -420,39 +646,40 @@ void load_numbers(void) {
     int listening;
     NSString *silent = silentURL(&listening), *page = served(@"page");
 
-    expect(@"start", @[@"start 1"], ^{ [view loadURL:silent number:1]; });
-    expect(@"finish", @[@"fail 1", @"start 2", @"commit 0", @"finish 2"], ^{ [view loadURL:page number:2]; });
+    expect(@[@"start 1"], ^{ [view loadURL:silent number:1]; });
+    expect(@[@"fail 1", @"start 2", @"commit 0", @"finish 2"], ^{ [view loadURL:page number:2]; });
     // What nobody numbered, though each is a load of a page that had a number
-    expect(@"finish", none, ^{ link(served(@"page?link")); });
-    expect(@"finish", @[@"start 3", @"commit 0", @"finish 3"], ^{ [view loadURL:page number:3]; });
-    expect(@"finish", none, ^{ [view reloadIgnoringCache:NO]; });
-    expect(@"finish", none, ^{ [view reloadIgnoringCache:YES]; });
-    expect(@"finish", none, ^{ value(view, @"location.reload()"); });
-    expect(@"finish", none, ^{ [view reloadInFreshPage]; });
-    expect(@"finish", none, ^{ [view loadURL:served(@"page?plain")]; });
-    expect(@"finish", none, ^{ CHECK([view goBack]); });
+    expect(none, ^{ link(served(@"page?link")); });
+    expect(@[@"start 3", @"commit 0", @"finish 3"], ^{ [view loadURL:page number:3]; });
+    expect(none, ^{ [view reloadIgnoringCache:NO]; });
+    expect(none, ^{ [view reloadIgnoringCache:YES]; });
+    expect(none, ^{ value(view, @"location.reload()"); });
+    expect(none, ^{ [view reloadInFreshPage]; });
+    expect(none, ^{ [view loadURL:served(@"page?plain")]; });
+    expect(none, ^{ CHECK([view goBack]); });
     // Its own end, and not that of what the page began instead
-    expect(@"finish", @[@"start 4", @"commit 0", @"finish 4"], ^{ [view loadURL:served(@"redirect") number:4]; });
-    expect(@"fail", @[@"start 5", @"fail 5"], ^{ [view loadURL:nobodysURL() number:5]; });
-    expect(@"finish", @[@"start 6", @"fail 6", @"start 0", @"commit 0", @"finish 0"], ^{
+    expect(@[@"start 4", @"commit 0", @"finish 4"], ^{ [view loadURL:served(@"redirect") number:4]; });
+    expect(@[@"start 5", @"fail 5"], ^{ [view loadURL:nobodysURL() number:5]; });
+    expect(@[@"start 6", @"fail 6", @"start 0", @"commit 0", @"finish 0"], ^{
         [view loadURL:silent number:6];
-        CHECK(turn(5, ^BOOL { return [host->loads count] == 1; }));
+        CHECK(waitFor(^BOOL { return [host->loads count] == 1; }));
         link(page);
     });
     // One that never started: a place in the page that is shown
-    expect(@"inPage", @[], ^{ [view loadURL:[page stringByAppendingString:@"#there"] number:7]; });
-    expect(@"finish", none, ^{ link(served(@"page?after")); });
+    expectLoads(host, view, @"inPage", @[], ^{ [view loadURL:[page stringByAppendingString:@"#there"] number:7]; });
+    expect(none, ^{ link(served(@"page?after")); });
     // One replaced before it started, and one begun inside another's event
     __block void (^held)(EHPolicy) = nil;
     host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) {
         if (held) decision(EHPolicyAllow); else held = [decision copy];
     } copy];
     [view loadURL:page number:8];
-    settle();
-    expect(@"finish", @[@"start 9", @"commit 0", @"finish 9"], ^{ [view loadURL:page number:9]; });
-    held(EHPolicyAllow);
+    CHECK(waitFor(^BOOL { return held != nil; }));
+    expect(@[@"start 9", @"commit 0", @"finish 9"], ^{ [view loadURL:page number:9]; });
+    [host->loads removeAllObjects];
+    if (held) held(EHPolicyAllow);
     [held release];
-    turn(0.1, nil);
+    letPass(0.1);
     CHECK([host->loads count] == 0, @"%@", host->loads);
     __block NSInteger after = -1;
     host->onFinish = [^(id<EHEngineView> from) {
@@ -460,15 +687,13 @@ void load_numbers(void) {
         [from loadURL:page number:11];
         after = [from eventLoadNumber];
     } copy];
-    [view loadURL:page number:10];
-    CHECK(turn(10, ^BOOL { return [[host->loads lastObject] isEqual:@"finish 11"]; }), @"%@", host->loads);
+    expect(@[@"start 10", @"commit 0", @"finish 10", @"start 11", @"commit 0", @"finish 11"], ^{ [view loadURL:page number:10]; });
     CHECK(after == 10, @"%ld", (long)after);
-    CHECK([host->loads isEqual:(@[@"start 10", @"commit 0", @"finish 10", @"start 11", @"commit 0", @"finish 11"])], @"%@", host->loads);
     [view close];
     close(listening);
 }
 
-#pragma mark - Schemes
+#pragma mark - Schemes and the cache
 
 void scheme_request(void) {
     Owner *owner = [[Owner new] autorelease];
@@ -477,38 +702,55 @@ void scheme_request(void) {
     id<EHEngineView> view = viewFor(host, 1, nil);
     show(host, view, @"about:blank");
     id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
-    CHECK(store && [gEngine dataStoreForPartition:nil] == store && [gEngine dataStoreForPartition:@"persist:x"] == store);
+    CHECK(store && [gEngine dataStoreForPartition:nil] == store);
     CHECK(![store handlesScheme:@"unit"] && ![store handlesScheme:nil]);
     CHECK([store registerScheme:@"Unit" privileges:[NSSet set]]);
     CHECK([store handlesScheme:@"unit"] && [store handlesScheme:@"UNIT"]);
     NSUInteger (^asked)(void) = ^NSUInteger { @synchronized (owner) { return [owner->schemeRequests count]; } };
     NSUInteger before = [host count:@"finish"];
     [view loadURL:@"unit://host/a?b"];
-    CHECK(turn(10, ^BOOL { return asked() == 1; }), @"%@", host->events);
-    // spec: EHWebKit1Engine.h -- so it is never inside a call of the host's, and is not made to wait
-    CHECK(!owner->askedOnMain);
+    CHECK(waitFor(^BOOL { return asked() == 1; }), @"%@", host->events);
     NSDictionary *request = [owner->schemeRequests lastObject];
     CHECK([request[@"url"] isEqual:@"unit://host/a?b"] && [request[@"method"] isEqual:@"GET"] && [request[@"scheme"] isEqual:@"unit"]
           && [request[@"headers"] isKindOfClass:[NSDictionary class]], @"%@", request);
     [gEngine completeSchemeRequest:@-1 with:@{}];   // no such request
     [gEngine completeSchemeRequest:request[@"requestId"] with:@{@"data": @"PGI+aGVsbG88L2I+", @"mimeType": @"text/html"}];
-    CHECK(turn(10, ^BOOL { return [host count:@"finish"] > before; }), @"%@", host->events);
+    CHECK(waitFor(^BOOL { return [host count:@"finish"] > before; }), @"%@", host->events);
     CHECK([value(view, @"document.body.innerHTML") isEqual:@"<b>hello</b>"], @"%@", value(view, @"document.body.innerHTML"));
     [store unregisterScheme:@"unit"];
     CHECK(![store handlesScheme:@"unit"]);
     [view loadURL:@"unit://host/again"];
-    turn(0.3, nil);
+    letPass(0.3);
     CHECK(asked() == 1);
     [view close];
     [gEngine setDelegate:nil];
 }
+
+static void useCache(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    NSString *(^times)(void) = ^NSString *{   // how often the server was asked, as the page is told
+        return value(view, @"var x = new XMLHttpRequest(); x.open('GET', '/cached/a', false); x.send(); x.responseText");
+    };
+    CHECK([times() isEqual:@"1"] && [times() isEqual:@"1"], @"it is not kept: %@", times());
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    __block int done = 0;
+    [store cacheSizeWithCompletion:^(unsigned long long bytes) { done++; }];
+    CHECK(waitFor(^BOOL { return done > 0; }) && done == 1);
+    [store clearCacheWithCompletion:^{ done++; }];
+    CHECK(waitFor(^BOOL { return done > 1; }) && done == 2);
+    CHECK([times() isEqual:@"2"], @"it is still there: %@", times());
+    [view close];
+}
+void cache(void) { gForms->withCache(useCache); }
 
 #pragma mark - Downloads
 
 void download_events(void) {
     Fetcher *fetcher = fetcherTo(@"events.bin");
     fetch(@"whole.bin", fetcher);
-    CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
+    CHECK(waitFor(^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
     NSArray *events = fetcher->events;
     CHECK([events count] == 5 && [events[0] isEqual:@"begin"] && [events[1] isEqual:@"response"]
           && [[events lastObject] isEqual:@"finish"] && [events containsObject:@"decide"], @"%@ %@", events, fetcher->failure);
@@ -518,25 +760,13 @@ void download_events(void) {
     CHECK([fileAt(fetcher->path) isEqual:wholeFile()]);
 }
 
-// WebKit1 can't wait for the answer. The host hears that, not that a file it didn't place is finished.
-void download_decided_too_late(void) {
-    Fetcher *fetcher = fetcherTo(@"late.bin");
-    fetcher->holds = YES;
-    fetch(@"whole.bin", fetcher);
-    CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
-    CHECK(fetcher->later && [fetcher->failure code] == NSURLErrorCannotCreateFile, @"%@", fetcher->events);
-    if (fetcher->later) fetcher->later(fetcher->path, NO);
-    turn(0.3, nil);
-    CHECK(![fetcher->events containsObject:@"finish"] && !fileAt(fetcher->path), @"%@", fetcher->events);
-}
-
 void download_overwrites_only_if_told(void) {
     for (int overwrite = 0; overwrite < 2; overwrite++) {
         Fetcher *fetcher = fetcherTo(@"there.bin");
         [[NSData dataWithBytes:"old" length:3] writeToFile:fetcher->path atomically:NO];
         fetcher->overwrite = overwrite;
         fetch(@"whole.bin", fetcher);
-        CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
+        CHECK(waitFor(^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
         CHECK([fileAt(fetcher->path) length] == (overwrite ? [wholeFile() length] : 3), @"overwrite %d: %@", overwrite,
               fetcher->events);
     }
@@ -548,15 +778,15 @@ void download_nil_path_cancels(void) {
     __block unsigned long long before = 0;   // what came before it was asked
     fetcher->onDecide = [^(id<EHEngineDownload> asking) { before = fetcher->bytes; } copy];
     id<EHEngineDownload> download = fetch(@"whole.bin", fetcher);
-    CHECK(turn(10, ^BOOL { return [fetcher->events containsObject:@"decide"]; }), @"%@", fetcher->events);
+    CHECK(waitFor(^BOOL { return [fetcher->events containsObject:@"decide"]; }), @"%@", fetcher->events);
     Fetcher *other = fetcherTo(@"other.bin");
     fetch(@"whole.bin", other);
-    CHECK(turn(10, ^BOOL { return [other ended]; }), @"%@", other->events);
-    turn(0.3, nil);
+    CHECK(waitFor(^BOOL { return [other ended]; }), @"%@", other->events);
+    letPass(0.3);
     CHECK(![fetcher ended] && fetcher->bytes == before, @"%@ %llu %llu", fetcher->events, before, fetcher->bytes);
     __block int times = 0;
     [download cancelWithResumeData:^(NSData *data) { times++; }];
-    CHECK(turn(5, ^BOOL { return times > 0; }) && times == 1);
+    CHECK(waitFor(^BOOL { return times > 0; }) && times == 1);
 }
 
 // The delegate cancels inside the event, and doesn't answer it: it asked for this end, so it hears of no failure.
@@ -568,8 +798,8 @@ void download_cancelled_unanswered(void) {
         [download cancelWithResumeData:^(NSData *data) { times++; }];
     } copy];
     fetch(@"slow.bin", fetcher);
-    CHECK(turn(10, ^BOOL { return times > 0; }), @"%@", fetcher->events);
-    turn(0.3, nil);
+    CHECK(waitFor(^BOOL { return times > 0; }), @"%@", fetcher->events);
+    letPass(0.3);
     CHECK(times == 1 && ![fetcher ended], @"%d %@ %@", times, fetcher->events, fetcher->failure);
 }
 
@@ -581,8 +811,8 @@ void download_cancelled_while_deciding(void) {
         [download cancelWithResumeData:^(NSData *data) { times++; }];
     } copy];
     fetch(@"slow.bin", fetcher);
-    CHECK(turn(10, ^BOOL { return times > 0; }), @"%@", fetcher->events);
-    turn(0.3, nil);
+    CHECK(waitFor(^BOOL { return times > 0; }), @"%@", fetcher->events);
+    letPass(0.3);
     CHECK(times == 1 && ![fetcher ended], @"%d %@", times, fetcher->events);
     CHECK(![[NSFileManager defaultManager] fileExistsAtPath:fetcher->path]);
 }
@@ -591,11 +821,11 @@ void download_cancelled_while_deciding(void) {
 void download_cancel_then_resume(void) {
     Fetcher *fetcher = fetcherTo(@"resumed.bin");
     id<EHEngineDownload> download = fetch(@"slow.bin", fetcher);
-    CHECK(turn(10, ^BOOL { return [fileAt(fetcher->path) length] > 0; }), @"%@", fetcher->events);
+    CHECK(waitFor(^BOOL { return [fileAt(fetcher->path) length] > 0; }), @"%@", fetcher->events);
     __block int times = 0;
     __block NSData *offered = nil;
     [download cancelWithResumeData:^(NSData *data) { times++; offered = [data retain]; }];
-    CHECK(turn(5, ^BOOL { return times > 0; }) && times == 1 && ![fetcher ended], @"%d %@", times, fetcher->events);
+    CHECK(waitFor(^BOOL { return times > 0; }) && times == 1 && ![fetcher ended], @"%d %@", times, fetcher->events);
     NSData *kept = fileAt(fetcher->path);
     CHECK([kept length] && [kept isEqual:[wholeFile() subdataWithRange:NSMakeRange(0, [kept length])]], @"%lu bytes",
           (unsigned long)[kept length]);
@@ -610,7 +840,7 @@ void download_cancel_then_resume(void) {
     }
     CHECK(second != nil && second != download);
     [second setDelegate:rest];
-    CHECK(turn(10, ^BOOL { return [rest ended]; }), @"%@", rest->events);
+    CHECK(waitFor(^BOOL { return [rest ended]; }), @"%@", rest->events);
     NSMutableData *all = [NSMutableData data];
     if (!offered) [all appendData:kept];
     [all appendData:fileAt(rest->path) ?: [NSData data]];
@@ -625,7 +855,7 @@ void download_without_delegate(void) {
     [[gEngine dataStoreForPartition:nil] downloadRequest:request];
     NSString *closed = nil;
     for (int i = 0; i < 20 && ![closed isEqual:@"yes"]; i++) {
-        turn(0.25, nil);   // measured: asked without a pause, the server is all that this thread hears of
+        letPass(0.25);   // measured: asked without a pause, the server is all that this thread hears of
         NSData *answer = [NSURLConnection sendSynchronousRequest:fetchRequest(@"closed/undelegated.bin") returningResponse:NULL
                                                            error:NULL];
         closed = [[[NSString alloc] initWithData:answer encoding:NSUTF8StringEncoding] autorelease];
@@ -643,7 +873,7 @@ void response_download(void) {
     host->forResponse = EHPolicyDownload;
     id<EHEngineView> view = viewFor(host, 1, nil);
     [view loadURL:served(@"whole.bin")];
-    CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%@ %@", host->events, fetcher->events);
+    CHECK(waitFor(^BOOL { return [fetcher ended]; }), @"%@ %@", host->events, fetcher->events);
     CHECK(owner->started == 1 && owner->from == view, @"%d", owner->started);
     CHECK([[owner->download url] isEqual:served(@"whole.bin")], @"%@", [owner->download url]);
     CHECK([fileAt(fetcher->path) isEqual:wholeFile()], @"%@", fetcher->events);
@@ -661,14 +891,69 @@ void download_survives_close(void) {
         id<EHEngineView> view = viewFor(host, 1, nil);
         fetcher->onDecide = [^(id<EHEngineDownload> download) { [owner->from close]; } copy];
         [view loadURL:served(@"whole.bin")];
-        CHECK(turn(10, ^BOOL { return [fetcher->events containsObject:@"decide"]; }), @"%@ %@", host->events, fetcher->events);
+        CHECK(waitFor(^BOOL { return [fetcher->events containsObject:@"decide"]; }), @"%@ %@", host->events, fetcher->events);
         CHECK([view closed]);
         [owner->from release]; owner->from = nil;
     }
-    CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
+    CHECK(waitFor(^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
     CHECK([fileAt(fetcher->path) isEqual:wholeFile()], @"%@", fetcher->events);
     [gEngine setDelegate:nil];
 }
+
+#pragma mark - Files and cookies
+
+void file_paths_noted(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = unitView(host, 1, nil);
+    __block NSArray *noted = nil;
+    __block int asked = 0;
+    // What the page is given for this file, when its input has it, and what the host noted just before
+    NSString *(^pathFor)(NSString *, NSArray *) = ^NSString *(NSString *file, NSArray *note) {
+        [host->onChoose release];
+        host->onChoose = [^(id<EHEngineView> from, NSDictionary *options, void (^decision)(NSArray *)) {
+            asked++;
+            if (note) [from noteFilePaths:note];
+            decision(@[file]);
+        } copy];
+        int before = asked;
+        value(view, @"document.body.innerHTML = '<input type=file>'; document.querySelector('input').click(); ''");
+        CHECK(waitFor(^BOOL { return [value(view, @"document.querySelector('input').files.length") isEqual:@"1"]; })
+              && asked == before + 1, @"the input took no file: %@, asked %d", file, asked - before);
+        return value(view, @"(function () { try { return unit.pathFor(document.querySelector('input').files[0]); } "
+            "catch (e) { return String(e); } })()");
+    };
+    time_t then = 1700000000;
+    NSString *one = datedFile(@"one/same.txt", @"12345", then), *later = datedFile(@"later/same.txt", @"54321", then + 60),
+        *longer = datedFile(@"longer/same.txt", @"1234567", then), *twin = datedFile(@"twin/same.txt", @"abcde", then),
+        *odd = datedFile(@"odd/a\"b\u2028'.txt", @"1", then), *link = [gDirectory stringByAppendingPathComponent:@"link.txt"];
+    CHECK([[NSFileManager defaultManager] createSymbolicLinkAtPath:link withDestinationPath:one error:NULL]);
+
+    load(host, view, @"a", @"<body></body>");
+    noted = @[one, later];
+    CHECK([pathFor(one, noted) isEqual:one], @"%@", pathFor(one, nil));
+    CHECK([pathFor(later, nil) isEqual:later], @"%@", pathFor(later, nil));   // the same name and size, and another time
+    CHECK([pathFor(longer, nil) isEqual:@""], @"%@", pathFor(longer, nil));   // the same name and time, and another size
+    CHECK([pathFor(longer, @[longer]) isEqual:longer], @"%@", pathFor(longer, nil));
+    CHECK([pathFor(one, @[one]) isEqual:one], @"%@", pathFor(one, nil));      // noted twice
+    CHECK([pathFor(odd, @[odd]) isEqual:odd], @"%@", pathFor(odd, nil));
+    CHECK([pathFor(link, @[link, @"/nonexistent/x", @""]) isEqual:link], @"%@", pathFor(link, nil));
+    NSString *why = @"Error: webUtils.getPathForFile: cannot tell which file same.txt is, of 2 with its name, size and time";
+    CHECK([pathFor(twin, @[twin]) isEqual:why], @"%@", pathFor(twin, nil));
+    CHECK([pathFor(one, nil) isEqual:why], @"%@", pathFor(one, nil));
+    CHECK([pathFor(later, nil) isEqual:later], @"%@", pathFor(later, nil));
+
+    load(host, view, @"b", @"<body></body>");
+    CHECK([pathFor(one, nil) isEqual:@""], @"%@", pathFor(one, nil));         // a new document knows of none
+    [view close];
+    [view noteFilePaths:noted];
+    id<EHEngineView> plain = viewFor(host, 2, nil);
+    load(host, plain, @"c", @"<body></body>");
+    [plain noteFilePaths:noted];
+    CHECK([value(plain, @"document.body.innerHTML") isEqual:@""], @"%@", value(plain, @"document.body.innerHTML"));
+    [plain close];
+}
+
+void cookies_round_trip(void) { gForms->withCookies(useCookies); }
 
 #pragma mark - The host itself, with an engine or a download that this program plays
 
@@ -822,79 +1107,3 @@ void files_are_noted_before_the_answer(void) {
     CHECK(times == 3 && [answer isEqual:@[@"/etc/hosts"]], @"%d %@", times, answer);
 }
 
-#pragma mark - Files
-
-// A file of this program's own, whose name is the last part, with this text and this time
-static NSString *datedFile(NSString *place, NSString *text, time_t modified) {
-    NSString *path = [gDirectory stringByAppendingPathComponent:place];
-    [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent]
-                              withIntermediateDirectories:YES attributes:nil error:NULL];
-    struct timeval times[2] = {{modified, 0}, {modified, 0}};
-    CHECK([text writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:NULL] && utimes([path UTF8String], times) == 0,
-          @"%@", path);
-    return path;
-}
-
-// spec: CMakeLists.txt -- the preload that WebKit1's host gives each page is a section of this program
-static NSString *renderer(void) {
-    unsigned long size = 0;
-    uint8_t *bytes = getsectiondata(&_mh_execute_header, "__TEXT", "__renderer", &size);
-    return [[[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding] autorelease];
-}
-
-void file_paths_noted(void) {
-    Host *host = [[Host new] autorelease];
-    CHECK([renderer() length] > 0);
-    id<EHEngineView> view = viewFor(host, 1, renderer());
-    __block NSArray *noted = nil;
-    __block int asked = 0;
-    // What the page is given for this file, when its input has it, and what the host noted just before
-    NSString *(^pathFor)(NSString *, NSArray *) = ^NSString *(NSString *file, NSArray *note) {
-        [host->onChoose release];
-        host->onChoose = [^(id<EHEngineView> from, NSDictionary *options, void (^decision)(NSArray *)) {
-            asked++;
-            if (note) [from noteFilePaths:note];
-            decision(@[file]);
-        } copy];
-        int before = asked;
-        value(view, @"document.body.innerHTML = '<input type=file>'; document.querySelector('input').click(); ''");
-        CHECK(turn(5, ^BOOL { return [value(view, @"document.querySelector('input').files.length") isEqual:@"1"]; })
-              && asked == before + 1, @"the input took no file: %@, asked %d", file, asked - before);
-        return value(view, @"(function () { try { return __electronRuntime.electron.webUtils.getPathForFile("
-            "document.querySelector('input').files[0]); } catch (e) { return String(e); } })()");
-    };
-    time_t then = 1700000000;
-    NSString *one = datedFile(@"one/same.txt", @"12345", then), *later = datedFile(@"later/same.txt", @"54321", then + 60),
-        *longer = datedFile(@"longer/same.txt", @"1234567", then), *twin = datedFile(@"twin/same.txt", @"abcde", then),
-        *odd = datedFile(@"odd/a\"b\u2028'.txt", @"1", then), *link = [gDirectory stringByAppendingPathComponent:@"link.txt"];
-    CHECK([[NSFileManager defaultManager] createSymbolicLinkAtPath:link withDestinationPath:one error:NULL]);
-
-    load(host, view, @"a", @"<body></body>");
-    noted = @[one, later];
-    CHECK([pathFor(one, noted) isEqual:one], @"%@", pathFor(one, nil));
-    CHECK([pathFor(later, nil) isEqual:later], @"%@", pathFor(later, nil));   // the same name and size, and another time
-    CHECK([pathFor(longer, nil) isEqual:@""], @"%@", pathFor(longer, nil));   // the same name and time, and another size
-    CHECK([pathFor(longer, @[longer]) isEqual:longer], @"%@", pathFor(longer, nil));
-    CHECK([pathFor(one, @[one]) isEqual:one], @"%@", pathFor(one, nil));      // noted twice
-    CHECK([pathFor(odd, @[odd]) isEqual:odd], @"%@", pathFor(odd, nil));
-    CHECK([pathFor(link, @[link, @"/nonexistent/x", @""]) isEqual:link], @"%@", pathFor(link, nil));
-    NSString *why = @"Error: webUtils.getPathForFile: cannot tell which file same.txt is, of 2 with its name, size and time";
-    CHECK([pathFor(twin, @[twin]) isEqual:why], @"%@", pathFor(twin, nil));
-    CHECK([pathFor(one, nil) isEqual:why], @"%@", pathFor(one, nil));
-    CHECK([pathFor(later, nil) isEqual:later], @"%@", pathFor(later, nil));
-
-    // spec: EHWindow.m notePaths: -- as the host itself notes them today: no time, and the last one noted counts
-    load(host, view, @"b", @"<body></body>");
-    CHECK([pathFor(one, nil) isEqual:@""], @"%@", pathFor(one, nil));         // a new document knows of none
-    for (NSString *path in @[one, twin])
-        value(view, [NSString stringWithFormat:@"__electronNoteFilePaths([{path: '%@', name: 'same.txt', size: 5}])", path]);
-    CHECK([pathFor(one, nil) isEqual:twin], @"%@", pathFor(one, nil));
-
-    [view close];
-    [view noteFilePaths:noted];
-    id<EHEngineView> plain = viewFor(host, 2, nil);
-    load(host, plain, @"c", @"<body></body>");
-    [plain noteFilePaths:noted];
-    CHECK([value(plain, @"typeof __electronNoteFilePaths") isEqual:@"undefined"]);
-    [plain close];
-}

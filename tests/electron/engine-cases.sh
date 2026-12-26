@@ -32,6 +32,13 @@ check() {   # check DIR: prints what is wrong with the table, the list and the c
     written "$1/engine_${file%:*}.m" | diff "$D/wanted" - |
       sed -n -e "s/^</not in engine_${file%:*}.m:/p" -e "s/^>/in engine_${file%:*}.m, and not run as such:/p"
   done
+  # spec: electron/runtime/host/EHEngine.h -- what serves both engines knows them by that alone, and doesn't count turns
+  for file in engine_shared.m engine_host.m engine_host.h; do
+    sed 's|^//.*||; s|\([^:]\)//.*|\1|' "$1/$file" |
+      grep -nE '(^|[^A-Za-z0-9_])(Web[A-Z]|WK[A-Z]|EHWebKit1|EHBridge|__electron[A-Z])|NSURL(Cache|Protocol)|NSHTTPCookie' |
+      sed "s/^/$file knows one engine: /"
+  done
+  sed 's|\([^:]\)//.*|\1|' "$1/engine_shared.m" | grep -nE 'settle\(|gDefers|turn\([^;]*nil\)' | sed 's/^/engine_shared.m waits for turns: /'
 }
 
 found="$(check "$U")"
@@ -41,7 +48,7 @@ found="$(check "$U")"
 planted() {   # planted WANTED FILE SED-SCRIPT
   rm -rf "${D:?}/unit"
   mkdir "$D/unit"
-  cp "$U"/engine*.m "$U/engine-cases.txt" "$D/unit/"
+  cp "$U"/engine*.[hm] "$U/engine-cases.txt" "$D/unit/"
   sed "$3" "$U/$2" > "$D/unit/$2"
   ! cmp -s "$U/$2" "$D/unit/$2" || bad "this changes nothing in $2: $3"
   check "$D/unit" | grep -qF "$1" || bad "not found in $2: $3"
@@ -56,6 +63,10 @@ planted 'twice: history' engine.m 's/^    BOTH(push) /    BOTH(history) /'
 planted 'no reason: draws_background' engine.m 's/^    WEBKIT1(draws_background_by_default, .*") /    WEBKIT1(draws_background_by_default, "") /'
 planted 'not run as such: lost' engine_shared.m 's/^void history(void) {/void lost(void) {/'
 planted 'not in engine_shared.m: history' engine_shared.m 's/^void history(void) {/void lost(void) {/'
+planted 'engine_shared.m knows one engine' engine_shared.m '$s/$/ static WebView *view;/'
+planted 'engine_shared.m knows one engine' engine_shared.m 's/unit[.]got()/__electronRuntime.got()/'
+planted 'engine_host.m knows one engine' engine_host.m '$s/$/ static EHWebKit1View *view;/'
+planted 'engine_shared.m waits for turns' engine_shared.m 's/letPass(0.3);/turn(0.3, nil);/'
 
 [ "$fail" = 0 ] && echo "engine-cases OK"
 exit $fail

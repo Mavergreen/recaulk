@@ -1,4 +1,6 @@
 // The cases that look inside the WebKit1 engine, or test what only it does.
+#import <mach-o/getsect.h>
+#import <mach-o/ldsyms.h>
 #import <sys/socket.h>
 #import "dated_file.h"
 #import "engine_host.h"
@@ -6,6 +8,7 @@
 #import "EHChildMainProcess.h"
 #import "EHWebKit1Bridge.h"
 #import "EHWebKit1Engine.h"
+#import "EHIPCPayload+Wire.h"
 #import "WebKitLegacy.h"
 #import "fake_node.h"
 #import "stand_in.h"
@@ -67,9 +70,50 @@ static EHBridge *bridgeOf(id<EHEngineView> view) {
     return [[(WebView *)[view view] windowScriptObject] valueForKey:@"__electronHostBridge"];
 }
 
+// What is due by now: at once, or in the next few turns
+static void settle(void) { if (gDefers) turn(0.1, nil); }
+
+static EHIPCPayload *payload(NSString *wire) { return [EHIPCPayload payloadWithWire:wire]; }
+// What a script gives, also in a view that is closed
+static NSString *valueInWebView(NSView *webView, NSString *script) {
+    return [(WebView *)webView stringByEvaluatingJavaScriptFromString:script];
+}
+
 #pragma mark - Cases
 
-void sync_answer(void) {
+void raw_message_in(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 41, nil);
+    NSString *sent = @"{\"channel\": \"a\",  \"args\":[\"\u2028\\u2028\u00e9\"]}";
+    load(host, view, @"a", [NSString stringWithFormat:@"<meta charset=utf-8><script>__electronHostBridge.send('%@')</script>",
+        [sent stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]]);
+    CHECK([host->messages isEqual:@[sent]], @"%@", host->messages);
+    EHFrameRef *frame = [host->frames firstObject];
+    CHECK([frame viewId] == 41 && ![frame attributed]);
+    CHECK([[frame documentId] length] && ![frame frameId]);
+    CHECK([[frame url] isEqual:@"http://unit.invalid/a"], @"%@", [frame url]);
+    CHECK([[frame origin] isEqual:@"http://unit.invalid"], @"%@", [frame origin]);
+    [view close];
+}
+
+// The page's own runtime is a function that this makes, and a message is JavaScript text
+static NSString *const kReceiver =
+    @"<script>window.got = ''; window.__electronRuntime = {dispatch: function (m) { got += JSON.stringify(m); }};</script>";
+
+void raw_push(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", kReceiver);
+    [view pushMessage:payload(@"{\"channel\":\"c\",\"args\":[1,\"x\"]}") toFrame:nil];
+    CHECK([value(view, @"got") isEqual:@"{\"channel\":\"c\",\"args\":[1,\"x\"]}"], @"%@", value(view, @"got"));
+    CHECK([value(view, @"undefined") isEqual:@""], @"%@", value(view, @"undefined"));
+    load(host, view, @"b", @"");
+    [view pushMessage:payload(@"1") toFrame:nil];
+    [view close];
+    [view pushMessage:payload(@"1") toFrame:nil];
+}
+
+void raw_sync_answer(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
     load(host, view, @"a", @"");
@@ -115,43 +159,57 @@ void draws_background_by_default(void) {
     [view close];
 }
 
-void close_inside_open_requested(void) {
-    for (int link = 0; link < 2; link++) {
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- window.open passes a nil request, which gets no further; so this question is asked
+//           by a direct call
+void open_requested_by_script(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"");
+    host->onOpen = [^(id<EHEngineView> from) { [from close]; } copy];
+    CHECK([(id)view webView:(WebView *)[view view] createWebViewWithRequest:requestFor(@"http://unit.invalid/new")] == nil);
+    CHECK([host->openURL isEqual:@"http://unit.invalid/new"] && !host->openViaLink, @"%@", host->openURL);
+    CHECK([view closed]);
+    quiet(host, view);
+}
+
+void dialog_answer_while_closing(void) {
+    for (int accepted = 0; accepted < 2; accepted++) {
         Host *host = [[Host new] autorelease];
         id<EHEngineView> view = viewFor(host, 1, nil);
-        load(host, view, @"a", @"<a id=a href='http://unit.invalid/new' target=_blank>x</a>");
-        host->onOpen = [^(id<EHEngineView> from) { [from close]; } copy];
-        // platform: Aqua WebKit 9625.2.8.11.9.3 -- window.open passes a nil request, which gets no further; so this
-        //           question is asked by a direct call
-        if (link) valueInWebView([view view], @"document.getElementById('a').click()");
-        else CHECK([(id)view webView:(WebView *)[view view] createWebViewWithRequest:
-            [NSURLRequest requestWithURL:[NSURL URLWithString:@"http://unit.invalid/new"]]] == nil);
-        CHECK(turn(5, ^BOOL { return host->openURL != nil; }));
-        CHECK([host->openURL isEqual:@"http://unit.invalid/new"] && host->openViaLink == link, @"%@", host->openURL);
+        load(host, view, @"a", @"");
+        host->onDialog = [^(id<EHEngineView> from, void (^decision)(BOOL)) { [from close]; decision(accepted); } copy];
+        NSString *given = value(view, @"String(confirm('sure?'))");
+        CHECK([given isEqual:accepted ? @"true" : @"false"], @"%@", given);
+        CHECK([[host->events lastObject] isEqual:@"confirm sure?"]);
         CHECK([view closed]);
         quiet(host, view);
     }
 }
 
-// spec: EHWebKit1View.m dealloc -- a host that lets go without closing gets no event from it
-void released_unclosed(void) {
+// spec: EHWindow.m teardown, before there was an engine -- the page is stopped while its delegates still listen, so the
+//       host hears of the load that ends
+void close_tells_of_its_load(void) {
     Host *host = [[Host new] autorelease];
-    EHBridge *bridge;
-    @autoreleasepool {
-        id<EHEngineView> view = viewFor(host, 1, nil);
-        load(host, view, @"a", @"");
-        bridge = [bridgeOf(view) retain];
-        begin(view, @"b", @"");
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    if (gDefers) {   // the failure could only come after the close, and so never does
+        host->onStart = [^(id<EHEngineView> from) { [from close]; } copy];
+        [view loadURL:served(@"page")];   // not loadHTML:, which EHEngine.h excepts from a close at this moment
+        CHECK(turn(5, ^BOOL { return [view closed]; }));
+        quiet(host, view);
+        CHECK([host->events isEqual:@[@"start"]], @"%@", host->events);
+        return;
     }
-    CHECK([bridge owner] == nil, @"the view is still there");
-    [bridge release];
-    NSArray *before = [[host->events copy] autorelease];
-    turn(0.3, nil);
-    CHECK([host->events isEqual:before] && [[before lastObject] isEqual:gDefers ? @"finish" : @"start"], @"%@", host->events);
+    begin(view, @"a", @"");
+    CHECK([host->events isEqual:@[@"start"]], @"%@", host->events);
+    [view close];
+    CHECK([host->events isEqual:(@[@"start", @"fail"])], @"%@", host->events);
+    CHECK([host->failure code] == NSURLErrorCancelled && [host->failedURL isEqual:@"http://unit.invalid/a"],
+          @"%@ %@", host->failure, host->failedURL);
+    quiet(host, view);
 }
 
 // spec: EHEngine.h -- a decision may come on a later turn, once; and close gives the ones that have not come
-void held_decision(void) {
+void policy_listener_told_once(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
     NSMutableArray *held = [NSMutableArray array];
@@ -181,7 +239,7 @@ void held_decision(void) {
 }
 
 // spec: EHWebKit1View.m ask:then: -- nobody would ever answer
-void decision_without_delegate(void) {
+void policy_listener_without_delegate(void) {
     id<EHEngineView> view = viewFor(nil, 1, nil);
     Listener *listener = [[Listener new] autorelease];
     [(id)view webView:(WebView *)[view view] decidePolicyForNavigationAction:@{}
@@ -193,7 +251,7 @@ void decision_without_delegate(void) {
     CHECK([listener->told isEqual:@"ignore "], @"%@", listener->told);
 }
 
-void choose_files(void) {
+void file_listener_kinds(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
     __block NSArray *paths = nil;
@@ -243,22 +301,7 @@ void choose_files(void) {
     CHECK([late->told isEqual:@[paths]] && [never->told isEqual:@[@"cancel"]], @"%@ %@", late->told, never->told);
 }
 
-void zoom_round_trip(void) {
-    Host *host = [[Host new] autorelease];
-    id<EHEngineView> view = viewFor(host, 1, nil);
-    CHECK([view zoomFactor] == 1);
-    load(host, view, @"a", @"<div id=d style='width:100px'>x</div>");
-    [view setZoomFactor:1.5];
-    CHECK([view zoomFactor] == 1.5, @"%f", [view zoomFactor]);
-    CHECK([(WebView *)[view view] pageSizeMultiplier] == 1.5f);
-    [view setSpellChecking:YES];
-    CHECK([view spellChecking]);
-    [view setSpellChecking:NO];
-    CHECK(![view spellChecking]);
-    [view close];
-}
-
-void edge_color(void) {
+void edge_color_of_a_clear_page(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
     __block NSColor *color = nil;
@@ -375,6 +418,31 @@ void view_lost_during_a_call(void) {
     }
 }
 
+void frozen_frame(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> first = viewFor(host, 1, nil), second = viewFor(host, 2, nil);
+    NSView *parent = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)] autorelease];
+    for (id<EHEngineView> view in @[first, second]) {
+        [[view view] setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+        [parent addSubview:[view view]];
+    }
+    CHECK(![first isFrozen]);
+    [first setFrozen:YES];
+    CHECK([first isFrozen] && ![second isFrozen]);
+    [parent setFrameSize:NSMakeSize(400, 260)];
+    CHECK(NSEqualRects([[second view] frame], NSMakeRect(0, 0, 400, 260)), @"%@", NSStringFromRect([[second view] frame]));
+    // its size held, and its top left corner where it was
+    CHECK(NSEqualRects([[first view] frame], NSMakeRect(0, 60, 300, 200)), @"%@", NSStringFromRect([[first view] frame]));
+    [parent setFrameSize:NSMakeSize(420, 250)];
+    CHECK(NSEqualRects([[first view] frame], NSMakeRect(0, 50, 300, 200)), @"%@", NSStringFromRect([[first view] frame]));
+    [first setFrozen:NO];
+    CHECK(![first isFrozen]);
+    CHECK(NSEqualRects([[first view] frame], NSMakeRect(0, 0, 420, 250)), @"%@", NSStringFromRect([[first view] frame]));
+    CHECK(NSEqualRects([[second view] frame], NSMakeRect(0, 0, 420, 250)), @"%@", NSStringFromRect([[second view] frame]));
+    [first close];
+    [second close];
+}
+
 void files_entering(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
@@ -405,6 +473,55 @@ void menu_items_unasked(void) {
         CHECK([given isEqual:items] && [host count:@"menu"] == (kind == [Host class]), @"%@ %@", given, host->events);
         [view close];
     }
+}
+
+// spec: EHEngine.h viewWantsToClose: -- WebKit1 doesn't tell the host of it
+void page_closes_itself(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body>word</body>");
+    value(view, @"window.close(); ''");
+    turn(0.2, nil);
+    CHECK([host->events count] && [host count:@"wantsToClose"] == 0 && ![view closed], @"%@", host->events);
+    [view close];
+}
+
+// spec: CMakeLists.txt -- the preload that WebKit1's host gives each page is a section of this program
+static NSString *renderer(void) {
+    unsigned long size = 0;
+    uint8_t *bytes = getsectiondata(&_mh_execute_header, "__TEXT", "__renderer", &size);
+    return [[[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding] autorelease];
+}
+
+void file_paths_noted_without_time(void) {
+    Host *host = [[Host new] autorelease];
+    CHECK([renderer() length] > 0);
+    id<EHEngineView> view = viewFor(host, 1, renderer());
+    __block int asked = 0;
+    // What the page is given for this file, when its input has it
+    NSString *(^pathFor)(NSString *) = ^NSString *(NSString *file) {
+        [host->onChoose release];
+        host->onChoose = [^(id<EHEngineView> from, NSDictionary *options, void (^decision)(NSArray *)) {
+            asked++;
+            decision(@[file]);
+        } copy];
+        int before = asked;
+        value(view, @"document.body.innerHTML = '<input type=file>'; document.querySelector('input').click(); ''");
+        CHECK(turn(5, ^BOOL { return [value(view, @"document.querySelector('input').files.length") isEqual:@"1"]; })
+              && asked == before + 1, @"the input took no file: %@, asked %d", file, asked - before);
+        return value(view, @"(function () { try { return __electronRuntime.electron.webUtils.getPathForFile("
+            "document.querySelector('input').files[0]); } catch (e) { return String(e); } })()");
+    };
+    time_t then = 1700000000;
+    NSString *one = datedFile(@"one/same.txt", @"12345", then), *twin = datedFile(@"twin/same.txt", @"abcde", then);
+    // spec: EHWindow.m notePaths: -- as the host itself notes them today: no time, and the last one noted counts
+    load(host, view, @"b", @"<body></body>");
+    CHECK([pathFor(one) isEqual:@""], @"%@", pathFor(one));         // a new document knows of none
+    for (NSString *path in @[one, twin])
+        value(view, [NSString stringWithFormat:@"__electronNoteFilePaths([{path: '%@', name: 'same.txt', size: 5}])", path]);
+    CHECK([pathFor(one) isEqual:twin], @"%@", pathFor(one));
+
+    [view close];
 }
 
 #pragma mark - Requests
@@ -468,7 +585,8 @@ void request_redirected(void) {
         return moved;
     } copy];
     id<EHEngineView> view = viewFor(host, 1, nil);
-    show(host, view, from);
+    [view loadURL:from];
+    CHECK(waitFor(^BOOL { return [host count:@"finish"] > 0; }), @"%@", host->events);
     CHECK([value(view, @"document.body.innerText") isEqual:@"page"], @"%@", value(view, @"document.body.innerText"));
     CHECK([[host stagesOf:from] isEqual:@[@"beforeRequest"]], @"%@", host->requests);
     CHECK([[host detailsOf:@"beforeRequest" url:from][@"resourceType"] isEqual:@"xhr"]);
@@ -572,6 +690,37 @@ void download_resumed(void) {
     [offered release];
 }
 
+// It has one, and gives that for every partition. A scheme's request is never inside a call of the host's, so it isn't made to
+// wait (EHWebKit1Engine.h).
+void one_session(void) {
+    Owner *owner = [[Owner new] autorelease];
+    [gEngine setDelegate:owner];
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    CHECK(store && [gEngine dataStoreForPartition:@"persist:x"] == store && [gEngine dataStoreForPartition:@"x"] == store);
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    [store registerScheme:@"unit" privileges:[NSSet set]];
+    [view loadURL:@"unit://host/"];
+    CHECK(turn(10, ^BOOL { @synchronized (owner) { return [owner->schemeRequests count] == 1; } }));
+    CHECK(!owner->askedOnMain);
+    [gEngine completeSchemeRequest:[owner->schemeRequests lastObject][@"requestId"] with:@{@"error": @"x"}];
+    [store unregisterScheme:@"unit"];
+    [view close];
+    [gEngine setDelegate:nil];
+}
+
+// WebKit1 can't wait for the answer. The host hears that, not that a file it didn't place is finished.
+void download_decided_too_late(void) {
+    Fetcher *fetcher = fetcherTo(@"late.bin");
+    fetcher->holds = YES;
+    fetch(@"whole.bin", fetcher);
+    CHECK(turn(10, ^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
+    CHECK(fetcher->later && [fetcher->failure code] == NSURLErrorCannotCreateFile, @"%@", fetcher->events);
+    if (fetcher->later) fetcher->later(fetcher->path, NO);
+    turn(0.3, nil);
+    CHECK(![fetcher->events containsObject:@"finish"] && !fileAt(fetcher->path), @"%@", fetcher->events);
+}
+
 // One that WebKit starts by itself, as for "Download Linked File": the engine is told neither its view nor its address.
 void webkit_download(void) {
     Fetcher *fetcher = fetcherTo(@"webkit.bin");
@@ -591,7 +740,7 @@ void webkit_download(void) {
 
 #pragma mark - Cache and cookies
 
-void cache(void) {   // main's, which is nobody else's
+void foundations_cache(void) {   // main's, which is nobody else's
     NSURLRequest *request = requestFor(kBase);
     NSURLResponse *response = [[[NSURLResponse alloc] initWithURL:[request URL] MIMEType:@"text/plain"
         expectedContentLength:1 textEncodingName:nil] autorelease];
@@ -711,19 +860,6 @@ void stand_in_credentials(void) {
     [[gEngine dataStoreForPartition:nil] clearCredentialsWithCompletion:^{ times++; }];
     CHECK(turn(5, ^BOOL { return times > 0; }) && times == 1);
     for (id space in @[@"a", @"b"]) CHECK([gCredentials->kept[space] count] == 0, @"%@", gCredentials->kept);
-}
-
-// spec: the session's own cookies are used only in the disposable guest, and there always: a guest run that forgot to ask
-//       for them fails
-static NSString *const kGuestMarker = @"/usr/local/sbin/guest-macosx-shutdown";
-
-void cookies_round_trip(void) {
-    if (access([kGuestMarker fileSystemRepresentation], X_OK) != 0) { gNotRun = "not the guest"; return; }
-    const char *asked = getenv("RECAULK_ELECTRON_PROBES");
-    if (!asked || strcmp(asked, "true") != 0) { CHECK(NO, @"this is the guest, but RECAULK_ELECTRON_PROBES is not true"); return; }
-    exchangeCookies();
-    @try { useCookies(); }
-    @finally { exchangeCookies(); }
 }
 
 #pragma mark - The engine, answering a turn late
@@ -999,7 +1135,54 @@ void defer_leaves_webkit_alone_while_it_waits(void) {
     [view close];
 }
 
-#pragma mark -
+#pragma mark - What the shared cases need of this engine
+
+static NSString *textOf(EHIPCPayload *message) {
+    NSString *wire = [message wire];
+    NSDictionary *said = [NSJSONSerialization JSONObjectWithData:[wire dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+    NSString *channel = [said isKindOfClass:[NSDictionary class]] ? said[@"channel"] : nil;
+    if ([channel hasPrefix:@"__electron_"]) return nil;
+    return [channel isEqual:@"unit"] ? said[@"args"][0] : wire;   // the cases above send wires of their own
+}
+static NSString *resultOf(EHIPCPayload *result) { return [result wire]; }
+static EHIPCPayload *json(NSDictionary *object) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:object options:0 error:NULL];
+    return payload([[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease]);
+}
+static EHIPCPayload *pushed(NSString *text) { return json(@{@"channel": @"unit", @"args": @[text]}); }
+static EHIPCPayload *reply(NSString *text) { return json(@{@"value": text}); }
+static void poke(id<EHEngineView> closed) {
+    valueInWebView([closed view], @"window.__electronHostBridge && __electronHostBridge.send('after'); document.title = 'after'");
+}
+
+// spec: the session's own cookies are used only in the disposable guest, and there always: a guest run that forgot to ask
+//       for them fails
+static NSString *const kGuestMarker = @"/usr/local/sbin/guest-macosx-shutdown";
+static void withCookies(void (*use)(void)) {
+    if (access([kGuestMarker fileSystemRepresentation], X_OK) != 0) { gNotRun = "not the guest"; return; }
+    const char *asked = getenv("RECAULK_ELECTRON_PROBES");
+    if (!asked || strcmp(asked, "true") != 0) { CHECK(NO, @"this is the guest, but RECAULK_ELECTRON_PROBES is not true"); return; }
+    exchangeCookies();
+    @try { use(); }
+    @finally { exchangeCookies(); }
+}
+
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- a page that browses privately keeps nothing in Foundation's cache, and main left that no
+//           room. Cookies and credentials are stood in for, and the home directory is the program's own.
+static void withCache(void (*use)(void)) {
+    [[NSURLCache sharedURLCache] setMemoryCapacity:1 << 20];
+    [[WebPreferences standardPreferences] setPrivateBrowsingEnabled:NO];
+    @try { use(); }
+    @finally {
+        [[WebPreferences standardPreferences] setPrivateBrowsingEnabled:YES];
+        [[NSURLCache sharedURLCache] setMemoryCapacity:0];
+    }
+}
+
+const EHForms kWebKit1Forms = {
+    .runtime = renderer, .textOf = textOf, .resultOf = resultOf, .push = pushed, .reply = reply, .poke = poke,
+    .withCookies = withCookies, .withCache = withCache, .attributed = NO, .failsBeforeNext = YES,
+};
 
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- WKWebView hands the CFHTTPCookieStorage inside the shared cookie storage to its
 //           network process, and crashes on a stand-in, which has none (seen on 10.9, in identifyingDataFromCookieStorage)

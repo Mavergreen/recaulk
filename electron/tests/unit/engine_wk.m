@@ -5,7 +5,15 @@
 // This program links nothing of WKWebView's, so a class is looked up; nil where WebKit lacks it
 #define LOOKED_UP(class) NSClassFromString(@#class)
 
-id<EHEngine> makeWKEngine(void) { return nil; }   // there is none yet
+// spec: engine_host.m FakePrint -- it also replaces what a WKWebView gives to print with, before any case could ask for it
+static id fakePrint(id self, SEL command, NSPrintInfo *info) { return [NSPrintOperation printOperationWithView:self]; }
+
+id<EHEngine> makeWKEngine(void) {
+    Method print = class_getInstanceMethod(LOOKED_UP(WKWebView), @selector(printOperationWithPrintInfo:));
+    if (print) method_setImplementation(print, (IMP)fakePrint);
+    return nil;   // there is none yet
+}
+const EHForms kWKForms = {0};   // nothing asks for these before there is an engine
 
 // Notes what a view tells of, in order: "commit", "finish", "fail" and the text of each prompt()
 @interface Watcher : NSObject <WKNavigationDelegate, WKUIDelegate> { @public NSMutableArray *told; }
@@ -116,4 +124,131 @@ void commit_before_claim(void) {
     printf("  the page gone back to was %s\n", kept ? "kept" : "loaded again");
     CHECK([told isEqual:(@[@"commit", kept ? @"claim again" : @"claim", @"finish"])], @"%@", told);
     closePlain(view);
+}
+
+// spec: this machine may be someone's desktop -- print_operation would else print, or show a panel
+void printing_is_stood_in(void) {
+    Watcher *watcher = [[Watcher new] autorelease];
+    WKWebView *view = plainView(watcher, nil);
+    id operation = [view printOperationWithPrintInfo:[NSPrintInfo sharedPrintInfo]];
+    CHECK([operation isKindOfClass:[FakePrint class]], @"%@", operation);
+    closePlain(view);
+}
+
+#pragma mark - What a case for WebKit1 only stands for there, on the engine
+
+// The view that WebKit makes a dragging destination, at or under this one
+static NSView *destination(NSView *view) {
+    if ([[view registeredDraggedTypes] count]) return view;
+    for (NSView *each in [view subviews]) {
+        NSView *found = destination(each);
+        if (found) return found;
+    }
+    return nil;
+}
+// What WKWebView also asks of a drag
+@interface FullDrag : Drag
+@end
+@implementation FullDrag
+- (NSWindow *)draggingDestinationWindow { return nil; }
+- (NSDragOperation)draggingSourceOperationMask { return NSDragOperationCopy; }
+- (NSPoint)draggingLocation { return NSMakePoint(10, 10); }
+- (id)draggingSource { return nil; }
+- (NSInteger)draggingSequenceNumber { return 1; }
+- (NSInteger)numberOfValidItemsForDrop { return 1; }
+- (void)setNumberOfValidItemsForDrop:(NSInteger)number {}
+@end
+
+void wk_files_entering(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body>word</body>");
+    NSView *page = destination([view view]);
+    CHECK(page != nil);
+    FullDrag *drag = [[FullDrag new] autorelease];
+    drag->pasteboard = [NSPasteboard pasteboardWithUniqueName];
+    [drag->pasteboard declareTypes:@[NSStringPboardType] owner:nil];
+    [drag->pasteboard setString:@"text" forType:NSStringPboardType];
+    [page draggingEntered:(id)drag];
+    [page draggingExited:(id)drag];
+    letPass(0.3);
+    CHECK([host count:@"files"] == 0, @"%@", host->events);
+    NSArray *paths = @[@"/etc/hosts", @"/etc/services"];
+    [drag->pasteboard declareTypes:@[NSFilenamesPboardType] owner:nil];
+    [drag->pasteboard setPropertyList:paths forType:NSFilenamesPboardType];
+    [page draggingEntered:(id)drag];
+    CHECK(waitFor(^BOOL { return [host count:@"files"] > 0; }) && [host->files isEqual:paths], @"%@", host->files);
+    [page draggingExited:(id)drag];
+    [view close];
+    [drag->pasteboard releaseGlobally];
+}
+
+void wk_open_by_script(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body>word</body>");
+    CHECK([value(view, @"String(window.open('http://unit.invalid/new', 'name'))") isEqual:@"null"]);   // the host makes no child
+    CHECK([host->openURL isEqual:@"http://unit.invalid/new"] && !host->openViaLink, @"%@", host->openURL);
+    host->onOpen = [^(id<EHEngineView> from) { [from close]; } copy];
+    [view evaluate:@"window.open('http://unit.invalid/again'); ''" inFrame:nil world:EHWorldPage
+        completion:^(EHIPCPayload *result, NSError *error) {}];
+    CHECK(waitFor(^BOOL { return [view closed]; }) && [host->openURL isEqual:@"http://unit.invalid/again"], @"%@", host->openURL);
+    quiet(host, view);
+}
+
+void wk_page_asks_to_close(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body>word</body>");
+    value(view, @"window.close(); ''");
+    CHECK(waitFor(^BOOL { return [host count:@"wantsToClose"] > 0; }), @"%@", host->events);
+    letPass(0.2);
+    CHECK([host count:@"wantsToClose"] == 1 && ![view closed], @"%@", host->events);   // the host decides
+    [view close];
+}
+
+// A delegate may leave out what is @optional, and an engine that can't ask about the menu never does
+void wk_optional_left_out(void) {
+    for (Class kind in @[[Host class], [PlainHost class]]) {
+        Host *host = [[kind new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        load(host, view, @"a", @"<body>word</body>");
+        value(view, @"document.body.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true})); window.close(); ''");
+        letPass(0.3);
+        CHECK([host count:@"menu"] == 0 && [value(view, @"document.body.innerText") isEqual:@"word"], @"%@", host->events);
+        [view close];
+    }
+}
+
+void wk_download_decided_late(void) {
+    Fetcher *fetcher = fetcherTo(@"late.bin");
+    fetcher->holds = YES;
+    fetch(@"whole.bin", fetcher);
+    CHECK(waitFor(^BOOL { return fetcher->later != nil; }), @"%@", fetcher->events);
+    letPass(0.3);
+    CHECK(![fetcher ended] && !fileAt(fetcher->path), @"%@", fetcher->events);
+    if (!fetcher->later) return;
+    fetcher->later(fetcher->path, NO);
+    fetcher->later(nil, NO);
+    CHECK(waitFor(^BOOL { return [fetcher ended]; }) && [fileAt(fetcher->path) isEqual:wholeFile()], @"%@ %@", fetcher->events,
+          fetcher->failure);
+}
+
+void wk_download_resumed(void) {
+    Fetcher *fetcher = fetcherTo(@"dated.bin");
+    id<EHEngineDownload> download = fetch(@"dated.bin", fetcher);
+    CHECK(waitFor(^BOOL { return [fileAt(fetcher->path) length] > 0; }), @"%@", fetcher->events);
+    __block NSData *offered = nil;
+    __block int times = 0;
+    [download cancelWithResumeData:^(NSData *data) { times++; offered = [data retain]; }];
+    CHECK(waitFor(^BOOL { return times > 0; }) && offered, @"nothing to resume from");
+    if (!offered) return;
+    NSUInteger had = [fileAt(fetcher->path) length];
+    Fetcher *rest = fetcherTo(@"elsewhere.bin");   // where it would go if it were asked
+    [[[gEngine dataStoreForPartition:nil] resumeDownload:offered path:fetcher->path] setDelegate:rest];
+    CHECK(waitFor(^BOOL { return [rest ended]; }), @"%@", rest->events);
+    CHECK([fileAt(fetcher->path) isEqual:wholeFile()] && !fileAt(rest->path) && ![rest->events containsObject:@"decide"], @"%@ %@",
+          rest->events, rest->failure);
+    CHECK(rest->bytes <= [wholeFile() length] - had, @"%llu, had %lu", rest->bytes, (unsigned long)had);   // not all of it again
+    [offered release];
 }

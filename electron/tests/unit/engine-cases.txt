@@ -1,11 +1,15 @@
 # The engine tests' cases, in engine.m's order: a name, then "both", or the one engine that it is for and why. Where another case
 # has the same purpose on the other engine, that is named last. tests/electron/engine-cases.sh holds engine.m's table to this.
-windowless_page wk the plan's F4: without it no other case can run
-windowless_pdf wk the plan's F4
-commit_before_claim wk the plan's F1, which the engine is built on
+windowless_page wk measures that a page runs and is drawn in no window, or no other case can run
+windowless_pdf wk measures that a page in no window gives a PDF
+commit_before_claim wk measures the order that the engine's claims rest on
+printing_is_stood_in wk keeps print_operation from printing
 preload_before_page both
 message_in both
-sync_answer webkit1 calls WebKit1's own methods, for now
+raw_message_in webkit1 the bytes that its bridge and its pages exchange
+raw_push webkit1 the bytes that its bridge and its pages exchange
+sync_answer both
+raw_sync_answer webkit1 the bytes that its bridge and its pages exchange
 sync_close_inside webkit1 looks inside the bridge
 push both
 evaluate both
@@ -13,33 +17,46 @@ document_id_changes both
 push_to_old_document_is_dropped both
 delegate_per_view both
 view_object_is_stable both
-draws_background_by_default webkit1 asks WebKit1's WebView
+draws_background_by_default webkit1 asks its WebView
 event_order both
 close_inside_event both
-close_inside_open_requested webkit1 calls WebKit1's own methods, for now
+close_inside_open_requested both
+open_requested_by_script webkit1 calls its delegate method, as window.open gets no further; wk_open_by_script
+wk_open_by_script wk window.open reaches only this engine; open_requested_by_script
 close_inside_dialog both
+dialog_answer_while_closing webkit1 its evaluate: goes on in a closed view
 close_twice both
 close_while_loading both
-released_unclosed webkit1 calls WebKit1's own methods, for now
-held_decision webkit1 calls WebKit1's own methods, for now
-decision_without_delegate webkit1 calls WebKit1's own methods, for now
-choose_files webkit1 calls WebKit1's own methods, for now
+close_tells_of_its_load webkit1 the exact events, which its deferral changes
+released_unclosed both
+held_decision both
+policy_listener_told_once webkit1 calls its delegate method with a listener of its own; held_decision
+decision_without_delegate both
+policy_listener_without_delegate webkit1 calls its delegate method with a listener of its own; decision_without_delegate
+choose_files both
+file_listener_kinds webkit1 calls its delegate methods, one for each kind of listener; choose_files
 files_are_noted_before_the_answer both
 file_paths_noted both
-zoom_round_trip webkit1 calls WebKit1's own methods, for now
+file_paths_noted_without_time webkit1 the host's older way, by a script in its page
+zoom_round_trip both
 find_hit_and_miss both
 history both
 clear_history both
 editing_select_all both
 capture_size both
-edge_color webkit1 calls WebKit1's own methods, for now
+edge_color both
+edge_color_of_a_clear_page webkit1 makes its WebView transparent, for which WKWebView has no public call
 pdf_header both
 print_operation both
-view_lost_during_a_call webkit1 replaces methods of WebKit1's classes
+view_lost_during_a_call webkit1 replaces methods of its classes
 freeze_one_view both
-files_entering webkit1 calls WebKit1's own methods, for now
-menu_items_unasked webkit1 calls WebKit1's own methods, for now
-page_closes_itself both
+frozen_frame webkit1 the frame of its WebView; freeze_one_view
+files_entering webkit1 a program can't drag, and this calls its delegate method; wk_files_entering
+wk_files_entering wk a program can't drag, and this calls the page's view; files_entering
+menu_items_unasked webkit1 calls its delegate method, and only it can ask; wk_optional_left_out
+wk_optional_left_out wk it can't ask about a menu; menu_items_unasked
+page_closes_itself webkit1 it doesn't tell of window.close(); wk_page_asks_to_close
+wk_page_asks_to_close wk WebKit1 doesn't tell of window.close(); page_closes_itself
 load_numbers both
 request_stages webkit1 decideRequest: is optional, and webRequest is stage 3's
 request_cancelled webkit1 decideRequest: is optional, and webRequest is stage 3's
@@ -47,18 +64,21 @@ request_redirected webkit1 decideRequest: is optional, and webRequest is stage 3
 request_load_lost webkit1 decideRequest: is optional, and webRequest is stage 3's
 close_inside_headers_received webkit1 decideRequest: is optional, and webRequest is stage 3's
 scheme_request both
+one_session webkit1 it has one for every partition
 download_events both
-download_decided_too_late both
+download_decided_too_late webkit1 it can't wait for the answer; wk_download_decided_late
+wk_download_decided_late wk WebKit1 can't wait for the answer; download_decided_too_late
 download_overwrites_only_if_told both
 download_nil_path_cancels both
 download_cancelled_unanswered both
 download_cancelled_while_deciding both
 download_cancel_then_resume both
-download_resumed webkit1 its server is a class inside this program, which only WebKit1's downloads reach
+download_resumed webkit1 its server is a class in this program, to keep the user's cookies out of it; wk_download_resumed
+wk_download_resumed wk another process fetches, so it needs a real server; download_resumed
 download_without_delegate both
 response_download both
 download_survives_close both
-webkit_download webkit1 starts one by WebKit1's own method
+webkit_download webkit1 starts one by a private method of its WebView
 app_goes_first both
 defer_is_really_deferred webkit1 tests WebKit1's switch to answer a turn later
 defer_send_then_sync_keeps_order webkit1 tests WebKit1's switch to answer a turn later
@@ -68,7 +88,8 @@ defer_close_drops_events_and_completes_once webkit1 tests WebKit1's switch to an
 defer_leaves_webkit_alone_while_it_waits webkit1 tests WebKit1's switch to answer a turn later
 cancelled_download_says_no_more both
 pause_answered_late both
-cache webkit1 calls WebKit1's own methods, for now
-cookies_round_trip webkit1 calls WebKit1's own methods, for now
-stand_in_cookies webkit1 stands in for Foundation's cookies, which only WebKit1 uses
-stand_in_credentials webkit1 stands in for Foundation's credentials, which only WebKit1 uses
+cache both
+foundations_cache webkit1 looks into Foundation's cache, which only it uses; cache
+cookies_round_trip both
+stand_in_cookies webkit1 stands in for Foundation's cookies, which only it uses
+stand_in_credentials webkit1 stands in for Foundation's credentials, which only it uses

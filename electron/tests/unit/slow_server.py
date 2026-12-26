@@ -2,9 +2,10 @@
 # spec: download_race.m, window_race.m, engine.m -- a loopback server. By path:
 #         /redirect     goes to /page
 #         /page...      a small page
+#         /cached/NAME  how many times it was asked for, which a cache may keep
 #         /closed/NAME  "yes" once a client has hung up on /NAME, else "no"
 #         /NAME         a resumable file. /whole.bin arrives; of any other the first part does and the rest never, so a
-#                       client always acts in the middle of it. A request for a range of either gets all of the range.
+#                       client always acts in the middle of it. dated.bin has a Last-Modified. A request for a range of either gets all of the range.
 """usage: slow_server.py PORT_FILE SECONDS
 
 Writes its port to PORT_FILE once it listens. Exits after SECONDS, or when the process that started it does.
@@ -26,6 +27,7 @@ FIRST = 16384
 FILE = b"".join(("%07d\n" % i).encode("ascii") for i in range(64 * 1024))   # each part of it differs
 PAGE = b"<html><body>page</body></html>"
 closed = set()   # the names of files that a client hung up on
+asked = {}       # times, by path
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -34,6 +36,10 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(302, {"Location": "/page", "Content-Length": "0"}, b"")
         elif self.path.startswith("/page"):
             self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(PAGE))}, PAGE)
+        elif self.path.startswith("/cached/"):
+            asked[self.path] = asked.get(self.path, 0) + 1
+            body = str(asked[self.path]).encode("ascii")
+            self.answer(200, {"Content-Type": "text/plain", "Cache-Control": "max-age=1000", "Content-Length": str(len(body))}, body)
         elif self.path.startswith("/closed/"):
             body = b"yes" if self.path[len("/closed/"):] in closed else b"no"
             self.answer(200, {"Content-Type": "text/plain", "Content-Length": str(len(body))}, body)
@@ -42,6 +48,8 @@ class Handler(BaseHTTPRequestHandler):
             headers = {"Content-Type": "application/octet-stream", "Content-Length": str(len(FILE)),
                        "Content-Disposition": 'attachment; filename="%s"' % name,
                        "Accept-Ranges": "bytes", "ETag": '"%s"' % name}
+            if name == "dated.bin":   # WebKit wants a date too before it offers to resume
+                headers["Last-Modified"] = "Wed, 01 Jan 2020 00:00:00 GMT"
             wanted = self.headers.get("Range")   # bytes=N-
             if wanted:
                 start = int(wanted[len("bytes="):].split("-")[0])

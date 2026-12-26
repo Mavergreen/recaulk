@@ -13,12 +13,16 @@
 
 // spec: engine-cases.txt -- it lists the same cases, and tests/electron/engine-cases.sh reads this table: one case a line
 #define CASES \
-    WK_ALONE(windowless_page, "the plan's F4: without it no other case can run") \
-    WK_ALONE(windowless_pdf, "the plan's F4") \
-    WK_ALONE(commit_before_claim, "the plan's F1, which the engine is built on") \
+    WK_ALONE(windowless_page, "measures that a page runs and is drawn in no window, or no other case can run") \
+    WK_ALONE(windowless_pdf, "measures that a page in no window gives a PDF") \
+    WK_ALONE(commit_before_claim, "measures the order that the engine's claims rest on") \
+    WK_ALONE(printing_is_stood_in, "keeps print_operation from printing") \
     BOTH(preload_before_page) \
     BOTH(message_in) \
-    WEBKIT1(sync_answer, "calls WebKit1's own methods, for now") \
+    WEBKIT1(raw_message_in, "the bytes that its bridge and its pages exchange") \
+    WEBKIT1(raw_push, "the bytes that its bridge and its pages exchange") \
+    BOTH(sync_answer) \
+    WEBKIT1(raw_sync_answer, "the bytes that its bridge and its pages exchange") \
     WEBKIT1(sync_close_inside, "looks inside the bridge") \
     BOTH(push) \
     BOTH(evaluate) \
@@ -26,33 +30,46 @@
     BOTH(push_to_old_document_is_dropped) \
     BOTH(delegate_per_view) \
     BOTH(view_object_is_stable) \
-    WEBKIT1(draws_background_by_default, "asks WebKit1's WebView") \
+    WEBKIT1(draws_background_by_default, "asks its WebView") \
     BOTH(event_order) \
     BOTH(close_inside_event) \
-    WEBKIT1(close_inside_open_requested, "calls WebKit1's own methods, for now") \
+    BOTH(close_inside_open_requested) \
+    WEBKIT1(open_requested_by_script, "calls its delegate method, as window.open gets no further; wk_open_by_script") \
+    WK(wk_open_by_script, "window.open reaches only this engine; open_requested_by_script") \
     BOTH(close_inside_dialog) \
+    WEBKIT1(dialog_answer_while_closing, "its evaluate: goes on in a closed view") \
     BOTH(close_twice) \
     BOTH(close_while_loading) \
-    WEBKIT1(released_unclosed, "calls WebKit1's own methods, for now") \
-    WEBKIT1(held_decision, "calls WebKit1's own methods, for now") \
-    WEBKIT1(decision_without_delegate, "calls WebKit1's own methods, for now") \
-    WEBKIT1(choose_files, "calls WebKit1's own methods, for now") \
+    WEBKIT1(close_tells_of_its_load, "the exact events, which its deferral changes") \
+    BOTH(released_unclosed) \
+    BOTH(held_decision) \
+    WEBKIT1(policy_listener_told_once, "calls its delegate method with a listener of its own; held_decision") \
+    BOTH(decision_without_delegate) \
+    WEBKIT1(policy_listener_without_delegate, "calls its delegate method with a listener of its own; decision_without_delegate") \
+    BOTH(choose_files) \
+    WEBKIT1(file_listener_kinds, "calls its delegate methods, one for each kind of listener; choose_files") \
     BOTH(files_are_noted_before_the_answer) \
     BOTH(file_paths_noted) \
-    WEBKIT1(zoom_round_trip, "calls WebKit1's own methods, for now") \
+    WEBKIT1(file_paths_noted_without_time, "the host's older way, by a script in its page") \
+    BOTH(zoom_round_trip) \
     BOTH(find_hit_and_miss) \
     BOTH(history) \
     BOTH(clear_history) \
     BOTH(editing_select_all) \
     BOTH(capture_size) \
-    WEBKIT1(edge_color, "calls WebKit1's own methods, for now") \
+    BOTH(edge_color) \
+    WEBKIT1(edge_color_of_a_clear_page, "makes its WebView transparent, for which WKWebView has no public call") \
     BOTH(pdf_header) \
     BOTH(print_operation) \
-    WEBKIT1(view_lost_during_a_call, "replaces methods of WebKit1's classes") \
+    WEBKIT1(view_lost_during_a_call, "replaces methods of its classes") \
     BOTH(freeze_one_view) \
-    WEBKIT1(files_entering, "calls WebKit1's own methods, for now") \
-    WEBKIT1(menu_items_unasked, "calls WebKit1's own methods, for now") \
-    BOTH(page_closes_itself) \
+    WEBKIT1(frozen_frame, "the frame of its WebView; freeze_one_view") \
+    WEBKIT1(files_entering, "a program can't drag, and this calls its delegate method; wk_files_entering") \
+    WK(wk_files_entering, "a program can't drag, and this calls the page's view; files_entering") \
+    WEBKIT1(menu_items_unasked, "calls its delegate method, and only it can ask; wk_optional_left_out") \
+    WK(wk_optional_left_out, "it can't ask about a menu; menu_items_unasked") \
+    WEBKIT1(page_closes_itself, "it doesn't tell of window.close(); wk_page_asks_to_close") \
+    WK(wk_page_asks_to_close, "WebKit1 doesn't tell of window.close(); page_closes_itself") \
     BOTH(load_numbers) \
     WEBKIT1(request_stages, "decideRequest: is optional, and webRequest is stage 3's") \
     WEBKIT1(request_cancelled, "decideRequest: is optional, and webRequest is stage 3's") \
@@ -60,18 +77,21 @@
     WEBKIT1(request_load_lost, "decideRequest: is optional, and webRequest is stage 3's") \
     WEBKIT1(close_inside_headers_received, "decideRequest: is optional, and webRequest is stage 3's") \
     BOTH(scheme_request) \
+    WEBKIT1(one_session, "it has one for every partition") \
     BOTH(download_events) \
-    BOTH(download_decided_too_late) \
+    WEBKIT1(download_decided_too_late, "it can't wait for the answer; wk_download_decided_late") \
+    WK(wk_download_decided_late, "WebKit1 can't wait for the answer; download_decided_too_late") \
     BOTH(download_overwrites_only_if_told) \
     BOTH(download_nil_path_cancels) \
     BOTH(download_cancelled_unanswered) \
     BOTH(download_cancelled_while_deciding) \
     BOTH(download_cancel_then_resume) \
-    WEBKIT1(download_resumed, "its server is a class inside this program, which only WebKit1's downloads reach") \
+    WEBKIT1(download_resumed, "its server is a class in this program, to keep the user's cookies out of it; wk_download_resumed") \
+    WK(wk_download_resumed, "another process fetches, so it needs a real server; download_resumed") \
     BOTH(download_without_delegate) \
     BOTH(response_download) \
     BOTH(download_survives_close) \
-    WEBKIT1(webkit_download, "starts one by WebKit1's own method") \
+    WEBKIT1(webkit_download, "starts one by a private method of its WebView") \
     BOTH(app_goes_first) \
     WEBKIT1(defer_is_really_deferred, "tests WebKit1's switch to answer a turn later") \
     WEBKIT1(defer_send_then_sync_keeps_order, "tests WebKit1's switch to answer a turn later") \
@@ -81,10 +101,11 @@
     WEBKIT1(defer_leaves_webkit_alone_while_it_waits, "tests WebKit1's switch to answer a turn later") \
     BOTH(cancelled_download_says_no_more) \
     BOTH(pause_answered_late) \
-    WEBKIT1(cache, "calls WebKit1's own methods, for now") \
-    WEBKIT1(cookies_round_trip, "calls WebKit1's own methods, for now") \
-    WEBKIT1(stand_in_cookies, "stands in for Foundation's cookies, which only WebKit1 uses") \
-    WEBKIT1(stand_in_credentials, "stands in for Foundation's credentials, which only WebKit1 uses")
+    BOTH(cache) \
+    WEBKIT1(foundations_cache, "looks into Foundation's cache, which only it uses; cache") \
+    BOTH(cookies_round_trip) \
+    WEBKIT1(stand_in_cookies, "stands in for Foundation's cookies, which only it uses") \
+    WEBKIT1(stand_in_credentials, "stands in for Foundation's credentials, which only it uses")
 
 #define BOTH(name) void name(void);
 #define WEBKIT1(name, why) void name(void);
@@ -135,6 +156,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "engine: a stand-in is not in place\n");
             return 2;
         }
+        gForms = gOn == ON_WK ? &kWKForms : &kWebKit1Forms;
         gEngine = [makeTestEngine() retain];
         if (!gEngine) gNoPass = "no engine";
         for (size_t i = 0; i < sizeof kCases / sizeof kCases[0]; i++) {
