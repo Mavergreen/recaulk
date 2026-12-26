@@ -24,7 +24,8 @@ function start() {
   const channel = new EventEmitter();
   const sent = [];
   channel.post = (method, payload) => { sent.push([method, payload]); };
-  channel.callSync = () => null;
+  const answers = {};
+  channel.callSync = (method) => answers[method] || null;
   channel.call = () => Promise.resolve(null);
   const { BrowserWindow } = createBrowserWindow({ channel, session: null });
   const window = new BrowserWindow({});
@@ -40,7 +41,7 @@ function start() {
       return emit.call(this, event, ...args);
     })(window.webContents.emit);
   return {
-    window, heard, sent, events,
+    window, heard, sent, events, answers,
     host: (name, payload) => channel.emit('event', `window.${name}`, { windowId: window.id, ...payload }),
     // How the load stands, once every promise that can run has
     load: (url, begin = () => window.loadURL(url)) => {
@@ -480,6 +481,28 @@ const cases = {
     events.length = 0;
     host('didFailLoad', { loadId: 0, url: SLOW, ...CANCELLED });
     assert.deepStrictEqual(events, [STOPS]);
+  },
+  // spec: electron/runtime/host/EHApp.m window.navigation -- the answer names the page that is there, moved or not
+  async 'a step through a history that has none is no step'() {
+    const { window, host, load, events, answers } = start();
+    const its = load(UNFINISHED);
+    starts(host, its.id, UNFINISHED);
+    host('didNavigate', { url: UNFINISHED });
+    events.length = 0;
+    for (const step of ['goBack', 'goForward']) {
+      answers['window.navigation'] = { ok: false, url: UNFINISHED };
+      window.webContents[step]();
+      assert.deepStrictEqual(events, []);
+    }
+    // Nor has the app left the page: its own script goes on, as if nobody had asked
+    host('willNavigate', { url: QUICK });
+    host('didFailLoad', { loadId: its.id, url: UNFINISHED, ...CANCELLED });
+    await rejected(its, 'ERR_ABORTED', -3, QUICK);
+    events.length = 0;
+    answers['window.navigation'] = { ok: true, url: FIRST };
+    window.webContents.goBack();
+    assert.deepStrictEqual(events, [['navigate', FIRST]]);
+    assert.strictEqual(window.webContents.getURL(), FIRST);
   },
   async 'a load is under way from the call to its end, at its own address'() {
     const { window, host, load } = page();

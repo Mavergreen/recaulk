@@ -229,13 +229,14 @@ function createBrowserWindow(ctx) {
     // A step through history can restore a page rather than load it, so the
     // URL it moved to is taken from the answer.
     stepHistory(what) {
-      this.window.leaveDocument();
       const answer = this.navigation(what);
-      if (answer && answer.url) {
+      if (!answer || !answer.ok) return false;         // there is no such step, and the page stays as it was
+      this.window.leaveDocument();
+      if (answer.url) {
         this.window.currentURL = answer.url;
         this.emit('did-navigate', {}, answer.url, 200, '');
       }
-      return !!(answer && answer.ok);
+      return true;
     }
     goToIndex(index) {
       this.window.leaveDocument();
