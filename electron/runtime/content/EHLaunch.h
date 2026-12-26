@@ -22,7 +22,9 @@
 //                    dladdr on a symbol taken from there, is in a prefix whose mavergreen.plist has the PRODUCT and at least the
 //                    release that EMBEDDING's cxx_runtime asks for. A plist that can't be read refuses. Until then only the files
 //                    were looked at, and dyld may have taken another library
-// All before bound load nothing, so the core may be opened last, once an app that they refuse is out. The order changes no
+//   addons, again    EHLaunchAddons with that plist's product and version, and the same NAPI and MODULES: each addon's
+//                    min_version is of the library that is really loaded. The first time was for the files' alone
+// Those before bound load nothing, so the core may be opened last, once an app that they refuse is out. The order changes no
 // verdict: an app runs only if each check lets it. Of an app that several would refuse, only the reason that is named differs.
 // Two more come later, the loader's own too, before an addon is opened:
 //   its links        of an addon with no cxx_runtime in requirements.node, the load commands of it and of the payload's libraries
