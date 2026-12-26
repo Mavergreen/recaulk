@@ -1,0 +1,345 @@
+// platform: 10.9 x86_64 -- the host's own EHApp and EHWindow, with stand-ins for the engine and the app's main process
+// spec: electron/upstream/runtime/host -- each command must reach the engine, and each event the app, as they do there. What
+//       is expected of the app's end was taken from that host, by running the same cases against it.
+//
+//   usage: host DIR       DIR  a scratch directory, which is also this program's home
+//   Each case runs twice: with an engine that answers at once, and with one that answers a turn later. HOST_SHOW=1 also
+//   prints what each recorded. Exit 0: every case passed, and nothing was shown on the screen.
+#import <objc/runtime.h>
+#import "EHApp.h"
+#import "EHWebKit1Engine.h"
+#import "EHWindow.h"
+#import "stand_in.h"
+#import "stand_in_engine.h"
+
+enum { kWindow = 5 };
+static const char *gCase;
+static int gFailures;
+static BOOL gLate;
+#define CHECK(condition, ...) do { if (!(condition)) { \
+    gFailures++; \
+    printf("host %s%s: line %d: %s: %s\n", gCase, gLate ? ", late" : "", __LINE__, #condition, \
+           [[NSString stringWithFormat:@"" __VA_ARGS__] UTF8String]); \
+} } while (0)
+
+#pragma mark - Nothing on the screen
+
+static NSMutableArray *gCalls;   // everyone's
+static NSInteger gClicked;
+
+// spec: this machine may be someone's desktop -- no dialog, and nothing opens in the user's browser
+@interface NSAlert (Host)
+- (NSInteger)standIn_runModal;
+@end
+@implementation NSAlert (Host)
+- (NSInteger)standIn_runModal {
+    [gCalls addObject:[NSString stringWithFormat:@"alert %@ %@", standInText([self messageText]),
+        standInText([[self buttons] valueForKey:@"title"])]];
+    return gClicked;
+}
+@end
+@interface NSWorkspace (Host)
+- (BOOL)standIn_openURL:(NSURL *)url;
+@end
+@implementation NSWorkspace (Host)
+- (BOOL)standIn_openURL:(NSURL *)url {
+    [gCalls addObject:[@"browser " stringByAppendingString:[url absoluteString]]];
+    return YES;
+}
+@end
+// true once the object itself would call the stand-in; asking doesn't call either
+static BOOL standInFor(id object, SEL real, SEL fake) {
+    IMP wanted = [object methodForSelector:fake];
+    method_exchangeImplementations(class_getInstanceMethod([object class], real), class_getInstanceMethod([object class], fake));
+    return [object methodForSelector:real] == wanted;
+}
+
+static StandInEngine *gEngine;
+@interface EHWebKit1Engine (Host)
++ (id<EHEngine>)standIn_engine;
+@end
+@implementation EHWebKit1Engine (Host)
++ (id<EHEngine>)standIn_engine { return gEngine; }
+@end
+
+#pragma mark - The host, set up for one case
+
+static EHApp *gApp;
+static StandInMainProcess *gProcess;
+
+static void command(NSString *method, NSDictionary *payload) {
+    @autoreleasepool {
+        [gApp mainProcess:gProcess didReceiveCommand:method payload:payload reply:^(id result, NSString *error) {
+            [gCalls addObject:[NSString stringWithFormat:@"reply %@%@", standInText(result), error ? [@" error " stringByAppendingString:error] : @""]];
+        }];
+    }
+}
+static void turn(void) { @autoreleasepool { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false); } }
+static StandInView *view(void) { return [gEngine lastView]; }
+
+// spec: electron/runtime/host/EHWindow.m initWithId: -- a view hosted in another window makes none; here that other is absent
+static NSDictionary *options(void) { return @{@"width": @300, @"height": @200, @"hostedInWindowId": @99}; }
+
+// What was recorded since the last look is this, in this order
+static void expect(int line, NSArray *wanted) {
+    if (getenv("HOST_SHOW")) for (NSString *each in gCalls) printf("  %s: %s\n", gCase, [each UTF8String]);
+    if (![gCalls isEqual:wanted]) {
+        gFailures++;
+        printf("host %s%s: line %d: got %s\n", gCase, gLate ? ", late" : "", line, [[gCalls description] UTF8String]);
+    }
+    [gCalls removeAllObjects];
+}
+#define EXPECT(...) expect(__LINE__, (@[__VA_ARGS__]))
+
+#pragma mark - Commands
+
+static NSMenuItem *itemWithRole(NSString *role) {
+    NSMenu *menu = [(id)gApp performSelector:@selector(buildMenuFromTemplate:) withObject:@[@{@"role": role, @"label": @"x"}]];
+    return [menu itemAtIndex:0];
+}
+static void choose(NSMenuItem *item) { [[item target] performSelector:[item action] withObject:item]; }
+
+static void reload_ignoring_cache(void) {
+    command(@"window.reloadIgnoringCache", @{@"windowId": @(kWindow)});
+    EXPECT(@"view 5 reloadIgnoringCache: 1", @"reply null");
+    command(@"window.reload", @{@"windowId": @(kWindow)});
+    EXPECT(@"view 5 reloadIgnoringCache: 0", @"reply null");
+}
+
+static void force_reload_item(void) {
+    choose(itemWithRole(@"forceReload"));
+    EXPECT(@"view 5 reloadIgnoringCache: 1");
+    choose(itemWithRole(@"reload"));
+    EXPECT(@"view 5 reloadIgnoringCache: 0");
+}
+
+static void clear_history(void) {
+    command(@"window.navigation", @{@"windowId": @(kWindow), @"what": @"clearHistory"});
+    EXPECT(@"view 5 clearHistory", @"reply null");
+}
+
+static void go_to_index(void) {
+    [view() setEntries:@[@"http://unit.invalid/0", @"http://unit.invalid/1", @"http://unit.invalid/2"]];
+    [view() setAt:2];
+    command(@"window.goToIndex", @{@"windowId": @(kWindow), @"index": @1});
+    EXPECT(@"view 5 goToIndex: 1", @"reply {url: \"http://unit.invalid/1\"}");   // where it goes, not where it was
+    command(@"window.goToIndex", @{@"windowId": @(kWindow), @"index": @7});
+    EXPECT(@"view 5 goToIndex: 7", @"reply {url: \"http://unit.invalid/1\"}");
+}
+
+static void reload_renderer(void) {
+    command(@"window.reloadRenderer", @{@"windowId": @(kWindow)});
+    EXPECT(@"view 5 reloadInFreshPage", @"reply null");
+}
+
+static void clear_auth_cache(void) {
+    command(@"session.clearAuthCache", @{});
+    if (gLate) {
+        EXPECT(@"engine dataStoreForPartition: null", @"store clearCredentials");   // and no reply before it is done
+        turn();
+        EXPECT(@"reply null");
+    } else EXPECT(@"engine dataStoreForPartition: null", @"store clearCredentials", @"reply null");
+}
+
+#pragma mark - Events
+
+static void will_redirect(void) {
+    [[view() delegate] view:view() willRedirectToURL:@"http://unit.invalid/next"];
+    EXPECT(@"app told window.willRedirect {url: \"http://unit.invalid/next\", windowId: 5}");
+}
+
+static void did_navigate_in_page(void) {
+    [[view() delegate] view:view() didNavigateInPageToURL:@"http://unit.invalid/#there"];
+    EXPECT(@"app told window.didNavigateInPage {url: \"http://unit.invalid/#there\", windowId: 5}");
+}
+
+static void will_navigate(void) {
+    for (int isMainFrame = 1; isMainFrame >= 0; isMainFrame--) {
+        [[view() delegate] view:view() decideNavigationToURL:@"http://unit.invalid/next" isMainFrame:isMainFrame decision:^(EHPolicy policy) {
+            [gCalls addObject:[NSString stringWithFormat:@"decided %ld", (long)policy]];
+        }];
+        if (isMainFrame) EXPECT(@"app told window.willNavigate {url: \"http://unit.invalid/next\", windowId: 5}", @"decided 1");
+        else EXPECT(@"decided 1");
+    }
+}
+
+static void preload_error(void) {
+    [[view() delegate] view:view() preloadFailed:@"Error: x"];
+    EXPECT(@"app told window.preloadError {error: \"Error: x\", windowId: 5}");
+    NSMutableDictionary *with = [NSMutableDictionary dictionaryWithDictionary:options()];
+    with[@"webPreferences"] = @{@"preload": @"/nonexistent/preload.js"};
+    command(@"window.create", @{@"windowId": @6, @"options": with});
+    EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 6",
+           @"app told window.preloadError {error: \"the preload script could not be read\", preloadPath: \"/nonexistent/preload.js\"}",
+           @"reply {windowId: 6}");
+}
+
+static void context_menu(void) {
+    NSArray *items = @[[[[NSMenuItem alloc] initWithTitle:@"Copy" action:NULL keyEquivalent:@""] autorelease]];
+    NSArray *given = [[view() delegate] view:view() menuItemsForContext:@{@"linkURL": @"http://unit.invalid/link",
+        @"srcURL": @"http://unit.invalid/image", @"selectionText": @"word", @"isEditable": @1} defaults:items];
+    CHECK([given isEqual:items], @"%@", given);
+    EXPECT(@"app told window.contextMenu {isEditable: 1, linkURL: \"http://unit.invalid/link\", selectionText: \"word\", "
+            "srcURL: \"http://unit.invalid/image\", windowId: 5}");
+}
+
+static void dialog(NSString *kind, NSInteger clicked) {
+    gClicked = clicked;
+    [[view() delegate] view:view() runDialog:kind text:@"Sure?" decision:^(BOOL accepted) {
+        if ([kind isEqual:@"confirm"]) [gCalls addObject:accepted ? @"accepted" : @"refused"];
+    }];
+}
+static void confirm_answer(void) {
+    dialog(@"confirm", NSAlertFirstButtonReturn);
+    EXPECT(@"alert \"Sure?\" [\"OK\", \"Cancel\"]", @"accepted");
+    dialog(@"confirm", NSAlertSecondButtonReturn);
+    EXPECT(@"alert \"Sure?\" [\"OK\", \"Cancel\"]", @"refused");
+    dialog(@"alert", NSAlertFirstButtonReturn);
+    EXPECT(@"alert \"Sure?\" []");
+}
+
+static void open_requested(BOOL viaLink) {
+    EHFrameRef *opener = [EHFrameRef frameWithViewId:kWindow documentId:@"d" frameId:nil isMainFrame:NO url:@"" origin:@""
+                                               world:EHWorldPage attributed:NO];
+    id child = [[view() delegate] view:view() openRequested:[EHOpenRequest requestWithURL:@"http://unit.invalid/new" frameName:nil
+                                                                                 features:nil viaLink:viaLink opener:opener]];
+    CHECK(!child, @"%@", child);
+}
+static void link_with_a_target(void) {
+    open_requested(YES);
+    EXPECT(@"browser http://unit.invalid/new");
+}
+static void window_open(void) {
+    NSString *asked = @"app asked window.openRequest {url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
+    open_requested(NO);
+    EXPECT(asked, @"browser http://unit.invalid/new");
+    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return @{@"action": @"deny"}; }];
+    open_requested(NO);
+    EXPECT(asked);
+}
+
+static void response_to_decide(NSString *disposition, BOOL canShow) {
+    NSHTTPURLResponse *response = [[[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"http://unit.invalid/file"]
+        statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{@"Content-Disposition": disposition}] autorelease];
+    [[view() delegate] view:view() decideResponse:response canShow:canShow decision:^(EHPolicy policy) {
+        [gCalls addObject:policy == EHPolicyDownload ? @"download" : policy == EHPolicyAllow ? @"use" : @"cancel"];
+    }];
+}
+static void attachment(void) {
+    response_to_decide(@"Attachment; filename=x", YES);
+    EXPECT(@"download");
+    response_to_decide(@"inline", YES);
+    EXPECT(@"use");
+    response_to_decide(@"inline", NO);
+    EXPECT(@"download");
+}
+
+// The app hears of the response even if it destroyed the window when asked about the headers, once, and as upstream told it
+static void response_after_destroy(void) {
+    NSDictionary *details = @{@"requestId": @"1", @"url": @"http://unit.invalid/a", @"statusCode": @200, @"responseHeaders": @{},
+                              @"resourceType": @"mainFrame"};
+    for (NSString *stage in @[@"headersReceived", @"responseStarted"])
+        command(@"webRequest.setFilters", @{@"stage": stage, @"patterns": @[]});
+    [gCalls removeAllObjects];
+    NSString *said = @"{requestId: \"1\", resourceType: \"mainFrame\", responseHeaders: {}, stage: \"%@\", statusCode: 200, "
+        "url: \"http://unit.invalid/a\", windowId: 5}";
+    NSString *asked = [NSString stringWithFormat:@"app asked webRequest.dispatch %@ within 5 s",
+        [NSString stringWithFormat:said, @"headersReceived"]];
+    NSString *told = [@"app told webRequest.event " stringByAppendingFormat:said, @"responseStarted"];
+    // 0: it does not destroy it. 1: it does. 2: it does, but the engine has said that the response started by then.
+    for (int destroys = 0; destroys < 3; destroys++) {
+        if (destroys == 2) command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        [gCalls removeAllObjects];
+        if (destroys) [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) {
+            if (destroys == 2) [[view() delegate] view:view() request:@"responseStarted" details:details];
+            command(@"window.destroy", @{@"windowId": @(kWindow)});
+            return nil;
+        }];
+        @autoreleasepool {
+            // as an engine does: it holds the view and the delegate over each call, and sends a closed view's delegate no more
+            StandInView *from = [[view() retain] autorelease];
+            for (NSString *stage in @[@"headersReceived", @"responseStarted"])
+                if (![from closed]) [[[[from delegate] retain] autorelease] view:from request:stage details:details];
+        }
+        if (destroys == 2) EXPECT(asked, told, @"view 5 close, delegate set", @"reply null");
+        else if (destroys) EXPECT(asked, @"view 5 close, delegate set", @"reply null", told);
+        else EXPECT(asked, told);
+    }
+    CHECK(![gApp windowWithId:kWindow]);
+}
+
+// spec: electron/runtime/host/EHWindow.m dealloc -- closing a page can still report a load that ends, and a window that is
+//       being freed must not hear of it
+static void released_without_teardown(void) {
+    @autoreleasepool {
+        [[[EHWindow alloc] initWithId:8 options:options() mainProcess:gProcess engine:gEngine] release];
+    }
+    EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 8", @"view 8 close, delegate nil");
+}
+
+#define CASE(name) {#name, name}
+static const struct { const char *name; void (*run)(void); } kCases[] = {
+    CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
+    CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
+    CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
+    CASE(response_after_destroy), CASE(released_without_teardown),
+};
+
+static void runCase(void (*run)(void)) {
+    @autoreleasepool {
+        gCalls = [NSMutableArray array];
+        gEngine = [[[StandInEngine alloc] initWithCalls:gCalls] autorelease];
+        [gEngine setLate:gLate];
+        gProcess = [[[StandInMainProcess alloc] init] autorelease];
+        [gProcess setCalls:gCalls];
+        [gProcess setLate:gLate];
+        gApp = [[EHApp alloc] init];
+        [NSApp setDelegate:gApp];
+        [gProcess setDelegate:gApp];
+        [gApp setMainProcess:gProcess];
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        [gCalls removeAllObjects];
+        run();
+        turn();
+        CHECK([gCalls count] == 0, @"afterwards: %@", gCalls);
+        [gProcess setAnswer:nil];
+        [NSApp setDelegate:nil];
+        [gApp release];
+        for (NSWindow *window in [NSApp windows]) CHECK(![window isVisible], @"%@", window);
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) { fprintf(stderr, "usage: host DIR\n"); return 2; }
+    // platform: CFFIXED_USER_HOME moves NSHomeDirectory() on 10.9, and is read early; MallocScribble overwrites freed memory
+    if (!getenv("HOST_HOME_SET")) {
+        setenv("HOST_HOME_SET", "1", 1);
+        setenv("CFFIXED_USER_HOME", argv[1], 1);
+        setenv("MallocScribble", "1", 1);
+        execv(argv[0], argv);
+        perror("host: execv");
+        return 2;
+    }
+    alarm(60);
+    @autoreleasepool {
+        [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        if (!standInFor([[[NSAlert alloc] init] autorelease], @selector(runModal), @selector(standIn_runModal))
+            || !standInFor([NSWorkspace sharedWorkspace], @selector(openURL:), @selector(standIn_openURL:))
+            || !standIn([EHWebKit1Engine class], @selector(engine), @selector(standIn_engine))) {
+            fprintf(stderr, "host: a stand-in is not in place\n");
+            return 2;
+        }
+        for (size_t i = 0; i < sizeof kCases / sizeof kCases[0]; i++) {
+            gCase = kCases[i].name;
+            int before = gFailures;
+            for (int late = 0; late < 2; late++) {
+                gLate = late;
+                @try { runCase(kCases[i].run); }
+                @catch (NSException *e) { CHECK(NO, @"%@", e); }
+            }
+            printf("host %s: %s\n", gCase, gFailures == before ? "ok" : "FAILED");
+            fflush(stdout);
+        }
+    }
+    return gFailures ? 1 : 0;
+}
