@@ -50,7 +50,7 @@ class Beside(a.Mirror):
 
     def __init__(self):
         super().__init__()
-        self.opened, self.told = {}, collections.Counter()
+        self.opened, self.told, self.unread = {}, collections.Counter(), []
         self.beside = {}            # what was last put beside the content of each directory
 
     @staticmethod
@@ -95,6 +95,7 @@ class Beside(a.Mirror):
         got = self.ask("receipt", hex=data.hex())
         if not got["ok"]:
             self.skipped["judged, though both readers refuse it"] += 1
+            self.unread.append(got["why"])
             try:
                 p.read_receipt(data, checksum, self.now)
             except s.Refused:
@@ -118,7 +119,11 @@ class Beside(a.Mirror):
         return self.ask("open", resources=resources)
 
     def ask_check_configurations(self, r, content=p.CONTENT):
+        """No edit or capability has a part in the rule, so one that CONTENT doesn't have goes."""
         self.now = content
+        if any(x["entry"] not in content.entries for x in r["adaptations"]):
+            r = dict(r, adaptations=[], findings=[f for f in r["findings"] if f["outcome"] != "will-adapt"],
+                     requirements=dict(r["requirements"], capabilities=[]))
         return self.ask("configurations") if self.open(content) and self.read(r) else None
 
     def ask_check_presented(self, r, requirements, real):
@@ -128,9 +133,7 @@ class Beside(a.Mirror):
                         systemVersion=real.get("process.getSystemVersion")) if self.read(r) else None
 
     def ask_check_node(self, r, real):
-        self.now = p.CONTENT
-        self.open(p.CONTENT)
-        return self.ask("node", node=real.get("process.versions.node")) if self.read(r) else None
+        return self.ask("node", node=real.get("process.versions.node")) if self.judged(r, p.CONTENT) else None
 
     def judged(self, r, content):
         """Whether the C has R open, for a launch rule that no output, load_before, note or order of R has a part in. The tests change those
@@ -154,6 +157,13 @@ class Beside(a.Mirror):
         return self.ask("statuses") if self.judged(r, content) else None
 
     def ask_check_withdrawn(self, r, content=p.CONTENT):
+        """The rule looks at the names of the entries alone, so each edit gets a place of its own, and a finding, and C is 0."""
+        r = dict(copy.deepcopy(r), content=0)
+        r["findings"] = [dict(f, content=0) for f in r["findings"] if f["outcome"] != "will-adapt"]
+        for n, x in enumerate(r["adaptations"]):
+            x["original"] = x["output"] = {"start": 10 ** 6 + 20 * n, "end": 10 ** 6 + 20 * n + 9}
+            r["findings"].append({"id": content.entries[x["entry"]]["implements"][0], "outcome": "will-adapt", "status": "unverified", "content": 0,
+                                  "note": None, "places": [dict(x["original"], path=x["path"])]})
         return self.ask("withdrawn") if self.judged(r, content) else None
 
     @staticmethod
@@ -296,6 +306,8 @@ class Reference(unittest.TestCase):
         print("test_receipt and test_node_and_vocabulary: %d requests of the C; same verdicts: %d; refusals: %s; not asked: %s; cases without the C: %s" % (
             m.asked, m.agreed, dict(m.refusals), dict(m.skipped), silent), file=sys.stderr)
         self.assertGreater(m.agreed, 400)
+        # a comparison that is passed over only because no reader takes the receipt would hide a rule that nothing holds
+        self.assertEqual(m.unread, [])
         self.assertEqual(m.told, {"'\\U0002f800'": 14, "'a\\u0344\\u0323'": 1, "'a\\u0301\\u0323\\U0001f600'": 1}, "told apart")
         rules = {x["id"] for f in (p.RECEIPT, p.REQUIREMENTS, p.VOCABULARY) for x in f["rules"] if x["when"] == "reading"} | {
             "configurations", "presented", "node", "statuses", "withdrawn", "installed", "chosen"}
@@ -1051,6 +1063,17 @@ class Nodes(unittest.TestCase):
         self.assertTrue(self.m.open(p.CONTENT, dict(p.CONTENT.files["requirements.json"], node=sorted(tn.BOTH, key=c.canonical))))
         got = self.m.ask("chosen", installed=[self.m.node(26, tn.EMBEDDING26, tn.LIBRARIES["libcxx30"])])
         self.assertEqual((got["ok"], got["addon"]), (False, 0), got)
+        # nor what it lacks where only an addon of its own Node's keeps the app from another; and each part names its Node
+        both = [self.m.node(24, tn.EMBEDDING, library), self.m.node(26, tn.EMBEDDING26, tn.LIBRARIES["libcxx30"])]
+        for mode, recorded, addon, installed, want in (
+                ("strict", "24", {"modules": 137}, both[1:], 0), ("no-strict", "24", {"modules": 137}, both[1:], 1), ("strict", "24", {"modules": 138}, both, 1),
+                ("strict", "22", {"modules": 127}, both, 0), ("no-strict", "22", {"modules": 127}, both, 1), ("strict", "26", {"modules": 137}, both, 1)):
+            with self.subTest(mode=mode, recorded=recorded, addon=addon):
+                self.assertTrue(self.m.judged(tn.receipt(recorded=recorded, mode=mode, addons=(addon,)), p.CONTENT))
+                self.assertTrue(self.m.open(p.CONTENT, dict(p.CONTENT.files["requirements.json"], node=sorted(tn.BOTH, key=c.canonical))))
+                got = self.m.ask("chosen", installed=installed)
+                self.assertEqual((got["ok"], got["addon"]), (False, want), got)
+                self.assertRegex(got["why"], "node26 won't do, because [^;]*0.node needs ")
         # of two with one major, the first is the one; and one that the content doesn't list isn't looked at
         self.assertTrue(self.m.judged(tn.receipt(), p.CONTENT))
         good, bad = self.m.node(24, tn.EMBEDDING, library), self.m.node(24, None, None)

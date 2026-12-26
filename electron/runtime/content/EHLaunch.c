@@ -176,16 +176,21 @@ int EHLaunchChosen(const EHContent *content, const EHReceipt *receipt, const EHI
         const EHInstalled *node = ofMajor(floor, installed, count);
         EHJSON *embedding;
         char what[600];
-        int isOwn = EHSameMajor(recorded, floor), ok = takes(i, node, &embedding, what, sizeof what);
+        int isOwn = EHSameMajor(recorded, floor), ok = takes(i, node, &embedding, what, sizeof what), forAddon = 0;
         listed |= isOwn;
         for (const EHJSON *a = EHJSONFirst(addonsOf(receipt)); ok && a; a = EHJSONNext(a)) {
             ok = isMet(a, EHJSONInteger(EHJSONMember(embedding, "napi_version")), EHJSONInteger(EHJSONMember(embedding, "module_version")),
                        fact(EHJSONMember(embedding, "cxx_runtime"), "product"), what, sizeof what);
-            *addon |= !ok;
+            // a strict app runs on its own major alone, so no other one's lack of an addon's needs is why it can't
+            *addon |= !ok && (isOwn || !EHReceiptIsStrict(receipt));
+            forAddon = !ok;
         }
         EHJSONFree(embedding);
         if (!ok) {
+            char which[64] = "";
+            if (forAddon) snprintf(which, sizeof which, "node%.*s won't do, because ", (int)strcspn(floor, "."), floor);
             EHTextAdd(&t, t.length ? "; " : "");
+            EHTextAdd(&t, which);
             EHTextAdd(&t, what);
             continue;
         }

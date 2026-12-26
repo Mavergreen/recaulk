@@ -7,6 +7,9 @@
 //                    EHContentRequirements, by recaulk_webkit_order (webkit_order.h); one that it can't order refuses
 //   chosen           EHLaunchChosen, which looks at each Node by the rule installed. The next three, and bound, are of the one
 //                    that it gives
+//                    Nothing of it is loaded yet, so what they take is in EHInstalled: node_version, napi_version and
+//                    module_version of its EMBEDDING, by EHJSONParse with 0 for CANONICAL and then EHJSONMember, and its
+//                    PRODUCT and VERSION
 //   node             EHLaunchNode
 //   addons           EHLaunchAddons
 //   presented        EHLaunchPresented
@@ -15,9 +18,16 @@
 //   configurations   EHAcceptConfigurations, in EHAccept.h
 //   bound            the loader's own: the core is opened with RTLD_NOW, and a name that the chosen Node lacks refuses, giving
 //                    that Node's release. No other Node is tried then
-// All but bound load nothing, so the core may be opened last, once an app that they refuse is out. The order changes no
+//   the C++ library  the loader's own, by grammar.md "The C++ runtime": the image that Node's own library is bound to, by
+//                    dladdr on a symbol taken from there, is in a prefix whose mavergreen.plist has the PRODUCT and at least the
+//                    release that EMBEDDING's cxx_runtime asks for. A plist that can't be read refuses. Until then only the files
+//                    were looked at, and dyld may have taken another library
+// All before bound load nothing, so the core may be opened last, once an app that they refuse is out. The order changes no
 // verdict: an app runs only if each check lets it. Of an app that several would refuse, only the reason that is named differs.
-// One more comes later, whenever an addon is opened: files.load_before, by EHBundlePath (EHDisk.h) and EHNameSame (EHNames.h).
+// Two more come later, the loader's own too, before an addon is opened:
+//   its links        of an addon with no cxx_runtime in requirements.node, the load commands of it and of the payload's libraries
+//                    that it loads name no libc++, libc++abi or libstdc++, or it refuses. contentlib.py's check_addon_links has it
+//   load_before      files.load_before, by EHBundlePath (EHDisk.h) and EHNameSame (EHNames.h)
 // The rule creations is for the engine, at each creation, call and switch: the rest of EHAccept.h.
 #ifndef EHLAUNCH_H
 #define EHLAUNCH_H
@@ -37,8 +47,9 @@ typedef struct {
 } EHInstalled;
 // spec: requirements-schema.json, rule chosen -- CHOSEN gets the one of INSTALLED, which has COUNT, that the app runs on. Of two
 // with one major, only the first is looked at. It refuses in either mode, saying what is wrong with each Node that the content
-// lists, and then CHOSEN is NULL. ADDON is then 1 if one of them would do but for an addon's needs, and the observation says
-// `addon`, and not `node`.
+// lists, and then CHOSEN is NULL. WHY is cut short where it doesn't fit: give it 700 bytes for each Node that the content lists,
+// and 200 more. ADDON is then 1 if one that the mode allows would do but for an addon's needs, and the observation says `addon`,
+// and not `node`. A strict app is allowed only the major that it was converted for.
 int EHLaunchChosen(const EHContent *content, const EHReceipt *receipt, const EHInstalled *installed, size_t count, const EHInstalled **chosen,
                    int *addon, char *why, size_t size);
 // The rule installed by itself, of one Node, for a report. EHLaunchChosen looks at each Node by it.
@@ -58,8 +69,9 @@ int EHLaunchAddons(const EHReceipt *receipt, int64_t napi, int64_t modules, cons
 // observation. An empty list means none. It is set also where this refuses, and is the caller's, for EHJSONFree. It is NULL
 // without memory, which refuses either mode; an entry that is withdrawn, a strict app only.
 int EHLaunchWithdrawn(const EHContent *content, const EHReceipt *receipt, EHJSON **names, char *why, size_t size);
-// WORSE gets a list of {"before", "entry", "now"}, by entry and then by "before", each once, each for an observation: NOW is null where the content's entry
-// doesn't cover the app's version. An empty list means that nothing got worse. It is set also where this refuses, and is the
-// caller's, for EHJSONFree. It is NULL without memory, which refuses either mode; an entry that got worse, a strict app only.
+// WORSE gets a list of {"before", "entry", "now"}, by entry and then by "before", each once, each for an observation: NOW is null
+// where the content's entry doesn't cover the app's version. An empty list means that nothing got worse. It is set also where
+// this refuses, and is the caller's, for EHJSONFree. It is NULL without memory, which refuses either mode; an entry that got
+// worse, a strict app only.
 int EHLaunchStatuses(const EHContent *content, const EHReceipt *receipt, EHJSON **worse, char *why, size_t size);
 #endif
