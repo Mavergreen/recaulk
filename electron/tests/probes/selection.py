@@ -12,7 +12,7 @@ one of
   stage1-final   the same, with its other lane
   panes          the browser-pane probes (panes/run_panes.py). Alone, or with node, there is time for all of them however slow;
                  beside stage0 a slow guest may leave out p8:spi, and then the verdict is INCOMPLETE
-  node           stage 4's run A. Its programs are not written yet; "node" below says what they must be
+  node           stage 4's run A: Node in the app (electron/tests/node-probes). Alone: it needs an account no WebKit app has used
 or selftest or session, the two of verify.py's modes that have a verdict without the others: it judges none of the rest, nor
 the suites, in a log that lacks session's report. Several may be named, if their time limits fit in the job together.
 A name it does not know, no name, or a selection that cannot run exits 2 with the reason, and prints nothing else.

@@ -1,3 +1,3 @@
 # spec: electron/tests/probes/selection.py -- what a probes dispatch from this branch runs: stage0, stage1-before,
 #       stage1-final, panes or node, or several of them, split by spaces or lines. It stays stage0 on main.
-panes
+node
