@@ -154,7 +154,7 @@ def first(case, runs=None):
     if runs is None:
         ended = {"exit": 0, "signal": None}
         runs = ([dict(ended, closed=closed) for closed in ([0], [1], [2], [0, 1, 2])] if case == "closed_fds" else
-                [dict(ended, exit=24) for _ in range(20)] if case == "exit_under_load" else [dict(ended, snapshot_used=False)])
+                [dict(ended, exit=24) for _ in range(20)] if case == "exit_under_load" else [dict(ended, snapshot_used=case == "snapshot_good")])
     return {"probe": "first", "case": case, "status": "ok", "runs": runs}
 
 
@@ -309,6 +309,20 @@ class TheLog(Case):
                         at[path[-1]] = nonsense
                     kind = alone(made)
                     self.assertNotEqual("PASS", kind, (report["probe"], report["case"], path, nonsense))
+
+    def test_the_fetched_log_holds_the_first_half_twice(self):
+        """The job prints it as it runs, and guest-run.sh again: the same lines, at another time."""
+        half = [one for one in GOOD if one["case"] == "nobody"]
+        self.assertEqual(3, len(half))
+        again = [line.replace("2026-12-25T00", "2026-12-25T01") for line in log(half)]
+        for reports in (GOOD, [dict(one, status="crashed", reason="signal 11") if one["probe"] == "n7" else one for one in GOOD]):
+            lines = log(reports)
+            first_half = [line for line, one in zip(lines, reports) if one["case"] == "nobody"]
+            copy_of = [line.replace("2026-12-25T00", "2026-12-25T01") for line in first_half]
+            self.assertEqual(v.judge(lines), v.judge(copy_of + lines))
+        self.assertEqual("PASS", v.judge(again + log(GOOD))[-1][1])
+        # anything that differs is another report, and too many
+        self.assertEqual("INCOMPLETE", v.judge(log([dict(half[0], seq=999)]) + log(GOOD))[-1][1])
 
     def test_lines_that_cannot_be_read(self):
         good = log(GOOD)
@@ -511,6 +525,14 @@ class First(Case):
             self.verdict("FAIL", "signal 6", first(case, [dict(good, exit=None, signal=6)]))
             self.verdict("FAIL", "used the bad snapshot", first(case, [dict(good, snapshot_used=True)]))
             self.verdict("INCOMPLETE", "0 runs, not 1", first(case, []))
+            # it counts only beside a good snapshot that was used; what went wrong with it counts all the same
+            unused = first("snapshot_good", [dict(good, snapshot_used=False)])
+            for control in (unused, first("snapshot_good", []), dict(first("snapshot_good"), status="timeout", reason="late")):
+                self.verdict("INCOMPLETE", case + ": the good snapshot", control)
+                self.verdict("FAIL", "used the bad snapshot", control, first(case, [dict(good, snapshot_used=True)]))
+        self.verdict("INCOMPLETE", "snapshot_good: Node did not use it", unused)
+        self.verdict("FAIL", "snapshot_good: it ended with status None, signal 6",
+                     first("snapshot_good", [dict(good, exit=None, signal=6)]))
         ends = first("exit_under_load")["runs"]
         self.verdict("INCOMPLETE", "19 runs, not 20", first("exit_under_load", ends[1:]))
         self.verdict("FAIL", "status 23,", first("exit_under_load", ends[1:] + [dict(ends[0], exit=23)]))

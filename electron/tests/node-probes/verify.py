@@ -26,7 +26,8 @@ THE LOG FORMAT. A report is one line of compact JSON, in whole milliseconds, any
 - "status" is "ok", "timeout" or "crashed", with a "reason" beside the last two. A probe that can't report is reported by
   what started it. A crash is FAIL in any run with Node in it. N5's own, made on purpose, is a "signal" with status "ok";
   there "crashed" says that the measurement was lost.
-- Each case is reported once. Only an INCONCLUSIVE case of n1 (but idle), n1b (both halves) or n2 may be tried again, at most
+- Each case is reported once; a line that comes again, the same from the marker on, is a copy, since "seq" differs in any two
+  reports: a job's log holds the half before the login twice. Only an INCONCLUSIVE case of n1 (but idle), n1b (both halves) or n2 may be tried again, at most
   twice, and every try is reported with its "attempt": 1, 2 or 3. The first that is not INCONCLUSIVE decides, but a FAIL in any
   try is FAIL. A case is INCONCLUSIVE when Node missed a limit and the control stood still for 80% as long at the same time:
     n1   Node's timer had a gap over 250 ms or under 90% of its fires, or a read took over 250 ms
@@ -53,7 +54,8 @@ jitter  session, nobody    an idle process with a 50 ms run-loop timer and nothi
   from, to, fires: [MS...]
 first   the tests that may crash. Each run is {"exit": N or null, "signal": N or null}
   closed_fds              runs, each also with "closed": [0], [1], [2] and [0, 1, 2]
-  snapshot_garbage, snapshot_other_release    one run, also with "snapshot_used"
+  snapshot_good           one run, also with "snapshot_used": a snapshot that this Node made, the control of the next two
+  snapshot_garbage, snapshot_other_release    the same, with a snapshot that Node must not use
   exit_under_load         20 runs, each ended by process.exit(24)
 n1      planted:CASE, then real:CASE, for CASE in panel, sheet, menu, resize; and idle
   program        the SHA-256 of the probe's executable, the same in every case but idle
@@ -237,7 +239,7 @@ FIRST_EXITS = 20
 CASES = {
     "guest": ("session", "nobody"),
     "jitter": ("session", "nobody"),
-    "first": ("closed_fds", "snapshot_garbage", "snapshot_other_release", "exit_under_load"),
+    "first": ("closed_fds", "snapshot_good", "snapshot_garbage", "snapshot_other_release", "exit_under_load"),
     "n1": tuple("%s:%s" % (run, case) for run in ("planted", "real") for case in N1_MODES) + ("idle",),
     "n1b": ("idle", "busy"),
     "n2": ("covered:held", "hidden:held", "covered:free", "hidden:free"),
@@ -303,11 +305,14 @@ def finite(text):
 
 def read_log(lines):
     """({(probe, case): [report...]}, what is wrong with the log's own lines)"""
-    reports, bad = {}, []
+    reports, bad, seen = {}, [], set()
     for line in lines:
         text = line.partition(MARK)[2].strip()
         if not text.startswith("{"):  # a job log also echoes the scripts that print these lines
             continue
+        if text in seen:
+            continue
+        seen.add(text)
         if len(MARK) + len(text) > LINE_MOST:
             bad.append("a line has %d characters: %s" % (len(MARK) + len(text), text[:60]))
             continue
@@ -570,8 +575,17 @@ def judge_first(run, found):
         else:
             if len(runs) != 1:
                 raise Incomplete("%d runs, not 1" % len(runs))
-            if flag_of(runs[0], "snapshot_used"):
+            used = flag_of(runs[0], "snapshot_used")
+            if case == "snapshot_good":
+                if not used:
+                    raise Incomplete("Node did not use it")
+                return
+            if used:
                 found.add("FAIL", "%s: Node used the bad snapshot" % case)
+            good = [one for report in run.reports.get(("first", "snapshot_good"), []) if report.get("status") == "ok"
+                    for one in list_of(report, "runs", lambda one: isinstance(one, dict), "objects")]
+            if [(one.get("exit"), one.get("snapshot_used")) for one in good] != [(0, True)]:
+                raise Incomplete("the good snapshot was not used either, so this shows nothing")
     each(found, CASES["first"], judge)
 
 
