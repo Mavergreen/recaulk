@@ -34,6 +34,8 @@ extern NSString *const EHAcceptanceErrorDomain;
 // remote_package; scheme_privileges, with ITEM a scheme's whole list; enable_sandbox. Before the call takes effect.
 - (BOOL)acceptUse:(NSString *)name item:(id)item error:(NSError **)error;
 // Of a session's preload script, before it is kept. PATH is absolute; TYPE is nil where the call has none.
+// It may be anywhere, but one that isn't surely in the payload has a line, once for each PATH. The host asks this again when it
+// reads the script: what was missing from the payload here can be a link out of it by then.
 - (BOOL)acceptSessionPreload:(NSString *)path type:(NSString *)type error:(NSError **)error;
 // For session.fromPartition, which throws the error.
 - (BOOL)acceptPartition:(NSString *)partition error:(NSError **)error;

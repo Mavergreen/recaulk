@@ -348,6 +348,18 @@ class Acceptance(unittest.TestCase):
         self.accept(asked(uncarried={}))
         self.accept(popup(a, {HOOK: hook(uncarried={})}))
 
+    def test_a_preload_that_is_no_json_has_its_line_in_an_app_with_session_preloads(self):
+        self.begin(app={"session_preloads": True})
+        self.refuse(asked(preload=False), "preload")
+        self.refuse(asked(preload=None, uncarried={"preload": "a function"}), "preload, which is a function")
+        self.assertEqual(self.lines(), [refused(reason="preload")] * 2)
+
+    def test_what_the_host_could_not_carry_decides_over_what_it_gives(self):
+        self.begin()
+        self.refuse(asked(explicit={"nodeIntegration": False}, uncarried={"nodeIntegration": "a function"}), "nodeIntegration, which is a function")
+        self.refuse(asked(uncarried={"preload": "a function"}), "preload, which is a function")     # beside a preload that it takes
+        self.assertEqual(self.lines(), [refused("nodeIntegration", "sandbox"), refused("preload", reason="preload")])
+
     def test_the_mark_of_such_a_value_cannot_be_forged(self):
         self.begin()
         for x in ({"uncarried": "a function"}, {"uncarried": {"zoomFactor": "a function"}}):
@@ -368,15 +380,31 @@ class Acceptance(unittest.TestCase):
         self.accept(asked())
         self.assertEqual(self.lines(), [])
 
+    def test_a_popups_hook_that_cannot_be_read_refuses(self):
+        self.begin(recorded(), recorded(POPUP))
+        a = self.accept(asked())["accepted"]
+        less = hook()
+        del less["explicit"]
+        for x in (None, [], "x", 7, {}, less, hook(explicit=None), hook(explicit=[]), hook(uncarried=None), hook(uncarried=[]),
+                  hook(uncarried={"sandbox": 7}), hook(uncarried={"sandbox": "<lone>"}), hook(uncarried={"<nul>": "x"})):
+            self.refuse(popup(a, {HOOK: x}), "can't be read")
+        for x in (None, [], "x"):
+            said = popup(a)
+            said["opener"]["hooks"] = x
+            self.refuse(said, "can't be read")
+        self.assertEqual(self.lines(), [])
+        self.accept(popup(a, {HOOK: hook()}))
+
     def test_without_memory_it_refuses(self):
-        self.begin(recorded(lacks=("webgl",)))
-        want = json.loads(self.ask("direct", creation=asked())["effective"])
-        for x, good in ((asked(explicit={"webSecurity": True}), True), (asked(explicit={"webSecurity": False}), False)):
+        self.begin(recorded(lacks=("webgl",)), recorded(POPUP))
+        a = self.accept(asked())["accepted"]
+        plain, opened = {"webSecurity": True}, popup(a, {HOOK: hook(explicit={"webSecurity": True})})
+        for x, good in ((asked(explicit=plain), True), (opened, True), (asked(explicit={"webSecurity": False}), False)):
+            want = self.accept(x)["preferences"] if good else None
             n, no = 1, 0
             while True:
                 said = self.ask("create", creation=x, failing=n)
                 if said["ok"]:
-                    self.assertTrue(good)
                     self.assertEqual(said["preferences"], want)
                 no += not said["ok"]
                 if said["left"]:
@@ -440,8 +468,7 @@ class Acceptance(unittest.TestCase):
         for kind in (None, "frame"):
             self.yes("preload", path=inside, type=kind)
         self.assertEqual(len(self.lines()), 2)
-        for path in ("app/missing.js", "app/no/such.js", "app/no/../../../../../outside.js",
-                     "../../../no/../Test.app/Contents/Resources/app/missing.js"):       # not there, or it can't be told
+        for path in ("app/missing.js", "app/no/such.js", "app/..missing.js", "app/p.js/x"):     # not there, and plainly inside
             self.yes("preload", path=os.path.join(self.resources, path), type=None)
         self.assertEqual(len(self.lines()), 2)
         self.yes("preload", path=outside, type=None)
@@ -457,6 +484,28 @@ class Acceptance(unittest.TestCase):
         for path, kind in ((None, None), ("app/p.js", None), ("", None), ("<nul>", None), (7, None), (inside, 7), (inside, "<nul>")):
             self.no("preload", path=path, type=kind)
         self.assertEqual(len(self.lines()), 9)
+
+    def test_a_session_preload_that_may_be_outside_has_its_line(self):
+        self.begin(app={"session_preloads": True})
+        os.symlink(os.path.join(self.home, "later.js"), os.path.join(self.resources, "app", "nowhere.js"))
+        os.symlink(self.home, os.path.join(self.resources, "app", "out"))
+        for n, path in enumerate(("app/no/../../../../../outside.js", "app/../../../../later.js", "../../../no/../later.js", "app/no/..",
+                                  "../../../no/../Test.app/Contents/Resources/app/missing.js", "app/nowhere.js", "app/out/later.js",
+                                  "app/out/no/later.js", "../../../..later.js", "../../../..no/later.js", "app/" + "x" * 300, "app/" + "x/" * 600)):
+            self.yes("preload", path=os.path.join(self.resources, path), type=None)
+            self.assertEqual(self.lines(), [{"kind": "outside-preload"}] * (n + 1), path)
+
+    def test_a_session_preload_is_judged_again_when_it_is_read(self):
+        self.begin(app={"session_preloads": True})
+        path = os.path.join(self.resources, "app", "later.js")
+        self.yes("preload", path=path, type=None)
+        self.assertEqual(self.lines(), [])
+        os.symlink(os.path.join(self.home, "outside.js"), path)
+        for _ in range(2):
+            self.yes("preload", path=path, type=None)
+            self.assertEqual(self.lines(), [{"kind": "outside-preload"}])
+        self.yes("preload", path=os.path.join(self.home, "outside.js"), type=None)
+        self.assertEqual(self.lines(), [{"kind": "outside-preload"}] * 2)
 
     def test_the_uses(self):
         self.begin()

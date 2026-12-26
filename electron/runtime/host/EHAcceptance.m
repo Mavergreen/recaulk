@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <xlocale.h>
 
 NSString *const EHAcceptanceErrorDomain = @"EHAcceptance";
@@ -150,7 +151,11 @@ static NSDictionary *wholeOf(NSDictionary *creation, NSMutableDictionary *uncarr
     NSDictionary *from = whole[@"opener"];
     if (!whole || ![from isKindOfClass:[NSDictionary class]]) return whole;
     if (![from[@"creation"] isKindOfClass:[EHAcceptedCreation class]] || ![from[@"hooks"] isKindOfClass:[NSDictionary class]]) return nil;
-    for (id name in from[@"hooks"]) if (!(hooks[name] = carriedOf(from[@"hooks"][name], HookDepth, uncarried))) return nil;
+    for (id name in from[@"hooks"]) {
+        NSDictionary *hook = carriedOf(from[@"hooks"][name], HookDepth, uncarried);
+        if (!hook) return nil;      // it can't be put in hooks: that raises
+        hooks[name] = hook;
+    }
     NSMutableDictionary *opener = [NSMutableDictionary dictionaryWithDictionary:from];
     opener[@"hooks"] = hooks;
     whole[@"opener"] = opener;
@@ -238,25 +243,28 @@ static NSString *descriptionOf(const char *kind, const char *reason, const EHJSO
     return [NSString stringWithFormat:BecauseOf, kind, words];
 }
 
-// Whether PATH, an absolute one, is outside the payload. A file that isn't there is where the nearest directory of its path is
-// that is there. NO also where that can't be told.
-static BOOL isOutside(const char *resources, const char *path) {
+static BOOL hasParent(const char *path) {       // a name that is ".."
+    for (const char *p = path; (p = strstr(p, "/..")); p += 3) if (!p[3] || p[3] == '/') return YES;
+    return NO;
+}
+
+// Whether PATH, an absolute one, is surely in the payload: a file there, or one that is missing from a directory that is there.
+// NO where that can't be told: a link that leads nowhere can lead outside later, and so can a ".." after a missing name.
+static BOOL isInside(const char *resources, const char *path) {
     static const char *const roots[] = {"app", "app.asar", "app.asar.unpacked"};
     char at[PATH_MAX], real[PATH_MAX], root[PATH_MAX], out[PATH_MAX];
-    if (EHPayloadPath(resources, path, out, sizeof out)) return NO;
-    if (realpath(path, real)) return YES;
-    if ((errno != ENOENT && errno != ENOTDIR) || strstr(path, "/..") || strlen(path) >= sizeof at) return NO;
+    struct stat s;
+    if (EHPayloadPath(resources, path, out, sizeof out)) return YES;
+    if (hasParent(path) || strlen(path) >= sizeof at) return NO;
     strcpy(at, path);
-    for (char *end = at; (end = strrchr(at, '/')) != at;) {
-        *end = 0;
-        if (!realpath(at, real)) continue;
-        for (size_t i = 0; i < sizeof roots / sizeof *roots; i++) {
-            int n = snprintf(out, sizeof out, "%s/%s", resources, roots[i]);
-            if (n > 0 && (size_t)n < sizeof out && realpath(out, root) && !strcmp(root, real)) return NO;
-        }
-        return !EHPayloadPath(resources, at, out, sizeof out);
+    // to the last name in it that is there, be it a link
+    for (char *end; lstat(at, &s) && (errno == ENOENT || errno == ENOTDIR) && (end = strrchr(at, '/')) != at;) *end = 0;
+    if (!realpath(at, real)) return NO;
+    for (size_t i = 0; i < sizeof roots / sizeof *roots; i++) {
+        int n = snprintf(out, sizeof out, "%s/%s", resources, roots[i]);
+        if (n > 0 && (size_t)n < sizeof out && realpath(out, root) && !strcmp(root, real)) return YES;
     }
-    return YES;
+    return EHPayloadPath(resources, at, out, sizeof out) != 0;
 }
 
 @implementation EHAcceptance {
@@ -264,6 +272,7 @@ static BOOL isOutside(const char *resources, const char *path) {
     const EHStart *_start;
     dispatch_queue_t _writer;
     dispatch_group_t _lines;
+    NSMutableSet *_outside;     // the session preloads that have their line
 }
 
 + (EHAcceptance *)acceptanceWithState:(EHAppState *)state start:(const EHStart *)start {
@@ -273,12 +282,14 @@ static BOOL isOutside(const char *resources, const char *path) {
     made->_start = start;
     made->_writer = dispatch_queue_create("dev.mavergreen.recaulk.observations", DISPATCH_QUEUE_SERIAL);
     made->_lines = dispatch_group_create();
+    made->_outside = [[NSMutableSet alloc] init];
     return made;
 }
 
 - (void)dealloc {
     if (_writer) dispatch_release(_writer);
     if (_lines) dispatch_release(_lines);
+    [_outside release];
     [super dealloc];
 }
 
@@ -339,8 +350,9 @@ static BOOL isOutside(const char *resources, const char *path) {
     EHJSON *explained = EHAcceptExplain(_state, asked, NULL, 0);
     const EHJSON *names = EHJSONMember(explained, "names");
     const char *kind = explained ? EHJSONString(EHJSONMember(asked, "kind")) : "window or view";
-    if (explained && !EHJSONString(EHJSONMember(explained, "class")))
-        [self write:(EHEvent){.kind = "configuration-refused", .reason = reasonOf(names, explained)} creation:@(kind) class:nil preferences:names];
+    const char *reason = explained ? reasonOf(names, explained) : "not-recorded";
+    if (strcmp(reason, "not-recorded"))     // that is what is left where a class takes it, and it wasn't looked up
+        [self write:(EHEvent){.kind = "configuration-refused", .reason = reason} creation:@(kind) class:nil preferences:names];
     refuse(error, [NSString stringWithFormat:BecauseOf, kind, namesOf(uncarried)], "the app gave a value that isn't JSON");
     EHJSONFree(explained);
 }
@@ -407,7 +419,10 @@ static BOOL isOutside(const char *resources, const char *path) {
     BOOL accepted = (!type || json) && EHAcceptAppUse(_state, SessionPreloads, json, why, sizeof why);
     EHJSONFree(json);
     if (!accepted) return [self refuseRecord:SessionPreloads description:@"A preload script for a session wasn't found when the app was converted" why:why error:error];
-    if (isOutside(_start->resources, file)) [self write:(EHEvent){.kind = "outside-preload"}];
+    if (![_outside containsObject:path] && !isInside(_start->resources, file)) {
+        [_outside addObject:[[path copy] autorelease]];
+        [self write:(EHEvent){.kind = "outside-preload"}];
+    }
     return YES;
 }
 
