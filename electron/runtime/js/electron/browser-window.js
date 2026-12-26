@@ -117,18 +117,19 @@ function createBrowserWindow(ctx) {
     setVisualZoomLevelLimits() { return Promise.resolve(); }
 
     findInPage(text, options = {}) {
-      this.findRequestId = (this.findRequestId || 0) + 1;
-      const result = ctx.channel.callSync('window.findInPage', {
+      const requestId = this.findRequestId = (this.findRequestId || 0) + 1;
+      ctx.channel.call('window.findInPage', {
         windowId: this.window.id, text: String(text),
         backward: options.forward === false, matchCase: !!options.matchCase,
-      }) || {};
-      setImmediate(() => this.emit('found-in-page', {}, {
-        requestId: this.findRequestId,
-        activeMatchOrdinal: result.found ? 1 : 0,
-        matches: result.found ? 1 : 0,
+      }).catch((err) => {
+        console.error('[main] findInPage failed:', err && err.message);
+      }).then((result) => this.emit('found-in-page', {}, {
+        requestId,
+        activeMatchOrdinal: result && result.found ? 1 : 0,
+        matches: result && result.found ? 1 : 0,
         selectionArea: {}, finalUpdate: true,
       }));
-      return this.findRequestId;
+      return requestId;
     }
     stopFindInPage() { ctx.channel.post('window.stopFindInPage', { windowId: this.window.id }); }
 
@@ -152,16 +153,15 @@ function createBrowserWindow(ctx) {
     replaceMisspelling(text) { return this.replace(text); }
 
     capturePage(rect) {
-      const result = ctx.channel.callSync('window.capturePage',
-        { windowId: this.window.id, ...(rect || {}) }) || {};
-      return Promise.resolve(ctx.nativeImage.createFromBuffer(
-        result.png ? Buffer.from(result.png, 'base64') : Buffer.alloc(0)));
+      return ctx.channel.call('window.capturePage', { windowId: this.window.id, ...(rect || {}) })
+        .then((result) => ctx.nativeImage.createFromBuffer(
+          result && result.png ? Buffer.from(result.png, 'base64') : Buffer.alloc(0)));
     }
     printToPDF() {
-      const result = ctx.channel.callSync('window.printToPDF', { windowId: this.window.id }) || {};
-      return result.pdf
-        ? Promise.resolve(Buffer.from(result.pdf, 'base64'))
-        : Promise.reject(new Error('the page could not be rendered to PDF'));
+      return ctx.channel.call('window.printToPDF', { windowId: this.window.id }).then((result) => {
+        if (!result || !result.pdf) throw new Error('the page could not be rendered to PDF');
+        return Buffer.from(result.pdf, 'base64');
+      });
     }
     print(options = {}, callback) {
       ctx.channel.post('window.print', { windowId: this.window.id, silent: !!options.silent }, !options.silent);

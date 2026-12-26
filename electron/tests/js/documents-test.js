@@ -7,6 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawn } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '../../runtime');
 for (const name of ['EH_DEBUG', 'EH_TRACE', 'EH_DEFAULT_UA']) delete process.env[name];
@@ -23,7 +24,7 @@ const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((reso
 function start() {
   const channel = Object.create(Channel.prototype);
   Object.assign(channel, { buffer: '', nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
-  const host = { sent: [], asked: [], answers: {} };
+  const host = { channel, sent: [], asked: [], answers: {} };
   channel.socket = { write: (line) => host.sent.push(JSON.parse(line)) };
   channel.callSync = (method, payload) => {
     host.asked.push([method, payload]);
@@ -44,8 +45,91 @@ function start() {
   return host;
 }
 
+// bootstrap.js itself in a child, with this app and a real socket on fd 3, whose other end is this test: hears(frame, write)
+// gets each frame the child sends. The app calls report(value) once; that's the result.
+let apps = 0;
+function runApp(main, hears) {
+  const appPath = path.join(home, `app${++apps}`);
+  fs.mkdirSync(appPath);
+  fs.writeFileSync(path.join(appPath, 'index.js'),
+    `const report = (value) => console.log('REPORT ' + JSON.stringify(value));\n(${main})(require('electron'), report);\n`);
+  const child = spawn(process.execPath, [path.join(ROOT, 'js/bootstrap.js')], {
+    stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
+    env: { ...process.env, HOME: home, EH_APP_PATH: appPath, EH_RESOURCE_PATH: home, EH_BUNDLE_PATH: home, EH_APP_NAME: 'Unit' },
+  });
+  const socket = child.stdio[3];
+  const write = (frame) => socket.write(`${JSON.stringify(frame)}\n`);
+  let frames = '';
+  socket.setEncoding('utf8');
+  socket.on('error', () => {});
+  socket.on('data', (text) => {
+    const lines = (frames + text).split('\n');
+    frames = lines.pop();
+    for (const line of lines) hears(JSON.parse(line), write);
+  });
+  let said = '';
+  return new Promise((resolve, reject) => {
+    const end = (how, value) => { clearTimeout(timer); socket.destroy(); child.kill(); how(value); };
+    const timer = setTimeout(() => end(reject, new Error(`no report in 15 s: ${said}`)), 15000);
+    child.stderr.on('data', (text) => { said += text; });
+    child.stdout.on('data', (text) => {
+      said += text;
+      const report = /^REPORT (.*)\n/m.exec(said);
+      if (report) end(resolve, JSON.parse(report[1]));
+    });
+    child.on('exit', () => end(reject, new Error(`it exited: ${said}`)));
+  });
+}
+
 const cases = {
-  // spec: electron/runtime/host/EHChannel.m drainCommands -- it leaves these queued while the host waits for the app
+  async 'a page is searched, captured and made a PDF while the app goes on'() {
+    const host = start();
+    const { webContents } = new host.electron.BrowserWindow();
+    const heard = [];
+    webContents.on('found-in-page', (event, { requestId, matches }) => heard.push(`find ${requestId}: ${matches}`));
+    assert.deepStrictEqual([webContents.findInPage('a'), webContents.findInPage('b')], [1, 2]);
+    webContents.capturePage().then((image) => heard.push(`image ${image.toPNG()}`));
+    webContents.printToPDF().then((pdf) => heard.push(`pdf ${pdf}`));
+    webContents.printToPDF().catch((error) => heard.push(error.message));
+    await settle();
+    assert.deepStrictEqual(heard, []);
+    const [a, b] = host.take('window.findInPage'), [image] = host.take('window.capturePage'), pdfs = host.take('window.printToPDF');
+    host.answer(a, { found: true });
+    await settle();
+    host.answer(b, { found: false });
+    host.answer(image, { png: Buffer.from('png').toString('base64') });
+    host.answer(pdfs[0], { pdf: Buffer.from('pdf').toString('base64') });
+    host.answer(pdfs[1], { pdf: '' });
+    await settle();
+    assert.deepStrictEqual(heard.sort(), ['find 1: 1', 'find 2: 0', 'image png', 'pdf pdf', 'the page could not be rendered to PDF']);
+  },
+
+  // spec: EHMainProcess.h callSync: -- an engine's completion doesn't come while the host waits for the app, so an app that
+  //       waited for one inside a handler would hold both up until a timeout
+  async 'a search inside will-download holds up neither the download nor the app'() {
+    const began = [];
+    let find = null;
+    const report = await runApp(`({ BrowserWindow, session }, report) => {
+      const window = new BrowserWindow();
+      window.webContents.on('found-in-page', (event, result) => report(result.matches));
+      session.defaultSession.on('will-download', (event, item) => { window.webContents.findInPage('x'); item.setSavePath('/there'); });
+      setTimeout(() => window.setTitle('ready'), 0);
+    }`, (frame, write) => {
+      if (frame.m === 'window.setTitle') {
+        began.push(Date.now());
+        write({ t: 'call', id: 1, m: 'download.willDownload', p: { downloadId: 1, filename: 'x' } });
+      } else if (frame.m === 'window.findInPage') find = frame;
+      else if (frame.t === 'res' && frame.id === 1) {
+        began.push(Date.now(), frame.r.savePath);
+        setTimeout(() => write({ t: 'res', id: find.id, ok: true, r: { found: true } }), 200);   // the engine is slow
+      }
+    });
+    assert.strictEqual(report, 1);
+    assert.strictEqual(began[2], '/there');
+    assert.ok(began[1] - began[0] < 5000, `the handler returned after ${began[1] - began[0]} ms`);
+  },
+
+  // spec: electron/runtime/host/EHChannel.m nextCommand -- it leaves these queued while the host waits for the app
   async 'a command that waits for a person says so, unless the app waits with it'() {
     const host = start();
     const { dialog, BrowserWindow } = host.electron;
