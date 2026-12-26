@@ -389,6 +389,45 @@ const cases = {
     assert.deepStrictEqual([asked(), host.take('protocol.unregister')], [[], []]);
   },
 
+  // GENUINE: the same record, H11 of its reading: a name that one session has taken can still be taken in another, and ends in one alone.
+  // spec: EHEngine.h startedSchemeRequest: -- "partition", "" for the default session
+  async 'a request is answered by its own session, or by nobody'() {
+    const host = start({ attributed: true }), { protocol, session } = host.electron;
+    host.answers['protocol.register'] = () => 1;
+    const x = session.fromPartition('x').protocol, answers = (name) => (request, callback) => callback({ data: name });
+    const request = async (partition) => {
+      host.emit('protocol.request', { requestId: 7, scheme: 'mine', url: 'mine://x', ...(partition === undefined ? {} : { partition }) });
+      await settle();
+      const [{ p: { requestId, data, error } }] = host.take('protocol.respond');
+      assert.strictEqual(requestId, 7);
+      return data === undefined ? error : Buffer.from(data, 'base64').toString();
+    };
+    const NOBODY = 'no handler registered for mine:', ended = () => host.take('protocol.unregister').map((frame) => frame.p.partition);
+    protocol.registerStringProtocol('mine', answers('default'));
+    assert.deepStrictEqual([await request(''), await request('x'), await request('y')], ['default', NOBODY, NOBODY]);
+    x.registerStringProtocol('mine', answers('x'));
+    assert.deepStrictEqual([await request(''), await request('x'), await request('y')], ['default', 'x', NOBODY]);
+    protocol.interceptStringProtocol('mine', answers('default, intercepted'));
+    assert.deepStrictEqual([await request(''), await request('x'), await request()], ['default, intercepted', 'x', 'default, intercepted']);
+    protocol.uninterceptProtocol('mine');
+    assert.strictEqual(await request(), 'x');                 // of an engine that doesn't say: the latest
+    x.unregisterProtocol('mine');
+    assert.deepStrictEqual([await request(''), await request('x'), ended()], ['default', NOBODY, ['x']]);
+  },
+  // spec: electron/runtime/host/EHWebKit1Engine.m dataStoreForPartition: -- one store, whose schemes are every session's
+  async 'an engine whose sessions share a scheme keeps it until the last of them ends it'() {
+    const host = start(), { protocol, session } = host.electron, x = session.fromPartition('x').protocol;
+    host.answers['protocol.register'] = () => 1;
+    for (const [first, second] of [[protocol, x], [x, protocol]]) {
+      for (const each of [first, second]) each.handle('kept', () => {});
+      first.unhandle('kept');
+      assert.deepStrictEqual([host.take('protocol.unregister'), second.isProtocolHandled('kept')], [[], true]);
+      first.handle('kept', () => {});
+      first.unhandle('kept'); second.unhandle('kept');
+      assert.strictEqual(host.take('protocol.unregister').length, 1);
+    }
+  },
+
   // spec: electron/runtime/host/EHApp.m partitionOf -- a command that names no partition is about the default session
   async 'each session names itself in its commands, and the default one names none'() {
     const host = start();

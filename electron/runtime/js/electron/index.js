@@ -408,7 +408,9 @@ function build(channel, env) {
     const name = String(scheme), its = handlerOf(partition, kind, name);
     if (!its) return false;
     schemeHandlers = schemeHandlers.filter((each) => each !== its);
-    if (concernsEngine(partition, name)) channel.post('protocol.unregister', { scheme: name, partition: partition || undefined });
+    if (!concernsEngine(partition, name)) return true;
+    // An engine whose frames aren't attributed is WebKit1, and there all sessions have one table of schemes (EHProtocol.m)
+    if (ctx.attributed || !schemeHandlers.some((each) => each.name === name)) channel.post('protocol.unregister', { scheme: name, partition: partition || undefined });
     return true;
   }
 
@@ -491,9 +493,10 @@ function build(channel, env) {
   }
 
   channel.on('event:protocol.request', async (request) => {
-    // A request doesn't say which session its page is in: the handler that came last answers, whosever it is
+    // The session is its page's. An engine that doesn't say which has the handler that came last, whosever it is
+    const { partition } = request, ofIts = (each) => typeof partition !== 'string' || each.partition === partition;
     const name = String(request.scheme || '').toLowerCase();
-    const its = (kind) => schemeHandlers.findLast((each) => each.kind === kind && each.name === name);
+    const its = (kind) => schemeHandlers.findLast((each) => each.kind === kind && each.name === name && ofIts(each));
     const { handler } = its('intercepted') || its('registered') || {};
     let response = { error: `no handler registered for ${request.scheme}:` };
     if (handler) {
