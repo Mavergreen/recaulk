@@ -365,7 +365,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
             url = [NSString stringWithUTF8String:override];
             NSLog(@"[host] EH_START_URL overriding first window -> %@", url);
         }
-        [[[self windowForPayload:payload] page] loadURL:url];
+        [[[self windowForPayload:payload] page] loadURL:url number:[payload[@"loadId"] integerValue]];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.show"]) {

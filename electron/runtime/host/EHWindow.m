@@ -333,8 +333,11 @@ static BOOL EHReflowsDuringLiveResize(void) {
     [_mainProcess emit:@"window.didNavigate" payload:@{@"windowId": @(_windowId), @"url": url}];
 }
 
+// loadId: which of the app's loads an event is about, 0 for one that the page began. Only a load of the app's puts it here.
 - (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {
-    [_mainProcess emit:@"window.didNavigateInPage" payload:@{@"windowId": @(_windowId), @"url": url}];
+    NSInteger loadId = [view eventLoadNumber];
+    [_mainProcess emit:@"window.didNavigateInPage" payload:loadId
+        ? @{@"windowId": @(_windowId), @"loadId": @(loadId), @"url": url} : @{@"windowId": @(_windowId), @"url": url}];
 }
 
 - (void)view:(id<EHEngineView>)view willRedirectToURL:(NSString *)url {
@@ -343,7 +346,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 - (void)view:(id<EHEngineView>)view didFinishLoadOfURL:(NSString *)url {
     [_mainProcess emit:@"window.didFinishLoad" payload:@{
-        @"windowId": @(_windowId), @"loadId": @(_loadId), @"url": url}];
+        @"windowId": @(_windowId), @"loadId": @([view eventLoadNumber]), @"url": url}];
     // EH_FORCE_SHOW reveals windows the app created hidden and never showed,
     // which is how a stalled startup handshake is diagnosed.
     BOOL forceShow = getenv("EH_FORCE_SHOW") != NULL;
@@ -353,7 +356,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)view:(id<EHEngineView>)view didFailLoadOfURL:(NSString *)url error:(NSError *)error {
     [_mainProcess emit:@"window.didFailLoad" payload:@{
         @"windowId": @(_windowId),
-        @"loadId": @(_loadId),
+        @"loadId": @([view eventLoadNumber]),
         @"errorCode": @([error code]),
         @"errorDescription": [error localizedDescription] ?: @"",
         @"url": url}];

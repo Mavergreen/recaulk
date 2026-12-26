@@ -17,9 +17,6 @@
 - (void)hideWindow;
 // Stops the page and cuts every path back into this window.
 - (void)teardown;
-// Identifies the load in progress, so the app can tell which one an event is
-// about when several follow each other closely.
-@property (assign) NSInteger loadId;
 - (void)applyOptions:(NSDictionary *)options;
 // #rgb, #rrggbb or #aarrggbb; nil for anything else.
 + (NSColor *)colorFromCSS:(id)value;

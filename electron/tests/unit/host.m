@@ -435,6 +435,30 @@ static void stand_in_ends_each_load(void) {
     [view() setDelegate:before];
 }
 
+// spec: EHEngine.h eventLoadNumber -- the app's number goes to the engine, and comes back with that load's end; 0 for the page's
+//       own loads. Its own moves in the page carry none, as they never have.
+static void load_numbers(void) {
+    command(@"window.loadURL", @{@"windowId": @(kWindow), @"url": @"a:1", @"loadId": @1});
+    command(@"window.loadURL", @{@"windowId": @(kWindow), @"url": @"a:2", @"loadId": @2});
+    EXPECT(@"view 5 loadURL: a:1 number: 1", @"reply null", @"view 5 loadURL: a:2 number: 2", @"reply null");
+    turn();
+    CHECK([gCalls count] == 1 && [gCalls[0] hasPrefix:@"app told window.didFailLoad {errorCode: -999, "]
+          && [gCalls[0] hasSuffix:@"loadId: 1, url: \"a:1\", windowId: 5}"], @"%@", gCalls);
+    [gCalls removeAllObjects];
+    command(@"window.hide", @{@"windowId": @(kWindow)});   // so that the end of a load doesn't show it
+    [gCalls removeAllObjects];
+    [view() finish:0 url:@"a:link"];
+    [view() finish:2 url:nil];
+    EXPECT(@"app told window.didFinishLoad {loadId: 0, url: \"a:link\", windowId: 5}",
+           @"app told window.didFinishLoad {loadId: 2, url: \"a:2\", windowId: 5}");
+    command(@"window.loadURL", @{@"windowId": @(kWindow), @"url": @"a:2#x", @"loadId": @3});
+    [view() move:3 url:nil];
+    [view() move:0 url:@"a:2#y"];
+    EXPECT(@"view 5 loadURL: a:2#x number: 3", @"reply null",
+           @"app told window.didNavigateInPage {loadId: 3, url: \"a:2#x\", windowId: 5}",
+           @"app told window.didNavigateInPage {url: \"a:2#y\", windowId: 5}");
+}
+
 // EHWindow.m's view beside a page that is held still, which writes down each repaint
 @interface EHFullFrameView : NSView
 - (void)setDeclaredGround:(NSColor *)color;
@@ -521,7 +545,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
-    CASE(stand_in_ends_each_load), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(files_entering),
+    CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(files_entering),
 };
 
 static void runCase(void (*run)(void)) {
