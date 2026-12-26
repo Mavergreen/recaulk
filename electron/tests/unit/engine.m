@@ -115,15 +115,20 @@
     BOTH(cache) \
     WEBKIT1(foundations_cache, "looks into Foundation's cache, which only it uses; cache") \
     BOTH(cookies_round_trip) \
+    WK(wk_partitions, "WebKit1 has one session; one_session") \
+    WK(wk_schemes, "WebKit1 takes any scheme, and in a view that is there already; scheme_request") \
+    WK(wk_scheme_answers, "WebKit1 answers through Foundation; scheme_request") \
+    WK(wk_new_scheme_keeps_history, "only this engine must put another page in its view's place for one") \
+    WK(wk_cookies, "WebKit1 has the user's own; cookies_round_trip") \
+    WK(wk_clear_data, "WebKit1 clears only the cookies of one origin") \
+    WK(wk_no_such_call, "what WebKit has no public call for") \
     WEBKIT1(stand_in_cookies, "stands in for Foundation's cookies, which only it uses") \
     WEBKIT1(stand_in_credentials, "stands in for Foundation's credentials, which only it uses")
 
 // The cases that may be NOTRUN: for this reason alone, or not even tried until the host has this file. Any other fails.
 #define NOTRUNS \
     MAY_NOTRUN(WEBKIT1, cookies_round_trip, "not the guest") \
-    NOTRUN_UNTIL(WK, cookies_round_trip, "EHWKSchemes.m") \
-    NOTRUN_UNTIL(WK, cache, "EHWKSchemes.m") \
-    NOTRUN_UNTIL(WK, scheme_request, "EHWKSchemes.m") \
+    MAY_NOTRUN(WK, cache, "a store in memory keeps no cache") \
     NOTRUN_UNTIL(WK, close_inside_open_requested, "EHWKPanels.m") \
     NOTRUN_UNTIL(WK, wk_open_by_script, "EHWKPanels.m") \
     NOTRUN_UNTIL(WK, close_inside_dialog, "EHWKPanels.m") \

@@ -16,7 +16,9 @@ static NSString *textOf(EHIPCPayload *message) { return [firstArgument(message, 
 static NSString *resultOf(EHIPCPayload *result) { return [EHWKCloneValue([result wire]) description]; }
 static EHIPCPayload *pushed(NSString *text) { return wkEvent(@"unit", @[text]); }
 static EHIPCPayload *replied(NSString *text) { return wkAnswer(text); }
-const EHForms kWKForms = {.textOf = textOf, .resultOf = resultOf, .push = pushed, .reply = replied, .attributed = YES};
+static void needsKeptStore(void (*use)(void)) { gNotRun = "a store in memory keeps no cache"; }
+static void useAsItIs(void (*use)(void)) { use(); }   // its store is in memory, and no one else's
+const EHForms kWKForms = {.withCookies = useAsItIs, .withCache = needsKeptStore, .textOf = textOf, .resultOf = resultOf, .push = pushed, .reply = replied, .attributed = YES};
 
 // Notes what a view tells of, in order: "commit", "finish", "fail" and the text of each prompt()
 @interface Watcher : NSObject <WKNavigationDelegate, WKUIDelegate> { @public NSMutableArray *told; }
@@ -491,6 +493,316 @@ void wk_fresh_page(void) {
     CHECK([value(view, @"location.href + document.body.innerText") isEqual:[kBase stringByAppendingString:@"mademade"]], @"%@",
           value(view, @"location.href + document.body.innerText"));
     [view close];
+}
+
+#pragma mark - Stores, cookies and schemes
+
+void wk_partitions(void) {
+    id<EHEngineDataStore> usual = [gEngine dataStoreForPartition:nil];
+    for (NSString *name in @[@"", @"persist:"]) CHECK([gEngine dataStoreForPartition:name] == usual, @"%@", name);
+    for (NSString *name in @[@"persist:main", @"persist:Main", @"persist: "]) CHECK(![gEngine dataStoreForPartition:name], @"%@", name);
+    NSMutableArray *stores = [NSMutableArray arrayWithObject:usual];
+    for (NSString *name in @[@"main", @"Main", @"Persist:main", @"\u00e9", @"e\u0301"]) {
+        id<EHEngineDataStore> store = [gEngine dataStoreForPartition:name];
+        CHECK(store && [gEngine dataStoreForPartition:[NSMutableString stringWithString:name]] == store, @"%@", name);
+        CHECK(store && [stores indexOfObjectIdenticalTo:store] == NSNotFound, @"%@ shares a store", name);
+        if (store) [stores addObject:store];
+    }
+    // What one keeps, and the schemes that it takes, no other has
+    id<EHEngineDataStore> one = [gEngine dataStoreForPartition:@"main"], other = [gEngine dataStoreForPartition:@"Main"];
+    CHECK([one registerScheme:@"apart" privileges:nil] && ![other handlesScheme:@"apart"] && ![usual handlesScheme:@"apart"]);
+    [one unregisterScheme:@"apart"];
+    for (int first = 1; first >= 0; first--) {
+        Host *host = [[Host new] autorelease];
+        EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
+        [configuration setViewId:first + 1];
+        [configuration setDelegate:host];
+        [configuration setDataStore:first ? one : other];
+        id<EHEngineView> view = [gEngine createViewWithConfiguration:configuration];
+        show(host, view, served(@"page"));
+        if (first) value(view, @"localStorage.setItem('kept', 'yes'); document.cookie = 'kept=yes'; ''");
+        CHECK([value(view, @"localStorage.getItem('kept') + ' ' + document.cookie") isEqual:first ? @"yes kept=yes" : @"null "], @"%d: %@", first,
+              value(view, @"localStorage.getItem('kept') + ' ' + document.cookie"));
+        [view close];
+    }
+}
+
+static NSArray *cookiesOf(id<EHEngineDataStore> store, NSDictionary *filter) {   // "name=value", in order
+    __block NSArray *found = nil;
+    [store cookiesMatching:filter completion:^(NSArray *cookies) { found = [cookies retain]; }];
+    CHECK(waitFor(^BOOL { return found != nil; }));
+    NSMutableArray *said = [NSMutableArray array];
+    for (NSDictionary *cookie in [found autorelease]) [said addObject:[NSString stringWithFormat:@"%@=%@", cookie[@"name"], cookie[@"value"]]];
+    return [said sortedArrayUsingSelector:@selector(compare:)];
+}
+static void putCookies(id<EHEngineDataStore> store, NSArray *all) {   // asked for in one turn
+    __block NSUInteger done = 0;
+    for (NSDictionary *each in all) [store setCookie:each completion:^(NSString *error) { done++; CHECK(!error, @"%@", error); }];
+    CHECK(waitFor(^BOOL { return done == [all count]; }));
+}
+
+void wk_cookies(void) {
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:@"cookies"];
+    NSMutableArray *told = [NSMutableArray array];
+    void (^hear)(NSDictionary *) = ^(NSDictionary *change) {
+        [told addObject:[NSString stringWithFormat:@"%@%@=%@ %@", [change[@"removed"] boolValue] ? @"-" : @"+", change[@"cookie"][@"name"], change[@"cookie"][@"value"], change[@"cause"]]];
+    };
+    NSString *site = @"http://a.unit.invalid/";
+    putCookies(store, @[@{@"url": site, @"name": @"before", @"value": @"0"}]);
+    [store setCookieObserver:hear];
+    letPass(0.3);
+    CHECK([told count] == 0, @"what was there already: %@", told);
+    // Two changes in one turn: WebKit says once that something has changed
+    putCookies(store, @[@{@"url": site, @"name": @"one", @"value": @"1"}, @{@"url": site, @"name": @"before", @"value": @"2"}]);
+    CHECK(waitFor(^BOOL { return [told count] >= 2; }));
+    letPass(0.3);
+    CHECK([[told sortedArrayUsingSelector:@selector(compare:)] isEqual:(@[@"+before=2 overwrite", @"+one=1 explicit"])], @"%@", told);
+    [told removeAllObjects];
+    // One that a page sets
+    Host *host = [[Host new] autorelease];
+    EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
+    [configuration setViewId:1];
+    [configuration setDelegate:host];
+    [configuration setDataStore:store];
+    id<EHEngineView> view = [gEngine createViewWithConfiguration:configuration];
+    show(host, view, served(@"page"));
+    value(view, @"document.cookie = 'page=1'; ''");
+    CHECK(waitFor(^BOOL { return [told count] > 0; }) && [told isEqual:@[@"+page=1 explicit"]], @"%@", told);
+    // ... and one of the app's that a page's script can't read
+    putCookies(store, @[@{@"url": served(@""), @"name": @"hidden", @"value": @"1", @"httpOnly": @YES}, @{@"url": served(@""), @"name": @"seen", @"value": @"1"}]);
+    CHECK([value(view, @"document.cookie.split('; ').sort().join()") isEqual:@"page=1,seen=1"], @"%@", value(view, @"document.cookie"));
+    [view close];
+    [store setCookieObserver:nil];
+    letPass(0.3);
+    [told removeAllObjects];
+    NSDate *soon = [NSDate dateWithTimeIntervalSinceNow:1.2];
+    putCookies(store, @[
+        @{@"url": site, @"name": @"soon", @"value": @"1", @"expirationDate": @([soon timeIntervalSince1970])},
+        @{@"url": @"https://a.unit.invalid/", @"name": @"safe", @"value": @"1", @"secure": @YES},
+        @{@"url": site, @"name": @"deep", @"value": @"1", @"path": @"/deep"},
+        @{@"url": site, @"name": @"wide", @"value": @"1", @"domain": @"unit.invalid"}]);
+    CHECK([told count] == 0, @"after it stopped: %@", told);
+    CHECK([cookiesOf(store, @{@"url": site}) isEqual:(@[@"before=2", @"one=1", @"soon=1", @"wide=1"])], @"%@", cookiesOf(store, @{@"url": site}));
+    CHECK([cookiesOf(store, @{@"url": @"https://A.unit.invalid/deep/x"}) isEqual:(@[@"before=2", @"deep=1", @"one=1", @"safe=1", @"soon=1", @"wide=1"])]);
+    CHECK([cookiesOf(store, @{@"url": @"http://a.unit.invalid/deeper", @"name": @"deep"}) count] == 0, @"/deep isn't /deeper");
+    CHECK([cookiesOf(store, @{@"url": @"http://b.unit.invalid/"}) isEqual:@[@"wide=1"]], @"%@", cookiesOf(store, @{@"url": @"http://b.unit.invalid/"}));
+    for (NSString *none in @[@"http://unit.invalid.other/", @"http://xunit.invalid/", @"not an address"]) CHECK([cookiesOf(store, @{@"url": none}) count] == 0, @"%@", none);
+    CHECK(waitFor(^BOOL { return [soon timeIntervalSinceNow] < -1.1; }));
+    CHECK([cookiesOf(store, @{@"name": @"soon"}) count] == 0, @"it has expired");
+}
+
+static NSDictionary *asked(Owner *owner, NSUInteger number) {   // the request with this number, from 0
+    NSDictionary *(^get)(void) = ^NSDictionary * {
+        @synchronized (owner) { return [owner->schemeRequests count] > number ? [[owner->schemeRequests[number] retain] autorelease] : nil; }
+    };
+    CHECK(waitFor(^BOOL { return get() != nil; }), @"request %lu", (unsigned long)number);
+    return get();
+}
+static NSString *based(NSString *text) { return [[text dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0]; }
+
+void wk_schemes(void) {
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    for (NSString *name in @[@"http", @"HTTPS", @"file", @"about", @"data", @"blob", @"javascript", @"ws", @"", @"a b", @"1a", @"\u00e9", @"a:"])
+        CHECK(![store registerScheme:name privileges:nil] && ![store handlesScheme:name], @"%@", name);
+    CHECK(![store registerScheme:nil privileges:nil]);
+    CHECK(![store registerScheme:@"unit" privileges:[NSSet setWithObject:@"standard"]] && ![store handlesScheme:@"unit"], @"a privilege that isn't given");
+    CHECK([store registerScheme:@"a+b-c.d" privileges:nil] && [store registerScheme:@"unit" privileges:nil]);
+    CHECK(![store registerScheme:@"Unit" privileges:nil] && [store handlesScheme:@"UNIT"], @"twice");
+    [store unregisterScheme:@"UNIT"];
+    CHECK(![store handlesScheme:@"unit"] && [store registerScheme:@"unit" privileges:nil], @"again, once it was given up");
+    [store unregisterScheme:@"unit"];
+    [store unregisterScheme:@"a+b-c.d"];
+    [store unregisterScheme:nil];
+}
+
+void wk_scheme_answers(void) {
+    Owner *owner = [[Owner new] autorelease];
+    [gEngine setDelegate:owner];
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    CHECK([store registerScheme:@"unit" privileges:nil]);
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    __block NSUInteger number = 0;
+    void (^answer)(NSDictionary *) = ^(NSDictionary *with) { [gEngine completeSchemeRequest:asked(owner, number++)[@"requestId"] with:with]; };
+    [view loadURL:@"UNIT://Host/Page"];
+    CHECK([asked(owner, 0)[@"scheme"] isEqual:@"unit"], @"%@", asked(owner, 0));
+    answer(@{@"data": based(@"<body>page")});
+    CHECK(waitFor(^BOOL { return [host count:@"finish"] == 1; }), @"%@", host->events);
+    // What a page's fetch gets
+    NSString *file = [gDirectory stringByAppendingPathComponent:@"answer.css"];
+    CHECK([@"b {}" writeToFile:file atomically:NO encoding:NSUTF8StringEncoding error:NULL]);
+    value(view, @"window.said = []; window.ask = (path) => { fetch(path).then(async (r) => said.push([r.status, r.headers.get('content-type'), r.headers.get('x-a'), await r.text(), r.url].join('|')), () => said.push('failed')); }; ''");
+    NSString *(^fetched)(NSDictionary *) = ^NSString *(NSDictionary *with) {
+        value(view, @"said = []; ask('x'); ''");
+        answer(with);
+        if ([with[@"redirect"] hasPrefix:@"unit:"]) answer(@{@"data": based(@"other")});
+        CHECK(waitFor(^BOOL { return [value(view, @"String(said.length)") isEqual:@"1"]; }), @"%@", with);
+        return value(view, @"said[0]");
+    };
+    struct { NSDictionary *with; NSString *wanted; } cases[] = {
+        {@{@"data": based(@"text"), @"statusCode": @404, @"mimeType": @"text/plain", @"headers": @{@"X-A": @"1"}}, @"404|text/plain|1|text|"},
+        {@{@"data": based(@"text"), @"mimeType": @"text/plain", @"headers": @{@"content-type": @"text/x-own", @"x-a": @[@"1", @"2"], @"Content-Length": @"9"}}, @"200|text/x-own|1, 2|text|"},
+        {@{@"path": file}, @"200|text/css||b {}|"},
+        {@{}, @"200|text/html|||"},
+        {@{@"redirect": @"unit://host/other"}, @"200|text/html||other|"},
+        {@{@"redirect": served(@"page")}, nil},
+        {@{@"path": [file stringByAppendingString:@".none"]}, @"failed"}, {@{@"error": @"no"}, @"failed"}, {@{@"data": @"*"}, nil},
+        {@{@"redirect": @"file:///etc/hosts"}, @"failed"}, {@{@"redirect": nobodysURL()}, @"failed"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        NSString *got = fetched(cases[i].with);
+        if (cases[i].wanted) CHECK([got hasPrefix:cases[i].wanted], @"%@: %@", cases[i].with, got);
+        else if (cases[i].with[@"redirect"]) CHECK([got hasPrefix:@"200|text/html"] && [got hasSuffix:@"|unit://Host/x"], @"%@", got);
+    }
+    // Nothing is touched after the task was stopped, nor by a second answer
+    value(view, @"window.stopper = new AbortController(); fetch('gone', { signal: stopper.signal }).catch(() => 0); ''");
+    NSNumber *gone = asked(owner, number++)[@"requestId"];
+    value(view, @"stopper.abort(); ''");
+    letPass(0.2);
+    [gEngine completeSchemeRequest:gone with:@{@"data": based(@"late")}];
+    [view loadURL:@"unit://host/never" number:7];
+    NSNumber *never = asked(owner, number++)[@"requestId"];
+    [view stop];
+    CHECK(waitFor(^BOOL { return [host->loads containsObject:@"fail 7"]; }), @"%@", host->loads);
+    [gEngine completeSchemeRequest:never with:@{@"data": based(@"late")}];
+    [view loadURL:@"unit://host/closed"];
+    NSNumber *closed = asked(owner, number++)[@"requestId"];
+    [view close];
+    letPass(0.2);
+    [gEngine completeSchemeRequest:closed with:@{@"data": based(@"late")}];
+    [gEngine completeSchemeRequest:closed with:@{@"error": @"late"}];
+    CHECK([owner->schemeRequests count] == number, @"%lu asked, not %lu", (unsigned long)[owner->schemeRequests count], (unsigned long)number);
+    [store unregisterScheme:@"unit"];
+    [gEngine setDelegate:nil];
+}
+
+// The page's WKWebView is replaced at the next load; its history is read back, as WebKit reports no error when it can't use it
+void wk_new_scheme_keeps_history(void) {
+    enum { LOAD, HTML, BACK, RELOAD, WAYS };
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    Owner *owner = [[Owner new] autorelease];
+    [gEngine setDelegate:owner];
+    for (int way = 0; way < WAYS; way++) {
+        Host *host = [[Host new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        NSView *itself = [view view];
+        for (int i = 1; i < 4; i++) show(host, view, served([NSString stringWithFormat:@"page?%d", i]));
+        CHECK([view goBack]);
+        CHECK(waitFor(^BOOL { return [host count:@"finish"] == 4; }) && [[view currentURL] isEqual:served(@"page?2")] && [view canGoForward], @"%@", [view currentURL]);
+        WKWebView *before = [[[itself subviews][0] retain] autorelease];
+        CHECK([store registerScheme:@"new" privileges:nil]);
+        CHECK([itself subviews][0] == before && [[view currentURL] isEqual:served(@"page?2")], @"not before the next load");
+        [host->loads removeAllObjects];
+        NSString *wanted = way == LOAD ? @"new://host/a" : way == HTML ? [kBase stringByAppendingString:@"made"] : served(way == BACK ? @"page?1" : @"page?2");
+        if (way == LOAD) {
+            [view loadURL:wanted number:7];
+            [gEngine completeSchemeRequest:asked(owner, 0)[@"requestId"] with:@{@"data": based(@"<body>new")}];
+        } else if (way == HTML) begin(view, @"made", @"<body>made");
+        else if (way == BACK) CHECK([view goBack]);
+        else [view reloadIgnoringCache:NO];
+        CHECK(waitFor(^BOOL { return [host->loads count] >= 3; }), @"%d: %@", way, host->loads);
+        letPass(0.3);
+        CHECK([host->loads isEqual:(way == LOAD ? @[@"start 7", @"commit 0", @"finish 7"] : @[@"start 0", @"commit 0", @"finish 0"])], @"%d: %@", way, host->loads);
+        CHECK([[view currentURL] isEqual:wanted] && [value(view, @"location.href") isEqual:wanted], @"%d: %@", way, [view currentURL]);
+        CHECK([view view] == itself && [[itself subviews] count] == 1 && [itself subviews][0] != before, @"%d", way);
+        CHECK([view canGoForward] == (way != LOAD) && [view canGoBack] == (way != BACK), @"%d", way);
+        WKWebView *now = [itself subviews][0];
+        NSMutableArray *list = [NSMutableArray array];
+        for (WKBackForwardListItem *item in [[now backForwardList] backList]) [list addObject:[[item URL] query] ?: @""];
+        CHECK([list isEqual:(way == LOAD ? @[@"1", @"2"] : way == BACK ? @[] : way == RELOAD ? @[@"1"] : list)], @"%d: %@", way, list);
+        if (way == HTML) printf("  back from what loadHTML: showed: %s\n", [[list description] UTF8String]);
+        if (way == BACK) {
+            CHECK([view goToIndex:2]);
+            CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?3")]; }), @"%@", [view currentURL]);
+        }
+        show(host, view, served(@"page?after"));
+        CHECK([itself subviews][0] == now, @"%d: replaced again", way);
+        [view close];
+        [store unregisterScheme:@"new"];
+    }
+    [gEngine setDelegate:nil];
+}
+
+static NSString *const kFill = @"(async () => {\n"
+    "  localStorage.setItem('k', 'v'); document.cookie = 'k=v';\n"
+    "  const done = (r) => new Promise((yes, no) => { r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); });\n"
+    "  const open = indexedDB.open('db', 1); open.onupgradeneeded = () => open.result.createObjectStore('s'); window.db = await done(open);\n"
+    "  await done(db.transaction('s', 'readwrite').objectStore('s').put('v', 'k'));\n"
+    "  await (await caches.open('c')).put('/x', new Response('y')); return ''; })()";
+static NSString *const kLook = @"(async () => {\n"
+    "  const done = (r) => new Promise((yes, no) => { r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); });\n"
+    "  let rows = 0; const names = (await indexedDB.databases()).map((d) => d.name);\n"
+    "  if (window.db) try { rows = await done(db.transaction('s').objectStore('s').count()); } catch (e) { /* it was closed */ }\n"
+    "  return ['local ' + localStorage.length, 'cookies ' + document.cookie, 'rows ' + rows, 'caches ' + (await caches.keys()).length].join(', '); })()";
+
+void wk_clear_data(void) {
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:@"clearing"];
+    // The same host at another port is another origin, but WebKit's own records name the host alone
+    NSMutableArray *views = [NSMutableArray array];
+    for (NSString *url in @[served(@"page"), [served(@"page") stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:@"localhost"]]) {
+        Host *host = [[Host new] autorelease];
+        EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
+        [configuration setViewId:[views count] + 1];
+        [configuration setDelegate:host];
+        [configuration setDataStore:store];
+        id<EHEngineView> view = [gEngine createViewWithConfiguration:configuration];
+        [views addObject:@[view, host]];
+        show(host, view, url);
+    }
+    id<EHEngineView> one = views[0][0], other = views[1][0];
+    void (^fill)(void) = ^{ for (NSArray *each in views) CHECK([value(each[0], kFill) isEqual:@""], @"%@", value(each[0], kLook)); };
+    void (^clear)(NSArray *, NSString *) = ^(NSArray *types, NSString *origin) {
+        __block int done = 0;
+        NSDate *began = [NSDate date];
+        [store clearData:types origin:origin completion:^{ done++; }];
+        CHECK(waitFor(^BOOL { return done > 0; }), @"%@ %@", types, origin);
+        printf("  %s in %.0f ms\n", [[types componentsJoinedByString:@" "] UTF8String] ?: "all", -[began timeIntervalSinceNow] * 1000);
+        CHECK(done == 1);
+    };
+    NSString *full = @"local 1, cookies k=v, rows 1, caches 1", *origin = [served(@"") substringToIndex:[served(@"") length] - 1];
+    fill();
+    struct { NSArray *types; NSString *origin, *left; } cases[] = {
+        {@[@"shadercache", @"nonsense"], nil, full},
+        {@[@"localstorage"], @"nonsense", full}, {@[@"localstorage"], @"https://127.0.0.1", full},
+        {@[@"localstorage"], @"http://127.0.0.1:1", full},   // another port
+        {@[@"localstorage"], origin, @"local 0, cookies k=v, rows 1, caches 1"},
+        {@[@"cookies"], origin, @"local 0, cookies , rows 1, caches 1"},
+        {@[@"indexdb"], origin, @"local 0, cookies , rows 0, caches 1"},
+        {@[@"cachestorage"], origin, @"local 0, cookies , rows 0, caches 0"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        clear(cases[i].types, cases[i].origin);
+        CHECK([value(one, kLook) isEqual:cases[i].left], @"%@ %@: %@", cases[i].types, cases[i].origin, value(one, kLook));
+        CHECK([value(other, kLook) isEqual:full], @"the other origin, %@: %@", cases[i].types, value(other, kLook));
+    }
+    fill();
+    clear(nil, origin);
+    CHECK([value(one, kLook) isEqual:@"local 0, cookies , rows 0, caches 0"] && [value(other, kLook) isEqual:full], @"%@; %@", value(one, kLook), value(other, kLook));
+    clear(@[@"localstorage", @"cookies"], @"");
+    CHECK([value(other, kLook) isEqual:@"local 0, cookies , rows 1, caches 1"], @"%@", value(other, kLook));
+    clear(@[], nil);
+    CHECK([value(other, kLook) isEqual:@"local 0, cookies , rows 0, caches 0"], @"%@", value(other, kLook));
+    for (NSArray *each in views) [each[0] close];
+}
+
+void wk_no_such_call(void) {
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    NSMutableArray *noted = [NSMutableArray array];
+    EHWKSetup *setup = [(EHWKEngine *)gEngine setup];
+    void (^before)(NSString *, NSDictionary *) = [[[setup observe] retain] autorelease];
+    [setup setObserve:^(NSString *kind, NSDictionary *fields) { [noted addObject:[NSString stringWithFormat:@"%@ %@", kind, fields[@"entry"]]]; }];
+    __block int done = 0;
+    [store clearCacheWithCompletion:^{ done++; }];
+    CHECK(waitFor(^BOOL { return done >= 1; }) && done == 1);
+    done = 0;
+    for (int i = 0; i < 2; i++) {
+        [store cacheSizeWithCompletion:^(unsigned long long bytes) { done++; CHECK(bytes == 0); }];
+        [store clearCredentialsWithCompletion:^{ done++; }];
+    }
+    CHECK(waitFor(^BOOL { return done >= 4; }) && done == 4);
+    // cache, which came before, may have noted the first already
+    CHECK([[noted lastObject] isEqual:@"entry-used api:Session#clearAuthCache"] && [[NSSet setWithArray:noted] count] == [noted count], @"%@", noted);
+    [setup setObserve:before];
 }
 
 void wk_download_decided_late(void) {

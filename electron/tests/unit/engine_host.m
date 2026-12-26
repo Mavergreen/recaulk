@@ -476,7 +476,8 @@ void useCookies(void) {
     set(@{@"url": @"http://unit.invalid/", @"name": @"one", @"value": @"2"});
     told = change();
     CHECK([told[@"cause"] isEqual:@"overwrite"] && [told[@"cookie"][@"value"] isEqual:@"2"], @"%@", told);
-    set(@{@"url": @"http://unit.invalid/", @"name": @"two", @"value": @"3", @"expirationDate": @4102444800});
+    NSNumber *then = @(floor([[NSDate date] timeIntervalSince1970]) + 300 * 86400);   // WebKit keeps none for more than 400 days
+    set(@{@"url": @"http://unit.invalid/", @"name": @"two", @"value": @"3", @"expirationDate": then});
     change();
     set(@{@"value": @"it names no site"});
     CHECK(failure != nil && [changes count] == 0, @"%@", changes);
@@ -486,7 +487,7 @@ void useCookies(void) {
     CHECK([cookiesFor(@{@"domain": @"unit.inv"}) count] == 2);
     NSArray *two = cookiesFor(@{@"url": @"http://unit.invalid/", @"name": @"two"});
     CHECK([two count] == 1 && [two[0][@"domain"] isEqual:@"unit.invalid"] && [two[0][@"path"] isEqual:@"/"]
-          && [two[0][@"session"] isEqual:@NO] && [two[0][@"expirationDate"] isEqual:@4102444800], @"%@", two);
+          && [two[0][@"session"] isEqual:@NO] && [two[0][@"expirationDate"] isEqual:then], @"%@", two);
 
     __block int removed = 0;
     [store removeCookieNamed:@"one" url:@"http://unit.invalid/" completion:^{ removed++; }];

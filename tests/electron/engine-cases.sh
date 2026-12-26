@@ -94,15 +94,15 @@ planted 'engine_host.m knows one engine' engine_host.m '$s/$/ static EHWebKit1Vi
 planted 'engine_shared.m waits for turns' engine_shared.m 's/letPass(0.3);/turn(0.3, nil);/'
 planted "only engine.m's table has: app_goes_first host" engine-cases.txt 's/^app_goes_first host .*/app_goes_first both/'
 planted "only engine.m's table has: notrun webkit1 cookies_round_trip" engine-cases.txt '/^notrun webkit1 cookies_round_trip /d'
-planted 'only engine-cases.txt has: notrun wk scheme_request' engine.m '/^    NOTRUN_UNTIL(WK, scheme_request,/d'
+planted 'only engine-cases.txt has: notrun wk find_hit_and_miss' engine.m '/^    NOTRUN_UNTIL(WK, find_hit_and_miss,/d'
 planted 'not a case of that engine, listed twice, or no reason: notrun wk one_session' engine.m \
-  's/^    NOTRUN_UNTIL(WK, scheme_request,/    NOTRUN_UNTIL(WK, one_session,/'
-planted 'listed twice, or no reason: notrun wk cache' engine.m 's/^    NOTRUN_UNTIL(WK, scheme_request,/    NOTRUN_UNTIL(WK, cache,/'
-for there in EHWKSchemes.m EHEngineChoice.m; do
+  's/^    NOTRUN_UNTIL(WK, find_hit_and_miss,/    NOTRUN_UNTIL(WK, one_session,/'
+planted 'listed twice, or no reason: notrun wk capture_size' engine.m 's/^    NOTRUN_UNTIL(WK, find_hit_and_miss,/    NOTRUN_UNTIL(WK, capture_size,/'
+for there in EHWKPanels.m EHEngineChoice.m; do
   rm -rf "${D:?}/host"
   mkdir "$D/host"
   : > "$D/host/$there"
-  check "$U" "$D/host" | grep -F "$there is there, so scheme_request must run on wk" > /dev/null || bad "a case may wait for $there for ever"
+  check "$U" "$D/host" | grep -F "$there is there, so find_hit_and_miss must run on wk" > /dev/null || bad "a case may wait for $there for ever"
 done
 sed "s/^UNITS='/&engine-wk:140 /" "$LANE" > "$D/lane"
 sed 's/^STAGE1_UNITS = (/&"engine-wk", /' "$VERIFY" > "$D/verify"

@@ -188,6 +188,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     EHWKPage *_page;
     EHWKBridge *_bridge;
     WKUserContentController *_controller;   // the page's
+    NSSet *_schemes;                // the app's, that the page's WKWebView was made with
     NSMutableArray *_held;          // EHWKAnswers that only the end of the view gives for the host
     NSMutableArray *_loads;         // EHWKLoads that haven't ended, in the order they were asked for
     NSMutableArray *_refused;       // EHWKLoads that ended before WebKit asked about them, and that it may still ask about
@@ -239,7 +240,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release]; [_refused release];
     [_untold release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_loadOf release];
     [_provisional release]; [_shownURL release]; [_historyTarget release]; [_html release]; [_base release];
-    [_preloadScripts release]; [_userAgent release];
+    [_preloadScripts release]; [_userAgent release]; [_schemes release];
     [super dealloc];
 }
 
@@ -250,6 +251,8 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 - (void)makePage {
     WKWebViewConfiguration *configuration = [[[WKWebViewConfiguration alloc] init] autorelease];
     [configuration setWebsiteDataStore:[_store native]];
+    [_schemes release];
+    _schemes = [[[_store schemes] addTo:configuration] retain];
     [[configuration preferences] setJavaScriptCanOpenWindowsAutomatically:YES];
     _bridge = [[EHWKBridge alloc] initWithSetup:_setup viewId:_viewId];
     _controller = [[configuration userContentController] retain];
@@ -388,6 +391,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
         if (number) [self end:load error:[[target scheme] length] ? cancelled() : loadError(NSURLErrorBadURL, @"the address is not one that can be loaded")];
         return;
     }
+    if (![self takeNewSchemes]) return;
     [self forgetHTML];
     [self begin:load by:^WKNavigation *(EHWKPage *page) {
         // As Electron's file: pages may show any file. UNVERIFIED for what a page may read of it (F10)
@@ -399,7 +403,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 - (void)forgetHTML { [_html release]; _html = nil; [_base release]; _base = nil; }
 
 - (void)loadHTML:(NSString *)html baseURL:(NSURL *)base {
-    if (_closed || _asked) return;
+    if (_closed || _asked || ![self takeNewSchemes]) return;
     [self forgetHTML];
     _html = [html copy];
     _base = [base retain];
@@ -619,6 +623,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 
 - (void)reloadIgnoringCache:(BOOL)ignoringCache {
     if (_closed || _asked) return;
+    if ([self lacksSchemes]) { [self replacePageKeepingHistory:YES]; return; }   // which loads it again
     [self endUnstarted];
     if (ignoringCache) [_page reloadFromOrigin]; else [_page reload];
 }
@@ -650,6 +655,33 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
         _asking = NO;
     } else if (html) [self loadHTML:html baseURL:base];
     else if ([url length]) [self loadURL:url];
+}
+
+- (BOOL)lacksSchemes { return ![[[_store schemes] names] isSubsetOfSet:_schemes]; }
+
+// Before a load: a WKWebView knows only the schemes that it was made with, so another one takes its place, with the history. The page
+// goes without being asked or told. NO: the view has closed meanwhile.
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- the list is there as soon as interactionState is set, and of the load that this begins
+//           nothing is told if another is asked for in the same turn
+- (BOOL)takeNewSchemes {
+    if (![self lacksSchemes]) return YES;
+    [[self retain] autorelease];
+    WKBackForwardList *list = [_page backForwardList];
+    NSUInteger before = [[list backList] count];
+    BOOL more = [_page canGoForward];
+    id state = [list currentItem] ? [[[_page interactionState] retain] autorelease] : nil;
+    for (EHWKLoad *load in [[_loads copy] autorelease]) [self end:load error:cancelled()];
+    [self setHistoryTarget:nil];
+    [self endPage];
+    if (_closed) return NO;
+    [self makePage];
+    if (!state) return YES;
+    _asking = YES;
+    [_page setInteractionState:state];
+    _asking = NO;
+    list = [_page backForwardList];
+    if ([[list backList] count] != before || [_page canGoForward] != more) NSLog(@"[host] view %ld: its history was lost", (long)_viewId);
+    return YES;
 }
 
 - (void)reloadInFreshPage { if (!_closed && !_asked) [self replacePageKeepingHistory:YES]; }
@@ -721,8 +753,10 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 
 #pragma mark - History
 
-- (BOOL)step:(WKBackForwardListItem *)item {
-    if (_closed || _asked || !item) return NO;
+- (BOOL)step:(NSInteger)offset {   // from the entry that is shown
+    if (_closed || _asked || ![[_page backForwardList] itemAtIndex:offset] || ![self takeNewSchemes]) return NO;
+    WKBackForwardListItem *item = [[_page backForwardList] itemAtIndex:offset];
+    if (!item) return NO;
     [self endUnstarted];
     _asking = YES;
     [_page goToBackForwardListItem:item];
@@ -743,11 +777,10 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     }];
 }
 
-- (BOOL)goBack { return [self step:[[_page backForwardList] backItem]]; }
-- (BOOL)goForward { return [self step:[[_page backForwardList] forwardItem]]; }
+- (BOOL)goBack { return [self step:-1]; }
+- (BOOL)goForward { return [self step:1]; }
 - (BOOL)goToIndex:(NSInteger)index {
-    WKBackForwardList *list = [_page backForwardList];
-    return [self step:[list itemAtIndex:index - (NSInteger)[[list backList] count]]];
+    return [self step:index - (NSInteger)[[[_page backForwardList] backList] count]];
 }
 - (BOOL)canGoBack { return [_page canGoBack]; }
 - (BOOL)canGoForward { return [_page canGoForward]; }

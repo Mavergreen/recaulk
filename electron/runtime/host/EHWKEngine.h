@@ -9,6 +9,7 @@
 // The runtime's own messages are __electron_heartbeat and __electron_audio_state, as WebKit1's page sends them.
 #import "EHEngine.h"
 #import "EHWKBridge.h"
+#import "EHWKStore.h"
 
 @interface EHWKEngine : NSObject <EHEngine>
 // nil without a bundle identifier, by which an app's stores are found, or if a script can't be read
@@ -17,11 +18,4 @@
 + (EHWKEngine *)engineForTests;
 - (BOOL)readScripts:(NSString *)directory error:(NSError **)error;
 @property (readonly) EHWKSetup *setup;         // whoever makes the engine fills it in, before the first view
-@end
-
-// One partition's store. Its schemes and cookies are Task 10's and its downloads Task 11's: until then each refuses, or
-// answers with nothing.
-@interface EHWKStore : NSObject <EHEngineDataStore>
-+ (EHWKStore *)storeWithNative:(WKWebsiteDataStore *)native;
-@property (readonly) WKWebsiteDataStore *native;
 @end

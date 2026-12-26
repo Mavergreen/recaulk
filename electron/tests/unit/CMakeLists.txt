@@ -6,7 +6,8 @@ set(host "${CMAKE_CURRENT_SOURCE_DIR}/../../runtime/host")
 file(GLOB host_sources "${host}/*.m")
 list(REMOVE_ITEM host_sources "${host}/main.m")
 # WKWebView's engine, which only its own tests make. It links WebKit as core.dylib will: electron/runtime/host/EHWKImports.h
-set(wk_sources "${host}/EHWKBridge.m" "${host}/EHWKEngine.m" "${host}/EHWKView.m")
+set(wk_sources "${host}/EHWKBridge.m" "${host}/EHWKEngine.m" "${host}/EHWKSchemes.m" "${host}/EHWKStore.m"
+    "${host}/EHWKView.m")
 list(REMOVE_ITEM host_sources ${wk_sources})
 foreach(program download_race window_race main_process engine wk_bridge host store_identifier)
   add_executable(${program} ${program}.m fake_node.m ${host_sources})

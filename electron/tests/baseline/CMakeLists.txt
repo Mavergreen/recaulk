@@ -9,7 +9,7 @@ foreach(host electron-webkit-host:upstream/runtime/host electron-runtime-host:ru
   list(GET host 1 dir)
   file(GLOB host_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../../${dir}/*.m")
   # WKWebView's engine needs electron/sdk to build, and this host never makes one: electron/tests/unit/CMakeLists.txt
-  list(FILTER host_sources EXCLUDE REGEX "/EHWK(Bridge|Engine|View)[.]m$")
+  list(FILTER host_sources EXCLUDE REGEX "/EHWK(Bridge|Engine|Schemes|Store|View)[.]m$")
   add_executable(${name} ${host_sources})
   target_compile_options(${name} PRIVATE -fblocks)
   foreach(f Cocoa WebKit Security IOKit Carbon QuartzCore ApplicationServices CoreServices)

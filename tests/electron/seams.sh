@@ -93,7 +93,11 @@ scan() {   # scan DIR: applies every rule to DIR
   # spec: SPI.md "In the core" -- drydock-objc can't read what these do, and refuses all of a core that has one; WebKit1's
   #       files never go into the core
   rule 'what drydock-objc refuses' "NSSelectorFromString *[(] *([^@ ]|@[^\"])|sel_registerName *[(] *[^\" ]|objc_allocateClassPair|class_addProtocol|class_addIvar|class_replaceMethod|method_setImplementation|method_exchangeImplementations|method_getImplementation" 'EHWebKit1*'
+  # spec: electron/runtime/host/EHWKStore.m -- its own store's cookies are NSHTTPCookies; the shared storage stays shut to it
+  allow='s/NSHTTPCookieSecure//g; s/NSHTTPCookie\([^SMA]\)/\1/g'
+  only='EHWKStore.m'
   rule 'the session' 'NSHTTPCookie|NSURLCredentialStorage|NSURLCache([^A-Za-z0-9_]|$)' 'EHWebKit1DataStore.m'
+  allow='' only='*'
 }
 
 found="$(scan "$H")"
@@ -136,6 +140,8 @@ planted EHApp.h 'a WebKit1 download' '@interface Planted : NSObject <NSURLDownlo
 planted EHWebKit1DataStore.m 'a WebKit1 download' 'static NSURLDownload *planted;'
 planted EHApp.m 'the scheme handler' '#import "EHProtocol.h"'
 planted EHApp.m 'the session' '[NSHTTPCookieStorage sharedHTTPCookieStorage];'
+planted EHWKStore.m 'the session' '[NSHTTPCookieStorage sharedHTTPCookieStorage];'
+planted EHWKView.m 'the session' 'static NSHTTPCookie *planted;'
 planted EHApp.m 'the inside of the engine' '#import "EHWebKit1View.h"'
 planted EHApp.m 'the inside of the engine' '_engine = [EHWebKit1Engine engine]; [[EHWebKit1View alloc] init];'
 planted EHWindow.m 'WebKit1' 'Class c = NSClassFromString(@"WebInspector");'

@@ -104,12 +104,17 @@ pause_answered_late host EHApp, with a download of the test's own
 cache both
 foundations_cache webkit1 looks into Foundation's cache, which only it uses; cache
 cookies_round_trip both
+wk_partitions wk WebKit1 has one session; one_session
+wk_schemes wk WebKit1 takes any scheme, and in a view that is there already; scheme_request
+wk_scheme_answers wk WebKit1 answers through Foundation; scheme_request
+wk_new_scheme_keeps_history wk only this engine must put another page in its view's place for one
+wk_cookies wk WebKit1 has the user's own; cookies_round_trip
+wk_clear_data wk WebKit1 clears only the cookies of one origin
+wk_no_such_call wk what WebKit has no public call for
 stand_in_cookies webkit1 stands in for Foundation's cookies, which only it uses
 stand_in_credentials webkit1 stands in for Foundation's credentials, which only it uses
 notrun webkit1 cookies_round_trip not the guest
-notrun wk cookies_round_trip until EHWKSchemes.m
-notrun wk cache until EHWKSchemes.m
-notrun wk scheme_request until EHWKSchemes.m
+notrun wk cache a store in memory keeps no cache
 notrun wk close_inside_open_requested until EHWKPanels.m
 notrun wk wk_open_by_script until EHWKPanels.m
 notrun wk close_inside_dialog until EHWKPanels.m
