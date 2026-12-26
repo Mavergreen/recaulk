@@ -82,8 +82,9 @@
         if (n == 0) break;
         if (n < 0) { if (errno == EINTR) continue; break; }
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        NSUInteger known = [_readBuffer length];
         [_readBuffer appendBytes:chunk length:(NSUInteger)n];
-        [self consumeFrames];
+        [self consumeFramesFrom:known];
         [pool release];
     }
     _running = NO;
@@ -91,14 +92,20 @@
     [outerPool release];
 }
 
-- (void)consumeFrames {
+- (NSUInteger)lineEndIn:(NSRange)range {
+    const char *bytes = (const char *)[_readBuffer bytes];
+    const char *end = range.length ? memchr(bytes + range.location, '\n', range.length) : NULL;
+    return end ? (NSUInteger)(end - bytes) : NSNotFound;
+}
+
+// Looks at what is new only: a long frame comes in thousands of parts.
+- (void)consumeFramesFrom:(NSUInteger)known {
+    NSUInteger start = 0;
     for (;;) {
-        const char *bytes = (const char *)[_readBuffer bytes];
-        NSUInteger length = [_readBuffer length], lineEnd = NSNotFound;
-        for (NSUInteger i = 0; i < length; i++) { if (bytes[i] == '\n') { lineEnd = i; break; } }
-        if (lineEnd == NSNotFound) return;
-        NSData *line = [_readBuffer subdataWithRange:NSMakeRange(0, lineEnd)];
-        [_readBuffer replaceBytesInRange:NSMakeRange(0, lineEnd + 1) withBytes:NULL length:0];
+        NSUInteger lineEnd = [self lineEndIn:NSMakeRange(known, [_readBuffer length] - known)];
+        if (lineEnd == NSNotFound) break;
+        NSData *line = [_readBuffer subdataWithRange:NSMakeRange(start, lineEnd - start)];
+        start = known = lineEnd + 1;
         if ([line length] == 0) continue;
         NSError *err = nil;
         id frame = [NSJSONSerialization JSONObjectWithData:line options:0 error:&err];
@@ -108,6 +115,7 @@
         }
         [self routeFrame:frame];
     }
+    if (start) [_readBuffer replaceBytesInRange:NSMakeRange(0, start) withBytes:NULL length:0];
 }
 
 - (void)routeFrame:(NSDictionary *)frame {

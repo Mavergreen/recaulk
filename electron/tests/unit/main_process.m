@@ -6,6 +6,7 @@
 //     DIR  a scratch directory
 //   This program is both the host and, on the other end of a socketpair, Node. Exit 0: every case passed.
 #import <fcntl.h>
+#import <objc/runtime.h>
 #import <poll.h>
 #import <signal.h>
 #import <sys/socket.h>
@@ -339,6 +340,39 @@ static void command_for_a_person_waits(void) {
     CHECK([ran isEqual:(@[@"modal", @"person"])], @"it is still queued: %@", ran);
 }
 
+// A frame may have 2 ** 28 characters, and comes 65536 bytes at a time
+static NSUInteger (*gLineEndIn)(id, SEL, NSRange);
+static NSUInteger gLooked;
+static NSUInteger countedLineEndIn(id self, SEL _cmd, NSRange range) {
+    gLooked += range.length;
+    return gLineEndIn(self, _cmd, range);
+}
+static void long_frame(void) {
+    Method method = class_getInstanceMethod(NSClassFromString(@"EHChannel"), NSSelectorFromString(@"lineEndIn:"));
+    CHECK(method, @"the channel doesn't look for a line's end there");
+    if (!method) return;
+    gLineEndIn = (NSUInteger (*)(id, SEL, NSRange))method_getImplementation(method);
+    method_setImplementation(method, (IMP)countedLineEndIn);
+    Pair p = start();
+    __block NSUInteger got = 0;
+    NSMutableArray *ran = [NSMutableArray array];
+    p.host->answer = [^id(NSString *name, NSDictionary *payload, NSString **error) {
+        [ran addObject:name];
+        got += [payload[@"text"] length];
+        return nil;
+    } copy];
+    NSUInteger size = 8000000;
+    NSString *text = [@"" stringByPaddingToLength:size withString:@"x" startingAtIndex:0];
+    onThread(^{
+        sendLine(p.node, @"{\"t\":\"cmd\",\"m\":\"before\"}\n");
+        sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"cmd\",\"m\":\"long\",\"p\":{\"text\":\"%@\"}}\n{\"t\":\"cmd\",\"m\":\"after\"}", text]);
+    });
+    turn(20, ^BOOL { return [ran count] == 3; });
+    method_setImplementation(method, (IMP)gLineEndIn);
+    CHECK([ran isEqual:(@[@"before", @"long", @"after"])] && got == size, @"%@, %lu", ran, (unsigned long)got);
+    CHECK(gLooked >= size && gLooked < 2 * size, @"%lu bytes, of %lu", (unsigned long)gLooked, (unsigned long)size);
+}
+
 // EHMainProcessWaitMode is serviced by the wait, and by nothing else.
 static void wait_mode(void) {
     Pair p = start();
@@ -610,7 +644,7 @@ static void spawned_from_another_app(void) {
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message), CASE(message_too_long),
     CASE(reentrant_command), CASE(earlier_commands_run_first),
-    CASE(command_for_a_person_waits), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
+    CASE(command_for_a_person_waits), CASE(long_frame), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
     CASE(message_names_its_document),
     CASE(frame_equality), CASE(late_reply), CASE(exception_becomes_error), CASE(result_that_json_cannot_hold),
     CASE(question_that_json_cannot_hold),
