@@ -289,6 +289,11 @@ class Held(Base):
         self.assertEqual((report["status"], "ReportCrash still holds" in report["reason"]), ("crashed", True), report)
         self.assertEqual(self.verdict(lines, "n1")[0], "FAIL")
 
+    def test_one_that_hangs_can_leave_the_others_their_time(self):
+        began = time.time()
+        self.assertEqual(self.tried("exec sleep 60", 30, lambda app: app.reports(0.2, grace=0.2))[1]["status"], "timeout")
+        self.assertLess(time.time() - began, 20)
+
     def test_one_that_hangs_did_not_crash(self):
         self.assertEqual(self.tried("exec sleep 60", 2)[1]["status"], "timeout")
 
@@ -515,7 +520,7 @@ class Signing(unittest.TestCase):
 class Keys(Base):
     """N8, with a Keychain whose items are read by whoever has the maker's identity."""
 
-    def answers(self, unbound="-25293", named="read", broken=()):
+    def answers(self, unbound="-25293", named="read", broken=(), hung=(), noisy=()):
         probes, self.asked, self.shown, made = self.probes(), [], [], {}
         probes.apps = os.path.join(tempfile.mkdtemp(dir=self.dir), "apps")
         probes.runtime = os.path.join(probes.apps, "recaulk-electron")
@@ -523,7 +528,9 @@ class Keys(Base):
         os.makedirs(os.path.join(probes.apps, "Node Keys A.app", "Contents", "MacOS"))
         with open(os.path.join(probes.runtime, "probe.dylib"), "w") as out:
             out.write("one")
-        asked = self.asked
+        test, asked = self, self.asked
+        self.addCleanup(setattr, r, "RECORDED", r.RECORDED)
+        r.RECORDED = {"limit": 0.2, "grace": 0.2}
 
         class App(object):
             def __init__(self, probes, case, app=None, by=None, act=None, service=None):
@@ -538,8 +545,13 @@ class Keys(Base):
                                named if made[service] == "Node Keys G" and app in ("Node Keys G updated", "Node Keys H") else
                                "read" if made[service] == who else "-25293")
 
-            def reports(self, limit):
-                return [{"quiet": True, "answer": self.answer}]
+                self.app = app
+
+            def reports(self, limit, grace=None):
+                if self.app in hung:
+                    test.assertIsNotNone(grace, "it would use up all the time that the probe has left")
+                    r.Child(probes, "sleep", ["/bin/sleep", "60"]).finish(limit, grace=grace)
+                return [{"quiet": self.app not in noisy, "answer": self.answer}]
 
         class Node(object):
             process = type("Process", (), {"returncode": 0})
@@ -548,6 +560,7 @@ class Keys(Base):
                 pass
 
             def read(self):
+                asked.append(("as Node", None, "read", "A"))
                 return '{"quiet": true, "answer": "read"}'
         self.addCleanup(setattr, r, "App", r.App)
         self.addCleanup(setattr, r, "evidence", r.evidence)
@@ -573,9 +586,11 @@ class Keys(Base):
             report = found["n8", case][0]
             self.assertEqual((report["unbound_reads_own"], report["copied_launcher_reads_a"], report["copied_bundle_reads_a"]),
                              ("-25293", "-25293", "read"))
-        # in run A the unbound ones came first: now they come after, so that order can't be what differs
-        first = [app for app, _, _, _ in self.asked]
-        self.assertGreater(first.index("Node Keys E"), first.index("Node Keys A"))
+        # every judged answer comes before the first that is only recorded
+        judged = [("Node Keys A", "A"), ("Node Keys B", "A"), ("Node Keys B", "B"), ("as Node", "A")]
+        kinds = [(app, owner) in judged for app, _, _, owner in self.asked]
+        self.assertEqual(kinds, sorted(kinds, reverse=True))
+        self.assertEqual(kinds.count(True), 14)
         self.assertIn("safestorage: H reads G's: read", self.summary)
 
     def test_an_unbound_one_that_reads_its_own_is_only_recorded(self):
@@ -584,11 +599,28 @@ class Keys(Base):
         self.assertEqual(found["n8", "addon"][0]["unbound_reads_own"], "read")
 
     def test_what_is_only_recorded_decides_nothing(self):
-        for broken in ("E", "F", "G", "G updated", "H"):
+        names = {"E": "unbound_reads_own", "F": "update_reads_a", "G": "named_reads_own", "G updated": "named_update_reads",
+                 "H": "named_claimant_reads", "C": "copied_launcher_reads_a", "A copied": "copied_bundle_reads_a"}
+        for broken, name in names.items():
             lines, found = self.answers(broken=("Node Keys " + broken,))
             self.assertEqual(self.verdict(lines, "n8")[0], "PASS", broken)
-        self.assertIn("no answer: not a timeout: it is broken", found["n8", "addon"][0]["named_claimant_reads"])
+            for case in v.CASES["n8"]:
+                self.assertEqual(found["n8", case][0][name], "no answer: not a timeout: it is broken")
         self.assertEqual(found["n8", "addon"][0]["named_update_reads"], "read")
+
+    def test_a_recorded_one_that_hangs_costs_only_its_own_answer(self):
+        lines, found = self.answers(hung=("Node Keys C",))
+        self.assertEqual(self.verdict(lines, "n8")[0], "PASS")
+        for case in v.CASES["n8"]:
+            report = found["n8", case][0]
+            self.assertIn("no answer: it did not end within", report["copied_launcher_reads_a"])
+            self.assertEqual((report["copied_bundle_reads_a"], report["named_claimant_reads"]), ("read", "read"))
+
+    def test_a_recorded_one_with_dialogs_on_is_told(self):
+        lines, found = self.answers(noisy=("Node Keys F",))
+        self.assertEqual(self.verdict(lines, "n8")[0], "PASS")
+        self.assertEqual(found["n8", "addon"][0]["update_reads_a"], "-25293, with Keychain interaction on")
+        self.assertEqual(self.verdict(self.answers(noisy=("Node Keys B",))[0], "n8")[0], "INCOMPLETE")
 
     def test_the_updates_programs_have_the_old_names(self):
         probes = self.probes()

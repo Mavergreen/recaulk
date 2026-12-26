@@ -87,8 +87,9 @@ n2      covered:held, hidden:held, covered:free, hidden:free    with the NSProce
                  notification of a change
   seen           [before Node Cover came, just before "from", after "to"], each with "ms" and "covered": whether Node Cover's window
                  hid all of the case's, by the window server's list. The case counts as covered if "state" says so, or if these are
-                 false, true and true; then covered:held passes only if covered:free naps in the same run. The rest is recorded:
-                 the windows above, AppKit's occlusionState, whether the app was active, the screens and the displays
+                 false, true and true and "state" does not go back from covered; then covered:held passes only if covered:free
+                 naps in the same run. The rest is recorded: the windows above, AppKit's occlusionState, whether the app was
+                 active, the screens and the displays
 n3      quit, logout, exit_menu, exit_modal, exit_will_quit, exit_webkit_delegate, term_twice, int, hup, fatal
                  The app sets process.exitCode to 23 first, and the exit_ cases call process.exit(24). An AppKit ending gives
                  0, so the status tells which it was. fatal is an exception that nothing catches
@@ -131,12 +132,12 @@ n7b     open
   daemon_alive   whether the daemon ran from inside the bundle, before and after
   started, control_started     whether `open` started a new process of the app, with the daemon running and without it
 n8      addon, safestorage    who made the item. Each answer is "read", or the OSStatus as text, such as "-25308"
-  interaction_off    true: SecKeychainSetUserInteractionAllowed(false) succeeded in every process first, since a dialog could
-                 hold the run up
+  interaction_off    true: SecKeychainSetUserInteractionAllowed(false) succeeded first in every process whose answer is judged,
+                 since a dialog could hold the run up
   a_reads_own, b_reads_a, b_reads_own, a_reads_after_change, node_mode_reads_a
   runtime_before, runtime_after    the SHA-256 of the runtime's changed file
   copied_launcher_reads_a          recorded for the maintainer, not judged: A's launcher in a bundle with another Info.plist
-  recorded too, N8_RECORDED:
+  recorded too, N8_RECORDED, all asked after what is judged. Each may be "no answer" or "crashed" and why, instead:
   copied_bundle_reads_a    a copy of all of A's bundle
   unbound_reads_own        E, whose signature, unlike all the others', does not bind its Info.plist, with an item of its own
   update_reads_a           F: A with another version in its Info.plist, signed anew, as an update would be
@@ -818,9 +819,20 @@ def listed(report, start, end):
             seen[0]["ms"] < seen[1]["ms"] <= start and end <= seen[2]["ms"])
 
 
+def taken_back(report, start, end):
+    """Whether AppKit, having said that the window was covered, says at any time from START to END that it is not."""
+    changes, said = report["state"], False
+    until = [ms for ms, _ in changes[1:]] + [float("inf")]
+    for (ms, on), over in zip(changes, until):
+        if said and not on and ms <= end and over > start:
+            return True
+        said = said or on
+    return False
+
+
 def judge_n2(run, found):
-    """AppKit's word that the window was covered is enough. In run 51905742901 it never came, so the window server's list is too, but
-    then only a covered:free that naps shows that the cover did anything."""
+    """AppKit's word that the window was covered is enough. In run 51905742901 it never came, so the window server's list is too,
+    unless AppKit takes such a word back. But then only a covered:free that naps shows that the cover did anything."""
     napped, needs_nap, passed = [], [], {}
 
     def attempt(report):
@@ -831,7 +843,8 @@ def judge_n2(run, found):
         words = "longest gap %d ms, the control's %d at most" % (longest_gap(node, start, end), still)
         excused = [alike(stalls, a, b, b - a - N2_PERIOD_MS) for a, b in gaps(node, start, end) if b - a > N2_GAP_MS]
         by_appkit = held(report, start, end)
-        by_list = not by_appkit and case.startswith("covered:") and listed(report, start, end)
+        by_list = (not by_appkit and case.startswith("covered:") and listed(report, start, end) and
+                   not taken_back(report, start, end))
         if case.startswith("covered:"):
             words += ", covered as %s" % ("AppKit says" if by_appkit else "only the window server lists it")
         if not by_appkit and not by_list:

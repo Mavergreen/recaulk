@@ -37,6 +37,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 MARK = "ELECTRON-NODE-" + "PROBE "          # in two parts, so that no echo of this file is a report
 LINE_MOST = 16000
+RECORDED = {"limit": 10, "grace": 5}      # seconds for an answer of N8 that nothing judges: one that hangs leaves the others time
 MOST_ATTEMPTS = 3
 STILL_MS = 60
 # make-snapshot.js's marker: without it node did not start from the snapshot
@@ -428,10 +429,10 @@ class App(Child):
         except (IOError, ValueError, KeyError, IndexError):
             return None
 
-    def reports(self, limit, watch=None):
-        """What it wrote, once it has ended by itself with status 0."""
+    def reports(self, limit, watch=None, grace=None):
+        """What it wrote, once it has ended by itself with status 0. GRACE is as for `finish`."""
         try:
-            self.finish(limit, step=0.05, watch=watch)
+            self.finish(limit, step=0.05, watch=watch, grace=grace)
             late = False
         except Crashed as crash:
             crash.args = ("%s, %s" % (crash, "after its report" if self.notes("reported") else "before it had reported"),)
@@ -1194,9 +1195,9 @@ class Probes(object):
         def service(maker, owner):
             return "dev.mavergreen.recaulk.node-probes.%s.%s.%s" % (stamp, maker, owner)
 
-        def keys(maker, app, act, owner):
+        def keys(maker, app, act, owner, limit=25, grace=None):
             by = "addon" if maker == "addon" else "native"
-            got = App(self, "keys", app="Node Keys " + app, by=by, act=act, service=service(maker, owner)).reports(25)[0]
+            got = App(self, "keys", app="Node Keys " + app, by=by, act=act, service=service(maker, owner)).reports(limit, grace=grace)[0]
             quiet[maker].append(got["quiet"])
             said.append("%s: %s %ss %s's: %s" % (maker, app, act, owner, got["answer"]))
             say("n8 " + said[-1])
@@ -1220,22 +1221,6 @@ class Probes(object):
                     keys(maker, owner, "make", owner)
                 answers[maker].update(a_reads_own=keys(maker, "A", "read", "A"), b_reads_a=keys(maker, "B", "read", "A"),
                                       b_reads_own=keys(maker, "B", "read", "B"))
-            # None of these is judged, so none may cost the others their answers. Run 51905742901 signed A and B without their
-            # Info.plist, as E is, and neither could read its own item
-            before_e = len(said)
-            for maker in answers:
-                for name, app, owner in (
-                        ("unbound_reads_own", "E", "E"), ("update_reads_a", "F", "A"), ("named_reads_own", "G", "G"),
-                        ("named_update_reads", "G updated", "G"), ("named_claimant_reads", "H", "G"), ("named_a_reads", "A", "G")):
-                    try:
-                        if app == owner:
-                            keys(maker, app, "make", app)
-                        answers[maker][name] = keys(maker, app, "read", owner)
-                    except Missing as why:
-                        answers[maker][name] = "%s: %s" % ("crashed" if isinstance(why, Crashed) else "no answer", worded(why))
-                        said.append("%s: %s: %s" % (maker, app, answers[maker][name]))
-            self.sum_up("n8", "E's signature does not bind its Info.plist, all the others' do. F is an update of A. G, its update and H "
-                        "have a requirement that names G's identifier only. %s" % "; ".join(said[before_e:]))
             # A new file under the old name, as an update leaves it: the padding of its last page differs
             with open(library, "rb") as old, open(library + ".new", "wb") as new:
                 new.write(old.read() + b"\0another build")
@@ -1251,10 +1236,26 @@ class Probes(object):
                 told = json.loads(node.read())
                 quiet[maker].append(told["quiet"])
                 answers[maker].update(
-                    a_reads_after_change=keys(maker, "A", "read", "A"), node_mode_reads_a=told["answer"],
-                    copied_launcher_reads_a=keys(maker, "C", "read", "A"),
-                    copied_bundle_reads_a=keys(maker, "A copied", "read", "A"), runtime_before=before, runtime_after=digest(library),
-                    interaction_off=all(quiet[maker]))
+                    a_reads_after_change=keys(maker, "A", "read", "A"), node_mode_reads_a=told["answer"], runtime_before=before,
+                    runtime_after=digest(library), interaction_off=all(quiet[maker]))
+            # None of these is judged, so none may cost the others their answers. Run 51905742901 signed A and B without their
+            # Info.plist, as E is, and neither could read its own item
+            recorded = len(said)
+            for maker in answers:
+                for name, app, owner in (
+                        ("copied_launcher_reads_a", "C", "A"), ("copied_bundle_reads_a", "A copied", "A"),
+                        ("unbound_reads_own", "E", "E"), ("update_reads_a", "F", "A"), ("named_reads_own", "G", "G"),
+                        ("named_update_reads", "G updated", "G"), ("named_claimant_reads", "H", "G"), ("named_a_reads", "A", "G")):
+                    try:
+                        if app == owner:
+                            keys(maker, app, "make", app, **RECORDED)
+                        answer = keys(maker, app, "read", owner, **RECORDED)
+                        answers[maker][name] = answer + ("" if quiet[maker][-1] else ", with Keychain interaction on")
+                    except Exception as why:
+                        answers[maker][name] = "%s: %s" % ("crashed" if isinstance(why, Crashed) else "no answer", worded(why))
+                        said.append("%s: %s: %s" % (maker, app, answers[maker][name]))
+            self.sum_up("n8", "E's signature does not bind its Info.plist, all the others' do. F is an update of A. G, its update and H "
+                        "have a requirement that names G's identifier only. %s" % "; ".join(said[recorded:]))
             return [answers["addon"], answers["safestorage"]]
         self.try_it("n8", ["addon", "safestorage"], 240, work)
 

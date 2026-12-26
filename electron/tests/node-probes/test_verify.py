@@ -999,6 +999,17 @@ class N2(Case):
         for wrong in ("x", [5, 5, 5], [{"ms": 1}] * 3, [{"ms": "x", "covered": True}] * 3):
             self.verdict("INCOMPLETE", "seen is not a list", listed("covered:held", seen=wrong), naps)
         self.verdict("INCOMPLETE", "the window was not hidden", n2("hidden:held", state=visible, seen=looks(False, True, True)), naps)
+        # once AppKit has said covered, its "not covered" outweighs the list, whenever that is in force from "from" to "to"
+        for state in ([[0, True], [30000, False]], [[0, True], [30000, False], [90000, True]], [[0, True], [100, False]],
+                      [[0, True], [100, False], [501, True]], [[0, True], [120500, False]],
+                      [[0, False], [30000, True], [60000, False]]):
+            self.verdict("INCOMPLETE", "the window was not covered all through", listed("covered:held", state=state), naps)
+            self.verdict("INCOMPLETE", "covered:free did not nap", listed("covered:held"),
+                         listed("covered:free", node=slow(9000), state=state))
+        # that it never says so, or only late, leaves the list's word
+        for state in ([], [[0, False], [5000, False]], [[0, False], [60000, True]], [[0, False], [120501, True]],
+                      [[0, False], [60000, True], [120501, False]]):
+            self.assertIn("covered as only the window server lists it", self.passes(listed("covered:held", state=state), naps))
         # the attempt that decides is the one whose cover counts
         late = listed("covered:held", node=slow(2000), control=stalled(49000, 51000))
         self.passes(late, n2("covered:held", attempt=2), n2("covered:free"))
