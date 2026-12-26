@@ -25,11 +25,17 @@
 //   - a Promise, WeakMap or the like whose prototype was set to null crosses as an empty object.
 // Releases of Electron differ in two things. clone.forRelease('44.12.2') gives the {encode, decode} for one; clone's own are
 // the strict ones, for a release that isn't known. Only encode differs, and each decode reads both.
+//   ONLY A PAGE'S SIDE MAY USE forRelease. The app's side always uses clone.encode: there it would take Node's own objects,
+//   such as a MessagePort, for a page's, and send them empty.
 //   - What a page's own process holds for it, a DOM node, a Blob, a File or a DOMException, is refused up to Electron 30 and
 //     arrives as an empty object from 31.0.0. Measured at 28.3.3 and 44.12.2; the release is from the source. V8 refuses an
 //     object with internal fields (value-serializer.cc, IsHostObject), and Chromium's 04bd00feaa86, "Use v8::Object::Wrap()/
 //     Unwrap() instead of internal fields for DOM wrappers", first in 126.0.6438.0, took them from its wrappers. Electron
 //     30.5.1 has Chromium 124, and 31.0.0 has 126.0.6478.36.
+//     Not quite empty: properties that a program gave it cross. The items of a list (NodeList, FileList) don't, nor anything
+//     of a Storage. That is by V8's source (WriteJSObject), UNVERIFIED in Electron. Here a DOMException also leaves out
+//     where WebKit says it was thrown. An element's `dataset` is refused at every release, since nothing marks it as a
+//     page's; Electron from 31 probably sends an empty object (UNVERIFIED).
 //   - The app's own DOMException arrives as an Error without a message, as at 44.12.2. At 28.3.3 it is an empty object: it
 //     became a real Error with Node's e679e38b252e, in 22.20.0 and 24.3.0. Not followed: the exception is lost either way.
 // A resizable buffer arrives with a fixed length, though every release measured keeps it resizable: clone-test.js says why.
@@ -157,14 +163,16 @@ const clone = (() => {
   }
 
   // Whether these are the members of a Web interface: enumerable, as nothing of the language's own is, and native, as
-  // nothing that a page adds is. (WebAssembly's are, too.)
+  // nothing that a page writes is. (WebAssembly's are both, too. And a page can add a native function of the language's to
+  // Promise.prototype: then its Promises cross as empty objects.)
   function isWebInterface(prototype, tag) {
     if (typeof tag !== 'string' || startsWith(tag, 'WebAssembly.')) return false;
     const names = keys(prototype);
     const { length: many } = names;
     for (let i = 0; i < many; i++) {
-      if (names[i] === 'constructor') continue;    // every kind of object has one
+      if (names[i] === 'constructor') continue;     // every kind of object has one
       const member = getOwnPropertyDescriptor(prototype, names[i]);
+      if (!member) continue;                        // a proxy that lists it and then denies it
       const by = hasOwn(member, 'value') ? member.value : member.get;
       if (typeof by === 'function' && indexOf(sourceOfFunction(by), '[native code]') >= 0) return true;
     }
@@ -189,6 +197,21 @@ const clone = (() => {
     }
     if (refuse) cannot();
     return false;
+  }
+
+  // Which properties of a page's object stay behind: the items of a list; all that a Storage holds, so that nothing a page
+  // has stored is sent by accident; and what WebKit adds to a DOMException that it throws, since the URL can be a file's.
+  function staysBehind(value) {
+    let storage = false;
+    let exception = false;
+    for (let p = getPrototypeOf(value); p !== null; p = getPrototypeOf(p)) {
+      const tag = getOwnPropertyDescriptor(p, TAG);
+      if (!tag || !hasOwn(tag, 'value')) continue;
+      if (tag.value === 'Storage') storage = true;
+      if (tag.value === 'DOMException') exception = true;
+    }
+    return (name) => storage || indexOfKey(name) >= 0
+      || exception && (name === 'line' || name === 'column' || name === 'sourceURL');
   }
 
   // The built-in prototypes whose objects are more than their properties, and which isEmptied cannot tell by a tag.
@@ -257,7 +280,7 @@ const clone = (() => {
     if (takes(getTime, value)) return 'date';
     if (takes(regexpSource, value)) return 'regexp';
     if (takes(numberValue, value) || takes(stringValue, value) || takes(booleanValue, value)) return 'boxed';
-    if (isEmptied(value, emptied)) return 'object';
+    if (isEmptied(value, emptied)) return 'page';
     if (isError && isError(value)) return 'error';
     refuseImpostor(value);
     return 'object';
@@ -402,12 +425,12 @@ const clone = (() => {
     }
 
     // What the object has now: a getter may add to it, or take away.
-    function putProperties(object, length, depth) {
+    function putProperties(object, length, depth, left) {
       const names = keys(object);
       const { length: many } = names;
       for (let i = 0; i < many; i++) {
         const name = names[i];
-        if (!hasOwn(object, name)) continue;
+        if (left && left(name) || !hasOwn(object, name)) continue;
         const index = length < 0 ? -1 : indexOfKey(name);
         // Only a proxy has an item past its own length.
         if (index >= length && index >= 0) cannot();
@@ -421,8 +444,9 @@ const clone = (() => {
     function putNode(value, what, depth, text, size) {
       if (what === 'view') return putView(value, depth);
       if (what === 'error') return putError(value, depth);
-      put(`["${what}"`);
+      put(what === 'page' ? '["object"' : `["${what}"`);
       switch (what) {
+        case 'page': putProperties(value, -1, depth, staysBehind(value)); break;
         case 'object': putProperties(value, -1, depth); break;
         case 'array': {
           const { length } = value;

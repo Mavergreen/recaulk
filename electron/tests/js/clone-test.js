@@ -291,7 +291,7 @@ const WEB = `(() => { const native = () => function () {}.bind();
   // An element whose own interface adds nothing, as HTMLSpanElement does.
   const Span = Object.create(Element, { constructor: { value: native() }, [Symbol.toStringTag]: { value: 'HTMLSpanElement', configurable: true } });
   return { element: Object.create(Element), span: Object.create(Span), blob: Object.create(make('Blob', 'size')),
-    exception: Object.setPrototypeOf(new Error('m'), Exception), list: Object.assign(Object.create(make('FileList', 'length')), { 0: 1 }),
+    exception: Object.setPrototypeOf(new Error('m'), Exception), list: Object.assign(Object.create(make('FileList', 'length')), { 0: 1, 7: () => 1 }),
     holder: Object.assign(Object.create(Element), { f() {} }) }; })()`;
 
 // Electron 28.3.3 refuses these and 44.12.2 sends an empty object (the records' "clone"); where that changed is in clone.js.
@@ -311,10 +311,34 @@ function test_what_a_page_holds_crosses_as_the_release_has_it() {
     const { encode, decode } = a.clone.forRelease(release);
     const { element, span, blob, exception, list } = web;
     assert.strictEqual(see(decode(encode([element, { span }, blob, exception, element]))), 'Array(5)[0={},1={span={}},2={},3={},4=#1]', release);
-    // V8 writes what such an object has of its own.
-    assert.strictEqual(see(decode(encode(list))), '{0=1}', release);
+    // V8 writes the properties that a program gave such an object, and not the items of a list. By its source: UNVERIFIED in
+    // Electron, which electron-genuine is to ask.
+    assert.strictEqual(see(decode(encode(list))), '{}', release);
+    assert.strictEqual(see(decode(encode(Object.assign(Object.create(list), { mark: [1] })))), '{mark=Array(1)[0=1]}', release);
     refused({ encode }, web.holder, `an element with a function of its own at ${release}`);
   }
+  // What a page has stored is never sent, whatever its names. Nor is where WebKit says that an exception was thrown, which can
+  // be a file's path; also of an interface that inherits from DOMException.
+  const { encode: at44 } = a.clone.forRelease('44.12.2');
+  const kept = a.make(`(() => { const web = ${WEB}; const native = () => function () {}.bind();
+    const make = (tag, parent) => Object.create(parent, { constructor: { value: native() },
+      [Symbol.toStringTag]: { value: tag, configurable: true }, member: { get: native(), enumerable: true } });
+    const thrown = { line: 1, column: 2, sourceURL: 'file:///private/x.html', mark: 3 };
+    const Exception = make('DOMException', Error.prototype);
+    return { storage: Object.assign(Object.create(make('Storage', Object.prototype)), { token: 'private', 0: 'private', f: () => 1 }),
+      exception: Object.assign(Object.create(Exception), thrown),
+      quota: Object.assign(Object.create(make('QuotaExceededError', Exception)), thrown),
+      element: Object.assign(web.element, { line: 1 }) }; })()`);
+  assert.strictEqual(see(HERE.clone.decode(at44(kept))), '{storage={},exception={mark=3},quota={mark=3},element={line=1}}');
+  // The same names of a plain object are its own affair.
+  assert.strictEqual(see(HERE.clone.decode(at44({ line: 1, sourceURL: 'x', 0: 2 }))), '{0=2,line=1,sourceURL="x"}');
+  // A prototype that lists a member and then denies it.
+  const liar = a.make(`(() => { let asked = 0; const target = { x: 1, [Symbol.toStringTag]: 0 };
+    Object.defineProperty(target, Symbol.toStringTag, { value: 'Blob', writable: false, enumerable: false, configurable: true });
+    delete target.constructor;
+    return Object.create(new Proxy(target, { getOwnPropertyDescriptor: (t, k) => (k === 'x' && asked++ ? undefined : Reflect.getOwnPropertyDescriptor(t, k)) })); })()`);
+  refused({ encode: at44 }, liar, 'an object whose prototype lies');
+
   // The language's own still throw, as they do in Electron at both releases. DOM has no member that says it is a page's.
   const { encode } = a.clone.forRelease('44.12.2');
   for (const [name, source] of Object.entries({ ...CANNOT, 'WebAssembly.Memory': 'new WebAssembly.Memory({ initial: 0 })',
