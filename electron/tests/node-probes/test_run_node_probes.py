@@ -416,6 +416,77 @@ class Summary(Base):
         self.assertIn("IT CRASHED: signal 9", said["Stop, then End, with a busy worker"])
 
 
+class Covered(Base):
+    """N2's window, and what the window server says is above it."""
+    OURS = {"number": 5, "pid": 50, "owner": "Node Probe", "layer": 0, "alpha": 1, "bounds": [80, 100, 600, 442]}
+    OVER = {"number": 9, "pid": 90, "owner": "Node Cover", "layer": 3, "alpha": 1, "bounds": [0, 0, 1024, 768]}
+
+    def looked(self, *windows, **more):
+        return dict({"ms": 7, "occlusion": 8194, "active": False, "number": 5,
+                     "screens": [[0, 0, 1024, 768]], "windows": list(windows)}, **more)
+
+    def test_what_the_window_server_says(self):
+        for windows, covered, above in (
+                ([self.OVER, self.OURS], True, 1), ([self.OURS], False, 0), ([self.OURS, self.OVER], False, 0),
+                ([dict(self.OVER, alpha=0.9), self.OURS], False, 1), ([dict(self.OVER, bounds=[0, 0, 0, 0]), self.OURS], False, 0),
+                ([dict(self.OVER, bounds=[0, 0, 1024, 541]), self.OURS], False, 1), ([dict(self.OVER, pid=50), self.OURS], False, 1),
+                ([dict(self.OVER, bounds=[0, 0, 1024, 22]), self.OVER, self.OURS], True, 1), ([self.OVER], None, 0), ([], None, 0)):
+            seen = r.seen_of(self.looked(*windows))
+            self.assertEqual((seen["covered"], len(seen["above"])), (covered, above), windows)
+        self.assertEqual((seen["ms"], seen["visible"], seen["active"]), (7, True, False))
+        self.assertFalse(r.seen_of(self.looked(self.OURS, occlusion=8192))["visible"])
+
+    def attempt(self, covering="(1.0, '{}')", ends=False):
+        """What N2 covered:free reports, with stand-ins for both apps and the control."""
+        test, probes = self, self.probes()
+        good = bare(t.MAKE["n2"]("covered:free"))
+
+        class App(object):
+            stopped = []
+
+            def __init__(self, probes, case, **more):
+                self.case = case
+
+            def until(self, names, seconds):
+                return eval(covering) if self.case == "cover" else (1.0, "")
+
+            def reports(self, limit):
+                return [dict((name, good[name]) for name in ("from", "to", "node", "state")) | {
+                    "looks": [test.looked(test.OVER, test.OURS)]}]
+
+            def alive(self):
+                return not (ends and self.case == "cover")
+
+            def stop(self):
+                self.stopped.append(self.case)
+
+            complain = check = lambda self: None
+
+        class Tick(object):
+            def __init__(self, probes):
+                pass
+
+            def fires(self):
+                return [r.now() + 50 * n for n in range(5)]
+
+            def stop(self):
+                pass
+        for name, stand_in in (("App", App), ("Tick", Tick)):
+            self.addCleanup(setattr, r, name, getattr(r, name))
+            setattr(r, name, stand_in)
+        lines = self.printed(lambda: probes.n2("covered:free"))
+        self.assertEqual(App.stopped, ["cover"])
+        return v.read_log(lines)[0]["n2", "covered:free"][0]
+
+    def test_the_report_says_what_was_above(self):
+        report = self.attempt()
+        self.assertEqual((report["status"], report["seen"][0]["covered"], "looks" in report), ("ok", True, False))
+
+    def test_a_cover_that_does_not_come_or_does_not_stay_is_told(self):
+        self.assertIn("did not cover", self.attempt(covering="None")["reason"])
+        self.assertIn("ended before", self.attempt(ends=True)["reason"])
+
+
 class Snapshots(Base):
     """What each case gives the host, with a stand-in for node24 that writes down how it is called."""
 

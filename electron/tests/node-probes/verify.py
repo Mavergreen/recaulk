@@ -85,6 +85,8 @@ n2      covered:held, hidden:held, covered:free, hidden:free    with the NSProce
   from, to; node: [MS...], the fires of Node's 1 s timer; control: CONTROL
   state          [[MS, bool]...]: whether the window was covered (occlusionState) or the app hidden, before "from" and at each
                  notification of a change
+  seen           recorded, not judged: what the window server listed above the window before it was covered, at "from" and after "to",
+                 and whether that hid all of it; whether AppKit called it visible, and the app active; and the screens
 n3      quit, logout, exit_menu, exit_modal, exit_will_quit, exit_webkit_delegate, term_twice, int, hup, fatal
                  The app sets process.exitCode to 23 first, and the exit_ cases call process.exit(24). An AppKit ending gives
                  0, so the status tells which it was. fatal is an exception that nothing catches

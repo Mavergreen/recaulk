@@ -118,6 +118,27 @@ def report_line(report):
     return text
 
 
+def seen_of(look):
+    """What cases.m saw of N2's window: whether AppKit calls it visible, and whether the window server, which lists windows from the
+    front, has one of another process above it that is not transparent and hides all of it. None if ours is not in the list."""
+    windows = look["windows"]
+    ours = [n for n, one in enumerate(windows) if one["number"] == look["number"]]
+    above, covered = [], None
+
+    def edges(one):
+        x, y, width, height = one["bounds"]
+        return x, y, x + width, y + height
+    if ours:
+        left, top, right, bottom = edges(windows[ours[0]])
+        meets = lambda e: e[0] < right and e[2] > left and e[1] < bottom and e[3] > top
+        above = [one for one in windows[:ours[0]] if meets(edges(one))]
+        covered = any(e[0] <= left and e[1] <= top and e[2] >= right and e[3] >= bottom and one["alpha"] >= 1 and
+                      one["pid"] != windows[ours[0]]["pid"] for one, e in [(one, edges(one)) for one in above])
+    # platform: NSWindowOcclusionStateVisible is 2; 10.9's AppKit always sets 0x2000 as well
+    return {"ms": look["ms"], "visible": bool(look["occlusion"] & 2), "active": look["active"], "covered": covered, "above": above,
+            "screens": look["screens"]}
+
+
 class Missing(Exception):
     """A probe has no answer, and the reason."""
 
@@ -883,7 +904,16 @@ class Probes(object):
                         raise Missing("it was not ready within 20 s")
                     time.sleep(1.5)
                     cover = App(self, "cover", app="Node Cover", without_node="1")
+                    covering = cover.until(["covering"], 20)
+                    if not covering:
+                        cover.complain()
+                        raise Missing("not a timeout: Node Cover did not cover it within 20 s")
+                    say("n2 %s: Node Cover: %s" % (case, covering[1]))
                 report = app.reports(180)[0]
+                if cover and not cover.alive():
+                    cover.complain()
+                    raise Missing("not a timeout: Node Cover ended before the case did")
+                report["seen"] = [seen_of(one) for one in report.pop("looks")]
                 return [dict(report, zero=int(zero), control=control_of(tick.fires(), zero))]
             finally:
                 tick.stop()

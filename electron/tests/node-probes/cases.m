@@ -338,19 +338,51 @@ static void n1b(void) {
 
 #pragma mark - N2, and the window that covers
 
+static NSArray *numbers(CGRect r) { return @[@(r.origin.x), @(r.origin.y), @(r.size.width), @(r.size.height)]; }
+
+// spec: run_node_probes.py seen_of -- what AppKit says of WHICH, and what the window server lists, from the front, down to it
+static NSDictionary *look(NSWindow *which) {
+    NSMutableArray *windows = [NSMutableArray array], *screens = [NSMutableArray array];
+    NSArray *list = [(NSArray *)CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenAboveWindow | kCGWindowListOptionIncludingWindow,
+                                                           (CGWindowID)[which windowNumber]) autorelease];
+    for (NSDictionary *one in list) {
+        CGRect bounds = CGRectZero;
+        NSDictionary *where = [one objectForKey:(id)kCGWindowBounds];
+        if (where) CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)where, &bounds);
+        [windows addObject:@{@"number": [one objectForKey:(id)kCGWindowNumber] ?: @0, @"pid": [one objectForKey:(id)kCGWindowOwnerPID] ?: @0,
+                             @"owner": [one objectForKey:(id)kCGWindowOwnerName] ?: @"", @"layer": [one objectForKey:(id)kCGWindowLayer] ?: @0,
+                             @"alpha": [one objectForKey:(id)kCGWindowAlpha] ?: @0, @"bounds": numbers(bounds)}];
+    }
+    for (NSScreen *screen in [NSScreen screens]) [screens addObject:numbers(NSRectToCGRect([screen frame]))];
+    return @{@"ms": ms(probe_now()), @"occlusion": @([which occlusionState]), @"active": @([NSApp isActive]),
+             @"number": @([which windowNumber]), @"screens": screens, @"windows": windows};
+}
+
 static void cover(void) {       // another app's, above every normal window, until it is killed
-    NSWindow *all = [[NSWindow alloc] initWithContentRect:[[NSScreen mainScreen] frame] styleMask:NSBorderlessWindowMask
+    NSRect everywhere = NSZeroRect;
+    for (NSScreen *screen in [NSScreen screens]) everywhere = NSUnionRect(everywhere, [screen frame]);
+    NSWindow *all = [[NSWindow alloc] initWithContentRect:everywhere styleMask:NSBorderlessWindowMask
                                                   backing:NSBackingStoreBuffered defer:NO];
     [all setLevel:NSFloatingWindowLevel];
+    [all setAnimationBehavior:NSWindowAnimationBehaviorNone];   // 10.9's window server lets no window that is scaled or faded hide one
     [all setOpaque:YES];
     [all setBackgroundColor:[NSColor grayColor]];
     [all orderFrontRegardless];
     [NSApp activateIgnoringOtherApps:YES];
-    note(@"covering", @"");
+    // once more when it is drawn and the app is in front: the window server looks for hidden windows when the order changes
+    after(500, ^{
+        [all display];
+        [all orderOut:nil];
+        [all orderFrontRegardless];
+        after(500, ^{
+            NSData *said = [NSJSONSerialization dataWithJSONObject:look(all) options:0 error:NULL];
+            note(@"covering", [[[NSString alloc] initWithData:said ?: [NSData data] encoding:NSUTF8StringEncoding] autorelease]);
+        });
+    });
 }
 
 static void n2(void) {
-    NSMutableArray *state = [NSMutableArray new];
+    NSMutableArray *state = [NSMutableArray new], *looks = [NSMutableArray new];
     BOOL hiding = [option(@"state") isEqual:@"hidden"];
     openWindow();
     openView(NSMakeRect(0, 0, 300, 200), PAGE);
@@ -365,6 +397,7 @@ static void n2(void) {
         [[[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
                                                         reason:@"Node's timers"] retain];
     tell(@"n2", nil);
+    [looks addObject:look(window)];
     note(@"ready", @"");        // run_node_probes.py starts the window that covers this one
     after(3000, ^{
         if (hiding) [NSApp hide:nil];
@@ -374,11 +407,13 @@ static void n2(void) {
             stop(poll);
             after(2000, ^{
                 mark(nil);
+                [looks addObject:look(window)];
                 double from = probe_now() + 1;
                 after(121500, ^{
                     double to = probe_now();
+                    [looks addObject:look(window)];
                     after(1500, ^{
-                        finish(@[@{@"from": ms(from), @"to": ms(to), @"state": state, @"node": [ask(@"collect", nil) objectForKey:@"node"] ?: @[]}]);
+                        finish(@[@{@"from": ms(from), @"to": ms(to), @"state": state, @"looks": looks, @"node": [ask(@"collect", nil) objectForKey:@"node"] ?: @[]}]);
                     });
                 });
             });
