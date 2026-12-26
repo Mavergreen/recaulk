@@ -477,7 +477,7 @@ class Parts(unittest.TestCase):
                     text = rng.choice(own if own and n % 4 else texts)
                     for _ in range(rng.randrange(3)):
                         at = rng.randrange(len(text) + 1)
-                        text = text[:at] + rng.choice(["", "", ".", "-", "0", "1", "a", "Z", "=", "+", "\u00e9", ":"]) + text[at + rng.randrange(2):]
+                        text = text[:at] + rng.choice(["", "", ".", "-", "0", "1", "a", "Z", "=", "+", "\u00e9", ":", "\n"]) + text[at + rng.randrange(2):]
                     want = bool(re.fullmatch(x["pattern"].encode(), text.encode()))
                     taken += want
                     self.assertEqual(self.m.cli("matches", pattern=x["pattern"], text=text)["ok"], want, (name, x["pattern"], text))

@@ -41,7 +41,7 @@ static const char *sides(const char *p, const char *end, const char *s);
 static const char *atom(const char *p, const char *end, const char *s) {
     if (*p == '(') return sides(p + 1, end - 1, s);
     if (!*s) return NULL;
-    if (*p == '.') return s + 1;
+    if (*p == '.') return *s == '\n' ? NULL : s + 1;     // as Python's re has it
     if (*p == '\\') return *s == p[1] ? s + 1 : NULL;
     if (*p != '[') return *s == *p ? s + 1 : NULL;
     int not = p[1] == '^', in = 0;
