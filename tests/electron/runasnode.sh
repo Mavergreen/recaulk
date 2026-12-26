@@ -43,9 +43,10 @@ lld="-fuse-ld=lld --ld-path=$CL/ld64.lld"
 # shellcheck disable=SC2086
 {
   "$CC" $apple -std=c99 -c "$R/loader/EHNodeFacts.c" -o "$D/facts.o"
+  "$CC" $apple -std=c99 -c "$R/node/EHNodeFilter.c" -o "$D/filter.o"
   "$CXX" $apple $flags -isystem "$N/node24/include/node" -c "${RUNASNODE_SOURCE:-$R/node/runasnode.cc}" -I"$R/node" -o "$D/runasnode.o"
   "$CXX" $apple $lld -nostdlib++ -dynamiclib -install_name @rpath/runasnode.137.dylib -o "$D/runasnode.137.dylib" \
-    "$D/runasnode.o" "$D/facts.o" "$P/lib/libnode.137.dylib" "$N/libcxx22/lib/libc++.1.dylib" -framework CoreFoundation \
+    "$D/runasnode.o" "$D/filter.o" "$D/facts.o" "$P/lib/libnode.137.dylib" "$N/libcxx22/lib/libc++.1.dylib" -framework CoreFoundation \
     -Wl,-rpath,"$P/lib" -Wl,-rpath,/usr/local/mavergreen/libcxx22/lib
   "$CC" $apple $lld -std=c99 "$T/launcher.c" -o "$D/launcher"
   "$CC" $apple $lld -std=c99 -dynamiclib -install_name @rpath/runtime.dylib "$T/runtime.c" "$D/facts.o" \

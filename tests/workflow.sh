@@ -302,7 +302,7 @@ done
 #       stop one
 checks_node24() {
   [ "$(awk '
-    function judge() { if (step ~ /node-facts|runasnode|NODE24_DIR/) printf "%s", step }
+    function judge() { if (step ~ /node-facts|node-host|runasnode|NODE24_DIR/) printf "%s", step }
     /^  [a-z-]*:$/ { judge(); step = ""; on = ($0 == "  build:"); next }
     !on || /^ *#/ || /^ *$/ { next }
     /^      - / { judge(); step = "" }
@@ -315,8 +315,9 @@ checks_node24() {
         run: |
           set -eu
           sh tests/electron/node-facts.sh
+          sh tests/electron/node-host.sh
           sh tests/electron/runasnode.sh' ] \
-    && [ "$(grep -cE 'node-facts|runasnode|fetch-node24' "$1")" -eq 2 ]
+    && [ "$(grep -cE 'node-facts|node-host|runasnode|fetch-node24' "$1")" -eq 3 ]
 }
 checks_node24 "$w" || { echo "the build job must build the Electron runtime's Node parts on every run that doesn't publish, and on no other"; exit 1; }
 # spec: build/fetch-node24.sh -- the check above must see the step gone, its condition gone, and pull requests skipped

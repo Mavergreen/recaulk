@@ -1,7 +1,8 @@
 #!/bin/sh
 # platform: host-agnostic -- builds on any host, runs on 10.9
 # spec: electron/runtime/node/EHNodeHost.h -- Node shares the main thread with the run loop, its values and errors cross
-#       as the header says, and of what reaches a process from outside, only what EHNodeFilter.c lets through reaches Node
+#       as the header says, and of what reaches a process from outside, only what EHNodeFilter.c and
+#       EHNodeArguments.c let through reaches Node
 #   usage: sh tests/electron/node-host.sh [CASE...]
 #          NODE24_DIR, when set, is where build/fetch-node24.sh puts its trees, and they are kept
 #   A case is a file of node_host/ run in a process of its own. Its first comment lines say what must come of it:
@@ -49,11 +50,12 @@ cxx="$(dirname "$N")/libcxx22"
 # shellcheck disable=SC2086
 build() {
   "$CXX" $apple $flags -nostdinc++ -isystem "$CXX_HEADERS" -isystem "$N/include/node" -c "$R/EHNodeHost.cc" -o "$D/host.o" &&
-  "$CC" $apple -c "$R/EHNodeFilter.c" -o "$D/filter.o" &&
+  "$CC" $apple -std=c99 -c "$R/EHNodeFilter.c" -o "$D/filter.o" &&
+  "$CC" $apple -std=c99 -c "$R/EHNodeArguments.c" -o "$D/arguments.o" &&
   "$CC" $apple -I"$R" -c "$U/node_host.m" -o "$D/main.o" &&
   "$CC" $apple -I"$R" -c "$U/node_filter.m" -o "$D/filter-main.o" &&
-  "$CC" $apple $lld "$D/filter-main.o" "$D/filter.o" -framework Foundation -o "$D/node_filter" &&
-  "$CXX" $apple $lld -nostdlib++ "$D/main.o" "$D/host.o" "$D/filter.o" "$N/lib/libnode.137.dylib" "$cxx/lib/libc++.1.dylib" \
+  "$CC" $apple $lld "$D/filter-main.o" "$D/filter.o" "$D/arguments.o" -framework Foundation -o "$D/node_filter" &&
+  "$CXX" $apple $lld -nostdlib++ "$D/main.o" "$D/host.o" "$D/filter.o" "$D/arguments.o" "$N/lib/libnode.137.dylib" "$cxx/lib/libc++.1.dylib" \
     -framework Foundation -Wl,-rpath,"$N/lib" -Wl,-rpath,/usr/local/mavergreen/libcxx22/lib -o "$D/node_host"
 }
 CXX_HEADERS="$(cd "$CL/.." && pwd -P)/include/c++/v1"
@@ -249,6 +251,7 @@ if [ $# = 0 ]; then
   way openssl_conf
   printf '%s\n' 'nodejs_conf = conf' '[conf]' 'ssl_conf = ssl' '[ssl]' 'system_default = all' '[all]' 'Groups = P-384' > "$D/groups.cnf"
   app EH_FUSES=options,inspect group; usual="$got"
+  case "$usual" in "secp384r1;"|"other;"|*" "*|";"|"") bad "$name: without the variable the group is '$usual'"; ok=no ;; esac
   app EH_FUSES=options,inspect OPENSSL_CONF="$D/groups.cnf" group; is "$name" "$usual"
   node OPENSSL_CONF="$D/groups.cnf" group; is "$name, control" "secp384r1;"
   passed
@@ -277,7 +280,7 @@ if [ $# = 0 ]; then
   linked() {   # linked NAME OBJECT...: node_host with another EHNodeHost.o
     name_out="$1"; shift
     # shellcheck disable=SC2086
-    "$CXX" $apple $lld -nostdlib++ "$D/main.o" "$D/filter.o" "$@" "$N/lib/libnode.137.dylib" "$cxx/lib/libc++.1.dylib" \
+    "$CXX" $apple $lld -nostdlib++ "$D/main.o" "$D/filter.o" "$D/arguments.o" "$@" "$N/lib/libnode.137.dylib" "$cxx/lib/libc++.1.dylib" \
       -framework Foundation -Wl,-rpath,"$N/lib" -Wl,-rpath,/usr/local/mavergreen/libcxx22/lib -o "$D/$name_out"
   }
   compiled() {   # compiled OBJECT SOURCE FLAG...
@@ -298,9 +301,14 @@ if [ $# = 0 ]; then
   passed
 
   way shipped_object_has_no_probe_mode
-  "$CL/llvm-nm" "$D/host.o" > "$D/shipped"; "$CL/llvm-nm" "$D/probe.o" > "$D/probed"
+  "$CL/llvm-nm" "$D/host.o" "$D/arguments.o" > "$D/shipped"; "$CL/llvm-nm" "$D/probe.o" > "$D/probed"
   if grep -q "$marker" "$D/shipped"; then bad "$name: $marker is in it"; ok=no; fi
   if ! grep -q " S _$marker\$" "$D/probed"; then bad "$name, control: the probe's object has no $marker"; ok=no; fi
+  passed
+
+  way core_has_no_environment_filter
+  if grep -q '_EHNodeFilterEnvironment$' "$D/shipped"; then bad "$name"; ok=no; fi
+  "$CL/llvm-nm" "$D/filter.o" | grep -q ' T _EHNodeFilterEnvironment$' || { bad "$name, control: EHNodeFilter.c has none either"; ok=no; }
   passed
 
   way nested_runs_are_counted_without_the_guard

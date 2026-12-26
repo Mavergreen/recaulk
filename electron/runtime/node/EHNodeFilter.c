@@ -1,6 +1,7 @@
 // What may reach Node from outside: Electron's rules for a packaged app and for ELECTRON_RUN_AS_NODE, and OpenSSL's variables,
-// which Electron's own build never reads. Plain C without Node's headers, so that the loader can hold it.
-#include "EHNodeHost.h"
+// which Electron's own build never reads.
+#include "EHNodeFilter.h"
+#include <crt_externs.h>
 #include <libproc.h>
 #include <limits.h>
 #include <pthread.h>
@@ -87,17 +88,12 @@ static bool wasInserted(const char *path) {
     return strncmp(inside, preload, sizeof preload - 1) == 0 && !strchr(inside + sizeof preload - 1, '/')
         && length >= sizeof preload + sizeof dylib - 2 && strcmp(inside + length - (sizeof dylib - 1), dylib) == 0;
 }
-static void removeLeavings(void) {
-    // By name: another EH_ variable is the user's.
-    static const char *const own[] = {"EH_APP_NAME", "EH_APP_PATH", "EH_APP_VERSION", "EH_BUNDLE_PATH", "EH_DEFAULT_UA",
-                                      "EH_IPC_FD", "EH_RESOURCE_PATH", NULL};
-    for (const char *const *name = own; *name; name++) unsetenv(*name);
-
-    const char *value = getenv("DYLD_INSERT_LIBRARIES");
-    if (!value) return;
-    size_t size = strlen(value) + 1;
-    char *paths = strdup(value), *kept = calloc(1, size);
+// The entry NAME=PATH:PATH without the runtime's own, or NULL if nothing is left of it. prefix: the length of NAME=
+static char *withoutInserted(char *entry, size_t prefix) {
+    size_t size = strlen(entry) + 1;
+    char *paths = strdup(entry + prefix), *kept = calloc(1, size);
     if (!paths || !kept) abort();
+    memcpy(kept, entry, prefix);
     bool removed = false, any = false;
     for (char *rest = paths, *path; (path = strsep(&rest, ":")); ) {
         if (wasInserted(path)) { removed = true; continue; }
@@ -105,9 +101,25 @@ static void removeLeavings(void) {
         strlcat(kept, path, size);
         any = true;
     }
-    if (removed) replace("DYLD_INSERT_LIBRARIES", kept);
     free(paths);
+    if (removed && any) return kept;   // for as long as the process
     free(kept);
+    return removed ? NULL : entry;
+}
+static void removeLeavings(void) {
+    // By name: another EH_ variable is the user's.
+    static const char *const own[] = {"EH_APP_NAME", "EH_APP_PATH", "EH_APP_VERSION", "EH_BUNDLE_PATH", "EH_DEFAULT_UA",
+                                      "EH_IPC_FD", "EH_RESOURCE_PATH", NULL};
+    for (const char *const *name = own; *name; name++) unsetenv(*name);
+
+    // Every entry, where it stands: the runtime added its own behind one that was inherited. setenv would reach the first only.
+    static const char inserted[] = "DYLD_INSERT_LIBRARIES=";
+    char **left = *_NSGetEnviron();   // a library has no environ of its own
+    for (char **entry = left; *entry; entry++) {
+        char *kept = strncmp(*entry, inserted, sizeof inserted - 1) == 0 ? withoutInserted(*entry, sizeof inserted - 1) : *entry;
+        if (kept) *left++ = kept;
+    }
+    *left = NULL;
 }
 
 #pragma mark -
@@ -136,21 +148,22 @@ int EHNodeFilterEnvironment(int mode, unsigned flags, EHNodeKept *kept, char **e
     const bool app = mode == EHNodeFilterApp;
     removeLeavings();
     if (app) {
-        if (flags & EHNodeOptionsVariable) filterOptions();
+        if (flags & EHFuseNodeOptions) filterOptions();
         else {
             ignore("NODE_OPTIONS");
             ignore("NODE_EXTRA_CA_CERTS");
             ignore("NODE_REPL_EXTERNAL_MODULE");   // Node refuses to start when it finds this and may not read the first
         }
     } else {
-        if (!(flags & EHNodeOptionsVariable)) {
+        if (!(flags & EHFuseNodeOptions)) {
             unsetenv("NODE_OPTIONS");
             unsetenv("NODE_EXTRA_CA_CERTS");
         }
         if ((getenv("NODE_OPTIONS") || getenv("NODE_REPL_EXTERNAL_MODULE")) && !parentIsThisProgram()) {
             unsetenv("NODE_OPTIONS");
             unsetenv("NODE_REPL_EXTERNAL_MODULE");
-            fprintf(stderr, "NODE_OPTIONS and NODE_REPL_EXTERNAL_MODULE are ignored, because another program started this one\n");
+            fprintf(stderr, "%s: NODE_OPTIONS and NODE_REPL_EXTERNAL_MODULE are ignored, because another program started this one\n",
+                    getprogname());
         }
     }
     // Node reads OPENSSL_CONF as it starts. OpenSSL reads the certificates' two at each thread's first use of TLS, and the
@@ -160,7 +173,7 @@ int EHNodeFilterEnvironment(int mode, unsigned flags, EHNodeKept *kept, char **e
                                                        "SSL_CERT_FILE", "SSL_CERT_DIR"};
     for (int i = 0; i < EHNodeKeptCount; i++) setAside(kept, i, aside[i], app || i == 0);
     // With no inspector to take it, the signal's default action would end the app. In run-as-Node, Node blocks it itself.
-    if (app && !(flags & EHNodeInspect)) {
+    if (app && !(flags & EHFuseInspect)) {
         sigset_t signals;
         sigemptyset(&signals);
         sigaddset(&signals, SIGUSR1);
@@ -169,19 +182,4 @@ int EHNodeFilterEnvironment(int mode, unsigned flags, EHNodeKept *kept, char **e
     kept->mode = mode;
     kept->flags = flags;
     return 0;
-}
-
-int EHNodeFilterArguments(int argc, char **argv, unsigned flags, char **out) {
-    static const char *const always[] = {
-        "--", "--diagnostic-dir", "--dns-result-order", "--no-deprecation", "--throw-deprecation", "--trace-deprecation",
-        "--trace-warnings", "--no-experimental-global-navigator", NULL};
-    static const char *const inspect[] = {
-        "--debug", "--debug-brk", "--debug-port", "--inspect", "--inspect-brk", "--inspect-brk-node", "--inspect-port",
-        "--inspect-publish-uid", "--experimental-network-inspection", "--experimental-inspector-network-resource",
-        "--experimental-transform-types", NULL};
-    int count = 0;
-    if (argc > 0) out[count++] = argv[0][0] == '-' ? (char *)"node" : argv[0];
-    for (int i = 1; i < argc; i++)
-        if (anyNamed(argv[i], always) || ((flags & EHNodeInspect) && anyNamed(argv[i], inspect))) out[count++] = argv[i];
-    return count;
 }

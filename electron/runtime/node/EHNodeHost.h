@@ -27,6 +27,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdint.h>
 #include "../loader/EHNodeFacts.h"
+#include "EHNodeFilter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -57,41 +58,11 @@ typedef struct {
 } EHNodeCallbacks;
 enum { EHNodePost, EHNodeAsyncCall, EHNodeSyncCall };
 enum { EHNodeDone = 0, EHNodeFailed = -1, EHNodeLate = 1 };
-enum {                                        // from the receipt's fuses. Zero is the strictest
-    EHNodeOptionsVariable = 1 << 0,           // the NODE_OPTIONS fuse is on
-    EHNodeInspect         = 1 << 1            // the inspect fuse is on
-};
-
-// EHNodeFilter.c: what may reach Node from outside. It needs no Node: the loader calls EHNodeFilterEnvironment, before it
-// opens the core or runasnode.
-
-enum { EHNodeFilterApp = 1, EHNodeFilterNode = 2 };   // EHNodeKept.mode is 0 while nothing was filtered
-enum { EHNodeKeptCount = 5 };
-// What was set aside. The caller owns it; the strings last as long as the process.
-typedef struct {
-    int mode;
-    unsigned flags;
-    struct { const char *name; char *value; } variables[EHNodeKeptCount];   // value is NULL if it was not set
-} EHNodeKept;
-
-// The only change to the environment that the runtime makes. Once per process, while it has one thread: loading WebKit
-// leaves 3 running on 10.9.5, and getenv on one of them would race with it. 0, or -1 and *error (malloc'd), with nothing
-// changed, if it was called before.
-//
-// App:  Electron's rules for a packaged app, by flags. Sets aside OPENSSL_CONF, OPENSSL_MODULES, OPENSSL_ENGINES,
-//       SSL_CERT_FILE and SSL_CERT_DIR, for good. With the inspect fuse off, blocks SIGUSR1 on this thread.
-// Node: Electron's rules for ELECTRON_RUN_AS_NODE. NODE_OPTIONS stays whole if this same program started this one. Sets
-//       aside OPENSSL_CONF only, and the caller puts it back once Node has started.
-// Both: removes the names the runtime once set for its own child, and the libraries it once inserted into one.
-int EHNodeFilterEnvironment(int mode, unsigned flags, EHNodeKept *kept, char **error);
-// The app's arguments that Node may parse. out has room for argc pointers, and gets argv's own, but for argv[0]: Node looks
-// for options there too, so one that begins with "-" becomes "node". Returns their count.
-int EHNodeFilterArguments(int argc, char **argv, unsigned flags, char **out);
 
 // EHNodeHost.cc
 
 // Starts Node, with argv the launcher's own, and the fuses that kept was filtered by. NULL and *error (malloc'd) if it
-// can't, or if kept is not from EHNodeFilterApp. Once per process.
+// can't, or if kept is not from EHNodeFilterApp. kept must last as long as the host. Once per process.
 EHNodeHost *EHNodeHostCreate(const EHNodeFacts *, int argc, char **argv, const EHNodeKept *, EHNodeCallbacks, char **error);
 // Runs the bootstrap, then pumps until the app's entry has loaded. settings: a CFDictionary, or NULL for an empty one.
 // 0: loaded, or its failure was reported. -1: the bootstrap threw, and stderr says what

@@ -7,7 +7,6 @@
 #include "node.h"
 #include "uv.h"
 
-#include <libproc.h>
 #include <sysexits.h>
 #include <unistd.h>
 
@@ -32,74 +31,6 @@ constexpr char kScript[] = {
 #embed "../js/run-as-node.js"
 };
 #pragma clang diagnostic pop
-
-// --- the environment
-
-// What the runtime once set for its child Node, and that child's own children inherited. By name: a user may have others.
-constexpr const char *kFormer[] = {"EH_APP_NAME",   "EH_APP_PATH", "EH_APP_VERSION",  "EH_BUNDLE_PATH",
-                                   "EH_DEFAULT_UA", "EH_IPC_FD",   "EH_RESOURCE_PATH"};
-
-// spec: electron/upstream/runtime/host/main.m -- it inserted Contents/Resources/libobjcShim.dylib and
-//       Contents/Resources/preload/*.dylib of the converted app
-bool WasInserted(std::string_view path) {
-  constexpr std::string_view resources = ".app/Contents/Resources/";
-  const size_t at = path.rfind(resources);
-  if (at == path.npos) return false;
-  std::string_view inside = path.substr(at + resources.size());
-  if (inside == "libobjcShim.dylib") return true;
-  if (!inside.starts_with("preload/") || !inside.ends_with(".dylib")) return false;
-  return inside.find('/', strlen("preload/")) == inside.npos;
-}
-
-void RemoveFormer() {
-  for (const char *name : kFormer) unsetenv(name);
-  const char *value = getenv("DYLD_INSERT_LIBRARIES");
-  if (!value) return;
-  std::string kept;
-  bool removed = false;
-  std::string_view rest = value;
-  for (bool more = true; more;) {
-    const size_t colon = rest.find(':');
-    more = colon != rest.npos;
-    const std::string_view path = rest.substr(0, colon);
-    if (more) rest.remove_prefix(colon + 1);
-    if (WasInserted(path)) {
-      removed = true;
-    } else {
-      if (!kept.empty()) kept += ':';
-      kept += path;
-    }
-  }
-  if (!removed) return;
-  if (kept.empty()) unsetenv("DYLD_INSERT_LIBRARIES");
-  else setenv("DYLD_INSERT_LIBRARIES", kept.c_str(), 1);
-}
-
-bool ProgramOf(pid_t pid, char real[PATH_MAX]) {
-  char path[PROC_PIDPATHINFO_MAXSIZE];
-  return proc_pidpath(pid, path, sizeof path) > 0 && realpath(path, real);
-}
-
-// Weaker than Electron, which compares code signatures: a program that forks and then execs the app passes. It could as
-// well have passed -r.
-bool ParentIsThisApp() {
-  char parent[PATH_MAX], self[PATH_MAX];
-  return ProgramOf(getppid(), parent) && ProgramOf(getpid(), self) && strcmp(parent, self) == 0;
-}
-
-void FilterEnvironment(const char *program, unsigned fuses) {
-  RemoveFormer();
-  if (!(fuses & EHFuseNodeOptions)) {
-    unsetenv("NODE_OPTIONS");
-    unsetenv("NODE_EXTRA_CA_CERTS");
-  }
-  if ((getenv("NODE_OPTIONS") || getenv("NODE_REPL_EXTERNAL_MODULE")) && !ParentIsThisApp()) {
-    unsetenv("NODE_OPTIONS");
-    unsetenv("NODE_REPL_EXTERNAL_MODULE");
-    fprintf(stderr, "%s: NODE_OPTIONS and NODE_REPL_EXTERNAL_MODULE are ignored, because another program started this one\n",
-            program);
-  }
-}
 
 // --- the options
 
@@ -299,7 +230,12 @@ extern "C" __attribute__((visibility("default"))) int recaulk_run_as_node(int ar
     fprintf(stderr, "%s: %s is not supported in Electron\n", program, option);
     return kBadOption;
   }
-  FilterEnvironment(program, app.fuses);
+  EHNodeKept kept = {};
+  char *error = nullptr;
+  if (EHNodeFilterEnvironment(EHNodeFilterNode, app.fuses, &kept, &error) != 0) {
+    fprintf(stderr, "%s: %s\n", program, error);
+    return EX_CONFIG;
+  }
   const char *options = getenv("NODE_OPTIONS");
   std::string inspects;
   if (!(app.fuses & EHFuseInspect)) {
@@ -309,14 +245,12 @@ extern "C" __attribute__((visibility("default"))) int recaulk_run_as_node(int ar
 
   std::shared_ptr<node::InitializationResult> node;
   if (inspects.empty()) {
-    // Electron has no code that reads this file. Node reads it only here, and a child may want it
-    const char *value = getenv("OPENSSL_CONF");
-    const std::string kept = value ? value : "";
-    unsetenv("OPENSSL_CONF");
     node = node::InitializeOncePerProcess(args);
-    if (value) setenv("OPENSSL_CONF", kept.c_str(), 1);
+    // OPENSSL_CONF: Electron has no code that reads this file. Node reads it only as it starts, and a child may want it
+    for (const auto &variable : kept.variables)
+      if (variable.value) setenv(variable.name, variable.value, 1);
 
-    for (const std::string &error : node->errors()) fprintf(stderr, "%s: %s\n", program, error.c_str());
+    for (const std::string &reason : node->errors()) fprintf(stderr, "%s: %s\n", program, reason.c_str());
     if (node->early_return()) return node->exit_code();
     // Only Node can tell its own options from the program's
     if (!(app.fuses & EHFuseInspect)) inspects = Inspects(node->exec_args());

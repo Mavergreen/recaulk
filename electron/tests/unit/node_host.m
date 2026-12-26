@@ -124,6 +124,11 @@ static id run(int kind, int64_t identifier, NSString *method, id payload, int *s
         EHNodeEvent(gHost, "after", (CFTypeRef)@(start));
     });
     else if ([method isEqual:@"raiseInIdle"]) gRaise = YES;
+    else if ([method isEqual:@"dialogSoon"]) after(0.02, ^{
+        double start = CFAbsoluteTimeGetCurrent();
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.4, false);
+        say(CFAbsoluteTimeGetCurrent() - start > 0.39 ? @"dialog whole" : @"dialog cut short");
+    });
     else if ([method isEqual:@"nestAwake"]) {   // as nest, and libuv is woken in it
         id before = counts();
         after(0.02, ^{ EHNodeWake(gHost); });
@@ -212,8 +217,8 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         gInbox = [NSMutableArray new];
         NSString *fuses = @(getenv("EH_FUSES") ?: ""), *path = @(getenv("EH_CASE") ?: "");
-        unsigned flags = ([fuses rangeOfString:@"options"].length ? EHNodeOptionsVariable : 0)
-            | ([fuses rangeOfString:@"inspect"].length ? EHNodeInspect : 0);
+        unsigned flags = ([fuses rangeOfString:@"options"].length ? EHFuseNodeOptions : 0)
+            | ([fuses rangeOfString:@"inspect"].length ? EHFuseInspect : 0);
         char *error = NULL;
         EHNodeKept kept;
         memset(&kept, 0, sizeof kept);

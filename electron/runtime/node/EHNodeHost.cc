@@ -48,7 +48,7 @@ struct EHNodeHost {
     CFFileDescriptorRef backend;
     CFRunLoopTimerRef timer;
     int depth;                  // turns, and entries into JavaScript, on the stack
-    bool running, idling, waiting, loaded, exited, ending;
+    bool running, idling, loaded, exited, ending;
     int code;
     EHNodeCounts counts;
 };
@@ -335,7 +335,6 @@ void Settle(EHNodeHost *h) {
     Turn(h);
     Arm(h);
     Idle(h);
-    if (h->loaded && h->waiting && !h->idling) CFRunLoopStop(CFRunLoopGetMain());   // EHNodeHostRun's own run, no nested one
 }
 void OnBackend(CFFileDescriptorRef, CFOptionFlags, void *h) { Settle(static_cast<EHNodeHost *>(h)); }
 void OnTimer(CFRunLoopTimerRef, void *h) { Settle(static_cast<EHNodeHost *>(h)); }
@@ -546,14 +545,14 @@ EHNodeHost *EHNodeHostCreate(const EHNodeFacts *facts, int argc, char **argv, co
     namespace Process = node::ProcessInitializationFlags;
     uint32_t process = Process::kNoStdioInitialization | Process::kNoDefaultSignalHandling | Process::kNoAdjustResourceLimits
         | Process::kNoUseLargePages | Process::kNoParseGlobalDebugVariables;
-    if (!(flags & EHNodeOptionsVariable)) process |= Process::kDisableNodeOptionsEnv;
+    if (!(flags & EHFuseNodeOptions)) process |= Process::kDisableNodeOptionsEnv;
     std::shared_ptr<node::InitializationResult> started =
         node::InitializeOncePerProcess(arguments, (Process::Flags)process);
     if (started->early_return()) return Refuse(error, started->errors());
     for (const std::string &warning : started->errors()) fprintf(stderr, "electron: %s\n", warning.c_str());
 
     uint64_t environment = node::EnvironmentFlags::kDefaultFlags | node::EnvironmentFlags::kNoGlobalSearchPaths;
-    if (!(flags & EHNodeInspect)) environment |= node::EnvironmentFlags::kNoStartDebugSignalHandler;
+    if (!(flags & EHFuseInspect)) environment |= node::EnvironmentFlags::kNoStartDebugSignalHandler;
     auto env_flags = (node::EnvironmentFlags::Flags)environment;
     std::vector<std::string> errors, none;
     node::EmbedderSnapshotData::Pointer snapshot = ReadSnapshot(facts->snapshot);
@@ -607,9 +606,12 @@ int EHNodeHostRun(EHNodeHost *h, const char *bootstrap, void *settings) {
         if (h->loaded) break;
         quiet = owed == 0 && !Alive(h) ? quiet + 1 : 0;
         if (quiet == 2) return 1;
-        // A pass with nothing to wait for still serves what is ready. The limit only bounds how late idle is asked again.
-        Flag waiting(h->waiting);
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, quiet ? 0 : 0.25, true);
+        // A pass with nothing to wait for still serves what is ready. Otherwise it lasts until Node's next timer, since a timer
+        // doesn't end a run of the run loop, and CFRunLoopStop might end a dialog's instead. 0.25 s bounds how late idle is
+        // asked again.
+        uv_update_time(h->loop);
+        const int timeout = uv_backend_timeout(h->loop);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, quiet ? 0 : timeout < 0 || timeout > 250 ? 0.25 : timeout / 1000.0, true);
     }
     return 0;
 }

@@ -9,7 +9,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
-#include "EHNodeHost.h"
+#include "EHNodeFilter.h"
 
 static int gFailures;
 #define CHECK(condition) do { if (!(condition)) { gFailures++; printf("line %d: %s\n", __LINE__, #condition); } } while (0)
@@ -57,7 +57,7 @@ static void options_kept(void) {
     setenv("NODE_OPTIONS", "  --require /x.js --max-http-header-size=1234   --http-parser=llhttp -r x --max-http-header-sizes=9", 1);
     setenv("NODE_EXTRA_CA_CERTS", "/ca", 1);
     setenv("NODE_REPL_EXTERNAL_MODULE", "/m", 1);
-    NSString *said = errorsFrom(^{ filter(EHNodeOptionsVariable); });
+    NSString *said = errorsFrom(^{ filter(EHFuseNodeOptions); });
     CHECK(is("NODE_OPTIONS", "--max-http-header-size=1234 --http-parser=llhttp"));
     CHECK(is("NODE_EXTRA_CA_CERTS", "/ca"));
     CHECK(is("NODE_REPL_EXTERNAL_MODULE", "/m"));
@@ -67,25 +67,25 @@ static void options_kept(void) {
 }
 static void options_all_dropped(void) {
     setenv("NODE_OPTIONS", "--expose-internals", 1);
-    errorsFrom(^{ filter(EHNodeOptionsVariable); });
+    errorsFrom(^{ filter(EHFuseNodeOptions); });
     CHECK(is("NODE_OPTIONS", NULL));
 }
 static void options_harmless_is_silent(void) {
     setenv("NODE_OPTIONS", "--http-parser=llhttp", 1);
-    CHECK([errorsFrom(^{ filter(EHNodeOptionsVariable); }) length] == 0);
+    CHECK([errorsFrom(^{ filter(EHFuseNodeOptions); }) length] == 0);
     CHECK(is("NODE_OPTIONS", "--http-parser=llhttp"));
 }
 static void options_newline(void) {
     // Only spaces separate, for Node as for the filter: the whole word goes, by its name.
     setenv("NODE_OPTIONS", "--require=/x\n--http-parser=llhttp --max-http-header-size=1\t--require=/x", 1);
-    NSString *said = errorsFrom(^{ filter(EHNodeOptionsVariable); });
+    NSString *said = errorsFrom(^{ filter(EHFuseNodeOptions); });
     CHECK(is("NODE_OPTIONS", "--max-http-header-size=1\t--require=/x"));
     CHECK([[said componentsSeparatedByString:@"\n"] count] == 2);   // still one line
 }
 static void options_quoted(void) {
     // Node joins what double quotes hold and drops the quotes, so a quoted name must not pass as another one.
     setenv("NODE_OPTIONS", "\"--require\" /x.js --http-parser=\"a --require /x.js\"", 1);
-    errorsFrom(^{ filter(EHNodeOptionsVariable); });
+    errorsFrom(^{ filter(EHFuseNodeOptions); });
     CHECK(is("NODE_OPTIONS", NULL));
 }
 static void options_fuse_off(void) {
@@ -110,7 +110,7 @@ static void setAll(void) {
 }
 static void set_aside(void) {
     setAll();
-    filter(EHNodeOptionsVariable | EHNodeInspect);
+    filter(EHFuseNodeOptions | EHFuseInspect);
     for (NSString *name in @[@"OPENSSL_CONF", @"OPENSSL_MODULES", @"OPENSSL_ENGINES", @"SSL_CERT_FILE", @"SSL_CERT_DIR"])
         CHECK(is([name UTF8String], NULL));
     CHECK(strcmp(kept("OPENSSL_CONF"), "/o") == 0);
@@ -118,7 +118,7 @@ static void set_aside(void) {
     CHECK(strcmp(kept("OPENSSL_ENGINES"), "/e") == 0);
     CHECK(strcmp(kept("SSL_CERT_FILE"), "") == 0);   // set but empty is still set
     CHECK(strcmp(kept("SSL_CERT_DIR"), "unset") == 0);
-    CHECK(gKept.mode == EHNodeFilterApp && gKept.flags == (EHNodeOptionsVariable | EHNodeInspect));
+    CHECK(gKept.mode == EHNodeFilterApp && gKept.flags == (EHFuseNodeOptions | EHFuseInspect));
 }
 static void node_mode_sets_one_aside(void) {
     setAll();
@@ -149,7 +149,7 @@ static void node_mode_from_another_program(void) {
     setenv("NODE_OPTIONS", kOptions, 1);
     setenv("NODE_REPL_EXTERNAL_MODULE", "/m", 1);
     setenv("NODE_EXTRA_CA_CERTS", "/ca", 1);
-    NSString *said = errorsFrom(^{ EHNodeFilterEnvironment(EHNodeFilterNode, EHNodeOptionsVariable, &gKept, NULL); });
+    NSString *said = errorsFrom(^{ EHNodeFilterEnvironment(EHNodeFilterNode, EHFuseNodeOptions, &gKept, NULL); });
     CHECK(is("NODE_OPTIONS", NULL) && is("NODE_REPL_EXTERNAL_MODULE", NULL) && is("NODE_EXTRA_CA_CERTS", "/ca"));
     CHECK([[said componentsSeparatedByString:@"\n"] count] == 2);   // one line
 }
@@ -174,7 +174,7 @@ static void node_mode_from_this_program(void) {
         return;
     }
     BOOL on = strcmp(role, "on") == 0;
-    NSString *said = errorsFrom(^{ EHNodeFilterEnvironment(EHNodeFilterNode, on ? EHNodeOptionsVariable : 0, &gKept, NULL); });
+    NSString *said = errorsFrom(^{ EHNodeFilterEnvironment(EHNodeFilterNode, on ? EHFuseNodeOptions : 0, &gKept, NULL); });
     CHECK([said length] == 0);
     CHECK(is("NODE_OPTIONS", on ? kOptions : NULL));
     CHECK(is("NODE_EXTRA_CA_CERTS", on ? "/ca" : NULL));
@@ -185,7 +185,7 @@ static void twice_in_the_environment(void) {
     extern char **environ;
     char *twice[] = {(char *)"NODE_OPTIONS=--require=/x --http-parser=a", (char *)"HOME=/h", (char *)"NODE_OPTIONS=--require=/x", NULL};
     environ = twice;
-    errorsFrom(^{ filter(EHNodeOptionsVariable); });
+    errorsFrom(^{ filter(EHFuseNodeOptions); });
     int found = 0;
     for (char **e = environ; *e; e++) if (strncmp(*e, "NODE_OPTIONS=", 13) == 0) {
         found++;
@@ -202,6 +202,17 @@ static void inserted_libraries_removed(void) {
     filter(0);
     CHECK(is("DYLD_INSERT_LIBRARIES", keep));
 }
+static void inserted_libraries_twice(void) {
+    // The runtime added its entry behind an inherited one. Each is cleaned where it stands, and an empty one goes
+    extern char **environ;
+    char *twice[] = {(char *)"DYLD_INSERT_LIBRARIES=/u/mine.dylib", (char *)"A=1", (char *)"DYLD_INSERT_LIBRARIES=" APP "libobjcShim.dylib",
+                     (char *)"DYLD_INSERT_LIBRARIES=" APP "preload/a.dylib:/u/other.dylib", (char *)"B=2", NULL};
+    environ = twice;
+    filter(0);
+    NSMutableArray *left = [NSMutableArray array];
+    for (char **e = environ; *e; e++) [left addObject:@(*e)];
+    CHECK(([left isEqual:@[@"DYLD_INSERT_LIBRARIES=/u/mine.dylib", @"A=1", @"DYLD_INSERT_LIBRARIES=/u/other.dylib", @"B=2"]]));
+}
 static void inserted_libraries_all_removed(void) {
     setenv("DYLD_INSERT_LIBRARIES", APP "libobjcShim.dylib:" APP "preload/a.dylib", 1);
     CHECK(EHNodeFilterEnvironment(EHNodeFilterNode, 0, &gKept, NULL) == 0);
@@ -213,7 +224,7 @@ static void own_names_removed(void) {
                      @"EH_RESOURCE_PATH"];
     for (NSString *name in [own arrayByAddingObjectsFromArray:@[@"EH_OTHER", @"EH_APP_NAMES", @"EH_APP", @"EH_DEBUG"]])
         setenv([name UTF8String], "x", 1);
-    filter(EHNodeOptionsVariable | EHNodeInspect);
+    filter(EHFuseNodeOptions | EHFuseInspect);
     for (NSString *name in own) CHECK(is([name UTF8String], NULL));
     for (NSString *name in @[@"EH_OTHER", @"EH_APP_NAMES", @"EH_APP", @"EH_DEBUG"]) CHECK(is([name UTF8String], "x"));
 }
@@ -228,13 +239,13 @@ static void others_untouched(void) {
 }
 static void signal_blocked(void) {
     CHECK(!blocked(SIGUSR1));
-    filter(EHNodeOptionsVariable);
+    filter(EHFuseNodeOptions);
     CHECK(blocked(SIGUSR1));
     CHECK(!blocked(SIGUSR2) && !blocked(SIGTERM));
     kill(getpid(), SIGUSR1);   // or its default action would end this program
 }
 static void signal_not_blocked(void) {
-    filter(EHNodeOptionsVariable | EHNodeInspect);
+    filter(EHFuseNodeOptions | EHFuseInspect);
     CHECK(!blocked(SIGUSR1));
 }
 static void arguments_kept(void) {
@@ -245,15 +256,15 @@ static void arguments_kept(void) {
     NSString *want = @"/A --trace-warnings --diagnostic-dir=/d --dns-result-order=ipv4first --no-deprecation"
                      @" --throw-deprecation --trace-deprecation --no-experimental-global-navigator";
     CHECK([arguments(all, 0) isEqual:want]);
-    CHECK([arguments(all, EHNodeOptionsVariable | EHNodeInspect) isEqual:want]);
+    CHECK([arguments(all, EHFuseNodeOptions | EHFuseInspect) isEqual:want]);
 }
 static void arguments_inspect(void) {
     NSArray *all = @[@"/A", @"--debug", @"--debug-brk", @"--debug-port=1", @"--inspect", @"--inspect=0", @"--inspect-brk",
                      @"--inspect-brk-node", @"--inspect-port=1", @"--inspect-publish-uid=http",
                      @"--experimental-network-inspection", @"--experimental-inspector-network-resource",
                      @"--experimental-transform-types"];
-    CHECK([arguments(all, EHNodeInspect) isEqual:[all componentsJoinedByString:@" "]]);
-    CHECK([arguments(all, EHNodeOptionsVariable) isEqual:@"/A"]);
+    CHECK([arguments(all, EHFuseInspect) isEqual:[all componentsJoinedByString:@" "]]);
+    CHECK([arguments(all, EHFuseNodeOptions) isEqual:@"/A"]);
 }
 static void arguments_after_dashes(void) {
     // Node parses nothing after "--", so it must stay ahead of what followed it.
@@ -264,7 +275,7 @@ static void arguments_after_dashes(void) {
 static void arguments_first(void) {
     // Whoever starts a program chooses its argv[0], and Node looks for options there
     for (NSString *first in @[@"--env-file=/e", @"--env-file", @"--inspect=0", @"-r", @"--trace-warnings", @"-", @"--"])
-        CHECK(([arguments(@[first, @"--trace-warnings"], EHNodeInspect) isEqual:@"node --trace-warnings"]));
+        CHECK(([arguments(@[first, @"--trace-warnings"], EHFuseInspect) isEqual:@"node --trace-warnings"]));
     CHECK([arguments(@[@"", @"x"], 0) isEqual:@""]);
     CHECK([arguments(@[@"X--inspect"], 0) isEqual:@"X--inspect"]);
 }
@@ -289,7 +300,7 @@ static const struct { const char *name; void (*run)(void); } gCases[] = {
     CASE(options_kept), CASE(options_all_dropped), CASE(options_harmless_is_silent), CASE(options_newline),
     CASE(options_quoted), CASE(options_fuse_off), CASE(set_aside), CASE(node_mode_sets_one_aside),
     CASE(only_once), CASE(no_such_mode), CASE(node_mode_from_another_program), CASE(node_mode_from_this_program),
-    CASE(twice_in_the_environment), CASE(inserted_libraries_removed), CASE(inserted_libraries_all_removed), CASE(others_untouched), CASE(own_names_removed),
+    CASE(twice_in_the_environment), CASE(inserted_libraries_removed), CASE(inserted_libraries_all_removed), CASE(inserted_libraries_twice), CASE(others_untouched), CASE(own_names_removed),
     CASE(signal_blocked), CASE(signal_not_blocked),
     CASE(arguments_kept), CASE(arguments_inspect), CASE(arguments_after_dashes), CASE(arguments_first), CASE(threads_after_webkit),
 };
