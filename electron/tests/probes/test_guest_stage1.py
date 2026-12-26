@@ -53,7 +53,7 @@ if [ "$status" -ge 128 ]; then
   echo "   ... downloads: the last check" >&2
   # it stands in for ReportCrash too
   [ ! -d "$HOME/Library/Logs/DiagnosticReports" ] || echo "Thread 0 Crashed" > "$HOME/Library/Logs/DiagnosticReports/APITest_new.crash"
-  kill -$((status - 128)) $$
+  exit "$status"  # what the runner says of one that a signal ended (tests/no-crash-reports.sh)
 fi
 [ -z "$report" ] || cat "$report"
 exit "$status"
