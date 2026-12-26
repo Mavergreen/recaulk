@@ -352,9 +352,10 @@ test('a function whose proxy is gone is let go', async () => {
   require('v8').setFlagsFromString('--expose-gc');
   const gc = require('vm').runInNewContext('gc');
   const view = new View({ order: ['page', 'preload'], before: TAKE_NODE, preloads: [{ path: '/p', source: `const b = require('electron').contextBridge;
-    window.made = new WeakRef(() => 1); b.exposeInMainWorld('give', () => made.deref() || null)` }] });
+    window.strong = () => 1; window.made = new WeakRef(strong); b.exposeInMainWorld('give', () => made.deref() || null)` }] });
   await settle();
   view.page('var held = give()');
+  view.preload('window.strong = null');
   await settle(); gc(); await settle(); gc(); await settle();
   assert.strictEqual(view.page('held()'), 1);
   view.page('held = null');
