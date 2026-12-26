@@ -128,6 +128,8 @@ extern NSArray *gPanelURLs;              // what the open panel gives; nil: it i
 //         pathFor(FILE)  webUtils.getPathForFile
 extern NSString *const kUnit;
 
+EHPreloadScript *preloadScript(NSString *source);
+id<EHEngineView> viewWith(Host *host, NSInteger viewId, NSArray *scripts);   // EHPreloadScripts, and nothing of the case's own beside them
 id<EHEngineView> viewFor(Host *host, NSInteger viewId, NSString *preload);   // preload: one script, or nil
 id<EHEngineView> unitView(Host *host, NSInteger viewId, NSString *more);     // with kUnit, and then more in the same script
 NSArray *preloads(NSArray *sources);     // EHPreloadScripts, with what the runtime needs before them

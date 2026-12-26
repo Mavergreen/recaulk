@@ -418,6 +418,29 @@ static void page_has_no_way_in(void) {
     [view close];
 }
 
+// spec: electron/runtime/host/EHEngine.h documentId, new for each document -- the host takes a message that names a document for its
+//       main frame's. So a frame may not speak with the page's; here it can't speak at all, though its preload asks for every frame
+static void frames_do_not_speak_as_the_page(void) {
+    Ears *host = ears();
+    EHPreloadScript *script = preloadScript([kNames stringByAppendingString:[kEcho stringByAppendingString:@"ipcRenderer.send('here', location.href);"]]);
+    [script setAllFrames:YES];
+    id<EHEngineView> view = viewWith(host, 1, @[script]);
+    show(host, view, served(@"page?top"));
+    checkWorks(host, view, @"the page");
+    NSString *document = [lastFrame(host) documentId];
+    [host->heard removeAllObjects];
+    for (NSString *inside in @[served(@"page?top"), served(@"page?in"), otherSite(@"page?in")]) {   // the first has the page's own address
+        CHECK([value(view, [NSString stringWithFormat:@"new Promise((done) => { document.querySelectorAll('iframe').forEach((f) => f.remove());"
+            " const f = document.createElement('iframe'); f.src = '%@'; f.onload = () => done('loaded'); document.body.append(f); })", inside]) isEqual:@"loaded"], @"%@", inside);
+        letPass(0.2);
+        CHECK([host->heard count] == 0, @"%@: %@", inside, host->heard);
+        checkWorks(host, view, inside);
+        for (Said *said in host->heard) CHECK([[[said frame] documentId] isEqual:document] && [[said frame] isMainFrame] && [[[said frame] url] isEqual:served(@"page?top")], @"%@", inside);
+        [host->heard removeAllObjects];
+    }
+    [view close];
+}
+
 static void real_origins(void) {
     Ears *host = ears();
     id<EHEngineView> view = viewOf(host, 1, kEcho);
@@ -1174,7 +1197,7 @@ static const EHForms kForms = {.resultOf = wkResultOf, .attributed = YES};
 #define CASE(name) {#name, name, 0, NULL}
 static const EHCase kCases[] = {
     CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
-    CASE(first_line_sync), CASE(page_has_no_way_in), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
+    CASE(first_line_sync), CASE(page_has_no_way_in), CASE(frames_do_not_speak_as_the_page), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
     CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
     CASE(page_may_stay_open), CASE(page_may_refuse_to_go), CASE(frame_may_refuse_to_go), CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),

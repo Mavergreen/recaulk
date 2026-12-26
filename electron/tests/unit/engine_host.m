@@ -209,7 +209,7 @@ NSString *const kUnit =
     "};\n"
     "contextBridge.exposeInMainWorld('unit', unit);\n";
 
-static EHPreloadScript *preloadScript(NSString *source) {
+EHPreloadScript *preloadScript(NSString *source) {
     EHPreloadScript *script = [[[EHPreloadScript alloc] init] autorelease];
     [script setSource:source];
     [script setWorld:EHWorldPreload];
@@ -221,7 +221,7 @@ NSArray *preloads(NSArray *sources) {
     for (NSString *source in sources) [scripts addObject:preloadScript(source)];
     return scripts;
 }
-static id<EHEngineView> viewWith(Host *host, NSInteger viewId, NSArray *scripts) {
+id<EHEngineView> viewWith(Host *host, NSInteger viewId, NSArray *scripts) {
     EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
     [configuration setViewId:viewId];
     [configuration setFrame:NSMakeRect(0, 0, 300, 200)];
