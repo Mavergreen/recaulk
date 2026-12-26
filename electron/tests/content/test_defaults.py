@@ -1332,15 +1332,21 @@ class Recorded(Base):
                 for r in roots:
                     self.assertEqual(d.payload_path(os.path.join(root, r, "p.js"), root, roots), "app/p.js")
 
-    def test_a_payload_path_is_in_nfc(self):
-        # platform: HFS+ gives a name back decomposed, and a receipt's names are NFC (receipt-schema.json, rule written)
-        def at(p, resolve=lambda p: p):
-            return d.payload_path(p, "/R", self.ROOTS, resolve)
-        self.assertEqual(at("/R/app.asar/e\u0301/p.js"), "app.asar/\u00e9/p.js")
-        self.assertEqual(at("/R/app.asar/\u00e9/p.js"), "app.asar/\u00e9/p.js")
-        self.assertEqual(at("/R/app.asar/\u00e9/p.js", lambda p: p.replace("\u00e9", "e\u0301")), "app.asar/\u00e9/p.js")
-        # the directory that holds the payload may be spelled in any way
-        self.assertEqual(d.payload_path("/e\u0301/app.asar/p.js", "/e\u0301", self.ROOTS, lambda p: p), "app.asar/p.js")
+    def test_names_are_the_same_in_nfc(self):
+        # spec: grammar.md "The recorded set", rule 6 -- HFS+ gives a name back decomposed, and a receipt's are NFC
+        def at(p):
+            return d.payload_path(p, "/App/Contents/Resources", self.ROOTS, lambda p: p)
+        for name in ("e\u0301", "\u00e9"):
+            self.assertEqual(at("/App/Contents/Resources/app.asar/%s/p.js" % name), "app.asar/%s/p.js" % name, "as the disk has it")
+        same = (("e\u0301", "\u00e9"), ("s\u0323\u0307", "\u1e69"), ("\u1112\u1161\u11ab", "\ud55c"))
+        for a, b in same + tuple((b, a) for a, b in same) + tuple((a, a) for a, _ in same):
+            with self.subTest(disk=a, recorded=b):
+                self.check([self.record(preload="app.asar/%s/p.js" % b)], {"preload": "/App/Contents/Resources/app.asar/%s/p.js" % a})
+        for a, b in (("e\u0301", "e"), ("e\u0301", "\u00c9"), ("\u00df", "ss"), ("a", "A")):
+            with self.subTest(disk=a, recorded=b):
+                self.refuses([self.record(preload="app.asar/%s/p.js" % b)], {"preload": "/App/Contents/Resources/app.asar/%s/p.js" % a})
+        # a store's name is the app's own text, and no name on a disk
+        self.refuses([self.record(partition="\u00e9")], {"preload": self.PRE, "partition": "e\u0301"})
 
     def test_a_name_the_record_lacks(self):
         bare = self.record()

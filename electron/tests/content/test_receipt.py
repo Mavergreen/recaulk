@@ -877,9 +877,19 @@ class Receipt(unittest.TestCase):
             if f["path"] == RES + "app.asar/lib/b.js":
                 f["original"] = RES + "app.asar/Lib/b.js"
         p.read_receipt(*packed(r))
-        # platform: HFS+ gives a name back decomposed, and a receipt has it in NFC
-        p.read_receipt(*packed(holding("app.asar/\u00e9/p.js", preload="app.asar/\u00e9/p.js")))
-        self.refused("paths", holding("app.asar/\u00e9/p.js", preload="app.asar/e\u0301/p.js"))
+
+        # spec: 2026-12-26 re-review of the C reader, 1 -- a reader compares the characters as they are, and converts nothing
+        for composed, other in (("\u00e9", "e\u0301"), ("K", "\u212a"), ("\ud55c", "\u1112\u1161\u11ab")):
+            for output in (composed, other):
+                for preload in (composed, other):
+                    r = holding("app.asar/%s/p.js" % output, preload="app.asar/%s/p.js" % preload)
+                    with self.subTest(output=output, preload=preload):
+                        if output == preload:
+                            p.read_receipt(*packed(r))
+                        else:
+                            self.refused("paths", r)
+        says = [x["says"] for x in p.RECEIPT["rules"] if x["id"] == "paths"][0]
+        self.assertIn("the same characters, with nothing converted", says)
 
     def test_the_combinations_of_one_record(self):
         flags = [x["name"] for x in d.version_row(p.CONTENT.table, VERSION)["preferences"] if x["types"] == ["boolean"]]
