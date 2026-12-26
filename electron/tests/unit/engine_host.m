@@ -66,7 +66,7 @@ void letPass(NSTimeInterval seconds) { turn(seconds, nil); }
 }
 - (void)dealloc {
     [events release]; [messages release]; [frames release]; [finishedURL release]; [failedURL release];
-    [failure release]; [openURL release]; [files release];
+    [failure release]; [openURL release]; [openFrameName release]; [files release];
     [onMessage release]; [onStart release];
     [onFinish release]; [onSync release]; [onDialog release]; [onOpen release]; [onMenu release]; [onNavigate release];
     [onChoose release]; [requests release]; [loads release]; [onRequest release]; [onStage release];
@@ -137,6 +137,7 @@ void letPass(NSTimeInterval seconds) { turn(seconds, nil); }
 - (id<EHEngineView>)view:(id<EHEngineView>)view openRequested:(EHOpenRequest *)request {
     [events addObject:@"open"];
     [openURL release]; openURL = [[request url] copy];
+    [openFrameName release]; openFrameName = [[request frameName] copy];
     openViaLink = [request viaLink];
     CHECK([[request opener] viewId] == [view viewId]);
     if (onOpen) onOpen(view);

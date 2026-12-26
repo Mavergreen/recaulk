@@ -24,6 +24,7 @@ event_order both
 close_inside_event both
 close_inside_open_requested both
 open_requested_by_script webkit1 calls its delegate method, as window.open gets no further; wk_open_by_script
+link_names_its_window webkit1 its delegate method gets the target of a link
 wk_open_by_script wk window.open reaches only this engine; open_requested_by_script
 close_inside_dialog both
 dialog_answer_while_closing webkit1 its evaluate: goes on in a closed view

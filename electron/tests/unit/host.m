@@ -863,16 +863,17 @@ static void confirm_answer(void) {
     EXPECT(@"alert \"Sure?\" []");
 }
 
-static void open_requested(BOOL viaLink) {
+static void open_requested_as(BOOL viaLink, NSString *name) {
     EHFrameRef *opener = [EHFrameRef frameWithViewId:kWindow documentId:@"d" frameId:nil isMainFrame:NO url:@"" origin:@""
                                                world:EHWorldPage attributed:NO];
-    id child = [[view() delegate] view:view() openRequested:[EHOpenRequest requestWithURL:@"http://unit.invalid/new" frameName:nil
+    id child = [[view() delegate] view:view() openRequested:[EHOpenRequest requestWithURL:@"http://unit.invalid/new" frameName:name
                                                                                  features:nil viaLink:viaLink opener:opener]];
     CHECK(!child, @"%@", child);
 }
+static void open_requested(BOOL viaLink) { open_requested_as(viaLink, nil); }
 // spec: electron/runtime/host/EHWindow.m view:openRequested: -- the app decides on both
 static void window_or_link(BOOL viaLink) {
-    NSString *asked = @"app asked window.openRequest {url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
+    NSString *asked = @"app asked window.openRequest {frameName: \"\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
     // No answer: the app has allowed nothing
     for (id answer in @[[NSNull null], @{@"action": @"deny"}, @{}, @{@"action": @"allow", @"hooks": @{}}]) {
         [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return answer == [NSNull null] ? nil : answer; }];
@@ -882,7 +883,12 @@ static void window_or_link(BOOL viaLink) {
     }
 }
 
-static void link_with_a_target(void) { window_or_link(YES); }
+static void link_with_a_target(void) {
+    window_or_link(YES);
+    [gProcess setAnswer:nil];
+    open_requested_as(YES, @"mine");
+    EXPECT(@"app asked window.openRequest {frameName: \"mine\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s");
+}
 static void window_open(void) { window_or_link(NO); }
 
 // spec: electron/runtime/host/EHAcceptor.h acceptCreation: `opener` -- and what the opener gave after it was accepted doesn't count
@@ -898,7 +904,7 @@ static void window_open_as_accepted(void) {
         return @{@"action": @"allow", @"handlers": creation(@{})[@"handlers"], @"hooks": @{@"setWindowOpenHandler":
             @{@"explicit": @{@"nodeIntegration": @YES}, @"store": @"persist:a", @"preload": preload, @"uncarried": uncarried}}};
     }];
-    NSString *asked = @"app asked window.openRequest {url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
+    NSString *asked = @"app asked window.openRequest {frameName: \"\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
     NSString *accept = [NSString stringWithFormat:@"accept {decided: [], explicit: {}, %@, kind: \"window-open\", opener: {creation: "
         "\"the opener's\", features: {}, "
         "hooks: {setWindowOpenHandler: {explicit: {nodeIntegration: true}, preload: \"app/child.js\", store: \"persist:a\"}}, link: false}, "

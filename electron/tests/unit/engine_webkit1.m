@@ -173,6 +173,24 @@ void open_requested_by_script(void) {
     quiet(host, view);
 }
 
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- it gives the target as the page wrote it, of a form too
+void link_names_its_window(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<a href='http://unit.invalid/new' target=mine>x</a><a href='http://unit.invalid/new' target=_BLANK>x</a>"
+        "<form action='http://unit.invalid/new' target=theirs><input type=submit></form>");
+    NSArray *names = @[@"mine", @"_BLANK", @"theirs"];
+    for (NSString *name in names) {
+        [host->openURL release]; host->openURL = nil;
+        [view evaluate:[NSString stringWithFormat:@"document.querySelector('[target=%@]').%@(); ''", name, name == [names lastObject] ? @"submit" : @"click"]
+               inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {}];
+        CHECK(waitFor(^BOOL { return host->openURL != nil; }));
+        CHECK([host->openFrameName isEqual:name] && host->openViaLink, @"%@", host->openFrameName);
+    }
+    [view close];
+    quiet(host, view);
+}
+
 void dialog_answer_while_closing(void) {
     for (int accepted = 0; accepted < 2; accepted++) {
         Host *host = [[Host new] autorelease];

@@ -35,6 +35,7 @@
     BOTH(close_inside_event) \
     BOTH(close_inside_open_requested) \
     WEBKIT1(open_requested_by_script, "calls its delegate method, as window.open gets no further; wk_open_by_script") \
+    WEBKIT1(link_names_its_window, "its delegate method gets the target of a link") \
     WK(wk_open_by_script, "window.open reaches only this engine; open_requested_by_script") \
     BOTH(close_inside_dialog) \
     WEBKIT1(dialog_answer_while_closing, "its evaluate: goes on in a closed view") \

@@ -488,14 +488,14 @@ function build(channel, env) {
     if (decision === null) return `${mustBe}, but was instead null.`;
     return ['allow', 'deny'].includes(decision.action) ? null : `${mustBe} with an 'action' property of 'allow' or 'deny'.`;
   };
-  channel.handle('window.openRequest', ({ windowId, url }) => {
+  channel.handle('window.openRequest', ({ windowId, url, frameName = '' }) => {
     const window = windows.get(windowId);
     if (!window) return { action: 'deny' };
     const handler = window.webContents.windowOpenHandler;
     const handlers = handlersNow();
     if (!handler) return { action: 'allow', handlers, hooks: {} };
     try {
-      const decision = handler({ url, frameName: '', features: '', disposition: 'new-window' });
+      const decision = handler({ url, frameName: /^_blank$/i.test(frameName) ? '' : frameName, features: '', disposition: 'new-window' });
       const why = whyNoWindow(decision);
       if (why) console.error(why);
       if (why || decision.action === 'deny') return { action: 'deny' };

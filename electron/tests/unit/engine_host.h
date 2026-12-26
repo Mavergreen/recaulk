@@ -53,7 +53,7 @@ void letPass(NSTimeInterval seconds);    // so that what must not come could
     NSMutableArray *events, *messages, *frames;   // names; gForms->textOf; EHFrameRefs
     NSString *finishedURL, *failedURL;
     NSError *failure;
-    NSString *openURL;
+    NSString *openURL, *openFrameName;
     BOOL openViaLink;
     NSArray *files;
     void (^onMessage)(id<EHEngineView> view, NSString *text);

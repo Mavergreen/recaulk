@@ -410,7 +410,8 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (id<EHEngineView>)view:(id<EHEngineView>)view openRequested:(EHOpenRequest *)request {
     [[self retain] autorelease];
     NSString *url = [request url];
-    id decision = [_mainProcess callSync:@"window.openRequest" payload:@{@"windowId": @(_windowId), @"url": url} timeout:5.0];
+    id decision = [_mainProcess callSync:@"window.openRequest" payload:@{@"windowId": @(_windowId), @"url": url,
+        @"frameName": [request frameName] ?: @""} timeout:5.0];
     if (![(EHApp *)[NSApp delegate] window:self mayOpen:request answer:decision]) return nil;
     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:url]];
     return nil;

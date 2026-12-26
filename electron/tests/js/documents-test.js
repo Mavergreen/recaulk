@@ -434,6 +434,13 @@ const cases = {
       }
     } finally { console.error = error; }
     assert.deepStrictEqual(answers({ action: 'allow', overrideBrowserWindowOptions: 'text' }), hook());
+    // _blank is no name (HTML, "the rules for choosing a navigable")
+    for (const [target, frameName] of [['mine', 'mine'], ['_BLANK', ''], ['', ''], [undefined, '']]) {
+      let given = null;
+      webContents.setWindowOpenHandler((details) => { given = details; return { action: 'deny' }; });
+      host.channel.handlers.get('window.openRequest')({ windowId: id, url: 'http://unit.invalid/', frameName: target });
+      assert.deepStrictEqual(given, { url: 'http://unit.invalid/', frameName, features: '', disposition: 'new-window' });
+    }
     BrowserWindow.fromId(id).destroy();
     assert.deepStrictEqual(asked(), denied);
   },

@@ -778,17 +778,17 @@ static NSNumber *modified(const struct stat *file) {
     return items;
 }
 
-- (void)requestOpen:(NSURL *)url viaLink:(BOOL)viaLink {
+- (void)requestOpen:(NSURL *)url named:(NSString *)frameName viaLink:(BOOL)viaLink {
     if (!url) return;
     [[self retain] autorelease];
-    EHOpenRequest *request = [EHOpenRequest requestWithURL:[url absoluteString] frameName:nil features:nil viaLink:viaLink
+    EHOpenRequest *request = [EHOpenRequest requestWithURL:[url absoluteString] frameName:frameName features:nil viaLink:viaLink
                                                     opener:[self sender]];
     EHAskNow(self, ^{ [[self heldDelegate] view:self openRequested:request]; });
 }
 
 // window.open. The engine makes no child views (EHWebKit1Engine.m), so the page is always given nil.
 - (WebView *)webView:(WebView *)sender createWebViewWithRequest:(NSURLRequest *)request {
-    [self requestOpen:[request URL] viaLink:NO];
+    [self requestOpen:[request URL] named:nil viaLink:NO];
     return nil;
 }
 
@@ -899,7 +899,7 @@ static NSNumber *modified(const struct stat *file) {
         request:(NSURLRequest *)request newFrameName:(NSString *)frameName
         decisionListener:(id<WebPolicyDecisionListener>)listener {
     [[listener retain] autorelease];     // the app is asked, and may close this view
-    [self requestOpen:[request URL] viaLink:YES];
+    [self requestOpen:[request URL] named:frameName viaLink:YES];
     [listener ignore];
 }
 
