@@ -1,6 +1,7 @@
 # platform: host-agnostic -- python3; GUEST_PYTHON also runs what the guest runs under its own python 2.7
 # spec: electron/tests/probes/selection.py, judge.py, guest-lanes.sh, guest-prepare.sh -- one file selects, a name nobody knows
 #       changes nothing, and what was selected and not judged to pass fails the job
+import importlib
 import json
 import os
 import re
@@ -61,12 +62,14 @@ def pane_lines(leave=(), **change):
 
 def fact_lines(**change):
     """The lane's lines and a report for every run of rows.RUNS, each a good one but for those CHANGE names."""
-    sys.path.insert(0, STAGE2)
+    # by its whole name: the probes have a test_verify too
+    around = [STAGE2, os.path.join(HERE, os.pardir, os.pardir, os.pardir)]
+    sys.path[:0] = around
     try:
-        import importlib
         facts = importlib.import_module("electron.tests.stage2.test_verify")
     finally:
-        sys.path.remove(STAGE2)
+        for one in around:
+            sys.path.remove(one)
     return [facts.lines([])[0]] + FILTERED + [l for one in facts.reports(**change) for l in facts.rows.pieces(one)] + facts.lines([])[-1:]
 
 
@@ -198,8 +201,31 @@ class SelectionTest(Case):
             self.assertEqual((code, out), (2, ""))
             self.assertIn("error: node is selected and its programs are not in this build: no ", err)
 
+    def stage2_programs(self):
+        for name in ("facts-a.app/Contents/MacOS/facts.dylib", "facts-b.app/Contents/MacOS/facts.dylib", "poster", "js/world-preload.js"):
+            path = os.path.join(self.probes, "stage2", *name.split("/"))
+            if not os.path.isdir(os.path.dirname(path)):
+                os.makedirs(os.path.dirname(path))
+            open(path, "w").close()
+            yield name
+
+    def test_the_job_stops_when_the_build_lacks_stage_2s_programs(self):
+        self.select("stage2-facts")
+        output = PYTHON, os.path.join(self.probes, "selection.py"), "output"
+        for _ in self.stage2_programs():
+            pass
+        self.assertEqual(self.run_it(*output)[0], 0)
+        for name in self.stage2_programs():
+            os.unlink(os.path.join(self.probes, "stage2", *name.split("/")))
+            code, out, err = self.run_it(*output)
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("error: stage2-facts is selected and its programs are not in this build: no ", err)
+            self.assertIn(name, err)
+            list(self.stage2_programs())
+
     def test_what_the_job_is_told(self):
         self.node_programs()
+        list(self.stage2_programs())
         for text, node, fresh in (("stage0\npanes", "false", "false"), ("panes node", "true", "false"), ("stage2-facts", "false", "true")):
             self.select(text)
             code, out, err = self.run_it(PYTHON, os.path.join(self.probes, "selection.py"), "output")

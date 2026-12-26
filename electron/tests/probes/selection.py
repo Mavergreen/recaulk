@@ -74,6 +74,14 @@ def stage2_directory():
     return built if os.path.isdir(built) else os.path.join(HERE, os.pardir, "stage2")
 
 
+def whole_stage2():
+    """Refused if this is a build without what stage2-facts runs. js/ is there once electron/runtime/js has the world scripts."""
+    built = os.path.join(HERE, "stage2")
+    for name in ("facts-a.app/Contents/MacOS/facts.dylib", "facts-b.app/Contents/MacOS/facts.dylib", "poster", "js/world-preload.js"):
+        if os.path.isdir(built) and not os.path.isfile(os.path.join(built, name)):
+            raise Refused("stage2-facts is selected and its programs are not in this build: no %s" % os.path.join(built, name))
+
+
 def read_names():
     path = os.path.join(HERE, "suites")
     try:
@@ -123,6 +131,8 @@ def main(arguments):
     named = arguments[1:]
     try:
         found = plan(named or read_names(), "its arguments" if named else "the file suites")
+        if arguments[0] == "output" and found["stage2"]:
+            whole_stage2()
     except Refused as reason:
         sys.stderr.write("error: %s\n" % reason)
         return 2

@@ -19,7 +19,7 @@ OUT="${PROBES_BUILD_OUT:-$D/out}"
 sh build/build-electron-probes.sh "$OUT"
 CL="$(sh build/fetch-clang22.sh)"
 P="$OUT/wkprobe"
-for f in wkprobe probes/suites probes/selection.py probes/judge.py probes/guest-lanes.sh probes/guest-prepare.sh probes/guest_dialogs.py probes/server.py probes/run-probes.sh probes/verify.py probes/aquawebkit-version probes/pages/selftest/index.html probes/pages/session/index.html \
+for f in wkprobe probes/suites probes/selection.py probes/judge.py probes/guest-lanes.sh probes/guest-prepare.sh probes/guest_dialogs.py probes/fresh_user.py probes/guest-fresh-user.sh probes/runner-fresh-user.sh probes/server.py probes/run-probes.sh probes/verify.py probes/aquawebkit-version probes/pages/selftest/index.html probes/pages/session/index.html \
          probes/pages/bridge-world/index.html probes/pages/bridge-world/frame.html \
          probes/pages/context-bridge/index.html probes/pages/context-bridge/bridge.js \
          probes/pages/context-bridge/attack.js probes/pages/context-bridge/late.html probes/pages/sync-path/index.html \
@@ -72,6 +72,8 @@ for f in download_race window_race main_process engine; do
   for_mavericks "$OUT/probes/unit/$f"
 done
 for_mavericks "$OUT/probes/panes/panes.app/Contents/MacOS/panes.dylib"
+for_mavericks "$OUT/probes/stage2/facts-a.app/Contents/MacOS/facts.dylib"
+for_mavericks "$OUT/probes/stage2/poster"
 for_mavericks "$P"
 grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkprobe does not link WebKit"
 
@@ -108,6 +110,7 @@ grep -q -e '^/System/Library/Frameworks/Cocoa\.framework/' -e '^/System/Library/
   bad "wkprobe links neither Cocoa nor AppKit"
 
 sh tests/electron/panes-build.sh "$OUT/probes/panes" || bad "the browser-pane probes are not as the guest needs them"
+sh tests/electron/stage2-build.sh "$OUT/probes/stage2" || bad "stage 2's programs are not as the guest needs them"
 
 # spec: electron/tests/probes/verify.py apart_by_app -- one executable in two bundles that differ in identifier
 for app in a b; do
