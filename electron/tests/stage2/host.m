@@ -162,8 +162,9 @@ id factsWorld(NSString *name) {
 
 - (id)answerWithin:(double)seconds to:(void (^)(void (^done)(id result, NSError *error)))ask {
     __block id answer = nil;
-    __block BOOL answered = NO;
+    __block BOOL answered = NO, threw = NO;
     ask(^(id result, NSError *error) {
+        threw = error != nil;
         // WKError.mm -- the message first: the driver keeps 300 characters of a line, and 10.9's -description may not get to it
         NSDictionary *thrown = [error userInfo];
         if (error) fprintf(stderr, "stage2: a script failed: %s, line %s: %s\n", [[[thrown objectForKey:@"WKJavaScriptExceptionMessage"] description] UTF8String],
@@ -172,6 +173,7 @@ id factsWorld(NSString *name) {
         answered = YES;
     });
     if (!factsUntil(seconds, ^BOOL { return answered; })) fprintf(stderr, "stage2: a script did not answer\n");
+    ranClean = answered && !threw;
     return answered ? [answer autorelease] : nil;
 }
 - (id)in:(id)world run:(NSString *)script {

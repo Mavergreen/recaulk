@@ -59,14 +59,23 @@ static id worldOf(NSString *name) { return [name isEqual:@"page"] ? factsWorld(n
     return self;
 }
 
-- (void)explain {
-    for (NSString *world in @[@"page", @"preload", @"private"]) {
+- (NSDictionary *)explain {
+    NSArray *worlds = @[@"page", @"preload", @"private"];
+    NSMutableDictionary *started = [NSMutableDictionary dictionary];
+    BOOL answers = YES;
+    for (NSString *world in worlds) {
         // spec: electron/runtime/js/world-page.js, world-preload.js, world-private.js -- MARK, which each sets once it has started
-        id marked = [host in:worldOf(world) run:[world isEqual:@"page"] ? @"'recaulk-page' in document" : @"'__recaulk' in window"];
-        if ([marked isKindOfClass:[NSNumber class]] && [marked boolValue]) continue;
+        id marked = !answers ? nil : [host in:worldOf(world) run:[world isEqual:@"page"] ? @"'recaulk-page' in document" : @"'__recaulk' in window"];
+        answers = [marked isKindOfClass:[NSNumber class]];  // a page that hangs would take 5 s for each
+        [started setObject:answers ? @([marked boolValue]) : @"no answer" forKey:world];
+    }
+    for (NSString *world in worlds) {
+        if (![[started objectForKey:world] isEqual:@NO]) continue;
         fprintf(stderr, "stage2: the %s script did not start; what it throws, when run again:\n", [world UTF8String]);
         [host in:worldOf(world) run:[texts objectForKey:world]];
+        if (host->ranClean) fprintf(stderr, "stage2: nothing: what the %s script threw at first did not come again\n", [world UTF8String]);
     }
+    return started;
 }
 
 - (NSString *)prompted:(NSString *)text {

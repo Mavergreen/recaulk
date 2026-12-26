@@ -55,16 +55,17 @@ def scheme(origin):
             "indexed_db": "ok", "subtle": "ok", "websocket": "ok"}
 
 
+STARTED = dict.fromkeys(("page", "preload", "private"), True)
 CLOSING = dict((how, dict((event, cell()) for event in rows.EVENTS)) for how in rows.CLOSINGS)
 CLOSING["close"]["beforeunload"] = cell(sent=False)
 CLOSING["close"]["unload"] = cell(post="never")
 GOOD = {
-    "f1": {"loads": {"Cphg": 60, "Chpg": 40}, "restored": {"orders": {"Cph": 11, "Chp": 1}, "same_site": 10, "cross_site": 2},
+    "f1": {"started": STARTED, "loads": {"Cphg": 60, "Chpg": 40}, "restored": {"orders": {"Cph": 11, "Chp": 1}, "same_site": 10, "cross_site": 2},
            "page_refused": {"reached": True, "answer": None, "preload_same_document": True}, "crossed": {"loads": 18, "restored": 2}},
     "f2": {"closing": CLOSING, "loaded": cell("answered"), "crossed": True},
     "f3": {"pairs": {"pairs": 1000, "seen": 2000, "first_wrong": None}, "reversed": {"first_wrong": 0}},
     "f4": {"windowless": drawn(), "windowed": drawn()},
-    "f5": {"child": {"opener_bridge": True, "own_bridge": True, "own_secret": True, "opener": True}, "blank": {"scripts_ran": False},
+    "f5": {"started": STARTED, "child": {"opener_bridge": True, "own_bridge": True, "own_secret": True, "opener": True}, "blank": {"scripts_ran": False},
            "denied": {"asked": True, "null": True},
            "early": {"root": False, "zoom": [1, 1.5], "css": "ok", "style": ["rgb(4, 5, 6)", "7px"]}},
     "f6": {"drops": {"posted": 60, "entered": 58, "dropped": 52, "found": 52, "entered_to_drop_ms": [1] * 50 + [40, 900]}, "slow": {"dropped": 3, "found": 0},
@@ -80,7 +81,7 @@ GOOD = {
             "handler_grants": {"asked": True, "geolocation": "timed out"}},
     "f13": {"same_document": {"pushState": 0, "fragment": 0}, "document_open": {"commits": 0, "injected_again": True, "same_window": True, "same_document": True},
             "navigation": {"commits": 1, "injected_again": True}},
-    "f14": {"utf8": {"to_host": True, "to_page": True}, "shift_jis": {"character_set": "Shift_JIS", "to_host": True, "to_page": True},
+    "f14": {"started": STARTED, "utf8": {"to_host": True, "to_page": True}, "shift_jis": {"character_set": "Shift_JIS", "to_host": True, "to_page": True},
             "euc_jp": {"character_set": "EUC-JP", "to_host": True, "to_page": True}, "raw": {"shift_jis": "changed", "euc_jp": "changed"},
             "raw_back": {"shift_jis": "unchanged", "euc_jp": "unchanged"}},
     "f15": dict(((state, {"began": True, "tried": ["script"], "without_call": True, "after_call": state == "popup"}) for state in rows.STATES),
@@ -372,6 +373,7 @@ UNCONTROLLED = [
     ("p6", "own/fetch", "failed"), ("p6", "own/frame", "blocked"), ("p6", "own/image", "failed"),
     ("f6", "drops/entered", None), ("f6", "drops/entered", 51), ("f6", "drops/entered_to_drop_ms", [1] * 51), ("f15", "popup/tried", None),
     ("f3", "reversed/first_wrong", False), ("f3", "pairs/pairs", 10), ("f4", "windowed/ticks", 0), ("f4", "windowed/pdf", False),
+    ("f1", "started/page", False), ("f5", "started/page", "no answer"), ("f14", "started/preload", False), ("f14", "started/private", 1),
     ("f5", "child/opener_bridge", False), ("f14", "utf8/to_host", False), ("f14", "utf8/to_page", False),
     ("f5", "denied/asked", False), ("f5", "denied/null", False), ("f5", "blank/scripts_ran", "maybe"),
     ("f6", "drops", {"posted": 49, "entered": 49, "dropped": 49, "found": 49, "entered_to_drop_ms": [1] * 49}), ("f6", "slow/found", 3), ("f6", "slow/dropped", 0),
@@ -513,25 +515,43 @@ class AnswerTest(Case):
         found = self.judge(lines(reports(**changed("p1-clear", "found/persist:one/credentials", "a/persist:two"))))
         self.assertIn("is a/persist:two's", found["P1"])
 
-    def test_a_script_that_never_started_is_no_answer_of_webkits(self):
-        def f1(loads, restored):
-            checks = copy.deepcopy(GOOD["f1"])
-            checks["loads"], checks["restored"]["orders"] = loads, restored
-            return dict(f1=report("f1", checks))
+    def f1(self, loads, restored, **started):
+        """F1's report with these orders, and with what is said of the worlds' marks changed."""
+        checks = copy.deepcopy(GOOD["f1"])
+        checks["loads"], checks["restored"]["orders"] = loads, restored
+        checks["started"].update(started)
+        return dict(f1=report("f1", checks))
+
+    def test_a_script_that_did_not_start_is_no_answer_of_webkits(self):
+        silent = dict((name, dict(GOOD["f14"].get(name), to_host=False, to_page=False)) for name in ("utf8", "shift_jis", "euc_jp"))
+        childless = {"opener_bridge": True, "own_bridge": False, "own_secret": False, "opener": True}
+        none = dict(STARTED, preload=False, private=False)
+        preload, private = "the preload's script did not start", "the private script did not start"
         for change, row, words in (
-                (f1({"Cg": 100}, {"C": 12}), "F1", ("the preload's script never claimed", "the private script never claimed")),
-                (f1({"Chg": 100}, {"Ch": 12}), "F1", ("the preload's script never claimed",)),
-                (f1({"Cpg": 100}, {"Cp": 12}), "F1", ("the private script never claimed",)),
-                (dict(f5=report("f5", dict(GOOD["f5"], child=dict.fromkeys(GOOD["f5"]["child"], False)))), "F5", ("the opener has no bridge",)),
-                (dict(f14=report("f14", dict(GOOD["f14"], **dict((name, dict(GOOD["f14"].get(name), to_host=False, to_page=False))
-                                                                 for name in ("utf8", "shift_jis", "euc_jp"))))), "F14", ("in a UTF-8 page",))):
+                (self.f1({"Cg": 100}, {"C": 12}, preload=False, private=False), "F1", (preload, private)),
+                (self.f1({"Chg": 100}, {"Ch": 12}, preload=False), "F1", (preload,)),
+                (self.f1({"Cpg": 100}, {"Cp": 12}, private=False), "F1", (private,)),
+                (self.f1({"Cg": 100}, {"C": 12}, preload="no answer", private=False), "F1", ("the preload's page did not say whether its script started", private)),
+                # they claimed, and threw before they listened for pageshow
+                (self.f1({"Cphg": 100}, {"C": 12}, preload=False, private=False), "F1", (preload, private)),
+                (self.f1({"Cphg": 100}, {"Ch": 12}, preload=False), "F1", (preload,)),
+                (dict(f5=report("f5", dict(GOOD["f5"], child=dict.fromkeys(childless, False)))), "F5", ("the opener has no bridge",)),
+                # and so did the opener's, whose second run then gave it a bridge
+                (dict(f5=report("f5", dict(GOOD["f5"], started=none, child=childless))), "F5", (preload, private)),
+                (dict(f14=report("f14", dict(GOOD["f14"], **silent))), "F14", ("in a UTF-8 page",)),
+                (dict(f14=report("f14", dict(GOOD["f14"], started=none, shift_jis=silent["shift_jis"]))), "F14", (preload, private))):
             found = self.judge(lines(reports(**change)))
             self.assertEqual((self.kind(found, row), found["stage2-facts"]), ("INCOMPLETE", "INCOMPLETE " + row), found[row])
             for said in words:
                 self.assertIn(said, found[row])
-        # one that claimed now and then, or never again, did start; and what the other world did is still judged
-        for change in (f1({"Cphg": 50, "Chg": 50}, {"Cph": 12}), f1({"Cphg": 100}, {"C": 12}), f1({"Cphg": 100}, {"Ch": 12}), f1({"hCg": 100}, {"Ch": 12})):
+
+    def test_a_script_that_started_and_did_not_claim_is_an_answer(self):
+        for change in (self.f1({"Cg": 100}, {"C": 12}), self.f1({"Chg": 100}, {"Ch": 12}), self.f1({"Cpg": 100}, {"Cp": 12}),
+                       self.f1({"Cphg": 50, "Chg": 50}, {"Cph": 12}), self.f1({"Cphg": 100}, {"C": 12}), self.f1({"Cphg": 100}, {"Ch": 12}),
+                       # and what the world that did start did is judged beside one that did not
+                       self.f1({"hCg": 100}, {"Ch": 12}, preload=False), self.f1({"Cphg": 100}, {"C": 12}, preload=False)):
             self.assertEqual(self.kind(self.judge(lines(reports(**change))), "F1"), "FAIL", change)
+        self.assertIn("the preload's script started, and no claim of it reached the host", self.judge(lines(reports(**self.f1({"Chg": 100}, {"Ch": 12}))))["F1"])
 
     def test_what_was_asked_at_document_start_and_not_heard(self):
         found = self.judge(lines(reports(**changed("f5", "early", dict.fromkeys(("root", "zoom", "css", "style"))))))

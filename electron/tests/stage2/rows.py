@@ -185,21 +185,36 @@ class Findings(object):
 
 # Each judges one check of a report: (FINDINGS, its value, the report's other checks).
 
-def never_claimed(checks):
-    """The worlds, by their letters, that claimed in no load and in no page restored."""
-    orders = "".join(list(checks.get("loads") or ()) + list((checks.get("restored") or {}).get("orders") or ()))
-    return [world for world in "ph" if world not in orders]
+WORLDS = (("page", "the page's", ""), ("preload", "the preload's", "p"), ("private", "the private", "h"))  # and the letter of its claim
+
+
+def unstarted(seen):
+    """The WORLDS whose script did not get as far as its mark in a first page, before anything was run again. Such a script says
+    nothing of WebKit: it may have thrown before it claimed, or after."""
+    return [one for one in WORLDS if one_of(seen[one[0]], True, False, "no answer") is not True]
+
+
+def started(found, seen, _):
+    for name, whose, _ in unstarted(seen):
+        # the log has what it threw
+        found.need(False, "%s script did not start" % whose if seen[name] is False else "%s page did not say whether its script started" % whose)
+
+
+def f1_order(order, checks):
+    """ORDER without the claims of what did not start; and the letters there should be, but for the first script's."""
+    letters = "".join(letter for _, _, letter in unstarted(checks["started"]))
+    return "".join(one for one in order if one not in letters), set("Chp") - set(letters)
 
 
 def f1_loads(found, orders, checks):
-    never = never_claimed(checks)
-    for world in never:
-        # then the script did not start, which says nothing of the claim. The log has what it threw
-        found.need(False, "%s script never claimed" % {"p": "the preload's", "h": "the private"}[world])
+    for name, whose, letter in WORLDS:
+        if letter and checks["started"][name] is True and orders:
+            found.want(letter in "".join(orders), "%s script started, and no claim of it reached the host" % whose)
     for order, count in sorted(orders.items()):
         number(count)
         # C is the commit, p and h are the claims of the preload's and the host's own world, g is the page's first script
-        found.want(sorted(order) == sorted(set("Cghp") - set(never)) and order[0] == "C" and order[-1] == "g", "%d loads went %s" % (count, order))
+        kept, letters = f1_order(order, checks)
+        found.want(sorted(kept) == sorted(letters | set("g")) and kept[0] == "C" and kept[-1] == "g", "%d loads went %s" % (count, order))
     found.need(sum(orders.values()) == 100, "%d of 100 loads" % sum(orders.values()))
     first = set(min("ph", key=order.find) for order in orders if "p" in order and "h" in order)
     found.note("%s of the worlds: %s" % ("both orders" if len(first) == 2 else "one order", " ".join("%s:%d" % one for one in sorted(orders.items()))))
@@ -207,7 +222,8 @@ def f1_loads(found, orders, checks):
 
 def f1_restored(found, seen, checks):
     for order, count in sorted(seen["orders"].items()):
-        found.want(sorted(order) == sorted(set("Chp") - set(never_claimed(checks))) and order[0] == "C", "%d restored pages went %s" % (count, order))
+        kept, letters = f1_order(order, checks)
+        found.want(sorted(kept) == sorted(letters) and kept[0] == "C", "%d restored pages went %s" % (count, order))
     same, cross = number(seen["same_site"]), number(seen["cross_site"])
     found.need(same >= 10, "%d pages came from the cache on a return from the same site, not 10" % same)
     found.need(sum(seen["orders"].values()) == same + cross, "%d orders of %d restored pages" % (sum(seen["orders"].values()), same + cross))
@@ -294,7 +310,9 @@ def f4_windowed(found, seen, _):
     found.need(not short, "in a window too: %s" % ", ".join(short))
 
 
-def f5_child(found, seen, _):
+def f5_child(found, seen, checks):
+    if unstarted(checks["started"]):
+        return  # what does not work in the opener says nothing of a child
     if not flag(seen["opener_bridge"]):
         found.need(False, "the opener has no bridge of its own, so its child says nothing")
         return
@@ -496,7 +514,7 @@ def f14_utf8(found, seen, _):
 
 def f14_encoded(name):
     def judge(found, seen, checks):
-        if not (flag(checks["utf8"]["to_host"]) and flag(checks["utf8"]["to_page"])):
+        if unstarted(checks["started"]) or not (flag(checks["utf8"]["to_host"]) and flag(checks["utf8"]["to_page"])):
             return  # the scripts do not work anywhere, which says nothing of an encoding
         found.need(seen["character_set"] == NAMED[name], "the %s page is %s" % (name, seen["character_set"]))
         for way in ("to_host", "to_page"):
@@ -687,12 +705,12 @@ def row(name, what, means, runs, stops=None):
 
 DESIGN, BRIDGE = "stops the design", "stops the bridge"
 ROWS = [
-    row("F1", "claim", "the claim's design falls", [("f1", [("loads", f1_loads), ("restored", f1_restored), ("page_refused", f1_refused),
+    row("F1", "claim", "the claim's design falls", [("f1", [("started", started), ("loads", f1_loads), ("restored", f1_restored), ("page_refused", f1_refused),
                                               ("crossed", f1_crossed)])], DESIGN),
     row("F2", "closing", "", [("f2", [("closing", f2_closing), ("loaded", f2_loaded), ("crossed", f2_crossed)])]),
     row("F3", "order", "the engine must number its messages", [("f3", [("pairs", f3_pairs), ("reversed", f3_reversed)])], DESIGN),
     row("F4", "no window", "tests and hidden downloads need a window off screen", [("f4", [("windowless", f4_windowless), ("windowed", f4_windowed)])]),
-    row("F5", "child", "children are refused", [("f5", [("child", f5_child), ("blank", f5_blank), ("denied", f5_denied), ("early", f5_early)])]),
+    row("F5", "child", "children are refused", [("f5", [("started", started), ("child", f5_child), ("blank", f5_blank), ("denied", f5_denied), ("early", f5_early)])]),
     row("F6", "drop", "a drop is held until its script has answered", [("f6", [("drops", f6_drops), ("slow", f6_slow), ("simulated", f6_simulated), ("file_time", f6_time)])]),
     row("F7", "history", "a new scheme waits for a load that starts a new entry", [("f7", [("history", f7_history), ("bad_state", f7_bad), ("reload", f7_reload)])]),
     row("F8", "kept pages", "", [("f8", [("back", f8_back), ("reload", f8_reload)])]),
@@ -705,7 +723,7 @@ ROWS = [
     row("F13", "same document", "a commit does not mean a new document",
         [("f13", [("same_document", f13_same), ("document_open", f13_open), ("navigation", f13_navigation)])]),
     row("F14", "encoding", "the bridge's encoding is not enough",
-        [("f14", [("utf8", f14_utf8), ("shift_jis", f14_encoded("shift_jis")), ("euc_jp", f14_encoded("euc_jp")), ("raw", f14_raw), ("raw_back", f14_back)])], BRIDGE),
+        [("f14", [("started", started), ("utf8", f14_utf8), ("shift_jis", f14_encoded("shift_jis")), ("euc_jp", f14_encoded("euc_jp")), ("raw", f14_raw), ("raw_back", f14_back)])], BRIDGE),
     row("F15", "side effects", "", [("f15", [("call", f15_call)] + [(state, f15_state(state)) for state in STATES])]),
     row("F16", "sandboxed page", "the bridge must not go to such a page", [("f16", [("sandboxed", f16_sandboxed), ("plain", f16_plain)])], BRIDGE),
     # two questions: are stores apart, and does the public call clear one. Its own credentials left behind answer the second, and are told

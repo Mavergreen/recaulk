@@ -26,6 +26,8 @@ static FactsHost *plainHost(NSString *path) {
 
 static void f1(void) {
     NSMutableDictionary *loads = [NSMutableDictionary dictionary], *restored = [NSMutableDictionary dictionary];
+    // of each world: whether its script started in the first page of both orders
+    NSMutableDictionary *started = [NSMutableDictionary dictionaryWithObjects:@[@YES, @YES, @YES] forKeys:@[@"page", @"preload", @"private"]];
     int loadsCrossed = 0, restoredCrossed = 0;
     for (int first = 0; first < 2; first++) {
         FactsHost *host = [[FactsHost alloc] initWithStore:nil];
@@ -34,15 +36,19 @@ static void f1(void) {
             if ([text isEqual:@"stage2:first"]) [host->order appendString:@"g"];
             return nil;
         } copy];
+        NSDictionary *marks = nil;
         for (int n = 0; n < 50; n++) {
             [host->order setString:@""];
             pid_t before = [host process];
             if (![host load:factsURL(n >= 40 && n % 2 == 0 ? factsB : factsA, [NSString stringWithFormat:@"/first.html?%d", n])]) continue;
             add(loads, [[host->order copy] autorelease]);
-            if (n == 0) [bridge explain];
             if (n && before && [host process] != before) loadsCrossed++;
+            if (!marks) marks = [bridge explain];
         }
+        for (NSString *world in [started allKeys])
+            if (![[marks objectForKey:world] isEqual:@YES]) [started setObject:marks ? [marks objectForKey:world] : @"no answer" forKey:world];
         if (!first) continue;
+        factsCheck(@"started", started);
         factsCheck(@"loads", loads);
 
         int refused = bridge->refused;
@@ -235,7 +241,8 @@ static void f5(void) {
     FactsHost *host = [[FactsHost alloc] initWithStore:nil];
     FactsBridge *bridge = [[FactsBridge alloc] initWithHost:host preload:whoIs(@"parent") privateFirst:NO];
     if (![host load:factsURL(factsA, PLAIN)]) factsFinish(@"incomplete", @"the page did not load");
-    [bridge explain];
+    BOOL bridged = [[host in:nil run:@"window.who"] isEqual:@"parent"];
+    factsCheck(@"started", [bridge explain]);
     __block FactsHost *child = nil;
     __block FactsBridge *childs = nil;
     __block BOOL allowed = YES, asked = NO;
@@ -251,10 +258,11 @@ static void f5(void) {
     if (!child) factsFinish(@"incomplete", @"window.open did not reach the host");
     [child settled:1];
     factsUntil(2, ^BOOL { return [childs->claimed count] == 2; });
-    factsCheck(@"child", @{@"opener_bridge": @([[host in:nil run:@"window.who"] isEqual:@"parent"]),
+    factsCheck(@"child", @{@"opener_bridge": @(bridged),
                            @"own_bridge": @([[child in:nil run:@"window.who"] isEqual:@"child"]),
                            @"own_secret": @([childs->claimed count] == 2 && !childs->refused && [bridge->tokens count] == claims),
                            @"opener": @([[child in:nil run:@"window.opener && window.opener.marker"] isEqual:@"opener"])});
+    [childs explain];
 
     child = nil;
     [host in:nil run:@"window.blank = window.open(''); 1"];
@@ -715,9 +723,10 @@ static void f14(void) {
         } copy];
         if (![host load:factsURL(factsA, [NSString stringWithFormat:@"/plain.html?charset=%@", [one objectAtIndex:1]])])
             factsFinish(@"incomplete", [name stringByAppendingString:@": the page did not load"]);
-        [bridge explain];
         BOOL toPage = yes([host in:preloadWorld() run:@"both()"]);
+        NSDictionary *marks = [bridge explain];
         if (control) {
+            factsCheck(@"started", marks);
             factsCheck(name, @{@"to_host": @(toHost), @"to_page": @(toPage)});
             continue;
         }

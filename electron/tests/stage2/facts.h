@@ -29,6 +29,7 @@ int factsWebContents(void);  // how many web processes this machine runs
     NSWindow *window;                 // nil unless -show
     int commits, finishes;
     NSString *failure;                // of the last load that failed
+    BOOL ranClean;                    // whether the last script of -in:run: or -in:wait: ended, and threw nothing
     NSMutableString *order;           // what the blocks append to it, and "C" for each commit
     NSString *(^prompted)(NSString *text, id frame);  // nil answers null
     void (^message)(id message);
@@ -64,8 +65,9 @@ int factsWebContents(void);  // how many web processes this machine runs
 }
 // PRELOAD is an app's preload. The private world's script is injected before the preload world's if PRIVATEFIRST.
 - (id)initWithHost:(FactsHost *)host preload:(NSString *)source privateFirst:(BOOL)first;
-// After a load: runs each world's script that did not start once more, by a way that puts what it throws in the log.
-- (void)explain;
+// After a load: {world: whether its script had started, or "no answer"}. Then it runs each that had not once more, by a way that puts
+// what it throws in the log. That can give the page a bridge it did not have, so ask the page for its own answers first.
+- (NSDictionary *)explain;
 @end
 
 id factsWorld(NSString *name);       // nil is the page's
