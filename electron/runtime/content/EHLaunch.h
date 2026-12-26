@@ -5,15 +5,18 @@
 // tell when one was left out.
 //   webkit           the loader's own: the WebKit that is installed is at least EHReceiptWebKit, and at least the floor in
 //                    EHContentRequirements, by recaulk_webkit_order (webkit_order.h); one that it can't order refuses
-//   chosen           EHLaunchChosen, which looks at each Node by the rule installed. The next three are of the one it gives
+//   chosen           EHLaunchChosen, which looks at each Node by the rule installed. The next three, and bound, are of the one
+//                    that it gives
 //   node             EHLaunchNode
 //   addons           EHLaunchAddons
 //   presented        EHLaunchPresented
-//   bound            the loader's own: the core is opened with RTLD_NOW, and a name that the chosen Node lacks refuses, giving
-//                    that Node's release. No other Node is tried then
 //   withdrawn        EHLaunchWithdrawn
 //   statuses         EHLaunchStatuses
 //   configurations   EHAcceptConfigurations, in EHAccept.h
+//   bound            the loader's own: the core is opened with RTLD_NOW, and a name that the chosen Node lacks refuses, giving
+//                    that Node's release. No other Node is tried then
+// All but bound load nothing, so the core may be opened last, once an app that they refuse is out. The order changes no
+// verdict: an app runs only if each check lets it. Of an app that several would refuse, only the reason that is named differs.
 // One more comes later, whenever an addon is opened: files.load_before, by EHBundlePath (EHDisk.h) and EHNameSame (EHNames.h).
 // The rule creations is for the engine, at each creation, call and switch: the rest of EHAccept.h.
 #ifndef EHLAUNCH_H
@@ -43,11 +46,12 @@ int EHLaunchInstalled(const EHContent *content, const EHInstalled *node, char *w
 
 typedef struct { const char *node, *osRelease, *systemVersion; } EHMeasured;
 int EHLaunchPresented(const EHContent *content, const EHReceipt *receipt, const EHMeasured *real, char *why, size_t size);
-// NODE is process.versions.node of the one that runs, as "24.24.0", without a "v". Whether it has another major than the original's or than the one that the app was converted for goes
-// to DIFFERS, for the observation. Such a Node refuses a strict app only. One whose version couldn't be read refuses an app
-// in either mode, and then DIFFERS is 0.
+// NODE is the version of the Node that was chosen, as "24.24.0", without a "v": node_version in its embedding.json, which is
+// process.versions.node once it runs. Whether it has another major than the original's, or than the one that the app was
+// converted for, goes to DIFFERS, for the observation. Such a Node refuses a strict app only. One whose version couldn't be
+// read refuses an app in either mode, and then DIFFERS is 0.
 int EHLaunchNode(const EHReceipt *receipt, const char *node, int *differs, char *why, size_t size);
-// PRODUCT is "system", or a Mavergreen product with its VERSION. NAPI and MODULES are the running Node's,
+// PRODUCT is "system", or a Mavergreen product with its VERSION. NAPI and MODULES are the chosen Node's,
 // and 0 for one that couldn't be read.
 int EHLaunchAddons(const EHReceipt *receipt, int64_t napi, int64_t modules, const char *product, const char *version, char *why, size_t size);
 // NAMES gets a list of the entries of the vocabulary that the app calls and the content has withdrawn, sorted, each for an

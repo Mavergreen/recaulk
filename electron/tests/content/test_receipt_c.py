@@ -254,6 +254,11 @@ class Beside(a.Mirror):
             if not own and (name not in ("read_requirements", "read_vocabulary") or rule in ("nodes", "entries", "worlds", "shape")):
                 assert got["why"].startswith(rule + ": "), (name, "the reference: %s" % error, got)
             self.refusals[rule] += 1
+            if name == "check_configurations":
+                named = re.match("configurations: a ([a-z-]+) at ", str(error))
+                assert got["kind"] == named[1] if named else got["kind"], (name, "the reference: %s" % error, got)
+        elif name == "check_configurations":
+            assert got["kind"] is None, got
         elif name == "check_node":
             assert got["differs"] == result, (result, got)
         elif name == "check_withdrawn":
@@ -407,7 +412,7 @@ class Damaged(unittest.TestCase):
         self.assertTrue(self.both(r))
         content = tr.later(tr.enforced)
         self.assertEqual(p.check_configurations(r, content), None)
-        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": ""})
+        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": "", "kind": None})
         [f for f in r["findings"] if f["note"] == "The handler denies it."][0]["note"] = None
         self.sort(r)
         self.assertFalse(self.both(r))
@@ -451,7 +456,7 @@ class Damaged(unittest.TestCase):
                     except s.Refused as e:
                         error = e
                     with self.subTest(kind, value=value):
-                        self.m.same("configurations", None, error, self.m.ask_check_configurations(r, runtime))
+                        self.m.same("check_configurations", None, error, self.m.ask_check_configurations(r, runtime))
                         self.assertEqual(error is None, value is None)
 
     def outputs(self, *paths, **originals):
@@ -512,7 +517,7 @@ class Damaged(unittest.TestCase):
         r = self.lists(partitions=4096)
         p.read_receipt(*packed(r), content)
         p.check_configurations(r, content)
-        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": ""})
+        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": "", "kind": None})
 
     def test_a_chain_of_links(self):
         """platform: MAXSYMLINKS is 32 on 10.9 (sys/param.h)"""
@@ -648,7 +653,7 @@ class Popups(unittest.TestCase):
                 was(given, content)
             except s.Refused as e:
                 error = e
-            m.same("configurations", None, error, m.ask_check_configurations(given, content))
+            m.same("check_configurations", None, error, m.ask_check_configurations(given, content))
             launched["%s %s" % (kind, "refused" if error else "taken")] += 1
             return real(content, version, kind, prefs, decided, receipt)
         real = tr.accepts
@@ -1252,6 +1257,24 @@ class Launch(unittest.TestCase):
         self.r["findings"].sort(key=c.canonical)
         got = self.m.ask("receipt", hex=packed(self.r)[0].hex())
         self.assertTrue(got["ok"], got)
+
+    def test_the_kind_of_the_creation_that_no_class_takes(self):
+        """spec: observation-schema.json, configuration-refused -- it needs the kind. The first that is refused, by the receipt's order"""
+        content = tr.later(tr.every_kind)
+        kinds = {x["kind"] for x in self.r["configurations"]["creations"]}
+        self.assertGreater(len(kinds), 1)
+        self.assertEqual(self.m.ask_check_configurations(self.r, content), {"ok": True, "why": "", "kind": None})
+        for refused in [{i} for i in sorted(kinds)] + [kinds]:
+            def without(files):
+                tr.every_kind(files)
+                for x in files["classes.json"]["classes"]:
+                    x["creations"] = [k for k in x["creations"] if k not in refused]
+                tr.enforced(files)
+            now = tr.later(without)
+            first = [x["kind"] for x in self.r["configurations"]["creations"] if x["kind"] in refused][0]
+            got = self.m.ask_check_configurations(self.r, now)
+            self.assertEqual((got["ok"], got["kind"]), (False, first), got)
+            self.assertIn("a %s at " % first, got["why"])
 
     def test_both_floors(self):
         self.r["requirements"]["webkit"] = "9625.2.8.11.10"

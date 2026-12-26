@@ -135,6 +135,18 @@ static void beside(const EHJSON *request) {
     }
 }
 
+static void configurations(void) {
+    char why[1000] = "unset";
+    const char *kind = "unset";
+    int ok = EHAcceptConfigurations(content, receipt, &kind, why, sizeof why);
+    printf("{\"ok\":%s,", ok ? "true" : "false");
+    if (kind) say("kind", kind);
+    else printf("\"kind\":null");
+    printf(",");
+    say("why", why);
+    printf("}\n");
+}
+
 static void statuses(void) {
     char why[1000] = "unset";
     EHJSON *worse = NULL;
@@ -294,6 +306,7 @@ static void one(const char *op, const EHJSON *request) {
         free(bytes);
     }
     else if (!strcmp(op, "statuses")) statuses();
+    else if (!strcmp(op, "configurations")) configurations();
     else if (!strcmp(op, "withdrawn")) withdrawn();
     else if (!strcmp(op, "installed")) chosen(request, 1);
     else if (!strcmp(op, "chosen")) chosen(request, 0);
@@ -329,7 +342,6 @@ static void one(const char *op, const EHJSON *request) {
         if (!strcmp(op, "use")) ok = EHAcceptAppUse(app, text(request, "name"), of(request, "item"), why, sizeof why);
         else if (!strcmp(op, "switch")) ok = EHAcceptSwitch(app, text(request, "name"), text(request, "value"), why, sizeof why);
         else if (!strcmp(op, "argument")) ok = EHAcceptArgument(app, text(request, "argument"), why, sizeof why);
-        else if (!strcmp(op, "configurations")) ok = EHAcceptConfigurations(content, receipt, why, sizeof why);
         else if (!strcmp(op, "presented")) {
             EHMeasured real = {text(request, "node"), text(request, "osRelease"), text(request, "systemVersion")};
             ok = EHLaunchPresented(content, receipt, &real, why, sizeof why);

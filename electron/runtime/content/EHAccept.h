@@ -43,8 +43,11 @@ int EHAcceptSwitch(EHAppState *app, const char *name, const char *value, char *w
 int EHAcceptArgument(EHAppState *app, const char *argument, char *why, size_t size);
 
 // spec: receipt-schema.json, rule configurations -- before any of the app's code: whether each recorded creation falls in a
-//       class that CONTENT enforces. The reason starts with "configurations: ", and an app is refused in either mode
-int EHAcceptConfigurations(const EHContent *content, const EHReceipt *receipt, char *why, size_t size);
+//       class that CONTENT enforces. The reason starts with "configurations: ", and an app is refused in either mode.
+//       It stops at the first creation that no class takes, and KIND gets its kind, which the observation
+//       configuration-refused needs; it is the receipt's, and not to free. KIND is NULL otherwise: if this returns 1, or if
+//       there is no receipt or no memory, where no creation was refused and there is no such observation
+int EHAcceptConfigurations(const EHContent *content, const EHReceipt *receipt, const char **kind, char *why, size_t size);
 
 // The class alone, whatever is recorded, for diagnosis and never for a verdict: {"class", "decided", "effective",
 // "names", "outcome", "unread"}. NULL: not a creation.

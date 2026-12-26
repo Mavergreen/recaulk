@@ -765,15 +765,18 @@ static int configuration(const EHAppState *app, const EHJSON *record, char *why,
     return 0;
 }
 
-int EHAcceptConfigurations(const EHContent *content, const EHReceipt *receipt, char *why, size_t size) {
+int EHAcceptConfigurations(const EHContent *content, const EHReceipt *receipt, const char **kind, char *why, size_t size) {
     if (why && size) why[0] = 0;
+    *kind = NULL;
     EHAppState *app = EHAppStateMake(content, receipt);
     if (!app) return EHRefused(why, size, "configurations: there is no receipt, or no memory");
     int ok = 1;
     for (const EHJSON *r = EHJSONFirst(EHReceiptCreations(receipt)); ok && r; r = EHJSONNext(r)) {
         char what[400];
         ok = configuration(app, r, what, sizeof what);
-        if (!ok) EHRefused(why, size, "configurations: a %s at %.200s is %s", EHCreationKind(r), EHCreationPath(r), what);
+        if (ok) continue;
+        *kind = EHCreationKind(r);
+        EHRefused(why, size, "configurations: a %s at %.200s is %s", *kind, EHCreationPath(r), what);
     }
     EHAppStateFree(app);
     return ok;
