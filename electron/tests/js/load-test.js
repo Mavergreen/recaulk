@@ -117,12 +117,38 @@ const cases = {
     await is(a, 'rejected');
     assert.deepStrictEqual([a.error.message, a.error.code, a.error.errno], ['could not connect', -1004, -1004]);
     assert.deepStrictEqual(heard, [`failed -1004 could not connect ${A}`]);
-    // One that started has replaced the page, so there is none that finished, as always
-    host('didFinishLoad', { loadId: 0, url: A });
-    const b = load(B);
+  },
+  // spec: electron/runtime/host/EHEngine.h -- only didCommitURL: says that the page has been replaced
+  async 'a load that ends before its page came leaves the one that is there'() {
+    const { window, host, load } = start();
+    const { webContents } = window;
+    const a = load(A);
+    host('didStartLoading'); host('didNavigate', { url: A });
+    assert.strictEqual(webContents.isLoading(), true);
+    host('didFinishLoad', { loadId: a.id, url: A });
+    for (const errorCode of [-999, -1004]) {
+      const b = load(B);
+      host('didStartLoading');
+      assert.strictEqual(webContents.isLoading(), true);
+      host('didFailLoad', { loadId: b.id, url: B, errorCode, errorDescription: 'no' });
+      assert.strictEqual(webContents.isLoading(), false, String(errorCode));
+      // stopped, it is at the old address again; one that failed can be asked for again by its own
+      assert.strictEqual(webContents.getURL(), errorCode === -999 ? A : B);
+    }
+    // A link that became a download, and two in a row, of which the first one's end comes late
     host('didStartLoading');
-    host('didFailLoad', { loadId: b.id, url: B, errorCode: -1004, errorDescription: 'could not connect' });
-    assert.strictEqual(window.webContents.isLoading(), true);
+    host('didFailLoad', { loadId: 0, url: B, errorCode: 102, errorDescription: 'interrupted' });
+    assert.strictEqual(webContents.isLoading(), false);
+    host('didStartLoading'); host('didStartLoading');
+    host('didFailLoad', { loadId: 0, url: B, errorCode: -999, errorDescription: 'cancelled' });
+    assert.strictEqual(webContents.isLoading(), true);
+    host('didFinishLoad', { loadId: 0, url: B });
+    assert.strictEqual(webContents.isLoading(), false);
+    // One whose page came and didn't finish has replaced it
+    const c = load(A);
+    host('didStartLoading'); host('didNavigate', { url: A });
+    host('didFailLoad', { loadId: c.id, url: A, errorCode: -999, errorDescription: 'cancelled' });
+    assert.strictEqual(webContents.isLoading(), true);
   },
   async 'a place in the page resolves it, and the page is as loaded as it was'() {
     const { window, host, load } = start();

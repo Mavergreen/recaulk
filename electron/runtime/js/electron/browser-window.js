@@ -340,7 +340,9 @@ function createBrowserWindow(ctx) {
       this.options = options;
       this.destroyed = false;
       this.loadFinished = false;
-      this.documentFinished = false;   // as loadFinished, but loadURL alone doesn't change it
+      this.documentFinished = false;   // the same of the page that is there, which a load replaces only when its own has come
+      this.documentURL = '';           // that page's
+      this.starts = 0;                 // loads that have started, and whose page or end hasn't come
       this.currentURL = '';
       this.currentTitle = options.title || '';
       this.alwaysOnTop = !!options.alwaysOnTop;
@@ -734,6 +736,8 @@ function createBrowserWindow(ctx) {
       }
       w.loadFinished = true;
       w.documentFinished = true;
+      w.documentURL = w.currentURL;
+      w.starts = 0;
       w.webContents.emit('dom-ready');
       w.webContents.emit('did-frame-finish-load', {}, true);
       w.webContents.emit('did-finish-load');
@@ -742,11 +746,15 @@ function createBrowserWindow(ctx) {
     },
     'window.didNavigate': (w, p) => {
       w.currentURL = p.url;
+      w.documentURL = p.url;
+      w.documentFinished = false;
+      w.starts = 0;
       w.webContents.emit('did-navigate', {}, p.url, 200, '');
       w.webContents.emit('did-frame-navigate', {}, p.url, 200, '', true, 0);
     },
     'window.didNavigateInPage': (w, p) => {
       w.currentURL = p.url;
+      w.documentURL = p.url;
       // Only a load of the app's has a number here; the page's own steps settle nothing.
       if (p.loadId !== undefined && w.endsPendingLoad(p)) {
         w.loadFinished = w.documentFinished;
@@ -763,7 +771,7 @@ function createBrowserWindow(ctx) {
       // run yet, so there is nothing to judge until it has loaded and beaten.
       w.rendererInitialized = false;
       w.loadFinished = false;
-      w.documentFinished = false;
+      w.starts++;
       w.lastHeartbeat = Date.now();
       w.webContents.emit('did-start-loading');
     },
@@ -782,10 +790,12 @@ function createBrowserWindow(ctx) {
           error.code = p.errorCode;
           error.url = w.currentURL;
         }
-        // One that never started leaves the page that was there.
-        w.loadFinished = w.documentFinished;
         w.settleLoad(error);
-      }
+        w.starts = 0;
+        // One that was stopped before its page came leaves the one that was there.
+        if (name && w.documentFinished) w.currentURL = w.documentURL;
+      } else if (w.starts) w.starts--;
+      if (!w.pendingLoad && !w.starts) w.loadFinished = w.documentFinished;
       // A cancelled load is seldom the latest one, so its own address goes with it.
       if (name) w.webContents.emit('did-fail-load', {}, number, name, p.url || w.currentURL);
       else w.webContents.emit('did-fail-load', {}, p.errorCode, p.errorDescription, w.currentURL);
