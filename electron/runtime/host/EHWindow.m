@@ -106,6 +106,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 @implementation EHWindow {
     BOOL _showWhenReady;
+    BOOL _closed;              // the window has closed, whoever closed it
     BOOL _startsFullScreen;    // the app asked for fullscreen: true
     NSInteger _hostWindowId;   // non-zero when this is a view inside a window
     id _dragMonitor;           // watches for presses that should move the window
@@ -332,8 +333,11 @@ static BOOL EHReflowsDuringLiveResize(void) {
     [_mainProcess emit:@"window.didNavigate" payload:@{@"windowId": @(_windowId), @"url": url}];
 }
 
+// loadId: which of the app's loads an event is about, 0 for one that the page began. Only a load of the app's puts it here.
 - (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {
-    [_mainProcess emit:@"window.didNavigateInPage" payload:@{@"windowId": @(_windowId), @"url": url}];
+    NSInteger loadId = [view eventLoadNumber];
+    [_mainProcess emit:@"window.didNavigateInPage" payload:loadId
+        ? @{@"windowId": @(_windowId), @"loadId": @(loadId), @"url": url} : @{@"windowId": @(_windowId), @"url": url}];
 }
 
 - (void)view:(id<EHEngineView>)view willRedirectToURL:(NSString *)url {
@@ -342,17 +346,17 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 - (void)view:(id<EHEngineView>)view didFinishLoadOfURL:(NSString *)url {
     [_mainProcess emit:@"window.didFinishLoad" payload:@{
-        @"windowId": @(_windowId), @"loadId": @(_loadId), @"url": url}];
+        @"windowId": @(_windowId), @"loadId": @([view eventLoadNumber]), @"url": url}];
     // EH_FORCE_SHOW reveals windows the app created hidden and never showed,
     // which is how a stalled startup handshake is diagnosed.
     BOOL forceShow = getenv("EH_FORCE_SHOW") != NULL;
-    if ((_showWhenReady || forceShow) && ![_window isVisible]) [self showWindow];
+    if ((_showWhenReady || forceShow) && !_closed && ![_window isVisible]) [self showWindow];
 }
 
 - (void)view:(id<EHEngineView>)view didFailLoadOfURL:(NSString *)url error:(NSError *)error {
     [_mainProcess emit:@"window.didFailLoad" payload:@{
         @"windowId": @(_windowId),
-        @"loadId": @(_loadId),
+        @"loadId": @([view eventLoadNumber]),
         @"errorCode": @([error code]),
         @"errorDescription": [error localizedDescription] ?: @"",
         @"url": url}];
@@ -439,6 +443,11 @@ static BOOL EHReflowsDuringLiveResize(void) {
           entry[@"message"] ?: entry);
 }
 
+- (void)viewWantsToClose:(id<EHEngineView>)view {
+    [[self retain] autorelease];
+    [(EHApp *)[NSApp delegate] closeWindow:self];
+}
+
 #pragma mark - Window lifecycle
 
 - (void)showWindow {
@@ -449,12 +458,19 @@ static BOOL EHReflowsDuringLiveResize(void) {
         [_window toggleFullScreen:nil];
 }
 
+- (void)hideWindow {
+    _showWhenReady = NO;
+    [_window orderOut:nil];
+}
+
 - (BOOL)windowShouldClose:(id)sender {
     [_mainProcess emit:@"window.close" payload:@{@"windowId": @(_windowId)}];
     return YES;
 }
 
+// Closed by its button, the window is still in the app's table and its page goes on, but a load that ends must not show it.
 - (void)windowWillClose:(NSNotification *)notification {
+    _closed = YES;
     [_mainProcess emit:@"window.closed" payload:@{@"windowId": @(_windowId)}];
 }
 
@@ -681,31 +697,10 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 // A File object carries no path, so the paths are captured where they enter:
 // a drop onto the page, and the panel behind a file input. The page is then
-// able to answer webUtils.getPathForFile by name.
-// done: called once the page knows them.
-- (void)notePaths:(NSArray *)paths then:(void (^)(void))done {
-    if (![paths count]) { done(); return; }
-    NSMutableArray *entries = [NSMutableArray array];
-    for (NSString *path in paths) {
-        NSDictionary *attributes = [[NSFileManager defaultManager]
-            attributesOfItemAtPath:path error:NULL];
-        [entries addObject:@{
-            @"path": path,
-            @"name": [path lastPathComponent],
-            @"size": attributes[NSFileSize] ?: @0,
-        }];
-    }
-    NSData *json = [NSJSONSerialization dataWithJSONObject:entries options:0 error:NULL];
-    NSString *encoded = [[[NSString alloc] initWithData:json
-                                               encoding:NSUTF8StringEncoding] autorelease];
-    [_page evaluate:[NSString stringWithFormat:
-        @"if(window.__electronNoteFilePaths)window.__electronNoteFilePaths(%@)", encoded]
-            inFrame:nil world:EHWorldPreload completion:^(EHIPCPayload *result, NSError *error) { done(); }];
-}
-
+// able to answer webUtils.getPathForFile. The engine has them before the page
+// can hold a file of them, as a drop can come in the turn its drag enters.
 - (void)view:(id<EHEngineView>)view filesEntering:(NSArray *)paths {
-    [[self retain] autorelease];
-    [self notePaths:paths then:^{ }];
+    if ([paths count]) [_page noteFilePaths:paths];
 }
 
 - (void)view:(id<EHEngineView>)view chooseFiles:(NSDictionary *)options decision:(void (^)(NSArray *paths))decision {
@@ -717,7 +712,8 @@ static BOOL EHReflowsDuringLiveResize(void) {
     if ([panel runModal] != NSFileHandlingPanelOKButton) { decision(nil); return; }
     NSMutableArray *paths = [NSMutableArray array];
     for (NSURL *url in [panel URLs]) [paths addObject:[url path]];
-    [self notePaths:paths then:^{ decision(paths); }];
+    if ([paths count]) [_page noteFilePaths:paths];
+    decision(paths);
 }
 
 // Whether a press at this point in the window should move the window rather

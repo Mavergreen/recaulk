@@ -13,11 +13,10 @@
      mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine;
 // Whether the page covers the title bar strip.
 - (BOOL)hidesTitleBar;
+// Hides the window, also from a page that is still loading: only the app shows it again.
+- (void)hideWindow;
 // Stops the page and cuts every path back into this window.
 - (void)teardown;
-// Identifies the load in progress, so the app can tell which one an event is
-// about when several follow each other closely.
-@property (assign) NSInteger loadId;
 - (void)applyOptions:(NSDictionary *)options;
 // #rgb, #rrggbb or #aarrggbb; nil for anything else.
 + (NSColor *)colorFromCSS:(id)value;

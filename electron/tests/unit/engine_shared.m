@@ -1330,25 +1330,19 @@ void pause_answered_late(void) {
 @interface LateView : NSObject {
 @public
     NSView *view;
-    NSString *script;
-    void (^completion)(EHIPCPayload *, NSError *);
+    NSArray *noted;
 }
 @end
 
 @implementation LateView
 - (id)init { if ((self = [super init])) view = [[NSView alloc] init]; return self; }
-- (void)dealloc { [view release]; [script release]; [completion release]; [super dealloc]; }
+- (void)dealloc { [view release]; [noted release]; [super dealloc]; }
 - (NSView *)view { return view; }
 - (void)close {}
 - (void)setDelegate:(id)delegate {}
 - (NSInteger)eventLoadNumber { return 0; }
-- (void)noteFilePaths:(NSArray *)paths {}
+- (void)noteFilePaths:(NSArray *)paths { [noted release]; noted = [paths copy]; }
 - (void)edgeColorWithCompletion:(void (^)(NSColor *color))done { done(nil); }
-- (void)evaluate:(NSString *)source inFrame:(EHFrameRef *)frame world:(EHWorld)world
-      completion:(void (^)(EHIPCPayload *result, NSError *error))done {
-    script = [source copy];
-    completion = [done copy];
-}
 @end
 
 @interface LateEngine : NSObject { @public LateView *page; }
@@ -1360,26 +1354,24 @@ void pause_answered_late(void) {
 @end
 
 // spec: EHWindow.m chooseFiles: -- the page's change event may run as soon as the panel is answered, and asks for the
-//       paths; so they are noted first, however late the engine runs that script
+//       paths; so the engine has them first, and sees to it that the page's side does (EHEngine.h noteFilePaths:)
 void files_are_noted_before_the_answer(void) {
     LateEngine *engine = [[LateEngine new] autorelease];
     engine->page = [[LateView new] autorelease];
     EHWindow *window = [[[EHWindow alloc] initWithId:1 options:@{@"hostedInWindowId": @99} mainProcess:nil
                                               engine:(id<EHEngine>)engine] autorelease];
     __block int times = 0;
-    __block NSArray *answer = nil;
-    void (^decision)(NSArray *) = ^(NSArray *paths) { times++; answer = keep(paths); };
+    __block NSArray *answer = nil, *known = nil;
+    void (^decision)(NSArray *) = ^(NSArray *paths) { times++; answer = keep(paths); known = keep(engine->page->noted); };
     gPanelURLs = nil;
     [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
-    CHECK(times == 1 && !answer && !engine->page->script, @"cancelled: %d %@", times, answer);
+    CHECK(times == 1 && !answer && !known, @"cancelled: %d %@", times, answer);
     gPanelURLs = @[];
     [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
-    CHECK(times == 2 && [answer isEqual:@[]] && !engine->page->script, @"no file: %d %@", times, answer);
+    CHECK(times == 2 && [answer isEqual:@[]] && !known, @"no file: %d %@", times, answer);
     gPanelURLs = @[[NSURL fileURLWithPath:@"/etc/hosts"]];
     [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
-    CHECK([engine->page->script rangeOfString:@"hosts"].location != NSNotFound, @"%@", engine->page->script);
-    CHECK(times == 2, @"answered before the script ran");
-    if (engine->page->completion) engine->page->completion(nil, nil);
     CHECK(times == 3 && [answer isEqual:@[@"/etc/hosts"]], @"%d %@", times, answer);
+    CHECK([known isEqual:@[@"/etc/hosts"]], @"answered before the engine had the path: %@", known);
 }
 

@@ -40,12 +40,15 @@
 
 #pragma mark - Writing
 
-- (void)writeObject:(NSDictionary *)object {
+// NO: JSON can't hold the object, and nothing was written. dataWithJSONObject: raises for such an object, and an exception
+// from here would leave whoever is draining the commands marked as doing so, which stops the channel.
+- (BOOL)writeObject:(NSDictionary *)object {
     NSError *err = nil;
-    NSData *json = [NSJSONSerialization dataWithJSONObject:object options:0 error:&err];
+    NSData *json = [NSJSONSerialization isValidJSONObject:object]
+        ? [NSJSONSerialization dataWithJSONObject:object options:0 error:&err] : nil;
     if (!json) {
         NSLog(@"[host] cannot encode frame: %@ (%@)", err, object);
-        return;
+        return NO;
     }
     NSMutableData *frame = [NSMutableData dataWithData:json];
     [frame appendBytes:"\n" length:1];
@@ -59,6 +62,7 @@
         break;
     }
     [_writeLock unlock];
+    return YES;
 }
 
 - (void)emit:(NSString *)name payload:(NSDictionary *)payload {
@@ -166,8 +170,8 @@
     NSDictionary *payload = command[@"p"];
     if (![payload isKindOfClass:[NSDictionary class]]) payload = @{};
     id callId = command[@"id"];
-    // A reply made before the delegate returns is written only once it has, outside the @try: an exception the delegate
-    // raises is still the command's error, and one from encoding the result is not.
+    // A reply made before the delegate returns is written only once it has: an exception the delegate raises is still the
+    // command's error.
     __block BOOL executing = YES, replied = NO;
     __block NSString *error = nil;
     __block id result = nil;
@@ -197,15 +201,15 @@
         if (error) NSLog(@"[host] command %@ failed: %@", method, error);
         return;
     }
-    if (error) [self writeObject:@{@"t": @"res", @"id": callId, @"ok": @NO, @"e": error}];
-    else [self writeObject:@{@"t": @"res", @"id": callId, @"ok": @YES, @"r": (result ?: [NSNull null])}];
+    if (!error && [self writeObject:@{@"t": @"res", @"id": callId, @"ok": @YES, @"r": (result ?: [NSNull null])}]) return;
+    [self writeObject:@{@"t": @"res", @"id": callId, @"ok": @NO, @"e": error ?: @"the result is not one that JSON can hold"}];
 }
 
 #pragma mark - Synchronous calls into Node
 
 - (id)callSync:(NSString *)method payload:(NSDictionary *)payload timeout:(NSTimeInterval)timeout {
     NSNumber *callId = @(_nextCallId++);
-    [self writeObject:@{@"t": @"call", @"id": callId, @"m": method, @"p": (payload ?: @{})}];
+    if (![self writeObject:@{@"t": @"call", @"id": callId, @"m": method, @"p": (payload ?: @{})}]) return nil;
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
     for (;;) {
         // Keep servicing Node's own commands so a handler that calls back in can complete.

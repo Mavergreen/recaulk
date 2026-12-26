@@ -5,7 +5,8 @@
 //   usage: window_race PORT DIR
 //     PORT  slow_server.py's; DIR  a scratch directory, which is also the child's home
 //   Each case runs in a child process, loads one page, and sends one command while the host waits; see kCases.
-//   Exit 0: in every case the host asked, ran the command before it had its answer, and lived for a second after.
+//   Exit 0: in every case the host asked, ran the command before it had its answer, and lived for a second after; and unless
+//   the window was closed, each load that the app asked for ended once, with its own number.
 #import <objc/runtime.h>
 #import <signal.h>
 #import <spawn.h>
@@ -40,6 +41,7 @@ enum { kCaseCount = sizeof kCases / sizeof kCases[0] };
 
 static volatile BOOL gRan, gAnswered, gLoaded;   // the command; the answer; the page that a kLoad asked for
 static volatile int gStarted;                    // responseStarted, told to the app
+static NSMutableString *gEnds;                   // what the app was told of its loads' ends; only the fake Node's thread adds to it
 
 @interface WebPreferences (WindowRace)
 + (WebPreferences *)standardPreferences;
@@ -106,9 +108,13 @@ static int runCase(int number, const char *port, NSString *directory) {
     [app setMainProcess:process];
     [process startWithEntry:nil environment:nil error:NULL];
     NSString *other = writePage(directory, @"other.html", @"");
+    gEnds = [[NSMutableString alloc] init];
     __block id asked = nil;
     __block int times = 0;
     [FakeNode nodeWithFileDescriptor:ends[1] handler:^(FakeNode *node, NSDictionary *frame) {
+        if ([frame[@"n"] isEqual:@"window.didFinishLoad"]) [gEnds appendFormat:@"%@ finished. ", frame[@"p"][@"loadId"]];
+        if ([frame[@"n"] isEqual:@"window.didFailLoad"])
+            [gEnds appendFormat:@"%@ failed %@. ", frame[@"p"][@"loadId"], frame[@"p"][@"errorCode"]];
         if ([frame[@"t"] isEqual:@"call"]) {
             NSString *stage = frame[@"p"][@"stage"];
             if (![stage ?: frame[@"m"] isEqual:question] || ++times != kCases[number].nth) {
@@ -117,7 +123,7 @@ static int runCase(int number, const char *port, NSString *directory) {
             }
             asked = [frame[@"id"] retain];
             if (meanwhile == kLoad)
-                [node command:@"window.loadURL" payload:@{@"windowId": @(kWindow), @"url": other}];
+                [node command:@"window.loadURL" payload:@{@"windowId": @(kWindow), @"url": other, @"loadId": @2}];
             else if (meanwhile == kStop)
                 [node command:@"window.navigation" payload:@{@"windowId": @(kWindow), @"what": @"stop"}];
             else
@@ -149,7 +155,7 @@ static int runCase(int number, const char *port, NSString *directory) {
     // spec: EHWindow.m initWithId: -- a view hosted in another window makes no window of its own; here that other is absent
     command(app, @"window.create", @{@"windowId": @(kWindow),
         @"options": @{@"width": @300, @"height": @200, @"hostedInWindowId": @(kNoWindow)}});
-    command(app, @"window.loadURL", @{@"windowId": @(kWindow), @"url": page});
+    command(app, @"window.loadURL", @{@"windowId": @(kWindow), @"url": page, @"loadId": @1});
     if ([question isEqual:@"window.openRequest"]) {
         turn(1);
         // platform: Aqua WebKit 9625.2.8.11.9.3 passes a nil request for window.open, which the host returns from
@@ -162,6 +168,12 @@ static int runCase(int number, const char *port, NSString *directory) {
     }
     for (int i = 0; i < 100 && !gAnswered; i++) turn(0.1);
     turn(1);
+    NSString *wanted = meanwhile == kLoad ? @"1 failed -999. 2 finished. " : meanwhile == kStop ? @"1 failed -999. " : nil;
+    if (wanted && ![gEnds isEqual:wanted]) {
+        printf("window_race %s: the app was told \"%s\", not \"%s\"\n", kCases[number].name, [gEnds UTF8String], [wanted UTF8String]);
+        fflush(stdout);
+        _exit(7);
+    }
     BOOL right = gRan && gAnswered && [[NSApp windows] count] == 0
         && ([app windowWithId:kWindow] == nil) == (meanwhile == kDestroy) && (meanwhile != kLoad || gLoaded) && gStarted == response;
     printf("window_race %s: %s\n", kCases[number].name, right ? "ran the command while it waited"

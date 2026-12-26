@@ -62,6 +62,26 @@ static StandInEngine *gEngine;
 + (id<EHEngine>)standIn_engine { return gEngine; }
 @end
 
+// spec: this machine may be someone's desktop -- a window that is asked to show itself takes no focus
+@interface NSApplication (Host)
+- (void)standIn_activateIgnoringOtherApps:(BOOL)flag;
+@end
+@implementation NSApplication (Host)
+- (void)standIn_activateIgnoringOtherApps:(BOOL)flag { [gCalls addObject:@"activate"]; }
+@end
+
+// What stands in for a window that would show itself. Closed, it tells its EHWindow so, as AppKit does.
+@interface Shown : NSObject { @public EHWindow *owner; BOOL visible; }
+@end
+@implementation Shown
+- (void)makeKeyAndOrderFront:(id)sender { visible = YES; [gCalls addObject:@"front"]; }
+- (void)orderOut:(id)sender { visible = NO; [gCalls addObject:@"out"]; }
+- (BOOL)isVisible { return visible; }
+- (NSUInteger)styleMask { return 0; }
+- (void)setDelegate:(id)delegate { if (!delegate) owner = nil; }
+- (void)close { visible = NO; [gCalls addObject:@"close"]; [owner windowWillClose:nil]; }
+@end
+
 #pragma mark - The host, set up for one case
 
 static EHApp *gApp;
@@ -141,6 +161,28 @@ static void clear_auth_cache(void) {
     } else EXPECT(@"engine dataStoreForPartition: null", @"store clearCredentials", @"reply null");
 }
 
+// spec: electron/runtime/host/EHApp.m applyRole: -- each role's action, key and modifiers, as they have always been
+static void menu_roles(void) {
+    NSDictionary *wanted = @{
+        @"quit": @"terminate: q", @"close": @"performClose: w", @"minimize": @"performMiniaturize: m", @"zoom": @"zoom: ",
+        @"front": @"arrangeInFront: ", @"hide": @"hide: h", @"hideOthers": @"hideOtherApplications: h",
+        @"unhide": @"unhideAllApplications: ", @"copy": @"copy: c", @"cut": @"cut: x", @"paste": @"paste: v",
+        @"pasteAndMatchStyle": @"pasteAsPlainText: V", @"delete": @"delete: ", @"undo": @"undo: z", @"redo": @"redo: Z",
+        @"selectAll": @"selectAll: a", @"zoomIn": @"zoomPageIn: +", @"zoomOut": @"zoomPageOut: -", @"resetZoom": @"resetPageZoom: 0",
+        @"startSpeaking": @"startSpeaking: ", @"stopSpeaking": @"stopSpeaking: ", @"about": @"orderFrontStandardAboutPanel: ",
+        @"toggleDevTools": @"none ", @"nobodysRole": @"none ",
+        @"toggleFullScreen": @"toggleFullScreenOfKeyWindow: f ctrl", @"reload": @"reloadKeyWindow: r",
+        @"forceReload": @"reloadKeyWindowIgnoringCache: r shift",
+    };
+    for (NSString *role in wanted) {
+        NSMenuItem *item = itemWithRole(role);
+        NSUInteger mask = [item keyEquivalentModifierMask];
+        NSString *got = [NSString stringWithFormat:@"%@ %@%@%@", [item action] ? NSStringFromSelector([item action]) : @"none",
+            [item keyEquivalent], mask & NSControlKeyMask ? @" ctrl" : @"", mask & NSShiftKeyMask ? @" shift" : @""];
+        CHECK([got isEqual:wanted[role]] && (mask & NSCommandKeyMask), @"%@: %@, not %@", role, got, wanted[role]);
+    }
+}
+
 #pragma mark - Events
 
 static void will_redirect(void) {
@@ -181,6 +223,63 @@ static void context_menu(void) {
     CHECK([given isEqual:items], @"%@", given);
     EXPECT(@"app told window.contextMenu {isEditable: 1, linkURL: \"http://unit.invalid/link\", selectionText: \"word\", "
             "srcURL: \"http://unit.invalid/image\", windowId: 5}");
+}
+
+// The window that the app made, with a stand-in for the native one that its options() leave out
+static Shown *shownWindow(void) {
+    Shown *shown = [[[Shown alloc] init] autorelease];
+    shown->owner = [gApp windowWithId:kWindow];
+    [shown->owner setValue:shown forKey:@"window"];
+    return shown;
+}
+
+// spec: electron/runtime/host/EHWindow.m view:didFinishLoadOfURL: -- a window waits for its page to be shown. One that the
+//       person closed or the app hid meanwhile stays away.
+static void stays_closed_or_hidden(void) {
+    NSString *finished = @"app told window.didFinishLoad {loadId: 0, url: \"http://unit.invalid/\", windowId: 5}";
+    for (int way = 0; way < 3; way++) {
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        shownWindow();
+        if (way == 1) [[gApp windowWithId:kWindow] windowWillClose:nil];
+        else if (way == 2) command(@"window.hide", @{@"windowId": @(kWindow)});
+        [gCalls removeAllObjects];
+        [view() finish:0 url:@"http://unit.invalid/"];
+        if (way) EXPECT(finished); else EXPECT(finished, @"front", @"activate");
+    }
+    command(@"window.show", @{@"windowId": @(kWindow)});   // hidden, but not for good
+    EXPECT(@"front", @"activate", @"reply null");
+}
+
+// spec: EHEngine.h viewWantsToClose: -- as the app's own window.close
+static void page_wants_to_close(void) {
+    NSArray *told = nil;
+    for (int byPage = 0; byPage < 2; byPage++) {
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        shownWindow();
+        [gCalls removeAllObjects];
+        if (!byPage) {
+            command(@"window.close", @{@"windowId": @(kWindow)});
+            [gCalls removeLastObject];   // the reply
+            told = [[gCalls copy] autorelease];
+            CHECK([told containsObject:@"close"] && [told containsObject:@"app told window.closed {windowId: 5}"], @"%@", told);
+        } else {
+            id<EHEngineViewDelegate> delegate = [view() delegate];
+            BOOL hears = [delegate respondsToSelector:@selector(viewWantsToClose:)];
+            CHECK(hears);
+            if (hears) {
+                @autoreleasepool { [[[(id)delegate retain] autorelease] viewWantsToClose:[[view() retain] autorelease]]; }
+                CHECK([gCalls isEqual:told], @"%@, not %@", gCalls, told);
+                CHECK(![gApp windowWithId:kWindow]);
+            }
+        }
+        [gCalls removeAllObjects];
+    }
+}
+
+// spec: EHEngine.h noteFilePaths: -- before filesEntering: returns, as the drop can come in the same turn
+static void files_entering(void) {
+    [[view() delegate] view:view() filesEntering:@[@"/etc/hosts", @"/etc/services"]];
+    EXPECT(@"view 5 noteFilePaths: [\"/etc/hosts\", \"/etc/services\"]");
 }
 
 static void dialog(NSString *kind, NSInteger clicked) {
@@ -336,6 +435,30 @@ static void stand_in_ends_each_load(void) {
     [view() setDelegate:before];
 }
 
+// spec: EHEngine.h eventLoadNumber -- the app's number goes to the engine, and comes back with that load's end; 0 for the page's
+//       own loads. Its own moves in the page carry none, as they never have.
+static void load_numbers(void) {
+    command(@"window.loadURL", @{@"windowId": @(kWindow), @"url": @"a:1", @"loadId": @1});
+    command(@"window.loadURL", @{@"windowId": @(kWindow), @"url": @"a:2", @"loadId": @2});
+    EXPECT(@"view 5 loadURL: a:1 number: 1", @"reply null", @"view 5 loadURL: a:2 number: 2", @"reply null");
+    turn();
+    CHECK([gCalls count] == 1 && [gCalls[0] hasPrefix:@"app told window.didFailLoad {errorCode: -999, "]
+          && [gCalls[0] hasSuffix:@"loadId: 1, url: \"a:1\", windowId: 5}"], @"%@", gCalls);
+    [gCalls removeAllObjects];
+    command(@"window.hide", @{@"windowId": @(kWindow)});   // so that the end of a load doesn't show it
+    [gCalls removeAllObjects];
+    [view() finish:0 url:@"a:link"];
+    [view() finish:2 url:nil];
+    EXPECT(@"app told window.didFinishLoad {loadId: 0, url: \"a:link\", windowId: 5}",
+           @"app told window.didFinishLoad {loadId: 2, url: \"a:2\", windowId: 5}");
+    command(@"window.loadURL", @{@"windowId": @(kWindow), @"url": @"a:2#x", @"loadId": @3});
+    [view() move:3 url:nil];
+    [view() move:0 url:@"a:2#y"];
+    EXPECT(@"view 5 loadURL: a:2#x number: 3", @"reply null",
+           @"app told window.didNavigateInPage {loadId: 3, url: \"a:2#x\", windowId: 5}",
+           @"app told window.didNavigateInPage {url: \"a:2#y\", windowId: 5}");
+}
+
 // EHWindow.m's view beside a page that is held still, which writes down each repaint
 @interface EHFullFrameView : NSView
 - (void)setDeclaredGround:(NSColor *)color;
@@ -422,7 +545,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
-    CASE(stand_in_ends_each_load),
+    CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(files_entering),
 };
 
 static void runCase(void (*run)(void)) {
@@ -465,6 +588,7 @@ int main(int argc, char **argv) {
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
         if (!standInFor([[[NSAlert alloc] init] autorelease], @selector(runModal), @selector(standIn_runModal))
             || !standInFor([NSWorkspace sharedWorkspace], @selector(openURL:), @selector(standIn_openURL:))
+            || !standInFor(NSApp, @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:))
             || !standIn([EHWebKit1Engine class], @selector(engine), @selector(standIn_engine))) {
             fprintf(stderr, "host: a stand-in is not in place\n");
             return 2;
