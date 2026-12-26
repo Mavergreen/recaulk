@@ -288,10 +288,11 @@ function build(channel, env) {
 
   function registerScheme(scheme, handler) {
     const name = String(scheme).toLowerCase();
-    schemeHandlers.set(name, handler);
-    channel.post('protocol.register',
-      { scheme: name, privileged: privilegedSchemes.has(name) });
-    return true;
+    const before = schemeHandlers.get(name);
+    schemeHandlers.set(name, handler);     // first: a page may ask as soon as the engine has it
+    if (channel.callSync('protocol.register', { scheme: name, privileged: privilegedSchemes.has(name) })) return true;
+    if (before) schemeHandlers.set(name, before); else schemeHandlers.delete(name);
+    return false;
   }
 
   const protocolModule = {
@@ -306,7 +307,10 @@ function build(channel, env) {
     registerBufferProtocol: (scheme, handler) => registerScheme(scheme, handler),
     registerHttpProtocol: (scheme, handler) => registerScheme(scheme, handler),
     registerStreamProtocol: (scheme, handler) => registerScheme(scheme, handler),
-    handle: (scheme, handler) => registerScheme(scheme, handler),
+    handle: (scheme, handler) => {
+      if (!registerScheme(scheme, handler)) throw new Error(`Failed to register protocol: ${scheme}`);
+      return true;
+    },
     unhandle: (scheme) => protocolModule.unregisterProtocol(scheme),
     interceptFileProtocol: (scheme, handler) => registerScheme(scheme, handler),
     interceptStringProtocol: (scheme, handler) => registerScheme(scheme, handler),

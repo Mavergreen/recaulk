@@ -186,6 +186,31 @@ const cases = {
     assert.strictEqual(item.isPaused(), false, 'it can not be paused');
   },
 
+  // spec: electron/runtime/host/EHEngine.h registerScheme:privileges: -- "the app must be told of a NO". Electron 44.12.2,
+  //       lib/browser/api/protocol.ts, by reading: handle gives nothing, so it throws; the others give false
+  async 'a scheme that the engine refuses is refused to the app'() {
+    const host = start();
+    const { protocol } = host.electron;
+    host.answers['protocol.register'] = ({ scheme }) => (scheme === 'mine' ? 1 : 0);
+    assert.strictEqual(protocol.registerFileProtocol('mine', () => {}), true);
+    assert.strictEqual(protocol.isProtocolRegistered('mine'), true);
+    for (const name of ['File', 'String', 'Buffer', 'Http', 'Stream']) {
+      assert.strictEqual(protocol[`register${name}Protocol`]('https', () => {}), false, name);
+      assert.strictEqual(protocol[`intercept${name}Protocol`]('https', () => {}), false, name);
+    }
+    assert.throws(() => protocol.handle('https', () => {}), /https/);
+    assert.strictEqual(protocol.isProtocolRegistered('https'), false);
+
+    // The handler that was there stays
+    let asked = 0;
+    protocol.handle('mine', () => { asked++; return { data: 'x' }; });
+    host.answers['protocol.register'] = () => 0;
+    assert.strictEqual(protocol.registerStringProtocol('mine', () => { asked = -9; }), false);
+    host.emit('protocol.request', { requestId: 1, scheme: 'mine', url: 'mine://x' });
+    await settle();
+    assert.strictEqual(asked, 1);
+  },
+
   // spec: electron/runtime/host/EHChannel.m nextCommand -- it leaves these queued while the host waits for the app
   async 'a command that waits for a person says so, unless the app waits with it'() {
     const host = start();
