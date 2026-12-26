@@ -348,10 +348,10 @@ inEveryOrder('a key that the window has is refused, and one can be exposed late'
   assert.deepStrictEqual([late.page('later.n'), late.page('plain'), late.page('fn()')], [1, 'text', 3]);
 });
 
-test('a function whose proxy is gone is let go', async () => {
+inEveryOrder('a function whose proxy is gone is let go', async (order) => {
   require('v8').setFlagsFromString('--expose-gc');
   const gc = require('vm').runInNewContext('gc');
-  const view = new View({ order: ['page', 'preload'], before: TAKE_NODE, preloads: [{ path: '/p', source: `const b = require('electron').contextBridge;
+  const view = new View({ order, before: TAKE_NODE, preloads: [{ path: '/p', source: `const b = require('electron').contextBridge;
     window.strong = () => 1; window.made = new WeakRef(strong); b.exposeInMainWorld('give', () => made.deref() || null)` }] });
   await settle();
   view.page('var held = give()');
@@ -385,7 +385,9 @@ test('each version\'s surface is Electron\'s, line by line', () => {
       if (Array.isArray(value)) for (const v of value) entries.push(`modules.${name}.${v}`); else entries.push(`modules.${name}`);
     for (const g of row.globals) entries.push(`globals.${g}`);
     for (const k of row.processKeys) entries.push(`processKeys.${k}`);
-    for (const [name, value] of Object.entries(row.members)) for (const v of value) entries.push(`members.${name}.${v}`);
+    for (const field of ['members', 'properties']) for (const [name, value] of Object.entries(row[field])) for (const v of value) entries.push(`${field}.${name}.${v}`);
+    for (const [name, value] of Object.entries(row.methodsOn)) { assert.match(value, /^(object|prototype)$/); entries.push(`methodsOn.${name}`); }
+    assert.deepStrictEqual(Object.keys(row.members).sort(), [...row.modules.electron].sort(), `${version}: a module without its members`);
     for (const entry of entries) {
       const cite = /^(\S+):([1-9]\d*)$/.exec(cites[entry] || '');
       assert.ok(cite && /^[0-9a-f]{64}$/.test(surfaces.files[version][cite[1]]), `${version} ${entry} has no source`);
@@ -393,12 +395,66 @@ test('each version\'s surface is Electron\'s, line by line', () => {
       if (process.env.ELECTRON_SOURCE) {
         const text = fs.readFileSync(path.join(process.env.ELECTRON_SOURCE, `v${version}`, cite[1]), 'utf8');
         assert.strictEqual(crypto.createHash('sha256').update(text).digest('hex'), surfaces.files[version][cite[1]], cite[1]);
-        if (entry !== 'nodePrefix') assert.ok(text.split('\n')[cite[2] - 1].includes(entry.split('.').pop()), `${version} ${entry}: not on ${cite[0]}`);
+        if (!/^(nodePrefix$|methodsOn\.)/.test(entry)) assert.ok(text.split('\n')[cite[2] - 1].includes(entry.split('.').pop()), `${version} ${entry}: not on ${cite[0]}`);
       }
       delete cites[entry];
     }
     assert.deepStrictEqual(cites, {}, `${version}: sources for nothing`);
   }
+});
+
+// Every name that Electron's source defines there, read again and not by the citations. What the row has must be all of them.
+const LEFT_OUT = ['mas', 'windowsStore',      // only in builds for the two stores
+  'getJs2cCodeCacheStatus',                   // for Electron's own tests
+  'deprecate',                                // private: Electron does not list it
+  'remote'];                                  // an app that turns it on is refused
+function namesInSource(version) {
+  const has = (file) => fs.existsSync(path.join(process.env.ELECTRON_SOURCE, `v${version}`, file));
+  const read = (file) => fs.readFileSync(path.join(process.env.ELECTRON_SOURCE, `v${version}`, file), 'utf8');
+  const all = (text, ...patterns) => [...new Set(patterns.flatMap((p) => [...text.matchAll(p)].map((m) => m[1])))].filter((n) => !n.startsWith('_') && !LEFT_OUT.includes(n)).sort();
+  const ts = (name) => read(`lib/renderer/api/${name}.ts`);
+  const init = read(`lib/sandboxed_renderer/init.${has('lib/sandboxed_renderer/init.ts') ? 'ts' : 'js'}`);
+  const preload = init + (has('lib/sandboxed_renderer/preload.ts') ? read('lib/sandboxed_renderer/preload.ts') : '');
+  const frame = read('shell/renderer/api/electron_api_web_frame.cc'), frameTs = ts('web-frame');
+  const props = has('shell/renderer/preload_utils.cc') ? all(read('shell/renderer/preload_utils.cc'), /\bproc\.Set\("(\w+)"/g)
+    : all(/process: \{([^]*?)\n    \}/.exec(read(`lib/browser/rpc-server.${has('lib/browser/rpc-server.ts') ? 'ts' : 'js'}`))[1], /^ {6}(\w+)[:,]/gm);
+  const METHOD = /^ {2}(?!get |constructor|if )(?:async )?(\w+)(?: ?\(|: )/gm;
+  const members = {
+    contextBridge: all(/const contextBridge\b[^]*?\n\};/.exec(ts('context-bridge'))[0], METHOD),
+    crashReporter: all(ts('crash-reporter'), METHOD),
+    ipcRenderer: all(ts('ipc-renderer'), /ipcRenderer\.(\w+) = /g, METHOD),
+    nativeImage: all(read('shell/common/api/electron_api_native_image.cc'), /native_image\.Set\w*\(\s*"(\w+)"/g),
+    webFrame: all(frame + frameTs, /\bSetMethod\(\s*"(\w+)"/g, /^WebFramePrototype\.(\w+) = /gm, /^ {2}(?!constructor)(\w+) \(\.\.\.args/gm),
+  };
+  const properties = { webFrame: all(frame + frameTs, /\bSet(?:ReadOnly)?Property\(\s*"(\w+)"/g, /^ {2}get (\w+) \(/gm, /defineProperty\(WebFramePrototype, '(\w+)'/g) };
+  if (has('lib/renderer/api/desktop-capturer.ts')) members.desktopCapturer = all(ts('desktop-capturer'), /^export (?:async )?function (\w+)/gm);
+  if (has('lib/renderer/api/web-utils.ts')) members.webUtils = all(ts('web-utils'), /^export const (\w+)/gm);
+  if (has('lib/renderer/api/shared-texture.ts')) {
+    const both = all(/const sharedTexture = \{[^]*?\n\};/.exec(ts('shared-texture'))[0], /^ {2}(\w+): /gm);
+    members.sharedTexture = both.filter((n) => n !== 'subtle');
+    properties.sharedTexture = both.filter((n) => n === 'subtle');
+  }
+  return {
+    members, properties,
+    electron: all(read('lib/sandboxed_renderer/api/module-list.ts'), /name: '(\w+)'/g),
+    modules: all(init, /\['([\w:/]+)', /g).filter((n) => !n.startsWith('node:')),
+    processKeys: [...new Set([...props, ...all(read('shell/common/api/electron_bindings.cc') + read('shell/renderer/renderer_client_base.cc') +
+      read('shell/renderer/electron_sandboxed_renderer_client.cc'), /\bprocess(?:->|\.)Set\w*\(\s*"(\w+)"/g),
+    ...all(preload, /\bpreloadProcess(?: as any\))?\.(\w+) = /g, /defineProperty\(preloadProcess, '(\w+)'/g)])].filter((n) => n !== 'electronBinding').sort(),
+  };
+}
+test('no version\'s surface leaves out what Electron\'s source has', () => {
+  if (!process.env.ELECTRON_SOURCE) return 'NOT LOOKED FOR: that needs Electron\'s source, ELECTRON_SOURCE=DIR with DIR/vVERSION/FILE';
+  for (const version of VERSIONS) {
+    const row = surfaces.rows[version], source = namesInSource(version);
+    const sorted = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, [...o[k]].sort()]));
+    assert.deepStrictEqual(sorted(row.members), sorted(source.members), version);
+    assert.deepStrictEqual(sorted(row.properties), sorted(source.properties), version);
+    assert.deepStrictEqual([...row.modules.electron].sort(), source.electron, version);
+    assert.deepStrictEqual(Object.keys(row.modules).filter((m) => m !== 'electron').sort(), source.modules.filter((m) => m !== 'electron'), version);
+    assert.deepStrictEqual([...row.processKeys].sort(), source.processKeys, version);
+  }
+  return undefined;
 });
 
 test('the versions are the defaults table\'s', () => {
@@ -412,10 +468,10 @@ test('the versions are the defaults table\'s', () => {
 });
 
 for (const version of VERSIONS) {
-  test(`${version}: require, the globals and process are the row's`, () => {
+  inEveryOrder(`${version}: require, the globals and process are the row's`, (order) => {
     const row = surfaces.rows[version];
     const others = ['webUtils', 'module', 'desktopCapturer', 'remote', 'sharedTexture', 'clipboard', 'shell'];
-    const view = new View({ version, preloads: [{ path: '/p', source: `
+    const view = new View({ order, version, preloads: [{ path: '/p', source: `
       window.names = Object.keys(require('electron')); window.got = {};
       for (const m of ${JSON.stringify([...Object.keys(row.modules), 'node:events', 'node:timers', 'node:url', 'contextBridge', 'fs', 'os', 'path', 'node:fs', 'process',
         'electron/main', 'child_process', '__proto__', 'constructor'])}) try { got[m] = typeof require(m); } catch (e) { got[m] = e.message; }
@@ -439,8 +495,8 @@ for (const version of VERSIONS) {
     assert.deepStrictEqual([view.preload('p.versions.electron'), view.preload('p.version'), view.preload('p.type'), view.preload('p.argv[1]'), view.preload('p.env.HOME')],
       [version, 'v24.6.0', 'renderer', '--flag', '/Users/x']);
     for (const [name, members] of Object.entries(row.members)) for (const m of members) assert.strictEqual(view.preload(`typeof electron.${name}.${m}`), 'function', `${name}.${m}`);
-    for (const [name, members] of Object.entries(row.members)) for (const m of ['sendTo', 'exposeInIsolatedWorld', 'executeInMainWorld'])
-      if (!members.includes(m)) assert.strictEqual(view.preload(`typeof electron.${name}.${m}`), 'undefined', `${name}.${m}`);
+    for (const [name, m] of [['ipcRenderer', 'sendTo'], ['contextBridge', 'exposeInIsolatedWorld'], ['contextBridge', 'executeInMainWorld']])
+      if (!row.members[name].includes(m)) assert.strictEqual(view.preload(`typeof electron.${name}.${m}`), 'undefined', `${name}.${m}`);
     for (const m of others) if (!row.modules.electron.includes(m)) assert.strictEqual(view.preload(`electron.${m}`), undefined, m);
     // Nothing of it is on the preload's own global object, as in Electron.
     for (const g of ['require', 'process', 'Buffer', 'module', 'exports']) assert.strictEqual(view.preload(`typeof window.${g}`), 'undefined', g);
@@ -451,13 +507,150 @@ test('another version is refused by name, before it claims', () => {
   assert.throws(() => new View({ version: '30.0.0', preloads: [] }), /no sandbox surface for Electron 30\.0\.0/);
 });
 
-test('what cannot work says so', async () => {
-  const view = new View({ version: '9.4.4', preloads: [{ path: '/p', source: `window.e = require('electron'); window.p = process` }] });
-  for (const call of ['e.nativeImage.createEmpty()', 'e.crashReporter.start({})', 'e.desktopCapturer.getSources({})', 'e.webFrame.setZoomFactor(2)',
-    `e.ipcRenderer.sendTo(1, 'c')`, 'p.getHeapStatistics()', 'e.webFrame.setVisualZoomLevelLimits(1, 3)', `e.ipcRenderer.postMessage('c', 1, [{}])`])
+const ALL = `window.e = require('electron'); window.p = process; window.done = {};
+  window.say = (k, promise) => { promise.then((v) => { done[k] = ['ok', v]; }, (error) => { done[k] = ['no', error.message]; }); };`;
+
+inEveryOrder('a call whose answer the app needs throws, and one that promises it rejects', async (order) => {
+  const old = new View({ order, version: '9.4.4', preloads: [{ path: '/p', source: ALL }] }), view = new View({ order, preloads: [{ path: '/p', source: ALL }] });
+  for (const call of ['e.nativeImage.createEmpty()', 'e.crashReporter.getParameters()', 'e.crashReporter.getUploadedReports()', 'p.getHeapStatistics()', 'e.webFrame.getResourceUsage()',
+    'e.webFrame.findFrameByName("x")', 'e.webFrame.routingId', 'p.crash()', 'p.hang()'])
+    assert.throws(() => old.preload(call), /not available/, call);
+  for (const call of ['e.webFrame.findFrameByRoutingId(1)', 'e.webFrame.findFrameByToken("x")', 'e.webFrame.frameToken', 'e.webFrame.opener', 'e.webFrame.firstChild', 'e.sharedTexture.subtle'])
     assert.throws(() => view.preload(call), /not available/, call);
-  view.preload('e.webFrame.setVisualZoomLevelLimits(1, 1)');
-  assert.deepStrictEqual(view.of('send'), []);
+  old.preload(`say('sources', e.desktopCapturer.getSources({})); say('memory', p.getProcessMemoryInfo()); say('world', e.webFrame.executeJavaScriptInIsolatedWorld(1, []))`);
+  view.preload(`say('memory', p.getProcessMemoryInfo())`);
+  await settle();
+  for (const [v, k] of [[old, 'sources'], [old, 'memory'], [old, 'world'], [view, 'memory']]) assert.match(v.preload(`done.${k}.join()`), /^no,.*not available/, k);
+  assert.deepStrictEqual([old.absent(), view.absent(), old.of('send')], [[], [], []]);
+});
+
+inEveryOrder('a call that gives nothing and does nothing here goes on, with a warning, and is told once', (order) => {
+  const old = new View({ order, version: '9.4.4', preloads: [{ path: '/p', source: ALL }] });
+  const view = new View({ order, preloads: [{ path: '/p', source: `${ALL}
+    e.crashReporter.addExtraParameter('a', 'b'); e.crashReporter.addExtraParameter('c', 'd'); e.webFrame.setVisualZoomLevelLimits(1, 3); e.contextBridge.exposeInMainWorld('api', { n: 1 });` }] });
+  assert.strictEqual(view.page('api.n'), 1, 'the rest of the preload ran');
+  assert.deepStrictEqual(view.absent(), ['crashReporter.addExtraParameter', 'webFrame.setVisualZoomLevelLimits']);
+  const warned = view.logs.filter((l) => l.kind === 'warn').map((l) => l.text);
+  assert.strictEqual(warned.length, 3);
+  assert.match(warned[0], /crashReporter\.addExtraParameter is not available/);
+  const [, message] = view.of('unavailable').map((m) => Object.keys(m).sort().join());
+  assert.strictEqual(message, 'a,k,t');
+  const calls = { 'webFrame.setName': `('x')`, 'webFrame.insertText': `('x')`, 'webFrame.clearCache': '()', 'webFrame.setSpellCheckProvider': `('en', {})`, 'webFrame.setIsolatedWorldInfo': '(1, {})',
+    'webFrame.allowGuestViewElementDefinition': '({}, () => {})', 'crashReporter.removeExtraParameter': `('a')`, 'crashReporter.start': '({})', 'crashReporter.setUploadToServer': '(true)', 'ipcRenderer.sendTo': `(1, 'c')` };
+  for (const [name, args] of Object.entries(calls)) assert.strictEqual(old.preload(`e.${name}${args}`), undefined, name);
+  assert.strictEqual(old.preload(`p.log('x')`), undefined);
+  assert.strictEqual(old.preload(`e.ipcRenderer.postMessage('c', 1, [{}])`), undefined);
+  assert.deepStrictEqual(old.absent(), [...Object.keys(calls), 'process.log', 'ipcRenderer.postMessage with a transfer']);
+  assert.deepStrictEqual(old.of('send'), [], 'a message without its ports is not the app\'s message');
+  view.preload(`e.contextBridge.exposeInIsolatedWorld(5, 'other', {}); e.sharedTexture.setSharedTextureReceiver(() => {})`);
+  assert.deepStrictEqual(view.absent().slice(2), ['contextBridge.exposeInIsolatedWorld', 'sharedTexture.setSharedTextureReceiver']);
+  assert.strictEqual(view.page('typeof other'), 'undefined');
+  assert.deepStrictEqual(view.refused, []);
+});
+
+test('with no connection to the app such a call still goes on, with its warning', () => {
+  const view = new View({ order: [] });
+  Object.assign(view.options, { order: ['page', 'preload', 'private'], preloads: [{ path: '/p', source: `${ALL} e.crashReporter.addExtraParameter('a', 'b'); window.ran = true;` }] });
+  view.dead = true;
+  view.newDocument();
+  assert.strictEqual(view.preload('ran'), true);
+  assert.deepStrictEqual([view.messages.length, view.logs.filter((l) => l.kind === 'warn').length], [0, 1]);
+});
+
+test('an app that looks for a function finds only what its Electron has', () => {
+  const view = new View({ preloads: [{ path: '/p', source: ALL }] });
+  for (const what of ['nativeImage.anything', 'nativeImage.toString.x', 'crashReporter.start', 'webFrame.getWebFrameId', 'sharedTexture.then', 'webUtils.other'])
+    assert.strictEqual(view.preload(`typeof e.${what}`), 'undefined', what);
+  assert.strictEqual(view.preload('typeof e.nativeImage.createMenuSymbol'), 'function');
+});
+
+inEveryOrder('the ipcRenderer and webFrame that a page is given have what Electron\'s copy of them has', (order) => {
+  for (const version of VERSIONS) {
+    const view = new View({ order, version, preloads: [{ path: '/p', source: `const { contextBridge, ipcRenderer, webFrame } = require('electron');
+      contextBridge.exposeInMainWorld('ipcAll', ipcRenderer); contextBridge.exposeInMainWorld('frame', webFrame);
+      contextBridge.exposeInMainWorld('api', { send: ipcRenderer.send.bind(ipcRenderer) }); ipcRenderer.send('own'); window.ipc = ipcRenderer; window.frame = webFrame` }] });
+    const row = surfaces.rows[version];
+    const want = (name) => (row.methodsOn[name] === 'object' ? [...row.members[name]].sort() : []);
+    assert.deepStrictEqual([...view.page('Object.keys(ipcAll).sort()')], want('ipcRenderer'), version);
+    assert.deepStrictEqual([...view.page('Object.keys(frame).sort()')], want('webFrame'), version);
+    for (const name of row.members.ipcRenderer) assert.strictEqual(view.preload(`typeof ipc.${name}`), 'function', name);
+    view.page(`api.send('bound')`);
+    assert.deepStrictEqual(view.of('send').map((m) => m.c), ['own', 'bound']);
+    assert.deepStrictEqual(view.reported, []);
+  }
+  assert.deepStrictEqual(VERSIONS.map((v) => surfaces.rows[v].methodsOn.ipcRenderer), ['object', 'object', 'object', 'prototype']);
+});
+
+inEveryOrder('process.getSystemVersion, uptime and pid', (order) => {
+  const view = new View({ order, preloads: [{ path: '/p', source: `${ALL} window.version = process.getSystemVersion()` }] });
+  assert.strictEqual(view.preload('version'), '10.9.5');
+  assert.strictEqual(view.preload('typeof p.uptime() === "number" && p.uptime() >= 0 && p.uptime() < 60'), true);
+  assert.strictEqual(view.preload('p.pid'), 0);
+});
+
+inEveryOrder('zoom is the host\'s, asked for and set in one message', (order) => {
+  const view = new View({ order, preloads: [{ path: '/p', source: `${ALL} e.webFrame.setZoomFactor(1.5); window.at = e.webFrame.getZoomFactor()` }] });
+  assert.deepStrictEqual([view.zoom, view.preload('at')], [1.5, 1.5]);
+  const sent = view.of('zoom');
+  assert.deepStrictEqual(sent.map((m) => [Object.keys(m).join(), m.a && JSON.parse(m.a).root]), [['t,k,a', 1.5], ['t,k', undefined]]);
+  for (const level of [0, 1, 0.5, -3, 2.25]) {
+    view.preload(`e.webFrame.setZoomLevel(${level})`);
+    assert.ok(Math.abs(view.zoom - 1.2 ** level) < 1e-12, `${level}`);
+    assert.strictEqual(view.preload('e.webFrame.getZoomLevel()'), level);
+  }
+  view.zoom = 2;      // the app's own window.webContents.setZoomFactor
+  assert.strictEqual(view.preload('e.webFrame.getZoomFactor()'), 2);
+  const before = view.of('zoom').length;
+  for (const factor of ['0', '-1']) assert.throws(() => view.preload(`e.webFrame.setZoomFactor(${factor})`), { name: 'Error', message: `'zoomFactor' must be a double greater than 0.0` });
+  for (const call of [`setZoomFactor('2')`, 'setZoomFactor(NaN)', 'setZoomFactor()', 'setZoomLevel(Infinity)', 'setZoomLevel(1e9)', 'setZoomLevel({})']) assert.throws(() => view.preload(`e.webFrame.${call}`), { name: 'TypeError' }, call);
+  assert.strictEqual(view.of('zoom').length, before);
+  view.dead = true;
+  for (const call of ['getZoomFactor()', 'getZoomLevel()', 'setZoomFactor(1)']) assert.throws(() => view.preload(`e.webFrame.${call}`), /no answer/, call);
+});
+
+inEveryOrder('insertCSS puts a style before the page\'s own, in turn, and its key takes it away', (order) => {
+  const view = new View({ order, preloads: [{ path: '/p', source: `${ALL} window.first = e.webFrame.insertCSS('a{}'); window.second = e.webFrame.insertCSS('b{}', { cssOrigin: 'author' })` }] });
+  const ours = [['HTMLStyleElement', 'a{}'], ['HTMLStyleElement', 'b{}']];
+  assert.deepStrictEqual(view.styles(), ours);
+  view.page(`document.documentElement.insertBefore(document.createElement('head'), null)`);
+  view.page(`window.taken = document.documentElement.firstChild; taken.remove()`);
+  assert.strictEqual(view.preload(`typeof first === 'string' && first !== second`), true);
+  view.preload(`window.third = e.webFrame.insertCSS('c{}')`);
+  assert.deepStrictEqual(view.styles(), [ours[1], ['HTMLStyleElement', 'c{}'], ['Element', '']]);
+  view.preload(`e.webFrame.removeInsertedCSS(second); e.webFrame.removeInsertedCSS(second); e.webFrame.removeInsertedCSS('unknown'); e.webFrame.removeInsertedCSS(first)`);
+  assert.deepStrictEqual(view.styles().map((x) => x[1]), ['c{}', '']);
+  view.preload(`e.webFrame.removeInsertedCSS(third); e.webFrame.insertCSS('d{}')`);
+  assert.deepStrictEqual(view.styles().map((x) => x[1]), ['d{}', '']);
+  assert.throws(() => view.preload(`e.webFrame.insertCSS('u{}', { cssOrigin: 'user' })`), /cssOrigin.*not available/);
+  assert.throws(() => view.preload(`e.webFrame.insertCSS('u{}', { cssOrigin: 'other' })`), /cssOrigin/);
+  assert.strictEqual(view.styles().length, 2);
+});
+
+test('insertCSS says so when the page\'s policy or an empty document stops it, and leaves nothing', () => {
+  const view = new View({ noInlineStyle: true, preloads: [{ path: '/p', source: ALL }] });
+  assert.throws(() => view.preload(`e.webFrame.insertCSS('a{}')`), /insertCSS/);
+  assert.deepStrictEqual(view.styles(), []);
+  const empty = new View({ noRoot: true, preloads: [{ path: '/p', source: ALL }] });
+  assert.throws(() => empty.preload(`e.webFrame.insertCSS('a{}')`), /insertCSS/);
+});
+
+test('webFrame\'s properties that a main frame knows', () => {
+  for (const version of VERSIONS) {
+    const view = new View({ version, preloads: [{ path: '/p', source: ALL }] });
+    assert.strictEqual(view.preload('e.webFrame.top === e.webFrame && e.webFrame.parent === null && e.webFrame.nextSibling === null'), true, version);
+    for (const [name, properties] of Object.entries(surfaces.rows[version].properties)) for (const p of properties) assert.strictEqual(view.preload(`'${p}' in e.${name}`), true, `${version} ${p}`);
+    assert.strictEqual(view.preload(`'frameToken' in e.webFrame`), version === '44.12.2');
+  }
+});
+
+inEveryOrder('executeJavaScript calls back too, with the value or the error', async (order) => {
+  const view = new View({ order, preloads: [{ path: '/p', source: `${ALL} window.back = []; const f = (...a) => back.push([a.length, a[0], a[1] && a[1].message].join());
+    say('a', e.webFrame.executeJavaScript('1 + 1', true, f)); say('b', e.webFrame.executeJavaScript('2 + 2', f)); say('c', e.webFrame.executeJavaScript('throw new Error("bad")', false, f));
+    say('d', e.webFrame.executeJavaScript('5', () => { throw new Error('mine'); }))` }] });
+  await settle();
+  assert.deepStrictEqual([...view.preload('back')].sort(), ['2,,bad', '2,2,', '2,4,']);
+  assert.deepStrictEqual(['a', 'b', 'c', 'd'].map((k) => view.preload(`done.${k}.join()`)), ['ok,2', 'ok,4', 'no,bad', 'ok,5']);
+  assert.ok(view.logs.some((l) => l.kind === 'error' && /mine/.test(l.text)));
 });
 
 test('events, timers, url and Buffer do as Node\'s', async () => {
@@ -530,8 +723,8 @@ inEveryOrder('an unanswered sendSync is posted once, with its id, and throws; nu
   assert.strictEqual(view.of('sync-unanswered').length, 2);
 });
 
-test('a prompt carries ASCII without a backslash, and an old encoding changes nothing', () => {
-  const view = new View({ yen: true, sync: (m) => ({ a: m.a }), preloads: [{ path: '/p', source: TOP }] });
+inEveryOrder('a prompt carries ASCII without a backslash, and an old encoding changes nothing', (order) => {
+  const view = new View({ order, yen: true, sync: (m) => ({ a: m.a }), preloads: [{ path: '/p', source: TOP }] });
   const channel = `"\\\\\\n\\u00e9`, value = `"\\\\\\n\\u00e9\\ud800¥`;
   assert.strictEqual(view.preload(`ipc.sendSync("${channel.replace('"', '\\"')}", "${value.replace('"', '\\"')}")[0]`), '"\\\né\ud800¥');
   assert.strictEqual(view.of('sync')[0].c, '"\\\né');
@@ -661,25 +854,111 @@ test('without the page\'s half the preloads still run, late, and exposing throws
   assert.ok(view.logs.some((l) => l.kind === 'error'));
 });
 
-test('getPathForFile finds a noted file by name and size, where the version has it', () => {
+inEveryOrder('getPathForFile finds a noted file by name, size and time, where the version has it', (order) => {
   const preloads = [{ path: '/p', source: `const { contextBridge, webUtils } = require('electron'); window.utils = webUtils; if (webUtils) contextBridge.exposeInMainWorld('pathOf', (f) => webUtils.getPathForFile(f))` }];
-  const view = new View({ preloads });
-  assert.strictEqual(view.deliver({ k: 'files', a: [{ name: 'a.txt', size: 3, path: '/x/a.txt' }, { name: 'a.txt', size: 4, path: '/y/a.txt' }] }), true);
-  assert.strictEqual(view.page(`pathOf(new File(['1234'], 'a.txt'))`), '/y/a.txt');
-  assert.strictEqual(view.preload(`utils.getPathForFile(new File(['123'], 'a.txt'))`), '/x/a.txt');
-  assert.strictEqual(view.page(`pathOf(new File(['12'], 'a.txt'))`), '');
-  assert.strictEqual(view.page(`pathOf({ name: 'a.txt', size: 3 })`), '', 'not a File');
-  view.deliver({ k: 'files', a: [{ name: 'a.txt', size: 4, path: '/z/a.txt' }] });
-  assert.strictEqual(view.page(`pathOf(new File(['1234'], 'a.txt'))`), '/z/a.txt', 'the newest wins');
-  const old = new View({ version: '28.3.3', preloads });
-  assert.strictEqual(old.deliver({ k: 'files', a: [{ name: 'a.txt', size: 3, path: '/x/a.txt' }] }), true);
+  const view = new View({ order, preloads });
+  const note = (...a) => assert.strictEqual(view.deliver({ k: 'files', a: a.map(([path, size, modified]) => ({ name: path.split('/').pop(), size, modified, path })) }), true);
+  const file = (text, name, modified) => `new File(['${text}'], '${name}', { lastModified: ${modified} })`;
+  const both = (f) => { const [page, preload] = [view.page(`pathOf(${f})`), view.preload(`utils.getPathForFile(${f})`)]; assert.strictEqual(page, preload); return page; };
+  note(['/x/a.txt', 3, 1700000000123], ['/y/a.txt', 4, 1700000000123], ['/z/a.txt', 3, 1700000009000]);
+  assert.strictEqual(both(file('1234', 'a.txt', 1700000000123)), '/y/a.txt');
+  assert.strictEqual(both(file('123', 'a.txt', 1700000000123)), '/x/a.txt');
+  assert.strictEqual(both(file('123', 'a.txt', 1700000009000)), '/z/a.txt');
+  assert.strictEqual(both(file('123', 'a.txt', 1700000000124)), '', 'another time');
+  assert.strictEqual(both(file('123', 'a.txt', 1700000000000)), '/x/a.txt', 'a time that WebKit gives in whole seconds');
+  assert.strictEqual(both(file('12', 'a.txt', 1700000000123)), '');
+  // Two files that nothing tells apart: no path is a guess, and no path is given away.
+  note(['/one/.gitkeep', 0, 1700000001000], ['/two/.gitkeep', 0, 1700000001500]);
+  for (const ask of [() => view.page(`pathOf(${file('', '.gitkeep', 1700000001000)})`), () => view.preload(`utils.getPathForFile(${file('', '.gitkeep', 1700000001000)})`)])
+    assert.throws(ask, (e) => /\.gitkeep/.test(e.message) && !/one|two/.test(e.message));
+  assert.strictEqual(both(file('', '.gitkeep', 1700000001500)), '/two/.gitkeep');
+  note(['/x/a.txt', 3, 1700000000123]);
+  assert.strictEqual(both(file('123', 'a.txt', 1700000000123)), '/x/a.txt', 'the same path twice is one path');
+  for (const not of [`{ name: 'a.txt', size: 3, lastModified: 1700000000123 }`, 'null', '"a.txt"', 'undefined'])
+    assert.throws(() => view.preload(`utils.getPathForFile(${not})`), { name: 'TypeError', message: 'getPathForFile expected to receive a File object but one was not provided' }, not);
+  assert.strictEqual(view.preload(`utils.getPathForFile(new Blob(['x']))`), '', 'a Blob has no path');
+  const old = new View({ order, version: '28.3.3', preloads });
+  assert.strictEqual(old.deliver({ k: 'files', a: [{ name: 'a.txt', size: 3, modified: 1, path: '/x/a.txt' }] }), true);
   assert.strictEqual(old.preload('utils'), undefined);
 });
 
-test('a File that crosses has its name, type and size, and says that its bytes do not', () => {
-  const view = withApi();
+test('the last 200 noted files are kept, and more if they came at once', () => {
+  const view = new View({ preloads: [{ path: '/p', source: `window.utils = require('electron').webUtils` }] });
+  const note = (name, n) => view.deliver({ k: 'files', a: Array.from({ length: n }, (_, i) => ({ name: `${name}${i}`, size: 1, modified: 5, path: `/${name}${i}` })) });
+  const has = (name) => view.preload(`utils.getPathForFile(new File(['x'], '${name}'))`) === `/${name}`;
+  note('a', 300);
+  assert.deepStrictEqual([has('a0'), has('a299')], [true, true]);
+  note('b', 150);
+  assert.deepStrictEqual([has('b149'), has('a49'), has('a50')], [true, true, false]);
+});
+
+inEveryOrder('a File that crosses has its name, type and size, and says that its bytes do not', (order) => {
+  const view = withApi({ order });
   assert.deepStrictEqual([...view.page(`const f = api.echo(new File(['123'], 'a.txt', { type: 't/x' })); [f instanceof File, f.name, f.size, f.type]`)], [true, 'a.txt', 3, 't/x']);
   assert.throws(() => view.preload('last.text()'), /not available/);
+});
+
+inEveryOrder('postMessage carries its message, as send does', (order) => {
+  const view = new View({ order, preloads: [{ path: '/p', source: `${ALL} e.ipcRenderer.postMessage('port', { deep: [1, 'two'] }); e.ipcRenderer.postMessage('none', undefined, []); e.ipcRenderer.send('port', { deep: [1, 'two'] })` }] });
+  const [posted, none, sent] = view.of('send');
+  assert.deepStrictEqual([posted.c, none.c], ['port', 'none']);
+  assert.strictEqual(posted.a, sent.a);
+  assert.match(posted.a, /deep.*two/);
+});
+
+inEveryOrder('exposeInIsolatedWorld of world 0 is the page', (order) => {
+  for (const version of ['28.3.3', '44.12.2']) {
+    const view = new View({ order, version, preloads: [{ path: '/p', source: `require('electron').contextBridge.exposeInIsolatedWorld(0, 'api', { add: (a, b) => a + b })` }] });
+    assert.strictEqual(view.page('api.add(1, 2)'), 3, version);
+  }
+});
+
+inEveryOrder('a promise of something that cannot cross is rejected on the other side', async (order) => {
+  const view = new View({ order, preloads: [{ path: '/p', source: `require('electron').contextBridge.exposeInMainWorld('api', {
+    symbol: () => Promise.resolve(Symbol('s')), blob: () => Promise.resolve({ b: new Blob(['x']) }), fails: () => Promise.reject(Symbol('s')) })` }] });
+  view.page(`window.out = {}; for (const k of ['symbol', 'blob', 'fails']) api[k]().then(() => { out[k] = 'ok'; }, (e) => { out[k] = e.message; })`);
+  await settle();
+  assert.match(view.page('out.symbol'), /symbol cannot cross/);
+  assert.match(view.page('out.blob'), /Blob cannot cross/);
+  assert.match(view.page('out.fails'), /symbol cannot cross/);
+});
+
+inEveryOrder('typed arrays can be exposed, and are the page\'s own copies', (order) => {
+  const view = new View({ order, preloads: [{ path: '/p', source: `window.mine = new Uint8Array([1, 2, 3]);
+    require('electron').contextBridge.exposeInMainWorld('api', { bytes: mine, floats: new Float32Array([1.5]), buffer: mine.buffer })` }] });
+  assert.deepStrictEqual([...view.page('api.bytes')], [1, 2, 3]);
+  assert.strictEqual(view.page('api.bytes instanceof Uint8Array && api.floats instanceof Float32Array && api.floats[0] === 1.5 && api.buffer.byteLength === 3'), true);
+  view.page('api.bytes[0] = 9');
+  assert.deepStrictEqual([view.page('api.bytes[0]'), view.preload('mine[0]')], [9, 1]);
+});
+
+inEveryOrder('a listener that throws stops neither document-start nor the script', (order) => {
+  const view = new View({ order, preloads: [{ path: '/p', source: `window.heard = []; process.on('loaded', () => { throw new Error('at loaded'); });
+    for (const n of ['document-start', 'document-end', 'exit']) process.on(n, () => { heard.push(n); throw new Error('at ' + n); });` }] });
+  assert.deepStrictEqual([...view.preload('heard')], ['document-start']);
+  view.trusted('Event', 'DOMContentLoaded', view.documentImpl);
+  view.trusted('PageTransitionEvent', 'pagehide');
+  assert.deepStrictEqual([...view.preload('heard')], ['document-start', 'document-end', 'exit']);
+  for (const n of ['loaded', 'document-start', 'document-end', 'exit']) assert.ok(view.logs.some((l) => l.kind === 'error' && l.text.includes(`at ${n}`)), n);
+  assert.deepStrictEqual(view.reported, []);
+});
+
+inEveryOrder('a reply that cannot be read ends its invoke', async (order) => {
+  const view = new View({ order, preloads: [{ path: '/p', source: `${ALL} say('a', e.ipcRenderer.invoke('ch'))` }] });
+  assert.strictEqual(view.deliver({ k: 'reply', id: view.of('invoke')[0].id, a: 'not clone text' }), true);
+  await settle();
+  assert.match(view.preload('done.a.join()'), /^no,Error invoking remote method 'ch': /);
+});
+
+test('deliver refuses a kind it does not know', () => {
+  const view = new View({ preloads: [{ path: '/p', source: ALL }] });
+  assert.throws(() => view.deliver({ k: 'other' }), /cannot deliver other/);
+});
+
+test('a preload\'s error reaches the console, and its source is named by its path', () => {
+  const view = new View({ preloads: [{ path: '/app/bad é.js', source: `window.stack = new Error('x').stack; throw new RangeError('at the top')` }] });
+  assert.ok(view.logs.some((l) => l.kind === 'error' && l.text.includes('RangeError: at the top')));
+  assert.ok(view.preload('stack').includes('/app/bad%20%C3%A9.js'));
 });
 
 // --- Our own helpers
@@ -704,9 +983,19 @@ test('the private world beats and tells when the page is heard, and only that', 
   assert.deepStrictEqual(heard(), [true, false, true, false]);
   view.trusted('Event', 'play', { kind: 'Element', nodeType: 1, listeners: [], parent: view.documentImpl, attributes: new Map() });
   assert.deepStrictEqual(view.reported, []);
+  for (const [key, silent, loud] of [['ended', true, false], ['volume', 0, 0.5]]) {
+    const before = heard().length;
+    Object.assign(impl, { paused: false, [key]: silent }); view.trusted('Event', 'play', impl);
+    assert.strictEqual(heard().length, before, `${key} counts as heard`);
+    impl[key] = loud; view.trusted('Event', 'volumechange', impl);
+    impl[key] = silent; view.trusted('Event', 'volumechange', impl);
+    assert.deepStrictEqual(heard().slice(before), [true, false], key);
+    impl[key] = loud;
+  }
+  const count = heard().length;
   impl.paused = false; view.trusted('Event', 'play', impl);
   view.documentOpen(); view.inject(); view.restore();
-  assert.strictEqual(heard().length, 6, 'a new document is told again');
+  assert.strictEqual(heard().length, count + 2, 'a new document is told again');
   beat();
   assert.strictEqual(view.of('beat').length, 3, 'two timers beat');
   assert.deepStrictEqual(view.refused, []);

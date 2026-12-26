@@ -21,8 +21,18 @@
     "webFrame": ["setName", "setZoomLevel", "getZoomLevel", "setZoomFactor", "getZoomFactor",
      "setVisualZoomLevelLimits", "allowGuestViewElementDefinition", "getWebFrameId",
      "setSpellCheckProvider", "insertText", "insertCSS", "removeInsertedCSS", "executeJavaScript",
-     "executeJavaScriptInIsolatedWorld", "setIsolatedWorldInfo", "getResourceUsage", "clearCache"]
-   }
+     "executeJavaScriptInIsolatedWorld", "setIsolatedWorldInfo", "getResourceUsage", "clearCache",
+     "findFrameByRoutingId", "getFrameForSelector", "findFrameByName"],
+    "crashReporter": ["start", "getLastCrashReport", "getUploadedReports", "getUploadToServer", "setUploadToServer",
+     "getCrashesDirectory", "addExtraParameter", "removeExtraParameter", "getParameters"],
+    "nativeImage": ["createEmpty", "createFromPath", "createFromBitmap", "createFromBuffer", "createFromDataURL",
+     "createFromNamedImage"],
+    "desktopCapturer": ["getSources"]
+   },
+   "properties": {
+    "webFrame": ["opener", "parent", "top", "firstChild", "nextSibling", "routingId"]
+   },
+   "methodsOn": {"ipcRenderer":"object","webFrame":"prototype"}
   },
   "19.1.9": {
    "modules": {
@@ -46,8 +56,15 @@
      "getWebPreference", "isWordMisspelled", "getWordSuggestions", "setVisualZoomLevelLimits",
      "allowGuestViewElementDefinition", "insertText", "insertCSS", "removeInsertedCSS", "executeJavaScript",
      "executeJavaScriptInIsolatedWorld", "setIsolatedWorldInfo", "getResourceUsage", "clearCache",
-     "setSpellCheckProvider", "findFrameByRoutingId", "getFrameForSelector", "findFrameByName"]
-   }
+     "setSpellCheckProvider", "findFrameByRoutingId", "getFrameForSelector", "findFrameByName"],
+    "crashReporter": ["addExtraParameter", "removeExtraParameter", "getParameters"],
+    "nativeImage": ["createEmpty", "createFromPath", "createFromBitmap", "createFromBuffer", "createFromDataURL",
+     "createFromNamedImage", "createThumbnailFromPath"]
+   },
+   "properties": {
+    "webFrame": ["opener", "parent", "top", "firstChild", "nextSibling", "routingId"]
+   },
+   "methodsOn": {"ipcRenderer":"object","webFrame":"object"}
   },
   "28.3.3": {
    "modules": {
@@ -71,8 +88,15 @@
      "getWebPreference", "isWordMisspelled", "getWordSuggestions", "setVisualZoomLevelLimits",
      "allowGuestViewElementDefinition", "insertText", "insertCSS", "removeInsertedCSS", "executeJavaScript",
      "executeJavaScriptInIsolatedWorld", "setIsolatedWorldInfo", "getResourceUsage", "clearCache",
-     "setSpellCheckProvider", "findFrameByRoutingId", "getFrameForSelector", "findFrameByName"]
-   }
+     "setSpellCheckProvider", "findFrameByRoutingId", "getFrameForSelector", "findFrameByName"],
+    "crashReporter": ["addExtraParameter", "removeExtraParameter", "getParameters"],
+    "nativeImage": ["createEmpty", "createFromPath", "createFromBitmap", "createFromBuffer", "createFromDataURL",
+     "createFromNamedImage", "createThumbnailFromPath"]
+   },
+   "properties": {
+    "webFrame": ["opener", "parent", "top", "firstChild", "nextSibling", "routingId"]
+   },
+   "methodsOn": {"ipcRenderer":"object","webFrame":"object"}
   },
   "44.12.2": {
    "modules": {
@@ -97,8 +121,19 @@
      "isWordMisspelled", "getWordSuggestions", "setVisualZoomLevelLimits",
      "allowGuestViewElementDefinition", "insertText", "insertCSS", "removeInsertedCSS", "executeJavaScript",
      "executeJavaScriptInIsolatedWorld", "setIsolatedWorldInfo", "getResourceUsage", "clearCache",
-     "setSpellCheckProvider", "findFrameByToken", "getFrameForSelector", "findFrameByName"]
-   }
+     "setSpellCheckProvider", "findFrameByToken", "getFrameForSelector", "findFrameByName",
+     "findFrameByRoutingId"],
+    "crashReporter": ["addExtraParameter", "removeExtraParameter", "getParameters"],
+    "nativeImage": ["createEmpty", "createFromPath", "createFromBitmap", "createFromBuffer", "createFromDataURL",
+     "createFromNamedImage", "createMenuSymbol", "createThumbnailFromPath"],
+    "sharedTexture": ["setSharedTextureReceiver"],
+    "webUtils": ["getPathForFile"]
+   },
+   "properties": {
+    "webFrame": ["opener", "parent", "top", "firstChild", "nextSibling", "routingId", "frameToken"],
+    "sharedTexture": ["subtle"]
+   },
+   "methodsOn": {"ipcRenderer":"prototype","webFrame":"prototype"}
   }
  },
  "cites": {
@@ -166,7 +201,34 @@
    "members.webFrame.executeJavaScriptInIsolatedWorld": "shell/renderer/api/electron_api_web_frame.cc:826",
    "members.webFrame.setIsolatedWorldInfo": "shell/renderer/api/electron_api_web_frame.cc:828",
    "members.webFrame.getResourceUsage": "shell/renderer/api/electron_api_web_frame.cc:829",
-   "members.webFrame.clearCache": "shell/renderer/api/electron_api_web_frame.cc:830"
+   "members.webFrame.clearCache": "shell/renderer/api/electron_api_web_frame.cc:830",
+   "members.webFrame.findFrameByRoutingId": "lib/renderer/api/web-frame.ts:14",
+   "members.webFrame.getFrameForSelector": "lib/renderer/api/web-frame.ts:18",
+   "members.webFrame.findFrameByName": "lib/renderer/api/web-frame.ts:22",
+   "members.crashReporter.start": "lib/renderer/api/crash-reporter.ts:7",
+   "members.crashReporter.getLastCrashReport": "lib/renderer/api/crash-reporter.ts:14",
+   "members.crashReporter.getUploadedReports": "lib/renderer/api/crash-reporter.ts:19",
+   "members.crashReporter.getUploadToServer": "lib/renderer/api/crash-reporter.ts:24",
+   "members.crashReporter.setUploadToServer": "lib/renderer/api/crash-reporter.ts:29",
+   "members.crashReporter.getCrashesDirectory": "lib/renderer/api/crash-reporter.ts:34",
+   "members.crashReporter.addExtraParameter": "lib/renderer/api/crash-reporter.ts:39",
+   "members.crashReporter.removeExtraParameter": "lib/renderer/api/crash-reporter.ts:43",
+   "members.crashReporter.getParameters": "lib/renderer/api/crash-reporter.ts:47",
+   "members.nativeImage.createEmpty": "shell/common/api/electron_api_native_image.cc:603",
+   "members.nativeImage.createFromPath": "shell/common/api/electron_api_native_image.cc:604",
+   "members.nativeImage.createFromBitmap": "shell/common/api/electron_api_native_image.cc:605",
+   "members.nativeImage.createFromBuffer": "shell/common/api/electron_api_native_image.cc:606",
+   "members.nativeImage.createFromDataURL": "shell/common/api/electron_api_native_image.cc:607",
+   "members.nativeImage.createFromNamedImage": "shell/common/api/electron_api_native_image.cc:608",
+   "members.desktopCapturer.getSources": "lib/renderer/api/desktop-capturer.ts:22",
+   "properties.webFrame.opener": "lib/renderer/api/web-frame.ts:26",
+   "properties.webFrame.parent": "lib/renderer/api/web-frame.ts:30",
+   "properties.webFrame.top": "lib/renderer/api/web-frame.ts:34",
+   "properties.webFrame.firstChild": "lib/renderer/api/web-frame.ts:38",
+   "properties.webFrame.nextSibling": "lib/renderer/api/web-frame.ts:42",
+   "properties.webFrame.routingId": "lib/renderer/api/web-frame.ts:46",
+   "methodsOn.ipcRenderer": "lib/renderer/api/ipc-renderer.ts:9",
+   "methodsOn.webFrame": "lib/renderer/api/web-frame.ts:59"
   },
   "19.1.9": {
    "modules.electron.contextBridge": "lib/sandboxed_renderer/api/module-list.ts:3",
@@ -241,7 +303,25 @@
    "members.webFrame.setSpellCheckProvider": "shell/renderer/api/electron_api_web_frame.cc:386",
    "members.webFrame.findFrameByRoutingId": "shell/renderer/api/electron_api_web_frame.cc:389",
    "members.webFrame.getFrameForSelector": "shell/renderer/api/electron_api_web_frame.cc:391",
-   "members.webFrame.findFrameByName": "shell/renderer/api/electron_api_web_frame.cc:393"
+   "members.webFrame.findFrameByName": "shell/renderer/api/electron_api_web_frame.cc:393",
+   "members.crashReporter.addExtraParameter": "lib/renderer/api/crash-reporter.ts:4",
+   "members.crashReporter.removeExtraParameter": "lib/renderer/api/crash-reporter.ts:8",
+   "members.crashReporter.getParameters": "lib/renderer/api/crash-reporter.ts:12",
+   "members.nativeImage.createEmpty": "shell/common/api/electron_api_native_image.cc:638",
+   "members.nativeImage.createFromPath": "shell/common/api/electron_api_native_image.cc:639",
+   "members.nativeImage.createFromBitmap": "shell/common/api/electron_api_native_image.cc:640",
+   "members.nativeImage.createFromBuffer": "shell/common/api/electron_api_native_image.cc:641",
+   "members.nativeImage.createFromDataURL": "shell/common/api/electron_api_native_image.cc:642",
+   "members.nativeImage.createFromNamedImage": "shell/common/api/electron_api_native_image.cc:643",
+   "members.nativeImage.createThumbnailFromPath": "shell/common/api/electron_api_native_image.cc:646",
+   "properties.webFrame.opener": "shell/renderer/api/electron_api_web_frame.cc:394",
+   "properties.webFrame.parent": "shell/renderer/api/electron_api_web_frame.cc:395",
+   "properties.webFrame.top": "shell/renderer/api/electron_api_web_frame.cc:396",
+   "properties.webFrame.firstChild": "shell/renderer/api/electron_api_web_frame.cc:397",
+   "properties.webFrame.nextSibling": "shell/renderer/api/electron_api_web_frame.cc:398",
+   "properties.webFrame.routingId": "shell/renderer/api/electron_api_web_frame.cc:399",
+   "methodsOn.ipcRenderer": "lib/renderer/api/ipc-renderer.ts:8",
+   "methodsOn.webFrame": "shell/renderer/api/electron_api_web_frame.cc:357"
   },
   "28.3.3": {
    "modules.electron.contextBridge": "lib/sandboxed_renderer/api/module-list.ts:3",
@@ -317,7 +397,25 @@
    "members.webFrame.setSpellCheckProvider": "shell/renderer/api/electron_api_web_frame.cc:368",
    "members.webFrame.findFrameByRoutingId": "shell/renderer/api/electron_api_web_frame.cc:371",
    "members.webFrame.getFrameForSelector": "shell/renderer/api/electron_api_web_frame.cc:373",
-   "members.webFrame.findFrameByName": "shell/renderer/api/electron_api_web_frame.cc:375"
+   "members.webFrame.findFrameByName": "shell/renderer/api/electron_api_web_frame.cc:375",
+   "members.crashReporter.addExtraParameter": "lib/renderer/api/crash-reporter.ts:4",
+   "members.crashReporter.removeExtraParameter": "lib/renderer/api/crash-reporter.ts:8",
+   "members.crashReporter.getParameters": "lib/renderer/api/crash-reporter.ts:12",
+   "members.nativeImage.createEmpty": "shell/common/api/electron_api_native_image.cc:649",
+   "members.nativeImage.createFromPath": "shell/common/api/electron_api_native_image.cc:650",
+   "members.nativeImage.createFromBitmap": "shell/common/api/electron_api_native_image.cc:651",
+   "members.nativeImage.createFromBuffer": "shell/common/api/electron_api_native_image.cc:652",
+   "members.nativeImage.createFromDataURL": "shell/common/api/electron_api_native_image.cc:653",
+   "members.nativeImage.createFromNamedImage": "shell/common/api/electron_api_native_image.cc:654",
+   "members.nativeImage.createThumbnailFromPath": "shell/common/api/electron_api_native_image.cc:657",
+   "properties.webFrame.opener": "shell/renderer/api/electron_api_web_frame.cc:376",
+   "properties.webFrame.parent": "shell/renderer/api/electron_api_web_frame.cc:377",
+   "properties.webFrame.top": "shell/renderer/api/electron_api_web_frame.cc:378",
+   "properties.webFrame.firstChild": "shell/renderer/api/electron_api_web_frame.cc:379",
+   "properties.webFrame.nextSibling": "shell/renderer/api/electron_api_web_frame.cc:380",
+   "properties.webFrame.routingId": "shell/renderer/api/electron_api_web_frame.cc:381",
+   "methodsOn.ipcRenderer": "lib/renderer/api/ipc-renderer.ts:8",
+   "methodsOn.webFrame": "shell/renderer/api/electron_api_web_frame.cc:339"
   },
   "44.12.2": {
    "modules.electron.contextBridge": "lib/sandboxed_renderer/api/module-list.ts:3",
@@ -394,16 +492,44 @@
    "members.webFrame.setSpellCheckProvider": "shell/renderer/api/electron_api_web_frame.cc:381",
    "members.webFrame.findFrameByToken": "shell/renderer/api/electron_api_web_frame.cc:384",
    "members.webFrame.getFrameForSelector": "shell/renderer/api/electron_api_web_frame.cc:385",
-   "members.webFrame.findFrameByName": "shell/renderer/api/electron_api_web_frame.cc:387"
+   "members.webFrame.findFrameByName": "shell/renderer/api/electron_api_web_frame.cc:387",
+   "members.webFrame.findFrameByRoutingId": "lib/renderer/api/web-frame.ts:22",
+   "members.crashReporter.addExtraParameter": "lib/renderer/api/crash-reporter.ts:4",
+   "members.crashReporter.removeExtraParameter": "lib/renderer/api/crash-reporter.ts:8",
+   "members.crashReporter.getParameters": "lib/renderer/api/crash-reporter.ts:12",
+   "members.nativeImage.createEmpty": "shell/common/api/electron_api_native_image.cc:671",
+   "members.nativeImage.createFromPath": "shell/common/api/electron_api_native_image.cc:672",
+   "members.nativeImage.createFromBitmap": "shell/common/api/electron_api_native_image.cc:673",
+   "members.nativeImage.createFromBuffer": "shell/common/api/electron_api_native_image.cc:674",
+   "members.nativeImage.createFromDataURL": "shell/common/api/electron_api_native_image.cc:675",
+   "members.nativeImage.createFromNamedImage": "shell/common/api/electron_api_native_image.cc:676",
+   "members.nativeImage.createMenuSymbol": "shell/common/api/electron_api_native_image.cc:678",
+   "members.nativeImage.createThumbnailFromPath": "shell/common/api/electron_api_native_image.cc:680",
+   "members.sharedTexture.setSharedTextureReceiver": "lib/renderer/api/shared-texture.ts:40",
+   "members.webUtils.getPathForFile": "lib/renderer/api/web-utils.ts:3",
+   "properties.webFrame.opener": "shell/renderer/api/electron_api_web_frame.cc:390",
+   "properties.webFrame.parent": "shell/renderer/api/electron_api_web_frame.cc:391",
+   "properties.webFrame.top": "shell/renderer/api/electron_api_web_frame.cc:392",
+   "properties.webFrame.firstChild": "shell/renderer/api/electron_api_web_frame.cc:393",
+   "properties.webFrame.nextSibling": "shell/renderer/api/electron_api_web_frame.cc:394",
+   "properties.webFrame.routingId": "lib/renderer/api/web-frame.ts:13",
+   "properties.webFrame.frameToken": "shell/renderer/api/electron_api_web_frame.cc:389",
+   "properties.sharedTexture.subtle": "lib/renderer/api/shared-texture.ts:39",
+   "methodsOn.ipcRenderer": "lib/renderer/api/ipc-renderer.ts:8",
+   "methodsOn.webFrame": "shell/renderer/api/electron_api_web_frame.cc:353"
   }
  },
  "files": {
   "9.4.4": {
    "lib/browser/rpc-server.js": "a6667f7f823bca38929b3c9e3c7484ffc7c4a36e2ca0281656b7eedc68c5e588",
    "lib/renderer/api/context-bridge.ts": "5a939295902701241c4a9093c619ca1e4892b53701371d928afd5d4ec75fbfdd",
+   "lib/renderer/api/crash-reporter.ts": "78cd49be756013fac8c6e0a733bf556579e6d859ab4e493df3e31ee3a0ce4661",
+   "lib/renderer/api/desktop-capturer.ts": "602c901c23f9df6058533fe4c11b614a7da78d45789b8c575a33fd4da188cb85",
    "lib/renderer/api/ipc-renderer.ts": "be3489699ddeaba8f6babf862273f2613adf61c1c609427f7471497c475bacf3",
+   "lib/renderer/api/web-frame.ts": "656fe50f7da0c8e94fb1685c265b3c139cc754ae428bc4d6373ab6dc25c26ae3",
    "lib/sandboxed_renderer/api/module-list.ts": "94d831633c351f7425c1ac305d64a4b3d806d93bce53c678ac2a89711fb5715b",
    "lib/sandboxed_renderer/init.js": "3611769ec8f8489e516769acdb2210874498d2531d49826246977f74e83c3445",
+   "shell/common/api/electron_api_native_image.cc": "43b98b7e47cb166eba614c37674c21a3de516b66b889f2a2ba6cd64da3a198b7",
    "shell/common/api/electron_bindings.cc": "a270b5a5a004c0ff37375fbb51c50de5cb880cdf3fb642600bcc81d68b660609",
    "shell/renderer/api/electron_api_web_frame.cc": "3213914b7f722e3dc15b0dc0edd5c7052236fd17897cf6baa26350d00c31513f",
    "shell/renderer/electron_sandboxed_renderer_client.cc": "6ffba947abd0cc03aaf76e3c5c588a95d3e022af4cc4eff76ea7d4544ae77459"
@@ -411,9 +537,11 @@
   "19.1.9": {
    "lib/browser/rpc-server.ts": "106066337bdd6b8d00a321c0a8d8e5895068d25cc6a4bb35f49383b3c716baea",
    "lib/renderer/api/context-bridge.ts": "48bb6cea8246b7294e3ba82e9a1a456ee71a67e3f38d58a337a9f23c175b26aa",
+   "lib/renderer/api/crash-reporter.ts": "ca653eac2efa844279ca6192f7cb7cea7321fe7490c86ca5c07b83ed74d10086",
    "lib/renderer/api/ipc-renderer.ts": "9e1fbc58e1ad222b0be4dd7a976687647a3f1af37739a44c8d19b232228722ce",
    "lib/sandboxed_renderer/api/module-list.ts": "0967ca049fe22ecc7f09d5a2f26ee66ea806f73a3b3d25cb439d6da778208447",
    "lib/sandboxed_renderer/init.ts": "9d86ec6049d0bb5f9c7ca55ee3df1a6153235b8ee2145e897869de1a24c4ff25",
+   "shell/common/api/electron_api_native_image.cc": "3946b2c164f7bfe441f96e738bda286a4b77a260b3af0679d454894794549b65",
    "shell/common/api/electron_bindings.cc": "5a25ab6d29672cde32f0c009399cad75f4fb54b4f56880cbdc14861dacee8f14",
    "shell/renderer/api/electron_api_web_frame.cc": "f2f344096cf9082015c324be25e6fda0151a7785b91a68e667d75e42d746af52",
    "shell/renderer/electron_sandboxed_renderer_client.cc": "06a8e8a7a3ffcd4bc918a08f39358196913658e51e9344943443c8dd2d9d0f7e",
@@ -422,9 +550,11 @@
   "28.3.3": {
    "lib/browser/rpc-server.ts": "39cfb4bcfe9a86105300496b3514154b5f3ee6bae163c8545fefc28dd0bcd59e",
    "lib/renderer/api/context-bridge.ts": "c2b27d7c4e3c9787d8c487b4cfa1c0fd451d6bdce27f13c8163ac31b7f21fd24",
+   "lib/renderer/api/crash-reporter.ts": "ca653eac2efa844279ca6192f7cb7cea7321fe7490c86ca5c07b83ed74d10086",
    "lib/renderer/api/ipc-renderer.ts": "5bf60b8cba58345d9d1973045e195c7f18ece24fcf260d5e34446f9eb14f7624",
    "lib/sandboxed_renderer/api/module-list.ts": "f1d9c99948e2c8431e2564a1c08ff2f1a86fdaa01a552ca53161e557ff3f1f2d",
    "lib/sandboxed_renderer/init.ts": "57dbaa83f1f857ff804fce60e05175db952a99ea0a59cbae7cb6668c5fac19db",
+   "shell/common/api/electron_api_native_image.cc": "4157aa37b5b12db876a104f09f21f219edf97633563e5e2721dc8275bb594f64",
    "shell/common/api/electron_bindings.cc": "832a98219d26ae01052cd177da4f2150deb9cb9a4e59178fb5bb3398f4290a86",
    "shell/renderer/api/electron_api_web_frame.cc": "88fed8e1eb63aca148e815b6f944b4a45cd84da649b67a9f8ef56db6fbc06d24",
    "shell/renderer/electron_sandboxed_renderer_client.cc": "f584e439627b4e13f91a358e2f63b3b3b89e89418b7eade40976725a8bef35b5",
@@ -432,10 +562,15 @@
   },
   "44.12.2": {
    "lib/renderer/api/context-bridge.ts": "99352712887bb621064300714016f6b583a239aa41059a3153d8adfe6efedf1a",
+   "lib/renderer/api/crash-reporter.ts": "0d62d6f9d1e5b3d99b69c47cd54b384588ff8b5a2e2400dbdc8458d53b131d88",
    "lib/renderer/api/ipc-renderer.ts": "df55dc24841425903ba108856ae6d99e655b15c3cf0ddefc82c956171b2d2f95",
+   "lib/renderer/api/shared-texture.ts": "5bbc3d3f8eaa7bf4e3973c7160495720c88f876dd69bcf13f7709b0c84b70579",
+   "lib/renderer/api/web-frame.ts": "4d9029740a48f94e249ce65f19798f77a4fa7a4a6112b2702d7b2e4eda36804c",
+   "lib/renderer/api/web-utils.ts": "fd31b343429d566dc40b57e1b9cb89e41ac40a9d1e7fd485b6cae6572a2417e1",
    "lib/sandboxed_renderer/api/module-list.ts": "47f703ab2e6a40f6bc371cedc1ccbab94771d71b4e14a1dadc36d39c8ed3f90a",
    "lib/sandboxed_renderer/init.ts": "d1b8b141aaa9319a902c7c8e6ab48ab90d94a0a727793ae56cc8d283eb35b8eb",
    "lib/sandboxed_renderer/preload.ts": "11ff778b10e81e67d5abe1ced21094d5e9f0e3b265731f7f7a75d5451d61dba5",
+   "shell/common/api/electron_api_native_image.cc": "2071a2675c3633a8b05250fb9d61b526d02c0755e00e42e6d6807b0fcb6594b3",
    "shell/common/api/electron_bindings.cc": "6254eaca7f2eded5e6c2bcaec5147868dcf3d5e1624c6c13e202d3c21cb0eb4a",
    "shell/renderer/api/electron_api_web_frame.cc": "49dd75cb24d0fdc47c17ad9f4af864b9a6e10f6996d0eff425792fdb40629a8e",
    "shell/renderer/electron_sandboxed_renderer_client.cc": "98232f705740cd20ae312a97e3b9c55ded6fdb55a3d5dfb059b39e27c8b3439b",

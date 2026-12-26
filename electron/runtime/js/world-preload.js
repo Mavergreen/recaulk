@@ -1,18 +1,21 @@
 // The preload's world: what Electron's sandbox gives a preload, then the app's preloads in turn. Run as world-common.js says,
-// with {secret, nonce, viewId, surface, versions, argv, env, preloads: [{path, source}]}. surface is the row of
-// sandbox-surface.json for the app's own Electron version.
+// with {secret, nonce, viewId, surface, versions, systemVersion, argv, env, preloads: [{path, source}]}. surface is the row of
+// sandbox-surface.json for the app's own Electron version; systemVersion is what process.getSystemVersion gives.
 //
 // The host's side: `a` is the text of clone.encode, of the list of arguments, or of the one value of a reply. `e`, in a reply or
 // a sync's answer, is text: String(error). preload-error's `a` is [path, error].
-function ({ secret, nonce, viewId, surface, versions, argv, env, preloads }) {
+//   unavailable: `a` is the name of a call that gives the app nothing and did nothing, once for each name and document.
+//   zoom, by prompt: `a`, if there is one, is the factor to set. The answer's `a` is the factor that the view has then.
+//   files, to here: `a` is no clone text but [{name, size, modified, path}]. modified is whole milliseconds since 1970, cut and
+//   not rounded, from stat's st_mtimespec.
+function ({ secret, nonce, viewId, surface, versions, systemVersion, argv, env, preloads }) {
   const MARK = '__recaulk';
   if (MARK in window) { window[MARK].again(); return; }
   if (!surface) throw new Error(`no sandbox surface for Electron ${versions.electron}`);
-  const { bridgeHalf, createElement, dispatch, getAttribute, getter, hostChannel, listen, own, unlisten } = worlds;
+  const { bridgeHalf, createElement, dispatch, getAttribute, getter, hostChannel, isCrossed, listen, own, unlisten } = worlds;
   const { apply } = Reflect;
   const { console, encodeURI, encodeURIComponent, setTimeout, clearTimeout, setInterval, clearInterval, Function: Function_ } = window;
   const started = Date.now();
-  const unavailable = (what) => { throw new Error(`${what} is not available in a sandboxed preload here`); };
 
   // --- The host
 
@@ -25,6 +28,26 @@ function ({ secret, nonce, viewId, surface, versions, argv, env, preloads }) {
     for (const { channel, reject } of ended) reject(remoteError(channel, 'Error: the page was left before the app replied'));
   });
   const remoteError = (channel, e) => new Error(`Error invoking remote method '${channel}': ${e}`);
+
+  // What this runtime cannot do. An answer that the app needs is never made up: the call throws, or where Electron gives a promise,
+  // rejects. A call that gives the app nothing goes on, since throwing at the top of a preload would cost the app everything after
+  // it; it warns, and the host is told. process.crash and hang give nothing either, but the app expects no return from them.
+  const REJECTS = new Set(['desktopCapturer.getSources', 'process.getProcessMemoryInfo', 'webFrame.executeJavaScriptInIsolatedWorld']);
+  const GOES_ON = new Set(['contextBridge.exposeInIsolatedWorld', 'crashReporter.addExtraParameter', 'crashReporter.removeExtraParameter',
+    'crashReporter.setUploadToServer', 'crashReporter.start', 'ipcRenderer.postMessage with a transfer', 'ipcRenderer.sendTo', 'process.log',
+    'sharedTexture.setSharedTextureReceiver', 'webFrame.allowGuestViewElementDefinition', 'webFrame.clearCache', 'webFrame.insertText',
+    'webFrame.setIsolatedWorldInfo', 'webFrame.setName', 'webFrame.setSpellCheckProvider', 'webFrame.setVisualZoomLevelLimits']);
+  const told = new Set();
+  function unavailable(what) {
+    const message = `${what} is not available in a sandboxed preload here`;
+    if (REJECTS.has(what)) return Promise.reject(new Error(message));
+    if (!GOES_ON.has(what)) throw new Error(message);
+    console.warn(`${message}, and did nothing`);
+    if (told.has(what) || !host.connected()) return undefined;
+    told.add(what);
+    try { host.post('unavailable', undefined, undefined, clone.encode(what)); } catch (e) { console.error(e); }
+    return undefined;
+  }
 
   // Foundation reads no JSON that has half a surrogate pair in it, which encodeURIComponent refuses too.
   function checked(channel) {
@@ -58,7 +81,7 @@ function ({ secret, nonce, viewId, surface, versions, argv, env, preloads }) {
     postMessage(channel, message, transfer) {
       checked(channel);
       if (transfer && transfer.length) unavailable('ipcRenderer.postMessage with a transfer');
-      ipcMethods.send(channel, message);
+      else ipcMethods.send(channel, message);
     },
     sendTo() { unavailable('ipcRenderer.sendTo'); },
   };
@@ -73,8 +96,10 @@ function ({ secret, nonce, viewId, surface, versions, argv, env, preloads }) {
       const invoked = invokes.get(id);
       invokes.delete(id);
       if (invoked && e !== undefined) invoked.reject(remoteError(invoked.channel, e));
-      else if (invoked) invoked.resolve(clone.decode(a));
-    } else if (k === 'files') files = [...a, ...files].slice(0, 200);
+      else if (invoked) {
+        try { invoked.resolve(clone.decode(a)); } catch (error) { invoked.reject(remoteError(invoked.channel, error)); }
+      }
+    } else if (k === 'files') files = [...a, ...files].slice(0, Math.max(a.length, 200));
     else throw new TypeError(`cannot deliver ${k}`);
     return true;
   }
@@ -381,8 +406,16 @@ function ({ secret, nonce, viewId, surface, versions, argv, env, preloads }) {
 
   // --- The electron module
 
+  // A module's functions, of those that this Electron has. Where they are on a prototype contextBridge gives the page none of them,
+  // since it copies an object's own.
+  function withMethods(name, methods, base = Object.prototype) {
+    const holder = Object.create(base);
+    for (const method of surface.members[name]) holder[method] = methods[method] || (() => unavailable(`${name}.${method}`));
+    return holder;
+  }
   const ipcRenderer = new EventEmitter();
-  for (const name of surface.members.ipcRenderer) ipcRenderer[name] = ipcMethods[name];
+  if (surface.methodsOn.ipcRenderer === 'prototype') Object.setPrototypeOf(ipcRenderer, withMethods('ipcRenderer', ipcMethods, EventEmitter.prototype));
+  else Object.assign(ipcRenderer, withMethods('ipcRenderer', ipcMethods));
 
   // The bridge's text of a script and its arguments; the page's half checks nothing about them.
   const bridge = bridgeHalf('preload', 'page', window, null, null);
@@ -398,34 +431,95 @@ function ({ secret, nonce, viewId, surface, versions, argv, env, preloads }) {
       return bridge.request(`{"op":"run","src":${JSON.stringify(source)},"args":${bridge.encodeAll(script.args || [])}}`);
     },
   };
+
+  // The view's zoom, which the app's main process sets too. Electron's level is the power of 1.2.
+  function zoom(factor) {
+    const answer = host.ask('zoom', undefined, undefined, factor === undefined ? undefined : clone.encode(factor));
+    if (answer === null) throw new Error('webFrame: no answer from the app about the zoom');
+    if ('e' in answer) throw new Error(answer.e);
+    return clone.decode(answer.a);
+  }
+  function setZoom(given, factor) {
+    if (typeof given !== 'number' || !Number.isFinite(factor)) throw new TypeError('the zoom must be a finite number');
+    if (factor < Number.EPSILON) throw new Error("'zoomFactor' must be a double greater than 0.0");
+    zoom(factor);
+  }
+
+  // insertCSS is a style element before all that the page has, so that the page's own rules win over an equal one, as in Electron.
+  const styles = new Map();        // by key, in the order they came
+  const rootOf = getter(Document.prototype, 'documentElement');
+  function insertCSS(css, options) {
+    const { cssOrigin = 'author' } = options || {};
+    if (cssOrigin === 'user') unavailable('webFrame.insertCSS with cssOrigin user');
+    if (cssOrigin !== 'author') throw new TypeError(`webFrame.insertCSS: no cssOrigin ${cssOrigin}`);
+    const root = rootOf(document);
+    if (root === null) throw new Error('webFrame.insertCSS: the document has no element yet');
+    const style = createElement(document, 'style');
+    style.textContent = String(css);
+    const last = [...styles.values()].filter((each) => each.parentNode === root).pop();
+    root.insertBefore(style, last ? last.nextSibling : root.firstChild);
+    if (!style.sheet) {
+      style.remove();
+      throw new Error('webFrame.insertCSS: the page does not allow the style');
+    }
+    const key = `recaulk-css-${nextId++}`;
+    styles.set(key, style);
+    return key;
+  }
+
   const frameMethods = {
-    executeJavaScript: (code) => new Promise((resolve) => { resolve(bridge.request(`{"op":"eval","src":${JSON.stringify(String(code))}}`)); }),
-    // Here a page cannot be pinched larger, which is what apps ask for with 1, 1.
+    executeJavaScript(code, ...rest) {
+      const result = new Promise((resolve) => { resolve(bridge.request(`{"op":"eval","src":${JSON.stringify(String(code))}}`)); });
+      const callback = typeof rest[0] === 'boolean' ? rest[1] : rest[0];
+      if (typeof callback === 'function') result.then((value) => callback(value, undefined), (error) => callback(undefined, error)).catch((e) => console.error(e));
+      return result;
+    },
+    // A page cannot be pinched larger here, which is what apps ask for with 1, 1.
     setVisualZoomLevelLimits(least, most) { if (least !== 1 || most !== 1) unavailable('webFrame.setVisualZoomLevelLimits'); },
+    setZoomFactor(factor) { setZoom(factor, factor); },
+    setZoomLevel(level) { setZoom(level, 1.2 ** level); },
+    getZoomFactor: () => zoom(),
+    getZoomLevel: () => Math.round(Math.log(zoom()) / Math.log(1.2) * 1e9) / 1e9 + 0,
+    insertCSS,
+    removeInsertedCSS(key) { if (styles.has(key)) styles.get(key).remove(); styles.delete(key); },
   };
-  const members = (of, methods) => Object.fromEntries(surface.members[of].map((name) => [name, methods[name] || (() => unavailable(`${of}.${name}`))]));
-  // A module that has nothing to work with: each of its functions is there, and says so when it is called.
-  const absent = (module) => new Proxy({}, { get: (_, name) => (typeof name === 'string' && name !== 'then' ? () => unavailable(`${module}.${name}`) : undefined) });
-  const sizeOf = getter(Blob.prototype, 'size');
-  const nameOf = getter(File.prototype, 'name');
+
+  const [sizeOf, nameOf, modifiedOf] = [getter(Blob.prototype, 'size'), getter(File.prototype, 'name'), getter(File.prototype, 'lastModified')];
   const webUtils = {
-    // As the host noted them: by name and size, which is all that a File tells.
+    // As the host noted them: by name, size and time, which is all that a File tells. Files that share all three have no path here.
     getPathForFile(file) {
+      if (!(file instanceof Blob)) throw new TypeError('getPathForFile expected to receive a File object but one was not provided');
       if (!(file instanceof File)) return '';
-      // A File that crossed contextBridge has them as its own.
-      const [name, size] = Object.hasOwn(file, 'name') ? [file.name, file.size] : [nameOf(file), sizeOf(file)];
-      const found = files.find((noted) => noted.name === name && noted.size === size);
-      return found ? found.path : '';
+      const [name, size, modified] = isCrossed(file) ? [file.name, file.size, file.lastModified] : [nameOf(file), sizeOf(file), modifiedOf(file)];
+      // A File may tell its time in whole seconds (UNVERIFIED). Then every file of that second is meant.
+      const sameTime = (noted) => noted === modified || (modified % 1000 === 0 && noted - noted % 1000 === modified);
+      const paths = new Set(files.filter((noted) => noted.name === name && noted.size === size && sameTime(noted.modified)).map((noted) => noted.path));
+      if (paths.size > 1) throw new Error(`webUtils.getPathForFile: cannot tell which file ${name} is, of ${paths.size} with its name, size and time`);
+      return paths.size ? [...paths][0] : '';
     },
   };
-  const parts = { ipcRenderer, contextBridge: members('contextBridge', bridgeMethods), webFrame: members('webFrame', frameMethods), webUtils };
-  const electron = Object.fromEntries(surface.modules.electron.map((name) => [name, parts[name] || absent(name)]));
+
+  const METHODS = { contextBridge: bridgeMethods, webFrame: frameMethods, webUtils };
+  // The preloads run in the main frame only, which has nothing above it or beside it.
+  const PROPERTIES = { 'webFrame.top': (frame) => frame, 'webFrame.parent': () => null, 'webFrame.nextSibling': () => null };
+  function moduleOf(name) {
+    if (name === 'ipcRenderer') return ipcRenderer;
+    const methods = withMethods(name, METHODS[name] || {});
+    const module = surface.methodsOn[name] === 'prototype' ? Object.create(methods) : methods;
+    for (const property of surface.properties[name] || []) {
+      const what = `${name}.${property}`;
+      Object.defineProperty(methods, property, { get: () => (PROPERTIES[what] ? PROPERTIES[what](module) : unavailable(what)), configurable: true });
+    }
+    return module;
+  }
+  const electron = Object.fromEntries(surface.modules.electron.map((name) => [name, moduleOf(name)]));
 
   const process = new EventEmitter();
   const known = {
     argv, env, versions, version: `v${versions.node}`, arch: 'x64', platform: 'darwin', execPath: argv[0] || '', type: 'renderer', sandboxed: true,
     isMainFrame: true, contextIsolated: true, contextId: `${viewId}-${host.documentId()}`, noDeprecation: undefined,
     pid: 0,      // no public API gives the page's process
+    getSystemVersion: () => (systemVersion === undefined ? unavailable('process.getSystemVersion') : systemVersion),
     uptime: () => (Date.now() - started) / 1000,
   };
   for (const key of surface.processKeys) own(process, key, key in known ? known[key] : () => unavailable(`process.${key}`));
@@ -448,6 +542,8 @@ function ({ secret, nonce, viewId, surface, versions, argv, env, preloads }) {
     try { a = clone.encode([path, error]); } catch { a = clone.encode([path, new Error(String(error))]); }
     if (host.connected()) host.post('preload-error', undefined, undefined, a);
   }
+  // A listener that throws stops no other event, and its error is the preload's and not the page's.
+  function emit(name) { try { process.emit(name); } catch (error) { console.error(error); } }
   function runPreloads() {
     for (const { path, source } of preloads) {
       const exports = {};
@@ -457,8 +553,8 @@ function ({ secret, nonce, viewId, surface, versions, argv, env, preloads }) {
         apply(run, undefined, surface.globals.map((name) => given[name]));
       } catch (error) { report(path, error); }
     }
-    process.emit('loaded');
-    process.emit('document-start');
+    emit('loaded');
+    emit('document-start');
   }
 
   // The preloads run as soon as the page's half is there, whose script may run before this one or after it. Then what they
@@ -484,10 +580,10 @@ function ({ secret, nonce, viewId, surface, versions, argv, env, preloads }) {
       console.error('contextBridge: the page\'s half never ran, so nothing can be exposed');
       runPreloads();
     }
-    process.emit('document-end');
+    emit('document-end');
   };
   const persisted = getter(PageTransitionEvent.prototype, 'persisted');
-  const onPagehide = (event) => { if (event.isTrusted && !persisted(event)) process.emit('exit'); };
+  const onPagehide = (event) => { if (event.isTrusted && !persisted(event)) emit('exit'); };
   function hear() {
     listen(document, 'DOMContentLoaded', onParsed, true);
     listen(window, 'pagehide', onPagehide, true);

@@ -67,16 +67,27 @@ function DOM(host, hasHandler) {
   class Node extends EventTarget {
     constructor(t) { super(); illegal(t); }
     get nodeType() { return impl(this, isNode).nodeType; }
+    get parentNode() { return wrap(impl(this, isNode).parent); }
+    get firstChild() { return wrap(impl(this, isNode).children[0]); }
+    get nextSibling() { const i = impl(this, isNode); return i.parent && i.parent.children ? wrap(i.parent.children[i.parent.children.indexOf(i) + 1]) : null; }
+    get textContent() { return impl(this, isNode).text; }
+    set textContent(v) { impl(this, isNode).text = `${v}`; }
+    insertBefore(node, next) { host.insert(impl(this, isNode), impl(node, isNode), next === null ? null : impl(next, isNode)); return node; }
   }
   class Document extends Node {
     createElement(tag) { return wrap(host.element(`${tag}`)); }
+    get documentElement() { return wrap(host.root()); }
   }
   class HTMLDocument extends Document {}
   class Element extends Node {
     getAttribute(n) { return host.attribute(impl(this, isNode), `${n}`); }
     setAttribute(n, v) { host.setAttribute(impl(this, isNode), `${n}`, `${v}`); }
     removeAttribute(n) { host.removeAttribute(impl(this, isNode), `${n}`); }
+    remove() { host.unlink(impl(this, isNode)); }
     hasAttribute(n) { return host.attribute(impl(this, isNode), `${n}`) !== null; }
+  }
+  class HTMLStyleElement extends Element {
+    get sheet() { return host.styled(impl(this, is('HTMLStyleElement'))) ? {} : null; }
   }
   class HTMLMediaElement extends Element {
     get paused() { return impl(this, is('HTMLMediaElement')).paused; }
@@ -111,7 +122,7 @@ function DOM(host, hasHandler) {
   }
   class TextEncoder { encode(s) { return Uint8Array.from(host.utf8(String(s))); } }
   class TextDecoder { decode(b) { return host.text(b); } }
-  Object.assign(kinds, { EventTarget, Node, Document, HTMLDocument, Element, HTMLMediaElement, Event, MouseEvent, PageTransitionEvent, Blob, File });
+  Object.assign(kinds, { EventTarget, Node, Document, HTMLDocument, Element, HTMLStyleElement, HTMLMediaElement, Event, MouseEvent, PageTransitionEvent, Blob, File });
   const define = (name, value, more) => Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, ...more });
   for (const name of Object.keys(kinds)) define(name, kinds[name]);
   for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent']) define(name, EventTarget.prototype[name]);
@@ -124,15 +135,17 @@ function DOM(host, hasHandler) {
   define('clearTimeout', (id) => host.clear(id));
   define('setInterval', (fn) => host.interval(fn));
   define('clearInterval', () => {});
-  define('console', { log: (...a) => host.log('log', a.map(String)), error: (...a) => host.log('error', a.map(String)) });
+  define('console', { log: (...a) => host.log('log', a.map(String)), error: (...a) => host.log('error', a.map(String)),
+    warn: (...a) => host.log('warn', a.map(String)) });
   if (hasHandler) define('webkit', { messageHandlers: { recaulk: { postMessage: (text) => { host.post(`${text}`); } } } });
 }
 
 const hex = () => require('crypto').randomBytes(16).toString('hex');
 const loneSurrogate = (s) => typeof s === 'string' && !s.isWellFormed();
 
-// options: order, the worlds in the order their scripts run; version; preloads; before, page code that an opener ran in
-// this window first; sync(message), the app's answer; files, dead (prompt gives null).
+// A File's third argument takes the size and lastModified that a real one would have. options: order, the worlds in the order their scripts run; version; preloads; before, page code that an opener ran in
+// this window first; sync(message), the app's answer; noInlineStyle, the page's policy; noRoot, a
+// document with no element yet. dead: prompt gives null.
 class View {
   constructor(options = {}) {
     this.options = { order: ['page', 'preload', 'private'], version: '44.12.2', preloads: [], ...options };
@@ -158,7 +171,9 @@ class View {
     this.commit();
     const target = (kind, more) => ({ kind, listeners: [], parent: null, ...more });
     this.windowImpl = target('Window', {});
-    this.documentImpl = target('HTMLDocument', { nodeType: 9, named: new Map(), parent: this.windowImpl });
+    this.documentImpl = target('HTMLDocument', { nodeType: 9, named: new Map(), parent: this.windowImpl, children: [] });
+    this.root = this.options.noRoot ? null : target('Element', { nodeType: 1, attributes: new Map(), children: [], text: '', parent: this.documentImpl });
+    this.zoom = 1;
     this.worlds = {};
     for (const world of new Set(['page', ...this.options.order])) this.worlds[world] = this.makeWorld(world);
     if (this.options.before) this.page(this.options.before);
@@ -173,11 +188,21 @@ class View {
       windowImpl: this.windowImpl, documentImpl: this.documentImpl, report: (e) => { let m; try { m = `${e && e.message || e}`; } catch { m = 'unprintable'; } this.reported.push(m); },
       named: (k) => this.documentImpl.named.get(k),
       attribute: (i, n) => (i.attributes.has(n) ? i.attributes.get(n) : null), setAttribute: (i, n, v) => { i.attributes.set(n, v); }, removeAttribute: (i, n) => { i.attributes.delete(n); },
-      element: (tag) => ({ kind: /^(audio|video)$/.test(tag) ? 'HTMLMediaElement' : 'Element', nodeType: 1, listeners: [], parent: null,
+      element: (tag) => ({ kind: /^(audio|video)$/.test(tag) ? 'HTMLMediaElement' : tag === 'style' ? 'HTMLStyleElement' : 'Element', nodeType: 1, children: [], text: '', listeners: [], parent: null,
         attributes: new Map(), paused: true, ended: false, muted: false, volume: 1 }),
+      root: () => this.root,
+      unlink: (i) => { if (i.parent) i.parent.children = i.parent.children.filter((c) => c !== i); i.parent = null; },
+      insert(into, i, next) {
+        this.unlink(i);
+        const at = next === null ? into.children.length : into.children.indexOf(next);
+        if (at < 0) throw new Error('NotFoundError');
+        into.children.splice(at, 0, i);
+        i.parent = into;
+      },
+      styled: (i) => i.parent !== null && !this.options.noInlineStyle,
       event: (kind, type, init, impl) => ({ kind, type, trusted: false, target: null, at: null, path: [],
         relatedTarget: init && init.relatedTarget ? impl(init.relatedTarget) : null, persisted: !!(init && init.persisted) }),
-      file: (kind, parts, name, more) => ({ kind, size: parts.reduce((n, p) => n + p.length, 0), name, mime: more && more.type || '', lastModified: 5 }),
+      file: (kind, parts, name, more) => ({ kind, size: parts.reduce((n, p) => n + p.length, 0), name, mime: more && more.type || '', lastModified: more && more.lastModified || 5 }),
       utf8: (s) => Buffer.from(s, 'utf8'), text: (b) => new TextDecoder().decode(b),
       add(i, type, fn, capture, call) {
         if (!i.listeners.some((l) => l.type === type && l.fn === fn && l.capture === capture)) i.listeners.push({ type, fn, capture, call });
@@ -223,7 +248,7 @@ class View {
     const argument = {
       page: { nonce },
       preload: { secret: this.secrets.preload, nonce, viewId, surface, versions: { electron: version, node: '24.6.0' },
-        argv: ['/App/Helper', '--flag'], env: { HOME: '/Users/x' }, preloads },
+        argv: ['/App/Helper', '--flag'], env: { HOME: '/Users/x' }, systemVersion: '10.9.5', preloads },
       private: { secret: this.secrets.private, viewId },
     };
     for (const world of order) {
@@ -256,8 +281,10 @@ class View {
     else {
       const from = this.take('prompt', world, sent, m);
       if (!from) return null;
-      if (m.k !== 'sync') throw new Error(`prompt carried ${m.k}`);
-      answer = this.options.sync ? this.options.sync(m, this) : null;
+      // The factor as clone.encode has a number: as it is.
+      if (m.k === 'zoom') { if (m.a !== undefined) this.zoom = JSON.parse(m.a).root; answer = { a: JSON.stringify({ v: 1, root: this.zoom, nodes: [] }) }; }
+      else if (m.k === 'sync') answer = this.options.sync ? this.options.sync(m, this) : null;
+      else throw new Error(`prompt carried ${m.k}`);
     }
     if (!answer) return null;
     const out = encodeURIComponent(JSON.stringify(answer));
@@ -284,6 +311,9 @@ class View {
   }
 
   of(kind) { return this.messages.filter((x) => x.m.k === kind).map((x) => x.m); }
+  // The texts of what was reported once as not available.
+  absent() { return this.of('unavailable').map((m) => JSON.parse(m.a).root); }
+  styles() { return this.root.children.map((i) => [i.kind, i.text]); }
   tokens() { return [...this.document.tokens.keys()]; }
   deliver(message) {
     return this.preload(`__recaulk.deliver(${JSON.stringify({ d: this.document.id, ...message })})`);

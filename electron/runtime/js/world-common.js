@@ -98,6 +98,7 @@ const worlds = (() => {
     }
     return freeze(file);
   }
+  const isCrossed = (value) => weakGet(crossed, value) === true;
   const READS = freeze(['arrayBuffer', 'bytes', 'slice', 'stream', 'text']);
 
   // One half. serve(message, half) answers the calls that only this world takes; wrap(run) runs the other world's calls.
@@ -330,5 +331,5 @@ const worlds = (() => {
     return { __proto__: null, again, ask: (...message) => ask(text(...message)), post, connected: () => token !== null, documentId: () => id };
   }
 
-  return { __proto__: null, bridgeHalf, hostChannel, getter, listen, unlisten, dispatch, createElement, getAttribute, setAttribute, own };
+  return { __proto__: null, bridgeHalf, hostChannel, getter, listen, unlisten, dispatch, createElement, getAttribute, setAttribute, own, isCrossed };
 })();
