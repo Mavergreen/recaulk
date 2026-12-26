@@ -5,6 +5,7 @@
 #include <objc/runtime.h>
 #include <stdint.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,7 +82,12 @@ static int starts_inactive(dispatch_queue_t q, const char *what) {
     return 0;
 }
 
+/* spec: tests/no-crash-reports.sh -- a trap ends the program with the status sh gives for its signal, and no crash report */
+static void trapped(int sig) { _exit(128 + sig); }
+
 int main(int argc, char **argv) {
+    signal(SIGILL, trapped);
+    signal(SIGTRAP, trapped);
     if (argc != 2) { fprintf(stderr, "usage: %s CASE\n", argv[0]); return 2; }
     const char *c = argv[1];
     q1 = dispatch_queue_create("recaulk.q1", DISPATCH_QUEUE_SERIAL);

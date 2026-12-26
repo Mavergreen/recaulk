@@ -105,9 +105,12 @@ out="$(nodyld env DYLD_PRINT_LIBRARIES=1 "$D/dynamic" 2>&1)" || fail "the --dyli
 printf '%s\n' "$out" | grep -qx 'recaulk-config: ran' || fail "the --dylib-libs program printed '$out'"
 printf '%s\n' "$out" | grep -qF "$P/lib/libRecaulkSystem.dylib" \
   || fail "the --dylib-libs program did not load the copy's $P/lib/libRecaulkSystem.dylib: $out"
-if out="$(nodyld "$D/no-rpath" 2>&1)"; then
-  fail "control: a program linked -lRecaulkSystem with no rpath ran, so --dylib-libs' rpath is not what finds the dylib"
-fi
-printf '%s\n' "$out" | grep -qF '@rpath/libRecaulkSystem.dylib' \
-  || fail "control: the program with no rpath failed, but not for want of @rpath/libRecaulkSystem.dylib: $out"
+# spec: tests/no-crash-reports.sh -- dyld refuses a launch with a trap, which leaves a crash report
+if [ -x /usr/local/sbin/guest-macosx-shutdown ]; then
+  if out="$(nodyld "$D/no-rpath" 2>&1)"; then
+    fail "control: a program linked -lRecaulkSystem with no rpath ran, so --dylib-libs' rpath is not what finds the dylib"
+  fi
+  printf '%s\n' "$out" | grep -qF '@rpath/libRecaulkSystem.dylib' \
+    || fail "control: the program with no rpath failed, but not for want of @rpath/libRecaulkSystem.dylib: $out"
+else echo "SKIP the control with no rpath: dyld's refusal leaves a crash report, so it runs only in the disposable guest"; fi
 echo "recaulk-config OK"
