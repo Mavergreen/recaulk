@@ -24,9 +24,10 @@ THE LOG FORMAT. A report is one line of compact JSON, in whole milliseconds, any
 - "seq" counts the reports of the whole run, in the order they ran. "first" runs before every other probe, N1's planted
   cases before its real ones, and N5 last, since its crashes can be reported late.
 - "status" is "ok", "timeout" or "crashed", with a "reason" beside the last two. A probe that can't report is reported by
-  what started it. A crash is FAIL in any probe; N5's own, made on purpose, is not a "status".
+  what started it. A crash is FAIL in any run with Node in it; N5's own, made on purpose, is not a "status".
 - Each case is reported once. A case of n1 (but idle), n1b (both halves) or n2 whose control was late may be tried again, at
   most twice, and every try is reported with its "attempt": 1, 2 or 3. The first whose control was on time decides.
+  N1's silence is final: a case in which Node was silent is not tried again, whatever the control did elsewhere.
 - Numbers are finite; no key appears twice in an object. A value that could not be had is left out, never made up.
 - "MS" is a time in ms since the report's own "zero", which is a time on the clock that every process of the guest shares
   (mach_absolute_time). Lists of times are in order, and go on for a second before "from" and after "to".
@@ -230,6 +231,8 @@ CASES = {
 }
 # reports that stand beside the probes, or come from before the login: they have no place in the order
 UNORDERED = (("guest", "session"), ("guest", "nobody"), ("jitter", "session"), ("jitter", "nobody"), ("n7", "nobody"))
+# runs with no Node in them: a crash there is not Node's
+WITHOUT_NODE = UNORDERED[:4] + (("n4", "without_node"), ("n5", "addon_no_libnode"))
 
 KINDS = ("FAIL", "INCOMPLETE", "INCONCLUSIVE", "VIEW LEAK", "MAINTAINER", "PASS")
 
@@ -242,7 +245,11 @@ class Findings(object):
     """What was found about one probe; the worst kind is its verdict."""
 
     def __init__(self):
-        self.said, self.notes = [], []
+        self.heads, self.said, self.notes = [], [], []
+
+    def head(self, text):
+        """Said before everything else, and no part of the verdict."""
+        self.heads.append(text)
 
     def add(self, kind, text):
         self.said.append((kind, text))
@@ -252,7 +259,7 @@ class Findings(object):
 
     def verdict(self):
         said = sorted(self.said, key=lambda one: KINDS.index(one[0]))
-        return said[0][0] if said else "PASS", "; ".join([text for _, text in said] + self.notes)
+        return said[0][0] if said else "PASS", "; ".join(self.heads + [text for _, text in said] + self.notes)
 
 
 # ---- the log
@@ -427,15 +434,15 @@ def finished(report):
 
 
 def settle(tries, judge_one):
-    """(kind, words, row) of the first of TRIES whose control was on time, or the worst when none was. JUDGE_ONE gives (kind,
-    words, row, whether the control was late). One that is INCOMPLETE ends it: that is no reason to try again."""
+    """(kind, words, row) of the first of TRIES that is final, or the worst when none is. JUDGE_ONE gives (kind, words, row,
+    whether it may be tried again), which takes a late control. One that is INCOMPLETE ends it: that is no reason to try again."""
     seen = []
     for one in tries:
-        kind, words, row, control_late = judge_one(one)
+        kind, words, row, again = judge_one(one)
         seen.append((kind, words, row))
-        if not control_late:
+        if not again:
             break
-    chosen = seen[-1] if not control_late else min(seen, key=lambda one: KINDS.index(one[0]))
+    chosen = seen[-1] if not again else min(seen, key=lambda one: KINDS.index(one[0]))
     if len(tries) == 1:
         return chosen
     return chosen[0], "; ".join("attempt %d: %s, %s" % (n, kind, words) for n, (kind, words, _) in enumerate(seen, 1)), chosen[2]
@@ -585,7 +592,7 @@ def n1_case(report, case, pump):
     for a, b in [gap for gap in gaps(signs, start, end) if gap[1] - gap[0] > N1_SILENT_MS]:
         still = longest_gap(control, a, b)
         if b - a - still >= N1_SILENT_MS:
-            return "FAIL", "Node was silent for %d ms, %d of them the guest's" % (b - a, still), "silent", control_late
+            return "FAIL", "Node was silent for %d ms, %d of them the guest's" % (b - a, still), "silent", False      # final
 
     stalls, misses = stretches(control, start, end), []     # misses: (words, whether the guest was as late)
     for a, b in gaps(node, start, end):
@@ -877,6 +884,9 @@ def judge_n4(run, found):
         """Growth and peak without Node, for the same cycle of pages."""
         try:
             control = run.one("n4", "without_node")
+            check_crashes(control)
+            if crashes_of(control):
+                raise Incomplete("it crashed")
             control_opened = pages(control)
             if abs(opened - control_opened) > N4_PAGES_APART * opened:
                 raise Incomplete("%d pages, and %d with Node: not the same cycle" % (control_opened, opened))
@@ -1052,16 +1062,23 @@ def judge_order(run, found):
             found.add("INCOMPLETE", words)
 
 
+def crashes_of(report):
+    """What says that the report's run crashed, in words."""
+    said = [": %s" % report.get("reason")] if report.get("status") == "crashed" else []
+    crashes, pids = report.get("crash_reports"), report.get("pids")
+    return said + [": %s" % crash.get("name") for crash in crashes if isinstance(crash, dict) and crash.get("pid") in pids
+                   ] if isinstance(crashes, list) and isinstance(pids, list) else said
+
+
 def judge_crashes(run, probe, found):
-    """A crash is a clear answer, whatever else the report lacks."""
+    """A crash with Node in the run is a clear answer, whatever else the report lacks. One without is named first."""
     for (name, case), reports in run.reports.items():
         for report in reports if name == probe else []:
-            if report.get("status") == "crashed":
-                found.add("FAIL", "%s: it crashed, %s" % (case, report.get("reason")))
-            crashes, pids = report.get("crash_reports"), report.get("pids")
-            for crash in crashes if isinstance(crashes, list) and isinstance(pids, list) else []:
-                if isinstance(crash, dict) and crash.get("pid") in pids:
-                    found.add("FAIL", "%s: it crashed: %s" % (case, crash.get("name")))
+            for words in crashes_of(report):
+                if (name, case) in WITHOUT_NODE:
+                    found.head("%s: it crashed without Node%s" % (case, words))
+                else:
+                    found.add("FAIL", "%s: it crashed%s" % (case, words))
 
 
 JUDGES = {"guest": judge_guest, "jitter": judge_jitter, "first": judge_first, "n1": judge_n1, "n1b": judge_n1b,

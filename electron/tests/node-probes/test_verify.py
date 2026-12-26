@@ -373,11 +373,25 @@ class TheLog(Case):
 
     def test_a_crash_in_any_probe_fails(self):
         for report in GOOD:
+            if (report["probe"], report["case"]) in v.WITHOUT_NODE:
+                continue
             found = judged(dict(report, status="crashed", reason="signal 11"))
             self.assertEqual("FAIL", found[report["probe"]][0], (report["probe"], report["case"]))
-            self.assertIn("%s: it crashed, signal 11" % report["case"], found[report["probe"]][1])
+            self.assertIn("%s: it crashed: signal 11" % report["case"], found[report["probe"]][1])
         # in an attempt that was repeated, too
         self.verdict("FAIL", "it crashed", dict(n1("real", "menu"), status="crashed"), n1("real", "menu", attempt=2))
+
+    def test_a_crash_without_node_is_not_nodes(self):
+        self.assertEqual({("guest", "session"), ("guest", "nobody"), ("jitter", "session"), ("jitter", "nobody"),
+                          ("n4", "without_node"), ("n5", "addon_no_libnode")}, set(v.WITHOUT_NODE))
+        for report in (guest("session"), n5("addon_no_libnode")):
+            self.verdict("INCOMPLETE", "%s: it crashed without Node: signal 11" % report["case"], dict(report, status="crashed", reason="signal 11"))
+        for crashed in (dict(n4("without_node"), status="crashed", reason="signal 11"), n4("without_node", crash_reports=[CRASH])):
+            # named first; it matters where the control does
+            self.assertTrue(self.passes(crashed).startswith("without_node: it crashed without Node"))
+            self.passes(n4("with_node", grew=50), crashed)
+            self.verdict("INCOMPLETE", "without_node: it crashed without Node", n4("with_node", grew=51), crashed)
+            self.verdict("FAIL", "with_node: it crashed", n4("with_node", crash_reports=[CRASH]), crashed)
 
     def test_a_line_that_is_too_long(self):
         for more, kinds in ((0, ["PASS"]), (1, ["INCOMPLETE", "INCOMPLETE"])):
@@ -616,12 +630,13 @@ class N1(Case):
         late = lambda attempt, case="menu", **changes: n1("real", case, control=gap, attempt=attempt, **changes)
         good = lambda attempt: n1("real", "menu", attempt=attempt)
         bad = lambda attempt: n1("real", "menu", node=[], attempt=attempt)
+        missed = lambda **changes: n1("real", "menu", node=without(AROUND, 8001, 8299), **changes)      # late, and not silent
         # exactly at a limit is on time, so there is nothing to try again
         for control in (without(AROUND, 5001, 5249), [ms for ms in AROUND if ms % 500 or not FROM <= ms <= TO]):
-            self.verdict("FAIL", "silent", n1("real", "menu", node=[], reads=[], control=control), good(2))
-        self.verdict("FAIL", "silent", dict(bad(1), control_reads=reading(AROUND[:100]) + [[5000, 5250]] + reading(AROUND[105:])), good(2))
+            self.verdict("FAIL", "Node was late", missed(control=control), good(2))
+        self.verdict("FAIL", "Node was late", dict(missed(), control_reads=reading(AROUND[:100]) + [[5000, 5250]] + reading(AROUND[105:])), good(2))
         # only the control's reads were late
-        self.passes(dict(bad(1), control_reads=reading(AROUND[:100]) + [[5000, 5400]] + reading(AROUND[101:])), good(2))
+        self.passes(dict(missed(), control_reads=reading(AROUND[:100]) + [[5000, 5400]] + reading(AROUND[101:])), good(2))
         self.passes(late(1), good(2))
         self.assertIn("real:menu: attempt 1: INCONCLUSIVE", self.passes(late(1), late(2), good(3)))
         self.verdict("INCONCLUSIVE", "attempt 3", late(1), late(2), late(3))
@@ -631,6 +646,11 @@ class N1(Case):
         slow = n1("real", "menu", reads=reading(AROUND[:100]) + [[5000, 5400]] + reading(AROUND[101:]),
                   control_reads=reading(AROUND[:100]) + [[5000, 5400]] + reading(AROUND[101:]))
         self.passes(slow, good(2))
+        self.passes(missed(control=gap), good(2))
+        # silence is final, though the control was late elsewhere
+        self.verdict("FAIL", "silent", late(1, node=[]), good(2))
+        self.verdict("FAIL", "silent", late(1), late(2, node=[]), good(3))
+        self.verdict("FAIL", "silent", dict(bad(1), control_reads=slow["control_reads"]), good(2))
         # never a failure repeated away
         self.verdict("FAIL", "silent", bad(1), good(2))
         self.verdict("INCOMPLETE", "never seen", n1("real", "menu", mode=DEFAULT), good(2))
