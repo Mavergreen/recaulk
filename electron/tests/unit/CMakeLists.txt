@@ -16,6 +16,11 @@ endforeach()
 
 target_sources(host PRIVATE stand_in_engine.m)
 
+# engine gives a page the preload that WebKit1's host does, and carries it, since it also runs where this tree isn't
+set(renderer "${CMAKE_CURRENT_SOURCE_DIR}/../../runtime/js/renderer.js")
+target_link_libraries(engine PRIVATE "-Wl,-sectcreate,__TEXT,__renderer,${renderer}")
+set_target_properties(engine PROPERTIES LINK_DEPENDS "${renderer}")
+
 # main_process compares the host's frames with those of electron/upstream's EHChannel, which it links under another name
 set(upstream_channel "${CMAKE_CURRENT_SOURCE_DIR}/../../upstream/runtime/host/EHChannel.m")
 set_source_files_properties("${upstream_channel}" PROPERTIES

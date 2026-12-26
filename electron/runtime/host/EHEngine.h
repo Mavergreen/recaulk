@@ -118,6 +118,9 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // of the whole page. options: none are read yet
 - (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion;
 - (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion;
+// Called by the host inside filesEntering:, and before it answers chooseFiles:. The preload's world has their paths, names
+// and sizes, and their times, before the page sees the files. Without a preload it does nothing.
+- (void)noteFilePaths:(NSArray *)paths;
 - (BOOL)pointDragsWindow:(NSPoint)windowPoint;
 // The colour at the right end of the page's last row; nil if it isn't opaque or isn't known.
 - (void)edgeColorWithCompletion:(void (^)(NSColor *color))completion;

@@ -1,3 +1,4 @@
+#import <sys/stat.h>
 #import "EHWebKit1View.h"
 #import "EHIPCPayload+Wire.h"
 #import "EHWebKit1Bridge.h"
@@ -514,6 +515,22 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
         @"(function(){ try { window.__electronRuntime && window.__electronRuntime.dispatch(%@); } catch(e) { } })()",
         [message wire]];
     [_webView stringByEvaluatingJavaScriptFromString:script];
+}
+
+- (void)noteFilePaths:(NSArray *)paths {
+    if (_closed) return;
+    NSMutableArray *entries = [NSMutableArray array];
+    for (NSString *path in paths) {
+        struct stat file;
+        if (stat([path UTF8String], &file) != 0) continue;   // the file a link names, as WebKit's File has it
+        long long modified = file.st_mtimespec.tv_sec * 1000LL + file.st_mtimespec.tv_nsec / 1000000;
+        [entries addObject:@{@"path": path, @"name": [path lastPathComponent], @"size": @((long long)file.st_size),
+                             @"modified": @(modified)}];
+    }
+    NSData *json = [NSJSONSerialization dataWithJSONObject:entries options:0 error:NULL];
+    NSString *encoded = [[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] autorelease];
+    [_webView stringByEvaluatingJavaScriptFromString:[NSString stringWithFormat:
+        @"if(window.__electronNoteFilePaths)window.__electronNoteFilePaths(%@)", encoded]];
 }
 
 #pragma mark - WebFrameLoadDelegate

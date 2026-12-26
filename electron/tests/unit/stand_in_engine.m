@@ -191,6 +191,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
     SAY(@"printShowingPanel: %d", showsPanel);
     [self finish:^(BOOL gone) { completion(!gone && _printed); }];
 }
+- (void)noteFilePaths:(NSArray *)paths { SAY(@"noteFilePaths: %@", standInText(paths)); }
 - (BOOL)pointDragsWindow:(NSPoint)windowPoint { return _dragsWindow; }
 - (void)askToUnloadWithCompletion:(void (^)(BOOL mayClose))completion {
     SAY(@"askToUnload");

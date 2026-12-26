@@ -190,15 +190,26 @@
   var webUtils = {
     getPathForFile: function (file) {
       if (!file) return '';
+      var paths = [];
       for (var i = 0; i < notedFiles.length; i++) {
         var noted = notedFiles[i];
         if (noted.name !== file.name) continue;
         // A name on its own can be ambiguous, so the size settles it when the
         // File reports one.
         if (typeof file.size === 'number' && noted.size !== file.size) continue;
-        return noted.path;
+        // spec: EHWindow.m notePaths: -- it tells no time, and then the last one noted is meant.
+        if (typeof noted.modified !== 'number') return paths[0] || noted.path;
+        // spec: world-preload.js getPathForFile -- WebKit's File may tell its time in whole seconds, so every file of
+        // that second is meant.
+        var modified = file.lastModified;
+        var sameTime = noted.modified === modified ||
+          (modified % 1000 === 0 && noted.modified - noted.modified % 1000 === modified);
+        if (sameTime && paths.indexOf(noted.path) < 0) paths.push(noted.path);
       }
-      return '';
+      if (paths.length > 1)
+        throw new Error('webUtils.getPathForFile: cannot tell which file ' + file.name + ' is, of ' + paths.length +
+          ' with its name, size and time');
+      return paths[0] || '';
     },
   };
 

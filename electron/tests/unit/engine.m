@@ -6,8 +6,11 @@
 //     RECAULK_ENGINE_DEFER=1 makes the engine answer a turn later, and then every case must pass too.
 //   Exit 0: every case passed, and no window was ever made.
 #import <netinet/in.h>
+#import <mach-o/getsect.h>
+#import <mach-o/ldsyms.h>
 #import <objc/runtime.h>
 #import <sys/socket.h>
+#import <sys/time.h>
 #import "dated_file.h"
 #import "EHApp.h"
 #import "EHChildMainProcess.h"
@@ -1847,6 +1850,7 @@ static void cookies_round_trip(void) {
 - (void)close {}
 - (void)setDelegate:(id)delegate {}
 - (NSInteger)eventLoadNumber { return 0; }
+- (void)noteFilePaths:(NSArray *)paths {}
 - (void)edgeColorWithCompletion:(void (^)(NSColor *color))done { done(nil); }
 - (void)evaluate:(NSString *)source inFrame:(EHFrameRef *)frame world:(EHWorld)world
       completion:(void (^)(EHIPCPayload *result, NSError *error))done {
@@ -1901,6 +1905,81 @@ static void files_are_noted_before_the_answer(void) {
     CHECK(times == 2, @"answered before the script ran");
     if (engine->page->completion) engine->page->completion(nil, nil);
     CHECK(times == 3 && [answer isEqual:@[@"/etc/hosts"]], @"%d %@", times, answer);
+}
+
+// A file of this program's own, whose name is the last part, with this text and this time
+static NSString *datedFile(NSString *place, NSString *text, time_t modified) {
+    NSString *path = [gDirectory stringByAppendingPathComponent:place];
+    [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent]
+                              withIntermediateDirectories:YES attributes:nil error:NULL];
+    struct timeval times[2] = {{modified, 0}, {modified, 0}};
+    CHECK([text writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:NULL] && utimes([path UTF8String], times) == 0,
+          @"%@", path);
+    return path;
+}
+
+// spec: CMakeLists.txt -- the preload that WebKit1's host gives each page is a section of this program
+static NSString *renderer(void) {
+    unsigned long size = 0;
+    uint8_t *bytes = getsectiondata(&_mh_execute_header, "__TEXT", "__renderer", &size);
+    return [[[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding] autorelease];
+}
+
+static void file_paths_noted(void) {
+    Host *host = [[Host new] autorelease];
+    CHECK([renderer() length] > 0);
+    id<EHEngineView> view = viewFor(host, 1, renderer());
+    __block NSArray *noted = nil;
+    __block int asked = 0;
+    // What the page is given for this file, when its input has it, and what the host noted just before
+    NSString *(^pathFor)(NSString *, NSArray *) = ^NSString *(NSString *file, NSArray *note) {
+        [host->onChoose release];
+        host->onChoose = [^(id<EHEngineView> from, NSDictionary *options, void (^decision)(NSArray *)) {
+            asked++;
+            if (note) [from noteFilePaths:note];
+            decision(@[file]);
+        } copy];
+        int before = asked;
+        value(view, @"document.body.innerHTML = '<input type=file>'; document.querySelector('input').click(); ''");
+        CHECK(turn(5, ^BOOL { return [value(view, @"document.querySelector('input').files.length") isEqual:@"1"]; })
+              && asked == before + 1, @"the input took no file: %@, asked %d", file, asked - before);
+        return value(view, @"(function () { try { return __electronRuntime.electron.webUtils.getPathForFile("
+            "document.querySelector('input').files[0]); } catch (e) { return String(e); } })()");
+    };
+    time_t then = 1700000000;
+    NSString *one = datedFile(@"one/same.txt", @"12345", then), *later = datedFile(@"later/same.txt", @"54321", then + 60),
+        *longer = datedFile(@"longer/same.txt", @"1234567", then), *twin = datedFile(@"twin/same.txt", @"abcde", then),
+        *odd = datedFile(@"odd/a\"b\u2028'.txt", @"1", then), *link = [gDirectory stringByAppendingPathComponent:@"link.txt"];
+    CHECK([[NSFileManager defaultManager] createSymbolicLinkAtPath:link withDestinationPath:one error:NULL]);
+
+    load(host, view, @"a", @"<body></body>");
+    noted = @[one, later];
+    CHECK([pathFor(one, noted) isEqual:one], @"%@", pathFor(one, nil));
+    CHECK([pathFor(later, nil) isEqual:later], @"%@", pathFor(later, nil));   // the same name and size, and another time
+    CHECK([pathFor(longer, nil) isEqual:@""], @"%@", pathFor(longer, nil));   // the same name and time, and another size
+    CHECK([pathFor(longer, @[longer]) isEqual:longer], @"%@", pathFor(longer, nil));
+    CHECK([pathFor(one, @[one]) isEqual:one], @"%@", pathFor(one, nil));      // noted twice
+    CHECK([pathFor(odd, @[odd]) isEqual:odd], @"%@", pathFor(odd, nil));
+    CHECK([pathFor(link, @[link, @"/nonexistent/x", @""]) isEqual:link], @"%@", pathFor(link, nil));
+    NSString *why = @"Error: webUtils.getPathForFile: cannot tell which file same.txt is, of 2 with its name, size and time";
+    CHECK([pathFor(twin, @[twin]) isEqual:why], @"%@", pathFor(twin, nil));
+    CHECK([pathFor(one, nil) isEqual:why], @"%@", pathFor(one, nil));
+    CHECK([pathFor(later, nil) isEqual:later], @"%@", pathFor(later, nil));
+
+    // spec: EHWindow.m notePaths: -- as the host itself notes them today: no time, and the last one noted counts
+    load(host, view, @"b", @"<body></body>");
+    CHECK([pathFor(one, nil) isEqual:@""], @"%@", pathFor(one, nil));         // a new document knows of none
+    for (NSString *path in @[one, twin])
+        value(view, [NSString stringWithFormat:@"__electronNoteFilePaths([{path: '%@', name: 'same.txt', size: 5}])", path]);
+    CHECK([pathFor(one, nil) isEqual:twin], @"%@", pathFor(one, nil));
+
+    [view close];
+    [view noteFilePaths:noted];
+    id<EHEngineView> plain = viewFor(host, 2, nil);
+    load(host, plain, @"c", @"<body></body>");
+    [plain noteFilePaths:noted];
+    CHECK([value(plain, @"typeof __electronNoteFilePaths") isEqual:@"undefined"]);
+    [plain close];
 }
 
 #pragma mark - The engine, answering a turn late
@@ -2249,6 +2328,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(draws_background_by_default), CASE(event_order), CASE(close_inside_event), CASE(close_inside_open_requested),
     CASE(close_inside_dialog), CASE(close_twice), CASE(close_while_loading), CASE(released_unclosed),
     CASE(held_decision), CASE(decision_without_delegate), CASE(choose_files), CASE(files_are_noted_before_the_answer),
+    CASE(file_paths_noted),
     CASE(zoom_round_trip), CASE(find_hit_and_miss), CASE(history), CASE(clear_history), CASE(editing_select_all),
     CASE(capture_size), CASE(edge_color), CASE(pdf_header), CASE(print_operation), CASE(view_lost_during_a_call),
     CASE(freeze_one_view), CASE(files_entering),
