@@ -13,14 +13,19 @@ size_t EHNameFold(const char *text, size_t length, uint16_t *out);
 // disk's own, and on a disk that tells cases apart another case is another file. 0 for a NULL, and without memory.
 // A disk may hold two such names as two files: HFS+ leaves some characters whole, as U+212A, whose NFC is K, or U+2260, which
 // is "=" and U+0338. They count as one here because the app's file keeps its own name on the disk, and the receipt has the NFC
-// of it. This relies on conversion, which can't record two names with one NFC, so it must never leave two in a payload.
-// And a caller opens the file that it was given, never one that it looked up by the receipt's name.
+// of it. No receipt that a reader takes has two such names (receipt-schema.json, rule paths), and conversion leaves no file out
+// of the receipt. And a caller opens the file that it was given, never one that it looked up by the receipt's name.
 // Two names with one NFC are still told apart if they have combining marks in two orders that HFS+ keeps, as U+0300 and U+0F73,
-// and some are that have a character outside the BMP. That only refuses. No two names with another NFC are taken for one, but
+// and some are that have a character outside the BMP, as U+2F800, whose NFC is U+4E3D. At a creation that only refuses. The
+// reader takes a receipt with two such names, which the rule paths refuses. That is a known limit, and lets no file pass for
+// another: both compare by EHNameKey, so names that are two to the reader are two at a creation. No two names with another NFC are taken for one, but
 // for U+FFFE and U+FFFF, which the kernel writes as the texts %EF%BF%BE and %EF%BF%BF.
 // platform: the kernel leaves combining marks unsorted around a character outside the BMP, so that it writes such a name in
 //           another order when it is given back its own. Such a name can be told apart from itself
 int EHNameSame(const char *a, const char *b);
+// What EHNameSame compares, for sorting many names: two are one if these are the same. As EHNameFold, but for letter case, the
+// characters that HFS+ ignores, and those that it leaves whole.
+size_t EHNameKey(const char *text, size_t length, uint16_t *out);
 
 typedef struct { uint16_t unit, to; } EHNameUnit;
 typedef struct { uint16_t unit, to[4]; } EHNameParts;       // 0 after the last

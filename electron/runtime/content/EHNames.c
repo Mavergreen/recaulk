@@ -108,14 +108,16 @@ size_t EHNameFold(const char *text, size_t length, uint16_t *out) {
     return (size_t)(kept - out);
 }
 
+size_t EHNameKey(const char *text, size_t length, uint16_t *out) { return stored(text, length, 1, out); }
+
 int EHNameSame(const char *a, const char *b) {
     if (!a || !b) return 0;
     if (!strcmp(a, b)) return 1;
     size_t m = strlen(a), n = strlen(b);
     uint16_t *units = malloc(3 * (m + n) * sizeof *units);
     if (!units) return 0;
-    size_t length = stored(a, m, 1, units);
-    int same = stored(b, n, 1, units + 3 * m) == length && !memcmp(units, units + 3 * m, length * sizeof *units);
+    size_t length = EHNameKey(a, m, units);
+    int same = EHNameKey(b, n, units + 3 * m) == length && !memcmp(units, units + 3 * m, length * sizeof *units);
     free(units);
     return same;
 }

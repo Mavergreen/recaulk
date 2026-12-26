@@ -144,9 +144,9 @@ static int records(const Reading *r, char *why, size_t size) {
 
 // spec: receipt-schema.json, rule paths -- the converted bundle's files as its disk has them
 enum { MaxPath = 1023, MaxLinks = 32, MaxFollowed = (MaxLinks + 2) * (MaxPath + 1) };
-typedef struct { const EHJSON *output; const char *path, *state; uint16_t *key; size_t length; } Output;
+typedef struct { const EHJSON *output; const char *path, *state; uint16_t *key, *name; size_t length, nameLength; } Output;
 typedef struct {
-    Output *all, **byKey;           // by path, and by its folded path
+    Output *all, **byKey, **byName; // by path, by its folded path, and by what a creation compares
     size_t count;
     uint16_t *units;                // the folded path of what EHFollow found
     size_t *ends, names;            // where each of its names ends
@@ -163,6 +163,11 @@ static int keyOrder(const uint16_t *a, size_t m, const uint16_t *b, size_t n) {
 static int byKey(const void *a, const void *b) {
     const Output *x = *(Output *const *)a, *y = *(Output *const *)b;
     return keyOrder(x->key, x->length, y->key, y->length);
+}
+
+static int byName(const void *a, const void *b) {
+    const Output *x = *(Output *const *)a, *y = *(Output *const *)b;
+    return keyOrder(x->name, x->nameLength, y->name, y->nameLength);
 }
 
 static const Output *withKey(const Disk *d, const uint16_t *key, size_t length) {
@@ -228,6 +233,20 @@ static int isOneSpelling(const Output *a, const Output *b) {
     return spelled >= folded;
 }
 
+// spec: receipt-schema.json, rule paths -- the same for names that are the same in NFC, which a disk may have as two. The names
+//       of a path end in 0 here, which sorts before any other unit, so a file is next to what would be under it
+static int isOneName(const Output *a, const Output *b) {
+    size_t alike = 0, spelled = 0;
+    for (size_t i = 0; i < a->nameLength && i < b->nameLength && a->name[i] == b->name[i]; i++) alike += !a->name[i];
+    for (size_t i = 0;; i++) {
+        int ends = !a->path[i] || a->path[i] == '/', other = !b->path[i] || b->path[i] == '/';
+        if (ends != other || (!ends && a->path[i] != b->path[i])) break;
+        spelled += (size_t)ends;
+        if (!a->path[i] || !b->path[i]) break;
+    }
+    return spelled >= alike;
+}
+
 // Where each of the payload's roots leads to, and how the outputs spell that
 static void findRoots(Disk *d) {
     for (int i = 0; i < 3; i++) {
@@ -289,6 +308,8 @@ static int pathsOn(const Reading *r, Disk *d, char *why, size_t size) {
         if (next && !keyOrder(d->byKey[i]->key, d->byKey[i]->length, next->key, next->length))
             return EHRefused(why, size, "%.200s and %.200s are one on a Mac's disk", d->byKey[i]->path, next->path);
         if (next && !isOneSpelling(d->byKey[i], next)) return EHRefused(why, size, "%.200s and %.200s spell a directory in two ways", d->byKey[i]->path, next->path);
+        if (next && !isOneName(d->byName[i], d->byName[i + 1]))
+            return EHRefused(why, size, "%.200s and %.200s have a name in two spellings", d->byName[i]->path, d->byName[i + 1]->path);
     }
     static const char *const own[] = {EHReceiptPath, EHReceiptPath ".sha256"};
     for (int i = 0; i < 2; i++)
@@ -310,29 +331,37 @@ static int pathsOn(const Reading *r, Disk *d, char *why, size_t size) {
 static int paths(const Reading *r, char *why, size_t size) {
     Disk d = {.count = 0};
     size_t count = EHJSONCount(outputs(r));
-    uint16_t key[3 * MaxPath];
+    uint16_t key[3 * MaxPath], name[3 * MaxPath];
     int ok = 1;
     d.all = calloc(count, sizeof *d.all);
     d.byKey = calloc(count, sizeof *d.byKey);
+    d.byName = calloc(count, sizeof *d.byName);
     d.units = malloc(3 * MaxFollowed * sizeof *d.units);
     d.ends = malloc(MaxFollowed * sizeof *d.ends);
-    if (!d.all || !d.byKey || !d.units || !d.ends) ok = EHRefused(why, size, "no memory");
+    if (!d.all || !d.byKey || !d.byName || !d.units || !d.ends) ok = EHRefused(why, size, "no memory");
     for (const EHJSON *f = EHJSONFirst(outputs(r)); ok && f; f = EHJSONNext(f)) {
         Output *o = &d.all[d.count];
         *o = (Output){.output = f, .path = EHTextAt(f, F(plain-file, "path")), .state = EHTextAt(f, F(output, "state"))};
         o->length = EHNameFold(o->path, strlen(o->path), key);
-        o->key = malloc((o->length + 1) * sizeof *key);
+        o->nameLength = EHNameKey(o->path, strlen(o->path), name);
+        o->key = malloc((o->length + o->nameLength + 1) * sizeof *key);
         if (!o->key) { ok = EHRefused(why, size, "no memory"); break; }
         memcpy(o->key, key, o->length * sizeof *key);
-        d.byKey[d.count++] = o;
+        o->name = o->key + o->length;
+        for (size_t i = 0; i < o->nameLength; i++) o->name[i] = name[i] == '/' ? 0 : name[i];
+        o->name[o->nameLength++] = 0;
+        d.byName[d.count] = d.byKey[d.count] = o;
+        d.count++;
     }
     if (ok) {
         qsort(d.byKey, d.count, sizeof *d.byKey, byKey);
+        qsort(d.byName, d.count, sizeof *d.byName, byName);
         ok = pathsOn(r, &d, why, size);
     }
     for (size_t i = 0; i < d.count; i++) free(d.all[i].key);
     free(d.all);
     free(d.byKey);
+    free(d.byName);
     free(d.units);
     free(d.ends);
     return ok;

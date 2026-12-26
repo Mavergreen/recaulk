@@ -39,12 +39,18 @@ def readable(receipt):
     return r
 
 
+# spec: EHNames.h, EHNameSame -- the names in these tests whose NFC is the same and that the C tells apart, each with one that it
+# may as well be: it has another NFC, and nothing else is different for a reader
+TOLD_APART = {("\U0002f800", "\u4e3d"): "\U0002f7fd", ("a\u0344\u0323", "a\u0323\u0308\u0301"): "a\u0344\u0316",
+              ("a\u0301\u0323\U0001f600", "a\u0323\u0301\U0001f600"): "a\u0301\u0316\U0001f600"}
+
+
 class Beside(a.Mirror):
     """The C beside the functions of receiptlib.py. Each is given what the reference was, and its verdict is compared."""
 
     def __init__(self):
         super().__init__()
-        self.opened = {}
+        self.opened, self.told = {}, collections.Counter()
         self.beside = {}            # what was last put beside the content of each directory
 
     @staticmethod
@@ -210,7 +216,7 @@ class Beside(a.Mirror):
                         error = e
                     got = ask(*args, **more)
                     if got is not None:
-                        self.same(name, result, error, got)
+                        self.same(name, result, self.known(*(args + (p.CONTENT,))[:3], error) if name == "read_receipt" else error, got)
                     if error:
                         raise error
                     return result
@@ -221,6 +227,23 @@ class Beside(a.Mirror):
             for name in WATCHED:
                 every.enter_context(wrap(name))
             yield
+
+    def known(self, data, checksum, content, error):
+        """What the C should say of a receipt of which the reference says ERROR: that, or what the reference says of it with the
+        stand-in for a name of TOLD_APART. Only a receipt that has both names of a pair is looked at so."""
+        for (x, y), other in TOLD_APART.items():
+            if not (str(error).startswith("paths: one path is spelled ") and x.encode() in data and y.encode() in data):
+                continue
+            renamed = data.replace(x.encode(), other.encode())
+            try:
+                p.read_receipt(renamed, (a.sha(renamed) + "\n").encode("ascii") if checksum == (a.sha(data) + "\n").encode("ascii") else checksum, content)
+                now = None
+            except s.Refused as e:
+                now = e
+            if str(now) != str(error):
+                self.told[ascii(x)] += 1
+                return now
+        return error
 
     def same(self, name, result, error, got):
         assert got["ok"] == (error is None), (name, "the reference: %s" % error, got)
@@ -268,6 +291,7 @@ class Reference(unittest.TestCase):
         print("test_receipt and test_node_and_vocabulary: %d requests of the C; same verdicts: %d; refusals: %s; not asked: %s; cases without the C: %s" % (
             m.asked, m.agreed, dict(m.refusals), dict(m.skipped), silent), file=sys.stderr)
         self.assertGreater(m.agreed, 400)
+        self.assertEqual(m.told, {"'\\U0002f800'": 14, "'a\\u0344\\u0323'": 1, "'a\\u0301\\u0323\\U0001f600'": 1}, "told apart")
         rules = {x["id"] for f in (p.RECEIPT, p.REQUIREMENTS, p.VOCABULARY) for x in f["rules"] if x["when"] == "reading"} | {
             "configurations", "presented", "node", "statuses", "withdrawn", "installed", "chosen"}
         self.assertEqual(set(m.refusals), rules, "a rule that never refused in both")
@@ -284,7 +308,7 @@ class Damaged(unittest.TestCase):
     """Whole receipts that were changed in one place or some."""
 
     def setUp(self):
-        if self._testMethodName != "test_random_damage" and os.environ.get("SHARD", "1/1").split("/")[0] != "1":
+        if self._testMethodName not in ("test_random_damage", "test_random_links") and os.environ.get("SHARD", "1/1").split("/")[0] != "1":
             self.skipTest("the first part has it")
         self.m, self.content = Beside(), tr.with_vocabulary()
         self.addCleanup(self.m.cli.close)
@@ -298,7 +322,7 @@ class Damaged(unittest.TestCase):
         except s.Refused as e:
             error = e
         try:
-            self.m.same("read", None, error, self.m.ask_read_receipt(data, checksum, self.content))
+            self.m.same("read", None, self.m.known(data, checksum, self.content, error), self.m.ask_read_receipt(data, checksum, self.content))
         except AssertionError as e:
             self.fail("%s\n%s" % (e, data.decode("utf-8")[:200]))
         self.found[str(error).split(":")[0] if error else "taken"] += 1
@@ -516,10 +540,17 @@ class Damaged(unittest.TestCase):
 
     def test_random_links(self):
         """Payloads with links, some to each other, and preloads by every way in: what the runtime would name them."""
-        rng, main = random.Random(SEED), [f for f in receipts.SAMPLE["files"]["outputs"] if f["path"] == receipts.MAIN][0]
+        main = [f for f in receipts.SAMPLE["files"]["outputs"] if f["path"] == receipts.MAIN][0]
         names = ["a", "A", "b", "\u00e9", "e\u0301", "app.asar", "App.asar", "app.asar.unpacked", "app"]
-        taken = 0
-        for n in range(3000):
+        shard, shards = (int(n) for n in os.environ.get("SHARD", "1/1").split("/"))
+        taken = [0, 0]
+        # the later ones have names that are the same in NFC, and that HFS+ has as two or the C tells apart
+        pairs = ["K", "\u212a", "\u2260", "=\u0338", "\U0002f800", "\u4e3d", "k"]
+        others = names[:2] + names[5:] + pairs
+        for n in range(shard - 1, 6000, shards):
+            rng = random.Random("%d.%d" % (SEED, n))
+            if n >= 3000:
+                names = others
             r = copy.deepcopy(receipts.SAMPLE)
             r["files"]["outputs"] = [f for f in r["files"]["outputs"] if f["state"] != "directory"]
             preload = rng.choice(["app", "app.asar", "app.asar", "app.asar.unpacked", "App.asar"])
@@ -545,7 +576,8 @@ class Damaged(unittest.TestCase):
                 for count in range(1, len(spelled) + 1) if rng.randrange(20) else ():
                     for f in r["files"]["outputs"]:
                         there = f["path"].split("/")[2:2 + count]
-                        if f["path"].startswith(tr.RES) and [p.hfsnames.fold(i) for i in there] == [p.hfsnames.fold(i) for i in spelled[:count]]:
+                        if f["path"].startswith(tr.RES) and any([key(i) for i in there] == [key(i) for i in spelled[:count]] for key in (
+                                p.hfsnames.fold, lambda i: unicodedata.normalize("NFC", i))):
                             spelled[:count] = there
                 path = tr.RES + "/".join(spelled)
                 r["files"]["outputs"].append({"path": path, "state": "linked", "target": links[x]} if x in links else dict(main, path=path))
@@ -553,9 +585,32 @@ class Damaged(unittest.TestCase):
                 x["values"]["preload"] = {"provenance": "explicit", "value": preload}
             self.sort(r)
             with self.subTest(n, preload=preload, links=links, files=sorted(files)):
-                taken += self.both(r)
-        print("random links: %s" % dict(self.found), file=sys.stderr)
-        self.assertGreater(taken, 60)
+                taken[n >= 3000] += self.both(r)
+        print("random links: %s; told apart: %s" % (dict(self.found), dict(self.m.told)), file=sys.stderr)
+        self.assertGreater(min(taken), 40 // shards)
+
+    def test_names_between_two_that_are_the_same_in_nfc(self):
+        """Characters that sort before "/" don't come between a file and what would be under it"""
+        for names in (("K", "K!", "\u212a/a"), ("\u212a", "K !", "K-/a", "K./a", "K/a"), ("K/z", "K!/z", "K0/z", "\u212a/a")):
+            r = copy.deepcopy(receipts.SAMPLE)
+            main = [f for f in r["files"]["outputs"] if f["path"] == receipts.MAIN][0]
+            r["files"]["outputs"] += [dict(main, path=tr.RES + n) for n in names]
+            self.sort(r)
+            self.found.clear()
+            with self.subTest(names):
+                self.assertFalse(self.both(r))
+                self.assertEqual(self.found, {"paths": 1})
+
+    def test_receipts_that_the_c_takes_alone(self):
+        """A payload whose names the C tells apart: a folder, a link and a file of each, in both ways"""
+        for (x, y), n in itertools.product(TOLD_APART, range(3)):
+            r = copy.deepcopy(receipts.SAMPLE)
+            main = [f for f in r["files"]["outputs"] if f["path"] == receipts.MAIN][0]
+            r["files"]["outputs"] += [dict(main, path=tr.RES + "%s/a" % x if n == 0 else tr.RES + x), {"path": tr.RES + y, "state": "linked", "target": "app.asar"}
+                                      if n == 1 else dict(main, path=tr.RES + "%s/b" % y)]
+            self.sort(r)
+            self.assertFalse(self.both(r))
+        self.assertEqual(set(self.m.told.values()), {3})
 
     def test_random_damage(self):
         shard, shards = (int(n) for n in os.environ.get("SHARD", "1/1").split("/"))
@@ -1065,6 +1120,55 @@ class Disk(unittest.TestCase):
                         self.assertEqual(self.m.ask("receipt", hex=packed(mine)[0].hex()), {"ok": True, "why": ""})
                         took = self.m.ask("create", creation=dict(creation, preload="app.asar/%s/p.js" % asked))["ok"]
                         self.assertTrue(took)
+
+    def test_names_that_the_reader_takes_as_two_are_two_at_a_creation(self):
+        """spec: EHNames.h, EHNameSame -- so that no file passes for another, also where the names have one NFC, which the reference
+        refuses. Two files, and one file in two folders"""
+        self.assertTrue(self.m.open(tr.later(tr.every_kind)))
+        rng, found = random.Random(SEED), collections.Counter()
+        marks = [chr(u) for u in range(0x300, 0x10000) if unicodedata.combining(chr(u))]
+        main = [f for f in receipts.SAMPLE["files"]["outputs"] if f["path"] == receipts.MAIN][0]
+
+        def check(x, y, form):
+            paths = ["app.asar/" + i % j for i, j in zip(form, (x, y))]
+            same = self.same(*paths)
+            found["one to the C" if same else "two, with one NFC" if unicodedata.normalize("NFC", paths[0]) == unicodedata.normalize("NFC", paths[1]) else "two"] += 1
+            for own, other in (paths, paths[::-1]):
+                r = copy.deepcopy(receipts.SAMPLE)
+                r["files"]["outputs"] += [dict(main, path=tr.RES + i) for i in paths]
+                window = [i for i in r["configurations"]["creations"] if i["kind"] == "browser-window"][0]
+                window["values"]["preload"] = {"provenance": "explicit", "value": own}
+                creation = {"decided": [], "explicit": {n: v["value"] for n, v in window["values"].items() if n not in ("partition", "preload") and
+                                                        v["provenance"] == "explicit"},
+                            "handlers": {n: v["value"] for n, v in window["handlers"].items()}, "kind": "browser-window", "opener": None,
+                            "store": window["values"]["partition"]["value"]}
+                Damaged.sort(r)
+                took = self.m.ask("receipt", hex=packed(r)[0].hex())
+                folded = p.hfsnames.fold_path(paths[0]) == p.hfsnames.fold_path(paths[1])
+                self.assertEqual(took["ok"], not same and not folded, (ascii(paths), took))
+                if not took["ok"]:
+                    self.assertTrue(took["why"].startswith("paths: "), took)
+                    continue
+                self.assertFalse(same, ascii(paths))
+                found["taken"] += 1
+                self.assertTrue(self.m.ask("create", creation=dict(creation, preload=own))["ok"], ascii(own))
+                self.assertIn("recorded set", self.m.ask("create", creation=dict(creation, preload=other))["why"], ascii(paths))
+        forms = [("%s.js", "%s.js"), ("%s/p.js", "%s/p.js"), ("x/%s/p.js", "x/%s/p.js")]
+        for x, y in list(TOLD_APART) + [("K", "\u212a"), ("k", "\u212a"), ("\u2260", "=\u0338"), ("\u00e9", "e\u0301")]:
+            for form in forms:
+                check(x, y, form)
+        self.assertEqual(found["two, with one NFC"], 9)
+        for _ in range(3000):
+            x = "".join(rng.choice(rng.choice([marks, marks, "aeK=", "\u00e9\u212a\u2260\uf900\uc338", "\U0002f800\U0001d15e\U0001f600\u4e3d"]))
+                        for _ in range(rng.randrange(1, 6)))
+            y = unicodedata.normalize(rng.choice(["NFC", "NFD"]), x)
+            if rng.randrange(2):
+                n = rng.randrange(len(y))
+                y = y[:n] + y[n:n + 2][::-1] + y[n + 2:]
+            if x != y:
+                check(x, y, rng.choice(forms))
+        print("random names of two files: %s" % dict(found), file=sys.stderr)
+        self.assertGreater(min(found.values()), 300)
 
     def test_the_references_own_cases(self):
         """spec: test_receipt.py, test_the_first_root_whose_directory_holds_the_preload and every other that asks payload_path of

@@ -2,8 +2,9 @@
 # platform: host-agnostic -- clang22 builds it for 10.9 on any host; the host's own compiler builds what runs, except on 10.9
 # spec: electron/content/grammar.md "The recorded set" -- electron/runtime/content is C that a loader can link: x86_64 for
 #       10.9, with only the C library. It agrees with the Python reference on the reference's own cases, on 20,000
-#       random creations, on 12,000 damaged receipts, on 12,000 with edits, on 6,000 sets of installed Nodes and on 2,000
-#       popups and guests twice, and its readers stay inside their blocks on every truncation of a receipt
+#       random creations, on 12,000 damaged receipts, on 12,000 with edits, on 6,000 sets of installed Nodes, on 6,000
+#       payloads with links and on 2,000 popups and guests twice, and its readers stay inside their blocks on every
+#       truncation of a receipt
 #   usage: sh tests/electron/accept-c.sh
 set -eu
 cd "$(dirname "$0")/../.."
