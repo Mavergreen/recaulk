@@ -23,13 +23,15 @@
 //   - a Map, Set, ArrayBuffer or boxed BigInt whose prototype was set to null crosses only if it has no properties of its
 //     own. With some, it crosses as those alone;
 //   - a Promise, WeakMap or the like whose prototype was set to null crosses as an empty object.
-// Where it differs from some releases of Electron, since nothing tells it which one the app was made for:
-//   - what a page's own process holds for it, a DOM node, a Blob, a File or a DOMException, is always refused. So it is in
-//     Electron up to 30; from 31.0.0 it arrives as an empty object. Measured at 28.3.3 and 44.12.2; the release is from the
-//     source. V8 refuses an object with internal fields, and Chromium's 04bd00feaa86, first in 126.0.6438.0, took them from
-//     its wrappers. Electron 30 has Chromium 124, and 31.0.0 has 126.0.6478.36;
-//   - the app's own DOMException arrives as an Error without a message, as at 44.12.2. At 28.3.3 it is an empty object: it
-//     became a real Error with Node's e679e38b252e, in 22.20.0 and 24.3.0.
+// Releases of Electron differ in two things. clone.forRelease('44.12.2') gives the {encode, decode} for one; clone's own are
+// the strict ones, for a release that isn't known. Only encode differs, and each decode reads both.
+//   - What a page's own process holds for it, a DOM node, a Blob, a File or a DOMException, is refused up to Electron 30 and
+//     arrives as an empty object from 31.0.0. Measured at 28.3.3 and 44.12.2; the release is from the source. V8 refuses an
+//     object with internal fields (value-serializer.cc, IsHostObject), and Chromium's 04bd00feaa86, "Use v8::Object::Wrap()/
+//     Unwrap() instead of internal fields for DOM wrappers", first in 126.0.6438.0, took them from its wrappers. Electron
+//     30.5.1 has Chromium 124, and 31.0.0 has 126.0.6478.36.
+//   - The app's own DOMException arrives as an Error without a message, as at 44.12.2. At 28.3.3 it is an empty object: it
+//     became a real Error with Node's e679e38b252e, in 22.20.0 and 24.3.0. Not followed: the exception is lost either way.
 // A resizable buffer arrives with a fixed length, though every release measured keeps it resizable: clone-test.js says why.
 // An empty object with no prototype is slow to encode, since only trying tells it from such a Map.
 // clone-test.js has the others, which are on purpose.
@@ -68,6 +70,7 @@ const clone = (() => {
   const indexOf = method(String.prototype, 'indexOf');
   const slice = method(String.prototype, 'slice');
   const startsWith = method(String.prototype, 'startsWith');
+  const match = method(RegExp.prototype, 'exec');
   const getTime = method(Date.prototype, 'getTime');
   const mapGet = method(Map.prototype, 'get');
   const mapSet = method(Map.prototype, 'set');
@@ -153,19 +156,42 @@ const clone = (() => {
     try { read(value); return true; } catch { return false; }
   }
 
+  // Whether these are the members of a Web interface: enumerable, as nothing of the language's own is, and native, as
+  // nothing that a page adds is. (WebAssembly's are, too.)
+  function isWebInterface(prototype, tag) {
+    if (typeof tag !== 'string' || startsWith(tag, 'WebAssembly.')) return false;
+    const names = keys(prototype);
+    const { length: many } = names;
+    for (let i = 0; i < many; i++) {
+      if (names[i] === 'constructor') continue;    // every kind of object has one
+      const member = getOwnPropertyDescriptor(prototype, names[i]);
+      const by = hasOwn(member, 'value') ? member.value : member.get;
+      if (typeof by === 'function' && indexOf(sourceOfFunction(by), '[native code]') >= 0) return true;
+    }
+    return false;
+  }
+
   // Promises, iterators, DOM nodes and the like hold what cannot be copied, and would look empty. Each inherits a tag as
-  // the standards define theirs, beside a constructor that is not written in JavaScript, or none.
-  function refuseHostObject(value) {
+  // the standards define theirs, beside a constructor that is not written in JavaScript, or none. All of them are refused,
+  // or with `emptied` all but a page's. True for one of those, which may show it only further up: a span adds nothing.
+  function isEmptied(value, emptied) {
+    let refuse = false;
     for (let p = getPrototypeOf(value); p !== null; p = getPrototypeOf(p)) {
       const tag = getOwnPropertyDescriptor(p, TAG);
       if (!tag || !hasOwn(tag, 'value') || tag.writable || tag.enumerable || !tag.configurable) continue;
       const made = getOwnPropertyDescriptor(p, 'constructor');
       const by = made && hasOwn(made, 'value') ? made.value : undefined;
-      if (typeof by !== 'function' || indexOf(sourceOfFunction(by), '[native code]') >= 0) cannot();
+      if (typeof by !== 'function' || indexOf(sourceOfFunction(by), '[native code]') >= 0) {
+        if (!emptied) cannot();
+        if (isWebInterface(p, tag.value)) return true;
+        refuse = true;
+      }
     }
+    if (refuse) cannot();
+    return false;
   }
 
-  // The built-in prototypes whose objects are more than their properties, and which refuseHostObject cannot tell by a tag.
+  // The built-in prototypes whose objects are more than their properties, and which isEmptied cannot tell by a tag.
   const HOLDERS = table(['Date', 'RegExp', 'Error', 'Number', 'String', 'Boolean', 'TypedArray'], () => true);
   function isHolder(prototype) {
     if (prototype === DatePrototype || prototype === RegExpPrototype || prototype === ErrorPrototype) return true;
@@ -207,7 +233,7 @@ const clone = (() => {
     return false;
   }
 
-  function kind(value) {
+  function kind(value, emptied) {
     if (isArray(value)) return 'array';
     if (isView(value)) return 'view';
     // Without a tag, the language says which of these it is. With one, only trying tells.
@@ -231,7 +257,7 @@ const clone = (() => {
     if (takes(getTime, value)) return 'date';
     if (takes(regexpSource, value)) return 'regexp';
     if (takes(numberValue, value) || takes(stringValue, value) || takes(booleanValue, value)) return 'boxed';
-    refuseHostObject(value);
+    if (isEmptied(value, emptied)) return 'object';
     if (isError && isError(value)) return 'error';
     refuseImpostor(value);
     return 'object';
@@ -268,7 +294,7 @@ const clone = (() => {
     return !typedName(view) || parent === TypedPrototype || !!parent && !!getOwnPropertyDescriptor(parent, TAG);
   }
 
-  function encode(root) {
+  function encodeAs(root, emptied) {
     let out = '';
     let count = 0;
     const known = new Map_();
@@ -304,7 +330,7 @@ const clone = (() => {
     function refer(value, depth) {
       let index = mapGet(known, value);
       if (index !== undefined) return index;
-      const what = kind(value);
+      const what = kind(value, emptied);
       if (what === 'buffer') {
         // A view of a buffer that is gone cannot be made, whatever its length says.
         if (!takes((buffer) => new Uint8Array_(buffer), value)) cannot();
@@ -769,6 +795,24 @@ const clone = (() => {
     }
   }
 
-  return freeze({ encode, decode });
+  // --- the release
+
+  const RELEASE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+  // From 31.0.0. Not its own prereleases, some of which are older than the change: refusing says so, and {} doesn't.
+  function emptiesPageObjects(release) {
+    const parts = typeof release === 'string' && release.length <= 64 ? match(RELEASE, release) : null;
+    if (parts === null) return false;
+    const major = +parts[1];
+    return major > 31 || major === 31 && (parts[2] !== '0' || parts[3] !== '0' || parts[4] === undefined);
+  }
+
+  // Of one argument each, so that list.map(clone.encode) means what it says.
+  const encode = (value) => encodeAs(value, false);
+  const strict = freeze({ encode, decode });
+  const emptying = freeze({ encode: (value) => encodeAs(value, true), decode });
+  // What `release`, the app's own Electron version, does. The strict one if that is missing or isn't a version.
+  const forRelease = (release) => (emptiesPageObjects(release) ? emptying : strict);
+
+  return freeze({ encode, decode, forRelease });
 })();
 if (typeof module === 'object' && module.exports) module.exports = clone;

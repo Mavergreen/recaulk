@@ -242,19 +242,20 @@ const DOM = `(() => { const HTMLDivElement = function () {}.bind();
   const Node = Object.defineProperty({ constructor: HTMLDivElement }, Symbol.toStringTag, { value: 'HTMLDivElement', configurable: true });
   return Object.create(Object.create(Node)); })()`;
 
+const CANNOT = {
+  'function': '() => 1', 'class': 'class A {}', 'symbol': 'Symbol("q")', 'boxed symbol': 'Object(Symbol())',
+  'WeakMap': 'new WeakMap()', 'WeakSet': 'new WeakSet()', 'WeakRef': 'new WeakRef({})', 'Promise': 'Promise.resolve(1)',
+  'Promise subclass': 'new (class P extends Promise {})(() => {})', 'generator': '(function* () {})()',
+  'array iterator': '[].values()', 'map iterator': 'new Map().entries()', 'arguments': '(function () { return arguments; })(1)',
+  'Intl': 'new Intl.NumberFormat()', 'SharedArrayBuffer': 'new SharedArrayBuffer(4)',
+  'view of a SharedArrayBuffer': 'new Uint8Array(new SharedArrayBuffer(4))', 'DOM node': DOM,
+  'detached buffer': '(() => { const b = new ArrayBuffer(4); b.transfer(); return b; })()',
+  'detached view': '(() => { const b = new ArrayBuffer(4), u = new Uint8Array(b); b.transfer(); return u; })()',
+  'detached DataView': '(() => { const b = new ArrayBuffer(4), u = new DataView(b); b.transfer(); return u; })()',
+  'view cut off': '(() => { const b = new ArrayBuffer(8, { maxByteLength: 16 }), u = new Uint8Array(b, 4, 4); b.resize(2); return u; })()',
+};
+
 function test_what_cannot_cross_throws_however_deep() {
-  const cannot = {
-    'function': '() => 1', 'class': 'class A {}', 'symbol': 'Symbol("q")', 'boxed symbol': 'Object(Symbol())',
-    'WeakMap': 'new WeakMap()', 'WeakSet': 'new WeakSet()', 'WeakRef': 'new WeakRef({})', 'Promise': 'Promise.resolve(1)',
-    'Promise subclass': 'new (class P extends Promise {})(() => {})', 'generator': '(function* () {})()',
-    'array iterator': '[].values()', 'map iterator': 'new Map().entries()', 'arguments': '(function () { return arguments; })(1)',
-    'Intl': 'new Intl.NumberFormat()', 'SharedArrayBuffer': 'new SharedArrayBuffer(4)',
-    'view of a SharedArrayBuffer': 'new Uint8Array(new SharedArrayBuffer(4))', 'DOM node': DOM,
-    'detached buffer': '(() => { const b = new ArrayBuffer(4); b.transfer(); return b; })()',
-    'detached view': '(() => { const b = new ArrayBuffer(4), u = new Uint8Array(b); b.transfer(); return u; })()',
-    'detached DataView': '(() => { const b = new ArrayBuffer(4), u = new DataView(b); b.transfer(); return u; })()',
-    'view cut off': '(() => { const b = new ArrayBuffer(8, { maxByteLength: 16 }), u = new Uint8Array(b, 4, 4); b.resize(2); return u; })()',
-  };
   const wraps = {
     'alone': (s) => s, 'in an object': (s) => `({ a: ${s} })`, 'in an array': (s) => `[[[${s}]]]`,
     'as a map\'s key': (s) => `new Map([[${s}, 1]])`, 'as a map\'s value': (s) => `new Map([[1, ${s}]])`,
@@ -262,7 +263,7 @@ function test_what_cannot_cross_throws_however_deep() {
     'fifty deep': (s) => `(() => { let v = ${s}; for (let i = 0; i < 50; i++) v = i % 2 ? [v] : { v }; return v; })()`,
   };
   const a = realm();
-  for (const [name, source] of Object.entries(cannot)) {
+  for (const [name, source] of Object.entries(CANNOT)) {
     assert.throws(() => structuredCloneOrSerialize(a.make(source)), undefined, `${name} does cross in Node`);
     for (const [where, wrap] of Object.entries(wraps)) {
       const value = a.make(wrap(source));
@@ -280,6 +281,64 @@ function structuredCloneOrSerialize(value) {
   if (String(value) === '[object HTMLDivElement]' || types.isSharedArrayBuffer(value.buffer)) throw new Error('not for Node to say');
   require('v8').deserialize(require('v8').serialize(value));
   return structuredClone(value);
+}
+
+// What a page's process holds for it, as the standards shape it: like DOM, and with members that are native and enumerable.
+const WEB = `(() => { const native = () => function () {}.bind();
+  const make = (tag, member, parent = Object.prototype) => Object.create(parent, { constructor: { value: native() },
+    [Symbol.toStringTag]: { value: tag, configurable: true }, [member]: { get: native(), enumerable: true, configurable: true } });
+  const Element = make('HTMLElement', 'title'), Exception = make('DOMException', 'code', Error.prototype);
+  // An element whose own interface adds nothing, as HTMLSpanElement does.
+  const Span = Object.create(Element, { constructor: { value: native() }, [Symbol.toStringTag]: { value: 'HTMLSpanElement', configurable: true } });
+  return { element: Object.create(Element), span: Object.create(Span), blob: Object.create(make('Blob', 'size')),
+    exception: Object.setPrototypeOf(new Error('m'), Exception), list: Object.assign(Object.create(make('FileList', 'length')), { 0: 1 }),
+    holder: Object.assign(Object.create(Element), { f() {} }) }; })()`;
+
+// Electron 28.3.3 refuses these and 44.12.2 sends an empty object (the records' "clone"); where that changed is in clone.js.
+function test_what_a_page_holds_crosses_as_the_release_has_it() {
+  const a = realm();
+  const web = a.make(WEB);
+  const strict = [undefined, null, '', 'x', '31', '31.0', '031.0.0', '31.0.0.0', 'v31.0.0', '31.0.0+1', ' 31.0.0', '31.0.0\n', '44.12.2 ', '9'.repeat(80) + '.0.0',
+    44, 31, {}, ['44.12.2'], { toString: () => '44.12.2' }, Symbol('44.12.2'), '4.0.0', '28.3.3', '28.0.0-webkit', '30.0.0', '30.5.1', '30.10.44',
+    // A prerelease of 31.0.0 may be older than the change or newer. Refusing is the safe side: it says so, and {} doesn't.
+    '31.0.0-alpha.1', '31.0.0-beta.10', '31.0.0-nightly.20240430'];
+  const lenient = ['31.0.0', '31.0.1', '31.7.7', '31.1.0-beta.1', '32.0.0-alpha.1', '40.0.0', '44.12.2', '100.0.0'];
+  for (const release of strict) {
+    const { encode } = a.clone.forRelease(release);
+    for (const [name, value] of Object.entries(web)) refused({ encode }, [value], `${name} at ${String(release)}`);
+  }
+  for (const release of lenient) {
+    const { encode, decode } = a.clone.forRelease(release);
+    const { element, span, blob, exception, list } = web;
+    assert.strictEqual(see(decode(encode([element, { span }, blob, exception, element]))), 'Array(5)[0={},1={span={}},2={},3={},4=#1]', release);
+    // V8 writes what such an object has of its own.
+    assert.strictEqual(see(decode(encode(list))), '{0=1}', release);
+    refused({ encode }, web.holder, `an element with a function of its own at ${release}`);
+  }
+  // The language's own still throw, as they do in Electron at both releases. DOM has no member that says it is a page's.
+  const { encode } = a.clone.forRelease('44.12.2');
+  for (const [name, source] of Object.entries({ ...CANNOT, 'WebAssembly.Memory': 'new WebAssembly.Memory({ initial: 0 })',
+    'a proxy of a Map': 'new Proxy(new Map(), {})', 'a proxy of an Error': 'new Proxy(new Error("m"), {})' })) refused({ encode }, a.make(source), `${name} at 44.12.2`);
+  // Also with a method that a page has added to it.
+  a.run('Promise.prototype.done = function () {}; WeakMap.prototype.size = 0');
+  refused({ encode }, a.make('Promise.resolve(1)'), 'a Promise with an added method');
+  refused({ encode }, a.make('new WeakMap()'), 'a WeakMap with an added property');
+
+  // Everything else is the same text, and either reads the other's.
+  for (const [name, source] of Object.entries(VALUES)) {
+    if (/getter/.test(name)) continue;    // these change as they are read
+    const value = a.make(source);
+    assert.strictEqual(encode(value), a.clone.encode(value), name);
+  }
+  // Nobody makes the strict one lenient by an argument, as in list.map(clone.encode).
+  assert.throws(() => a.clone.encode(web.blob, true));
+  for (const release of ['30.5.1', '44.12.2', undefined]) {
+    const made = a.clone.forRelease(release);
+    assert.ok(Object.isFrozen(made) && Object.keys(made).join() === 'encode,decode');
+  }
+  // The app's own DOMException is Node's, and arrives as an Error, as at 44.12.2.
+  const text = HERE.clone.forRelease('44.12.2').encode(new DOMException('m', 'AbortError'));
+  assert.strictEqual(a.run('Object.prototype.toString').call(a.clone.decode(text)), '[object Error]');
 }
 
 function test_a_getters_own_error_is_passed_on() {
@@ -592,6 +651,7 @@ function test_built_ins_replaced_after_loading() {
     const message = err && Object.getOwnPropertyDescriptor(err, 'message');
     if (!message || message.value !== says) wrong.push(`a refusal became ${err && (err.tampered || err)}`);
   }
+  if (a.clone.forRelease('31.0.0').encode === a.clone.forRelease('30.5.1').encode) wrong.push('a release was misread');
   // Nor can anyone replace the codec's own two functions.
   if (!Object.isFrozen(a.clone)) wrong.push('the codec is not frozen');
   assert.deepStrictEqual(wrong, []);
@@ -625,7 +685,8 @@ function test_typed_arrays_in_a_message() {
 
 let failed = 0;
 for (const test of [test_arrives_as_structured_clone_leaves_it, test_arrives_in_the_receivers_realm, test_differences_from_structured_clone,
-  test_what_cannot_cross_throws_however_deep, test_a_getters_own_error_is_passed_on, test_a_value_that_changes_under_the_encoder,
+  test_what_cannot_cross_throws_however_deep,
+  test_what_a_page_holds_crosses_as_the_release_has_it, test_a_getters_own_error_is_passed_on, test_a_value_that_changes_under_the_encoder,
   test_the_wire_form, test_malformed_text_is_refused_cleanly, test_cut_and_changed_text, test_keys_do_not_reach_a_prototype, test_bounds,
   test_little_text_costs_little, test_built_ins_replaced_after_loading, test_eight_mebibytes, test_typed_arrays_in_a_message]) {
   const start = Date.now();
