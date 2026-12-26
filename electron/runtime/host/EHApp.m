@@ -2402,32 +2402,33 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 
 - (void)applyRole:(NSString *)role toItem:(NSMenuItem *)item {
     if (![role isKindOfClass:[NSString class]]) return;
-    NSDictionary *roles = @{
-        @"quit": @[@"terminate:", @"q"],
-        @"close": @[@"performClose:", @"w"],
-        @"minimize": @[@"performMiniaturize:", @"m"],
-        @"zoom": @[@"zoom:", @""],
-        @"front": @[@"arrangeInFront:", @""],
-        @"hide": @[@"hide:", @"h"],
-        @"hideothers": @[@"hideOtherApplications:", @"h"],
-        @"unhide": @[@"unhideAllApplications:", @""],
-        @"copy": @[@"copy:", @"c"],
-        @"cut": @[@"cut:", @"x"],
-        @"paste": @[@"paste:", @"v"],
-        @"pasteandmatchstyle": @[@"pasteAsPlainText:", @"V"],
-        @"delete": @[@"delete:", @""],
-        @"undo": @[@"undo:", @"z"],
-        @"redo": @[@"redo:", @"Z"],
-        @"selectall": @[@"selectAll:", @"a"],
+    // Each action is spelled out as a selector, so that drydock-objc can read it.
+    const struct { NSString *role; SEL action; NSString *key; } roles[] = {
+        {@"quit", @selector(terminate:), @"q"},
+        {@"close", @selector(performClose:), @"w"},
+        {@"minimize", @selector(performMiniaturize:), @"m"},
+        {@"zoom", @selector(zoom:), @""},
+        {@"front", @selector(arrangeInFront:), @""},
+        {@"hide", @selector(hide:), @"h"},
+        {@"hideothers", @selector(hideOtherApplications:), @"h"},
+        {@"unhide", @selector(unhideAllApplications:), @""},
+        {@"copy", @selector(copy:), @"c"},
+        {@"cut", @selector(cut:), @"x"},
+        {@"paste", @selector(paste:), @"v"},
+        {@"pasteandmatchstyle", @selector(pasteAsPlainText:), @"V"},
+        {@"delete", @selector(delete:), @""},
+        {@"undo", @selector(undo:), @"z"},
+        {@"redo", @selector(redo:), @"Z"},
+        {@"selectall", @selector(selectAll:), @"a"},
         // Page zoom is the engine's own, dispatched down the responder chain to
         // whichever web view is first responder.
-        @"zoomin": @[@"zoomPageIn:", @"+"],
-        @"zoomout": @[@"zoomPageOut:", @"-"],
-        @"resetzoom": @[@"resetPageZoom:", @"0"],
-        @"startspeaking": @[@"startSpeaking:", @""],
-        @"stopspeaking": @[@"stopSpeaking:", @""],
-        @"about": @[@"orderFrontStandardAboutPanel:", @""],
-        @"toggledevtools": @[@"", @""]};
+        {@"zoomin", @selector(zoomPageIn:), @"+"},
+        {@"zoomout", @selector(zoomPageOut:), @"-"},
+        {@"resetzoom", @selector(resetPageZoom:), @"0"},
+        {@"startspeaking", @selector(startSpeaking:), @""},
+        {@"stopspeaking", @selector(stopSpeaking:), @""},
+        {@"about", @selector(orderFrontStandardAboutPanel:), @""},
+    };
     NSString *lowered = [role lowercaseString];
     // Full screen is aimed at the key window rather than sent down the responder
     // chain, so the item is retitled against that window's state. Ctrl+Cmd+F is
@@ -2453,13 +2454,14 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
         }
         return;
     }
-    NSArray *spec = roles[[role lowercaseString]];
-    if (!spec) return;
-    NSString *selectorName = spec[0];
-    if ([selectorName length] > 0) [item setAction:NSSelectorFromString(selectorName)];
-    if ([[item keyEquivalent] length] == 0 && [spec[1] length] > 0) {
-        [item setKeyEquivalent:spec[1]];
-        [item setKeyEquivalentModifierMask:NSCommandKeyMask];
+    for (size_t i = 0; i < sizeof roles / sizeof *roles; i++) {
+        if (![lowered isEqualToString:roles[i].role]) continue;
+        [item setAction:roles[i].action];
+        if ([[item keyEquivalent] length] == 0 && [roles[i].key length] > 0) {
+            [item setKeyEquivalent:roles[i].key];
+            [item setKeyEquivalentModifierMask:NSCommandKeyMask];
+        }
+        return;
     }
 }
 

@@ -87,6 +87,9 @@ scan() {   # scan DIR: applies every rule to DIR
   only='EHWebKit1View.m'
   rule 'the scheme handler' 'EHProtocol|NSURLProtocol' 'EHProtocol.*' 'EHWebKit1DataStore.m' 'EHWebKit1Engine.m'
   allow='' only='*'
+  # spec: SPI.md "In the core" -- drydock-objc can't read what these do, and refuses all of a core that has one; WebKit1's
+  #       files never go into the core
+  rule 'what drydock-objc refuses' "NSSelectorFromString *[(] *([^@ ]|@[^\"])|sel_registerName *[(] *[^\" ]|objc_allocateClassPair|class_addProtocol|class_addIvar|class_replaceMethod|method_setImplementation|method_exchangeImplementations|method_getImplementation" 'EHWebKit1*'
   rule 'the session' 'NSHTTPCookie|NSURLCredentialStorage|NSURLCache([^A-Za-z0-9_]|$)' 'EHWebKit1DataStore.m'
 }
 
@@ -134,6 +137,12 @@ planted EHWebKit1View.m 'the scheme handler' '[NSURLProtocol registerClass:[NSOb
 planted EHWebKit1View.m 'the scheme handler' '[NSURLProtocol setProperty:@YES forKey:@"EHProtocolHandled" inRequest:request];'
 planted EHWindow.m 'the scheme handler' '[NSURLProtocol setProperty:@1 forKey:EHLoadNumber inRequest:request];'
 planted EHApp.m 'the scheme handler' '[NSURLProtocol propertyForKey:EHLoadNumber inRequest:request];'
+for use in 'item.action = NSSelectorFromString(name);' 'SEL s = NSSelectorFromString([@"x" stringByAppendingString:name]);' \
+    'SEL s = NSSelectorFromString(@(name));' 'SEL s = sel_registerName(name);' 'Class c = objc_allocateClassPair(base, name, 0);' \
+    'class_addProtocol(c, p);' 'class_addIvar(c, "x", 8, 3, "@");' 'class_replaceMethod(c, s, imp, "v@:");' \
+    'method_setImplementation(m, imp);' 'method_exchangeImplementations(a, b);' 'IMP i = method_getImplementation(m);'; do
+  planted EHWindow.m 'what drydock-objc refuses' "$use"
+done
 planted EHApp.m 'a WebKit1 message' 'id v = [page view]; [v stringByEvaluatingJavaScriptFromString:@"1"];'
 planted EHWindow.m 'a WebKit1 message' '[[(id)[_page view] mainFrame] stopLoading];'
 planted EHWindow.m 'a WebKit1 message' 'SEL s = NSSelectorFromString(@"setCustomUserAgent:");'
@@ -144,7 +153,8 @@ planted EHWindow.m 'a WebKit1 message' 'BOOL can = ((id)_page.view).canGoBack;'
 cp "$H/main.m" "$D/host/main.m"
 scan "$D/host" > "$D/before"
 printf '%s\n' '// EHChannel, a WebView' '/* EHIPCPayload+Wire.h' '   WebFrame */' '@class WKWebView;' >> "$D/host/main.m"
-scan "$D/host" | cmp -s "$D/before" - || bad "a comment, or WKWebView, counts as a use"
+printf '%s\n' 'SEL s = NSSelectorFromString(@"x:"); SEL t = sel_registerName("y:");' >> "$D/host/main.m"
+scan "$D/host" | cmp -s "$D/before" - || bad "a comment, WKWebView or a selector spelled out counts as a use"
 
 [ "$fail" = 0 ] && echo "seams OK"
 exit $fail

@@ -66,6 +66,15 @@ These selectors only recorded where a store keeps its data: `paths.a_configured`
 | `-[_WKWebsiteDataStoreConfiguration generalStorageDirectory]` | `_WKWebsiteDataStoreConfiguration.h` | as above; `…/<bundle-id>/WebsiteData/Default` |
 | `-[_WKWebsiteDataStoreConfiguration networkCacheDirectory]` | `_WKWebsiteDataStoreConfiguration.h` | as above; `~/Library/Caches/<bundle-id>/WebKit/NetworkCache` |
 
+## Private functions the host calls
+
+The host's files call these C functions, which no public header declares. `EHWebKit1*` files are left out: they are WebKit1's, and never go into the core. Found by reading, 2026-12-26: each `extern`, `dlsym` and `CFBundleGetFunctionPointerForName` in `electron/runtime/host/`.
+
+| Function | Library | Called by |
+|---|---|---|
+| `CGSMainConnectionID` | CoreGraphics | `EHApp.m`, `window.setVibrancy` |
+| `CGSSetWindowBackgroundBlurRadius` | CoreGraphics | `EHApp.m`, `window.setVibrancy` |
+
 ## Private functions the probes used as instruments
 
 - `sandbox_check` (libsystem_sandbox, found with `dlsym`; its signature comes from WebKit's `Source/WTF/wtf/spi/darwin/SandboxSPI.h`). Mode `sandbox` used it to ask what WebContent may do. The runtime has no need of it.

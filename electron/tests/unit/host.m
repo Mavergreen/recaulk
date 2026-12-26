@@ -141,6 +141,28 @@ static void clear_auth_cache(void) {
     } else EXPECT(@"engine dataStoreForPartition: null", @"store clearCredentials", @"reply null");
 }
 
+// spec: electron/runtime/host/EHApp.m applyRole: -- each role's action, key and modifiers, as they have always been
+static void menu_roles(void) {
+    NSDictionary *wanted = @{
+        @"quit": @"terminate: q", @"close": @"performClose: w", @"minimize": @"performMiniaturize: m", @"zoom": @"zoom: ",
+        @"front": @"arrangeInFront: ", @"hide": @"hide: h", @"hideOthers": @"hideOtherApplications: h",
+        @"unhide": @"unhideAllApplications: ", @"copy": @"copy: c", @"cut": @"cut: x", @"paste": @"paste: v",
+        @"pasteAndMatchStyle": @"pasteAsPlainText: V", @"delete": @"delete: ", @"undo": @"undo: z", @"redo": @"redo: Z",
+        @"selectAll": @"selectAll: a", @"zoomIn": @"zoomPageIn: +", @"zoomOut": @"zoomPageOut: -", @"resetZoom": @"resetPageZoom: 0",
+        @"startSpeaking": @"startSpeaking: ", @"stopSpeaking": @"stopSpeaking: ", @"about": @"orderFrontStandardAboutPanel: ",
+        @"toggleDevTools": @"none ", @"nobodysRole": @"none ",
+        @"toggleFullScreen": @"toggleFullScreenOfKeyWindow: f ctrl", @"reload": @"reloadKeyWindow: r",
+        @"forceReload": @"reloadKeyWindowIgnoringCache: r shift",
+    };
+    for (NSString *role in wanted) {
+        NSMenuItem *item = itemWithRole(role);
+        NSUInteger mask = [item keyEquivalentModifierMask];
+        NSString *got = [NSString stringWithFormat:@"%@ %@%@%@", [item action] ? NSStringFromSelector([item action]) : @"none",
+            [item keyEquivalent], mask & NSControlKeyMask ? @" ctrl" : @"", mask & NSShiftKeyMask ? @" shift" : @""];
+        CHECK([got isEqual:wanted[role]] && (mask & NSCommandKeyMask), @"%@: %@, not %@", role, got, wanted[role]);
+    }
+}
+
 #pragma mark - Events
 
 static void will_redirect(void) {
@@ -422,7 +444,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
-    CASE(stand_in_ends_each_load),
+    CASE(stand_in_ends_each_load), CASE(menu_roles),
 };
 
 static void runCase(void (*run)(void)) {
