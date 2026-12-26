@@ -321,12 +321,17 @@ function createBrowserWindow(ctx) {
       };
       return known;
     }
-    // The frame that a message is from. Its document's first message can come before didNavigate tells of the document.
+    // The frame that a message is from. Its document's first message can come before didNavigate tells of the document, or once
+    // the next one is there, if it only listened until then: only an address says which. The one that isn't at the address of
+    // the page that is there has a frame that has gone, until didNavigate says that its page has come.
     frameOf(said) {
       const key = `${said.documentId} ${said.frameId}`;
       let known = this.frames.get(key);
-      if (!known) {
+      if (!known || known.elsewhere) {
+        const { documentURL } = this.window;
         if (!said.isMainFrame) known = this.newFrame(subframeNumber(said.frameId));
+        else if (documentURL && withoutFragment(said.url) !== withoutFragment(documentURL))
+          known = known || Object.assign(this.newFrame(1), { gone: true, elsewhere: true });
         else {
           const early = !!this.main.said || !this.main.navigated;
           if (this.main.said) this.replaceMainFrame();
