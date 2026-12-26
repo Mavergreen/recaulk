@@ -1,11 +1,13 @@
 // spec: electron/runtime/loader/EHAddon.h -- does what the core would, for the bundle of RESOURCES, whose receipt is on stdin
-//   usage: addon_cli RESOURCES entry | payload PATH | open PATH... | ask PATH... | bare PATH
-// `ask` opens no addon, and `bare` opens one with nothing asked.
+//   usage: addon_cli RESOURCES entry | payload PATH | open PATH... | ask PATH... | bare PATH | compare PATH...
+// `ask` opens no addon, and `bare` opens one with nothing asked. `compare` is by EHImage.h alone.
 // For each PATH of `open` it says "opened", "failed" with dyld's reason, or "refused" with ours, which alone is an observation.
 #include "EHAddon.h"
 #include "EHDisk.h"
+#include "EHImage.h"
 
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +23,31 @@ static void script(const char *path) {
     if (f && !fgets(text, sizeof text, f)) text[0] = 0;
     if (f) fclose(f);
     printf("%s\n", text);
+}
+
+static int isLast(const char *path) {
+    const char *slash = strrchr(path, '/');
+    return !strcmp(slash ? slash + 1 : path, "last.dylib");
+}
+
+static int find(void *image, const char *name) {
+    char real[PATH_MAX];
+    if (!isLast(name)) return 0;
+    printf("%s\n", EHImageFind(image, name, real) ? real : "none");
+    return 1;
+}
+
+// The last.dylib that the library at PATH leads to by EHImage.h, and the one that dyld loads for it
+static void compare(const char *path) {
+    char real[PATH_MAX];
+    EHImage image = {EHImageRead(path, NULL, 0), path};
+    if (!image.header || !EHImageEach(&image, EHImageLoads, find, &image)) printf("it loads none\n");
+    free((void *)(uintptr_t)image.header);
+    const char *theirs = "none";
+    if (dlopen(path, RTLD_NOW | RTLD_LOCAL))
+        for (uint32_t i = 0; i < _dyld_image_count(); i++)
+            if (isLast(_dyld_get_image_name(i)) && realpath(_dyld_get_image_name(i), real)) theirs = real;
+    printf("%s\n", theirs);
 }
 
 int main(int argc, char **argv) {
@@ -40,6 +67,7 @@ int main(int argc, char **argv) {
     }
     for (int i = 3; i < argc; i++) {
         if (!strcmp(argv[2], "payload")) printf("%s\n", EHPayloadPath(argv[1], argv[i], file, sizeof file) ? file : "none");
+        else if (!strcmp(argv[2], "compare")) compare(argv[i]);
         else {
             const char *requirement = NULL;
             EHAddonAnswer answer = !strcmp(argv[2], "bare") ? EHAddonReady : EHAddonPrepare(receipt, argv[1], argv[i], &requirement, why, sizeof why);

@@ -777,6 +777,14 @@ class Loader(Base):
         self.refused_for("cxx-runtime", "a.node needs the C++ runtime libcxx22 " + CXX, env={"LOADER_TEST_REWRITE": plist})
         self.assertFalse(os.path.exists(plist + ".next"))
 
+    def test_a_cxx_library_that_is_gone_once_it_is_loaded(self):
+        library = os.path.join(self.library, "lib", "libc++.1.dylib")
+        self.put("libcxx-rewrites.dylib", library)
+        with open(library + ".next", "w") as f:
+            f.write("text")
+        self.refused_for("cxx-runtime", "loads @rpath/libc++.1.dylib, which its rpaths don't find", env={"LOADER_TEST_REWRITE": library})
+        self.assertFalse(os.path.exists(library + ".next"))
+
     def test_a_status_that_got_worse(self):
         finding = [f for f in receipts.SAMPLE["findings"] if f.get("id") == "cap:window-open"][0]
         self.receipt["findings"] = [dict(finding, id="api:app.quit")]

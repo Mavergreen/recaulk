@@ -114,20 +114,22 @@ int EHImageEach(const EHImage *image, const uint32_t *commands, int (*each)(void
     return 0;
 }
 
-// PATH with a leading @loader_path or @executable_path replaced, or as it is. REAL is whether @loader_path is where the
-// image's file really is, and not a link to it.
+// PATH with a leading @loader_path or @executable_path replaced, or as it is. REAL is whether that is where the image's file,
+// or the program's, really is, and not a link to it.
 static int expand(const EHImage *image, const char *path, int real, char out[PATH_MAX]) {
-    char base[PATH_MAX] = "";
-    const char *rest = path;
-    uint32_t room = sizeof base;
+    char base[PATH_MAX] = "", opened[PATH_MAX];
+    const char *rest = path, *file = NULL;
+    uint32_t room = sizeof opened;
     if (!strncmp(path, "@loader_path/", 13)) {
-        if (real ? !realpath(image->path, base) : snprintf(base, sizeof base, "%s", image->path) >= (int)sizeof base) return 0;
+        file = image->path;
         rest = path + 12;
     } else if (!strncmp(path, "@executable_path/", 17)) {
-        if (_NSGetExecutablePath(base, &room)) return 0;
+        if (_NSGetExecutablePath(opened, &room)) return 0;
+        file = opened;
         rest = path + 16;
     }
-    if (base[0]) {
+    if (file) {
+        if (real ? !realpath(file, base) : snprintf(base, sizeof base, "%s", file) >= (int)sizeof base) return 0;
         char *slash = strrchr(base, '/');
         if (!slash) return 0;       // dyld was given a path without a directory
         *slash = 0;
@@ -154,7 +156,8 @@ int EHImageEachFile(const EHImage *image, const char *name, int (*each)(void *, 
     int answer = 0;
     if (!strncmp(name, "@rpath/", 7)) return EHImageEach(image, rpaths, tryRpath, &(Search){image, name + 7, each, context});
     // platform: for an image that was opened by a link, dyld takes an rpath's @loader_path from the real file alone. In a name
-    //           without @rpath it is the link's directory first, and then the real file's (measured on 10.9.5)
+    //           without @rpath it is the link's directory first, and then the real file's. So it is with @executable_path and a
+    //           program that was started by a link (measured on 10.9.5, test_addon.py)
     for (int real = 0; real < 2 && !answer; real++) if (expand(image, name, real, path)) answer = each(context, path);
     return answer;
 }

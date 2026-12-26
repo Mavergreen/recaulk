@@ -53,6 +53,7 @@ typedef struct {
     const char *resources;
     Library *first, *last, *now;
     int refused;
+    const char *requirement;    // for the observation, if REFUSED
     char *why;
     size_t size;
 } Walk;
@@ -106,6 +107,7 @@ static int look(void *context, const char *name) {
     Walk *w = context;
     if (isCxx(name)) {
         EHRefused(w->why, w->size, "%s loads %s, and the receipt has no cxx_runtime for the addon", w->now->path, name);
+        w->requirement = "cxx-runtime";
         return w->refused = 1;
     }
     // platform: dyld takes an @rpath by the rpaths of the image that asks, and then of those that led to it
@@ -114,8 +116,9 @@ static int look(void *context, const char *name) {
     return w->refused;      // one that isn't there is for dyld to say, if it is needed
 }
 
-static int hasNoCxx(const char *resources, const char *path, char *why, size_t size) {
-    Walk w = {.resources = resources, .why = why, .size = size};
+// REQUIREMENT stays as it is, unless a C++ library is the reason.
+static int hasNoCxx(const char *resources, const char *path, const char **requirement, char *why, size_t size) {
+    Walk w = {.resources = resources, .requirement = *requirement, .why = why, .size = size};
     add(&w, path);
     for (w.now = w.first; !w.refused && w.now; w.now = w.now->next) EHImageEach(&w.now->image, EHImageLoads, look, &w);
     for (Library *l = w.first, *next; l; l = next) {
@@ -123,6 +126,7 @@ static int hasNoCxx(const char *resources, const char *path, char *why, size_t s
         free(l->header);
         free(l);
     }
+    *requirement = w.requirement;
     return !w.refused;
 }
 
@@ -161,7 +165,7 @@ EHAddonAnswer EHAddonPrepare(const EHReceipt *receipt, const char *resources, co
     if (EHBundlePath(resources, path, name, sizeof name))
         for (addon = EHJSONFirst(addons); addon && !EHNameSame(EHTextAt(addon, F(node-addon, "path")), name);) addon = EHJSONNext(addon);
     if (!addon) return EHRefused(why, size, "%s is no addon that the app's receipt has", path), EHAddonRefused;
-    if (!EHAt(addon, F(node-addon, "cxx_runtime")) && !hasNoCxx(resources, path, why, size)) return *requirement = "cxx-runtime", EHAddonRefused;
+    if (!EHAt(addon, F(node-addon, "cxx_runtime")) && !hasNoCxx(resources, path, requirement, why, size)) return EHAddonRefused;
     for (int open = 0; open < 2; open++)
         for (const EHJSON *load = EHJSONFirst(loads); load; load = EHJSONNext(load))
             if (EHNameSame(EHTextAt(load, F(load, "addon")), name) && !loadBefore(resources, EHAt(load, F(load, "images")), open, why, size))

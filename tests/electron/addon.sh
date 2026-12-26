@@ -38,6 +38,14 @@ link -dynamiclib -install_name @executable_path/../Resources/app.asar/lib/last.d
 lib on-executable "-Wl,-needed_library,$D/at-executable.dylib"
 link -dynamiclib -install_name @loader_path/lib/last.dylib "$T/library.c" -o "$D/at-loader.dylib"
 lib on-loader "-Wl,-needed_library,$D/at-loader.dylib"
+for x in loader executable; do
+  link -dynamiclib -install_name "@${x}_path/../x/last.dylib" "$T/library.c" -o "$D/beside-$x.dylib"
+  lib "name-$x" "-Wl,-needed_library,$D/beside-$x.dylib"
+  lib "rpath-$x" "-Wl,-needed_library,$D/last.dylib" "-Wl,-rpath,@${x}_path/../x"
+done
+lib on-executable-rpath "-Wl,-needed_library,$D/last.dylib" -Wl,-rpath,@executable_path/../Resources/app.asar/lib
+for x in x y; do link -dynamiclib -install_name "@loader_path/$x/l.dylib" "$T/library.c" -o "$D/at-$x.dylib"; done
+lib on-both "-Wl,-needed_library,$D/at-x.dylib" "-Wl,-needed_library,$D/at-y.dylib"
 lib middle "-Wl,-needed_library,$D/last.dylib"
 lib through "-Wl,-needed_library,$D/middle.dylib" -Wl,-rpath,@loader_path/none -Wl,-rpath,@loader_path/lib
 link -dynamiclib -install_name @rpath/last.dylib "$T/library.c" -o "$D/last-plain.dylib"

@@ -322,6 +322,80 @@ class Addon(Bundle):
         shutil.copy(os.path.join(PROGRAMS, "addon_cli"), program)
         self.refuses(self.addon("app.asar/a.node", "on-executable.dylib"), "last.dylib loads /usr/lib/libc++.1.dylib", program=program)
 
+    def test_a_program_that_was_started_by_a_link(self):
+        """platform: dyld does with @executable_path as with @loader_path: by the link first in a name, and never in an rpath
+        (measured on 10.9.5)"""
+        program, link = (os.path.join(self.root, *p) for p in (("A.app", "Contents", "MacOS", "Sample"), ("by", "MacOS", "Sample")))
+        for p in (program, link):
+            os.makedirs(os.path.dirname(p))
+        shutil.copy(os.path.join(PROGRAMS, "addon_cli"), program)
+        os.symlink(program, link)
+        addons = [self.addon("app.asar/a%d.node" % i, p) for i, p in enumerate(("on-executable.dylib", "on-executable-rpath.dylib"))]
+        for start in (program, link):
+            for a in addons:
+                with self.subTest(start=start, addon=a):
+                    self.fails(a, "Library not loaded", program=start)
+                    self.library("app.asar/lib/last.dylib", "last.dylib")
+                    self.refuses(a, "last.dylib loads /usr/lib/libc++.1.dylib", program=start)
+                    self.library("app.asar/lib/last.dylib", "last-plain.dylib")
+                    self.assertEqual(self.cli("open", a, program=start), ["opened"])
+                    os.remove(os.path.join(self.resources, "app.asar", "lib", "last.dylib"))
+
+    def test_each_library_is_the_one_that_dyld_takes(self):
+        """By a name or an rpath, with the addon and the program each opened as it is or by a link, and the library beside
+        the file, the link, both or neither"""
+        def at(*names):
+            path = os.path.join(self.root, *names)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            return path
+        shutil.copy(os.path.join(PROGRAMS, "addon_cli"), at("executable", "file", "MacOS", "p"))
+        os.symlink(at("executable", "file", "MacOS", "p"), at("executable", "link", "MacOS", "p"))
+        os.makedirs(at("loader", "file", "l", "none"))
+        seen = 0
+        for form in ("name", "rpath"):
+            for by in ("loader", "executable"):
+                name = "%s-%s.dylib" % (form, by)
+                shutil.copy(os.path.join(PROGRAMS, name), at("loader", "file", "l", name))
+                os.symlink(at("loader", "file", "l", name), at("loader", "link", "l", name))
+                for places in ((), ("file",), ("link",), ("file", "link")):
+                    last = [at(by, x, "x", "last.dylib") for x in places]
+                    for f in last:
+                        shutil.copy(os.path.join(PROGRAMS, "last-plain.dylib"), f)
+                    for addon in ("file", "link"):
+                        for program in ("file", "link"):
+                            ways = [addon if by == "loader" else program, "file"][form == "rpath":]     # in dyld's order
+                            want = [at(by, x, "x", "last.dylib") for x in ways if x in places] + ["none"]
+                            with self.subTest(form=form, by=by, places=places, addon=addon, program=program):
+                                self.assertEqual(self.cli("compare", at("loader", addon, "l", name), program=at("executable", program, "MacOS", "p")),
+                                                 [want[0]] * 2)
+                                seen += 1
+                    for f in last:
+                        os.remove(f)
+        self.assertEqual(seen, 64)      # with the 16 that have it in neither place
+
+    def test_one_library_by_two_paths(self):
+        """platform: dyld loads a file once, and looks for what it loads beside the path that came first (measured on 10.9.5)"""
+        a = self.addon("app.asar/a.node", "on-both.dylib")
+        self.library("app.asar/x/l.dylib", "on-loader.dylib")
+        os.makedirs(os.path.join(self.resources, "app.asar", "y"))
+        self.link("app.asar/y/l.dylib", "../x/l.dylib")
+        where = [os.path.join("app.asar", d, "lib", "last.dylib") for d in "xy"]
+        self.library(where[0], "last-plain.dylib")
+        self.library(where[1], "last.dylib")
+        self.assertEqual(self.cli("compare", a), ["it loads none", os.path.join(self.resources, where[0])])
+        self.opens(a)
+
+    def test_a_damaged_addon(self):
+        """No C++ library is why"""
+        a = self.addon("app.asar/a.node", "plain.dylib")
+        with open(a, "rb") as f:
+            whole = f.read()
+        self.put("app.asar/a.node", whole[:300])
+        self.refuses(a, "refused addon: ", "no x86_64 image that can be read")
+        self.put("app.asar/a.node", whole)
+        os.chmod(a, 0)
+        self.refuses(a, "refused addon: ", "no x86_64 image that can be read")
+
     def test_a_library_beside_a_link_to_the_addon(self):
         """platform: dyld takes a @loader_path that isn't an rpath's from the path it opened, and then from the real one
         (measured on 10.9.5)"""
