@@ -44,6 +44,8 @@
 //     By the source only, UNVERIFIED in Electron: every other list, CSSStyleDeclaration, DOMTokenList, a window and its
 //     location; also a form, a select, an object and an embed element, though other elements cross.
 //     Refused here though V8 would take it: an object that a program made to inherit from one of those.
+//     Taken here though V8 would refuse it: a list whose prototype its own page changed, or whose iterator it deleted. The
+//     page could send the same as a plain object.
 //   - The app's own DOMException arrives as an Error without a message, as at 44.12.2. At 28.3.3 it is an empty object: it
 //     became a real Error with Node's e679e38b252e, in 22.20.0 and 24.3.0. Not followed: the exception is lost either way.
 // A resizable buffer arrives with a fixed length, though every release measured keeps it resizable: clone-test.js says why.
