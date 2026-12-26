@@ -112,17 +112,25 @@ static StandInView *view(void) { return [gEngine lastView]; }
 @interface StandInAcceptor : NSObject <EHAcceptor>
 @property (copy) NSDictionary *effective;            // nil: it refuses
 @end
-@implementation StandInAcceptor
+@implementation StandInAcceptor {
+    id _last;       // only compared: what it accepted last, but for windows that a page opens
+}
 @synthesize effective = _effective;
 - (void)dealloc { [_effective release]; [super dealloc]; }
 - (id<EHAccepted>)acceptCreation:(NSDictionary *)creation error:(NSError **)error {
-    [gCalls addObject:[@"accept " stringByAppendingString:standInText(creation)]];
+    NSMutableDictionary *shown = [NSMutableDictionary dictionaryWithDictionary:creation];
+    if ([shown[@"opener"] isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *opener = shown[@"opener"] = [[shown[@"opener"] mutableCopy] autorelease];
+        opener[@"creation"] = opener[@"creation"] == _last ? @"the opener's" : @"not the opener's";
+    }
+    [gCalls addObject:[@"accept " stringByAppendingString:standInText(shown)]];
     if (!_effective) {
         *error = [NSError errorWithDomain:@"host" code:1 userInfo:@{NSLocalizedDescriptionKey: @"because of: sandbox"}];
         return nil;
     }
     StandInAccepted *accepted = [[[StandInAccepted alloc] init] autorelease];
     [accepted setPreferences:_effective];
+    if (![creation[@"kind"] isEqual:@"window-open"]) _last = accepted;
     return accepted;
 }
 - (void)creationWasMade:(StandInAccepted *)accepted { [gCalls addObject:[@"made " stringByAppendingString:standInText([accepted preferences])]]; }
@@ -731,15 +739,49 @@ static void open_requested(BOOL viaLink) {
                                                                                  features:nil viaLink:viaLink opener:opener]];
     CHECK(!child, @"%@", child);
 }
-static void link_with_a_target(void) {
-    open_requested(YES);
-    EXPECT(@"browser http://unit.invalid/new");
-}
-static void window_open(void) {
+// spec: electron/runtime/host/EHWindow.m view:openRequested: -- the app decides on both
+static void window_or_link(BOOL viaLink) {
     NSString *asked = @"app asked window.openRequest {url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
+    // No answer: the app has allowed nothing
+    for (id answer in @[[NSNull null], @{@"action": @"deny"}, @{}, @{@"action": @"allow", @"hooks": @{}}]) {
+        [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return answer == [NSNull null] ? nil : answer; }];
+        open_requested(viaLink);
+        if ([answer isKindOfClass:[NSDictionary class]] && answer[@"hooks"]) EXPECT(asked, @"browser http://unit.invalid/new");
+        else EXPECT(asked);
+    }
+}
+
+static void link_with_a_target(void) { window_or_link(YES); }
+static void window_open(void) { window_or_link(NO); }
+
+// spec: electron/runtime/host/EHAcceptor.h acceptCreation: `opener` -- and what the opener gave after it was accepted doesn't count
+static void window_open_as_accepted(void) {
+    StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
+    [gApp setAcceptor:acceptor];
+    [gApp setResourcePath:gHome];
+    [acceptor setEffective:@{@"partition": @""}];
+    command(@"window.create", @{@"windowId": @(kWindow), @"options": options(), @"creation": creation(@{@"explicit": @{@"sandbox": @YES}})});
+    __block NSDictionary *uncarried = @{};
+    NSString *preload = payloadFile(@"child.js", @"");
+    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) {
+        return @{@"action": @"allow", @"handlers": creation(@{})[@"handlers"], @"hooks": @{@"setWindowOpenHandler":
+            @{@"explicit": @{@"nodeIntegration": @YES}, @"store": @"persist:a", @"preload": preload, @"uncarried": uncarried}}};
+    }];
+    NSString *asked = @"app asked window.openRequest {url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
+    NSString *accept = [NSString stringWithFormat:@"accept {decided: [], explicit: {}, %@, kind: \"window-open\", opener: {creation: "
+        "\"the opener's\", features: {}, "
+        "hooks: {setWindowOpenHandler: {explicit: {nodeIntegration: true}, preload: \"app/child.js\", store: \"persist:a\"}}, link: false}, "
+        "preload: null, store: null}", kHandlers];
+    [gCalls removeAllObjects];
     open_requested(NO);
-    EXPECT(asked, @"browser http://unit.invalid/new");
-    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return @{@"action": @"deny"}; }];
+    EXPECT(asked, accept, @"browser http://unit.invalid/new");
+    [acceptor setEffective:nil];
+    open_requested(NO);
+    EXPECT(asked, accept);
+    [acceptor setEffective:@{@"partition": @""}];
+    open_requested(YES);
+    EXPECT(asked, [accept stringByReplacingOccurrencesOfString:@"link: false" withString:@"link: true"], @"browser http://unit.invalid/new");
+    uncarried = @{@"sandbox": @"a Date"};
     open_requested(NO);
     EXPECT(asked);
 }
@@ -975,7 +1017,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(window_as_accepted), CASE(window_not_accepted), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
-    CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
+    CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_as_accepted), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
     CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(files_entering),
     CASE(forced_to_show), CASE(shown_once), CASE(closed_once),

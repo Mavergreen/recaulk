@@ -32,7 +32,7 @@ static void take(NSDictionary *given, NSMutableDictionary *preferences) {
     NSDictionary *opener = creation[@"opener"];
     if ([opener isKindOfClass:[NSDictionary class]]) {
         for (NSDictionary *hook in [opener[@"hooks"] allValues]) take(hook, preferences);
-        preferences[@"partition"] = [[self acceptCreation:opener[@"creation"] error:NULL] preferences][@"partition"];
+        preferences[@"partition"] = [opener[@"creation"] preferences][@"partition"];
     }
     return [[[EHTestAccepted alloc] initWithPreferences:preferences] autorelease];
 }

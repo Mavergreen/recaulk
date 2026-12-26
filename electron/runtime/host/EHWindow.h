@@ -1,4 +1,5 @@
 // A BrowserWindow: an NSWindow hosting one page, whose events it reports to the app's main process.
+#import "EHAcceptor.h"
 #import "EHEngine.h"
 
 @protocol EHMainProcess;
@@ -11,7 +12,7 @@
 
 @property (readonly) NSString *partition;       // its session's; @"" for the default one
 
-@property (copy) NSDictionary *creation;        // as it was accepted, for what its page opens
+@property (retain) id<EHAccepted> accepted;     // what it was made from, for what its page opens
 
 // preferences: EHAccepted's, for the page. nil if the engine can't keep their partition's session apart from the others, or can't
 // make the page

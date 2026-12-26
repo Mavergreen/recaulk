@@ -1183,7 +1183,7 @@ function createBrowserWindow(ctx) {
   traceMethods(BrowserWindow.prototype, 'BrowserWindow');
   traceMethods(WebContents.prototype, 'webContents');
 
-  return { BrowserWindow, BrowserView, WebContentsView, windows };
+  return { BrowserWindow, BrowserView, WebContentsView, windows, handlersNow };
 }
 
 module.exports = { createBrowserWindow };

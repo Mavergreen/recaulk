@@ -896,6 +896,7 @@ static NSNumber *modified(const struct stat *file) {
 - (void)webView:(WebView *)sender decidePolicyForNewWindowAction:(NSDictionary *)actionInformation
         request:(NSURLRequest *)request newFrameName:(NSString *)frameName
         decisionListener:(id<WebPolicyDecisionListener>)listener {
+    [[listener retain] autorelease];     // the app is asked, and may close this view
     [self requestOpen:[request URL] viaLink:YES];
     [listener ignore];
 }

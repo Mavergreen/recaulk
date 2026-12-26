@@ -19,6 +19,8 @@
 - (EHWindow *)windowWithId:(NSInteger)windowId;
 // Closes the window and its page, and forgets both.
 - (void)closeWindow:(EHWindow *)window;
+// Whether the page of WINDOW may have the window that it asks for, by what the app answered to window.openRequest.
+- (BOOL)window:(EHWindow *)window mayOpen:(EHOpenRequest *)request answer:(id)answer;
 // The page that is drawn in this very view; nil if none is.
 - (id<EHEngineView>)pageInView:(NSView *)view;
 

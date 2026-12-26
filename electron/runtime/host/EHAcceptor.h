@@ -10,7 +10,8 @@
 @end
 
 @protocol EHAcceptor <NSObject>
-// spec: electron/runtime/content/EHAccept.h EHAcceptCreation -- which has CREATION's keys. nil: refused, and it isn't made.
+// spec: electron/runtime/content/EHAccept.h EHAcceptCreation -- which has CREATION's keys; but `creation` in its `opener` is what
+//       this gave for the opener, so that a page's window is judged by what was accepted. nil: refused, and it isn't made.
 - (id<EHAccepted>)acceptCreation:(NSDictionary *)creation error:(NSError **)error;
 - (void)creationWasMade:(id<EHAccepted>)accepted;   // once the engine has made it
 

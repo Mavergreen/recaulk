@@ -360,7 +360,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     EHWindow *window = [[[EHWindow alloc] initWithId:[windowId integerValue] options:payload[@"options"] ?: @{} preferences:preferences
                                          mainProcess:_mainProcess engine:_engine] autorelease];
     if (!window) return refusedBecause([self storeOf:partition] ? [NSString stringWithFormat:@"This %@ can't be made", kind] : refusal(partition));
-    [window setCreation:creation];
+    [window setAccepted:accepted];
     EHPreloadScript *preload = [[[EHPreloadScript alloc] init] autorelease];
     [preload setSource:[self preloadSourceAt:preferences[@"preload"]]];
     [preload setWorld:EHWorldPreload];
@@ -368,6 +368,27 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     _windows[windowId] = window;
     [_acceptor creationWasMade:accepted];
     return @{@"windowId": windowId, @"partition": partition};
+}
+
+// Its preferences are worked out from its opener's and from what each hook of the app's gave (EHAccept.h `opener`). No answer
+// allows nothing.
+- (BOOL)window:(EHWindow *)window mayOpen:(EHOpenRequest *)request answer:(id)answer {
+    static NSString *const kind = @"window-open";
+    if (![answer isKindOfClass:[NSDictionary class]] || ![answer[@"action"] isEqual:@"allow"]) return NO;
+    NSString *why = nil;
+    NSDictionary *said = [answer[@"hooks"] isKindOfClass:[NSDictionary class]] ? answer[@"hooks"] : @{};
+    NSMutableDictionary *hooks = [NSMutableDictionary dictionary];
+    for (NSString *name in said) {
+        NSDictionary *given = [self given:said[name] to:kind why:&why];
+        if (!given) break;
+        hooks[name] = given;
+    }
+    if (!why && ![window accepted]) why = @"its opener wasn't accepted";
+    id<EHAccepted> accepted = why ? nil : [self accept:@{@"kind": kind, @"handlers": answer[@"handlers"] ?: @{}, @"explicit": @{},
+        @"store": [NSNull null], @"preload": [NSNull null], @"decided": @[], @"opener": @{@"creation": [window accepted],
+        @"features": [request features] ?: @{}, @"hooks": hooks, @"link": [request viaLink] ? @YES : @NO}} why:&why];
+    if (!accepted) NSLog(@"[host] window %ld: its page opens no window: %@", (long)[window windowId], why);
+    return accepted != nil;
 }
 
 // A JSON-encodable result or an EHIPCPayload, or nil with *error set.

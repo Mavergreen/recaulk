@@ -5,6 +5,7 @@ const path = require('path');
 const os = require('os');
 const codec = require('../codec');
 const compat = require('../compat');
+const { preferencesOf } = require('./creation');
 const { createApp } = require('./app');
 const { createBrowserWindow } = require('./browser-window');
 const { createNet } = require('./net');
@@ -197,7 +198,7 @@ function build(channel, env) {
 
   const app = createApp(ctx);
   ctx.app = app;
-  const { BrowserWindow, BrowserView, WebContentsView, windows } = createBrowserWindow(ctx);
+  const { BrowserWindow, BrowserView, WebContentsView, windows, handlersNow } = createBrowserWindow(ctx);
 
   // --- downloads ---
   const downloads = new Map();
@@ -430,17 +431,22 @@ function build(channel, env) {
   });
 
   // The host asks before it opens a URL the page requested, so an app's
-  // window-open handler gets its say.
+  // window-open handler gets its say. hooks: what each of the app's gave for the new window's page, which the host may refuse.
+  // UNVERIFIED: what Electron does when the handler throws. Here there is no window, as the app has allowed none.
   channel.handle('window.openRequest', ({ windowId, url }) => {
     const window = windows.get(windowId);
-    const handler = window && window.webContents.windowOpenHandler;
-    if (!handler) return { action: 'allow' };
+    if (!window) return { action: 'deny' };
+    const handler = window.webContents.windowOpenHandler;
+    const handlers = handlersNow();
+    if (!handler) return { action: 'allow', handlers, hooks: {} };
     try {
-      const decision = handler({ url, frameName: '', features: '', disposition: 'new-window' });
-      return decision && decision.action === 'deny' ? { action: 'deny' } : { action: 'allow' };
+      const decision = handler({ url, frameName: '', features: '', disposition: 'new-window' }) || {};
+      if (decision.action === 'deny') return { action: 'deny' };
+      const { webPreferences } = decision.overrideBrowserWindowOptions || {};
+      return { action: 'allow', handlers, hooks: { setWindowOpenHandler: preferencesOf(webPreferences, ctx.storeOf).said } };
     } catch (err) {
-      console.error('[main] window open handler threw:', err && err.message);
-      return { action: 'allow' };
+      console.error('[main] window open handler threw, so no window opens:', err && err.message);
+      return { action: 'deny' };
     }
   });
 

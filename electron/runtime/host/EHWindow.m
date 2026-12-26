@@ -216,7 +216,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)dealloc {
     [_page setDelegate:nil];   // closing it can still report a load that ends, and no event may retain this object now
     [self teardown];
-    [_page release]; [_window release]; [_responsesHeld release]; [_partition release]; [_creation release];
+    [_page release]; [_window release]; [_responsesHeld release]; [_partition release]; [_accepted release];
 
     [super dealloc];
 }
@@ -404,18 +404,13 @@ static BOOL EHReflowsDuringLiveResize(void) {
     decision(attachment || !canShow ? EHPolicyDownload : EHPolicyAllow);
 }
 
-// window.open and target=_blank. Electron apps route these to the browser; with
-// no window-open handler implemented, opening externally is the useful default.
+// window.open and target=_blank, which are both the app's to decide on. No child window is made yet, so what may open does so in
+// the browser.
 - (id<EHEngineView>)view:(id<EHEngineView>)view openRequested:(EHOpenRequest *)request {
     [[self retain] autorelease];
     NSString *url = [request url];
-    if (![request viaLink]) {
-        // The app decides: it may want its own window, or the browser.
-        id decision = [_mainProcess callSync:@"window.openRequest" payload:@{
-            @"windowId": @(_windowId), @"url": url} timeout:5.0];
-        NSString *action = [decision isKindOfClass:[NSDictionary class]] ? decision[@"action"] : nil;
-        if ([action isEqualToString:@"deny"]) return nil;
-    }
+    id decision = [_mainProcess callSync:@"window.openRequest" payload:@{@"windowId": @(_windowId), @"url": url} timeout:5.0];
+    if (![(EHApp *)[NSApp delegate] window:self mayOpen:request answer:decision]) return nil;
     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:url]];
     return nil;
 }

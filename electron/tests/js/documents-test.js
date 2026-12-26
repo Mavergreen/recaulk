@@ -378,6 +378,31 @@ const cases = {
     }
   },
 
+  // spec: electron/runtime/host/EHApp.m window:mayOpen:answer: -- the host has these accepted with the opener's
+  async 'the host hears what a window-open handler gives for the page, and of none if it throws'() {
+    const host = start();
+    const { session, BrowserWindow } = host.electron;
+    const { id, webContents } = new BrowserWindow();
+    const asked = () => JSON.parse(JSON.stringify(host.channel.handlers.get('window.openRequest')({ windowId: id, url: 'http://unit.invalid/' })));
+    const handlers = { navigation: false, permission: false, window_open: false };
+    assert.deepStrictEqual(asked(), { action: 'allow', handlers, hooks: {} });
+    const answers = (decision) => { webContents.setWindowOpenHandler(() => decision); return asked(); };
+    const hook = (given) => ({ action: 'allow', handlers: { ...handlers, window_open: true }, hooks: {
+      setWindowOpenHandler: { explicit: {}, store: null, preload: null, uncarried: {}, ...given } } });
+    assert.deepStrictEqual(answers({ action: 'allow' }), hook());
+    assert.deepStrictEqual(answers({ action: 'allow', overrideBrowserWindowOptions: { width: 1 } }), hook());
+    assert.deepStrictEqual(answers({ action: 'allow', overrideBrowserWindowOptions: { webPreferences: {
+      nodeIntegration: true, sandbox: new Date(0), preload: '/p.js', session: session.fromPartition('x') } } }),
+    hook({ explicit: { nodeIntegration: true }, uncarried: { sandbox: 'a Date' }, preload: '/p.js', store: 'x' }));
+    const denied = { action: 'deny' };
+    assert.deepStrictEqual(answers({ action: 'deny', overrideBrowserWindowOptions: {} }), denied);
+    webContents.setWindowOpenHandler(() => { throw new Error('mine'); });
+    assert.deepStrictEqual(asked(), denied);
+    assert.deepStrictEqual(answers({ get overrideBrowserWindowOptions() { throw new Error('mine'); } }), denied);
+    BrowserWindow.fromId(id).destroy();
+    assert.deepStrictEqual(asked(), denied);
+  },
+
   async 'a preference is found wherever Electron would find it, and read once'() {
     const host = start();
     const { BrowserWindow } = host.electron;

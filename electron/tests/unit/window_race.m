@@ -32,6 +32,7 @@ static const struct {
     {"headersReceived", @"headersReceived", 1, kDestroy},
     {"rendererSync", @"ipc.rendererSync", 1, kDestroy},
     {"openRequest", @"window.openRequest", 1, kDestroy},
+    {"openLink", @"window.openRequest", 1, kDestroy},
     {"redirect-destroy", @"beforeRequest", 2, kDestroy},
     {"load", @"beforeRequest", 1, kLoad},
     {"redirect-load", @"beforeRequest", 2, kLoad},
@@ -153,13 +154,15 @@ static int runCase(int number, const char *port, NSString *directory) {
     NSString *page = redirect ? [NSString stringWithFormat:@"http://127.0.0.1:%s/redirect", port]
         : writePage(directory, @"page.html", [question isEqual:@"ipc.rendererSync"]
             ? @"window.__electronHostBridge.sendSync('{}')"
+            : strcmp(kCases[number].name, "openLink") == 0 ? @"var a = document.createElement('a'); a.target = '_blank';"
+                "a.href = 'http://127.0.0.1:9/'; document.body.appendChild(a); a.click()"
             : image ? [NSString stringWithFormat:@"new Image().src = 'http://127.0.0.1:%s/page'", port] : @"");
     // spec: EHWindow.m initWithId: -- a view hosted in another window makes no window of its own; here that other is absent
     command(app, @"window.create", @{@"windowId": @(kWindow),
         @"options": @{@"width": @300, @"height": @200, @"hostedInWindowId": @(kNoWindow)},
         @"creation": @{@"kind": @"browser-window", @"explicit": @{}}});
     command(app, @"window.loadURL", @{@"windowId": @(kWindow), @"url": page, @"loadId": @1});
-    if ([question isEqual:@"window.openRequest"]) {
+    if (strcmp(kCases[number].name, "openRequest") == 0) {
         turn(1);
         // platform: Aqua WebKit 9625.2.8.11.9.3 passes a nil request for window.open, which the host returns from
         //           without asking; so the question is reached by a direct call
