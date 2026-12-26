@@ -8,6 +8,7 @@
 import collections
 import contextlib
 import copy
+import itertools
 import json
 import os
 import random
@@ -26,7 +27,7 @@ import test_node_and_vocabulary as tn  # noqa: E402
 import variant  # noqa: E402
 
 p, c, d, s = receipts.p, receipts.c, receipts.d, receipts.p.s
-SEED, DAMAGED, POPUPS = 20261226, 12000, 2000
+SEED, DAMAGED, POPUPS, EDITS, NODES = 20261226, 12000, 2000, 12000, 6000
 packed = receipts.packed
 
 
@@ -683,6 +684,262 @@ class Parts(unittest.TestCase):
                 self.assertEqual(got["ok"], name == "autoplayPolicy", (name, word, got))
                 if not got["ok"]:
                     self.assertIn("defaults-table.json's row", got["why"])
+
+
+class Edits(unittest.TestCase):
+    """Receipts with edits, which no content has an entry for yet."""
+
+    def setUp(self):
+        self.m = Beside()
+        self.addCleanup(self.m.cli.close)
+
+    def test_every_id_in_every_world(self):
+        self.m.open(p.CONTENT)
+        tried = collections.Counter()
+        for i in sorted(p.CONTENT.known.sets["inventory-id"]):
+            for world in p.CONTEXT_OF:
+                want = p.fits(i, world, p.CONTENT)
+                tried[want] += 1
+                self.assertEqual(self.m.cli("fits", id=i, world=world)["ok"], want, (i, world))
+        self.assertGreater(min(tried.values()), 1000)
+
+    IDS = ["api:BrowserWindow#setVibrancy", "api:app", "api:app.quit", "api:ipcRenderer@preload", "api:parentPort", "api:webFrame@renderer",
+           "api:webFrame@preload", "cap:window-open", "cap:sync-require@preload", "event:app.ready"]
+
+    def content(self, rng, revision):
+        """One with some entries, for any world, some of them withdrawn."""
+        entries = []
+        for n in range(4):
+            e = tn.entry("e%d" % n, world=rng.choice(["main", "main", "main", "page", "preload"]), implements=sorted(rng.sample(self.IDS, rng.randrange(1, 5))))
+            if rng.randrange(4) == 0:
+                e["withdrawn"] = rng.randrange(1, 4)
+            entries.append(e)
+        return p.Content(tn.of(revision), vocabulary=tn.vocabulary(*entries, content=revision))
+
+    def edited(self, rng, content):
+        """The sample with some edits, and findings of their uses and of others near them. Most are right."""
+        r, own = copy.deepcopy(receipts.SAMPLE), rng.randrange(content.revision + 1)
+        other = receipts.RES + "app.asar/preload.js"
+        r.update(content=own, mode=rng.choice(["strict", "no-strict"]))
+        r["configurations"]["creations"] = r["configurations"]["creations"][:1]
+        r["configurations"]["creations"][0]["source"] = {"path": receipts.MAIN, "start": 5000, "end": 5010}
+        r["findings"], r["adaptations"], at = [], [], 0
+
+        def finding(ids, outcome, path, start, end):
+            f = {"outcome": outcome, "content": own, "note": "x", "places": [{"path": path, "start": start, "end": end}]}
+            if len(ids) > 1:
+                return dict(f, candidates=sorted(ids), member=None)
+            return dict(f, id=ids[0], status=rng.choice(["full", "partial"] if outcome == "supported" else list(c.STATUSES)))
+
+        def near(v, odds=12):
+            return v + (rng.choice([-1, 1]) if rng.randrange(odds) == 0 else 0)
+        for n in range(rng.randrange(1, 5)):
+            path, start = rng.choice([receipts.MAIN, receipts.MAIN, other]), at + rng.randrange(1, 9) * 10
+            at = end = start + rng.randrange(1, 9) * 10
+            good = [e for e in content.entries.values() if e.get("withdrawn", own + 1) > own]
+            e = rng.choice(good if good and rng.randrange(20) else list(content.entries.values()))
+            r["adaptations"].append({
+                "path": path, "original": {"start": start, "end": end if rng.randrange(60) else start}, "entry": e["name"], "precondition": "x", "postcondition": "x",
+                "output": {"start": start, "end": end if rng.randrange(60) else start}, "world": e["world"] if rng.randrange(40) else "main"})
+            for i in rng.sample(e["implements"], min(len(e["implements"]), rng.choice([1, 1, 2]))) if rng.randrange(30) else []:
+                r["findings"].append(finding([i] if rng.randrange(30) else [rng.choice(self.IDS)], "will-adapt" if rng.randrange(40) else "unresolved", path, near(start, 60), near(end, 60)))
+            for _ in range(rng.choice([0, 0, 1, 2])):
+                first, last = sorted(rng.sample([start - 5, start, start + 3, end - 4, end, end + 5], 2))
+                fine = [i for i in self.IDS if p.fits(i, e["world"], content)]
+                ids = rng.sample(fine if fine and rng.randrange(5) else self.IDS, 1)
+                if rng.randrange(4) == 0:
+                    ids = sorted(set(ids) | set(rng.sample(fine or self.IDS, 1)))
+                outcome = rng.choice(["supported", "unsupported", "unresolved"]) if rng.randrange(40) else "will-adapt"
+                if last > first and (rng.randrange(8) == 0 or (first >= start and last <= end) or (first <= start and last >= end) or last <= start or first >= end):
+                    r["findings"].append(finding(ids, "unresolved" if len(ids) > 1 else outcome, path, first, last))
+        r["findings"] = list({c.canonical(f): f for f in r["findings"]}.values())
+        for f in r["files"]["outputs"]:
+            if f["path"] in {x["path"] for x in r["adaptations"]}:
+                f["state"] = "adapted"
+        Damaged.sort(r)
+        return r
+
+    def test_random(self):
+        shard, shards = (int(n) for n in os.environ.get("SHARD", "1/1").split("/"))
+        rng, found, launched = random.Random("%d-%d" % (SEED, shard)), collections.Counter(), collections.Counter()
+        for n in range(EDITS // shards):
+            if n % 50 == 0:
+                content = self.content(rng, rng.randrange(4))
+                later = copy.deepcopy(content.files)
+                for e in later["inventory.json"]["entries"]:
+                    if e["id"] in self.IDS or rng.randrange(9) == 0:
+                        e["status"] = rng.choice(c.STATUSES)
+                        if rng.randrange(6) == 0:
+                            e["electron"] = [["1.0.0", "1.0.1"]]
+                entries = [dict(e, **({"withdrawn": rng.randrange(1, content.revision + 1)} if content.revision and rng.randrange(3) == 0 else {}))
+                           for e in content.entries.values()]
+                later = p.Content(later, vocabulary=dict(tn.vocabulary(*entries, content=content.revision)))
+            r = self.edited(rng, content)
+            data, error = packed(r), None
+            try:
+                p.read_receipt(*data, content)
+            except s.Refused as e:
+                error = e
+            found[str(error).split(":")[0] if error else "taken"] += 1
+            with self.subTest(n):
+                self.m.same("read", None, error, self.m.ask_read_receipt(*data, content))
+                if error:
+                    continue
+                for name in ("check_statuses", "check_withdrawn"):
+                    result = error = None
+                    try:
+                        result = getattr(p, name)(r, later)
+                    except s.Refused as e:
+                        error = e
+                    got = getattr(self.m, "ask_" + name)(r, later)
+                    if got is None:         # neither reader takes it: a withdrawal that the first content hadn't
+                        continue
+                    launched[name, "refused" if error else "got worse" if result else "fine"] += 1
+                    self.m.same(name, result, error, got)
+        print("random edits: %s; at launch: %s" % (dict(found), {"%s, %s" % k: v for k, v in sorted(launched.items())}), file=sys.stderr)
+        self.assertGreater(found["taken"], EDITS // shards // 6)
+        self.assertGreater(found["vocabulary"], EDITS // shards // 6)
+        self.assertEqual(len(launched), 6)
+        self.assertGreater(min(launched.values()), 40 // shards)
+
+    def test_an_entry_withdrawn_or_a_status_worse_is_said_once(self):
+        """What the reference's own cases have in a receipt that no reader takes, or not at all"""
+        path, r = receipts.MAIN, tn.edited()
+        r["mode"] = "strict"
+        for n, name in enumerate(("show", "set-vibrancy")):
+            start = 400 + 100 * n
+            r["adaptations"].append(dict(r["adaptations"][0], original={"start": start, "end": start + 9}, output={"start": start + 90, "end": start + 99}, entry=name))
+            r["findings"].append(dict([f for f in r["findings"] if f["outcome"] == "will-adapt"][0], places=[{"path": path, "start": start, "end": start + 9}]))
+        ident = "api:app.quit"
+        told = {"id": ident, "outcome": "unresolved", "content": 0, "note": "x"}
+        r["findings"] += [dict(told, status=x, places=[{"path": path, "start": 900 + n, "end": 950}]) for n, x in enumerate(("partial", "full", "full", "unverified"))]
+        files = tn.of(3)
+        [e.update(status="unavailable") for e in files["inventory.json"]["entries"] if e["id"] == ident]
+        now = tn.content([tn.entry("set-vibrancy", withdrawn=1), tn.entry("show", withdrawn=3), tn.entry("unused", withdrawn=2)], files)
+        for mode, last in (("strict", now), ("strict", tn.content([tn.entry("set-vibrancy", withdrawn=3), tn.entry("show", withdrawn=1)], files)), ("no-strict", now)):
+            r["mode"] = mode
+            got = self.m.ask_check_withdrawn(r, last)
+            self.assertEqual((got["ok"], got["names"]), (mode != "strict", ["set-vibrancy", "show"]))
+            if mode == "strict":
+                self.assertIn("C = 3 or later", got["why"])
+            got = self.m.ask_check_statuses(r, now)
+            self.assertEqual([x["before"] for x in got["worse"]], ["full", "partial", "unverified"])
+            self.assertEqual([(i, b, n) for i, b, n in p.check_statuses(dict(r, mode="no-strict"), now)], [(x["entry"], x["before"], x["now"]) for x in got["worse"]])
+
+
+class Nodes(unittest.TestCase):
+    """spec: requirements-schema.json, rules installed and chosen"""
+
+    def setUp(self):
+        self.m = Beside()
+        self.addCleanup(self.m.cli.close)
+
+    def test_random(self):
+        rng, found = random.Random(SEED), collections.Counter()
+        libraries = [None] + [{"product": x, "version": v} for x in ("libcxx22", "libcxx30", "system") for v in (
+            "22.1.8-mavericks.50", "22.1.8-mavericks.9", "22.2.0-mavericks.1", "30.1.0-mavericks.2", "30.1.0-mavericks.10", "22.1.8", None)]
+        for n in range(NODES):
+            nodes = rng.choice([tn.NODE, tn.BOTH, tn.BOTH, [tn.NODE26]])
+            installed = {}
+            for major, embedding in ((24, tn.EMBEDDING), (26, tn.EMBEDDING26)):
+                if rng.randrange(6) == 0:
+                    continue
+                x, library = copy.deepcopy(embedding), dict(tn.LIBRARIES[embedding["cxx_runtime"]["product"]])
+                if rng.randrange(3) == 0:
+                    key = rng.choice(sorted(x))
+                    x[key] = rng.choice([None, 0, 1, 137, 138, 147, 9, 10, 11, 12, True, 1.0, "", "x", "24.24.0", "26.1.0", "24.25.0-mavericks.1", "24.24.0-mavericks.16",
+                                         "26.1.0-mavericks.0", "24.24.0-mavericks.015", [], ["x"], [""], {}, {"product": "libcxx22", "min_version": "22.1.8-mavericks.9"},
+                                         {"product": "libcxx30", "min_version": "30.1.0-mavericks.3", "more": 1}])
+                elif rng.randrange(6) == 0:
+                    x["release"], x["node_version"] = rng.choice([("%d.99.0-mavericks.1" % major, "%d.99.0" % major), ("%d.0.0-mavericks.1" % major, "%d.0.0" % major)])
+                elif rng.randrange(12) == 0:
+                    x = rng.choice([None, [], 1, "x", {}])
+                if rng.randrange(6) == 0:
+                    library = rng.choice(libraries)
+                installed[major] = x, library
+            addons = [dict(rng.choice([{"napi": rng.choice([1, 8, 10, 11, 12])}, {"napi": 8}, {"modules": rng.choice([137, 137, 147, 138])}]), **rng.choice([
+                {}, {}, {}, {"cxx_runtime": rng.choice([tn.EMBEDDING["cxx_runtime"], tn.CXX30, {"product": "system"}])}])) for _ in range(rng.choice([0, 1, 1, 2, 3]))]
+            r = tn.receipt(recorded=rng.choice(["24", "24", "26", "22", "24.24.0", "2"]), mode=rng.choice(["strict", "no-strict"]), addons=addons)
+            with self.subTest(n), self.m.watching():
+                for item in nodes:
+                    if p.major(item) in installed:
+                        with contextlib.suppress(s.Refused):
+                            p.check_installed(item, *installed[p.major(item)])
+                            found["installed"] += 1
+                try:
+                    found["chosen %d" % p.major(p.choose_node(nodes, r, installed))] += 1
+                except s.Refused:
+                    found["none chosen"] += 1
+        print("random Nodes: %s; both refuse: %s" % (dict(found), dict(self.m.refusals)), file=sys.stderr)
+        self.assertGreater(min(found.values()), NODES // 12)
+        self.assertGreater(min(self.m.refusals.values()), NODES // 12)
+        self.assertEqual(self.m.skipped, {})
+
+    def test_the_rest_of_a_nodes_facts(self):
+        """What no case of the reference's has"""
+        library = tn.LIBRARIES["libcxx22"]
+        with self.m.watching():
+            for release, version, fine in (("25.0.0-mavericks.1", "25.0.0", False), ("23.99.0-mavericks.1", "23.99.0", False), ("240.0.0-mavericks.1", "240.0.0", False),
+                                           ("24.24.0-mavericks.15", "24.24.0", True)):
+                with self.subTest(release):
+                    try:
+                        p.check_installed(tn.NODE[0], dict(tn.EMBEDDING, release=release, node_version=version), library)
+                        self.assertTrue(fine)
+                    except s.Refused:
+                        self.assertFalse(fine)
+            # the lowest major needn't be the first
+            older = dict(tn.CXX30, product="libcxx20", min_version="20.1.0-mavericks.1")
+            for node24, fine in ((tn.NODE[0], True), (dict(tn.NODE[0], cxx_runtime=dict(older, product="libcxx21")), False)):
+                x = dict(tr.requirements(), node=sorted([node24, dict(tn.NODE26, cxx_runtime=older)], key=c.canonical))
+                self.assertEqual(p.major(x["node"][0]), 26)
+                try:
+                    p.read_requirements(x)
+                    self.assertTrue(fine)
+                except s.Refused as e:
+                    self.assertFalse(fine, e)
+
+    def test_references_to_tests(self):
+        good, bad, digest = 0, 0, "@sha256:" + "0f" * 32
+        parts = (("recaulk", "drydock", "other", ""), ("a.js", "a/b-c_1.js", "...", ".a", ".", "..", "a/..", "a/./b", "./a", "a//b", "/a", "a/", ""),
+                 ("x", "x-1", "x--1", "-x", "x-", "X", ""), ("", digest, digest[:-1], digest + "0", digest.upper(), digest.replace("f", "F"), "@sha1:0f", "@"))
+        for x in itertools.product(*parts):
+            if sum(i not in own[:2] for i, own in zip(x, parts)) > 1:
+                continue        # one thing wrong at a time
+            ref = "%s:%s#%s%s" % x
+            data = c.canonical(tn.vocabulary(tn.entry("x", tests=[ref])))
+            try:
+                p.read_vocabulary(data)
+                want = True
+            except s.Refused:
+                want = False
+            got = self.m.ask_read_vocabulary(data)
+            self.assertEqual(got["ok"], want, (ref, got))
+            good, bad = good + want, bad + (not want)
+        self.assertEqual(good, 16)
+        self.assertGreater(bad, 100)
+
+    def test_whose_need_refuses(self):
+        """The observation says `addon` where a Node would do but for one, and `node` otherwise."""
+        library = tn.LIBRARIES["libcxx22"]
+        for embedding, addons, want in ((tn.EMBEDDING, ({"napi": 11},), 1), (None, ({"napi": 11},), 0), (dict(tn.EMBEDDING, arch="arm64"), ({"napi": 1},), 0)):
+            r = tn.receipt(addons=addons)
+            self.assertTrue(self.m.judged(r, p.CONTENT))
+            got = self.m.ask("chosen", installed=[self.m.node(24, embedding, library)])
+            self.assertEqual((got["ok"], got["addon"]), (False, want), got)
+            self.assertIn("0.node" if want else "node24 24.24.0-mavericks.15 or later", got["why"])
+        got = self.m.ask("chosen", installed=[])
+        self.assertEqual((got["ok"], got["addon"]), (False, 0))
+        # an addon that another Node takes isn't what a strict app lacks
+        self.assertTrue(self.m.judged(tn.receipt(mode="strict", addons=({"napi": 8},)), p.CONTENT))
+        self.assertTrue(self.m.open(p.CONTENT, dict(p.CONTENT.files["requirements.json"], node=sorted(tn.BOTH, key=c.canonical))))
+        got = self.m.ask("chosen", installed=[self.m.node(26, tn.EMBEDDING26, tn.LIBRARIES["libcxx30"])])
+        self.assertEqual((got["ok"], got["addon"]), (False, 0), got)
+        # of two with one major, the first is the one; and one that the content doesn't list isn't looked at
+        self.assertTrue(self.m.judged(tn.receipt(), p.CONTENT))
+        good, bad = self.m.node(24, tn.EMBEDDING, library), self.m.node(24, None, None)
+        for installed, want in (([good, bad], True), ([bad, good], False), ([self.m.node(22, None, None), good], True), ([self.m.node(2, tn.EMBEDDING, library)], False)):
+            self.assertEqual(self.m.ask("chosen", installed=installed)["ok"], want)
+        self.assertRegex(self.m.ask("installed", installed=[self.m.node(22, tn.EMBEDDING, library)])["why"], "^installed: .*no Node 22")
 
 
 class Disk(unittest.TestCase):

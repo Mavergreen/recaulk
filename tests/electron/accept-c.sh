@@ -2,7 +2,7 @@
 # platform: host-agnostic -- clang22 builds it for 10.9 on any host; the host's own compiler builds what runs, except on 10.9
 # spec: electron/content/grammar.md "The recorded set" -- electron/runtime/content is C that a loader can link: x86_64 for
 #       10.9, with only the C library. It agrees with the Python reference on the reference's own cases, on 20,000
-#       random creations, on 12,000 damaged receipts and on 2,000
+#       random creations, on 12,000 damaged receipts, on 12,000 with edits, on 6,000 sets of installed Nodes and on 2,000
 #       popups and guests twice, and its readers stay inside their blocks on every truncation of a receipt
 #   usage: sh tests/electron/accept-c.sh
 set -eu
@@ -82,6 +82,10 @@ run readers "$guarded" 1/1 test_accept_c.py Receipt JSON State
 run content "$D/accept_cli" 1/1 test_accept_c.py Content
 run reference "$D/accept_cli" 1/1 test_accept_c.py Reference
 run receipts "$guarded" 1/1 test_receipt_c.py Reference Parts Disk Launch Limits
+run nodes "$guarded" 1/1 test_receipt_c.py Nodes Edits.test_every_id_in_every_world Edits.test_an_entry_withdrawn_or_a_status_worse_is_said_once
+for n in 1 2 3 4 5 6 7 8; do
+  run "edits-$n" "$D/accept_cli" "$n/8" test_receipt_c.py Edits.test_random
+done
 for n in 1 2 3 4; do
   run "random-$n" "$D/accept_cli" "$n/4" test_accept_c.py Random
   run "damaged-$n" "$guarded" "$n/4" test_receipt_c.py Damaged
