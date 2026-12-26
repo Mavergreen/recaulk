@@ -68,8 +68,8 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @property (assign) id<EHEngineDelegate> delegate;
 // nil for a window.open child whose data store isn't its opener's
 - (id<EHEngineView>)createViewWithConfiguration:(EHViewConfiguration *)configuration;
-// nil partition: the default session. One partition always gives the same object; nil if it can't be kept apart, and then
-// the window must be refused. WebKit1 has one session, and gives that for every partition.
+// partition: nil and @"" both mean the default session. One partition always gives the same object; nil if it can't be kept
+// apart, and then the window must be refused. WebKit1 has one session, and gives that for every partition.
 - (id<EHEngineDataStore>)dataStoreForPartition:(NSString *)partition;
 // response: what the app's handler gave: "error", or "redirect", or "path" or base64 "data" with "statusCode", "headers" and
 // "mimeType". One for a request that has gone does nothing.
@@ -77,6 +77,7 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @end
 
 @protocol EHEngineView <NSObject>
+// With none there is nobody to ask, and every decision is cancel or no: no page is loaded by its address then.
 @property (assign) id<EHEngineViewDelegate> delegate;
 @property (readonly) NSInteger viewId;
 // The same object for the view's whole life, which the host may move, clip, hide or size to zero. The host never
@@ -86,9 +87,16 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @property (readonly) BOOL closed;
 @property (copy) NSArray *preloadScripts;           // takes effect at the next document
 - (void)loadURL:(NSString *)url;                    // number 0
+// Every load with a number other than 0 ends with exactly one event in which eventLoadNumber is that number, unless the view
+// closes first:
+// - didFinishLoadOfURL: or didFailLoadOfURL:error:; or didNavigateInPageToURL:, for a place in the page already shown (page#x).
+// - didFailLoadOfURL:error: also for a load that never starts, on a later turn: an address that isn't valid, one that
+//   decideNavigationToURL: refuses, a javascript: address, or a load that was stopped or replaced before it started.
+// It never comes inside the loadURL:number: that began the load. When one load replaces another, the first one's end may come
+// before or after the second one's start.
 - (void)loadURL:(NSString *)url number:(NSInteger)number;
-// Inside viewDidStartLoading:, didFinishLoadOfURL: and didFailLoadOfURL:error:, the number of the load it is about; 0 for one
-// that the page began, a reload or a step through the history, and outside those events.
+// Inside viewDidStartLoading:, didFinishLoadOfURL:, didFailLoadOfURL:error: and didNavigateInPageToURL:, the number of the load
+// it is about; 0 for one that the page began, a reload or a step through the history, and outside those events.
 @property (readonly) NSInteger eventLoadNumber;
 // Not for a page of the app's: WebKit1 crashes if the view is closed while the engine asks about this load's request (seen on
 // 10.9, in DocumentLoader::tryLoadingSubstituteData). After loadURL: it does not.
@@ -112,7 +120,7 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 - (void)pushMessage:(EHIPCPayload *)message toFrame:(EHFrameRef *)frame;   // dropped if its document is gone; nil: the current one
 // options: "backward" and "matchCase", NSNumbers. It goes round the end of the page.
 - (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion;
-- (void)stopFind;
+- (void)stopFind;                                   // and clears the selection, which is what marks a match
 // copy, cut, paste, selectAll, delete, undo, redo, selectWord or unselect; any other does nothing
 - (void)performEditingCommand:(NSString *)command;
 - (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion;   // NSZeroRect: all of it

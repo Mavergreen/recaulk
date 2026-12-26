@@ -96,7 +96,10 @@ void letPass(NSTimeInterval seconds) { turn(seconds, nil); }
     [events addObject:@"commit"];
     [self note:@"commit" of:view];
 }
-- (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url { [events addObject:@"inPage"]; }
+- (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {
+    [events addObject:@"inPage"];
+    [self note:@"inPage" of:view];
+}
 - (void)view:(id<EHEngineView>)view willRedirectToURL:(NSString *)url { [events addObject:@"redirect"]; }
 - (void)view:(id<EHEngineView>)view didFinishLoadOfURL:(NSString *)url {
     [events addObject:@"finish"];
@@ -304,7 +307,11 @@ NSString *datedFile(NSString *place, NSString *text, time_t modified) {
 
 @implementation FakePrint
 - (void)setShowsPrintPanel:(BOOL)flag { [gPrinted addObject:@(flag)]; }
-- (BOOL)runOperation { [gPrinted addObject:@"run"]; return [gPrinted[0] boolValue]; }
+- (BOOL)runOperation {
+    BOOL panel = [[gPrinted lastObject] isEqual:@YES];
+    [gPrinted addObject:@"run"];
+    return panel;
+}
 @end
 
 @interface NSPrintOperation (Engine)

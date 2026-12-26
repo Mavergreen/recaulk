@@ -24,7 +24,6 @@ typedef struct {
     void (*withCookies)(void (*use)(void));      // calls it, if the engine's own cookies may be used here
     void (*withCache)(void (*use)(void));        // calls it, with a cache that keeps what pages fetch
     BOOL attributed;                             // EHFrameRef's
-    BOOL failsBeforeNext;                        // a load that another replaces has failed before that one starts
 } EHForms;
 extern const EHForms kWebKit1Forms, kWKForms;
 extern const EHForms *gForms;            // the tested engine's

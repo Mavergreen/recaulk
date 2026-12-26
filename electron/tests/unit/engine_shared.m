@@ -154,11 +154,9 @@ void event_order(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
     load(host, view, @"a", @"<title>T</title>");
-    // platform: Aqua WebKit 9625.2.8.11.9.3 -- the title comes on a timer of its own, before or after the finish
+    // Its title too, whenever that comes, and maybe more, as its icons.
     CHECK(waitFor(^BOOL { return [host count:@"title T"] > 0; }), @"%@", host->events);
-    CHECK([host->events count] == 4 && [host->events indexOfObject:@"title T"] > 1, @"%@", host->events);
-    [host->events removeObject:@"title T"];
-    CHECK([host->events isEqual:(@[@"start", @"commit", @"finish"])], @"%@", host->events);
+    CHECK([host->loads isEqual:(@[@"start 0", @"commit 0", @"finish 0"])], @"%@", host->events);
     CHECK([host->finishedURL isEqual:@"http://unit.invalid/a"], @"%@", host->finishedURL);
     [view close];
 }
@@ -569,7 +567,10 @@ void print_operation(void) {
         [gPrinted removeAllObjects];
         [view printShowingPanel:[panel boolValue] completion:completion];
         CHECK(waitFor(^BOOL { return times > 0; }));
-        CHECK([gPrinted isEqual:(@[panel, @"run"])] && times == 1 && printed == [panel boolValue], @"%@ %d", gPrinted, times);
+        // Run once, with the panel as asked by then; FakePrint says that it printed only if it had one.
+        CHECK([[gPrinted lastObject] isEqual:@"run"] && [gPrinted indexOfObject:@"run"] == [gPrinted count] - 1
+              && [gPrinted count] > 1 && [gPrinted[[gPrinted count] - 2] isEqual:panel], @"%@", gPrinted);
+        CHECK(times == 1 && printed == [panel boolValue], @"%d %d", times, printed);
     }
     times = 0;
     [gPrinted removeAllObjects];
@@ -607,21 +608,22 @@ void freeze_one_view(void) {
 
 #pragma mark - The number of a load
 
-// Of the events in loads, those of the load with this number. A commit carries none.
+// spec: EHEngine.h eventLoadNumber -- a commit carries no number, whichever load it is of
+static NSArray *commitsIn(NSArray *loads) {
+    return [loads filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'commit'"]];
+}
+// Of the events in loads, those of the load with this number, but for its commit
 static NSArray *eventsOf(NSInteger number, NSArray *loads) {
     NSString *end = [NSString stringWithFormat:@" %ld", (long)number];
     return [loads filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *event, NSDictionary *bindings) {
         return [event hasSuffix:end] && ![event hasPrefix:@"commit"];
     }]];
 }
-// Acts, waits for these events and for one more of the kind named, if any, and then compares each load's own. How the events of
-// two loads mix isn't promised, but an engine that keeps an order (gForms->failsBeforeNext) is held to it.
-static void expectLoads(Host *host, id<EHEngineView> view, NSString *kind, NSArray *wanted, void (^act)(void)) {
-    NSUInteger before = kind ? [host count:kind] : 0;
+// Acts, waits for these events, and then compares each load's own. How the events of two loads mix isn't promised.
+static void expectLoads(Host *host, id<EHEngineView> view, NSArray *wanted, void (^act)(void)) {
     [host->loads removeAllObjects];
     act();
-    CHECK(waitFor(^BOOL { return [host->loads count] >= [wanted count] && (!kind || [host count:kind] > before); }), @"%@, not %@",
-          host->loads, wanted);
+    CHECK(waitFor(^BOOL { return [host->loads count] >= [wanted count]; }), @"%@, not %@", host->loads, wanted);
     letPass(0.05);
     NSMutableSet *numbers = [NSMutableSet set];
     for (NSString *event in [wanted arrayByAddingObjectsFromArray:host->loads])
@@ -630,14 +632,14 @@ static void expectLoads(Host *host, id<EHEngineView> view, NSString *kind, NSArr
         NSArray *its = eventsOf([number integerValue], host->loads);
         CHECK([its isEqual:eventsOf([number integerValue], wanted)], @"load %@: %@, not %@", number, host->loads, wanted);
     }
-    if (gForms->failsBeforeNext) CHECK([host->loads isEqual:wanted], @"%@, not %@", host->loads, wanted);
+    CHECK([commitsIn(host->loads) isEqual:commitsIn(wanted)], @"%@, not %@", host->loads, wanted);
     CHECK([view eventLoadNumber] == 0, @"%ld outside an event", (long)[view eventLoadNumber]);
 }
 
 void load_numbers(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
-    void (^expect)(NSArray *, void (^)(void)) = ^(NSArray *wanted, void (^act)(void)) { expectLoads(host, view, nil, wanted, act); };
+    void (^expect)(NSArray *, void (^)(void)) = ^(NSArray *wanted, void (^act)(void)) { expectLoads(host, view, wanted, act); };
     void (^link)(NSString *) = ^(NSString *url) {
         value(view, [NSString stringWithFormat:@"var a = document.createElement('a'); a.href = '%@'; "
             "document.body.appendChild(a); a.click(); ''", url]);
@@ -665,8 +667,8 @@ void load_numbers(void) {
         CHECK(waitFor(^BOOL { return [host->loads count] == 1; }));
         link(page);
     });
-    // One that never started: a place in the page that is shown
-    expectLoads(host, view, @"inPage", @[], ^{ [view loadURL:[page stringByAppendingString:@"#there"] number:7]; });
+    // One that never starts: a place in the page that is shown
+    expect(@[@"inPage 7"], ^{ [view loadURL:[page stringByAppendingString:@"#there"] number:7]; });
     expect(none, ^{ link(served(@"page?after")); });
     // One replaced before it started, and one begun inside another's event
     __block void (^held)(EHPolicy) = nil;
@@ -675,7 +677,7 @@ void load_numbers(void) {
     } copy];
     [view loadURL:page number:8];
     CHECK(waitFor(^BOOL { return held != nil; }));
-    expect(@[@"start 9", @"commit 0", @"finish 9"], ^{ [view loadURL:page number:9]; });
+    expect(@[@"fail 8", @"start 9", @"commit 0", @"finish 9"], ^{ [view loadURL:page number:9]; });
     [host->loads removeAllObjects];
     if (held) held(EHPolicyAllow);
     [held release];
@@ -690,6 +692,128 @@ void load_numbers(void) {
     expect(@[@"start 10", @"commit 0", @"finish 10", @"start 11", @"commit 0", @"finish 11"], ^{ [view loadURL:page number:10]; });
     CHECK(after == 10, @"%ld", (long)after);
     [view close];
+    close(listening);
+}
+
+// Of the events in loads, those that end the load with this number
+static NSArray *endsOf(NSInteger number, NSArray *loads) {
+    return [eventsOf(number, loads) filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"NOT SELF BEGINSWITH 'start'"]];
+}
+
+// spec: EHEngine.h loadURL:number: -- one event ends each load with a number, on whatever way it ends, and never inside the
+//       call that began it
+void load_ends_once(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    __block NSInteger number = 0;
+    // The load of this address, then what follows it, ends with one event, of this kind unless nil
+    void (^ends)(NSString *, NSString *, void (^)(void)) = ^(NSString *kind, NSString *url, void (^then)(void)) {
+        NSInteger its = ++number;
+        [host->loads removeAllObjects];
+        [view loadURL:url number:its];
+        CHECK([endsOf(its, host->loads) count] == 0, @"%@: inside the call: %@", url, host->loads);
+        if (then) then();
+        CHECK(waitFor(^BOOL { return [endsOf(its, host->loads) count] > 0; }), @"%@: %@", url, host->loads);
+        letPass(0.1);
+        NSArray *all = endsOf(its, host->loads);
+        for (NSString *commit in commitsIn(host->loads)) CHECK([commit isEqual:@"commit 0"], @"%@: %@", url, host->loads);
+        CHECK([all count] == 1 && (!kind || [all[0] hasPrefix:kind]), @"%@: %@, not one %@", url, host->loads, kind);
+        CHECK([view eventLoadNumber] == 0, @"%ld outside an event", (long)[view eventLoadNumber]);
+    };
+    __block void (^held)(EHPolicy) = nil;
+    void (^hold)(void) = ^{
+        [host->onNavigate release];
+        host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) {
+            if (held) decision(EHPolicyAllow); else held = [decision copy];
+        } copy];
+    };
+    // The answer that was held, and then the usual ones again
+    void (^answer)(EHPolicy) = ^(EHPolicy policy) {
+        if (held) held(policy);
+        [held release]; held = nil;
+        [host->onNavigate release]; host->onNavigate = nil;
+    };
+    int listening;
+    NSString *silent = silentURL(&listening), *page = served(@"page");
+
+    ends(@"finish", page, nil);
+    // a place in the page that is shown; the same again, which WebKit1 loads; and back at its top
+    ends(@"inPage", [page stringByAppendingString:@"#there"], nil);
+    ends(nil, [page stringByAppendingString:@"#there"], nil);
+    ends(@"inPage", [page stringByAppendingString:@"#"], nil);
+    // the page's own steps in itself have no number
+    expectLoads(host, view, @[@"inPage 0"], ^{ value(view, @"location.hash = '#moved'; ''"); });
+    ends(@"finish", [page stringByAppendingString:@"?next"], nil);
+    ends(@"finish", @"about:blank", nil);
+    ends(nil, @"", nil);
+    ends(@"fail", @"http://a b/", nil);
+    CHECK([host->failedURL isEqual:@"http://a b/"] && [host->failure code], @"%@ %@", host->failedURL, host->failure);
+    ends(@"fail", @"javascript:void(0)", nil);
+    ends(@"fail", nobodysURL(), nil);
+    host->forResponse = EHPolicyCancel;
+    ends(@"fail", page, nil);
+    host->forResponse = EHPolicyAllow;
+
+    host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) { decision(EHPolicyCancel); } copy];
+    ends(@"fail", page, nil);
+    CHECK([host->failedURL isEqual:page] && [host->failure code] == NSURLErrorCancelled, @"%@ %@", host->failedURL, host->failure);
+    for (int policy = EHPolicyCancel; policy <= EHPolicyAllow; policy++) {
+        hold();
+        ends(policy ? @"finish" : @"fail", page, ^{
+            CHECK(waitFor(^BOOL { return held != nil; }));
+            answer(policy);
+        });
+    }
+    // stopped, and replaced, before it started; what the host answers then changes nothing
+    hold();
+    ends(@"fail", page, ^{ CHECK(waitFor(^BOOL { return held != nil; })); [view stop]; });
+    [host->loads removeAllObjects];
+    answer(EHPolicyAllow);
+    letPass(0.1);
+    CHECK([host->loads count] == 0, @"%@", host->loads);
+    for (NSString *next in @[[page stringByAppendingString:@"?plain"], @"javascript:void(0)"]) {
+        hold();
+        ends(@"fail", page, ^{ CHECK(waitFor(^BOOL { return held != nil; })); [view loadURL:next]; });
+        letPass(0.2);
+        [host->loads removeAllObjects];
+        answer(EHPolicyAllow);
+        letPass(0.1);
+        CHECK([host->loads count] == 0, @"%@", host->loads);
+    }
+    hold();   // and by the page, which doesn't wait for that answer
+    ends(@"fail", page, ^{
+        CHECK(waitFor(^BOOL { return held != nil; }));
+        value(view, [NSString stringWithFormat:@"location.href = '%@?bypage'; ''", page]);
+    });
+    answer(EHPolicyAllow);
+    ends(@"fail", page, ^{ [view stop]; });   // in the same turn
+    // stopped when the host hears of its start
+    host->onStart = [^(id<EHEngineView> from) { [from stop]; } copy];
+    ends(@"fail", page, nil);
+    [host->onStart release]; host->onStart = nil;
+    // shown, but not finished: replaced by the app, by the page, and by one that fails; and stopped
+    NSString *unfinished = [NSString stringWithFormat:@"data:text/html,%%3Cimg%%20src='%@'%%3E", silent];
+    NSUInteger (^commits)(void) = ^NSUInteger { return [host count:@"commit"]; };
+    for (int way = 0; way < 4; way++) {
+        NSUInteger before = commits();
+        ends(way == 2 ? nil : @"fail", unfinished, ^{
+            CHECK(waitFor(^BOOL { return commits() > before; }));
+            if (way == 0) [view loadURL:page];
+            else if (way == 1) value(view, [NSString stringWithFormat:@"location.href = '%@?bypage'; ''", page]);
+            else if (way == 2) [view loadURL:nobodysURL()];
+            else [view stop];
+        });
+        letPass(0.2);
+    }
+
+    // closed: nothing more is told
+    ends(@"finish", page, nil);
+    [host->loads removeAllObjects];
+    [view loadURL:@"http://a b/" number:++number];
+    [view loadURL:silent number:++number];
+    [view close];
+    letPass(0.2);
+    CHECK([endsOf(number - 1, host->loads) count] == 0, @"%@", host->loads);
     close(listening);
 }
 

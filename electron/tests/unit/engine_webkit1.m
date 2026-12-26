@@ -1181,7 +1181,7 @@ static void withCache(void (*use)(void)) {
 
 const EHForms kWebKit1Forms = {
     .runtime = renderer, .textOf = textOf, .resultOf = resultOf, .push = pushed, .reply = reply, .poke = poke,
-    .withCookies = withCookies, .withCache = withCache, .attributed = NO, .failsBeforeNext = YES,
+    .withCookies = withCookies, .withCache = withCache, .attributed = NO,
 };
 
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- WKWebView hands the CFHTTPCookieStorage inside the shared cookie storage to its
