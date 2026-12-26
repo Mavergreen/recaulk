@@ -382,29 +382,40 @@ function build(channel, env) {
   // --- custom URL schemes ---
   // Registered schemes are served by an NSURLProtocol in the host, which asks
   // the handler registered here for each request.
-  const schemeHandlers = new Map();
+  // spec: Electron 28.3.3 and 44.12.2 (run 52016099374, handlers): a session registers a scheme or intercepts it, and what is said or
+  //       ended of the one leaves the other alone. A name is only itself, whatever its case. UNVERIFIED, read in v28.3.3's
+  //       protocol_registry.cc: a second handler of a kind is refused, and the first stays.
+  let schemeHandlers = [];             // of {partition, kind, name, handler}: kind is 'registered' or 'intercepted'
   const privilegedSchemes = new Set();
+  const handlerOf = (partition, kind, name) =>
+    schemeHandlers.find((each) => each.partition === partition && each.kind === kind && each.name === name);
+  // The engine is asked for a scheme once, whatever its kind; and not for a name that no address has, as they are in lower case
+  const concernsEngine = (partition, name) => /^[a-z][a-z0-9+.-]*$/.test(name)
+    && !['registered', 'intercepted'].some((kind) => handlerOf(partition, kind, name));
 
-  // The handlers are the app's, whichever session it gave them to: a request doesn't say which session its page is in.
-  function registerScheme(partition, scheme, handler) {
-    const name = String(scheme).toLowerCase();
-    const before = schemeHandlers.get(name);
-    schemeHandlers.set(name, handler);     // first: a page may ask as soon as the engine has it
-    if (channel.callSync('protocol.register', {
+  function addHandler(partition, kind, scheme, handler) {
+    const name = String(scheme);
+    if (handlerOf(partition, kind, name)) return false;
+    const asks = concernsEngine(partition, name), added = { partition, kind, name, handler };
+    schemeHandlers.push(added);          // first: a page may ask as soon as the engine has it
+    if (!asks || channel.callSync('protocol.register', {
       scheme: name, privileged: privilegedSchemes.has(name), partition: partition || undefined,
     })) return true;
-    if (before) schemeHandlers.set(name, before); else schemeHandlers.delete(name);
+    schemeHandlers = schemeHandlers.filter((each) => each !== added);
     return false;
   }
 
-  function unregisterScheme(partition, scheme) {
-    const name = String(scheme).toLowerCase();
-    schemeHandlers.delete(name);
-    channel.post('protocol.unregister', { scheme: name, partition: partition || undefined });
+  function removeHandler(partition, kind, scheme) {
+    const name = String(scheme), its = handlerOf(partition, kind, name);
+    if (!its) return false;
+    schemeHandlers = schemeHandlers.filter((each) => each !== its);
+    if (concernsEngine(partition, name)) channel.post('protocol.unregister', { scheme: name, partition: partition || undefined });
     return true;
   }
 
-  const isHandled = (scheme) => schemeHandlers.has(String(scheme).toLowerCase());
+  // spec: Electron v28.3.3, lib/browser/api/protocol.ts isBuiltInScheme, read, and as measured there: the kind that handle, unhandle and
+  //       isProtocolHandled are about
+  const kindOf = (scheme) => (['http', 'https', 'file'].includes(String(scheme)) ? 'intercepted' : 'registered');
 
   // spec: electron/content/grammar.md "Each scheme's privileges are compared whole" -- the item of a scheme. PRIVILEGES are
   // Electron's, looked for by name as it does. BUILT_IN may lack a scheme that the engine has itself; its item is then one that a
@@ -427,28 +438,21 @@ function build(channel, env) {
       for (const { name } of all) privilegedSchemes.add(name);
     },
     // Each variant differs only in what the handler is allowed to hand back.
-    registerFileProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    registerStringProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    registerBufferProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    registerHttpProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    registerStreamProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
+    ...Object.fromEntries(['File', 'String', 'Buffer', 'Http', 'Stream'].flatMap((what) => [
+      [`register${what}Protocol`, (scheme, handler) => addHandler(partition, 'registered', scheme, handler)],
+      [`intercept${what}Protocol`, (scheme, handler) => addHandler(partition, 'intercepted', scheme, handler)],
+    ])),
+    unregisterProtocol: (scheme) => removeHandler(partition, 'registered', scheme),
+    uninterceptProtocol: (scheme) => removeHandler(partition, 'intercepted', scheme),
+    isProtocolRegistered: (scheme) => !!handlerOf(partition, 'registered', String(scheme)),
+    isProtocolIntercepted: (scheme) => !!handlerOf(partition, 'intercepted', String(scheme)),
     handle: (scheme, handler) => {
-      if (!registerScheme(partition, scheme, handler)) throw new Error(`Failed to register protocol: ${scheme}`);
+      if (!addHandler(partition, kindOf(scheme), scheme, handler)) throw new Error(`Failed to register protocol: ${scheme}`);
     },
     unhandle: (scheme) => {
-      if (!isHandled(scheme)) throw new Error(`Failed to unhandle protocol: ${scheme}`);
-      unregisterScheme(partition, scheme);
+      if (!removeHandler(partition, kindOf(scheme), scheme)) throw new Error(`Failed to unhandle protocol: ${scheme}`);
     },
-    interceptFileProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    interceptStringProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    interceptBufferProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    interceptHttpProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    interceptStreamProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    uninterceptProtocol: (scheme) => unregisterScheme(partition, scheme),
-    unregisterProtocol: (scheme) => unregisterScheme(partition, scheme),
-    isProtocolRegistered: isHandled,
-    isProtocolHandled: isHandled,
-    isProtocolIntercepted: isHandled,
+    isProtocolHandled: (scheme) => !!handlerOf(partition, kindOf(scheme), String(scheme)),
   });
   const protocolModule = createProtocol('');
   defaultSession.protocol = protocolModule;
@@ -488,7 +492,10 @@ function build(channel, env) {
   }
 
   channel.on('event:protocol.request', async (request) => {
-    const handler = schemeHandlers.get(String(request.scheme || '').toLowerCase());
+    // A request doesn't say which session its page is in: the handler that came last answers, whosever it is
+    const name = String(request.scheme || '').toLowerCase();
+    const its = (kind) => schemeHandlers.findLast((each) => each.kind === kind && each.name === name);
+    const { handler } = its('intercepted') || its('registered') || {};
     let response = { error: `no handler registered for ${request.scheme}:` };
     if (handler) {
       try { response = await resolveProtocolResult(handler, request); }

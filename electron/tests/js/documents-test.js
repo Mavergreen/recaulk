@@ -307,6 +307,7 @@ const cases = {
 
     // The handler that was there stays
     let asked = 0;
+    protocol.unhandle('mine');
     protocol.handle('mine', () => { asked++; return { data: 'x' }; });
     host.answers['protocol.register'] = () => 0;
     assert.strictEqual(protocol.registerStringProtocol('mine', () => { asked = -9; }), false);
@@ -330,7 +331,62 @@ const cases = {
     assert.deepStrictEqual(host.take('protocol.unregister').map((frame) => frame.p.scheme), ['kept']);
     assert.strictEqual(protocol.isProtocolHandled('kept'), false);
     assert.throws(() => protocol.unhandle('kept'), /Failed to unhandle protocol: kept/);
-    for (const older of ['unregisterProtocol', 'uninterceptProtocol']) assert.strictEqual(protocol[older]('none'), true, older);
+  },
+  // GENUINE: 28.3.3 and 44.12.2 alike, run 52016099374, `handlers`; its names are the record's
+  async 'what was registered and what was intercepted are apart'() {
+    const calls = ['isProtocolHandled', 'isProtocolIntercepted', 'isProtocolRegistered', 'unhandle', 'uninterceptProtocol', 'unregisterProtocol'];
+    const by = {
+      'by handle': ['kept', 'handle', [true, false, true, undefined, false, true]],
+      'by handle, of http': ['http', 'handle', [true, true, false, undefined, true, false]],
+      'by interceptStringProtocol': ['http', 'interceptStringProtocol', [true, true, false, undefined, true, false]],
+      'by registerStringProtocol': ['kept', 'registerStringProtocol', [true, false, true, undefined, false, true]],
+      // By the source and the reviewer's reading of it, not asked: the scheme decides, not how it was added
+      'by interceptStringProtocol, of kept': ['kept', 'interceptStringProtocol', [false, true, false, 'throws', true, false]],
+      'by registerStringProtocol, of http': ['http', 'registerStringProtocol', [false, false, true, 'throws', false, true]],
+    };
+    for (const [name, [scheme, add, gives]] of Object.entries(by)) for (const [i, call] of calls.entries()) {
+      const host = start(), { protocol } = host.electron;
+      host.answers['protocol.register'] = () => 1;
+      const handled = () => protocol.isProtocolRegistered(scheme) || protocol.isProtocolIntercepted(scheme);
+      const tries = () => { try { return protocol[call](scheme); } catch (error) { assert.strictEqual(error.message, `Failed to unhandle protocol: ${scheme}`); return 'throws'; } };
+      assert.strictEqual(protocol[add](scheme, () => {}), add === 'handle' ? undefined : true);
+      const removes = i > 2 && (gives[i] === true || gives[i] === undefined);
+      assert.strictEqual(tries(), gives[i], `${name}: ${call}`);
+      assert.strictEqual(handled(), !removes, `${name}: ${call}, then`);
+      assert.deepStrictEqual(host.take('protocol.unregister').map((frame) => frame.p.scheme), removes ? [scheme] : []);
+      assert.strictEqual(tries(), i < 3 ? gives[i] : call === 'unhandle' ? 'throws' : false, `${name}: ${call}, and once more`);
+    }
+    const host = start(), { protocol, session } = host.electron;
+    host.answers['protocol.register'] = () => 1;
+    protocol.handle('kept', () => {});
+    for (const other of ['', 'KEPT', 'file', 'http', 'kept:', 'kept://host/', 'none']) assert.strictEqual(protocol.isProtocolHandled(other), false, other);
+    // Another session's name is its own
+    const { protocol: others } = session.fromPartition('x');
+    assert.strictEqual(others.isProtocolHandled('kept'), false);
+    others.handle('kept', () => {});
+    protocol.unhandle('kept');
+    assert.strictEqual(others.isProtocolHandled('kept'), true);
+  },
+  async 'the engine has a scheme for as long as it has a handler of either kind, and never a name that no address has'() {
+    const host = start(), { protocol } = host.electron, heard = [];
+    host.answers['protocol.register'] = () => 1;
+    const asked = () => host.asked.splice(0).filter(([method]) => method === 'protocol.register').map(([, payload]) => payload.scheme);
+    const answers = (name) => (request, callback) => { heard.push(name); callback({ data: name }); };
+    const request = async () => { host.emit('protocol.request', { requestId: 1, scheme: 'mine', url: 'mine://x' }); await settle(); return heard.splice(0); };
+    protocol.registerStringProtocol('mine', answers('registered'));
+    assert.strictEqual(protocol.registerStringProtocol('mine', answers('second')), false);
+    assert.throws(() => protocol.handle('mine', () => {}), { message: 'Failed to register protocol: mine' });
+    protocol.interceptStringProtocol('mine', answers('intercepted'));
+    assert.deepStrictEqual([asked(), await request()], [['mine'], ['intercepted']]);
+    protocol.uninterceptProtocol('mine');
+    assert.deepStrictEqual([host.take('protocol.unregister'), await request()], [[], ['registered']]);
+    protocol.unregisterProtocol('mine');
+    assert.deepStrictEqual([host.take('protocol.unregister').length, await request()], [1, []]);
+    for (const name of ['MINE', 'mine:']) {
+      assert.strictEqual(protocol.registerStringProtocol(name, answers(name)), true);
+      assert.strictEqual(protocol.unregisterProtocol(name), true);
+    }
+    assert.deepStrictEqual([asked(), host.take('protocol.unregister')], [[], []]);
   },
 
   // spec: electron/runtime/host/EHApp.m partitionOf -- a command that names no partition is about the default session
@@ -504,6 +560,7 @@ const cases = {
     host.answers['protocol.register'] = () => 1;
     const privileged = (scheme) => {
       protocol.registerStringProtocol(scheme, () => {});
+      protocol.unregisterProtocol(scheme);
       return host.asked.filter(([method]) => method === 'protocol.register').pop()[1].privileged;
     };
     // What it asks; and what must be as before if it is refused
