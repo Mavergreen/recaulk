@@ -532,6 +532,23 @@ const cases = {
     assert.deepStrictEqual([kept(), one.getPreloads()], [[{ scripts: scripts({}, '/z.js') }], ['/d.js']]);
   },
 
+  // spec: Electron v44.12.2, shell/browser/api/electron_api_session.cc RegisterPreloadScript, read; v28.3.3's SetPreloads keeps any,
+  //       and says nothing
+  async "a session's preload script with a relative path is refused, or kept and never run"() {
+    const host = start();
+    const { defaultSession } = host.electron.session;
+    const kept = () => host.take('session.setPreloads').map((frame) => frame.p.scripts);
+    const asked = () => host.asked.splice(0).filter(([, { what }]) => what === 'sessionPreload').length;
+    assert.throws(() => defaultSession.registerPreloadScript({ type: 'frame', filePath: 'a/b.js' }),
+      { message: 'Preload script must have absolute path: a/b.js' });
+    assert.deepStrictEqual([kept(), asked(), defaultSession.getPreloadScripts()], [[], 0, []]);
+    const said = [], { error } = console;
+    console.error = (text) => said.push(text);
+    try { defaultSession.setPreloads(['r.js', '/a.js']); } finally { console.error = error; }
+    assert.deepStrictEqual([said, kept(), asked(), defaultSession.getPreloads()],
+      [['preload script must have absolute path: r.js'], [[{ path: '/a.js' }]], 1, ['r.js', '/a.js']]);
+  },
+
   // spec: electron/content/grammar.md "Switches whose names cannot be read" -- the app terminates at the call
   async 'a switch or argument that is refused ends the app at the call'() {
     const host = start();

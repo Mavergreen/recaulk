@@ -68,24 +68,30 @@ function build(channel, env) {
     const clear = (options) => channel.call('session.clearStorageData', own(options)).then(() => {});
     // The scripts that every page of the session runs before its own window's, from its next document on
     let preloads = [];
+    const isRelative = (filePath) => typeof filePath === 'string' && !path.isAbsolute(filePath);
     const keepPreloads = (all) => {
       preloads = all;
-      channel.post('session.setPreloads', own({ scripts: all.map(({ filePath, type }) => ({ path: filePath, type })) }));
+      channel.post('session.setPreloads', own({
+        scripts: all.filter(({ filePath }) => !isRelative(filePath)).map(({ filePath, type }) => ({ path: filePath, type })) }));
     };
-    const acceptPreload = (path, type) => {
-      askUse(channel, 'sessionPreload', { path, type });
+    const acceptPreload = (filePath, type) => {
+      askUse(channel, 'sessionPreload', { path: filePath, type });
       if (type === 'service-worker') throw new Error("A session's preload script of type service-worker isn't available here");
     };
     return {
       getPreloads: () => preloads.map(({ filePath }) => filePath),
       setPreloads(paths) {
         const all = [...paths];
-        for (const path of all) acceptPreload(path);
+        for (const filePath of all) {
+          if (isRelative(filePath)) console.error(`preload script must have absolute path: ${filePath}`);
+          else acceptPreload(filePath);
+        }
         keepPreloads([...preloads.filter(({ id }) => id !== undefined), ...all.map((filePath) => ({ filePath }))]);
       },
       getPreloadScripts: () => preloads.filter(({ id }) => id !== undefined).map((script) => ({ ...script })),
       registerPreloadScript({ id = randomUUID(), type, filePath }) {
         if (preloads.some((script) => script.id === id)) throw new Error(`Cannot register preload script with existing ID '${id}'`);
+        if (isRelative(filePath)) throw new Error(`Preload script must have absolute path: ${filePath}`);
         acceptPreload(filePath, type);
         keepPreloads([...preloads, { id, type, filePath }]);
         return id;
