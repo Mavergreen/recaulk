@@ -69,8 +69,10 @@
    "record": {"type": "app-record", "required": true, "about": "The app-wide record that the call, switch or option isn't allowed by. The line never names the switch or scheme"}
   }},
   "requirement-refused": {"type": "object", "fields": {
-   "requirement": {"type": "requirement", "required": true, "about": "What wasn't met, at launch or when an addon was asked for"}
+   "requirement": {"type": "requirement", "required": true, "about": "What wasn't met, at launch or when an addon was asked for"},
+   "addon": {"type": "addon-index", "required": false, "about": "Which addon, for addon and cxx-runtime: its place in the receipt's requirements.node, from 0. Absent for any other requirement, and for an addon that isn't there"}
   }},
+  "addon-index": {"type": "integer", "min": 0, "max": 999},
   "requirement": {"type": "word", "of": ["addon", "arch", "capability", "cxx-runtime", "environment", "node", "os", "webkit"]},
   "status-worse": {"type": "object", "fields": {
    "entry": {"type": "inventory-id", "required": true, "about": "The entry the receipt relied on"},
@@ -80,7 +82,7 @@
   }},
   "entry-used": {"type": "object", "fields": {
    "entry": {"type": "inventory-id", "required": true, "about": "The entry the app used"},
-   "status": {"type": "lesser-status", "required": true, "about": "Its status, which isn't full"}
+   "status": {"type": "lesser-status", "required": true, "null": true, "about": "Its status, which isn't full, null if it has none for the app's version"}
   }},
   "failure": {"type": "object", "fields": {
    "entry": {"type": "inventory-id", "required": true, "about": "The entry the app used"},
@@ -133,6 +135,9 @@
    "says": "As for the receipt. A name must be one that the content defines. If runtime.content is later than the reader's own C, a name that the grammar allows and the reader doesn't know is shown as it is, because ids are only ever added."},
   {"id": "worse", "by": ["runtime", "report"], "when": "reading", "wrong": "The line is left out, or not written.",
    "says": "In status-worse, now is worse than before, as got_worse says."},
+
+  {"id": "addon", "by": ["runtime", "report"], "when": "reading", "wrong": "The line is left out, or not written.",
+   "says": "In requirement-refused, addon is absent unless requirement is addon or cxx-runtime."},
 
   {"id": "origin", "by": ["runtime"], "when": "writing", "wrong": "Never written wrongly: remote is the answer in doubt.",
    "says": "app is a scheme of the app's own, file is file:, loopback is http or https to 127.0.0.0/8, ::1 or localhost, and everything else, an opaque origin included, is remote."},

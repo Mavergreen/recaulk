@@ -8,12 +8,14 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ELECTRON = os.path.normpath(os.path.join(HERE, "..", ".."))
 sys.path[:0] = [os.path.join(ELECTRON, "runtime-support", "provisional"), os.path.join(ELECTRON, "tests", "content")]
 import provisional as p  # noqa: E402
+import hfsnames  # noqa: E402
 import schemalib as s  # noqa: E402
 import variant  # noqa: E402
 
@@ -47,6 +49,7 @@ def whole():
     site = {"path": RES + "app.asar/index.html", "start": 10, "end": 90}
     guest = copy.deepcopy([x for x in r["configurations"]["creations"] if x["kind"] == "browser-window"][0])
     names = d.guest_attributes(p.CONTENT.table, VERSION)
+    guest["values"]["preload"] = {"provenance": "explicit", "value": None}
     guest.update(kind="webview", source=site, attributes={n: {"provenance": "enforced", "value": None} for n in names})
     guest["attributes"]["partition"] = {"provenance": "explicit", "value": ["a", None][::-1]}
     guest["attributes"]["partition"]["value"].sort(key=lambda v: c.canonical(v))
@@ -67,8 +70,9 @@ def whole():
 
 def with_vocabulary():
     """This content, if it had the vocabulary and the capability that whole() names."""
-    k = p.Content(variant.BASE)
-    k.known.sets.update(vocabulary={"test-entry"}, capability={"test-capability"})
+    item = {"name": "test-capability", "meaning": "x", "test": "recaulk:tests/x.js#capability"}
+    k = p.Content(variant.BASE, dict(p.load("requirements.json"), capabilities=[item]))
+    k.known.sets.update(vocabulary={"test-entry"})
     return k
 
 
@@ -91,7 +95,8 @@ class Files(unittest.TestCase):
         self.assertEqual({k: p.CONTENT.files["content.json"][k] for k in frozen}, frozen)
 
     def test_each_file_says_that_it_is_provisional(self):
-        for n in ("requirements.json", "requirements-schema.json", "receipt-schema.json", "observation-schema.json"):
+        for n in ("requirements.json", "requirements-schema.json", "receipt-schema.json", "observation-schema.json",
+                  "hfs-names.json", "hfs-names-cases.json"):
             self.assertEqual(p.load(n)["status"], "provisional", n)
 
     def test_the_floor_is_a_webkit_that_a_guest_run_measured(self):
@@ -112,7 +117,7 @@ class Files(unittest.TestCase):
 
     def test_patterns_mean_the_same_to_the_c_library(self):
         # platform: POSIX regcomp and Python's re are different languages; grep -E uses the first
-        for schema, document in ((p.RECEIPT, whole()), (p.OBSERVATION, None), (p.REQUIREMENTS, presenting((VERSION, "1.2")))):
+        for schema, document in ((p.RECEIPT, whole()), (p.OBSERVATION, None), (p.REQUIREMENTS, presenting((EXACT, "1.2")))):
             strings = {v for _, v in walk(document) if isinstance(v, str)} | {
                 "", "a", "A-b", "1.2", "01.2", "a..b", "a=b", "=", "x=off", "a+b", "built-in", "9625.2.8", "9625.02", "1.2.3-mavericks.4",
                 "1.2.3-beta.1", "2026-12-25T23:59:60Z", "2026-13-25T00:00:00Z", SHA, SHA + "0", "default(1)", "\u00e9", "a/b", "/a"}
@@ -127,8 +132,11 @@ class Files(unittest.TestCase):
                 self.assertEqual(ours, theirs, "%s: %s" % (name, t["pattern"]))
 
 
+EXACT = [[VERSION, "44.12.3"]]
+
+
 def presenting(*pairs):
-    """The requirements of a test build that presents these (Electron, Chrome) versions."""
+    """The requirements of a test build that presents these (ranges of Electron, Chrome) versions."""
     items = [{"electron": e, "chrome": v, "reason": "the original's own", "test": "recaulk:tests/x.js#versions"} for e, v in pairs]
     return dict(p.load("requirements.json"), presentations=sorted(items, key=c.canonical))
 
@@ -138,21 +146,42 @@ class Requirements(unittest.TestCase):
     REAL = {"process.versions.node": "24.24.0", "os.release": "13.4.0", "process.getSystemVersion": "10.9.5"}
 
     def test_every_field(self):
-        x = presenting((VERSION, self.CHROME), (VERSION, "1.2.3.4"))
+        x = presenting((EXACT, self.CHROME), ([["28.3.3", "28.3.4"], ["44.0.0", None]], None))
+        x["capabilities"] = [{"name": "test-capability", "meaning": "x", "test": "recaulk:tests/x.js#capability"}]
         p.read_requirements(x)
         shape = Shape()
         self.assertEqual(shape.reached(p.REQUIREMENTS, [x], p.CONTENT.known), set(p.REQUIREMENTS["types"]))
         shape.each_field_refuses(p.REQUIREMENTS, x, p.CONTENT.known)
-        for change in ({"test": "somewhere"}, {"test": "drydock:tests/x.js#versions"}, {"reason": ""}, {"electron": "44"}, {"chrome": "x"}):
-            bad = presenting((VERSION, self.CHROME))
+        for change in ({"test": "somewhere"}, {"test": "drydock:tests/x.js#versions"}, {"reason": ""}, {"electron": "44.12.2"}, {"electron": []},
+                       {"electron": [["44.12.2"]]}, {"electron": [["44.12.2", "44.12.2"]]}, {"electron": [["44", None]]},
+                       {"electron": [["1.0.0", None], ["2.0.0", None]]}, {"electron": [[1, 2]]},
+                       {"electron": [["%d.0.0" % n, "%d.1.0" % n] for n in range(101)]}, {"chrome": "x"}):
+            bad = presenting((EXACT, self.CHROME))
             bad["presentations"][0].update(change)
             with self.subTest(change), self.assertRaises(s.Refused):
                 p.read_requirements(bad)
 
+    def test_capabilities(self):
+        # spec: Drydock's review of 5926e59, H1 -- a later C can define one, and then a receipt may name it
+        self.assertEqual(p.load("requirements.json")["capabilities"], [])
+        good = {"name": "a-b", "meaning": "x", "test": "recaulk:tests/x.js#a"}
+        for items, fine in (([good], True), ([good, good], False), ([dict(good, name="A")], False), ([dict(good, test="x")], False),
+                            ([dict(good, test="recaulk:tests/../x.js#a")], False), (["a-b"], False)):
+            x = dict(p.load("requirements.json"), capabilities=items)
+            with self.subTest(items):
+                if fine:
+                    self.assertEqual(p.Content(variant.BASE, p.read_requirements(x)).known.sets["capability"], {"a-b"})
+                else:
+                    with self.assertRaises((s.Refused, c.ContentError)):
+                        p.read_requirements(x)
+
     def test_what_is_presented(self):
-        ours = presenting((VERSION, self.CHROME))
-        p.check_presented(SAMPLE, ours, self.REAL)
-        for requirements in (p.load("requirements.json"), presenting((VERSION, "1.2.3.4")), presenting(("28.3.3", self.CHROME))):
+        ours = presenting((EXACT, self.CHROME))
+        for good in (ours, presenting((EXACT, None)), presenting(([["1.0.0", "2.0.0"], ["44.0.0", None]], self.CHROME)),
+                     presenting((EXACT, "1.2.3.4"), (EXACT, self.CHROME))):
+            p.check_presented(SAMPLE, good, self.REAL)
+        for requirements in (p.load("requirements.json"), presenting((EXACT, "1.2.3.4")), presenting(([["28.3.3", "28.3.4"]], None)),
+                             presenting(([["44.0.0", VERSION]], None)), presenting((EXACT, "1.2.3.4"), ([["28.3.3", "28.3.4"]], self.CHROME))):
             with self.assertRaisesRegex(s.Refused, "^presented: "):
                 p.check_presented(SAMPLE, requirements, self.REAL)
         for name in self.REAL:
@@ -295,6 +324,101 @@ class Receipt(unittest.TestCase):
             with self.assertRaises(c.ContentError):
                 judge(dict(given[x["kind"]], plugins=True))
 
+    def test_configurations(self):
+        # spec: Drydock's design:159-163 and its review of 5926e59, B1 -- before any app code runs
+        content = later(enforced)
+        p.check_configurations(SAMPLE, content)
+        with self.assertRaisesRegex(s.Refused, "^configurations: "):
+            p.check_configurations(SAMPLE)
+
+        def make(kind=None, name=None, value=None, provenance="explicit", app=None, handler=None):
+            r = copy.deepcopy(SAMPLE)
+            for x in r["configurations"]["creations"]:
+                if x["kind"] == kind and name:
+                    x["values"][name] = {"provenance": provenance, "value": value}
+                if handler:
+                    x["handlers"]["navigation"] = handler
+            r["configurations"]["app"].update(app or {})
+            return p.read_receipt(*packed(r), content)
+        own = "default(%s)" % VERSION
+        for bad in ([("browser-window", "sandbox", False)], [("browser-window", "sandbox", None, "unresolved")],
+                    [("browser-window", "sandbox", [False, True])], [("browser-window", "nodeIntegration", True)],
+                    [("browser-window", "partition", "persist:a")], [("browser-window", "partition", "persist:a", own)],
+                    [("browser-window", "preload", ["app.asar/preload.js", None])],
+                    [("browser-window", "plugins", True)], [("window-open", "plugins", True)], [("window-open", "sandbox", False)],
+                    [("window-open", "sandbox", None, "unresolved")], [("window-open", "partition", "persist:a", own)],
+                    [(None, None, None, None, {"remote_package": {"provenance": "explicit", "value": True}})],
+                    [(None, None, None, None, {"remote_package": {"provenance": "unresolved", "value": None}})],
+                    [(None, None, None, None, {"switches": {"provenance": "explicit", "value": ["x=1"]}})]):
+            with self.subTest(bad), self.assertRaisesRegex(s.Refused, "^configurations: "):
+                p.check_configurations(make(*bad[0]), content)
+        # a window's defaults are worked out again, and a popup's may come from its opener, so the creation decides them
+        for good in ([("browser-window", "sandbox", False, own)], [("window-open", "sandbox", False, own)],
+                     [("window-open", "plugins", True, own)], [("window-open", "partition", "a", own)],
+                     [("window-open", "preload", "app.asar/preload.js", own)], [("browser-window", "partition", ["a", "b"])],
+                     [("browser-window", "preload", ["app.asar/main.js", "app.asar/preload.js"])],
+                     [(None, None, None, None, None, {"provenance": "unresolved", "value": None})]):
+            with self.subTest(good):
+                for args in good:
+                    p.check_configurations(make(*args), content)
+
+    def test_a_popup_with_its_openers_preload(self):
+        def only(files):
+            enforced(files)
+            for x in files["classes.json"]["classes"]:
+                x["fixtures"] = x["fixtures"] if x["id"] == "A2-no-preload" else {"negative": [], "positive": []}
+        content, r = later(only), copy.deepcopy(SAMPLE)
+        r["configurations"]["creations"] = [x for x in r["configurations"]["creations"] if x["kind"] == "window-open"]
+        p.check_configurations(r, content)
+        r["configurations"]["creations"][0]["values"]["preload"]["value"] = "app.asar/preload.js"
+        with self.assertRaisesRegex(s.Refused, "^configurations: a window-open"):
+            p.check_configurations(r, content)
+
+    def test_a_guest_is_judged_like_a_popup(self):
+        def guests(files):
+            enforced(files)
+            for x in files["classes.json"]["classes"]:
+                if x["id"] == "A3-webview-embedder":
+                    x["creations"] = sorted(x["creations"] + ["webview"])
+                    enforced(files)
+        r = whole()
+        r["configurations"]["app"] = copy.deepcopy(SAMPLE["configurations"]["app"])
+        with self.assertRaisesRegex(s.Refused, "^configurations: a webview"):
+            p.check_configurations(r, later(enforced))
+        content = later(guests)
+        guest = [x for x in r["configurations"]["creations"] if x["kind"] == "webview"][0]
+        guest["values"]["preload"]["value"] = "app.asar/preload.js"
+        guest["values"]["webviewTag"]["value"] = True
+        p.check_configurations(r, content)
+        guest["values"]["sandbox"]["value"] = False
+        p.check_configurations(r, content)
+        guest["values"]["sandbox"]["provenance"] = "explicit"
+        with self.assertRaisesRegex(s.Refused, "^configurations: a webview"):
+            p.check_configurations(r, content)
+
+    def test_an_old_app_with_every_default(self):
+        """At 9.4.4 a window has the remote module and no isolation, and nobody said so in the app."""
+        content, version = later(enforced), "9.4.4"
+        row = d.version_row(content.table, version)
+        values = {n: {"provenance": "default(%s)" % version, "value": v} for n, v in d.effective(
+            content.table, version, {}, {"enable_sandbox": False, "session_preloads": False}).items() if n in {
+                x["name"] for x in row["preferences"] if set(x["types"]) <= {"boolean", "string"}}}
+        values["partition"]["value"] = ""
+        r = copy.deepcopy(SAMPLE)
+        r["input"]["electron"]["version"] = r["environment"]["process.versions.electron"] = version
+        r["input"]["fuses"] = [i for i in r["input"]["fuses"] if c.version_key(c.FUSES[i.split("=")[0]]) <= c.version_key(version)]
+        r["configurations"]["app"]["fuses"]["value"] = r["input"]["fuses"]
+        for x in r["configurations"]["creations"]:
+            x["values"] = copy.deepcopy(values)
+        p.read_receipt(*packed(r), content)
+        with self.assertRaisesRegex(s.Refused, "^configurations: a browser-window.*"):
+            p.check_configurations(r, content)
+        r["configurations"]["creations"] = [x for x in r["configurations"]["creations"] if x["kind"] == "window-open"]
+        p.check_configurations(r, content)
+        r["configurations"]["creations"][0]["values"]["enableRemoteModule"] = {"provenance": "explicit", "value": True}
+        with self.assertRaisesRegex(s.Refused, "^configurations: a window-open.*"):
+            p.check_configurations(r, content)
+
     def test_the_sample_records_every_name_that_is_compared(self):
         row = {x["name"]: x["types"] for x in d.version_row(p.CONTENT.table, VERSION)["preferences"]}
         compared = {x["name"] for x in p.CONTENT.files["preferences.json"]["preferences"] if x["class"] != "inert"} - {"session"}
@@ -348,6 +472,47 @@ class Receipt(unittest.TestCase):
             with self.subTest(links):
                 self.refused("paths", linked(**links))
 
+    def test_names_that_a_disk_takes_as_one(self):
+        cases = p.load("hfs-names-cases.json")["cases"]
+        for x in cases:
+            with self.subTest(x):
+                self.assertEqual(hfsnames.fold(x["a"]) == hfsnames.fold(x["b"]), x["one"])
+                r = copy.deepcopy(SAMPLE)
+                r["files"]["outputs"] += [{"path": RES + x[n], "state": "linked", "target": "app.asar"} for n in "ab"]
+                r["files"]["outputs"].sort(key=lambda f: f["path"])
+                if x["one"]:
+                    self.refused("paths", r)
+                else:
+                    p.read_receipt(*packed(r))
+
+    def test_the_cases_are_right_of_this_disk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # platform: only 10.9's kernel on HFS+ is what the table says it is
+            device = subprocess.run(["df", directory], stdout=subprocess.PIPE).stdout.decode().splitlines()[-1].split()[0]
+            mounts = subprocess.run(["mount"], stdout=subprocess.PIPE).stdout.decode().splitlines()
+            if os.uname().sysname != "Darwin" or not os.uname().release.startswith("13.") or \
+                    not any(m.startswith(device + " ") and "(hfs" in m for m in mounts):
+                self.skipTest("not 10.9 with HFS+")
+            for x in p.load("hfs-names-cases.json")["cases"]:
+                made = os.path.join(directory, x["a"])
+                open(made, "x").close()
+                with self.subTest(x):
+                    self.assertEqual(os.path.exists(os.path.join(directory, x["b"])), x["one"])
+                os.unlink(made)
+
+    def test_directories_and_originals(self):
+        r = copy.deepcopy(SAMPLE)
+        self.assertIn("directory", {f["state"] for f in r["files"]["outputs"]})
+        for f in r["files"]["outputs"]:
+            if f["path"] == RES + "app.asar/preload.js":
+                f["original"] = RES + "app-x64.asar/preload.js"
+        p.read_receipt(*packed(r))
+        for f in r["files"]["outputs"]:
+            if f["state"] in ("directory", "linked", "replaced"):
+                bad = copy.deepcopy(r)
+                [i for i in bad["files"]["outputs"] if i["path"] == f["path"]][0]["original"] = "Contents/x"
+                self.refused("shape", bad)
+
     def test_paths_that_a_mac_takes_as_one(self):
         for path in (RES + "app.asar/MAIN.js", RES + "app.asar/LINK/x", RES + "Drydock-Electron/Receipt.json"):
             r = copy.deepcopy(SAMPLE)
@@ -389,6 +554,10 @@ class Receipt(unittest.TestCase):
 
         def guest(r):
             return [x for x in r["configurations"]["creations"] if x["kind"] == "webview"][0]
+        def edits(r, *pairs):
+            one = r["adaptations"][0]
+            r["adaptations"] = sorted((dict(one, original=dict(start=a[0], end=a[1]), output=dict(start=b[0], end=b[1])) for a, b in pairs),
+                                      key=c.canonical)
         addon = SAMPLE["requirements"]["node"][0]["path"]
         cases = {
             "interface": [lambda r: r.update(interface=2, more=1), lambda r: r.pop("interface"), lambda r: r.update(interface=True),
@@ -411,9 +580,15 @@ class Receipt(unittest.TestCase):
                            lambda r: site(r)["handlers"].update(navigation={"provenance": "explicit", "value": None}),
                            lambda r: site(r)["handlers"].update(navigation={"provenance": "unresolved", "value": True}),
                            lambda r: r["configurations"]["app"].update(enable_sandbox={"provenance": "unresolved", "value": False}),
+                           lambda r: r["configurations"]["app"].update(switches={"provenance": "explicit", "value": ["lang", "x="]}),
                            lambda r: guest(r)["attributes"].update(plugins={"provenance": "enforced", "value": True}),
                            lambda r: guest(r)["attributes"].update(plugins={"provenance": "explicit", "value": None})],
-            "records": [lambda r: site(r)["values"].pop("sandbox"), lambda r: guest(r)["attributes"].pop("plugins"),
+            "records": [lambda r, n=n, v=v: site(r)["values"].update({n: {"provenance": w, "value": v}}) for w in (
+                            "explicit", "default(%s)" % VERSION) for n, v in (
+                            ("sandbox", "yes"), ("sandbox", None), ("webgl", None), ("partition", None), ("partition", True),
+                            ("preload", False), ("enableBlinkFeatures", True))] + [
+                        lambda r: site(r)["values"].update(sandbox={"provenance": "explicit", "value": ["yes", True]}),
+                        lambda r: site(r)["values"].pop("sandbox"), lambda r: guest(r)["attributes"].pop("plugins"),
                         lambda r: guest(r)["attributes"].update(plugins={"provenance": "explicit", "value": "yes"}),
                         lambda r: guest(r)["attributes"].update(enableremotemodule={"provenance": "enforced", "value": None}),
                         lambda r: r["configurations"]["app"]["scheme_privileges"].update(value=["standard+secure"])],
@@ -425,12 +600,32 @@ class Receipt(unittest.TestCase):
                       lambda r: r["files"]["outputs"].insert(0, dict(output(r, addon), path=RES + "app.asar/link/x")),
                       lambda r: output(r, RES + "app.asar/link").update(target="../../../../x"),
                       lambda r: output(r, RES + "app.asar/link").update(target="../../.."),
-                      lambda r: output(r, addon).update(path=p.RECEIPT_PATH)],
+                      lambda r: output(r, addon).update(path=p.RECEIPT_PATH),
+                      lambda r: site(r)["source"].update(path=RES + "app.asar/INDEX.html"),
+                      lambda r: site(r)["source"].update(path=RES + "app.asar/nowhere.js"),
+                      lambda r: site(r)["source"].update(path=RES + "app.asar/link"),
+                      lambda r: site(r)["source"].update(path=RES + "de.lproj"),
+                      lambda r: (site(r)["source"].update(path=RES + "app/index.html"), r["files"]["outputs"].append(
+                          {"path": RES + "app", "state": "linked", "target": "app.asar"})),
+                      lambda r: r["findings"][0]["places"][0].update(path=RES + "app.asar/MAIN.js"),
+                      lambda r: r["files"]["outputs"].append(dict(output(r, addon), path=RES + "de.lproj/x")),
+                      lambda r: (r["files"]["outputs"].append(dict(output(r, addon), path=RES + "other/x.js")),
+                                 site(r)["values"].update(preload={"provenance": "explicit", "value": "other/x.js"})),
+                      lambda r: output(r, RES + "app.asar/preload.js").update(original=RES + "app.asar/preload.js")] + [
+                      lambda r, v=v: site(r)["values"].update(preload={"provenance": "explicit", "value": v}) for v in (
+                          "/etc/passwd", "../x.js", "app.asar/gone.js", "app.asar/Preload.js", "app.asar/link", "de.lproj", "",
+                          ["app.asar/gone.js", "app.asar/preload.js"])],
             "ranges": [lambda r: site(r)["source"].update(start=9, end=8), lambda r: site(r)["source"].update(start=9, end=9),
                        lambda r: r["adaptations"][0]["output"].update(start=9, end=8),
                        lambda r: (site(r)["source"].update(path=RES + "app.asar/main.js", start=3, end=9)),
+                       lambda r: edits(r, ((0, 4), (0, 9)), ((3, 6), (9, 12))), lambda r: edits(r, ((0, 4), (0, 9)), ((4, 6), (8, 12))),
+                       lambda r: edits(r, ((0, 4), (0, 9)), ((2, 2), (9, 12))), lambda r: edits(r, ((0, 4), (4, 6)), ((4, 8), (0, 4))),
+                       lambda r: edits(r, ((0, 9), (0, 9)), ((2, 3), (9, 9)), ((9, 10), (9, 10))),
                        lambda r: (site(r)["source"].update(path=RES + "app.asar/main.js", start=0, end=9),
                                   r["adaptations"][0]["original"].update(start=4, end=4))],
+            "support": [lambda r: [f for f in r["findings"] if "id" in f][0].update(outcome="supported"),
+                        lambda r: [f for f in r["findings"] if "id" in f][0].update(outcome="supported", status="unavailable"),
+                        lambda r: (r.update(mode="strict"), [f for f in r["findings"] if "candidates" in f][0].update(note=None))],
             "names": [lambda r: r["findings"][0].update(event="a", member="b"),
                       lambda r: [f for f in r["findings"] if "candidates" in f][0].pop("member")],
         }
@@ -460,6 +655,26 @@ class Receipt(unittest.TestCase):
         p.read_receipt(*packed(r), new)
         with self.assertRaisesRegex(s.Refused, "^content: .*C = 1.*C = 0"):
             p.read_receipt(*packed(r))
+
+    def test_edits_beside_each_other_are_fine(self):
+        for pairs in ((((0, 4), (0, 9)), ((4, 6), (9, 9))), (((4, 4), (4, 6)), ((4, 4), (6, 8)), ((4, 9), (8, 9)))):
+            r = whole()
+            one = r["adaptations"][0]
+            r["adaptations"] = sorted((dict(one, original=dict(start=a[0], end=a[1]), output=dict(start=b[0], end=b[1]))
+                                       for a, b in pairs), key=c.canonical)
+            p.read_receipt(*packed(r), with_vocabulary())
+
+    def test_what_may_be_null(self):
+        r = whole()
+        r["input"]["bundle"]["version"] = None
+        r["mode"] = "strict"
+        for f in r["findings"]:
+            if f["outcome"] == "unresolved":
+                f["note"] = "x"
+        r["findings"].sort(key=c.canonical)
+        p.read_receipt(*packed(r), with_vocabulary())
+        r["input"]["electron"]["node"] = None
+        self.refused("shape", r)
 
     def test_an_edit_beside_a_record_is_fine(self):
         for edit, start, end in (((0, 4), 4, 9), ((0, 4), 5, 9), ((9, 12), 4, 9), ((9, 9), 4, 9), ((4, 4), 4, 9)):
@@ -502,9 +717,11 @@ GOOD = [
     REFUSAL,
     dict(REFUSAL, reason="no-class", preferences=["nodeIntegration", "sandbox"], attribute=None),
     {"kind": "record-refused", "record": "switches"},
+    {"kind": "requirement-refused", "requirement": "addon", "addon": 2},
     {"kind": "requirement-refused", "requirement": "webkit"},
     WORSE, dict(WORSE, now=None, refused=False),
     {"kind": "entry-used", "entry": "api:WebContents#findInPage", "status": "partial"},
+    {"kind": "entry-used", "entry": "api:app", "status": None},
     {"kind": "failure", "entry": "cap:opaque-electron-use", "failure": "error"},
     {"kind": "sync-unanswered", "count": 1, "origin": "app"},
     {"kind": "late-message-refused", "count": 3, "message": "invoke", "origin": "remote"},
@@ -521,7 +738,7 @@ BAD = {
     "configuration-refused": [{"preferences": ["mySecret"]}, {"preferences": ["sandbox", "nodeIntegration"]},
                               {"attribute": "data-user"}, {"reason": "the page said so"}],
     "record-refused": [{"record": "proxy-server"}, {"switch": "proxy-server=x"}],
-    "requirement-refused": [{"requirement": "Contents/Resources/a.node"}],
+    "requirement-refused": [{"requirement": "Contents/Resources/a.node"}, {"addon": "a.node"}, {"addon": None}, {"requirement": "webkit"}],
     "status-worse": [{"now": "full"}, {"now": "partial"}, {"before": None}],
     "entry-used": [{"status": "full"}, {"entry": "api:app.noSuchThing"}],
     "failure": [{"failure": "degrade"}, {"text": "Error: x"}],
@@ -555,7 +772,8 @@ class Observation(unittest.TestCase):
         for kind, changes in BAD.items():
             good = [e for e in GOOD if e["kind"] == kind][0]
             for change in changes:
-                rule = "worse" if kind == "status-worse" and change.get("now") else "shape"
+                rule = "worse" if kind == "status-worse" and change.get("now") else \
+                    "addon" if change == {"requirement": "webkit"} else "shape"
                 with self.subTest(kind, change=change):
                     self.refused(line(dict(good, **change)), rule)
 

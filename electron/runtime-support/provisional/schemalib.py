@@ -14,6 +14,7 @@
 #   word     of: exactly one of these
 #   known    of: a name that the content defines, of this sort
 #   scalar   of ("boolean", "integer", "string"), max; several: or an array of two or more of them and null, by JSON text
+#   ranges   max: from one to MAX version ranges, as contentlib.py's check_ranges takes them
 #   integer  min, max
 #   boolean
 import os
@@ -27,7 +28,8 @@ import contentlib as c  # noqa: E402
 KEYS = {"object": {"fields"}, "choice": {"by", "of"}, "either": {"else", "has", "then"},
         "map": {"keys", "max", "min", "values"}, "array": {"items", "max", "min", "order"}, "string": {"max", "min"},
         "path": {"max", "under"}, "word": {"of"}, "known": {"of"}, "scalar": {"max", "of", "several"},
-        "integer": {"max", "min"}, "boolean": set()}
+        "integer": {"max", "min"}, "boolean": set(),
+        "ranges": {"max"}}
 SCALARS = ("boolean", "integer", "string")
 READERS = ("drydock", "report", "runtime")
 WHEN = ("launch", "reading", "writing")
@@ -224,6 +226,14 @@ def check(schema, value, known, newer=False, name=None, where=""):
             _ordered({"order": "json-text"}, value, where)
         else:
             _scalar(t, value, where)
+    elif kind == "ranges":
+        try:
+            c.check_ranges(value)
+        except (c.ContentError, TypeError) as e:
+            raise Refused("%s: %s" % (where, e))
+        _need(len(value) <= t["max"], where, "has %d ranges" % len(value))
+        for v in [i for r in value for i in r if i is not None]:
+            _text(v, where, 1, 128)
     elif kind == "integer":
         _need(type(value) is int and t["min"] <= value <= t["max"], where, "%r is not a whole number from %d to %d" % (
             value, t["min"], t["max"]))

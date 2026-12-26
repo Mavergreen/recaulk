@@ -6,15 +6,16 @@ import json
 import os
 import re
 import sys
-import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import schemalib as s  # noqa: E402
 import defaultslib as d  # noqa: E402
+import hfsnames  # noqa: E402
 
 c = s.c
 RECEIPT_PATH = "Contents/Resources/drydock-electron/receipt.json"
+ROOTS = ("app", "app.asar", "app.asar.unpacked")
 MEASURED = ("os.release", "process.getSystemVersion", "process.versions.node")
 
 
@@ -40,16 +41,18 @@ def _never(text):
 
 
 class Content:
-    """FILES are a content's, by name."""
+    """FILES are a content's, by name, and REQUIREMENTS is its requirements.json."""
 
-    def __init__(self, files):
+    def __init__(self, files, requirements=None):
+        requirements = requirements or load("requirements.json")
         self.files = files
         self.revision = files["content.json"]["content"]
         self.table = files["defaults-table.json"]
         names = {x["name"] for x in files["preferences.json"]["preferences"]} - {"session"}
         attributes = {a["name"] for v in self.table["versions"] for a in v["webview"]["attributes"]} | {"webpreferences"}
         self.known = s.Known({
-            "app-record": set(files["constraints.json"]["app"]), "attribute": attributes, "capability": set(),
+            "app-record": set(files["constraints.json"]["app"]), "attribute": attributes,
+            "capability": {x["name"] for x in requirements["capabilities"]},
             "class": {x["id"] for x in files["classes.json"]["classes"]}, "creation": set(files["constraints.json"]["creations"]),
             "fuse": set(c.FUSES) | set(c.LATER_FUSES), "inventory-id": {e["id"] for e in files["inventory.json"]["entries"]},
             "preference": names, "vocabulary": set()}, {
@@ -149,13 +152,27 @@ def _provenance(r, content):
             need(word != "default" or version == own, n, x)
             need(word == "explicit" or not isinstance(x["value"], list), n, x)
             need(word != "unresolved" or x["value"] is None, n, x)
+    switches = app["switches"]
+    need(switches["provenance"] == "enforced" or all("=" in i for i in switches["value"]), "switches", switches)
     for n, x in strict:
         need((x["provenance"] == "explicit") == (x["value"] is not None), n, x)
 
 
+def _several(x):
+    """Each value that X, a recorded one, may have; none if it is unresolved."""
+    return x["value"] if isinstance(x["value"], list) else [] if x["provenance"] == "unresolved" else [x["value"]]
+
+
+def _nullable(row):
+    """The preferences that ROW can itself decide to be null. A popup's and a guest's `inherit` never do."""
+    out = {p["name"] for p in row["preferences"] if p["default"] is None or any(w["default"] is None for w in p["when"])}
+    return {"preload"} | (out - {"partition"})
+
+
 def _records(r, content):
     version = r["input"]["electron"]["version"]
-    here = {x["name"]: x["types"] for x in d.version_row(content.table, version)["preferences"]}
+    row = d.version_row(content.table, version)
+    here, nullable = {x["name"]: x["types"] for x in row["preferences"]}, _nullable(row)
     inert = {x["name"] for x in content.files["preferences.json"]["preferences"] if x["class"] == "inert"}
     for item in r["configurations"]["app"]["scheme_privileges"]["value"]:
         c.check_privileges(item)
@@ -168,22 +185,19 @@ def _records(r, content):
         missing = (set(d.MUST_RECORD) & set(here)) - inert - set(creation["values"])
         _need(not missing, "records", "a %s lacks %s" % (creation["kind"], sorted(missing)))
         for n, x in creation["values"].items():
-            _need(set(here.get(n, [])) <= {"boolean", "string"}, "records", "%s may be more than a boolean or a string, so it is never recorded" % n)
+            _need(set(here.get(n, [])) <= {"boolean", "string"}, "records",
+                  "%s may be more than a boolean or a string, so it is never recorded" % n)
+            for v in _several(x) if n in here else ():
+                _need(n in nullable if v is None else d.typed(v, here[n]), "records", "%s is recorded as %r" % (n, v))
         if creation["kind"] == "webview":
             # spec: electron/content/defaultslib.py check_guest_attributes -- a request with nothing in it leaves its checks
             #       of the record alone
             d.check_guest_attributes(content.table, version, creation["attributes"], absent)
 
 
-def _fold(path):
-    # platform: a Mac's disk usually takes names that differ in case, or in how an accent is spelled, as one. HFS+ has a table
-    #           of its own for that. Python's stands in for it here, and where the two differ is UNVERIFIED
-    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", path).casefold())
-
-
 def _follow(path, links):
     """The names of what PATH leads to, from the bundle's root, or None if it leaves Contents or goes round in a circle.
-    LINKS has each target by its folded path."""
+    LINKS has each target by its path's hfsnames.fold_path."""
     at, left, followed = [], path.split("/"), 0
     while left:
         name = left.pop(0)
@@ -195,7 +209,7 @@ def _follow(path, links):
             at.append(name)
         if not at:
             return None
-        target = links.get(_fold("/".join(at)))
+        target = links.get(tuple(hfsnames.fold(n) for n in at))
         if target is not None:
             # platform: MAXSYMLINKS is 32 on 10.9 (sys/param.h)
             followed += 1
@@ -208,27 +222,33 @@ def _follow(path, links):
 
 def _paths(r, content):
     outputs = {f["path"]: f for f in r["files"]["outputs"]}
-    files = {n for n, f in outputs.items() if f["state"] != "linked"}
+    files = {n for n, f in outputs.items() if f["state"] not in ("directory", "linked")}
+    creations = r["configurations"]["creations"]
     wanted = ["Contents/MacOS/" + r["input"]["bundle"]["executable"],
               "Contents/Resources/%s/%s" % (r["entry"]["payload"], r["entry"]["main"])]
     addons = [a["path"] for a in r["requirements"]["node"]]
     loads = r["files"]["load_before"]
     wanted += addons + [i for x in loads for i in x["images"]]
+    wanted += [x["source"]["path"] for x in creations] + [i["path"] for f in r["findings"] for i in f["places"]]
+    preloads = {v for x in creations if "preload" in x["values"] for v in _several(x["values"]["preload"])} - {None}
+    outside = sorted(v for v in preloads if v.split("/")[0] not in ROOTS)
+    _need(not outside, "paths", "these preloads are not in the payload: %s" % outside)
+    wanted += ["Contents/Resources/" + v for v in preloads]
     _need(set(wanted) <= files, "paths", "these are no files of files.outputs: %s" % sorted(set(wanted) - files))
     strange = sorted({x["addon"] for x in loads} - set(addons))
     _need(not strange, "paths", "these are no addons of requirements.node: %s" % strange)
     edited = {a["path"] for a in r["adaptations"]}
     _need(all(outputs.get(n, {}).get("state") == "adapted" for n in edited), "paths", "an adaptation is of a file that isn't adapted")
-    folded = {_fold(n) for n in outputs}
+    _need(all(f.get("original") != n for n, f in outputs.items()), "paths", "an original is given that is the path")
+    fold = hfsnames.fold_path
+    folded = {fold(n) for n in outputs}
     _need(len(folded) == len(outputs), "paths", "two outputs are one on a Mac's disk")
-    _need(not {_fold(RECEIPT_PATH), _fold(RECEIPT_PATH + ".sha256")} & folded, "paths", "it lists itself")
+    _need(not {fold(RECEIPT_PATH), fold(RECEIPT_PATH + ".sha256")} & folded, "paths", "it lists itself")
     for n, f in outputs.items():
-        above = _fold(n)
-        while "/" in above:
-            above = above.rpartition("/")[0]
-            _need(above not in folded, "paths", "%r is under %r" % (n, above))
-    links = {_fold(n): f["target"] for n, f in outputs.items() if f["state"] == "linked"}
-    for n in set(outputs) - files:
+        names = fold(n)
+        _need(not any(names[:i] in folded for i in range(1, len(names))), "paths", "%r is under another output" % n)
+    links = {fold(n): f["target"] for n, f in outputs.items() if f["state"] == "linked"}
+    for n in sorted(n for n, f in outputs.items() if f["state"] == "linked"):
         _need(_follow(n, links), "paths", "the link %r leaves Contents, or goes round in a circle" % n)
 
 
@@ -238,10 +258,17 @@ def _ranges(r, content):
         _need(x["start"] < x["end"], "ranges", "%s has %d to %d" % (x["path"], x["start"], x["end"]))
     for a in r["adaptations"]:
         start, end = a["original"]["start"], a["original"]["end"]
-        _need(start <= end and a["output"]["start"] <= a["output"]["end"], "ranges", "an adaptation of %s ends before it starts" % a["path"])
+        _need(start <= end and a["output"]["start"] <= a["output"]["end"], "ranges",
+              "an adaptation of %s ends before it starts" % a["path"])
         for x in sources:
             _need(x["path"] != a["path"] or end <= x["start"] or start >= x["end"], "ranges",
                   "an adaptation of %s is in a creation's source" % a["path"])
+    last = {}
+    for a in sorted(r["adaptations"], key=lambda a: [a[n][m] for n in ("original", "output") for m in ("start", "end")]):
+        before = last.get(a["path"], a)
+        _need(before is a or all(before[n]["end"] <= a[n]["start"] for n in ("original", "output")), "ranges",
+              "two adaptations of %s overlap, or change places" % a["path"])
+        last[a["path"]] = a
 
 
 def _names(r, content):
@@ -250,20 +277,30 @@ def _names(r, content):
         _need(n < 2 and (n or "id" in f), "names", "a finding has %d names" % n)
 
 
+def _support(r, content):
+    for f in r["findings"]:
+        _need(f["outcome"] != "supported" or f["status"] in ("full", "partial"), "support",
+              "%s is supported, and its status is %s" % (f.get("id"), f.get("status")))
+        _need(f["outcome"] != "unresolved" or f["note"] is not None or r["mode"] != "strict", "support",
+              "an unresolved finding of a strict receipt doesn't say what may happen")
+
+
 RULES = (("fuses", _fuses), ("environment", _environment), ("provenance", _provenance), ("records", _records),
-         ("paths", _paths), ("ranges", _ranges), ("names", _names))
+         ("paths", _paths), ("ranges", _ranges), ("names", _names), ("support", _support))
+
+
+def _value(x):
+    if x["provenance"] == "unresolved":
+        return d.UNRESOLVED
+    return d.one_of(*x["value"]) if isinstance(x["value"], list) else x["value"]
 
 
 def records(r):
     """(the app-wide records, the recorded set) of a receipt that was read, as defaultslib.check_recorded takes them."""
-    def value(x):
-        if x["provenance"] == "unresolved":
-            return d.UNRESOLVED
-        return d.one_of(*x["value"]) if isinstance(x["value"], list) else x["value"]
-    app = {n: list(x["value"]) if isinstance(x["value"], list) else value(x) for n, x in r["configurations"]["app"].items()}
+    app = {n: list(x["value"]) if isinstance(x["value"], list) else _value(x) for n, x in r["configurations"]["app"].items()}
     if r["configurations"]["app"]["switches"]["provenance"] == "enforced":
         app["switches"].append(d.ENFORCED)
-    return app, [{"kind": x["kind"], "values": {n: {"provenance": v["provenance"], "value": value(v)} for n, v in x["values"].items()}}
+    return app, [{"kind": x["kind"], "values": {n: {"provenance": v["provenance"], "value": _value(v)} for n, v in x["values"].items()}}
                  for x in r["configurations"]["creations"]]
 
 
@@ -272,7 +309,45 @@ def read_requirements(x):
     _shape(REQUIREMENTS, x, CONTENT)
     for i in x["presentations"]:
         c.parse_test_ref(i["test"])
+    for i in x["capabilities"]:
+        c.parse_test_ref(i["test"])
     return x
+
+
+def check_configurations(r, content=CONTENT):
+    """spec: receipt-schema.json, rule configurations -- Refused, unless CONTENT, the runtime's own, enforces a class that
+    takes each record of R, a receipt that was read."""
+    f, version, app = content.files, r["input"]["electron"]["version"], records(r)[0]
+    row, classes = d.version_row(content.table, version), f["classes.json"]["classes"]
+    here = {p["name"] for p in row["preferences"]}
+
+    def judge(creation, among):
+        return d.classify(dict(f["classes.json"], classes=among), f["constraints.json"], f["preferences.json"], content.table,
+                          version, creation, app)
+
+    def absolute(v):
+        # a recorded null is no preload, and a null that an app gives is one that nobody can tell
+        return d.OneOf(map(absolute, v)) if isinstance(v, d.OneOf) else "/" + v if isinstance(v, str) else d.ABSENT if v is None else v
+    for x in r["configurations"]["creations"]:
+        # spec: electron/content/grammar.md "The recorded set", rule 4 -- the table never excuses partition and preload
+        given = {n: _value(v) for n, v in x["values"].items() if n in here and (
+            n in ("partition", "preload") or not v["provenance"].startswith("default("))}
+        if "preload" in given:
+            given["preload"] = absolute(given["preload"])
+        creation = {"handlers": {n: _value(v) for n, v in x["handlers"].items()}, "kind": x["kind"], "preferences": given,
+                    "unknown_keys": False}
+        try:
+            outcome, why = judge(creation, classes)
+            if outcome != "supported" and x["kind"] in ("webview", "window-open"):
+                # the rest may be from an opener or a page that the record doesn't have, so the check at creation decides them
+                left = here - set(given)
+                remote = {"remote": {"kind": "any"}} if row["remote"]["preference"] in left else {}
+                loose = [dict(k, preferences={n: v for n, v in k["preferences"].items() if n not in left}, **remote) for k in classes]
+                if any(judge(creation, [k])[0] == "supported" for k in loose):
+                    outcome = "supported"
+        except c.ContentError as e:
+            _refuse("configurations", str(e))
+        _need(outcome == "supported", "configurations", "a %s at %s is %s: %s" % (x["kind"], x["source"]["path"], outcome, why))
 
 
 def check_presented(r, requirements, real):
@@ -280,7 +355,8 @@ def check_presented(r, requirements, real):
     the measured values, by the receipt's names for them."""
     said = r["environment"]
     pair = said["process.versions.electron"], said["process.versions.chrome"]
-    _need(pair in {(i["electron"], i["chrome"]) for i in requirements["presentations"]}, "presented",
+    _need(any(c.in_ranges(i["electron"], pair[0]) and i["chrome"] in (None, pair[1]) for i in requirements["presentations"]),
+          "presented",
           "this runtime doesn't present Electron %s with Chrome %s" % pair)
     for n in MEASURED:
         value = real.get(n)
@@ -299,4 +375,6 @@ def read_line(data, content=CONTENT, schema=OBSERVATION):
     _shape(schema, x, content, type(revision) is int and revision > content.revision)
     e = x["event"]
     _need(e["kind"] != "status-worse" or c.got_worse(e["before"], e["now"]), "worse", "the status didn't get worse")
+    _need(e["kind"] != "requirement-refused" or "addon" not in e or e["requirement"] in ("addon", "cxx-runtime"), "addon",
+          "it names an addon, and the requirement isn't about one")
     return x
