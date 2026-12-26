@@ -691,9 +691,10 @@ static void spawned_from_another_app(void) {
                                                                       error:NULL];
     EHTakeEnvironment();                 // what this shell's app may have left
     char **was = environ;
-    // Two entries have one name, one has none that is text, one no value and one no equals sign. The last four aren't a host's.
+    // Two entries have one name, one has none that is text, one no value and one no equals sign. The last four aren't a host's. This is
+    // a test host (EH_TEST_HOST); the core takes neither RECAULK_ENGINE, and doesn't know the names (tests/electron/core-build.sh).
     char *planted[] = {"EH_APP_PATH=first", "EH_APP_PATH=second", "EH_\xff=1", "EH_EMPTY=", "EH_ODD", "RECAULK_ENGINE_DEFER=load",
-                       "RECAULK_ENGINE_DEFER_NOT=kept", "RECAULK_ENGINE=kept", "NOT_EH_THIS=kept", "MAIN_PROCESS_TEST=\xff", NULL};
+                       "RECAULK_ENGINE_DEFER_NOT=kept", "RECAULK_ENGINE=wk", "RECAULK_ENGIN=kept", "NOT_EH_THIS=kept", "MAIN_PROCESS_TEST=\xff", NULL};
     Host *host = [[Host alloc] init];
     EHChildMainProcess *process = [[EHChildMainProcess alloc] initWithNodePath:@"/bin/sh" insertLibraries:nil];
     [process setDelegate:host];
@@ -707,16 +708,20 @@ static void spawned_from_another_app(void) {
         environ = was;
     }
     turn(5, ^BOOL { return host->exits > 0; });
-    CHECK([taken isEqual:(@{@"EH_APP_PATH": @"first", @"EH_EMPTY": @"", @"RECAULK_ENGINE_DEFER": @"load"})], @"%@", taken);
+    CHECK([taken isEqual:(@{@"EH_APP_PATH": @"first", @"EH_EMPTY": @"", @"RECAULK_ENGINE_DEFER": @"load", @"RECAULK_ENGINE": @"wk"})], @"%@", taken);
     CHECK(host->exits == 1, @"%d", host->exits);
     NSData *data = [NSData dataWithContentsOfFile:seen];
     NSString *text = [[[NSString alloc] initWithData:data ?: [NSData data] encoding:NSISOLatin1StringEncoding] autorelease];
     NSArray *given = [[text componentsSeparatedByString:@"\n"] filteredArrayUsingPredicate:
         [NSPredicate predicateWithFormat:@"self MATCHES '.*(EH_|RECAULK_|MAIN_PROCESS).*'"]];
     given = [given sortedArrayUsingSelector:@selector(compare:)];
-    CHECK([given isEqual:(@[@"MAIN_PROCESS_TEST=\u00ff", @"NOT_EH_THIS=kept", @"RECAULK_ENGINE=kept", @"RECAULK_ENGINE_DEFER_NOT=kept"])],
+    CHECK([given isEqual:(@[@"MAIN_PROCESS_TEST=\u00ff", @"NOT_EH_THIS=kept", @"RECAULK_ENGIN=kept", @"RECAULK_ENGINE_DEFER_NOT=kept"])],
           @"%@", given);
 
+    environ = planted;                    // but for what was taken, which left the start of it. The one that isn't text is left out
+    NSDictionary *kept = EHKeptEnvironment();
+    environ = was;
+    CHECK([kept isEqual:(@{@"RECAULK_ENGINE_DEFER_NOT": @"kept", @"RECAULK_ENGIN": @"kept", @"NOT_EH_THIS": @"kept"})], @"%@", kept);
     CHECK(!EHSwitch("EH_EMPTY"));         // taken is not given
     EHSetSwitches(taken);
     CHECK(!strcmp(EHSwitch("EH_APP_PATH") ?: "", "first") && !strcmp(EHSwitch("EH_EMPTY") ?: "none", "") && !EHSwitch("EH_DEBUG"));

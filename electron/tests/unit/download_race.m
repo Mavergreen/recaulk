@@ -18,6 +18,7 @@
 #import <sys/wait.h>
 #import "EHApp.h"
 #import "EHChildMainProcess.h"
+#import "EHWebKit1Engine.h"
 #import "fake_node.h"
 #import "leftovers.h"
 
@@ -123,7 +124,7 @@ static int runCase(const char *port) {
         diskPath:[gDirectory stringByAppendingPathComponent:@"cache"]] autorelease]];
     int ends[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0) { perror("download_race: socketpair"); return 2; }
-    RaceApp *app = [[RaceApp alloc] init];
+    RaceApp *app = [[RaceApp alloc] initWithEngine:[EHWebKit1Engine engine]];
     EHChildMainProcess *process = [[EHChildMainProcess alloc] initWithFileDescriptor:ends[0]];
     [process setDelegate:app];
     [app setMainProcess:process];

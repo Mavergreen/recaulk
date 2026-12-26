@@ -14,6 +14,7 @@
 #import <sys/wait.h>
 #import "EHApp.h"
 #import "EHChildMainProcess.h"
+#import "EHWebKit1Engine.h"
 #import "EHTestAcceptor.h"
 #import "EHWindow.h"
 #import "WebKitLegacy.h"
@@ -103,7 +104,7 @@ static int runCase(int number, const char *port, NSString *directory) {
 
     int ends[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0) { perror("window_race: socketpair"); return 2; }
-    RaceApp *app = [[RaceApp alloc] init];
+    RaceApp *app = [[RaceApp alloc] initWithEngine:[EHWebKit1Engine engine]];
     [NSApp setDelegate:app];
     EHChildMainProcess *process = [[EHChildMainProcess alloc] initWithFileDescriptor:ends[0]];
     [process setDelegate:app];

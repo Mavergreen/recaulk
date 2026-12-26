@@ -103,9 +103,9 @@ run() {
     compared varying "$W/before"
     for set_ in after deferred; do
       if [ "$set_" = after ]; then
-        passes after 5 5 "$HERE/electron-runtime-host" "$HERE/refactored" 1500
+        passes after 5 5 "$HERE/electron-test-host" "$HERE/refactored" 1500
       else
-        passes deferred 5 5 "$HERE/electron-runtime-host" "$HERE/refactored" 1500 RECAULK_ENGINE_DEFER=1
+        passes deferred 5 5 "$HERE/electron-test-host" "$HERE/refactored" 1500 RECAULK_ENGINE_DEFER=1
       fi
     done
     compared compare after "$W/before" "$W/after" "$HERE/check/expected/varying-lanes.txt"

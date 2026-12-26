@@ -1,6 +1,5 @@
 #import "EHEnvironment.h"
 #import "EHApp.h"
-#import "EHWebKit1Engine.h"
 #import "EHWindow.h"
 #include "EHDisk.h"
 #include <limits.h>
@@ -62,9 +61,9 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     BOOL _nodeReady;
 }
 
-- (id)init {
+- (id)initWithEngine:(id<EHEngine>)engine {
     if (!(self = [super init])) return nil;
-    _engine = [[EHWebKit1Engine engine] retain];
+    _engine = [engine retain];
     [_engine setDelegate:self];
     _windows = [[NSMutableDictionary alloc] init];
     _pendingURLs = [[NSMutableArray alloc] init];
@@ -87,7 +86,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release]; [_pausing release]; [_downloadPartitions release];
     [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release]; [_acceptor release]; [_processes release]; [_sessionPreloads release]; [_refusal release];
-    [_rendererRuntimeSource release]; [_userAgent release];
+    [_rendererRuntimeSource release]; [_preloadForm release]; [_userAgent release];
     [super dealloc];
 }
 
@@ -2536,12 +2535,13 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 // Our own script, its session's preloads, and the one that it was accepted with. As that has it, the path is relative; an absolute
 // one is only EHTestAcceptor's.
 - (void)givePreloadsTo:(EHWindow *)window {
-    NSMutableString *source = [NSMutableString stringWithString:_rendererRuntimeSource ?: @""];
+    NSMutableArray *sources = [NSMutableArray array], *scripts = [NSMutableArray array];
+    if (_rendererRuntimeSource) [sources addObject:_rendererRuntimeSource];
     for (NSDictionary *script in _sessionPreloads[[window partition]]) {
         // Asked again before each read: what is at the path may be another file than when the app gave it
         NSError *error = nil;
         if ([_acceptor acceptSessionPreload:script[@"path"] type:script[@"type"] error:&error])
-            [source appendString:[self preloadSourceAt:script[@"path"]]];
+            [sources addObject:[self preloadSourceAt:script[@"path"]]];
         else NSLog(@"[host] window %ld: a session's preload script isn't run: %@", (long)[window windowId], [error localizedDescription]);
     }
     NSString *own = [[window accepted] preferences][@"preload"];
@@ -2553,43 +2553,25 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
             NSLog(@"[host] window %ld: its preload script isn't the accepted file any more, so it isn't read again", (long)[window windowId]);
             [_acceptor preloadHasChanged:path];
         }
-        [source appendString:[window ownPreload]];
+        [sources addObject:[window ownPreload]];
     }
-    EHPreloadScript *preload = [[[EHPreloadScript alloc] init] autorelease];
-    [preload setSource:source];
-    [preload setWorld:EHWorldPreload];
-    [[window page] setPreloadScripts:@[preload]];
+    for (NSString *source in sources) {
+        if (![source length]) continue;
+        EHPreloadScript *preload = [[[EHPreloadScript alloc] init] autorelease];
+        [preload setSource:source];
+        [preload setWorld:EHWorldPreload];
+        [scripts addObject:preload];
+    }
+    [[window page] setPreloadScripts:scripts];
 }
 
-// The script at a path of the disk's as a page runs it; "" if it can't be read, which the app is told.
+// The script at a path of the disk's as the engine takes it; "" if it can't be read, which the app is told.
 - (NSString *)preloadSourceAt:(NSString *)preloadPath {
-    NSMutableString *source = [NSMutableString string];
-    if ([preloadPath hasPrefix:@"/"]) {
-        NSString *preload = [NSString stringWithContentsOfFile:preloadPath
-                                                      encoding:NSUTF8StringEncoding error:NULL];
-        if (preload) {
-            [source appendString:@"\n;(function(){ try {\n"];
-            [source appendString:@"var module = {exports:{}}; var exports = module.exports;\n"];
-            // Defined inline rather than read from window, so the preload has a
-            // usable process object even if the runtime bailed out in this frame.
-            [source appendString:@"var process = window.process || {env:{},platform:'darwin',arch:'x64',type:'renderer',versions:{},argv:[],nextTick:function(f){setTimeout(f,0);},on:function(){},once:function(){},cwd:function(){return '/';}};\n"];
-            // Fill in anything the object is missing rather than replacing it.
-            [source appendString:@"if (!process.env) { process.env = {}; }\n"];
-            [source appendString:@"if (!process.argv) { process.argv = []; }\n"];
-            [source appendString:@"if (!process.versions) { process.versions = {electron:'28.0.0-webkit', chrome:'120.0.0.0', node:'24.6.0'}; }\n"];
-            [source appendString:@"if (!process.platform) { process.platform = 'darwin'; }\n"];
-            [source appendString:@"if (!process.nextTick) { process.nextTick = function(f){ setTimeout(f,0); }; }\n"];
-            [source appendString:@"if (!process.on) { process.on = function(){}; }\n"];
-            [source appendString:@"var require = (window.__electronRuntime && window.__electronRuntime.require) || function(){ return {}; };\n"];
-            [source appendString:preload];
-            [source appendString:@"\n} catch (e) { window.__electronHostBridge.preloadFailed(String(e)); } })();\n"];
-        } else {
-            [_mainProcess emit:@"window.preloadError" payload:@{
-                @"preloadPath": preloadPath,
-                @"error": @"the preload script could not be read"}];
-        }
-    }
-    return source;
+    if (![preloadPath hasPrefix:@"/"]) return @"";
+    NSString *preload = [NSString stringWithContentsOfFile:preloadPath encoding:NSUTF8StringEncoding error:NULL];
+    if (preload) return _preloadForm ? _preloadForm(preload) : preload;
+    [_mainProcess emit:@"window.preloadError" payload:@{@"preloadPath": preloadPath, @"error": @"the preload script could not be read"}];
+    return @"";
 }
 
 - (NSMenu *)buildMenuFromTemplate:(NSArray *)items {

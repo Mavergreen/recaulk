@@ -14,9 +14,15 @@
 // What says whether the app may create or use something. nil: it may not, whatever it is.
 @property (retain) id<EHAcceptor> acceptor;
 @property (copy) NSString *resourcePath;            // the payload's parent
+// Both are WebKit1's, whose pages have no world for a preload: a script that comes before all others, and what each of the app's is
+// made into. nil: the engine gets the app's as they are.
 @property (copy) NSString *rendererRuntimeSource;
+@property (copy) NSString *(^preloadForm)(NSString *script);
 @property (copy) NSString *userAgent;               // every page's, unless the app sets another
 @property (retain) NSMenu *dockMenu;
+- (id)initWithEngine:(id<EHEngine>)engine;          // which makes every window's page
+- (id)init __attribute__((unavailable("it needs an engine")));
++ (id)new __attribute__((unavailable("it needs an engine")));
 - (EHWindow *)windowWithId:(NSInteger)windowId;
 // Closes the window and its page, and forgets both.
 - (void)closeWindow:(EHWindow *)window;

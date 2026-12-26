@@ -4,8 +4,10 @@
 #import <signal.h>
 #import "EHApp.h"
 #import "EHChildMainProcess.h"
+#import "EHEngineChoice.h"
 #import "EHEnvironment.h"
 #import "EHTestAcceptor.h"
+#import "EHWebKit1Preload.h"
 #import "EHWebKitVersion.h"
 
 static NSString *ReadTextFile(NSString *path) {
@@ -81,18 +83,30 @@ int main(int argc, const char *argv[]) {
             [inserted addObject:[preloadPath stringByAppendingPathComponent:entry]];
         }
 
-        EHApp *delegate = [[EHApp alloc] init];
+        // spec: electron/runtime/host/EHEngineChoice.h -- WebKit1, unless a developer asks for the other
+        NSString *runtimePath = [resourcePath stringByAppendingPathComponent:@"runtime"];
+        NSString *engineName = EHSwitch("RECAULK_ENGINE") ? @(EHSwitch("RECAULK_ENGINE")) : @"webkit1";
+        NSError *error = nil;
+        id<EHEngine> engine = EHMakeEngine(engineName, @{@"bundleId": [bundle bundleIdentifier] ?: @"", @"scripts": runtimePath,
+            @"versions": @{@"electron": @"28.3.3", @"chrome": @"120.0.0.0", @"node": @"24.6.0"}, @"argv": @[[bundle executablePath] ?: @""],
+            @"env": EHKeptEnvironment(), @"systemVersion": @"10.9.5"}, &error);
+        if (!engine) {
+            NSLog(@"[host] no engine: %@", [error localizedDescription]);
+            return 1;
+        }
+        EHApp *delegate = [[EHApp alloc] initWithEngine:engine];
         [delegate setResourcePath:resourcePath];
         [delegate setUserAgent:defaultUserAgent];      // and the shim gets the same below
         // There is no receipt here to compare with
         [delegate setAcceptor:[[[EHTestAcceptor alloc] init] autorelease]];
-        [delegate setRendererRuntimeSource:
-            ReadTextFile([resourcePath stringByAppendingPathComponent:@"runtime/renderer.js"]) ?: @""];
+        if (!EHEngineAttributes(engineName)) {
+            [delegate setRendererRuntimeSource:ReadTextFile([runtimePath stringByAppendingPathComponent:@"renderer.js"]) ?: @""];
+            [delegate setPreloadForm:^(NSString *script) { return EHWebKit1PreloadText(script); }];
+        }
 
         EHChildMainProcess *node = [[EHChildMainProcess alloc] initWithNodePath:nodePath insertLibraries:inserted];
         [node setDelegate:delegate];
         [delegate setMainProcess:node];
-        NSError *error = nil;
         if (![node startWithEntry:bootstrapPath values:@{
                 @"appPath": appPath,
                 @"resourcePath": resourcePath,
@@ -100,6 +114,7 @@ int main(int argc, const char *argv[]) {
                 @"userAgent": defaultUserAgent,
                 @"appName": appName,
                 @"appVersion": appVersion,
+                @"attributed": EHEngineAttributes(engineName) ? @YES : @NO,
                 @"debug": EHSwitch("EH_DEBUG") ? @YES : @NO,
                 @"trace": EHSwitch("EH_TRACE") ? @YES : @NO} error:&error]) {
             NSLog(@"[host] %@", [error localizedDescription]);

@@ -10,7 +10,7 @@
 #          OUTDIR/probes/panes/    the browser-pane probes (build/build-electron-panes.sh)
 #          OUTDIR/probes/baseline/ what the upstream suites' baseline runs in the guest (electron/tests/baseline):
 #                                  the upstream host built from electron/upstream, its JavaScript and test app,
-#                                  and the report checker; also electron-runtime-host, built from
+#                                  and the report checker; also electron-test-host, built from
 #                                  electron/runtime, and libelectron-trace.dylib, which traces either host,
 #                                  with its test, trace_hooks.py, and the two programs that runs;
 #                                  and what a stage-1 lane adds: its driver, the trace comparer, and in refactored/
@@ -62,11 +62,11 @@ configure() {
     -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld --ld-path=$CL/bin/ld64.lld" >&2
 }
 configure "$ROOT/electron/tests/baseline" "$B"
-"$SC" --build "$B" --target electron-webkit-host --target electron-runtime-host --target electron-trace \
+"$SC" --build "$B" --target electron-webkit-host --target electron-test-host --target electron-trace \
   --target trace-hooks --target trace-hooks-bare >&2
 H="$OUT/probes/baseline"
 mkdir -p "$H/upstream/runtime" "$H/upstream/tests" "$H/check"
-cp "$B/electron-webkit-host" "$B/electron-runtime-host" "$B/libelectron-trace.dylib" "$B/trace-hooks" "$B/trace-hooks-bare" \
+cp "$B/electron-webkit-host" "$B/electron-test-host" "$B/libelectron-trace.dylib" "$B/trace-hooks" "$B/trace-hooks-bare" \
   "$ROOT/electron/tests/trace/trace_hooks.py" "$H/"
 cp -R "$ROOT/electron/upstream/runtime/js" "$H/upstream/runtime/js"
 cp -R "$ROOT/electron/upstream/tests/app" "$H/upstream/tests/app"

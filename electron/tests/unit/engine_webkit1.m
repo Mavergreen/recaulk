@@ -1077,7 +1077,7 @@ void defer_asks_after_what_came_before(void) {
 void defer_evaluate_inside_callsync(void) {
     int ends[2];
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, ends) == 0);
-    UnitApp *app = [[UnitApp new] autorelease];
+    UnitApp *app = [[[UnitApp alloc] initWithEngine:gEngine] autorelease];
     EHChildMainProcess *process = [[[EHChildMainProcess alloc] initWithFileDescriptor:ends[0]] autorelease];
     [process setDelegate:app];
     [app setMainProcess:process];

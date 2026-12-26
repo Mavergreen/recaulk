@@ -9,9 +9,7 @@
 #import "EHEnvironment.h"
 #import "EHApp.h"
 #import "EHTestAcceptor.h"
-#import "EHWebKit1Engine.h"
 #import "EHWindow.h"
-#import "stand_in.h"
 #import "stand_in_engine.h"
 
 enum { kWindow = 5 };
@@ -58,12 +56,6 @@ static BOOL standInFor(id object, SEL real, SEL fake) {
 }
 
 static StandInEngine *gEngine;
-@interface EHWebKit1Engine (Host)
-+ (id<EHEngine>)standIn_engine;
-@end
-@implementation EHWebKit1Engine (Host)
-+ (id<EHEngine>)standIn_engine { return gEngine; }
-@end
 
 // spec: this machine may be someone's desktop -- a window that is asked to show itself takes no focus
 // Nor does this program end when the host ends the app
@@ -624,7 +616,7 @@ static void open_requested(BOOL viaLink);
 static void refused_for_good(NSDictionary *use, NSString *asked, NSString *why, BOOL accepts) {
     for (int exits = 0; exits < 2; exits++) {
         EHApp *before = gApp;
-        gApp = [[[EHApp alloc] init] autorelease];
+        gApp = [[[EHApp alloc] initWithEngine:gEngine] autorelease];
         [NSApp setDelegate:gApp];
         [gProcess setDelegate:gApp];
         [gApp setMainProcess:gProcess];
@@ -674,6 +666,25 @@ static void refused_switch(void) {
     // Not as if the app had given no value, by which another switch may be accepted
     refused_for_good(@{@"what": @"switch", @"name": @"a", @"uncarried": @{@"value": @"cut"}}, nil,
                      @"This switch isn't available in this converted app because of: value, which is cut", YES);
+}
+
+// spec: electron/runtime/host/EHApp.h preloadForm -- without it, an engine gets each script by itself, as the app wrote it
+static void preload_form(void) {
+    [gEngine setKeepsApart:YES];
+    [gApp setResourcePath:gHome];
+    NSString *session = payloadFile(@"form1.js", @"/* one */"), *own = payloadFile(@"form2.js", @"/* two */");
+    command(@"session.setPreloads", @{@"partition": @"persist:a", @"scripts": @[@{@"path": session}]});
+    NSDictionary *with = creation(@{@"store": @"persist:a", @"preload": own});
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": with});
+    CHECK([[[view() preloadScripts] valueForKey:@"source"] isEqual:(@[@"/* one */", @"/* two */"])], @"%@", preloadOf(view()));
+    for (EHPreloadScript *each in [view() preloadScripts]) CHECK([each world] == EHWorldPreload);
+    [gApp setRendererRuntimeSource:@"/* first */"];
+    [gApp setPreloadForm:^(NSString *script) { return [NSString stringWithFormat:@"<%@>", script]; }];
+    command(@"window.create", @{@"windowId": @7, @"options": options(), @"creation": with});
+    CHECK([preloadOf(view()) isEqual:@"/* first */|</* one */>|</* two */>"], @"%@", preloadOf(view()));
+    command(@"window.create", @{@"windowId": @8, @"options": options(), @"creation": creation(@{})});
+    CHECK([preloadOf(view()) isEqual:@"/* first */"], @"%@", preloadOf(view()));
+    [gCalls removeAllObjects];
 }
 
 // spec: Electron's session.setPreloads -- the scripts of a session run in each page of it, before the window's own
@@ -1288,7 +1299,7 @@ static void ground_beside_a_held_page(void) {
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
-    CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
+    CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(preload_form), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
@@ -1306,7 +1317,7 @@ static void runCase(void (*run)(void)) {
         gProcess = [[[StandInMainProcess alloc] init] autorelease];
         [gProcess setCalls:gCalls];
         [gProcess setLate:gLate];
-        gApp = [[EHApp alloc] init];
+        gApp = [[EHApp alloc] initWithEngine:gEngine];
         [NSApp setDelegate:gApp];
         [gProcess setDelegate:gApp];
         [gApp setMainProcess:gProcess];
@@ -1343,8 +1354,7 @@ int main(int argc, char **argv) {
         if (!standInFor([[[NSAlert alloc] init] autorelease], @selector(runModal), @selector(standIn_runModal))
             || !standInFor([NSWorkspace sharedWorkspace], @selector(openURL:), @selector(standIn_openURL:))
             || !standInFor(NSApp, @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:))
-            || !standInFor(NSApp, @selector(terminate:), @selector(standIn_terminate:))
-            || !standIn([EHWebKit1Engine class], @selector(engine), @selector(standIn_engine))) {
+            || !standInFor(NSApp, @selector(terminate:), @selector(standIn_terminate:))) {
             fprintf(stderr, "host: a stand-in is not in place\n");
             return 2;
         }

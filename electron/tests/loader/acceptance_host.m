@@ -8,7 +8,6 @@
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import <signal.h>
-#import "../unit/stand_in.h"
 #import "../unit/stand_in_engine.h"
 #import "EHAcceptance.h"
 #import "EHApp.h"
@@ -16,7 +15,6 @@
 #import "EHIPCPayload+Wire.h"
 #import "EHEnvironment.h"
 #import "EHTestAcceptor.h"
-#import "EHWebKit1Engine.h"
 #import "EHWindow.h"
 
 static NSMutableArray *gCalls;
@@ -26,7 +24,6 @@ static EHApp *gApp;
 
 // spec: this machine may be someone's desktop -- no dialog, no window, no focus, and nothing opens in the user's browser
 @interface NSObject (AcceptanceHost)
-+ (id<EHEngine>)standIn_engine;
 - (NSInteger)standIn_runModal;
 - (BOOL)standIn_openURL:(NSURL *)url;
 - (void)standIn_activateIgnoringOtherApps:(BOOL)flag;
@@ -34,7 +31,6 @@ static EHApp *gApp;
 - (void)standIn_orderFrontRegardless;
 @end
 @implementation NSObject (AcceptanceHost)
-+ (id<EHEngine>)standIn_engine { return gEngine; }
 - (NSInteger)standIn_runModal {
     [gCalls addObject:[NSString stringWithFormat:@"alert %@ %@", [(NSAlert *)self messageText], [(NSAlert *)self informativeText]]];
     return NSAlertSecondButtonReturn;
@@ -140,8 +136,7 @@ int main(int argc, char **argv) {
             || !standInHere([NSWorkspace class], @selector(openURL:), @selector(standIn_openURL:))
             || !standInHere([NSApplication class], @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:))
             || !standInHere([NSWindow class], @selector(makeKeyAndOrderFront:), @selector(standIn_makeKeyAndOrderFront:))
-            || !standInHere([NSWindow class], @selector(orderFrontRegardless), @selector(standIn_orderFrontRegardless))
-            || !standIn([EHWebKit1Engine class], @selector(engine), @selector(standIn_engine))) {
+            || !standInHere([NSWindow class], @selector(orderFrontRegardless), @selector(standIn_orderFrontRegardless))) {
             fprintf(stderr, "acceptance_host: a stand-in is not in place\n");
             return 2;
         }
@@ -151,7 +146,7 @@ int main(int argc, char **argv) {
         gEngine = [[StandInEngine alloc] initWithCalls:gCalls];
         [gEngine setKeepsApart:YES];
         atexit(sayCalls);
-        gApp = [[EHApp alloc] init];
+        gApp = [[EHApp alloc] initWithEngine:gEngine];
         [gApp setResourcePath:@(argv[3])];
         [gApp setRendererRuntimeSource:@""];
         [gApp setAcceptor:acceptorFor(@(argv[6]), argv[3], argv[5])];

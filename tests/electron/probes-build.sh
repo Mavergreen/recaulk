@@ -30,7 +30,7 @@ for f in wkprobe probes/suites probes/selection.py probes/judge.py probes/guest-
          probes/baseline/guest-baseline.sh probes/baseline/pins probes/baseline/upstream/runtime/js/bootstrap.js \
          probes/baseline/upstream/tests/app/main.js probes/baseline/check/check-suite.sh \
          probes/baseline/check/suite-inventory.sh probes/baseline/check/expected/checks.tsv \
-         probes/baseline/electron-runtime-host probes/baseline/libelectron-trace.dylib \
+         probes/baseline/electron-test-host probes/baseline/libelectron-trace.dylib \
          probes/baseline/trace-hooks probes/baseline/trace-hooks-bare probes/baseline/trace_hooks.py \
          probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine probes/unit/wk_bridge probes/unit/wk_loads probes/unit/host probes/unit/store_identifier \
          probes/unit/run-unit.sh probes/unit/slow_server.py probes/baseline/guest-stage1.sh \
@@ -53,7 +53,7 @@ for_mavericks() {
   [ -z "$foreign" ] || bad "$name loads what 10.9 does not provide: $foreign"
 }
 for_mavericks "$OUT/probes/baseline/electron-webkit-host"
-for_mavericks "$OUT/probes/baseline/electron-runtime-host"
+for_mavericks "$OUT/probes/baseline/electron-test-host"
 for_mavericks "$OUT/probes/baseline/libelectron-trace.dylib"
 # spec: electron/tests/trace/trace.m -- dyld applies its replacements only from this section, and Node, which
 #       inherits the variable that inserts it, must not gain AppKit or WebKit from it
@@ -62,7 +62,7 @@ grep -q '^  sectname __interpose$' "$D/load" || bad "libelectron-trace.dylib has
   bad "libelectron-trace.dylib loads $(grep -e AppKit -e Cocoa -e WebKit "$D/dylibs" | xargs)"
 # spec: electron/tests/trace/trace.m -- it sees the host's socket close, and dyld replaces that call, only where close
 #       is libSystem's: clang22's default config links Recaulk's own _close in (measured 2026-12-25)
-for f in electron-webkit-host electron-runtime-host libelectron-trace.dylib; do
+for f in electron-webkit-host electron-test-host libelectron-trace.dylib; do
   "$CL/bin/llvm-nm" -u --just-symbol-name "$OUT/probes/baseline/$f" > "$D/undefined"
   grep -qx _close "$D/undefined" || bad "$f does not take _close from libSystem"
 done

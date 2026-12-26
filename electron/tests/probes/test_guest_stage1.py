@@ -131,7 +131,7 @@ class GuestStage1Test(fake.Fixture):
         # platform: dyld kills a program whose inserted library it cannot load, and this one is always loaded
         os.symlink("/usr/lib/libSystem.B.dylib", os.path.join(self.here, "libelectron-trace.dylib"))
         self.plans = os.path.join(self.dir, "plan")
-        for host in ("electron-webkit-host", "electron-runtime-host"):
+        for host in ("electron-webkit-host", "electron-test-host"):
             self.write(os.path.join(self.here, host), HOST % (self.plans, host, self.log))
             self.plan(host, status="1", report=report(), **trace())
         self.plan("14-downloads", status="1", report=SHORT)
@@ -202,8 +202,8 @@ class GuestStage1Test(fake.Fixture):
         library = os.path.join(self.here, "libelectron-trace.dylib")
         self.assertEqual(hosts, ["host %s suites=unset defer=%s insert=%s trace=%s/%s/%d" % (host, defer, library, self.work, name, n)
                                  for name, host, defer in (("before", "electron-webkit-host", "unset"),
-                                                           ("after", "electron-runtime-host", "unset"),
-                                                           ("deferred", "electron-runtime-host", "1"))
+                                                           ("after", "electron-test-host", "unset"),
+                                                           ("deferred", "electron-test-host", "1"))
                                  for n in range(1, 6)])
 
     def test_crashed_before_pass_is_retried(self):
@@ -264,7 +264,7 @@ class GuestStage1Test(fake.Fixture):
         def reloads(*events):
             usual = trace(extra=({"t": "cmd", "m": "window.reload", "p": {"windowId": 1}},))
             return dict(usual, **{"fd3.out": usual["fd3.out"] + lines(*events)})
-        for host in ("electron-webkit-host", "electron-runtime-host"):
+        for host in ("electron-webkit-host", "electron-test-host"):
             self.plan(host, **reloads(load[0], *load[2:]))
         self.plan(8, **reloads(*load))
         code, out, parts, _ = self.stage1("stage1-final")
@@ -298,7 +298,7 @@ class GuestStage1Test(fake.Fixture):
 
     def test_detail_change_fails(self):
         # past the 200 characters a log line keeps, so that the whole text is what is compared
-        for host in ("electron-webkit-host", "electron-runtime-host"):
+        for host in ("electron-webkit-host", "electron-test-host"):
             self.plan(host, report=report(detail="x" * 300 + "1"))
         self.plan(8, report=report(detail="x" * 300 + "2"))
         code, out, parts, _ = self.stage1("stage1-final")

@@ -1241,14 +1241,8 @@ void cookies_round_trip(void) { gForms->withCookies(useCookies); }
 
 // The engine and its downloads may outlive the app object, and hold no reference to it.
 void app_goes_first(void) {
-    EHApp *app = [[EHApp alloc] init];
-    // The app has made WebKit1's; it is given the tested one instead, as it would have made that
-    Ivar its = class_getInstanceVariable([EHApp class], "_engine");
-    id<EHEngine> made = object_getIvar(app, its), engine = gEngine;
-    [made setDelegate:nil];
-    object_setIvar(app, its, [engine retain]);
-    [made release];
-    [engine setDelegate:app];
+    id<EHEngine> engine = gEngine;
+    EHApp *app = [[EHApp alloc] initWithEngine:engine];
     IdleDownload *download = [[IdleDownload new] autorelease];
     [app engine:engine startedDownload:download inView:nil];
     CHECK([engine delegate] == app && [download delegate] == app);
@@ -1279,7 +1273,7 @@ void app_goes_first(void) {
 // spec: EHApp.m download.cancel -- the app is told at once that the download is over; the engine may stop it only later
 void cancelled_download_says_no_more(void) {
     for (int inside = 0; inside < 2; inside++) {   // the cancel itself, reporting a failure
-        EHApp *app = [[EHApp new] autorelease];
+        EHApp *app = [[[EHApp alloc] initWithEngine:gEngine] autorelease];
         Told *told = [[Told new] autorelease];
         [app setMainProcess:(id<EHMainProcess>)told];
         IdleDownload *download = [[IdleDownload new] autorelease];
@@ -1307,7 +1301,7 @@ void cancelled_download_says_no_more(void) {
 //       if the download ended first. A resume waits for that, and then can't
 void pause_answered_late(void) {
     for (int ends = 0; ends < 2; ends++) {
-        EHApp *app = [[EHApp new] autorelease];
+        EHApp *app = [[[EHApp alloc] initWithEngine:gEngine] autorelease];
         Told *told = [[Told new] autorelease];
         [app setMainProcess:(id<EHMainProcess>)told];
         IdleDownload *download = [[IdleDownload new] autorelease];
