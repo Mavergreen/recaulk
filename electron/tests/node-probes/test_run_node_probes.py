@@ -40,8 +40,30 @@ def silent_n1():
     return t.n1("real", "panel", node=t.without(t.AROUND, 3001, 6999))
 
 
+ASKED_FOR_ROOT = []
+
+
+class Unprivileged(subprocess.Popen):
+    """No test may become root on the Mac of whoever runs it. The driver turns most errors into a report, so Base looks at the list."""
+
+    def __init__(self, command, *more, **options):
+        words = command.split() if isinstance(command, str) else command
+        if [one for one in words if os.path.basename(str(one)) == "sudo"]:
+            ASKED_FOR_ROOT.append(command)
+            raise OSError("a test started %s" % (command,))
+        super().__init__(command, *more, **options)
+
+
 class Base(unittest.TestCase):
+    def nobody_asked_for_root(self):
+        asked = list(ASKED_FOR_ROOT)
+        del ASKED_FOR_ROOT[:]
+        self.assertEqual(asked, [])
+
     def setUp(self):
+        self.addCleanup(self.nobody_asked_for_root)
+        self.addCleanup(setattr, subprocess, "Popen", subprocess.Popen)
+        subprocess.Popen = Unprivileged
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix="run-node-probes."))
         self.addCleanup(shutil.rmtree, self.dir)
         os.makedirs(os.path.join(self.dir, "here", "apps", "recaulk-electron"))
@@ -58,7 +80,7 @@ class Base(unittest.TestCase):
         probes = r.Probes(half, self.state)
         probes.verifier = v
         probes.disposable = True    # for tests that replace whatever would run
-        probes.system_log = lambda: None        # it is this machine's, and read with sudo
+        probes.system_log = lambda: None        # it is this machine's
         self.addCleanup(probes.close)
         return probes
 
@@ -558,6 +580,29 @@ class Bundles(Base):
         self.assertEqual([], [name for name in names if not os.access(probes.launcher(name), os.X_OK)])
 
 
+class Root(Base):
+    def test_only_the_guest_gives_it(self):
+        self.addCleanup(setattr, r, "GUEST", r.GUEST)
+        r.GUEST = os.path.join(self.dir, "none")
+        self.assertEqual(r.privileged(["/sbin/pfctl", "-si"]), ["/sbin/pfctl", "-si"])
+        r.GUEST = "/bin/sh"
+        self.assertEqual(r.privileged(["/sbin/pfctl", "-si"]), ["/usr/bin/sudo", "-n", "/sbin/pfctl", "-si"])
+
+    def test_a_test_that_asks_for_it_is_found_whatever_the_driver_makes_of_it(self):
+        self.addCleanup(setattr, r, "GUEST", r.GUEST)
+        r.GUEST = "/bin/sh"
+        for ask in (lambda: r.evidence(r.privileged(["/usr/bin/true"])),
+                    lambda: self.probes().try_it("guest", ["session"], 5, lambda: [self.probes().pf()]),
+                    lambda: subprocess.call("sudo -n true", shell=True)):
+            try:
+                self.printed(ask)
+            except OSError:
+                pass
+            with self.assertRaises(AssertionError):
+                self.nobody_asked_for_root()
+            self.nobody_asked_for_root()
+
+
 class Growth(Base):
     """N4, with stand-ins for the apps."""
 
@@ -647,6 +692,8 @@ class Recorded(Base):
     def test_the_systems_log(self):
         probes, asked = self.probes(), []
         del probes.system_log
+        self.addCleanup(setattr, r, "GUEST", r.GUEST)
+        r.GUEST = "/bin/sh"                     # as if this were the guest
         self.addCleanup(setattr, r, "evidence", r.evidence)
         r.evidence = lambda command, limit=20: asked.append(command) or "\n".join("Dec 25 line %d" % n for n in range(3)) + "\n" + "x" * 999
         lines = self.printed(probes.system_log)

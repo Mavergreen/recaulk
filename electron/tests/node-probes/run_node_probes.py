@@ -576,6 +576,12 @@ def evidence(command, limit=HELPER):
         return worded(why)
 
 
+def privileged(command):
+    """COMMAND as root, in the disposable guest; anywhere else as whoever runs this, so that no test takes root on somebody's Mac.
+    spec: tests/no-sudo.sh -- nothing else here names sudo"""
+    return ["/usr/bin/sudo", "-n"] + command if os.access(GUEST, os.X_OK) else command
+
+
 def digest(*paths):
     whole = hashlib.sha256()
     for path in paths:
@@ -666,9 +672,7 @@ class Probes(object):
 
     def system_log(self):
         """The system's own log since this half began, after a pass too: the job keeps it only after a failure."""
-        command = ["/usr/bin/syslog", "-F", "bsd", "-k", "Time", "ge", "%d" % (self.began - 5)]
-        if os.environ.get("NODE_PROBES_SUDO") != "no":
-            command = ["/usr/bin/sudo", "-n"] + command
+        command = privileged(["/usr/bin/syslog", "-F", "bsd", "-k", "Time", "ge", "%d" % (self.began - 5)])
         lines = evidence(command, 60).splitlines()
         half = SYSTEM_LINES // 2
         if len(lines) > SYSTEM_LINES:
@@ -740,8 +744,8 @@ class Probes(object):
     # ---- the guest, and its idle jitter
 
     def pf(self):
-        status = output(["/usr/bin/sudo", "-n", "/sbin/pfctl", "-si"]).splitlines()
-        rules = output(["/usr/bin/sudo", "-n", "/sbin/pfctl", "-vvs", "rules"]).splitlines()
+        status = output(privileged(["/sbin/pfctl", "-si"])).splitlines()
+        rules = output(privileged(["/sbin/pfctl", "-vvs", "rules"])).splitlines()
         return {"enabled": any(line.startswith("Status: Enabled") for line in status), "status": status, "rules": rules}
 
     def fresh_user(self):
@@ -1181,7 +1185,7 @@ class Probes(object):
 
     def sandbox_log(self, since):
         command = ["/usr/bin/syslog", "-k", "Sender", "sandboxd", "-k", "Time", "ge", "-%ds" % (time.time() - since + 5)]
-        return output(["/usr/bin/sudo", "-n"] + command if os.environ.get("NODE_PROBES_SUDO") != "no" else command)
+        return output(privileged(command))
 
     def n7(self, case):
         def work():

@@ -178,7 +178,7 @@ else
   # spec: electron/tests/node-probes/probe.m -- the app itself refuses any case that is not harmless outside the guest
   printf '#!/bin/sh\n' > "$D/marker"
   chmod +x "$D/marker"
-  env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$D/marker" NODE_PROBES_WINDOWLESS=1 NODE_PROBES_SUDO=no \
+  env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$D/marker" NODE_PROBES_WINDOWLESS=1 \
     DYLD_LIBRARY_PATH="$N/lib" NODE_PROBE_PREFIX="$N" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python "$P/run_node_probes.py" session "$D/state" \
     n1:planted:panel n1:real:panel n6:main:off n6:main:on > "$D/log" 2>&1 || bad "run_node_probes.py exited $?"
   status=0
