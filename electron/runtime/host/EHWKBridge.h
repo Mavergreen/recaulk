@@ -4,6 +4,9 @@
 #import "EHEngine.h"
 #import "EHWKImports.h"
 
+// The address as the page has it. absoluteString writes ?q=a%7Cb for ?q=a|b, and %5B for [, though the NSURL still has the bytes as they were
+NSString *EHWKTextOfURL(NSURL *url);
+
 // What an engine's views share: the scripts' texts, and what an app's preloads are told of the app.
 @interface EHWKSetup : NSObject
 // directory: electron/runtime/js, or a copy of its clone.js, world-*.js and sandbox-surface.json
@@ -26,8 +29,8 @@
 - (id)initWithSetup:(EHWKSetup *)setup viewId:(NSInteger)viewId;
 @property (readonly) WKContentWorld *preloadWorld, *privateWorld;
 - (NSArray *)userScriptsForPreloads:(NSArray *)preloads;         // WKUserScript, for EHPreloadScripts
-- (void)didCommitURL:(NSURL *)url;             // ends the current document and opens the next
-- (void)didMoveToURL:(NSURL *)url;             // the same document, at another address
+- (void)didCommitURL:(NSString *)url;          // ends the current document and opens the next
+- (void)didMoveToURL:(NSString *)url;          // the same document, at another address
 @property (readonly) NSString *documentId;     // nil: none is shown
 @property (readonly) NSNumber *timeOrigin;     // the current document's performance.timeOrigin; nil: no world has claimed it
 @property (readonly) BOOL hasPreload;          // whether the current document's preload world has claimed it

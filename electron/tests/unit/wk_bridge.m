@@ -44,7 +44,7 @@ static WKFrameInfo *frameOf(NSString *protocol, NSString *host, NSInteger port, 
     return (WKFrameInfo *)frame;
 }
 static WKFrameInfo *appFrame(void) { return frameOf(@"http", @"app.invalid", 0, YES); }
-static NSURL *at(NSString *url) { return [NSURL URLWithString:url]; }
+static NSString *at(NSString *url) { return url; }
 
 static NSString *json(id object) {
     return [[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:object options:0 error:NULL] encoding:NSUTF8StringEncoding] autorelease];
@@ -605,6 +605,34 @@ static void told_of_a_page_before_it_speaks(void) {
         [view close];
         CHECK(![view documentId], @"closed");
     }
+}
+
+// An address that NSURL can't parse, or writes otherwise. What the app is told and what a message says is one text
+static void addresses_as_they_are(void) {
+    Knower *host = [[Knower new] autorelease];
+    id<EHEngineView> view = viewOf(host, 1, kSpeaksFirst[0]);
+    CHECK(![view documentId], @"no document yet");
+    show(host, view, served(@"page"));
+    void (^came)(NSString *, void (^)(void)) = ^(NSString *what, void (^act)(void)) {
+        NSUInteger spoke = [[host on:@"first"] count], wrong = host->wrong;
+        act();
+        CHECK(waitFor(^BOOL { return [[host on:@"first"] count] > spoke; }), @"%@: %@", what, host->events);
+        letPass(0.05);
+        EHFrameRef *from = lastFrame(host);
+        CHECK(host->wrong == wrong && [[from url] length] && [[from documentId] isEqual:[view documentId]], @"%@: %@", what, [from url]);
+        NSString *itself = [[host on:@"first"] lastObject];
+        CHECK([[from url] isEqual:itself], @"%@: a message says %@, the page %@", what, [from url], itself);
+    };
+    for (NSString *path in @[@"page?q=a|b", @"page?q=a^b{c}", @"page/a%zz", @"page?a[0]=1", @"page?q=\u00e9 x", @"page#a|b"]) {
+        came([@"the page goes to " stringByAppendingString:path], ^{ value(view, [NSString stringWithFormat:@"location = '%@'; ''", served(path)]); });
+        came(@"reload", ^{ [view reloadIgnoringCache:NO]; });
+        came(@"away", ^{ [view loadURL:otherSite(@"page")]; });
+        came([@"the app loads " stringByAppendingString:path], ^{ [view loadURL:served(path)]; });
+        came(@"redirected", ^{ [view loadURL:served([@"redirect?/" stringByAppendingString:path])]; });
+        came(@"content", ^{ [view loadURL:@"data:text/html,<p>x"]; });
+    }
+    came(@"about:blank", ^{ [view loadURL:@"about:blank"]; });
+    [view close];
 }
 
 // The same for a move in the page: its first message comes just after it
@@ -1326,7 +1354,7 @@ static const EHForms kForms = {.resultOf = wkResultOf, .attributed = YES};
 static const EHCase kCases[] = {
     CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
     CASE(first_line_sync), CASE(page_has_no_way_in), CASE(frames_do_not_speak_as_the_page), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
-    CASE(told_of_a_page_before_it_speaks), CASE(told_of_a_move_before_it_speaks),
+    CASE(told_of_a_page_before_it_speaks), CASE(told_of_a_move_before_it_speaks), CASE(addresses_as_they_are),
     CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
     CASE(page_may_stay_open), CASE(page_may_refuse_to_go), CASE(frame_may_refuse_to_go), CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),

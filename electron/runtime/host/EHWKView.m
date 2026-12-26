@@ -461,9 +461,16 @@ static void settle(EHWKLoad *load, BOOL allow) {
 
 - (void)loadURL:(NSString *)url { [self loadURL:url number:0]; }
 
+// platform: 10.9's NSURL -- URLWithString: gives nil for what a browser takes: http://x/?q=a|b, data:text/html,<p>. This keeps
+//           their bytes, and WebKit loads those (addresses_as_they_are)
+static NSURL *escaped(NSString *url) {
+    NSData *bytes = [url dataUsingEncoding:NSUTF8StringEncoding];
+    return bytes ? [(NSURL *)CFURLCreateAbsoluteURLWithBytes(NULL, [bytes bytes], [bytes length], kCFStringEncodingUTF8, NULL, true) autorelease] : nil;
+}
+
 - (void)loadURL:(NSString *)url number:(NSInteger)number {
     if (_closed) return;
-    NSURL *target = url ? [NSURL URLWithString:url] : nil;
+    NSURL *target = url ? [NSURL URLWithString:url] ?: escaped(url) : nil;
     EHWKLoad *load = [EHWKLoad loadOfKind:[target isFileURL] ? EHWKFile : EHWKAddress url:url];
     load->number = number;
     if (_asked) { [self end:load error:cancelled()]; return; }   // told only if the page stays
@@ -746,7 +753,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 }
 
 - (void)decideAction:(WKNavigationAction *)action answer:(void (^)(WKNavigationActionPolicy))answer {
-    NSString *url = [[[action request] URL] absoluteString] ?: @"";
+    NSString *url = EHWKTextOfURL([[action request] URL]) ?: @"";
     // No target: a new window, whose request the host is asked about by itself
     if (![action targetFrame]) { answer(WKNavigationActionPolicyAllow); return; }
     BOOL isMainFrame = [[action targetFrame] isMainFrame];
@@ -856,7 +863,6 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     load->stage = EHWKStarted;
     for (EHWKLoad *each in [[_loads copy] autorelease])   // the page went somewhere else after all
         if (each != load && each->kind == EHWKPages && each->stage == EHWKAllowed) [self forget:each];
-    [_bridge didMoveToURL:[NSURL URLWithString:_shownURL ?: @""]];   // observed: took it for a step in the page
     [self tellOfLoad:load->number event:^(id<EHEngineViewDelegate> delegate) { [delegate viewDidStartLoading:self]; }];
 }
 
@@ -872,7 +878,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 - (void)setEntryURL:(NSString *)url { [_entryURL autorelease]; _entryURL = [url copy]; }
 - (void)setStoppedURL:(NSString *)url { [_stoppedURL autorelease]; _stoppedURL = [url copy]; }
 
-- (NSString *)currentEntryURL { return [[[[_page backForwardList] currentItem] URL] absoluteString]; }
+- (NSString *)currentEntryURL { return EHWKTextOfURL([[[_page backForwardList] currentItem] URL]); }
 
 - (void)committed:(WKNavigation *)navigation {
     if (_asked) { [self left]; return; }   // whichever it is, the page is no longer shown
@@ -886,7 +892,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     load->stage = EHWKCommitted;
     [self setShownURL:url];
     [self setEntryURL:[self currentEntryURL]];
-    [_bridge didCommitURL:[NSURL URLWithString:url]];
+    [_bridge didCommitURL:url];
     NSString *document = [_bridge documentId];
     for (EHWKLoad *each in [[_loads copy] autorelease]) if (each != load && each != next) {
         if (each->answer) settle(each, NO);
@@ -922,8 +928,8 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     // platform: the same -- nor does it tell that the page which was shown, and still loading, was stopped for this one
     if (![_page isLoading]) for (EHWKLoad *each in [[_loads copy] autorelease]) if (each->stage == EHWKCommitted) [self drop:each];
     NSURL *failing = [error userInfo][NSURLErrorFailingURLErrorKey];
-    NSString *url = [error userInfo][NSURLErrorFailingURLStringErrorKey]
-        ?: ([failing isKindOfClass:[NSURL class]] ? [failing absoluteString] : nil) ?: (load ? load->url : nil) ?: [self currentURL];
+    NSString *url = ([failing isKindOfClass:[NSURL class]] ? EHWKTextOfURL(failing) : nil)
+        ?: [error userInfo][NSURLErrorFailingURLStringErrorKey] ?: (load ? load->url : nil) ?: [self currentURL];
     // platform: the same -- "frame load interrupted", where the host refused a redirect
     if (load && load->refused) error = cancelled();
     [self tellOfLoad:load ? load->number : 0 event:^(id<EHEngineViewDelegate> delegate) {
@@ -1025,7 +1031,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     for (EHWKLoad *load in _loads) if (load->stage == EHWKStarted || (load->kind != EHWKPages && !load->late && load->stage != EHWKWaits && load->stage < EHWKStarted)) return YES;
     return NO;
 }
-- (NSString *)pageURL { return [[_page URL] absoluteString] ?: @""; }
+- (NSString *)pageURL { return EHWKTextOfURL([_page URL]) ?: @""; }
 // platform: the same -- and of one that never started, which was stopped, or prevented by the page's beforeunload: with isLoading, until
 //           another starts or the page moves in itself
 - (void)noteStopped { if (_shownURL && [_page isLoading] && ![[self pageURL] isEqual:_shownURL]) [self setStoppedURL:[self pageURL]]; }
@@ -1051,7 +1057,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 - (void)movedToURL:(NSString *)url number:(NSInteger)number {
     [self setShownURL:url];
     [self setEntryURL:[self currentEntryURL]];
-    [_bridge didMoveToURL:[NSURL URLWithString:url]];
+    [_bridge didMoveToURL:url];
     [self tellOfLoad:number event:^(id<EHEngineViewDelegate> delegate) { [delegate view:self didNavigateInPageToURL:url]; }];
 }
 
@@ -1064,7 +1070,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     }
     // platform: Aqua WebKit 9625.2.8.11.9.3 -- URL also changes when a load is asked for, and back when it fails; and for a
     //           load that the page began, just before that is told of. What is left is a step in the page.
-    NSString *url = [[_page URL] absoluteString];
+    NSString *url = EHWKTextOfURL([_page URL]);
     if (_asking || _asked || [self isURLOfStopped] || [self isLoadingAnother] || !url || [url isEqual:_shownURL]) return;
     NSString *document = [_bridge documentId];
     _news++;
@@ -1093,7 +1099,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     [self takeNewSchemes];
     WKBackForwardListItem *item = [[_page backForwardList] itemAtIndex:offset];
     if (!item) return NO;
-    [self begin:[EHWKLoad loadOfKind:EHWKStep url:[[item URL] absoluteString]]
+    [self begin:[EHWKLoad loadOfKind:EHWKStep url:EHWKTextOfURL([item URL])]
              by:^WKNavigation *(EHWKPage *page, NSTimeInterval timeout) { return [page goToBackForwardListItem:item]; }];
     return YES;
 }

@@ -213,7 +213,7 @@ id EHWKCloneValue(NSString *text) {
 @interface EHWKDocument : NSObject {
 @public
     NSString *identity;
-    NSURL *url;
+    NSString *url;                 // EHWKTextOfURL's, which NSURL may not parse
     NSNumber *began;               // its performance.timeOrigin, as the claims gave it
     NSMutableDictionary *tokens;   // world -> token
     NSMutableDictionary *origins;  // token -> what the claim's frame said its origin was
@@ -231,6 +231,14 @@ id EHWKCloneValue(NSString *text) {
 }
 - (void)dealloc { [identity release]; [url release]; [began release]; [tokens release]; [origins release]; [asked release]; [super dealloc]; }
 @end
+
+NSString *EHWKTextOfURL(NSURL *url) {
+    CFURLRef whole = (CFURLRef)[url absoluteURL];
+    CFIndex length = whole ? CFURLGetBytes(whole, NULL, 0) : 0;
+    NSMutableData *bytes = length > 0 ? [NSMutableData dataWithLength:(NSUInteger)length] : nil;
+    if (bytes) CFURLGetBytes(whole, [bytes mutableBytes], length);
+    return (bytes ? [[[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding] autorelease] : nil) ?: [url absoluteString];
+}
 
 static NSInteger usualPort(NSString *scheme) {
     static NSDictionary *ports;
@@ -253,13 +261,20 @@ static NSString *originOfFrame(WKFrameInfo *frame) {
 }
 
 // Whether a document at this address may have this origin
-static BOOL mayBe(NSString *origin, NSURL *url) {
+static BOOL mayBe(NSString *origin, NSString *address) {
     if ([origin isEqual:@"null"]) return YES;   // as in a sandboxed page
-    NSString *scheme = [[url scheme] lowercaseString], *address = [url absoluteString];
+    // Without what comes after the host, which NSURL may not be able to parse
+    NSUInteger colon = [address rangeOfString:@":"].location, end = [address length];
+    if (address && colon != NSNotFound && [[address substringFromIndex:colon] hasPrefix:@"://"]) {
+        NSRange rest = [address rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/?#"] options:0 range:NSMakeRange(colon + 3, end - colon - 3)];
+        if (rest.location != NSNotFound) end = rest.location;
+    }
+    NSURL *url = address ? [NSURL URLWithString:[address substringToIndex:end]] : nil;
+    NSString *scheme = [[url scheme] lowercaseString];
     if (![address length] || [scheme isEqual:@"about"]) return YES;   // it has its opener's
     if ([scheme isEqual:@"blob"]) {
-        NSURL *inside = [NSURL URLWithString:[address substringFromIndex:[@"blob:" length]]];
-        return [[inside scheme] length] && mayBe(origin, inside);
+        NSString *inside = [address substringFromIndex:[@"blob:" length]];
+        return [[[NSURL URLWithString:inside] scheme] length] && mayBe(origin, inside);
     }
     return [origin isEqual:originText(scheme, [url host], [[url port] integerValue])];
 }
@@ -357,19 +372,19 @@ static NSDictionary *rulesOf(NSString *kind) {
     for (void (^once)(id) in held) once(nil);
 }
 
-- (void)didCommitURL:(NSURL *)url {
+- (void)didCommitURL:(NSString *)url {
     [self bury:_ended];
     [_ended release];
     _ended = _current;
     _current = [[EHWKDocument alloc] init];
-    _current->url = [url retain];
+    _current->url = [url copy];
     [self completeHeld];
 }
 
-- (void)didMoveToURL:(NSURL *)url {
+- (void)didMoveToURL:(NSString *)url {
     if (!_current) return;
     [_current->url autorelease];
-    _current->url = [url retain];
+    _current->url = [url copy];
 }
 
 - (void)expire {
@@ -461,7 +476,7 @@ static NSDictionary *rulesOf(NSString *kind) {
     }
     _message = [message retain];
     if (kind) *kind = said;
-    return [EHFrameRef frameWithViewId:_viewId documentId:document->identity frameId:@"main" isMainFrame:YES url:[document->url absoluteString]
+    return [EHFrameRef frameWithViewId:_viewId documentId:document->identity frameId:@"main" isMainFrame:YES url:document->url
                                 origin:origin world:[its isEqual:kPreload] ? EHWorldPreload : EHWorldPage attributed:YES];
 }
 @end
