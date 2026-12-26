@@ -51,6 +51,9 @@ N5_WAIT, N5_LEAST = 420, 90
 N5_MORE = 90                                # what an n5 case takes beside its wait
 N5_CASES = ["addon_no_libnode", "addon", "app"]
 BUDGET = {"nobody": 480, "session": 3400}
+SLOW_START_MS = 3000                        # an app's case begins within about 2 s, but a few took 8 to 9 more in run A
+SYSTEM_LINES = 3000                         # of the system's log, and of each line so many characters
+CRASH_LINES, FRAMES = 400, 15               # of a crash report, and of each of its threads
 SAYS = "run-as-node ok"
 RUN_AS_NODE = {"ELECTRON_RUN_AS_NODE": "1"}
 DENIED = ("com.apple.windowserver", "com.apple.windowserver.active", "com.apple.coreservices.launchservicesd",
@@ -245,6 +248,19 @@ def crash_files():
     return found
 
 
+def shortened(text):
+    """The lines of a crash report that say what every thread was doing, and none of its images. The one that it blames need not be
+    the one that crashed: in run A it was once the main thread and once a worker of V8's, for the same addon."""
+    kept, frames = [], 0
+    for line in text.splitlines():
+        if line.startswith("Binary Images:"):
+            break
+        frames = frames + 1 if re.match(r"\d+ ", line) else 0
+        if frames <= FRAMES:
+            kept.append(line[:200])
+    return kept[:CRASH_LINES]
+
+
 def crash_of(text):
     """({"name", "pid"}, signal or None) from the text of a crash report, or None."""
     process = re.search(r"^Process:\s+(.*?) \[(\d+)\]", text, re.M)
@@ -281,7 +297,7 @@ class Crashes(object):
                 self.found.append(crash[0])
                 self.signals[crash[0]["pid"]] = crash[1]
                 say("crash report %s" % os.path.basename(path))
-                say("\n".join("| " + line[:200] for line in text.splitlines()[:70]))
+                say("\n".join("| " + line for line in shortened(text)))
             if (self.found[self.start:] if pid is None else pid in self.signals) or time.time() >= end:
                 return self.found[self.start:]
             time.sleep(0.2)
@@ -566,6 +582,7 @@ class Probes(object):
         self.count = 0
         self.disposable = os.access(GUEST, os.X_OK)
         self.crashes, self.deadline, self.doing = Crashes(), None, "nothing"
+        self.began, self.starts, self.slow = time.time(), 0, []     # [(pid, how long each part of its start took)...]
         self.children, self.ran, self.held = [], {}, []     # since the probe began; {pid: what}; crashed, without a report yet
         self.summary = [("Stop, then End, with a busy worker", "not tried"),
                         ("n8", "it did not come to Keys E, whose signature does not bind its Info.plist")]
@@ -616,8 +633,35 @@ class Probes(object):
                     child.stop()
             except Exception as error:
                 say("%s: could not be stopped: %s" % (child.name, worded(error)))
+            if isinstance(child, App):
+                self.started(child)
         self.children, self.deadline, self.doing = [], None, "nothing"
         self.crashes.look()
+
+    def started(self, app):
+        """How long each part of an app's start took. Some took 8 to 9 s more in run A, and nothing said which part."""
+        since = lambda at: "never" if at is None else "%.0f ms" % (at - app.began)
+        notes = [app.notes(name) for name in ("pid", "started", "case")]
+        main, node, case = [one and one[0] for one in notes]
+        words = "%s: main %s, Node %s, its case %s, gone %s" % (
+            self.ran.get(app.pid, app.name), since(main), since(node), since(case), since(app.gone))
+        say("start of " + words)
+        self.starts += 1
+        if case is None or case - app.began > SLOW_START_MS:
+            self.slow.append((app.pid, words))
+
+    def system_log(self):
+        """The system's own log since this half began, after a pass too: the job keeps it only after a failure."""
+        command = ["/usr/bin/syslog", "-F", "bsd", "-k", "Time", "ge", "%d" % (self.began - 5)]
+        if os.environ.get("NODE_PROBES_SUDO") != "no":
+            command = ["/usr/bin/sudo", "-n"] + command
+        lines = evidence(command, 60).splitlines()
+        half = SYSTEM_LINES // 2
+        if len(lines) > SYSTEM_LINES:
+            lines = lines[:half] + ["%d lines left out" % (len(lines) - 2 * half)] + lines[-half:]
+        say("the system's log since this half began, %d lines:" % len(lines))
+        for line in lines:
+            say("system | " + line[:300])
 
     def as_node(self, arguments, name="run-as-Node", **more):
         env = dict(RUN_AS_NODE, **more.pop("env", {}))
@@ -1029,6 +1073,8 @@ class Probes(object):
                 else:
                     child = Child(self, "the crash without libnode", [os.path.join(HERE, "bin", "crasher")])
                 gone = child.wait(most)
+                for line in re.findall(r"^before the crash: .*$", child.read(), re.M):
+                    say("n5 %s: %s" % (case, line))
                 at = re.search(r"^crash ([0-9.]+)$", child.read(), re.M)
                 if not at:
                     child.stop()
@@ -1314,9 +1360,15 @@ class Probes(object):
             pid = self.held.pop(0)
             self.crashes.look(min(300, self.left()), pid)
         self.crashes.look()
+        try:
+            self.system_log()
+        except Exception as error:
+            say("no system log: %s: %s" % (type(error).__name__, worded(error)))
         say("SUMMARY of the %s half, for a person: verify.py judges none of this" % ("before-login" if self.half == "nobody" else self.half))
         for what, words in self.summary if self.half == "session" else [one for one in self.summary if one[0].startswith("fresh")]:
             say("SUMMARY %s: %s" % (what, words))
+        say("SUMMARY starts over %d s: %d of %d%s" % (SLOW_START_MS // 1000, len(self.slow), self.starts, "".join(
+            "; " + words for _, words in self.slow[:20])))
         for crash in self.crashes.found:
             say("SUMMARY crash report: %s [%d], signal %s: %s" % (
                 crash["name"], crash["pid"], self.crashes.signals[crash["pid"]], self.ran.get(crash["pid"], "nothing the driver started")))

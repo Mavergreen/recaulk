@@ -58,6 +58,7 @@ class Base(unittest.TestCase):
         probes = r.Probes(half, self.state)
         probes.verifier = v
         probes.disposable = True    # for tests that replace whatever would run
+        probes.system_log = lambda: None        # it is this machine's, and read with sudo
         self.addCleanup(probes.close)
         return probes
 
@@ -555,6 +556,79 @@ class Bundles(Base):
         self.assertEqual(sorted(names), sorted(["Node Probe", "Node Cover"] + ["Node Keys " + one for one in (
             "A", "B", "C", "E", "F", "G", "G updated", "H")]))
         self.assertEqual([], [name for name in names if not os.access(probes.launcher(name), os.X_OK)])
+
+
+class Recorded(Base):
+    """What a run leaves for whoever has a question later: how long each app took to start, and the system's own log."""
+
+    def test_start_times(self):
+        app = self.app("exit 0")
+        probes = app.probes
+        app.wait(10)
+        with open(os.path.join(app.directory, "notes"), "w") as out:
+            out.write("%.3f pid 7\n%.3f started \n%.3f case \n" % (app.began + 200, app.began + 700, app.began + 9200))
+        app.gone = app.began + 9900
+        lines = self.printed(probes.tidy)
+        words = "Node Probe hello, for nothing: main 200 ms, Node 700 ms, its case 9200 ms, gone 9900 ms"
+        self.assertIn("node-probes: start of " + words, lines)
+        self.assertEqual(words, dict(probes.slow)[app.pid])
+        lines = self.printed(probes.sums)
+        self.assertTrue([line for line in lines if "SUMMARY starts over 3 s: 1 of 1" in line and "its case 9200 ms" in line], lines)
+
+    def test_one_that_never_got_there(self):
+        app = self.app("exit 0")
+        app.wait(10)
+        lines = self.printed(app.probes.tidy)
+        self.assertTrue([line for line in lines if "main never, Node never, its case never, gone" in line], lines)
+        self.assertEqual(len(app.probes.slow), 1)
+
+    def test_the_systems_log(self):
+        probes, asked = self.probes(), []
+        del probes.system_log
+        self.addCleanup(setattr, r, "evidence", r.evidence)
+        r.evidence = lambda command, limit=20: asked.append(command) or "\n".join("Dec 25 line %d" % n for n in range(3)) + "\n" + "x" * 999
+        lines = self.printed(probes.system_log)
+        self.assertEqual(asked, [["/usr/bin/sudo", "-n", "/usr/bin/syslog", "-F", "bsd", "-k", "Time", "ge", "%d" % (probes.began - 5)]])
+        self.assertIn("node-probes: system | Dec 25 line 2", lines)
+        self.assertLess(max(map(len, lines)), 400)
+        # no more than a log can carry, from both ends, and it says so
+        r.evidence = lambda command, limit=20: "\n".join("line %d" % n for n in range(9000))
+        lines = self.printed(probes.system_log)
+        self.assertLess(len(lines), 3010)
+        self.assertIn("node-probes: system | line 0", lines)
+        self.assertIn("node-probes: system | line 8999", lines)
+        self.assertTrue([line for line in lines if "6000 lines left out" in line])
+
+    def test_the_systems_log_comes_after_every_probe_and_before_the_summary(self):
+        probes = self.probes()
+        self.addCleanup(setattr, r, "evidence", r.evidence)
+        r.evidence = lambda command, limit=20: "Dec 25 a line"
+        del probes.system_log
+        lines = self.printed(probes.sums)
+        self.assertLess(lines.index("node-probes: system | Dec 25 a line"), [n for n, one in enumerate(lines) if "SUMMARY" in one][0])
+
+    def test_a_crash_report_is_shown_with_every_thread(self):
+        frames = lambda thread: "".join("%d   lib.dylib  0x0 f%d_%d + 1\n" % (n, thread, n) for n in range(60))
+        text = ("Process:         Node Probe [7]\nCrashed Thread:  1  DelayedTaskSchedulerWorker\n"
+                "Exception Type:  EXC_CRASH (SIGSEGV)\n\n" +
+                "".join("Thread %d%s:: name\n%s\n" % (n, " Crashed" if n == 1 else "", frames(n)) for n in range(12)) +
+                "Thread 1 crashed with X86 Thread State (64-bit):\n  rax: 0x1\n\nBinary Images:\n" + "0x1 - 0x2 lib\n" * 300)
+        shown = r.shortened(text)
+        for words in ("Crashed Thread:  1", "Thread 0:: name", "f0_0", "f0_14", "Thread 11:: name", "f11_0", "  rax: 0x1"):
+            self.assertIn(words, "\n".join(shown))
+        for words in ("f0_15", "0x1 - 0x2 lib"):
+            self.assertNotIn(words, "\n".join(shown))
+        self.assertLessEqual(len(r.shortened("a line\n" * 5000)), 400)
+
+    def test_what_the_crashing_program_said_first(self):
+        probes = self.probes()
+        os.makedirs(os.path.join(r.HERE, "bin"))
+        with open(os.path.join(r.HERE, "bin", "crasher"), "w") as out:
+            out.write("#!/bin/sh\necho 'before the crash: thread 7, the main one'\necho 'crash 1.0'\nkill -KILL $$\n")
+        os.chmod(os.path.join(r.HERE, "bin", "crasher"), 0o755)
+        lines = self.printed(lambda: probes.n5("addon_no_libnode"))
+        self.assertIn("node-probes: n5 addon_no_libnode: before the crash: thread 7, the main one", lines)
+        self.assertEqual(v.read_log(lines)[0]["n5", "addon_no_libnode"][0]["signal"], 9)
 
 
 class Keys(Base):

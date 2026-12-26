@@ -309,7 +309,7 @@ static void catchSignals(void) {
     quit();
     return logout ? NSTerminateLater : NSTerminateCancel;
 }
-- (void)applicationDidFinishLaunching:(NSNotification *)notification { after(100, ^{ caseNamed(caseName)(); }); }
+- (void)applicationDidFinishLaunching:(NSNotification *)notification { after(100, ^{ note(@"case", @""); caseNamed(caseName)(); }); }
 @end
 
 __attribute__((visibility("default"))) int probe_main(int argc, char **argv, const EHNodeFacts *facts, const EHNodeKept *kept,
@@ -344,7 +344,7 @@ int probe_main(int argc, char **argv, const EHNodeFacts *facts, const EHNodeKept
         if (!option(@"without-node")) startNode(argc, argv, facts, kept);
         note(@"started", @"");
         if (windowless) {
-            after(1, ^{ caseNamed(caseName)(); });
+            after(1, ^{ note(@"case", @""); caseNamed(caseName)(); });
             for (;;) CFRunLoopRun();
         }
         [NSApp run];
