@@ -126,6 +126,34 @@ class Host(unittest.TestCase):
         self.assertEqual(sorted(x["kind"] for x in lines), ["configuration-created"] * 7 + ["configuration-refused"], self.said)
         self.assertLess(time.time() - began, 10)
 
+    def test_the_app_can_keep_what_a_person_closes(self):
+        """The button and the menu's Quit through AppKit, and close() and quit(), in the order of genuine Electron's endings."""
+        self.run_app("""
+          const heard = [], first = new BrowserWindow(page()), second = new BrowserWindow(page());
+          let keeps = true;
+          const hear = (from, name, as) => from.on(name, (event) => { heard.push(as); if (keeps && event && event.preventDefault) event.preventDefault(); });
+          for (const [window, n] of [[first, 1], [second, 2]]) {
+            for (const name of ['close', 'closed']) hear(window, name, name + n);
+            hear(window.webContents, 'destroyed', 'destroyed' + n);
+          }
+          for (const name of ['before-quit', 'will-quit', 'quit']) hear(app, name, name);
+          const after = async (name, act) => { act(); await wait(150); report(name, [heard.splice(0), BrowserWindow.getAllWindows().length]); };
+          const person = (what) => first.loadURL('test:' + what).catch(() => {});
+          await after('close', () => second.close());
+          await after('press', () => person('press'));
+          await after('quit', () => app.quit());
+          await after('menu', () => person('quit'));
+          keeps = false;
+          await after('close, let', () => second.close());
+          app.on('quit', () => report('the end', heard));
+          person('quit');
+          await wait(20000);
+        """)
+        order = ["before-quit", "close1", "destroyed1", "closed1", "will-quit", "quit"]
+        self.assertEqual(self.reports, {"close": [["close2"], 2], "press": [["close1"], 2], "quit": [["before-quit"], 2],
+                                        "menu": [["before-quit"], 2], "close, let": [["close2", "destroyed2", "closed2"], 1],
+                                        "the end": order}, self.said)
+
     def popup(self, handler, how, *creations):
         return self.run_app("""
           const window = new BrowserWindow(page());

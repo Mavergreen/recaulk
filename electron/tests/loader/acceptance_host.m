@@ -4,7 +4,7 @@
 //   usage: acceptance_host NODE BOOTSTRAP RESOURCES APP BUNDLE-ID RECEIPT|none|test
 //          none: no acceptor. test: EHTestAcceptor, by this choice, as main.m has it
 //   A page that the app sends to test:open or test:link opens a window or a link, and at test:preloads it says what its preloads
-//   are. The page that it sends to test:ask asks it, by sendSync, before the host does anything more. Standard output has "CALL ..." for each call to a stand-in, and what the app prints.
+//   are. At test:press a person closes its window, and at test:quit the app, by the menu. The page that it sends to test:ask asks it, by sendSync, before the host does anything more. Standard output has "CALL ..." for each call to a stand-in, and what the app prints.
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import <signal.h>
@@ -74,6 +74,8 @@ static void serve(NSString *call) {
                 [gCalls addObject:[NSString stringWithFormat:@"preload %ld %@", (long)viewId, [[each source] substringWithRange:[mark range]]]];
         return;
     }
+    if ([words[3] isEqual:@"test:press"]) { [[[gApp windowWithId:viewId] window] performClose:nil]; return; }
+    if ([words[3] isEqual:@"test:quit"]) { [NSApp terminate:nil]; return; }
     if ([words[3] isEqual:@"test:ask"]) return;       // asking_loadURL:number:
     EHFrameRef *opener = [EHFrameRef frameWithViewId:viewId documentId:nil frameId:nil isMainFrame:NO url:@"" origin:@"" world:EHWorldPage attributed:NO];
     [[page delegate] view:page openRequested:[EHOpenRequest requestWithURL:@"http://unit.invalid/new" frameName:nil features:nil
