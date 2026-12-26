@@ -42,7 +42,7 @@ loads="$(awk '$1 == "cmd" { dylib = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") } dy
 [ "$(awk '$1 == "cmd" { min = ($2 == "LC_VERSION_MIN_MACOSX") } min && $1 == "version" { print $2 }' "$D/load")" = 10.9 ] || bad "its minimum is not 10.9"
 [ "$("$CL/bin/llvm-nm" -gjU "$D/shipped/runtime.dylib" | xargs)" = _recaulk_electron_main ] || bad "it exports more than the frozen entry"
 
-# spec: loader.h -- by what its sources include, too: an import of WebKit that nothing uses leaves no load command
+# spec: electron/runtime/loader/loader.h -- by what its sources include, too: an import of WebKit that nothing uses leaves no load command
 foreign() { # SOURCE...: the headers of WebKit's, AppKit's or the core's that they reach, or cannot find
   mavericks -M -MG -DEH_BUILD='""' "$@" | tr ' ' '\n' | grep -E '/(WebKit|AppKit|Cocoa)\.framework/|(^|/)WebKit/|EHWKImports\.h|runtime/host/' || :
 }
@@ -54,7 +54,7 @@ found="$(foreign "$L"/*.c "$C"/*.c "$W/webkit_order.c")"
 [ -z "$found" ] || bad "the loader includes $found"
 "$CL/bin/llvm-strings" "$D/shipped/runtime.dylib" | grep -q LOADER_TEST && bad "the shipped loader has a test's setting"
 
-# spec: EHObserve.h -- a full disk is a write that fails: observe_cli.c has it
+# spec: electron/runtime/loader/EHObserve.h -- a full disk is a write that fails: observe_cli.c has it
 if [ "$(uname -s)" = Darwin ]; then sanitize=; else sanitize='-fsanitize=address,undefined -fno-sanitize-recover=all'; fi
 # platform: the host's own compiler, for what runs here: neither the caller's SDK, which may be 10.9's
 observe() { env -u SDKROOT cc -std=c11 -g -O1 $sanitize "-I$C" "-I$L" "$@"; }
@@ -67,12 +67,13 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -r | cut -d. -f1)" != 13 ]; then
   exit 0
 fi
 runtime "$D/programs/runtime.dylib" -DEH_LOADER_TEST "-I$T" "$T/dialog.c"
-# spec: EHRefusal.h -- no dialog on a developer's screen: nothing that runs here has the one that shows it
+# spec: electron/runtime/loader/EHRefusal.h -- no dialog on a developer's screen: nothing that runs here has the one that shows it
 if "$CL/bin/llvm-nm" -u "$D/programs/runtime.dylib" | grep -q CFUserNotification; then bad "the test build can show a dialog"; fi
 "$CL/bin/llvm-nm" -u "$D/shipped/runtime.dylib" | grep -q _CFUserNotificationDisplayAlert || bad "the check for a dialog sees none in the shipped build"
 link -dynamiclib -fvisibility=default "$T/core.c" -framework CoreFoundation -o "$D/programs/core.dylib"
 link -dynamiclib -fvisibility=default -DENTRY=EHOther "$T/core.c" -framework CoreFoundation -o "$D/programs/no-entry.dylib" -Wno-missing-prototypes
 link "$T/start.c" -framework CoreFoundation -o "$D/programs/start"
+link "$C/EHJSON.c" "$L/EHRefusal.c" "$T/dialog.c" "$T/refuse.c" -o "$D/programs/refuse"
 link -dynamiclib electron/tests/launcher/stuck-syslog.c -o "$D/programs/stuck-syslog.dylib"
 PROGRAMS="$D/programs" python3 -B "$T/run.py" Loader
 echo 'loader OK'
