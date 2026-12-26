@@ -23,7 +23,7 @@
   }},
   "time": {"type": "string", "min": 20, "max": 20, "pattern": "[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)Z"},
   "sha256": {"type": "string", "min": 64, "max": 64, "pattern": "[0-9a-f]{64}"},
-  "version-text": {"type": "string", "min": 1, "max": 64, "pattern": "[0-9A-Za-z.+_-]+"},
+  "version-text": {"type": "string", "min": 1, "max": 64, "pattern": "[0-9][0-9A-Za-z.+_-]*"},
   "flag": {"type": "boolean"},
   "runtime": {"type": "object", "fields": {
    "build": {"type": "version-text", "required": true, "about": "Recaulk's release"},
@@ -84,7 +84,7 @@
   }},
   "failure": {"type": "object", "fields": {
    "entry": {"type": "inventory-id", "required": true, "about": "The entry the app used"},
-   "failure": {"type": "failure-word", "required": true, "about": "What the app got: an error, its end, or nothing. ignored is a call that returns nothing and can't work: it did nothing, and the app goes on"}
+   "failure": {"type": "failure-word", "required": true, "about": "What the app got: an error, or its end"}
   }},
   "sync-unanswered": {"type": "object", "fields": {
    "count": {"type": "count", "required": true, "about": "How many sendSync calls got no answer, because their page was closing"},
@@ -110,7 +110,7 @@
   "count": {"type": "integer", "min": 1, "max": 9007199254740991},
   "origin": {"type": "word", "of": ["app", "file", "loopback", "remote"]},
   "message-kind": {"type": "word", "of": ["claim", "invoke", "private", "send", "sync", "sync-unanswered", "to-host"]},
-  "failure-word": {"type": "word", "of": ["error", "ignored", "terminate"]},
+  "failure-word": {"type": "word", "of": ["error", "terminate"]},
   "status": {"type": "word", "of": ["full", "partial", "unavailable", "unverified"]},
   "lesser-status": {"type": "word", "of": ["partial", "unavailable", "unverified"]},
   "creation-kind": {"type": "known", "of": "creation"},
@@ -137,7 +137,7 @@
   {"id": "origin", "by": ["runtime"], "when": "writing", "wrong": "Never written wrongly: remote is the answer in doubt.",
    "says": "app is a scheme of the app's own, file is file:, loopback is http or https to 127.0.0.0/8, ::1 or localhost, and everything else, an opaque origin included, is remote."},
   {"id": "bounded", "by": ["runtime"], "when": "writing", "wrong": "Counted, and said in the next line that can be written.",
-   "says": "A line that can't be written is counted, and lines-dropped gives the number. entry-used is written once for each entry and run, and so is failure with ignored, which stands in place of entry-used for that call."},
+   "says": "A line that can't be written is counted, and lines-dropped gives the number. entry-used is written once for each entry and run, for a call that returns nothing and did nothing too."},
   {"id": "ends", "by": ["runtime"], "when": "writing", "wrong": "No line.",
    "says": "launched is written once for each run of the app, when it starts. A process that runs as Node writes one only if neither the app nor another such process started it: an app may start many, and their lines would push out the others. unclean-end is written at the next launch after one that didn't end cleanly: a crash, but also a forced quit or a power cut."}
  ]

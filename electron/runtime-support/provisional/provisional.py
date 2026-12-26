@@ -48,11 +48,12 @@ class Content:
         self.files = files
         self.revision = files["content.json"]["content"]
         self.table = files["defaults-table.json"]
-        # spec: Drydock's amendment 10, B -- none of these is recorded, so within I = 1 none may be constrained
-        constrained = {x["name"] for x in files["preferences.json"]["preferences"] if x["class"] == "constrained"} - {"session"}
-        for x in [x for v in self.table["versions"] for x in v["preferences"] if x["name"] in constrained]:
+        # spec: Drydock's amendment 10, B -- none of these is recorded, so within I = 1 none may be constrained; nor isolation,
+        #       which is compared in the same way
+        compared = {x["name"]: x["class"] for x in files["preferences.json"]["preferences"] if x["class"] != "inert"}
+        for x in [x for v in self.table["versions"] for x in v["preferences"] if x["name"] in set(compared) - {"session"}]:
             if not set(x["types"]) <= {"boolean", "string"}:
-                raise c.ContentError("%s is constrained, and no receipt can record it" % x["name"])
+                raise c.ContentError("%s is %s, and no receipt can record it" % (x["name"], compared[x["name"]]))
         names = {x["name"] for x in files["preferences.json"]["preferences"]} - {"session"}
         attributes = {a["name"] for v in self.table["versions"] for a in v["webview"]["attributes"]} | {"webpreferences"}
         self.known = s.Known({
@@ -252,8 +253,14 @@ def _paths(r, content):
     for n in sorted(n for n, f in outputs.items() if f["state"] == "linked"):
         _need(_follow(n, links), "paths", "the link %r leaves Contents, or goes round in a circle" % n)
 
+    spelled = {fold(n)[:i]: "/".join(n.split("/")[:i]) for n in sorted(outputs) for i in range(1, len(n.split("/")) + 1)}
+
     def real(path):
-        return "/".join(_follow(path, links) or ["nowhere"])
+        # platform: a link may spell a name in another letter case than the disk has it, and the runtime gets the disk's
+        names = _follow(path, links) or ["nowhere"]
+        key = fold("/".join(names))
+        known = max((i for i in range(1, len(key) + 1) if key[:i] in spelled), default=0)
+        return "/".join([spelled[key[:i]] for i in (known,) if i] + names[known:])
     # spec: electron/content/grammar.md "The recorded set", rule 6 -- the runtime compares what payload_path gives, so a preload
     #       that it would name otherwise matches nothing
     for v in {v for x in creations if "preload" in x["values"] for v in _several(x["values"]["preload"])} - {None}:
@@ -291,8 +298,8 @@ def _support(r, content):
     for f in r["findings"]:
         _need(f["outcome"] != "supported" or f["status"] in ("full", "partial"), "support",
               "%s is supported, and its status is %s" % (f.get("id"), f.get("status")))
-        _need(f["outcome"] != "unresolved" or f["note"] is not None or r["mode"] != "strict", "support",
-              "an unresolved finding of a strict receipt doesn't say what may happen")
+        _need(f["outcome"] not in ("unresolved", "unsupported") or f["note"] is not None or r["mode"] != "strict", "support",
+              "an %s finding of a strict receipt doesn't say what may happen" % f["outcome"])
 
 
 RULES = (("fuses", _fuses), ("environment", _environment), ("provenance", _provenance), ("records", _records),
@@ -353,7 +360,7 @@ def check_configurations(r, content=CONTENT):
         inherits = x["kind"] in ("webview", "window-open")
         try:
             outcome, why = judge(dict(creation, preferences=whole) if inherits else creation, classes)
-            if outcome != "supported" and inherits:
+            if outcome != "supported" and inherits and r["content"] < content.revision:
                 # a default may have been corrected since, and may be from an opener or a page that the record doesn't have, so
                 # the check at creation decides those
                 left = here - set(given)
