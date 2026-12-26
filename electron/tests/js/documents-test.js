@@ -25,7 +25,7 @@ const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((reso
 function start(environment = {}) {
   Object.assign(process.env, environment);
   const channel = Object.create(Channel.prototype);
-  Object.assign(channel, { buffer: '', nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
+  Object.assign(channel, { unfinished: [], lines: [], nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
   const host = { channel, sent: [], asked: [], answers: {} };
   channel.socket = { write: (line) => host.sent.push(JSON.parse(line)) };
   channel.callSync = (method, payload) => {
@@ -73,7 +73,7 @@ function wired() {
   const end = fs.openSync(file, 'w'), fd = fs.openSync(file, 'r');
   const channel = Object.create(Channel.prototype);
   const sent = [];
-  Object.assign(channel, { fd, buffer: '', nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
+  Object.assign(channel, { fd, unfinished: [], lines: [], nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
   channel.socket = { pause() {}, resume() {}, write: (line) => sent.push(JSON.parse(line)) };
   return { channel, end, sent };
 }
@@ -605,6 +605,41 @@ const cases = {
     assert.strictEqual(channel.callSync('y'), '\u00e9');
     await settle();
     assert.deepStrictEqual(heard, ['caf\u00e9 \ud83d\ude00', '\ud83d\ude00']);
+  },
+
+  // A frame may have 2 ** 28 characters, and comes 65536 bytes at a time
+  async 'what has been looked at once is not looked at again'() {
+    const { channel, end } = wired();
+    const heard = [];
+    channel.on('event:x', (payload) => heard.push(payload.text.length));
+    const size = 8e6;
+    const frame = Buffer.from(JSON.stringify({ t: 'evt', n: 'x', p: { text: 'x'.repeat(size) } }) + '\n');
+    const own = {};
+    let looked = 0;
+    for (const name of ['indexOf', 'includes', 'split', 'slice', 'search', 'match']) {
+      own[name] = String.prototype[name];
+      String.prototype[name] = function (...args) { looked += this.length; return own[name].apply(this, args); };
+    }
+    try {
+      for (let at = 0; at < frame.length; at += 65536) channel.onData(frame.subarray(at, at + 65536));
+      fs.writeSync(end, Buffer.concat([frame, Buffer.from('{"t":"res","id":1,"ok":true,"r":1}\n')]));
+      assert.strictEqual(channel.callSync('y'), 1);
+    } finally { Object.assign(String.prototype, own); }
+    await settle();
+    assert.deepStrictEqual(heard, [size, size]);
+    assert.ok(looked >= 2 * size && looked < 5 * size, `${looked} characters, of ${2 * size}`);
+  },
+
+  // What a handler asks of the host while more has been read already: nothing is lost, and the order stays
+  async 'frames that came together with a question are not lost while its handler asks back'() {
+    const { channel, end } = wired();
+    const heard = [];
+    channel.on('event', (name) => heard.push(name));
+    channel.handle('ask', () => channel.callSync('y'));
+    fs.writeSync(end, '{"t":"evt","n":"third"}\n{"t":"res","id":1,"ok":true,"r":5}\n');
+    channel.onData(Buffer.from('{"t":"evt","n":"first"}\n{"t":"call","id":7,"m":"ask"}\n{"t":"evt","n":"second"}\n'));
+    await settle();
+    assert.deepStrictEqual(heard, ['first', 'second', 'third']);
   },
 
   // spec: electron/runtime/js/channel.js limit -- the caller sees that a message is too long, whoever the caller is

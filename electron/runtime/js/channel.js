@@ -14,7 +14,8 @@ class Channel extends EventEmitter {
     this.deferred = [];
     this.socket = new net.Socket({ fd, readable: true, writable: true });
     this.socket.setNoDelay(true);
-    this.buffer = '';
+    this.unfinished = [];     // the text so far of the line whose end hasn't come
+    this.lines = [];          // those that have, and that nobody has read yet
     this.nextId = 1;
     this.pending = new Map();
     this.handlers = new Map();
@@ -29,12 +30,22 @@ class Channel extends EventEmitter {
     return this.decoder.write(chunk);
   }
 
+  // Looks at what is new only, and joins a line once: a long one comes in thousands of parts.
+  take(chunk) {
+    const parts = this.textOf(chunk).split('\n');
+    const last = parts.pop();
+    for (const part of parts) {
+      this.unfinished.push(part);
+      this.lines.push(this.unfinished.join(''));
+      this.unfinished = [];
+    }
+    if (last) this.unfinished.push(last);
+  }
+
   onData(chunk) {
-    this.buffer += this.textOf(chunk);
-    let index;
-    while ((index = this.buffer.indexOf('\n')) >= 0) {
-      const line = this.buffer.slice(0, index);
-      this.buffer = this.buffer.slice(index + 1);
+    this.take(chunk);
+    while (this.lines.length) {
+      const line = this.lines.shift();
       if (!line) continue;
       let frame;
       try { frame = JSON.parse(line); } catch (err) { continue; }
@@ -155,11 +166,9 @@ class Channel extends EventEmitter {
           throw err;
         }
         if (read === 0) break;
-        this.buffer += this.textOf(chunk.slice(0, read));
-        let index;
-        while ((index = this.buffer.indexOf('\n')) >= 0) {
-          const line = this.buffer.slice(0, index);
-          this.buffer = this.buffer.slice(index + 1);
+        this.take(chunk.slice(0, read));
+        while (this.lines.length) {
+          const line = this.lines.shift();
           if (!line) continue;
           let frame;
           try { frame = JSON.parse(line); } catch (err) { continue; }
