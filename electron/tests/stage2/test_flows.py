@@ -203,6 +203,19 @@ class Flows(unittest.TestCase):
         self.assertEqual([x[4] for x in notes['an expired one over one that is there']['order'] if x[1] == 'changed'], ['explicit', 'expired-overwrite'])
         self.assertEqual([notes[n]['in the end'][0]['days left'] for n in ('the same with an expiry', 'the same with a later expiry')], [1, 2])
 
+    def test_a_slow_first_cookie_stays_in_its_step(self):
+        notes = self.question('app-cookies', 'slow-cookies')['notes']
+        self.assertEqual(notes['one is set']['order'], [[1, 'set resolves'], [1, 'changed', 'a', '1', 'explicit', False]])
+        self.assertEqual(notes['one is removed']['order'], [[1, 'set resolves'], [1, 'changed', 'a', '1', 'explicit', False],
+                                                            [2, 'remove resolves'], [2, 'changed', 'a', '', 'explicit', True]])
+
+    def test_the_cookies_control_reads_what_was_answered(self):
+        # Each event comes after its case has answered, and before the controls.
+        record = self.run_as(only='questions/app-cookies', faults='late-changed')['questions']['app-cookies']
+        self.assertEqual(record['notes']['one is set']['order'], [[1, 'set resolves']])
+        self.assertEqual(record['verdict'], 'INCOMPLETE')
+        self.assertIn('one that is set is heard of and kept', record['why'])
+
     def test_the_first_message_has_its_place(self):
         notes = self.question('first-message', '')['notes']
         self.assertEqual((r.went_wrong({'notes': notes}), len(notes)), ([], 10))

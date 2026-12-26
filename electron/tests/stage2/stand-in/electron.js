@@ -112,6 +112,11 @@ function fromPartition(name) {
   const save = () => { if (place) fs.mkdirSync(place, { recursive: true }); if (file) fs.writeFileSync(file, JSON.stringify(kept)); };
   const watch = new EventEmitter();
   const marks = {};
+  // A session whose first use takes a while, and events that come after their call has settled.
+  let opening = null;
+  const opened = async () => { if (FAULTS.has('slow-cookies')) await (opening = opening || new Promise((resolve) => { setTimeout(resolve, 900); })); };
+  const late = FAULTS.has('late-changed') ? 1000 : FAULTS.has('slow-cookies') ? 5 : 0;
+  const changed = (...what) => { if (late) setTimeout(() => watch.emit('changed', {}, ...what), late); else watch.emit('changed', {}, ...what); };
   const persistent = name.startsWith('persist:') && data;
   // As a disk that ignores case has it.
   const place = persistent ? path.join(data, 'Partitions', encodeURIComponent(name.slice(8).toLowerCase().normalize('NFC'))) : null;
@@ -122,18 +127,19 @@ function fromPartition(name) {
       flushStore: async () => save(),
       on: (event, f) => watch.on(event, f),
       set: async ({ url, name: k, value, httpOnly = false, expirationDate }) => {
+        await opened();
         const at = new URL(url).hostname;
         const all = kept.cookies[at] = kept.cookies[at] || {};
         if (expirationDate < Date.now() / 1000) {
-          if (k in all) { delete all[k]; watch.emit('changed', {}, { name: k, value }, 'expired-overwrite', true); }
+          if (k in all) { delete all[k]; changed({ name: k, value }, 'expired-overwrite', true); }
           return;
         }
         all[k] = value;
         marks[k] = { httpOnly, session: !expirationDate, expirationDate };
-        watch.emit('changed', {}, { name: k, value }, 'explicit', false);
+        changed({ name: k, value }, 'explicit', false);
       },
-      remove: async (url, k) => { const all = kept.cookies[new URL(url).hostname] || {}; if (!(k in all)) return; delete all[k]; watch.emit('changed', {}, { name: k, value: '' }, 'explicit', true); },
-      get: async ({ name: k }) => Object.values(kept.cookies).flatMap((all) => Object.entries(all)).filter(([n]) => !k || n === k).map(([name, value]) => ({ name, value, ...marks[name] })),
+      remove: async (url, k) => { await opened(); const all = kept.cookies[new URL(url).hostname] || {}; if (!(k in all)) return; delete all[k]; changed({ name: k, value: '' }, 'explicit', true); },
+      get: async ({ name: k }) => (await opened(), Object.values(kept.cookies)).flatMap((all) => Object.entries(all)).filter(([n]) => !k || n === k).map(([name, value]) => ({ name, value, ...marks[name] })),
     },
     flushStorageData: save,
     ...(parseInt(VERSION, 10) >= 35 ? { registerPreloadScript: ({ filePath }) => { ses.preloads.push(filePath); } }

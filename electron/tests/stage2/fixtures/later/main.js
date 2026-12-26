@@ -324,9 +324,9 @@ run({
   async 'link-clicks'(r) {
     const links = { '_blank': { target: '_blank' }, '_blank, noopener': { target: '_blank', rel: 'noopener' }, '_blank, opener': { target: '_blank', rel: 'opener' },
       'a name': { target: 'other' }, 'a name, noopener': { target: 'other', rel: 'noopener' }, 'no target, noopener': { rel: 'noopener' } };
-    const cases = {};
+    // The two that the controls need come first.
+    const cases = { '_blank: sendInputEvent': [links._blank, 'sendInputEvent'], '_blank: nobody clicks': [links._blank, 'nothing'] };
     for (const link of Object.keys(links)) for (const how of ['sendInputEvent', 'click()', 'click() with a gesture']) cases[`${link}: ${how}`] = [links[link], how];
-    cases['_blank: nobody clicks'] = [links._blank, 'nothing'];
     const got = await r.cases(Object.keys(cases), async (name) => {
       const [link, how] = cases[name];
       const its = await site();
@@ -399,13 +399,17 @@ run({
       for (const [method, ...values] of cases[name]) {
         step += 1;
         const its = step;
-        cookies[method](...values).then(() => order.push([its, `${method} resolves`]), (e) => order.push([its, `${method} rejects`, e.message]));
+        const settled = cookies[method](...values).then(() => order.push([its, `${method} resolves`]), (e) => order.push([its, `${method} rejects`, e.message]));
+        // A new session's first may be slow, and the next step is not to begin before its end.
+        await Promise.race([settled, wait(2000)]);
         await wait(600);
       }
       if (!step) await wait(600);
-      return { order, 'in the end': (await cookies.get({})).map((c) => ({ name: c.name, value: c.value, httpOnly: c.httpOnly, session: c.session,
-        'days left': c.expirationDate ? Math.round((c.expirationDate - now) / DAY) : 'none' })) };
-    }, { atOnce: 4 });
+      const end = (await cookies.get({})).map((c) => ({ name: c.name, value: c.value, httpOnly: c.httpOnly, session: c.session,
+        'days left': c.expirationDate ? Math.round((c.expirationDate - now) / DAY) : 'none' }));
+      // A copy: the controls must not see an event that the answer lacks.
+      return { order: [...order], 'in the end': end };
+    }, { atOnce: 4, ms: 8000 });
     const seen = (name) => { const { order = [], 'in the end': end = [] } = got[name] || {}; return [order.filter((x) => x[1] === 'changed').length > 0, end.length]; };
     r.control('one that is set is heard of and kept', seen('one is set'), [true, 1]);
     r.control('where nothing is done nothing is heard of', seen('nothing is done'), [false, 0]);
@@ -427,16 +431,19 @@ run({
     const ways = { 'the first page': null, 'then one of the same site': `${its.origin}/quick?second`, 'then one of another site': `${other}/quick?second`, 'then a reload': 'reload',
       'a page with a frame': null };
     const cases = {};
-    for (const how of ['send', 'sendSync']) for (const way of Object.keys(ways)) cases[`${way}, by ${how}`] = [how, way];
-    const got = await r.cases(Object.keys(cases), async (name) => {
-      const [how, way] = cases[name];
-      const framed = way === 'a page with a frame';
-      const preload = path.join(scratch, `${how}.js`);
-      fs.writeFileSync(preload, `'use strict';
+    const preloads = {};
+    for (const how of ['send', 'sendSync']) {
+      preloads[how] = path.join(scratch, `${how}.js`);
+      fs.writeFileSync(preloads[how], `'use strict';
         const { ipcRenderer } = require('electron');
         ipcRenderer.${how}('first-message', 'first', location.href);
         addEventListener('load', () => { setTimeout(() => { ipcRenderer.send('first-message', 'later', location.href); }, 100); });`);
-      const win = make({ webPreferences: { preload, nodeIntegrationInSubFrames: framed } });
+      for (const way of Object.keys(ways)) cases[`${way}, by ${how}`] = [how, way];
+    }
+    const got = await r.cases(Object.keys(cases), async (name) => {
+      const [how, way] = cases[name];
+      const framed = way === 'a page with a frame';
+      const win = make({ webPreferences: { preload: preloads[how], nodeIntegrationInSubFrames: framed } });
       const { webContents } = win;
       const all = events[webContents.id] = [];
       for (const one of ['did-navigate', 'did-frame-navigate', 'dom-ready', 'did-finish-load']) webContents.on(one, (_event, at) => { all.push([one, ...(typeof at === 'string' ? [at] : [])]); });
