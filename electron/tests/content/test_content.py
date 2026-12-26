@@ -1,0 +1,505 @@
+# platform: host-agnostic
+# spec: electron/content/grammar.md -- the committed content of I = 1, C = 0 is what the document says it is
+import glob
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
+CONTENT = os.path.join(ROOT, "electron", "content")
+sys.path[:0] = [CONTENT, HERE]
+import contentlib as c  # noqa: E402
+import variant  # noqa: E402
+
+C0 = os.path.join(CONTENT, "I1-C0")
+FILES = ["aliases.json", "classes.json", "constraints.json", "defaults-table.json", "inventory.json",
+         "preferences.json", "runtime.json"]
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+class Files(unittest.TestCase):
+    def test_canonical_and_complete(self):
+        self.assertEqual(sorted(os.listdir(C0)), sorted(FILES + ["content.json"]))
+        for n in os.listdir(C0):
+            d = c.loads_canonical(read(os.path.join(C0, n)))
+            self.assertEqual((d["interface"], d["content"]) if n != "defaults-table.json" else (1, 0), (1, 0), n)
+
+    def test_manifest_digests(self):
+        m = c.load("content.json")
+        self.assertEqual(m["files"], {n: hashlib.sha256(read(os.path.join(C0, n))).hexdigest() for n in FILES})
+
+    def test_build_is_what_is_committed(self):
+        r = subprocess.run([sys.executable, "-B", os.path.join(CONTENT, "build-content.py"), "--check"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_validates(self):
+        c.validate_content(C0)
+
+    def variant(self, change):
+        return variant.validated(change)
+
+    def test_an_unknown_or_missing_file_refuses(self):
+        # spec: grammar.md "The content's files" (Drydock's freeze review of c8ffdab, B1)
+        self.variant(lambda d: None)
+        for f in (lambda d: d.update({"vocabulary.json": {"content": 0, "interface": 1}}), lambda d: d.pop("runtime.json"),
+                  lambda d: d["runtime.json"].update(webkit={"floor": "1"})):
+            with self.assertRaises(c.ContentError):
+                self.variant(f)
+
+    def test_the_interface_and_content_numbers(self):
+        # spec: grammar.md "The content's files" (B4)
+        numbered = [n for n in FILES + ["content.json"] if n != "defaults-table.json"]
+        def every(d, **k):
+            for n in numbered:
+                d[n].update(k)
+        self.variant(lambda d: every(d, content=7))
+        for k in (dict(interface=2), dict(interface=True), dict(interface="1"), dict(content=-1), dict(content="x"),
+                  dict(content=True), dict(content=None)):
+            with self.assertRaises(c.ContentError, msg=repr(k)):
+                self.variant(lambda d: every(d, **k))
+        for n in numbered:
+            for k in (dict(interface=2), dict(interface="banana"), dict(content=7)):
+                with self.assertRaises(c.ContentError, msg=(n, k)):
+                    self.variant(lambda d: d[n].update(k))
+
+    def test_a_new_record_needs_a_new_interface(self):
+        # spec: grammar.md "App-wide records" (B3) -- it would refuse every receipt that already exists
+        def add(part, name, kind):
+            def change(d):
+                d["constraints.json"][part][name] = kind
+                for x in d["classes.json"]["classes"]:
+                    x[part][name] = {"kind": "any"}
+            return change
+        def drop(d):
+            del d["constraints.json"]["app"]["fuses"]
+            for x in d["classes.json"]["classes"]:
+                del x["app"]["fuses"]
+        for f in (add("app", "proxy", "strings"), add("handlers", "download", "boolean"), drop,
+                  lambda d: d["constraints.json"]["app"].update(session_preloads="strings")):
+            with self.assertRaises(c.ContentError):
+                self.variant(f)
+
+
+class Inventory(unittest.TestCase):
+    def setUp(self):
+        self.inv = c.load("inventory.json")
+        self.ids = [e["id"] for e in self.inv["entries"]]
+        self.owners = {o["name"]: o for o in self.inv["owners"]}
+
+    def test_sorted_unique_unverified(self):
+        c.check_set(self.ids)
+        for e in self.inv["entries"]:
+            self.assertEqual(sorted(e), ["electron", "failure", "id", "status", "tests"], e["id"])
+            self.assertEqual((e["status"], e["failure"], e["tests"]), ("unverified", "error", []), e["id"])
+            c.check_ranges(e["electron"])
+
+    def test_context_is_written_exactly_when_the_owner_has_several(self):
+        # spec: grammar.md "Contexts" -- decided for good in C = 0
+        for i in self.ids:
+            p = c.parse_id(i)
+            if p.kind == "cap":
+                continue
+            o = self.owners[p.owner]
+            if len(o["contexts"]) > 1:
+                self.assertIsNone(o["bare_context"])
+                self.assertIn(p.context, o["contexts"], i)
+            else:
+                self.assertEqual([o["bare_context"]], o["contexts"])
+                self.assertIsNone(p.context, i)
+
+    def test_every_owner_has_a_bare_id_in_each_context(self):
+        # spec: grammar.md "Findings" -- a member the content lacks is reported against its owner's own id
+        for n, o in self.owners.items():
+            for x in o["contexts"]:
+                self.assertIn("api:" + n + ("@" + x if len(o["contexts"]) > 1 else ""), self.ids)
+
+    def test_seam_4_and_known_surfaces(self):
+        for i in ("api:ipcRenderer.sendSync@preload", "api:ipcRenderer.sendSync@renderer", "cap:renderer-node-integration",
+                  "cap:sync-require@preload", "cap:sync-require@renderer", "cap:partition-memory",
+                  "cap:partition-persist", "cap:remote-package", "api:inAppPurchase", "api:Dock#setIcon",
+                  "api:CommandLine#appendSwitch", "api:TouchBarButton#label", "api:process.versions@preload",
+                  "event:WebviewTag#did-attach@renderer", "event:Debugger#message", "api:parentPort.postMessage",
+                  "api:MessagePortMain#postMessage@utility", "cap:opaque-electron-use", "cap:default-permission-grant",
+                  "api:process.versions@node", "api:process.versions@worker"):
+            self.assertIn(i, self.ids)
+        for i in ("cap:sync-require", "api:process.chrome@main", "api:webviewTag", "api:process.parentPort@main",
+                  "api:process.getCPUUsage@node"):
+            self.assertNotIn(i, self.ids)
+
+    def test_ranges_known_from_electrons_source(self):
+        at = {e["id"]: e["electron"] for e in self.inv["entries"]}
+        # spec: electron v13.6.9 has docs/api/remote.md and v14.0.0 does not
+        self.assertEqual(at["api:remote@renderer"], [["4.0.0", "14.0.0"]])
+        # spec: electron v6.0.0 docs/api/app.md lists app.dock.setIcon, before docs/api/dock.md existed
+        self.assertEqual(at["api:Dock#setIcon"], [["4.0.0", None]])
+
+    def test_releases_and_pins(self):
+        rel = self.inv["releases"]
+        self.assertEqual(sorted(rel, key=c.version_key), rel)
+        pins = [l.split() for l in read(os.path.join(CONTENT, "electron-api.pins")).decode().splitlines()
+                if l and not l.startswith("#")]
+        self.assertEqual([p[0] for p in pins], rel)
+        for p in pins:
+            self.assertRegex(p[1], r"\A[0-9a-f]{64}\Z")
+        # spec: getpaseo/paseo v0.22.4 packages/desktop/package.json -- "electron": "44.12.2"
+        self.assertIn("44.12.2", rel)
+        self.assertEqual(self.inv["sources"], {
+            n: hashlib.sha256(read(os.path.join(CONTENT, n))).hexdigest()
+            for n in ("electron-api.pins", "supplement.json")})
+
+
+class Aliases(unittest.TestCase):
+    def setUp(self):
+        inv = c.load("inventory.json")
+        self.owners = {o["name"]: o for o in inv["owners"]}
+        self.ids = {c.strip_context(e["id"]) for e in inv["entries"]}
+        self.doc = c.load("aliases.json")
+        self.map = {a["from"]: a for a in self.doc["aliases"]}
+
+    def test_shape(self):
+        froms = [a["from"] for a in self.doc["aliases"]]
+        c.check_set(froms)
+        for a in self.doc["aliases"]:
+            self.assertEqual(sorted(a), ["from", "to", "via"])
+            self.assertIn("api:" + a["from"], self.ids)
+            self.assertIn(a["to"], self.owners)
+            self.assertTrue(set(a["via"]) <= {"await", "call", "class", "each", "property"} and a["via"], a)
+
+    def test_drydocks_examples(self):
+        for f, t in (("WebContents#debugger", "Debugger"), ("WebContents#session", "Session"),
+                     ("session.defaultSession", "Session"), ("app.dock", "Dock"),
+                     ("app.commandLine", "CommandLine"), ("BrowserWindow#webContents", "WebContents"),
+                     ("process.parentPort", "parentPort"), ("Session#protocol", "protocol"),
+                     ("WebContents#ipc", "ipcMain"), ("TouchBar.TouchBarButton", "TouchBarButton")):
+            self.assertEqual(self.map[f]["to"], t)
+
+    def test_canonicalize(self):
+        inv = c.Inventory(c.load("inventory.json"), self.doc)
+        for steps, want in (
+                (["app", "dock", "setIcon"], "api:Dock#setIcon"),
+                (["BrowserWindow", "#webContents", "session", "clearCache"], "api:Session#clearCache"),
+                (["app", "quit"], "api:app.quit")):
+            self.assertEqual(inv.canonical_api(steps, "44.12.2", "main"), want)
+        # spec: grammar.md "Aliases" -- an inherited member belongs to the nearest class that lists it
+        self.assertEqual(inv.canonical_api(["WebContentsView", "#setBounds"], "44.12.2", "main"), "api:View#setBounds")
+        self.assertEqual(inv.canonical_api(["BrowserWindow", "#setBounds"], "44.12.2", "main"),
+                         "api:BrowserWindow#setBounds")
+        self.assertIsNone(inv.canonical_api(["app", "noSuchMember"], "44.12.2", "main"))
+        self.assertIsNone(inv.canonical_api(["ipcRenderer", "send"], "44.12.2", "main"))
+        self.assertIsNone(inv.canonical_api(["app", "quit"], "3.1.13", "main"))
+
+    def test_candidates(self):
+        inv = c.Inventory(c.load("inventory.json"), self.doc)
+        got = inv.candidates("event", "did-fail-load", "44.12.2", ["main"])
+        self.assertEqual(got, ["event:WebContents#did-fail-load"])
+        got = inv.candidates("event", "message", "44.12.2", ["main"])
+        c.check_set(got)
+        self.assertIn("event:Debugger#message", got)
+        self.assertGreater(len(got), 1)
+        self.assertEqual(inv.candidates("event", "mavericks-prepare-update", "44.12.2", ["main"]), [])
+
+
+class Findings(unittest.TestCase):
+    """spec: grammar.md "Findings" (N1)"""
+
+    def setUp(self):
+        self.inv = c.Inventory(c.load("inventory.json"), c.load("aliases.json"))
+        self.ids = {e["id"] for e in c.load("inventory.json")["entries"]}
+
+    def find(self, contexts, **use):
+        got = self.inv.findings(use, "44.12.2", contexts)
+        for f in got:
+            self.assertEqual(("id" in f) + ("candidates" in f), 1)
+            for i in c.check_set(f.get("candidates", [f.get("id")])):
+                self.assertIn(i, self.ids)
+        return got
+
+    def test_known(self):
+        self.assertEqual(self.find(["main"], owner="app", member=".quit"), [{"id": "api:app.quit", "resolved": True}])
+        self.assertEqual(self.find(["preload", "renderer"], owner="ipcRenderer", member=".send"),
+                         [{"id": "api:ipcRenderer.send@" + x, "resolved": True} for x in ("preload", "renderer")])
+        self.assertEqual(self.find(["main"], owner="WebContentsView", member="#setBounds"),
+                         [{"id": "api:View#setBounds", "resolved": True}])
+        self.assertEqual(self.find(["main"], owner="WebContents", event="did-fail-load"),
+                         [{"id": "event:WebContents#did-fail-load", "resolved": True}])
+
+    def test_unknown_member(self):
+        for use in ({"owner": "app", "member": ".noSuchThing"}, {"owner": "app", "member": None}):
+            self.assertEqual(self.find(["main"], **use), [{"id": "api:app", "resolved": False}])
+        self.assertEqual(self.find(["main"], owner="ipcRenderer", member=".send"),
+                         [{"id": "api:ipcRenderer@preload", "resolved": False}])
+
+    def test_unknown_receiver(self):
+        f, = self.find(["main"], owner=None, member="setWindowOpenHandler")
+        self.assertEqual(f, {"candidates": ["api:WebContents#setWindowOpenHandler"], "member": "setWindowOpenHandler"})
+        f, = self.find(["main"], owner=None, member="loadURL")
+        self.assertIn("api:BrowserWindow#loadURL", f["candidates"])
+        self.assertIn("api:WebContents#loadURL", f["candidates"])
+        self.assertEqual(self.find(["main"], owner=None, member="noSuchMemberAnywhere"), [])
+        self.assertEqual(self.find([], owner=None, event="mavericks-prepare-update"), [])
+
+    def test_unknown_context(self):
+        f, = self.find([], owner="ipcRenderer", member=".send")
+        self.assertEqual(f, {"candidates": ["api:ipcRenderer.send@" + x for x in ("preload", "renderer", "service-worker")],
+                             "member": "send"})
+        f, = self.find([], owner=None, event="did-fail-load")
+        self.assertIn("event:WebContents#did-fail-load", f["candidates"])
+        self.assertIn("event:WebviewTag#did-fail-load@renderer", f["candidates"])
+        f, = self.find([], owner="ipcRenderer", member=None)
+        self.assertEqual(f, {"candidates": ["api:ipcRenderer@" + x for x in ("preload", "renderer", "service-worker")],
+                             "member": None})
+
+    def test_known_owner_that_the_version_lacks(self):
+        # spec: Drydock's review of ed409dd, R2
+        def one(use, version, contexts):
+            f, = self.inv.findings(use, version, contexts)
+            return f
+        for contexts in (["main"], ["main", "preload"], []):
+            self.assertEqual(one({"owner": "utilityProcess", "member": ".fork"}, "20.0.0", contexts),
+                             {"id": "cap:opaque-electron-use", "member": "fork", "resolved": False})
+        self.assertEqual(one({"owner": "remote", "member": ".getCurrentWindow"}, "20.0.0", ["renderer"]),
+                         {"id": "cap:opaque-electron-use", "member": "getCurrentWindow", "resolved": False})
+        self.assertEqual(one({"owner": "BrowserView", "event": "x"}, "44.12.2", ["main"])["id"], "api:BrowserView")
+        self.assertEqual(one({"owner": "UtilityProcess", "event": "exit"}, "20.0.0", ["main"]),
+                         {"id": "cap:opaque-electron-use", "event": "exit", "resolved": False})
+        self.assertEqual(one({"owner": "noSuchModule", "member": None}, "44.12.2", ["main"]),
+                         {"id": "cap:opaque-electron-use", "member": None, "resolved": False})
+
+    def test_a_version_the_content_does_not_cover_refuses(self):
+        use = {"owner": "app", "member": ".quit"}
+        self.assertEqual(self.inv.findings(use, "45.8.2", ["main"]), [{"id": "api:app.quit", "resolved": True}])
+        for v in ("45.8.3", "46.0.0-beta.1", "3.1.13", "4.0.0-beta.1"):
+            for u in (use, {"owner": None, "member": "quit"}, {"owner": None, "member": None}):
+                with self.assertRaises(c.ContentError, msg=v):
+                    self.inv.findings(u, v, ["main"])
+
+    def test_opaque(self):
+        for x in ([], ["main"]):
+            self.assertEqual(self.find(x, owner=None, member=None), [{"id": "cap:opaque-electron-use", "resolved": False}])
+
+
+class Classes(unittest.TestCase):
+    def test_records(self):
+        d = c.load("classes.json")
+        self.assertEqual([x["id"] for x in d["classes"]], ["A1-sandboxed", "A2-no-preload", "A3-webview-embedder"])
+        self.assertEqual(d["always_refused"], [])
+        for x in d["classes"]:
+            c.parse_class_id(x["id"])
+            c.check_set(x["worlds"])
+            self.assertEqual(x["fixtures"], {"negative": [], "positive": []})
+
+    def test_provenance(self):
+        # spec: grammar.md "Where a value came from"
+        self.assertEqual(c.load("constraints.json")["provenance"], ["default", "enforced", "explicit", "unresolved"])
+        for good in ("explicit", "unresolved", "enforced", "default(9.4.4)", "default(45.0.0-beta.1)"):
+            c.parse_provenance(good)
+        for bad in ("default", "default()", "default(9)", "Enforced", "enforced(9.4.4)", "inherited", "", None):
+            with self.assertRaises(c.ContentError, msg=repr(bad)):
+                c.parse_provenance(bad)
+
+    def test_unknown_field_or_kind_refuses(self):
+        import copy
+        kinds = c.load("constraints.json")
+        good = c.load("classes.json")
+        c.validate_classes(good, kinds, c.load("preferences.json"))
+        wide = copy.deepcopy(good)
+        for n, x in enumerate(wide["classes"]):
+            # spec: grammar.md "Family A" -- only a B class may loosen what every A class fixes (N6)
+            x["id"] = "B%d-x" % (n + 1)
+            # spec: grammar.md "Constraints" -- one-of takes booleans, strings and null (N14)
+            x["preferences"]["sandbox"] = {"kind": "one-of", "values": [False, True]}
+        c.validate_classes(wide, kinds, c.load("preferences.json"))
+        for f in (lambda d: d["classes"][0].update(extra=1),
+                  lambda d: d["classes"][0]["preferences"].update(sandbox={"kind": "maybe"}),
+                  lambda d: d["classes"][0]["preferences"].update(spellcheck={"kind": "any"}),
+                  lambda d: d["classes"][0]["preferences"].pop("sandbox"),
+                  lambda d: d["classes"][0]["app"].pop("switches"),
+                  lambda d: d["classes"][0]["partition"].update(allowed=["memory", "default"]),
+                  # spec: grammar.md "remote" -- amendment 3 refuses it in every mode, so no class of I = 1 allows it (N16)
+                  lambda d: d["classes"][0].update(remote={"kind": "any"}),
+                  lambda d: d["classes"][0].update(remote={"kind": "equals", "value": "available"}),
+                  lambda d: d["classes"][0].update(creations=[]),
+                  lambda d: d["classes"][0].update(creations=["window-open", "browser-window"]),
+                  lambda d: d["classes"][0].update(creations=["tray"]),
+                  lambda d: d["classes"][0].pop("creations"),
+                  lambda d: d["classes"][0]["app"].update(switches={"kind": "equals", "value": True}),
+                  lambda d: d["classes"][0]["app"].update(remote_package={"kind": "subset", "values": []}),
+                  lambda d: d["classes"][0]["app"].update(scheme_privileges={"kind": "subset", "values": ["built-in"]}),
+                  lambda d: d["classes"][0]["app"].update(scheme_privileges={"kind": "subset", "values": ["b+a"]}),
+                  lambda d: d["classes"][0]["preferences"].update(sandbox={"kind": "one-of", "values": []}),
+                  lambda d: d["classes"][0]["preferences"].update(sandbox={"kind": "one-of", "values": [True, False]}),
+                  lambda d: d["classes"].reverse()):
+            d = copy.deepcopy(good)
+            f(d)
+            with self.assertRaises(c.ContentError):
+                c.validate_classes(d, kinds, c.load("preferences.json"))
+
+
+    def test_every_a_class_keeps_a1s_values(self):
+        # spec: grammar.md "Family A" (Drydock's freeze review of c8ffdab, N6)
+        import copy
+        kinds, good, prefs = c.load("constraints.json"), c.load("classes.json"), c.load("preferences.json")
+        def a4(x):
+            x.update(creations=["webview"], preload=dict(x["preload"], frames="all"))
+            x["preferences"]["nodeIntegrationInSubFrames"]["value"] = True
+        fixed = ("allowRunningInsecureContent", "contextIsolation", "nodeIntegration", "nodeIntegrationInWorker", "sandbox",
+                 "webSecurity")
+        bad = [lambda x, n=n: x["preferences"].update({n: {"kind": "any"}}) for n in fixed]
+        bad += [lambda x, n=n: x["preferences"][n].update(value=not x["preferences"][n]["value"]) for n in fixed]
+        bad += [lambda x: x["preferences"].update(sandbox={"kind": "subset", "values": []}),
+                lambda x: x["preferences"].update(webviewTag={"kind": "any"}),
+                lambda x: x["preferences"].update(nodeIntegrationInSubFrames={"kind": "any"}),
+                lambda x: x["preload"].update(surface="node"), lambda x: x["preload"].update(frames="all"),
+                lambda x: x["preferences"]["nodeIntegrationInSubFrames"].update(value=True),
+                lambda x: x.update(worlds=["page+preload"]), lambda x: x.update(worlds=["page"]),
+                lambda x: x["app"].update(remote_package={"kind": "any"})]
+        def run(f, family="A"):
+            d = copy.deepcopy(good)
+            d["classes"] = d["classes"][:1]
+            f(d["classes"][0])
+            d["classes"][0]["id"] = family + "1-x"
+            c.validate_classes(d, kinds, prefs)
+        run(lambda x: None)
+        run(a4)
+        for n, f in enumerate(bad):
+            with self.assertRaises(c.ContentError, msg=n):
+                run(f)
+        # spec: grammar.md "Family A" -- a process has no page, so no world of one
+        def process(x):
+            x.update(creations=["utility-process"], preload=None, worlds=[])
+        def both(x):
+            x.update(creations=["browser-window", "utility-process"], preload=None, worlds=[])
+        run(process)
+        with self.assertRaises(c.ContentError):
+            run(both)
+        run(bad[0], "B")
+        # a constraint that no preference's value can be compared with crashed the matcher, whatever the family
+        with self.assertRaises(c.ContentError):
+            run(bad[2 * len(fixed)], "B")
+
+    def test_a_kind_is_enforced_by_its_own_fixtures(self):
+        # spec: grammar.md "A class record" (N1)
+        import copy
+        kinds, good, prefs = c.load("constraints.json"), c.load("classes.json"), c.load("preferences.json")
+        a1 = copy.deepcopy(good["classes"][0])
+        a1["fixtures"] = {"negative": ["recaulk:t#browser-window", "recaulk:t#window-open-x"],
+                          "positive": ["recaulk:t#browser-window-a", "recaulk:t#web-contents-view"]}
+        self.assertEqual([k for k in c.CREATIONS if c.enforces(a1, k)], ["browser-window"])
+        for test, ok in (("recaulk:t#browser-window", True), ("drydock:t/a.js#window-open-tag@sha256:" + "0" * 64, True),
+                         ("recaulk:t#n", False), ("recaulk:t#webview", False), ("recaulk:t#browser-windows", False)):
+            d = copy.deepcopy(good)
+            d["classes"][0]["fixtures"]["positive"] = [test]
+            if ok:
+                c.validate_classes(d, kinds, prefs)
+            else:
+                with self.assertRaises(c.ContentError, msg=test):
+                    c.validate_classes(d, kinds, prefs)
+
+    def test_a_status_that_got_worse(self):
+        # spec: grammar.md "The inventory" (N5)
+        order = ["full", "partial", "unverified", "unavailable", None]
+        for n, a in enumerate(order):
+            for m, b in enumerate(order):
+                self.assertIs(c.got_worse(a, b), m > n, (a, b))
+        with self.assertRaises(c.ContentError):
+            c.got_worse("full", "fine")
+
+
+class CxxRuntime(unittest.TestCase):
+    def test_check(self):
+        # spec: grammar.md "The C++ runtime" -- the same product, at least the release the addon needs
+        need = c.load("runtime.json")["cxx_runtime"]
+        self.assertEqual(need, {"min_version": "22.1.8-mavericks.50", "product": "libcxx22"})
+        for v in ("22.1.8-mavericks.50", "22.1.8-mavericks.100", "22.1.10-mavericks.1"):
+            c.check_cxx_runtime(need, {"product": "libcxx22", "version": v})
+        own = {"product": "libcxx22", "version": "22.1.8-mavericks.50"}
+        for bad, have in ((need, dict(own, version="22.1.8-mavericks.9")), (need, dict(own, product="libcxx23")),
+                          (dict(need, extra=1), own), ({"product": "system"}, own), ({"product": "libcxx22"}, own),
+                          (dict(need, min_version="22.1.8"), own), (dict(need, min_version="22.1-mavericks.50"), own),
+                          (dict(need, min_version="22.1.8.1-mavericks.50"), own)):
+            with self.assertRaises(c.ContentError, msg=repr((bad, have))):
+                c.check_cxx_runtime(bad, have)
+
+    def test_an_addon_recorded_as_pure_c(self):
+        # spec: grammar.md "The C++ runtime" -- the load commands of the addon and of the payload's libraries it loads
+        need = c.load("runtime.json")["cxx_runtime"]
+        plain = ["/usr/lib/libSystem.B.dylib", "@rpath/libfoo.dylib", "/usr/lib/libc.dylib", "@rpath/mylibc++.dylib"]
+        c.check_addon_links(None, plain)
+        for lib in ("/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib", "@rpath/libc++abi.1.dylib",
+                    "@loader_path/../lib/libc++.1.dylib", "/usr/lib/libstdc++.6.dylib", "libstdc++.6.0.9.dylib"):
+            with self.assertRaisesRegex(c.ContentError, "no cxx_runtime", msg=lib):
+                c.check_addon_links(None, plain + [lib])
+            c.check_addon_links(need, plain + [lib])
+
+
+class Revisions(unittest.TestCase):
+    def ids(self, d):
+        """The inventory's ids and the classes' (N3)."""
+        return {e["id"] for e in c.load("inventory.json", d)["entries"]}, {
+            x["id"] for x in c.load("classes.json", d)["classes"]}
+
+    def test_each_content_keeps_every_earlier_id(self):
+        # spec: grammar.md "Ids are never removed" -- a receipt that names an id must stay readable
+        by = {}
+        for d in glob.glob(os.path.join(CONTENT, "I*-C*")):
+            i, n = os.path.basename(d)[1:].split("-C")
+            by.setdefault(int(i), []).append((int(n), d))
+        self.assertIn(1, by)
+        for dirs in by.values():
+            dirs.sort()
+            for (_, a), (_, b) in zip(dirs, dirs[1:]):
+                for old, new in zip(self.ids(a), self.ids(b)):
+                    c.check_superset(old, new)
+
+    def test_the_check_can_fail(self):
+        c.check_superset({"api:app"}, {"api:app", "api:app.quit"})
+        with self.assertRaises(c.ContentError):
+            c.check_superset({"api:app", "cap:sync-require"}, {"api:app", "cap:sync-require@preload"})
+        inventory, classes = self.ids(C0)
+        self.assertIn("api:app", inventory)
+        with self.assertRaises(c.ContentError):
+            c.check_superset(classes, classes - {"A1-sandboxed"})
+
+
+class Spi(unittest.TestCase):
+    def test_table_matches_the_document(self):
+        # spec: electron/sdk/SPI.md -- spi.json is its machine-readable half (F18), and its evidence is committed (F17)
+        sdk = os.path.join(ROOT, "electron", "sdk")
+        d = c.loads_canonical(read(os.path.join(sdk, "spi.json")))
+        with open(os.path.join(sdk, "SPI.md"), encoding="utf-8") as f:
+            text = f.read()
+        c.check_set([s["selector"] for s in d["selectors"]])
+        self.assertEqual((d["format"], d["absent"]), (1, "unknown"))
+        lines = {}
+        for l in read(os.path.join(sdk, "evidence", "SHA256SUMS")).decode().splitlines():
+            sha, n = l.split()
+            b = read(os.path.join(sdk, "evidence", n))
+            self.assertEqual(hashlib.sha256(b).hexdigest(), sha, n)
+            lines[n] = b.decode().splitlines()
+        self.assertEqual(len(lines), 5)
+        for s in d["selectors"]:
+            self.assertEqual(sorted(s), ["declared_in", "evidence", "selector", "use", "visibility"])
+            self.assertIn(s["visibility"], ("public", "spi"))
+            self.assertIn(s["use"], ("fallback", "probe-only", "runtime"))
+            self.assertIn(s["selector"], text)
+            if s["visibility"] == "spi":
+                self.assertTrue(s["evidence"], s["selector"])
+            for e in s["evidence"]:
+                n, _, line = e.partition(":")
+                got = json.loads(lines[n][int(line) - 1].split("ELECTRON-PROBE ", 1)[1])
+                if s["selector"] == "-[WKWebView _webProcessIdentifier]" and got["mode"] in ("session", "sandbox"):
+                    continue
+                self.assertIn(s["selector"], json.dumps(got), e)
+
+
+if __name__ == "__main__":
+    unittest.main()

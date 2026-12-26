@@ -3,8 +3,8 @@
 #           only on a Mac that runs x86_64, and says elsewhere that it did not; every other check reads files
 # spec: README.md "How to use" and the conventions SKILL.md "Standalone archive" -- package-pkg.sh writes
 #       recaulk-<version>-macos-x86_64.tar.gz first, the tree unpacked anywhere, which check-standalone-archive.sh passes
-#       with no findings, and stages the pkg from it: the pkg's tree is the archive's, plus the manifest and the pkg's
-#       own helpers, and the kexts, their LaunchDaemon and the updater are outside it, never in the archive
+#       with no findings, and stages the pkg from it: the pkg's tree is the archive's, plus the manifest,
+#       and the kext and the updater are outside it, never in the archive
 set -eu
 cd "$(dirname "$0")/.."
 . build/lib.sh
@@ -41,8 +41,8 @@ for f in lib/libRecaulkSystem.dylib lib/libRecaulkObjC.dylib lib/librecaulk.a li
          bin/recaulk-materialize share/recaulk/version share/sdk-metadata/recipes.json; do
   grep -qxF "$T/$f" "$tmp/list" || fail "the archive lacks $T/$f"
 done
-# spec: README.md "The kernel back-fill kext" -- the kexts, their LaunchDaemon and the pkg's install helpers are the
-#       pkg's alone: they name the install location, or need root
+# spec: README.md "The kernel back-fill kext" -- the kext and the manifest are the pkg's alone: they
+#       name the install location, or need root
 bad="$(grep -E "^$T/(Library|libexec/mavergreen)(/|\$)|^$T/mavergreen\.plist\$|\.kext(/|\$)" "$tmp/list" || :)"
 [ -z "$bad" ] || fail "the archive carries what only the pkg installs: $bad"
 
@@ -56,22 +56,19 @@ id="$("$OTOOL" -D "$X/lib/libRecaulkSystem.dylib" | sed 1d)"
 [ "$(sh "$X/bin/recaulk-config" --version)" = "$V" ] || fail "the archive's recaulk-config --version is not $V"
 
 # spec: the conventions SKILL.md "Standalone archive" -- the pkg's tree is derived from the archive's and nothing else:
-#       the same entries, modes and bytes, plus the manifest and stage_product.sh's helpers
+#       the same entries, modes and bytes, plus the manifest
 inv() { (cd "$1" && find . | LC_ALL=C sort | while IFS= read -r e; do
   if [ -L "$e" ]; then printf '%s l %s\n' "$e" "$(readlink "$e")"
   elif [ -d "$e" ]; then printf '%s d %s\n' "$e" "$(ls -ld "$e" | cut -c1-10)"
   else printf '%s f %s %s\n' "$e" "$(ls -ld "$e" | cut -c1-10)" "$(cksum < "$e")"; fi
 done); }
 inv "$X" > "$tmp/archive.inv"
-inv "$P" | grep -Ev '^\./(mavergreen\.plist|libexec|libexec/mavergreen|libexec/mavergreen/(pre-uninstall|kext-sig-exception)) ' \
+inv "$P" | grep -v '^\./mavergreen\.plist ' \
   > "$tmp/pkg.inv"
 diff "$tmp/archive.inv" "$tmp/pkg.inv" > "$tmp/inv.diff" \
-  || { cat "$tmp/inv.diff"; fail "the pkg's tree is not the archive's plus the manifest and libexec/mavergreen"; }
-for f in pre-uninstall kext-sig-exception; do
-  [ -x "$P/libexec/mavergreen/$f" ] || fail "the pkg has no libexec/mavergreen/$f"
-done
+  || { cat "$tmp/inv.diff"; fail "the pkg's tree is not the archive's plus the manifest"; }
 outside="$(cd "$tmp/pkg" && find . \( -type f -o -type l \) -not -path './usr/local/mavergreen/recaulk/*' \
   -not -path './Library/Application Support/Mavergreen/recaulk-updater.app/*' | LC_ALL=C sort | tr '\n' ' ')"
-[ "$outside" = "./Library/Extensions/RecaulkKPI.kext/Contents/Info.plist ./Library/Extensions/RecaulkKPI.kext/Contents/MacOS/RecaulkKPI ./Library/Extensions/RecaulkKernelFixes.kext/Contents/Info.plist ./Library/Extensions/RecaulkKernelFixes.kext/Contents/MacOS/RecaulkKernelFixes ./Library/LaunchAgents/dev.mavergreen.recaulk-updatecheck.plist ./Library/LaunchDaemons/dev.mavergreen.recaulk.kernelfixes.plist " ] \
-  || fail "the pkg's files outside the tree and the updater are not the kexts, the LaunchDaemon and the update check: $outside"
+[ "$outside" = "./Library/Extensions/RecaulkKPI.kext/Contents/Info.plist ./Library/Extensions/RecaulkKPI.kext/Contents/MacOS/RecaulkKPI ./Library/LaunchAgents/dev.mavergreen.recaulk-updatecheck.plist " ] \
+  || fail "the pkg's files outside the tree and the updater are not RecaulkKPI.kext and the update check: $outside"
 echo "standalone-archive OK -> $(basename "$A")"

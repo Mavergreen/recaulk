@@ -3,7 +3,7 @@
 #   usage: UPD_APP=<recaulk-updater.app> VERSION=<version> sh build/package-pkg.sh     prints OUT/recaulk-VERSION.pkg
 #          (OUT defaults to the build tree's out/). Archive first: the build tree's stage, copied, becomes
 #          OUT/recaulk-VERSION-macos-x86_64.tar.gz, the tree unpacked anywhere; the pkg is staged from that archive,
-#          and the kexts, their LaunchDaemon and the pkg's own helpers are added outside it. Also writes
+#          and the kext is added outside it. Also writes
 #          OUT/build-info-release.txt: the pins and the build tools that build-tools.txt in the build tree and
 #          beside the updater record
 set -eu
@@ -79,7 +79,7 @@ rm -rf "${SA:?}"
 
 # spec: README.md "The kernel back-fill kext" -- built here, where the release's VERSION is known, since its
 #       CFBundleVersion is the release; staged where 10.9 loads third-party kexts, so the manifest's outside list has it.
-#       The kexts, their LaunchDaemon and stage_product.sh's helpers (libexec/mavergreen) are the pkg's alone
+#       The kext is the pkg's alone
 VERSION="$VERSION" sh "$SELF/build-kext.sh" "$OUT/kext" >&2
 mkdir -p "$STAGE/Library/Extensions"
 cp -R "$OUT/kext/RecaulkKPI.kext" "$STAGE/Library/Extensions/"
@@ -87,23 +87,13 @@ cp -R "$OUT/kext/RecaulkKPI.kext" "$STAGE/Library/Extensions/"
 find "$STAGE/Library/Extensions/RecaulkKPI.kext" -type d -exec chmod 755 {} +
 find "$STAGE/Library/Extensions/RecaulkKPI.kext" -type f -exec chmod 644 {} +
 chmod 755 "$STAGE/Library/Extensions/RecaulkKPI.kext/Contents/MacOS/RecaulkKPI"
-# spec: README.md "The kernel-fixes kext" -- the second kext, staged as the first, and the LaunchDaemon that loads it
-#       at boot (not in Safe Boot), which uninstall unloads and removes with it
-KEXT_SRC="$MAVERICKS_ROOT/src/kfix" KEXT_NAME=RecaulkKernelFixes VERSION="$VERSION" sh "$SELF/build-kext.sh" "$OUT/kfix" >&2
-cp -R "$OUT/kfix/RecaulkKernelFixes.kext" "$STAGE/Library/Extensions/"
-find "$STAGE/Library/Extensions/RecaulkKernelFixes.kext" -type d -exec chmod 755 {} +
-find "$STAGE/Library/Extensions/RecaulkKernelFixes.kext" -type f -exec chmod 644 {} +
-chmod 755 "$STAGE/Library/Extensions/RecaulkKernelFixes.kext/Contents/MacOS/RecaulkKernelFixes"
-mkdir -p "$STAGE/Library/LaunchDaemons"
-cp "$MAVERICKS_ROOT/packaging/kernelfixes-loader.plist" "$STAGE/Library/LaunchDaemons/dev.mavergreen.recaulk.kernelfixes.plist"
-chmod 644 "$STAGE/Library/LaunchDaemons/dev.mavergreen.recaulk.kernelfixes.plist"
 
 SCR="$OUT/pkg-scripts"; rm -rf "$SCR"
 # spec: tests/package-pkg.sh -- the universal recaulk-materialize is the one host program slim thins on install
 sh "$SCRIPTS/stage_product.sh" --stage "$STAGE" --product recaulk \
   --name "Recaulk for Mavericks" --version "$VERSION" --updater-app "$UPD_APP" \
   --postinstall-hook "$MAVERICKS_ROOT/packaging/postinstall-hook.sh" --scripts-out "$SCR" \
-  --boot-kext dev.mavergreen.recaulk.kernelfixes --slim-host bin/recaulk-materialize >&2
+  --slim-host bin/recaulk-materialize >&2
 
 mkdir -p "$OUT/component"
 comp="$OUT/component/recaulk-component.pkg"
