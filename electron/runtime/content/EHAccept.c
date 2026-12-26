@@ -11,7 +11,7 @@ enum { No = 0, Yes = 1, Unsure = -1 };
 typedef struct { const EHJSON *at[EHMaxPreferences]; } Values;
 typedef struct { const char *at[320]; size_t count; } Names;
 
-// What the app has done. EHAcceptArgument changes it through a const EHAppState.
+// What the app has done.
 typedef struct {
     int sandboxed;
     char **switches;                // each "name=value"
@@ -26,7 +26,8 @@ struct EHAppState {
     const EHJSON *preferences[EHMaxPreferences];    // the row's
     size_t count;
     size_t session, partition, preload;             // their places in it
-    Done *done;
+    Done done;
+    EHJSON *names;                  // EHAcceptNames's
 };
 
 typedef struct {
@@ -72,7 +73,7 @@ static int has(const EHJSON *list, const EHJSON *value) {
 
 // An app-wide boolean record, with what the app has done.
 static const EHJSON *record(const EHAppState *app, const char *name) {
-    if (is(name, "enable_sandbox") && app->done->sandboxed) return &EHJSONTrue;
+    if (is(name, "enable_sandbox") && app->done.sandboxed) return &EHJSONTrue;
     const EHJSON *v = EHReceiptApp(app->receipt, name).value;
     return v ? v : UNREAD;
 }
@@ -202,7 +203,7 @@ static int itemListed(const EHJSON *values, const char *item) {
 static int meetsRecord(const EHAppState *app, const char *name, const EHJSON *k) {
     EHRecorded r = EHReceiptApp(app->receipt, name);
     if (EHJSONTypeOf(r.value) != EHJSONIsArray) return meets(k, record(app, name));
-    int switches = is(name, "switches"), more = r.from != EHExplicit || (switches && app->done->count);
+    int switches = is(name, "switches"), more = r.from != EHExplicit || (switches && app->done.count);
     const char *kind = text(k, "kind");
     if (is(kind, "any")) return Yes;
     if (is(kind, "none")) return !EHJSONCount(r.value) && !more;
@@ -210,7 +211,7 @@ static int meetsRecord(const EHAppState *app, const char *name, const EHJSON *k)
     const EHJSON *values = field(k, "values");
     for (const EHJSON *i = EHJSONFirst(r.value); i; i = EHJSONNext(i))
         if (switches ? !itemListed(values, EHJSONString(i)) : !EHHas(values, EHJSONString(i))) return No;
-    for (size_t i = 0; switches && i < app->done->count; i++) if (!itemListed(values, app->done->switches[i])) return No;
+    for (size_t i = 0; switches && i < app->done.count; i++) if (!itemListed(values, app->done.switches[i])) return No;
     return r.from == EHUnresolved ? Unsure : Yes;
 }
 
@@ -455,6 +456,27 @@ static int fits(const EHAppState *app, const EHJSON *recorded, const Creation *c
     return r.from == EHDefault && tables && i != app->preload;
 }
 
+static void list(EHText *t, const char *key, const Names *names) {
+    EHTextAdd(t, key);
+    for (size_t i = 0; i < names->count; i++) {
+        if (i) EHTextAdd(t, ",");
+        EHTextString(t, names->at[i]);
+    }
+    EHTextAdd(t, "]");
+}
+
+const EHJSON *EHAcceptNames(const EHAppState *app) { return app ? app->names : NULL; }
+
+// 0: no memory, and there are none.
+static int keepNames(EHAppState *app, const Names *names) {
+    EHText t = {0};
+    EHJSONFree(app->names);
+    list(&t, "[", names);
+    app->names = t.failed ? NULL : EHJSONParse(t.text, t.length, 0, NULL, 0);
+    free(t.text);
+    return app->names != NULL;
+}
+
 int EHAcceptCreation(EHAppState *app, const EHJSON *creation, char classId[64], EHJSON **effective, char *why, size_t size) {
     Creation c;
     Verdict v;
@@ -462,9 +484,12 @@ int EHAcceptCreation(EHAppState *app, const EHJSON *creation, char classId[64], 
     *effective = NULL;
     if (why && size) why[0] = 0;
     if (!app) return EHRefused(why, size, "there is no receipt to compare with");
+    Names missing = {.count = 0};
+    if (!keepNames(app, &missing)) return EHRefused(why, size, "no memory");
     if (!readCreation(app, creation, &c, why, size)) return 0;
     judge(app, &c, &v);
     if (!v.class) {
+        keepNames(app, &v.names);
         EHText t = {0};
         for (size_t i = 0; i < v.names.count; i++) {
             if (i) EHTextAdd(&t, ", ");
@@ -477,7 +502,6 @@ int EHAcceptCreation(EHAppState *app, const EHJSON *creation, char classId[64], 
     if (!store(app, &v.real)) return EHRefused(why, size, "this %s's session is from neither fromPartition nor the default one", c.kind);
     if (v.real.at[app->preload] == UNREAD) return EHRefused(why, size, "this %s's preload is not in the app's payload", c.kind);
     int found = 0;
-    Names missing = {.count = 0};
     for (const EHJSON *r = EHJSONFirst(EHReceiptCreations(app->receipt)); r; r = EHJSONNext(r)) {
         const EHJSON *values = EHCreationValues(r), *m = EHJSONFirst(values);
         if (strcmp(EHCreationKind(r), c.kind)) continue;
@@ -491,9 +515,10 @@ int EHAcceptCreation(EHAppState *app, const EHJSON *creation, char classId[64], 
     if (!found) return EHRefused(why, size, "this %s is not in the receipt's recorded set", c.kind);
     EHJSON *out = effectiveOf(app, &v.real, why, size);
     if (!out) return 0;
+    if (!keepNames(app, &missing)) { EHJSONFree(out); return EHRefused(why, size, "no memory"); }
     size_t at = 0;
     for (const EHJSON *class = EHJSONFirst(app->classes); class != v.class; class = EHJSONNext(class)) at++;
-    app->done->classes[at] = 1;
+    app->done.classes[at] = 1;
     snprintf(classId, 64, "%s", text(v.class, "id"));
     *effective = out;
     EHText t = {0};
@@ -509,7 +534,7 @@ int EHAcceptCreation(EHAppState *app, const EHJSON *creation, char classId[64], 
 int EHAcceptAppUse(EHAppState *app, const char *name, const EHJSON *item, char *why, size_t size) {
     if (why && size) why[0] = 0;
     if (!app) return EHRefused(why, size, "there is no receipt to compare with");
-    if (is(name, "enable_sandbox")) return app->done->sandboxed = 1;
+    if (is(name, "enable_sandbox")) return app->done.sandboxed = 1;
     if (is(name, "scheme_privileges")) {
         const char *list = EHJSONString(item);
         if (!list || !EHIsPrivileges(list)) return EHRefused(why, size, "%.64s is not a scheme's privileges", list ? list : "something");
@@ -524,11 +549,11 @@ int EHAcceptAppUse(EHAppState *app, const char *name, const EHJSON *item, char *
     return EHJSONIs(recorded, 1) || (sessions && recorded == UNREAD) || EHRefused(why, size, "the receipt does not record %s", name);
 }
 
-static int allows(const EHAppState *app, const char *name, size_t length, const char *value, char *why, size_t size) {
+static int allows(EHAppState *app, const char *name, size_t length, const char *value, char *why, size_t size) {
     int used = 0;
     size_t at = 0;
     for (const EHJSON *class = EHJSONFirst(app->classes); class; class = EHJSONNext(class)) {
-        if (!app->done->classes[at++]) continue;
+        if (!app->done.classes[at++]) continue;
         used = 1;
         if (listed(field(field(field(class, "app"), "switches"), "values"), name, length, value)) continue;
         return EHRefused(why, size, "the switch %.*s with the value \"%.64s\" is not in the list of %s", length < 64 ? (int)length : 64, name, value,
@@ -537,12 +562,12 @@ static int allows(const EHAppState *app, const char *name, size_t length, const 
     if (!used) return EHRefused(why, size, "the switch %.*s: no enforced class takes what the receipt records", length < 64 ? (int)length : 64, name);
     size_t room = length + strlen(value) + 2;
     char *item = malloc(room);
-    char **switches = realloc(app->done->switches, (app->done->count + 1) * sizeof *switches);
-    if (switches) app->done->switches = switches;
+    char **switches = realloc(app->done.switches, (app->done.count + 1) * sizeof *switches);
+    if (switches) app->done.switches = switches;
     if (!item || !switches) { free(item); return EHRefused(why, size, "no memory"); }
     snprintf(item, room, "%.*s=%s", (int)length, name, value);
-    for (size_t i = 0; i < app->done->count; i++) if (!strcmp(switches[i], item)) { free(item); return 1; }
-    switches[app->done->count++] = item;
+    for (size_t i = 0; i < app->done.count; i++) if (!strcmp(switches[i], item)) { free(item); return 1; }
+    switches[app->done.count++] = item;
     return 1;
 }
 
@@ -552,7 +577,7 @@ int EHAcceptSwitch(EHAppState *app, const char *name, const char *value, char *w
     return allows(app, name, strlen(name), value ? value : "", why, size);
 }
 
-int EHAcceptArgument(const EHAppState *app, const char *argument, char *why, size_t size) {
+int EHAcceptArgument(EHAppState *app, const char *argument, char *why, size_t size) {
     if (why && size) why[0] = 0;
     if (!app || !argument) return EHRefused(why, size, app ? "an argument that is not text" : "there is no receipt to compare with");
     if (argument[0] != '-') return 1;
@@ -621,35 +646,23 @@ EHAppState *EHAppStateMake(const EHContent *content, const EHReceipt *receipt) {
     app->session = place(app, "session");
     app->partition = place(app, "partition");
     app->preload = place(app, "preload");
-    app->done = calloc(1, sizeof *app->done);
-    if (app->done) app->done->classes = calloc(EHJSONCount(app->classes) + 1, 1);
-    if (!app->row || !app->done || !app->done->classes) { EHAppStateFree(app); return NULL; }
+    app->done.classes = calloc(EHJSONCount(app->classes) + 1, 1);
+    if (!app->row || !app->done.classes) { EHAppStateFree(app); return NULL; }
     // the classes that the receipt's sites use. One that a creation turns out to fall in joins them then
     size_t at = 0;
     for (const EHJSON *class = EHJSONFirst(app->classes); class; class = EHJSONNext(class), at++)
         for (const EHJSON *r = EHJSONFirst(EHReceiptCreations(receipt)); r; r = EHJSONNext(r))
-            if (couldFallIn(app, class, r)) app->done->classes[at] = 1;
+            if (couldFallIn(app, class, r)) app->done.classes[at] = 1;
     return app;
 }
 
 void EHAppStateFree(EHAppState *app) {
     if (!app) return;
-    if (app->done) {
-        for (size_t i = 0; i < app->done->count; i++) free(app->done->switches[i]);
-        free(app->done->switches);
-        free(app->done->classes);
-    }
-    free(app->done);
+    for (size_t i = 0; i < app->done.count; i++) free(app->done.switches[i]);
+    free(app->done.switches);
+    free(app->done.classes);
+    EHJSONFree(app->names);
     free(app);
-}
-
-static void list(EHText *t, const char *key, const Names *names) {
-    EHTextAdd(t, key);
-    for (size_t i = 0; i < names->count; i++) {
-        if (i) EHTextAdd(t, ",");
-        EHTextString(t, names->at[i]);
-    }
-    EHTextAdd(t, "]");
 }
 
 EHJSON *EHAcceptExplain(const EHAppState *app, const EHJSON *creation, char *why, size_t size) {

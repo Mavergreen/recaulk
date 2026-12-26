@@ -52,7 +52,13 @@ int EHRefused(char *why, size_t size, const char *format, ...) {
     for (unsigned char *c = (unsigned char *)why; *c;) {
         size_t n = *c >= 0xf0 ? 4 : *c >= 0xe0 ? 3 : *c >= 0xc2 ? 2 : 1, got = 1;
         while (got < n && (c[got] & 0xc0) == 0x80) got++;
+        // control characters, and the marks that turn text around or end a line: U+0080 to 9F, 061C, 200B to 200F, 2028 to
+        // 202E and 2066 to 2069
+        int mark = got == n && ((c[0] == 0xc2 && c[1] < 0xa0) || (c[0] == 0xd8 && c[1] == 0x9c) ||
+                                (c[0] == 0xe2 && c[1] == 0x80 && ((c[2] >= 0x8b && c[2] <= 0x8f) || (c[2] >= 0xa8 && c[2] <= 0xae))) ||
+                                (c[0] == 0xe2 && c[1] == 0x81 && c[2] >= 0xa6 && c[2] <= 0xa9));
         if (got < n || (n == 1 && (*c < 0x20 || *c >= 0x7f))) *c++ = '?';
+        else if (mark) for (; n; n--) *c++ = '?';
         else c += n;
     }
     return 0;

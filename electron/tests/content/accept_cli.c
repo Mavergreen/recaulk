@@ -3,10 +3,14 @@
 #define _DEFAULT_SOURCE        // getline, under -std=c11 on Linux
 #include "EHAccept.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <unistd.h>
+
+enum { FaultStatus = 70 };
 
 static void say(const char *key, const char *text) {
     printf("\"%s\":\"", key);
@@ -34,6 +38,32 @@ static char *block(const char *hex, size_t *length) {
     *length = n;
     return out;
 }
+
+// spec: the stage 2 plan's Global Constraints -- a test crashes no program outside the guest, so that a fault here leaves no
+//       crash report. AddressSanitizer has a handler of its own, which says more
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define __SANITIZE_ADDRESS__ 1
+#endif
+#endif
+#ifdef __SANITIZE_ADDRESS__
+static void catchFaults(void) {}
+#else
+static void fault(int number) {
+    static const char said[] = "accept_cli: it was stopped by a fault\n";
+    if (write(STDERR_FILENO, said, sizeof said - 1) < 0) _exit(FaultStatus + 1);
+    _exit(number ? FaultStatus : 0);
+}
+
+static void catchFaults(void) {
+    static char stack[65536];       // of its own, for a fault that is the stack's end
+    static const int numbers[] = {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT};
+    stack_t s = {.ss_sp = stack, .ss_size = sizeof stack};
+    struct sigaction a = {.sa_handler = fault, .sa_flags = SA_ONSTACK};
+    if (sigaltstack(&s, NULL)) exit(3);
+    for (size_t i = 0; i < sizeof numbers / sizeof *numbers; i++) if (sigaction(numbers[i], &a, NULL)) exit(3);
+}
+#endif
 
 static void json(const EHJSON *request) {
     char why[200] = "unset";
@@ -99,7 +129,9 @@ static void creation(const EHJSON *request) {
     int ok = EHAcceptCreation(app, of(request, "creation"), id, &effective, why, sizeof why);
     char *value = EHJSONText(effective ? effective : &EHJSONNull);
     if (!value) exit(3);
-    printf("{\"class\":\"%s\",\"effective\":%s,\"ok\":%s,", id, value, ok ? "true" : "false");
+    char *names = EHJSONText(EHAcceptNames(app));
+    printf("{\"class\":\"%s\",\"effective\":%s,\"names\":%s,\"ok\":%s,", id, value, names ? names : "null", ok ? "true" : "false");
+    free(names);
     say("why", why);
     printf("}\n");
     free(value);
@@ -185,7 +217,15 @@ static void one(const char *op, const EHJSON *request) {
     }
 }
 
-int main(void) {
+int main(int count, char **arguments) {
+    catchFaults();
+    // reads the byte after a block, which whatever watches the readers must see
+    if (count == 2 && !strcmp(arguments[1], "--read-past")) {
+        volatile char *p = malloc(31);
+        if (!p) return 3;
+        p[0] = 1;
+        return p[29 + count] & 0;
+    }
     char *line = NULL, why[200];
     size_t room = 0;
     ssize_t got;

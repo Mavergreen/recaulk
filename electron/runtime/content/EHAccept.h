@@ -25,15 +25,18 @@ void EHAppStateFree(EHAppState *app);
 //             {"explicit", "store", "preload"}}, "link": whether it was a link}. Then the preferences are worked out from
 //             these, and the four above are {}, null, null and []. A hook's null leaves what was there
 // On success EFFECTIVE is every preference it is to be made with, for EHJSONFree: `partition` is the store's name, and
-// one that could not be read is left out. WHY is then empty, or what to write an observation of.
+// one that could not be read is left out. WHY is then empty, or says the same as EHAcceptNames.
 int EHAcceptCreation(EHAppState *app, const EHJSON *creation, char classId[64], EHJSON **effective, char *why, size_t size);
+// The preferences and records that the last EHAcceptCreation refused for or, after one that it accepted, that the matching
+// records lack: a list of names, for an observation. It is empty where the reason is another. Until the next one; not to free.
+const EHJSON *EHAcceptNames(const EHAppState *app);
 // Before the call takes effect. NAME is remote_package; scheme_privileges, with ITEM the scheme's whole list as the
 // receipt writes it; session_preloads, with ITEM its type or null; or enable_sandbox, which is always allowed.
 int EHAcceptAppUse(EHAppState *app, const char *name, const EHJSON *item, char *why, size_t size);
 // Before appendSwitch and appendArgument take effect, with the text that String() makes. VALUE is NULL for undefined.
 // What they allow counts as done, and an argument that is a switch counts as that switch.
 int EHAcceptSwitch(EHAppState *app, const char *name, const char *value, char *why, size_t size);
-int EHAcceptArgument(const EHAppState *app, const char *argument, char *why, size_t size);
+int EHAcceptArgument(EHAppState *app, const char *argument, char *why, size_t size);
 
 // The class alone, whatever is recorded, for diagnosis and never for a verdict: {"class", "decided", "effective",
 // "names", "outcome", "unread"}. NULL: not a creation.

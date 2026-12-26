@@ -138,6 +138,11 @@ class JSON(unittest.TestCase):
         self.assertIn('"twice"', self.cli.json(b'{"twice":1,"twice":2}')["why"])
         got = self.cli.json(('{"' + "\\n" + "\u00e9" * 300 + '":1,"' + "\\n" + "\u00e9" * 300 + '":2}').encode("utf-8"))["why"]
         self.assertNotIn("\n", got)
+        for bad in "\x7f\x80\x9f\u200e\u200f\u2028\u202e\u2066\u2069\u061c":
+            key = json.dumps("a" + bad + "\u00e9\u2030b", ensure_ascii=False).encode("utf-8")
+            got = self.cli.json(b"{" + key + b":1," + key + b":2}")["why"]
+            self.assertNotIn(bad, got, ascii(bad))
+            self.assertIn("\u00e9\u2030b", got)
         self.assertLess(len(got.encode("utf-8")), 200)
 
 
@@ -378,6 +383,7 @@ class Mirror:
             return
         assert got["class"] == result, (result, got)
         start = "the receipt does not record "
+        assert sorted(got["names"]) == sorted(observed), (observed, got)
         assert sorted(observed) == ([] if not got["why"] else sorted(got["why"][len(start):].split(", "))), (observed, got)
         real = d.effective(table, version, {n: v for n, v in creation["preferences"].items()
                                             if n in {p["name"] for p in d.version_row(table, version)["preferences"]}},
@@ -708,7 +714,7 @@ class Receipt(unittest.TestCase):
         for name in ("receipt.json.sha256", "receipt.json"):
             os.remove(os.path.join(where, "drydock-electron", name))
             self.refuses("drydock-electron/%s: No such file" % name, where)
-        self.refuses("No such file", where + "/none")
+        self.refuses("No such file", os.path.join(os.path.dirname(os.path.dirname(where)), "None.app", "Contents", "Resources"))
         data = c.canonical(self.root)
         right = sha(data).encode("ascii")
         for digest in (b"", right, right[:-1] + b"\n", b"0" * 64 + b"\n", right.upper() + b"\n", right + b" ", right + b"\n\n",
@@ -748,6 +754,43 @@ class Receipt(unittest.TestCase):
         link = os.path.join(tempfile.mkdtemp(dir=TEMP), "Link.app")
         os.symlink(os.path.dirname(os.path.dirname(other)), link)
         self.assertTrue(self.cli("open", resources=link + "/Contents/Resources")["ok"])
+
+    def test_contents_or_resources_that_leave_the_bundle(self):
+        other = self.bundle()
+        app = os.path.dirname(os.path.dirname(other))
+        plain = os.path.join(tempfile.mkdtemp(dir=TEMP), "x", "y", "z")
+        shutil.copytree(other, plain)
+
+        def linked(contents, resources):
+            where = os.path.join(tempfile.mkdtemp(dir=TEMP), "Linked.app")
+            os.makedirs(where if contents else os.path.join(where, "Contents"))
+            if contents:
+                os.symlink(contents, os.path.join(where, "Contents"))
+            else:
+                os.symlink(resources, os.path.join(where, "Contents", "Resources"))
+            return os.path.join(where, "Contents", "Resources")
+        for where in (linked(None, other), linked(None, plain), linked(os.path.join(app, "Contents"), None)):
+            self.refuses("a link to a file outside the bundle", where)
+        # one that stays inside is followed
+        os.rename(other, os.path.join(app, "Real"))
+        os.symlink("../Real", other)
+        self.assertTrue(self.cli("open", resources=other)["ok"])
+        for where in ("", "/", "/Contents/Resources", app, app + "/Contents", app + "/Contents/Resources/..", app + "/Contents/../Contents",
+                      app + "/Contents/Resources/.", "/tmp/Resources"):
+            self.refuses("not a bundle's Contents/Resources", where)
+
+    def test_a_bundle_named_in_another_case(self):
+        """On a disk that takes any case. A link inside may spell the bundle otherwise than the path it was started by."""
+        where = self.bundle()
+        shouted = where.replace("Some.app/Contents/Resources", "SOME.APP/CONTENTS/RESOURCES")
+        if not os.path.exists(shouted):
+            self.skipTest("this disk tells cases apart")
+        self.assertTrue(self.cli("open", resources=shouted)["ok"])
+        at = os.path.join(where, "drydock-electron", "receipt.json")
+        os.rename(at, os.path.join(where, "real.json"))
+        os.symlink(os.path.join(shouted, "real.json"), at)
+        for path in (where, shouted):
+            self.assertEqual(self.cli("open", resources=path), {"ok": True, "why": ""})
 
     def test_what_is_not_a_file(self):
         for make in (os.mkdir, os.mkfifo):
@@ -902,6 +945,7 @@ class State(unittest.TestCase):
         self.assertFalse(got["ok"], changed)
         self.assertIn(why, got["why"])
         self.assertEqual((got["class"], got["effective"]), ("", None))
+        return got["names"]
 
     def test_a_creation_of_another_shape(self):
         self.start([record()])
@@ -1048,6 +1092,18 @@ class State(unittest.TestCase):
             self.assertIn(name, got["why"])
         self.refuses("webSecurity", explicit={"webSecurity": False})
         self.refuses("recorded set", explicit={"webviewTag": True})
+
+    def test_the_names_have_a_list_of_their_own(self):
+        r = record()
+        del r["values"]["webgl"], r["values"]["images"]
+        self.start([r])
+        self.assertEqual(self.refuses("unsupported", explicit={"webSecurity": False}), ["allowRunningInsecureContent", "webSecurity"])
+        long = {"unknown%03d" % n: 1 for n in range(300)}
+        self.assertEqual(self.refuses("unresolved", explicit=long), sorted(long))
+        self.assertEqual(sorted(self.create()["names"]), ["images", "webgl"])
+        # of the last creation only, and none where no preference is the reason
+        self.assertEqual(self.refuses("recorded set", explicit={"webviewTag": True}), [])
+        self.assertEqual(self.refuses("tray", kind="tray"), [])
 
     def test_the_built_in_content_takes_no_creation(self):
         """spec: grammar.md "A class record" -- C = 0 has no fixtures, so no class is enforced."""
