@@ -354,6 +354,7 @@ function createBrowserWindow(ctx) {
       const { document } = this.main;
       for (const [old, { gone }] of this.frames) {     // the late ones of a page that has gone are few
         if (this.frames.size <= 64) break;
+        if (old === key) continue;                       // a page that spoke early is marked so, and may come yet
         if (gone || (old !== document && !old.startsWith(`${document} `))) this.frames.delete(old);
       }
     }

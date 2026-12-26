@@ -985,6 +985,29 @@ const cases = {
     assert.deepStrictEqual(heard, [true]);
   },
 
+  async 'the frame of a page that spoke early is its frame, however many frames the page before it has'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const { id, webContents } = new BrowserWindow();
+    const navigate = (documentId) => host.emit('window.didNavigate', { windowId: id, documentId, url: 'http://one.invalid/' });
+    let frame = null;
+    ipcMain.on('x', (event) => { frame = event.senderFrame; });
+    navigate('d1');
+    for (let i = 0; i < 70; i++) {
+      const { frame: said, say } = documentOf(host, id, 'd1', 'http://one.invalid/');
+      Object.assign(said, { frameId: `f${i}`, isMainFrame: false });
+      say('send', 'x', []);
+    }
+    documentOf(host, id, 'd2', 'http://one.invalid/').say('send', 'x', []);
+    const early = frame;
+    navigate('d2');
+    assert.strictEqual(early, webContents.mainFrame);
+    // and those of the page that is gone don't stay
+    documentOf(host, id, 'd2', 'http://one.invalid/').say('send', 'x', []);
+    assert.strictEqual(frame, early);
+    assert.ok(webContents.frames.size <= 64, String(webContents.frames.size));
+  },
+
   // spec: UTF-8 -- a character may be cut in two by the end of what one read gave
   async 'a character that comes in two parts is one character'() {
     const { channel, end } = wired();
