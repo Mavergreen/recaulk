@@ -71,6 +71,9 @@ scan() {   # scan DIR: applies every rule to DIR
   allow=''
   # spec: electron/runtime/host/EHWKImports.h -- a header imported before it makes its classes and constants strong imports
   rule 'a WebKit header' 'WebKit/WK' 'EHWKImports.h'
+  # spec: electron/runtime/host/EHEngine.h -- the same for the other engine, whose maker chooses it by looking WKWebView up
+  rule 'WKWebView' 'WK[A-Z]' 'EHWK*' 'EHEngineChoice.m'
+  rule 'the WKWebView engine' 'EHWK' 'EHWK*' 'EHEngineChoice.m'
   # spec: electron/runtime/host/WebKitLegacy.h -- a message to an object of any type, or its name in a string.
   #       This finds a shared one only where it is sent straight to a page's view. It can't see one sent to that view by way of a variable, a
   #       name put together at run time, or a message that WebKitLegacy.h lacks; the compiler warns of the last, if nothing
@@ -114,6 +117,13 @@ planted EHWKImports.h 'WebKit1' '#import <WebKit/WKWebView.h> static WebView *pl
 planted EHWKPlanted.m 'a WebKit header' '#import <WebKit/WKWebView.h>'
 planted main.m 'a WebKit header' '#import<WebKit/WKWebView.h>'
 planted EHProtocol.h 'WebKit1' '@class WebFrame;'
+planted EHApp.m 'WKWebView' 'static WKWebView *planted;'
+planted EHWebKit1View.m 'WKWebView' 'Class c = NSClassFromString(@"WKWebView");'
+planted EHWindow.h 'WKWebView' '@protocol Planted <WKUIDelegate>'
+planted EHApp.m 'the WKWebView engine' '#import "EHWKEngine.h"'
+planted EHWindow.m 'the WKWebView engine' '@class EHWKView;'
+planted main.m 'the WKWebView engine' 'id e = [NSClassFromString(@"EHWKEngine") engineForTests];'
+planted EHWKPlanted.m 'the WebKit1 engine' '#import "EHWebKit1View.h"'
 planted EHApp.m 'WebKit1' 'static WebView *planted;'
 planted EHWindow.h 'WebKit1' '#import "WebKitLegacy.h"'
 planted EHApp.h 'a WebKit1 download' '@interface Planted : NSObject <NSURLDownloadDelegate>'
@@ -137,8 +147,8 @@ planted EHWindow.m 'a WebKit1 message' '[[self page].view reload];'
 planted EHWindow.m 'a WebKit1 message' 'BOOL can = ((id)_page.view).canGoBack;'
 cp "$H/main.m" "$D/host/main.m"
 scan "$D/host" > "$D/before"
-printf '%s\n' '// EHChannel, a WebView' '/* EHIPCPayload+Wire.h' '   WebFrame */' '@class WKWebView;' >> "$D/host/main.m"
-scan "$D/host" | cmp -s "$D/before" - || bad "a comment, or WKWebView, counts as a use"
+printf '%s\n' '// EHChannel, a WebView' '/* EHIPCPayload+Wire.h' '   WebFrame, a WKWebView, an EHWKView */' >> "$D/host/main.m"
+scan "$D/host" | cmp -s "$D/before" - || bad "a comment counts as a use"
 
 [ "$fail" = 0 ] && echo "seams OK"
 exit $fail
