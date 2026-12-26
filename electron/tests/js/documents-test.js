@@ -67,6 +67,17 @@ const sentTo = (host) => host.take('window.send').map(({ p }) => ({
   ...p, ...(p.args === undefined ? {} : { args: clone.decode(p.args) }), ...(p.ok ? { value: clone.decode(p.value) } : {}),
 }));
 
+// A real Channel. What it writes goes to sent; what is written to `end` is what callSync reads.
+function wired() {
+  const file = path.join(home, `wire${wired.next = (wired.next || 0) + 1}`);
+  const end = fs.openSync(file, 'w'), fd = fs.openSync(file, 'r');
+  const channel = Object.create(Channel.prototype);
+  const sent = [];
+  Object.assign(channel, { fd, buffer: '', nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
+  channel.socket = { pause() {}, resume() {}, write: (line) => sent.push(JSON.parse(line)) };
+  return { channel, end, sent };
+}
+
 // bootstrap.js itself in a child, with this app and a real socket on fd 3, whose other end is this test: hears(frame, write)
 // gets each frame the child sends. The app calls report(value) once; that's the result.
 let apps = 0;
@@ -446,6 +457,22 @@ const cases = {
     await settle();
     assert.strictEqual(window.rendererInitialized, true);
     assert.deepStrictEqual(heard, [true]);
+  },
+
+  // spec: UTF-8 -- a character may be cut in two by the end of what one read gave
+  async 'a character that comes in two parts is one character'() {
+    const { channel, end } = wired();
+    const heard = [];
+    channel.on('event:x', (payload) => heard.push(payload.text));
+    const frame = (text) => Buffer.from(JSON.stringify({ t: 'evt', n: 'x', p: { text } }) + '\n');
+    for (const byte of frame('caf\u00e9 \ud83d\ude00')) channel.onData(Buffer.of(byte));
+    // One starts in what the socket gave, and ends in what callSync reads
+    const cut = frame('\ud83d\ude00').indexOf(0x98);
+    channel.onData(frame('\ud83d\ude00').subarray(0, cut));
+    fs.writeSync(end, Buffer.concat([frame('\ud83d\ude00').subarray(cut), Buffer.from('{"t":"res","id":1,"ok":true,"r":"\u00e9"}\n')]));
+    assert.strictEqual(channel.callSync('y'), '\u00e9');
+    await settle();
+    assert.deepStrictEqual(heard, ['caf\u00e9 \ud83d\ude00', '\ud83d\ude00']);
   },
 
   // spec: electron/runtime/js/bootstrap.js -- a small Buffer is a view of a pool. clone.js sends a Buffer's own bytes only, but

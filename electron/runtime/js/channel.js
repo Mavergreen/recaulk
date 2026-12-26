@@ -4,6 +4,7 @@
 const net = require('net');
 const fs = require('fs');
 const { EventEmitter } = require('events');
+const { StringDecoder } = require('string_decoder');
 
 class Channel extends EventEmitter {
   constructor(fd) {
@@ -22,8 +23,14 @@ class Channel extends EventEmitter {
     this.socket.on('error', (err) => this.emit('disconnect', err));
   }
 
+  // The text of what was read. A character can be cut in two by the end of a read, whoever does the next one.
+  textOf(chunk) {
+    this.decoder = this.decoder || new StringDecoder('utf8');
+    return this.decoder.write(chunk);
+  }
+
   onData(chunk) {
-    this.buffer += chunk.toString('utf8');
+    this.buffer += this.textOf(chunk);
     let index;
     while ((index = this.buffer.indexOf('\n')) >= 0) {
       const line = this.buffer.slice(0, index);
@@ -140,7 +147,7 @@ class Channel extends EventEmitter {
           throw err;
         }
         if (read === 0) break;
-        this.buffer += chunk.slice(0, read).toString('utf8');
+        this.buffer += this.textOf(chunk.slice(0, read));
         let index;
         while ((index = this.buffer.indexOf('\n')) >= 0) {
           const line = this.buffer.slice(0, index);
