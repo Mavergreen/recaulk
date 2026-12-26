@@ -152,6 +152,16 @@ const cases = {
     window.destroy();
     await rejected(a, 'ERR_FAILED', -2, A);
   },
+  async 'a window that has gone loads nothing, and says so'() {
+    for (const go of [({ window }) => window.destroy(), ({ host }) => host('closed')]) {
+      const all = start();
+      go(all);
+      all.sent.length = 0;
+      for (const what of [all.window, all.window.webContents])
+        await assert.rejects(Promise.race([what.loadURL(A), settled().then(() => 'pending')]), { message: 'Object has been destroyed' });
+      assert.deepStrictEqual(all.sent, []);
+    }
+  },
   async 'an app that ignores the promise hears nothing'() {
     const { window, host, sent } = start();
     const unhandled = [];
@@ -159,6 +169,9 @@ const cases = {
     process.on('unhandledRejection', listen);
     window.loadURL(A);
     window.loadURL(B);
+    const gone = start().window;
+    gone.destroy();
+    gone.loadURL(A);
     host('didFailLoad', { loadId: sent[sent.length - 1][1].loadId, url: B, errorCode: -1004, errorDescription: 'no' });
     await settled();
     await settled();

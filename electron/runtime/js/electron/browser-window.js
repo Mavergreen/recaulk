@@ -416,6 +416,12 @@ function createBrowserWindow(ctx) {
     // — closing a hidden window once a file has been fetched, for instance — so
     // resolving straight away tears the page down before it has done anything.
     loadURL(url) {
+      if (this.destroyed) {
+        // Electron's methods throw this; what an app awaits, and may not be watching, rejects
+        const gone = Promise.reject(new TypeError('Object has been destroyed'));
+        gone.catch(() => {});
+        return gone;
+      }
       // A load still waiting when another one starts has been abandoned.
       this.settleLoad(loadError('ERR_ABORTED', -3, url));
       this.currentURL = url;
