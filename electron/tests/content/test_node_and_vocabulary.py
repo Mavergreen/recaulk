@@ -666,7 +666,7 @@ class Written(unittest.TestCase):
             r["input"]["bundle"]["identifier"] = good
             p.read_receipt(*t.packed(r))
         rule = [x for x in p.RECEIPT["rules"] if x["id"] == "written"][0]
-        for word in ("CFBundleIdentifier of the type bundle-id", "makes up none", "amendment 14"):
+        for word in ("CFBundleIdentifier of the type bundle-id", "makes up none for it, unless a later decision of the maintainer says so", "amendment 14"):
             self.assertIn(word, rule["says"])
         self.assertEqual(rule["wrong"], "Conversion refuses, and says why.")
 
