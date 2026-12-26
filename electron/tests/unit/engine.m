@@ -187,6 +187,7 @@ static void settle(void) { if (gDefers) turn(0.1, nil); }
     if (onMenu) onMenu(view);
     return items;
 }
+- (void)viewWantsToClose:(id<EHEngineView>)view { [events addObject:@"wantsToClose"]; }
 - (void)view:(id<EHEngineView>)view console:(NSDictionary *)entry { NSLog(@"console: %@", entry); }
 - (void)view:(id<EHEngineView>)view decideRequest:(NSURLRequest *)request stage:(NSString *)stage
      details:(NSDictionary *)details decision:(void (^)(NSURLRequest *request))decision {
@@ -207,6 +208,15 @@ static void settle(void) { if (gDefers) turn(0.1, nil); }
 - (NSDictionary *)detailsOf:(NSString *)stage url:(NSString *)url {
     for (NSArray *pair in requests) if ([pair[0] isEqual:stage] && [pair[1][@"url"] isEqual:url]) return pair[1];
     return nil;
+}
+@end
+
+// One that leaves out what a delegate may leave out
+@interface PlainHost : Host
+@end
+@implementation PlainHost
+- (BOOL)respondsToSelector:(SEL)selector {
+    return selector != @selector(view:menuItemsForContext:defaults:) && [super respondsToSelector:selector];
 }
 @end
 
@@ -1040,6 +1050,28 @@ static void files_entering(void) {
 #pragma mark - Requests and schemes
 
 static NSURLRequest *requestFor(NSString *url) { return [NSURLRequest requestWithURL:[NSURL URLWithString:url]]; }
+
+static void menu_items_unasked(void) {
+    NSArray *items = @[[[[NSMenuItem alloc] initWithTitle:@"Copy" action:NULL keyEquivalent:@""] autorelease]];
+    for (Class kind in @[[Host class], [PlainHost class]]) {
+        Host *host = [[kind new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        NSArray *given = [(id)view webView:(WebView *)[view view] contextMenuItemsForElement:@{} defaultMenuItems:items];
+        CHECK([given isEqual:items] && [host count:@"menu"] == (kind == [Host class]), @"%@ %@", given, host->events);
+        [view close];
+    }
+}
+
+// spec: EHEngine.h viewWantsToClose: -- WebKit1 doesn't tell the host of it
+static void page_closes_itself(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body>word</body>");
+    value(view, @"window.close(); ''");
+    turn(0.2, nil);
+    CHECK([host->events count] && [host count:@"wantsToClose"] == 0 && ![view closed], @"%@", host->events);
+    [view close];
+}
 
 #pragma mark - The number of a load
 
@@ -2332,7 +2364,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(zoom_round_trip), CASE(find_hit_and_miss), CASE(history), CASE(clear_history), CASE(editing_select_all),
     CASE(capture_size), CASE(edge_color), CASE(pdf_header), CASE(print_operation), CASE(view_lost_during_a_call),
     CASE(freeze_one_view), CASE(files_entering),
-    CASE(load_numbers),
+    CASE(menu_items_unasked), CASE(page_closes_itself), CASE(load_numbers),
     CASE(request_stages), CASE(request_cancelled), CASE(request_redirected), CASE(request_load_lost),
     CASE(close_inside_headers_received), CASE(scheme_request),
     CASE(download_events), CASE(download_decided_too_late), CASE(download_overwrites_only_if_told),

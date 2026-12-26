@@ -683,7 +683,8 @@ static NSString *const EHLoadNumber = @"EHLoadNumber";
     [[self retain] autorelease];
     EHAskNow(^{
         id<EHEngineViewDelegate> delegate = [self heldDelegate];
-        if (delegate) items = [delegate view:self menuItemsForContext:context defaults:defaultMenuItems];
+        if ([delegate respondsToSelector:@selector(view:menuItemsForContext:defaults:)])
+            items = [delegate view:self menuItemsForContext:context defaults:defaultMenuItems];
     });
     return items;
 }

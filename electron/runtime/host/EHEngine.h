@@ -208,10 +208,13 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 - (void)view:(id<EHEngineView>)view chooseFiles:(NSDictionary *)options decision:(void (^)(NSArray *paths))decision;
 - (void)view:(id<EHEngineView>)view decidePermission:(NSString *)permission from:(EHFrameRef *)frame
     decision:(void (^)(BOOL allow))decision;                                         // unsent in stage 1
-// context: "linkURL", "srcURL" and "selectionText", strings; "isEditable", an NSNumber
-- (NSArray *)view:(id<EHEngineView>)view menuItemsForContext:(NSDictionary *)context defaults:(NSArray *)items;
 - (void)view:(id<EHEngineView>)view console:(NSDictionary *)entry;   // "message", "lineNumber", "sourceURL", as WebKit1 has them
-@optional   // an engine that cannot intercept requests never sends these; the feature is then partial (stage 3)
+@optional
+// The page called window.close(). WebKit1 never sends it, as today.
+- (void)viewWantsToClose:(id<EHEngineView>)view;
+// context: "linkURL", "srcURL" and "selectionText", strings; "isEditable", an NSNumber. An engine that can't ask never sends it.
+- (NSArray *)view:(id<EHEngineView>)view menuItemsForContext:(NSDictionary *)context defaults:(NSArray *)items;
+// An engine that cannot intercept requests never sends the two below; the feature is then partial (stage 3).
 // stage: "beforeRequest", then "beforeSendHeaders", which describes the request that the first decision gave. nil cancels.
 // If the decision closes the view, or stops or replaces the load of the page itself, it is not used, and nothing more is
 // asked or told. If it stops a page that is already shown, WebKit1 still uses it for a resource of that page.
