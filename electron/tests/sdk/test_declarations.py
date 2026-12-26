@@ -12,6 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "declarations.py")
 SDK = os.path.join(HERE, os.pardir, os.pardir, "sdk")
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
+VERSION = "9625.2.8.11.9.3"
 API = "Source/WebKit/UIProcess/API/Cocoa/"
 
 # WebKit's own form at the commit
@@ -127,7 +128,8 @@ class Case(unittest.TestCase):
         return p.returncode, out
 
     def record(self):
-        status, out = self.tool("record", self.sdk, "--source", self.source, "--commit", COMMIT)
+        status, out = self.tool("record", self.sdk, "--source", self.source, "--commit", COMMIT,
+                                "--version", VERSION)
         self.assertEqual(status, 0, out)
 
     def entries(self):
@@ -271,9 +273,97 @@ class Case(unittest.TestCase):
 
     def test_record_refuses_what_webkit_does_not_declare(self):
         self.change("(NSInteger)index", "(int)index")
-        status, out = self.tool("record", self.sdk, "--source", self.source, "--commit", COMMIT)
+        status, out = self.tool("record", self.sdk, "--source", self.source, "--commit", COMMIT,
+                                "--version", VERSION)
         self.assertEqual(status, 1, out)
         self.assertIn("-[WKThing frameAtIndex:]", out)
+
+    def webkit_source(self, old, new):
+        path = os.path.join(self.sdk, "webkit-source")
+        with open(path) as f:
+            text = f.read()
+        self.assertIn(old, text)
+        write(path, text.replace(old, new))
+
+    def test_another_release_pinned_fails_with_no_webkit(self):
+        pin = os.path.join(self.root, "version")
+        write(pin, "VERSION=%s\nSHA256=x\n" % VERSION)
+        self.passes("--pin", pin)
+        for text in ("VERSION=9625.2.8.11.9.4\nSHA256=x\n", "SHA256=x\n", "VERSION=%s1\n" % VERSION):
+            write(pin, text)
+            self.fails([VERSION, "record"], "--pin", pin)
+
+    def test_webkit_source_cites_what_sources_json_does(self):
+        self.webkit_source(COMMIT, "f" * 40)
+        self.fails(["COMMIT"])
+        self.record()
+        self.webkit_source("WKThing.h", "WKOther.h")
+        self.fails([API + "WKOther.h", API + "WKThing.h"])
+
+    def test_a_source_file_that_is_not_the_recorded_one(self):
+        write(os.path.join(self.source, API, "WKThing.h"), UPSTREAM + "// one more line\n")
+        self.fails([API + "WKThing.h", "SHA-256"], "--source", self.source)
+
+    def test_a_stub_that_is_not_what_the_headers_declare(self):
+        path = os.path.join(self.sdk, "WebKit.tbd")
+        with open(path) as f:
+            stub = f.read()
+        for name in ("[ WKThing ]", "[ _WKThingName ]"):
+            self.assertIn(name, stub)
+            write(path, stub.replace(name, "[ ]"))
+            self.fails(["WebKit.tbd"])
+        self.assertNotIn("WKThingDelegate", stub)
+
+    def upstream(self, old, new, text=UPSTREAM):
+        self.assertEqual(text.count(old), 1, old)
+        write(os.path.join(self.source, API, "WKThing.h"), text.replace(old, new))
+        return self.tool("record", self.sdk, "--source", self.source, "--commit", COMMIT, "--version", VERSION)
+
+    def test_a_declaration_that_macos_does_not_have(self):
+        method = "- (nullable WKFrame *)frameAtIndex:(NSInteger)index;"
+        name = "-[WKThing frameAtIndex:]"
+        for old, new, refused, why in (
+                (method, method[:-1] + " WK_API_UNAVAILABLE(macos);", name, "unavailable on macOS"),
+                (method, method[:-1] + " WK_API_AVAILABLE(ios(16.0)) API_UNAVAILABLE(watchos, macos);", name, "unavailable"),
+                ("copy) NSString *title;", "copy) NSString *title WK_API_UNAVAILABLE(macos);", "WKThing.title", "unavailable"),
+                ("WKKindTwo WK_API_AVAILABLE(macos(11.3), ios(14.5))", "WKKindTwo WK_API_UNAVAILABLE(macos)", "WKKind",
+                 "unavailable"),
+                ("WK_CLASS_AVAILABLE(macos(10.10), ios(8.0))", "WK_API_UNAVAILABLE(macos)", name, "unavailable"),
+                ("WK_SWIFT_UI_ACTOR\n@protocol", "WK_API_UNAVAILABLE(macos)\n@protocol", "-[WKThingDelegate thingMust:]",
+                 "unavailable"),
+                (method, "#if TARGET_OS_IPHONE\n" + method + "\n#endif", name, "#if TARGET_OS_IPHONE"),
+                (method, "#if !TARGET_OS_IPHONE\n#else\n" + method + "\n#endif", name, "#else"),
+                (method, "#if TARGET_OS_OSX\n#elif TARGET_OS_OSX\n" + method + "\n#endif", name, "#elif"),
+                (method, "#if TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)\n#if TARGET_OS_OSX\n" + method
+                 + "\n#endif\n#endif", name, "TARGET_OS_IOS"),
+                (method, "#if TARGET_OS_OSX && __MAC_OS_X_VERSION_MIN_REQUIRED >= 150000\n" + method + "\n#endif", name,
+                 "150000"),
+                (method, "#if ENABLE(SOMETHING)\n" + method + "\n#endif", name, "ENABLE"),
+                (method, "#if __has_include(<Some/Thing.h>)\n#else\n" + method + "\n#endif", name, "#else")):
+            status, out = self.upstream(old, new)
+            self.assertEqual(status, 1, new)
+            for word in (refused + " this way", why):
+                self.assertIn(word, out)
+
+    def test_a_declaration_that_macos_has_among_others_that_it_lacks(self):
+        method = "- (nullable WKFrame *)frameAtIndex:(NSInteger)index;"
+        for new in (method[:-1] + " WK_API_UNAVAILABLE(tvos, watchos);",
+                    "- (void)no WK_API_UNAVAILABLE(macos);\n" + method + "\n- (void)not WK_API_UNAVAILABLE(macos);",
+                    "#if TARGET_OS_IPHONE\n- (void)no;\n#endif\n" + method,
+                    "#if TARGET_OS_IPHONE\n#elif TARGET_OS_OSX\n" + method + "\n#endif",
+                    "#if TARGET_OS_IPHONE\n#else\n" + method + "\n#endif",
+                    "#if ENABLE(X) && TARGET_OS_IPHONE\n#else\n" + method + "\n#endif",
+                    "#if !TARGET_OS_TV && !(TARGET_OS_WATCH)\n#ifndef __swift__\n" + method + "\n#endif\n#endif"):
+            status, out = self.upstream(method, new)
+            self.assertEqual(status, 0, new + out)
+        for before in ("WK_API_UNAVAILABLE(macos)\n@interface WKNot : NSObject\n@end\n",
+                       "extern int WKNo WK_API_UNAVAILABLE(macos);\n"):
+            status, out = self.upstream("WK_CLASS_AVAILABLE(", before + "WK_CLASS_AVAILABLE(")
+            self.assertEqual(status, 0, out)
+
+    def test_our_own_header_cannot_say_that_macos_lacks_something(self):
+        self.change("(NSInteger)index;", "(NSInteger)index WK_API_UNAVAILABLE(macos);")
+        self.fails(["-[WKThing frameAtIndex:]", "unavailable on macOS"])
 
 
 class Shipped(unittest.TestCase):

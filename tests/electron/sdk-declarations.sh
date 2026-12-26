@@ -1,14 +1,13 @@
 #!/bin/sh
-# platform: host-agnostic -- python3, clang22, the 10.9 SDK and the network; the installed headers only where Aqua WebKit is
-# spec: electron/tests/sdk/declarations.py -- each of electron/sdk/include's declarations is WebKit's, at the line and
-#       commit that electron/sdk/sources.json cites, and together they compile for 10.9
+# platform: host-agnostic -- python3, clang22 and the 10.9 SDK; the installed headers only where Aqua WebKit is
+# spec: electron/tests/sdk/declarations.py -- each of electron/sdk/include's declarations is the one recorded in
+#       electron/sdk, for the release that components/aquawebkit/version pins, and together they compile for 10.9. A
+#       publishing run runs this, so it reads nothing of WebKit's from the network: sdk-declarations-source.sh does
 #   usage: sh tests/electron/sdk-declarations.sh
-#          WEBKIT_SOURCE, when set, holds WebKit's files at that commit, by their paths, and nothing is fetched
 #          AQUA_WEBKIT_HEADERS, when set, is where the installed headers are
 set -eu
 cd "$(dirname "$0")/../.."
 . build/msc.sh
-. "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 D="$(mktemp -d "${TMPDIR:-/tmp}/sdk-declarations.XXXXXX")"
@@ -19,17 +18,7 @@ declarations() { python3 -B electron/tests/sdk/declarations.py "$@"; }
 
 python3 -B -m unittest electron/tests/sdk/test_declarations.py || bad "the checker's own tests fail"
 
-source="${WEBKIT_SOURCE:-}"
-if [ -z "$source" ]; then
-  source="$D/source"
-  declarations headers electron/sdk > "$D/headers"
-  while read -r commit header; do
-    mkdir -p "$source/$(dirname "$header")"
-    url="https://raw.githubusercontent.com/Wowfunhappy/WebKit/$commit/$header"
-    shipyard_curl "$url" "$source/$header" || bad "could not fetch $url, so its lines were not checked"
-  done < "$D/headers"
-fi
-declarations check electron/sdk --source "$source" || bad "a declaration is not what WebKit has at its commit"
+declarations check electron/sdk --pin components/aquawebkit/version || bad "a declaration is not the recorded one"
 
 installed="${AQUA_WEBKIT_HEADERS:-/System/Library/Frameworks/WebKit.framework/Versions/A/Headers}"
 if [ -f "$installed/WKWebView.h" ]; then
