@@ -3,6 +3,7 @@
 #import "EHWKEngine.h"
 #import "EHIPCPayload+Wire.h"
 
+NSString *carried(NSString *section);           // a file that the program carries; nil: none by this name
 NSString *wkScripts(void);                      // a directory with the runtime's scripts
 EHWKEngine *wkTestEngine(void);                 // of Electron 44.12.2
 NSDictionary *wireOf(EHIPCPayload *payload);

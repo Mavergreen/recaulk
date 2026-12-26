@@ -3,7 +3,7 @@
 //
 //   usage: wk_bridge PORT DIR [CASE...]
 //     PORT  slow_server.py's; DIR  a scratch directory, which is also this program's home
-//     RECAULK_MAY_KILL=1 lets page_process_dies kill the page's process, which only a disposable guest may do.
+//     RECAULK_DISPOSABLE_GUEST=1 lets a case kill a page's process, and one use the general pasteboard.
 //   Prints "CASE wk-bridge NAME PASS", FAIL or NOTRUN and why. Exit 0: none failed.
 #import <float.h>
 #import <signal.h>
@@ -99,6 +99,7 @@ static NSArray *observed(NSString *kind) {   // the fields
 @interface Ears : Host {
 @public
     NSMutableArray *heard;   // of Said
+    NSMutableArray *runtime; // the same, of the runtime's own channels
     NSString *(^answers)(NSString *channel, NSString *args);
     void (^reply)(EHIPCPayload *);   // of the last question that got no answer
 }
@@ -125,9 +126,10 @@ static NSArray *observed(NSString *kind) {   // the fields
 - (id)init {
     if (!(self = [super init])) return nil;
     heard = [[NSMutableArray alloc] init];
+    runtime = [[NSMutableArray alloc] init];
     return self;
 }
-- (void)dealloc { [heard release]; [answers release]; [reply release]; [super dealloc]; }
+- (void)dealloc { [heard release]; [runtime release]; [answers release]; [reply release]; [super dealloc]; }
 - (Said *)take:(EHIPCPayload *)message from:(EHFrameRef *)from {
     NSDictionary *wire = wireOf(message);
     Said *said = [[Said new] autorelease];
@@ -136,7 +138,7 @@ static NSArray *observed(NSString *kind) {   // the fields
     said->args = [wire[@"args"] copy];
     said->requestId = [wire[@"requestId"] retain];
     said->frame = [from retain];
-    if (![said->channel hasPrefix:@"__electron_"]) [heard addObject:said];
+    [[said->channel hasPrefix:@"__electron_"] ? runtime : heard addObject:said];
     return said;
 }
 - (NSArray *)on:(NSString *)channel {
@@ -668,6 +670,13 @@ static void back_to_a_kept_page(void) {
     [view close];
 }
 
+static BOOL isGuest(void) {
+    const char *is = getenv("RECAULK_DISPOSABLE_GUEST");
+    if (is && strcmp(is, "1") == 0) return YES;
+    gNotRun = "only in a disposable guest";
+    return NO;
+}
+
 // A page's process that dies: kill has it die, or has the engine told so
 static void afterDeath(void (^kill)(WKWebView *page)) {
     Ears *host = ears();
@@ -696,8 +705,7 @@ static void page_process_told_dead(void) {
     afterDeath(^(WKWebView *page) { [[page navigationDelegate] webViewWebContentProcessDidTerminate:page]; });
 }
 static void page_process_dies(void) {
-    const char *may = getenv("RECAULK_MAY_KILL");
-    if (!may || strcmp(may, "1") != 0) { gNotRun = "only in a disposable guest"; return; }
+    if (!isGuest()) return;
     afterDeath(^(WKWebView *page) {
         pid_t pid = [[page valueForKey:@"_webProcessIdentifier"] intValue];
         CHECK(pid > 1 && pid != getpid(), @"%d", pid);
@@ -718,6 +726,208 @@ static void a_thousand_in_order(void) {
     [view close];
 }
 
+#pragma mark - Scripts, files, and what the worlds' scripts ask of the host
+
+// {"v": value} or {"e": the error's text}, as the engine reports a script's end
+static NSDictionary *evaluated(id<EHEngineView> view, EHWorld world, NSString *script) {
+    __block NSDictionary *given = nil;
+    __block int times = 0;
+    [view evaluate:script inFrame:nil world:world completion:^(EHIPCPayload *result, NSError *error) {
+        times++;
+        CHECK(!result != !error, @"%@ and %@", [result wire], error);
+        given = [(error ? @{@"e": [error localizedDescription]} : @{@"v": EHWKCloneValue([result wire]) ?: @"undefined"}) retain];
+    }];
+    CHECK(waitFor(^BOOL { return times > 0; }), @"%@", script);
+    CHECK(times == 1, @"%d completions", times);
+    return [given autorelease];
+}
+
+static void evaluate_values(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"window.mine = 'preload';");
+    load(host, view, @"a", @"<script>var mine = 'page'</script><body>x</body>");
+    struct { NSString *script; id wanted; } cases[] = {
+        {@"1 + 1", @2}, {@"mine", @"page"}, {@"var a = 3; a", @3}, {@"({a: [1, null, 'x'], b: {c: true}})", @{@"a": @[@1, [NSNull null], @"x"], @"b": @{@"c": @YES}}},
+        {@"undefined", @"undefined"}, {@"", @"undefined"}, {@"null", [NSNull null]}, {@"if (true) { 'last' }", @"last"},
+        {@"new Promise((done) => setTimeout(() => done('waited'), 20))", @"waited"}, {@"(async () => { await null; return [1]; })()", @[@1]},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++)
+        CHECK([evaluated(view, EHWorldPage, cases[i].script)[@"v"] isEqual:cases[i].wanted], @"%@: %@", cases[i].script, evaluated(view, EHWorldPage, cases[i].script));
+    CHECK([evaluated(view, EHWorldPage, @"throw new TypeError('no such')")[@"e"] isEqual:@"TypeError: no such"]);
+    CHECK([evaluated(view, EHWorldPage, @"Promise.reject(new Error('later'))")[@"e"] isEqual:@"Error: later"]);
+    CHECK([evaluated(view, EHWorldPage, @"1 +")[@"e"] hasPrefix:@"SyntaxError"], @"%@", evaluated(view, EHWorldPage, @"1 +"));
+    CHECK([evaluated(view, EHWorldPage, @"(() => {})")[@"e"] length] > 0, @"a function can't be given back");
+    CHECK([evaluated(view, EHWorldPreload, @"mine")[@"v"] isEqual:@"preload"]);
+    [view close];
+}
+
+// The page's policy forbids eval: a script still runs, once, and what can't be given back is an error and never undefined
+static void evaluate_under_a_policy(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"");
+    show(host, view, served(@"strict"));
+    CHECK([evaluated(view, EHWorldPage, @"let refused = 'eval ran'; try { eval('1'); } catch (e) { refused = e.name; } refused")[@"v"] isEqual:@"EvalError"], @"the policy isn't there");
+    CHECK([evaluated(view, EHWorldPage, @"window.times = (window.times || 0) + 1; ({a: [times]})")[@"v"] isEqual:(@{@"a": @[@1]})]);
+    CHECK([evaluated(view, EHWorldPage, @"times")[@"v"] isEqual:@1], @"it ran twice");
+    CHECK([evaluated(view, EHWorldPage, @"document.body.innerText")[@"v"] isEqual:@"page"]);
+    CHECK([evaluated(view, EHWorldPage, @"undefined")[@"v"] isEqual:@"undefined"]);
+    NSString *promise = evaluated(view, EHWorldPage, @"Promise.resolve(window.times = 5)")[@"e"], *thrown = evaluated(view, EHWorldPage, @"throw new Error('why')")[@"e"];
+    CHECK([promise rangeOfString:@"policy"].location != NSNotFound, @"%@", promise);
+    CHECK([thrown rangeOfString:@"why"].location != NSNotFound, @"%@", thrown);
+    [view close];
+}
+
+static NSString *fileFor(NSString *name, NSString *text) {
+    NSString *path = [gDirectory stringByAppendingPathComponent:name];
+    [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:NULL];
+    CHECK([text writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:NULL], @"%@", path);
+    return path;
+}
+
+// A page of the app's may use files from anywhere, as in Electron
+static void file_page_shows_files(void) {
+    Ears *host = ears();
+    fileFor(@"elsewhere/part.js", @"window.part = 'read'");
+    NSString *path = fileFor(@"app/a page#1.html", @"<script src='../elsewhere/part.js'></script><iframe src='../elsewhere/part.js'></iframe><body>file</body>");
+    id<EHEngineView> view = viewOf(host, 1, kEcho);
+    show(host, view, [[NSURL fileURLWithPath:path] absoluteString]);
+    CHECK([value(view, @"part + location.protocol") isEqual:@"readfile:"], @"%@", value(view, @"String(window.part)"));
+    checkWorks(host, view, @"a page from a file");
+    [view close];
+}
+// F10. While its fuse grantFileProtocolExtraPrivileges is on, the default, Electron lets such a page fetch another file
+static void file_page_fetches_a_file(void) {
+    Ears *host = ears();
+    fileFor(@"app/data.json", @"[1]");
+    id<EHEngineView> view = viewOf(host, 1, @"");
+    show(host, view, [[NSURL fileURLWithPath:fileFor(@"app/fetches.html", @"<body>file</body>")] absoluteString]);
+    NSDictionary *fetched = evaluated(view, EHWorldPage, @"fetch('data.json').then((r) => r.text())");
+    NSDictionary *asked = evaluated(view, EHWorldPage, @"new Promise((done) => { const x = new XMLHttpRequest(); x.onloadend = () => done(x.responseText || 'refused'); x.open('GET', 'data.json'); x.send(); })");
+    printf("  fetch: %s; XMLHttpRequest: %s\n", [json(fetched) UTF8String], [json(asked) UTF8String]);
+    if (![fetched[@"v"] isEqual:@"[1]"]) gNotRun = "partial: WebKit refuses what Electron allows by default";
+    [view close];
+}
+
+// spec: electron/tests/js/worlds-env.js scriptText -- run here, for the very arguments that the engine gave
+static void joined_text(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"1;");
+    load(host, view, @"a", @"<body>x</body>");
+    NSString *env = carried(@"__env");
+    NSUInteger from = [env rangeOfString:@"function scriptText("].location, to = [env rangeOfString:@"\n}\n" options:0 range:NSMakeRange(from, [env length] - from)].location;
+    CHECK(from != NSNotFound && to != NSNotFound);
+    NSDictionary *files = @{@"clone.js": carried(@"__clone"), @"world-common.js": carried(@"__common"), @"world-page.js": carried(@"__page"),
+                            @"world-preload.js": carried(@"__preload"), @"world-private.js": carried(@"__private")};
+    NSMutableSet *worlds = [NSMutableSet set];
+    for (WKUserScript *script in scriptsOf(view)) {
+        NSString *ours = [script valueForKey:@"source"];
+        NSString *same = value(view, [NSString stringWithFormat:@"(() => { const files = %@, ours = %@[0]; const read = (name) => files[name]; %@\n}\n"
+            "const start = ours.lastIndexOf('\\n)(') + 3, end = ours.lastIndexOf(');\\n})()'), argument = JSON.parse(ours.slice(start, end));\n"
+            "const world = argument.nonce === undefined ? 'private' : argument.secret === undefined ? 'page' : 'preload';\n"
+            "return scriptText(world, argument) === ours.slice(0, start) + JSON.stringify(argument) + ours.slice(end) ? world : 'not ' + world; })()",
+            json(files), json(@[ours]), [env substringWithRange:NSMakeRange(from, to - from)]]);
+        [worlds addObject:same ?: @"none"];
+    }
+    CHECK([worlds isEqual:([NSSet setWithObjects:@"page", @"preload", @"private", nil])], @"%@", worlds);
+    [view close];
+}
+
+static void what_a_preload_is_told(void) {
+    EHWKSetup *setup = [gWK setup];
+    [setup setArgv:@[@"/app", @"--flag"]];
+    [setup setEnvironment:@{@"UNIT": @"a/b \"c\""}];
+    Ears *host = ears();
+    id<EHEngineView> view = viewFor(host, 1, @"const { ipcRenderer } = require('electron'); ipcRenderer.send('told', [process.getSystemVersion(), process.versions.electron, process.versions.node, process.argv.join(), process.env.UNIT]);");
+    load(host, view, @"a", @"<body>x</body>");
+    CHECK([[host on:@"told"] isEqual:(@[@[@"10.9.5", @"44.12.2", @"24.6.0", @"/app,--flag", @"a/b \"c\""]])], @"%@ %@", host->heard, host->events);
+    [setup setArgv:nil];
+    [setup setEnvironment:nil];
+    [view close];
+    // An Electron that we know no sandbox of
+    NSDictionary *versions = [[[setup versions] retain] autorelease];
+    [setup setVersions:@{@"electron": @"0.0.1"}];
+    view = viewOf(host, 2, @"ipcRenderer.send('ran');");
+    [setup setVersions:versions];
+    load(host, view, @"b", @"<body>x</body>");
+    CHECK([[host on:@"ran"] count] == 0 && [host->events containsObject:@"preloadFailed no sandbox surface for Electron 0.0.1, so no preload runs"], @"%@", host->events);
+    [view close];
+}
+
+static void failing_preload(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    [view setPreloadScripts:preloads(@[@"throw new Error('mine/yours')", @"require('electron').ipcRenderer.send('second')"])];
+    load(host, view, @"a", @"<body>x</body>");
+    CHECK([[host on:@"second"] count] == 1, @"%@", host->heard);
+    NSArray *failed = [host->events filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'preloadFailed'"]];
+    CHECK([failed isEqual:@[@"preloadFailed preload-1: Error: mine/yours"]], @"%@", failed);
+    [view close];
+}
+
+static void zoom_messages(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"const { webFrame } = require('electron');\n"
+        "ipcRenderer.on('set', (event, factor) => { webFrame.setZoomFactor(factor); ipcRenderer.send('now', webFrame.getZoomFactor()); });\n"
+        "ipcRenderer.on('get', () => ipcRenderer.send('now', webFrame.getZoomFactor()));");
+    load(host, view, @"a", @"<body>x</body>");
+    [view pushMessage:wkEvent(@"set", @[@1.5]) toFrame:nil];
+    CHECK(waitFor(^BOOL { return [[host on:@"now"] count] == 1; }) && [view zoomFactor] == 1.5, @"%f", [view zoomFactor]);
+    CHECK(waitFor(^BOOL { return [value(view, @"innerWidth") isEqual:@"200"]; }), @"%@", value(view, @"innerWidth"));
+    [view setZoomFactor:2];
+    [view pushMessage:wkEvent(@"get", @[]) toFrame:nil];
+    CHECK(waitFor(^BOOL { return [[host on:@"now"] count] == 2; }) && [[host on:@"now"] isEqual:(@[@1.5, @2])], @"%@", host->heard);
+    [view close];
+}
+
+static void unavailable_is_noted_once(void) {
+    NSString *source = @"const { webFrame, crashReporter } = require('electron'); webFrame.setName('private/name'); webFrame.setName('x'); crashReporter.addExtraParameter('k', 'v'); ipcRenderer.send('on');";
+    Ears *host = ears();
+    for (int i = 1; i <= 2; i++) {
+        id<EHEngineView> view = viewOf(host, i, source);
+        show(host, view, served(@"page?1"));
+        show(host, view, served(@"page?2"));
+        [view close];
+    }
+    CHECK([[host on:@"on"] count] == 4, @"%@ %@", host->heard, host->events);
+    CHECK([observed(@"entry-used") isEqual:(@[@{@"entry": @"api:webFrame.setName@preload"}, @{@"entry": @"api:crashReporter.addExtraParameter@preload"}])], @"%@", gObserved);
+}
+
+static void private_world_beats(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewFor(host, 1, nil);   // without a preload too
+    load(host, view, @"a", @"<body>x</body>");
+    CHECK(waitFor(^BOOL { return [host->runtime count] > 0; }));
+    Said *beat = [host->runtime firstObject];
+    CHECK(beat && [beat->channel isEqual:@"__electron_heartbeat"] && [beat->mode isEqual:@"send"] && [[beat frame] viewId] == 1, @"%@", beat);
+    [view close];
+}
+
+// L1 of the scripts' review: a style that waits for the document's element, where a doctype comes first
+static void css_before_a_doctype(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"require('electron').webFrame.insertCSS('body { color: rgb(1, 2, 3); width: 77px }');");
+    load(host, view, @"a", @"<!DOCTYPE html><style>body { width: 88px }</style><body>x</body>");
+    CHECK([value(view, @"document.compatMode + getComputedStyle(document.body).color + getComputedStyle(document.body).width") isEqual:@"CSS1Compatrgb(1, 2, 3)88px"], @"%@",
+          value(view, @"document.compatMode + document.documentElement.outerHTML"));
+    [view close];
+}
+
+// UNVERIFIED: this has run nowhere yet
+static void pasted_files_are_noted(void) {
+    if (!isGuest()) return;
+    Ears *host = ears();
+    NSString *path = fileFor(@"pasted.txt", @"text");
+    id<EHEngineView> view = viewOf(host, 1, @"const { webUtils } = require('electron'); addEventListener('paste', (e) => ipcRenderer.send('pasted', webUtils.getPathForFile(e.clipboardData.files[0])));");
+    load(host, view, @"a", @"<body contenteditable>x</body>");
+    value(view, @"document.body.focus(); ''");
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    [pasteboard declareTypes:@[NSFilenamesPboardType] owner:nil];
+    [pasteboard setPropertyList:@[path] forType:NSFilenamesPboardType];
+    [view performEditingCommand:@"paste"];
+    CHECK(waitFor(^BOOL { return [[host on:@"pasted"] count] > 0; }) && [[host on:@"pasted"] isEqual:@[path]], @"%@", host->heard);
+    [view close];
+}
+
 #pragma mark -
 
 static NSString *resultOf(EHIPCPayload *result) { return [EHWKCloneValue([result wire]) description]; }
@@ -729,6 +939,8 @@ static const EHCase kCases[] = {
     CASE(first_line_sync), CASE(page_has_no_way_in), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
     CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
     CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
+    CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),
+    CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted),
 };
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 

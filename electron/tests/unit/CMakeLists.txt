@@ -33,6 +33,10 @@ foreach(script clone:clone.js common:world-common.js page:world-page.js preload:
     target_link_libraries(${program} PRIVATE "-Wl,-sectcreate,__SCRIPTS,__${section},${js}/${file}")
   endforeach()
 endforeach()
+# wk_bridge holds the engine's joined text to that of the scripts' own tests
+set(worlds_env "${CMAKE_CURRENT_SOURCE_DIR}/../js/worlds-env.js")
+list(APPEND carried "${worlds_env}")
+target_link_libraries(wk_bridge PRIVATE "-Wl,-sectcreate,__SCRIPTS,__env,${worlds_env}")
 foreach(program engine wk_bridge)
   target_sources(${program} PRIVATE wk_scripts.m ${wk_sources})
   target_include_directories(${program} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/include")

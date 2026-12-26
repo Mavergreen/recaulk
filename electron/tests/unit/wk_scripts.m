@@ -3,16 +3,20 @@
 #import "engine_host.h"
 #import "wk_scripts.h"
 
+NSString *carried(NSString *section) {
+    unsigned long size = 0;
+    const uint8_t *bytes = getsectiondata(&_mh_execute_header, "__SCRIPTS", [section UTF8String], &size);
+    return bytes ? [[[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding] autorelease] : nil;
+}
+
 NSString *wkScripts(void) {
     NSString *directory = [gDirectory stringByAppendingPathComponent:@"js"];
     [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
     NSDictionary *files = @{@"__clone": @"clone.js", @"__common": @"world-common.js", @"__page": @"world-page.js",
                             @"__preload": @"world-preload.js", @"__private": @"world-private.js", @"__surface": @"sandbox-surface.json"};
     for (NSString *section in files) {
-        unsigned long size = 0;
-        const uint8_t *bytes = getsectiondata(&_mh_execute_header, "__SCRIPTS", [section UTF8String], &size);
-        NSData *text = bytes ? [NSData dataWithBytes:bytes length:size] : nil;
-        CHECK([text writeToFile:[directory stringByAppendingPathComponent:files[section]] atomically:NO], @"%@", section);
+        CHECK([carried(section) writeToFile:[directory stringByAppendingPathComponent:files[section]] atomically:NO encoding:NSUTF8StringEncoding
+                                      error:NULL], @"%@", section);
     }
     return directory;
 }
