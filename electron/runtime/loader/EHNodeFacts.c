@@ -276,7 +276,7 @@ static int check_only_libcxx(const char *real, char *why, size_t size) {
 static int plist_text(CFDictionaryRef plist, CFStringRef key, char *out, CFIndex size) {
     CFTypeRef value = CFDictionaryGetValue(plist, key);
     return value && CFGetTypeID(value) == CFStringGetTypeID() &&
-        CFStringGetCString((CFStringRef)value, out, size, kCFStringEncodingUTF8);
+        CFStringGetCString((CFStringRef)value, out, size, kCFStringEncodingUTF8) && *out;
 }
 
 int EHProductOf(const char *library, char product[64], char version[64], char *why, size_t size) {

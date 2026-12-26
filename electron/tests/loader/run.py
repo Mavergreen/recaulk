@@ -606,15 +606,28 @@ class Loader(Base):
         self.refuses("Node: node24 24.99.0-mavericks.1 can't be loaded: Library not loaded: @rpath/libother.dylib")
         put("libcxx.dylib", os.path.join(prefix, "lib", "libother.dylib"))
         self.refuses("Node: node24 24.99.0-mavericks.1 can't be loaded: Symbol not found: _EHTestNode")
-        with open(libnode, "wb") as f:
-            f.write(b"text")
-        self.refuses("Node: %s can't be loaded: " % "@rpath/libnode.137.dylib")
+        with open(os.path.join(PROGRAMS, "libnode-full.dylib"), "rb") as f:
+            arm = bytearray(f.read())
+        arm[4:8] = b"\x0c\0\0\x01"
+        for data in (b"text", bytes(arm)):
+            with open(libnode, "wb") as f:
+                f.write(data)
+            self.refuses("Node: node24 24.99.0-mavericks.1 can't be loaded: Library not loaded: @rpath/libnode.137.dylib")
+        put("core-on-newer.dylib", core)
+        put("libnode-full.dylib", libnode)
+        self.refuses("Node: node24 24.99.0-mavericks.1 can't be loaded: ")
+        put("core-on-node.dylib", core)
         os.remove(libnode)
-        self.refuses("Node: @rpath/libnode.137.dylib can't be loaded: ")
+        # nothing of the current directory may say what Node it is
+        here = os.path.join(self.home, "@rpath")
+        os.mkdir(here)
+        with open(os.path.join(here, "mavergreen.plist"), "wb") as f:
+            plistlib.dump({"product": "made-up", "version": "6.6.6"}, f)
+        self.refuses("Node: @rpath/libnode.137.dylib can't be loaded: ", cwd=self.home)
         os.remove(os.path.join(prefix, "mavergreen.plist"))
         put("libnode-alone.dylib", libnode)
         self.refuses("Node: %s doesn't have _EHTestNode" % libnode)
-        self.assertEqual(self.events()[n:], node * 6)
+        self.assertEqual(self.events()[n:], node * 8)
         # another library, or the core itself, is no Node's fault
         put("core-on-other.dylib", core)
         self.refuses("Recaulk's Electron runtime: dlopen(")
@@ -623,7 +636,7 @@ class Loader(Base):
         with open(os.path.join(PROGRAMS, "core.dylib"), "rb") as f, open(core, "wb") as to:
             to.write(f.read()[:3000])
         self.refuses("Recaulk's Electron runtime: dlopen(")
-        self.assertEqual(self.events()[n:], node * 6)
+        self.assertEqual(self.events()[n:], node * 8)
 
     def test_asked_to_run_as_node(self):
         node = {"ELECTRON_RUN_AS_NODE": "1"}

@@ -1,4 +1,5 @@
 #include "loader.h"
+#include "EHImage.h"
 #include "EHNodeFacts.h"
 #include "EHObserve.h"
 #include "EHRefusal.h"
@@ -148,18 +149,36 @@ static int lineAfter(const char *text, const char *label, char out[PATH_MAX]) {
     return n && snprintf(out, PATH_MAX, "%.*s", n, at + strlen(label)) < PATH_MAX;
 }
 
+typedef struct { char product[64], version[64]; } Release;
+
+static int releaseOf(void *release, const char *file) {
+    Release *r = release;
+    return !EHProductOf(file, r->product, r->version, NULL, 0);
+}
+
+// Of LIBNODE, as dyld named it: a path, or the name that the image at FROM loads it by, which dyld found no use in.
+static int findRelease(const char *libnode, const char *from, Release *release) {
+    char real[PATH_MAX];
+    if (libnode[0] == '/') return realpath(libnode, real) && releaseOf(release, real);
+    EHImage image = {EHImageRead(from, NULL, 0), from};
+    int found = image.header && EHImageEachFile(&image, libnode, releaseOf, release);
+    free((void *)(uintptr_t)image.header);
+    return found;
+}
+
 // spec: requirements-schema.json, rule bound -- whether SAID, dlopen's error for the core, is about a Node. Then WHY names
 //       its release, as the mavergreen.plist of its prefix has it.
 // platform: dyld says "Symbol not found: ", "Referenced from: " and "Expected in: ", or "Library not loaded: " and the second,
 //           each on a line (measured on 10.9.5, with libraries made for it)
 static int isNodesFault(const char *said, char *why, size_t size) {
-    char symbol[PATH_MAX], from[PATH_MAX], in[PATH_MAX], product[64], version[64], node[PATH_MAX + 1];
+    char symbol[PATH_MAX], from[PATH_MAX] = "", in[PATH_MAX], node[PATH_MAX + 1];
+    Release release;
     int misses = lineAfter(said, "Symbol not found: ", symbol) && lineAfter(said, "Expected in: ", in) && EHIsLibnode(in);
     const char *libnode = misses ? in : lineAfter(said, "Referenced from: ", from) && EHIsLibnode(from) ? from
                         : lineAfter(said, "Library not loaded: ", in) && EHIsLibnode(in) ? in : NULL;
     if (!libnode) return 0;
-    if (EHProductOf(libnode, product, version, NULL, 0)) snprintf(node, sizeof node, "%s", libnode);
-    else snprintf(node, sizeof node, "%s %s", product, version);
+    if (findRelease(libnode, from, &release)) snprintf(node, sizeof node, "%s %s", release.product, release.version);
+    else snprintf(node, sizeof node, "%s", libnode);
     if (misses) return !EHRefused(why, size, "%s doesn't have %s, which this runtime needs", node, symbol);
     const char *what = strstr(said, "): ");         // after "dlopen(PATH, MODE"
     return !EHRefused(why, size, "%s can't be loaded: %s", node, what ? what + 3 : said);

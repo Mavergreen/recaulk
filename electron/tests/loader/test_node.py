@@ -104,6 +104,11 @@ class Installed(Case):
         # the first of its rpaths has none, and the second has a link to another prefix: the real one counts
         self.library("libnode-two-rpaths.dylib")
         self.assertEqual(self.read()["version"], "22.1.8-mavericks.51")
+        # platform: dyld goes on to the next rpath from a file that it can't load
+        os.mkdir(os.path.join(self.node, "lib", "none"))
+        with open(os.path.join(self.node, "lib", "none", "libc++.1.dylib"), "w") as f:
+            f.write("text")
+        self.assertEqual(self.read()["version"], "22.1.8-mavericks.51")
         other = os.path.join(self.root, "other")
         shutil.copytree(self.cxx, other)
         self.plist(other, product="libcxx23", version="23.0.0-mavericks.1")
@@ -112,12 +117,13 @@ class Installed(Case):
         self.assertEqual((self.read()["product"], self.read()["version"]), ("libcxx23", "23.0.0-mavericks.1"))
 
     def test_a_library_that_cannot_be_told(self):
-        for name, why in (("libnode-alone.dylib", "loads no libc++"), ("libcxx.dylib", "loads no libc++")):
+        for name, why in (("libnode-alone.dylib", "loads no libc++"), ("libcxx.dylib", "loads no libc++"),
+                          ("libnode-two.dylib", "loads 2 libc++ libraries")):
             self.library(name)
             self.lacks(why, libnode=self.libnode)
         self.library("libnode.dylib")
         plist = os.path.join(self.cxx, "mavergreen.plist")
-        for keys in ({}, {"product": "libcxx22"}, {"version": "1"}, {"product": 1, "version": "1"}, {"product": "x" * 64, "version": "1"}):
+        for keys in ({}, {"product": "libcxx22"}, {"version": "1"}, {"product": 1, "version": "1"}, {"product": "", "version": "1"}, {"product": "libcxx22", "version": ""}, {"product": "x" * 64, "version": "1"}):
             self.plist(self.cxx, **keys)
             self.lacks("names no product and version")
         with open(plist, "w") as f:
@@ -165,6 +171,7 @@ class Images(Case):
         said = self.loads(self.thin, self.fat((arm, b"junk"), (intel, self.thin)), self.fat((arm, self.thin)), self.fat((intel, b"junk")),
                           self.fat((intel, self.thin))[:4200])
         self.assertEqual(said[:2], [self.want] * 2)
+        said += self.loads(self.thin[:4] + struct.pack("<I", arm) + self.thin[8:])
         for x in said[2:]:
             self.assertTrue(x.startswith("0 ") and x.endswith("has no x86_64 image that can be read"), x)
 
@@ -174,6 +181,9 @@ class Images(Case):
         said = self.loads(image(b"/a.dylib"), image(b"/b.dyli\0"))
         self.assertTrue(said[0].startswith("0 "), said)
         self.assertEqual(said[1], "1 /b.dyli")
+        # and a command without a size, which would never be passed
+        none = struct.pack("<IIIIIIIIII", 0xFEEDFACF, 0x01000007, 3, 6, 1, 8, 0, 0, 0x99, 0)
+        self.assertTrue(self.loads(none)[0].startswith("0 "))
 
     def test_damage(self):
         """It reads nothing past what it has, whatever the file says: Guard Malloc puts each block at the end of a page."""

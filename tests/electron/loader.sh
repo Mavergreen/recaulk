@@ -75,6 +75,8 @@ lib libcxx.dylib @rpath/libc++.1.dylib
 lib libnode-alone.dylib @rpath/libnode.137.dylib
 cxx="-Wl,-needed_library,$D/programs/libcxx.dylib"
 lib libnode.dylib @rpath/libnode.137.dylib "$cxx" -Wl,-rpath,@loader_path/../../libcxx22/lib
+lib libcxx-too.dylib @rpath/libc++.2.dylib
+lib libnode-two.dylib @rpath/libnode.137.dylib "$cxx" "-Wl,-needed_library,$D/programs/libcxx-too.dylib" -Wl,-rpath,@loader_path/../../libcxx22/lib
 lib libnode-two-rpaths.dylib @rpath/libnode.137.dylib "$cxx" -Wl,-rpath,@loader_path/none -Wl,-rpath,@loader_path/../../libcxx22/lib
 PROGRAMS="$D/programs" python3 -B "$T/test_node.py"
 
@@ -90,9 +92,11 @@ link "$C/EHJSON.c" "$L/EHRefusal.c" "$T/dialog.c" "$T/refuse.c" -o "$D/programs/
 link -dynamiclib electron/tests/launcher/stuck-syslog.c -o "$D/programs/stuck-syslog.dylib"
 # spec: electron/content/schemas/requirements-schema.json, rule bound -- cores that take a name from a libnode, or from another library
 lib libnode-full.dylib @rpath/libnode.137.dylib -DHAS
+lib libnode-newer.dylib @rpath/libnode.137.dylib -DHAS -Wl,-compatibility_version,2 -Wl,-current_version,2
 lib libother.dylib @rpath/libother.dylib -DHAS
 lib libnode-needs-other.dylib @rpath/libnode.137.dylib -DNEEDS "$D/programs/libother.dylib" -Wl,-rpath,@loader_path
 core "$T/library.c" -DNEEDS "$D/programs/libnode-full.dylib" -Wl,-rpath,@loader_path/node24/lib -o "$D/programs/core-on-node.dylib"
+core "$T/library.c" -DNEEDS "$D/programs/libnode-newer.dylib" -Wl,-rpath,@loader_path/node24/lib -o "$D/programs/core-on-newer.dylib"
 core "$T/library.c" -DNEEDS "$D/programs/libother.dylib" -Wl,-rpath,@loader_path -o "$D/programs/core-on-other.dylib"
 PROGRAMS="$D/programs" python3 -B "$T/run.py" Loader
 echo 'loader OK'
