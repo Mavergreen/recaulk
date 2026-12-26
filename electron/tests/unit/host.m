@@ -183,6 +183,107 @@ static void menu_roles(void) {
     }
 }
 
+// What was recorded since the last look, each without its details
+static NSString *recorded(void) {
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSString *each in gCalls) [names addObject:[each hasPrefix:@"app told"] ? [each componentsSeparatedByString:@" {"][0] : each];
+    [gCalls removeAllObjects];
+    return [names componentsJoinedByString:@"; "];
+}
+#define RECORDED(...) do { NSString *got = recorded(); CHECK([got isEqual:__VA_ARGS__], @"%@", got); } while (0)
+
+// spec: electron/runtime/host/EHMainProcess.h didReceiveCommand: -- the app waits for the answer to a pause, which so can't wait
+//       for the engine; what the app then asks of the download does
+static StandInDownload *startedDownload(void) {
+    command(@"download.start", @{@"url": @"http://unit.invalid/file"});
+    StandInDownload *download = [[gEngine store] lastDownload];
+    [download setResumeData:[@"resume" dataUsingEncoding:NSUTF8StringEncoding]];
+    [[download delegate] download:download didReceiveResponse:[[[NSHTTPURLResponse alloc] initWithURL:
+        [NSURL URLWithString:@"http://unit.invalid/file"] statusCode:200 HTTPVersion:@"HTTP/1.1"
+        headerFields:@{@"Accept-Ranges": @"bytes", @"ETag": @"x"}] autorelease]];
+    [gCalls removeAllObjects];
+    return download;
+}
+static NSString *const kResumed = @"engine dataStoreForPartition: null; store resumeDownload:path: ; app told download.updated; "
+    "reply {resumed: true}";
+static void pause_and_resume(void) {
+    NSDictionary *which = @{@"downloadId": @1};
+    startedDownload();
+    command(@"download.pause", which);
+    if (!gLate) RECORDED(@"download cancelWithResumeData:; app told download.updated; reply {paused: true}");
+    else RECORDED(@"download cancelWithResumeData:; reply {paused: true}");
+    command(@"download.canResume", which);
+    RECORDED(@"reply 1");
+    command(@"download.resume", which);
+    if (gLate) {
+        RECORDED(@"");
+        turn();
+        RECORDED([@"app told download.updated; " stringByAppendingString:kResumed]);
+    } else RECORDED(kResumed);
+    command(@"download.resume", which);
+    RECORDED(@"reply {resumed: false}");   // it isn't paused
+}
+// Paused again before the engine has stopped: it stays paused, and can still be resumed
+static void pause_twice(void) {
+    NSDictionary *which = @{@"downloadId": @1};
+    startedDownload();
+    for (NSString *method in @[@"download.pause", @"download.pause", @"download.resume", @"download.pause"]) command(method, which);
+    if (gLate) {
+        RECORDED(@"download cancelWithResumeData:; reply {paused: true}; reply {paused: true}; reply {resumed: false}; reply {paused: true}");
+        turn();
+        RECORDED(@"app told download.updated");
+        command(@"download.pause", which);
+        RECORDED(@"reply {paused: true}");
+        command(@"download.resume", which);
+        RECORDED(kResumed);
+    } else {
+        [gCalls removeAllObjects];
+    }
+}
+static void cancelled_while_pausing(void) {
+    NSDictionary *which = @{@"downloadId": @1};
+    startedDownload();
+    for (NSString *method in @[@"download.pause", @"download.resume", @"download.cancel"]) command(method, which);
+    turn();
+    if (gLate) RECORDED(@"download cancelWithResumeData:; reply {paused: true}; download cancelWithResumeData:; "
+        "app told download.updated; app told download.done; reply null; reply {resumed: false}");
+    else [gCalls removeAllObjects];
+    command(@"download.canResume", which);
+    RECORDED(@"reply 0");
+}
+// spec: EHApp.m download:decideDestinationForName: -- paused in the app's will-download handler: no destination is given
+static void paused_in_will_download(void) {
+    StandInDownload *download = startedDownload();
+    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) {
+        command(@"download.pause", @{@"downloadId": @1});
+        return @{@"savePath": @"/there"};
+    }];
+    __block NSString *path = @"unanswered";
+    [[download delegate] download:download decideDestinationForName:@"x" decision:^(NSString *given, BOOL overwrite) { path = [given copy]; }];
+    CHECK(!path, @"%@", path);
+    turn();
+    [gCalls removeAllObjects];
+}
+
+// spec: electron/runtime/js/electron/browser-window.js findInPage -- called inside will-download: its answer comes after the
+//       handler has returned, and the handler's own waits for nothing
+static void found_in_will_download(void) {
+    StandInDownload *download = startedDownload();
+    [view() setFound:YES];
+    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) {
+        command(@"window.findInPage", @{@"windowId": @(kWindow), @"text": @"x"});
+        return @{@"savePath": @"/there"};
+    }];
+    __block NSString *path = nil;
+    [[download delegate] download:download decideDestinationForName:@"x" decision:^(NSString *given, BOOL overwrite) { path = [given copy]; }];
+    CHECK([path isEqual:@"/there"], @"%@", path);
+    BOOL answered = [gCalls containsObject:@"reply {found: true}"];
+    CHECK(answered == !gLate, @"%@", gCalls);
+    turn();
+    CHECK([gCalls containsObject:@"reply {found: true}"], @"%@", gCalls);
+    [gCalls removeAllObjects];
+}
+
 #pragma mark - Events
 
 static void will_redirect(void) {
@@ -546,6 +647,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
     CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(files_entering),
+    CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(paused_in_will_download), CASE(found_in_will_download),
 };
 
 static void runCase(void (*run)(void)) {

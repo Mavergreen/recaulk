@@ -163,6 +163,7 @@ function build(channel, env) {
       this.state = info.state || 'progressing';
       this.savePath = info.savePath || '';
       this.paused = false;
+      this.changes = 0;          // how often the app has paused or resumed it
       this.startTime = Date.now() / 1000;
       Object.assign(this, {
         url: info.url || '', filename: info.filename || '',
@@ -195,12 +196,19 @@ function build(channel, env) {
     isPaused() { return this.paused; }
     canResume() { return !!channel.callSync('download.canResume', { downloadId: this.id }); }
     pause() {
+      this.changes++;
       const result = channel.callSync('download.pause', { downloadId: this.id }) || {};
       this.paused = !!result.paused;
     }
     resume() {
-      const result = channel.callSync('download.resume', { downloadId: this.id }) || {};
-      if (result.resumed) this.paused = false;
+      // The host may have to wait for the engine, which can still be pausing it. Meanwhile it counts as resumed.
+      const change = ++this.changes, was = this.paused;
+      this.paused = false;
+      channel.call('download.resume', { downloadId: this.id }).catch((err) => {
+        console.error('[main] resume failed:', err && err.message);
+      }).then((result) => {
+        if (!(result && result.resumed) && change === this.changes && !this.isDone()) this.paused = was;
+      });
     }
     cancel() {
       this.cancelled = true;

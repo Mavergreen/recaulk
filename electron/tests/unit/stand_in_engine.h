@@ -15,6 +15,8 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 
 @interface StandInDownload : NSObject <EHEngineDownload>
 - (id)initWithURL:(NSString *)url calls:(NSMutableArray *)calls;
+@property BOOL late;                                 // cancelWithResumeData:'s completion
+@property (retain) NSData *resumeData;               // and what it gives
 @end
 
 @interface StandInStore : NSObject <EHEngineDataStore>
@@ -22,6 +24,7 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property BOOL late;
 @property (copy) NSArray *cookies;
 @property unsigned long long cacheSize;
+@property (readonly) StandInDownload *lastDownload;
 @end
 
 @interface StandInView : NSObject <EHEngineView>

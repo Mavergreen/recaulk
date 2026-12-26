@@ -30,23 +30,23 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 @implementation StandInDownload {
     NSMutableArray *_calls;
 }
-@synthesize url = _url, delegate = _delegate;
+@synthesize url = _url, delegate = _delegate, late = _late, resumeData = _resumeData;
 - (id)initWithURL:(NSString *)url calls:(NSMutableArray *)calls {
     if (!(self = [super init])) return nil;
     _url = [url copy];
     _calls = [calls retain];
     return self;
 }
-- (void)dealloc { [_calls release]; [_url release]; [super dealloc]; }
+- (void)dealloc { [_calls release]; [_url release]; [_resumeData release]; [super dealloc]; }
 - (void)cancelWithResumeData:(void (^)(NSData *resumeData))completion {
     NOTE(@"download cancelWithResumeData:");
-    completion(nil);
+    whenDue(_late, ^{ completion(_resumeData); });
 }
 @end
 
 @implementation StandInStore
-@synthesize calls = _calls, late = _late, cookies = _cookies, cacheSize = _cacheSize;
-- (void)dealloc { [_calls release]; [_cookies release]; [super dealloc]; }
+@synthesize calls = _calls, late = _late, cookies = _cookies, cacheSize = _cacheSize, lastDownload = _lastDownload;
+- (void)dealloc { [_calls release]; [_cookies release]; [_lastDownload release]; [super dealloc]; }
 - (BOOL)registerScheme:(NSString *)scheme privileges:(NSSet *)privileges {
     NOTE(@"store registerScheme: %@ privileges: %@", scheme, standInText(privileges));
     return YES;
@@ -83,7 +83,10 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
     whenDue(_late, ^{ completion(); });
 }
 - (id<EHEngineDownload>)downloadTo:(NSString *)url {
-    return [[[StandInDownload alloc] initWithURL:url calls:_calls] autorelease];
+    [_lastDownload release];
+    _lastDownload = [[StandInDownload alloc] initWithURL:url calls:_calls];
+    [_lastDownload setLate:_late];
+    return _lastDownload;
 }
 - (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request {
     NOTE(@"store downloadRequest: %@", [[request URL] absoluteString]);

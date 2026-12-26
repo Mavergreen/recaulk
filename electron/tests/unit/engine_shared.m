@@ -1302,7 +1302,8 @@ void cancelled_download_says_no_more(void) {
     }
 }
 
-// spec: EHApp.m download.pause -- nothing is said to be paused before the engine has stopped, or once it has ended first
+// spec: EHApp.m pauseDownload: -- the app has its answer at once, but the update comes only when the engine has stopped, and not
+//       if the download ended first. A resume waits for that, and then can't
 void pause_answered_late(void) {
     for (int ends = 0; ends < 2; ends++) {
         EHApp *app = [[EHApp new] autorelease];
@@ -1318,10 +1319,19 @@ void pause_answered_late(void) {
             replies++;
             paused = keep(result[@"paused"]);
         }];
-        CHECK(replies == 0 && download->cancelled);
+        CHECK(replies == 1 && [paused isEqual:@YES] && download->cancelled, @"%d %@", replies, paused);
+        __block int resumes = 0;
+        __block id resumed = nil;
+        if (ends) [app mainProcess:nil didReceiveCommand:@"download.resume" payload:@{@"downloadId": @1} reply:^(id result, NSString *error) {
+            resumes++;
+            resumed = keep(result[@"resumed"]);
+        }];
+        NSUInteger told0 = [told->names count];
+        CHECK(resumes == 0 && ![told->names containsObject:@"download.done completed"]);
         if (ends) [app downloadDidFinish:download];
+        else CHECK([told->names count] == told0);
         if (download->cancelled) download->cancelled(nil);
-        CHECK(replies == 1 && [paused isEqual:ends ? @NO : @YES], @"%d %@", replies, paused);
+        CHECK(resumes == ends && (!ends || [resumed isEqual:@NO]), @"%d %@", resumes, resumed);
         CHECK([[told->names lastObject] isEqual:ends ? @"download.done completed" : @"download.updated progressing"], @"%@", told->names);
         [app setMainProcess:nil];
     }

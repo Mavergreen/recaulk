@@ -82,6 +82,23 @@ function runApp(main, hears) {
 }
 
 const cases = {
+  // spec: electron/runtime/host/EHMainProcess.h didReceiveCommand: -- the app waits only for what is answered before that returns
+  async 'no command that the host may answer late is sent by callSync'() {
+    const sync = new Set();
+    for (const name of fs.readdirSync(path.join(ROOT, 'js'), { recursive: true })) {
+      if (!name.endsWith('.js') || name === 'channel.js') continue;
+      const text = fs.readFileSync(path.join(ROOT, 'js', name), 'utf8');
+      const named = [...text.matchAll(/callSync\(\s*'([^']+)'/g)].map((match) => match[1]);
+      assert.strictEqual((text.match(/callSync\(/g) || []).length, named.length, `${name} hides which command it sends`);
+      named.forEach((method) => sync.add(method));
+    }
+    const host = fs.readFileSync(path.join(ROOT, 'host/EHApp.m'), 'utf8');
+    const asks = /\n- \(BOOL\)askEngine:[\s\S]*?\n}\n/.exec(host)[0];
+    const late = [...asks.matchAll(/\[method isEqualToString:@"([^"]+)"\]/g)].map((match) => match[1]);
+    assert.ok(sync.has('window.state') && late.includes('window.executeJavaScript'), 'it reads neither list');
+    assert.deepStrictEqual(late.filter((method) => sync.has(method)), []);
+  },
+
   async 'a page is searched, captured and made a PDF while the app goes on'() {
     const host = start();
     const { webContents } = new host.electron.BrowserWindow();
@@ -127,6 +144,46 @@ const cases = {
     assert.strictEqual(report, 1);
     assert.strictEqual(began[2], '/there');
     assert.ok(began[1] - began[0] < 5000, `the handler returned after ${began[1] - began[0]} ms`);
+  },
+
+  // spec: EHApp.m resumeDownload:reply: -- the host answers once it knows, which may take as long as the engine takes to pause
+  async 'a download is resumed without waiting, and is paused again if it could not be'() {
+    const host = start();
+    let item = null;
+    host.electron.session.defaultSession.on('will-download', (event, given) => { item = given; });
+    host.channel.handlers.get('download.willDownload')({ downloadId: 1, filename: 'x' });
+    host.answers['download.pause'] = () => ({ paused: true });
+    item.pause();
+    assert.strictEqual(item.isPaused(), true);
+    item.resume();
+    assert.strictEqual(item.isPaused(), false);
+    let [frame] = host.take('download.resume');
+    host.answer(frame, { resumed: true });
+    await settle();
+    assert.strictEqual(item.isPaused(), false);
+
+    item.pause();
+    item.resume();
+    [frame] = host.take('download.resume');
+    host.answer(frame, { resumed: false });
+    await settle();
+    assert.strictEqual(item.isPaused(), true, 'it was not resumed');
+
+    // The answer to an earlier resume says nothing about a later one
+    item.resume();
+    item.pause();
+    item.resume();
+    const [first, second] = host.take('download.resume');
+    host.answer(first, { resumed: false });
+    await settle();
+    assert.strictEqual(item.isPaused(), false);
+    host.fail(second, 'x');
+    await settle();
+    assert.strictEqual(item.isPaused(), true, 'it was not resumed either');
+
+    host.answers['download.pause'] = () => ({ paused: false });
+    item.pause();
+    assert.strictEqual(item.isPaused(), false, 'it can not be paused');
   },
 
   // spec: electron/runtime/host/EHChannel.m nextCommand -- it leaves these queued while the host waits for the app

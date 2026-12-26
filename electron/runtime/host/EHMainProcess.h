@@ -12,8 +12,8 @@ extern NSString *const EHMainProcessWaitMode;   // a run loop mode serviced by a
 
 @protocol EHMainProcessDelegate <NSObject>
 // An exception raised before this returns becomes the error "Name: reason", in place of any reply already made.
-// From stage 2's Task 8 on: a command for which the app waits must be replied to before this returns; only one that it sent
-// with "call" may be replied to later. Until then any may be.
+// A command for which the app waits must be replied to before this returns; only one that it sent with "call" may be replied
+// to later.
 - (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method
             payload:(NSDictionary *)payload reply:(EHReply)reply;
 - (void)mainProcess:(id<EHMainProcess>)process deliverMessage:(EHIPCPayload *)message
