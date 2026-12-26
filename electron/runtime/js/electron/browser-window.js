@@ -5,6 +5,7 @@ const compat = require('../compat');
 const switches = require('../switches');
 const { askHost } = require('./ask-host');
 const { preferencesOf } = require('./creation');
+const { lets } = require('./listeners');
 
 // EH_TRACE logs every shim method an app calls, so a startup that stalls
 // silently can be traced to its last successful call.
@@ -451,7 +452,8 @@ function createBrowserWindow(ctx) {
         height: options.height || 600,
       };
       const { said, session } = preferencesOf(options.webPreferences, ctx.storeOf);
-      const creation = { kind: as === browserView || as === webContentsView ? as.kind : 'browser-window', handlers: handlersNow(), ...said };
+      this.isView = as === browserView || as === webContentsView;
+      const creation = { kind: this.isView ? as.kind : 'browser-window', handlers: handlersNow(), ...said };
       const wireOptions = serializeOptions(options);
       if (switches.debug)
         console.error('[main] window.create options: ' + JSON.stringify(wireOptions));
@@ -590,10 +592,28 @@ function createBrowserWindow(ctx) {
     show() { ctx.channel.post('window.show', { windowId: this.id }); this.emit('show'); }
     showInactive() { this.show(); }
     hide() { ctx.channel.post('window.hide', { windowId: this.id }); this.emit('hide'); }
-    close() { ctx.channel.post('window.close', { windowId: this.id }); }
+    // The app is asked first, and the page only if the app lets it (EHWindow.m closeAfterPage).
+    // spec: Electron 28.3.3 and 44.12.2 (run 52016099374, unloads): close, then the page's beforeunload, destroyed, closed
+    close() {
+      if (this.destroyed) return;
+      const closes = lets(this, 'close');
+      if (this.destroyed) return;      // by a listener
+      if (closes) ctx.channel.post('window.close', { windowId: this.id });
+      else ctx.windowStays();
+    }
+    // Neither the app nor the page is asked. The page's end is told a turn later here: UNVERIFIED, read in v28.3.3's and v44.12.2's
+    // electron_api_browser_window.cc, whose ~BrowserWindow comes after the event and only then destroys the page
     destroy() {
-      this.destroyed = true;
+      if (this.destroyed) return;
       ctx.channel.post('window.destroy', { windowId: this.id });
+      this.leave();
+      setImmediate(() => lets(this.webContents, 'destroyed'));
+      lets(this, 'closed');
+      if (!this.isView) ctx.windowClosed();
+    }
+    leave() {
+      this.destroyed = true;
+      clearInterval(this.heartbeatWatch);
       windows.delete(this.id);
       this.abandonLoad();
     }
@@ -1030,13 +1050,13 @@ function createBrowserWindow(ctx) {
       w.emit('page-title-updated', {}, p.title);
       w.webContents.emit('page-title-updated', {}, p.title);
     },
-    'window.close': (w) => w.emit('close', {}),
+    'window.close': (w) => w.close(),        // a person asks for it
+    'window.stays': () => ctx.windowStays(),     // its page does
     'window.closed': (w) => {
-      w.destroyed = true;
-      if (w.heartbeatWatch) clearInterval(w.heartbeatWatch);
-      w.abandonLoad();
-      windows.delete(w.id);
-      w.emit('closed');
+      w.leave();
+      lets(w.webContents, 'destroyed');
+      lets(w, 'closed');
+      if (!w.isView) ctx.windowClosed();
     },
     'window.focus': (w) => w.emit('focus'),
     'window.enterFullScreen': (w) => {

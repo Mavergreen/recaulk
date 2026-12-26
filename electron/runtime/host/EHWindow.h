@@ -26,7 +26,7 @@
 - (void)bringForward;
 // Hides the window, also from a page that is still loading: only the app shows it again.
 - (void)hideWindow;
-// Closes the window once its page has been told that it is left.
+// Closes the window once its page has been told that it is left, if the page lets it. The app has been asked already.
 - (void)closeAfterPage;
 // Stops the page, at once and without telling it, and cuts every path back into this window.
 - (void)teardown;

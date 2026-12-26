@@ -107,7 +107,6 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 @implementation EHWindow {
     BOOL _showWhenReady;
-    BOOL _waitsForPage;        // its button was pressed, and its page hasn't left yet
     BOOL _closed;              // the window has closed, whoever closed it
     BOOL _startsFullScreen;    // the app asked for fullscreen: true
     NSInteger _hostWindowId;   // non-zero when this is a view inside a window
@@ -450,11 +449,15 @@ static BOOL EHReflowsDuringLiveResize(void) {
           entry[@"message"] ?: entry);
 }
 
+// window.close() in the page. The app isn't asked: UNVERIFIED, read in Electron v28.3.3, WebContents::CloseContents
 - (void)viewWantsToClose:(id<EHEngineView>)view { [self closeAfterPage]; }
 
 - (void)closeAfterPage {
     [[self retain] autorelease];
-    void (^leave)(BOOL) = ^(BOOL mayClose) { if (mayClose) [(EHApp *)[NSApp delegate] closeWindow:self]; };
+    void (^leave)(BOOL) = ^(BOOL mayClose) {
+        if (mayClose) [(EHApp *)[NSApp delegate] closeWindow:self];
+        else [_mainProcess emit:@"window.stays" payload:@{@"windowId": @(_windowId)}];
+    };
     if (_page) [_page askToUnloadWithCompletion:leave]; else leave(YES);
 }
 
@@ -478,23 +481,14 @@ static BOOL EHReflowsDuringLiveResize(void) {
     [_window orderOut:nil];
 }
 
+// The button and Cmd-W. The app hears `close` first, and may keep the window or ask to close it, on its own time: browser-window.js
+// close, which then sends window.close. Until it does the window stays, also if the app never answers.
 - (BOOL)windowShouldClose:(id)sender {
-    if (_waitsForPage) return NO;
     [_mainProcess emit:@"window.close" payload:@{@"windowId": @(_windowId)}];
-    if (!_page) return YES;
-    // An engine that answers at once leaves the closing to AppKit. After a later answer it is the host's.
-    __block BOOL inside = YES, now = NO;
-    _waitsForPage = YES;
-    [_page askToUnloadWithCompletion:^(BOOL mayClose) {
-        _waitsForPage = NO;
-        if (inside) now = mayClose;
-        else if (mayClose) [(EHApp *)[NSApp delegate] closeWindow:self];
-    }];
-    inside = NO;
-    return now;
+    return !_mainProcess;
 }
 
-// Closed by its button, the window is still in the app's table and its page goes on, but a load that ends must not show it.
+// Its page can still end a load inside closeWindow:, which must not show it.
 - (void)windowWillClose:(NSNotification *)notification {
     _closed = YES;
     [_mainProcess emit:@"window.closed" payload:@{@"windowId": @(_windowId)}];

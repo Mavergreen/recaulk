@@ -58,7 +58,8 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     NSMutableDictionary *_processes;         // processId -> id<EHAccepted>, until the app has started that process, or couldn't
     NSMutableDictionary *_sessionPreloads;   // partition -> its preload scripts, in order: {path, type}
     NSString *_refusal;                      // of a switch or argument, which ends the app: from then on nothing is accepted
-    BOOL _quitting;
+    BOOL _quitting;                          // the app has ended its part: nobody is asked any more
+    BOOL _systemWaits;                       // to hear whether the app quits
     BOOL _nodeReady;
 }
 
@@ -130,10 +131,23 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 // Returned to the system when the user right-clicks the dock icon.
 - (NSMenu *)applicationDockMenu:(NSApplication *)sender { return self.dockMenu; }
 
+// The menu's Quit, the Dock's, and a logout. The app is asked (app.js quit), and app.quit or app.stays says what became of it, however
+// late. One that never answers stays. Of a cancellation the system is told: a logout would be called off, so it waits instead.
+// platform: 10.9 -- measured: during a quit event currentAppleEvent is that event, and while AppKit waits the main queue and
+//           performSelectorOnMainThread: still run, in NSModalPanelRunLoopMode
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
-    if (_quitting) return NSTerminateNow;
+    if (_quitting || _refusal || !_nodeReady) return NSTerminateNow;
     [_mainProcess emit:@"app.beforeQuit" payload:@{}];
-    return NSTerminateNow;
+    NSAppleEventDescriptor *event = [[NSAppleEventManager sharedAppleEventManager] currentAppleEvent];
+    _systemWaits = [event eventClass] == kCoreEventClass && [event eventID] == kAEQuitApplication;
+    return _systemWaits ? NSTerminateLater : NSTerminateCancel;
+}
+- (void)quits:(BOOL)quits {
+    BOOL waits = _systemWaits;
+    _systemWaits = NO;
+    if (quits) _quitting = YES;
+    if (waits) [NSApp replyToApplicationShouldTerminate:quits];
+    else if (quits) [NSApp terminate:nil];
 }
 
 // However the app ends: the acceptance writes its lines on a queue of its own.
@@ -144,8 +158,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 - (void)mainProcess:(id<EHMainProcess>)process didExitWithStatus:(int)status {
     if (_refusal) return;            // as in app.quit
     NSLog(@"[host] node process disconnected; terminating");
-    _quitting = YES;
-    [NSApp terminate:nil];
+    [self quits:YES];
 }
 
 #pragma mark - Command dispatch
@@ -414,8 +427,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     [alert setMessageText:@"This app can’t go on."];
     [alert setInformativeText:_refusal];
     [alert runModal];
-    _quitting = YES;
-    [NSApp terminate:nil];
+    [self quits:YES];
 }
 
 // Its preferences are worked out from its opener's and from what each hook of the app's gave (EHAccept.h `opener`). No answer
@@ -445,8 +457,11 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     // --- app ---
     if ([method isEqualToString:@"app.quit"]) {
         if (_refusal) return [NSNull null];         // endRefused, which has something to say first
-        _quitting = YES;
-        [NSApp terminate:nil];
+        [self quits:YES];
+        return [NSNull null];
+    }
+    if ([method isEqualToString:@"app.stays"]) {
+        [self quits:NO];
         return [NSNull null];
     }
     if ([method isEqualToString:@"app.accept"]) return [self answerToUse:payload];

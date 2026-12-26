@@ -137,6 +137,25 @@ function runApp(main, hears, environment = {}, asksFirst = () => null) {
   });
 }
 
+// A window, and what it and its page tell of its end
+function watched(host, heard = [], prefix = '') {
+  const window = new host.electron.BrowserWindow();
+  for (const name of ['close', 'closed']) window.on(name, () => heard.push(prefix + name));
+  window.webContents.on('destroyed', () => heard.push(`${prefix}destroyed`));
+  return { window, heard };
+}
+// The messages of what reaches the app's uncaughtException while act runs, and soon after
+async function uncaught(act) {
+  const before = process.listeners('uncaughtException'), errors = [];
+  process.removeAllListeners('uncaughtException');
+  process.on('uncaughtException', (error) => errors.push(error.message));
+  try { act(); await settle(); } finally {
+    process.removeAllListeners('uncaughtException');
+    for (const each of before) process.on('uncaughtException', each);
+  }
+  return errors;
+}
+
 const cases = {
   // spec: electron/runtime/host/EHMainProcess.h startWithEntry: -- by an argument, which the app doesn't see. main.m clears the EH_*
   //       variables, and here they are of another app that started this one
@@ -1453,6 +1472,111 @@ const cases = {
     assert.strictEqual(pathOf('a.txt', 3, 1700000070000), '/y/a.txt');
     note(['/z/a.txt', 3, 1700000070000]);
     assert.throws(() => pathOf('a.txt', 3, 1700000070000), /cannot tell which file a.txt is, of 2/);
+  },
+
+  // GENUINE: Electron 28.3.3 and 44.12.2 alike, run 52016099374. `unloads`: close, the page's beforeunload, destroyed, closed.
+  // `endings`: "app.quit, with a window" and "app.quit, and a window refuses". The host is the stand-in: what it is sent is what it
+  // would do, and its events are EHWindow.m's.
+  async "a window's close is asked of the app first, whoever asks for it, and the page only if the app lets it"() {
+    for (const person of [false, true]) {
+      const host = start(), { window, heard } = watched(host);
+      const ask = () => (person ? host.emit('window.close', { windowId: window.id }) : window.close());
+      const sent = () => host.take('window.close').map((frame) => frame.p);
+      const keep = (event) => { event.preventDefault(); assert.strictEqual(event.defaultPrevented, true); window.hide(); };
+      window.on('close', keep);
+      ask();
+      assert.deepStrictEqual([sent(), heard.splice(0), window.isDestroyed()], [[], ['close'], false]);
+      window.removeListener('close', keep);
+      ask();                                                           // the page is asked, and stays
+      assert.deepStrictEqual([sent(), heard.splice(0)], [[{ windowId: window.id }], ['close']]);
+      host.emit('window.stays', { windowId: window.id });
+      assert.strictEqual(window.isDestroyed(), false);
+      ask();
+      host.emit('window.closed', { windowId: window.id });
+      host.emit('window.closed', { windowId: window.id });
+      assert.deepStrictEqual([sent().length, heard.splice(0)], [1, ['close', 'destroyed', 'closed']]);
+      ask(); window.destroy();
+      await settle();
+      assert.deepStrictEqual([sent(), heard, host.take('window.destroy')], [[], [], []]);
+    }
+  },
+  async 'destroy() gives closed and no close, also from inside close'() {
+    const host = start();
+    for (const inside of [false, true]) {
+      const { window, heard } = watched(host);
+      if (inside) { window.on('close', () => window.destroy()); window.close(); } else window.destroy();
+      assert.deepStrictEqual(heard, [...(inside ? ['close'] : []), 'closed']);
+      assert.strictEqual(window.isDestroyed() && window.webContents.isDestroyed(), true);
+      host.emit('window.closed', { windowId: window.id });       // the host's own, of the command
+      await settle();
+      assert.deepStrictEqual(heard.slice(-2), ['closed', 'destroyed']);
+      assert.deepStrictEqual([host.take('window.close').length, host.take('window.destroy').length], [0, 1]);
+    }
+  },
+  // By reading: the exception is its uncaughtException, and nobody has prevented anything
+  async 'a listener that throws keeps no window, and the app hears of its error'() {
+    const host = start(), { window, heard } = watched(host);
+    const errors = await uncaught(() => {
+      window.on('close', () => { throw new Error('mine'); });
+      window.close();
+      window.webContents.on('destroyed', () => { throw new Error('its'); });
+      host.emit('window.closed', { windowId: window.id });
+    });
+    assert.deepStrictEqual([errors, heard], [['mine', 'its'], ['close', 'destroyed', 'closed']]);
+    assert.strictEqual(host.take('window.close').length, 1);
+  },
+  async 'app.quit asks before-quit, each window, will-quit, and then ends'() {
+    for (const person of [false, true]) {
+      const host = start(), { app, BrowserView } = host.electron, all = [];
+      const first = watched(host, all, '1 '), second = watched(host, all, '2 ');
+      new BrowserView();
+      for (const name of ['before-quit', 'will-quit', 'quit']) app.on(name, (event, ...rest) => all.push([name, ...rest].join(' ')));
+      const quit = () => (person ? host.emit('app.beforeQuit') : app.quit());
+      quit();
+      assert.deepStrictEqual(all.splice(0), ['before-quit', '2 close', '1 close']);
+      quit();                                                          // it is under way
+      host.emit('window.closed', { windowId: second.window.id });
+      assert.deepStrictEqual([all.splice(0), host.take('app.quit').length], [['2 destroyed', '2 closed'], 0]);
+      host.emit('window.closed', { windowId: first.window.id });
+      assert.deepStrictEqual(all, ['1 destroyed', '1 closed', 'will-quit', 'quit 0']);
+      assert.deepStrictEqual([host.take('app.quit').length, host.take('app.stays').length], [1, 0]);
+      quit();
+      assert.deepStrictEqual([all.length, host.sent.filter((frame) => /^app/.test(frame.m))], [4, []]);
+    }
+    const host = start(), { app } = host.electron;       // and with no window
+    app.quit();
+    assert.strictEqual(host.take('app.quit').length, 1);
+  },
+  async 'any of them can call the quit off, and it can be asked for again'() {
+    for (const who of ['before-quit', 'close', 'the page', 'will-quit']) {
+      const host = start(), { app } = host.electron, all = [];
+      const first = watched(host, all, '1 '), second = watched(host, all, '2 ');
+      const refuses = (event) => event.preventDefault();
+      const by = who === 'close' ? second.window : app;
+      if (who !== 'the page') by.once(who, refuses);
+      app.quit();
+      if (who === 'the page') host.emit('window.stays', { windowId: second.window.id });
+      if (who === 'will-quit') for (const { window } of [first, second]) host.emit('window.closed', { windowId: window.id });
+      assert.deepStrictEqual([host.take('app.quit').length, host.take('app.stays').length], [0, 1], who);
+      if (who === 'close') assert.deepStrictEqual(all, ['2 close', '1 close']);
+      if (who !== 'will-quit') {
+        host.emit('window.closed', { windowId: first.window.id });
+        host.emit('window.closed', { windowId: second.window.id });   // closing the rest later doesn't quit
+      }
+      assert.strictEqual(host.take('app.quit').length, 0, who);
+      app.quit();
+      assert.strictEqual(host.take('app.quit').length, 1, who);
+    }
+    // Neither a window nor its page that stays while nobody quits is told of; nor does a listener that asks again go round for ever
+    const host = start(), { app } = host.electron, { window } = watched(host);
+    window.once('close', (event) => event.preventDefault());
+    window.close();
+    host.emit('window.stays', { windowId: window.id });
+    assert.deepStrictEqual(host.take('app.stays'), []);
+    app.on('before-quit', () => app.quit());
+    window.on('close', () => window.destroy());
+    app.quit();
+    assert.deepStrictEqual([host.take('app.quit').length, host.take('app.stays').length], [1, 0]);
   },
 
   // spec: electron/runtime/host/EHChannel.m nextCommand -- it leaves these queued while the host waits for the app

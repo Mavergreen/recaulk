@@ -27,7 +27,7 @@ function start() {
   const answers = { 'window.create': {} };
   channel.callSync = (method) => answers[method] || null;
   channel.call = () => Promise.resolve(null);
-  const { BrowserWindow } = createBrowserWindow({ channel, session: null });
+  const { BrowserWindow } = createBrowserWindow({ channel, session: null, windowClosed() {} });
   const window = new BrowserWindow({});
   const heard = [];
   window.on('ready-to-show', () => heard.push('ready-to-show'));

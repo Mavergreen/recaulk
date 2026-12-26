@@ -249,6 +249,7 @@ function build(channel, env) {
   const app = createApp(ctx);
   ctx.app = app;
   const { BrowserWindow, BrowserView, WebContentsView, windows, handlersNow } = createBrowserWindow(ctx);
+  ctx.windows = windows;
 
   // --- downloads ---
   const downloads = new Map();
