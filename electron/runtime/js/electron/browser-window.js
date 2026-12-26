@@ -361,7 +361,7 @@ function createBrowserWindow(ctx) {
       this.documentURL = '';           // that page's
       this.replays = false;            // whether what the app asked for last is that page, so that a late listener may hear of it
       this.document = null;            // that page's load: {loadId, finished, ended, left}. ended: the engine has told its end;
-                                       // left: the app has stopped or replaced it, so what ends it isn't its own script
+                                       // left: the app has stopped or reloaded it, so what ends it isn't its own script
       this.provisional = null;         // the load that has started, and whose page or end hasn't come: {loadId}
       this.starts = 0;                 // how many such, of which only the last can still get a page
       this.wanted = null;              // where the page, or the app, asked to go since the last start
@@ -451,10 +451,7 @@ function createBrowserWindow(ctx) {
       }
       // A load still waiting when another one starts has been abandoned; a place in the page that is there only stops it.
       if (this.documentURL && url.includes('#') && withoutFragment(url) === withoutFragment(this.documentURL)) this.abandonLoad();
-      else {
-        this.settleLoad(loadError('ERR_ABORTED', -3, url));
-        this.leaveDocument();
-      }
+      else this.settleLoad(loadError('ERR_ABORTED', -3, url));
       this.replays = false;
       this.currentURL = url;
       this.loadFinished = false;
@@ -493,7 +490,7 @@ function createBrowserWindow(ctx) {
     }
     // Electron tells of one start and one stop, however many loads replaced each other in between.
     stopLoading() {
-      if (!this.loading || this.provisional) return;
+      if (!this.loading || this.provisional || this.pendingLoad) return;
       this.loading = false;
       this.webContents.emit('did-stop-loading');
     }
@@ -792,10 +789,6 @@ function createBrowserWindow(ctx) {
   const routes = {
     'window.didFinishLoad': (w, p) => {
       const { loadId } = p;
-      if (w.document && w.document.finished && !w.document.ended && w.document.loadId === loadId) {   // told already, below
-        w.document.ended = true;
-        return;
-      }
       // Only the load the promise was made for settles it; a load that came
       // before can still be finishing while a newer one is under way.
       if (!w.document || w.document.loadId !== loadId || w.document.ended) w.document = { loadId };
@@ -846,11 +839,11 @@ function createBrowserWindow(ctx) {
     },
     'window.didStartLoading': (w, p) => {
       const loadId = p.loadId || 0;
-      // The page's own script or link moves on. Electron has then said that the page is done; WebKit cuts it short, now or later.
-      if (w.document && !w.document.finished && !w.document.ended && !w.document.left && !loadId) {
-        w.finishDocument();
-        // Its end is still to come, but one of the page's own has no number to know it by, and may never come (EHEngine.h)
-        w.document.ended = !w.document.loadId;
+      // The page's own script or link moves on, and its end is still to come
+      if (w.document && !loadId) {
+        w.document.next = w.wanted;
+        // One of the page's own has no number to know its end by, and may have none (EHEngine.h)
+        if (!w.document.loadId) w.document.ended = true;
       }
       // Or it does so in place of a load whose page never came
       const { pendingLoad } = w;
@@ -891,14 +884,13 @@ function createBrowserWindow(ctx) {
       // The page that is there, cut short. By a cancellation if both it and the next load could be meant: WebKit ends the page's first
       if (document && !document.ended && document.loadId === loadId && (cancelled || !w.provisional)) {
         document.ended = true;
-        if (document.finished) return;    // told already, when the next one started
-        if (cancelled && !document.left && w.wanted) {
-          w.finishDocument();             // its own script or link moves on, and the start of that comes next
-          return;
-        }
+        // Its own script or link moves on before it was finished: WebKit1 ends one that has nothing outstanding as finished
+        // (engine_webkit1.m page_goes_elsewhere). UNVERIFIED: that Electron rejects here is by its source.
+        const next = !document.left && (document.next || w.wanted);
         if (cancelled) {
-          settle(loadError('', -3, url));
+          settle(next ? loadError('ERR_ABORTED', -3, next) : loadError('', -3, url));
           tell(-3, '', url);
+          if (next) return;               // whose start comes, if it hasn't
         } else {
           const { error, told } = failureOf(p, url);
           settle(error);
@@ -914,8 +906,11 @@ function createBrowserWindow(ctx) {
       if (cancelled) {
         // By the page's going elsewhere, or else by stop() or a refusal. WebKit1 ends the load before it asks where the page goes
         // (engine_webkit1.m page_goes_elsewhere), so that may be the next thing to come.
-        if (w.wanted && w.wanted !== url) settle(loadError('ERR_ABORTED', -3, w.wanted));
-        else if (its && w.documentURL && !w.stopped) {
+        if (w.wanted && w.wanted !== url) {
+          settle(loadError('ERR_ABORTED', -3, w.wanted));
+          // Its start comes next; a place in the page has none
+          if (withoutFragment(w.wanted) !== withoutFragment(w.documentURL)) return;
+        } else if (its && w.documentURL && !w.stopped) {
           const load = w.pendingLoad;
           load.cut = true;
           setTimeout(() => {
