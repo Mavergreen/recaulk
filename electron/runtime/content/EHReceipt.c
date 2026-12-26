@@ -30,6 +30,7 @@ enum { MaxReceiptBytes = 16 << 20 };
 
 struct EHReceipt {
     EHJSON *root;
+    char digest[65];
 };
 
 // spec: grammar.md "The recorded set", rule 7 -- frozen for I = 1
@@ -40,6 +41,11 @@ static const struct { const char *name, *since; } Fuses[] = {{"run_as_node", "12
     {"node_options", "15.0.0"}, {"node_cli_inspect", "15.0.0"}, {"embedded_asar_integrity_validation", "15.0.0"},
     {"only_load_app_from_asar", "15.0.0"}, {"load_browser_process_specific_v8_snapshot", "20.3.0"},
     {"grant_file_protocol_extra_privileges", "29.0.0"}, {"wasm_trap_handlers", "41.0.0"}};
+
+int EHIsFuse(const char *name) {
+    for (size_t f = 0; f < sizeof Fuses / sizeof *Fuses; f++) if (!strcmp(Fuses[f].name, name)) return 1;
+    return 0;
+}
 
 // "expected these fields" by name: what is missing, or what it does not know.
 static int fields(const EHJSON *object, const char *names, const char *what, char *why, size_t size) {
@@ -88,6 +94,7 @@ static const EHJSON *configurations(const EHReceipt *r, const char *name) {
 }
 
 const EHJSON *EHReceiptRoot(const EHReceipt *receipt) { return receipt->root; }
+const char *EHReceiptDigest(const EHReceipt *receipt) { return receipt->digest; }
 const char *EHReceiptVersion(const EHReceipt *r) { return EHJSONString(EHJSONMember(EHJSONMember(r->root, Input), InputElectron)); }
 EHRecorded EHReceiptApp(const EHReceipt *r, const char *name) { return EHRecordedValue(EHJSONMember(configurations(r, ConfigurationsApp), name)); }
 const EHJSON *EHReceiptCreations(const EHReceipt *r) { return configurations(r, ConfigurationsCreations); }
@@ -210,6 +217,7 @@ EHReceipt *EHReceiptRead(const char *bytes, size_t length, const EHContent *cont
     if (!content) { EHRefused(why, size, "the runtime has no content"); return NULL; }
     EHReceipt *r = calloc(1, sizeof *r);
     if (!r) { EHRefused(why, size, "no memory"); return NULL; }
+    EHSHA256(bytes, length, r->digest);
     r->root = EHJSONParse(bytes, length, 1, why, size);
     if (r->root && check(r, content, why, size)) return r;
     EHReceiptFree(r);
