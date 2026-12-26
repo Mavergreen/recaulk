@@ -11,8 +11,9 @@ bad() { echo "FAIL: $*"; fail=1; }
 D="$(mktemp -d "${TMPDIR:-/tmp}/seams.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 
-code() {   # code FILE: its text without comments. Strings stay: an import, or a class looked up by name, is a use. A name whose
-           # argument starts on a later line is joined with it; empty lines after that keep the numbers of the rest.
+# spec: tests/electron/seams.sh -- code FILE: its text without comments. Strings stay: an import, or a class looked up by name, is a
+#       use. A name whose argument starts on a later line is joined with it; empty lines after that keep the numbers of the rest.
+code() {
   awk '{
     line = $0; out = ""; n = length(line); quote = ""
     for (i = 1; i <= n; i++) {
