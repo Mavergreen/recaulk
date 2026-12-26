@@ -568,7 +568,8 @@ class Probes(object):
         self.children, self.ran, self.held = [], {}, []     # since the probe began; {pid: what}; crashed, without a report yet
         self.summary = [("Stop, then End, with a busy worker", "not tried"),
                         ("n8", "it did not come to Keys E, whose signature does not bind its Info.plist")]
-        self.programs = {}      # {a bundle: its program}, where the names differ
+        # {a bundle: its program}, where the names differ: an update, or a copy, has the program's old name
+        self.programs = {"Node Keys A copied": "Node Keys A", "Node Keys F": "Node Keys A", "Node Keys G updated": "Node Keys G"}
         self.environment = dict((name, value) for name, value in os.environ.items() if name in (
             "HOME", "USER", "LOGNAME", "TMPDIR", "SHELL", "__CF_USER_TEXT_ENCODING", "SECURITYSESSIONID", "DYLD_LIBRARY_PATH",
             "NODE_PROBE_PREFIX"))
@@ -1210,9 +1211,8 @@ class Probes(object):
             copied = os.path.join(self.apps, "Node Keys A copied.app")
             if not os.path.isdir(copied):           # an earlier run of this case made it
                 shutil.copytree(os.path.join(self.apps, "Node Keys A.app"), copied)
-            self.programs["Node Keys A copied"] = "Node Keys A"
-            for app in ("A", "B", "C", "E", "A copied"):
-                for how in (["-d", "-vvv"], ["-v"]):
+            for app in ("A", "B", "C", "E", "F", "G", "G updated", "H", "A copied"):
+                for how in (["-d", "-r-", "-vvv"], ["-v"]):
                     said_of = evidence(["/usr/bin/codesign"] + how + [self.launcher("Node Keys " + app)])
                     say("n8 codesign %s, Keys %s:\n%s" % (" ".join(how), app, said_of or "accepted"))
             for maker in answers:
@@ -1220,16 +1220,22 @@ class Probes(object):
                     keys(maker, owner, "make", owner)
                 answers[maker].update(a_reads_own=keys(maker, "A", "read", "A"), b_reads_a=keys(maker, "B", "read", "A"),
                                       b_reads_own=keys(maker, "B", "read", "B"))
-            # Run 51905742901 signed A and B without their Info.plist, and neither could read its own item. E is signed so
+            # None of these is judged, so none may cost the others their answers. Run 51905742901 signed A and B without their
+            # Info.plist, as E is, and neither could read its own item
             before_e = len(said)
             for maker in answers:
-                try:
-                    keys(maker, "E", "make", "E")
-                    answers[maker]["unbound_reads_own"] = keys(maker, "E", "read", "E")
-                except Missing as why:
-                    answers[maker]["unbound_reads_own"] = "%s: %s" % ("crashed" if isinstance(why, Crashed) else "no answer", worded(why))
-                    said.append("%s: E: %s" % (maker, answers[maker]["unbound_reads_own"]))
-            self.sum_up("n8", "Node Keys E's signature does not bind its Info.plist, all the others' do. %s" % "; ".join(said[before_e:]))
+                for name, app, owner in (
+                        ("unbound_reads_own", "E", "E"), ("update_reads_a", "F", "A"), ("named_reads_own", "G", "G"),
+                        ("named_update_reads", "G updated", "G"), ("named_claimant_reads", "H", "G"), ("named_a_reads", "A", "G")):
+                    try:
+                        if app == owner:
+                            keys(maker, app, "make", app)
+                        answers[maker][name] = keys(maker, app, "read", owner)
+                    except Missing as why:
+                        answers[maker][name] = "%s: %s" % ("crashed" if isinstance(why, Crashed) else "no answer", worded(why))
+                        said.append("%s: %s: %s" % (maker, app, answers[maker][name]))
+            self.sum_up("n8", "E's signature does not bind its Info.plist, all the others' do. F is an update of A. G, its update and H "
+                        "have a requirement that names G's identifier only. %s" % "; ".join(said[before_e:]))
             # A new file under the old name, as an update leaves it: the padding of its last page differs
             with open(library, "rb") as old, open(library + ".new", "wb") as new:
                 new.write(old.read() + b"\0another build")

@@ -136,8 +136,14 @@ n8      addon, safestorage    who made the item. Each answer is "read", or the O
   a_reads_own, b_reads_a, b_reads_own, a_reads_after_change, node_mode_reads_a
   runtime_before, runtime_after    the SHA-256 of the runtime's changed file
   copied_launcher_reads_a          recorded for the maintainer, not judged: A's launcher in a bundle with another Info.plist
-  copied_bundle_reads_a, unbound_reads_own    recorded too: a copy of all of A's bundle; and an app whose signature, unlike all
-                 the others', does not bind its Info.plist, with an item of its own
+  recorded too, N8_RECORDED:
+  copied_bundle_reads_a    a copy of all of A's bundle
+  unbound_reads_own        E, whose signature, unlike all the others', does not bind its Info.plist, with an item of its own
+  update_reads_a           F: A with another version in its Info.plist, signed anew, as an update would be
+  named_reads_own          G, whose signature has a designated requirement that names only its identifier, with an item of its own
+  named_update_reads       G with another version in its Info.plist, signed anew in the same way
+  named_claimant_reads     H, another program that claims G's identifier and requirement: the price, if it reads G's item
+  named_a_reads            A, which claims neither
 """
 from __future__ import division, print_function
 
@@ -1083,6 +1089,10 @@ def judge_n7b(run, found):
     each(found, CASES["n7b"], judge)
 
 
+N8_RECORDED = ("copied_bundle_reads_a", "unbound_reads_own", "update_reads_a", "named_reads_own", "named_update_reads",
+               "named_claimant_reads", "named_a_reads")
+
+
 def judge_n8(run, found):
     def judge(case):
         report = run.one("n8", case)
@@ -1106,8 +1116,9 @@ def judge_n8(run, found):
             raise Incomplete("B can't read its own item, so its refusal of A's shows nothing")
         if text_of(report, "runtime_before") == text_of(report, "runtime_after"):
             raise Incomplete("the runtime's bytes did not change")
-        found.note("for the maintainer, %s: A's launcher copied into another bundle: %s" % (
-            case, text_of(report, "copied_launcher_reads_a")))
+        found.note("for the maintainer, %s: A's launcher copied into another bundle: %s; not judged: %s" % (
+            case, text_of(report, "copied_launcher_reads_a"),
+            ", ".join("%s %s" % (name, report.get(name, "not recorded")) for name in N8_RECORDED)))
     each(found, CASES["n8"], judge)
 
 

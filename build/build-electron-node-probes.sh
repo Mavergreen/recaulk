@@ -91,18 +91,19 @@ env -i PATH=/usr/bin:/bin "$CC" --no-default-config --target=x86_64-apple-macos1
   -fuse-ld=lld "--ld-path=$CL/ld64.lld" -Wl,-headerpad,0x400 -Wl,-dead_strip -Wl,-x \
   "$ROOT/electron/tests/runasnode/launcher.c" -o "$D/launcher"
 
-bundle() {   # bundle NAME IDENTIFIER PROGRAM
+bundle() {   # bundle NAME IDENTIFIER PROGRAM [VERSION [OLD-NAME]]: an update has the OLD-NAME inside
   contents="$P/apps/$1.app/Contents"
   mkdir -p "$contents/MacOS" "$contents/Resources"
-  cp "$3" "$contents/MacOS/$1"
+  cp "$3" "$contents/MacOS/${5:-$1}"
   cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundleIdentifier</key><string>$2</string>
-<key>CFBundleName</key><string>$1</string>
-<key>CFBundleExecutable</key><string>$1</string>
+<key>CFBundleName</key><string>${5:-$1}</string>
+<key>CFBundleExecutable</key><string>${5:-$1}</string>
+<key>CFBundleVersion</key><string>${4:-1.0}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>10.9</string>
 <key>NSHighResolutionCapable</key><true/>
@@ -122,6 +123,19 @@ for app in "Node Keys A:keys-a" "Node Keys B:keys-b"; do
   name="${app%%:*}"; id="dev.mavergreen.recaulk.node-${app#*:}"
   bundle "$name" "$id" "$D/launcher"
   python3 -B "$S/sign.py" "$id" "$P/apps/$name.app/Contents/MacOS/$name" "$P/apps/$name.app/Contents/Info.plist"
+done
+# spec: electron/tests/node-probes/run_node_probes.py n8 -- updates, which differ from the app in its version alone, and H,
+#       another program that claims to be G
+keys="dev.mavergreen.recaulk.node-keys"
+{ cat "$D/launcher"; printf 'another program'; } > "$D/another"
+bundle "Node Keys F" "$keys-a" "$D/launcher" 1.1 "Node Keys A"
+bundle "Node Keys G" "$keys-g" "$D/launcher"
+bundle "Node Keys G updated" "$keys-g" "$D/launcher" 1.1 "Node Keys G"
+bundle "Node Keys H" "$keys-g" "$D/another"
+python3 -B "$S/sign.py" "$keys-a" "$P/apps/Node Keys F.app/Contents/MacOS/Node Keys A" "$P/apps/Node Keys F.app/Contents/Info.plist"
+for app in "Node Keys G:Node Keys G" "Node Keys G updated:Node Keys G" "Node Keys H:Node Keys H"; do
+  contents="$P/apps/${app%%:*}.app/Contents"
+  python3 -B "$S/sign.py" --named "$keys-g" "$contents/MacOS/${app#*:}" "$contents/Info.plist"
 done
 # A's launcher, its signature included, in another app's bundle
 bundle "Node Keys C" dev.mavergreen.recaulk.node-keys-c "$P/apps/Node Keys A.app/Contents/MacOS/Node Keys A"

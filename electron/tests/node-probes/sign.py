@@ -3,11 +3,14 @@
 # spec: verify.py "THE LOG FORMAT", n8 -- signs a launcher ad hoc with an identifier, as 10.9's codesign does, since a stock
 #       10.9 guest has no codesign_allocate and Linux builds these. The Mach-O alone: no bundle is sealed. On 10.9 with the
 #       Command Line Tools, tests/electron/node-probes-build.sh holds the result beside codesign's own
-"""usage: sign.py IDENTIFIER MACHO [INFO.PLIST]    signs MACHO, a thin x86_64 executable without a signature, in place
+"""usage: sign.py [--named] IDENTIFIER MACHO [INFO.PLIST]    signs MACHO, a thin x86_64 executable without a signature, in place
 
 INFO.PLIST, the bundle's, is bound by the signature when it is given. Measured on 10.9.5, 2026-12-25: `codesign -v` refuses the
 program in its bundle either way (without: "invalid Info.plist"; with: "code has no resources but signature indicates they must be
-present"), and `codesign -v PID` accepts the running process either way."""
+present"), and `codesign -v PID` accepts the running process either way.
+
+--named adds an explicit designated requirement: `identifier "IDENTIFIER"`, and nothing else. Without one, an ad hoc signature's is
+its own cdhash. The requirement's bytes are laid out as those in 10.9.5's own /bin/ls, read 2026-12-26."""
 import hashlib
 import struct
 import sys
@@ -21,9 +24,16 @@ def blob(magic, body):
     return struct.pack(">II", magic, len(body) + 8) + body
 
 
-def signature(code, identifier, plist=None):
-    """The superblob: a code directory of SHA-1 page hashes, the empty requirements, and the empty CMS wrapper."""
-    requirements = blob(0xfade0c01, struct.pack(">I", 0))
+def named(identifier):
+    """The requirements: one, the designated (3), an expression (1) that asks for the identifier (2)."""
+    text = identifier.encode()
+    one = blob(0xfade0c00, struct.pack(">III", 1, 2, len(text)) + text + bytes(-len(text) % 4))
+    return blob(0xfade0c01, struct.pack(">III", 1, 3, 20) + one)
+
+
+def signature(code, identifier, plist=None, requirements=None):
+    """The superblob: a code directory of SHA-1 page hashes, the requirements, empty unless given, and the empty CMS wrapper."""
+    requirements = requirements or blob(0xfade0c01, struct.pack(">I", 0))
     pages = [hashlib.sha1(code[at:at + PAGE]).digest() for at in range(0, len(code), PAGE)]
     special = [hashlib.sha1(requirements).digest(),                 # slots -2 and -1; the second is Info.plist
                bytes(20) if plist is None else hashlib.sha1(plist).digest()]
@@ -40,7 +50,7 @@ def signature(code, identifier, plist=None):
     return blob(0xfade0cc0, struct.pack(">I", len(parts)) + index + body)
 
 
-def signed(data, identifier, plist=None):
+def signed(data, identifier, plist=None, requirements=None):
     data = bytearray(data)
     magic, cpu, _, kind, count, size = struct.unpack_from("<IIIIII", data)
     if (magic, cpu, kind) != (0xfeedfacf, 0x01000007, 2):
@@ -61,17 +71,19 @@ def signed(data, identifier, plist=None):
         raise ValueError("no room for the load command")
     data += bytes(-len(data) % 16)
     limit = len(data)
-    room = (len(signature(bytes(limit), identifier)) + 15) // 16 * 16
+    room = (len(signature(bytes(limit), identifier, plist, requirements)) + 15) // 16 * 16
     struct.pack_into("<IIII", data, at, LC_CODE_SIGNATURE, 16, limit, room)
     struct.pack_into("<II", data, 16, count + 1, size + 16)
     start = struct.unpack_from("<Q", data, linkedit + 40)[0]
     length = limit + room - start
     struct.pack_into("<Q", data, linkedit + 48, length)
     struct.pack_into("<Q", data, linkedit + 32, (length + PAGE - 1) // PAGE * PAGE)
-    return bytes(data) + signature(bytes(data), identifier, plist).ljust(room, b"\0")
+    return bytes(data) + signature(bytes(data), identifier, plist, requirements).ljust(room, b"\0")
 
 
 def main(arguments):
+    by_name = arguments[:1] == ["--named"]
+    arguments = arguments[by_name:]
     if len(arguments) not in (2, 3):
         print(__doc__)
         return 2
@@ -82,7 +94,7 @@ def main(arguments):
         with open(arguments[2], "rb") as f:
             plist = f.read()
     with open(arguments[1], "r+b") as f:
-        f.write(signed(data, arguments[0], plist))
+        f.write(signed(data, arguments[0], plist, named(arguments[0]) if by_name else None))
     return 0
 
 

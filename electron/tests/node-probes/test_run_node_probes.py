@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import run_node_probes as r  # noqa: E402
+import sign  # noqa: E402
 import test_verify as t  # noqa: E402
 import verify as v  # noqa: E402
 
@@ -493,12 +495,29 @@ class Covered(Base):
         self.assertIn("ended before", self.attempt(ends=True)["reason"])
 
 
+class Signing(unittest.TestCase):
+    def test_the_requirement_is_laid_out_as_apples(self):
+        # the designated requirement of 10.9.5's /bin/ls, `identifier "com.apple.ls" and anchor apple`, without the "and" (6)
+        # and the anchor (3), and with the one requirement counted and its offset and lengths made to fit
+        self.assertEqual(sign.named("com.apple.ls").hex(), "fade0c01" "00000034" "00000001" "00000003" "00000014"
+                         "fade0c00" "00000020" "00000001" "00000002" "0000000c" + b"com.apple.ls".hex())
+        self.assertEqual(len(sign.named("abcde")), 20 + 20 + 8)
+
+    def test_the_code_directory_vouches_for_the_requirements_and_the_plist(self):
+        code, wanted = b"x" * 5000, sign.named("a.b")
+        whole = sign.signature(code, "a.b", b"plist", wanted)
+        self.assertIn(wanted, whole)
+        self.assertIn(hashlib.sha1(wanted).digest() + hashlib.sha1(b"plist").digest() + hashlib.sha1(code[:4096]).digest(), whole)
+        self.assertEqual(struct.unpack_from(">I", whole, 4)[0], len(whole))
+        self.assertNotIn(b"\xfa\xde\x0c\x00", sign.signature(code, "a.b", b"plist"))
+
+
 class Keys(Base):
     """N8, with a Keychain whose items are read by whoever has the maker's identity."""
 
-    def answers(self, unbound="-25293"):
+    def answers(self, unbound="-25293", named="read", broken=()):
         probes, self.asked, self.shown, made = self.probes(), [], [], {}
-        probes.apps = os.path.join(self.dir, "apps")
+        probes.apps = os.path.join(tempfile.mkdtemp(dir=self.dir), "apps")
         probes.runtime = os.path.join(probes.apps, "recaulk-electron")
         os.makedirs(probes.runtime)
         os.makedirs(os.path.join(probes.apps, "Node Keys A.app", "Contents", "MacOS"))
@@ -510,10 +529,13 @@ class Keys(Base):
             def __init__(self, probes, case, app=None, by=None, act=None, service=None):
                 # C's bundle has another Info.plist than the one that A's signature binds; the copy has A's own
                 who = {"Node Keys A copied": "Node Keys A", "Node Keys C": None}.get(app, app)
+                if app in broken:
+                    raise r.Missing("not a timeout: it is broken")
                 asked.append((app, by, act, service.split(".")[-1]))
                 if act == "make":
                     made[service] = who
-                self.answer = ("made" if act == "make" else unbound if app == "Node Keys E" else
+                self.answer = ("made" if act == "make" else "-25300" if service not in made else unbound if app == "Node Keys E" else
+                               named if made[service] == "Node Keys G" and app in ("Node Keys G updated", "Node Keys H") else
                                "read" if made[service] == who else "-25293")
 
             def reports(self, limit):
@@ -541,26 +563,43 @@ class Keys(Base):
 
     def test_every_judged_answer_is_of_the_bound_way(self):
         lines, found = self.answers()
-        self.assertEqual(self.verdict(lines, "n8")[0], "PASS")
+        kind, words = self.verdict(lines, "n8")
+        self.assertEqual(kind, "PASS")
         for case in v.CASES["n8"]:
+            for name, answer in (("copied_bundle_reads_a", "read"), ("update_reads_a", "-25293"), ("named_reads_own", "read"),
+                                 ("named_update_reads", "read"), ("named_claimant_reads", "read"), ("named_a_reads", "-25293")):
+                self.assertEqual(found["n8", case][0][name], answer)
+                self.assertIn("%s %s" % (name, answer), words)
             report = found["n8", case][0]
             self.assertEqual((report["unbound_reads_own"], report["copied_launcher_reads_a"], report["copied_bundle_reads_a"]),
                              ("-25293", "-25293", "read"))
         # in run A the unbound ones came first: now they come after, so that order can't be what differs
         first = [app for app, _, _, _ in self.asked]
         self.assertGreater(first.index("Node Keys E"), first.index("Node Keys A"))
-        self.assertIn("Node Keys E", self.summary)
+        self.assertIn("safestorage: H reads G's: read", self.summary)
 
     def test_an_unbound_one_that_reads_its_own_is_only_recorded(self):
         lines, found = self.answers(unbound="read")
         self.assertEqual(self.verdict(lines, "n8")[0], "PASS")
         self.assertEqual(found["n8", "addon"][0]["unbound_reads_own"], "read")
 
+    def test_what_is_only_recorded_decides_nothing(self):
+        for broken in ("E", "F", "G", "G updated", "H"):
+            lines, found = self.answers(broken=("Node Keys " + broken,))
+            self.assertEqual(self.verdict(lines, "n8")[0], "PASS", broken)
+        self.assertIn("no answer: not a timeout: it is broken", found["n8", "addon"][0]["named_claimant_reads"])
+        self.assertEqual(found["n8", "addon"][0]["named_update_reads"], "read")
+
+    def test_the_updates_programs_have_the_old_names(self):
+        probes = self.probes()
+        for app, program in (("F", "A"), ("G updated", "G"), ("H", "H"), ("A copied", "A")):
+            self.assertEqual(os.path.basename(probes.launcher("Node Keys " + app)), "Node Keys " + program)
+
     def test_every_signature_is_shown(self):
         self.answers()
-        shown = [command[-1].split("/MacOS/")[0].split("/")[-2] for command in self.shown if command[:3] == ["/usr/bin/codesign", "-d", "-vvv"]]
-        self.assertEqual(shown, ["Node Keys %s.app" % one for one in ("A", "B", "C", "E", "A copied")])
-        self.assertEqual(len([command for command in self.shown if "-v" in command]), 5)
+        shown = [command[-1].split("/MacOS/")[0].split("/")[-2] for command in self.shown if command[:4] == ["/usr/bin/codesign", "-d", "-r-", "-vvv"]]
+        self.assertEqual(shown, ["Node Keys %s.app" % one for one in ("A", "B", "C", "E", "F", "G", "G updated", "H", "A copied")])
+        self.assertEqual(len([command for command in self.shown if "-v" in command]), 9)
 
 
 class Snapshots(Base):

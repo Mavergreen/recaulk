@@ -51,7 +51,11 @@ Node Cover:cover
 Node Keys A:keys-a
 Node Keys B:keys-b
 Node Keys C:keys-a
-Node Keys E:keys-e"
+Node Keys E:keys-e
+Node Keys F:keys-a:Node Keys A
+Node Keys G:keys-g
+Node Keys G updated:keys-g:Node Keys G
+Node Keys H:keys-g"
 programs="$P/bin/tick $P/bin/logout $P/bin/fds $P/bin/crasher $P/bin/ask"
 libraries="$runtime/runtime.dylib $runtime/probe.dylib $runtime/runasnode.137.dylib $runtime/addon.node $runtime/keychain-addon.node"
 for_mavericks() {
@@ -76,16 +80,17 @@ IFS='
 '
 for app in $apps; do
   IFS=$IFS_WAS
-  name="${app%%:*}"
-  launcher="$P/apps/$name.app/Contents/MacOS/$name"
+  name="${app%%:*}"; id="${app#*:}"; program="$name"
+  case "$id" in *:*) program="${id#*:}"; id="${id%%:*}" ;; esac
+  launcher="$P/apps/$name.app/Contents/MacOS/$program"
   for_mavericks "$launcher"
   [ "$(loads "$launcher")" = /usr/lib/libSystem.B.dylib ] || bad "$name links more than libSystem"
   # codesign's own reading of it, where there is one
   if [ "$(sw_vers -productVersion 2>/dev/null | cut -d. -f1-2)" = 10.9 ]; then
     # platform: beside an Info.plist that it doesn't bind, codesign refuses the file, but not the running process (sign.py)
     cp "$launcher" "$D/loose"
-    case "$name" in "Node Keys "[ABC]) ;; *) codesign -v "$D/loose" 2> "$D/codesign" || bad "$name's signature: $(cat "$D/codesign")" ;; esac
-    codesign -d -vvv "$D/loose" 2>&1 | grep -q "^Identifier=dev\.mavergreen\.recaulk\.node-${app#*:}$" || bad "$name has another identifier"
+    case "$name" in "Node Keys "[ABCFGH]*) ;; *) codesign -v "$D/loose" 2> "$D/codesign" || bad "$name's signature: $(cat "$D/codesign")" ;; esac
+    codesign -d -vvv "$D/loose" 2>&1 | grep -q "^Identifier=dev\.mavergreen\.recaulk\.node-$id$" || bad "$name has another identifier"
   fi
   IFS='
 '
@@ -96,6 +101,12 @@ cmp -s "$P/apps/Node Keys A.app/Contents/MacOS/Node Keys A" "$P/apps/Node Keys C
 ! cmp -s "$P/apps/Node Keys A.app/Contents/MacOS/Node Keys A" "$P/apps/Node Keys B.app/Contents/MacOS/Node Keys B" ||
   bad "Keys A and Keys B are one program"
 
+# spec: electron/tests/node-probes/run_node_probes.py n8 -- an update differs from its app in the version alone
+for update in "Node Keys A:Node Keys F" "Node Keys G:Node Keys G updated"; do
+  sed 's/>1\.0</>1.1</' "$P/apps/${update%%:*}.app/Contents/Info.plist" > "$D/updated"
+  cmp -s "$D/updated" "$P/apps/${update#*:}.app/Contents/Info.plist" || bad "${update#*:} differs from ${update%%:*} in more than its version"
+done
+
 # spec: electron/tests/node-probes/sign.py -- every page's hash and the identifier, read back on any host
 python3 -B - "$S" "$P/apps" <<'PY' || bad "a launcher's signature is not what sign.py makes"
 import glob
@@ -104,36 +115,48 @@ import os
 import struct
 import sys
 
-seen = {}
+sys.path.insert(0, sys.argv[1])
+import sign
+seen, digests = {}, {}
 for path in sorted(glob.glob(os.path.join(sys.argv[2], "*.app", "Contents", "MacOS", "*"))):
     with open(path, "rb") as f:
         data = f.read()
-    at, sign = 32, None
+    at, signed = 32, None
     for _ in range(struct.unpack_from("<I", data, 16)[0]):
         command, length = struct.unpack_from("<II", data, at)
         if command == 0x1d:
-            sign = struct.unpack_from("<II", data, at + 8)
+            signed = struct.unpack_from("<II", data, at + 8)
         at += length
-    assert sign, path + " is not signed"
-    assert sign[0] + sign[1] == len(data), path + " goes on after its signature"
-    directory = sign[0] + struct.unpack_from(">I", data, sign[0] + 16)[0]
+    assert signed, path + " is not signed"
+    assert signed[0] + signed[1] == len(data), path + " goes on after its signature"
+    directory = signed[0] + struct.unpack_from(">I", data, signed[0] + 16)[0]
     fields = struct.unpack_from(">IIIIIIIII", data, directory)
-    assert fields[0] == 0xfade0c02 and fields[3] == 2 and fields[8] == sign[0], path + " has another code directory"
+    assert fields[0] == 0xfade0c02 and fields[3] == 2 and fields[8] == signed[0], path + " has another code directory"
     name = data[directory + fields[5]:].split(b"\0", 1)[0].decode()
     for n in range(fields[7]):
-        page = data[n * 4096:min((n + 1) * 4096, sign[0])]
+        page = data[n * 4096:min((n + 1) * 4096, signed[0])]
         slot = directory + fields[4] + 20 * n
         assert data[slot:slot + 20] == hashlib.sha1(page).digest(), "%s: page %d changed after it was signed" % (path, n)
-    assert (fields[7] - 1) * 4096 < sign[0] <= fields[7] * 4096, path + " has pages that nothing vouches for"
-    title = os.path.basename(path)
+    assert (fields[7] - 1) * 4096 < signed[0] <= fields[7] * 4096, path + " has pages that nothing vouches for"
+    title = os.path.basename(path.split(".app/")[0])
     seen[title] = name
+    digests[title] = hashlib.sha1(data[directory:directory + fields[1]]).hexdigest()
+    index = [struct.unpack_from(">II", data, signed[0] + 12 + 8 * n) for n in range(struct.unpack_from(">I", data, signed[0] + 8)[0])]
+    at = signed[0] + dict(index)[2]
+    requirements = data[at:at + struct.unpack_from(">I", data, at + 4)[0]]
+    named = title.startswith(("Node Keys G", "Node Keys H"))
+    assert requirements == (sign.named(name) if named else sign.blob(0xfade0c01, bytes(4))), path + " has other requirements"
+    assert data[directory + fields[4] - 40:directory + fields[4] - 20] == hashlib.sha1(requirements).digest(), path + " doesn't bind them"
     # slot -1 is Info.plist's. C has A's launcher, so its signature binds A's
     of = "Node Keys A" if title == "Node Keys C" else title
     with open(os.path.join(sys.argv[2], of + ".app", "Contents", "Info.plist"), "rb") as f:
-        wanted = hashlib.sha1(f.read()).digest() if of in ("Node Keys A", "Node Keys B") else bytes(20)
+        wanted = hashlib.sha1(f.read()).digest() if of not in ("Node Probe", "Node Cover", "Node Keys E") else bytes(20)
     slot = directory + fields[4] - 20
     assert data[slot:slot + 20] == wanted, path + " binds another Info.plist, or none"
-assert len(seen) == 6 and len(set(seen.values())) == 5 and seen["Node Keys A"] == seen["Node Keys C"], seen
+assert len(seen) == 10 and len(set(seen.values())) == 6, seen
+assert seen["Node Keys A"] == seen["Node Keys C"] == seen["Node Keys F"], seen
+assert seen["Node Keys G"] == seen["Node Keys G updated"] == seen["Node Keys H"], seen
+assert len(set(digests.values())) == 9 and digests["Node Keys A"] == digests["Node Keys C"], digests    # an ad hoc identity each
 PY
 
 # spec: electron/tests/node-probes/run_node_probes.py App -- a case the app does not have would be a lost guest run
