@@ -63,6 +63,12 @@ function documentOf(host, windowId, documentId, url) {
     ask: (channel, args) => host.channel.handlers.get('ipc.rendererSync')(payload('sendSync', channel, args)),
   };
 }
+// What the host was told to create, as it reads it, which is then forgotten
+function createdBy(host) {
+  const asked = host.asked.filter(([method]) => method === 'window.create').map(([, payload]) => payload);
+  host.asked = host.asked.filter(([method]) => method !== 'window.create');
+  return JSON.parse(JSON.stringify([...host.take('window.create').map((frame) => frame.p), ...asked]));
+}
 const sentTo = (host) => host.take('window.send').map(({ p }) => ({
   ...p, ...(p.args === undefined ? {} : { args: clone.decode(p.args) }), ...(p.ok ? { value: clone.decode(p.value) } : {}),
 }));
@@ -302,6 +308,90 @@ const cases = {
     assert.strictEqual(of({ partition: 'x', session: session.fromPartition('persist:a') }), session.fromPartition('persist:a'));
     assert.strictEqual(of({}), session.defaultSession);
     assert.strictEqual(of(undefined), session.defaultSession);
+  },
+
+  // spec: electron/runtime/content/EHAccept.h EHAcceptCreation -- which can refuse only what it sees
+  async 'a window is created with all that the app gave, and the name of what can not be carried'() {
+    const host = start();
+    const { session, BrowserWindow } = host.electron;
+    const said = (webPreferences) => {
+      new BrowserWindow({ webPreferences });
+      const { creation } = createdBy(host).pop();
+      assert.strictEqual(creation.kind, 'browser-window');
+      const { explicit, store, preload, uncarried } = creation;
+      return { explicit, ...(store === null ? {} : { store }), ...(preload === null ? {} : { preload }),
+        ...(Object.keys(uncarried).length ? { uncarried } : {}) };
+    };
+    const is = (webPreferences, wanted) => assert.deepStrictEqual(said(webPreferences), wanted);
+    is(undefined, { explicit: {} });
+    is(null, { explicit: {} });
+    is({ sandbox: true, zoomFactor: 1.5, defaultEncoding: 'x', nodeIntegration: null, contextIsolation: undefined, notAPreference: 0 },
+      { explicit: { sandbox: true, zoomFactor: 1.5, defaultEncoding: 'x', nodeIntegration: null, contextIsolation: null, notAPreference: 0 } });
+    is({ additionalArguments: ['--a', '--b'], defaultFontFamily: { standard: 'x', more: [1, { deep: undefined }] } },
+      { explicit: { additionalArguments: ['--a', '--b'], defaultFontFamily: { standard: 'x', more: [1, { deep: null }] } } });
+    is({ session: session.fromPartition('persist:a'), partition: 'b' }, { explicit: { partition: 'b' }, store: 'persist:a' });
+    is({ session: session.defaultSession }, { explicit: {}, store: '' });
+    is({ session: undefined, preload: undefined }, { explicit: {} });
+    for (const strange of [{}, 'persist:a', true]) is({ session: strange }, { explicit: {}, store: false });
+    is({ preload: '/a/p.js' }, { explicit: {}, preload: '/a/p.js' });
+    is({ preload: 'p.js' }, { explicit: {}, preload: '' });
+
+    const cycle = {}; cycle.self = cycle;
+    const uncarried = {
+      sandbox: [new Date(0), 'a Date'], nodeIntegration: [() => {}, 'a function'], webSecurity: [Symbol('x'), 'a symbol'],
+      zoomFactor: [NaN, 'the number NaN'], minimumFontSize: [5n, 'the bigint 5'], a: [new Map(), 'a Map'], b: [[new Date(0)], 'a Date'],
+      c: [{ d: [() => {}] }, 'a function'], d: [cycle, 'nested too deeply'], e: ['\ud800', 'text that is cut or has a NUL in it'],
+      f: ['a\0b', 'text that is cut or has a NUL in it'], g: [new (class A {})(), 'an object of a class'], h: [new Array(1e9), 'too large'],
+      i: [Buffer.from('x'), 'a Uint8Array'], j: [new Proxy({}, {}), 'a Proxy'], k: [new Boolean(false), 'a Boolean'],
+      preload: [new URL('file:///p.js'), 'a URL'],
+    };
+    is(Object.fromEntries(Object.entries(uncarried).map(([name, [value]]) => [name, value])),
+      { explicit: {}, uncarried: Object.fromEntries(Object.entries(uncarried).map(([name, [, what]]) => [name, what])) });
+    is({ preload: { a: 1 } }, { explicit: {}, uncarried: { preload: 'an object' } });
+    is({ preload: '/a\0b' }, { explicit: {}, uncarried: { preload: 'text that is cut or has a NUL in it' } });
+    is('text', { explicit: {}, uncarried: { webPreferences: 'text that is cut or has a NUL in it' } });
+    is(new Proxy({ sandbox: true }, {}), { explicit: { sandbox: true }, uncarried: { webPreferences: 'a Proxy' } });
+  },
+
+  async 'a preference is found wherever Electron would find it'() {
+    const host = start();
+    const { BrowserWindow } = host.electron;
+    const explicit = (webPreferences) => { new BrowserWindow({ webPreferences }); return createdBy(host).pop().creation.explicit; };
+    class Base { get sandbox() { return false; } }
+    class Mine extends Base { constructor() { super(); this.webviewTag = true; } }
+    assert.deepStrictEqual(explicit(new Mine()), { webviewTag: true, sandbox: false });
+    const hidden = Object.defineProperty({}, 'nodeIntegration', { value: true });
+    assert.deepStrictEqual(explicit(hidden), { nodeIntegration: true });
+    Object.prototype.webviewTag = true;
+    try { assert.deepStrictEqual(explicit({}), { webviewTag: true }); } finally { delete Object.prototype.webviewTag; }
+  },
+
+  // spec: electron/content/grammar.md "Handlers"
+  async 'a creation says which handlers the app has now'() {
+    const host = start();
+    const { session, BrowserWindow } = host.electron;
+    const handlers = () => { const window = new BrowserWindow(); const { creation } = createdBy(host).pop(); window.destroy(); return creation.handlers; };
+    const none = { navigation: false, permission: false, window_open: false };
+    assert.deepStrictEqual(handlers(), none);
+    const { webContents } = new BrowserWindow(), listener = () => {};
+    for (const event of ['will-navigate', 'will-frame-navigate', 'will-redirect']) {
+      webContents.on(event, listener);
+      assert.deepStrictEqual(handlers(), { ...none, navigation: true }, event);
+      webContents.off(event, listener);
+    }
+    webContents.setWindowOpenHandler(listener);
+    assert.deepStrictEqual(handlers(), { ...none, window_open: true });
+    webContents.setWindowOpenHandler(null);
+    webContents.on('new-window', listener);
+    assert.deepStrictEqual(handlers(), { ...none, window_open: true });
+    webContents.off('new-window', listener);
+    for (const set of ['setPermissionRequestHandler', 'setPermissionCheckHandler', 'setDevicePermissionHandler', 'setBluetoothPairingHandler',
+      'setDisplayMediaRequestHandler', 'setUSBProtectedClassesHandler']) {
+      session.fromPartition('x')[set](listener);
+      assert.deepStrictEqual(handlers(), { ...none, permission: true }, set);
+      session.fromPartition('x')[set](null);
+      assert.deepStrictEqual(handlers(), none, set);
+    }
   },
 
   // spec: EHEngine.h dataStoreForPartition: -- "nil if it can't be kept apart, and then the window must be refused"

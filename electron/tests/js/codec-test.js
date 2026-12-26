@@ -89,10 +89,13 @@ function makeApp(tree) {
   const feed = (frame) => channel.onData(Buffer.from(JSON.stringify(frame) + '\n'));
   let syncReply = null;
   let nextCallId = 1;
+  // How a window is made isn't IPC, and differs from upstream's: documents-test.js has it
+  channel.callSync = (method) => (method === 'window.create' ? {} : null);
   channel.socket = {
     write(line) {
-      wire.push(`main ${line}`);
       const frame = JSON.parse(line);
+      if (frame.m === 'window.create') return;
+      wire.push(`main ${line}`);
       if (frame.t === 'res') { syncReply = frame; return; }
       const page = frame.p && pages.get(frame.p.windowId);
       if (frame.m === 'window.send') {

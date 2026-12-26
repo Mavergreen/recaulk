@@ -2,6 +2,7 @@
 const { EventEmitter } = require('events');
 const codec = require('../codec');
 const compat = require('../compat');
+const { preferencesOf } = require('./creation');
 
 // EH_TRACE logs every shim method an app calls, so a startup that stalls
 // silently can be traced to its last successful call.
@@ -448,14 +449,16 @@ function createBrowserWindow(ctx) {
         height: options.height || 600,
       };
       this.webContents = new WebContents(this);
+      const { said } = preferencesOf(options.webPreferences, ctx.storeOf);
+      const creation = { kind: 'browser-window', handlers: handlersNow(), ...said };
       const wireOptions = serializeOptions(options);
       if (process.env.EH_DEBUG)
         console.error('[main] window.create options: ' + JSON.stringify(wireOptions));
       const { partition } = this.webContents;
-      if (!partition) ctx.channel.post('window.create', { windowId: this.id, options: wireOptions });
+      if (!partition) ctx.channel.post('window.create', { windowId: this.id, creation, options: wireOptions });
       else {
         // The engine may not be able to keep that session apart, and then there is no window, in this one or another
-        const answer = ctx.channel.callSync('window.create', { windowId: this.id, options: wireOptions, partition });
+        const answer = ctx.channel.callSync('window.create', { windowId: this.id, creation, options: wireOptions, partition });
         if (answer && answer.refused) throw new Error(answer.refused);
       }
       windows.set(this.id, this);
@@ -833,6 +836,18 @@ function createBrowserWindow(ctx) {
       return found;
     }
     static getFocusedWindow() { return windows.values().next().value || null; }
+  }
+
+  // Whether the app has each kind of handler, in any window or session, now.
+  // spec: electron/content/grammar.md "Handlers" -- the events and functions that count
+  function handlersNow() {
+    const contents = [...windows.values()].map((window) => window.webContents);
+    const listens = (names) => contents.some((one) => names.some((name) => one.listenerCount(name) > 0));
+    return {
+      navigation: listens(['will-navigate', 'will-frame-navigate', 'will-redirect']),
+      permission: !!ctx.permissionHandlers && ctx.permissionHandlers.size > 0,
+      window_open: listens(['new-window']) || contents.some((one) => !!one.windowOpenHandler),
+    };
   }
 
   // Only JSON-safe option keys cross the wire; the host reads what it supports.

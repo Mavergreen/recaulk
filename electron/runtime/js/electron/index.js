@@ -74,6 +74,10 @@ function build(channel, env) {
       downloadURL: (url) => channel.post('download.start', own({ url: String(url) })),
     };
   };
+  const permissionHandlers = new Set();      // which kinds the app has set, in any session
+  const notePermissionHandler = (kind, handler) => {
+    if (handler) permissionHandlers.add(kind); else permissionHandlers.delete(kind);
+  };
   const defaultSession = Object.assign(new EventEmitter(), {
     ...sessionCommands(''),
     webRequest: createWebRequest(channel),
@@ -107,12 +111,23 @@ function build(channel, env) {
     // by the OS, so a request here is granted and the app is told so.
     setPermissionRequestHandler(handler) {
       defaultSession.permissionRequestHandler = handler || null;
+      notePermissionHandler('request', handler);
     },
     setPermissionCheckHandler(handler) {
       defaultSession.permissionCheckHandler = handler || null;
+      notePermissionHandler('check', handler);
     },
-    setDevicePermissionHandler() {},
-    setBluetoothPairingHandler() {},
+    setDevicePermissionHandler(handler) { notePermissionHandler('device', handler); },
+    setBluetoothPairingHandler(handler) { notePermissionHandler('bluetooth', handler); },
+    // Nothing here ever asks these two
+    setDisplayMediaRequestHandler(handler) {
+      compat.record('session.setDisplayMediaRequestHandler');
+      notePermissionHandler('display media', handler);
+    },
+    setUSBProtectedClassesHandler(handler) {
+      compat.record('session.setUSBProtectedClassesHandler');
+      notePermissionHandler('USB classes', handler);
+    },
     setCertificateVerifyProc(proc) { defaultSession.certificateVerifyProc = proc || null; },
     clearHostResolverCache: () => Promise.resolve(),
     clearCodeCaches: () => Promise.resolve(),
@@ -157,6 +172,9 @@ function build(channel, env) {
   // Every session object handed to a window, kept even after the window closes.
   const knownSessions = new Set();
   ctx.session = guardedSession;
+  ctx.permissionHandlers = permissionHandlers;
+  // The partition of what an app gives as a session; false if it is none.
+  ctx.storeOf = (session) => (session === guardedSession || session === defaultSession ? '' : partitions.get(session) || false);
   ctx.partitionOf = (session) => partitions.get(session) || '';
   ctx.fromPartition = (partition) => {
     if (!partition) return guardedSession;
