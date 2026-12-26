@@ -23,6 +23,14 @@
 //   - a Map, Set, ArrayBuffer or boxed BigInt whose prototype was set to null crosses only if it has no properties of its
 //     own. With some, it crosses as those alone;
 //   - a Promise, WeakMap or the like whose prototype was set to null crosses as an empty object.
+// Where it differs from some releases of Electron, since nothing tells it which one the app was made for:
+//   - what a page's own process holds for it, a DOM node, a Blob, a File or a DOMException, is always refused. So it is in
+//     Electron up to 30; from 31.0.0 it arrives as an empty object. Measured at 28.3.3 and 44.12.2; the release is from the
+//     source. V8 refuses an object with internal fields, and Chromium's 04bd00feaa86, first in 126.0.6438.0, took them from
+//     its wrappers. Electron 30 has Chromium 124, and 31.0.0 has 126.0.6478.36;
+//   - the app's own DOMException arrives as an Error without a message, as at 44.12.2. At 28.3.3 it is an empty object: it
+//     became a real Error with Node's e679e38b252e, in 22.20.0 and 24.3.0.
+// A resizable buffer arrives with a fixed length, though every release measured keeps it resizable: clone-test.js says why.
 // An empty object with no prototype is slow to encode, since only trying tells it from such a Map.
 // clone-test.js has the others, which are on purpose.
 //
@@ -125,12 +133,6 @@ const clone = (() => {
     PROPERTY.value = undefined;
   }
 
-  function cloneError(message) {
-    const error = new Error_(message);
-    define(error, 'name', 'DataCloneError', false);
-    return error;
-  }
-
   // The number that a property's name is an array index for, or -1.
   function indexOfKey(key) {
     const index = +key >>> 0;
@@ -139,7 +141,12 @@ const clone = (() => {
 
   // --- encode
 
-  const cannot = (advice = '') => { throw cloneError(`An object could not be cloned.${advice}`); };
+  // Electron's own error, whose text apps may compare: an Error with no name of its own. What more there is to say is its cause.
+  const cannot = (advice) => {
+    const error = new Error_('An object could not be cloned.');
+    if (advice) define(error, 'cause', advice, false);
+    throw error;
+  };
 
   // Whether a getter or method of a kind of object takes this one. It goes by what the object is, not by what it says.
   function takes(read, value) {
@@ -175,7 +182,7 @@ const clone = (() => {
   function refuseImpostor(value) {
     for (let p = getPrototypeOf(value); p !== null; p = getPrototypeOf(p)) {
       if (isHolder(p)) {
-        cannot(' It inherits from a built-in such as Error or Date but is not one, or is a proxy of one.'
+        cannot('It inherits from a built-in such as Error or Date but is not one, or is a proxy of one.'
           + ' Send a plain object, or make it with the constructor.');
       }
       if (getPrototypeOf(p) === null) return;
@@ -752,13 +759,13 @@ const clone = (() => {
   function decode(text) {
     let why = 'it cannot be made';
     try {
-      const refuse = (reason) => { why = reason; throw cloneError(reason); };
+      const refuse = (reason) => { why = reason; throw new Error_(reason); };
       if (typeof text !== 'string') refuse('it is not text');
       if (text.length > MAX_TEXT) refuse('it is too long');
       return read(text, refuse);
     } catch {
       // Ours, or the language's own about a string or a pattern. Neither says more than the reason does.
-      throw cloneError(`Unable to deserialize cloned data: ${why}.`);
+      throw new Error_(`Unable to deserialize cloned data: ${why}.`);
     }
   }
 

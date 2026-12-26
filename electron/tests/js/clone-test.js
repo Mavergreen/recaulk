@@ -3,12 +3,10 @@
 //       realm made it and whatever the page has done to the built-ins; and text that encode cannot have made is refused
 //       whole. "The same" is this Node's own structuredClone, except where DIFFERENCES says otherwise.
 //
-// Assumed of genuine Electron, for its lane to check (stage 2, Task 14). UNVERIFIED: this only ran on Node's V8.
-//   - a Buffer arrives as a Uint8Array, in both directions;
-//   - an Error subclass arrives as the built-in error its name is, or as Error, without its own fields; `cause` is kept;
-//   - a value that cannot cross throws an error whose message is "An object could not be cloned.". Node's own says
-//     which: "#<Promise> could not be cloned.", as a DOMException;
-//   - an array keeps its named properties, as a regular expression's match has them.
+// Genuine Electron's own answers, 28.3.3 and 44.12.2, are in electron/tests/stage2/expected (its question "clone"), and agree
+// with this file but for what DIFFERENCES and the header of clone.js name: a Buffer arrives as a Uint8Array both ways; an
+// Error subclass as the built-in error its name is, or as Error, without its own fields but with its cause; an array keeps
+// its named properties; and what cannot cross throws a plain Error, "An object could not be cloned.", in both directions.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -170,7 +168,8 @@ function test_differences_from_structured_clone() {
   assert.strictEqual(Object.getPrototypeOf(got), page.run('Uint8Array.prototype'));
   assert.strictEqual(see(got), 'Uint8Array(0,2,ArrayBuffer(6162))');
 
-  // A resizable buffer arrives with its bytes and a fixed length.
+  // A resizable buffer arrives with its bytes and a fixed length. Electron keeps it resizable (28.3.3 and 44.12.2). But then
+  // a page could name the longest length it may grow to, and a few letters would claim that much of the main process.
   const resizable = new ArrayBuffer(4, { maxByteLength: 8 });
   assert.strictEqual(see(cross([new Uint8Array(resizable), resizable])), 'Array(2)[0=Uint8Array(0,4,ArrayBuffer(00000000)),1=#2]');
   assert.strictEqual(cross(resizable).resizable, false);
@@ -197,15 +196,15 @@ function test_differences_from_structured_clone() {
       refused(page.clone, [{ a: proxy }], `a proxy of ${name}, deeper`);
     }
   }
-  // An error rebuilt from its prototype looks like a proxy too. structuredClone copies its properties. Here the message
-  // says what to send instead, and both of those do cross.
-  const advice = 'An object could not be cloned. It inherits from a built-in such as Error or Date but is not one, or is a proxy of one.'
+  // An error rebuilt from its prototype looks like a proxy too. structuredClone copies its properties. Here the error's
+  // cause says what to send instead, since its message is Electron's; and both of those do cross.
+  const advice = 'It inherits from a built-in such as Error or Date but is not one, or is a proxy of one.'
     + ' Send a plain object, or make it with the constructor.';
   class MyError extends Error {}
   const fields = { message: 'm', code: 7 };
   for (const value of [Object.create(Date.prototype), Object.assign(Object.create(MyError.prototype), fields),
     Object.assign(Object.create(Error.prototype), fields), new Proxy(new Error('m'), {})]) {
-    assert.throws(() => HERE.clone.encode([value]), (err) => err.name === 'DataCloneError' && err.message === advice);
+    assert.throws(() => HERE.clone.encode([value]), (err) => isCloneError(err, HERE.clone) && err.cause === advice);
   }
   assert.strictEqual(see(cross({ ...Object.assign(Object.create(MyError.prototype), fields) })), '{message="m",code=7}');
   assert.strictEqual(cross(new MyError('m')).message, 'm');
@@ -225,8 +224,9 @@ function test_differences_from_structured_clone() {
 }
 
 function isCloneError(err, clone) {
-  return err.name === 'DataCloneError' && err.message.startsWith('An object could not be cloned.')
-    && Object.keys(err).length === 0 && (clone !== HERE.clone || err instanceof Error);
+  // As Electron's: `invoke` puts this text into its own error, name and all.
+  return String(err) === 'Error: An object could not be cloned.' && err.constructor.name === 'Error'
+    && !Object.prototype.hasOwnProperty.call(err, 'name') && Object.keys(err).length === 0 && (clone !== HERE.clone || err instanceof Error);
 }
 function refused(clone, value, name) {
   let text;
@@ -388,7 +388,7 @@ const MALFORMED = {
 };
 
 function isRefusal(err) {
-  return err.name === 'DataCloneError' && /^Unable to deserialize cloned data: [A-Za-z0-9 ]+\.$/.test(err.message) && Object.keys(err).length === 0;
+  return err.name === 'Error' && /^Unable to deserialize cloned data: [A-Za-z0-9 ]+\.$/.test(err.message) && Object.keys(err).length === 0;
 }
 function decodeOrRefuse(clone, text, name) {
   let value;
@@ -585,11 +585,12 @@ function test_built_ins_replaced_after_loading() {
   const a = realm('var bad = { a: [() => 1] };');
   const bad = a.run('bad');
   a.run(TAMPER);
-  for (const act of [() => a.clone.encode(bad), () => a.clone.decode('x')]) {
+  for (const [act, says] of [[() => a.clone.encode(bad), 'An object could not be cloned.'],
+    [() => a.clone.decode('x'), 'Unable to deserialize cloned data: unexpected text.']]) {
     let err;
     try { act(); } catch (e) { err = e; }
-    const name = err && Object.getOwnPropertyDescriptor(err, 'name');
-    if (!name || name.value !== 'DataCloneError') wrong.push(`a refusal became ${err && (err.tampered || err)}`);
+    const message = err && Object.getOwnPropertyDescriptor(err, 'message');
+    if (!message || message.value !== says) wrong.push(`a refusal became ${err && (err.tampered || err)}`);
   }
   // Nor can anyone replace the codec's own two functions.
   if (!Object.isFrozen(a.clone)) wrong.push('the codec is not frozen');
