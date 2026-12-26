@@ -1,0 +1,227 @@
+# platform: macOS-only -- it runs acceptance_host, which tests/electron/acceptance-host.sh builds, and starts it on 10.9 only
+# spec: electron/runtime/host/EHAcceptance.h -- the whole way: an app's JavaScript asks, the host decides by a real receipt, the
+#       app is told, and the line is written. What the class decides is in test_acceptance.py
+#   usage: PROGRAMS=DIRECTORY NODE=FILE python3 test_acceptance_host.py
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+import test_acceptance as t
+from test_acceptance import HOOK, ID, POPUP, WINDOW, created, error, record, recorded, refused
+
+BOOTSTRAP = os.path.join(t.TESTS, "..", "runtime", "js", "bootstrap.js")
+APP = """
+const { app, BrowserWindow, BrowserView, WebContentsView, session, protocol, utilityProcess } = require('electron');
+const fs = require('fs'), path = require('path');
+const report = (name, value) => console.log('REPORT ' + JSON.stringify([name, value]));
+const tried = (name, make) => { try { const made = make(); report(name, 'ok'); return made; } catch (error) { report(name, error.message); } };
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const inApp = (name) => path.join(__dirname, name);
+const page = (webPreferences) => ({ show: false, webPreferences: { preload: inApp('preload.js'), ...webPreferences } });
+app.whenReady().then(async () => { %s
+}).catch((error) => report('failed', error.stack)).then(() => app.quit());
+"""
+KINDS = ("browser-window", "browser-view", "web-contents-view")
+
+
+def of_kind(kind, base=WINDOW, **k):
+    return dict(recorded(base, **k), kind=kind)
+
+
+class Host(unittest.TestCase):
+    def setUp(self):
+        self.home = os.path.realpath(tempfile.mkdtemp(prefix="ah."))
+        self.addCleanup(shutil.rmtree, self.home)
+        self.resources = os.path.join(self.home, "Test.app", "Contents", "Resources")
+        self.app = os.path.join(self.resources, "app.asar")
+        os.makedirs(self.app)
+        self.write(self.app, "preload.js", "// MARK-own")
+
+    def write(self, directory, name, text):
+        with open(os.path.join(directory, name), "w") as f:
+            f.write(text)
+
+    def run_app(self, body, *creations, **k):
+        """What the app reported, by name; the calls to stand-ins; and the events written."""
+        self.write(self.app, "index.js", APP % body)
+        how = k.pop("how", None)
+        if how is None:
+            how = os.path.join(self.home, "receipt.json")
+            app = dict(t.t.no_app(t.t.PASEO), **k)
+            r = t.receipts.whole(t.t.PASEO, {n: t.receipts.record(v) for n, v in app.items()}, creations or [WINDOW], content=1)
+            self.write(self.home, "receipt.json", t.p.c.canonical(r).decode("utf-8"))
+        done = subprocess.run([os.path.join(t.PROGRAMS, "acceptance_host"), os.environ["NODE"], BOOTSTRAP, self.resources, self.app, ID, how],
+                              env={"HOME": self.home, "CFFIXED_USER_HOME": self.home, "PATH": "/usr/bin:/bin", "TMPDIR": self.home},
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+        self.said = done.stdout + done.stderr
+        self.assertEqual(done.returncode, 0, self.said)
+        self.calls = re.findall(r"^CALL (.*)$", done.stdout, re.M)
+        self.assertFalse([c for c in self.calls if c in ("alert", "front")], self.said)    # AppKit itself activates, as the program starts
+        self.reports = dict(json.loads(x) for x in re.findall(r"^REPORT (.*)$", done.stdout, re.M))
+        self.assertNotIn("failed", self.reports, self.said)
+        name = os.path.join(self.home, "Library", "Logs", ID, "drydock-electron", "observations.jsonl")
+        if not os.path.exists(name):
+            return []
+        with open(name, "rb") as f:
+            return [t.p.read_line(x)["event"] for x in f.read().splitlines(True)]
+
+    def made(self):
+        return [c for c in self.calls if c.startswith("engine createView")]
+
+    # -- creations
+
+    def test_each_kind_is_accepted(self):
+        lines = self.run_app("""
+          tried('window', () => new BrowserWindow(page()));
+          tried('view', () => new BrowserView(page()));
+          tried('contents view', () => new WebContentsView(page()));
+        """, *[of_kind(k) for k in KINDS])
+        self.assertEqual(self.reports, {"window": "ok", "view": "ok", "contents view": "ok"}, self.said)
+        self.assertEqual(lines, [created(t.A1, k) for k in KINDS], self.said)
+        self.assertEqual(len(self.made()), 3)
+
+    def test_each_kind_is_refused(self):
+        lines = self.run_app("""
+          const off = () => page({ webSecurity: false });
+          tried('browser-window', () => new BrowserWindow(off()));
+          tried('browser-view', () => new BrowserView(off()));
+          tried('web-contents-view', () => new WebContentsView(off()));
+          tried('utility-process', () => utilityProcess.fork(inApp('preload.js')));
+          report('windows', BrowserWindow.getAllWindows().length);
+        """, *[of_kind(k) for k in KINDS])
+        self.assertEqual(self.reports.pop("windows"), 0)
+        self.assertIn("utility-process", self.reports.pop("utility-process"))
+        self.assertEqual(self.reports, {k: "This %s isn't available in this converted app because of: allowRunningInsecureContent, webSecurity" % k
+                                        for k in KINDS}, self.said)
+        self.assertEqual(lines[:3], [refused("allowRunningInsecureContent", "webSecurity", creation=k) for k in KINDS])
+        self.assertEqual([(x["kind"], x["creation"]) for x in lines[3:]], [("configuration-refused", "utility-process")])
+        self.assertEqual(self.made(), [])
+
+    def popup(self, handler, how, *creations):
+        return self.run_app("""
+          const window = new BrowserWindow(page());
+          %s
+          window.loadURL('test:%s').catch(() => {});
+          await wait(500);
+        """ % (handler, how), recorded(), *creations)
+
+    def test_a_window_that_a_page_opens(self):
+        for how in ("open", "link"):
+            before = len(self.popup("", how, recorded(POPUP)))
+            self.assertIn("browser http://unit.invalid/new", self.calls, self.said)
+            lines = self.popup("", how)
+            self.assertNotIn("browser http://unit.invalid/new", self.calls, self.said)
+            self.assertEqual([x["kind"] for x in lines[before:]], ["configuration-created", "configuration-refused"], self.said)
+            self.assertEqual(lines[-1]["creation"], "window-open")
+
+    def test_what_a_window_open_handler_gives_is_checked(self):
+        """The receipt's handlers are what the app had: one for windows that a page opens."""
+        handler = "window.webContents.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: { webPreferences: %s } }));"
+        having = {"handlers": dict(POPUP["handlers"], window_open=t.receipts.record(True))}
+        for given, names in (("{ nodeIntegration: true }", ("nodeIntegration",)), ("{ webSecurity: () => {} }", ("allowRunningInsecureContent", "webSecurity"))):
+            lines = self.popup(handler % given, "open", dict(recorded(POPUP), **having))
+            self.assertNotIn("browser http://unit.invalid/new", self.calls, self.said)
+            self.assertEqual(lines[-1], refused(*names, creation="window-open"), self.said)
+        self.popup(handler % "{}", "open", dict(recorded(POPUP), **having))
+        self.assertIn("browser http://unit.invalid/new", self.calls, self.said)
+
+    def test_a_value_that_cannot_be_carried(self):
+        lines = self.run_app("""
+          tried('looked at', () => new BrowserWindow(page({ webSecurity: () => {} })));
+          tried('not looked at', () => new BrowserWindow(page({ zoomFactor: () => {} })));
+          tried('partition', () => session.fromPartition({}));
+        """)
+        self.assertIn("webSecurity, which is a function", self.reports["looked at"])
+        self.assertIn("zoomFactor, which is a function", self.reports["not looked at"])
+        self.assertIn("name, which is an object", self.reports["partition"])
+        self.assertEqual(lines, [refused("allowRunningInsecureContent", "webSecurity")])     # a use has no line for it, by a ruling
+
+    # -- uses
+
+    def test_a_refused_switch_ends_the_app_with_its_line_written(self):
+        for call in ("appendSwitch('no-sandbox')", "appendArgument('--no-sandbox')"):
+            shutil.rmtree(os.path.join(self.home, "Library"), ignore_errors=True)
+            lines = self.run_app("""
+              report('before', 1);
+              try { app.commandLine.%s; } catch (error) { report('caught', error.message); }
+              report('after', 1);
+            """ % call)
+            self.assertEqual(self.reports, {"before": 1}, self.said)
+            self.assertEqual(lines, [record("switches")])
+        shutil.rmtree(os.path.join(self.home, "Library"))
+        self.assertEqual(self.run_app("tried('plain', () => app.commandLine.appendArgument('plain'));"), [])
+        self.assertEqual(self.reports, {"plain": "ok"})
+
+    def test_a_session_preload(self):
+        body = """
+          fs.writeFileSync(inApp('session.js'), '// MARK-session');
+          tried('session', () => session.defaultSession.registerPreloadScript({ type: 'frame', filePath: inApp('session.js') }));
+          const show = async (name) => {
+            const window = tried(name, () => new BrowserWindow(page()));
+            window.loadURL('test:preloads').catch(() => {});
+            await wait(200);
+          };
+          await show('first');
+          fs.unlinkSync(inApp('session.js'));
+          fs.writeFileSync(path.join(process.env.HOME, 'outside.js'), '// MARK-outside');
+          fs.symlinkSync(path.join(process.env.HOME, 'outside.js'), inApp('session.js'));
+          await show('second');
+          await show('third');
+          tried('worker', () => session.defaultSession.registerPreloadScript({ type: 'service-worker', filePath: inApp('session.js') }));
+        """
+        lines = self.run_app(body, session_preloads=True)
+        self.assertEqual([c.split(" ", 2)[2] for c in self.calls if c.startswith("preload ")],
+                         ["MARK-session", "MARK-own", "MARK-outside", "MARK-own", "MARK-outside", "MARK-own"], self.said)
+        self.assertEqual((self.reports["session"], "service-worker" in self.reports["worker"]), ("ok", True))
+        kinds = [x["kind"] for x in lines]      # one line for the path, once it leads outside the app
+        self.assertEqual(kinds, ["configuration-created", "outside-preload", "configuration-created", "configuration-created", "failure"], self.said)
+        self.assertEqual(lines[-1], error("cap:service-worker-preload"))
+
+    def test_a_session_preload_that_the_receipt_lacks(self):
+        lines = self.run_app("""
+          tried('session', () => session.defaultSession.setPreloads([inApp('preload.js')]));
+          report('kept', session.defaultSession.getPreloads());
+        """)
+        self.assertIn("wasn't found when the app was converted", self.reports["session"])
+        self.assertEqual((self.reports["kept"], lines), ([], [record("session_preloads")]))
+
+    def test_no_persist_partition(self):
+        lines = self.run_app("""
+          tried('session', () => session.fromPartition('persist:x'));
+          tried('preference', () => new BrowserWindow(page({ partition: 'persist:x' })));
+          tried('path', () => session.fromPath('/tmp/x'));
+          tried('memory', () => session.fromPartition('x'));
+        """, recorded(), recorded(partition="x"))
+        self.assertIn("persist:", self.reports["session"])
+        self.assertIn("partition", self.reports["preference"])
+        self.assertIn("fromPath", self.reports["path"])
+        self.assertEqual(self.reports["memory"], "ok")
+        self.assertEqual(lines, [error("cap:partition-persist"), refused("partition"), error("api:session.fromPath")], self.said)
+
+    def test_the_other_uses(self):
+        body = """
+          tried('sandbox', () => app.enableSandbox());
+          tried('remote', () => require('@electron/remote/main'));
+        """
+        self.assertEqual(self.run_app(body), [record("remote_package")], self.said)
+        self.assertEqual((self.reports["sandbox"], "@electron/remote" in self.reports["remote"]), ("ok", True))
+
+    # -- without a receipt
+
+    def test_without_a_receipt_only_a_choice_accepts(self):
+        body = """
+          tried('window', () => new BrowserWindow(page({ webSecurity: false })));
+          tried('session', () => session.fromPartition('persist:x'));
+        """
+        self.assertEqual(self.run_app(body, how="none"), [])
+        self.assertEqual(self.reports, {"window": "Nothing can be created now", "session": "Nothing can be used now"}, self.said)
+        self.assertEqual(self.run_app(body, how="test"), [])
+        self.assertEqual(self.reports, {"window": "ok", "session": "ok"}, self.said)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -136,6 +136,9 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     return NSTerminateNow;
 }
 
+// However the app ends: the acceptance writes its lines on a queue of its own.
+- (void)applicationWillTerminate:(NSNotification *)notification { [_acceptor finishObservations]; }
+
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return NO; }
 
 - (void)mainProcess:(id<EHMainProcess>)process didExitWithStatus:(int)status {
