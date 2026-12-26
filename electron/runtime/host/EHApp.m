@@ -2137,8 +2137,10 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     [download setDelegate:self];
 }
 
+// nil for one that is no longer followed: it was cancelled, or paused, and may still have more to say.
 - (NSNumber *)keyForDownload:(id<EHEngineDownload>)download {
-    return objc_getAssociatedObject(download, @selector(followDownload:as:));
+    NSNumber *key = objc_getAssociatedObject(download, @selector(followDownload:as:));
+    return key && _downloads[key] == download ? key : nil;
 }
 
 - (void)updateDownload:(NSNumber *)key with:(NSDictionary *)changes {
@@ -2150,6 +2152,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 
 - (void)downloadDidBegin:(id<EHEngineDownload>)download {
     NSNumber *key = [self keyForDownload:download];
+    if (!key) return;
     [_mainProcess emit:@"download.started" payload:_downloadInfo[key]];
 }
 
@@ -2193,16 +2196,16 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 // browser does; an app that set a save path gets that instead.
 - (void)download:(id<EHEngineDownload>)download decideDestinationForName:(NSString *)filename
         decision:(void (^)(NSString *path, BOOL overwrite))decision {
+    NSNumber *key = [self keyForDownload:download];
+    if (!key) { decision(nil, NO); return; }
     // A continuation writes the remainder beside the file it belongs to, and
     // the app is not asked about it again.
-    NSNumber *continuationKey = [self keyForDownload:download];
-    NSMutableDictionary *continuation = continuationKey ? _downloadInfo[continuationKey] : nil;
+    NSMutableDictionary *continuation = _downloadInfo[key];
     if ([continuation[@"partPath"] length]) {
         decision(continuation[@"partPath"], YES);
         return;
     }
 
-    NSNumber *key = [self keyForDownload:download];
     NSString *chosen = nil;
     // A command that callSync: runs below can drop the last reference to it.
     [[download retain] autorelease];
@@ -2210,21 +2213,19 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     // Electron guarantees will-download runs before the destination is fixed,
     // so the app gets a synchronous say in where this lands (or whether it
     // happens at all).
-    if (key) {
-        NSMutableDictionary *info = _downloadInfo[key];
-        info[@"filename"] = filename ?: @"";
-        id answer = [_mainProcess callSync:@"download.willDownload" payload:info timeout:10.0];
-        if (_downloads[key] != download) { decision(nil, NO); return; }   // cancelled or paused meanwhile
-        if ([answer isKindOfClass:[NSDictionary class]]) {
-            if ([answer[@"cancelled"] boolValue]) {
-                decision(nil, NO);
-                [self updateDownload:key with:@{@"state": @"cancelled"}];
-                [_downloads removeObjectForKey:key];
-                return;
-            }
-            if ([answer[@"savePath"] isKindOfClass:[NSString class]])
-                chosen = answer[@"savePath"];
+    NSMutableDictionary *info = _downloadInfo[key];
+    info[@"filename"] = filename ?: @"";
+    id answer = [_mainProcess callSync:@"download.willDownload" payload:info timeout:10.0];
+    if (_downloads[key] != download) { decision(nil, NO); return; }   // cancelled or paused meanwhile
+    if ([answer isKindOfClass:[NSDictionary class]]) {
+        if ([answer[@"cancelled"] boolValue]) {
+            decision(nil, NO);
+            [self updateDownload:key with:@{@"state": @"cancelled"}];
+            [_downloads removeObjectForKey:key];
+            return;
         }
+        if ([answer[@"savePath"] isKindOfClass:[NSString class]])
+            chosen = answer[@"savePath"];
     }
 
     if (![chosen length]) {
@@ -2239,7 +2240,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
                  (unsigned long)counter++, [base pathExtension]]];
         }
     }
-    if (key) [self updateDownload:key with:@{
+    [self updateDownload:key with:@{
         @"filename": [chosen lastPathComponent], @"savePath": chosen}];
     decision(chosen, NO);
 }

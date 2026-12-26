@@ -1,4 +1,5 @@
 #import "EHWebKit1Download.h"
+#import "EHWebKit1Engine.h"
 #import <objc/runtime.h>
 
 // It and its NSURLDownload hold each other until the download ends.
@@ -36,7 +37,8 @@
     NSURLDownload *native = _native;
     [self drop];
     [native cancel];
-    completion([native resumeData]);
+    NSData *resumeData = [native resumeData];
+    EHLater(nil, ^(id owner) { completion(resumeData); }, nil);
 }
 
 - (void)goTo:(NSString *)path overwrite:(BOOL)overwrite {

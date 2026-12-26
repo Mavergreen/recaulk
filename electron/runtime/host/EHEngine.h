@@ -88,6 +88,8 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @property (readonly) BOOL closed;
 @property (copy) NSArray *preloadScripts;           // takes effect at the next document
 - (void)loadURL:(NSString *)url;
+// Not for a page of the app's: WebKit1 crashes if the view is closed while the engine asks about this load's request (seen on
+// 10.9, in DocumentLoader::tryLoadingSubstituteData). After loadURL: it does not.
 - (void)loadHTML:(NSString *)html baseURL:(NSURL *)base;
 - (void)reloadIgnoringCache:(BOOL)ignoringCache;
 - (void)stop;
@@ -152,7 +154,8 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @protocol EHEngineDownload <NSObject>
 @property (assign) id<EHEngineDownloadDelegate> delegate;
 @property (readonly) NSString *url;                 // @"" for one WebKit1 started by itself, as today
-- (void)cancelWithResumeData:(void (^)(NSData *resumeData))completion;              // nil: none offered
+// nil: none offered. Until the completion is called, events may still come.
+- (void)cancelWithResumeData:(void (^)(NSData *resumeData))completion;
 @end
 
 @protocol EHEngineDownloadDelegate <NSObject>

@@ -1,4 +1,5 @@
 #import "EHWebKit1Requests.h"
+#import "EHWebKit1Engine.h"
 #import "EHWebKit1View.h"
 #import "WebKitLegacy.h"
 
@@ -49,8 +50,9 @@
 }
 
 - (void)report:(NSString *)stage details:(NSDictionary *)details {
-    id<EHEngineViewDelegate> delegate = [_owner heldDelegate];
-    if ([delegate respondsToSelector:@selector(view:request:details:)]) [delegate view:_owner request:stage details:details];
+    [_owner tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) {
+        if ([delegate respondsToSelector:@selector(view:request:details:)]) [delegate view:view request:stage details:details];
+    }];
 }
 
 - (NSURLRequest *)webView:(WebView *)sender
@@ -71,12 +73,15 @@
             // WebKit1 wants the answer when this returns, so none by then is a cancel.
             __block NSURLRequest *decided = nil;
             __block BOOL answered = NO;
-            [[_owner heldDelegate] view:_owner decideRequest:request stage:stage
-                              details:details
-                             decision:^(NSURLRequest *given) {
-                if (!answered) decided = [given retain];
-                answered = YES;
-            }];
+            EHAskNow(^{
+                if ([self hasLost:source wasProvisional:provisional]) return;   // by what was delivered first
+                [[_owner heldDelegate] view:_owner decideRequest:request stage:stage
+                                  details:details
+                                 decision:^(NSURLRequest *given) {
+                    if (!answered) decided = [given retain];
+                    answered = YES;
+                }];
+            });
             answered = YES;
             [decided autorelease];
             if ([self hasLost:source wasProvisional:provisional]) return nil;

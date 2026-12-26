@@ -2,6 +2,8 @@
 # platform: 10.9 -- POSIX sh and /usr/bin/python only
 # spec: CMakeLists.txt -- runs the unit programs, each with its own scratch directory and, if it needs one, server
 #   usage: run-unit.sh BINDIR NAME...
+#   engine is run twice, without RECAULK_ENGINE_DEFER=1 and with it (EHWebKit1Engine.h); both must pass. The others keep
+#   what the caller set.
 #   Prints "UNIT <name> PASS", "UNIT <name> FAIL <why>" or "UNIT <name> NOTRUN <why>" for each; exits 0 only if all pass.
 set -u
 [ $# -ge 2 ] || { echo "usage: run-unit.sh BINDIR NAME..." >&2; exit 2; }
@@ -29,18 +31,32 @@ fail=0
 notrun() { echo "UNIT $1 NOTRUN $2"; fail=1; }
 for name in "$@"; do
   [ -x "$bin/$name" ] || { notrun "$name" "no program $bin/$name"; continue; }
-  d="$W/$name"
-  mkdir "$d" "$d/scratch" || { notrun "$name" "no scratch directory"; continue; }
-  case "$name" in
-    download_race|window_race|engine)
-      start_server "$d"
-      [ -n "$port" ] || { stop_server; notrun "$name" "slow_server.py did not start"; continue; }
-      set -- "$port" "$d/scratch" ;;
-    *) set -- "$d/scratch" ;;
-  esac
-  "$bin/$name" "$@" > "$d/out" 2>&1; rc=$?
-  stop_server
-  sed 's/^/  /' "$d/out"
-  if [ $rc = 0 ]; then echo "UNIT $name PASS"; else echo "UNIT $name FAIL exit $rc"; fail=1; fi
+  runs=asked
+  [ "$name" != engine ] || runs='at-once a-turn-late'
+  verdict=PASS
+  for run in $runs; do
+    d="$W/$name.$run"
+    mkdir "$d" "$d/scratch" || { verdict="NOTRUN no scratch directory"; break; }
+    case "$name" in
+      download_race|window_race|engine)
+        start_server "$d"
+        [ -n "$port" ] || { stop_server; verdict="NOTRUN slow_server.py did not start"; break; }
+        set -- "$port" "$d/scratch" ;;
+      *) set -- "$d/scratch" ;;
+    esac
+    [ "$run" = asked ] || echo "  $name, answering $run:"
+    (
+      case "$run" in at-once) unset RECAULK_ENGINE_DEFER ;; a-turn-late) export RECAULK_ENGINE_DEFER=1 ;; esac
+      exec "$bin/$name" "$@"
+    ) > "$d/out" 2>&1; rc=$?
+    stop_server
+    sed 's/^/  /' "$d/out"
+    [ $rc = 0 ] && continue
+    [ "$verdict" != PASS ] || verdict=FAIL
+    verdict="$verdict exit $rc"
+    [ "$run" = asked ] || verdict="$verdict $run"
+  done
+  echo "UNIT $name $verdict"
+  [ "$verdict" = PASS ] || fail=1
 done
 exit $fail

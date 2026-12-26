@@ -1,5 +1,6 @@
 #import "EHWebKit1DataStore.h"
 #import "EHProtocol.h"
+#import "EHWebKit1Engine.h"
 #import "WebKitLegacy.h"
 
 @implementation EHWebKit1DataStore {
@@ -60,7 +61,7 @@
             continue;
         [out addObject:[self describeCookie:cookie]];
     }
-    completion(out);
+    EHLater(nil, ^(id owner) { completion(out); }, nil);
 }
 
 - (void)setCookie:(NSDictionary *)details completion:(void (^)(NSString *error))completion {
@@ -76,7 +77,7 @@
             [NSDate dateWithTimeIntervalSince1970:[details[@"expirationDate"] doubleValue]];
     NSHTTPCookie *cookie = [NSHTTPCookie cookieWithProperties:properties];
     if (cookie) [[NSHTTPCookieStorage sharedHTTPCookieStorage] setCookie:cookie];
-    completion(cookie ? nil : @"not a cookie");
+    EHLater(nil, ^(id owner) { completion(cookie ? nil : @"not a cookie"); }, nil);
 }
 
 - (void)removeCookieNamed:(NSString *)name url:(NSString *)url completion:(void (^)(void))completion {
@@ -84,7 +85,7 @@
     for (NSHTTPCookie *cookie in [storage cookiesForURL:[NSURL URLWithString:url ?: @""]]) {
         if ([[cookie name] isEqualToString:name]) [storage deleteCookie:cookie];
     }
-    completion();
+    EHLater(nil, ^(id owner) { completion(); }, nil);
 }
 
 - (NSDictionary *)describeCookie:(NSHTTPCookie *)cookie {
@@ -122,6 +123,11 @@
             [cookie name] ?: @"", [cookie domain] ?: @"", [cookie path] ?: @"/"];
 }
 
+// Tells the observer, unless there is another by then, or none
+- (void)tell:(void (^)(NSDictionary *))observer change:(NSDictionary *)change {
+    EHLater(nil, ^(id owner) { if (_cookieObserver == observer) observer(change); }, nil);
+}
+
 - (void)cookiesChanged:(NSNotification *)notification {
     void (^observer)(NSDictionary *) = _cookieObserver;
     NSMutableDictionary *current = [NSMutableDictionary dictionary];
@@ -137,19 +143,19 @@
         NSString *previous = before[key];
         if (previous && [previous isEqualToString:current[key]]) continue;
         if (_cookieObserver != observer) return;   // it stopped inside the change before
-        observer(@{
+        [self tell:observer change:@{
             @"cookie": [self describeCookie:cookiesByKey[key]],
             @"cause": previous ? @"overwrite" : @"explicit",
-            @"removed": @NO});
+            @"removed": @NO}];
     }
     for (NSString *key in before) {
         if (current[key]) continue;
         if (_cookieObserver != observer) return;
         NSArray *parts = [key componentsSeparatedByString:@"\t"];
-        observer(@{
+        [self tell:observer change:@{
             @"cookie": @{@"name": parts[0], @"domain": [parts count] > 1 ? parts[1] : @"",
                          @"path": [parts count] > 2 ? parts[2] : @"/", @"value": @""},
-            @"cause": @"explicit", @"removed": @YES});
+            @"cause": @"explicit", @"removed": @YES}];
     }
 }
 
@@ -157,11 +163,12 @@
 
 - (void)clearCacheWithCompletion:(void (^)(void))completion {
     [[NSURLCache sharedURLCache] removeAllCachedResponses];
-    completion();
+    EHLater(nil, ^(id owner) { completion(); }, nil);
 }
 
 - (void)cacheSizeWithCompletion:(void (^)(unsigned long long bytes))completion {
-    completion([[NSURLCache sharedURLCache] currentDiskUsage]);
+    unsigned long long bytes = [[NSURLCache sharedURLCache] currentDiskUsage];
+    EHLater(nil, ^(id owner) { completion(bytes); }, nil);
 }
 
 - (void)clearCredentialsWithCompletion:(void (^)(void))completion {
@@ -172,7 +179,7 @@
         for (NSString *user in credentials)
             [storage removeCredential:credentials[user] forProtectionSpace:space];
     }
-    completion();
+    EHLater(nil, ^(id owner) { completion(); }, nil);
 }
 
 - (void)clearData:(NSArray *)types origin:(NSString *)origin completion:(void (^)(void))completion {
@@ -203,7 +210,7 @@
             stringByAppendingPathComponent:@"LocalStorage"];
         [[NSFileManager defaultManager] removeItemAtPath:storage error:NULL];
     }
-    completion();
+    EHLater(nil, ^(id owner) { completion(); }, nil);
 }
 
 @end

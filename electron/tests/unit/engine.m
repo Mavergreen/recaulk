@@ -3,17 +3,20 @@
 //
 //   usage: engine PORT DIR
 //     PORT  slow_server.py's; DIR  a scratch directory, which is also this program's home
+//     RECAULK_ENGINE_DEFER=1 makes the engine answer a turn later, and then every case must pass too.
 //   Exit 0: every case passed, and no window was ever made.
 #import <netinet/in.h>
 #import <objc/runtime.h>
 #import <sys/socket.h>
 #import "dated_file.h"
 #import "EHApp.h"
+#import "EHChildMainProcess.h"
 #import "EHIPCPayload+Wire.h"
 #import "EHWebKit1Bridge.h"
 #import "EHWebKit1Engine.h"
 #import "EHWindow.h"
 #import "WebKitLegacy.h"
+#import "fake_node.h"
 #import "leftovers.h"
 #import "stand_in.h"
 
@@ -44,6 +47,10 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     return done && done();
 }
 
+static BOOL gDefers;   // RECAULK_ENGINE_DEFER=1
+// What is due by now: at once, or in the next few turns
+static void settle(void) { if (gDefers) turn(0.1, nil); }
+
 #pragma mark - The host's end
 
 // Records what one view reports. A block, where there is one, answers or acts for the host.
@@ -55,6 +62,8 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     NSString *openURL;
     BOOL openViaLink;
     NSArray *files;
+    void (^onMessage)(id<EHEngineView> view, NSString *wire);
+    void (^onStart)(id<EHEngineView> view);
     void (^onFinish)(id<EHEngineView> view);
     void (^onSync)(id<EHEngineView> view, NSString *wire, void (^reply)(EHIPCPayload *));
     void (^onDialog)(id<EHEngineView> view, void (^decision)(BOOL));
@@ -85,6 +94,7 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
 - (void)dealloc {
     [events release]; [messages release]; [frames release]; [finishedURL release]; [failedURL release];
     [failure release]; [openURL release]; [files release];
+    [onMessage release]; [onStart release];
     [onFinish release]; [onSync release]; [onDialog release]; [onOpen release]; [onNavigate release];
     [onChoose release]; [requests release]; [onRequest release]; [onStage release];
     [super dealloc];
@@ -97,6 +107,7 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     [events addObject:@"message"];
     [messages addObject:[message wire]];
     [frames addObject:frame];
+    if (onMessage) onMessage(view, [message wire]);
 }
 - (void)view:(id<EHEngineView>)view answerSyncMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame
        reply:(void (^)(EHIPCPayload *reply))reply {
@@ -106,7 +117,10 @@ static BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
     if (onSync) onSync(view, [message wire], reply); else reply(nil);
 }
 - (void)view:(id<EHEngineView>)view preloadFailed:(NSString *)message { [events addObject:@"preloadFailed"]; }
-- (void)viewDidStartLoading:(id<EHEngineView>)view { [events addObject:@"start"]; }
+- (void)viewDidStartLoading:(id<EHEngineView>)view {
+    [events addObject:@"start"];
+    if (onStart) onStart(view);
+}
 - (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url { [events addObject:@"commit"]; }
 - (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url { [events addObject:@"inPage"]; }
 - (void)view:(id<EHEngineView>)view willRedirectToURL:(NSString *)url { [events addObject:@"redirect"]; }
@@ -228,6 +242,7 @@ static id<EHEngineView> viewFor(Host *host, NSInteger viewId, NSString *preload)
 }
 
 static NSString *const kBase = @"http://unit.invalid/";   // named by the pages, and never fetched
+static NSString *served(NSString *path) { return [gServer stringByAppendingString:path]; }
 
 static void begin(id<EHEngineView> view, NSString *name, NSString *html) {
     [view loadHTML:html baseURL:[NSURL URLWithString:[kBase stringByAppendingString:name]]];
@@ -516,6 +531,14 @@ static void close_twice(void) {
 static void close_while_loading(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
+    if (gDefers) {   // the failure could only come after the close, and so never does
+        host->onStart = [^(id<EHEngineView> from) { [from close]; } copy];
+        [view loadURL:served(@"page")];   // not loadHTML:, which EHEngine.h excepts from a close at this moment
+        CHECK(turn(5, ^BOOL { return [view closed]; }));
+        quiet(host, view);
+        CHECK([host->events isEqual:@[@"start"]], @"%@", host->events);
+        return;
+    }
     begin(view, @"a", @"");
     CHECK([host->events isEqual:@[@"start"]], @"%@", host->events);
     [view close];
@@ -539,7 +562,7 @@ static void released_unclosed(void) {
     [bridge release];
     NSArray *before = [[host->events copy] autorelease];
     turn(0.3, nil);
-    CHECK([host->events isEqual:before] && [[before lastObject] isEqual:@"start"], @"%@", host->events);
+    CHECK([host->events isEqual:before] && [[before lastObject] isEqual:gDefers ? @"finish" : @"start"], @"%@", host->events);
 }
 
 // spec: EHEngine.h -- a decision may come on a later turn, once; and close gives the ones that have not come
@@ -557,10 +580,14 @@ static void held_decision(void) {
             request:[NSURLRequest requestWithURL:[NSURL URLWithString:@"about:blank"]]
               frame:[(WebView *)[view view] mainFrame] decisionListener:listeners[i]];
     }
+    settle();
+    CHECK([held count] == 2, @"%@", held);
+    if ([held count] != 2) return;
     NSString *(^told)(int) = ^NSString *(int i) { return ((Listener *)listeners[i])->told; };
     CHECK([told(0) isEqual:@""] && [told(1) isEqual:@""]);
     ((void (^)(EHPolicy))held[0])(EHPolicyAllow);
     ((void (^)(EHPolicy))held[0])(EHPolicyCancel);
+    settle();
     CHECK([told(0) isEqual:@"use "], @"%@", told(0));
     [view close];
     CHECK([told(0) isEqual:@"use "] && [told(1) isEqual:@"ignore "], @"%@", told(1));
@@ -575,6 +602,7 @@ static void decision_without_delegate(void) {
     [(id)view webView:(WebView *)[view view] decidePolicyForNavigationAction:@{}
         request:[NSURLRequest requestWithURL:[NSURL URLWithString:@"about:blank"]]
           frame:[(WebView *)[view view] mainFrame] decisionListener:listener];
+    settle();
     CHECK([listener->told isEqual:@"ignore "], @"%@", listener->told);
     [view close];
     CHECK([listener->told isEqual:@"ignore "], @"%@", listener->told);
@@ -596,6 +624,7 @@ static void choose_files(void) {
         if (multiple < 0) [(id)view webView:(WebView *)[view view] runOpenPanelForFileButtonWithResultListener:listener];
         else [(id)view webView:(WebView *)[view view] runOpenPanelForFileButtonWithResultListener:listener
                 allowMultipleFiles:(BOOL)multiple];
+        settle();
         CHECK([asked isEqual:@(multiple > 0)], @"%@", asked);
         return listener->told;
     };
@@ -617,9 +646,12 @@ static void choose_files(void) {
     FilesListener *late = [[FilesListener new] autorelease], *never = [[FilesListener new] autorelease];
     for (FilesListener *listener in @[late, never])
         [(id)view webView:(WebView *)[view view] runOpenPanelForFileButtonWithResultListener:listener allowMultipleFiles:YES];
-    CHECK([late->told count] == 0);
+    settle();
+    CHECK([late->told count] == 0 && [held count] == 2);
+    if ([held count] != 2) return;
     ((void (^)(NSArray *))held[0])(paths);
     ((void (^)(NSArray *))held[0])(nil);
+    settle();
     CHECK([late->told isEqual:@[paths]], @"%@", late->told);
     [view close];
     ((void (^)(NSArray *))held[1])(paths);
@@ -776,6 +808,7 @@ static void pdf_header(void) {
     CHECK(times == 1 && !failure && [pdf length] > 4 && memcmp([pdf bytes], "%PDF", 4) == 0, @"%d %@", times, failure);
     [view close];
     [view PDFWithOptions:nil completion:completion];
+    turn(5, ^BOOL { return times > 1; });
     CHECK(times == 2 && !pdf && failure, @"%d %@", times, failure);
 }
 
@@ -804,13 +837,16 @@ static void print_operation(void) {
     __block BOOL printed = NO;
     void (^completion)(BOOL) = ^(BOOL given) { times++; printed = given; };
     [view printShowingPanel:YES completion:completion];
+    settle();
     CHECK([gPrinted isEqual:(@[@YES, @"run"])] && times == 1 && printed, @"%@ %d", gPrinted, times);
     [gPrinted removeAllObjects];
     [view printShowingPanel:NO completion:completion];
+    settle();
     CHECK([gPrinted isEqual:(@[@NO, @"run"])] && times == 2 && !printed, @"%@ %d", gPrinted, times);
     [gPrinted removeAllObjects];
     [view close];
     [view printShowingPanel:YES completion:completion];
+    settle();
     CHECK([gPrinted count] == 0 && times == 3 && !printed, @"%@ %d", gPrinted, times);
 }
 
@@ -855,11 +891,13 @@ static void files_entering(void) {
     [drag->pasteboard setString:@"text" forType:NSStringPboardType];
     id delegate = [(WebView *)[view view] UIDelegate];
     CHECK([delegate webView:(WebView *)[view view] dragDestinationActionMaskForDraggingInfo:(id)drag] == NSUIntegerMax);
+    settle();
     CHECK([host->events count] == 0, @"%@", host->events);
     NSArray *paths = @[@"/etc/hosts", @"/etc/services"];
     [drag->pasteboard declareTypes:@[NSFilenamesPboardType] owner:nil];
     [drag->pasteboard setPropertyList:paths forType:NSFilenamesPboardType];
     CHECK([delegate webView:(WebView *)[view view] dragDestinationActionMaskForDraggingInfo:(id)drag] == NSUIntegerMax);
+    settle();
     CHECK([host->files isEqual:paths], @"%@", host->files);
     [view close];
     [drag->pasteboard releaseGlobally];
@@ -867,7 +905,6 @@ static void files_entering(void) {
 
 #pragma mark - Requests and schemes
 
-static NSString *served(NSString *path) { return [gServer stringByAppendingString:path]; }
 static NSURLRequest *requestFor(NSString *url) { return [NSURLRequest requestWithURL:[NSURL URLWithString:url]]; }
 
 // On a port that was free a moment ago
@@ -996,7 +1033,8 @@ static void request_load_lost(void) {
                     CHECK(acted && [[host stagesOf:page] count] == stages, @"%@: %@", name, [host stagesOf:page]);
                     CHECK([gGiven containsObject:(@[page, @"nil"])], @"%@: %@", name, gGiven);
                     if ([what isEqual:@"load"]) CHECK([host->finishedURL isEqual:other], @"%@: %@", name, host->finishedURL);
-                    else CHECK([host->events count] == events, @"%@: %@", name, host->events);
+                    // a stop is told of as a failure: at once, or later. A close is not, or no later.
+                    else CHECK([host->events count] == events + (gDefers && [what isEqual:@"stop"]), @"%@: %@", name, host->events);
                     [view close];
                 }
             }
@@ -1024,13 +1062,17 @@ static void close_inside_headers_received(void) {
     id<EHEngineDownload> download;          // the last of those, and its view
     id<EHEngineView> from;
     int started;
+    BOOL askedOnMain;                       // whether any of schemeRequests came on the main thread
 }
 @end
 @implementation Owner
 - (id)init { if ((self = [super init])) schemeRequests = [[NSMutableArray alloc] init]; return self; }
 - (void)dealloc { [schemeRequests release]; [download release]; [from release]; [super dealloc]; }
 - (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request {
-    @synchronized (self) { [schemeRequests addObject:request]; }
+    @synchronized (self) {
+        [schemeRequests addObject:request];
+        askedOnMain |= [NSThread isMainThread];
+    }
 }
 - (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)begun inView:(id<EHEngineView>)view {
     started++;
@@ -1055,6 +1097,8 @@ static void scheme_request(void) {
     NSUInteger before = [host count:@"finish"];
     [view loadURL:@"unit://host/a?b"];
     CHECK(turn(10, ^BOOL { return asked() == 1; }), @"%@", host->events);
+    // spec: EHWebKit1Engine.h -- so it is never inside a call of the host's, and is not made to wait
+    CHECK(!owner->askedOnMain);
     NSDictionary *request = [owner->schemeRequests lastObject];
     CHECK([request[@"url"] isEqual:@"unit://host/a?b"] && [request[@"method"] isEqual:@"GET"] && [request[@"scheme"] isEqual:@"unit"]
           && [request[@"headers"] isKindOfClass:[NSDictionary class]], @"%@", request);
@@ -1354,12 +1398,16 @@ static void webkit_download(void) {
     [gEngine setDelegate:nil];
 }
 
-@interface IdleDownload : NSObject <EHEngineDownload>
+// A download that does nothing by itself, not even answer a cancel
+@interface IdleDownload : NSObject <EHEngineDownload> { @public void (^cancelled)(NSData *); }
 @end
 @implementation IdleDownload
 @synthesize delegate = _delegate;
+- (void)dealloc { [cancelled release]; [super dealloc]; }
 - (NSString *)url { return @""; }
-- (void)cancelWithResumeData:(void (^)(NSData *resumeData))completion { completion(nil); }
+- (void)cancelWithResumeData:(void (^)(NSData *resumeData))completion {
+    [cancelled release]; cancelled = [completion copy];
+}
 @end
 
 // The engine and its downloads may outlive the app object, and hold no reference to it.
@@ -1542,6 +1590,7 @@ static void stand_in_cookies(void) {
         [gJar->kept addObject:[NSHTTPCookie cookieWithProperties:@{NSHTTPCookieName: name, NSHTTPCookieValue: @"1",
             NSHTTPCookiePath: @"/", NSHTTPCookieDomain: @"unit.invalid"}]];
     [gJar changed];
+    settle();
     CHECK(told == 1, @"%d", told);
     [gJar->kept removeAllObjects];
 }
@@ -1636,6 +1685,337 @@ static void files_are_noted_before_the_answer(void) {
     CHECK(times == 3 && [answer isEqual:@[@"/etc/hosts"]], @"%d %@", times, answer);
 }
 
+#pragma mark - The engine, answering a turn late
+
+// Every completion and every event: before the call that causes it returns, or on a later turn; never the other way.
+static void defer_is_really_deferred(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body>word</body>");
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    __block int times = 0;
+    NSURLRequest *blank = requestFor(@"about:blank");
+    Listener *listener = [[Listener new] autorelease];
+    FilesListener *files = [[FilesListener new] autorelease];
+    id webView = [view view], delegate = view;
+    host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) { times++; decision(EHPolicyAllow); } copy];
+    host->onChoose = [^(id<EHEngineView> from, NSDictionary *options, void (^decision)(NSArray *)) { times++; decision(nil); } copy];
+    host->onMessage = [^(id<EHEngineView> from, NSString *wire) { times++; } copy];
+    gPrinted = [[NSMutableArray alloc] init];
+    void (^calls[])(void) = {
+        ^{ [view evaluate:@"1" inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) { times++; }]; },
+        ^{ [view find:@"word" options:nil completion:^(BOOL found) { times++; }]; },
+        ^{ [view captureRect:NSZeroRect completion:^(NSBitmapImageRep *image) { times++; }]; },
+        ^{ [view PDFWithOptions:nil completion:^(NSData *pdf, NSError *error) { times++; }]; },
+        ^{ [view printShowingPanel:NO completion:^(BOOL printed) { times++; }]; },
+        ^{ [view askToUnloadWithCompletion:^(BOOL mayClose) { times++; CHECK(mayClose); }]; },
+        ^{ [store cookiesMatching:@{} completion:^(NSArray *cookies) { times++; }]; },
+        ^{ [store setCookie:@{} completion:^(NSString *error) { times++; }]; },
+        ^{ [store removeCookieNamed:@"none" url:@"http://unit.invalid/" completion:^{ times++; }]; },
+        ^{ [store clearCacheWithCompletion:^{ times++; }]; },
+        ^{ [store cacheSizeWithCompletion:^(unsigned long long bytes) { times++; }]; },
+        ^{ [store clearCredentialsWithCompletion:^{ times++; }]; },
+        ^{ [store clearData:@[@"nothing"] origin:nil completion:^{ times++; }]; },
+        ^{ valueInWebView(webView, @"__electronHostBridge.send('x')"); },
+        ^{ [delegate webView:webView decidePolicyForNavigationAction:@{} request:blank frame:[webView mainFrame]
+             decisionListener:listener]; },
+        ^{ [delegate webView:webView runOpenPanelForFileButtonWithResultListener:files]; },
+    };
+    // spec: EHMainProcess.h EHMainProcessWaitMode -- the last of these modes is the one that a blocking call runs
+    NSArray *modes = @[NSDefaultRunLoopMode, NSEventTrackingRunLoopMode, NSModalPanelRunLoopMode, EHMainProcessWaitMode];
+    for (size_t i = 0; i < sizeof calls / sizeof calls[0]; i++)
+        for (NSString *mode in modes) {
+            times = 0;
+            @autoreleasepool { calls[i](); }
+            CHECK(times == !gDefers, @"call %zu: %d before it returned", i, times);
+            for (int n = 0; n < 100 && !times; n++) CFRunLoopRunInMode((CFStringRef)mode, 0.01, false);
+            CHECK(times == 1, @"call %zu in %@: %d", i, mode, times);
+        }
+    settle();
+    CHECK([listener->told isEqual:@"use use use use "] && [files->told count] == 4, @"%@ %@", listener->told, files->told);
+
+    // and events that no block above counts
+    for (NSString *script in @[@"location.hash = String(Math.random())", @"console.log('said'); document.title = 'new'",
+                               @"__electronHostBridge.preloadFailed('x')"]) {
+        NSUInteger before = [host->events count];
+        valueInWebView(webView, script);
+        if (gDefers) CHECK([host->events count] == before, @"%@: %@", script, host->events);
+        CHECK(turn(5, ^BOOL { return [host->events count] > before; }), @"%@", script);
+    }
+    __block int changes = 0;
+    [store setCookieObserver:^(NSDictionary *change) { changes++; }];
+    [gJar changed];
+    [gJar->kept addObject:[NSHTTPCookie cookieWithProperties:@{NSHTTPCookieName: @"c", NSHTTPCookieValue: @"1",
+        NSHTTPCookiePath: @"/", NSHTTPCookieDomain: @"unit.invalid"}]];
+    [gJar changed];
+    CHECK(changes == !gDefers, @"%d", changes);
+    if (gDefers) {   // a change that was waiting when the observer went is not told
+        [store setCookieObserver:nil];
+        turn(0.2, nil);
+        CHECK(changes == 0, @"%d", changes);
+    }
+    [store setCookieObserver:nil];
+    [gJar->kept removeAllObjects];
+    [view close];
+}
+
+static void defer_send_then_sync_keeps_order(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"");
+    valueInWebView([view view], @"__electronHostBridge.send('0')");
+    CHECK([host->messages count] == !gDefers, @"%@", host->messages);
+    host->onSync = [^(id<EHEngineView> from, NSString *wire, void (^reply)(EHIPCPayload *)) {
+        CHECK([host->messages isEqual:(@[@"0", @"a", @"b"])], @"%@", host->messages);
+        reply(payload(@"\"yes\""));
+    } copy];
+    NSString *answer = valueInWebView([view view],
+        @"var bridge = __electronHostBridge; bridge.send('a'); var r = bridge.sendSync('b'); bridge.send('c'); r");
+    CHECK([answer isEqual:@"\"yes\""], @"%@", answer);
+    CHECK([host->messages count] == (gDefers ? 3 : 4), @"%@", host->messages);
+    settle();
+    CHECK([host->messages isEqual:(@[@"0", @"a", @"b", @"c"])], @"%@", host->messages);
+
+    // a message that closes the view: the question behind it is not asked
+    [host->messages removeAllObjects];
+    host->onMessage = [^(id<EHEngineView> from, NSString *wire) { if ([wire isEqual:@"close"]) [from close]; } copy];
+    answer = valueInWebView([view view], @"bridge.send('close'); bridge.sendSync('d')");
+    CHECK([view closed] && [answer isEqual:@"{}"] && [host->messages isEqual:@[@"close"]], @"%@ %@", answer, host->messages);
+}
+
+// The other three questions that WebKit wants answered at once
+static void defer_asks_after_what_came_before(void) {
+    for (int closes = 0; closes < 2; closes++)
+        for (NSString *what in @[@"dialog", @"open", @"request"]) {
+            Host *host = [[Host new] autorelease];
+            id<EHEngineView> view = viewFor(host, 1, nil);
+            load(host, view, @"a", @"");
+            settle();
+            NSMutableArray *order = [NSMutableArray array];
+            host->onMessage = [^(id<EHEngineView> from, NSString *wire) {
+                [order addObject:@"message"];
+                if (closes) [from close];
+            } copy];
+            host->onDialog = [^(id<EHEngineView> from, void (^decision)(BOOL)) { [order addObject:@"asked"]; decision(YES); } copy];
+            host->onOpen = [^(id<EHEngineView> from) { [order addObject:@"asked"]; } copy];
+            host->onRequest = [^NSURLRequest *(id<EHEngineView> from, NSURLRequest *request, NSString *stage, NSDictionary *details) {
+                if ([stage isEqual:@"beforeRequest"]) [order addObject:@"asked"];
+                return request;
+            } copy];
+            NSString *answer = nil;
+            @autoreleasepool {
+                valueInWebView([view view], @"__electronHostBridge.send('m')");
+                CHECK([order count] == !gDefers, @"%@: %@", what, order);
+                if ([what isEqual:@"dialog"]) answer = [valueInWebView([view view], @"String(confirm('x'))") retain];
+                else if ([what isEqual:@"open"])
+                    [(id)view webView:(WebView *)[view view] createWebViewWithRequest:requestFor(@"http://unit.invalid/new")];
+                else valueInWebView([view view], [NSString stringWithFormat:
+                    @"var x = new XMLHttpRequest(); x.open('GET', '%@', false); try { x.send(); } catch (e) {} ''", served(@"page")]);
+            }
+            if (closes) CHECK([order isEqual:@[@"message"]], @"%@: %@", what, order);
+            else CHECK([order isEqual:(@[@"message", @"asked"])], @"%@: %@", what, order);
+            if (answer && !closes) CHECK([answer isEqual:@"true"], @"%@", answer);
+            [answer release];
+            [view close];
+        }
+    if (!gDefers) return;
+    // the page's own load, which the host stops when it hears of its start: too late to keep WebKit from asking the engine
+    Host *host = [[Host new] autorelease];
+    host->intercepts = YES;
+    host->onStart = [^(id<EHEngineView> from) { [from stop]; } copy];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    [view loadURL:served(@"page")];
+    CHECK(turn(5, ^BOOL { return [host count:@"fail"] > 0; }), @"%@", host->events);
+    turn(0.3, nil);
+    CHECK([[host stagesOf:served(@"page")] count] == 0 && [host->events isEqual:(@[@"start", @"fail"])], @"%@ %@", host->events,
+          host->requests);
+    [view close];
+}
+
+// The app object, whose main process this program plays
+@interface UnitApp : EHApp { @public int answeredAtOnce, answeredLater; }
+@end
+@implementation UnitApp
+- (void)mainProcess:(id<EHMainProcess>)process didExitWithStatus:(int)status {}
+- (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method payload:(NSDictionary *)given
+              reply:(EHReply)reply {
+    __block BOOL inside = YES;
+    [super mainProcess:process didReceiveCommand:method payload:given reply:^(id result, NSString *error) {
+        if (inside) answeredAtOnce++; else answeredLater++;
+        reply(result, error);
+    }];
+    inside = NO;
+}
+@end
+
+// Node waits for the page's answer before it gives its own, which the host is waiting for. This shows that the engine's own
+// queue is served then; not that WKWebView would be.
+static void defer_evaluate_inside_callsync(void) {
+    int ends[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, ends) == 0);
+    UnitApp *app = [[UnitApp new] autorelease];
+    EHChildMainProcess *process = [[[EHChildMainProcess alloc] initWithFileDescriptor:ends[0]] autorelease];
+    [process setDelegate:app];
+    [app setMainProcess:process];
+    [process startWithEntry:nil environment:nil error:NULL];
+    [app mainProcess:process didReceiveCommand:@"window.create" payload:@{@"windowId": @5, @"options": @{@"hostedInWindowId": @99}}
+               reply:^(id result, NSString *error) {}];
+    app->answeredAtOnce = 0;
+    __block id asked = nil;
+    [FakeNode nodeWithFileDescriptor:ends[1] handler:^(FakeNode *node, NSDictionary *frame) {
+        if ([frame[@"t"] isEqual:@"call"]) {
+            asked = [frame[@"id"] retain];
+            [node command:@"window.executeJavaScript" payload:@{@"windowId": @5, @"script": @"String(6 * 7)"}];
+        } else if ([frame[@"t"] isEqual:@"res"]) {
+            [node answer:asked with:frame[@"r"]];
+            [asked release];
+        }
+    }];
+    NSDate *begun = [NSDate date];
+    id answer = [process callSync:@"unit" payload:@{} timeout:3];
+    CHECK([answer isEqual:@"42"] && -[begun timeIntervalSinceNow] < 1, @"%@ after %f s", answer, -[begun timeIntervalSinceNow]);
+    CHECK(app->answeredAtOnce == !gDefers && app->answeredLater == gDefers, @"%d %d", app->answeredAtOnce, app->answeredLater);
+    [app mainProcess:process didReceiveCommand:@"window.destroy" payload:@{@"windowId": @5} reply:^(id result, NSString *error) {}];
+    [process setDelegate:nil];
+    [app setMainProcess:nil];
+    shutdown(ends[0], SHUT_RDWR);
+    turn(0.1, nil);
+}
+
+static void defer_close_drops_events_and_completes_once(void) {
+    for (int inside = 0; inside < 2; inside++) {   // the close: by itself, or inside an event that had to wait like the rest
+        Host *host = [[Host new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        load(host, view, @"a", @"<body>word</body>");
+        settle();
+        [host->events removeAllObjects];
+        host->onMessage = [^(id<EHEngineView> from, NSString *wire) { if ([wire isEqual:@"close"]) [from close]; } copy];
+        __block int navigations = 0;
+        host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) { navigations++; decision(EHPolicyAllow); } copy];
+        Listener *listener = [[Listener new] autorelease];
+        FilesListener *files = [[FilesListener new] autorelease];
+        __block int evaluated = 0, sought = 0, captured = 0, made = 0, empty = 0;
+        if (inside) valueInWebView([view view], @"__electronHostBridge.send('close')");
+        if (gDefers) CHECK([host->events count] == 0 && ![view closed], @"%@", host->events);
+        valueInWebView([view view], @"document.title = 'x'; __electronHostBridge.send('dropped')");
+        [view evaluate:@"1" inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {
+            evaluated++; empty += !result && error; }];
+        [view find:@"word" options:nil completion:^(BOOL found) { sought++; empty += !found; }];
+        [view captureRect:NSZeroRect completion:^(NSBitmapImageRep *image) { captured++; empty += !image; }];
+        [view PDFWithOptions:nil completion:^(NSData *pdf, NSError *error) { made++; empty += !pdf && error; }];
+        [(id)view webView:(WebView *)[view view] decidePolicyForNavigationAction:@{} request:requestFor(@"about:blank")
+                    frame:[(WebView *)[view view] mainFrame] decisionListener:listener];
+        [(id)view webView:(WebView *)[view view] runOpenPanelForFileButtonWithResultListener:files];
+        if (!inside) [view close];
+        else turn(5, ^BOOL { return [view closed]; });
+        // spec: EHEngine.h close: -- by the time it returns
+        CHECK([view closed] && evaluated == 1 && sought == 1 && captured == 1 && made == 1,
+              @"%d %d %d %d", evaluated, sought, captured, made);
+        if (gDefers) {
+            CHECK(empty == 4 && navigations == 0, @"%d %d", empty, navigations);
+            CHECK([listener->told isEqual:@"ignore "] && [files->told isEqual:@[@"cancel"]], @"%@ %@", listener->told, files->told);
+            CHECK([host->events isEqual:inside ? @[@"message"] : @[]], @"%@", host->events);
+        }
+        NSUInteger events = [host->events count];
+        turn(0.3, nil);
+        CHECK([host->events count] == events && evaluated == 1 && sought == 1 && captured == 1 && made == 1, @"%@", host->events);
+        // and once it is closed
+        [view evaluate:@"1" inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {
+            evaluated++; empty += !result && error; }];
+        CHECK(evaluated == (gDefers ? 1 : 2));
+        settle();
+        CHECK(evaluated == 2);
+    }
+}
+
+// spec: EHWebKit1Engine.h EHAnswerLater -- while the page's script waits for an answer, its frame is not given a new document
+static void defer_leaves_webkit_alone_while_it_waits(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"");
+    Listener *listener = [[Listener new] autorelease];
+    __block NSString *during = nil;
+    host->onSync = [^(id<EHEngineView> from, NSString *wire, void (^reply)(EHIPCPayload *)) {
+        // as a blocking call would, with the question put just before still to be asked
+        for (int i = 0; i < 5; i++) CFRunLoopRunInMode((CFStringRef)EHMainProcessWaitMode, 0.01, false);
+        during = [listener->told copy];
+        reply(nil);
+    } copy];
+    [(id)view webView:(WebView *)[view view] decidePolicyForNavigationAction:@{} request:requestFor(@"about:blank")
+                frame:[(WebView *)[view view] mainFrame] decisionListener:listener];
+    CHECK([listener->told isEqual:gDefers ? @"" : @"use "], @"%@", listener->told);
+    valueInWebView([view view], @"__electronHostBridge.sendSync('q')");
+    CHECK([during isEqual:gDefers ? @"" : @"use "], @"%@", during);
+    settle();
+    CHECK([listener->told isEqual:@"use "], @"%@", listener->told);
+    [during release];
+    [view close];
+}
+
+// The app's main process, which only remembers what it is told
+@interface Told : NSObject { @public NSMutableArray *names; }
+@end
+@implementation Told
+- (id)init { if ((self = [super init])) names = [[NSMutableArray alloc] init]; return self; }
+- (void)dealloc { [names release]; [super dealloc]; }
+- (void)emit:(NSString *)name payload:(NSDictionary *)given {
+    [names addObject:[NSString stringWithFormat:@"%@ %@", name, given[@"state"]]];
+}
+- (id)callSync:(NSString *)method payload:(NSDictionary *)given timeout:(NSTimeInterval)timeout {
+    [names addObject:method];
+    return nil;
+}
+@end
+
+// spec: EHApp.m download.cancel -- the app is told at once that the download is over; the engine may stop it only later
+static void cancelled_download_says_no_more(void) {
+    EHApp *app = [[EHApp new] autorelease];
+    Told *told = [[Told new] autorelease];
+    [app setMainProcess:(id<EHMainProcess>)told];
+    IdleDownload *download = [[IdleDownload new] autorelease];
+    [app engine:gEngine startedDownload:download inView:nil];
+    [app downloadDidBegin:download];
+    [app mainProcess:nil didReceiveCommand:@"download.cancel" payload:@{@"downloadId": @1} reply:^(id result, NSString *error) {}];
+    NSArray *all = @[@"download.started progressing", @"download.updated cancelled", @"download.done cancelled"];
+    CHECK([told->names isEqual:all], @"%@", told->names);
+    __block int decisions = 0;
+    __block NSString *path = @"unanswered";
+    [app download:download decideDestinationForName:@"x" decision:^(NSString *given, BOOL overwrite) { decisions++; path = given; }];
+    CHECK(decisions == 1 && !path, @"%d %@", decisions, path);
+    [app downloadDidBegin:download];
+    [app download:download didReceiveResponse:[[[NSURLResponse alloc] init] autorelease]];
+    [app download:download didReceiveBytes:5];
+    [app downloadDidFinish:download];
+    [app download:download didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]];
+    CHECK([told->names isEqual:all], @"%@", told->names);
+    [app setMainProcess:nil];
+}
+
+// spec: EHApp.m download.pause -- nothing is said to be paused before the engine has stopped, or once it has ended first
+static void pause_answered_late(void) {
+    for (int ends = 0; ends < 2; ends++) {
+        EHApp *app = [[EHApp new] autorelease];
+        Told *told = [[Told new] autorelease];
+        [app setMainProcess:(id<EHMainProcess>)told];
+        IdleDownload *download = [[IdleDownload new] autorelease];
+        [app engine:gEngine startedDownload:download inView:nil];
+        [app download:download didReceiveResponse:[[[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:kBase] statusCode:200
+            HTTPVersion:@"HTTP/1.1" headerFields:@{@"Accept-Ranges": @"bytes", @"ETag": @"x"}] autorelease]];
+        __block int replies = 0;
+        __block id paused = nil;
+        [app mainProcess:nil didReceiveCommand:@"download.pause" payload:@{@"downloadId": @1} reply:^(id result, NSString *error) {
+            replies++;
+            paused = [[result[@"paused"] retain] autorelease];
+        }];
+        CHECK(replies == 0 && download->cancelled);
+        if (ends) [app downloadDidFinish:download];
+        if (download->cancelled) download->cancelled(nil);
+        CHECK(replies == 1 && [paused isEqual:ends ? @NO : @YES], @"%d %@", replies, paused);
+        CHECK([[told->names lastObject] isEqual:ends ? @"download.done completed" : @"download.updated progressing"], @"%@", told->names);
+        [app setMainProcess:nil];
+    }
+}
+
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(preload_before_page), CASE(message_in), CASE(sync_answer), CASE(sync_close_inside), CASE(push), CASE(evaluate),
@@ -1653,6 +2033,10 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(download_cancel_then_resume), CASE(download_resumed),
     CASE(download_without_delegate), CASE(response_download), CASE(download_survives_close),
     CASE(webkit_download), CASE(app_goes_first),
+    CASE(defer_is_really_deferred), CASE(defer_send_then_sync_keeps_order), CASE(defer_asks_after_what_came_before),
+    CASE(defer_evaluate_inside_callsync), CASE(defer_close_drops_events_and_completes_once),
+    CASE(defer_leaves_webkit_alone_while_it_waits),
+    CASE(cancelled_download_says_no_more), CASE(pause_answered_late),
     CASE(cache), CASE(cookies_round_trip), CASE(stand_in_cookies), CASE(stand_in_credentials),
 };
 
@@ -1669,6 +2053,7 @@ int main(int argc, char **argv) {
     }
     alarm(120);
     time_t begun = time(NULL);
+    gDefers = getenv("RECAULK_ENGINE_DEFER") && strcmp(getenv("RECAULK_ENGINE_DEFER"), "1") == 0;
     @autoreleasepool {
         gJar = [[StandInJar alloc] init];
         gCredentials = [[StandInCredentials alloc] init];
