@@ -424,7 +424,7 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
     [[self retain] autorelease];
     NSString *url = [request url];
     id decision = [_mainProcess callSync:@"window.openRequest" payload:@{@"windowId": @(_windowId), @"url": url,
-        @"frameName": [request frameName] ?: @""} timeout:5.0];
+        @"frameName": [request frameName] ?: @"", @"viaLink": @([request viaLink]), @"features": [request features] ?: @{}} timeout:5.0];
     if (![(EHApp *)[NSApp delegate] window:self mayOpen:request answer:decision]) return nil;
     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:url]];
     return nil;

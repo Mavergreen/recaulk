@@ -9,6 +9,7 @@ const compat = require('../compat');
 const switches = require('../switches');
 const { askUse } = require('./ask-host');
 const { preferencesOf } = require('./creation');
+const { asUncaught } = require('./listeners');
 const { createApp } = require('./app');
 const { createBrowserWindow } = require('./browser-window');
 const { createNet } = require('./net');
@@ -498,7 +499,6 @@ function build(channel, env) {
 
   // The host asks before it opens a URL the page requested, so an app's
   // window-open handler gets its say. hooks: what each of the app's gave for the new window's page, which the host may refuse.
-  // UNVERIFIED: what Electron does when the handler throws. Here there is no window, as the app has allowed none.
   // spec: Electron v28.3.3 and v44.12.2, lib/browser/api/web-contents.ts _callWindowOpenHandler, read -- what allows nothing, and
   //       its words for that
   const whyNoWindow = (decision) => {
@@ -507,21 +507,29 @@ function build(channel, env) {
     if (decision === null) return `${mustBe}, but was instead null.`;
     return ['allow', 'deny'].includes(decision.action) ? null : `${mustBe} with an 'action' property of 'allow' or 'deny'.`;
   };
-  channel.handle('window.openRequest', ({ windowId, url, frameName = '' }) => {
+  // spec: Chromium 120.0.6099.291, create_window.cc GetWindowFeaturesFromString, read -- any feature but noopener and noreferrer makes a
+  //       popup, unless the page asks for every bar, or for popup=0. The engine tells of sizes, places, menubar and resizable only, so
+  //       those two, and `popup` alone, are taken for the other.
+  const dispositionOf = (viaLink, features) => (!viaLink && Object.keys(features).length ? 'new-window' : 'foreground-tab');
+  channel.handle('window.openRequest', ({ windowId, url, frameName = '', viaLink = false, features = {} }) => {
     const window = windows.get(windowId);
     if (!window) return { action: 'deny' };
     const handler = window.webContents.windowOpenHandler;
     const handlers = handlersNow();
     if (!handler) return { action: 'allow', handlers, hooks: {} };
     try {
-      const decision = handler({ url, frameName: /^_blank$/i.test(frameName) ? '' : frameName, features: '', disposition: 'new-window' });
+      const decision = handler({
+        url, frameName: /^_blank$/i.test(frameName) ? '' : frameName, features: '', disposition: dispositionOf(viaLink, features),
+        // The engine doesn't tell it, and an app may read its fields: an empty address is what a page that sends none has
+        referrer: { url: '', policy: 'strict-origin-when-cross-origin' },
+      });
       const why = whyNoWindow(decision);
       if (why) console.error(why);
       if (why || decision.action === 'deny') return { action: 'deny' };
       const { webPreferences } = decision.overrideBrowserWindowOptions || {};
       return { action: 'allow', handlers, hooks: { setWindowOpenHandler: preferencesOf(webPreferences, ctx.storeOf).said } };
     } catch (err) {
-      console.error('[main] window open handler threw, so no window opens:', err && err.message);
+      asUncaught(err);
       return { action: 'deny' };
     }
   });

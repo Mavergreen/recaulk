@@ -671,7 +671,7 @@ static void refused_for_good(NSDictionary *use, NSString *asked, NSString *why, 
         [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return @{@"action": @"allow", @"hooks": @{}}; }];
         open_requested(NO);                                  // nor may a page that is there open one
         [gProcess setAnswer:nil];
-        EXPECT(@"app asked window.openRequest {frameName: \"\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s");
+        EXPECT(@"app asked window.openRequest {features: {}, frameName: \"\", url: \"http://unit.invalid/new\", viaLink: false, windowId: 5} within 5 s");
         if (exits) [gApp mainProcess:gProcess didExitWithStatus:1];
         else command(@"app.quit", @{});
         if (exits) EXPECT(); else EXPECT(@"reply null");
@@ -1056,7 +1056,7 @@ static void open_requested_as(BOOL viaLink, NSString *name) {
 static void open_requested(BOOL viaLink) { open_requested_as(viaLink, nil); }
 // spec: electron/runtime/host/EHWindow.m view:openRequested: -- the app decides on both
 static void window_or_link(BOOL viaLink) {
-    NSString *asked = @"app asked window.openRequest {frameName: \"\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
+    NSString *asked = [NSString stringWithFormat:@"app asked window.openRequest {features: {}, frameName: \"\", url: \"http://unit.invalid/new\", viaLink: %@, windowId: 5} within 5 s", viaLink ? @"true" : @"false"];
     // No answer: the app has allowed nothing
     for (id answer in @[[NSNull null], @{@"action": @"deny"}, @{}, @{@"action": @"allow", @"hooks": @{}}]) {
         [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return answer == [NSNull null] ? nil : answer; }];
@@ -1069,7 +1069,7 @@ static void window_or_link(BOOL viaLink) {
 // What the host can't read, or whose opener nobody accepted, it doesn't let open
 static void window_open_refused_by_the_host(void) {
     __block NSDictionary *hooks = @{};
-    NSString *asked = @"app asked window.openRequest {frameName: \"\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
+    NSString *asked = @"app asked window.openRequest {features: {}, frameName: \"\", url: \"http://unit.invalid/new\", viaLink: false, windowId: 5} within 5 s";
     [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return @{@"action": @"allow", @"hooks": hooks}; }];
     NSDictionary *whole = @{@"explicit": @{}, @"store": [NSNull null], @"preload": [NSNull null], @"uncarried": @{}};
     for (id unread in @[[NSNull null], @"x", @{}, @{@"explicit": @[]}]) {
@@ -1089,9 +1089,15 @@ static void link_with_a_target(void) {
     window_or_link(YES);
     [gProcess setAnswer:nil];
     open_requested_as(YES, @"mine");
-    EXPECT(@"app asked window.openRequest {frameName: \"mine\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s");
+    EXPECT(@"app asked window.openRequest {features: {}, frameName: \"mine\", url: \"http://unit.invalid/new\", viaLink: true, windowId: 5} within 5 s");
 }
-static void window_open(void) { window_or_link(NO); }
+static void window_open(void) {
+    window_or_link(NO);
+    [gProcess setAnswer:nil];
+    [[view() delegate] view:view() openRequested:[EHOpenRequest requestWithURL:@"http://unit.invalid/new" frameName:nil
+        features:@{@"width": @300, @"resizable": @NO} viaLink:NO opener:nil]];
+    EXPECT(@"app asked window.openRequest {features: {resizable: false, width: 300}, frameName: \"\", url: \"http://unit.invalid/new\", viaLink: false, windowId: 5} within 5 s");
+}
 
 // spec: electron/runtime/host/EHAcceptor.h acceptCreation: `opener` -- and what the opener gave after it was accepted doesn't count
 static void window_open_as_accepted(void) {
@@ -1106,7 +1112,7 @@ static void window_open_as_accepted(void) {
         return @{@"action": @"allow", @"handlers": creation(@{})[@"handlers"], @"hooks": @{@"setWindowOpenHandler":
             @{@"explicit": @{@"nodeIntegration": @YES}, @"store": @"persist:a", @"preload": preload, @"uncarried": uncarried}}};
     }];
-    NSString *asked = @"app asked window.openRequest {frameName: \"\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
+    NSString *asked = @"app asked window.openRequest {features: {}, frameName: \"\", url: \"http://unit.invalid/new\", viaLink: false, windowId: 5} within 5 s";
     NSString *accept = [NSString stringWithFormat:@"accept {decided: [], explicit: {}, %@, kind: \"window-open\", opener: {creation: "
         "\"the opener's\", features: {}, "
         "hooks: {setWindowOpenHandler: {explicit: {nodeIntegration: true}, preload: \"app/child.js\", store: \"persist:a\"}}, link: false}, "
@@ -1119,7 +1125,7 @@ static void window_open_as_accepted(void) {
     EXPECT(asked, accept);
     [acceptor setEffective:@{@"partition": @""}];
     open_requested(YES);
-    EXPECT(asked, [accept stringByReplacingOccurrencesOfString:@"link: false" withString:@"link: true"], @"browser http://unit.invalid/new");
+    EXPECT([asked stringByReplacingOccurrencesOfString:@"viaLink: false" withString:@"viaLink: true"], [accept stringByReplacingOccurrencesOfString:@"link: false" withString:@"link: true"], @"browser http://unit.invalid/new");
     uncarried = @{@"sandbox": @"a Date"};
     open_requested(NO);
     EXPECT(asked, [accept stringByReplacingOccurrencesOfString:@"store: \"persist:a\"" withString:

@@ -454,9 +454,12 @@ const cases = {
     hook({ explicit: { nodeIntegration: true }, uncarried: { sandbox: 'a Date' }, preload: '/p.js', store: 'x' }));
     const denied = { action: 'deny' };
     assert.deepStrictEqual(answers({ action: 'deny', overrideBrowserWindowOptions: {} }), denied);
-    webContents.setWindowOpenHandler(() => { throw new Error('mine'); });
-    assert.deepStrictEqual(asked(), denied);
-    assert.deepStrictEqual(answers({ action: 'allow', get overrideBrowserWindowOptions() { throw new Error('mine'); } }), denied);
+    // Genuine, run 52016099374, open-throws: no window, and the app's uncaughtException hears of it
+    const mine = () => { throw new Error('mine'); };
+    webContents.setWindowOpenHandler(mine);
+    assert.deepStrictEqual(await uncaught(() => assert.deepStrictEqual(asked(), denied)), ['mine']);
+    const strangest = { action: 'allow', get overrideBrowserWindowOptions() { return mine(); } };
+    assert.deepStrictEqual(await uncaught(() => assert.deepStrictEqual(answers(strangest), denied)), ['mine']);
     // spec: Electron v28.3.3 and v44.12.2, lib/browser/api/web-contents.ts _callWindowOpenHandler, read
     const mustBe = 'The window open handler response must be an object';
     const noAction = `${mustBe} with an 'action' property of 'allow' or 'deny'.`;
@@ -477,7 +480,16 @@ const cases = {
       let given = null;
       webContents.setWindowOpenHandler((details) => { given = details; return { action: 'deny' }; });
       host.channel.handlers.get('window.openRequest')({ windowId: id, url: 'http://unit.invalid/', frameName: target });
-      assert.deepStrictEqual(given, { url: 'http://unit.invalid/', frameName, features: '', disposition: 'new-window' });
+      assert.deepStrictEqual(given, { url: 'http://unit.invalid/', frameName, features: '', disposition: 'foreground-tab',
+        referrer: { url: '', policy: 'strict-origin-when-cross-origin' } });
+    }
+    // Genuine: a link (link-clicks), and window.open with `popup` (popups). The rest is by Chromium's create_window.cc, read
+    for (const [viaLink, features, disposition] of [[true, {}, 'foreground-tab'], [false, {}, 'foreground-tab'], [false, { width: 300 }, 'new-window'],
+      [false, { resizable: true }, 'new-window'], [true, { width: 300 }, 'foreground-tab']]) {
+      let given = null;
+      webContents.setWindowOpenHandler((details) => { given = details; return { action: 'deny' }; });
+      host.channel.handlers.get('window.openRequest')({ windowId: id, url: 'http://unit.invalid/', viaLink, features });
+      assert.strictEqual(given.disposition, disposition, JSON.stringify([viaLink, features]));
     }
     BrowserWindow.fromId(id).destroy();
     assert.deepStrictEqual(asked(), denied);
