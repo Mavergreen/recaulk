@@ -846,6 +846,30 @@ class Receipt(unittest.TestCase):
         p.read_receipt(*packed(holding("app.asar/\u00e9/p.js", preload="app.asar/\u00e9/p.js")))
         self.refused("paths", holding("app.asar/\u00e9/p.js", preload="app.asar/e\u0301/p.js"))
 
+    def test_the_combinations_of_one_record(self):
+        flags = [x["name"] for x in d.version_row(p.CONTENT.table, VERSION)["preferences"] if x["types"] == ["boolean"]]
+
+        def lists(kind, flagged, partitions=1, handlers=0, word="explicit"):
+            r = whole()
+            x = [x for x in r["configurations"]["creations"] if x["kind"] == kind][0]
+            for n in flags[:flagged]:
+                x["values"][n] = {"provenance": word, "value": [False, True]}
+            for n in sorted(x["handlers"])[:handlers]:
+                x["handlers"][n] = {"provenance": "explicit", "value": [False, True]}
+            if partitions > 1:
+                x["values"]["partition"] = {"provenance": "explicit", "value": sorted("p%d" % i for i in range(partitions))}
+            r["configurations"]["creations"].sort(key=c.canonical)
+            return r
+        for kind in ("browser-window", "webview", "window-open"):
+            for fine in ((12, 1), (9, 1, 3), (0, 4096), (1, 2048), (4, 32, 3)):
+                with self.subTest(kind, fine=fine):
+                    p.read_receipt(*packed(lists(kind, *fine)), with_vocabulary())
+            for bad in ((13, 1), (10, 1, 3), (0, 4097), (1, 2049), (12, 2), (4, 33, 3)):
+                with self.subTest(kind, bad=bad):
+                    self.refused("records", lists(kind, *bad), with_vocabulary())
+        # several values are always explicit, so a window's defaults alone can't get there: another rule refuses them first
+        self.refused("provenance", lists("browser-window", 13, word="default(%s)" % VERSION), with_vocabulary())
+
     def test_the_class_decides_nothing(self):
         r = copy.deepcopy(SAMPLE)
         r["configurations"]["creations"][0]["class"] = "A3-webview-embedder"

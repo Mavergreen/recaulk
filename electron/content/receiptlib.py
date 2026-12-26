@@ -4,6 +4,7 @@
 import bisect
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -179,6 +180,10 @@ def _nullable(row):
     return {"preload"} | (out - {"partition"})
 
 
+# spec: receipt-schema.json, rule records
+MAX_COMBINATIONS = 4096
+
+
 def _records(r, content):
     version = r["input"]["electron"]["version"]
     row = d.version_row(content.table, version)
@@ -199,6 +204,9 @@ def _records(r, content):
                   "%s may be more than a boolean or a string, so it is never recorded" % n)
             for v in _several(x) if n in here else ():
                 _need(n in nullable if v is None else d.typed(v, here[n]), "records", "%s is recorded as %r" % (n, v))
+        lists = [x["value"] for n in ("values", "handlers") for x in creation[n].values() if isinstance(x["value"], list)]
+        count = math.prod(map(len, lists))
+        _need(count <= MAX_COMBINATIONS, "records", "a %s has %d combinations of values" % (creation["kind"], count))
         if creation["kind"] == "webview":
             # spec: electron/content/defaultslib.py check_guest_attributes -- a request with nothing in it leaves its checks
             #       of the record alone
