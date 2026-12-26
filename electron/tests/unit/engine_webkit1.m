@@ -1165,6 +1165,23 @@ void defer_leaves_webkit_alone_while_it_waits(void) {
     [view close];
 }
 
+// spec: EHWebKit1Engine.h EHAskNow -- a question inside another of the same view, as a link's in a page's sendSync, is not the
+//       end of the outer one
+void question_inside_another(void) {
+    NSObject *owner = [[NSObject new] autorelease];
+    EHKeepInOrder(owner);
+    __block BOOL answered = NO, during = YES;
+    EHAskNow(owner, ^{
+        EHAskNow(owner, ^{});
+        EHAnswerLater(owner, ^(id its) { answered = YES; }, nil);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+        during = answered;
+    });
+    CHECK(!during);
+    CHECK(turn(2, ^BOOL { return answered; }));
+    EHForget(owner);
+}
+
 #pragma mark - What the shared cases need of this engine
 
 static NSString *textOf(EHIPCPayload *message) {

@@ -456,7 +456,23 @@ static void stays_closed_or_hidden(void) {
     EXPECT(@"front", @"activate", @"reply null");
 }
 
-// spec: electron/runtime/host/EHWindow.m view:didFinishLoadOfURL: -- a window waits for its first page only. Minimized later, or hidden with its app, it isn't visible either.
+// spec: electron/runtime/host/EHWindow.m view:didFinishLoadOfURL: -- EH_FORCE_SHOW is for a window that the app never showed
+static void forced_to_show(void) {
+    setenv("EH_FORCE_SHOW", "1", 1);
+    for (int closed = 0; closed < 2; closed++) {
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        shownWindow();
+        if (closed) [[gApp windowWithId:kWindow] windowWillClose:nil];
+        else command(@"window.hide", @{@"windowId": @(kWindow)});
+        [gCalls removeAllObjects];
+        [view() finish:0 url:@"http://unit.invalid/"];
+        CHECK([gCalls containsObject:@"front"] == !closed, @"%@", gCalls);
+    }
+    unsetenv("EH_FORCE_SHOW");
+    [gCalls removeAllObjects];
+}
+
+// The same place: a window waits for its first page only. Minimized later, or hidden with its app, it isn't visible either.
 static void shown_once(void) {
     for (int byApp = 0; byApp < 2; byApp++) {
         command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
@@ -470,6 +486,13 @@ static void shown_once(void) {
         CHECK(![gCalls containsObject:@"front"] && ![gCalls containsObject:@"activate"], @"%d: %@", byApp, gCalls);
     }
     [gCalls removeAllObjects];
+}
+
+static void closed_once(void) {
+    shownWindow();
+    EHWindow *window = [[[gApp windowWithId:kWindow] retain] autorelease];
+    for (int i = 0; i < 2; i++) [gApp closeWindow:window];
+    EXPECT(@"close", @"app told window.closed {windowId: 5}", @"view 5 close, delegate set");
 }
 
 // spec: EHEngine.h viewWantsToClose: -- as the app's own window.close
@@ -768,7 +791,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
     CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(files_entering),
-    CASE(shown_once),
+    CASE(forced_to_show), CASE(shown_once), CASE(closed_once),
     CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(paused_in_will_download), CASE(found_in_will_download),
     CASE(commands_name_a_session), CASE(window_of_a_session), CASE(session_that_cannot_be_kept_apart), CASE(cookie_changes),
 };

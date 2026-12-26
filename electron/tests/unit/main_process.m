@@ -421,6 +421,14 @@ static void result_that_json_cannot_hold(void) {
     }
 }
 
+// The same place: a question that JSON can't hold was never asked, so nobody will answer it
+static void question_that_json_cannot_hold(void) {
+    Pair p = start();
+    NSDate *begun = [NSDate date];
+    CHECK(![p.process callSync:@"ask" payload:@{@"when": begun} timeout:3]);
+    CHECK(-[begun timeIntervalSinceNow] < 1, @"it waited");
+}
+
 static void peer_exit_ends_callsync(void) {
     Pair p = start();
     onThread(^{ readLine(p.node, 5); close(p.node); });
@@ -503,6 +511,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reentrant_command), CASE(earlier_commands_run_first),
     CASE(command_for_a_person_waits), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
     CASE(frame_equality), CASE(late_reply), CASE(exception_becomes_error), CASE(result_that_json_cannot_hold),
+    CASE(question_that_json_cannot_hold),
     CASE(peer_exit_ends_callsync),
     CASE(stop_completes_once), CASE(release_in_completion),
     CASE(spawned_child),
