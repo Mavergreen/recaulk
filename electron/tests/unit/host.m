@@ -233,6 +233,23 @@ static Shown *shownWindow(void) {
     return shown;
 }
 
+// spec: electron/runtime/host/EHWindow.m view:didFinishLoadOfURL: -- a window waits for its page to be shown. One that the
+//       person closed or the app hid meanwhile stays away.
+static void stays_closed_or_hidden(void) {
+    NSString *finished = @"app told window.didFinishLoad {loadId: 0, url: \"http://unit.invalid/\", windowId: 5}";
+    for (int way = 0; way < 3; way++) {
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        shownWindow();
+        if (way == 1) [[gApp windowWithId:kWindow] windowWillClose:nil];
+        else if (way == 2) command(@"window.hide", @{@"windowId": @(kWindow)});
+        [gCalls removeAllObjects];
+        [view() finish:0 url:@"http://unit.invalid/"];
+        if (way) EXPECT(finished); else EXPECT(finished, @"front", @"activate");
+    }
+    command(@"window.show", @{@"windowId": @(kWindow)});   // hidden, but not for good
+    EXPECT(@"front", @"activate", @"reply null");
+}
+
 // spec: EHEngine.h viewWantsToClose: -- as the app's own window.close
 static void page_wants_to_close(void) {
     NSArray *told = nil;
@@ -504,7 +521,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
-    CASE(stand_in_ends_each_load), CASE(menu_roles), CASE(page_wants_to_close), CASE(files_entering),
+    CASE(stand_in_ends_each_load), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(files_entering),
 };
 
 static void runCase(void (*run)(void)) {

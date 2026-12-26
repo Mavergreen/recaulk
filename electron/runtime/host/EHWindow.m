@@ -106,6 +106,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 @implementation EHWindow {
     BOOL _showWhenReady;
+    BOOL _closed;              // the window has closed, whoever closed it
     BOOL _startsFullScreen;    // the app asked for fullscreen: true
     NSInteger _hostWindowId;   // non-zero when this is a view inside a window
     id _dragMonitor;           // watches for presses that should move the window
@@ -346,7 +347,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     // EH_FORCE_SHOW reveals windows the app created hidden and never showed,
     // which is how a stalled startup handshake is diagnosed.
     BOOL forceShow = getenv("EH_FORCE_SHOW") != NULL;
-    if ((_showWhenReady || forceShow) && ![_window isVisible]) [self showWindow];
+    if ((_showWhenReady || forceShow) && !_closed && ![_window isVisible]) [self showWindow];
 }
 
 - (void)view:(id<EHEngineView>)view didFailLoadOfURL:(NSString *)url error:(NSError *)error {
@@ -439,12 +440,12 @@ static BOOL EHReflowsDuringLiveResize(void) {
           entry[@"message"] ?: entry);
 }
 
-#pragma mark - Window lifecycle
 - (void)viewWantsToClose:(id<EHEngineView>)view {
     [[self retain] autorelease];
     [(EHApp *)[NSApp delegate] closeWindow:self];
 }
 
+#pragma mark - Window lifecycle
 
 - (void)showWindow {
     [_window makeKeyAndOrderFront:nil];
@@ -454,12 +455,19 @@ static BOOL EHReflowsDuringLiveResize(void) {
         [_window toggleFullScreen:nil];
 }
 
+- (void)hideWindow {
+    _showWhenReady = NO;
+    [_window orderOut:nil];
+}
+
 - (BOOL)windowShouldClose:(id)sender {
     [_mainProcess emit:@"window.close" payload:@{@"windowId": @(_windowId)}];
     return YES;
 }
 
+// Closed by its button, the window is still in the app's table and its page goes on, but a load that ends must not show it.
 - (void)windowWillClose:(NSNotification *)notification {
+    _closed = YES;
     [_mainProcess emit:@"window.closed" payload:@{@"windowId": @(_windowId)}];
 }
 

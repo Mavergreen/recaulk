@@ -375,7 +375,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.hide"]) {
-        [[[self windowForPayload:payload] window] orderOut:nil];
+        [[self windowForPayload:payload] hideWindow];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.close"] || [method isEqualToString:@"window.destroy"]) {
