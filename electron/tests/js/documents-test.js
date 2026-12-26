@@ -477,6 +477,9 @@ const cases = {
       assert.throws(use, /no answer/);
       asked();
     }
+    // The later ones are asked for before the first takes effect
+    host.answers['app.accept'] = ({ item }) => (item === 'codeCache+mine' ? { refused: 'not in this app' } : {});
+    assert.throws(() => protocol.registerSchemesAsPrivileged(schemes), { message: 'not in this app' });
     refuse(false);
     assert.deepStrictEqual(['one', 'two'].map(privileged), [false, false]);
     for (const [use, wanted] of uses) {
@@ -975,6 +978,12 @@ const cases = {
         page.say('send', 'x', []);
         assert.deepStrictEqual([frame === webContents.mainFrame, frame.isDestroyed(), frame.url, frame.origin], [true, false, its || url, 'http://x.invalid']);
       }
+      // A sandboxed page's origin isn't its address's, and stays known when a message doesn't tell it
+      for (const origin of ['null', '']) {
+        page.frame.origin = origin;
+        page.say('send', 'x', []);
+        assert.strictEqual(frame.origin, 'null');
+      }
     }
   },
 
@@ -1223,6 +1232,7 @@ const cases = {
     assert.strictEqual(channel.callSync('y'), 'own');
     channel.onData(Buffer.from('{"t":"res","id":1,"ok":true,"r":"late"}\n'));
     await settle();
+    assert.strictEqual(channel.answers.size, 0);
   },
 
   // bootstrap.js reports what a listener of the app's throws, and the app goes on. The host may wait for the question for 30 s
@@ -1247,7 +1257,11 @@ const cases = {
       fs.writeSync(end, `${lines('bad4', 'f')}{"t":"res","id":2,"ok":true,"r":5}\n`);
       assert.strictEqual(channel.callSync('y'), 5);
       await settle();
-      assert.deepStrictEqual([heard.slice(9), thrown.slice(2)], [['bad4', 'f'], ['bad4']]);
+      assert.deepStrictEqual([heard.splice(9), thrown.splice(2)], [['bad4', 'f'], ['bad4']]);
+      // and with nothing left of a callSync's
+      assert.throws(() => channel.onData(Buffer.from(lines('bad5', 'g', 'ask'))), { message: 'bad5' });
+      await settle();
+      assert.deepStrictEqual(heard.splice(9), ['bad5', 'g', 'ask']);
     } finally {
       process.removeAllListeners('uncaughtException');
       for (const listener of listeners) process.on('uncaughtException', listener);

@@ -653,6 +653,8 @@ static void refused_for_good(NSDictionary *use, NSString *asked, NSString *why, 
         turn();
         turn();
         EXPECT(@"app stop", @"alert \"This app can’t go on.\" []", @"terminate");
+        CHECK([gApp applicationShouldTerminate:NSApp] == NSTerminateNow);
+        EXPECT();                                            // no before-quit, as after process.exit
         command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{})});
         EXPECT(reply);
         command(@"window.destroy", @{@"windowId": @(kWindow)});
@@ -708,6 +710,8 @@ static void session_preloads(void) {
     CHECK([[NSCountedSet setWithArray:gCalls] countForObject:again] == 2, @"%@", gCalls);
     CHECK([order(6) isEqual:@"03"] && [order(8) isEqual:@"03"], @"%@ %@", order(6), order(8));
     [gCalls removeAllObjects];
+    command(@"session.setPreloads", @{@"scripts": @[]});       // nothing to the windows of another session
+    EXPECT(@"reply null");
 }
 
 // spec: electron/content/grammar.md, the kinds of creation -- the app starts it itself, once it may
@@ -927,6 +931,25 @@ static void window_or_link(BOOL viaLink) {
         if ([answer isKindOfClass:[NSDictionary class]] && answer[@"hooks"]) EXPECT(asked, @"browser http://unit.invalid/new");
         else EXPECT(asked);
     }
+}
+
+// What the host can't read, or whose opener nobody accepted, it doesn't let open
+static void window_open_refused_by_the_host(void) {
+    __block NSDictionary *hooks = @{};
+    NSString *asked = @"app asked window.openRequest {frameName: \"\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
+    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return @{@"action": @"allow", @"hooks": hooks}; }];
+    NSDictionary *whole = @{@"explicit": @{}, @"store": [NSNull null], @"preload": [NSNull null], @"uncarried": @{}};
+    for (id unread in @[[NSNull null], @"x", @{}, @{@"explicit": @[]}]) {
+        hooks = @{@"a": whole, @"setWindowOpenHandler": unread, @"z": whole};
+        open_requested(NO);
+        EXPECT(asked);
+    }
+    hooks = @{@"setWindowOpenHandler": whole};
+    open_requested(NO);
+    EXPECT(asked, @"browser http://unit.invalid/new");
+    [[gApp windowWithId:kWindow] setAccepted:nil];
+    open_requested(NO);
+    EXPECT(asked);
 }
 
 static void link_with_a_target(void) {
@@ -1201,7 +1224,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
-    CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_as_accepted), CASE(attachment),
+    CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
     CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(files_entering),
     CASE(forced_to_show), CASE(shown_once), CASE(closed_once),
