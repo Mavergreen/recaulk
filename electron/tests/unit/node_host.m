@@ -4,7 +4,7 @@
 //   usage: EH_CASE=CASE.js node_host [ARGUMENT...]     the arguments are the app's own, and reach Node as an app's would
 //   environment: EH_FUSES=options,inspect     the fuses that are on; none by default
 //                EH_UNFILTERED=1              leaves out EHNodeFilterEnvironment, for a control; =known, and says so
-//                EH_SNAPSHOT=PATH             the startup snapshot
+//                EH_SNAPSHOT=PATH             the startup snapshot; EH_RELEASE=RELEASE, that of the node24 in use
 //                EH_LIMIT=SECONDS             how long the case has to end after it loaded; 15 by default
 //                EH_UNGUARDED=1               the host was built without its guard: uv_run entered twice is no failure
 //   prelude.js, beside the case, goes in front of it. The case ends with end(). Exit: its status. The harness's own
@@ -232,6 +232,7 @@ int main(int argc, char **argv) {
         EHNodeFacts facts;
         memset(&facts, 0, sizeof facts);
         strlcpy(facts.snapshot, getenv("EH_SNAPSHOT") ?: "", sizeof facts.snapshot);
+        strlcpy(facts.release, getenv("EH_RELEASE") ?: "", sizeof facts.release);
         EHNodeCallbacks callbacks = {NULL, command, idle, exiting};
         double start = CFAbsoluteTimeGetCurrent();
         gHost = EHNodeHostCreate(&facts, argc, argv, &kept, callbacks, &error);

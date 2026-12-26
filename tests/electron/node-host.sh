@@ -52,10 +52,13 @@ build() {
   "$CXX" $apple $flags -nostdinc++ -isystem "$CXX_HEADERS" -isystem "$N/include/node" -c "$R/EHNodeHost.cc" -o "$D/host.o" &&
   "$CC" $apple -std=c99 -c "$R/EHNodeFilter.c" -o "$D/filter.o" &&
   "$CC" $apple -std=c99 -c "$R/EHNodeArguments.c" -o "$D/arguments.o" &&
+  "$CC" $apple -std=c99 -c "$R/EHNodeSnapshot.c" -o "$D/snapshot.o" &&
+  "$CC" $apple $lld -std=c99 -I"$R" "$U/node_snapshot.c" "$D/snapshot.o" -o "$D/node_snapshot" &&
   "$CC" $apple -I"$R" -c "$U/node_host.m" -o "$D/main.o" &&
   "$CC" $apple -I"$R" -c "$U/node_filter.m" -o "$D/filter-main.o" &&
   "$CC" $apple $lld "$D/filter-main.o" "$D/filter.o" "$D/arguments.o" -framework Foundation -o "$D/node_filter" &&
-  "$CXX" $apple $lld -nostdlib++ "$D/main.o" "$D/host.o" "$D/filter.o" "$D/arguments.o" "$N/lib/libnode.137.dylib" "$cxx/lib/libc++.1.dylib" \
+  "$CXX" $apple $flags -nostdinc++ -isystem "$CXX_HEADERS" -isystem "$N/include/node" -c "$U/snapshot_spy.cc" -o "$D/spy.o" &&
+  "$CXX" $apple $lld -nostdlib++ "$D/main.o" "$D/spy.o" "$D/host.o" "$D/filter.o" "$D/arguments.o" "$D/snapshot.o" "$N/lib/libnode.137.dylib" "$cxx/lib/libc++.1.dylib" \
     -framework Foundation -Wl,-rpath,"$N/lib" -Wl,-rpath,/usr/local/mavergreen/libcxx22/lib -o "$D/node_host"
 }
 CXX_HEADERS="$(cd "$CL/.." && pwd -P)/include/c++/v1"
@@ -270,7 +273,7 @@ if [ $# = 0 ]; then
 
   starts() {   # starts BLOB-FILE WANT: a host given that snapshot starts, and says WANT
     rc=0
-    env EH_SNAPSHOT="$1" EH_CASE="$PWD/$U/node_host/snapshot_marker.js" "$D/node_host" < /dev/null > "$D/out" 2> "$D/err" || rc=$?
+    env ${sound:+EH_SOUND=1} EH_RELEASE="$release24" EH_SNAPSHOT="$1" EH_CASE="$PWD/$U/node_host/snapshot_marker.js" perl -e 'alarm 40; exec @ARGV' "$D/node_host" < /dev/null > "$D/out" 2> "$D/err" || rc=$?
     got="$(grep -vE '^(loaded|exiting) 0$' "$D/out" | tr '\n' ';')"; is "$name, $(basename "$1")" "$2"
     [ "$rc" = 0 ] || { bad "$name, $(basename "$1"): exit $rc"; ok=no; }
   }
@@ -280,7 +283,7 @@ if [ $# = 0 ]; then
   linked() {   # linked NAME OBJECT...: node_host with another EHNodeHost.o
     name_out="$1"; shift
     # shellcheck disable=SC2086
-    "$CXX" $apple $lld -nostdlib++ "$D/main.o" "$D/filter.o" "$D/arguments.o" "$@" "$N/lib/libnode.137.dylib" "$cxx/lib/libc++.1.dylib" \
+    "$CXX" $apple $lld -nostdlib++ "$D/main.o" "$D/filter.o" "$D/arguments.o" "$D/snapshot.o" "$@" "$N/lib/libnode.137.dylib" "$cxx/lib/libc++.1.dylib" \
       -framework Foundation -Wl,-rpath,"$N/lib" -Wl,-rpath,/usr/local/mavergreen/libcxx22/lib -o "$D/$name_out"
   }
   compiled() {   # compiled OBJECT SOURCE FLAG...
@@ -324,34 +327,88 @@ open(sys.argv[2], "w").write(text.replace(guard, "if (h->depth) h->counts.refuse
   is "$name" "refused some, nested some;"
   passed
 
+  # spec: electron/runtime/node/EHNodeSnapshot.h -- node_snapshot, which has no Node in it, meets every snapshot first. Then the
+  #       host does, with electron/tests/unit/snapshot_spy.cc in front of Node, which only the good one may pass
+  release24="$(cat components/node24/version)"
   way snapshot
   DYLD_LIBRARY_PATH="$N/lib" "$N/bin/node" --snapshot-blob "$D/marked.blob" --build-snapshot "$U/node_host/make-snapshot.js" > "$D/blob" 2>&1 ||
     { bad "no snapshot: $(cat "$D/blob")"; }
+  sh "$R/record-snapshot.sh" "$D/marked.blob" "$release24"
+  got="$("$D/node_snapshot" "$D/marked.blob" "$release24" "$D/given")"; is "$name, checked" accepted
+  cmp -s "$D/marked.blob" "$D/given" || { bad "$name: not the blob's own bytes"; ok=no; }
+  sound=1
   starts "$D/marked.blob" "marker from the snapshot;"
-  starts "$D/missing.blob" "marker undefined;"
+  sound=""
+  grep -q "^Node is given $(($(wc -c < "$D/marked.blob"))) bytes\$" "$D/err" || { bad "$name: the spy did not see it"; ok=no; }
+  if grep -q 'starting without' "$D/err"; then bad "$name: says it starts without"; ok=no; fi
   passed
 
-  # platform: Node ends the process on some snapshots it can't use, so these are for the guest until they have passed there
-  other=/usr/local/mavergreen/node24
-  for name in snapshot_garbage snapshot_garbage_after_magic snapshot_of_another_version snapshot_of_another_release; do
-    way "$name"
-    if [ ! -x "$GUEST" ]; then skip "$name, outside the disposable guest: it may crash"; continue; fi
-    case "$name" in
-      *magic) { head -c 4 "$D/marked.blob"; head -c 100000 /dev/urandom; } > "$D/$name.blob" ;;
-      *garbage) head -c 100000 /dev/urandom > "$D/$name.blob" ;;
-      *version) "$PY" -c 'import sys
-blob = open(sys.argv[1], "rb").read()
-assert b"24.24.0" in blob
-open(sys.argv[2], "wb").write(blob.replace(b"24.24.0", b"24.23.9"))' "$D/marked.blob" "$D/$name.blob" ;;
-      *release)
-        if [ ! -f "$other/lib/node/startup.blob" ] || grep -qF "$(cat components/node24/version)" "$other/mavergreen.plist"; then
-          skip "$name: INCOMPLETE, no other release of node24 is installed"; continue
-        fi
-        cp "$other/lib/node/startup.blob" "$D/$name.blob" ;;
-    esac
-    starts "$D/$name.blob" "marker undefined;"
+  way no_snapshot
+  starts "" "marker undefined;"
+  if grep -q 'snapshot' "$D/err"; then bad "$name: a node24 without one is no news"; ok=no; fi
+  passed
+
+  "$PY" - "$D" "$release24" <<'EOF'
+import hashlib, os, sys
+d, release = sys.argv[1:]
+good = open(os.path.join(d, "marked.blob"), "rb").read()
+record = open(os.path.join(d, "marked.blob.record"), "rb").read()
+made = open(os.path.join(d, "bad-snapshots"), "w")
+def bad(name, why, blob=good, beside=record):
+    path = os.path.join(d, "snapshot_" + name + ".blob")
+    if blob is not None: open(path, "wb").write(blob)
+    if beside is not None: open(path + ".record", "wb").write(beside)
+    made.write("snapshot_%s|%s\n" % (name, why))
+def of(blob, by=release):
+    return ("mavergreen node snapshot 1\nrelease %s\nsize %d\nsha256 %s\n"
+            % (by, len(blob), hashlib.sha256(blob).hexdigest())).encode()
+assert of(good) == record, record
+version = release.split("-")[0].encode()
+other = version[:-1] + (b"9" if version[-1:] != b"9" else b"8")
+assert version in good[:64]
+middle = len(good) // 2
+flip = lambda at: good[:at] + bytes(bytearray([ord(good[at:at + 1]) ^ 1])) + good[at + 1:]
+bad("without_a_record", "has no record", beside=None)
+bad("recorded_by_another_release", "another release", beside=of(good, release + "1"))
+bad("recorded_by_the_installed_release", "another release", beside=of(good, "24.24.0-mavericks.11"))
+bad("of_another_version", "another release", good.replace(version, other), of(good.replace(version, other), other.decode() + "-mavericks.1"))
+bad("of_another_version_replaced", "SHA-256", good.replace(version, other))
+bad("missing", "can't be read", blob=None)
+bad("empty", "size", b"")
+bad("empty_and_recorded", "size", b"", of(b""))
+bad("garbage", "SHA-256", os.urandom(len(good)))
+bad("garbage_after_magic", "SHA-256", good[:4] + os.urandom(len(good) - 4))
+bad("garbage_after_magic_short", "size", good[:4] + os.urandom(100000))
+for length in (1, 3, 4, 5, 12, 13, 64, 4096, middle, len(good) - 1):
+    bad("cut_to_%d" % length, "size", good[:length])
+bad("longer_by_one", "size", good + b"\0")
+for at in (0, 4, 5, 12, 13, middle, len(good) - 1):
+    bad("flipped_at_%d" % at, "SHA-256", flip(at))
+bad("not_one_but_recorded", "not a Node snapshot", b"text\n" * 100, of(b"text\n" * 100))
+# The record itself
+for name, why, text in (
+        ("empty", "record is not one", b""), ("garbage", "record is not one", os.urandom(200)),
+        ("cut", "record is damaged", record[:-1]), ("longer", "record is damaged", record + b"\n"),
+        ("huge", "record is damaged", record + b"x" * 1000000),
+        ("cut_in_the_release", "another release", record[:40]),
+        ("nul", "another release", record.replace(b"\nsize", b"\0size")),
+        ("size_overflows", "size", record.replace(b"size ", b"size 99999999999999999999")),
+        ("size_negative", "size", record.replace(b"size ", b"size -")),
+        ("digest_in_capitals", "SHA-256", record[:-65] + record[-65:].upper())):
+    bad("record_" + name, why, beside=text)
+os.mkdir(os.path.join(d, "snapshot_directory.blob")); bad("directory", "can't be read", blob=None)
+os.mkfifo(os.path.join(d, "snapshot_fifo.blob")); bad("fifo", "can't be read", blob=None)
+EOF
+  while IFS='|' read -r name why; do
+    way "$name"; blob="$D/$name.blob"; : > "$D/err"
+    got="$(perl -e 'alarm 20; exec @ARGV' "$D/node_snapshot" "$blob" "$release24" || echo "exit $?")"
+    case "$got" in "refused: "*"$why"*) ;; *) is "$name, checked" "refused: ...$why..."; ok=no ;; esac
+    starts "$blob" "marker undefined;"
+    if grep -q '^Node is given' "$D/err"; then bad "$name: Node was given it"; ok=no; fi
+    [ "$(grep -c "^electron: starting without Node's startup snapshot: .*$why" "$D/err")" = 1 ] ||
+      { bad "$name: not one line on stderr saying why"; sed 's/^/    ! /' "$D/err" | head -8; ok=no; }
     passed
-  done
+  done < "$D/bad-snapshots"
 
   for name in $("$D/node_filter"); do
     count=$((count + 1))

@@ -2,7 +2,7 @@
 # spec: electron/runtime/node/EHRunAsNode.h -- a converted app's launcher as plain Node, through a stand-in launcher and
 #       loader, from a bundle with a space in its name. Each thing that must not happen is shown to happen without the rule
 #   usage: run.py PROGRAMS-DIR NODE   (launcher, runtime.dylib, runasnode.137.dylib, prefix/; an ordinary node)
-# Left to a disposable guest: closed standard descriptors, and a damaged snapshot. Either may abort the process.
+# Left to a disposable guest: closed standard descriptors, which may abort the process.
 from __future__ import print_function
 import json
 import os
@@ -239,6 +239,7 @@ class Snapshot(Base):
         status, out, err = self.run_it(args + ["-p", "[1].concat(require('crypto').randomBytes(2).length).join()"],
                                        NODE_DEBUG_NATIVE="SNAPSHOT_SERDES")
         self.assertEqual((status, out), (0, "1,2\n"), err)
+        self.err = err
         return "SnapshotData::FromBlob() read" in err
 
     def test_starts_from_it_and_without_it(self):
@@ -246,6 +247,36 @@ class Snapshot(Base):
         self.assertFalse(self.look(["--no-node-snapshot"]))
         self.settings(snapshot=0)
         self.assertFalse(self.look([]))
+        self.assertNotIn("startup snapshot", self.err)
+
+    # spec: electron/runtime/node/EHNodeSnapshot.h -- tests/electron/node-host.sh has every way to be refused. The first two
+    #       here are of a snapshot that Node could read, and only once they are refused is there one that it could not
+    def test_never_shows_node_what_its_record_does_not_vouch_for(self):
+        blob = os.path.join(BIN, "prefix", "lib", "node", "startup.blob")
+        record = blob + ".record"
+        for path in (blob, record):
+            shutil.copy(path, self.at(os.path.basename(path)))
+            self.addCleanup(shutil.copy, self.at(os.path.basename(path)), path)
+
+        def refused(why):
+            self.look([])
+            self.assertNotIn("SnapshotData::", self.err)
+            self.assertIn("starting without Node's startup snapshot: " + why, self.err)
+            self.assertEqual(self.said(["-p", "1"]), "1")      # and says nothing to who didn't ask
+
+        os.unlink(record)
+        refused("it has no record")
+        with open(self.at("startup.blob.record")) as f:
+            text = f.read()
+        with open(record, "w") as f:
+            f.write(text.replace("-mavericks.", "-mavericks.9"))
+        refused("its record is of another release")
+        shutil.copy(self.at("startup.blob.record"), record)
+        self.assertTrue(self.look([]))
+        with open(blob, "r+b") as f:
+            f.seek(5)
+            f.write(b"\xff" * 8)       # the length of the first string in it
+        refused("its SHA-256 is not")
 
 
 class RefusedOptions(Base):
