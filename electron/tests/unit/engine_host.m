@@ -6,7 +6,7 @@
 
 NSString *gServer, *gDirectory;
 const char *gCase = "main";
-int gFailures;
+int gFailures, gChecks;
 char gFirstFailure[200];
 const char *gNotRun, *gNoPass;
 BOOL gDefers;
@@ -188,6 +188,7 @@ void letPass(NSTimeInterval seconds) { turn(seconds, nil); }
 @implementation PlainHost
 - (BOOL)respondsToSelector:(SEL)selector {
     return selector != @selector(view:menuItemsForContext:defaults:) && selector != @selector(viewWantsToClose:)
+        && selector != @selector(view:decideRequest:stage:details:decision:) && selector != @selector(view:request:details:)
         && [super respondsToSelector:selector];
 }
 @end
@@ -453,7 +454,7 @@ void useCookies(void) {
     __block NSString *failure = nil;
     void (^set)(NSDictionary *) = ^(NSDictionary *details) {
         int before = answered;
-        [store setCookie:details completion:^(NSString *error) { answered++; failure = [[error copy] autorelease]; }];
+        [store setCookie:details completion:^(NSString *error) { answered++; failure = keep(error); }];
         CHECK(waitFor(^BOOL { return answered > before; }) && answered == before + 1);
     };
     // the one change that the observer is told of, once, since the last call

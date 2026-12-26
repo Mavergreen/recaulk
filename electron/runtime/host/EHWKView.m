@@ -355,7 +355,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     if (![[target scheme] length] || [[[target scheme] lowercaseString] isEqual:@"javascript"]) {
         NSLog(@"[host] view %ld: not an address that can be loaded", (long)_viewId);
         [self endUnstarted];   // it replaces one that waits, as any other does
-        if (number) [self end:load error:loadError(NSURLErrorBadURL, @"the address is not one that can be loaded")];
+        if (number) [self end:load error:[[target scheme] length] ? cancelled() : loadError(NSURLErrorBadURL, @"the address is not one that can be loaded")];
         return;
     }
     [self forgetHTML];
@@ -423,16 +423,16 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
         BOOL inPage = allowed && load && [view isInPage:url];
         answer(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
         if (!load) return;
-        if (inPage) [view watchInPage:load]; else if (!allowed) [view end:load error:cancelled()];
+        if (inPage) [view watchInPage:load to:url]; else if (!allowed) [view end:load error:cancelled()];
     }];
     id<EHEngineViewDelegate> delegate = [self heldDelegate];
     if (!delegate) { once(@(EHPolicyCancel)); return; }
     [delegate view:self decideNavigationToURL:url isMainFrame:isMainFrame decision:^(EHPolicy policy) { once(@(policy)); }];
 }
 
-- (BOOL)load:(EHWKLoad *)load isOf:(NSString *)url {
-    return [url isEqual:load->url] || [url isEqual:[[NSURL URLWithString:load->url ?: @""] absoluteString]];
-}
+// WebKit writes some addresses in another way than the host did, http://host#x as http://host/#x. While a load has only been asked
+// for, its own URL is that address, as it writes it.
+- (BOOL)load:(EHWKLoad *)load isOf:(NSString *)url { return [url isEqual:load->url] || [url isEqual:[self pageURL]]; }
 
 - (void)decideResponse:(WKNavigationResponse *)response answer:(void (^)(WKNavigationResponsePolicy))answer {
     EHWKAnswer once = [self hold:^(NSNumber *policy) {
@@ -583,13 +583,13 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- it tells no public delegate of such a step. A script sent after it is run after it,
 //           and one that turned out to load the document again has started by then
-- (void)watchInPage:(EHWKLoad *)load {
+- (void)watchInPage:(EHWKLoad *)load to:(NSString *)url {   // url: as WebKit writes it
     load->watched = YES;
     EHWKLink *link = _link;
     [_page evaluateJavaScript:@"location.href" inFrame:nil inContentWorld:[_bridge privateWorld] completionHandler:^(id href, NSError *error) {
         EHWKView *view = [[[link view] retain] autorelease];
         if (!view || load->started || load->ended) return;
-        if (![href isKindOfClass:[NSString class]] || ![view load:load isOf:href]) { [view end:load error:cancelled()]; return; }
+        if (![href isEqual:url]) { [view end:load error:cancelled()]; return; }
         load->ended = YES;
         [view->_loads removeObjectIdenticalTo:load];
         [view movedToURL:href number:load->number];

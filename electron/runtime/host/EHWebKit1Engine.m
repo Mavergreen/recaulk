@@ -20,6 +20,7 @@
 @end
 
 static NSMutableArray *gWaiting;
+static CFMutableSetRef gInOrder;          // the owners of EHKeepInOrder, not retained
 static NSUInteger gLastNumber, gAsking;   // gAsking: how many of EHAskNow's questions WebKit waits for
 static CFRunLoopSourceRef gTurn;
 
@@ -78,14 +79,20 @@ static void enqueue(id owner, void (^deliver)(id), void (^gone)(void), BOOL forW
 }
 
 static void later(id owner, void (^deliver)(id), void (^gone)(void), BOOL forWebKit) {
-    if (defers()) enqueue(owner, deliver, gone, forWebKit); else deliver(owner);
+    BOOL waits = defers() || (owner && gInOrder && CFSetContainsValue(gInOrder, owner));
+    if (waits) enqueue(owner, deliver, gone, forWebKit); else deliver(owner);
 }
 
-void EHNextTurn(id owner, void (^deliver)(id owner), void (^gone)(void)) { enqueue(owner, deliver, gone, NO); }
 void EHLater(id owner, void (^deliver)(id owner), void (^gone)(void)) { later(owner, deliver, gone, NO); }
 void EHAnswerLater(id owner, void (^deliver)(id owner), void (^gone)(void)) { later(owner, deliver, gone, YES); }
 
+void EHKeepInOrder(id owner) {
+    if (!gInOrder) gInOrder = CFSetCreateMutable(NULL, 0, NULL);
+    CFSetAddValue(gInOrder, owner);
+}
+
 void EHForget(id owner) {
+    if (gInOrder) CFSetRemoveValue(gInOrder, owner);
     NSMutableArray *its = [NSMutableArray array];
     for (EHWaiting *each in gWaiting) if (each->owner == owner) [its addObject:each];
     for (EHWaiting *each in its) [gWaiting removeObjectIdenticalTo:each];
@@ -93,7 +100,6 @@ void EHForget(id owner) {
 }
 
 void EHAskNow(void (^question)(void)) {
-    if (!defers()) { question(); return; }
     gAsking++;
     @try {
         deliverWaiting(NULL);

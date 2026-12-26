@@ -257,7 +257,7 @@ void file_listener_kinds(void) {
     __block NSArray *paths = nil;
     __block id asked = nil;
     host->onChoose = [^(id<EHEngineView> from, NSDictionary *options, void (^decision)(NSArray *)) {
-        asked = options[@"multiple"];
+        asked = keep(options[@"multiple"]);
         decision(paths);
         decision(@[@"/again"]);
     } copy];
@@ -522,6 +522,11 @@ void file_paths_noted_without_time(void) {
     CHECK([pathFor(one) isEqual:twin], @"%@", pathFor(one));
 
     [view close];
+    id<EHEngineView> plain = viewFor(host, 2, nil);
+    load(host, plain, @"c", @"<body></body>");
+    [plain noteFilePaths:@[one]];
+    CHECK([value(plain, @"typeof __electronNoteFilePaths") isEqual:@"undefined"]);
+    [plain close];
 }
 
 #pragma mark - Requests

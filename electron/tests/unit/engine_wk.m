@@ -12,19 +12,11 @@ id<EHEngine> makeWKEngine(void) {
     return wkTestEngine();
 }
 
-// Cases of the engine's parts that aren't built yet. Never a pass: the whole run is then NOTRUN.
-static NSString *notBuilt(NSString *name) {
-    NSString *const stores = @"it waits for Task 10: stores, cookies, schemes", *const panels = @"it waits for Task 11: downloads, panels, children";
-    if ([name hasPrefix:@"download_"] || [name hasPrefix:@"wk_download_"]) return panels;
-    return @{@"close_inside_open_requested": panels, @"wk_open_by_script": panels, @"close_inside_dialog": panels, @"find_hit_and_miss": panels,
-             @"capture_size": panels, @"pdf_header": panels, @"print_operation": panels, @"response_download": panels,
-             @"scheme_request": stores, @"cache": stores, @"cookies_round_trip": stores}[name];
-}
 static NSString *textOf(EHIPCPayload *message) { return [firstArgument(message, @"unit") description]; }
 static NSString *resultOf(EHIPCPayload *result) { return [EHWKCloneValue([result wire]) description]; }
 static EHIPCPayload *pushed(NSString *text) { return wkEvent(@"unit", @[text]); }
 static EHIPCPayload *replied(NSString *text) { return wkAnswer(text); }
-const EHForms kWKForms = {.textOf = textOf, .resultOf = resultOf, .push = pushed, .reply = replied, .notBuilt = notBuilt, .attributed = YES};
+const EHForms kWKForms = {.textOf = textOf, .resultOf = resultOf, .push = pushed, .reply = replied, .attributed = YES};
 
 // Notes what a view tells of, in order: "commit", "finish", "fail" and the text of each prompt()
 @interface Watcher : NSObject <WKNavigationDelegate, WKUIDelegate> { @public NSMutableArray *told; }
@@ -86,6 +78,7 @@ void windowless_page(void) {
     printf("  told: %s; snapshot %ld x %ld of %s\n", [[watcher->told componentsJoinedByString:@", "] UTF8String], (long)[pixels pixelsWide],
            (long)[pixels pixelsHigh], [[color description] UTF8String]);
     if (!ran || !drawn) gNotRun = gNoPass = "a WKWebView in no window doesn't run or draw a page here";
+    else CHECK(times == 1, @"%d snapshots", times);
     [image release];
     closePlain(view);
 }
@@ -268,7 +261,7 @@ void wk_every_load_ends(void) {
     ends(@"inPage", [page stringByAppendingString:@"#b"], nil);
     for (NSString *bad in @[@"", @"not an address", @"javascript:document.title='ran'", @"JavaScript:1", @"noscheme"]) {
         ends(@"fail", bad, nil);
-        CHECK([host->failedURL isEqual:bad] && [host->failure code] == NSURLErrorBadURL, @"%@ %@", host->failedURL, host->failure);
+        CHECK([host->failedURL isEqual:bad] && [host->failure code] == ([[bad lowercaseString] hasPrefix:@"javascript:"] ? NSURLErrorCancelled : NSURLErrorBadURL), @"%@ %@", host->failedURL, host->failure);
     }
     ends(@"fail", nil, nil);
     CHECK([value(view, @"document.title") isEqual:@""]);

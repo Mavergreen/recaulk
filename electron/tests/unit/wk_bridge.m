@@ -4,7 +4,7 @@
 //   usage: wk_bridge PORT DIR [CASE...]
 //     PORT  slow_server.py's; DIR  a scratch directory, which is also this program's home
 //     RECAULK_DISPOSABLE_GUEST=1 lets a case kill a page's process, and one use the general pasteboard.
-//   Prints "CASE wk-bridge NAME PASS", FAIL or NOTRUN and why. Exit 0: none failed.
+//   Prints "CASE wk NAME PASS", FAIL or NOTRUN and why. Exit 0: none failed.
 #import <float.h>
 #import <signal.h>
 #import "engine_host.h"
@@ -984,7 +984,7 @@ int main(int argc, char **argv) {
             }
             BOOL failed = gFailures > before;
             const char *why = failed ? gFirstFailure : gNotRun ?: "";
-            printf("CASE wk-bridge %s %s%s%s\n", gCase, failed ? "FAIL" : gNotRun ? "NOTRUN" : "PASS", *why ? " " : "", why);
+            printf("CASE wk %s %s%s%s\n", gCase, failed ? "FAIL" : gNotRun ? "NOTRUN" : "PASS", *why ? " " : "", why);
             fflush(stdout);
         }
     }

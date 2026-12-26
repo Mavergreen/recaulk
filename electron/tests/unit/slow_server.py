@@ -1,7 +1,7 @@
 # platform: host-agnostic -- Python 2.7: 10.9's /usr/bin/python runs this in the guest
 # spec: download_race.m, window_race.m, engine.m, wk_bridge.m -- a loopback server. By path:
 #         /redirect     goes to /page
-#         /page...      a small page
+#         / or /page... a small page
 #         /sandboxed    a page whose policy gives it an origin of its own, and no prompt()
 #         /strict       a page whose policy forbids eval
 #         /sjis         a page in Shift_JIS, which says U+3042
@@ -42,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/redirect":
             self.answer(302, {"Location": "/page", "Content-Length": "0"}, b"")
-        elif self.path.startswith("/page"):
+        elif self.path == "/" or self.path.startswith("/page"):
             self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(PAGE))}, PAGE)
         elif self.path in PAGES:
             headers, body = PAGES[self.path]
