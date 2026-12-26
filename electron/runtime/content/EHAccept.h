@@ -18,8 +18,8 @@ void EHAppStateFree(EHAppState *app);
 //   explicit  the preferences the app gave, by name, without `session` and `preload`. undefined is null, or left out
 //   store     the name of the `session` object it gave, "" for the default one; null for none; false for one from neither
 //             fromPartition nor the default, which refuses
-//   preload   the real path of the preload relative to the payload's parent, as in "app.asar/p.js"; null for none, and for
-//             one that is not absolute; false for one outside the payload, which refuses
+//   preload   the real path of the preload relative to the payload's parent, as in "app.asar/p.js"; null for none; "" for
+//             one that is not absolute, which Electron ignores; false for one outside the payload, which refuses
 //   decided   of a <webview>, the names in `explicit` that the table decided and not the app or its page, sorted; else []
 //   opener    null; or, of a window-open, {"creation": the opener's, "features": what the page asked for, "hooks": {hook:
 //             {"explicit", "store", "preload"}}, "link": whether it was a link}. Then the preferences are worked out from

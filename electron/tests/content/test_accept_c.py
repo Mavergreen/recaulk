@@ -254,6 +254,7 @@ class Mirror:
                 out["store"] = None if unset else "" if name is None else name if isinstance(name, str) else False
             elif n == "preload":
                 if unset or (isinstance(v, str) and not v.startswith("/")):
+                    out["preload"] = ""
                     continue
                 at = (relative or self.path)(v) if isinstance(v, str) else None
                 out["preload"] = False if at is None else at
@@ -929,7 +930,7 @@ class State(unittest.TestCase):
 
     def test_a_preload_that_is_not_a_plain_path_of_the_payload(self):
         self.start([record()], session_preloads=True)
-        for path in ("", "/", "/app/p.js", "app", "app/", "app.asar", "app.asar/", "app.asar/../p.js", "app.asar/./p.js", "app.asar//p.js",
+        for path in ("/", "/app/p.js", "app", "app/", "app.asar", "app.asar/", "app.asar/../p.js", "app.asar/./p.js", "app.asar//p.js",
                      "app.asar/a/..", "app.asar/p.js/", "other/p.js", "app.asar-x/p.js", "app.asar.unpacked", "../app/p.js"):
             self.refuses("is not a path in the app's payload", preload=path)
         self.refuses("not in the app's payload", preload=False)
@@ -937,6 +938,16 @@ class State(unittest.TestCase):
         for path in ("app/.p.js", "app.asar.unpacked/..a/b", "app/a b/\u00e9.js"):
             self.start([record(preload=path)])
             self.assertTrue(self.create(preload=path)["ok"], path)
+
+    def test_a_default_never_covers_another_preload_or_store(self):
+        r = record(preload=None)
+        for n in ("preload", "partition"):
+            r["values"][n]["provenance"] = "default(%s)" % t.PASEO
+        self.start([r], session_preloads=True)
+        self.assertTrue(self.create(preload=None)["ok"])
+        self.refuses("recorded set", decided=["preload"])
+        self.refuses("recorded set", preload=None, decided=["partition"], explicit={"partition": "x"})
+        self.refuses("recorded set", preload=None, decided=["partition"], store="x")
 
     def test_a_popup_is_worked_out_from_its_opener(self):
         opener = self.creation(explicit={"contextIsolation": True, "sandbox": True}, store="x")
@@ -946,6 +957,14 @@ class State(unittest.TestCase):
         got = self.create(**popup({"contextIsolation": False, "webSecurity": False}))
         self.assertEqual((got["class"], got["effective"]["contextIsolation"], got["effective"]["webSecurity"], got["effective"]["partition"]),
                          ("A2-no-preload", True, True, "x"))
+        # a hook's preload that is not absolute is none, and takes the opener's away where the popup starts with that
+        v9 = {"contextIsolation": True, "sandbox": True, "enableRemoteModule": False}
+        self.start([record("window-open", t.V9, **v9), record("window-open", t.V9, **dict(v9, preload=None))], version=t.V9)
+        for preload, want in ((None, "app.asar/p.js"), ("", None)):
+            got = self.create(**popup(of=dict(opener, explicit=v9, store=None), hooks={"new-window": {"explicit": {}, "preload": preload, "store": None}}))
+            self.assertTrue(got["ok"], got)
+            self.assertEqual(got["effective"]["preload"], want)
+        self.start([record("window-open", preload=None, partition="x")])
         # a popup of that popup
         self.assertTrue(self.create(**popup(of=self.creation(**popup())))["ok"])
         # a page may ask for it only where its opener has it, and no class takes such a popup
@@ -998,6 +1017,19 @@ class State(unittest.TestCase):
         self.start([record(webviewTag=True)], k)
         self.assertTrue(self.m.cli("argument", argument="x=1")["ok"])
         self.assertTrue(self.create(explicit={"webviewTag": True})["ok"])
+
+    def test_a_class_that_a_creation_turns_out_to_fall_in_joins_the_others(self):
+        # the table decided a value that the record has otherwise, as after a corrected default
+        k = t.fixture_classes(self.switches(["lang"], ["lang"], ["lang"]))
+        k["classes"][-1]["app"]["switches"]["values"] = []
+        self.start([record()], k)
+        self.assertTrue(self.m.cli("switch", name="lang", value="en")["ok"])
+        self.start([record()], k)
+        got = self.create(explicit={"nodeIntegrationInSubFrames": True}, decided=["nodeIntegrationInSubFrames"])
+        self.assertEqual(got["class"], "A9-test-frames", got)
+        got = self.m.cli("switch", name="lang", value="en")
+        self.assertFalse(got["ok"])
+        self.assertIn("A9-test-frames", got["why"])
 
     def test_a_refused_switch_does_not_count(self):
         self.start([record()], self.switches(["lang"], [], []))

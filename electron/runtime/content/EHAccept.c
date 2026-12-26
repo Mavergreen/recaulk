@@ -89,6 +89,8 @@ static void normalize(const EHAppState *app, const Values *given, Values *out) {
         const EHJSON *v = given->at[i];
         const char *null = text(app->preferences[i], "null");
         if (v && isNull(v)) v = is(null, "unset") ? NULL : is(null, "false") ? &EHJSONFalse : UNREAD;
+        // spec: electron web_contents_preferences.cc -- "preload script must have absolute path.", and it is not used
+        if (v && i == app->preload && EHJSONString(v) && !*EHJSONString(v)) v = NULL;
         // `session` is its store's name here, and not the object of the table's type
         if (v && v != UNREAD && i != app->session && !typed(v, field(app->preferences[i], "types"))) v = UNREAD;
         out->at[i] = v;
@@ -318,7 +320,7 @@ static int given(const EHAppState *app, const EHJSON *holder, Values *out, Names
     if (!isNull(preload)) {
         const char *path = EHJSONString(preload);
         if (!path && !EHJSONIs(preload, 0)) return EHRefused(why, size, "a creation's preload is not a path, null or false");
-        if (path && !isPayloadPath(path)) return EHRefused(why, size, "the preload %.200s is not a path in the app's payload", path);
+        if (path && *path && !isPayloadPath(path)) return EHRefused(why, size, "the preload %.200s is not a path in the app's payload", path);
         out->at[app->preload] = path ? preload : UNREAD;
     }
     return 1;
