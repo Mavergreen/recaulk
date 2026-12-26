@@ -8,7 +8,7 @@
   "Contents/Resources/drydock-electron/receipt.json.sha256: the 64 lower-case hex digits of the SHA-256 of receipt.json, and one newline.",
   "A path is written with / between its names, spelled as in the converted bundle. One that starts with Contents is from the bundle's root. A range is in bytes, from start up to but not including end."
  ],
- "limits": {"bytes": 33554432, "depth": 64, "values": 1048576},
+ "limits": {"bytes": 16777216, "depth": 64, "values": 1048576},
  "wrong": "The whole receipt is refused. The runtime exits with status 78 before any app code runs, and names the rule and the field, in the dialog or on stderr; it writes no observation, because a line needs a valid receipt. drydock-electron report fails and says the same.",
  "root": "receipt",
  "types": {
@@ -328,7 +328,7 @@
  },
  "rules": [
   {"id": "file", "by": ["runtime", "report"], "when": "reading", "wrong": "Refused.",
-   "says": "Both files are there and within the limits, the checksum file is as \"file\" says, and the receipt has that digest and is canonical, with no key twice."},
+   "says": "Both files are there, neither a link that leaves the bundle, and within the limits; the checksum file is as \"file\" says, and the receipt has that digest and is canonical, with no key twice."},
   {"id": "interface", "by": ["runtime", "report"], "when": "reading", "wrong": "Refused, naming the conversion that is needed: an older I than the runtime serves needs a new conversion, and a newer one a newer Recaulk.",
    "says": "interface is an I that the reader serves. It is read before the shape is."},
   {"id": "shape", "by": ["drydock", "runtime", "report"], "when": "reading", "wrong": "Refused.",
