@@ -207,6 +207,42 @@ static void replaced(void) {
     close(listening);
 }
 
+// spec: electron/runtime/js/electron/browser-window.js didStartLoading, didFailLoad -- what they derive from the order; engine_webkit1.m
+//       has the same cases. platform: Aqua WebKit 9625.2.8.11.9.3
+static void page_goes_elsewhere(void) {
+    const struct { __unsafe_unretained NSString *what, *first, *second, *script, *last, *order; } cases[] = {   // the number is the load's
+        {@"a page whose script moves on", @"moves/page", nil, nil, @"finish 0", @"asked, start 1, commit 0, finish 1, asked, start 0, commit 0, finish 0"},
+        {@"to a late one", @"moves/late", nil, nil, @"finish 0", @"asked, start 1, commit 0, finish 1, asked, start 0, commit 0, finish 0"},
+        {@"to a place in it", @"moves/%23x", nil, nil, @"finish 1", @"asked, start 1, commit 0, asked, inPage 0, finish 1"},
+        {@"the page goes itself during a load", @"page", @"late", @"location = '/page/other'; ''", @"finish 0", @"asked, start 2, fail 2, asked, start 0, commit 0, finish 0"},
+        {@"it goes to a place in it", @"page", @"late", @"location = '#place'; ''", @"inPage 0", @"asked, start 2, asked, fail 2, inPage 0"},
+        {@"an unfinished page goes", @"unfinished", nil, @"location = '/page/other'; ''", @"finish 0", @"asked, start 1, commit 0, asked, start 0, fail 1, commit 0, finish 0"},
+        {@"it is stopped", @"unfinished", nil, nil, @"fail 1", @"asked, start 1, commit 0, fail 1"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) @autoreleasepool {
+        Host *host = [[Host new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) { [host->loads addObject:@"asked"]; decision(EHPolicyAllow); } copy];
+        [view loadURL:served(cases[i].first) number:1];
+        if (cases[i].second) {
+            CHECK(waitFor(^BOOL { return ended(host, 1); }), @"%@", host->loads);
+            [host->loads removeAllObjects];
+            [view loadURL:served(cases[i].second) number:2];
+        }
+        NSString *last = cases[i].last;
+        BOOL stops = [last isEqual:@"fail 1"];
+        if (cases[i].script || stops) {
+            NSString *under = cases[i].second ? @"start 2" : @"commit 0";
+            CHECK(waitFor(^BOOL { return [host->loads containsObject:under]; }), @"%@", host->loads);
+            if (stops) [view stop]; else value(view, cases[i].script);
+        }
+        CHECK(waitFor(^BOOL { return [host->loads containsObject:last]; }), @"%@: %@", cases[i].what, host->loads);
+        letPass(0.2);
+        CHECK([[host->loads componentsJoinedByString:@", "] isEqual:cases[i].order], @"%@: %@", cases[i].what, [host->loads componentsJoinedByString:@", "]);
+        [view close];
+    }
+}
+
 #pragma mark - The ends themselves
 
 static void spellings(void) {
@@ -533,7 +569,7 @@ static const EHForms kForms = {.textOf = textOf, .resultOf = wkResultOf, .attrib
 
 #define CASE(name) {#name, name, 0, NULL}
 static const EHCase kCases[] = {
-    CASE(after_another), CASE(two_loads), CASE(replaced), CASE(spellings), CASE(answers), CASE(in_page_and_rewritten), CASE(steps_not_taken),
+    CASE(after_another), CASE(two_loads), CASE(replaced), CASE(page_goes_elsewhere), CASE(spellings), CASE(answers), CASE(in_page_and_rewritten), CASE(steps_not_taken),
     CASE(host_decides), CASE(frames_are_asked_about), CASE(loads_from_completions), CASE(again_before_the_first), CASE(closed_and_freed),
     CASE(ended_loads_are_let_go), CASE(evaluate_in_its_document), CASE(message_after_a_move), CASE(at_random),
 };
