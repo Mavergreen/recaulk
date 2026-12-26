@@ -4,6 +4,7 @@
 import itertools
 import os
 import re
+import unicodedata
 import urllib.parse
 
 import contentlib as c
@@ -495,7 +496,7 @@ def classify(classes, constraints, preferences, table, version, creation, app):
 def payload_path(path, directory, roots, resolve=os.path.realpath):
     """spec: grammar.md "The recorded set" -- the absolute PATH as one relative to DIRECTORY, which holds the payload's
     ROOTS ("app", "app.asar", "app.asar.unpacked"), or None outside them. RESOLVE follows symbolic links and "..", and
-    the runtime's gives the names as the disk spells them. Of two roots that are one directory, the first by name wins."""
+    the runtime's gives the names as the disk spells them, and so does the answer. The first root by name whose directory holds the file wins."""
     real = resolve(path)
     for r in sorted(roots):
         base = resolve(os.path.join(directory, r)) + "/"
@@ -588,13 +589,19 @@ def check_recorded(classes, constraints, preferences, table, version, creation, 
             observed.update(missing)
         return fit
 
+    def equal(n, a, b):
+        # spec: grammar.md "The recorded set", rule 6 -- a disk may give a name decomposed that the receipt has composed
+        if n == "preload" and isinstance(a, str) and isinstance(b, str):
+            a, b = unicodedata.normalize("NFC", a), unicodedata.normalize("NFC", b)
+        return same(a, b)
+
     def fits(n, r):
         word, of = c.parse_provenance(c.fields(r, ["provenance", "value"], n)["provenance"])
         values = r["value"] if isinstance(r["value"], OneOf) else (r["value"],)
         if word == "enforced" or (word == "default" and of != version) or \
                 any((v is UNRESOLVED) != (word == "unresolved") for v in values):
             raise c.ContentError("%s is recorded as %r, %s" % (n, r["value"], r["provenance"]))
-        if not compared[n] or n not in real or any(same(v, real[n]) for v in values):
+        if not compared[n] or n not in real or any(equal(n, v, real[n]) for v in values):
             return True
         if word == "unresolved":
             return _takes_unread(cls, n, app)

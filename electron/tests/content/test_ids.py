@@ -200,11 +200,15 @@ class Document(unittest.TestCase):
         self.assertNotIn("both classes", self.text)
         self.assertIn("gives a preload at the app's version", " ".join(self.text.split()))
 
+    def test_what_runtime_json_says_of_two_nodes(self):
+        self.assertIn("With two Nodes, `runtime.json` is about the one with the lowest major alone", self.text)
+        self.assertNotRegex(self.text, "(?i)\\b(provisional|draft)\\b")
+
     def test_the_recorded_sets_words(self):
         # spec: Drydock's re-review of eb03d34, the clauses that are text only
         text = self.section("The recorded set")
         for x in ("the receipt's app-wide record, and not the state at that moment", "spelled as in the converted payload",
-                  "first by code point"):
+                  "the first of these, by code point, whose directory holds the file, however deep"):
             self.assertIn(x, text)
         self.assertIn("needs a new `format` and a new `I`", " ".join(self.text.split()))
 
@@ -240,10 +244,20 @@ class Document(unittest.TestCase):
 
     def test_counts(self):
         inv = c.load("inventory.json")
-        for n, text in ((len(inv["entries"]), "whole surface (F3):** %d entries"), (len(inv["releases"]), "**The releases:** %d of"),
+        for n, text in ((len(inv["entries"]), "whole surface (F3):** %d entries at `C = 0`"), (len(inv["releases"]), "**The releases:** at `C = 0`, %d of"),
                         (sum(len(e["electron"]) > 1 for e in inv["entries"]), "`C = 0`, %d entries have more than one"),
-                        (len(c.load("preferences.json")["preferences"]), "lists all %d `webPreferences`")):
+                        (len(c.load("preferences.json")["preferences"]), "lists all `webPreferences` names in those releases, %d at `C = 0`")):
             self.assertIn(text % n, self.text)
+
+    def test_what_a_later_content_can_change(self):
+        # spec: 2026-12-26 re-review of a2086ef, 1 to 3 -- the text is frozen for I = 1, and the content is not
+        for said in ("At `C = 0` neither is enforced", "which the runtime doesn't have at `C = 0`", "At `C = 0`, one with `type: 'service-worker'`",
+                     "At `C = 0` every class refuses `nodeIntegrationInWorker`", "At `C = 0`, A1 and A2 list the four",
+                     "no two elements have the same key", "only a rule of its file can say which order is right",
+                     "names are compared as the same in NFC"):
+            self.assertIn(said, self.text)
+        for gone in ("enforced yet", "is always refused (", "brings them to NFC", "refuses it for its order alone"):
+            self.assertNotIn(gone, self.text)
 
     def test_every_other_example_is_defined(self):
         found = self.ids(self.text.replace(self.rejected, ""))

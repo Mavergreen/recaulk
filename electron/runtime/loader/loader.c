@@ -3,7 +3,6 @@
 #include "EHNodeFacts.h"
 #include "EHObserve.h"
 #include "EHRefusal.h"
-#include "EHSchema.h"
 #include "webkit_order.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -140,7 +139,7 @@ static int sameFile(const char *a, const char *b) {
     return !stat(a, &one) && !stat(b, &other) && one.st_dev == other.st_dev && one.st_ino == other.st_ino;
 }
 
-typedef int (*CoreMain)(int argc, char **argv, char **envp, EHAppState *app);
+typedef int (*CoreMain)(int argc, char **argv, char **envp, const EHStart *start);
 
 // Copies what follows LABEL on its line of TEXT.
 static int lineAfter(const char *text, const char *label, char out[PATH_MAX]) {
@@ -209,13 +208,15 @@ static CoreMain openCore(int *node, char *why, size_t size) {
     return (CoreMain)entry;
 }
 
-// Of the app that EHReceiptOpenFor found the receipt in. ID is empty if there is none.
+// Of the app that EHReceiptOpenFor found the receipt in, whose Resources go to RESOURCES. ID is empty if there is none.
 // platform: started through a link to the executable, 10.9's main bundle has no identifier (measured, run.py)
-static void readBundleId(const char *executable, char id[1024]) {
+static void readBundle(const char *executable, char resources[PATH_MAX], char id[1024]) {
     char path[PATH_MAX];
-    id[0] = 0;
+    id[0] = resources[0] = 0;
     if (!realpath(executable, path)) return;
-    for (int i = 0; i < 3; i++) *strrchr(path, '/') = 0;    // the receipt was in Contents/Resources, so all three are there
+    for (int i = 0; i < 2; i++) *strrchr(path, '/') = 0;    // the receipt was in Contents/Resources, so all three are there
+    if (snprintf(resources, PATH_MAX, "%s/Resources", path) >= PATH_MAX) return;
+    *strrchr(path, '/') = 0;
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), true);
     CFBundleRef bundle = url ? CFBundleCreate(NULL, url) : NULL;
     CFStringRef is = bundle ? CFBundleGetIdentifier(bundle) : NULL;
@@ -232,7 +233,8 @@ static int runsAsNode(const EHReceipt *receipt) {
 }
 
 __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char **argv, char **envp) {
-    char why[1200], executable[PATH_MAX], id[1024], text[65], given[64];
+    char why[1200], executable[PATH_MAX], text[65], given[64];
+    static char id[1024], resources[PATH_MAX];      // the core has them
     uint32_t room = sizeof executable;
     int others;
     openStandardFiles();
@@ -245,22 +247,23 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     if (!receipt) return EHRefuse("the app's receipt", why, !asNode);
     asNode = asNode && runsAsNode(receipt);
 
-    readBundleId(executable, id);
+    readBundle(executable, resources, id);
     if (!EHIsBundleId(id)) {
         if (*id) EHRefused(why, sizeof why, "%.80s is not one that this runtime takes", id);
         else EHRefused(why, sizeof why, "the app has none");
         return EHRefuse("CFBundleIdentifier", why, !asNode);
     }
-    EHAppState *app = EHAppStateMake(EHContentBuiltIn(), receipt, id);
+    EHAppState *app = EHAppStateMake(EHContentBuiltIn(), receipt);
     if (!app) return EHRefuse("the app's receipt", "no memory", !asNode);
 
     // Not run as an app instead: whoever set the variable wants no window. Stage 4 runs Node here
     if (asNode) return EHRefuse("ELECTRON_RUN_AS_NODE", "this runtime can't run an app as Node yet", 0);
 
-    // The receipt has no floor of its own yet: EHReceipt.c refuses the field until it takes the whole schema
-    const char *floor = EHJSONString(EHJSONMember(EHJSONMember(EHProvisional("requirements.json"), "webkit"), "floor"));
+    // spec: receipt-schema.json, rule webkit -- the later of the app's and the runtime's own
+    const char *floor = EHJSONString(EHJSONMember(EHJSONMember(EHContentRequirements(EHContentBuiltIn()), "webkit"), "floor"));
+    if (recaulk_webkit_order(EHReceiptWebKit(receipt), floor) > RECAULK_WEBKIT_SAME) floor = EHReceiptWebKit(receipt);
     const char *webkit = EHWebKitVersionOf(WEBKIT_PLIST, text);
-    EHRun run = {.bundleId = EHAppStateBundleId(app), .receipt = EHReceiptDigest(receipt), .build = EH_BUILD, .webkit = webkit, .mip = -1};
+    EHRun run = {.bundleId = id, .receipt = EHReceiptDigest(receipt), .build = EH_BUILD, .webkit = webkit, .mip = -1};
     int matter = EHSwitchesThatMatter(argc, argv, given, &others);
     if (matter) {
         EHObserveEvent(&run, &(EHEvent){.kind = "launch-switches", .count = matter, .refused = 1});
@@ -283,5 +286,5 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     if (!core) return EHRefuse("Recaulk's Electron runtime", why, 1);
     // only now, because the line says that the app went on
     if (others) EHObserveEvent(&run, &(EHEvent){.kind = "launch-switches", .count = others});
-    return core(argc, argv, envp, app);
+    return core(argc, argv, envp, &(EHStart){app, run, resources});
 }

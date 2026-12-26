@@ -12,10 +12,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 C0 = os.path.join(HERE, "I1-C0")
 CONTEXTS = ("main", "node", "preload", "renderer", "service-worker", "utility", "worker")
 OPAQUE = "cap:opaque-electron-use"
+# spec: grammar.md "Ids" -- they say something of the app, and nothing that a runtime can lack
+INFORMING = ("cap:cxx-runtime-relinked", "cap:node-addon-lookup", "cap:node-major", "cap:node-minor")
 INTERFACE = 1
 # spec: grammar.md "The content's files" -- the files whose format I = 1 freezes; content.json names the others
 FILES = ("aliases.json", "classes.json", "constraints.json", "content.json", "defaults-table.json", "inventory.json",
-         "preferences.json", "runtime.json")
+         "preferences.json", "requirements.json", "runtime.json", "vocabulary.json")
 # spec: grammar.md "The inventory" -- from best to worst
 STATUSES = ("full", "partial", "unverified", "unavailable")
 PROVENANCE = ("default", "enforced", "explicit", "unresolved")
@@ -447,6 +449,20 @@ def got_worse(before, after):
     return order.index(after) > order.index(before)
 
 
+def check_next_inventory(old, new):
+    """spec: grammar.md "Ids are never removed", "Ids" -- NEW, a later content's, has every id of OLD, no status of INFORMING
+    got worse, and each owner's ids mean the context that they did."""
+    before, after = [{e["id"]: e for e in x["entries"]} for x in (old, new)]
+    check_superset(set(before), set(after))
+    for i in INFORMING:
+        if i in before and (got_worse(before[i]["status"], after[i]["status"]) or before[i]["electron"] != after[i]["electron"]):
+            raise ContentError("%s got worse, or is for other versions" % i)
+    bare = {o["name"]: o["bare_context"] for o in new["owners"]}
+    for o in old["owners"]:
+        if o["name"] not in bare or bare[o["name"]] != o["bare_context"]:
+            raise ContentError("%s's bare_context was %s, and is %s" % (o["name"], o["bare_context"], bare.get(o["name"])))
+
+
 def check_refused_kinds(classes):
     """spec: grammar.md "Kinds that are always refused" -- none that a class enforces."""
     if not isinstance(classes["always_refused"], list):
@@ -584,6 +600,9 @@ def validate_inventory(inv, aliases):
     fields(aliases, ["aliases", "content", "interface"], "aliases.json")
     check_set([e["id"] for e in inv["entries"]])
     check_set([o["name"] for o in inv["owners"]])
+    releases = [version_key(v) for v in inv["releases"]]
+    if any(a >= b for a, b in zip(releases, releases[1:])):
+        raise ContentError("inventory.json's releases are not in version order")
     owners = {o["name"]: o for o in inv["owners"]}
     for o in inv["owners"]:
         fields(o, ["bare_context", "contexts", "extends", "kind", "name"], o["name"])
@@ -634,6 +653,13 @@ def product_key(text):
     return tuple(int(n) for n in m[1].split(".")), int(m[2])
 
 
+def webkit_key(text):
+    """spec: grammar.md "The schemas" -- a WebKit.framework's CFBundleVersion, as a key that sorts older ones first."""
+    _full(r"9[0-9]{3}(?:\.(?:0|[1-9][0-9]*))+", text, "WebKit version that has an order")
+    # with no leading zero the longer number is the larger, whatever its length
+    return [(len(n), n) for n in text.split(".")]
+
+
 def check_cxx_runtime(required, own):
     """spec: grammar.md "The C++ runtime" -- REQUIRED is a receipt's field, OWN what the runtime reports for itself."""
     if required.get("product") == "system":
@@ -658,6 +684,7 @@ def check_addon_links(required, links):
 
 def validate_content(directory):
     import defaultslib
+    import receiptlib
     # spec: interfaces design "Unknowns fail closed" -- a file this reader does not know would go unread
     if sorted(os.listdir(directory)) != sorted(FILES):
         raise ContentError("the content's files are %s, not %s" % (sorted(os.listdir(directory)), sorted(FILES)))
@@ -688,3 +715,41 @@ def validate_content(directory):
     fields(d["runtime.json"]["cxx_runtime"], ["min_version", "product"], "runtime.json's cxx_runtime")
     product_key(d["runtime.json"]["cxx_runtime"]["min_version"])
     defaultslib.validate(d["defaults-table.json"], d["preferences.json"], d["constraints.json"])
+    try:
+        receiptlib.check_content(d)
+    except receiptlib.s.Refused as e:
+        raise ContentError(str(e))
+
+
+# spec: requirements-schema.json, rule kept -- the majors of Node that the maintainer decided, on record, to drop
+LEFT_NODES = frozenset()
+
+
+def validate_all(directory):
+    """DIRECTORY holds each content of this I, I1-C0 and on, and node-exports/. Each is valid whole, each keeps what the one
+    before it promised to receipts, and there is a list for each Node of any of them, and no other."""
+    import receiptlib
+    prefix, found, floors, before = "I%d-C" % INTERFACE, {}, set(), None
+    for n in os.listdir(directory):
+        if n.startswith(prefix):
+            found[int(_full("0|[1-9][0-9]*", n[len(prefix):], "content's number")[0])] = os.path.join(directory, n)
+    if 0 not in found:
+        raise ContentError("there is no %s0" % prefix)
+    for revision, d in sorted(found.items()):
+        validate_content(d)
+        now = {n: load(n, d) for n in FILES}
+        if now["content.json"]["content"] != revision:
+            raise ContentError("%s holds C = %d" % (d, now["content.json"]["content"]))
+        if before:
+            check_next_inventory(before["inventory.json"], now["inventory.json"])
+            check_superset(*[{x["id"] for x in y["classes.json"]["classes"]} for y in (before, now)])
+            try:
+                receiptlib.check_next_requirements(before["requirements.json"], now["requirements.json"], LEFT_NODES)
+                receiptlib.check_next_vocabulary(before["vocabulary.json"], now["vocabulary.json"])
+            except receiptlib.s.Refused as e:
+                raise ContentError(str(e))
+        floors |= {x["floor"] + ".txt" for x in now["requirements.json"]["node"]}
+        before = now
+    lists = set(os.listdir(os.path.join(directory, "node-exports")))
+    if lists != floors:
+        raise ContentError("node-exports lacks %s, and has %s that no content names" % (sorted(floors - lists), sorted(lists - floors)))

@@ -9,8 +9,6 @@ C=electron/runtime/content
 L=electron/runtime/loader
 T=electron/tests/loader
 X=electron/content/schemas
-# spec: electron/runtime/loader/EHAddon.h -- it needs the reader of the agreed receipt, whose merge drops this line
-[ ! -d electron/runtime-support/provisional ] || { echo "addon: NOTRUN, because the receipt's reader is still the provisional one"; exit 0; }
 D="$(mktemp -d "${TMPDIR:-/tmp}/addon.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 trap 'exit 1' HUP INT TERM

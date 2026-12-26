@@ -19,6 +19,11 @@ done
 PY="$(command -v python3 || echo /usr/bin/python)"
 "$PY" "$S/check-data.py" "$J" "$D/compare" || fail=1
 
+# spec: electron/content/schemas/receipt-schema.json, rule webkit -- the floor is one that the function can order
+floor="$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["webkit"]["floor"])' electron/content/I1-C0/requirements.json)"
+said="$(printf '%s\t%s\n' "$floor" "$floor" 9625.2.8.11.9.1 "$floor" 9625.2.8.11.10 "$floor" 9625 "$floor" | "$D/compare" | tr '\n' ' ')"
+[ "$said" = 'same older newer unknown ' ] || bad "recaulk_webkit_order says of the floor $floor: $said"
+
 # spec: electron/runtime-support/webkit-order/check-data.py -- it must be able to fail: two versions swapped, a known
 #       version called unknown, and an unknown one listed in the order
 spoil() {

@@ -3,6 +3,7 @@
 #ifndef LOADER_H
 #define LOADER_H
 #include "EHAccept.h"
+#include "EHObserve.h"
 
 #define EHCoreFile "core.dylib"     // beside runtime.dylib
 #define EHCoreEntry "EHCoreMain"
@@ -12,9 +13,16 @@
 
 // The frozen entry.
 int recaulk_electron_main(int argc, char **argv, char **envp);
-// The core's, with a receipt that was accepted. What it returns is the process's status. EHAppStateBundleId has the app's
-// identifier; the main bundle may have none.
-int EHCoreMain(int argc, char **argv, char **envp, EHAppState *app);
+// What the loader found, for the core. All of it stays for as long as the process runs.
+typedef struct {
+    EHAppState *app;            // with a receipt that was accepted
+    // For EHObserveEvent. Its bundleId is the app's own CFBundleIdentifier, for EHStoreIdentifier too. Never ask the main bundle
+    // for it: 10.9's has none in an app that was started through a link to its executable (measured, electron/tests/loader/run.py)
+    EHRun run;
+    const char *resources;      // as EHReceiptOpen takes it, for EHEntry, EHAddonPrepare and EHPayloadPath
+} EHStart;
+// The core's. What it returns is the process's status.
+int EHCoreMain(int argc, char **argv, char **envp, const EHStart *start);
 
 // The CFBundleVersion in a WebKit.framework's Info.plist. NULL: it can't be read, or isn't a version by its characters.
 const char *EHWebKitVersionOf(const char *plist, char version[65]);

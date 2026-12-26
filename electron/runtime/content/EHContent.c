@@ -1,5 +1,7 @@
 #define _DEFAULT_SOURCE         // O_CLOEXEC, O_NOFOLLOW and opendir, under -std=c11 on Linux
 #include "EHContent.h"
+#include "EHReceipt.h"
+#include "EHShape.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -11,12 +13,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-enum { Aliases, Classes, Constraints, Manifest, Defaults, Inventory, Preferences, Runtime, FileCount };
+enum { Aliases, Classes, Constraints, Manifest, Defaults, Inventory, Preferences, Requirements, Runtime, Vocabulary, FileCount };
 static const char *const FileNames[FileCount] = {"aliases.json", "classes.json", "constraints.json", "content.json",
-    "defaults-table.json", "inventory.json", "preferences.json", "runtime.json"};
+    "defaults-table.json", "inventory.json", "preferences.json", "requirements.json", "runtime.json", "vocabulary.json"};
 
 struct EHContent {
     EHJSON *files[FileCount];
+    const EHJSON **entries;         // the inventory's, by id
+    size_t entryCount;
     int64_t number;
 };
 
@@ -215,7 +219,12 @@ int EHVersionOrder(const char *a, const char *b) {
     }
 }
 
-static int ranges(const EHJSON *list) {
+int EHSameMajor(const char *a, const char *b) {
+    size_t n = strcspn(a, ".");
+    return n == strcspn(b, ".") && !strncmp(a, b, n);
+}
+
+int EHIsRanges(const EHJSON *list) {
     const char *before = NULL;
     if (EHJSONTypeOf(list) != EHJSONIsArray || !EHJSONCount(list)) return 0;
     for (const EHJSON *r = EHJSONFirst(list); r; r = EHJSONNext(r)) {
@@ -229,14 +238,19 @@ static int ranges(const EHJSON *list) {
     return 1;
 }
 
+int EHInRanges(const EHJSON *ranges, const char *version) {
+    for (const EHJSON *r = EHJSONFirst(ranges); r; r = EHJSONNext(r)) {
+        const char *to = EHJSONString(EHJSONNext(EHJSONFirst(r)));
+        if (EHVersionOrder(EHJSONString(EHJSONFirst(r)), version) <= 0 && (!to || EHVersionOrder(version, to) < 0)) return 1;
+    }
+    return 0;
+}
+
 const EHJSON *EHContentRow(const EHContent *content, const char *version) {
     if (!content || !EHIsVersion(version)) return NULL;
     const EHJSON *rows = EHJSONMember(content->files[Defaults], "versions");
     for (const EHJSON *row = EHJSONFirst(rows); row; row = EHJSONNext(row))
-        for (const EHJSON *r = EHJSONFirst(EHJSONMember(row, "electron")); r; r = EHJSONNext(r)) {
-            const char *to = EHJSONString(EHJSONNext(EHJSONFirst(r)));
-            if (EHVersionOrder(EHJSONString(EHJSONFirst(r)), version) <= 0 && (!to || EHVersionOrder(version, to) < 0)) return row;
-        }
+        if (EHInRanges(EHJSONMember(row, "electron"), version)) return row;
     return NULL;
 }
 
@@ -250,6 +264,60 @@ const EHJSON *EHContentFile(const EHContent *content, const char *name) {
 }
 
 int64_t EHContentNumber(const EHContent *content) { return content->number; }
+const EHJSON *EHContentRequirements(const EHContent *content) { return content->files[Requirements]; }
+
+const EHJSON *EHContentVocabulary(const EHContent *content) { return EHJSONMember(content->files[Vocabulary], "entries"); }
+
+const EHJSON *EHContentAdaptation(const EHContent *content, const char *name) {
+    return EHNamed(EHContentVocabulary(content), name);
+}
+
+int EHContentFits(const EHContent *content, const char *id, const char *world) {
+    // spec: grammar.md "Contexts" -- the page's own world is the context renderer
+    const char *wanted = strcmp(world, "page") ? world : "renderer", *context = strchr(id, '@'), *at = strchr(id, ':') + 1;
+    if (context) return !strcmp(context + 1, wanted);
+    if (!strncmp(id, "cap:", 4)) return 1;
+    size_t n = strcspn(at, ".#");
+    for (const EHJSON *o = EHJSONFirst(EHJSONMember(content->files[Inventory], "owners")); o; o = EHJSONNext(o)) {
+        const char *name = EHJSONString(EHJSONMember(o, "name")), *bare = EHJSONString(EHJSONMember(o, "bare_context"));
+        if (strlen(name) == n && !strncmp(name, at, n)) return bare && !strcmp(bare, wanted);
+    }
+    return 0;
+}
+
+static int byId(const void *id, const void *entry) {
+    return strcmp(id, EHJSONString(EHJSONMember(*(const EHJSON *const *)entry, "id")));
+}
+
+const EHJSON *EHContentEntry(const EHContent *content, const char *id) {
+    const EHJSON *const *e = bsearch(id, content->entries, content->entryCount, sizeof *content->entries, byId);
+    return e ? *e : NULL;
+}
+
+const char *EHContentStatus(const EHContent *content, const char *id, const char *version) {
+    const EHJSON *e = EHContentEntry(content, id);
+    return e && EHInRanges(EHJSONMember(e, "electron"), version) ? EHJSONString(EHJSONMember(e, "status")) : NULL;
+}
+
+int EHContentKnows(const EHContent *content, const char *sort, const char *name) {
+    const EHJSON *constraints = content->files[Constraints];
+    if (!strcmp(sort, "inventory-id")) return EHContentEntry(content, name) != NULL;
+    if (!strcmp(sort, "preference")) return strcmp(name, "session") && EHContentPreferenceClass(content, name);
+    if (!strcmp(sort, "app-record")) return EHJSONMember(EHJSONMember(constraints, "app"), name) != NULL;
+    if (!strcmp(sort, "creation")) return EHHas(EHJSONMember(constraints, "creations"), name);
+    if (!strcmp(sort, "capability")) return EHNamed(EHJSONMember(content->files[Requirements], "capabilities"), name) != NULL;
+    if (!strcmp(sort, "vocabulary")) return EHContentAdaptation(content, name) != NULL;
+    if (!strcmp(sort, "fuse")) return EHIsFuse(name);
+    if (!strcmp(sort, "class")) {
+        for (const EHJSON *x = EHJSONFirst(EHJSONMember(content->files[Classes], "classes")); x; x = EHJSONNext(x))
+            if (!strcmp(EHJSONString(EHJSONMember(x, "id")), name)) return 1;
+        return 0;
+    }
+    if (strcmp(sort, "attribute")) return 0;
+    for (const EHJSON *v = EHJSONFirst(EHJSONMember(content->files[Defaults], "versions")); v; v = EHJSONNext(v))
+        if (EHNamed(EHJSONMember(EHJSONMember(v, "webview"), "attributes"), name)) return 1;
+    return !strcmp(name, "webpreferences");
+}
 
 // spec: grammar.md "Test references" -- a fixture's slug is a kind of creation, or starts with one and a "-"
 static int fixtureFor(const EHJSON *references, const char *kind) {
@@ -307,7 +375,7 @@ static int preferences(const EHJSON *file, char *why, size_t size) {
     const char *before = "";
     for (const EHJSON *p = EHJSONFirst(EHJSONMember(file, "preferences")); p; p = EHJSONNext(p)) {
         const char *name = EHJSONString(EHJSONMember(p, "name")), *class = EHJSONString(EHJSONMember(p, "class"));
-        if (!EHKeys(p, "class electron name") || !name || !class || strcmp(before, name) >= 0 || !ranges(EHJSONMember(p, "electron")) ||
+        if (!EHKeys(p, "class electron name") || !name || !class || strcmp(before, name) >= 0 || !EHIsRanges(EHJSONMember(p, "electron")) ||
             (strcmp(class, "constrained") && strcmp(class, "inert") && strcmp(class, "isolation")))
             return EHRefused(why, size, "preferences.json: %s is not a preference", name ? name : "something");
         // the acceptance reads these three in a way of their own
@@ -453,16 +521,39 @@ static int opened(const EHJSON *row, const EHJSON *o) {
     return 1;
 }
 
+// spec: receiptlib.py, Content -- a receipt has no value of another type, so nothing may be decided by one
+static int isRecordable(const EHContent *c, const EHJSON *p) {
+    const char *name = EHJSONString(EHJSONMember(p, "name"));
+    if (!strcmp(name, "session") || !strcmp(EHContentPreferenceClass(c, name), "inert")) return 1;
+    for (const EHJSON *t = EHJSONFirst(EHJSONMember(p, "types")); t; t = EHJSONNext(t))
+        if (strcmp(EHJSONString(t), "boolean") && strcmp(EHJSONString(t), "string")) return 0;
+    return 1;
+}
+
+static int attributes(const EHJSON *list) {
+    static const char *const values[] = {"file-url", "flag", "inverted-flag", "text", "unless-false"};
+    const char *before = "";
+    for (const EHJSON *a = EHJSONFirst(list); a; a = EHJSONNext(a)) {
+        const char *name = EHJSONString(EHJSONMember(a, "name")), *value = EHJSONString(EHJSONMember(a, "value"));
+        int known = 0;
+        for (int i = 0; value && i < 5; i++) known |= !strcmp(value, values[i]);
+        if (!known || !name || strcmp(before, name) >= 0) return 0;
+        before = name;
+    }
+    return EHJSONTypeOf(list) == EHJSONIsArray;
+}
+
 static int oneRow(const EHContent *c, const EHJSON *row) {
     const EHJSON *all = EHJSONMember(row, "preferences"), *remote = EHJSONMember(EHJSONMember(row, "remote"), "preference");
     if (!EHKeys(row, "after_defaults app electron ignored link_open preferences remote webview window_open") ||
-        !ranges(EHJSONMember(row, "electron")) || EHJSONTypeOf(all) != EHJSONIsArray || EHJSONCount(all) > EHMaxPreferences) return 0;
+        !EHIsRanges(EHJSONMember(row, "electron")) || EHJSONTypeOf(all) != EHJSONIsArray || EHJSONCount(all) > EHMaxPreferences) return 0;
     const char *before = "";
     for (const EHJSON *p = EHJSONFirst(all); p; p = EHJSONNext(p)) {
         const char *name = EHJSONString(EHJSONMember(p, "name")), *null = EHJSONString(EHJSONMember(p, "null"));
         if (!EHKeys(p, "default name null source types when") || !name || !null || strcmp(before, name) >= 0 ||
             !EHContentPreferenceClass(c, name) || !EHIsSet(EHJSONMember(p, "types")) || EHJSONTypeOf(EHJSONMember(p, "when")) != EHJSONIsArray)
             return 0;
+        if (!isRecordable(c, p)) return 0;
         before = name;
         for (const EHJSON *w = EHJSONFirst(EHJSONMember(p, "when")); w; w = EHJSONNext(w))
             if (!EHKeys(w, "default if source") || !conditions(c, row, EHJSONMember(w, "if"))) return 0;
@@ -483,7 +574,7 @@ static int oneRow(const EHContent *c, const EHJSON *row) {
     if (!remote || (EHJSONTypeOf(remote) != EHJSONIsNull && !EHJSONString(remote)) ||
         !EHNamed(all, "enableRemoteModule") != (EHJSONTypeOf(remote) == EHJSONIsNull) ||
         (EHJSONString(remote) && strcmp(EHJSONString(remote), "enableRemoteModule"))) return 0;
-    return opened(row, EHJSONMember(row, "link_open")) && opened(row, EHJSONMember(row, "window_open"));
+    return attributes(EHJSONMember(EHJSONMember(row, "webview"), "attributes")) && opened(row, EHJSONMember(row, "link_open")) && opened(row, EHJSONMember(row, "window_open"));
 }
 
 static int defaults(const EHContent *c, char *why, size_t size) {
@@ -495,6 +586,111 @@ static int defaults(const EHContent *c, char *why, size_t size) {
             const char *version = EHJSONString(EHJSONFirst(EHJSONFirst(EHJSONMember(row, "electron"))));
             return EHRefused(why, size, "defaults-table.json's row of %s is not one it can read", version ? version : "some version");
         }
+    return 1;
+}
+
+static int inventory(EHContent *c, char *why, size_t size) {
+    const EHJSON *all = EHJSONMember(c->files[Inventory], "entries");
+    static const char statuses[] = "[\"full\",\"partial\",\"unavailable\",\"unverified\"]";
+    EHJSON *known = EHJSONParse(statuses, sizeof statuses - 1, 1, why, size);
+    c->entries = calloc(EHJSONCount(all) + 1, sizeof *c->entries);
+    if (!known || !c->entries) { EHJSONFree(known); return EHRefused(why, size, "no memory"); }
+    const char *before = "", *id = "";
+    for (const EHJSON *e = EHJSONFirst(all); id && e; e = EHJSONNext(e)) {
+        const char *status = EHJSONString(EHJSONMember(e, "status"));
+        id = EHJSONString(EHJSONMember(e, "id"));
+        if (!id || !status || strcmp(before, id) >= 0 || !EHHas(known, status) || !EHIsRanges(EHJSONMember(e, "electron"))) id = NULL;
+        else c->entries[c->entryCount++] = e;
+        before = id;
+    }
+    EHJSONFree(known);
+    before = "";
+    for (const EHJSON *o = EHJSONFirst(EHJSONMember(c->files[Inventory], "owners")); o; o = EHJSONNext(o)) {
+        const char *name = EHJSONString(EHJSONMember(o, "name"));
+        const EHJSON *bare = EHJSONMember(o, "bare_context");
+        if (!name || strcmp(before, name) >= 0 || !bare || (!EHJSONString(bare) && EHJSONTypeOf(bare) != EHJSONIsNull))
+            return EHRefused(why, size, "inventory.json: an owner is not one it can read, or is out of order");
+        before = name;
+    }
+    return id && c->entryCount ? 1 : EHRefused(why, size, "inventory.json: an entry is not one it can read, or is out of order");
+}
+
+// spec: contentlib.parse_test_ref
+static int isTestReference(const char *text) {
+    static const char inName[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-", inSlug[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+    if (strncmp(text, "recaulk:", 8) && strncmp(text, "drydock:", 8)) return 0;
+    const char *at = text + 7;
+    do {
+        size_t n = strspn(++at, inName);
+        if (!n || (n == 1 && at[0] == '.') || (n == 2 && at[0] == '.' && at[1] == '.')) return 0;
+        at += n;
+    } while (*at == '/');
+    if (*at != '#') return 0;
+    do {
+        size_t n = strspn(++at, inSlug);
+        if (!n) return 0;
+        at += n;
+    } while (*at == '-');
+    return !*at || (!strncmp(at, "@sha256:", 8) && strspn(at + 8, "0123456789abcdef") == 64 && !at[72]);
+}
+
+static int isShaped(const EHContent *c, int file, size_t length, char *why, size_t size) {
+    const EHSchema *schema = file == Requirements ? &EHRequirementsSchema : &EHVocabularySchema;
+    char what[300];
+    if (length > (uint64_t)schema->bytes || !EHShapeFits(schema, c->files[file])) return EHRefused(why, size, "%s: file: it is over its limits", FileNames[file]);
+    return EHShapeIs(schema, c->files[file], c, what, sizeof what) || EHRefused(why, size, "%s: shape: %s", FileNames[file], what);
+}
+
+int EHContentBeside(EHContent *c, const char *file, const char *bytes, size_t length, char *why, size_t size) {
+    int which = !strcmp(file, FileNames[Requirements]) ? Requirements : Vocabulary;
+    char what[300];
+    EHJSON *value = strcmp(file, FileNames[which]) ? NULL : EHJSONParse(bytes, length, 0, what, sizeof what), *was = c->files[which];
+    if (!value) return EHRefused(why, size, "%s is not one that can be put in place", file);
+    c->files[which] = value;
+    if (isShaped(c, which, length, why, size)) { EHJSONFree(was); return 1; }
+    c->files[which] = was;
+    EHJSONFree(value);
+    return 0;
+}
+
+static int areTested(const EHJSON *list) {
+    for (const EHJSON *i = EHJSONFirst(list); i; i = EHJSONNext(i)) if (!isTestReference(EHJSONString(EHJSONMember(i, "test")))) return 0;
+    return 1;
+}
+
+// spec: receiptlib.read_requirements
+static int requirements(const EHContent *c, size_t length, char *why, size_t size) {
+    const EHJSON *file = c->files[Requirements], *nodes = EHJSONMember(file, "node"), *lowest = NULL;
+    if (!isShaped(c, Requirements, length, why, size)) return 0;
+    if (!areTested(EHJSONMember(file, "presentations")) || !areTested(EHJSONMember(file, "capabilities")))
+        return EHRefused(why, size, "requirements.json: file: a test is not a test reference");
+    for (const EHJSON *n = EHJSONFirst(nodes); n; n = EHJSONNext(n)) {
+        const char *floor = EHJSONString(EHJSONMember(n, "floor"));
+        for (const EHJSON *m = EHJSONFirst(nodes); m != n; m = EHJSONNext(m))
+            if (EHSameMajor(floor, EHJSONString(EHJSONMember(m, "floor"))) || EHJSONSame(EHJSONMember(n, "modules"), EHJSONMember(m, "modules")))
+                return EHRefused(why, size, "requirements.json: nodes: two are of one major version, or of one modules");
+        if (!strcmp(EHJSONString(EHJSONMember(EHJSONMember(n, "cxx_runtime"), "product")), "system"))
+            return EHRefused(why, size, "requirements.json: nodes: system is no product, and has no release");
+        if (!lowest || EHVersionOrder(floor, EHJSONString(EHJSONMember(lowest, "floor"))) < 0) lowest = n;
+    }
+    return EHJSONSame(EHJSONMember(lowest, "cxx_runtime"), EHJSONMember(c->files[Runtime], "cxx_runtime")) ||
+           EHRefused(why, size, "requirements.json: nodes: the lowest is not on runtime.json's C++ runtime");
+}
+
+// spec: receiptlib.read_vocabulary
+static int vocabulary(const EHContent *c, size_t length, char *why, size_t size) {
+    if (!isShaped(c, Vocabulary, length, why, size)) return 0;
+    for (const EHJSON *e = EHJSONFirst(EHJSONMember(c->files[Vocabulary], "entries")); e; e = EHJSONNext(e)) {
+        const EHJSON *parameters = EHJSONMember(e, "parameters");
+        const char *name = EHJSONString(EHJSONMember(e, "name")), *world = EHJSONString(EHJSONMember(e, "world"));
+        int fine = EHJSONInteger(EHJSONMember(e, "withdrawn")) <= c->number;
+        for (const EHJSON *p = EHJSONFirst(parameters); p; p = EHJSONNext(p)) fine &= EHNamed(parameters, EHJSONString(EHJSONMember(p, "name"))) == p;
+        for (const EHJSON *i = EHJSONFirst(EHJSONMember(e, "implements")); i; i = EHJSONNext(i)) fine &= EHContentFits(c, EHJSONString(i), world);
+        for (const EHJSON *t = EHJSONFirst(EHJSONMember(e, "tests")); t; t = EHJSONNext(t)) fine &= isTestReference(EHJSONString(t));
+        if (!fine)
+            return EHRefused(why, size, "vocabulary.json: entries: %s has two parameters of one name, an id of another world, a wrong test, or a later withdrawn", name);
+        if (strcmp(world, "main")) return EHRefused(why, size, "vocabulary.json: worlds: %s is in %s, where nothing is promised yet", name, world);
+    }
     return 1;
 }
 
@@ -539,9 +735,10 @@ static EHContent *make(const Bytes files[], char *why, size_t size) {
         return NULL;
     }
     if (numbers(c, why, size) && digests(c, files, why, size) && constraints(c->files[Constraints], why, size) &&
-        preferences(c->files[Preferences], why, size) && classes(c, why, size) && defaults(c, why, size)) {
-        static const int unread[] = {Aliases, Inventory, Manifest, Runtime};
-        for (int i = 0; i < 4; i++) {
+        preferences(c->files[Preferences], why, size) && classes(c, why, size) && defaults(c, why, size) &&
+        inventory(c, why, size) && requirements(c, files[Requirements].length, why, size) && vocabulary(c, files[Vocabulary].length, why, size)) {
+        static const int unread[] = {Aliases, Manifest, Runtime};
+        for (int i = 0; i < 3; i++) {
             EHJSONFree(c->files[unread[i]]);
             c->files[unread[i]] = NULL;
         }
@@ -554,6 +751,7 @@ static EHContent *make(const Bytes files[], char *why, size_t size) {
 void EHContentFree(EHContent *content) {
     if (!content) return;
     for (int i = 0; i < FileCount; i++) EHJSONFree(content->files[i]);
+    free(content->entries);
     free(content);
 }
 

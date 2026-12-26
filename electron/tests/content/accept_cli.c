@@ -2,6 +2,10 @@
 //       JSON answer a line on standard output, for test_accept_c.py to compare with the Python reference
 #define _DEFAULT_SOURCE        // getline, under -std=c11 on Linux
 #include "EHAccept.h"
+#include "EHDisk.h"
+#include "EHLaunch.h"
+#include "EHNames.h"
+#include "EHShape.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -114,11 +118,118 @@ static void useContent(const EHJSON *request) {
     answer(1, "");
 }
 
+// Changes the open content, which is no longer the committed one, whatever its directory has.
+static void beside(const EHJSON *request) {
+    char why[400] = "unset";
+    if (content == EHContentBuiltIn()) { answer(0, "the built-in content can't be changed"); return; }
+    for (Opened *o = opened; o; o = o->next) {
+        if (o->content != content) continue;
+        char *requirements = EHJSONText(of(request, "requirements")), *vocabulary = EHJSONText(of(request, "vocabulary"));
+        if (!requirements || !vocabulary) exit(3);
+        int ok = EHContentBeside(o->content, "vocabulary.json", vocabulary, strlen(vocabulary), why, sizeof why) &&
+                 EHContentBeside(o->content, "requirements.json", requirements, strlen(requirements), why, sizeof why);
+        free(requirements);
+        free(vocabulary);
+        answer(ok, ok ? "" : why);
+        return;
+    }
+}
+
+static void configurations(void) {
+    char why[1000] = "unset";
+    const char *kind = "unset";
+    int ok = EHAcceptConfigurations(content, receipt, &kind, why, sizeof why);
+    printf("{\"ok\":%s,", ok ? "true" : "false");
+    if (kind) say("kind", kind);
+    else printf("\"kind\":null");
+    printf(",");
+    say("why", why);
+    printf("}\n");
+}
+
+static void statuses(void) {
+    char why[1000] = "unset";
+    EHJSON *worse = NULL;
+    int ok = EHLaunchStatuses(content, receipt, &worse, why, sizeof why);
+    char *list = EHJSONText(worse);
+    printf("{\"ok\":%s,\"worse\":%s,", ok ? "true" : "false", list ? list : "null");
+    say("why", why);
+    printf("}\n");
+    free(list);
+    EHJSONFree(worse);
+}
+
+static void withdrawn(void) {
+    char why[1000] = "unset";
+    EHJSON *names = NULL;
+    int ok = EHLaunchWithdrawn(content, receipt, &names, why, sizeof why);
+    char *list = EHJSONText(names);
+    printf("{\"ok\":%s,\"names\":%s,", ok ? "true" : "false", list ? list : "null");
+    say("why", why);
+    printf("}\n");
+    free(list);
+    EHJSONFree(names);
+}
+
+// The request's `installed`, each with `embedding` in hexadecimal, or null. ALONE: the first by itself, by the rule installed
+static void chosen(const EHJSON *request, int alone) {
+    enum { Most = 20 };
+    EHInstalled installed[Most];
+    char *texts[Most], why[1500] = "unset";
+    size_t count = 0;
+    for (const EHJSON *i = EHJSONFirst(of(request, "installed")); i && count < Most; i = EHJSONNext(i), count++) {
+        size_t length = 0;
+        texts[count] = text(i, "embedding") ? block(text(i, "embedding"), &length) : NULL;
+        installed[count] = (EHInstalled){EHJSONInteger(of(i, "major")), texts[count], length, text(i, "product"), text(i, "version")};
+    }
+    const EHInstalled *one = installed;
+    int addon = 2, ok = alone ? EHLaunchInstalled(content, installed, why, sizeof why) :
+        EHLaunchChosen(content, receipt, installed, count, &one, &addon, why, sizeof why);
+    if (!alone && (ok ? !one || addon : !!one)) exit(4);
+    printf("{\"ok\":%s,\"major\":%lld,\"addon\":%d,", ok ? "true" : "false", one ? (long long)one->major : -1, addon);
+    say("why", why);
+    printf("}\n");
+    while (count) free(texts[--count]);
+}
+
+static void node(const EHJSON *request) {
+    char why[1000] = "unset";
+    int differs = 2, ok = EHLaunchNode(receipt, text(request, "node"), &differs, why, sizeof why);
+    printf("{\"ok\":%s,\"differs\":%s,", ok ? "true" : "false", differs ? "true" : "false");
+    say("why", why);
+    printf("}\n");
+}
+
+static void fold(const char *name, size_t length) {
+    uint16_t *units = malloc((3 * length + 1) * sizeof *units);
+    if (!units) exit(3);
+    size_t n = EHNameFold(name, length, units);
+    printf("[");
+    for (size_t i = 0; i < n; i++) printf("%s%u", i ? "," : "", units[i]);
+    printf("]\n");
+    free(units);
+}
+
+// Where the disk has a file, as the receipt would name it, and whether ROOM is respected.
+static void path(const EHJSON *request) {
+    int (*of_)(const char *, const char *, char *, size_t) = !strcmp(text(request, "from"), "payload") ? EHPayloadPath : EHBundlePath;
+    const char *resources = text(request, "resources"), *file = text(request, "path");
+    char out[2000] = "unset";
+    int ok = of_(resources, file, out, sizeof out);
+    size_t n = strlen(out);
+    char *exact = malloc(n + 1);
+    if (!exact) exit(3);
+    int fits = of_(resources, file, exact, n + 1) == ok && !strcmp(exact, out), less = of_(resources, file, exact, n);
+    if (!fits || less || (n && exact[0])) exit(4);
+    free(exact);
+    answer(ok, out);
+}
+
 static void take(EHReceipt *r, const char *why) {
     EHAppStateFree(app);
     EHReceiptFree(receipt);
     receipt = r;
-    app = EHAppStateMake(content, receipt, "dev.mavergreen.test");
+    app = EHAppStateMake(content, receipt);
     if (r && !app) exit(3);
     answer(r != NULL, r ? "" : why);
 }
@@ -186,7 +297,23 @@ static void one(const char *op, const EHJSON *request) {
     size_t length = 0;
     if (!strcmp(op, "json")) json(request);
     else if (!strcmp(op, "content")) useContent(request);
+    else if (!strcmp(op, "beside")) beside(request);
     else if (!strcmp(op, "embedded")) embedded();
+    else if (!strcmp(op, "fold")) {
+        if (text(request, "name")) { fold(text(request, "name"), strlen(text(request, "name"))); return; }
+        char *bytes = block(text(request, "hex"), &length);
+        fold(bytes, length);
+        free(bytes);
+    }
+    else if (!strcmp(op, "statuses")) statuses();
+    else if (!strcmp(op, "configurations")) configurations();
+    else if (!strcmp(op, "withdrawn")) withdrawn();
+    else if (!strcmp(op, "installed")) chosen(request, 1);
+    else if (!strcmp(op, "chosen")) chosen(request, 0);
+    else if (!strcmp(op, "fits")) answer(EHContentFits(content, text(request, "id"), text(request, "world")), "");
+    else if (!strcmp(op, "same-name")) answer(EHNameSame(text(request, "a"), text(request, "b")), "");
+    else if (!strcmp(op, "path")) path(request);
+    else if (!strcmp(op, "node")) node(request);
     else if (!strcmp(op, "sha256")) {
         char *bytes = block(text(request, "hex"), &length);
         EHSHA256(bytes, length, hash);
@@ -215,7 +342,17 @@ static void one(const char *op, const EHJSON *request) {
         if (!strcmp(op, "use")) ok = EHAcceptAppUse(app, text(request, "name"), of(request, "item"), why, sizeof why);
         else if (!strcmp(op, "switch")) ok = EHAcceptSwitch(app, text(request, "name"), text(request, "value"), why, sizeof why);
         else if (!strcmp(op, "argument")) ok = EHAcceptArgument(app, text(request, "argument"), why, sizeof why);
-        else { fprintf(stderr, "accept_cli: no operation %s\n", op); exit(3); }
+        else if (!strcmp(op, "presented")) {
+            EHMeasured real = {text(request, "node"), text(request, "osRelease"), text(request, "systemVersion")};
+            ok = EHLaunchPresented(content, receipt, &real, why, sizeof why);
+        } else if (!strcmp(op, "addons"))
+            ok = EHLaunchAddons(receipt, EHJSONInteger(of(request, "napi")), EHJSONInteger(of(request, "modules")), text(request, "product"),
+                                text(request, "version"), why, sizeof why);
+        else if (!strcmp(op, "matches")) ok = EHShapeMatches(text(request, "pattern"), text(request, "text"));
+        else if (!strcmp(op, "floors")) {
+            snprintf(why, sizeof why, "%s %s", EHReceiptWebKit(receipt), EHJSONString(of(of(EHContentRequirements(content), "webkit"), "floor")));
+            ok = 1;
+        } else { fprintf(stderr, "accept_cli: no operation %s\n", op); exit(3); }
         answer(ok, why);
     }
 }

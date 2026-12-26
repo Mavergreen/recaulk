@@ -1,7 +1,6 @@
 #define _DEFAULT_SOURCE         // flock and usleep, under -std=c11 on Linux
 #include "EHObserve.h"
-#include "EHReceipt.h"
-#include "EHSchema.h"
+#include "EHShape.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -17,7 +16,9 @@
 #include <time.h>
 #include <unistd.h>
 
-// PROVISIONAL: every name that a line has is here and in the schema, and nowhere else.
+extern const EHSchema EHObservationSchema;      // embed-schema.py writes it
+
+// Every name that a line has is here and in the schema, and nowhere else.
 #define Time "time"
 #define Receipt "receipt"
 #define Runtime "runtime"
@@ -37,21 +38,22 @@
 #define Failure "failure"
 #define Ignored "ignored"
 #define Attribute "attribute"
-#define LaunchSwitches "launch-switches"
 #define LinesDropped "lines-dropped"
-#define Status "status"
 #define Unrecorded "unrecorded"
 typedef enum { Word, Number, Names, Truth } FieldIs;
 static const struct { const char *name; size_t at; FieldIs is; } EventFields[] = {
     {"creation", offsetof(EHEvent, creation), Word}, {"class", offsetof(EHEvent, class), Word},
     {"reason", offsetof(EHEvent, reason), Word}, {Attribute, offsetof(EHEvent, attribute), Word},
     {"record", offsetof(EHEvent, record), Word}, {"requirement", offsetof(EHEvent, requirement), Word},
-    {Entry, offsetof(EHEvent, entry), Word}, {Status, offsetof(EHEvent, status), Word},
+    {Entry, offsetof(EHEvent, entry), Word}, {"status", offsetof(EHEvent, status), Word},
+    {"before", offsetof(EHEvent, before), Word}, {"now", offsetof(EHEvent, now), Word},
+    {"mode", offsetof(EHEvent, mode), Word}, {"cxx_runtime", offsetof(EHEvent, cxx_runtime), Word},
     {Failure, offsetof(EHEvent, failure), Word}, {"origin", offsetof(EHEvent, origin), Word},
     {"message", offsetof(EHEvent, message), Word}, {Count, offsetof(EHEvent, count), Number},
-    {"preferences", offsetof(EHEvent, preferences), Names}, {"refused", offsetof(EHEvent, refused), Truth}};
+    {"preferences", offsetof(EHEvent, preferences), Names}, {"refused", offsetof(EHEvent, refused), Truth},
+    {"snapshot", offsetof(EHEvent, snapshot), Truth}, {"node_major_differs", offsetof(EHEvent, node_major_differs), Truth}};
 
-static const char SchemaFile[] = "observation-schema.json", File[] = "observations.jsonl";
+static const char File[] = "observations.jsonl";
 enum { MaxFile = 1 << 20, OldFiles = 2, LockTries = 1000, LockMicroseconds = 1000, MaxLine = 4096 };
 
 // for one thread at a time
@@ -59,6 +61,12 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t dropped;
 static int busy;                // the last lock wasn't to be had, so the next line doesn't wait for it
 static EHText used;             // the kinds and entries that are written once, a newline before and after each
+
+int EHIsBundleId(const char *id) {
+    size_t n = id ? strlen(id) : 0;
+    if (!n || n > 255 || id[0] == '.' || id[n - 1] == '.' || strstr(id, "..")) return 0;
+    return strspn(id, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-.") == n;
+}
 
 // Makes ~/Library/Logs/ID/drydock-electron where it isn't there.
 static int directory(const char *id, char path[PATH_MAX]) {
@@ -141,7 +149,7 @@ static int gotWorse(const EHJSON *before, const EHJSON *now) {
 
 static int isLine(const EHJSON *line) {
     const EHJSON *event = EHJSONMember(line, Event);
-    if (!EHFits(EHProvisional(SchemaFile), NULL, line)) return 0;
+    if (!line || !EHContentBuiltIn() || !EHShapeIs(&EHObservationSchema, line, EHContentBuiltIn(), NULL, 0)) return 0;
     return strcmp(EHJSONString(EHJSONMember(event, Kind)), "status-worse") ||
            gotWorse(EHJSONMember(event, "before"), EHJSONMember(event, "now"));
 }
@@ -232,6 +240,20 @@ static int preferences(EHText *t, const char *name, const EHJSON *names) {
     return count;
 }
 
+// The schema's type of TYPE's field, or NULL.
+static const EHShapeField *fieldOf(const EHShapeType *type, const char *name) {
+    for (size_t i = 0; type && name && i < type->count; i++) if (!strcmp(type->fields[i].name, name)) return &type->fields[i];
+    return NULL;
+}
+
+// Of an event of KIND. An `unrecorded` with fuses isn't made here.
+static const EHShapeType *typeOf(const char *kind) {
+    const EHShapeType *types = EHObservationSchema.types;
+    const EHShapeField *event = fieldOf(&types[EHObservationSchema.root], Event), *of = event ? fieldOf(&types[event->type], kind) : NULL;
+    const EHShapeType *type = of ? &types[of->type] : NULL;
+    return type && type->kind == EHShapeEither ? &types[type->second] : type;
+}
+
 int EHObserveEvent(const EHRun *run, const EHEvent *event) {
     char now[32];
     time_t at = time(NULL);
@@ -261,22 +283,23 @@ int EHObserveEvent(const EHRun *run, const EHEvent *event) {
     member(&t, Event);
     EHTextAdd(&t, "{");
     word(&t, Kind, event->kind);
+    const EHShapeType *type = typeOf(event->kind);
     for (size_t i = 0; i < sizeof EventFields / sizeof *EventFields; i++) {
-        const char *field = (const char *)event + EventFields[i].at, *name = EventFields[i].name;
-        const char *text = EventFields[i].is == Word ? *(const char *const *)(const void *)field : NULL;
-        // spec: observation-schema.json, configuration-refused -- the two that must be there even when they say nothing
-        int refused = event->kind && !strcmp(event->kind, "configuration-refused");
+        const char *place = (const char *)event + EventFields[i].at, *name = EventFields[i].name;
+        const char *text = EventFields[i].is == Word ? *(const char *const *)(const void *)place : NULL;
+        // what the kind doesn't have, and is given all the same, goes in, so that the schema refuses the line
+        const EHShapeField *field = fieldOf(type, name);
         if (EventFields[i].is == Names) {
-            if (refused || event->preferences) names = preferences(&t, name, event->preferences);
+            if (field || event->preferences) names = preferences(&t, name, event->preferences);
         } else if (EventFields[i].is == Number) {
             if (event->count) number(&t, name, event->count);
         } else if (EventFields[i].is == Truth) {
-            if (!event->kind || strcmp(event->kind, LaunchSwitches)) continue;
+            if (!field) continue;
             member(&t, name);
-            EHTextAdd(&t, event->refused ? "true" : "false");
-        } else if (!strcmp(name, Attribute)) {
-            if (text || refused) word(&t, name, EHIsKnown("attribute", text) ? text : NULL);
-        } else if (text || (!strcmp(name, Status) && event->kind && !strcmp(event->kind, EntryUsed))) word(&t, name, text);
+            EHTextAdd(&t, *(const int *)(const void *)place ? "true" : "false");
+        } else if (text || (field && field->null)) {
+            word(&t, name, strcmp(name, Attribute) || (text && EHContentKnows(EHContentBuiltIn(), Attribute, text)) ? text : NULL);
+        }
     }
     EHTextAdd(&t, "}}");
     int result = 0;

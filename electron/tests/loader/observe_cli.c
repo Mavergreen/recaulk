@@ -3,7 +3,9 @@
 //          observe_cli ID COUNT      tries until COUNT lines are written, and says how many tries failed
 #define _DEFAULT_SOURCE
 #include "EHObserve.h"
-#include "EHSchema.h"
+#include "EHShape.h"
+
+extern const EHSchema EHObservationSchema;
 
 #include <errno.h>
 #include <stdio.h>
@@ -35,16 +37,17 @@ static EHRun runOf(const EHJSON *r) {
 static int answer(const EHJSON *r) {
     const char *op = text(r, "op");
     const EHJSON *e = EHJSONMember(r, "event");
-    if (!strcmp(op, "fits")) return EHFits(EHProvisional("observation-schema.json"), NULL, EHJSONMember(r, "line"));
+    if (!strcmp(op, "fits")) return EHShapeIs(&EHObservationSchema, EHJSONMember(r, "line"), EHContentBuiltIn(), NULL, 0);
     if (!strcmp(op, "observe")) return EHObserve(text(r, "id"), EHJSONMember(r, "line"));
     if (!strcmp(op, "room")) return left = EHJSONInteger(EHJSONMember(r, "bytes")), 0;
     if (!strcmp(op, "writes")) return calls;
     if (strcmp(op, "event")) exit(3);
     EHRun run = runOf(r);
     EHEvent event = {text(e, "kind"), text(e, "creation"), text(e, "class"), text(e, "reason"), text(e, "attribute"), text(e, "record"),
-                     text(e, "requirement"), text(e, "entry"), text(e, "status"), text(e, "failure"), text(e, "origin"), text(e, "message"),
+                     text(e, "requirement"), text(e, "entry"), text(e, "status"), text(e, "before"), text(e, "now"), text(e, "failure"), text(e, "origin"), text(e, "message"), text(e, "mode"), text(e, "cxx_runtime"),
                      EHJSONInteger(EHJSONMember(e, "count")), EHJSONMember(e, "preferences"),
-                     EHJSONIs(EHJSONMember(e, "refused"), 1)};
+                     EHJSONIs(EHJSONMember(e, "refused"), 1), EHJSONIs(EHJSONMember(e, "snapshot"), 1),
+                     EHJSONIs(EHJSONMember(e, "node_major_differs"), 1)};
     return EHObserveEvent(&run, &event);
 }
 

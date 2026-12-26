@@ -42,7 +42,7 @@ def main():
             out[n] = c.load(n)
         names = [{"electron": p["electron"], "name": p["name"]} for p in c.load("preferences.json")["preferences"]]
     head = {"content": 0, "interface": 1}
-    for n in ("classes.json", "constraints.json", "runtime.json"):
+    for n in ("classes.json", "constraints.json", "requirements.json", "runtime.json", "vocabulary.json"):
         out[n] = dict(source(n), **head)
     out["defaults-table.json"] = source("defaults-table.json")
     kinds = c.fields(source("preference-classes.json"), ["constrained", "inert", "isolation"], "preference-classes.json")

@@ -1,8 +1,11 @@
-// spec: electron/runtime-support/provisional/observation-schema.json -- what the runtime noted of an app, one line of JSON
-//       each, in ~/Library/Logs/<bundle id>/drydock-electron/observations.jsonl. PROVISIONAL: Drydock hasn't agreed the schema
+// spec: electron/content/schemas/observation-schema.json -- what the runtime noted of an app, one line of JSON each, in
+//       ~/Library/Logs/<bundle id>/drydock-electron/observations.jsonl
 #ifndef EHOBSERVE_H
 #define EHOBSERVE_H
 #include "EHContent.h"
+
+// spec: electron/content/schemas/receipt-schema.json, bundle-id -- it becomes a directory's name
+int EHIsBundleId(const char *id);
 
 // Writes LINE, or returns -1 with the drop counted: the next line that can be written comes after one with that number.
 // A line that the schema doesn't take is never written. It never stops the app. But it waits about a second for a process
@@ -29,12 +32,16 @@ typedef struct {
     const char *attribute;      // may be any name that a page gave: one that the content lacks is written as null
     const char *record, *requirement, *entry;
     const char *status;         // NULL if the entry has none for the app's version
+    const char *before, *now;   // of status-worse. NOW is as STATUS
     const char *failure, *origin, *message;
+    const char *mode, *cxx_runtime;     // of launched. The second is NULL if it couldn't be read
     int64_t count;
     // May be all that EHAcceptNames gave: only the content's preferences among them are written, because the rest can be
     // names that the app made up. An `unrecorded` that has none left is no event, and gives 0
     const EHJSON *preferences;
-    int refused;                // of launch-switches alone
+    // each is written for the kinds that have it
+    int refused;
+    int snapshot, node_major_differs;
 } EHEvent;
 
 // EHObserve, with the line made here. For a call that returns nothing, can't work and so only warns, the event is

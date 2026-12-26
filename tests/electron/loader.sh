@@ -11,6 +11,7 @@ C=electron/runtime/content
 L=electron/runtime/loader
 W=electron/runtime-support/webkit-order
 T=electron/tests/loader
+X=electron/content/schemas
 D="$(mktemp -d "${TMPDIR:-/tmp}/loader.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -18,7 +19,9 @@ bad() { echo "FAIL: $*"; exit 1; }
 
 python3 -B "$C/embed-content.py" electron/content/I1-C0 "$D/embedded.c"
 mkdir "$D/shipped" "$D/programs"
-python3 -B "$C/embed-content.py" electron/runtime-support/provisional "$D/provisional.c" EHProvisionalEmbedded observation-schema.json requirements.json
+python3 -B "$C/embed-names.py" "$X/hfs-names.json" "$C/nfc-names.json" "$D/names.c"
+python3 -B "$C/embed-schema.py" "$D/schema.c" "receipt=$X/receipt-schema.json" "requirements=$X/requirements-schema.json" \
+  "vocabulary=$X/vocabulary-schema.json" "observation=$X/observation-schema.json"
 
 CL="$(sh build/fetch-clang22.sh)"
 . build/msc.sh
@@ -29,7 +32,7 @@ link() { mavericks -fuse-ld=lld "--ld-path=$CL/bin/ld64.lld" "$@"; }
 runtime() { # OUT, then what differs between the shipped build and the test's
   out=$1; shift
   link -dynamiclib -install_name /usr/local/mavergreen/recaulk/libexec/electron/runtime.dylib '-DEH_BUILD="20261225.1"' \
-    "$C"/*.c "$D/embedded.c" "$D/provisional.c" "$L/EHSchema.c" "$L/EHObserve.c" "$L/EHRefusal.c" "$L/EHImage.c" "$L/EHNodeFacts.c" "$L/loader.c" "$W/webkit_order.c" \
+    "$C"/*.c "$D/embedded.c" "$D/names.c" "$D/schema.c" "$L/EHObserve.c" "$L/EHRefusal.c" "$L/EHImage.c" "$L/EHNodeFacts.c" "$L/loader.c" "$W/webkit_order.c" \
     -framework CoreFoundation "$@" -o "$out"
 }
 runtime "$D/shipped/runtime.dylib" "$L/EHDialog.c"
@@ -58,7 +61,7 @@ if [ "$(uname -s)" = Darwin ]; then sanitize=; else sanitize='-fsanitize=address
 # platform: the host's own compiler, for what runs here: neither the caller's SDK, which may be 10.9's
 observe() { env -u SDKROOT cc -std=c11 -g -O1 $sanitize "-I$C" "-I$L" "$@"; }
 observe -Dwrite=eh_test_write -c "$L/EHObserve.c" -o "$D/EHObserve.o"
-observe "$C"/*.c "$D/embedded.c" "$D/provisional.c" "$L/EHSchema.c" "$D/EHObserve.o" "$T/observe_cli.c" -pthread -o "$D/programs/observe_cli"
+observe "$C"/*.c "$D/embedded.c" "$D/names.c" "$D/schema.c" "$D/EHObserve.o" "$T/observe_cli.c" -pthread -o "$D/programs/observe_cli"
 PROGRAMS="$D/programs" python3 -B "$T/run.py" Observations
 
 sh tests/electron/addon.sh
@@ -84,7 +87,7 @@ runtime "$D/programs/runtime.dylib" -DEH_LOADER_TEST "-I$T" "$T/dialog.c"
 # spec: electron/runtime/loader/EHRefusal.h -- no dialog on a developer's screen: nothing that runs here has the one that shows it
 if "$CL/bin/llvm-nm" -u "$D/programs/runtime.dylib" | grep -q CFUserNotification; then bad "the test build can show a dialog"; fi
 "$CL/bin/llvm-nm" -u "$D/shipped/runtime.dylib" | grep -q _CFUserNotificationDisplayAlert || bad "the check for a dialog sees none in the shipped build"
-core() { link -dynamiclib -fvisibility=default "$T/core.c" "$C"/*.c "$D/embedded.c" -framework CoreFoundation "$@"; }
+core() { link -dynamiclib -fvisibility=default "$T/core.c" -framework CoreFoundation "$@"; }
 core -o "$D/programs/core.dylib"
 core -DENTRY=EHOther -Wno-missing-prototypes -o "$D/programs/no-entry.dylib"
 link "$T/start.c" -framework CoreFoundation -o "$D/programs/start"

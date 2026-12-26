@@ -21,16 +21,19 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESTS = os.path.dirname(HERE)
 ELECTRON = os.path.dirname(TESTS)
-sys.path[:0] = [os.path.join(ELECTRON, "content"), os.path.join(TESTS, "content"), os.path.join(TESTS, "provisional"),
-                os.path.join(ELECTRON, "runtime-support", "provisional")]
-import contentlib as c  # noqa: E402
-import provisional as p  # noqa: E402
+sys.path[:0] = [os.path.join(ELECTRON, "content"), os.path.join(TESTS, "content")]
+import receiptlib as p  # noqa: E402
+import receipts  # noqa: E402
 import test_defaults as t  # noqa: E402
-import test_provisional as tp  # noqa: E402
+import test_receipt as tr  # noqa: E402
+
+c = p.c
+# at C = 0 no line can name an entry of the vocabulary
+GOOD = [e for e in tr.GOOD if e["kind"] != "adaptation-withdrawn"]
 
 PROGRAMS = os.environ["PROGRAMS"]
 ID = "dev.mavergreen.test.loader"
-FLOOR = json.load(open(os.path.join(p.HERE, "requirements.json")))["webkit"]["floor"]
+FLOOR = p.CONTENT.files["requirements.json"]["webkit"]["floor"]
 REAL_WEBKIT = "/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist"
 RUN = {"id": ID, "receipt": "ab" * 32, "build": "20261225.1", "webkit": FLOOR, "node": None, "modules": 0, "mip": None}
 
@@ -94,7 +97,7 @@ class Observations(Base):
                 if isinstance(x[k], (dict, list)):
                     for s in spots(x[k], at + (k,)):
                         yield s
-        cases = [tp.line(e) for e in tp.GOOD]
+        cases = [tr.line(e) for e in GOOD]
         for good in list(cases):
             for where in spots(good):
                 for value in values + ["gone", "more"]:
@@ -109,7 +112,7 @@ class Observations(Base):
                     else:
                         x[where[-1]] = copy.deepcopy(value)
                     cases.append(bad)
-        cases = cases[:len(tp.GOOD)] + r.sample(cases[len(tp.GOOD):], 6000)
+        cases = cases[:len(GOOD)] + r.sample(cases[len(GOOD):], 6000)
         for x in cases:
             try:
                 p._shape(p.OBSERVATION, x, p.CONTENT)
@@ -122,15 +125,15 @@ class Observations(Base):
         self.assertGreater(refused, 3000)
 
     def test_a_line_of_every_kind_is_written_as_it_is(self):
-        for e in tp.GOOD:
-            self.assertEqual(self.ask("observe", id=ID, line=tp.line(e)), 0, e)
-        self.assertEqual(self.lines(), [tp.line(e) for e in tp.GOOD])
+        for e in GOOD:
+            self.assertEqual(self.ask("observe", id=ID, line=tr.line(e)), 0, e)
+        self.assertEqual(self.lines(), [tr.line(e) for e in GOOD])
 
     def test_a_line_that_does_not_fit_is_dropped_and_counted(self):
-        bad = [tp.line({"kind": "failure", "entry": "api:app", "failure": "https://example.com/"}),
-               tp.line({"kind": "sync-unanswered", "count": 1, "origin": "file", "channel": "secret"}),
-               tp.line({"kind": "status-worse", "entry": tp.GOOD[0].get("entry", "api:app"), "before": "partial", "now": "full", "refused": True}),
-               dict(tp.line(tp.GOOD[0]), page="text"), [], None]
+        bad = [tr.line({"kind": "failure", "entry": "api:app", "failure": "https://example.com/"}),
+               tr.line({"kind": "sync-unanswered", "count": 1, "origin": "file", "channel": "secret"}),
+               tr.line({"kind": "status-worse", "entry": GOOD[0].get("entry", "api:app"), "before": "partial", "now": "full", "refused": True}),
+               dict(tr.line(GOOD[0]), page="text"), [], None]
         for x in bad:
             self.assertEqual(self.ask("observe", id=ID, line=x), -1, x)
         self.assertEqual(self.lines(), [])
@@ -147,6 +150,12 @@ class Observations(Base):
                 ({"kind": "configuration-refused", "creation": "webview", "reason": "attribute", "attribute": "plugins", "preferences": []}, None),
                 ({"kind": "configuration-refused", "creation": "browser-window", "reason": "session"},
                  {"kind": "configuration-refused", "creation": "browser-window", "reason": "session", "attribute": None, "preferences": []}),
+                ({"kind": "status-worse", "entry": "api:app", "before": "full", "now": "partial", "refused": True}, None),
+                ({"kind": "status-worse", "entry": "api:app", "before": "unavailable"},
+                 {"kind": "status-worse", "entry": "api:app", "before": "unavailable", "now": None, "refused": False}),
+                ({"kind": "launched", "mode": "app", "cxx_runtime": "22.1.8-mavericks.51", "snapshot": True, "node_major_differs": False}, None),
+                ({"kind": "launched", "mode": "node", "node_major_differs": True},
+                 {"kind": "launched", "mode": "node", "cxx_runtime": None, "snapshot": False, "node_major_differs": True}),
                 ({"kind": "record-refused", "record": "switches"}, None), ({"kind": "requirement-refused", "requirement": "webkit"}, None),
                 ({"kind": "entry-used", "entry": entry, "status": "unverified"}, None),
                 ({"kind": "entry-used", "entry": "api:crashReporter.addExtraParameter@main"},
@@ -179,7 +188,7 @@ class Observations(Base):
         self.assertEqual(self.event("unrecorded", preferences=["made up"]), 0)
         self.assertEqual(self.lines(), before)
         # handed over whole, without the writer's filter, such a name is refused
-        self.assertEqual(self.ask("observe", id=ID, line=tp.line({"kind": "unrecorded", "preferences": ["made up"]})), -1)
+        self.assertEqual(self.ask("observe", id=ID, line=tr.line({"kind": "unrecorded", "preferences": ["made up"]})), -1)
 
     def test_no_free_text_gets_in(self):
         text = "https://example.com/secret"
@@ -340,10 +349,6 @@ class Observations(Base):
         self.assertEqual(mode & 0o777, 0o600)
 
 
-def record(value, provenance="explicit"):
-    return {"provenance": provenance, "value": value}
-
-
 class Loader(Base):
     def setUp(self):
         Base.setUp(self)
@@ -356,8 +361,7 @@ class Loader(Base):
         os.makedirs(self.macos)
         shutil.copy(os.path.join(PROGRAMS, "start"), self.z)
         self.write_info(CFBundleIdentifier=ID)
-        self.receipt = {"configurations": {"app": {n: record(v) for n, v in copy.deepcopy(t.no_app(t.PASEO)).items()}, "creations": []},
-                        "content": 0, "input": {"electron": t.PASEO}, "interface": 1}
+        self.receipt = receipts.whole(t.PASEO, {n: receipts.record(v) for n, v in copy.deepcopy(t.no_app(t.PASEO)).items()})
         self.write_receipt()
         self.webkit = os.path.join(self.home, "WebKit.plist")
         self.write_webkit(FLOOR)
@@ -376,6 +380,13 @@ class Loader(Base):
             f.write(data)
         with open(os.path.join(where, "receipt.json.sha256"), "w") as f:
             f.write((digest or self.digest) + "\n")
+
+    def fuse(self, state):
+        """The receipt with that state of run_as_node"""
+        fuses = self.receipt["configurations"]["app"]["fuses"]["value"]
+        fuses[[x.startswith("run_as_node") for x in fuses].index(True)] = "run_as_node=" + state
+        self.receipt["input"]["fuses"] = list(fuses)
+        self.write_receipt()
 
     def write_webkit(self, version, fmt=plistlib.FMT_XML):
         with open(self.webkit, "wb") as f:
@@ -450,12 +461,12 @@ class Loader(Base):
 
     def test_a_bad_receipt(self):
         self.write_receipt("0" * 64)
-        self.refuses("the app's receipt: drydock-electron/receipt.json.sha256 is not the hash of")
+        self.refuses("the app's receipt: file: ")
         self.receipt["interface"] = 2
         self.write_receipt()
-        self.refuses("the receipt is not of interface I = 1")
+        self.refuses("the app's receipt: interface: ")
         shutil.rmtree(self.resources)
-        self.refuses("the app's receipt: drydock-electron/receipt.json: No such file")
+        self.refuses("No such file")
         self.refuses("the app's receipt: ", start=[os.path.join(PROGRAMS, "start")])
         self.assertFalse(os.path.exists(self.logs))
 
@@ -521,9 +532,7 @@ class Loader(Base):
         os.remove(os.path.join(self.app, "Contents", "Info.plist"))
         self.refuses("CFBundleIdentifier: the app has none")
         self.refuses("CFBundleIdentifier: the app has none", env={"ELECTRON_RUN_AS_NODE": "1"}, dialogs=0)
-        fuses = self.receipt["configurations"]["app"]["fuses"]["value"]
-        fuses[fuses.index("run_as_node=on")] = "run_as_node=removed"
-        self.write_receipt()
+        self.fuse("removed")
         self.refuses("CFBundleIdentifier: the app has none", env={"ELECTRON_RUN_AS_NODE": "1"}, dialogs=1)
         self.assertFalse(os.path.exists(os.path.join(self.home, "Library")))
 
@@ -550,6 +559,19 @@ class Loader(Base):
         for version in (FLOOR, FLOOR + ".1", "9626.1"):
             self.write_webkit(version, plistlib.FMT_BINARY)
             self.starts()
+
+    def test_the_floor_that_the_receipt_has(self):
+        """A higher one counts, and a lower one doesn't lower the runtime's own"""
+        self.receipt["requirements"]["webkit"] = "9700.1"
+        self.write_receipt()
+        self.write_webkit("9699.9")
+        self.refuses("WebKit: version 9699.9 is installed, and 9700.1 or later")
+        self.write_webkit("9700.1")
+        self.starts()
+        self.receipt["requirements"]["webkit"] = "9600.1"
+        self.write_receipt()
+        self.write_webkit("9625.1")
+        self.refuses("WebKit: version 9625.1 is installed, and %s or later" % FLOOR)
 
     def test_the_installed_webkit(self):
         with open(REAL_WEBKIT, "rb") as f:
@@ -640,20 +662,16 @@ class Loader(Base):
 
     def test_asked_to_run_as_node(self):
         node = {"ELECTRON_RUN_AS_NODE": "1"}
-        self.receipt["configurations"]["app"]["fuses"]["value"] = [
-            "run_as_node=on" if x.startswith("run_as_node") else x for x in self.receipt["configurations"]["app"]["fuses"]["value"]]
-        self.write_receipt()
+        self.fuse("on")
         self.refuses("ELECTRON_RUN_AS_NODE: ", env=node, dialogs=0)
         self.starts(env={"ELECTRON_RUN_AS_NODE": ""})
         self.write_receipt("0" * 64)
         self.refuses("the app's receipt", env=node, dialogs=0)
-        fuses = self.receipt["configurations"]["app"]["fuses"]["value"]
         for state in ("off", "removed"):
-            fuses[[x.startswith("run_as_node") for x in fuses].index(True)] = "run_as_node=" + state
-            self.write_receipt()
+            self.fuse(state)
             self.starts(env=node)
         # Electron 9 has no fuses, and always takes the variable
-        self.receipt["input"]["electron"], self.receipt["configurations"]["app"]["fuses"]["value"] = "9.4.4", []
+        self.receipt = receipts.whole("9.4.4", {n: receipts.record(v) for n, v in copy.deepcopy(t.no_app("9.4.4")).items()})
         self.write_receipt()
         self.refuses("ELECTRON_RUN_AS_NODE: ", env=node, dialogs=0)
 

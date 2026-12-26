@@ -1,0 +1,10 @@
+'use strict';
+const { ipcRenderer, webFrame } = require('electron');
+const say = (text) => ipcRenderer.send('order', text);
+say(`the window's preload, at ${document.readyState}, documentElement ${document.documentElement ? 'there' : 'not there'}`);
+webFrame.executeJavaScript('typeof checks').then((t) => say(`executeJavaScript on the first line: the page's checks were ${t}`));
+document.addEventListener('DOMContentLoaded', () => say('DOMContentLoaded, in the preload'));
+const channel = (how) => { try { how(); return 'sent'; } catch (e) { return `throws ${e.name}: ${e.message}`; } };
+say(`a channel with a lone surrogate: ${channel(() => ipcRenderer.send('\ud800', 'x'))}`);
+say(`a channel that is no string: ${channel(() => ipcRenderer.send({}, 'x'))}`);
+setTimeout(() => { throw new Error('later, in the preload'); }, 200);

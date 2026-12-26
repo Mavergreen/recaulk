@@ -7,13 +7,9 @@
 
 // The receipt's app-wide records, and what the app has done since. For one thread. CONTENT and RECEIPT must outlive it.
 typedef struct EHAppState EHAppState;
-// BUNDLEID is copied. NULL: any of them is, or it is no bundle identifier, or no memory.
-EHAppState *EHAppStateMake(const EHContent *content, const EHReceipt *receipt, const char *bundleId);
+EHAppState *EHAppStateMake(const EHContent *content, const EHReceipt *receipt);     // NULL: either is, or no memory
 void EHAppStateFree(EHAppState *app);
 const EHReceipt *EHAppStateReceipt(const EHAppState *app);
-// The app's own CFBundleIdentifier, never NULL. This is what EHStoreIdentifier and EHObserve get. Never ask the main bundle
-// for it: 10.9's has none in an app that was started through a link to its executable (measured, electron/tests/loader/run.py)
-const char *EHAppStateBundleId(const EHAppState *app);
 
 // Each returns 1, or 0 with a reason that names the preference, switch, scheme or record.
 //
@@ -23,8 +19,9 @@ const char *EHAppStateBundleId(const EHAppState *app);
 //   explicit  the preferences the app gave, by name, without `session` and `preload`. undefined is null, or left out
 //   store     the name of the `session` object it gave, "" for the default one; null for none; false for one from neither
 //             fromPartition nor the default, which refuses
-//   preload   the real path of the preload relative to the payload's parent, as in "app.asar/p.js"; null for none; "" for
-//             one that is not absolute, which Electron ignores; false for one outside the payload, which refuses
+//   preload   the real path of the preload relative to the payload's parent, as in "app.asar/p.js": what
+//             EHPayloadPath, in EHDisk.h, writes, which needn't be composed; null for none; "" for one that is not
+//             absolute, which Electron ignores; false for one outside the payload, or not there, which refuses
 //   decided   of a <webview>, the names in `explicit` that the table decided and not the app or its page, sorted; else []
 //   opener    null; or, of a window-open, {"creation": the opener's, "features": what the page asked for, "hooks": {hook:
 //             {"explicit", "store", "preload"}}, "link": whether it was a link}. Then the preferences are worked out from
@@ -44,6 +41,13 @@ int EHAcceptAppUse(EHAppState *app, const char *name, const EHJSON *item, char *
 // What they allow counts as done, and an argument that is a switch counts as that switch.
 int EHAcceptSwitch(EHAppState *app, const char *name, const char *value, char *why, size_t size);
 int EHAcceptArgument(EHAppState *app, const char *argument, char *why, size_t size);
+
+// spec: receipt-schema.json, rule configurations -- before any of the app's code: whether each recorded creation falls in a
+//       class that CONTENT enforces. The reason starts with "configurations: ", and an app is refused in either mode.
+//       It stops at the first creation that no class takes, and KIND gets its kind, which the observation
+//       configuration-refused needs; it is the receipt's, and not to free. KIND is NULL otherwise: if this returns 1, or if
+//       there is no receipt or no memory, where no creation was refused and there is no such observation
+int EHAcceptConfigurations(const EHContent *content, const EHReceipt *receipt, const char **kind, char *why, size_t size);
 
 // The class alone, whatever is recorded, for diagnosis and never for a verdict: {"class", "decided", "effective",
 // "names", "outcome", "unread"}. NULL: not a creation.

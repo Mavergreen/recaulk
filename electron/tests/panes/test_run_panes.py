@@ -38,7 +38,7 @@ if plan == "crash":
     with open(os.path.join(os.environ["PANES_CRASHES"].split(":")[0], "panes_1.crash"), "w") as crash:
         crash.write("Process: panes\\n" * 70)
     out.write('{"check": "cut sho'); out.flush()
-    os.kill(os.getpid(), signal.SIGSEGV)
+    os.kill(os.getpid(), signal.SIGKILL)  # no crash report (tests/no-crash-reports.sh)
 if plan == "hang":
     child = subprocess.Popen(["/bin/sleep", "60"])
     line(check="child", value=child.pid)
@@ -119,7 +119,7 @@ class RunPanesTest(unittest.TestCase):
             reports, lines = self.drive(sorted(plan), plan, python, limit=2)
             self.assertLess(time.time() - began, 60)
             said = dict((name, (r["status"], r["reason"])) for name, r in reports.items())
-            self.assertEqual({"rate:plain": ("incomplete", "crashed: signal 11"),
+            self.assertEqual({"rate:plain": ("incomplete", "crashed: signal 9"),
                               "p0:plain": ("incomplete", "killed: it passed its limit of 2 s"),
                               "p0:plist": ("incomplete", "no report"), "p0:spi": ("incomplete", "exit 4"),
                               "p7:plain": ("ok", None)}, said)

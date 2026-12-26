@@ -11,15 +11,15 @@
 #define ENTRY EHCoreMain
 #endif
 
-int ENTRY(int argc, char **argv, char **envp, EHAppState *app) {
+int ENTRY(int argc, char **argv, char **envp, const EHStart *start) {
     char id[256] = "none";
     CFStringRef is = CFBundleGetIdentifier(CFBundleGetMainBundle());
     if (is) CFStringGetCString(is, id, sizeof id, kCFStringEncodingUTF8);
     int next = open("/dev/null", O_RDONLY);
     FILE *f = fopen(getenv("LOADER_TEST_MARKER"), "a");
     if (!f) return 3;
-    fprintf(f, "app=%d envp=%d id=%s next=%d", app != NULL, envp && *envp, id, next > 2);
-    fprintf(f, " given=%s", EHAppStateBundleId(app));
+    fprintf(f, "app=%d envp=%d id=%s next=%d", start->app != NULL, envp && *envp, id, next > 2);
+    fprintf(f, " given=%s", start->run.bundleId);
     for (int i = 1; i < argc; i++) fprintf(f, " %s", argv[i]);
     fprintf(f, "\n");
     fclose(f);
