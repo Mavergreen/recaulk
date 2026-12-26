@@ -651,11 +651,14 @@ static void refused_for_good(NSDictionary *use, NSString *asked, NSString *why, 
         if (exits) [gApp mainProcess:gProcess didExitWithStatus:1];
         else command(@"app.quit", @{});
         if (exits) EXPECT(); else EXPECT(@"reply null");
-        turn();
-        turn();
+        // spec: electron/runtime/host/EHApp.m endBecause: -- a dialog that is open doesn't hold it up
+        if (exits) for (int i = 0; i < 2; i++) CFRunLoopRunInMode((CFStringRef)NSModalPanelRunLoopMode, 0.01, false);
+        else { turn(); turn(); }
         EXPECT(@"app stop", @"alert \"This app can’t go on.\" []", @"terminate");
         CHECK([gApp applicationShouldTerminate:NSApp] == NSTerminateNow);
         EXPECT();                                            // no before-quit, as after process.exit
+        [gApp applicationWillTerminate:nil];
+        EXPECT(@"finish");
         command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{})});
         EXPECT(reply);
         command(@"window.destroy", @{@"windowId": @(kWindow)});

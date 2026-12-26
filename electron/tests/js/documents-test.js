@@ -19,6 +19,7 @@ const { Channel } = require(path.join(ROOT, 'js/channel.js'));
 const { loadRenderer } = require('./renderer-env');
 const { build } = require(path.join(ROOT, 'js/electron/index.js'));
 // spec: electron/runtime/host/EHApp.m createWindow: -- a host that accepts all; the partition is the session's, or else the one named
+const { askUse } = require(path.join(ROOT, 'js/electron/ask-host.js'));
 const accepts = {
   'window.create': ({ windowId, creation: { store, explicit } }) => ({ windowId, partition: store || (store === null && explicit.partition) || '' }),
   'app.accept': () => ({}),
@@ -676,6 +677,13 @@ const cases = {
         try { require('@electron/remote'); report('it has it'); } catch (error) { report(error.message); }
       }`, () => {}), 'not in this app');
     } finally { accepts['app.accept'] = accept; }
+  },
+
+  // spec: electron/runtime/host/EHMainProcess.h didReceiveCommand: -- as after an exception in the host
+  'an error of the host allows nothing'() {
+    const { channel, end } = wired();
+    fs.writeSync(end, `${JSON.stringify({ t: 'res', id: 1, ok: false, e: 'NSInvalidArgumentException: no' })}\n`);
+    assert.throws(() => askUse(channel, 'use', { name: 'remote_package' }), /there is no answer/);
   },
 
   // import finds the package's own module if nobody stands in the way; and what else an app imports is as it was
