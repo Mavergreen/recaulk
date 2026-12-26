@@ -31,8 +31,9 @@ class Flows(unittest.TestCase):
     def test_all(self):
         result = self.run_as()
         found = r.verdicts(result)
-        self.assertEqual({v: found.count(v) for v in set(found)}, {'holds': 42, 'noticed': 30, 'recorded': 26},
+        self.assertEqual({v: found.count(v) for v in set(found)}, {'holds': 42, 'noticed': 30, 'recorded': 31},
                          self.why(result, 'holds', 'noticed'))
+        self.assertEqual({n: r.went_wrong(x) for n, x in result['questions'].items() if r.went_wrong(x)}, {})
         # Here, where everything can be taken out, a claim that is only told of Electron has to be noticed too.
         for cls in result['unprotected'].values():
             for slug, record in cls.items():
@@ -73,6 +74,30 @@ class Flows(unittest.TestCase):
         other = dict(self.run_as(only='questions/defaults', faults='no-sandbox-default'), electron='44.12.2')
         self.assertTrue(any('only a preload, preload, sandboxed: got false' in x
                             for x in table_answers.contradictions(table, other, ('defaults',))))
+
+    def test_the_defaults_that_a_page_shows(self):
+        table = table_answers.d.c.load('defaults-table.json')
+        for faults, wrong in (('', []), ('plugins', ['plugins'])):
+            record = dict(self.run_as(only='questions/defaults-seen', faults=faults), electron='44.12.2')
+            found, unseen = table_answers.seen(table, record)
+            self.assertEqual([x.split(',')[1].split(':')[0].strip() for x in found], wrong, found)
+            self.assertIn('backgroundThrottling', unseen)
+            self.assertNotIn('webgl', unseen)
+        del record['questions']['defaults-seen']['notes']['left out']
+        self.assertGreater(len(table_answers.seen(table, record)[0]), 5)
+
+    def test_a_case_that_hangs_costs_no_other(self):
+        record = self.run_as(only='questions/defaults', faults='stuck-page')['questions']['defaults']
+        self.assertEqual((record['verdict'], r.went_wrong(record), len(record['notes'])), ('recorded', ['partition memory'], 17))
+        self.assertEqual(record['notes']['partition memory'], 'failed: nothing after 6000 ms')
+
+    def test_a_question_that_is_cut_short_keeps_its_answers(self):
+        os.environ['STAND_IN_FAULTS'] = 'stuck-page'
+        self.addCleanup(os.environ.pop, 'STAND_IN_FAULTS', None)
+        got = r.Runner(STAND_IN, '44.12.2', 7).fixture('more', 'defaults', question=True)
+        self.assertEqual(got['verdict'], 'INCOMPLETE')
+        self.assertIn('no webPreferences at all', got['notes'])
+        self.assertNotIn('null ones', got['notes'])
 
     def differs(self, faults, slug, *claims):
         result = self.run_as(only='A1-sandboxed/' + slug, faults=faults)

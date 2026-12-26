@@ -22,3 +22,15 @@ Some answers come from how they were asked. Don't build anything on these:
 | Ports, process ids, tokens, handles, clock ticks | That run's. |
 
 Every window had `show: false`, and Electron ran with a mock keychain, on arm64.
+
+## What a green result says nothing of
+
+The questions `defaults`, `popups` and the like hold the content's defaults table against what a page shows. Some defaults no question shows, so no record speaks for or against them:
+
+`accessibleTitle`, `additionalArguments`, `affinity`, `defaultFontFamily`, `devTools`, `disableBlinkFeatures`, `disableDialogs`, `disableHtmlFullscreenWindowResize`, `enableBlinkFeatures`, `enableRemoteModule`, `focusOnNavigation`, `imageAnimationPolicy`, `nativeWindowOpen`, `navigateOnDragDrop`, `safeDialogs`, `safeDialogsMessage`, `scrollBounce`, `spellcheck`, `transparent`, `v8CacheOptions`, `worldSafeExecuteJavaScript`, `zoomMode`.
+
+These are asked by comparison in `defaults-seen`: left out, written out as the table has it, and otherwise. Where the last two look the same on the runner, the record says nothing of them either, and `python3 table_answers.py RECORD` names them:
+
+`autoplayPolicy`, `backgroundThrottling`, `enableDeprecatedPaste`, `enablePreferredSizeMode`, `enableWebSQL`, `experimentalFeatures`, `images`, `javascript`, `minimumFontSize`, `offscreen`, `plugins`, `textAreasAreResizable`, `webgl`.
+
+A sound needs a device and WebGL a graphics processor, which a runner may lack, and SQL in pages is gone from Chromium since 119 (from memory).

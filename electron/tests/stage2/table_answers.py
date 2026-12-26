@@ -9,6 +9,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '../../content'))
 import defaultslib as d  # noqa: E402
 
+# spec: test_slugs.py "test_the_expected_answers_depend_on" -- turning one of these round changes an expected answer
+DECIDES = {'allowRunningInsecureContent', 'contextIsolation', 'defaultEncoding', 'defaultFontSize', 'defaultMonospaceFontSize',
+           'nodeIntegration', 'nodeIntegrationInSubFrames', 'nodeIntegrationInWorker', 'partition', 'preload', 'sandbox',
+           'session', 'webSecurity', 'webviewTag', 'zoomFactor'}
 APP = {'enable_sandbox': False, 'session_preloads': False}
 NODE = ['require', 'process', 'Buffer', 'module']
 # spec: the Encoding Standard, "Names and labels" -- a document names its encoding, and this label is another one's
@@ -78,6 +82,36 @@ def expected(table, version):
     return out
 
 
+def seen(table, record):
+    """(contradictions, names that no page can show) of the question defaults-seen. The table's default is not what a page
+    shows, so each preference is held against two windows: one that writes the default out, and one that has another."""
+    notes = record['questions'].get('defaults-seen', {}).get('notes', {})
+    known = {p['name']: p['default'] for p in d.version_row(table, record['electron'])['preferences']}
+    found, unseen = [], []
+    for one in load_windows()['visible']:
+        name = one['name']
+        if name not in known:
+            continue
+        if not d.same(known[name], one['default']):
+            found.append('defaults-seen, %s: asked as %r, the table has %r' % (name, one['default'], known[name]))
+            continue
+        left, usual, other = [json.dumps(n[name]) if isinstance(n, dict) and name in n else None for n in
+                              (notes.get(x) for x in ('left out', name + ': usual', name + ': other'))]
+        if left is None or usual is None:
+            found.append('defaults-seen, %s: no answer' % name)
+        elif left != usual:
+            found.append('defaults-seen, %s: left out %s, but with the table\'s default %s' % (name, left, usual))
+        elif usual == other:
+            unseen.append(name)
+    return found, unseen
+
+
+def unasked(table):
+    """The preferences that a record can bear nothing out of, however it answers."""
+    lists, names = load_windows(), {p['name'] for row in table['versions'] for p in row['preferences']}
+    return names - DECIDES - {one['name'] for one in lists['visible']}
+
+
 def contradictions(table, record, questions=('defaults', 'defaults-insecure-content', 'popups', 'guests')):
     """[what a record of this version answers otherwise than the table says]"""
     found = []
@@ -95,6 +129,9 @@ def contradictions(table, record, questions=('defaults', 'defaults-insecure-cont
 if __name__ == '__main__':
     # table_answers.py RECORD: what a record that a run left contradicts
     with open(sys.argv[1], encoding='utf-8') as f:
-        lines = contradictions(d.c.load('defaults-table.json'), json.load(f))
-    print('\n'.join(lines) or 'the record bears the table out')
+        record, table = json.load(f), d.c.load('defaults-table.json')
+    more, unseen = seen(table, record)
+    lines = contradictions(table, record) + more
+    print('\n'.join(lines) or 'the record contradicts nothing in the table')
+    print('it says nothing of: %s' % ', '.join(sorted(unasked(table) | set(unseen))))
     sys.exit(bool(lines))

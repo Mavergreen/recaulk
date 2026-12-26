@@ -36,8 +36,11 @@ const cloned = (v) => {
 
 const switches = new Set();
 let sandboxAll = false;
+let ready = false;
+setImmediate(() => { ready = true; app.emit('ready', {}); });
 const app = Object.assign(new EventEmitter(), {
   setPath: (_name, to) => { data = to; },
+  isReady: () => ready,
   whenReady: () => new Promise((resolve) => { setImmediate(resolve); }),
   quit() {
     let stopped = false;
@@ -62,6 +65,7 @@ const dialog = {
 function whole(given) {
   const prefs = Object.fromEntries(Object.entries(given || {}).filter(([, v]) => v !== undefined && v !== null));
   const node = prefs.nodeIntegration || prefs.nodeIntegrationInWorker;
+  if (FAULTS.has('plugins') && prefs.plugins === undefined) prefs.plugins = true;
   const all = { contextIsolation: true, sandbox: !node, webSecurity: true, ...prefs };
   if (sandboxAll) all.sandbox = true;
   if (switches.has('disable-web-security')) all.webSecurity = false;
@@ -77,16 +81,44 @@ const ipcMain = Object.assign(new EventEmitter(), {
   },
 });
 
+function protocolOf() {
+  const all = new Map();
+  return {
+    all,
+    handle: (name, f) => { if (all.has(name)) throw new Error('Failed to register protocol'); all.set(name, f); },
+    unhandle: (name) => { if (!all.delete(name)) throw new Error('Failed to unhandle protocol'); },
+    isProtocolHandled: (name) => all.has(name),
+    registerStringProtocol: (name, f) => {
+      if (all.has(name)) return false;
+      all.set(name, async (request) => new Response(await new Promise((resolve) => { f(request, (got) => resolve(got.data)); })));
+      return true;
+    },
+    registerSchemesAsPrivileged() {},
+  };
+}
+
 function fromPartition(name) {
   if (stores[name]) return stores[name];
   const file = name === '' && data && path.join(data, 'store.json');
   const kept = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { cookies: {}, local: {}, database: {} };
   const save = () => { if (file) fs.writeFileSync(file, JSON.stringify(kept)); };
-  const ses = {
+  const watch = new EventEmitter();
+  const persistent = name.startsWith('persist:') && data;
+  // As a disk that ignores case has it.
+  const place = persistent ? path.join(data, 'Partitions', encodeURIComponent(name.slice(8).toLowerCase().normalize('NFC'))) : null;
+  if (place) fs.mkdirSync(place, { recursive: true });
+  const ses = Object.assign(new EventEmitter(), {
+    storagePath: place, protocol: protocolOf(),
     kept, preloads: [], asks: null, checks: null, verify: null,
     cookies: {
       flushStore: async () => save(),
-      set: async ({ url, name: k, value }) => { const at = new URL(url).hostname; (kept.cookies[at] = kept.cookies[at] || {})[k] = value; },
+      on: (event, f) => watch.on(event, f),
+      set: async ({ url, name: k, value }) => {
+        const at = new URL(url).hostname;
+        (kept.cookies[at] = kept.cookies[at] || {})[k] = value;
+        watch.emit('changed', {}, { name: k, value }, 'explicit', false);
+      },
+      remove: async (url, k) => { delete (kept.cookies[new URL(url).hostname] || {})[k]; watch.emit('changed', {}, { name: k, value: '' }, 'explicit', true); },
       get: async ({ name: k }) => Object.values(kept.cookies).filter((all) => k in all).map((all) => ({ name: k, value: all[k] })),
     },
     flushStorageData: save,
@@ -95,15 +127,18 @@ function fromPartition(name) {
     setPermissionRequestHandler: (f) => { ses.asks = f; },
     setPermissionCheckHandler: (f) => { ses.checks = f; },
     setCertificateVerifyProc: (f) => { ses.verify = f; },
-  };
+  });
   stores[name] = ses;
   return ses;
 }
+const protocol = new Proxy({}, { get: (_t, name) => fromPartition('').protocol[name] });
 const session = { fromPartition, get defaultSession() { return fromPartition(''); } };
 
 // {status, headers, body}, or an exception
-function load(url, ses) {
-  if (url.startsWith('file:')) return Promise.resolve({ status: 200, headers: {}, body: fs.readFileSync(fileURLToPath(url)) });
+async function load(url, ses) {
+  const own = ses.protocol && ses.protocol.all.get(new URL(url).protocol.slice(0, -1));
+  if (own) return { status: 200, headers: {}, body: Buffer.from(await (await own({ url })).arrayBuffer()) };
+  if (url.startsWith('file:')) return { status: 200, headers: {}, body: fs.readFileSync(fileURLToPath(url)) };
   return new Promise((resolve, reject) => {
     const get = url.startsWith('https:') ? https.get : http.get;
     get(url, { rejectUnauthorized: !ses.verify, agent: false }, (response) => {
@@ -164,7 +199,7 @@ class Page extends EventEmitter {
     const host = () => new URL(page.url).hostname;
     const body = { appendChild: (e) => page.append(e), textContent: '' };
     const document = {
-      title: '', readyState: 'loading', characterSet: 'windows-1252', body, head: body, documentElement: { outerHTML: '' }, styleSheets: [], all: undefined,
+      title: '', readyState: 'loading', characterSet: 'windows-1252', visibilityState: 'hidden', queryCommandSupported: () => !!page.prefs.enableDeprecatedPaste, body, head: body, documentElement: { outerHTML: '' }, styleSheets: [], all: undefined,
       createElement: (tag) => page.element(tag),
       querySelector: () => page.picked,
       addEventListener: (name, f) => page.on(name, f),
@@ -178,14 +213,14 @@ class Page extends EventEmitter {
   }
 
   element(tag) {
-    const e = { tag, remove: () => { e.gone = true; }, files: [], sheet: {} };
+    const e = { tag, style: {}, getBoundingClientRect: () => ({ height: this.prefs.minimumFontSize || 2 }), remove: () => { e.gone = true; }, files: [], sheet: {} };
     if (tag === 'iframe') {
       const frame = new Page({ url: 'about:blank', prefs: this.prefs, ses: this.ses, contents: this.contents, parent: this });
       Object.assign(e, { contentWindow: frame.window });
     }
     if (tag === 'canvas') {
       let drawn = null;
-      e.getContext = () => ({ drawImage: (i) => { drawn = i; }, getImageData: () => {
+      e.getContext = (kind) => (kind === 'webgl' && this.prefs.webgl === false ? null : { drawImage: (i) => { drawn = i; }, getImageData: () => {
         if (drawn.tainted) throw Object.assign(new Error('tainted'), { name: 'SecurityError' });
         return { data: [0, 0, 0, 0] };
       } });
@@ -250,7 +285,8 @@ class Page extends EventEmitter {
         }
       }, ms),
       addEventListener: (name, f) => this.on(name, f),
-      getComputedStyle: (e) => ({ color: '', marginTop: '', fontSize: e && e.tag === 'pre' ? '13px' : '16px' }),
+      getComputedStyle: (e) => ({ color: '', marginTop: '', fontSize: e && e.tag === 'pre' ? '13px' : '16px',
+        resize: page.prefs.textAreasAreResizable === false ? 'none' : 'both' }),
       crypto: this.secure ? crypto : {},
       isSecureContext: this.secure,
     });
@@ -275,6 +311,8 @@ class Page extends EventEmitter {
       fetch: (url, options) => this.read(url, options),
       localStorage: { getItem: (k) => (k in local() ? local()[k] : null), setItem: (k, v) => { local()[k] = v; } },
       navigator: {
+        sendBeacon: (to) => { http.request(new URL(to, this.url), { method: 'POST' }).on('error', () => {}).end(); return true; },
+        plugins: this.prefs.plugins ? [1] : [],
         permissions: { query: async ({ name }) => ({ state: (page.ses.checks ? page.ses.checks() : FAULTS.has('grants')) ? 'granted' : 'prompt', name }) },
         geolocation: { getCurrentPosition: (yes, no) => this.permission('geolocation').then((how) => {
           if (how === 'granted') yes({});
@@ -334,7 +372,7 @@ class Page extends EventEmitter {
     const ask = (channel, values, returns) => {
       if (typeof channel !== 'string') throw new TypeError('channel');
       let value;
-      const main = { sender: this.contents, set returnValue(v) { value = cloned(v); }, get returnValue() { return value; } };
+      const main = { sender: this.contents, senderFrame: this.parent ? this.frame : this.contents.mainFrame, reply: (...sent) => this.contents.send(...sent), set returnValue(v) { value = cloned(v); }, get returnValue() { return value; } };
       ipcMain.emit(channel, main, ...values.map(cloned));
       return returns ? value : undefined;
     };
@@ -402,7 +440,9 @@ class Page extends EventEmitter {
     if (!never) this.preload(this.preloads());
     const title = /<title>(.*?)<\/title>/.exec(text);
     if (title) this.document.title = title[1];
-    for (const [, src] of text.matchAll(/<script src=["'](.*?)["']>/g)) {
+    const body = /<body>([^<]*)<\/body>/.exec(text);
+    if (body) this.document.body.textContent = body[1];
+    if (this.prefs.javascript !== false) for (const [, src] of text.matchAll(/<script src=["'](.*?)["']>/g)) {
       const got = await load(new URL(src, this.url.startsWith('about:') ? this.parent.url : this.url).href, this.ses);
       vm.runInContext(got.body.toString(), this.window);
     }
@@ -413,6 +453,7 @@ class Page extends EventEmitter {
       this.frames.push(frame);
       await frame.start(inner || (await load(url, this.ses)).body.toString());
     }
+    for (const [, src] of text.matchAll(/<img src=["'](.*?)["']>/g)) await load(new URL(src, this.url).href, this.ses);
     this.document.readyState = 'complete';
     this.emit('DOMContentLoaded');
     this.emit('load');
@@ -435,7 +476,7 @@ class Contents extends EventEmitter {
     super();
     this.given = prefs;
     this.prefs = whole(prefs);
-    this.ses = ses || fromPartition(prefs.partition || '');
+    this.ses = ses || prefs.session || fromPartition(prefs.partition || '');
     this.id = contents += 1;
     this.loading = false;
     this.debugger = { attach() {}, detach() {}, sendCommand: async (name, { files } = {}) => {
@@ -460,6 +501,7 @@ class Contents extends EventEmitter {
   }
   async loadURL(url, opener = null) {
     if (!URL.canParse(url)) throw Object.assign(new Error(`ERR_INVALID_URL (-300) loading '${url}'`), { code: 'ERR_INVALID_URL', errno: -300 });
+    if (FAULTS.has('stuck-page') && this.given.partition === 'memory') await new Promise(() => {});
     this.loading = true;
     this.leave();
     const make = (policy) => { this.page = new Page({ url, prefs: this.prefs, ses: this.ses, contents: this, opener, policy }); };
@@ -472,7 +514,29 @@ class Contents extends EventEmitter {
     this.loading = false;
     this.emit('dom-ready');
   }
-  get mainFrame() { return { url: this.page ? this.page.url : '', executeJavaScript: (code) => this.executeJavaScript(code) }; }
+  get mainFrame() {
+    const contents = this;
+    this.frame = this.frame || { get url() { return contents.page ? contents.page.url : ''; }, executeJavaScript: (code) => this.executeJavaScript(code), send: (...sent) => this.send(...sent) };
+    return this.frame;
+  }
+  isOffscreen() { return !!this.prefs.offscreen; }
+  downloadURL(url) {
+    const item = Object.assign(new EventEmitter(), { state: 'progressing', paused: false, pause: () => { item.paused = true; }, resume: () => { item.paused = false; },
+      cancel: () => { item.state = 'cancelled'; setImmediate(() => item.emit('done', {}, item.state)); }, isPaused: () => item.paused, canResume: () => true,
+      getState: () => item.state, getReceivedBytes: () => 0, getTotalBytes: () => 0, setSavePath: (to) => { item.to = to; } });
+    load(url, this.ses).then((got) => {
+      let stopped = false;
+      this.ses.emit('will-download', { preventDefault: () => { stopped = true; } }, item, this);
+      const go = () => {
+        if (stopped || item.state !== 'progressing') return;
+        if (item.paused) { setTimeout(go, 50); return; }
+        fs.writeFileSync(item.to, got.body);
+        item.state = 'completed';
+        item.emit('done', {}, item.state);
+      };
+      setImmediate(go);
+    });
+  }
   reload() { if (this.page) this.loadURL(this.page.url); }
   getURL() { return this.page ? this.page.url : ''; }
   isLoading() { return this.loading; }
@@ -520,6 +584,6 @@ class BrowserWindow extends EventEmitter {
 
 process.getSystemVersion = () => '0';
 const real = Module._load;
-Module._load = (name, ...rest) => (name === 'electron' ? { app, BrowserWindow, dialog, ipcMain, session } : real(name, ...rest));
+Module._load = (name, ...rest) => (name === 'electron' ? { app, BrowserWindow, dialog, ipcMain, protocol, session } : real(name, ...rest));
 const { main } = JSON.parse(fs.readFileSync(path.join(APP, 'package.json'), 'utf8'));
-require(path.join(APP, main));
+if (main.endsWith('.mjs')) import(pathToFileURL(path.join(APP, main)).href); else require(path.join(APP, main));

@@ -46,5 +46,20 @@
     "a relative one, on an http: page": "b.js",
     "an http: one": "http://127.0.0.1/b.js",
     "an empty one": ""
-  }
+  },
+  "visible": [
+    {"name": "images", "default": true, "other": false},
+    {"name": "javascript", "default": true, "other": false},
+    {"name": "webgl", "default": true, "other": false},
+    {"name": "textAreasAreResizable", "default": true, "other": false},
+    {"name": "minimumFontSize", "default": 0, "other": 30},
+    {"name": "enableWebSQL", "default": true, "other": false},
+    {"name": "plugins", "default": false, "other": true},
+    {"name": "autoplayPolicy", "default": "no-user-gesture-required", "other": "document-user-activation-required"},
+    {"name": "backgroundThrottling", "default": true, "other": false},
+    {"name": "offscreen", "default": false, "other": true},
+    {"name": "experimentalFeatures", "default": false, "other": true},
+    {"name": "enablePreferredSizeMode", "default": false, "other": true},
+    {"name": "enableDeprecatedPaste", "default": false, "other": true}
+  ]
 }

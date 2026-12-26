@@ -76,6 +76,9 @@ def main(run, commit, directory):
         record = json.loads(texts[name])
         if name_of(record) != name or record['partial'] or not record['whole']:
             sys.exit('take_records: %s is not a complete record of its name' % name)
+        for question, one in record['questions'].items():
+            if r.went_wrong(one):
+                print('%s: question %s has no answer for: %s' % (name, question, ', '.join(r.went_wrong(one))))
     os.makedirs(EXPECTED, exist_ok=True)
     for name, text in texts.items():
         with open(os.path.join(EXPECTED, name), 'w', encoding='utf-8') as f:

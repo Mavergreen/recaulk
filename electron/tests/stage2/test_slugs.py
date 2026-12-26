@@ -142,6 +142,12 @@ class Slugs(unittest.TestCase):
                                                  if q.get('app', questions['app']) == app), app)
 
 
+    def test_what_ends_apps_badly_is_asked_last(self):
+        # spec: questions.json "about"
+        names = [q['name'] for q in r.load('questions.json')['questions']]
+        self.assertEqual(set(names[-3:]), {'signals', 'endings', 'boxes'})
+
+
 def waiting(questions):
     """(the questions that no run has been asked yet, the apps that have no others)"""
     app = lambda q: q.get('app', questions['app'])  # noqa: E731
@@ -248,7 +254,29 @@ class Recorded(unittest.TestCase):
         decided = {key[0] for version in take_records.pins() for key in table_answers.expected(table, version)}
         self.assertLessEqual(decided, {q['name'] for q in self.questions['questions']})
         for version in take_records.pins():
-            self.assertEqual(table_answers.contradictions(table, self.record('%s.json' % version), decided - awaited), [], version)
+            record = self.record('%s.json' % version)
+            self.assertEqual(table_answers.contradictions(table, record, decided - awaited), [], version)
+            if 'defaults-seen' not in awaited:
+                self.assertEqual(table_answers.seen(table, record)[0], [], version)
+
+    def test_the_expected_answers_depend_on(self):
+        table = contentlib.load('defaults-table.json')
+        for version in take_records.pins():
+            before = table_answers.expected(table, version)
+            for i, one in enumerate(table_answers.d.version_row(table, version)['preferences']):
+                if type(one['default']) not in (bool, int):
+                    continue
+                other = copy.deepcopy(table)
+                changed = table_answers.d.version_row(other, version)['preferences'][i]
+                changed['default'] = not one['default'] if type(one['default']) is bool else one['default'] + 3
+                self.assertEqual(table_answers.expected(other, version) != before, one['name'] in table_answers.DECIDES, one['name'])
+
+    def test_what_a_green_record_says_nothing_of_is_written_down(self):
+        with open(os.path.join(take_records.EXPECTED, 'README.md'), encoding='utf-8') as f:
+            part = f.read().split('## What a green result says nothing of')[1].split('\n## ')[0]
+        table = contentlib.load('defaults-table.json')
+        self.assertEqual(set(re.findall(r'`(\w+)`', part.split('\n\n')[2])), table_answers.unasked(table))
+        self.assertEqual(set(re.findall(r'`(\w+)`', part.split('\n\n')[4])), {one['name'] for one in table_answers.load_windows()['visible']})
 
     def record(self, name='44.12.2.json'):
         with open(os.path.join(take_records.EXPECTED, name), encoding='utf-8') as f:

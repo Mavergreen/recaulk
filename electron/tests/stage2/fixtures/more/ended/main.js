@@ -1,6 +1,6 @@
 'use strict';
 // One way for an app to end, or one thing that only a fresh app can be asked. Says what happens as it happens.
-const { app, BrowserWindow, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, protocol } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
@@ -48,6 +48,17 @@ const WAYS = {
   'process.exit, with a window': async () => { await watched(); process.exit(5); say('after process.exit'); },
   'process.exit, with an exitCode': () => { process.exitCode = 3; process.exit(); say('after process.exit'); },
   'process.exit in before-quit': () => { app.on('before-quit', () => { process.exit(6); say('after process.exit'); }); app.quit(); },
+  'process.exit in a window\'s close': async () => {
+    const win = await watched();
+    win.on('close', () => { process.exit(7); say('after process.exit'); });
+    win.close();
+    await goesOn();
+  },
+  'app.quit, and a window refuses': async () => {
+    (await watched()).on('close', (event) => { say('refused'); event.preventDefault(); });
+    app.quit();
+    await goesOn();
+  },
   'the last window closes': async () => { (await watched()).close(); await goesOn(1500); },
   'the last window closes, and somebody listens': async () => {
     app.on('window-all-closed', () => say('window-all-closed'));
@@ -81,6 +92,17 @@ const WAYS = {
     say('the box is gone');
     app.exit(0);
   },
+  // Whoever started it sends a signal once the box has had time to come.
+  'a box that waits, for a signal': async () => {
+    setTimeout(() => say('a timer ran'), 100);
+    await wait(50);
+    say('now');
+    dialog.showMessageBoxSync({ message: 'a question of the fixtures' });
+    say('the box is gone');
+    await wait(1000);
+    say('still here');
+    app.exit(9);
+  },
   'a box that does not wait': async () => {
     await page();
     setTimeout(() => say('a timer ran'), 100);
@@ -104,6 +126,19 @@ const WAYS = {
   },
   'no app.enableSandbox': 'app.enableSandbox',
 
+  'privileged schemes, in one call': async () => {
+    for (const name of ['one', 'two']) {
+      protocol.handle(name, () => new Response('<!doctype html><body>here</body>', { headers: { 'Content-Type': 'text/html' } }));
+      const win = window();
+      const got = await win.loadURL(`${name}://host/`).then(() => win.webContents.executeJavaScript(
+        `({ origin: location.origin, secure: isSecureContext, stores: (() => { try { return typeof localStorage; } catch (e) { return e.name; } })() })`), (e) => `rejects ${e.code}`);
+      say({ [name]: got });
+    }
+    app.exit(0);
+  },
+  'privileged schemes, in two calls': 'privileged schemes, in one call',
+  'no privileged schemes': 'privileged schemes, in one call',
+
   'node options': () => {
     say({ execArgv: process.execArgv, header: require('http').maxHeaderSize, options: String(process.env.NODE_OPTIONS), packaged: app.isPackaged });
     app.exit(0);
@@ -122,6 +157,13 @@ if (how === 'the switch disable-web-security') app.commandLine.appendSwitch('dis
 if (how === 'the argument --disable-web-security') app.commandLine.appendArgument('--disable-web-security');
 if (how.includes('disable-web-security')) say({ hasSwitch: app.commandLine.hasSwitch('disable-web-security') });
 if (how === 'app.enableSandbox') app.enableSandbox();
+const scheme = (name) => ({ scheme: name, privileges: { standard: true, secure: true } });
+if (how === 'privileged schemes, in one call') protocol.registerSchemesAsPrivileged([scheme('one'), scheme('two')]);
+if (how === 'privileged schemes, in two calls') {
+  for (const name of ['one', 'two']) {
+    try { protocol.registerSchemesAsPrivileged([scheme(name)]); } catch (e) { say(`${name} throws ${e.message}`); }
+  }
+}
 if (how === 'process.exit before ready') { process.exit(5); say('after process.exit'); }
 if (how === 'an exception before ready') setImmediate(() => { throw new Error('nobody catches this'); });
 app.whenReady().then(() => {
