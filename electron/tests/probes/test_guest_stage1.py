@@ -3,6 +3,7 @@
 #       back from the log whole
 import base64
 import filecmp
+import hashlib
 import json
 import os
 import random
@@ -377,6 +378,7 @@ class GuestStage1Test(fake.Fixture):
 
     def test_a_damaged_raw_trace_is_told(self):
         _, out, _, _ = self.stage1("stage1-before")
+        self.assertIn('RAW-TRACE EXPECT {"names": ["before-1", "before-2", "before-3", "before-4", "before-5"], "traces": 5}', out.splitlines())
         first = [l for l in out.splitlines() if l.startswith("RAW-TRACE DATA before-2 1 ")][0]
         for name, damaged, why in (("lost", out.replace(first + "\n", ""), "before-2: damaged: no line '1'"),
                                    ("changed", out.replace(first, first[:-40] + "A" * 40),
@@ -437,7 +439,7 @@ class GuestStage1Test(fake.Fixture):
         self.assertNotIn("raw traces not printed", self.verdict(out))
         whole = os.path.getsize(os.path.join(self.work, "before", "1", "fd3.out"))
         self.assertGreater(whole, 2000000)
-        self.assertLess(sum(one["bytes"] for one in parts["raw"]), 2 * whole)
+        self.assertLess(sum(one["bytes"] for one in parts["raw"]), 3 * whole)
         said, code, back = self.read_back(out)
         self.assertEqual((code, len(os.listdir(back))), (0, 15), said)
         for name in ("before", "after", "deferred"):
@@ -480,6 +482,12 @@ class RawTest(unittest.TestCase):
         self.log += out
         return json.loads(out.splitlines()[-1][len("ELECTRON-PROBE "):])
 
+    def announce(self):
+        p = subprocess.Popen([os.environ.get("GUEST_PYTHON", sys.executable), "-B", os.path.join(fake.BASELINE, "stage1.py"), "expect",
+                              os.path.join(self.dir, "ledger")], stdout=subprocess.PIPE, universal_newlines=True)
+        self.log += p.communicate()[0]
+        self.assertEqual(p.returncode, 0)
+
     def read(self, log=None, wrap=""):
         path, back = os.path.join(self.dir, "log"), tempfile.mkdtemp(dir=self.dir)
         with open(path, "w") as f:
@@ -502,7 +510,8 @@ class RawTest(unittest.TestCase):
         first = self.raw("before-1", self.shot(png(rows)))
         self.assertGreater(first["bytes"], 1000000)
         for n, (out, most) in enumerate((
-                (self.shot(png(rows)), 2000),                                      # the same picture
+                (self.shot(png(rows)), 2000000),                                   # the same picture, for its second copy
+                (self.shot(png(rows)), 2000),                                      # and from then on
                 (self.shot(png(clock(rows, 1))).replace(b"/", b"\\/"), 20000),      # another, its slashes escaped
                 (self.shot(png(clock(rows, 2), piece=9000)), 20000),               # cut into other chunks
                 (self.shot(png(clock(rows, 3))[:-9]), 2000000),                    # one cut short, so no picture
@@ -513,6 +522,7 @@ class RawTest(unittest.TestCase):
             said = self.raw("before-%d" % n, out)
             self.assertEqual(said["status"], "printed")
             self.assertLess(said["bytes"], most, n)
+        self.announce()
         code, said, found = self.read()
         self.assertEqual(code, 0, said)
         self.assertEqual(found, self.made)
@@ -524,6 +534,7 @@ class RawTest(unittest.TestCase):
         self.assertEqual(self.raw("before-2", big + self.shot(png(screen())), **limit)["status"], "dropped")
         self.assertEqual(self.raw("before-3", big, **limit)["status"], "printed")
         del self.made["before-2"]
+        self.announce()
         code, said, found = self.read()
         self.assertEqual((code, found), (0, self.made), said)
 
@@ -532,11 +543,56 @@ class RawTest(unittest.TestCase):
         self.raw("before-1", self.shot(png(rows)))
         self.raw("before-2", self.shot(png(clock(rows, 1))))
         self.raw("before-3", b"{}\n")
-        lost = [l for l in self.log.splitlines(True) if l.startswith("RAW-TRACE DATA blob-")][7]
-        code, said, found = self.read(self.log.replace(lost, ""))
+        self.announce()
+        picture = "RAW-TRACE DATA blob-" + hashlib.sha256(encoded(png(rows)).encode("ascii")).hexdigest()[:16]
+        copies = [[l for l in self.log.splitlines(True) if l.startswith(picture + end)] for end in (" ", "-2 ")]
+        self.assertEqual(len(copies[0]), len(copies[1]))
+        self.assertGreater(len(copies[0]), 7)
+        # one copy damaged costs nothing, and is told
+        for copy in copies:
+            code, said, found = self.read(self.log.replace(copy[7], ""))
+            self.assertEqual((code, found), (0, self.made), said)
+            self.assertIn("damaged: no line '8'; another copy of it is whole", said)
+        code, said, found = self.read(self.log.replace(copies[0][7], "").replace(copies[1][7], ""))
         self.assertEqual((code, list(found)), (1, ["before-3"]), said)
         for name in ("before-1", "before-2"):
             self.assertIn("%s: damaged: " % name, said)
+
+    def test_a_picture_is_printed_again_when_a_second_trace_needs_it_and_only_then(self):
+        rows, icon = screen(), encoded(os.urandom(300000)).encode("ascii")
+        sizes = [self.raw("before-%d" % n, out)["bytes"] for n, out in enumerate(
+            (self.shot(png(rows)), icon + b"\n", icon + b"\n", icon + b"\n", self.shot(png(screen(700)))), 1)]
+        self.assertGreater(sizes[2], 400000)
+        self.assertLess(sizes[3], 2000)
+        names = [l.split()[2] for l in self.log.splitlines() if l.startswith("RAW-TRACE END blob-")]
+        self.assertEqual(sorted(name.count("-") for name in names), [1, 1, 1, 2])
+        # a copy that does not fit is left out, and its trace is not
+        self.raw("before-6", self.shot(png(rows)), STAGE1_RAW_LIMIT=str(sum(sizes) + 5000))
+        self.assertNotIn(" blob-%s-2 " % hashlib.sha256(encoded(png(rows)).encode("ascii")).hexdigest()[:16], self.log)
+        self.announce()
+        code, said, found = self.read()
+        self.assertEqual((code, found), (0, self.made), said)
+
+    def test_a_trace_whose_begin_is_lost_or_cut_is_named_and_costs_only_itself(self):
+        for n in (1, 2, 3):
+            self.raw("before-%d" % n, b"{}\n" * n)
+        self.announce()
+        begin = [l for l in self.log.splitlines(True) if l.startswith("RAW-TRACE BEGIN") and '"before-2"' in l][0]
+        whole = "".join(l for l in self.log.splitlines(True) if "before-2" not in l or " EXPECT " in l)
+        for log in (self.log.replace(begin, ""), self.log.replace(begin, begin[:40] + "\n"), self.log.replace(begin, "RAW-TRACE BEGIN\n"),
+                    self.log.replace(begin, 'RAW-TRACE BEGIN {"name": "before-2"}\n'), self.log.replace(begin, "RAW-TRACE BEGIN {}\n"),
+                    self.log.replace("RAW-TRACE END before-2\n", "RAW-TRACE END\n"),
+                    self.log.replace("RAW-TRACE END before-2\n", ""), whole):
+            code, said, found = self.read(log)
+            self.assertEqual((code, sorted(found)), (1, ["before-1", "before-3"]), said)
+            self.assertIn("before-2: damaged: ", said)
+
+    def test_a_log_that_does_not_say_what_it_holds_is_not_whole(self):
+        self.raw("before-1", b"{}\n")
+        for more, why in (("", "does not say"), ("RAW-TRACE EXPECT {\"nam\n", "does not say"), ("RAW-TRACE EXPECT\n", "does not say")):
+            code, said, found = self.read(self.log + more)
+            self.assertEqual((code, list(found)), (1, ["before-1"]), said)
+            self.assertIn(why, said)
 
     def test_a_reader_whose_zlib_packs_otherwise_says_so_and_keeps_the_picture(self):
         # platform: some builds of Python have zlib-ng, which packs the same bytes into others

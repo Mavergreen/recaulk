@@ -8,6 +8,7 @@
        stage1.py compare SET BEFORE AFTER LIST   whether AFTER's traces are BEFORE's; LIST names the varying lanes
        stage1.py details SET BEFORE AFTER        whether AFTER's checks have BEFORE's results and detail texts
        stage1.py raw LEDGER NAME DIR             print DIR's trace so that a job log holds it
+       stage1.py expect LEDGER                   print the names of the traces raw printed, once all are
        stage1.py read LOG OUT                    write every trace LOG holds to OUT/NAME, a directory this makes
        stage1.py verdict LOG                     judge LOG's lines, and exit 0 only on PASS
 
@@ -15,11 +16,12 @@ PASSES, BEFORE and AFTER are directories guest-baseline.sh passes wrote: one num
 trace and checks.json, and "complete", which lists the numbers of the complete ones.
 raw prints at most 25 MB in all, counted in the file LEDGER (STAGE1_RAW_LIMIT, in bytes, replaces that). What does not fit
 is named as dropped, except that the first trace is always printed whole. A long run of base64, which is a picture, is
-printed once, apart, under its hash; the directory LEDGER.blobs keeps those printed. A PNG as large as an earlier one is
+printed apart, under its hash, and once more when a second trace first needs it, if that fits, so that a line the log lost
+does not cost every trace that has it. The directory LEDGER.blobs keeps those printed. A PNG as large as an earlier one is
 printed as what differs in its rows, if packing them again here gives the very same file (G1, run 51867871824: the screen
 differs in 78 of 800 rows from pass to pass, and is most of a 3.4 MB trace). read is for the machine the log was fetched to:
-it takes a log with or without what GitHub puts before each line, checks every trace against its SHA-256, and exits 1 if
-any is damaged or there is none. It also exits 1, and says so, when this Python's zlib packs a picture otherwise than the
+it takes a log with or without what GitHub puts before each line, checks every trace against its SHA-256, writes those that
+are whole, and exits 1 if any is damaged or missing, there is none, or the log lost the list of them. It also exits 1, and says so, when this Python's zlib packs a picture otherwise than the
 host did: that trace is written with the host's pixels and another packing.
 """
 import base64
@@ -216,9 +218,13 @@ def seen_picture(text):
         return None
 
 
+def blob_name(found, copy=""):
+    return "blob-" + found[:16] + copy
+
+
 def pack_blob(text, known):
-    """TEXT for the log: how to make it again in a line of JSON, then what that needs. KNOWN is {hash: text} of those printed
-    whole."""
+    """(the hash of the text it is drawn from, or None; TEXT for the log: how to make it again in a line of JSON, then what that
+    needs). KNOWN is {hash: text} of those printed whole."""
     shown = seen_picture(text)
     for name in sorted(known) if shown else ():
         base = seen_picture(known[name])
@@ -227,9 +233,9 @@ def pack_blob(text, known):
         for level in range(1, 10):
             if drawn(shown[0], shown[1], level) == text:
                 about = dict(shown[0], base=name, level=level)
-                return False, bz2.compress(json.dumps(about, sort_keys=True).encode("ascii") + b"\n" + differing(shown[1], base[1]))
+                return name, bz2.compress(json.dumps(about, sort_keys=True).encode("ascii") + b"\n" + differing(shown[1], base[1]))
         break
-    return True, bz2.compress(b"{}\n" + text)
+    return None, bz2.compress(b"{}\n" + text)
 
 
 def raw_lines(name, data, **about):
@@ -245,24 +251,34 @@ def do_raw(ledger, name, directory):
     store = ledger + ".blobs"
     if not os.path.isdir(store):
         os.mkdir(store)
-    printed, known = set(), {}
+    # spec: Blobs -- the store holds each as it was printed, with its text's hash and copies in the name
+    printed, copies, known = {}, {}, {}
     for kept in os.listdir(store):
-        printed.add(kept.split(".")[0])
-        if kept.endswith(".whole"):
-            with open(os.path.join(store, kept), "rb") as opened:
-                known[kept.split(".")[0]] = opened.read()
-    new, lines, lifted, held = [], [], [], []
+        found, count = kept.split(".")
+        with open(os.path.join(store, kept), "rb") as opened:
+            printed[found] = opened.read()
+        copies[found] = int(count)
+        head, _, rest = bz2.decompress(printed[found]).partition(b"\n")
+        if head == b"{}":
+            known[found] = rest
+    before = set(printed)
+    lines, lifted, held, needed = [], [], [], set()
 
     def lift(match):
         text = match.group(0)
         found = digest(text)
         if found not in printed:
-            whole, data = pack_blob(text, known)
-            if whole:
+            base, printed[found] = pack_blob(text, known)
+            if base is None:
                 known[found] = text
-            printed.add(found)
-            new.append((found + (".whole" if whole else ".drawn"), text if whole else b""))
-            lines.extend(raw_lines("blob-" + found[:16], data, blob=found))
+            else:
+                needed.add(base)
+            copies[found] = 1
+            lines.extend(raw_lines(blob_name(found), printed[found], blob=found))
+        elif found in before:
+            needed.add(found)
+            if found not in known:
+                needed.add(json.loads(bz2.decompress(printed[found]).partition(b"\n")[0].decode("ascii"))["base"])
         return b"\0blob:" + found.encode("ascii") + b"\0"
 
     for kept in KEPT:
@@ -290,15 +306,35 @@ def do_raw(ledger, name, directory):
     if not held or used and used + size > limit:
         part("raw", name=name, status="dropped" if held else "empty", bytes=size)
         return 0
+    for found in sorted(needed & before):
+        again = raw_lines(blob_name(found, "-2"), printed[found], blob=found)
+        more = sum(len(line) + 1 for line in again)
+        if copies[found] == 1 and used + size + more <= limit:
+            os.unlink(os.path.join(store, found + ".1"))
+            before.discard(found)
+            copies[found] = 2
+            lines += again
+            size += more
     with open(ledger, "w") as opened:
         opened.write("%d\n" % (used + size))
+    with open(ledger + ".names", "a") as opened:
+        opened.write(name + "\n")
     for line in lines:
         print(line)
     sys.stdout.flush()
-    for kept, data in new:
-        with open(os.path.join(store, kept), "wb") as written:
-            written.write(data)
+    for found in set(printed) - before:
+        with open(os.path.join(store, "%s.%d" % (found, copies[found])), "wb") as written:
+            written.write(printed[found])
     part("raw", name=name, status="printed", bytes=size)
+    return 0
+
+
+def do_expect(ledger):
+    names = []
+    if os.path.exists(ledger + ".names"):
+        with open(ledger + ".names") as opened:
+            names = opened.read().split()
+    print("%sEXPECT %s" % (RAW, json.dumps({"names": names, "traces": len(names)}, sort_keys=True)))
     return 0
 
 
@@ -325,21 +361,45 @@ class Blobs(object):
         return self.made[name]
 
 
+def table(text):
+    """The JSON object TEXT is, or an empty one."""
+    try:
+        found = json.loads(text)
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def printed_name(text):
+    found = table(text.strip())
+    return [found["name"]] if found.get("part") == "raw" and found.get("status") == "printed" and "name" in found else []
+
+
 def do_read(log, out):
-    begun, lines, ended = {}, {}, set()
+    begun, lines, ended, expected, announced = {}, {}, set(), set(), False
     with io.open(log, encoding="utf-8", errors="replace") as opened:
         for line in opened:
-            words = line.partition(RAW)[2].strip().split(" ", 1)
-            if words[0] == "BEGIN" and words[1].startswith("{"):
-                about = json.loads(words[1])
-                begun[about["name"]] = about
-            elif words[0] == "DATA" and words[1].count(" ") == 2:
-                name, number, text = words[1].split(" ")
+            if MARK in line and '"raw"' in line:
+                expected.update(printed_name(line.partition(MARK)[2]))
+            kind, _, rest = line.partition(RAW)[2].strip().partition(" ")
+            if kind == "BEGIN":
+                about = table(rest)
+                if isinstance(about.get("name"), type(u"")) and isinstance(about.get("lines"), int) and "sha256" in about:
+                    begun[about["name"]] = about
+            elif kind == "EXPECT":
+                about = table(rest)
+                if isinstance(about.get("names"), list) and about.get("traces") == len(about["names"]):
+                    announced = True
+                    expected.update(about["names"])
+            elif kind == "DATA" and rest.count(" ") == 2:
+                name, number, text = rest.split(" ")
                 lines.setdefault(name, {})[number] = text
-            elif words[0] == "END":
-                ended.add(words[1])
+            elif kind == "END" and rest:
+                ended.add(rest)
 
     def data_of(name):
+        if name not in begun:
+            raise ValueError("no BEGIN line that can be read")
         about, held = begun[name], lines.get(name, {})
         if not re.match(r"^[a-z0-9][a-z0-9-]*$", name):
             raise ValueError("odd name")
@@ -353,15 +413,21 @@ def do_read(log, out):
             raise ValueError("not the bytes its SHA-256 names")
         return data
 
-    bad, blobs = 0, Blobs()
+    bad, blobs, lost, new = 0, Blobs(), [], False
     os.makedirs(out)
-    for name in [name for name in sorted(begun) if "blob" in begun[name]]:
-        try:
-            blobs.data[begun[name]["blob"]] = data_of(name)
-        except ValueError as reason:
-            print("%s: damaged: %s" % (name, reason))
-            bad = 1
-    for name in [name for name in sorted(begun) if "blob" not in begun[name]]:
+    for name in sorted(begun):
+        if "blob" in begun[name]:
+            try:
+                data = data_of(name)
+                blobs.data.setdefault(begun[name]["blob"], data)
+            except ValueError as reason:
+                lost.append((name, reason))
+    for name, reason in lost:
+        # what this costs is told with each trace that needs it
+        print("%s: damaged: %s%s" % (name, reason, "; another copy of it is whole" if begun[name]["blob"] in blobs.data else ""))
+    for name in sorted(set(begun) | expected | set(lines) | ended):
+        if name.startswith("blob-"):
+            continue
         used, files = set(), []
 
         def put_back(match):
@@ -373,6 +439,7 @@ def do_read(log, out):
             names = archive.getnames()
             # a log from before pictures were printed apart (run 51867871824) has no such list
             lifted = archive.extractfile("lifted").read().decode("ascii").split() if "lifted" in names else []
+            new = new or "lifted" in names
             for kept in KEPT:
                 if kept in names:
                     data = archive.extractfile(kept).read()
@@ -394,6 +461,10 @@ def do_read(log, out):
             bad = 1
     if not begun:
         print("no raw trace in %s" % log)
+    elif new and not announced:
+        # a log from before there was a list has none to lose
+        print("the log does not say which traces it holds, so others may be missing: it ended early, or lost that line")
+        bad = 1
     return 1 if bad or not begun else 0
 
 
@@ -415,7 +486,7 @@ def do_verdict(log):
     return 0 if verdict.split()[0] == "PASS" else 1
 
 
-COMMANDS = {"trace": (do_trace, 1), "varying": (do_varying, 1), "compare": (do_compare, 4), "details": (do_details, 3),
+COMMANDS = {"expect": (do_expect, 1), "trace": (do_trace, 1), "varying": (do_varying, 1), "compare": (do_compare, 4), "details": (do_details, 3),
             "raw": (do_raw, 3), "read": (do_read, 2), "verdict": (do_verdict, 1)}
 
 

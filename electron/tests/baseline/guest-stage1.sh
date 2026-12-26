@@ -113,6 +113,7 @@ run() {
     compared details deferred "$W/before" "$W/deferred"
   fi
   leftovers
+  stage1 expect "$RAW_LEDGER"
   stage1 part part=end seconds:=$(($(date +%s) - began))
 }
 
