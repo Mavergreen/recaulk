@@ -111,6 +111,7 @@ function fromPartition(name) {
   // The directory comes with what is kept in it.
   const save = () => { if (place) fs.mkdirSync(place, { recursive: true }); if (file) fs.writeFileSync(file, JSON.stringify(kept)); };
   const watch = new EventEmitter();
+  const marks = {};
   const persistent = name.startsWith('persist:') && data;
   // As a disk that ignores case has it.
   const place = persistent ? path.join(data, 'Partitions', encodeURIComponent(name.slice(8).toLowerCase().normalize('NFC'))) : null;
@@ -120,13 +121,19 @@ function fromPartition(name) {
     cookies: {
       flushStore: async () => save(),
       on: (event, f) => watch.on(event, f),
-      set: async ({ url, name: k, value }) => {
+      set: async ({ url, name: k, value, httpOnly = false, expirationDate }) => {
         const at = new URL(url).hostname;
-        (kept.cookies[at] = kept.cookies[at] || {})[k] = value;
+        const all = kept.cookies[at] = kept.cookies[at] || {};
+        if (expirationDate < Date.now() / 1000) {
+          if (k in all) { delete all[k]; watch.emit('changed', {}, { name: k, value }, 'expired-overwrite', true); }
+          return;
+        }
+        all[k] = value;
+        marks[k] = { httpOnly, session: !expirationDate, expirationDate };
         watch.emit('changed', {}, { name: k, value }, 'explicit', false);
       },
-      remove: async (url, k) => { delete (kept.cookies[new URL(url).hostname] || {})[k]; watch.emit('changed', {}, { name: k, value: '' }, 'explicit', true); },
-      get: async ({ name: k }) => Object.values(kept.cookies).flatMap((all) => Object.entries(all)).filter(([n]) => !k || n === k).map(([name, value]) => ({ name, value })),
+      remove: async (url, k) => { const all = kept.cookies[new URL(url).hostname] || {}; if (!(k in all)) return; delete all[k]; watch.emit('changed', {}, { name: k, value: '' }, 'explicit', true); },
+      get: async ({ name: k }) => Object.values(kept.cookies).flatMap((all) => Object.entries(all)).filter(([n]) => !k || n === k).map(([name, value]) => ({ name, value, ...marks[name] })),
     },
     flushStorageData: save,
     ...(parseInt(VERSION, 10) >= 35 ? { registerPreloadScript: ({ filePath }) => { ses.preloads.push(filePath); } }
@@ -326,7 +333,10 @@ class Page extends EventEmitter {
     const later = (request, value) => { request.result = value; setImmediate(() => request.onsuccess && request.onsuccess()); return request; };
     const database = this.ses.kept.database;
     const local = () => (page.ses.kept.local[page.origin] = page.ses.kept.local[page.origin] || {});
+    // As the fixture reads it: the text is in the event at 44, and the third value at 28.
+    const say = (level) => (message) => { if (!FAULTS.has('silent-page')) this.contents.emit('console-message', ...(parseInt(VERSION, 10) >= 35 ? [{ message }] : [{}, level, message])); };
     Object.assign(this.window, {
+      console: { log: say(1), warn: say(2), error: say(3) },
       origin: this.origin, Notification: { requestPermission: () => this.permission('notifications') },
       open: (url, _name, features) => this.contents.opens(this, url && new URL(url, this.url).href, features || ''),
       MouseEvent: class {},
@@ -586,7 +596,10 @@ class Contents extends EventEmitter {
   async insertCSS() { return 'key'; }
   async executeJavaScript(code, gesture) { if (gesture && this.page.window.navigator) this.page.window.navigator.userActivation.hasBeenActive = true; return cloned(await vm.runInContext(code, this.page.window)); }
   setWindowOpenHandler(f) { this.opensBy = f; }
-  sendInputEvent({ type }) { if (type === 'mouseUp' && !(FAULTS.has('deaf-hidden') && !this.shown)) setImmediate(() => this.page.link.click(true)); }
+  sendInputEvent({ type }) {
+    if (type !== 'mouseUp' || FAULTS.has('deaf-hidden') && !this.shown) return;
+    setTimeout(() => { if (this.page.link && !this.gone) this.page.link.click(true); }, FAULTS.has('late-hidden') && !this.shown ? 1300 : 0);
+  }
   opens(page, url, features, frameName, how = 'open', alone = false) {
     let said;
     try {

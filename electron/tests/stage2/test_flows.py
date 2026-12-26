@@ -31,7 +31,7 @@ class Flows(unittest.TestCase):
     def test_all(self):
         result = self.run_as()
         found = r.verdicts(result)
-        self.assertEqual({v: found.count(v) for v in set(found)}, {'holds': 42, 'noticed': 30, 'recorded': 40},
+        self.assertEqual({v: found.count(v) for v in set(found)}, {'holds': 42, 'noticed': 30, 'recorded': 42},
                          self.why(result, 'holds', 'noticed'))
         self.assertEqual({n: r.went_wrong(x) for n, x in result['questions'].items() if r.went_wrong(x)}, {})
         # Here, where everything can be taken out, a claim that is only told of Electron has to be noticed too.
@@ -141,8 +141,11 @@ class Flows(unittest.TestCase):
 
     def test_a_page_moves_on_while_it_waits(self):
         notes = self.question('moves-on', '')['notes']
-        self.assertEqual({name for name, one in notes.items() if one['its'] == 'resolves'}, {'nothing owed, after 300 ms'})
-        self.assertEqual({name for name, one in notes.items() if not one['the server had been asked, as it moved'] and 'after' in name},
+        # The stand-in's page waits for what is in its text, and not for what a script asks for.
+        text = {name for name in notes if 'XHR' not in name and 'script\'s' not in name}
+        self.assertEqual((len(notes), len(text)), (13, 8))
+        self.assertEqual({name for name in text if notes[name]['its'] == 'resolves'}, {'nothing owed, after 300 ms'})
+        self.assertEqual({name for name, one in notes.items() if not one.get('the server had been asked, as it moved') and 'after' in name},
                          {'nothing owed, after 300 ms'})
 
     def test_only_the_cases_with_a_gesture_have_one(self):
@@ -163,22 +166,50 @@ class Flows(unittest.TestCase):
         thrown = self.question('open-throws', '')['notes']
         self.assertEqual(thrown['it throws']['heard'], [['uncaughtException', 'Error: the handler failed']])
         notes = self.question('open-no-action', '')['notes']
-        self.assertEqual({name: one['heard'] for name, one in notes.items() if one['heard']},
+        self.assertEqual({name: one['heard'] for name, one in notes.items() if one['heard'] and 'complains' not in name},
                          {'it gives ' + x: [['console.error', 'no action']] for x in ('undefined', 'null', '{}', 'an unknown action')})
         for name, one in {**thrown, **notes}.items():
             self.assertEqual((one['window.open gives'], one['windows made'], one['the handler was asked']),
                              ('a window', 1, 1) if name == 'it allows' else ('null', 0, 1), name)
 
+    def test_a_place_where_nothing_is_heard_is_noticed(self):
+        self.assertEqual(self.run_as('28.3.3', 'questions/open-throws')['questions']['open-throws']['verdict'], 'recorded')
+        deaf = self.run_as(only='questions/open-throws', faults='silent-page')['questions']['open-throws']
+        self.assertEqual(deaf['verdict'], 'INCOMPLETE')
+        self.assertIn('a complaint is heard in each place', deaf['why'])
+
     def test_only_a_click_as_a_persons_is_trusted(self):
         for faults in ('', 'deaf-hidden'):
             notes = self.question('link-clicks', faults)['notes']
-            self.assertEqual(len(notes), 18)
+            idle = notes.pop('_blank: nobody clicks')
+            self.assertEqual((idle['asked'], len(notes)), ([], 18))
             for name, one in notes.items():
                 person, gone = name.endswith('sendInputEvent'), name.startswith('no target')
                 self.assertEqual(one['clicks, and if trusted'], 'the page is gone' if gone else [person], name)
                 self.assertEqual(one['the window had to be shown'], person and bool(faults), name)
                 self.assertEqual([x['frameName'] for x in one['asked']], [] if gone else ['other' if 'a name' in name else '_blank'], name)
                 self.assertEqual(one['clicks heard'], 1, name)
+
+    def test_a_late_click_costs_no_answer(self):
+        notes = self.question('link-clicks', 'late-hidden')['notes']
+        self.assertEqual(notes['_blank: sendInputEvent']['clicks, and if trusted'], [True, True])
+        self.assertEqual(r.went_wrong({'notes': notes}), [])
+
+    def test_the_apps_cookies_in_order(self):
+        notes = self.question('app-cookies', '')['notes']
+        self.assertEqual(r.went_wrong({'notes': notes}), [])
+        self.assertEqual(notes['one is removed']['order'], [[1, 'changed', 'a', '1', 'explicit', False], [1, 'set resolves'],
+                                                            [2, 'changed', 'a', '', 'explicit', True], [2, 'remove resolves']])
+        self.assertEqual([x[4] for x in notes['an expired one over one that is there']['order'] if x[1] == 'changed'], ['explicit', 'expired-overwrite'])
+        self.assertEqual([notes[n]['in the end'][0]['days left'] for n in ('the same with an expiry', 'the same with a later expiry')], [1, 2])
+
+    def test_the_first_message_has_its_place(self):
+        notes = self.question('first-message', '')['notes']
+        self.assertEqual((r.went_wrong({'notes': notes}), len(notes)), ([], 10))
+        for name, events in notes.items():
+            said = [x for x in events if isinstance(x, dict)]
+            self.assertEqual([x['message'] for x in said].count('first'), 2 if 'frame' in name else 1, name)
+            self.assertIn(['did-navigate', said[0]['from']], events, name)
 
     def differs(self, faults, slug, *claims):
         result = self.run_as(only='A1-sandboxed/' + slug, faults=faults)

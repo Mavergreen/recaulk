@@ -33,7 +33,7 @@ const LOADING = ['did-start-loading', 'did-start-navigation', 'did-navigate', 'd
 // What goes wrong while `work` runs, in the app: what nothing caught, and what is written on the console. run.js would take the
 // first for a fault of the case, so its listeners are away meanwhile: only one case may run at a time.
 async function overhear(heard, work) {
-  const say = (where, ...what) => { if (heard.length < 12) heard.push([where, ...what.map((v) => (v instanceof Error ? `${v.name}: ${v.message}` : String(v)))]); };
+  const say = (where, ...what) => { if (heard.length < 16) heard.push([where, ...what.map((v) => (v instanceof Error ? `${v.name}: ${v.message}` : String(v)))]); };
   const names = ['uncaughtException', 'unhandledRejection'];
   const usual = names.map((name) => process.listeners(name));
   const [mine, own] = [names.map((name) => (error) => say(name, error)), { ...console }];
@@ -55,7 +55,15 @@ async function overhear(heard, work) {
 async function opened(r, handlers) {
   const its = await site();
   const shown = { overrideBrowserWindowOptions: { show: false } };
-  const all = { 'it allows': () => ({ action: 'allow', ...shown }), 'it denies': () => ({ action: 'deny' }), ...handlers };
+  // One in each place that overhear() and the page listen to.
+  const complains = () => {
+    for (const how of ['error', 'warn', 'log']) console[how]('known');
+    for (const stream of ['stderr', 'stdout']) process[stream].write('known');
+    Promise.reject(new Error('known'));
+    setImmediate(() => { throw new Error('known'); });
+    return { action: 'deny' };
+  };
+  const all = { 'it allows': () => ({ action: 'allow', ...shown }), 'it denies': () => ({ action: 'deny' }), 'it denies, and complains': complains, ...handlers };
   const got = await r.cases(Object.keys(all), async (name) => {
     const [win, heard, made] = [make(), [], []];
     let asked = 0;
@@ -72,6 +80,7 @@ async function opened(r, handlers) {
         const page = await outcome(ask(win, `(() => {
           window.errors = [];
           addEventListener('error', (event) => { errors.push(event.message); });
+          ${all[name] === complains ? `console.error('known'); setTimeout(() => { throw new Error('known'); }, 0);` : ''}
           try { window.child = window.open('/quick?child'); } catch (e) { return 'throws ' + e.name + ': ' + e.message; }
           return child === null ? 'null' : typeof child === 'object' ? 'a window' : typeof child;
         })()`).then((value) => { throw Object.assign(new Error(value), { code: 'its value' }); }), 2500);
@@ -87,6 +96,14 @@ async function opened(r, handlers) {
   }, { ms: 8000 });
   const windows = (name) => (got[name] || {})['windows made'];
   r.control('a window comes if it is allowed, and none if it is denied', [windows('it allows'), windows('it denies')], [1, 0]);
+  const known = (name) => {
+    const { heard = [], 'later, in the page': { errors = [] } = {} } = got[name] || {};
+    const has = (what) => what.join().includes('known');
+    return [...new Set([...heard.filter(has).map(([where]) => where), ...(errors.some((e) => has([e])) ? ['the page'] : [])])].sort();
+  };
+  r.control('a complaint is heard in each place', known('it denies, and complains'),
+    ['console.error', 'console.log', 'console.warn', 'stderr', 'stdout', 'the page', 'the page\'s console', 'uncaughtException', 'unhandledRejection']);
+  r.control('and none where there was none', known('it denies'), []);
 }
 
 run({
@@ -94,13 +111,17 @@ run({
   async 'moves-on'(r) {
     const cases = { 'nothing owed, after 300 ms': ['nothing', 300], 'an image owed, after 300 ms': ['image', 300],
       'a script owed, after 300 ms': ['script', 300], 'an async script owed, after 300 ms': ['async script', 300],
-      'a frame owed, after 300 ms': ['frame', 300], 'an image owed, at once': ['image', 0], 'a frame owed, at once': ['frame', 0] };
+      'a frame owed, after 300 ms': ['frame', 300], 'an image owed, at once': ['image', 0], 'a frame owed, at once': ['frame', 0],
+      'an XHR owed, after 300 ms': ['an XHR', 300], 'an XHR owed, at once': ['an XHR', 0],
+      'a script\'s image owed, after 300 ms': ['a script\'s image', 300], 'a script\'s image owed, at once': ['a script\'s image', 0],
+      'an image owed, and it stays': ['image', null], 'an XHR owed, and it stays': ['an XHR', null] };
     const got = await r.cases(Object.keys(cases), async (name) => {
       const [what, ms] = cases[name];
       const its = await site();
       const win = make();
       const events = listen(win, LOADING);
       try {
+        if (ms === null) return { its: await outcome(win.loadURL(`${its.origin}/owes?what=${encodeURIComponent(what)}&stays`), 3500) };
         const how = await outcome(win.loadURL(`${its.origin}/owes?what=${encodeURIComponent(what)}&ms=${ms}&to=/quick`), 3500);
         await until('the page to move on', () => its.said.includes('moves'), 1500);
         await until('the next page', () => win.webContents.getURL().endsWith('/quick'), 1500).catch(() => {});
@@ -111,7 +132,8 @@ run({
       } finally {
         win.destroy();
       }
-    }, { atOnce: 4, ms: 8000 });
+    }, { atOnce: 5, ms: 8000 });
+    r.control('a page that waits for an image for good is never done', (got['an image owed, and it stays'] || {}).its, 'still pending after 3500 ms');
     r.control('a page that owes nothing moves on once it is done', (got['nothing owed, after 300 ms'] || {}).its, 'resolves');
   },
 
@@ -304,6 +326,7 @@ run({
       'a name': { target: 'other' }, 'a name, noopener': { target: 'other', rel: 'noopener' }, 'no target, noopener': { rel: 'noopener' } };
     const cases = {};
     for (const link of Object.keys(links)) for (const how of ['sendInputEvent', 'click()', 'click() with a gesture']) cases[`${link}: ${how}`] = [links[link], how];
+    cases['_blank: nobody clicks'] = [links._blank, 'nothing'];
     const got = await r.cases(Object.keys(cases), async (name) => {
       const [link, how] = cases[name];
       const its = await site();
@@ -333,7 +356,7 @@ run({
           await until('the click', () => its.said.length, 1000).catch(() => {});
           // A hidden window may take no input at all.
           if (!its.said.length) { shown = true; win.showInactive(); await wait(500); press(); }
-        } else await webContents.executeJavaScript('void link.click()', how !== 'click()');
+        } else if (how !== 'nothing') await webContents.executeJavaScript('void link.click()', how !== 'click()');
         await until('the handler or a window', () => asked.length || made.length, 1200).catch(() => {});
         await wait(500);
         const child = made[0] && !made[0].isDestroyed() ? await Promise.race([wait(1000).then(() => 'no answer'),
@@ -343,8 +366,100 @@ run({
       } finally {
         for (const one of [...made, win]) if (!one.isDestroyed()) one.destroy();
       }
-    }, { atOnce: 3 });
-    const one = got['_blank: sendInputEvent'] || {};
-    r.control('a click as a person\'s reaches the link', one['clicks, and if trusted'], [true]);
+    }, { atOnce: 3, ms: 8000 });
+    // One that came late has a second beside it.
+    const clicks = (got['_blank: sendInputEvent'] || {})['clicks, and if trusted'];
+    r.control('a click as a person\'s reaches the link', Array.isArray(clicks) && clicks.length > 0 && clicks.every((trusted) => trusted === true), true);
+    const idle = got['_blank: nobody clicks'] || {};
+    r.control('a link that nobody clicks opens nothing', [idle['clicks heard'], idle.asked, idle['windows made']], [0, [], 0]);
+  },
+
+  // spec: ../more/main.js "stores" -- what it left out of the app's own cookies. The order is that of one list: events, and promises
+  //       as they settle
+  async 'app-cookies'(r) {
+    const DAY = 86400;
+    const now = Math.floor(Date.now() / 1000);
+    const url = 'http://127.0.0.1/';
+    const set = (value, more = {}) => ['set', { url, name: 'a', value, ...more }];
+    const [remove, first, tomorrow] = [['remove', url, 'a'], set('1'), { expirationDate: now + DAY }];
+    const cases = {
+      'nothing is done': [], 'one is set': [first], 'one is removed': [first, remove], 'one that isn\'t there is removed': [remove],
+      'an expired one over one that is there': [first, set('1', { expirationDate: now - DAY })], 'an expired one of another value over one that is there': [first, set('2', { expirationDate: now - DAY })],
+      'an expired one, and none is there': [set('1', { expirationDate: now - DAY })],
+      'the same again': [first, first], 'the same with httpOnly': [first, set('1', { httpOnly: true })], 'the same without httpOnly': [set('1', { httpOnly: true }), first],
+      'the same with an expiry': [first, set('1', tomorrow)], 'the same with a later expiry': [set('1', tomorrow), set('1', { expirationDate: now + 2 * DAY })],
+      'the same with the same expiry': [set('1', tomorrow), set('1', tomorrow)], 'another value': [first, set('2')],
+    };
+    const names = Object.keys(cases);
+    const got = await r.cases(names, async (name) => {
+      const { cookies } = session.fromPartition(`app cookies ${names.indexOf(name)}`);
+      const order = [];
+      let step = 0;
+      cookies.on('changed', (_event, cookie, cause, removed) => { order.push([step, 'changed', cookie.name, cookie.value, cause, removed]); });
+      for (const [method, ...values] of cases[name]) {
+        step += 1;
+        const its = step;
+        cookies[method](...values).then(() => order.push([its, `${method} resolves`]), (e) => order.push([its, `${method} rejects`, e.message]));
+        await wait(600);
+      }
+      if (!step) await wait(600);
+      return { order, 'in the end': (await cookies.get({})).map((c) => ({ name: c.name, value: c.value, httpOnly: c.httpOnly, session: c.session,
+        'days left': c.expirationDate ? Math.round((c.expirationDate - now) / DAY) : 'none' })) };
+    }, { atOnce: 4 });
+    const seen = (name) => { const { order = [], 'in the end': end = [] } = got[name] || {}; return [order.filter((x) => x[1] === 'changed').length > 0, end.length]; };
+    r.control('one that is set is heard of and kept', seen('one is set'), [true, 1]);
+    r.control('where nothing is done nothing is heard of', seen('nothing is done'), [false, 0]);
+    r.control('one that is removed is gone', seen('one is removed')[1], 0);
+  },
+
+  // The first message of a page's preload, among the events of that load.
+  async 'first-message'(r, { scratch }) {
+    const its = await site();
+    const other = its.origin.replace('127.0.0.1', 'localhost');
+    const spell = (value) => JSON.parse(JSON.stringify(value).split(its.origin).join('SITE').split(other).join('OTHER'));
+    const events = {};
+    ipcMain.on('first-message', (event, when, from) => {
+      const { sender } = event;
+      const frame = event.senderFrame;
+      event.returnValue = null;
+      events[sender.id].push({ message: when, from, 'the main frame\'s': frame === sender.mainFrame, 'its frame is at': frame ? frame.url : String(frame), 'the window is at': sender.getURL() });
+    });
+    const ways = { 'the first page': null, 'then one of the same site': `${its.origin}/quick?second`, 'then one of another site': `${other}/quick?second`, 'then a reload': 'reload',
+      'a page with a frame': null };
+    const cases = {};
+    for (const how of ['send', 'sendSync']) for (const way of Object.keys(ways)) cases[`${way}, by ${how}`] = [how, way];
+    const got = await r.cases(Object.keys(cases), async (name) => {
+      const [how, way] = cases[name];
+      const framed = way === 'a page with a frame';
+      const preload = path.join(scratch, `${how}.js`);
+      fs.writeFileSync(preload, `'use strict';
+        const { ipcRenderer } = require('electron');
+        ipcRenderer.${how}('first-message', 'first', location.href);
+        addEventListener('load', () => { setTimeout(() => { ipcRenderer.send('first-message', 'later', location.href); }, 100); });`);
+      const win = make({ webPreferences: { preload, nodeIntegrationInSubFrames: framed } });
+      const { webContents } = win;
+      const all = events[webContents.id] = [];
+      for (const one of ['did-navigate', 'did-frame-navigate', 'dom-ready', 'did-finish-load']) webContents.on(one, (_event, at) => { all.push([one, ...(typeof at === 'string' ? [at] : [])]); });
+      const done = () => until('the later message', () => all.filter((x) => x.message === 'later').length === (framed ? 2 : 1), 2000);
+      try {
+        await win.loadURL(`${its.origin}/${framed ? 'framed' : 'quick?first'}`);
+        await done();
+        if (ways[way]) {
+          all.length = 0;
+          if (ways[way] === 'reload') webContents.reload(); else await win.loadURL(ways[way]);
+          await done();
+        }
+        return spell(all);
+      } finally {
+        win.destroy();
+      }
+    }, { atOnce: 4 });
+    const later = (name, from) => {
+      const all = got[name] || [];
+      const at = all.findIndex((x) => x.message === 'later' && x.from === from);
+      return [(all[at] || {})['the main frame\'s'], all.slice(0, Math.max(at, 0)).some((x) => x[0] === 'did-navigate')];
+    };
+    r.control('a later message is the main frame\'s, and after did-navigate', later('the first page, by send', 'SITE/quick?first'), [true, true]);
+    r.control('a message of a frame in it is not', later('a page with a frame, by send', 'SITE/quick?frame')[0], false);
   },
 });

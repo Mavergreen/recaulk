@@ -5,7 +5,8 @@ const http = require('http');
 
 // Each owes one thing that never comes, but for the first.
 const OWES = { nothing: '', image: '<img src="/never">', script: '<script src="/never"></script>',
-  'async script': '<script async src="/never"></script>', frame: '<iframe src="/never"></iframe>' };
+  'async script': '<script async src="/never"></script>', frame: '<iframe src="/never"></iframe>',
+  'an XHR': `<script>var x = new XMLHttpRequest(); x.open('GET', '/never'); x.send();</script>`, 'a script\'s image': `<script>new Image().src = '/never';</script>` };
 
 async function site() {
   const said = [];
@@ -30,8 +31,11 @@ async function site() {
       const ms = Number(searchParams.get('ms'));
       const script = `<script>${ms ? `setTimeout(() => { ${go} }, ${ms});` : go}</script>`;
       const what = OWES[searchParams.get('what')];
+      if (searchParams.has('stays')) { page(what); return; }
       // What stops the parser would keep a script after it from running.
       page(ms ? script + what : what + script);
+    } else if (pathname === '/framed') {
+      page('<iframe src="/quick?frame"></iframe>');
     } else if (pathname === '/cookies') {
       const set = searchParams.getAll('set');
       page('cookies', set.length ? { 'Set-Cookie': set } : {});
