@@ -22,8 +22,11 @@ static NSString *script(NSString *world, NSDictionary *argument) {
             file([NSString stringWithFormat:@"world-%@.js", world]), json(argument)];
 }
 
+static id worldOf(NSString *name) { return [name isEqual:@"page"] ? factsWorld(nil) : factsWorld([@"recaulk-" stringByAppendingString:name]); }
+
 @implementation FactsBridge {
     NSDictionary *secrets;  // {secret: world}
+    NSMutableDictionary *texts;  // {world: its joined script}
     NSString *zoom;         // the factor last set, as clone.js has it. The view itself keeps its own
 }
 
@@ -38,14 +41,15 @@ static NSString *script(NSString *world, NSDictionary *argument) {
     NSDictionary *surfaces = [factsParsed(file(@"sandbox-surface.json")) objectForKey:@"rows"];
     NSString *version = [[[surfaces allKeys] sortedArrayUsingSelector:@selector(localizedStandardCompare:)] lastObject];
     if (!version) factsFinish(@"incomplete", @"sandbox-surface.json has no rows");
-    [host preload:script(@"page", @{@"nonce": nonce}) world:factsWorld(nil) everyFrame:NO];
-    void (^private)(void) = ^{ [host preload:script(@"private", @{@"secret": ofPrivate}) world:factsWorld(@"recaulk-private") everyFrame:NO]; };
-    if (first) private();
-    [host preload:script(@"preload", @{@"secret": ofPreload, @"nonce": nonce, @"viewId": @1, @"surface": [surfaces objectForKey:version],
+    texts = [NSMutableDictionary new];
+    [texts setObject:script(@"page", @{@"nonce": nonce}) forKey:@"page"];
+    [texts setObject:script(@"private", @{@"secret": ofPrivate}) forKey:@"private"];
+    [texts setObject:script(@"preload", @{@"secret": ofPreload, @"nonce": nonce, @"viewId": @1, @"surface": [surfaces objectForKey:version],
                                        @"versions": @{@"electron": version, @"node": @"24.6.0"}, @"systemVersion": @"10.9.5", @"argv": @[@"/stage2"], @"env": @{},
                                        @"preloads": @[@{@"path": @"/stage2/preload.js", @"source": source}]})
-            world:factsWorld(@"recaulk-preload") everyFrame:NO];
-    if (!first) private();
+              forKey:@"preload"];
+    for (NSString *world in first ? @[@"page", @"private", @"preload"] : @[@"page", @"preload", @"private"])
+        [host preload:[texts objectForKey:world] world:worldOf(world) everyFrame:NO];
     [host listen:@"recaulk" world:factsWorld(@"recaulk-preload")];
     [host listen:@"recaulk" world:factsWorld(@"recaulk-private")];
     FactsBridge *me = self;  // which lives as long as the run
@@ -53,6 +57,16 @@ static NSString *script(NSString *world, NSDictionary *argument) {
     host->message = [^(id message) { [me take:factsParsed([message body])]; } copy];
     host->committed = [^{ [me->claimed removeAllObjects]; } copy];
     return self;
+}
+
+- (void)explain {
+    for (NSString *world in @[@"page", @"preload", @"private"]) {
+        // spec: electron/runtime/js/world-page.js, world-preload.js, world-private.js -- MARK, which each sets once it has started
+        id marked = [host in:worldOf(world) run:[world isEqual:@"page"] ? @"'recaulk-page' in document" : @"'__recaulk' in window"];
+        if ([marked isKindOfClass:[NSNumber class]] && [marked boolValue]) continue;
+        fprintf(stderr, "stage2: the %s script did not start; what it throws, when run again:\n", [world UTF8String]);
+        [host in:worldOf(world) run:[texts objectForKey:world]];
+    }
 }
 
 - (NSString *)prompted:(NSString *)text {

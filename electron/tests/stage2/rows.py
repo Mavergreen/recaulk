@@ -185,19 +185,29 @@ class Findings(object):
 
 # Each judges one check of a report: (FINDINGS, its value, the report's other checks).
 
-def f1_loads(found, orders, _):
+def never_claimed(checks):
+    """The worlds, by their letters, that claimed in no load and in no page restored."""
+    orders = "".join(list(checks.get("loads") or ()) + list((checks.get("restored") or {}).get("orders") or ()))
+    return [world for world in "ph" if world not in orders]
+
+
+def f1_loads(found, orders, checks):
+    never = never_claimed(checks)
+    for world in never:
+        # then the script did not start, which says nothing of the claim. The log has what it threw
+        found.need(False, "%s script never claimed" % {"p": "the preload's", "h": "the private"}[world])
     for order, count in sorted(orders.items()):
         number(count)
         # C is the commit, p and h are the claims of the preload's and the host's own world, g is the page's first script
-        found.want(sorted(order) == ["C", "g", "h", "p"] and order[0] == "C" and order[-1] == "g", "%d loads went %s" % (count, order))
+        found.want(sorted(order) == sorted(set("Cghp") - set(never)) and order[0] == "C" and order[-1] == "g", "%d loads went %s" % (count, order))
     found.need(sum(orders.values()) == 100, "%d of 100 loads" % sum(orders.values()))
     first = set(min("ph", key=order.find) for order in orders if "p" in order and "h" in order)
     found.note("%s of the worlds: %s" % ("both orders" if len(first) == 2 else "one order", " ".join("%s:%d" % one for one in sorted(orders.items()))))
 
 
-def f1_restored(found, seen, _):
+def f1_restored(found, seen, checks):
     for order, count in sorted(seen["orders"].items()):
-        found.want(sorted(order) == ["C", "h", "p"] and order[0] == "C", "%d restored pages went %s" % (count, order))
+        found.want(sorted(order) == sorted(set("Chp") - set(never_claimed(checks))) and order[0] == "C", "%d restored pages went %s" % (count, order))
     same, cross = number(seen["same_site"]), number(seen["cross_site"])
     found.need(same >= 10, "%d pages came from the cache on a return from the same site, not 10" % same)
     found.need(sum(seen["orders"].values()) == same + cross, "%d orders of %d restored pages" % (sum(seen["orders"].values()), same + cross))
@@ -285,6 +295,9 @@ def f4_windowed(found, seen, _):
 
 
 def f5_child(found, seen, _):
+    if not flag(seen["opener_bridge"]):
+        found.need(False, "the opener has no bridge of its own, so its child says nothing")
+        return
     for name in ("own_bridge", "own_secret", "opener"):
         found.want(flag(seen[name]), "the child has no %s" % name.replace("_", " "))
 
@@ -300,6 +313,9 @@ def f5_denied(found, seen, _):
 def f5_early(found, seen, _):
     """What a preload may call at document start: each answer is only told."""
     zoom, css, style = seen["zoom"], seen["css"], seen["style"]
+    if seen["root"] is None and zoom is None and css is None:
+        found.note("what a preload asked at document start was not heard")
+        return
     found.note("at document start %s, the zoom gave %s" % ("with no document element" if seen["root"] is False else "with a document element",
                                                           "1 and then what was set" if zoom == [1, 1.5] else zoom))
     if css != "ok" or not isinstance(style, list) or len(style) != 2 or style[1] != "7px":
@@ -474,8 +490,14 @@ def f13_navigation(found, seen, _):
 NAMED = {"shift_jis": "Shift_JIS", "euc_jp": "EUC-JP"}
 
 
+def f14_utf8(found, seen, _):
+    found.need(flag(seen["to_host"]) and flag(seen["to_page"]), "plain text did not make the round trip in a UTF-8 page")
+
+
 def f14_encoded(name):
-    def judge(found, seen, _):
+    def judge(found, seen, checks):
+        if not (flag(checks["utf8"]["to_host"]) and flag(checks["utf8"]["to_page"])):
+            return  # the scripts do not work anywhere, which says nothing of an encoding
         found.need(seen["character_set"] == NAMED[name], "the %s page is %s" % (name, seen["character_set"]))
         for way in ("to_host", "to_page"):
             found.want(flag(seen[way]), "%s: the text changed on its way %s" % (name, way.replace("_", " ")))
@@ -683,7 +705,7 @@ ROWS = [
     row("F13", "same document", "a commit does not mean a new document",
         [("f13", [("same_document", f13_same), ("document_open", f13_open), ("navigation", f13_navigation)])]),
     row("F14", "encoding", "the bridge's encoding is not enough",
-        [("f14", [("shift_jis", f14_encoded("shift_jis")), ("euc_jp", f14_encoded("euc_jp")), ("raw", f14_raw), ("raw_back", f14_back)])], BRIDGE),
+        [("f14", [("utf8", f14_utf8), ("shift_jis", f14_encoded("shift_jis")), ("euc_jp", f14_encoded("euc_jp")), ("raw", f14_raw), ("raw_back", f14_back)])], BRIDGE),
     row("F15", "side effects", "", [("f15", [("call", f15_call)] + [(state, f15_state(state)) for state in STATES])]),
     row("F16", "sandboxed page", "the bridge must not go to such a page", [("f16", [("sandboxed", f16_sandboxed), ("plain", f16_plain)])], BRIDGE),
     # two questions: are stores apart, and does the public call clear one. Its own credentials left behind answer the second, and are told

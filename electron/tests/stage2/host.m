@@ -164,7 +164,10 @@ id factsWorld(NSString *name) {
     __block id answer = nil;
     __block BOOL answered = NO;
     ask(^(id result, NSError *error) {
-        if (error) fprintf(stderr, "stage2: a script failed: %s\n", [[error description] UTF8String]);
+        // WKError.mm -- the message first: the driver keeps 300 characters of a line, and 10.9's -description may not get to it
+        NSDictionary *thrown = [error userInfo];
+        if (error) fprintf(stderr, "stage2: a script failed: %s, line %s: %s\n", [[[thrown objectForKey:@"WKJavaScriptExceptionMessage"] description] UTF8String],
+                           [[[thrown objectForKey:@"WKJavaScriptExceptionLineNumber"] description] UTF8String], [[error description] UTF8String]);
         answer = [result retain];
         answered = YES;
     });

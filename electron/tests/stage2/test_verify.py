@@ -64,7 +64,7 @@ GOOD = {
     "f2": {"closing": CLOSING, "loaded": cell("answered"), "crossed": True},
     "f3": {"pairs": {"pairs": 1000, "seen": 2000, "first_wrong": None}, "reversed": {"first_wrong": 0}},
     "f4": {"windowless": drawn(), "windowed": drawn()},
-    "f5": {"child": {"own_bridge": True, "own_secret": True, "opener": True}, "blank": {"scripts_ran": False},
+    "f5": {"child": {"opener_bridge": True, "own_bridge": True, "own_secret": True, "opener": True}, "blank": {"scripts_ran": False},
            "denied": {"asked": True, "null": True},
            "early": {"root": False, "zoom": [1, 1.5], "css": "ok", "style": ["rgb(4, 5, 6)", "7px"]}},
     "f6": {"drops": {"posted": 60, "entered": 58, "dropped": 52, "found": 52, "entered_to_drop_ms": [1] * 50 + [40, 900]}, "slow": {"dropped": 3, "found": 0},
@@ -80,7 +80,7 @@ GOOD = {
             "handler_grants": {"asked": True, "geolocation": "timed out"}},
     "f13": {"same_document": {"pushState": 0, "fragment": 0}, "document_open": {"commits": 0, "injected_again": True, "same_window": True, "same_document": True},
             "navigation": {"commits": 1, "injected_again": True}},
-    "f14": {"shift_jis": {"character_set": "Shift_JIS", "to_host": True, "to_page": True},
+    "f14": {"utf8": {"to_host": True, "to_page": True}, "shift_jis": {"character_set": "Shift_JIS", "to_host": True, "to_page": True},
             "euc_jp": {"character_set": "EUC-JP", "to_host": True, "to_page": True}, "raw": {"shift_jis": "changed", "euc_jp": "changed"},
             "raw_back": {"shift_jis": "unchanged", "euc_jp": "unchanged"}},
     "f15": dict(((state, {"began": True, "tried": ["script"], "without_call": True, "after_call": state == "popup"}) for state in rows.STATES),
@@ -250,7 +250,7 @@ class ProgramsTest(unittest.TestCase):
         self.assertEqual(ours.group(1), re.sub(r"\$\{\s*JSON\.stringify\(argument\)\}", "%@", theirs))
         for world in ("page", "preload", "private"):
             takes = re.search(r"^function \(\{ (.*?) \}\) \{", text("runtime", "js", "world-%s.js" % world), re.M).group(1).split(", ")
-            given = re.search(r'script\(@"%s", @\{(.*?)\}\)( world|\n)' % world, bridge, re.S).group(1)
+            given = re.search(r'script\(@"%s", @\{(.*?)\}\)( forKey|\n)' % world, bridge, re.S).group(1)
             self.assertEqual(set(takes), set(re.findall(r'@"(\w+)":', given)) - {"electron", "node", "path", "source"}, world)
 
     def test_what_may_leave_a_question_on_the_screen_comes_last(self):
@@ -372,6 +372,7 @@ UNCONTROLLED = [
     ("p6", "own/fetch", "failed"), ("p6", "own/frame", "blocked"), ("p6", "own/image", "failed"),
     ("f6", "drops/entered", None), ("f6", "drops/entered", 51), ("f6", "drops/entered_to_drop_ms", [1] * 51), ("f15", "popup/tried", None),
     ("f3", "reversed/first_wrong", False), ("f3", "pairs/pairs", 10), ("f4", "windowed/ticks", 0), ("f4", "windowed/pdf", False),
+    ("f5", "child/opener_bridge", False), ("f14", "utf8/to_host", False), ("f14", "utf8/to_page", False),
     ("f5", "denied/asked", False), ("f5", "denied/null", False), ("f5", "blank/scripts_ran", "maybe"),
     ("f6", "drops", {"posted": 49, "entered": 49, "dropped": 49, "found": 49, "entered_to_drop_ms": [1] * 49}), ("f6", "slow/found", 3), ("f6", "slow/dropped", 0),
     ("f7", "history/before", ["/1"]), ("f7", "reload/after", ["/1"]), ("f7", "bad_state", None), ("f8", "back/persisted", "x"), ("f8", "reload/persisted", True),
@@ -511,6 +512,31 @@ class AnswerTest(Case):
         self.assertIn("credentials cleared by the public call", self.judge(lines(reports()))["P1"])
         found = self.judge(lines(reports(**changed("p1-clear", "found/persist:one/credentials", "a/persist:two"))))
         self.assertIn("is a/persist:two's", found["P1"])
+
+    def test_a_script_that_never_started_is_no_answer_of_webkits(self):
+        def f1(loads, restored):
+            checks = copy.deepcopy(GOOD["f1"])
+            checks["loads"], checks["restored"]["orders"] = loads, restored
+            return dict(f1=report("f1", checks))
+        for change, row, words in (
+                (f1({"Cg": 100}, {"C": 12}), "F1", ("the preload's script never claimed", "the private script never claimed")),
+                (f1({"Chg": 100}, {"Ch": 12}), "F1", ("the preload's script never claimed",)),
+                (f1({"Cpg": 100}, {"Cp": 12}), "F1", ("the private script never claimed",)),
+                (dict(f5=report("f5", dict(GOOD["f5"], child=dict.fromkeys(GOOD["f5"]["child"], False)))), "F5", ("the opener has no bridge",)),
+                (dict(f14=report("f14", dict(GOOD["f14"], **dict((name, dict(GOOD["f14"].get(name), to_host=False, to_page=False))
+                                                                 for name in ("utf8", "shift_jis", "euc_jp"))))), "F14", ("in a UTF-8 page",))):
+            found = self.judge(lines(reports(**change)))
+            self.assertEqual((self.kind(found, row), found["stage2-facts"]), ("INCOMPLETE", "INCOMPLETE " + row), found[row])
+            for said in words:
+                self.assertIn(said, found[row])
+        # one that claimed now and then, or never again, did start; and what the other world did is still judged
+        for change in (f1({"Cphg": 50, "Chg": 50}, {"Cph": 12}), f1({"Cphg": 100}, {"C": 12}), f1({"Cphg": 100}, {"Ch": 12}), f1({"hCg": 100}, {"Ch": 12})):
+            self.assertEqual(self.kind(self.judge(lines(reports(**change))), "F1"), "FAIL", change)
+
+    def test_what_was_asked_at_document_start_and_not_heard(self):
+        found = self.judge(lines(reports(**changed("f5", "early", dict.fromkeys(("root", "zoom", "css", "style"))))))
+        self.assertEqual(self.kind(found, "F5"), "PASS")
+        self.assertTrue(found["F5"].endswith("what a preload asked at document start was not heard"), found["F5"])
 
     def test_no_page_kept_across_sites_does_not_stop_the_claim(self):
         checks = copy.deepcopy(GOOD["f1"])

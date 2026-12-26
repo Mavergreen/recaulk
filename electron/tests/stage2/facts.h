@@ -64,6 +64,8 @@ int factsWebContents(void);  // how many web processes this machine runs
 }
 // PRELOAD is an app's preload. The private world's script is injected before the preload world's if PRIVATEFIRST.
 - (id)initWithHost:(FactsHost *)host preload:(NSString *)source privateFirst:(BOOL)first;
+// After a load: runs each world's script that did not start once more, by a way that puts what it throws in the log.
+- (void)explain;
 @end
 
 id factsWorld(NSString *name);       // nil is the page's

@@ -39,6 +39,7 @@ static void f1(void) {
             pid_t before = [host process];
             if (![host load:factsURL(n >= 40 && n % 2 == 0 ? factsB : factsA, [NSString stringWithFormat:@"/first.html?%d", n])]) continue;
             add(loads, [[host->order copy] autorelease]);
+            if (n == 0) [bridge explain];
             if (n && before && [host process] != before) loadsCrossed++;
         }
         if (!first) continue;
@@ -114,6 +115,7 @@ static void f2(void) {
         if (![host load:factsURL(factsA, loaded ? PLAIN : [NSString stringWithFormat:@"%@?leg=%@", PLAIN, leg])])
             factsFinish(@"incomplete", [leg stringByAppendingString:@": its page did not load"]);
         factsSpin(0.5);
+        if (loaded) [bridge explain];
         if (loaded) [host in:preloadWorld() run:@"tell('loaded')"];
         else if ([leg isEqual:@"navigate-same"]) [host load:factsURL(factsA, @"/plain.html?next")];
         else if ([leg isEqual:@"navigate-other"]) {
@@ -163,6 +165,7 @@ static void f3(void) {
     NSMutableArray *seen = [NSMutableArray array];
     bridge->heard = [^(NSString *kind, NSString *channel, NSString *arguments, BOOL late) { if (channel) [seen addObject:channel]; } copy];
     if (![host load:factsURL(factsA, PLAIN)]) factsFinish(@"incomplete", @"the page did not load");
+    [bridge explain];
     int pairs = 0;
     while (pairs < 1000) {
         if (![host in:preloadWorld() run:[NSString stringWithFormat:@"pairs(%d, %d), 1", pairs, pairs + 50]]) break;
@@ -212,7 +215,7 @@ static void f4(void) {
 }
 
 // ---- F5: does a child whose configuration gets scripts of its own have its own bridge, secret and opener? Does one with no address run
-// any script? Control: a child the host denies.
+// any script? Controls: the opener's own bridge, and a child the host denies.
 
 static NSString *whoIs(NSString *name) {
     return [NSString stringWithFormat:@"require('electron').contextBridge.exposeInMainWorld('who', '%@')", name];
@@ -230,8 +233,9 @@ static NSString *const STYLED =
 
 static void f5(void) {
     FactsHost *host = [[FactsHost alloc] initWithStore:nil];
-    FactsBridge *bridge = [[FactsBridge alloc] initWithHost:host preload:[whoIs(@"parent") stringByAppendingString:EARLY] privateFirst:NO];
+    FactsBridge *bridge = [[FactsBridge alloc] initWithHost:host preload:whoIs(@"parent") privateFirst:NO];
     if (![host load:factsURL(factsA, PLAIN)]) factsFinish(@"incomplete", @"the page did not load");
+    [bridge explain];
     __block FactsHost *child = nil;
     __block FactsBridge *childs = nil;
     __block BOOL allowed = YES, asked = NO;
@@ -247,7 +251,8 @@ static void f5(void) {
     if (!child) factsFinish(@"incomplete", @"window.open did not reach the host");
     [child settled:1];
     factsUntil(2, ^BOOL { return [childs->claimed count] == 2; });
-    factsCheck(@"child", @{@"own_bridge": @([[child in:nil run:@"window.who"] isEqual:@"child"]),
+    factsCheck(@"child", @{@"opener_bridge": @([[host in:nil run:@"window.who"] isEqual:@"parent"]),
+                           @"own_bridge": @([[child in:nil run:@"window.who"] isEqual:@"child"]),
                            @"own_secret": @([childs->claimed count] == 2 && !childs->refused && [bridge->tokens count] == claims),
                            @"opener": @([[child in:nil run:@"window.opener && window.opener.marker"] isEqual:@"opener"])});
 
@@ -261,9 +266,13 @@ static void f5(void) {
     id isNull = [host in:nil run:@"window.open('/plain.html?denied') === null"];
     factsCheck(@"denied", @{@"asked": @(asked), @"null": @(yes(isNull))});
 
-    NSDictionary *early = factsParsed([host in:preloadWorld() run:@"JSON.stringify(window.early)"]);
+    // in a view of its own, and last, since a call that breaks its page must not take the rest along
+    FactsHost *asker = [[FactsHost alloc] initWithStore:nil];
+    [[FactsBridge alloc] initWithHost:asker preload:[whoIs(@"asker") stringByAppendingString:EARLY] privateFirst:NO];
+    BOOL there = [asker load:factsURL(factsA, PLAIN)];
+    NSDictionary *early = !there ? nil : factsParsed([asker in:preloadWorld() run:@"JSON.stringify(window.early)"]);
     factsCheck(@"early", @{@"root": factsOrNull([early objectForKey:@"root"]), @"zoom": factsOrNull([early objectForKey:@"zoom"]),
-                           @"css": factsOrNull([early objectForKey:@"css"]), @"style": factsOrNull(factsParsed([host in:nil run:STYLED]))});
+                           @"css": factsOrNull([early objectForKey:@"css"]), @"style": factsOrNull(!early ? nil : factsParsed([asker in:nil run:STYLED]))});
 }
 
 // ---- F6: does a path pushed in -performDragOperation:, before WebKit has the drop, reach the page before its drop event? A second
@@ -677,17 +686,20 @@ static void f13(void) {
 }
 
 // ---- F14: in a page of an old Japanese encoding, do a quote, a backslash and a newline survive the scripts' own encoding, to the host and
-// back? Control: the same text without it, which must arrive at the host changed. What it does on the way back is told.
+// back? Controls: plain text in a UTF-8 page, which must make the round trip, or the scripts don't work at all; and the same text without
+// their encoding, which must arrive at the host changed. What it does on the way back is told.
 
 static NSString *const HARD = @"'\"\\\n";
 static NSString *const HARD_JS = @"'\\'\"\\\\\\n'";
 static void f14(void) {
     NSMutableDictionary *raw = [NSMutableDictionary dictionary], *back = [NSMutableDictionary dictionary];
-    for (NSArray *one in @[@[@"shift_jis", @"Shift_JIS"], @[@"euc_jp", @"EUC-JP"]]) {
+    for (NSArray *one in @[@[@"utf8", @"UTF-8"], @[@"shift_jis", @"Shift_JIS"], @[@"euc_jp", @"EUC-JP"]]) {
         NSString *name = [one objectAtIndex:0];
+        BOOL control = [name isEqual:@"utf8"];
+        NSString *text = control ? @"plain" : HARD, *textJS = control ? @"'plain'" : HARD_JS;
         FactsHost *host = [[FactsHost alloc] initWithStore:nil];
         NSString *source = [NSString stringWithFormat:@"const { ipcRenderer } = require('electron');\n"
-                            @"global.both = () => { const back = ipcRenderer.sendSync('text', %@); return back[0] === %@; };", HARD_JS, HARD_JS];
+                            @"global.both = () => { const back = ipcRenderer.sendSync('text', %@); return back[0] === %@; };", textJS, textJS];
         FactsBridge *bridge = [[FactsBridge alloc] initWithHost:host preload:source privateFirst:NO];
         __block BOOL toHost = NO;
         __block NSString *plain = nil;
@@ -695,7 +707,7 @@ static void f14(void) {
             if (![channel isEqual:@"text"]) return;
             // spec: electron/runtime/js/clone.js -- ["array", length, index, V]
             NSArray *nodes = [factsParsed(arguments) objectForKey:@"nodes"];
-            toHost = [nodes count] && [[nodes objectAtIndex:0] count] == 4 && [[[nodes objectAtIndex:0] objectAtIndex:3] isEqual:HARD];
+            toHost = [nodes count] && [[nodes objectAtIndex:0] count] == 4 && [[[nodes objectAtIndex:0] objectAtIndex:3] isEqual:text];
         } copy];
         bridge->asked = [^NSString *(NSString *text) {
             if ([text hasPrefix:@"stage2:raw"]) plain = [[text substringFromIndex:10] copy];
@@ -703,7 +715,12 @@ static void f14(void) {
         } copy];
         if (![host load:factsURL(factsA, [NSString stringWithFormat:@"/plain.html?charset=%@", [one objectAtIndex:1]])])
             factsFinish(@"incomplete", [name stringByAppendingString:@": the page did not load"]);
+        [bridge explain];
         BOOL toPage = yes([host in:preloadWorld() run:@"both()"]);
+        if (control) {
+            factsCheck(name, @{@"to_host": @(toHost), @"to_page": @(toPage)});
+            continue;
+        }
         factsCheck(name, @{@"character_set": said([host in:nil run:@"document.characterSet"]), @"to_host": @(toHost), @"to_page": @(toPage)});
         [host in:nil run:[NSString stringWithFormat:@"prompt('stage2:raw' + %@), 1", HARD_JS]];
         [raw setObject:!plain ? @"not seen" : [plain isEqual:HARD] ? @"unchanged" : @"changed" forKey:name];
