@@ -11,8 +11,8 @@
 #          Both exit 0: the verdict is verify.py's, on the job's log. Without RECAULK_ELECTRON_PROBES=true in the environment,
 #          or outside a mavericks-vm guest, neither changes anything. NODE_PROBES_INPUTS is what
 #          build/fetch-electron-probe-inputs.sh fetched (electron-probe-inputs beside the directory the build was unpacked in);
-#          NODE_PROBES_STATE is what outlives the restart (/var/tmp/recaulk-node-probes); GUEST_MARKER and PYTHON replace the
-#          guest's paths, for tests.
+#          NODE_PROBES_STATE is what outlives the restart (/var/tmp/recaulk-node-probes); GUEST_MARKER, PYTHON and
+#          NODE_PROBES_NODE (node24's prefix) replace the guest's paths, for tests.
 set -u
 began="$(date +%s)"
 say() { echo "guest-node: $*"; }
@@ -25,7 +25,7 @@ STATE="${NODE_PROBES_STATE:-/var/tmp/recaulk-node-probes}"
 [ -x "$MARKER" ] || { say "no $MARKER: not a disposable mavericks-vm guest, so nothing was changed"; exit 0; }
 [ "${RECAULK_ELECTRON_PROBES:-}" = true ] || { say "RECAULK_ELECTRON_PROBES is not true, so nothing was changed"; exit 0; }
 mkdir -p "$STATE"
-node=/usr/local/mavergreen/node24
+node="${NODE_PROBES_NODE:-/usr/local/mavergreen/node24}"
 want="$(cat "$HERE/node24-version")"
 spent() { echo $(($(date +%s) - began)); }
 # spec: electron/tests/baseline/bound.py -- it kills this program's group at the bound, and the probes are in groups of their
@@ -38,10 +38,21 @@ install() {   # install PKG...: the first that matches the caller's pattern
   if [ ! -f "$1" ]; then say "there is no $1"; return 1; fi
   sudo -n installer -pkg "$1" -target / || { say "$1 did not install"; return 1; }
 }
+# spec: electron/runtime/node/record-snapshot.sh -- record BLOB RELEASE SCRIPT AS...: writes BLOB's record with the command AS, once
+#       the installed node has started from BLOB and run SCRIPT with status 0. Without a record nothing starts from BLOB
+record() {
+  blob="$1"; release="$2"; script="$3"; shift 3
+  if [ -s "$blob" ] && "$node/bin/node" --snapshot-blob "$blob" -e "$script" && "$@" sh "$HERE/record-snapshot.sh" "$blob" "$release"; then
+    say "recorded: $blob, of $release"
+  else say "not recorded: $blob"; return 1; fi
+}
+# make-snapshot.js's marker: without it node did not start from the snapshot
+marked='process.exitCode = globalThis.snapshotMarker === "from the snapshot" ? 0 : 3'
 install_node() {   # with the openssl35 that it needs, which is newer than the baseline's
   install "$INPUTS"/node/openssl35-*.pkg || :
   install "$INPUTS/node/nodejs-$want.pkg" || say "error: the installed node24 is not $want, so what follows is not run A"
-  [ -f "$node/lib/node/startup.blob" ] || say "node24 made no startup snapshot, so every start is slower"
+  # this node24's postinstall makes the snapshot, and no record
+  record "$node/lib/node/startup.blob" "$want" 'process.exitCode = 0' sudo -n || say "so every start is slower"
 }
 
 if [ "$1" = session ]; then
@@ -62,12 +73,13 @@ if [ "$1" = session ]; then
 fi
 
 for name in ca-certs node/libcxx22 openssl35; do install "$INPUTS/$name"-*.pkg || :; done
-# the baseline's node24, an earlier build of the same Node, makes a snapshot, to see what this one does with it
+# the baseline's node24, an earlier build of the same Node, makes a snapshot, which the host must not give to this one
 if [ "$(spent)" -lt 150 ] && install "$INPUTS"/nodejs-*.pkg &&
-   "$node/bin/node" --snapshot-blob "$STATE/other.blob" --build-snapshot "$HERE/make-snapshot.js"; then
+   "$node/bin/node" --snapshot-blob "$STATE/other.blob" --build-snapshot "$HERE/make-snapshot.js" &&
+   older="$(ls "$INPUTS"/nodejs-*.pkg)" && older="${older##*/nodejs-}" && record "$STATE/other.blob" "${older%.pkg}" "$marked" env; then
   say "a snapshot is made with $("$node/bin/node" -p 'process.version') of $(ls "$INPUTS"/nodejs-*.pkg)"
 else
-  rm -f "$STATE/other.blob"
+  rm -f "$STATE/other.blob" "$STATE/other.blob.record"
   say "no snapshot from another build"
 fi
 install_node

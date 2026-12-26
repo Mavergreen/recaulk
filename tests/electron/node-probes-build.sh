@@ -37,6 +37,7 @@ for f in guest-node.sh run_node_probes.py verify.py; do same "$S/$f" "$P/$f"; do
 same "$S/probe.js" "$runtime/probe.js"
 same electron/tests/unit/node_host/make-snapshot.js "$P/make-snapshot.js"
 same components/node24/version "$P/node24-version"
+same electron/runtime/node/record-snapshot.sh "$P/record-snapshot.sh"
 same electron/tests/probes/guest.pf "$P/../guest.pf"
 same electron/tests/probes/verify.py "$P/../verify.py"
 same components/aquawebkit/version "$P/../aquawebkit-version"

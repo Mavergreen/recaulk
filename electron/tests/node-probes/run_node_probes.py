@@ -39,6 +39,8 @@ MARK = "ELECTRON-NODE-" + "PROBE "          # in two parts, so that no echo of t
 LINE_MOST = 16000
 MOST_ATTEMPTS = 3
 STILL_MS = 60
+# make-snapshot.js's marker: without it node did not start from the snapshot
+MARKED = "process.exitCode = globalThis.snapshotMarker === 'from the snapshot' ? 0 : 3"
 OPENED = 20                                 # seconds for an app that `open` started to say so
 HELPER = 20                                 # seconds for a program that should take one
 GUEST = "/usr/local/sbin/guest-macosx-shutdown"     # what only a mavericks-vm guest has
@@ -745,12 +747,14 @@ class Probes(object):
             limit = 310
         else:
             def work():
-                blob, made = self.snapshot(case)
+                blob, made, refusal = self.snapshot(case)
                 app = App(self, "hello", windowless="1", snapshot=blob)
                 try:
                     app.finish(20)
                 finally:
                     app.complain()
+                if refusal and refusal not in app.read("err") and not app.used_snapshot() and app.ended()["exit"] == 0:
+                    raise Missing("not a timeout: the host did not say that it refused the snapshot because it is '%s'" % refusal)
                 # it may have ended before it could say, which its status shows
                 return [{"runs": [dict(app.ended(), snapshot_used=app.used_snapshot() or False)], "made": made}]
             limit = 150
@@ -764,41 +768,55 @@ class Probes(object):
             raise Missing("not a timeout: node24's own node failed")
 
     def good_snapshot(self):
+        """A snapshot that this node24 made and has started from, with its record beside it."""
         blob = os.path.join(self.scratch, "good.blob")
-        if not os.path.exists(blob):
+        if not os.path.exists(blob + ".record"):
             self.node("--snapshot-blob", blob, "--build-snapshot", os.path.join(HERE, "make-snapshot.js"))
+            self.node("--snapshot-blob", blob, "-e", MARKED)
+            self.record(blob, self.release())
         return blob
 
+    def release(self):
+        with open(os.path.join(self.prefix, "share", "node", "embedding.json")) as facts:
+            return json.load(facts)["release"]
+
+    def record(self, blob, release):
+        said = output(["/bin/sh", os.path.join(HERE, "record-snapshot.sh"), blob, release]).strip()
+        if said or not os.path.exists(blob + ".record"):
+            raise Missing("not a timeout: no record of the snapshot: %s" % said)
+
     def snapshot(self, case):
-        """(a snapshot this Node must not use, how it was made)"""
+        """(a snapshot, how it was made, why the host must refuse it or None). The host refuses a bad one itself: Node, which may
+        end the process on one, is never given it."""
         if case == "snapshot_good":
-            return self.good_snapshot(), "by this node24, with the same script"
+            return self.good_snapshot(), "by this node24, which has started from it", None
         path = os.path.join(self.scratch, case + ".blob")
         with open(self.good_snapshot(), "rb") as good:
             blob = good.read()
-        if case == "snapshot_garbage":      # after Node's magic number, which is all that the host looks at
-            with open(path, "wb") as bad:
-                bad.write(blob[:4] + os.urandom(100000))
-            return path, "the magic number, then 100000 random bytes"
-        with open(os.path.join(self.prefix, "share", "node", "embedding.json")) as facts:
-            version = json.load(facts)["node_version"].encode("ascii")
-        # platform: the version is near the front, in what Node reads before anything else: byte 13 in 24.24.0-mavericks.15's
-        if blob.find(version, 0, 64) < 0:
-            raise Missing("not a timeout: the snapshot does not begin with its version")
         with open(path, "wb") as bad:
-            bad.write(blob.replace(version, version[:-1] + (b"9" if version[-1:] != b"9" else b"8"), 1))
-        return path, "this release's, with the version in it changed"
+            bad.write(blob)
+        if case == "snapshot_garbage":      # recorded while it was good, and damaged afterwards
+            self.record(path, self.release())
+            with open(path, "r+b") as bad:
+                bad.seek(4)
+                bad.write(os.urandom(len(blob) - 4))
+            return path, "a good one, all but its first 4 bytes overwritten once it was recorded", "SHA-256 is not the recorded one"
+        self.record(path, self.release() + "9")
+        return path, "a good one, recorded for another release", "of another release of node24"
 
     def beside_first(self):
         """What run A must also have seen, for which verify.py has no case: plain lines, and in the summary."""
-        # Measured 2026-12-25: the snapshots of 24.24.0-mavericks.11 and .15 begin alike, so Node can not tell them apart
+        # Measured 2026-12-25: the snapshots of 24.24.0-mavericks.11 and .15 begin alike, so Node can not tell them apart. The host
+        # must, by the record
         other = os.path.join(self.state, "other.blob")     # guest-node.sh before-login made it with the baseline's node24
         what = "node24's older build"
         if not os.path.exists(other):
             self.sum_up(what, "its snapshot was not made, so not tried")
         else:
             self.beside(what, lambda: App(self, "hello", windowless="1", snapshot=other),
-                        lambda app: "its snapshot: used: %s; it ended with status %s" % (app.used_snapshot(), app.ended()["exit"]))
+                        lambda app: "its snapshot: used: %s, and it must not be; it ended with status %s; the host said: %s" % (
+                            app.used_snapshot(), app.ended()["exit"], " ".join(
+                                line for line in app.read("err").splitlines() if "startup snapshot" in line)[:200] or "nothing"))
 
         def ended(app):
             stopped = app.notes("stopped")

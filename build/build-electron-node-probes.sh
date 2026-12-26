@@ -56,6 +56,7 @@ mkdir -p "$P/bin" "$P/apps/recaulk-electron"
   "$CXX" $apple $flags -nostdinc++ -isystem "$CL/../include/c++/v1" $node -I"$R/node" -c "$R/node/runasnode.cc" -o "$D/runasnode.o"
   "$CC" $apple -std=c99 -c "$R/node/EHNodeArguments.c" -o "$D/arguments.o"
   "$CC" $apple -std=c99 -c "$R/node/EHNodeFilter.c" -o "$D/filter.o"
+  "$CC" $apple -std=c99 -c "$R/node/EHNodeSnapshot.c" -o "$D/snapshot.o"
   "$CC" $apple -std=c99 -c "$R/loader/EHNodeFacts.c" -o "$D/facts.o"
   # platform: the Keychain calls and the sheet's are 10.9's own, though its SDK calls some of them deprecated
   objc="-fblocks -fno-objc-arc -Wno-deprecated-declarations"
@@ -66,10 +67,10 @@ mkdir -p "$P/bin" "$P/apps/recaulk-electron"
 
   # spec: plan § 3 -- libnode is a load command ahead of WebKit
   "$CXX" $apple $lld -nostdlib++ -dynamiclib -install_name @rpath/probe.dylib "$D/probe.o" "$D/cases.o" "$D/hosts.o" \
-    "$D/planted-hosts.o" "$D/host.o" "$D/planted-host.o" "$D/arguments.o" "$libnode" "$libcxx" \
+    "$D/planted-hosts.o" "$D/host.o" "$D/planted-host.o" "$D/arguments.o" "$D/snapshot.o" "$libnode" "$libcxx" \
     -framework Cocoa -framework WebKit -framework Security -framework Carbon $rpaths -o "$P/apps/recaulk-electron/probe.dylib"
-  "$CXX" $apple $lld -nostdlib++ -dynamiclib -install_name @rpath/runasnode.137.dylib "$D/runasnode.o" "$D/filter.o" "$D/facts.o" \
-    "$libnode" "$libcxx" -framework CoreFoundation $rpaths -o "$P/apps/recaulk-electron/runasnode.137.dylib"
+  "$CXX" $apple $lld -nostdlib++ -dynamiclib -install_name @rpath/runasnode.137.dylib "$D/runasnode.o" "$D/filter.o" "$D/snapshot.o" \
+    "$D/facts.o" "$libnode" "$libcxx" -framework CoreFoundation $rpaths -o "$P/apps/recaulk-electron/runasnode.137.dylib"
   "$CC" $apple $lld -std=c99 -dynamiclib -install_name @rpath/runtime.dylib "$S/loader.c" "$D/filter.o" "$D/facts.o" \
     -framework CoreFoundation -o "$P/apps/recaulk-electron/runtime.dylib"
 
@@ -123,7 +124,8 @@ python3 -B "$S/sign.py" dev.mavergreen.recaulk.node-keys-d "$P/apps/Node Keys D.
   "$P/apps/Node Keys D.app/Contents/Info.plist"
 
 cp "$S/probe.js" "$P/apps/recaulk-electron/"
-cp "$ROOT/electron/tests/unit/node_host/make-snapshot.js" "$S/guest-node.sh" "$S/run_node_probes.py" "$S/verify.py" "$P/"
+cp "$ROOT/electron/tests/unit/node_host/make-snapshot.js" "$S/guest-node.sh" "$S/run_node_probes.py" "$S/verify.py" \
+  "$R/node/record-snapshot.sh" "$P/"
 cp "$ROOT/components/node24/version" "$P/node24-version"
 cp "$ROOT/electron/tests/probes/verify.py" "$ROOT/electron/tests/probes/guest.pf" "$OUT/probes/"
 cp "$ROOT/components/aquawebkit/version" "$OUT/probes/aquawebkit-version"

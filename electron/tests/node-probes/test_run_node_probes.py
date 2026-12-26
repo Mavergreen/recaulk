@@ -2,6 +2,7 @@
 # spec: run_node_probes.py -- what it prints is what verify.py reads: a good answer passes, and a planted fault does not. No
 #       fault of a probe's stops the others, or leaves its case without a report
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -300,7 +301,7 @@ class Held(Base):
             out.write("#!/bin/sh\n%sexec sleep 60\n" % (self.REPORT % self.crashes))
         os.chmod(path, 0o755)
         probes.launcher = lambda app="Node Probe": path
-        probes.snapshot = lambda case: ("/nonexistent", "for a test")
+        probes.snapshot = lambda case: ("/nonexistent", "for a test", "why")
         kind, words = self.verdict(self.printed(lambda: probes.first("snapshot_garbage")), "first")
         self.assertEqual(kind, "FAIL")
         self.assertIn("snapshot_garbage: it crashed: signal 11", words)
@@ -415,6 +416,78 @@ class Summary(Base):
         self.assertIn("IT CRASHED", said["Stop, then End, with a busy worker"])
 
 
+class Snapshots(Base):
+    """What each case gives the host, with a stand-in for node24 that writes down how it is called."""
+
+    def prepared(self, starts=0):
+        prefix = os.path.join(self.dir, "prefix")
+        for path in ("bin", "share/node"):
+            os.makedirs(os.path.join(prefix, path))
+        with open(os.path.join(prefix, "share", "node", "embedding.json"), "w") as out:
+            json.dump({"release": "24.24.0-mavericks.15", "node_version": "24.24.0"}, out)
+        self.calls = os.path.join(self.dir, "calls")
+        with open(os.path.join(prefix, "bin", "node"), "w") as out:     # node --snapshot-blob BLOB --build-snapshot|-e WHAT
+            out.write("#!/bin/sh\n[ -e \"$2.record\" ] && echo recorded >> %s\necho \"$3\" >> %s\n"
+                      "[ $3 = -e ] && exit %d\nprintf 'abcdefgh%%05000d' 7 > \"$2\"\n" % (self.calls, self.calls, starts))
+        os.chmod(os.path.join(prefix, "bin", "node"), 0o755)
+        shutil.copy(os.path.join(HERE, os.pardir, os.pardir, "runtime", "node", "record-snapshot.sh"), r.HERE)
+        probes = self.probes()
+        probes.prefix = prefix
+        return probes
+
+    def vouched(self, path):
+        """(whether the record beside PATH vouches for its size, and for its bytes; the release it names)"""
+        with open(path, "rb") as blob, open(path + ".record") as record:
+            data, lines = blob.read(), record.read().splitlines()
+        return lines[2] == "size %d" % len(data), lines[3] == "sha256 " + hashlib.sha256(data).hexdigest(), lines[1].split()[1]
+
+    def test_the_good_one_is_recorded_once_node_has_started_from_it(self):
+        path = self.prepared().snapshot("snapshot_good")[0]
+        self.assertEqual(self.vouched(path), (True, True, "24.24.0-mavericks.15"))
+        with open(self.calls) as calls:
+            self.assertEqual(calls.read().split(), ["--build-snapshot", "-e"])
+
+    def test_one_that_node_does_not_start_from_is_never_recorded(self):
+        probes = self.prepared(starts=3)
+        for case in ("snapshot_good", "snapshot_garbage", "snapshot_other_release"):
+            self.printed(lambda: self.assertRaises(r.Missing, probes.snapshot, case))
+        self.assertEqual([name for name in os.listdir(probes.scratch) if name.endswith(".record")], [])
+
+    def test_garbage_was_good_when_it_was_recorded(self):
+        probes = self.prepared()
+        path, _, why = probes.snapshot("snapshot_garbage")
+        self.assertEqual(self.vouched(path), (True, False, "24.24.0-mavericks.15"))
+        with open(path, "rb") as bad, open(probes.good_snapshot(), "rb") as good, open(path + ".record") as record, \
+                open(probes.good_snapshot() + ".record") as other:
+            self.assertEqual(record.read(), other.read())
+            bad, good = bad.read(), good.read()
+        self.assertEqual((bad[:4], bad == good), (good[:4], False))
+        self.host_says(why)
+
+    def test_another_releases_is_whole(self):
+        path, _, why = self.prepared().snapshot("snapshot_other_release")
+        self.assertEqual(self.vouched(path), (True, True, "24.24.0-mavericks.159"))
+        self.host_says(why)
+
+    def host_says(self, why):
+        with open(os.path.join(HERE, os.pardir, os.pardir, "runtime", "node", "EHNodeSnapshot.c"), encoding="utf-8") as source:
+            self.assertEqual(source.read().count(why), 1)
+
+    def test_a_refusal_for_another_reason_shows_nothing(self):
+        probes = self.probes()
+        path = os.path.join(self.dir, "program")
+        probes.launcher = lambda app="Node Probe": path
+        probes.snapshot = lambda case: ("/nonexistent", "for a test", "SHA-256 is not the recorded one")
+        for said, used, status in (("its SHA-256 is not the recorded one", "false", "ok"), ("it has no record beside it", "false", "timeout"),
+                                   ("", "true", "ok")):
+            with open(path, "w") as out:
+                out.write("#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in --report) R=$2 ;; esac; shift 2; done\n"
+                          "echo '%s' >&2; echo '[{\"snapshot_used\": %s}]' > $R\n" % (said, used))
+            os.chmod(path, 0o755)
+            lines = self.printed(lambda: probes.first("snapshot_garbage"))
+            self.assertEqual(v.read_log(lines)[0]["first", "snapshot_garbage"][0]["status"], status, said)
+
+
 class Texts(unittest.TestCase):
     """What programs of 10.9.5 wrote, 2026-12-25."""
 
@@ -506,7 +579,7 @@ class GuestNode(unittest.TestCase):
         here, inputs = os.path.join(self.dir, "work", "probes", "node"), os.path.join(self.dir, "electron-probe-inputs")
         for path in (self.bin, here, os.path.join(inputs, "node")):
             os.makedirs(path)
-        for name in ("sh", "date", "cat", "sed", "mkdir", "rm", "ls", "dirname"):
+        for name in ("sh", "date", "cat", "sed", "mkdir", "rm", "ls", "dirname", "env"):
             os.symlink(shutil.which(name), os.path.join(self.bin, name))
         for name, says in (("sudo", "[ $2:$3 != pfctl:-E ] || echo 'Token : 42'"), ("defaults", ""), ("python", 'echo "$NODE_PROBES_BUDGET"'),
                            ("security", 'echo "    \\"$DEFAULT_KEYCHAIN\\""')):
@@ -521,11 +594,23 @@ class GuestNode(unittest.TestCase):
         for name in ("ca-certs-1", "openssl35-1", "node/openssl35-2", "node/libcxx22-1", "node/nodejs-1.2.3-mavericks.4"):
             open(os.path.join(inputs, name + ".pkg"), "w").close()
         self.script = os.path.join(here, "guest-node.sh")
+        # a node24 that makes a snapshot, starts from any with status $STARTS, and has one from its postinstall
+        self.node = os.path.join(self.dir, "node24")
+        for path in ("bin", "lib/node"):
+            os.makedirs(os.path.join(self.node, path))
+        with open(os.path.join(self.node, "lib", "node", "startup.blob"), "w") as out:
+            out.write("blob")
+        with open(os.path.join(self.node, "bin", "node"), "w") as out:
+            out.write('#!/bin/sh\ncase "$3" in --build-snapshot) echo blob > "$2" ;; -e) echo "started $2" >> "%s"; exit "$STARTS" ;; esac\n'
+                      % self.called)
+        os.chmod(os.path.join(self.node, "bin", "node"), 0o755)
+        with open(os.path.join(here, "record-snapshot.sh"), "w") as out:
+            out.write('echo "record $*" >> "%s"\necho "$2" > "$1.record"\n' % self.called)
 
     def run_half(self, *arguments, **more):
         env = {"PATH": self.bin, "HOME": self.dir, "PYTHON": os.path.join(self.bin, "python"), "RECAULK_ELECTRON_PROBES": "true",
                "GUEST_MARKER": os.path.join(self.bin, "sh"), "NODE_PROBES_STATE": os.path.join(self.dir, "state"),
-               "DEFAULT_KEYCHAIN": "/x/electron-probes.keychain"}
+               "DEFAULT_KEYCHAIN": "/x/electron-probes.keychain", "NODE_PROBES_NODE": self.node, "STARTS": "0"}
         env.update(more)
         ran = subprocess.run([os.path.join(self.bin, "sh"), self.script] + list(arguments), env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT)
@@ -553,10 +638,28 @@ class GuestNode(unittest.TestCase):
 
     def test_session(self):
         said, calls = self.run_half("session")
-        self.assertEqual([one.split()[0] for one in calls], ["defaults", "sudo", "sudo", "security", "python"])
+        self.assertEqual([one.split()[0] for one in calls], ["defaults", "sudo", "sudo", "started", "sudo", "security", "python"])
+        blob = os.path.join(self.node, "lib", "node", "startup.blob")
+        self.assertEqual(calls[3], "started " + blob)
+        self.assertTrue(calls[4].endswith("/record-snapshot.sh %s 1.2.3-mavericks.4" % blob), calls[4])
         self.assertIn("nodejs-1.2.3-mavericks.4.pkg", calls[2])
         self.assertIn("keychain /x/electron-probes.keychain", said)
         self.assertIn("keychain none", self.run_half("session", DEFAULT_KEYCHAIN="/x/login.keychain")[0])
+
+    def test_a_snapshot_that_node_does_not_start_from_is_not_recorded(self):
+        open(os.path.join(self.dir, "electron-probe-inputs", "nodejs-1.2.3-mavericks.1.pkg"), "w").close()
+        for half in ("before-login", "session"):
+            said, calls = self.run_half(half, STARTS="3")
+            self.assertEqual([one for one in calls if "record" in one], [])
+            self.assertIn("so every start is slower", said)
+        self.assertEqual(os.listdir(os.path.join(self.dir, "state")), [])
+
+    def test_the_older_builds_snapshot_is_recorded_for_the_older_build(self):
+        open(os.path.join(self.dir, "electron-probe-inputs", "nodejs-1.2.3-mavericks.1.pkg"), "w").close()
+        said, calls = self.run_half("before-login")
+        blob = os.path.join(self.dir, "state", "other.blob")
+        self.assertEqual([one for one in calls if blob in one], ["started " + blob, "record %s 1.2.3-mavericks.1" % blob])
+        self.assertTrue(os.path.exists(blob + ".record"), said)
 
     def test_nothing_changes_elsewhere(self):
         for arguments, more in ((["session"], {"GUEST_MARKER": "/nonexistent"}), (["session"], {"RECAULK_ELECTRON_PROBES": ""}),
