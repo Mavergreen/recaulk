@@ -328,7 +328,8 @@ class Acceptance(unittest.TestCase):
         a = self.accept(asked())["accepted"]
         # one that no class could take has a line; one that no class looks at has none, since no reason of the schema's is true
         for name, line in (("webSecurity", refused("allowRunningInsecureContent", "webSecurity")), ("webgl", refused("webgl")), ("zoomFactor", None),
-                           ("accessibleTitle", None), ("madeUp", refused())):
+                           ("accessibleTitle", None), ("madeUp", refused()),
+                           ("partition", refused("partition"))):
             for value in ("<nan>", "<date>", "<lone>", "<nul>", "<deep>", ["<nan>"], {"a": "<lone>"}, {"<nul>": 1}):
                 before = len(self.lines())
                 self.refuse(asked(explicit={name: value, "images": True}), "browser-window", name + ", which can't be read")
@@ -370,7 +371,7 @@ class Acceptance(unittest.TestCase):
     def test_without_memory_it_refuses(self):
         self.begin(recorded(lacks=("webgl",)))
         want = json.loads(self.ask("direct", creation=asked())["effective"])
-        for x, good in ((asked(), True), (asked(explicit={"webSecurity": False}), False)):
+        for x, good in ((asked(explicit={"webSecurity": True}), True), (asked(explicit={"webSecurity": False}), False)):
             n, no = 1, 0
             while True:
                 said = self.ask("create", creation=x, failing=n)
@@ -439,7 +440,8 @@ class Acceptance(unittest.TestCase):
         for kind in (None, "frame"):
             self.yes("preload", path=inside, type=kind)
         self.assertEqual(len(self.lines()), 2)
-        for path in ("app/missing.js", "app/no/such.js", "app/no/../../../../../outside.js"):       # not there, or it can't be told
+        for path in ("app/missing.js", "app/no/such.js", "app/no/../../../../../outside.js",
+                     "../../../no/../Test.app/Contents/Resources/app/missing.js"):       # not there, or it can't be told
             self.yes("preload", path=os.path.join(self.resources, path), type=None)
         self.assertEqual(len(self.lines()), 2)
         self.yes("preload", path=outside, type=None)
