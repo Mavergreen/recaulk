@@ -18,8 +18,9 @@ static FactsHost *plainHost(NSString *path) {
 }
 
 // ---- F1: does a commit reach the host before any claim, and each claim before the page's own first script? Half of the loads inject
-// the preload's world first and half the private one. Some go to the other site, for which WebKit has another web process, as do half of
-// the pages left. Controls: that the process did change, and a claim by the page itself, which must be refused.
+// the preload's world first and half the private one. Some go to the other site, for which WebKit has another web process. Then pages
+// restored from the cache: 12 returns from the same site, which are enough by themselves, and 4 from the other, which WebKit may not keep.
+// Controls: that a load did change the process, and a claim by the page itself, which must be refused.
 
 static void f1(void) {
     NSMutableDictionary *loads = [NSMutableDictionary dictionary], *restored = [NSMutableDictionary dictionary];
@@ -46,9 +47,10 @@ static void f1(void) {
         factsCheck(@"page_refused", @{@"reached": @(bridge->refused == refused + 1), @"answer": [answer count] ? [answer objectAtIndex:0] : @"no answer",
                                       @"preload_same_document": @([bridge->claimed containsObject:@"preload"])});
 
-        int persisted = 0;
-        for (int n = 0; n < 14; n++) {
-            if (![host load:factsURL(factsA, @"/kept.html")] || ![host load:factsURL(n % 2 ? factsB : factsA, PLAIN)]) continue;
+        int persisted[2] = {0, 0};
+        for (int n = 0; n < 16; n++) {
+            BOOL cross = n >= 12;
+            if (![host load:factsURL(factsA, @"/kept.html")] || ![host load:factsURL(cross ? factsB : factsA, PLAIN)]) continue;
             [host->order setString:@""];
             pid_t before = [host process];
             int finishes = host->finishes;
@@ -56,11 +58,11 @@ static void f1(void) {
             [host settled:finishes + 1];
             factsUntil(2, ^BOOL { return [bridge->claimed count] == 2; });
             if (!yes([host in:nil run:@"window.kept"])) continue;
-            persisted++;
-            if (before && [host process] != before) restoredCrossed++;
+            persisted[cross]++;
+            if (cross && before && [host process] != before) restoredCrossed++;
             add(restored, [[host->order copy] autorelease]);
         }
-        factsCheck(@"restored", @{@"orders": restored, @"persisted": @(persisted)});
+        factsCheck(@"restored", @{@"orders": restored, @"same_site": @(persisted[0]), @"cross_site": @(persisted[1])});
         factsCheck(@"crossed", @{@"loads": @(loadsCrossed), @"restored": @(restoredCrossed)});
     }
 }
@@ -253,6 +255,7 @@ static void f5(void) {
 
 static NSMutableArray *enteredToDrop;
 static double enteredAt;
+static int entered;  // drags that came over the view: one let go too soon may be refused, and then it is not dropped
 static BOOL late;
 static FactsHost *dropHost;
 
@@ -264,6 +267,7 @@ typedef NSDragOperation (*entered_call)(struct objc_super *, SEL, id);
 typedef BOOL (*perform_call)(struct objc_super *, SEL, id);
 static NSDragOperation dragEntered(id self, SEL _cmd, id<NSDraggingInfo> info) {
     enteredAt = factsNow();
+    entered++;
     struct objc_super super = {self, class_getSuperclass(object_getClass(self))};
     return ((entered_call)(void (*)(void))objc_msgSendSuper)(&super, _cmd, info);
 }
@@ -294,12 +298,15 @@ static NSArray *dropped(void) {
 static void afresh(void) {
     if (![dropHost load:factsURL(factsA, PLAIN)]) factsFinish(@"incomplete", @"the page did not load");
     [enteredToDrop removeAllObjects];
+    entered = 0;
 }
-static int postDrags(int count, NSString *prefix) {
+// How many of COUNT drags were posted, each let go REST ms after it was moved over the view.
+static int postDrags(int count, NSString *prefix, int rest) {
     NSPoint to = factsOnScreen(dropHost, 200, 150);
-    BOOL posted = factsPost(@[@"drag", @(to.x), @(to.y), @(count), [factsState stringByAppendingPathComponent:prefix], @20], 22);
+    NSString *path = [factsState stringByAppendingPathComponent:prefix];
+    factsPost(@[@"drag", @(to.x), @(to.y), @(count), path, @20, @(rest)], 22);
     factsSpin(1);
-    return posted ? count : 0;
+    return [[NSString stringWithContentsOfFile:[path stringByAppendingString:@".posted"] encoding:NSUTF8StringEncoding error:NULL] intValue];
 }
 
 // NSDragging.h -- a drag that no window server sent, handed to the view by its own methods. It shows the order of a path and a drop, and
@@ -360,21 +367,24 @@ static void f6(void) {
     [dropHost preload:DROPS world:preloadWorld() everyFrame:NO];
     [dropHost show];
     afresh();
-    // some drags let go so soon may be refused, before the page has said that it takes one: so on until 50 were dropped
-    int posted = 0;
+    // WebViewImpl.mm draggingUpdated: -- a drag is taken only once the page has answered, so one let go sooner is refused and never dropped.
+    // So each round waits longer, until 50 were dropped. Two rounds of which none so much as entered are enough
+    static const int RESTS[] = {10, 30, 60, 100, 150, 200};
+    int posted = 0, rest = 0;
     double began = factsNow();
     NSArray *real = nil;
     for (int round = 0; round < 10 && factsNow() - began < 65000; round++) {
-        posted += postDrags(10, [NSString stringWithFormat:@"quick%d", round]);
+        rest = RESTS[MIN(round, 5)];
+        posted += postDrags(10, [NSString stringWithFormat:@"quick%d", round], rest);
         real = dropped();
         int arrived = [[real objectAtIndex:0] intValue];
-        if (arrived >= 50 || (round == 1 && !arrived)) break;
+        if (arrived >= 50 || (round == 1 && !arrived && !entered)) break;
     }
-    factsCheck(@"drops", @{@"posted": @(posted), @"dropped": [real objectAtIndex:0], @"found": [real objectAtIndex:1],
+    factsCheck(@"drops", @{@"posted": @(posted), @"entered": @(entered), @"dropped": [real objectAtIndex:0], @"found": [real objectAtIndex:1],
                            @"entered_to_drop_ms": [[enteredToDrop copy] autorelease]});
     late = YES;
     afresh();
-    if ([[real objectAtIndex:0] intValue]) postDrags(5, @"slow");
+    if ([[real objectAtIndex:0] intValue]) postDrags(5, @"slow", rest);
     NSArray *slow = dropped();
     factsCheck(@"slow", @{@"dropped": [slow objectAtIndex:0], @"found": [slow objectAtIndex:1]});
     NSArray *lates = handDrags(3, @"handed-late");
@@ -716,6 +726,7 @@ static NSDictionary *popup(FactsHost *host) {
     id end = [center addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         if ([note object] == menu) open = NO;
     }];
+    // UnifiedWebPreferences.yaml -- a select's showPicker() is off by default there, so the click is what is likely to open it
     [host->view evaluateJavaScript:@"document.querySelector('select').showPicker(), 1" inFrame:nil inContentWorld:nil
                  completionHandler:^(id result, NSError *error) {}];
     if (!factsUntil(3, ^BOOL { return began; })) {

@@ -74,7 +74,7 @@ def facts_test():
 def fact_lines(**change):
     """The lane's lines and a report for every run of rows.RUNS, each a good one but for those CHANGE names."""
     facts = facts_test()
-    return [facts.lines([])[0]] + FILTERED + [l for one in facts.reports(**change) for l in facts.rows.pieces(one)] + facts.lines([])[-1:]
+    return [facts.lines([])[0]] + FILTERED + [facts.rows.gaps_line(facts.rows.GAPS)] + [l for one in facts.reports(**change) for l in facts.rows.pieces(one)] + facts.lines([])[-1:]
 
 
 def unfiltered(lines):
@@ -341,8 +341,11 @@ class LanesTest(Case):
         self.assertEqual(self.lanes("stage2-facts", gaps[1:], **fresh)[-1], "INCOMPLETE")
         self.assertEqual(self.lanes("stage2-facts", unfiltered(gaps), **fresh)[-1], "FAIL")
         self.assertEqual(self.lanes("stage2-facts", gaps, status=1, **fresh)[-1], "FAIL")
+        # the list is the one the log ran with, not the one beside the verifier
+        without = [line for line in gaps if not line.startswith(facts_test().rows.GAPS_MARK)]
+        self.assertEqual(self.lanes("stage2-facts", without, **fresh)[-1], "INCOMPLETE")
         os.unlink(os.path.join(self.probes, "stage2", "allowed-gaps.json"))
-        self.assertEqual(self.lanes("stage2-facts", gaps, **fresh)[-1], "INCOMPLETE")
+        self.assertEqual(self.lanes("stage2-facts", gaps, **fresh)[-1], "PASS WITH GAPS (F15: popup never began)")
         found = self.lanes("stage2-facts", fact_lines()[1:], **fresh)
         self.assertIn("fresh-user: INCOMPLETE no report", found)
         self.assertEqual(found[-1], "INCOMPLETE")

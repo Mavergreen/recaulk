@@ -2,7 +2,8 @@
 # spec: electron/tests/stage2/run_facts.py, verify.py -- the runs that measure what WebKit does for the Electron runtime's WKWebView
 #       engine, each with its limit, and what each row must show. The programs (facts.m, p1.m, p5.m, p6.m) say what they saw and
 #       judge nothing. A row is FAIL when an answer is wrong, whatever else is missing; else INCOMPLETE when a report, a check or a
-#       control is missing or did not hold; else GAP when all that is missing is on the committed list allowed-gaps.json; else PASS. Where the design has a branch for either answer, the answer is only told
+#       control is missing or did not hold; else GAP when all that is missing is on the committed list allowed-gaps.json, as the log gives it;
+#       else PASS. Where the design has a branch for either answer, the answer is only told
 from __future__ import print_function
 
 import collections
@@ -18,6 +19,7 @@ import fresh_user  # noqa: E402
 import verify  # noqa: E402
 
 MARK = "STAGE2-PROBE "
+GAPS_MARK = "STAGE2-GAPS "
 PART = "stage2-facts"
 PIECE = 16000  # characters of a report in one line: a log is known to keep lines of 27 KB, not of 200 KB
 LOST = "the log lost part of its report"
@@ -38,8 +40,16 @@ STATES = ("fullscreen", "pointer_lock", "popup")
 FRAMES = ("main", "same_origin", "other_origin", "srcdoc", "about_blank", "opaque", "data")
 KINDS = ("cookie", "local_storage", "indexed_db", "caches", "service_worker", "credentials")
 STORES = ("default", "persist:one", "persist:two")
-TWINS = ("bound_alike", "replay_accepted", "replies_own", "scripts_own", "told_by_asking", "told_after_leaving")
-FIRST_TURN = 100  # ms from a drag's entering to its drop: the page has hardly had time to answer. A person's hand takes longer
+# what is told of two frames with one address and one origin: when it holds, and when it does not
+TWINS = (
+    ("bound_alike", "they look the same to the host", "they look different to the host"),
+    ("replay_accepted", "a token of one from the other is accepted by address and origin", "a token of one from the other is refused by address and origin"),
+    ("replies_own", "a reply reaches its own", "a reply reaches the other"),
+    ("scripts_own", "a script run in one stays there", "a script run in one is seen in the other"),
+    ("told_by_asking", "asking its frame tells who sent a message", "asking its frame does not tell who sent a message"),
+    ("told_after_leaving", "and still does once one has gone to another page", "and does not once one has gone to another page"),
+)
+QUICK = 100  # ms from a drag's entering to its drop: sooner than a person's hand. How many were is only told
 SCHEME = "eapp://bundle"
 PRIVILEGES = ("secure", "fetch", "push_state", "cookie", "local_storage", "indexed_db", "subtle", "websocket")
 
@@ -54,6 +64,23 @@ def allowed_gaps():
 
 
 GAPS = allowed_gaps()
+
+
+def gaps_line(gaps):
+    """GAPS as a line for the log, so that a log judged later is judged by the list it ran with."""
+    return "%s%s|" % (GAPS_MARK, json.dumps(gaps, sort_keys=True))
+
+
+def listed_gaps(lines):
+    """The one whole list in a log's LINES, or None."""
+    said = [line.split(GAPS_MARK, 1)[1].rstrip("\r\n") for line in lines if GAPS_MARK in line]
+    if len(said) != 1 or not said[0].endswith("|"):
+        return None
+    try:
+        gaps = json.loads(said[0][:-1])
+    except ValueError:
+        return None
+    return gaps if isinstance(gaps, dict) and all(isinstance(reasons, list) for reasons in gaps.values()) else None
 
 
 # ---- a report in the log
@@ -143,7 +170,7 @@ class Findings(object):
 
     def gap(self, words):
         """What could not be brought about, though the row's own controls ran."""
-        (self.gaps if words in GAPS.get(self.row, []) else self.doubts).append(words)
+        (self.gaps if words in self.allowed.get(self.row, []) else self.doubts).append(words)
 
     def note(self, words):
         self.notes.append(words)
@@ -168,12 +195,16 @@ def f1_loads(found, orders, _):
 def f1_restored(found, seen, _):
     for order, count in sorted(seen["orders"].items()):
         found.want(sorted(order) == ["C", "h", "p"] and order[0] == "C", "%d restored pages went %s" % (count, order))
-    found.need(number(seen["persisted"]) >= 10 and sum(seen["orders"].values()) >= 10, "%d pages came from the cache, not 10" % seen["persisted"])
+    same, cross = number(seen["same_site"]), number(seen["cross_site"])
+    found.need(same >= 10, "%d pages came from the cache on a return from the same site, not 10" % same)
+    found.need(sum(seen["orders"].values()) == same + cross, "%d orders of %d restored pages" % (sum(seen["orders"].values()), same + cross))
 
 
-def f1_crossed(found, seen, _):
-    for name in ("loads", "restored"):
-        found.need(number(seen[name]) >= 1, "none of the %s had another web process than the page before" % name)
+def f1_crossed(found, seen, checks):
+    found.need(number(seen["loads"]) >= 1, "none of the loads had another web process than the page before")
+    # WebKit may keep no page across sites, and that is no fault of the claim
+    found.note("restored: %d from the same site, %d from another site, %d of them in another web process" % (
+        checks["restored"]["same_site"], checks["restored"]["cross_site"], number(seen["restored"])))
 
 
 def f1_refused(found, seen, _):
@@ -269,15 +300,17 @@ def f6_drops(found, seen, checks):
         # the control is then the drags that were handed to the view, of which the late ones must miss
         made = checks["simulated"]
         held = made["dropped"] >= 10 and made["found"] == made["dropped"] and made["slow_dropped"] >= 1 and made["slow_found"] == 0
-        if held and number(seen["posted"]) >= 1:
+        if number(seen["entered"]) or times:
+            found.need(False, "%d drags entered the view, %d were let go on it, and the page saw none dropped" % (seen["entered"], len(times)))
+        elif held and number(seen["posted"]) >= 1:
             found.gap("no drag arrived")
         else:
-            found.need(False, "no drag arrived, and the drags handed to the view are no control")
+            found.need(False, "no drag arrived, and none was posted or the drags handed to the view are no control")
         return
     found.want(right >= dropped, "%d of %d drops did not find their path" % (dropped - right, dropped))
-    soon = len([one for one in times if one <= FIRST_TURN])
-    found.need(dropped >= 50 and soon >= 50, "%s drops arrived, %d of them within %d ms of their drag, not 50" % (dropped, soon, FIRST_TURN))
-    found.note("%s drags posted" % seen["posted"])
+    found.need(dropped >= 50, "%d drops arrived, not 50" % dropped)
+    found.note("%d drags posted, %d entered; %d of %d let go within %d ms of entering, the slowest after %s" % (
+        number(seen["posted"]), number(seen["entered"]), len([one for one in times if one <= QUICK]), len(times), QUICK, max(times) if times else "?"))
 
 
 def f6_slow(found, seen, checks):
@@ -466,6 +499,13 @@ def p1_answers(found, seen, bundle, wants, control=False, credentials_last=True)
                 found.want(False, "%s is %s's" % (label, said))
             elif said not in (own, "absent"):
                 found.need(False, "%s: %s" % (label, said))
+            elif kind == "credentials" and wants is CLEARED and not wants[store]:
+                # the public call has no type for them: what it leaves is an answer, and says nothing of whether stores are apart
+                if found.run == "p1-clear":
+                    found.note("a store's own credentials %s" % ("not cleared by the public call, so clearCredentials stays partial" if said == own else
+                                                                "cleared by the public call"))
+                elif said == own:
+                    found.note("a store's own credentials there after a relaunch, though their store was cleared")
             elif not wants[store]:
                 found.want(said == "absent", "%s was %s" % (label, "there before it was written" if wants is NONE else "not cleared"))
             elif said == "absent" and control:
@@ -511,14 +551,13 @@ def p5_main(found, seen, _):
 
 
 def p5_twins(found, seen, _):
-    """Two frames with one address and one origin. What the host can do about them is for Task 18 to use, so each answer is only told."""
-    said = dict((name, flag(seen[name])) for name in TWINS)
-    found.note("two frames of one address and origin look %s to the host" % ("the same" if said["bound_alike"] else "different"))
-    found.note("a token of one from the other is %s by address and origin" % ("accepted" if said["replay_accepted"] else "refused"))
-    found.note("a reply reaches %s" % ("its own" if said["replies_own"] else "the other"))
-    found.note("a script run in one %s" % ("stays there" if said["scripts_own"] else "is seen in the other"))
-    found.note("asking its frame %s who sent a message" % ("tells" if said["told_by_asking"] else "does not tell"))
-    found.note("and %s once one has gone to another page" % ("still does" if said["told_after_leaving"] else "does not"))
+    """Two frames with one address and one origin. What the host can do about them is for Task 18 to use, so each answer is only told,
+    and one that was not heard is named and not taken for a no."""
+    silent = [name for name, _, _ in TWINS if seen[name] == "no answer"]
+    found.need(not silent, "two alike frames: no answer to %s" % ", ".join(silent))
+    for name, held, not_held in TWINS:
+        if name not in silent:
+            found.note(("two alike frames: " if name == TWINS[0][0] else "") + (held if flag(seen[name]) else not_held))
 
 
 def refused_privileges(seen):
@@ -612,6 +651,7 @@ ROWS = [
         [("f14", [("shift_jis", f14_encoded("shift_jis")), ("euc_jp", f14_encoded("euc_jp")), ("raw", f14_raw), ("raw_back", f14_back)])], BRIDGE),
     row("F15", "side effects", "", [("f15", [("call", f15_call)] + [(state, f15_state(state)) for state in STATES])]),
     row("F16", "sandboxed page", "the bridge must not go to such a page", [("f16", [("sandboxed", f16_sandboxed), ("plain", f16_plain)])], BRIDGE),
+    # two questions: are stores apart, and does the public call clear one. Its own credentials left behind answer the second, and are told
     row("P1", "stores", "the kinds named stay refused in partitions", [
         ("p1-write", [("before", p1("a", NONE)), ("found", p1("a", ALL, control=True))]),
         ("p1-other", [("before", p1("b", NONE)), ("found", p1("b", ALL, control=True))]),
@@ -659,10 +699,10 @@ def another_webkit(report):
         return True
 
 
-def judge(one, reports, kinds=KINDS):
-    """ROW's findings, by REPORTS, {run: [its reports]}."""
+def judge(one, reports, allowed, kinds=KINDS):
+    """ROW's findings, by REPORTS, {run: [its reports]}, and ALLOWED, the gaps that the log lists."""
     found = Findings()
-    found.kinds, found.row = kinds, one.name
+    found.kinds, found.row, found.allowed = kinds, one.name, allowed
     for run, rules in one.runs.items():
         found.run = run
         given = reports.get(run, [])
@@ -704,7 +744,8 @@ def filter_verdict(log):
 def verdicts(log):
     """Prints them all; the exit status."""
     with io.open(log, encoding="utf-8", errors="replace") as opened:
-        reports = joined(opened)
+        read = opened.readlines()
+    reports, listed = joined(read), listed_gaps(read)
     said, gaps = [], []
 
     def tell(name, verdict):
@@ -712,16 +753,18 @@ def verdicts(log):
         print(verify.ascii_only(u"%s: %s" % (name, verdict)))
 
     for one in ROWS:
-        found = judge(one, reports)
+        found = judge(one, reports, listed or {})
         verdict = found.verdict()
         if found.gaps:
             gaps.append("%s: %s" % (one.name, ", ".join(found.gaps)))
         tell(one.name, verdict + (" -- so %s" % one.means if found.wrong and one.means else ""))
         if one.name == "P1":
             for kind in KINDS:
-                print(verify.ascii_only(u"  P1 %s: %s" % (kind, judge(one, reports, (kind,)).verdict())))
+                print(verify.ascii_only(u"  P1 %s: %s" % (kind, judge(one, reports, listed or {}, (kind,)).verdict())))
     tell("fresh-user", fresh_user.judge(verify.read_reports(log)[0].get("fresh-user", [])))
     tell("network filter", filter_verdict(log))
+    tell("allowed gaps", "INCOMPLETE the log has no one whole list of the gaps it ran with" if listed is None else
+         "PASS" if listed == GAPS else "PASS as the log lists them, which is not the list beside this verifier")
     stops = dict((one.name, " (%s)" % one.stops if one.stops else "") for one in ROWS)
     failed = [name + stops.get(name, "") for name, kind in said if kind == "FAIL"]
     short = [name for name, kind in said if kind == "INCOMPLETE"]

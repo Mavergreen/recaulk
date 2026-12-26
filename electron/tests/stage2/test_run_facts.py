@@ -116,6 +116,8 @@ class DriveTest(Case):
         found, out = self.drive()
         self.assertEqual(self.ran(), [name for name, _, _ in rows.RUNS])
         self.assertEqual(list(rows.joined(out.splitlines())), self.ran())
+        self.assertEqual(rows.listed_gaps(out.splitlines()), rows.GAPS)
+        self.assertEqual(sorted(rows.GAPS), ["F15", "F6"])
         for name, app, _ in rows.RUNS:
             self.assertEqual((found[name]["status"], found[name]["checks"], found[name]["user"], found[name]["webkit"]),
                              ("ok", {"first": 1, "second": [2]}, "freshprobe", {"path": "W"}))

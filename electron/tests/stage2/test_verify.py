@@ -59,14 +59,14 @@ CLOSING = dict((how, dict((event, cell()) for event in rows.EVENTS)) for how in 
 CLOSING["close"]["beforeunload"] = cell(sent=False)
 CLOSING["close"]["unload"] = cell(post="never")
 GOOD = {
-    "f1": {"loads": {"Cphg": 60, "Chpg": 40}, "restored": {"orders": {"Cph": 9, "Chp": 1}, "persisted": 10},
-           "page_refused": {"reached": True, "answer": None, "preload_same_document": True}, "crossed": {"loads": 18, "restored": 5}},
+    "f1": {"loads": {"Cphg": 60, "Chpg": 40}, "restored": {"orders": {"Cph": 11, "Chp": 1}, "same_site": 10, "cross_site": 2},
+           "page_refused": {"reached": True, "answer": None, "preload_same_document": True}, "crossed": {"loads": 18, "restored": 2}},
     "f2": {"closing": CLOSING, "loaded": cell("answered"), "crossed": True},
     "f3": {"pairs": {"pairs": 1000, "seen": 2000, "first_wrong": None}, "reversed": {"first_wrong": 0}},
     "f4": {"windowless": drawn(), "windowed": drawn()},
     "f5": {"child": {"own_bridge": True, "own_secret": True, "opener": True}, "blank": {"scripts_ran": False},
            "denied": {"asked": True, "null": True}},
-    "f6": {"drops": {"posted": 60, "dropped": 52, "found": 52, "entered_to_drop_ms": [1] * 50 + [40, 900]}, "slow": {"dropped": 3, "found": 0},
+    "f6": {"drops": {"posted": 60, "entered": 58, "dropped": 52, "found": 52, "entered_to_drop_ms": [1] * 50 + [40, 900]}, "slow": {"dropped": 3, "found": 0},
            "simulated": {"dropped": 10, "found": 10, "slow_dropped": 3, "slow_found": 0}},
     "f7": {"history": {"before": ["/1", "/2", "/3"], "after": ["/1", "/2", "/3"], "at_before": 1, "at_after": 1},
            "bad_state": {"raised": False, "entries": 0}, "reload": {"before": ["/1", "/2", "/3"], "after": ["/1", "/2", "/3"]}},
@@ -112,9 +112,9 @@ def never_began(state, tried=("script", "click"), call=True):
     return report("f15", checks)
 
 
-def no_drag(**simulated):
-    """F6's report where no posted drag arrived."""
-    checks = {"drops": {"posted": 20, "dropped": 0, "found": 0, "entered_to_drop_ms": []}, "slow": {"dropped": 0, "found": 0},
+def no_drag(entered=0, let_go=(), posted=20, **simulated):
+    """F6's report where the page saw no posted drag dropped, though the view had ENTERED of them, and LET_GO, their times."""
+    checks = {"drops": {"posted": posted, "entered": entered, "dropped": 0, "found": 0, "entered_to_drop_ms": list(let_go)}, "slow": {"dropped": 0, "found": 0},
               "simulated": dict(GOOD["f6"]["simulated"], **simulated)}
     return report("f6", checks)
 
@@ -142,8 +142,8 @@ def changed(name, path, value):
     return {name.replace("-", "_"): one}
 
 
-def lines(made, lane=LANE, after=AFTER, user=USER):
-    around = [probes.MARK + json.dumps(one) for one in (user, lane) if one]
+def lines(made, lane=LANE, after=AFTER, user=USER, gaps=rows.GAPS):
+    around = [probes.MARK + json.dumps(one) for one in (user, lane) if one] + ([] if gaps is None else [rows.gaps_line(gaps)])
     return around + [line for one in made for line in rows.pieces(one)] + ([probes.MARK + json.dumps(after)] if after else [])
 
 
@@ -195,7 +195,7 @@ class WholeTest(Case):
     def test_the_good_log_passes_with_a_verdict_for_each_row(self):
         found = self.judge(lines(reports()))
         self.assertEqual(found["stage2-facts"], "PASS")
-        self.assertEqual(set(found), set([row.name for row in rows.ROWS] + ["fresh-user", "network filter", "stage2-facts"]))
+        self.assertEqual(set(found), set([row.name for row in rows.ROWS] + ["fresh-user", "network filter", "allowed gaps", "stage2-facts"]))
         self.assertEqual(set(words.split()[0] for words in found.values()), {"PASS"}, found)
 
     def test_the_rows_are_the_plans(self):
@@ -212,7 +212,7 @@ class WholeTest(Case):
     def test_an_empty_log_names_every_row(self):
         found = self.judge([])
         self.assertEqual(set(words.split()[0] for words in found.values()), {"INCOMPLETE"})
-        self.assertEqual(len(found), len(rows.ROWS) + 3)
+        self.assertEqual(len(found), len(rows.ROWS) + 4)
 
 
 class ProgramsTest(unittest.TestCase):
@@ -312,7 +312,7 @@ class AroundTest(Case):
 # RUN, the check's path, a wrong answer: each is FAIL, whatever else is missing
 WRONG = [
     ("f1", "loads", {"Cphg": 99, "pChg": 1}), ("f1", "loads", {"Cphg": 99, "Cpgh": 1}), ("f1", "loads", {"Cphg": 99, "Cgph": 1}),
-    ("f1", "loads", {"Cphg": 99, "Cpg": 1}), ("f1", "loads", {"Cphg": 99, "Cphgx": 1}), ("f1", "restored/orders", {"Cph": 9, "phC": 1}),
+    ("f1", "loads", {"Cphg": 99, "Cpg": 1}), ("f1", "loads", {"Cphg": 99, "Cphgx": 1}), ("f1", "restored/orders", {"Cph": 11, "phC": 1}),
     ("f12", "no_handler", "timed out"), ("f12", "handler_denies/geolocation", "timed out"), ("f6", "simulated/found", 9),
     ("f3", "pairs/first_wrong", 1412), ("f3", "pairs/seen", 1999),
     ("f4", "windowless/loaded", False), ("f4", "windowless/ticks", 1), ("f4", "windowless/snapshot", False),
@@ -334,25 +334,26 @@ for _kind in KINDS:
     WRONG += [("p1-write", "before/persist:two/" + _kind, "a/persist:one"), ("p1-write", "found/persist:one/" + _kind, "a/persist:two"),
               ("p1-write", "found/default/" + _kind, "a/persist:two"), ("p1-other", "before/persist:one/" + _kind, "a/persist:one"),
               ("p1-other", "before/default/" + _kind, "a/default"), ("p1-again", "found/persist:one/" + _kind, "b/persist:one"),
-              ("p1-clear", "found/persist:one/" + _kind, "a/persist:one"), ("p1-clear", "found/persist:two/" + _kind, "absent"),
-              ("p1-after", "found/persist:one/" + _kind, "a/persist:one")]
-    if _kind != "credentials":
-        WRONG += [("p1-again", "found/default/" + _kind, "absent"), ("p1-after", "found/default/" + _kind, "absent")]
+              ("p1-clear", "found/persist:one/" + _kind, "a/persist:two"), ("p1-clear", "found/persist:one/" + _kind, "b/persist:one"),
+              ("p1-clear", "found/persist:two/" + _kind, "absent"), ("p1-after", "found/persist:one/" + _kind, "b/persist:one")]
+    if _kind != "credentials":  # which a relaunch may end, and the public clear may leave: both are only told
+        WRONG += [("p1-again", "found/default/" + _kind, "absent"), ("p1-after", "found/default/" + _kind, "absent"),
+                  ("p1-clear", "found/persist:one/" + _kind, "a/persist:one"), ("p1-after", "found/persist:one/" + _kind, "a/persist:one")]
 
 # and a control that is not what it must be: INCOMPLETE
 UNCONTROLLED = [
-    ("f1", "loads", {"Cphg": 99}), ("f1", "restored/persisted", 0), ("f1", "page_refused/answer", "{}"), ("f1", "page_refused/reached", False),
+    ("f1", "loads", {"Cphg": 99}), ("f1", "restored/same_site", 9), ("f1", "restored/cross_site", 1), ("f1", "page_refused/answer", "{}"), ("f1", "page_refused/reached", False),
     ("f1", "page_refused/preload_same_document", False), ("f2", "loaded/prompt", "null"), ("f2", "loaded/post", "never"),
     ("f2", "closing/reload/pagehide", None), ("f2", "closing/close", None), ("f2", "closing/reload/unload/post", "perhaps"),
-    ("f1", "crossed/loads", 0), ("f1", "crossed/restored", 0), ("f2", "crossed", False),
+    ("f1", "crossed/loads", 0), ("f2", "crossed", False),
     ("f12", "handler_denies/geolocation", "no answer"), ("f12", "no_handler", "no answer"), ("f12", "handler_grants/geolocation", "no answer"),
     ("p5", "frames/srcdoc/page_sees", "no answer"), ("p5", "frames/data/handler_in_page", "no answer"), ("p5", "frames/main/reply", "none"),
-    ("p5", "crossing/tried", 12), ("p5", "twins/told_by_asking", "no answer"),
+    ("p5", "crossing/tried", 12), ("p5", "twins/told_by_asking", "no answer"), ("p5", "twins/told_after_leaving", None),
     ("p6", "own/fetch", "failed"), ("p6", "own/frame", "blocked"), ("p6", "own/image", "failed"),
-    ("f6", "drops/entered_to_drop_ms", [900] * 52), ("f15", "popup/tried", None),
+    ("f6", "drops/entered", None), ("f15", "popup/tried", None),
     ("f3", "reversed/first_wrong", False), ("f3", "pairs/pairs", 10), ("f4", "windowed/ticks", 0), ("f4", "windowed/pdf", False),
     ("f5", "denied/asked", False), ("f5", "denied/null", False), ("f5", "blank/scripts_ran", "maybe"),
-    ("f6", "drops", {"posted": 49, "dropped": 49, "found": 49, "entered_to_drop_ms": [1] * 49}), ("f6", "slow/found", 3), ("f6", "slow/dropped", 0),
+    ("f6", "drops", {"posted": 49, "entered": 49, "dropped": 49, "found": 49, "entered_to_drop_ms": [1] * 49}), ("f6", "slow/found", 3), ("f6", "slow/dropped", 0),
     ("f7", "history/before", ["/1"]), ("f7", "reload/after", ["/1"]), ("f7", "bad_state", None), ("f8", "back/persisted", "x"), ("f8", "reload/persisted", True),
     ("f8", "reload/state_kept", True), ("f9", "page", "timeout"), ("f9", "without_policy", "blocked"),
     ("f10", "allowed/image", "failed"), ("f10", "allowed/fetch", "failed"), ("f10", "image", "timeout"), ("f11", "file/bytes", 3), ("f11", "progress/main_thread", 1),
@@ -397,6 +398,7 @@ class AnswerTest(Case):
             self.assertEqual(found["stage2-facts"], "PASS WITH GAPS (%s)" % words)
             self.assertEqual(set(found[name].split()[0] for name in ("F6", "F15")), {"PASS", "GAP"} if len(change) == 1 else {"GAP"})
         for change in (dict(f6=no_drag(dropped=0, found=0)), dict(f6=no_drag(slow_found=3)), dict(f6=no_drag(slow_dropped=0)),
+                       dict(f6=no_drag(posted=0)), dict(f6=no_drag(entered=20)), dict(f6=no_drag(entered=20, let_go=[9] * 20)), dict(f6=no_drag(let_go=[9])),
                        dict(f15=never_began("popup", tried=["script"])), dict(f15=never_began("popup", call=False)),
                        dict(f15=dict(never_began("popup"), status="incomplete", reason="timeout")),
                        dict(f6=dict(no_drag(), status="incomplete", reason="timeout")), dict(f15=never_began("popup"), f9=None)):
@@ -405,13 +407,39 @@ class AnswerTest(Case):
         self.assertEqual(found["stage2-facts"], "FAIL P6 (stops Task 17); gaps: F6: no drag arrived")
         self.assertEqual(self.kind(self.judge(lines(reports(f6=no_drag(found=9)))), "F6"), "FAIL")
 
-    def test_a_gap_that_is_not_on_the_committed_list_is_incomplete(self):
-        kept, rows.GAPS = rows.GAPS, {"F6": ["no drag arrived"], "F15": ["popup never began"]}
+    def test_drags_that_entered_and_were_not_dropped_have_a_reason_of_their_own(self):
+        found = self.judge(lines(reports(f6=no_drag(entered=20, let_go=[9] * 3))))
+        self.assertEqual(found["F6"].split("; ")[0], "INCOMPLETE 20 drags entered the view, 3 were let go on it, and the page saw none dropped")
+        self.assertNotIn("no drag arrived", found["F6"])
+
+    def test_the_times_of_the_drops_are_only_told(self):
+        for times, words in (([1] * 49 + [101, 102, 7], "50 of 52 let go within 100 ms of entering, the slowest after 102"),
+                             ([900] * 52, "0 of 52 let go within 100 ms of entering, the slowest after 900")):
+            found = self.judge(lines(reports(**changed("f6", "drops/entered_to_drop_ms", times))))
+            self.assertEqual((self.kind(found, "F6"), found["stage2-facts"]), ("PASS", "PASS"))
+            self.assertIn(words, found["F6"])
+
+    def test_the_gaps_allowed_are_those_the_log_ran_with(self):
+        fewer = {"F6": ["no drag arrived"], "F15": ["popup never began"]}
+        for change, kind in ((dict(f15=never_began("popup")), "PASS"), (dict(f15=never_began("fullscreen")), "INCOMPLETE")):
+            found = self.judge(lines(reports(**change), gaps=fewer))
+            self.assertEqual(self.kind(found, "stage2-facts"), kind)
+            self.assertEqual(found["allowed gaps"], "PASS as the log lists them, which is not the list beside this verifier")
+        self.assertEqual(self.judge(lines(reports()))["allowed gaps"], "PASS")
+        # a list of today's says nothing of a run that ended before it
+        kept, rows.GAPS = rows.GAPS, {"F9": ["anything"]}
         try:
-            for change, kind in ((dict(f15=never_began("popup")), "PASS"), (dict(f15=never_began("fullscreen")), "INCOMPLETE")):
-                self.assertEqual(self.kind(self.judge(lines(reports(**change))), "stage2-facts"), kind)
+            self.assertEqual(self.kind(self.judge(lines(reports(f15=never_began("popup")), gaps=kept)), "stage2-facts"), "PASS")
         finally:
             rows.GAPS = kept
+
+    def test_a_log_without_one_whole_list_of_gaps_is_incomplete(self):
+        whole = lines(reports(f6=no_drag()))
+        at = [n for n, line in enumerate(whole) if line.startswith(rows.GAPS_MARK)][0]
+        for said in (whole[:at] + whole[at + 1:], whole[:at] + [whole[at][:-5]] + whole[at + 1:], whole + [whole[at]],
+                     whole[:at] + [rows.GAPS_MARK + "[]|"] + whole[at + 1:], whole[:at] + [rows.GAPS_MARK + '{"F6": "no drag arrived"}|'] + whole[at + 1:]):
+            found = self.judge(said)
+            self.assertEqual([self.kind(found, name) for name in ("allowed gaps", "F6", "stage2-facts")], ["INCOMPLETE"] * 3)
 
     def test_a_line_for_each_row_comes_just_before_the_last(self):
         log = os.path.join(self.dir, "rows")
@@ -432,6 +460,9 @@ class AnswerTest(Case):
                 ("f2", "closing/reload/unload", cell(sent=False), "no sign of: reload unload"),
                 ("f14", "raw_back/euc_jp", "changed", "back to a euc_jp page changed"), ("f1", "loads", {"Cphg": 100}, "one order of the worlds"),
                 ("p5", "twins/told_by_asking", False, "asking its frame does not"), ("p5", "twins/replay_accepted", False, "is refused"),
+                ("f1", "crossed/restored", 0, "2 from another site, 0 of them in another web process"),
+                ("p1-clear", "found/persist:one/credentials", "a/persist:one", "not cleared by the public call, so clearCredentials stays partial"),
+                ("p1-after", "found/persist:one/credentials", "a/persist:one", "there after a relaunch, though their store was cleared"),
                 ("f2", "closing/reload/pagehide", cell(post="after"), "after the next commit: reload pagehide"),
                 ("f5", "blank/scripts_ran", True, "runs a script"), ("f8", "back/persisted", False, "not kept"), ("f9", "page", "ran", "eval ran in the page"),
                 ("f10", "fetch", "read", "fetch of another file read"), ("f10", "image", "failed", "another image failed"),
@@ -445,10 +476,25 @@ class AnswerTest(Case):
             self.assertIn(words, found[row])
 
     def test_a_store_not_cleared_and_one_that_is_shared_have_other_words(self):
-        found = self.judge(lines(reports(**changed("p1-clear", "found/persist:one/credentials", "a/persist:one"))))
+        found = self.judge(lines(reports(**changed("p1-clear", "found/persist:one/cookie", "a/persist:one"))))
         self.assertIn("was not cleared", found["P1"])
+        self.assertIn("credentials cleared by the public call", self.judge(lines(reports()))["P1"])
         found = self.judge(lines(reports(**changed("p1-clear", "found/persist:one/credentials", "a/persist:two"))))
         self.assertIn("is a/persist:two's", found["P1"])
+
+    def test_no_page_kept_across_sites_does_not_stop_the_claim(self):
+        checks = copy.deepcopy(GOOD["f1"])
+        checks.update(restored={"orders": {"Cph": 10}, "same_site": 10, "cross_site": 0}, crossed={"loads": 18, "restored": 0})
+        found = self.judge(lines(reports(f1=report("f1", checks))))
+        self.assertEqual(found["stage2-facts"], "PASS")
+        self.assertIn("0 from another site", found["F1"])
+
+    def test_what_the_twins_did_not_answer_is_named_and_the_rest_is_told(self):
+        found = self.judge(lines(reports(**changed("p5", "twins/scripts_own", "no answer"))))
+        self.assertEqual(self.kind(found, "P5"), "INCOMPLETE")
+        self.assertIn("two alike frames: no answer to scripts_own", found["P5"])
+        self.assertIn("asking its frame tells", found["P5"])
+        self.assertNotIn("seen in the other", found["P5"])
 
     def test_no_window_is_not_blamed_for_what_a_window_lacks_too(self):
         both = report("f4")

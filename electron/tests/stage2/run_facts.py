@@ -5,7 +5,7 @@
 # spec: electron/tests/stage2/rows.py RUNS -- runs each in a process of its own and prints what it saw
 """usage: run_facts.py [RUN...]
 
-Prints for each run "STAGE2-PROBE RUN N/M <json>|", in pieces a job's log keeps. A run that crashes, hangs or could not start is
+Prints the gaps allowed, "STAGE2-GAPS <json>|", and for each run "STAGE2-PROBE RUN N/M <json>|", in pieces a job's log keeps. A run that crashes, hangs or could not start is
 reported so, with what it had seen. None starts unless all it may take fits in what is left. New crash reports follow the run they
 appeared in. It judges nothing (verify.py does), and always exits 0.
 
@@ -270,6 +270,7 @@ def main(arguments):
         say("no such run: %s" % " ".join(sorted(unknown)))
         return
     began = time.time()
+    print(rows.gaps_line(rows.GAPS))
     server_program = os.environ.get("FACTS_SERVER", os.path.join(HERE, "fact_server.py"))
     as_this_user()
     runs = [(name, app, int(os.environ.get("FACTS_LIMITS", limit))) for name, app, limit in rows.RUNS if not arguments or name in arguments]

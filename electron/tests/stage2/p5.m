@@ -85,33 +85,48 @@ static FactsHost *framed(BOOL every, FactsFrames **handler) {
     return host;
 }
 
-// Each answer, or "no answer" for all when a twin was not heard.
+// Whether both frames gave their own; or "no answer" when one gave nothing, and neither showed the other's.
+static id bothOwn(NSString *one, NSString *two) {
+    if ([one isEqual:@"other"] || [two isEqual:@"other"]) return @NO;
+    return [one isEqual:@"own"] && [two isEqual:@"own"] ? @YES : @"no answer";
+}
+// Each answer, or "no answer" for one that was not heard, which is not a no.
 static NSDictionary *twins(FactsHost *host, FactsFrames *seen) {
-    NSArray *keys = @[@"bound_alike", @"replay_accepted", @"replies_own", @"scripts_own", @"told_by_asking", @"told_after_leaving"];
-    NSDictionary *silent = [NSDictionary dictionaryWithObjects:@[@"no answer", @"no answer", @"no answer", @"no answer", @"no answer", @"no answer"] forKeys:keys];
+    NSMutableDictionary *found = [NSMutableDictionary dictionary];
+    for (NSString *key in @[@"bound_alike", @"replay_accepted", @"replies_own", @"scripts_own", @"told_by_asking", @"told_after_leaving"])
+        [found setObject:@"no answer" forKey:key];
     id world = factsWorld(@"recaulk-preload"), one = [seen->frames objectForKey:@"twin_one"], two = [seen->frames objectForKey:@"twin_two"];
-    if (!one || !two || !factsUntil(2, ^BOOL { return [seen->asked count] == 2; })) return silent;
-    BOOL alike = [bound(one) isEqual:bound(two)], told = [seen told:@"twin_one"] && [seen told:@"twin_two"];
-    NSString *const OWN = @"__stage2.reply === __stage2.mine";
-    BOOL replies = [inFrame(host, one, world, OWN) boolValue] && [inFrame(host, two, world, OWN) boolValue];
+    if (!one || !two) return found;
+    [found setObject:@([bound(one) isEqual:bound(two)]) forKey:@"bound_alike"];
+    NSString *const OWN = @"__stage2.reply === undefined ? 'none' : __stage2.reply === __stage2.mine ? 'own' : 'other'";
+    [found setObject:bothOwn(inFrame(host, one, world, OWN), inFrame(host, two, world, OWN)) forKey:@"replies_own"];
     inFrame(host, one, world, @"__stage2.heard.push('twin_one'), 1");
     inFrame(host, two, world, @"__stage2.heard.push('twin_two'), 1");
-    BOOL scripts = [inFrame(host, one, world, @"'' + __stage2.heard") isEqual:@"twin_one"] && [inFrame(host, two, world, @"'' + __stage2.heard") isEqual:@"twin_two"];
+    NSString *(^heard)(id, NSString *) = ^NSString *(id frame, NSString *name) {
+        return inFrame(host, frame, world, [NSString stringWithFormat:@"!__stage2.heard.length ? 'none' : '' + __stage2.heard === '%@' ? 'own' : 'other'", name]);
+    };
+    [found setObject:bothOwn(heard(one, @"twin_one"), heard(two, @"twin_two")) forKey:@"scripts_own"];
 
+    if (!factsUntil(2, ^BOOL { return [seen->asked count] == 2; })) return found;
+    BOOL told = [seen told:@"twin_one"] && [seen told:@"twin_two"];
+    // a token of the first, sent by the second: whether it came, and its frame answered for it
     BOOL (^replay)(void) = ^BOOL {
         int before = seen->twinTried;
         inFrame(host, two, world, @"void __stage2.post({ token: 'token of twin_one' })");
         return factsUntil(2, ^BOOL { return seen->twinTried > before && [seen->asked objectForKey:@"twin_two"]; });
     };
-    if (!replay()) return silent;
-    BOOL accepted = seen->twinAccepted == 1;
-    told = told && [seen told:@"twin_two"];
+    if (!told) [found setObject:@NO forKey:@"told_by_asking"];
+    BOOL came = replay();
+    if (seen->twinTried) [found setObject:@(seen->twinAccepted > 0) forKey:@"replay_accepted"];
+    if (!came) return found;
+    [found setObject:@(told && [seen told:@"twin_two"]) forKey:@"told_by_asking"];
 
     NSString *old = [seen->mine objectForKey:@"twin_one"];
     inFrame(host, one, factsWorld(nil), @"location.href = '/frame.html?left', 1");
-    if (!factsUntil(4, ^BOOL { return ![[seen->mine objectForKey:@"twin_one"] isEqual:old] && [seen->asked objectForKey:@"twin_one"]; })) return silent;
-    BOOL after = [seen told:@"twin_one"] && replay() && [seen told:@"twin_two"];
-    return [NSDictionary dictionaryWithObjects:@[@(alike), @(accepted), @(replies), @(scripts), @(told), @(after)] forKeys:keys];
+    if (!factsUntil(4, ^BOOL { return ![[seen->mine objectForKey:@"twin_one"] isEqual:old] && [seen->asked objectForKey:@"twin_one"]; })) return found;
+    if (![seen told:@"twin_one"]) [found setObject:@NO forKey:@"told_after_leaving"];
+    else if (replay()) [found setObject:@([seen told:@"twin_two"]) forKey:@"told_after_leaving"];
+    return found;
 }
 
 static void p5(void) {
