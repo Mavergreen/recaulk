@@ -1,0 +1,30 @@
+// spec: electron/content/grammar.md "The recorded set" -- what Drydock recorded of the app, read from its bundle.
+//       PROVISIONAL: no schema of the receipt is agreed yet. Task 4B of the stage 2 plan proposes one to Drydock. Until
+//       then this has only the fields that the acceptance reads, by the names in EHReceipt.c's one table, and refuses
+//       every other. It has no WebKit floor, because none is defined
+#ifndef EHRECEIPT_H
+#define EHRECEIPT_H
+#include "EHContent.h"
+
+typedef struct EHReceipt EHReceipt;
+
+// spec: Drydock's interfaces design, seam 3 -- RESOURCES is the bundle's Contents/Resources, and the receipt is
+//       drydock-electron/receipt.json there, with its hash in receipt.json.sha256: 64 hexadecimal digits and a newline.
+// CONTENT must outlive the receipt. NULL: refused, and WHY says what.
+EHReceipt *EHReceiptOpen(const char *resources, const EHContent *content, char *why, size_t size);
+EHReceipt *EHReceiptRead(const char *bytes, size_t length, const EHContent *content, char *why, size_t size);  // the file's text
+const EHJSON *EHReceiptRoot(const EHReceipt *receipt);
+void EHReceiptFree(EHReceipt *receipt);
+
+typedef enum { EHExplicit, EHDefault, EHUnresolved, EHEnforced } EHProvenance;
+// VALUE is NULL where there is no such record, and EHJSONUnread for one that is wholly unresolved.
+typedef struct { const EHJSON *value; EHProvenance from; } EHRecorded;
+
+// Each is checked when the receipt is read, so there is nothing to refuse here.
+const char *EHReceiptVersion(const EHReceipt *receipt);         // of Electron, and the defaults table has a row for it
+EHRecorded EHReceiptApp(const EHReceipt *receipt, const char *name);    // an app-wide record
+const EHJSON *EHReceiptCreations(const EHReceipt *receipt);     // each for the three below
+const char *EHCreationKind(const EHJSON *creation);
+const EHJSON *EHCreationValues(const EHJSON *creation);         // by preference, each for EHRecordedValue
+EHRecorded EHRecordedValue(const EHJSON *record);
+#endif
