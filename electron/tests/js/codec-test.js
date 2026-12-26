@@ -85,7 +85,7 @@ function makeApp(tree) {
   const pages = new Map();
   const { Channel } = require(path.join(tree, 'channel.js'));
   const channel = Object.create(Channel.prototype);
-  Object.assign(channel, { buffer: '', unfinished: [], lines: [], nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
+  Object.assign(channel, { buffer: '', unfinished: [], lines: [], nextId: 1, pending: new Map(), answers: new Map(), handlers: new Map(), deferred: [] });
   const feed = (frame) => channel.onData(Buffer.from(JSON.stringify(frame) + '\n'));
   let syncReply = null;
   let nextCallId = 1;

@@ -4,7 +4,7 @@
 //   usage: acceptance_host NODE BOOTSTRAP RESOURCES APP BUNDLE-ID RECEIPT|none|test
 //          none: no acceptor. test: EHTestAcceptor, by this choice, as main.m has it
 //   A page that the app sends to test:open or test:link opens a window or a link, and at test:preloads it says what its preloads
-//   are. Standard output has "CALL ..." for each call to a stand-in, and what the app prints.
+//   are. The page that it sends to test:ask asks it, by sendSync, before the host does anything more. Standard output has "CALL ..." for each call to a stand-in, and what the app prints.
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import <signal.h>
@@ -13,6 +13,7 @@
 #import "EHAcceptance.h"
 #import "EHApp.h"
 #import "EHChildMainProcess.h"
+#import "EHIPCPayload+Wire.h"
 #import "EHEnvironment.h"
 #import "EHTestAcceptor.h"
 #import "EHWebKit1Engine.h"
@@ -70,10 +71,23 @@ static void serve(NSString *call) {
                 [gCalls addObject:[NSString stringWithFormat:@"preload %ld %@", (long)viewId, [[each source] substringWithRange:[mark range]]]];
         return;
     }
+    if ([words[3] isEqual:@"test:ask"]) return;       // asking_loadURL:number:
     EHFrameRef *opener = [EHFrameRef frameWithViewId:viewId documentId:nil frameId:nil isMainFrame:NO url:@"" origin:@"" world:EHWorldPage attributed:NO];
     [[page delegate] view:page openRequested:[EHOpenRequest requestWithURL:@"http://unit.invalid/new" frameName:nil features:nil
                                                                    viaLink:[words[3] isEqual:@"test:link"] opener:opener]];
 }
+@interface StandInView (AcceptanceHost)
+- (void)asking_loadURL:(NSString *)url number:(NSInteger)number;
+@end
+@implementation StandInView (AcceptanceHost)
+- (void)asking_loadURL:(NSString *)url number:(NSInteger)number {
+    [self asking_loadURL:url number:number];         // the stand-in's own, once exchanged
+    if (![url isEqual:@"test:ask"]) return;
+    EHFrameRef *page = [EHFrameRef frameWithViewId:[self viewId] documentId:nil frameId:nil isMainFrame:YES url:@"" origin:@"" world:EHWorldPage attributed:NO];
+    [[self delegate] view:self answerSyncMessage:[EHIPCPayload payloadWithWire:@"{\"channel\":\"ask\",\"mode\":\"sendSync\",\"args\":[]}"] from:page
+                    reply:^(EHIPCPayload *answer) { [gCalls addObject:[@"page got " stringByAppendingString:[answer wire] ?: @"nothing"]]; }];
+}
+@end
 @interface Watch : NSObject
 @end
 @implementation Watch
@@ -128,6 +142,8 @@ int main(int argc, char **argv) {
             fprintf(stderr, "acceptance_host: a stand-in is not in place\n");
             return 2;
         }
+        method_exchangeImplementations(class_getInstanceMethod([StandInView class], @selector(loadURL:number:)),
+                                       class_getInstanceMethod([StandInView class], @selector(asking_loadURL:number:)));
         gCalls = [[NSMutableArray alloc] init];
         gEngine = [[StandInEngine alloc] initWithCalls:gCalls];
         [gEngine setKeepsApart:YES];

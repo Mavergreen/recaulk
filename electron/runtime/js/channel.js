@@ -19,6 +19,7 @@ class Channel extends EventEmitter {
     this.lines = [];          // those that have, and that nobody has read yet
     this.nextId = 1;
     this.pending = new Map();
+    this.answers = new Map();     // id -> its answer, or null so far: of each callSync that waits, which can be one inside another
     this.handlers = new Map();
     this.socket.on('data', (chunk) => this.onData(chunk));
     this.socket.on('close', () => this.emit('disconnect'));
@@ -63,6 +64,7 @@ class Channel extends EventEmitter {
 
   route(frame) {
     if (frame.t === 'res') {
+      if (this.answers.has(frame.id)) { this.answers.set(frame.id, frame); return; }
       const entry = this.pending.get(frame.id);
       if (!entry) return;
       this.pending.delete(frame.id);
@@ -158,13 +160,14 @@ class Channel extends EventEmitter {
   callSync(method, payload, timeoutMs = 20000) {
     const id = this.nextId++;
     this.write({ t: 'cmd', id, m: method, p: payload || {} });
+    this.answers.set(id, null);
     this.socket.pause();
     const chunk = Buffer.alloc(65536);
     const deadline = Date.now() + timeoutMs;
-    let result = null;
-    let settled = false;
+    let answer = null;
     try {
-      while (!settled && Date.now() < deadline) {
+      // Whoever reads puts an answer where the one that waits for it looks: a question's handler may ask the host too
+      while (!(answer = this.answers.get(id)) && Date.now() < deadline) {
         let read = 0;
         try {
           read = fs.readSync(this.fd, chunk, 0, chunk.length, null);
@@ -180,13 +183,9 @@ class Channel extends EventEmitter {
           if (!line) continue;
           let frame;
           try { frame = JSON.parse(line); } catch (err) { continue; }
-          if (frame.t === 'res' && frame.id === id) {
-            if (frame.ok) result = frame.r;
-            else console.error(`[main] sync call ${method} failed: ${frame.e}`);
-            settled = true;
-          } else if (frame.t === 'call') {
-            // A request the host is itself blocked on. Deferring it would
-            // leave both sides waiting for each other, so it is answered
+          if (frame.t === 'call' || (frame.t === 'res' && this.answers.has(frame.id))) {
+            // A call: a request the host is itself blocked on. Deferring it
+            // would leave both sides waiting for each other, so it is answered
             // right here.
             this.route(frame);
           } else {
@@ -195,12 +194,14 @@ class Channel extends EventEmitter {
         }
       }
     } finally {
+      this.answers.delete(id);
       this.socket.resume();
       if (this.deferred.length) setImmediate(() => this.routeDeferred());
     }
-    if (!settled) console.error(`[main] sync call ${method} timed out`);
+    if (!answer) console.error(`[main] sync call ${method} timed out`);
+    else if (!answer.ok) console.error(`[main] sync call ${method} failed: ${answer.e}`);
     this.trace(method, deadline - timeoutMs);
-    return result;
+    return answer && answer.ok ? answer.r : null;
   }
 }
 

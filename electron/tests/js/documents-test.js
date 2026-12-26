@@ -30,7 +30,7 @@ const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((reso
 // methods and payloads, which answers[method] answers.
 function start(told = {}) {
   const channel = Object.create(Channel.prototype);
-  Object.assign(channel, { unfinished: [], lines: [], nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
+  Object.assign(channel, { unfinished: [], lines: [], nextId: 1, pending: new Map(), answers: new Map(), handlers: new Map(), deferred: [] });
   const host = { channel, sent: [], asked: [], answers: { ...accepts } };
   channel.socket = { write: (line) => host.sent.push(JSON.parse(line)) };
   channel.callSync = (method, payload) => {
@@ -83,7 +83,7 @@ function wired() {
   const end = fs.openSync(file, 'w'), fd = fs.openSync(file, 'r');
   const channel = Object.create(Channel.prototype);
   const sent = [];
-  Object.assign(channel, { fd, unfinished: [], lines: [], nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
+  Object.assign(channel, { fd, unfinished: [], lines: [], nextId: 1, pending: new Map(), answers: new Map(), handlers: new Map(), deferred: [] });
   channel.socket = { pause() {}, resume() {}, write: (line) => sent.push(JSON.parse(line)) };
   return { channel, end, sent };
 }
@@ -92,7 +92,8 @@ function wired() {
 // gets each frame the child sends. The app calls report(value) once; that's the result.
 let apps = 0;
 let sentByLastApp = [], saidByLastApp = '';
-function runApp(main, hears, environment = {}) {
+// asksFirst(frame): what the host asks the app before it answers that frame, if anything
+function runApp(main, hears, environment = {}, asksFirst = () => null) {
   sentByLastApp = [];
   const appPath = path.join(home, `app${++apps}`);
   fs.mkdirSync(appPath);
@@ -114,6 +115,8 @@ function runApp(main, hears, environment = {}) {
     for (const line of lines) {
       const frame = JSON.parse(line);
       sentByLastApp.push(frame);
+      const question = asksFirst(frame);
+      if (question) write(question);
       if (accepts[frame.m]) write({ t: 'res', id: frame.id, ok: true, r: accepts[frame.m](frame.p) });
       hears(frame, write);
     }
@@ -1025,6 +1028,62 @@ const cases = {
     channel.onData(Buffer.from('{"t":"evt","n":"first"}\n{"t":"call","id":7,"m":"ask"}\n{"t":"evt","n":"second"}\n'));
     await settle();
     assert.deepStrictEqual(heard, ['first', 'second', 'third']);
+  },
+
+  // spec: electron/runtime/js/channel.js callSync -- the host answers in the order that it runs what was sent, which is that of the
+  //       ids unless a question of its own came between
+  async 'each callSync inside another gets its own answer, in whatever order they come'() {
+    for (const order of [[1, 2, 3], [3, 2, 1], [2, 3, 1], [3, 1, 2]]) {
+      const { channel, end } = wired();
+      const got = {}, write = channel.socket.write;
+      const say = (...frames) => fs.writeSync(end, frames.map((frame) => `${JSON.stringify(frame)}\n`).join(''));
+      const answers = () => say(...order.map((id) => ({ t: 'res', id, ok: true, r: `answer ${id}` })));
+      channel.socket.write = (line) => {
+        write(line);
+        const { t, id } = JSON.parse(line);
+        if (t === 'cmd') { if (id < 3) say({ t: 'evt', n: `x${id}` }, { t: 'call', id: 10 + id, m: 'ask' }); else answers(); }
+      };
+      const heard = [];
+      channel.on('event', (name) => heard.push(name));
+      const ask = () => { const id = channel.nextId; got[id] = channel.callSync('y'); return got[id]; };
+      channel.handle('ask', ask);
+      ask();
+      assert.deepStrictEqual(got, { 1: 'answer 1', 2: 'answer 2', 3: 'answer 3' }, String(order));
+      await settle();
+      assert.deepStrictEqual(heard, ['x1', 'x2']);
+    }
+  },
+
+  // The same with the whole shim: a page asks while the app waits for each call that the host may refuse, and the listener makes a
+  // window for it
+  async 'what the app is making is made, also if a listener makes a window meanwhile'() {
+    let questions = 0;
+    const began = Date.now();
+    const report = await runApp(`({ app, BrowserWindow, ipcMain, session, utilityProcess }, report) => {
+      const first = new BrowserWindow();
+      ipcMain.on('ask', (event) => { event.returnValue = new BrowserWindow({ title: 'inner' }).id; });
+      const made = [() => new BrowserWindow({ title: 'outer' }).id, () => typeof utilityProcess.fork('/nonexistent/x.js').on,
+        () => session.fromPartition('x') === session.fromPartition('x'), () => app.enableSandbox(),
+        () => app.commandLine.appendSwitch('plain')].map((make) => { try { return make() ?? 'none'; } catch (error) { return error.message; } });
+      report([made, BrowserWindow.getAllWindows().length]);
+      setTimeout(() => process.exit(0), 100);
+    }`, () => {}, {}, (frame) => {
+      const outer = frame.m === 'window.create' ? frame.p.options.title === 'outer' : ['process.accept', 'app.accept'].includes(frame.m);
+      return outer ? { t: 'call', id: ++questions, m: 'ipc.rendererSync', p: { windowId: 1, channel: 'ask', args: clone.encode([]), mode: 'sendSync',
+        frame: { documentId: 'd', frameId: 'main', isMainFrame: true, url: 'http://unit.invalid/', origin: 'http://unit.invalid', attributed: true } } } : null;
+    });
+    assert.deepStrictEqual(report, [[2, 'function', true, 'none', 'none'], 7]);
+    assert.strictEqual(questions, 5);
+    assert.ok(Date.now() - began < 5000);
+  },
+
+  async 'an answer that comes after its callSync gave up is nobody\'s'() {
+    const { channel, end } = wired();
+    assert.strictEqual(channel.callSync('y', {}, 1), null);
+    fs.writeSync(end, '{"t":"res","id":1,"ok":true,"r":"late"}\n{"t":"res","id":2,"ok":true,"r":"own"}\n');
+    assert.strictEqual(channel.callSync('y'), 'own');
+    channel.onData(Buffer.from('{"t":"res","id":1,"ok":true,"r":"late"}\n'));
+    await settle();
   },
 
   // spec: electron/runtime/js/channel.js limit -- the caller sees that a message is too long, whoever the caller is

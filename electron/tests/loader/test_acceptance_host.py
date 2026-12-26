@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 import test_acceptance as t
@@ -15,7 +16,7 @@ from test_acceptance import HOOK, ID, POPUP, WINDOW, created, error, record, rec
 
 BOOTSTRAP = os.path.join(t.TESTS, "..", "runtime", "js", "bootstrap.js")
 APP = """
-const { app, BrowserWindow, BrowserView, WebContentsView, session, protocol, utilityProcess } = require('electron');
+const { app, BrowserWindow, BrowserView, WebContentsView, session, protocol, utilityProcess, ipcMain } = require('electron');
 const fs = require('fs'), path = require('path');
 const report = (name, value) => console.log('REPORT ' + JSON.stringify([name, value]));
 const tried = (name, make) => { try { const made = make(); report(name, 'ok'); return made; } catch (error) { report(name, error.message); } };
@@ -100,6 +101,28 @@ class Host(unittest.TestCase):
         self.assertEqual(lines[:3], [refused("allowRunningInsecureContent", "webSecurity", creation=k) for k in KINDS])
         self.assertEqual([(x["kind"], x["creation"]) for x in lines[3:]], [("configuration-refused", "utility-process")])
         self.assertEqual(self.made(), [])
+
+    def test_a_page_asks_while_the_app_waits_for_the_host(self):
+        """The page's question is there before each answer, and its listener asks the host too."""
+        began = time.time()
+        lines = self.run_app("""
+          const first = new BrowserWindow(page());
+          ipcMain.on('ask', (event) => { event.returnValue = new BrowserWindow(page()).id; });
+          const nested = (name, make) => { first.loadURL('test:ask').catch(() => {}); return tried(name, make); };
+          const outer = nested('window', () => new BrowserWindow(page()));
+          nested('process', () => utilityProcess.fork(inApp('preload.js')));
+          nested('partition', () => session.fromPartition('x'));
+          nested('use', () => app.enableSandbox());
+          nested('argument', () => app.commandLine.appendArgument('plain'));
+          report('windows', BrowserWindow.getAllWindows().length);
+          report('outer', BrowserWindow.fromId(outer.id) === outer);
+        """, recorded(), recorded(partition="x"))
+        self.assertIn("utility-process", self.reports.pop("process"))
+        self.assertEqual(self.reports, {"window": "ok", "partition": "ok", "use": "ok", "argument": "ok", "windows": 7, "outer": True}, self.said)
+        self.assertEqual(len([c for c in self.calls if c.startswith("page got {\"value\"")]), 5, self.said)
+        self.assertEqual(len(self.made()), 7)
+        self.assertEqual(sorted(x["kind"] for x in lines), ["configuration-created"] * 7 + ["configuration-refused"], self.said)
+        self.assertLess(time.time() - began, 10)
 
     def popup(self, handler, how, *creations):
         return self.run_app("""
