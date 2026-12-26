@@ -19,7 +19,7 @@ OUT="${PROBES_BUILD_OUT:-$D/out}"
 sh build/build-electron-probes.sh "$OUT"
 CL="$(sh build/fetch-clang22.sh)"
 P="$OUT/wkprobe"
-for f in wkprobe probes/server.py probes/run-probes.sh probes/verify.py probes/aquawebkit-version probes/pages/selftest/index.html probes/pages/session/index.html \
+for f in wkprobe probes/suites probes/server.py probes/run-probes.sh probes/verify.py probes/aquawebkit-version probes/pages/selftest/index.html probes/pages/session/index.html \
          probes/pages/bridge-world/index.html probes/pages/bridge-world/frame.html \
          probes/pages/context-bridge/index.html probes/pages/context-bridge/bridge.js \
          probes/pages/context-bridge/attack.js probes/pages/context-bridge/late.html probes/pages/sync-path/index.html \
@@ -71,6 +71,7 @@ for_mavericks "$OUT/probes/baseline/trace-hooks-bare"
 for f in download_race window_race main_process engine; do
   for_mavericks "$OUT/probes/unit/$f"
 done
+for_mavericks "$OUT/probes/panes/panes.app/Contents/MacOS/panes.dylib"
 for_mavericks "$P"
 grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkprobe does not link WebKit"
 
@@ -105,6 +106,8 @@ else
 fi
 grep -q -e '^/System/Library/Frameworks/Cocoa\.framework/' -e '^/System/Library/Frameworks/AppKit\.framework/' "$D/dylibs" ||
   bad "wkprobe links neither Cocoa nor AppKit"
+
+sh tests/electron/panes-build.sh "$OUT/probes/panes" || bad "the browser-pane probes are not as the guest needs them"
 
 # spec: electron/tests/probes/verify.py apart_by_app -- one executable in two bundles that differ in identifier
 for app in a b; do

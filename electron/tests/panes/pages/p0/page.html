@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!-- spec: ../../probes.m "p0": what a secure page is allowed to load over http. Query: http=ORIGIN (not a loopback
+     address: WebKit calls those trustworthy and lets them through), loop=ORIGIN, leg=NAME. -->
+<html><head><meta charset="utf-8"><title>p0</title></head><body>
+<script>
+'use strict';
+(function () {
+  var q = {}, seen = {script: false, frame: false, fetch: false, xhr: false, image: false, loopback: false, settled: 0};
+  location.search.slice(1).split('&').forEach(function (p) { p = p.split('='); q[p[0]] = decodeURIComponent(p[1]); });
+  var url = function (origin, file) { return origin + '/p0/' + file + '?leg=' + q.leg; };
+  window.p0 = seen;
+  window.addEventListener('message', function (e) { if (e.data === 'frame ran') seen.frame = true; });
+  function add(name, attributes) {
+    var e = document.createElement(name);
+    e.onload = e.onerror = function () { seen.settled++; };
+    for (var a in attributes) e[a] = attributes[a];
+    document.body.appendChild(e);
+    return e;
+  }
+  add('script', {src: url(q.http, 'script.js')});
+  add('iframe', {src: url(q.http, 'frame.html')});
+  add('script', {src: url(q.loop, 'loopback.js')});
+  var image = add('img', {src: url(q.http, 'image.svg')});
+  image.addEventListener('load', function () { seen.image = image.naturalWidth > 0; });
+  fetch(url(q.http, 'data.txt')).then(function (r) { return r.text(); }).then(function (text) {
+    seen.fetch = text.indexOf('p0 data') === 0;
+  }).catch(function () {}).then(function () { seen.settled++; });
+  var x = new XMLHttpRequest();
+  x.onloadend = function () { seen.settled++; };
+  x.onload = function () { seen.xhr = x.responseText.indexOf('p0 data') === 0; };
+  try { x.open('GET', url(q.http, 'xhr.txt')); x.send(); } catch (e) { seen.settled++; }
+})();
+</script></body></html>

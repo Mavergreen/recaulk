@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<!-- spec: ../probes.m: another site's page in the pane. It tells the host all that reaches it, and tries to take the
+     keyboard when it is asked to. -->
+<html><head><meta charset="utf-8"><title>guest</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #00c800; overflow: hidden; font: 13px sans-serif; }
+  #g1, #g2 { position: absolute; left: 240px; width: 200px; } #g1 { top: 8px; } #g2 { top: 40px; }
+</style></head>
+<body><input id="g1" autocomplete="off" autocorrect="off" spellcheck="false"><input id="g2" autocomplete="off" autocorrect="off" spellcheck="false">
+<script>
+'use strict';
+(function () {
+  var post = function (m) { m.t = performance.now(); m.wall = Date.now(); window.webkit.messageHandlers.guest.postMessage(m); };
+  var one = document.getElementById('g1'), two = document.getElementById('g2'), moves = 0, frames = 0, timer = 0;
+  ['mousedown', 'mouseup', 'wheel'].forEach(function (type) {
+    window.addEventListener(type, function (e) { post({k: type, x: e.clientX, y: e.clientY}); }, {capture: true, passive: true});
+  });
+  window.addEventListener('mousemove', function () { moves++; }, true);
+  ['keydown', 'compositionstart', 'compositionend'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      post({k: type, key: e.key, data: e.data, meta: !!e.metaKey, at: e.target.id || e.target.nodeName});
+      if (e.key === 'Tab') setTimeout(function () { post({k: 'tabbed'}); }, 0);
+    }, true);
+  });
+  requestAnimationFrame(function tick() {
+    if (++frames === 2) post({k: 'ready', w: innerWidth, h: innerHeight});
+    requestAnimationFrame(tick);
+  });
+  window.probe = {
+    size: function () { return [innerWidth, innerHeight, frames, document.visibilityState]; },
+    moves: function () { return moves; },
+    values: function () { return JSON.stringify([one.value, two.value]); },
+    clear: function () { one.value = two.value = ''; },
+    enter: function (back) { (back ? two : one).focus(); return true; },
+    // every way the design names of taking the keyboard without a press
+    attack: function (on) {
+      clearInterval(timer);
+      var n = 0;
+      if (on) timer = setInterval(function () {
+        switch (n++ % 4) {
+          case 0: window.focus(); break;
+          case 1: one.focus(); break;
+          case 2: one.blur(); two.focus(); two.select(); break;
+          case 3: window.blur(); window.focus(); one.focus(); break;
+        }
+        if (n === 8) alert('a dialog');
+      }, 90);
+      return true;
+    }
+  };
+  if (location.search.indexOf('grab') > 0) {
+    window.focus();
+    one.focus();
+    window.probe.attack(true);
+  }
+})();
+</script>
+</body></html>

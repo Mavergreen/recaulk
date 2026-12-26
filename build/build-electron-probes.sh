@@ -7,6 +7,7 @@
 #          OUTDIR/wkprobe-b.app    mode storage runs: WebKit keys an app's default store by its bundle
 #          OUTDIR/probes/          the driver, the server, its pages and the verifier, and as aquawebkit-version
 #                                  components/aquawebkit/version, which the verifier reads
+#          OUTDIR/probes/panes/    the browser-pane probes (build/build-electron-panes.sh)
 #          OUTDIR/probes/baseline/ what the upstream suites' baseline runs in the guest (electron/tests/baseline):
 #                                  the upstream host built from electron/upstream, its JavaScript and test app,
 #                                  and the report checker; also electron-runtime-host, built from
@@ -29,7 +30,7 @@ eval "$env"
 S="$ROOT/electron/tests/probes"
 rm -rf "$OUT/probes"
 mkdir -p "$OUT/probes"
-cp "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$S/guest-run.sh" "$S/guest.pf" "$S/lane" "$OUT/probes/"
+cp "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$S/guest-run.sh" "$S/guest.pf" "$S/suites" "$OUT/probes/"
 cp "$ROOT/components/aquawebkit/version" "$OUT/probes/aquawebkit-version"
 # spec: electron/tests/probes/verify.py pinned_webkit -- probe.m tests the two versions verify.py derives, so the
 #       pin has one reader
@@ -41,6 +42,7 @@ print("%s %s" % (verify.AQUA_WEBKIT, verify.AQUA_WEBKIT_MAPPED))' "$OUT/probes")
   -DAQUA_WEBKIT="@\"${pinned% *}\"" -DAQUA_WEBKIT_MAPPED="@\"${pinned#* }\"" \
   "$S/probe.m" "$S/report.m" -framework Cocoa -framework WebKit -o "$OUT/wkprobe"
 cp -R "$S/pages" "$OUT/probes/pages"
+sh "$ROOT/build/build-electron-panes.sh" "$OUT/probes/panes"
 
 # spec: electron/tests/baseline/CMakeLists.txt -- the host is upstream's own code, so it takes neither clang22's
 #       default config nor Recaulk; configured as build/build-updater.sh configures its CMake build

@@ -1,0 +1,237 @@
+# platform: host-agnostic -- a stand-in takes the probes' place, so no window opens; run under python3 and, where there is one,
+#           Python 2.7, which the guest has
+# spec: run_panes.py -- a probe that crashes, hangs or says nothing is reported and does not stop the next; nothing starts that
+#       the budget has no room for, or outside a disposable guest; pane_server.py and tls.js serve what the probes load
+import json
+import os
+import shutil
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from urllib.request import urlopen
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PAGES = os.path.join(HERE, "pages")
+sys.path.insert(0, HERE)
+import run_panes  # noqa: E402
+import verify_panes  # noqa: E402
+
+PYTHONS = [sys.executable] + [p for p in ("/usr/bin/python2.7",) if os.path.exists(p)]
+NODE = shutil.which("node")
+
+# does what $PLAN says for its mode, as the real one would do it
+STAND_IN = """#!%s
+import json, os, signal, subprocess, sys, time
+options = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+plan = json.loads(os.environ["PLAN"]).get(options["--mode"] + ":" + options["--variant"], "ok")
+with open(os.environ["RAN"], "a") as ran:
+    ran.write(json.dumps([sys.argv[0].split("/")[-4], options]) + "\\n")
+out = open(options["--out"], "w")
+def line(**what):
+    out.write(json.dumps(what) + "\\n"); out.flush()
+if plan == "silent": sys.exit(0)
+line(check="machine", value={"webkit": None})
+if plan == "crash":
+    with open(os.path.join(os.environ["PANES_CRASHES"].split(":")[0], "panes_1.crash"), "w") as crash:
+        crash.write("Process: panes\\n" * 70)
+    out.write('{"check": "cut sho'); out.flush()
+    os.kill(os.getpid(), signal.SIGSEGV)
+if plan == "hang":
+    child = subprocess.Popen(["/bin/sleep", "60"])
+    line(check="child", value=child.pid)
+    time.sleep(60)
+if plan == "exit": sys.exit(4)
+if plan == "fetch":
+    try: from urllib2 import urlopen
+    except ImportError: from urllib.request import urlopen
+    line(check="page", value=len(urlopen(options["--http"] + "/p0/script.js?leg=served").read()))
+if plan == "late":
+    line(status="incomplete", reason="timeout")
+line(status="ok", reason=None)
+"""
+
+
+class RunPanesTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="test-run-panes.")
+        self.ran = os.path.join(self.dir, "ran")
+        for app in ("panes.app", "panes-plist.app"):
+            os.makedirs(os.path.join(self.dir, app, "Contents", "MacOS"))
+            binary = os.path.join(self.dir, app, "Contents", "MacOS", "panes")
+            self.write(binary, STAND_IN % sys.executable)
+        self.marker = os.path.join(self.dir, "marker")
+        self.write(self.marker, "#!/bin/sh\n")
+        os.mkdir(os.path.join(self.dir, "tmp"))
+        self.crashes = os.path.join(self.dir, "crashes")
+        os.mkdir(self.crashes)
+        self.write(os.path.join(self.crashes, "older_1.crash"), "older\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def write(self, path, text):
+        with open(path, "w") as out:
+            out.write(text)
+        os.chmod(path, 0o755)
+
+    def drive(self, names, plan=None, python=sys.executable, limit=None, **env):
+        program = os.path.join(HERE, "run_panes.py")
+        if limit:  # the driver itself, with short limits
+            program = os.path.join(self.dir, "short.py")
+            self.write(program, "import sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, %r)\nimport run_panes\n"
+                       "run_panes.OVERRUN = 0.5\nrun_panes.RUNS = [(m, v, %r) for m, v, _ in run_panes.RUNS]\n"
+                       "run_panes.main(sys.argv[1:])\n" % (HERE, limit))
+        environment = dict(os.environ, RECAULK_ELECTRON_PROBES="true", GUEST_MARKER=self.marker, PANES_APPS=self.dir,
+                           PANES_ADDRESS="127.0.0.1", PANES_NODE=NODE or "/nonexistent", PLAN=json.dumps(plan or {}), RAN=self.ran,
+                           PANES_CRASHES=self.crashes + ":" + os.path.join(self.dir, "none"),
+                           TMPDIR=os.path.join(self.dir, "tmp"))
+        environment.update(env)
+        done = subprocess.run([python, "-B", program] + names, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True, timeout=120)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertEqual("", done.stderr)
+        self.assertEqual([], os.listdir(os.path.join(self.dir, "tmp")))
+        lines = done.stdout.splitlines()
+        reports = verify_panes.joined(lines)
+        return dict((report["mode"] + ":" + report["variant"], report) for report in reports), lines
+
+    def started(self):
+        if not os.path.exists(self.ran):
+            return []
+        with open(self.ran) as ran:
+            return [json.loads(text) for text in ran]
+
+    def test_a_bad_probe_does_not_stop_the_next(self):
+        plan = {"rate:plain": "crash", "p0:plain": "hang", "p0:plist": "silent", "p0:spi": "exit", "p7:plain": "ok"}
+        for python in PYTHONS:
+            began = time.time()
+            reports, lines = self.drive(sorted(plan), plan, python, limit=2)
+            self.assertLess(time.time() - began, 60)
+            said = dict((name, (r["status"], r["reason"])) for name, r in reports.items())
+            self.assertEqual({"rate:plain": ("incomplete", "crashed: signal 11"),
+                              "p0:plain": ("incomplete", "killed: it passed its limit of 2 s"),
+                              "p0:plist": ("incomplete", "no report"), "p0:spi": ("incomplete", "exit 4"),
+                              "p7:plain": ("ok", None)}, said)
+            # what they reported before is kept, and what a hung one started is gone
+            self.assertIn("machine", reports["rate:plain"]["checks"])
+            with self.assertRaises(OSError):
+                os.kill(reports["p0:plain"]["checks"]["child"], 0)
+            verdicts = [text for text in lines if text.startswith("ELECTRON-PANE-VERDICT ")]
+            self.assertEqual(5, len(verdicts))
+            self.assertFalse([text for text in verdicts if ": PASS" in text], verdicts)
+            self.assertIn("ELECTRON-PANE-SUMMARY overlay: INCONCLUSIVE", lines)
+            # the crash's own report is in the log, cut to 60 lines, and one from before the run is not
+            self.assertIn("panes: rate:plain: crash report panes_1.crash", lines)
+            self.assertEqual(60, lines.count("panes: rate:plain: | Process: panes"))
+            self.assertFalse([text for text in lines if "older" in text], lines)
+            os.unlink(os.path.join(self.crashes, "panes_1.crash"))
+
+    def test_a_probe_out_of_time_stays_unfinished(self):
+        reports, _ = self.drive(["p7:plain"], {"p7:plain": "late"})
+        self.assertEqual(("incomplete", "timeout"), (reports["p7:plain"]["status"], reports["p7:plain"]["reason"]))
+
+    def test_every_run_gets_its_program_and_origins(self):
+        reports, lines = self.drive([], limit=2)
+        self.assertEqual(["%s:%s" % run[:2] for run in run_panes.RUNS],
+                         ["%s:%s" % (o["--mode"], o["--variant"]) for _, o in self.started()])
+        for app, options in self.started():
+            self.assertEqual("panes-plist.app" if options["--variant"] == "plist" else "panes.app", app)
+            self.assertTrue(options["--origin"].startswith("http://127.0.0.1:"))
+            self.assertTrue(options["--https"].startswith("https://127.0.0.1:"))
+        self.assertEqual(len(run_panes.RUNS), len(reports))
+
+    def test_what_does_not_fit_is_not_started(self):
+        reports, _ = self.drive(["p2a:plain", "p8:plain", "p7:plain"], PANES_BUDGET="60")
+        self.assertEqual(["p2a", "p7"], [o["--mode"] for _, o in self.started()])
+        self.assertIn("do not fit", reports["p8:plain"]["reason"])
+
+    def test_requests_are_reported_with_p0(self):
+        reports, _ = self.drive(["p0:plain", "p0:spi"], {"p0:plain": "fetch"})
+        self.assertEqual([{"origin": "http", "path": "/p0/script.js?leg=served"}], reports["p0:plain"]["hits"])
+        self.assertEqual([], reports["p0:spi"]["hits"])
+
+    def test_nothing_runs_elsewhere(self):
+        for env in ({"RECAULK_ELECTRON_PROBES": ""}, {"RECAULK_ELECTRON_PROBES": "false"},
+                    {"GUEST_MARKER": os.path.join(self.dir, "none")}):
+            reports, _ = self.drive([], **env)
+            self.assertEqual(({}, []), (reports, self.started()))
+        reports, lines = self.drive(["p9:plain"])
+        self.assertEqual(({}, []), (reports, self.started()))
+        self.assertIn("panes: no such run: p9:plain", lines)
+
+    def test_the_plan(self):
+        self.assertEqual(set(verify_panes.PARTS), set(mode for mode, _, _ in run_panes.RUNS))
+        self.assertEqual(len(run_panes.RUNS), len(set(run[:2] for run in run_panes.RUNS)))
+        # the plan a converted app would run, whole, fits the budget even if every probe takes all its time
+        self.assertLessEqual(sum(limit + run_panes.OVERRUN + 5 for _, _, limit in run_panes.RUNS[:10]), 900)
+
+
+class ServersTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="test-pane-server.")
+        self.children = []
+
+    def tearDown(self):
+        for child in self.children:
+            child.kill()
+            child.wait()
+        shutil.rmtree(self.dir)
+
+    def start(self, name, command):
+        self.children.append(subprocess.Popen(command))
+        found = run_panes.wait_for(os.path.join(self.dir, name), self.children[-1], 20)
+        self.assertTrue(found, command)
+        return found
+
+    def get(self, url):
+        context = ssl._create_unverified_context() if url.startswith("https:") else None
+        with urlopen(url, timeout=10, context=context) as reply:
+            return reply.headers, reply.read()
+
+    def test_pages_over_http(self):
+        for python in PYTHONS:
+            for name in ("origins", "hits"):
+                if os.path.exists(os.path.join(self.dir, name)):
+                    os.unlink(os.path.join(self.dir, name))
+            origins = json.loads(self.start("origins", [python, "-B", os.path.join(HERE, "pane_server.py"), PAGES, self.dir,
+                                                        "--address", "127.0.0.1"]))
+            self.assertIsNone(origins["https"])
+            for name, kind in (("embedder.html", "text/html"), ("pane-host.js", "text/javascript"), ("p0/image.svg", "image/svg+xml")):
+                headers, body = self.get(origins["loop"] + "/" + name + "?leg=x")
+                with open(os.path.join(PAGES, name), "rb") as page:
+                    self.assertEqual(page.read(), body)
+                self.assertEqual(kind, headers["Content-Type"].split(";")[0])
+                self.assertEqual("*", headers["Access-Control-Allow-Origin"])
+            self.get(origins["http"] + "/p0/data.txt?leg=y")
+            with open(os.path.join(self.dir, "hits")) as hits:
+                self.assertEqual({"origin": "http", "path": "/p0/data.txt?leg=y"}, json.loads(hits.read().splitlines()[-1]))
+            with self.assertRaises(Exception):
+                self.get(origins["loop"] + "/../run_panes.py")
+
+    def test_p0_over_tls(self):
+        pem = run_panes.certificate(self.dir)
+        self.assertTrue(pem, "openssl made no certificate")
+        with open(os.path.join(PAGES, "p0", "page.html"), "rb") as page:
+            want = page.read()
+        origins = json.loads(self.start("origins", [sys.executable, "-B", os.path.join(HERE, "pane_server.py"), PAGES, self.dir,
+                                                    "--address", "127.0.0.1", "--certificate", pem]))
+        self.assertEqual(want, self.get(origins["https"] + "/p0/page.html?leg=served")[1])
+        if NODE is None and not os.environ.get("CI"):
+            self.skipTest("no node")
+        secure = self.start("tls", [NODE, os.path.join(HERE, "tls.js"), os.path.join(PAGES, "p0", "page.html"), pem, "127.0.0.1",
+                                    self.dir])
+        self.assertEqual(want, self.get(secure + "/p0/page.html?leg=served")[1])
+
+
+class OverlapTest(unittest.TestCase):
+    def test_overlap(self):
+        if NODE is None and not os.environ.get("CI"):
+            self.skipTest("no node")
+        subprocess.check_call([NODE, os.path.join(HERE, "test_overlap.js")])
+
+
+if __name__ == "__main__":
+    unittest.main()
