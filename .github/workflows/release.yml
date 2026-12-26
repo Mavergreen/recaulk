@@ -162,6 +162,18 @@ jobs:
           sh tests/electron/probes-build.sh
           sh tests/electron/probes-verify.sh
 
+      # spec: tests/electron/ -- as above, run-repo-tests.sh does not reach these. A run that publishes skips them: nothing
+      #       it ships uses node24, whose host being down must not stop a release
+      - name: The Electron runtime's Node parts build against the pinned node24
+        if: needs.version-check.outputs.publish != 'yes'
+        env:
+          NODE24_DIR: ${{ runner.temp }}/node24
+        run: |
+          set -eu
+          sh tests/electron/node-facts.sh
+          sh tests/electron/node-host.sh
+          sh tests/electron/runasnode.sh
+
       # spec: components/aquawebkit/version -- a Renovate bump moves VERSION alone, so each pull request checks that
       #       SHA256 is that release's digest; otherwise the bump would merge green and fail the next probes run. A run
       #       that publishes skips it, since Recaulk ships no byte of the dmg and its host being down must not stop a

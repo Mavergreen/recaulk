@@ -1,0 +1,11 @@
+const log = [];
+receiver.event = (name) => { if (name !== 'ready') log.push(name); };
+receiver.reply = (id) => log.push(id);
+start();
+host.post('emit', [['a']]);
+host.call('echo', 1, 1);
+host.post('emit', [['b'], ['c']]);
+host.call('echo', 1, 2);
+same(host.callSync('echo', 1), 1);
+same(log, [], 'nothing arrives under JavaScript');
+setTimeout(() => { same(log, ['a', 1, 'b', 'c', 2]); end(); }, 50);
