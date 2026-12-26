@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.normpath(os.path.join(HERE, "..", "..", "content")), HERE]
 import contentlib as c  # noqa: E402
 import defaultslib as d  # noqa: E402
+import receipts  # noqa: E402
 import test_content  # noqa: E402
 import test_defaults as t  # noqa: E402
 import variant  # noqa: E402
@@ -127,8 +128,7 @@ class JSON(unittest.TestCase):
     def test_its_own_bounds(self):
         for canonical in (True, False):
             for data, why in ((b"[" * 64 + b"]" * 64, None), (b"[" * 65 + b"]" * 65, "deep"), (b"[" * 1000 + b"]" * 1000, "deep"),
-                              (b'{"a":' * 100000, "deep"), (b'"\\u0000"', "NUL"), (b'{"a\\u0000":1}', "NUL"),
-                              (b"[" + b"0," * (1 << 20) + b"0]", "values")):
+                              (b'{"a":' * 100000, "deep"), (b'"\\u0000"', "NUL"), (b'{"a\\u0000":1}', "NUL")):
                 got = self.cli.json(data, canonical)
                 self.assertEqual(got["ok"], why is None, data[:20])
                 if why:
@@ -156,6 +156,7 @@ MAY_SKIP = {
     "a switch that is not text": "EHAcceptSwitch and EHAcceptArgument take text, so the host converts it first",
     "an unknown class": "the C works out the classes the receipt's records use, and takes no names of classes",
     "a later fuse": "I = 1 has none, and the C has no list of them until a content does",
+    "a receipt that both readers refuse": "its schema refuses more than the acceptance's reference, and by the same rule in both",
 }
 
 
@@ -173,6 +174,10 @@ class Mirror:
         for x in self.every_class["classes"]:
             t.enforce(x)
         self.asked, self.skipped = 0, collections.Counter()
+        self.references, self.changed = {}, {}      # contents by key, and what was put beside each
+        self.key = None             # of the content that is open
+        self.wanted = None          # what the reference returned for what is being compared
+        self.refusals = collections.Counter()       # the rules by which both refused a receipt
 
     def ask(self, op, **request):
         self.asked += 1
@@ -180,21 +185,22 @@ class Mirror:
 
     # -- what the reference is given, as the C takes it
 
-    def content(self, exact=False, **changed):
+    def content(self, exact=False, built_in=True, **changed):
         """Opens the committed content with these files changed."""
         ids = tuple(sorted((n, id(x)) for n, x in changed.items()))
         if self.unchanged is not None and ids in self.unchanged:
-            return self.ask("content", **self.unchanged[ids])
+            self.key, request = self.unchanged[ids]
+            return self.ask("content", **request)
         files = {n.replace("_", "-") + ".json": x for n, x in changed.items()}
         files = {n: x for n, x in files.items() if x is not None and x != variant.BASE[n]}
         if "classes.json" in files and not exact:
             k = files["classes.json"]
             files["classes.json"] = dict(k, classes=sorted(k["classes"], key=lambda x: x["id"]))
-        key = sha(repr(sorted((n, c.canonical(x)) for n, x in files.items())).encode("utf-8"))
+        key = self.key = sha(repr(sorted((n, c.canonical(x)) for n, x in files.items())).encode("utf-8"))
         if key not in self.directories:
             where = os.path.join(TEMP, key)
             data = {n: c.canonical(files.get(n, x)) for n, x in variant.BASE.items()}
-            m = copy.deepcopy(variant.BASE["content.json"])
+            m = copy.deepcopy(files.get("content.json", variant.BASE["content.json"]))
             m["files"] = {n: sha(b) for n, b in data.items() if n != "content.json"}
             m["defaults_table"]["sha256"] = m["files"]["defaults-table.json"]
             data["content.json"] = c.canonical(m)
@@ -203,11 +209,31 @@ class Mirror:
                 with open(os.path.join(where, n), "wb") as f:
                     f.write(b)
             self.directories[key] = where
-        if not files:
-            return self.cli("content")
+            self.references[key] = dict(variant.BASE, **files)
+        request = {"directory": self.directories[key]} if files or built_in is False else {}
         if self.unchanged is not None:
-            self.unchanged[ids] = {"directory": self.directories[key]}
-        return self.ask("content", directory=self.directories[key])
+            self.unchanged[ids] = key, request
+        return self.ask("content", **request) if files or not built_in else self.cli("content")
+
+    def reference(self):
+        """The reference's own of the content that is open."""
+        if isinstance(self.references[self.key], dict):
+            self.references[self.key] = receipts.p.Content(self.references[self.key])
+        return self.references[self.key]
+
+    def same_verdict(self, op, reference, *a, **request):
+        """The C's answer to OP, which must have the REFERENCE's verdict on A: both take it, or both refuse by one rule."""
+        try:
+            why = reference(*a) and None
+        except receipts.p.s.Refused as e:
+            why = str(e)
+        got = self.ask(op, **request)
+        assert got["ok"] == (why is None), (op, "the reference: %s" % why, got)
+        if why:
+            rule = why.split(":")[0]
+            assert got["why"].startswith(rule + ": "), (op, "the reference: %s" % why, got)
+            self.refusals[rule] += 1
+        return got
 
     @staticmethod
     def app_record(value):
@@ -233,11 +259,27 @@ class Mirror:
         return {"kind": r["kind"], "values": {
             n: dict(x, value=value(x["value"])) if isinstance(x, dict) and "value" in x else x for n, x in r["values"].items()}}
 
-    def receipt(self, version, app, creations=(), records=()):
-        root = {"configurations": {"app": {n: self.app_record(v) for n, v in app.items()},
-                                   "creations": [self.recorded(r) for r in creations]},
-                "content": 0, "input": {"electron": version}, "interface": 1}
-        return self.ask("receipt", hex=c.canonical(root).hex())
+    def receipt(self, version, app, creations=()):
+        """Has both readers read a whole receipt with these records, and both judge it for a launch."""
+        content = self.reference()
+        r = receipts.whole(version, {n: self.app_record(v) for n, v in app.items()}, [self.recorded(x) for x in creations],
+                           content.table, content.revision, content.files["classes.json"]["classes"][0]["id"])
+        data, checksum = receipts.packed(r)
+        got = self.same_verdict("receipt", receipts.p.read_receipt, data, checksum, content, hex=data.hex())
+        if got["ok"]:
+            self.same_verdict("configurations", receipts.p.check_configurations, r, content)
+        elif self.wanted is not None:
+            raise CannotSay("a receipt that both readers refuse")
+        return got
+
+    def compare(self, name, result, *a, **k):
+        self.wanted = result
+        try:
+            getattr(self, name)(result, *a, **k)
+        except CannotSay as e:
+            self.skipped[e.args[0]] += 1
+        finally:
+            self.wanted = None
 
     @staticmethod
     def path(p):
@@ -448,7 +490,7 @@ class Mirror:
         inside = []
 
         def wrap(module, name):
-            real, compare = getattr(module, name), getattr(self, name)
+            real = getattr(module, name)
 
             def both(*a, **k):
                 if inside:
@@ -464,10 +506,7 @@ class Mirror:
                         result = real(*a, **k)
                     except c.ContentError as e:
                         result, error = None, e
-                    try:
-                        compare(True if result is None and not error else result, *a, **k)
-                    except CannotSay as e:
-                        self.skipped[e.args[0]] += 1
+                    self.compare(name, True if result is None and not error else result, *a, **k)
                     if error:
                         raise error
                     return result
@@ -499,10 +538,10 @@ NOT_IN_C = {
         "Files.test_manifest_digests": "Content.test_the_built_in_files_are_the_committed_ones",
         "Files.test_build_is_what_is_committed": BUILD,
         "Classes.test_a_status_that_got_worse": TABLES,
-        "Classes.test_provenance": "Receipt.test_provenance",
+        "Classes.test_provenance": "test_receipt_c.py's Damaged and Reference",
         "Classes.test_records": BUILD,
-        "CxxRuntime.test_an_addon_recorded_as_pure_c": "the loader checks an addon's libraries, and the receipt has no field for them yet",
-        "CxxRuntime.test_check": "the receipt has no field for the C++ runtime yet (Task 4B)",
+        "CxxRuntime.test_an_addon_recorded_as_pure_c": "the loader checks an addon's libraries",
+        "CxxRuntime.test_check": "test_receipt_c.py's Launch.test_addons",
         "Revisions.test_each_content_keeps_every_earlier_id": BUILD,
         "Revisions.test_the_check_can_fail": BUILD,
         "Spi.test_table_matches_the_document": BUILD,
@@ -667,19 +706,14 @@ class Content(unittest.TestCase):
 
 
 class Receipt(unittest.TestCase):
-    """PROVISIONAL, as EHReceipt.h is: the fields are this runtime's own until Task 4B's schema. What is refused, and that it
-    is refused by name, is not provisional."""
+    """Its files, and its text. What is in it is test_receipt_c.py's."""
 
     def setUp(self):
         self.cli = CLI()
         self.addCleanup(self.cli.close)
         self.assertTrue(self.cli("content")["ok"])
-        self.root = {"configurations": {
-            "app": {n: Mirror.app_record(v) for n, v in t.no_app(t.PASEO).items()},
-            "creations": [Mirror.recorded(r) for r in (record(), record(webviewTag=True, partition=d.one_of("x", "persist:y")))]},
-            "content": 0, "input": {"electron": t.PASEO}, "interface": 1}
-        self.values = self.root["configurations"]["creations"][0]["values"]
-        self.app = self.root["configurations"]["app"]
+        self.root = receipts.whole(t.PASEO, {n: Mirror.app_record(v) for n, v in t.no_app(t.PASEO).items()}, [
+            Mirror.recorded(r) for r in (record(), record(webviewTag=True, partition=d.one_of("x", "persist:y")))])
 
     def bundle(self, data=None, digest=None):
         """The resources of a new bundle with this receipt."""
@@ -723,7 +757,7 @@ class Receipt(unittest.TestCase):
         self.refuses("receipt.json.sha256 is not the hash of", self.bundle(data, b"0" * 64 + b"\n"))
         self.refuses("receipt.json.sha256 is not the hash of", self.bundle(data, b""))
         self.refuses("receipt.json.sha256 is not the hash of", self.bundle(data + b" ", right + b"\n"))
-        self.refuses("not JSON", self.bundle(b""))
+        self.refuses("it has 0 bytes", self.bundle(b""))
 
     def test_a_link_is_followed_only_inside_the_bundle(self):
         where = self.bundle()
@@ -860,93 +894,20 @@ class Receipt(unittest.TestCase):
         self.refused('a key appears twice: "interface"', data[:-1] + b',"interface":1}')
         self.refused("something after", data + b"{}")
         for data in (b"null", b"[]", b"1", b'"x"'):
-            self.refused("the receipt is not an object", data)
-
-    def places(self):
-        """Every object of the receipt whose fields are fixed."""
-        creation = self.root["configurations"]["creations"][0]
-        return [self.root, self.root["input"], self.root["configurations"], creation, creation["values"]["sandbox"], self.app["switches"],
-                self.app]
-
-    def test_a_missing_or_unknown_field(self):
-        for n in range(len(self.places())):
-            for name in sorted(self.places()[n]):
-                at = self.places()[n]
-                kept = at.pop(name)
-                self.refused(name)
-                at[name] = kept
-            self.places()[n]["zNew"] = 1
-            self.refused("zNew")
-            del self.places()[n]["zNew"]
-        self.assertTrue(self.cli("receipt", hex=c.canonical(self.root).hex())["ok"])
-
-    def test_its_interface_and_content(self):
-        for value in (2, 0, "1", None, True):
-            self.root["interface"] = value
-            self.refused("not of interface I = 1")
-        # another interface is said even where its fields are others
-        self.refused("not of interface I = 1", b'{"interface":2,"new":1}')
-        self.root["interface"] = 1
-        self.root["content"] = 1
-        self.refused("needs content C = 1, and this runtime has C = 0")
-        for value in (-1, "0", None, False):
-            self.root["content"] = value
-            self.refused("content is not a number")
-
-    def test_the_version(self):
-        for value in ("31.0.0", "44.12", "", None, 44):
-            self.root["input"]["electron"] = value
-            self.refused("does not cover Electron")
-
-    def test_provenance(self):
-        good = {"provenance": "explicit", "value": True}
-        for n, bad in (("javascript", {"provenance": "guessed"}), ("javascript", {"provenance": "enforced"}), ("javascript", {"provenance": None}),
-                       ("javascript", {"provenance": "default"}), ("javascript", {"provenance": "default(28.3.3)"}),
-                       ("javascript", {"provenance": "default(%s) " % t.PASEO}), ("javascript", {"provenance": "default()"}),
-                       ("javascript", {"provenance": "default(" + "1" * 100 + ".0.0)"}), ("javascript", {"provenance": "unresolved"}),
-                       ("zoomFactor", {"provenance": "default(28.3.3)"}), ("javascript", {"value": [True]}), ("javascript", {"value": [True, False]}),
-                       ("javascript", {"value": [False, True, True]}), ("javascript", {"value": [[1], [2]]}), ("javascript", {"value": {}}),
-                       ("javascript", {"provenance": "default(%s)" % t.PASEO, "value": [False, True]})):
-            kept = self.values.pop(n, None)
-            self.values[n] = dict(good, **bad)
-            self.refused(n)
-            del self.values[n]
-            if kept:
-                self.values[n] = kept
-        for n, bad in (("remote_package", {"provenance": "enforced", "value": True}), ("remote_package", {"provenance": "unresolved", "value": True}),
-                       ("remote_package", {"provenance": "explicit", "value": None}), ("remote_package", {"provenance": "default(44.12.2)", "value": False}),
-                       ("fuses", {"provenance": "unresolved", "value": None}), ("fuses", dict(self.app["fuses"], provenance="unresolved")),
-                       ("scheme_privileges", {"provenance": "enforced", "value": []}), ("switches", {"provenance": "explicit", "value": None}),
-                       ("switches", {"provenance": "explicit", "value": ["b", "a"]}), ("switches", {"provenance": "explicit", "value": [1]})):
-            kept, self.app[n] = self.app[n], bad
-            self.refused(n)
-            self.app[n] = kept
-        for word in ("enforced", "unresolved"):
-            self.app["switches"] = {"provenance": word, "value": ["a=", "b"]}
-            self.assertTrue(self.cli("receipt", hex=c.canonical(self.root).hex())["ok"])
-
-    def test_a_recorded_name(self):
-        for n in ("session", "noSuch"):
-            self.values[n] = {"provenance": "explicit", "value": None}
-            self.refused("a recorded creation has " + n)
-            del self.values[n]
-        for n in d.MUST_RECORD:
-            kept = self.values.pop(n)
-            self.refused("a recorded creation lacks " + n)
-            self.values[n] = kept
-        self.root["configurations"]["creations"][0]["kind"] = "tray"
-        self.refused("tray is not a kind of creation")
+            self.refused("interface: ", data)
 
     def test_every_truncation(self):
         """Under AddressSanitizer where there is one, and with a guard page after each block on 10.9: accept-c.sh."""
-        self.root["configurations"]["creations"][1]["values"]["partition"]["value"][1] = "x\u00e9\U0001f600\n"
+        several = [x["values"]["partition"] for x in self.root["configurations"]["creations"] if x["values"]["partition"]["value"]][0]
+        several["value"] = ["persist:y", "x\u00e9\U0001f600\n"]
+        self.root["configurations"]["creations"].sort(key=c.canonical)
         data = c.canonical(self.root)
         self.assertTrue(self.cli("receipt", hex=data.hex())["ok"])
         self.assertEqual(self.cli("truncations", hex=data.hex()), {"json": 0, "receipts": 0, "tried": len(data)})
 
     def test_bytes_that_are_changed(self):
         r, data, took = random.Random(SEED), c.canonical(self.root), 0
-        for _ in range(4000):
+        for _ in range(3000):
             broken = bytearray(data)
             for _ in range(r.randrange(1, 4)):
                 at, how = r.randrange(len(broken)), r.randrange(3)
@@ -956,12 +917,16 @@ class Receipt(unittest.TestCase):
                     del broken[at:at + r.randrange(1, 30)]
                 else:
                     broken[at:at] = broken[r.randrange(len(broken)):][:r.randrange(1, 30)]
-            got = self.cli("receipt", hex=bytes(broken).hex())
-            if got["ok"]:
-                took += 1
-                c.loads_canonical(bytes(broken))
-            else:
-                self.assertTrue(got["why"])
+            text, error = bytes(broken), None
+            try:
+                receipts.p.read_receipt(text, (sha(text) + "\n").encode("ascii"))
+            except receipts.p.s.Refused as e:
+                error = str(e)
+            got = self.cli("receipt", hex=text.hex())
+            took += got["ok"]
+            # spec: EHJSON.h -- a NUL is the one thing this reader refuses and the reference takes further
+            if b"\\u0000" not in text:
+                self.assertEqual((got["ok"], got["why"].split(":")[0]), (error is None, (error or "").split(":")[0]), (error, got))
         self.assertLess(took, 400)
 
 
@@ -1152,7 +1117,7 @@ class State(unittest.TestCase):
 
     def test_the_built_in_content_takes_no_creation(self):
         """spec: grammar.md "A class record" -- C = 0 has no fixtures, so no class is enforced."""
-        self.assertTrue(self.m.cli("content")["ok"])
+        self.assertTrue(self.m.content()["ok"])
         self.assertTrue(self.m.receipt(t.PASEO, t.no_app(t.PASEO), [record()])["ok"])
         self.refuses("unsupported: fixtures")
 
@@ -1310,7 +1275,7 @@ class Random(unittest.TestCase):
                     a = (table, version, known, features, hooks, records, how, r.choice(["browser-window", "webview"]))
                     prefs = d.child(*a, decided=decided)
                     if "noSuchPreference" not in prefs:
-                        m.child(prefs, *a, decided=decided)
+                        m.compare("child", prefs, *a, decided=decided)
                         found["popups"] += 1
                 try:
                     records = [self.recorded(r, kind, version, prefs, content, app, decided)] if r.randrange(30) else []
@@ -1329,8 +1294,11 @@ class Random(unittest.TestCase):
                     found["refused: " + (str(e).split(" is ")[1].split(":")[0] if " is " in str(e) else "other")] += 1
                 found[got or "refused"] += 1
                 self.ask_beside(m, got, a, records, k)
-        print("random creations: %s" % dict(sorted(found.items())), file=sys.stderr)
+        print("random creations: %s; both readers refuse: %s; not compared further: %s" % (
+            dict(sorted(found.items())), dict(m.refusals), dict(m.skipped)), file=sys.stderr)
         total = CREATIONS / shards
+        self.assertLess(sum(m.skipped.values()), total / 10)
+        self.assertGreater(m.refusals["configurations"], total / 10)
         self.assertGreater(found["refused"], total / 5)
         self.assertGreater(total - found["refused"], total / 10)
         self.assertGreater(found["popups"], total / 20)
@@ -1339,12 +1307,12 @@ class Random(unittest.TestCase):
 
     def ask_beside(self, m, got, a, records, k):
         """The recorded check, and the class alone as well."""
-        m.check_recorded(got, *a, records, self.relative, **k)
+        m.compare("check_recorded", got, *a, records, self.relative, **k)
         try:
             alone = d.classify(*a)
         except c.ContentError:
             alone = None
-        m.classify(alone, *a)
+        m.compare("classify", alone, *a)
 
 
 if __name__ == "__main__":

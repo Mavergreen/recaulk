@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE         // realpath, under -std=c11 on Linux
-#include "EHReceipt.h"
+#include "EHReceiptRules.h"
+#include "EHShape.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -9,33 +10,13 @@
 #include <strings.h>
 #include <sys/stat.h>
 
-// PROVISIONAL: Drydock may rename these, and Task 4B proposes the rest. A list of names is sorted, for EHKeys.
-#define Interface "interface"
-#define Content "content"
-#define Input "input"
-#define InputElectron "electron"
-#define Configurations "configurations"
-#define ConfigurationsApp "app"
-#define ConfigurationsCreations "creations"
-#define CreationKind "kind"
-#define CreationValues "values"
-#define RecordProvenance "provenance"
-#define RecordValue "value"
-static const char RootFields[] = Configurations " " Content " " Input " " Interface, InputFields[] = InputElectron,
-                  ConfigurationsFields[] = ConfigurationsApp " " ConfigurationsCreations,
-                  CreationFields[] = CreationKind " " CreationValues, RecordFields[] = RecordProvenance " " RecordValue;
 static const char ReceiptFile[] = "drydock-electron/receipt.json", HashFile[] = "drydock-electron/receipt.json.sha256";
-
-enum { MaxReceiptBytes = 16 << 20 };
 
 struct EHReceipt {
     EHJSON *root;
     char digest[65];
 };
 
-// spec: grammar.md "The recorded set", rule 7 -- frozen for I = 1
-static const char *const MustRecord[] = {"partition", "preload", "webviewTag", "sandbox", "contextIsolation", "webSecurity",
-    "allowRunningInsecureContent", "nodeIntegration", "nodeIntegrationInSubFrames", "nodeIntegrationInWorker"};
 // spec: grammar.md "Fuses" -- each fuse, and the first version that has it. Frozen for I = 1
 static const struct { const char *name, *since; } Fuses[] = {{"run_as_node", "12.0.0"}, {"cookie_encryption", "13.1.0"},
     {"node_options", "15.0.0"}, {"node_cli_inspect", "15.0.0"}, {"embedded_asar_integrity_validation", "15.0.0"},
@@ -47,62 +28,42 @@ int EHIsFuse(const char *name) {
     return 0;
 }
 
-// "expected these fields" by name: what is missing, or what it does not know.
-static int fields(const EHJSON *object, const char *names, const char *what, char *why, size_t size) {
-    if (EHKeys(object, names)) return 1;
-    if (EHJSONTypeOf(object) != EHJSONIsObject) return EHRefused(why, size, "%s is not an object", what);
-    for (const char *at = names; *at;) {
-        char name[64];
-        size_t n = strcspn(at, " ");
-        snprintf(name, sizeof name, "%.*s", (int)n, at);
-        if (!EHJSONMember(object, name)) return EHRefused(why, size, "%s has no field %s", what, name);
-        at += n + (at[n] == ' ');
-    }
-    for (const EHJSON *m = EHJSONFirst(object); m; m = EHJSONNext(m)) {
-        const char *at = names, *key = EHJSONKey(m);
-        size_t n = strcspn(at, " ");
-        while (*at && (strlen(key) != n || strncmp(at, key, n))) { at += n + (at[n] == ' '); n = strcspn(at, " "); }
-        if (!*at) return EHRefused(why, size, "%s has a field it does not know, %.64s", what, key);
-    }
-    return EHRefused(why, size, "%s has other fields than %s", what, names);
-}
-
-// spec: grammar.md "Where a value came from" -- VERSION gets what a default is for
-static int provenance(const char *text, EHProvenance *from, char version[64]) {
+// spec: grammar.md "Where a value came from"
+static int provenance(const char *text, EHProvenance *from) {
     if (!text) return 0;
     if (!strcmp(text, "explicit")) return *from = EHExplicit, 1;
     if (!strcmp(text, "unresolved")) return *from = EHUnresolved, 1;
     if (!strcmp(text, "enforced")) return *from = EHEnforced, 1;
-    size_t n = strlen(text);
-    if (strncmp(text, "default(", 8) || n < 9 || n - 9 >= 64 || text[n - 1] != ')') return 0;
-    memcpy(version, text + 8, n - 9);
-    version[n - 9] = 0;
-    return *from = EHDefault, EHIsVersion(version);
+    return *from = EHDefault, !strncmp(text, "default(", 8);
 }
 
 EHRecorded EHRecordedValue(const EHJSON *record) {
     EHRecorded r = {NULL, EHUnresolved};
-    char version[64];
-    if (!record || !provenance(EHJSONString(EHJSONMember(record, RecordProvenance)), &r.from, version)) return r;
-    r.value = EHJSONMember(record, RecordValue);
+    if (!record || !provenance(EHTextAt(record, F(setting, "provenance")), &r.from)) return r;
+    r.value = EHAt(record, F(setting, "value"));
     if (r.from == EHUnresolved && EHJSONTypeOf(r.value) == EHJSONIsNull) r.value = &EHJSONUnread;
     return r;
 }
 
-static const EHJSON *configurations(const EHReceipt *r, const char *name) {
-    return EHJSONMember(EHJSONMember(r->root, Configurations), name);
-}
+static const EHJSON *configurations(const EHReceipt *r) { return EHAt(r->root, F(receipt, "configurations")); }
+static const EHJSON *electron(const EHReceipt *r) { return EHAt(EHAt(r->root, F(receipt, "input")), F(input, "electron")); }
 
 const EHJSON *EHReceiptRoot(const EHReceipt *receipt) { return receipt->root; }
 const char *EHReceiptDigest(const EHReceipt *receipt) { return receipt->digest; }
-const char *EHReceiptVersion(const EHReceipt *r) { return EHJSONString(EHJSONMember(EHJSONMember(r->root, Input), InputElectron)); }
-EHRecorded EHReceiptApp(const EHReceipt *r, const char *name) { return EHRecordedValue(EHJSONMember(configurations(r, ConfigurationsApp), name)); }
-const EHJSON *EHReceiptCreations(const EHReceipt *r) { return configurations(r, ConfigurationsCreations); }
-const char *EHCreationKind(const EHJSON *creation) { return EHJSONString(EHJSONMember(creation, CreationKind)); }
-const EHJSON *EHCreationValues(const EHJSON *creation) { return EHJSONMember(creation, CreationValues); }
+const char *EHReceiptVersion(const EHReceipt *r) { return EHTextAt(electron(r), F(electron, "version")); }
+const char *EHReceiptNode(const EHReceipt *r) { return EHTextAt(electron(r), F(electron, "node")); }
+const char *EHReceiptWebKit(const EHReceipt *r) { return EHTextAt(EHAt(r->root, F(receipt, "requirements")), F(requirements, "webkit")); }
+int64_t EHReceiptContent(const EHReceipt *r) { return EHJSONInteger(EHAt(r->root, F(receipt, "content"))); }
+int EHReceiptIsStrict(const EHReceipt *r) { return !strcmp(EHTextAt(r->root, F(receipt, "mode")), "strict"); }
+EHRecorded EHReceiptApp(const EHReceipt *r, const char *name) { return EHRecordedValue(EHAt(EHAt(configurations(r), F(configurations, "app")), name)); }
+const EHJSON *EHReceiptCreations(const EHReceipt *r) { return EHAt(configurations(r), F(configurations, "creations")); }
+const char *EHCreationKind(const EHJSON *creation) { return EHTextAt(creation, F(creation, "kind")); }
+const char *EHCreationPath(const EHJSON *creation) { return EHTextAt(EHAt(creation, F(page-creation, "source")), F(place, "path")); }
+const EHJSON *EHCreationHandlers(const EHJSON *creation) { return EHAt(creation, F(page-creation, "handlers")); }
+const EHJSON *EHCreationValues(const EHJSON *creation) { return EHAt(creation, F(page-creation, "values")); }
 
 // spec: contentlib.check_fuses -- every fuse of the version once, with a state, and no other. I = 1 has no later fuse yet
-static int fuses(const EHJSON *items, const char *version, char *why, size_t size) {
+int EHFusesAre(const EHJSON *items, const char *version, char *why, size_t size) {
     unsigned seen = 0;
     enum { Count = sizeof Fuses / sizeof *Fuses };
     for (const EHJSON *i = EHJSONFirst(items); i; i = EHJSONNext(i)) {
@@ -121,105 +82,45 @@ static int fuses(const EHJSON *items, const char *version, char *why, size_t siz
     return 1;
 }
 
-static int appRecord(const char *name, const char *type, const EHJSON *record, const char *version, char *why, size_t size) {
-    if (!fields(record, RecordFields, name, why, size)) return 0;
-    EHRecorded r = EHRecordedValue(record);
-    int list = !strcmp(type, "strings"), isFuses = !strcmp(name, "fuses"), isSwitches = !strcmp(name, "switches");
-    if (!r.value || r.from == EHDefault || (r.from == EHEnforced && !isSwitches))
-        return EHRefused(why, size, "%s has a provenance it cannot have", name);
-    if (r.value == &EHJSONUnread) return !isFuses || EHRefused(why, size, "fuses are unresolved");
-    if (!list) {
-        if (EHJSONTypeOf(r.value) != EHJSONIsBoolean || r.from != EHExplicit) return EHRefused(why, size, "%s is not a boolean", name);
-        return 1;
+// spec: receipt-schema.json, rules interface and content -- before the shape, because a receipt of another I or a later C
+//       has names that this reader lacks
+static int comesFirst(const EHJSON *root, const EHContent *content, char *why, size_t size) {
+    const EHJSON *interface = EHAt(root, F(receipt, "interface")), *revision = EHAt(root, F(receipt, "content"));
+    if (EHJSONTypeOf(interface) != EHJSONIsInteger || EHJSONInteger(interface) != EHInterface) {
+        if (EHJSONInteger(interface) > EHInterface) return EHRefused(why, size, "interface: it is of a later interface than I = %d: a newer Recaulk is needed", EHInterface);
+        return EHRefused(why, size, "interface: it is not of interface I = %d: a new conversion is needed", EHInterface);
     }
-    if (!EHIsSet(r.value)) return EHRefused(why, size, "%s is not a sorted set of strings", name);
-    if (isFuses) return r.from == EHExplicit ? fuses(r.value, version, why, size) : EHRefused(why, size, "fuses are unresolved");
-    if (!strcmp(name, "scheme_privileges"))
-        for (const EHJSON *i = EHJSONFirst(r.value); i; i = EHJSONNext(i))
-            if (!EHIsPrivileges(EHJSONString(i))) return EHRefused(why, size, "%.64s is not a scheme's privileges", EHJSONString(i));
-    return 1;
-}
-
-// spec: contentlib.check_json_set -- several known values: at least two, in the order of their JSON text
-static int isValueSet(const EHJSON *list) {
-    char *before = NULL;
-    int ok = EHJSONCount(list) >= 2;
-    for (const EHJSON *i = EHJSONFirst(list); ok && i; i = EHJSONNext(i)) {
-        char *text = EHJSONTypeOf(i) == EHJSONIsArray || EHJSONTypeOf(i) == EHJSONIsObject ? NULL : EHJSONText(i);
-        ok = text && (!before || strcmp(before, text) < 0);
-        free(before);
-        before = text;
+    if (EHJSONTypeOf(revision) != EHJSONIsInteger) return 1;
+    long long own = EHJSONInteger(revision), here = EHContentNumber(content);
+    if (own > here) return EHRefused(why, size, "content: it needs content C = %lld, and this runtime has C = %lld: a newer Recaulk is needed", own, here);
+    const EHJSON *findings = EHAt(root, F(receipt, "findings"));
+    if (EHJSONTypeOf(findings) != EHJSONIsArray) return 1;
+    for (const EHJSON *f = EHJSONFirst(findings); f; f = EHJSONNext(f)) {
+        const EHJSON *its = EHAt(f, F(id-finding, "content"));
+        if (EHJSONTypeOf(its) == EHJSONIsInteger && EHJSONInteger(its) != own)
+            return EHRefused(why, size, "content: a finding is of C = %lld, and the receipt of C = %lld", (long long)EHJSONInteger(its), own);
     }
-    free(before);
-    return ok;
-}
-
-static int creation(const EHJSON *c, const EHContent *content, const EHJSON *row, const char *version, char *why, size_t size) {
-    if (!fields(c, CreationFields, "a recorded creation", why, size)) return 0;
-    const char *kind = EHCreationKind(c);
-    if (!kind || !EHHas(EHJSONMember(EHContentFile(content, "constraints.json"), "creations"), kind))
-        return EHRefused(why, size, "%.64s is not a kind of creation", kind ? kind : "something");
-    const EHJSON *values = EHCreationValues(c);
-    if (EHJSONTypeOf(values) != EHJSONIsObject) return EHRefused(why, size, "a recorded creation's values are not an object");
-    for (const EHJSON *m = EHJSONFirst(values); m; m = EHJSONNext(m)) {
-        const char *name = EHJSONKey(m), *class = EHContentPreferenceClass(content, name);
-        if (!class || !strcmp(name, "session")) return EHRefused(why, size, "a recorded creation has %.64s", name);
-        if (!fields(m, RecordFields, name, why, size)) return 0;
-        char of[64];
-        EHRecorded r = EHRecordedValue(m);
-        if (!r.value || r.from == EHEnforced) return EHRefused(why, size, "%s has a provenance it cannot have", name);
-        if (r.from == EHUnresolved && r.value != &EHJSONUnread) return EHRefused(why, size, "%s is unresolved, and has a value", name);
-        if (r.from == EHDefault && (!provenance(EHJSONString(EHJSONMember(m, RecordProvenance)), &r.from, of) || strcmp(of, version)))
-            return EHRefused(why, size, "%s is the default of another version", name);
-        int inert = !strcmp(class, "inert"), several = EHJSONTypeOf(r.value) == EHJSONIsArray;
-        if (!inert && (EHJSONTypeOf(r.value) == EHJSONIsObject || (several && (r.from != EHExplicit || !isValueSet(r.value)))))
-            return EHRefused(why, size, "%s's values are not a set in the order of their JSON text", name);
-    }
-    for (size_t i = 0; i < sizeof MustRecord / sizeof *MustRecord; i++) {
-        const char *class = EHContentPreferenceClass(content, MustRecord[i]);
-        if (class && strcmp(class, "inert") && EHNamed(EHJSONMember(row, "preferences"), MustRecord[i]) && !EHJSONMember(values, MustRecord[i]))
-            return EHRefused(why, size, "a recorded creation lacks %s", MustRecord[i]);
-    }
-    return 1;
-}
-
-static int check(const EHReceipt *r, const EHContent *content, char *why, size_t size) {
-    const EHJSON *interface = EHJSONMember(r->root, Interface), *revision = EHJSONMember(r->root, Content);
-    // the interface first: a receipt of another one has other fields
-    if (EHJSONTypeOf(r->root) == EHJSONIsObject && interface && (EHJSONTypeOf(interface) != EHJSONIsInteger || EHJSONInteger(interface) != EHInterface))
-        return EHRefused(why, size, "the receipt is not of interface I = %d", EHInterface);
-    if (!fields(r->root, RootFields, "the receipt", why, size) || !fields(EHJSONMember(r->root, Input), InputFields, Input, why, size) ||
-        !fields(EHJSONMember(r->root, Configurations), ConfigurationsFields, Configurations, why, size)) return 0;
-    if (EHJSONTypeOf(revision) != EHJSONIsInteger || EHJSONInteger(revision) < 0) return EHRefused(why, size, "the receipt's content is not a number");
-    if (EHJSONInteger(revision) > EHContentNumber(content))
-        return EHRefused(why, size, "the receipt needs content C = %lld, and this runtime has C = %lld", (long long)EHJSONInteger(revision),
-                         (long long)EHContentNumber(content));
-    const char *version = EHReceiptVersion(r);
-    const EHJSON *row = EHContentRow(content, version);
-    if (!row) return EHRefused(why, size, "the defaults table does not cover Electron %.64s", version ? version : "without a version");
-    const EHJSON *app = configurations(r, ConfigurationsApp), *types = EHJSONMember(EHContentFile(content, "constraints.json"), "app");
-    if (EHJSONTypeOf(app) != EHJSONIsObject) return EHRefused(why, size, "the app-wide records are not an object");
-    for (const EHJSON *m = EHJSONFirst(app); m; m = EHJSONNext(m))
-        if (!EHJSONMember(types, EHJSONKey(m))) return EHRefused(why, size, "there is no app-wide record %.64s", EHJSONKey(m));
-    for (const EHJSON *t = EHJSONFirst(types); t; t = EHJSONNext(t)) {
-        const EHJSON *record = EHJSONMember(app, EHJSONKey(t));
-        if (!record) return EHRefused(why, size, "the app-wide record %s is missing", EHJSONKey(t));
-        if (!appRecord(EHJSONKey(t), EHJSONString(t), record, version, why, size)) return 0;
-    }
-    const EHJSON *creations = EHReceiptCreations(r);
-    if (EHJSONTypeOf(creations) != EHJSONIsArray) return EHRefused(why, size, "the recorded creations are not a list");
-    for (const EHJSON *c = EHJSONFirst(creations); c; c = EHJSONNext(c)) if (!creation(c, content, row, version, why, size)) return 0;
     return 1;
 }
 
 EHReceipt *EHReceiptRead(const char *bytes, size_t length, const EHContent *content, char *why, size_t size) {
+    char what[700];
     if (why && size) why[0] = 0;
     if (!content) { EHRefused(why, size, "the runtime has no content"); return NULL; }
+    if (!length || length > (uint64_t)EHReceiptSchema.bytes) {
+        EHRefused(why, size, "file: it has %zu bytes, not 1 to %lld", length, (long long)EHReceiptSchema.bytes);
+        return NULL;
+    }
     EHReceipt *r = calloc(1, sizeof *r);
     if (!r) { EHRefused(why, size, "no memory"); return NULL; }
     EHSHA256(bytes, length, r->digest);
-    r->root = EHJSONParse(bytes, length, 1, why, size);
-    if (r->root && check(r, content, why, size)) return r;
+    r->root = EHJSONParse(bytes, length, 1, what, sizeof what);
+    if (!r->root) EHRefused(why, size, "file: %s", what);
+    else if (!EHShapeFits(&EHReceiptSchema, r->root)) EHRefused(why, size, "file: it is nested too deep, or has too many values");
+    else if (comesFirst(r->root, content, why, size)) {
+        if (!EHShapeIs(&EHReceiptSchema, r->root, content, what, sizeof what)) EHRefused(why, size, "shape: %s", what);
+        else if (EHReceiptObeys(r, content, why, size)) return r;
+    }
     EHReceiptFree(r);
     return NULL;
 }
@@ -269,17 +170,18 @@ static int bundleOf(const char *resources, struct stat *bundle, char *why, size_
 }
 
 EHReceipt *EHReceiptOpen(const char *resources, const EHContent *content, char *why, size_t size) {
-    char hash[65];
+    char hash[65], what[400];
     struct stat bundle;
     if (why && size) why[0] = 0;
-    if (!bundleOf(resources, &bundle, why, size)) return NULL;
+    if (!bundleOf(resources, &bundle, what, sizeof what)) { EHRefused(why, size, "file: %s", what); return NULL; }
     size_t length = 0, hashLength = 0;
-    char *bytes = inBundle(&bundle, resources, ReceiptFile, MaxReceiptBytes, &length, why, size);
-    char *want = bytes ? inBundle(&bundle, resources, HashFile, 65, &hashLength, why, size) : NULL;
+    char *bytes = inBundle(&bundle, resources, ReceiptFile, (size_t)EHReceiptSchema.bytes, &length, what, sizeof what);
+    char *want = bytes ? inBundle(&bundle, resources, HashFile, 65, &hashLength, what, sizeof what) : NULL;
     EHReceipt *receipt = NULL;
-    if (want) {
+    if (!want) EHRefused(why, size, "file: %s", what);
+    else {
         EHSHA256(bytes, length, hash);
-        if (hashLength != 65 || want[64] != '\n' || memcmp(want, hash, 64)) EHRefused(why, size, "%s is not the hash of %s", HashFile, ReceiptFile);
+        if (hashLength != 65 || want[64] != '\n' || memcmp(want, hash, 64)) EHRefused(why, size, "file: %s is not the hash of %s", HashFile, ReceiptFile);
         else receipt = EHReceiptRead(bytes, length, content, why, size);
     }
     free(want);
@@ -292,13 +194,13 @@ EHReceipt *EHReceiptOpenFor(const char *executable, const EHContent *content, ch
     char path[PATH_MAX + sizeof beside];
     if (why && size) why[0] = 0;
     if (!realpath(executable, path)) {
-        EHRefused(why, size, "the executable: %s", strerror(errno));
+        EHRefused(why, size, "file: the executable: %s", strerror(errno));
         return NULL;
     }
     *strrchr(path, '/') = 0;        // a resolved path has one
     char *last = strrchr(path, '/');
     if (!last || strcasecmp(last, macos)) {
-        EHRefused(why, size, "the executable is not in a bundle's Contents/MacOS");
+        EHRefused(why, size, "file: the executable is not in a bundle's Contents/MacOS");
         return NULL;
     }
     memcpy(last, beside, sizeof beside);

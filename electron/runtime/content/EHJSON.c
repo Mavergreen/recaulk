@@ -72,7 +72,8 @@ static void space(Parser *p) {
 
 static EHJSON *another(Parser *p) {
     Document *d = p->document;
-    if (++p->values > EHJSONMaxValues) { refuse(p, "too many values"); return NULL; }
+    // the outermost is the document's own, and counts
+    if (++p->values >= EHJSONMaxValues) { refuse(p, "too many values"); return NULL; }
     if (!d->chunks || d->inChunk == ChunkValues) {
         Chunk *chunk = malloc(sizeof *chunk);
         if (!chunk) { refuse(p, "no memory"); return NULL; }

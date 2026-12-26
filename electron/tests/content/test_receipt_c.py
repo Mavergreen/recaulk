@@ -1,0 +1,672 @@
+# platform: host-agnostic -- python3, and the accept_cli that tests/electron/accept-c.sh builds, named by ACCEPT_CLI
+# spec: electron/runtime-support/provisional/provisional.py -- the C reads a receipt, and judges it at launch, with the
+#       verdict and the rule of the reference: over the reference's own fixtures, over receipts with random damage, and over
+#       random popups and guests
+#   usage: ACCEPT_CLI=PROGRAM python3 test_receipt_c.py [TestCase...]
+#          SHARD=N/M runs that part of the random receipts; without it, all of them
+#          SMALL_CLI names a build with small limits, for Limits
+import collections
+import contextlib
+import copy
+import json
+import os
+import random
+import re
+import sys
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.normpath(os.path.join(HERE, "..", "provisional"))]
+import test_accept_c as a  # noqa: E402
+import receipts  # noqa: E402
+import test_provisional as tp  # noqa: E402
+import variant  # noqa: E402
+
+p, c, d, s = receipts.p, receipts.c, receipts.d, receipts.p.s
+SEED, DAMAGED, POPUPS = 20261226, 12000, 2000
+packed = receipts.packed
+
+
+def readable(receipt):
+    """RECEIPT, with each value that a test left unresolved as a receipt has it."""
+    r = copy.deepcopy(receipt)
+    for x in r["configurations"]["creations"]:
+        x["values"] = {n: {"provenance": "unresolved", "value": None} if v["value"] is d.UNRESOLVED else v for n, v in x["values"].items()}
+    return r
+
+
+class Beside(a.Mirror):
+    """The C beside the functions of provisional.py. Each is given what the reference was, and its verdict is compared."""
+
+    def __init__(self):
+        super().__init__()
+        self.opened = {}
+        self.beside = {}            # what was last put beside the content of each directory
+
+    def open(self, content, requirements=None):
+        """Opens the same content in C, with the capabilities and the vocabulary that CONTENT, a reference's, has."""
+        sets = content.known.sets
+        requirements = dict(requirements or p.load("requirements.json"))
+        requirements["capabilities"] = requirements["capabilities"] or [
+            {"meaning": "x", "name": n, "test": "recaulk:tests/x.js#capability"} for n in sorted(sets["capability"])]
+        # the reference takes C from one file, and the C reader wants it in each
+        files = {n[:-5].replace("-", "_"): dict(x, content=content.revision) if "content" in x else x for n, x in content.files.items()}
+        if id(content) in self.opened:
+            _, self.key = self.opened[id(content)]
+            got = self.ask("content", directory=self.directories[self.key])
+        else:
+            got = self.content(True, built_in=False, **files)
+        if not got["ok"]:
+            # one that a test only made to be read beside
+            with contextlib.suppress(c.ContentError):
+                variant.validated(lambda new: new.update(content.files))
+                raise AssertionError(got)
+            self.skipped["a content that its builder refuses"] += 1
+            return False
+        self.opened[id(content)] = content, self.key        # it is kept, so that no other gets its id
+        put = c.canonical([requirements, sorted(sets["vocabulary"])])
+        if self.beside.get(self.key) != put:
+            got = self.ask("beside", requirements=requirements, vocabulary=sorted(sets["vocabulary"]))
+            assert got["ok"], got
+            self.beside[self.key] = put
+        return True
+
+    def read(self, receipt):
+        """Whether the C has RECEIPT, a value, open. The tests judge some that no reader takes."""
+        if readable(receipt) != receipt:
+            self.skipped["judged, though it has a value that no JSON has"] += 1
+            return False
+        data, checksum = packed(receipt)
+        got = self.ask("receipt", hex=data.hex())
+        if not got["ok"]:
+            self.skipped["judged, though both readers refuse it"] += 1
+            try:
+                p.read_receipt(data, checksum, self.now)
+            except s.Refused:
+                return False
+            raise AssertionError(got)
+        return True
+
+    def ask_read_receipt(self, data, checksum, content=p.CONTENT, schema=p.RECEIPT):
+        if schema is not p.RECEIPT:
+            self.skipped["a schema with other limits"] += 1
+            return None
+        if not self.open(content):
+            return None
+        if checksum == (a.sha(data) + "\n").encode("ascii"):
+            return self.ask("receipt", hex=data.hex())
+        resources = os.path.join(a.tempfile.mkdtemp(dir=a.TEMP), "Some.app", "Contents", "Resources")
+        os.makedirs(os.path.join(resources, "drydock-electron"))
+        for name, text in (("receipt.json", data), ("receipt.json.sha256", checksum)):
+            with open(os.path.join(resources, "drydock-electron", name), "wb") as f:
+                f.write(text)
+        return self.ask("open", resources=resources)
+
+    def ask_check_configurations(self, r, content=p.CONTENT):
+        self.now = content
+        return self.ask("configurations") if self.open(content) and self.read(r) else None
+
+    def ask_check_presented(self, r, requirements, real):
+        self.now = p.CONTENT
+        self.open(p.CONTENT, requirements)
+        return self.ask("presented", node=real.get("process.versions.node"), osRelease=real.get("os.release"),
+                        systemVersion=real.get("process.getSystemVersion")) if self.read(r) else None
+
+    def ask_check_node(self, r, real):
+        self.now = p.CONTENT
+        self.open(p.CONTENT)
+        return self.ask("node", node=real.get("process.versions.node")) if self.read(r) else None
+
+    @contextlib.contextmanager
+    def watching(self):
+        """In place of the reference's functions, for as long as a test runs."""
+        inside = []
+
+        def wrap(name):
+            real, ask = getattr(p, name), getattr(self, "ask_" + name)
+
+            def both(*args, **more):
+                if inside:
+                    return real(*args, **more)
+                inside.append(name)
+                try:
+                    result = error = None
+                    try:
+                        result = real(*args, **more)
+                    except s.Refused as e:
+                        error = e
+                    got = ask(*args, **more)
+                    if got is not None:
+                        self.same(name, result, error, got)
+                    if error:
+                        raise error
+                    return result
+                finally:
+                    inside.pop()
+            return mock.patch.object(p, name, both)
+        with contextlib.ExitStack() as every:
+            for name in ("read_receipt", "check_configurations", "check_presented", "check_node"):
+                every.enter_context(wrap(name))
+            yield
+
+    def same(self, name, result, error, got):
+        assert got["ok"] == (error is None), (name, "the reference: %s" % error, got)
+        if error:
+            rule = str(error).split(":")[0]
+            assert got["why"].startswith(rule + ": "), (name, "the reference: %s" % error, got)
+            self.refusals[rule] += 1
+        elif name == "check_node":
+            assert got["differs"] == result, (result, got)
+        self.agreed = getattr(self, "agreed", 0) + 1
+
+
+# The cases of test_provisional.py that ask the C nothing
+NOT_IN_C = ("Files.", "Frozen.", "Observation.", "Shape.", "Requirements.test_every_field", "Requirements.test_capabilities")
+
+
+class Reference(unittest.TestCase):
+    def test_provisional(self):
+        """Every case of test_provisional.py about a receipt, with the C beside the reference."""
+        m, silent = Beside(), []
+
+        def flat(suite):
+            for x in suite:
+                yield from flat(x) if isinstance(x, unittest.TestSuite) else (x,)
+        for case in flat(unittest.defaultTestLoader.loadTestsFromModule(tp)):
+            before, result = m.asked, unittest.TestResult()
+            with m.watching():
+                case.run(result)
+            for _, trace in result.failures + result.errors:
+                with self.subTest(case.id()):
+                    self.fail(trace)
+            if m.asked == before:
+                silent.append(case.id().partition(".")[2])
+        m.cli.close()
+        print("test_provisional: %d requests of the C; same verdicts: %d; refusals: %s; not asked: %s; cases without the C: %s" % (
+            m.asked, m.agreed, dict(m.refusals), dict(m.skipped), silent), file=sys.stderr)
+        self.assertGreater(m.agreed, 400)
+        rules = {x["id"] for x in p.RECEIPT["rules"] if x["when"] == "reading"} | {"configurations", "presented", "node"}
+        self.assertEqual(set(m.refusals), rules, "a rule that never refused in both")
+
+
+def walk(value, where=()):
+    """Each (holder, key) of VALUE."""
+    for n in list(value) if isinstance(value, dict) else range(len(value)) if isinstance(value, list) else ():
+        yield value, n
+        yield from walk(value[n])
+
+
+class Damaged(unittest.TestCase):
+    """Whole receipts that were changed in one place or some."""
+
+    def setUp(self):
+        if self._testMethodName != "test_random_damage" and os.environ.get("SHARD", "1/1").split("/")[0] != "1":
+            self.skipTest("the first part has it")
+        self.m, self.content = Beside(), tp.with_vocabulary()
+        self.addCleanup(self.m.cli.close)
+        self.found = collections.Counter()
+
+    def both(self, r):
+        data, checksum = packed(r)
+        error = None
+        try:
+            p.read_receipt(data, checksum, self.content)
+        except s.Refused as e:
+            error = e
+        try:
+            self.m.same("read", None, error, self.m.ask_read_receipt(data, checksum, self.content))
+        except AssertionError as e:
+            self.fail("%s\n%s" % (e, data.decode("utf-8")[:200]))
+        self.found[str(error).split(":")[0] if error else "taken"] += 1
+        return error is None
+
+    def test_every_field(self):
+        """Each field in turn is missing, of another type, null, or beside a field that is not known."""
+        whole = tp.whole()
+        self.assertTrue(self.both(whole))
+        for n in range(len(list(walk(whole)))):
+            for how in ("missing", "null", "strange", "more"):
+                r = copy.deepcopy(whole)
+                holder, key = list(walk(r))[n]
+                if how == "missing":
+                    del holder[key]
+                elif how == "more":
+                    if not isinstance(holder[key], dict):
+                        continue
+                    holder[key]["strange"] = 1
+                else:
+                    holder[key] = None if how == "null" else {"strange": 1}
+                with self.subTest(n, how=how, key=key):
+                    self.both(r)
+        print("every field: %s" % dict(self.found), file=sys.stderr)
+        self.assertGreater(self.found["shape"], 1400)
+
+    def damage(self, r, rng):
+        places = list(walk(r))
+        holder, key = rng.choice(places)
+        v, how = holder[key], rng.randrange(8)
+        if how == 7 and rng.randrange(4) or how == 3 and isinstance(holder, dict) and rng.randrange(4):
+            how = 0         # the shape refuses nearly every one of these
+        alike = [h[k] for h, k in places if type(h[k]) is type(v) and (not isinstance(key, str) or k == key or rng.randrange(6) == 0)]
+        if how < 3:
+            holder[key] = copy.deepcopy(rng.choice(alike))
+        elif how == 3:
+            del holder[key]
+        elif how == 4 and isinstance(v, str):
+            at = rng.randrange(len(v) + 1)
+            holder[key] = v[:at] + rng.choice(["/", ".", "..", "-", "0", "A", "\u00e9", "\u200c", "=", ":", "../"]) + v[at + rng.randrange(2):]
+        elif how == 4 and isinstance(v, int) and not isinstance(v, bool):
+            holder[key] = v + rng.choice([-1, 1, 5, -v, 2 ** 40])
+        elif how == 5 and isinstance(holder, list):
+            holder.insert(rng.randrange(len(holder) + 1), copy.deepcopy(rng.choice(holder)))
+        elif how == 6 and isinstance(v, str):
+            holder[key] = v.swapcase()
+        else:
+            holder[key] = rng.choice([None, True, False, 0, 1, "", "x", [], {}, "app.asar/preload.js", receipts.MAIN])
+
+    @staticmethod
+    def sort(r):
+        """In the schema's order, where that can be told, so that damage goes further than the shape."""
+        with contextlib.suppress(Exception):
+            for x in (r["adaptations"], r["findings"], r["configurations"]["creations"]):
+                x.sort(key=c.canonical)
+            r["files"]["outputs"].sort(key=lambda f: f["path"])
+
+    def test_a_guests_attributes(self):
+        """spec: defaultslib.check_guest_attributes -- each value beside each provenance, of one of each kind"""
+        for name in ("plugins", "partition", "webpreferences"):
+            for value in (None, True, False, "", "x", [None, "x"], ["", "x"], [True, None], [False, True], ["x", "y"]):
+                for word in ("explicit", "unresolved", "enforced", "default(%s)" % tp.VERSION):
+                    r = tp.whole()
+                    guest = [x for x in r["configurations"]["creations"] if x["kind"] == "webview"][0]
+                    guest["attributes"][name] = {"provenance": word, "value": sorted(value, key=c.canonical) if isinstance(value, list) else value}
+                    self.sort(r)
+                    with self.subTest(name, value=value, word=word):
+                        self.both(r)
+        self.assertGreater(self.found["records"], 5)
+        self.assertGreater(self.found["taken"], 8)
+
+    def test_a_popup_that_the_handler_denies(self):
+        """spec: Drydock's amendment 11 -- it has no record, and a finding on cap:window-open whose note says what was judged"""
+        r = copy.deepcopy(receipts.SAMPLE)
+        r["mode"] = "strict"
+        r["configurations"]["creations"] = [x for x in r["configurations"]["creations"] if x["kind"] != "window-open"]
+        for f in r["findings"]:
+            f["note"] = f["note"] or "x"
+        told = [f for f in r["findings"] if "id" in f][0]
+        r["findings"].append(dict(told, id="cap:window-open", outcome="unsupported", status="full", note="The handler denies it."))
+        self.sort(r)
+        self.assertTrue(self.both(r))
+        content = tp.later(tp.enforced)
+        self.assertEqual(p.check_configurations(r, content), None)
+        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": ""})
+        [f for f in r["findings"] if f["note"] == "The handler denies it."][0]["note"] = None
+        self.sort(r)
+        self.assertFalse(self.both(r))
+
+    def test_an_item_given_twice(self):
+        whole, tried = tp.whole(), 0
+        for n, (holder, key) in enumerate(list(walk(whole))):
+            if isinstance(holder[key], list) and holder[key]:
+                r = copy.deepcopy(whole)
+                there, _ = list(walk(r))[n]
+                there[key].insert(0, copy.deepcopy(there[key][0]))
+                tried += 1
+                with self.subTest(key, n=n):
+                    self.assertEqual(self.both(r), key == "images")     # an order that means something
+        self.assertGreater(tried, 15)
+
+    def test_a_place_with_nothing_in_it(self):
+        r = tp.whole()
+        place = [f for f in r["findings"] if f["places"]][0]["places"][0]
+        place["end"] = place["start"]
+        self.sort(r)
+        self.assertFalse(self.both(r))
+        self.assertEqual(self.found, {"ranges": 1})
+
+    def test_a_preload_is_compared_as_recorded(self):
+        """spec: grammar.md "The recorded set", rule 4 -- though its provenance is a default, and though C is later"""
+        def only(files):
+            tp.enforced(files)
+            for x in files["classes.json"]["classes"]:
+                x["fixtures"] = x["fixtures"] if x["id"] == "A2-no-preload" else {"negative": [], "positive": []}
+        content = tp.later(only)
+        for runtime in (content, tp.next_content(content)):
+            for kind in ("browser-window", "window-open"):
+                for value in (None, "app.asar/preload.js"):
+                    r = copy.deepcopy(receipts.SAMPLE)
+                    r["configurations"]["creations"] = [x for x in r["configurations"]["creations"] if x["kind"] == kind]
+                    r["configurations"]["creations"][0]["values"]["preload"] = {"provenance": "default(%s)" % tp.VERSION, "value": value}
+                    error = None
+                    try:
+                        p.check_configurations(r, runtime)
+                    except s.Refused as e:
+                        error = e
+                    with self.subTest(kind, value=value):
+                        self.m.same("configurations", None, error, self.m.ask_check_configurations(r, runtime))
+                        self.assertEqual(error is None, value is None)
+
+    def test_random_links(self):
+        """Payloads with links, some to each other, and preloads by every way in: what the runtime would name them."""
+        rng, main = random.Random(SEED), [f for f in receipts.SAMPLE["files"]["outputs"] if f["path"] == receipts.MAIN][0]
+        names = ["a", "A", "b", "\u00e9", "e\u0301", "app.asar", "App.asar", "app.asar.unpacked", "app"]
+        taken = 0
+        for n in range(3000):
+            r = copy.deepcopy(receipts.SAMPLE)
+            r["files"]["outputs"] = [f for f in r["files"]["outputs"] if f["state"] != "directory"]
+            preload = rng.choice(["app", "app.asar", "app.asar", "app.asar.unpacked", "App.asar"])
+            for _ in range(rng.randrange(1, 3)):
+                preload += "/" + rng.choice(names)
+            files, links = set(), {}
+            for _ in range(rng.randrange(1, 4)):
+                files.add("/".join(rng.choice(names) for _ in range(rng.randrange(1, 4))))
+            for _ in range(rng.randrange(1, 4)):
+                at = "/".join(rng.choice(names) for _ in range(rng.randrange(1, 3)))
+                target = [rng.choice(names) for _ in range(rng.randrange(1, 3))]
+                links[at] = "/".join([".."] * rng.choice([0, 0, 1, 2]) + rng.choice([[], [], ["Resources"], ["."]]) + target)
+            if rng.randrange(2):        # a file that the preload is likely to lead to
+                files.add("/".join([rng.choice(list(links.values()) + ["app.asar"]).lstrip("./"), preload.split("/")[-1]]).lstrip("/"))
+            # a path that is under another, or is there twice, is nearly always refused, and other tests have those
+            for x in sorted(files | set(links)):
+                key = p.hfsnames.fold_path(x)
+                at = [p.hfsnames.fold_path(f["path"][len(tp.RES):]) for f in r["files"]["outputs"] if f["path"].startswith(tp.RES)]
+                if any(key[:len(i)] == i or i[:len(key)] == key for i in at) and rng.randrange(20):
+                    continue
+                r["files"]["outputs"].append({"path": tp.RES + x, "state": "linked", "target": links[x]} if x in links else dict(main, path=tp.RES + x))
+            for x in r["configurations"]["creations"]:
+                x["values"]["preload"] = {"provenance": "explicit", "value": preload}
+            self.sort(r)
+            with self.subTest(n, preload=preload, links=links, files=sorted(files)):
+                taken += self.both(r)
+        print("random links: %s" % dict(self.found), file=sys.stderr)
+        self.assertGreater(taken, 60)
+
+    def test_random_damage(self):
+        shard, shards = (int(n) for n in os.environ.get("SHARD", "1/1").split("/"))
+        wholes = [tp.whole(), receipts.SAMPLE]
+        for n in range(shard - 1, DAMAGED, shards):
+            rng = random.Random("%d.%d" % (SEED, n))
+            r = copy.deepcopy(rng.choice(wholes))
+            for _ in range(rng.choice([1, 1, 1, 2, 3])):
+                with contextlib.suppress(IndexError):
+                    self.damage(r, rng)
+            if rng.randrange(8):
+                self.sort(r)
+            with self.subTest(n):
+                self.both(r)
+        print("random receipts: %s" % dict(sorted(self.found.items())), file=sys.stderr)
+        for rule in ("taken", "shape", "paths", "provenance", "records"):
+            self.assertGreater(self.found[rule], DAMAGED / shards / 400, rule)
+
+
+class Popups(unittest.TestCase):
+    """spec: the schema's rule configurations -- random popups and guests, whose records are read and judged by both."""
+
+    def test_random(self):
+        shard, shards = (int(n) for n in os.environ.get("SHARD", "1/1").split("/"))
+        m, launched, was = Beside(), collections.Counter(), p.check_configurations
+
+        def judged(content, version, kind, prefs, decided, receipt):
+            # every one that can be read, and not only those that a creation accepts
+            error, given = None, readable(receipt)
+            try:
+                p.read_receipt(*packed(given), content)
+            except s.Refused:
+                return real(content, version, kind, prefs, decided, receipt)
+            try:
+                was(given, content)
+            except s.Refused as e:
+                error = e
+            m.same("configurations", None, error, m.ask_check_configurations(given, content))
+            launched["%s %s" % (kind, "refused" if error else "taken")] += 1
+            return real(content, version, kind, prefs, decided, receipt)
+        real = tp.accepts
+
+        def newer(content, rng):
+            changed = tp.corrected(content, rng)
+            for n in c.FILES:
+                if n != "defaults-table.json":
+                    changed.files[n]["content"] = 1
+            return p.Content(changed.files)
+        with mock.patch.object(tp, "accepts", judged), m.watching():
+            for change in (None, newer):
+                tp.popups_and_guests(random.Random("%d.%d" % (SEED, shard)), POPUPS // shards, change)
+        m.cli.close()
+        print("random popups and guests: %s" % dict(launched), file=sys.stderr)
+        for word in ("taken", "refused"):
+            for kind in ("webview", "window-open"):
+                self.assertGreater(launched["%s %s" % (kind, word)], POPUPS / shards / 40, (kind, word))
+
+
+class Parts(unittest.TestCase):
+    def setUp(self):
+        self.m = Beside()
+        self.addCleanup(self.m.cli.close)
+
+    def test_names(self):
+        """spec: hfsnames.py -- the same units, for every character and for random names"""
+        def same(name):
+            self.assertEqual(self.m.cli("fold", name=name), list(p.hfsnames.fold(name)), ascii(name))
+        for x in p.load("hfs-names-cases.json")["cases"]:
+            same(x["a"])
+            same(x["b"])
+        for start in range(1, 0x10000, 32):
+            chars = [chr(u) for u in range(start, start + 32) if not 0xD800 <= u < 0xE000 and u != ord("/") and u < 0x10000]
+            same("x".join(chars))
+        table = p.load("hfs-names.json")
+        marks = [chr(u) for x in table["combining"] for r in [[int(i, 16) for i in x.split("-")]] for u in range(r[0], r[-1] + 1)]
+        letters = [chr(int(k, 16)) for k in table["decompose"]] + list("aeAE\u00df\uac00\ud7a3\uffff\ufffe\U0001f600\U00010400\u200c")
+        rng = random.Random(SEED)
+        for _ in range(5000):
+            same("".join(rng.choice(rng.choice([letters, marks, marks])) for _ in range(rng.randrange(1, 9))))
+
+    def test_patterns(self):
+        """Each pattern of the schemas, over strings near those that it takes."""
+        rng, taken = random.Random(SEED), 0
+        texts = sorted({holder[key] for r in (tp.whole(), tp.presenting((tp.EXACT, "1.2"))) for holder, key in walk(r) if isinstance(holder[key], str)} |
+                       {"", "a", "A-b", "1.2", "01.2", "a=b", "=", "x=off", "a+b", "built-in", "9625.2.8", "9625.02", "1.2.3-mavericks.4",
+                        "1.2.3-beta.1", "2026-12-25T23:59:60Z", "default(1)", "\u00e9", "a/b", "v24", "24.24.0", "0644", "0755"})
+        texts = [x for x in texts if len(x) < 200]
+        for schema in (p.RECEIPT, p.REQUIREMENTS):
+            for name, x in schema["types"].items():
+                if "pattern" not in x:
+                    continue
+                own = [i for i in texts if re.fullmatch(x["pattern"].encode(), i.encode())]
+                for n in range(400):
+                    text = rng.choice(own if own and n % 4 else texts)
+                    for _ in range(rng.randrange(3)):
+                        at = rng.randrange(len(text) + 1)
+                        text = text[:at] + rng.choice(["", "", ".", "-", "0", "1", "a", "Z", "=", "+", "\u00e9", ":"]) + text[at + rng.randrange(2):]
+                    want = bool(re.fullmatch(x["pattern"].encode(), text.encode()))
+                    taken += want
+                    self.assertEqual(self.m.cli("matches", pattern=x["pattern"], text=text)["ok"], want, (name, x["pattern"], text))
+        self.assertGreater(taken, 500)
+
+    def test_a_content_that_constrains_what_no_receipt_records(self):
+        """spec: Drydock's amendment 10, B"""
+        for name in ("additionalArguments", "zoomFactor", "offscreen", "autoplayPolicy"):
+            for word in ("constrained", "isolation"):
+                files = copy.deepcopy(variant.BASE["preferences.json"])
+                for x in files["preferences"]:
+                    if x["name"] == name:
+                        x["class"] = word
+                classes = copy.deepcopy(variant.BASE["classes.json"])
+                for x in classes["classes"] if word == "constrained" else ():
+                    x["preferences"][name] = {"kind": "any"}
+                got = self.m.content(True, classes=classes, preferences=files)
+                self.assertEqual(got["ok"], name == "autoplayPolicy", (name, word, got))
+                if not got["ok"]:
+                    self.assertIn("defaults-table.json's row", got["why"])
+
+
+class Launch(unittest.TestCase):
+    """The launch rules that provisional.py has no function for."""
+
+    def setUp(self):
+        self.m, self.r = Beside(), copy.deepcopy(receipts.SAMPLE)
+        self.addCleanup(self.m.cli.close)
+        self.m.open(p.CONTENT)
+
+    def put(self):
+        self.r["findings"].sort(key=c.canonical)
+        got = self.m.ask("receipt", hex=packed(self.r)[0].hex())
+        self.assertTrue(got["ok"], got)
+
+    def test_both_floors(self):
+        self.r["requirements"]["webkit"] = "9625.2.8.11.10"
+        self.put()
+        self.assertEqual(self.m.cli("floors")["why"], "9625.2.8.11.10 " + p.load("requirements.json")["webkit"]["floor"])
+
+    def test_statuses(self):
+        """spec: contentlib.got_worse, over each status that a receipt can have and each that the content can"""
+        inventory = variant.BASE["inventory.json"]
+        entry = [x for x in inventory["entries"] if c.in_ranges(x["electron"], tp.VERSION)][0]
+        told = [f for f in self.r["findings"] if "id" in f][0]
+        for before in c.STATUSES:
+            for now in c.STATUSES + (None,):
+                changed = copy.deepcopy(inventory)
+                own = [x for x in changed["entries"] if x["id"] == entry["id"]][0]
+                own["status"] = now or "full"
+                if now is None:
+                    own["electron"] = [["1.0.0", "1.0.1"]]
+                for mode in ("strict", "no-strict"):
+                    self.r["mode"] = mode
+                    one = dict(told, id=entry["id"], outcome="unsupported", status=before, note="x")
+                    self.r["findings"] = [one, dict(one, note="y")]
+                    opened = self.m.content(True, inventory=changed)
+                    self.assertTrue(opened["ok"], opened)
+                    self.put()
+                    got, worse = self.m.cli("statuses"), c.got_worse(before, now)
+                    self.assertEqual(got["worse"], [{"before": before, "entry": entry["id"], "now": now}] if worse else [])
+                    self.assertEqual(got["ok"], not worse or mode != "strict", (before, now, mode))
+                    if not got["ok"]:
+                        self.assertRegex(got["why"], "^statuses: .*" + re.escape(entry["id"]))
+
+    def test_a_finding_with_candidates_has_no_status(self):
+        self.r["findings"] = [f for f in self.r["findings"] if "candidates" in f]
+        self.assertTrue(self.r["findings"])
+        self.put()
+        self.assertEqual(self.m.cli("statuses"), {"ok": True, "why": "", "worse": []})
+
+    def addon(self, **asked):
+        return self.m.cli("addons", **dict({"modules": 137, "napi": 10, "product": "libcxx22", "version": "22.1.8-mavericks.3"}, **asked))
+
+    def test_addons(self):
+        addon = self.r["requirements"]["node"][0]
+        path = addon["path"]
+
+        def needs(cxx=None, **what):
+            self.r["requirements"]["node"] = [dict({"path": path}, **(dict(what, cxx_runtime=cxx) if cxx else what))]
+            self.put()
+        for napi, fine in ((9, False), (10, True), (11, True)):
+            needs(napi=10)
+            self.assertEqual(self.addon(napi=napi)["ok"], fine, napi)
+        for modules, fine in ((136, False), (137, True), (138, False)):
+            needs(modules=137)
+            self.assertEqual(self.addon(modules=modules)["ok"], fine, modules)
+        refused = 0
+        for required in ({"product": "system"}, {"product": "libcxx22", "min_version": "22.1.8-mavericks.2"},
+                         {"product": "libcxx22", "min_version": "22.1.8-mavericks.10"}, {"product": "libcxx22", "min_version": "22.2.0-mavericks.1"}):
+            needs(required, napi=1)
+            for product, version in (("system", None), ("libcxx22", "22.1.8-mavericks.3"), ("libcxx22", "22.1.8-mavericks.10"),
+                                     ("libcxx22", "23.0.0-mavericks.1"), ("libcxx23", "23.0.0-mavericks.1"), ("libcxx22", "22.1.9")):
+                try:
+                    c.check_cxx_runtime(required, {"product": product, "version": version})
+                    want = True
+                except c.ContentError:
+                    want = False
+                got = self.addon(product=product, version=version)
+                self.assertEqual(got["ok"], want, (required, product, version, got))
+                refused += not want
+                if not want:
+                    self.assertIn(path, got["why"])
+        self.assertGreater(refused, 10)
+        self.assertRegex(self.addon(product=None, version=None)["why"], "^addons: ")
+
+
+class Limits(unittest.TestCase):
+    """spec: receipt-schema.json, limits -- what is over one is refused. The product's own would need 400 MB, so this is a
+    build with 1,000,000 bytes and 30,000 values, whose depth is the product's."""
+
+    BYTES, VALUES = 1000000, 30000
+
+    def setUp(self):
+        if "SMALL_CLI" not in os.environ:
+            self.skipTest("no SMALL_CLI")
+        with mock.patch.dict(os.environ, ACCEPT_CLI=os.environ["SMALL_CLI"]):
+            self.cli = a.CLI()
+        self.addCleanup(self.cli.close)
+        self.assertTrue(self.cli("content")["ok"])
+        self.schema = dict(p.RECEIPT, limits=dict(p.RECEIPT["limits"], bytes=self.BYTES, values=self.VALUES))
+
+    def verdict(self, data):
+        # from a file, because the request is JSON too, within the same limits
+        resources = os.path.join(a.tempfile.mkdtemp(dir=a.TEMP), "Some.app", "Contents", "Resources")
+        os.makedirs(os.path.join(resources, "drydock-electron"))
+        for name, text in (("receipt.json", data), ("receipt.json.sha256", (a.sha(data) + "\n").encode("ascii"))):
+            with open(os.path.join(resources, "drydock-electron", name), "wb") as f:
+                f.write(text)
+        got, error = self.cli("open", resources=resources), None
+        try:
+            p.read_receipt(data, (a.sha(data) + "\n").encode("ascii"), p.CONTENT, self.schema)
+        except s.Refused as e:
+            error = str(e)
+        self.assertEqual(got["ok"], error is None, (got, error))
+        self.assertEqual(got["why"].split(":")[0], (error or "").split(":")[0], (got, error))
+        return got["why"]
+
+    def filled(self, size):
+        """The sample, made SIZE bytes long by the notes of its findings."""
+        r = copy.deepcopy(receipts.SAMPLE)
+        told = [f for f in r["findings"] if "id" in f][0]
+        r["findings"] = [dict(told, note="%05d" % n + "x" * 400) for n in range(900)]
+        while True:
+            room = size - len(c.canonical(r))
+            if room <= 0:
+                break
+            for f in r["findings"]:
+                more = min(room, 1000 - len(f["note"]))
+                f["note"] += "x" * more
+                room -= more
+            if room:
+                r["findings"].append(dict(told, note="%05d" % len(r["findings"]) + "x"))
+                r["findings"][-1]["note"] = "%05d" % (len(r["findings"]) - 1)
+        data = c.canonical(r)
+        self.assertEqual(len(data), size)
+        return data
+
+    def test_bytes(self):
+        self.assertEqual(self.verdict(self.filled(self.BYTES)), "")
+        self.assertRegex(self.verdict(self.filled(self.BYTES + 1)), "^file: ")
+
+    def test_values(self):
+        def count(value):
+            return 1 + sum(count(v) for v in (value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()))
+
+        def filled(more):
+            """The sample with this many values more: three for each file that was removed, and one for each switch."""
+            r = copy.deepcopy(receipts.SAMPLE)
+            r["files"]["removed"] = [{"path": "Contents/r/%05d" % i, "reason": "x"} for i in range(more // 3)]
+            r["configurations"]["app"]["switches"]["value"] = ["a=1", "a=2"][:more % 3]
+            return c.canonical(r)
+        own = count(json.loads(filled(0).decode("utf-8")))
+        for more in range(3):
+            self.assertEqual(count(json.loads(filled(self.VALUES - own - more).decode("utf-8"))), self.VALUES - more)
+            self.assertEqual(self.verdict(filled(self.VALUES - own - more)), "")
+            self.assertRegex(self.verdict(filled(self.VALUES - own + 1 + more)), "^file: .*values")
+
+    def test_depth(self):
+        for n in (64, 65, 1000):
+            self.assertRegex(self.verdict(b"[" * n + b"]" * n), "^(file|interface): ")
+
+    def test_values_as_json(self):
+        for canonical in (True, False):
+            self.assertTrue(self.cli.json(b"[" + b"0," * (self.VALUES - 2) + b"0]", canonical)["ok"])
+            got = self.cli.json(b"[" + b"0," * (self.VALUES - 1) + b"0]", canonical)
+            self.assertFalse(got["ok"])
+            self.assertIn("values", got["why"])
+
+
+if __name__ == "__main__":
+    unittest.main()

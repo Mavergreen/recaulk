@@ -41,6 +41,10 @@ int EHAcceptAppUse(EHAppState *app, const char *name, const EHJSON *item, char *
 int EHAcceptSwitch(EHAppState *app, const char *name, const char *value, char *why, size_t size);
 int EHAcceptArgument(EHAppState *app, const char *argument, char *why, size_t size);
 
+// spec: receipt-schema.json, rule configurations -- before any of the app's code: whether each recorded creation falls in a
+//       class that CONTENT enforces. The reason starts with "configurations: ", and an app is refused in either mode
+int EHAcceptConfigurations(const EHContent *content, const EHReceipt *receipt, char *why, size_t size);
+
 // The class alone, whatever is recorded, for diagnosis and never for a verdict: {"class", "decided", "effective",
 // "names", "outcome", "unread"}. NULL: not a creation.
 EHJSON *EHAcceptExplain(const EHAppState *app, const EHJSON *creation, char *why, size_t size);

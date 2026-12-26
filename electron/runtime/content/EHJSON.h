@@ -11,7 +11,11 @@ typedef enum { EHJSONIsNull, EHJSONIsBoolean, EHJSONIsInteger, EHJSONIsNumber, E
 
 // spec: electron/content/grammar.md "The content's files" -- the reference reads any size and depth. These bounds are
 //       this reader's, so that a file cannot make it use memory or stack without limit
-enum { EHJSONMaxBytes = 32 << 20, EHJSONMaxValues = 1 << 20, EHJSONMaxDepth = 64 };
+#ifndef EHJSONTestBytes         // a test's build has lower ones, because a text at the limit takes about 400 MB
+#define EHJSONTestBytes (64 << 20)
+#define EHJSONTestValues (1 << 22)
+#endif
+enum { EHJSONMaxBytes = EHJSONTestBytes, EHJSONMaxValues = EHJSONTestValues, EHJSONMaxDepth = 64 };
 
 // NULL: refused, and WHY says so. CANONICAL refuses all but the RFC 8785 form, and every number but the integers that a
 // double holds exactly. A key given twice, text that is not UTF-8, a lone surrogate and a NUL refuse either way.
