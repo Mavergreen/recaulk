@@ -5,6 +5,7 @@
 #   usage: ACCEPT_CLI=PROGRAM python3 test_receipt_c.py [TestCase...]
 #          SHARD=N/M runs that part of the random receipts; without it, all of them
 #          SMALL_CLI names a build with small limits, for Limits
+import ast
 import collections
 import contextlib
 import copy
@@ -49,7 +50,7 @@ class Beside(a.Mirror):
 
     def __init__(self):
         super().__init__()
-        self.opened, self.told, self.unread = {}, collections.Counter(), []
+        self.opened, self.told, self.unread, self.preferences = {}, collections.Counter(), [], collections.Counter()
         self.beside = {}            # what was last put beside the content of each directory
 
     @staticmethod
@@ -264,10 +265,14 @@ class Beside(a.Mirror):
                 assert got["why"].startswith(rule + ": "), (name, "the reference: %s" % error, got)
             self.refusals[rule] += 1
             if name == "check_configurations":
-                named = re.match("configurations: a ([a-z-]+) at ", str(error))
+                named = re.fullmatch(r"configurations: a ([a-z-]+) at .* is [a-z]+: (\[.*\])", str(error))
                 assert got["kind"] == named[1] if named else got["kind"], (name, "the reference: %s" % error, got)
+                if named:
+                    known = {x["name"] for x in self.now.files["preferences.json"]["preferences"]}
+                    assert got["preferences"] == [n for n in ast.literal_eval(named[2]) if n in known], (name, "the reference: %s" % error, got)
+                    self.preferences[len(got["preferences"])] += 1
         elif name == "check_configurations":
-            assert got["kind"] is None, got
+            assert got["kind"] is got["preferences"] is None, got
         elif name == "check_node":
             assert got["differs"] == result, (result, got)
         elif name == "check_withdrawn":
@@ -423,7 +428,7 @@ class Damaged(unittest.TestCase):
         self.assertTrue(self.both(r))
         content = tr.later(tr.enforced)
         self.assertEqual(p.check_configurations(r, content), None)
-        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": "", "kind": None})
+        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": "", "kind": None, "preferences": None})
         [f for f in r["findings"] if f["note"] == "The handler denies it."][0]["note"] = None
         self.sort(r)
         self.assertFalse(self.both(r))
@@ -528,7 +533,7 @@ class Damaged(unittest.TestCase):
         r = self.lists(partitions=4096)
         p.read_receipt(*packed(r), content)
         p.check_configurations(r, content)
-        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": "", "kind": None})
+        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": "", "kind": None, "preferences": None})
 
     def test_a_chain_of_links(self):
         """platform: MAXSYMLINKS is 32 on 10.9 (sys/param.h)"""
@@ -1308,7 +1313,7 @@ class Launch(unittest.TestCase):
         content = tr.later(tr.every_kind)
         kinds = {x["kind"] for x in self.r["configurations"]["creations"]}
         self.assertGreater(len(kinds), 1)
-        self.assertEqual(self.m.ask_check_configurations(self.r, content), {"ok": True, "why": "", "kind": None})
+        self.assertEqual(self.m.ask_check_configurations(self.r, content), {"ok": True, "why": "", "kind": None, "preferences": None})
         for refused in [{i} for i in sorted(kinds)] + [kinds]:
             def without(files):
                 tr.every_kind(files)
@@ -1318,8 +1323,33 @@ class Launch(unittest.TestCase):
             now = tr.later(without)
             first = [x["kind"] for x in self.r["configurations"]["creations"] if x["kind"] in refused][0]
             got = self.m.ask_check_configurations(self.r, now)
-            self.assertEqual((got["ok"], got["kind"]), (False, first), got)
+            self.assertEqual((got["ok"], got["kind"], got["preferences"]), (False, first, []), got)
             self.assertIn("a %s at " % first, got["why"])
+
+    def test_the_preferences_that_it_was_refused_for(self):
+        """spec: observation-schema.json, configuration-refused -- a line with the kind and the list as they are is one that it takes"""
+        r = [x for x in self.r["configurations"]["creations"] if x["kind"] == "browser-window"][0]
+        self.r["configurations"]["creations"], values = [r], r["values"]
+        content, lines = tr.later(tr.every_kind), 0
+        # without webSecurity, allowRunningInsecureContent is on unless it is given
+        for change, want in (({"webSecurity": False}, ["allowRunningInsecureContent", "webSecurity"]),
+                             ({"webSecurity": False, "allowRunningInsecureContent": False}, ["webSecurity"]),
+                             ({"allowRunningInsecureContent": True, "webSecurity": [False, True]}, ["allowRunningInsecureContent", "webSecurity"]),
+                             ({"nodeIntegration": [False, True], "webSecurity": False},
+                              ["allowRunningInsecureContent", "nodeIntegration", "sandbox", "webSecurity"])):
+            r["values"] = dict(values, **{n: {"provenance": "explicit", "value": v} for n, v in change.items()})
+            with self.subTest(change), self.m.watching():
+                try:
+                    p.check_configurations(self.r, content)
+                    self.fail("it was taken")
+                except s.Refused:
+                    pass
+                got = self.m.ask("configurations")
+                self.assertEqual(got["preferences"], want)
+                line = tr.line({"kind": "configuration-refused", "creation": got["kind"], "reason": "no-class", "preferences": got["preferences"], "attribute": None})
+                p.read_line(c.canonical(line) + b"\n", content)
+                lines += 1
+        self.assertEqual(lines, 4)
 
     def test_both_floors(self):
         self.r["requirements"]["webkit"] = "9625.2.8.11.10"

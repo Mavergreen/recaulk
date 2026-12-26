@@ -138,11 +138,15 @@ static void beside(const EHJSON *request) {
 static void configurations(void) {
     char why[1000] = "unset";
     const char *kind = "unset";
-    int ok = EHAcceptConfigurations(content, receipt, &kind, why, sizeof why);
+    EHJSON *preferences = NULL;
+    int ok = EHAcceptConfigurations(content, receipt, &kind, &preferences, why, sizeof why);
+    char *list = EHJSONText(preferences);
     printf("{\"ok\":%s,", ok ? "true" : "false");
     if (kind) say("kind", kind);
     else printf("\"kind\":null");
-    printf(",");
+    printf(",\"preferences\":%s,", list ? list : "null");
+    free(list);
+    EHJSONFree(preferences);
     say("why", why);
     printf("}\n");
 }

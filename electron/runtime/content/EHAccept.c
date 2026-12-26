@@ -687,13 +687,14 @@ void EHAppStateFree(EHAppState *app) {
 // spec: receiptlib.py, check_configurations -- which of a record's values are looked at. The table's are those that it
 // says are default(VERSION), but never partition and preload: grammar.md "The recorded set", rule 4, excuses neither
 typedef enum { NotTheTables, All, NotTheTablesIsolation } Which;
-// Each value that may be one of several, and where the one goes that is tried.
-typedef struct { struct { const EHJSON *list; const EHJSON **to; int noneIsUnset; } at[EHMaxPreferences + HandlerCount]; size_t count; } Choices;
+// Each value that may be one of several, whose it is, and where the one goes that is tried.
+typedef struct { struct { const char *name; const EHJSON *list; const EHJSON **to; int noneIsUnset; } at[EHMaxPreferences + HandlerCount]; size_t count; } Choices;
 
 static const EHJSON *once(const EHJSON *value, int noneIsUnset) { return noneIsUnset && isNull(value) ? NULL : value; }
 
-static void choose(Choices *all, const EHJSON *value, const EHJSON **to, int noneIsUnset) {
+static void choose(Choices *all, const char *name, const EHJSON *value, const EHJSON **to, int noneIsUnset) {
     if (EHJSONTypeOf(value) != EHJSONIsArray) { *to = once(value, noneIsUnset); return; }
+    all->at[all->count].name = name;
     all->at[all->count].list = value;
     all->at[all->count].to = to;
     all->at[all->count++].noneIsUnset = noneIsUnset;
@@ -705,7 +706,8 @@ static void take(const EHAppState *app, const EHJSON *record, Which which, Creat
     memset(c, 0, sizeof *c);
     all->count = 0;
     c->kind = EHCreationKind(record);
-    for (int i = 0; i < HandlerCount; i++) choose(all, EHRecordedValue(field(EHCreationHandlers(record), HandlerNames[i])).value, &c->handlers[i], 0);
+    for (int i = 0; i < HandlerCount; i++)
+        choose(all, HandlerNames[i], EHRecordedValue(field(EHCreationHandlers(record), HandlerNames[i])).value, &c->handlers[i], 0);
     for (const EHJSON *m = EHJSONFirst(EHCreationValues(record)); m; m = EHJSONNext(m)) {
         size_t i = place(app, EHJSONKey(m));
         EHRecorded r = EHRecordedValue(m);
@@ -713,43 +715,56 @@ static void take(const EHAppState *app, const EHJSON *record, Which which, Creat
         int tables = isTheTables(app, i, r);
         if (tables && (which == NotTheTables || (which == NotTheTablesIsolation && isIsolation(app, i)))) continue;
         // a recorded null is no preload; and one that the table gives is a preference that nobody set
-        choose(all, r.value, &c->given.at[i], tables || i == app->preload);
+        choose(all, nameAt(app, i), r.value, &c->given.at[i], tables || i == app->preload);
     }
 }
 
-// Whether every combination of the values falls in one class, the same each time.
-static int falls(const EHAppState *app, Creation *c, const Choices *all, const EHJSON *only, const Skipped *skipped, char *why, size_t size) {
+static void noteAll(Names *names, const Names *more) { for (size_t i = 0; i < more->count; i++) note(names, more->at[i]); }
+
+// Whether every combination of the values falls in one class, the same each time. If not, AGAINST gets the names that it isn't
+// for, of all the combinations; without AGAINST the first is enough.
+static int falls(const EHAppState *app, Creation *c, const Choices *all, const EHJSON *only, const Skipped *skipped, Names *against, char *why, size_t size) {
     enum { MaxCombinations = 4096 };
-    const EHJSON *now[EHMaxPreferences + HandlerCount], *class = NULL;
+    const EHJSON *now[EHMaxPreferences + HandlerCount], *class = NULL, *other = NULL;
+    Names bad = {.count = 0}, unsure = {.count = 0};
+    const char *outcome = NULL;
+    int done = 0;
     for (size_t i = 0; i < all->count; i++) now[i] = EHJSONFirst(all->at[i].list);
-    for (int tried = 0; tried < MaxCombinations; tried++) {
+    for (int tried = 0; tried < MaxCombinations && !done; tried++) {
         Verdict v;
         for (size_t i = 0; i < all->count; i++) *all->at[i].to = once(now[i], all->at[i].noneIsUnset);
         judge(app, c, only, skipped, &v);
         if (!v.class) {
-            char names[300] = "";
-            for (size_t i = 0, n = 0; i < v.names.count && n < sizeof names; n = strlen(names), i++) {
-                snprintf(names + n, sizeof names - n, "%s%s", i ? ", " : "", v.names.at[i]);
-                if (n == sizeof names - 1) break;
-            }
-            return EHRefused(why, size, "%s: %s", v.outcome, names);
-        }
-        if (class && class != v.class) return EHRefused(why, size, "in %s or in %s", text(class, "id"), text(v.class, "id"));
-        class = v.class;
+            // spec: defaultslib.py, classify -- one combination that no class takes decides, whatever can't be told of others
+            int isUnsure = is(v.outcome, "unresolved");
+            if (!against) return 0;
+            noteAll(isUnsure ? &unsure : &bad, &v.names);
+            if (!outcome || !isUnsure) outcome = v.outcome;
+        } else if (!class) class = v.class;
+        else if (class != v.class) other = v.class;
         size_t i = 0;
         while (i < all->count && !(now[i] = EHJSONNext(now[i]))) { now[i] = EHJSONFirst(all->at[i].list); i++; }
-        if (i == all->count) return 1;
+        done = i == all->count;
     }
-    return EHRefused(why, size, "of more than %d combinations of values", MaxCombinations);
+    if (done && !outcome && !other) return 1;
+    if (!against) return 0;
+    for (size_t i = 0; (other || !done) && i < all->count; i++) note(&bad, all->at[i].name);
+    noteAll(against, bad.count ? &bad : &unsure);
+    if (!done) return EHRefused(why, size, "of more than %d combinations of values", MaxCombinations);
+    if (!outcome) return EHRefused(why, size, "in %s or in %s", text(class, "id"), text(other, "id"));
+    char names[300] = "";
+    for (size_t i = 0, n = 0; i < against->count && n < sizeof names - 1; n = strlen(names), i++)
+        snprintf(names + n, sizeof names - n, "%s%s", i ? ", " : "", against->at[i]);
+    return EHRefused(why, size, "%s: %s", other ? "unsupported" : outcome, names);
 }
 
-static int configuration(const EHAppState *app, const EHJSON *record, char *why, size_t size) {
+static int configuration(const EHAppState *app, const EHJSON *record, Names *against, char *why, size_t size) {
     Creation c;
     Choices all;
     const char *kind = EHCreationKind(record);
     int inherits = is(kind, "webview") || is(kind, "window-open");
     take(app, record, inherits ? All : NotTheTables, &c, &all);
-    if (falls(app, &c, &all, NULL, NULL, why, size)) return 1;
+    if (falls(app, &c, &all, NULL, NULL, against, why, size)) return 1;
     // a default may have been corrected since the conversion, and may be from an opener or a page that the record doesn't
     // have, so the check at creation decides those. With the same content there is nothing that was corrected
     if (!inherits || EHReceiptContent(app->receipt) >= EHContentNumber(app->content)) return 0;
@@ -761,20 +776,38 @@ static int configuration(const EHAppState *app, const EHJSON *record, char *why,
     }
     take(app, record, NotTheTablesIsolation, &c, &all);
     for (const EHJSON *class = EHJSONFirst(app->classes); class; class = EHJSONNext(class))
-        if (falls(app, &c, &all, class, &skipped, NULL, 0)) return 1;
+        if (falls(app, &c, &all, class, &skipped, NULL, NULL, 0)) return 1;
     return 0;
 }
 
-int EHAcceptConfigurations(const EHContent *content, const EHReceipt *receipt, const char **kind, char *why, size_t size) {
+static int byText(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
+
+// Those of NAMES that are preferences, in order: the others are handlers, kinds and what a content lacks.
+static EHJSON *preferencesOf(const EHAppState *app, const Names *names) {
+    const EHJSON *known = field(EHContentFile(app->content, "preferences.json"), "preferences");
+    Names out = {.count = 0};
+    EHText t = {0};
+    for (size_t i = 0; i < names->count; i++) if (EHNamed(known, names->at[i])) note(&out, names->at[i]);
+    qsort(out.at, out.count, sizeof *out.at, byText);
+    list(&t, "[", &out);
+    EHJSON *value = t.failed ? NULL : EHJSONParse(t.text, t.length, 1, NULL, 0);
+    free(t.text);
+    return value;
+}
+
+int EHAcceptConfigurations(const EHContent *content, const EHReceipt *receipt, const char **kind, EHJSON **preferences, char *why, size_t size) {
     if (why && size) why[0] = 0;
     *kind = NULL;
+    *preferences = NULL;
     EHAppState *app = EHAppStateMake(content, receipt);
     if (!app) return EHRefused(why, size, "configurations: there is no receipt, or no memory");
     int ok = 1;
     for (const EHJSON *r = EHJSONFirst(EHReceiptCreations(receipt)); ok && r; r = EHJSONNext(r)) {
         char what[400];
-        ok = configuration(app, r, what, sizeof what);
+        Names against = {.count = 0};
+        ok = configuration(app, r, &against, what, sizeof what);
         if (ok) continue;
+        *preferences = preferencesOf(app, &against);
         *kind = EHCreationKind(r);
         EHRefused(why, size, "configurations: a %s at %.200s is %s", *kind, EHCreationPath(r), what);
     }
