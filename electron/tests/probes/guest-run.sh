@@ -159,6 +159,34 @@ lane = {"mode": "lane", "pf_before": pf("pf_before"), "pf_after": pf("pf_after")
 sys.stdout.write("ELECTRON-PROBE %s\n" % json.dumps(lane, sort_keys=True))
 PY
 
+# spec: electron/tests/probes/judge.py filter_verdict -- the filter once PART has run, judged as the lane's two are: an
+#       ELECTRON-PROBE lane-PART line
+filter_after() {
+  snapshot "pf_$1"
+  sed "s/^/electron guest-run: after the $1: /" "$D/pf_$1.si" "$D/pf_$1.rules"
+  "$PYTHON" - "$D" "$1" <<'PY' || say "could not write the lane-$1 line"
+import json
+import os
+import sys
+
+directory, part = sys.argv[1:]
+
+
+def lines(name):
+    try:
+        with open(os.path.join(directory, name)) as dump:
+            return dump.read().splitlines()
+    except IOError:
+        return []
+
+
+status = lines("pf_%s.si" % part)
+pf = {"enabled": any(line.startswith("Status: Enabled") for line in status), "status": status,
+      "rules": lines("pf_%s.rules" % part)}
+sys.stdout.write("ELECTRON-PROBE %s\n" % json.dumps({"mode": "lane-" + part, "pf_after_" + part: pf}, sort_keys=True))
+PY
+}
+
 # spec: electron/tests/probes/test_guest_run.py -- the suites run last, with the filter still in force, so that the
 #       probes' lines and the lane's are already in the log however the suites end; the filter is logged again after
 if [ -n "$baseline" ]; then
@@ -169,38 +197,22 @@ if [ -n "$baseline" ]; then
     export BASELINE_WATCHDOG=300 BASELINE_BUDGET=1500
   fi
   suites run "$D/baseline-prepared"
-  snapshot pf_suites
-  cat "$D/pf_suites.si" "$D/pf_suites.rules" | sed 's/^/electron guest-run: after the suites: /'
-  # spec: electron/tests/probes/verify.py judge_pf -- the filter after the suites, judged as the lane's two are
-  "$PYTHON" - "$D" <<'PY' || say "could not write the lane-suites line"
-import json
-import os
-import sys
-
-
-def lines(name):
-    try:
-        with open(os.path.join(sys.argv[1], name)) as dump:
-            return dump.read().splitlines()
-    except IOError:
-        return []
-
-
-status = lines("pf_suites.si")
-pf = {"enabled": any(line.startswith("Status: Enabled") for line in status), "status": status,
-      "rules": lines("pf_suites.rules")}
-sys.stdout.write("ELECTRON-PROBE %s\n" % json.dumps({"mode": "lane-suites", "pf_after_suites": pf}, sort_keys=True))
-PY
+  filter_after suites
 fi
 
 # spec: electron/tests/probes/test_guest_run.py -- the panes go last, so that nothing they leave behind reaches the suites
 # spec: electron/tests/panes/run_panes.py -- it checks for the guest itself, keeps to its own budget, and exits 0 unless it died
-[ -z "$panes" ] || "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" "$PYTHON" "$HERE/panes/run_panes.py" ||
-  { say "run_panes.py exited $?"; failed=1; }
+# spec: electron/tests/probes/selection.py PANES_LEAST -- $panes is the seconds the other parts leave it
+if [ -n "$panes" ]; then
+  "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" PANES_BUDGET="$panes" "$PYTHON" "$HERE/panes/run_panes.py" ||
+    { say "run_panes.py exited $?"; failed=1; }
+  filter_after panes
+fi
 
 # spec: electron/tests/probes/selection.py node -- last, since it crashes things on purpose. Its verifier reads both halves here
 if [ -n "$node" ]; then
   kept="${NODE_PREPARE_LOG:-/private/var/tmp/recaulk-electron-node-before-login.log}"
   cat "$kept" 2>/dev/null || { say "no $kept: nothing ran before the login"; failed=1; }
   "$AQUA" "$PYTHON" "$HERE/baseline/bound.py" 3600 sh "$HERE/node/guest-node.sh" session || { say "guest-node.sh session exited $?"; failed=1; }
+  filter_after node
 fi

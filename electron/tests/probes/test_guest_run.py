@@ -54,7 +54,9 @@ echo "guest-baseline ran: $1"
 
 PANES = """import os
 with open(os.environ["LOG"], "a") as log:
-    log.write("run_panes %s %s\\n" % (os.environ["RECAULK_ELECTRON_PROBES"], os.environ["GUEST_MARKER"]))
+    log.write("run_panes %s %s budget=%s\\n" % tuple(os.environ[name] for name in ("RECAULK_ELECTRON_PROBES", "GUEST_MARKER", "PANES_BUDGET")))
+if os.environ.get("PANES_FILTER_OFF"):
+    open(os.environ["STATE"], "w").close()
 raise SystemExit(int(os.environ.get("PANES_STATUS", "0")))
 """
 
@@ -179,7 +181,20 @@ class GuestRunTest(unittest.TestCase):
         self.assertEqual(suites_lines, [{"mode": "lane-suites", "pf_after_suites": lane["pf_before"]}])
         self.assertLess(lines.index("guest-baseline ran: run"),
                         [i for i, l in enumerate(lines) if '"lane-suites"' in l][0])
+        # and the one the panes ran under is another, for judge.py; they get the seconds that the others leave
+        self.assertEqual(self.after(out, "panes"), [{"mode": "lane-panes", "pf_after_panes": lane["pf_before"]}])
+        self.assertTrue(log[panes].endswith(" budget=990"), log[panes])
+        self.assertEqual(self.after(out, "node"), [])
         self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
+
+    def after(self, out, name):
+        return [json.loads(l[len("ELECTRON-PROBE "):]) for l in out.splitlines()
+                if l.startswith("ELECTRON-PROBE ") and '"lane-%s"' % name in l]
+
+    def test_the_filter_is_looked_at_after_what_turned_it_off(self):
+        out, _, lanes = self.run_guest("inputs", "panes", PANES_FILTER_OFF="1")
+        self.assertTrue(lanes[0]["pf_after"]["enabled"])
+        self.assertFalse(self.after(out, "panes")[0]["pf_after_panes"]["enabled"])
 
     def test_default_lane_is_unchanged(self):
         # spec: guest-run.sh -- stage0: what stage 0's runs did, and nothing of stage 1
@@ -247,6 +262,9 @@ class GuestRunTest(unittest.TestCase):
             self.assertIn("guest-macosx-aqua ", log[node - 1])
             lines = out.splitlines()
             self.assertLess(lines.index("the first half's log"), lines.index("node says session"))
+            for name in ("panes", "node"):
+                self.assertEqual(self.after(out, name), [{"mode": "lane-" + name, "pf_after_" + name: lanes[0]["pf_before"]}])
+            self.assertLess(lines.index("node says session"), [i for i, l in enumerate(lines) if '"lane-node"' in l][0])
             self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline run"))], log)
             self.assertEqual(len(lanes), 1)
         os.unlink(kept)

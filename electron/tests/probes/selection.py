@@ -10,7 +10,8 @@ one of
   stage0         every probe of verify.py's RULES, and the upstream suites five times (baseline)
   stage1-before  stage0's, and baseline/guest-stage1.sh's lane of that name ahead of the suites
   stage1-final   the same, with its other lane
-  panes          the browser-pane probes (panes/run_panes.py)
+  panes          the browser-pane probes (panes/run_panes.py). Alone, or with node, there is time for all of them however slow;
+                 beside stage0 a slow guest may leave out p8:spi, and then the verdict is INCOMPLETE
   node           stage 4's run A. Its programs are not written yet; "node" below says what they must be
 or selftest or session, the two of verify.py's modes that have a verdict without the others: it judges none of the rest, nor
 the suites, in a log that lacks session's report. Several may be named, if their time limits fit in the job together.
@@ -46,7 +47,8 @@ ROOM = 6300
 PROBES = 45 * (6 + 3 * 4)  # spec: electron/tests/probes/run-probes.sh PROBE_WATCHDOG -- six modes, and three of four legs, the cleaning included
 SUITES = 4500             # spec: electron/tests/baseline/guest-baseline.sh BASELINE_BUDGET
 STAGE1 = 3600 + 1500      # spec: electron/tests/baseline/guest-stage1.sh STAGE1_BUDGET, and guest-run.sh's for the suites then
-PANES = 900               # spec: electron/tests/panes/run_panes.py PANES_BUDGET
+PANES = 1771              # spec: electron/tests/panes/run_panes.py whole -- every run, each at its limit
+PANES_LEAST = 900         # what they need for the runs a converted app would make; beside stage 0 they get what is left of ROOM
 BOUNDS = {"before-login": 600, "session": 3600}  # spec: guest-prepare.sh, guest-run.sh
 
 
@@ -71,7 +73,7 @@ def read_names():
 
 
 def plan(names, by):
-    """What NAMES run, in order: names, by, probes, baseline, stage1, panes, node. Refused if they cannot."""
+    """What NAMES run, in order: names, by, probes, baseline, stage1, panes (the seconds they may take), node. Refused if they cannot."""
     names = list(collections.OrderedDict.fromkeys(names))
     if not names:
         raise Refused("%s names nothing" % by)
@@ -90,9 +92,11 @@ def plan(names, by):
                 raise Refused("node is selected and its programs are not in this build: no %s" %
                               os.path.join(node_directory(), program))
     seconds = ((PROBES if found["probes"] else 0) + (STAGE1 if stage1 else SUITES if found["baseline"] else 0) +
-               (PANES if found["panes"] else 0) + (sum(BOUNDS.values()) if found["node"] else 0))
-    if seconds > ROOM:
-        raise Refused("%s may take %d s, and the job has room for %d" % (" ".join(names), seconds, ROOM))
+               (sum(BOUNDS.values()) if found["node"] else 0))
+    least = seconds + (PANES_LEAST if found["panes"] else 0)
+    if least > ROOM:
+        raise Refused("%s may take %d s, and the job has room for %d" % (" ".join(names), least, ROOM))
+    found["panes"] = min(PANES, ROOM - seconds) if found["panes"] else 0
     return found
 
 
@@ -112,7 +116,7 @@ def main(arguments):
     # every name is one of STAGES or MODES, so none needs more than the quotes
     for name, text in (("selected", " ".join(found["names"])), ("selected_by", found["by"]),
                        ("probes", " ".join(found["probes"])), ("baseline", flag(found["baseline"])),
-                       ("stage1", found["stage1"]), ("panes", flag(found["panes"])), ("node", flag(found["node"]))):
+                       ("stage1", found["stage1"]), ("panes", str(found["panes"] or "")), ("node", flag(found["node"]))):
         print("%s='%s'" % (name, text))
     return 0
 

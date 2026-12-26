@@ -10,7 +10,8 @@ which judges the log again off the guest. New crash reports follow the probe the
 unless its limit fits in what is left of the budget. It ends with "ELECTRON-PANE-SUMMARY" and always exits 0.
 
 Environment: RECAULK_ELECTRON_PROBES must be true and GUEST_MARKER (default /usr/local/sbin/guest-macosx-shutdown) an
-executable that only a mavericks-vm guest has, or nothing runs. PANES_BUDGET is the seconds all of it may take (900).
+executable that only a mavericks-vm guest has, or nothing runs. PANES_BUDGET is the seconds all of it may take (what
+whole() says the runs can, so that none is left out; guest-run.sh gives it what selection.py found room for).
 PANES_APPS is where panes.app and panes-plist.app are (beside this file), PANES_NODE the Node for P0's TLS server, PANES_CRASHES the directories crash reports go to, split at ":".
 """
 from __future__ import print_function
@@ -30,7 +31,8 @@ sys.path.insert(0, HERE)
 import verify_panes  # noqa: E402
 
 # The mode, the variant and the seconds it may take. What could end the plan comes first, as a converted app would run it;
-# then WebKit's other way of drawing, then the SPI that turns on every SDK-gated behaviour.
+# then WebKit's other way of drawing, then the SPI that turns on every SDK-gated behaviour. The last
+# is one that the overlay's verdict does not read, so that a budget too short for them all is spent on the others first.
 RUNS = [
     ("rate", "plain", 40),
     ("p0", "plain", 40), ("p0", "plist", 40), ("p0", "spi", 40),
@@ -42,14 +44,21 @@ RUNS = [
     ("p8", "plain", 170),
     ("p3", "other-layers", 75), ("p2b", "other-layers", 110), ("p7", "other-layers", 45),
     ("p4", "spi", 100), ("p2b", "spi", 110), ("p7", "spi", 45), ("p3", "spi", 75),
-    ("p2a", "other-layers", 35), ("p8", "spi", 170),
+    ("p8", "spi", 170), ("p2a", "other-layers", 35),
 ]
 OVERRUN = 3  # seconds past its limit at which a probe that did not end itself is killed
+AFTER = 11   # seconds run_one and say_crashes may wait once a probe has ended
+BEFORE = 45  # seconds the certificate and the two servers may take
 
 
 def say(text):
-    print("panes: %s" % text)
+    print("panes: %s" % verify_panes.ascii_only(text))
     sys.stdout.flush()
+
+
+def whole(runs):
+    """The seconds RUNS take when each takes all it may."""
+    return BEFORE + sum(limit + OVERRUN + AFTER for _, _, limit in runs)
 
 
 def start(command, **how):
@@ -119,7 +128,7 @@ def say_crashes(directories, known, name, seconds=0):
         try:
             with open(path, "rb") as report:
                 for text in report.read().decode("utf-8", "replace").splitlines()[:60]:
-                    say("%s: | %s" % (name, text[:300].encode("ascii", "replace").decode("ascii")))
+                    say("%s: | %s" % (name, text[:300]))
         except (IOError, OSError) as error:
             say("%s: it could not be read: %s" % (name, error))
     known |= new
@@ -200,8 +209,8 @@ def run_one(mode, variant, limit, state, origins, apps):
             log.seek(before)
             report["hits"] = json_lines(log)
     if os.path.exists(errors):
-        with open(errors) as err:
-            for text in err.read().splitlines()[-30:]:
+        with open(errors, "rb") as err:
+            for text in err.read().decode("utf-8", "replace").splitlines()[-30:]:
                 say("%s:%s: %s" % (mode, variant, text[:300]))
     # the next probe counts WebContent processes and draws: this one's go first
     end = time.time() + 5
@@ -224,7 +233,7 @@ def main(arguments):
             say("no such run: %s" % " ".join(unknown))
             return
         runs = [name + (limits[name],) for name in wanted]
-    budget = float(os.environ.get("PANES_BUDGET", "900"))
+    budget = float(os.environ.get("PANES_BUDGET") or whole(runs))
     apps = os.environ.get("PANES_APPS", HERE)
     node = os.environ.get("PANES_NODE", "/usr/local/mavergreen/node24/bin/node")
     began, reports = time.time(), []
@@ -263,17 +272,17 @@ def main(arguments):
                 report = run_one(mode, variant, limit, state, origins, apps)
             reports.append(report)
             for text in verify_panes.pieces(report) + verify_panes.lines_for(report, reports):
-                print(text)
+                print(verify_panes.ascii_only(text))
             sys.stdout.flush()
             name = "%s:%s" % (mode, variant)
-            say_crashes(crashes, known, name, 5 if str(report["reason"]).startswith("crashed") else 0)
+            say_crashes(crashes, known, name, 5 if (report["reason"] or "").startswith("crashed") else 0)
     finally:
         for child in (tls, server, awake):
             stop(child)
         shutil.rmtree(state, ignore_errors=True)
     say_crashes(crashes, known, "after the last")
     for text in verify_panes.summary(reports):
-        print(text)
+        print(verify_panes.ascii_only(text))
     say("took %d s" % (time.time() - began))
 
 

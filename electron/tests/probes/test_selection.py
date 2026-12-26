@@ -34,6 +34,8 @@ def probe_lines(*more):
 
 
 FILTERED = ["ELECTRON-PROBE " + json.dumps(probes.LANE)]
+AFTER_PANES, AFTER_NODE = (["ELECTRON-PROBE " + json.dumps(one)] for one in (probes.LANE_PANES, probes.LANE_NODE))
+HALVES = FILTERED + ["NODE-PROBE before-login", "NODE-PROBE session"] + AFTER_NODE
 MADE = {}
 
 
@@ -47,10 +49,10 @@ def pane_reports():
 
 
 def pane_lines(leave=(), **change):
-    """The lane's line and those reports, but not those LEAVE names. CHANGE: p7_spi=REPORT, in the place of one."""
+    """The lane's lines and those reports, but not those LEAVE names. CHANGE: p7_spi=REPORT, in the place of one."""
     made = pane_reports()
     made.update((name.replace("_", ":").replace("other:layers", "other-layers"), one) for name, one in change.items())
-    return FILTERED + [line for name, one in made.items() if name not in leave for line in panes.vp.pieces(one)]
+    return FILTERED + [line for name, one in made.items() if name not in leave for line in panes.vp.pieces(one)] + AFTER_PANES
 
 
 def unfiltered(lines):
@@ -62,6 +64,10 @@ def unfiltered(lines):
 
 def stage1_lines(lane):
     return ["ELECTRON-PROBE " + json.dumps(one) for one in probes.VerifyTest("test_stage1_judges_each_part").stage1(lane)]
+
+
+# every run of the panes at its limit
+ALL_PANES = str(run_panes.whole(run_panes.RUNS))
 
 
 class Case(unittest.TestCase):
@@ -126,12 +132,12 @@ class SelectionTest(Case):
         for text, want in (("stage0", [self.ALL, "1", "", "", ""]),
                            ("stage1-before", [self.ALL, "1", "stage1-before", "", ""]),
                            ("stage1-final # why", [self.ALL, "1", "stage1-final", "", ""]),
-                           ("panes", ["", "", "", "1", ""]),
+                           ("panes", ["", "", "", ALL_PANES, ""]),
                            ("node", ["", "", "", "", "1"]),
-                           ("# a comment\nstage0\npanes\n", [self.ALL, "1", "", "1", ""]),
+                           ("# a comment\nstage0\npanes\n", [self.ALL, "1", "", "990", ""]),
                            ("stage0 stage1-final", [self.ALL, "1", "stage1-final", "", ""]),
-                           ("panes node", ["", "", "", "1", "1"]),
-                           ("session selftest session panes", ["selftest session", "", "", "1", ""])):
+                           ("panes node", ["", "", "", ALL_PANES, "1"]),
+                           ("session selftest session panes", ["selftest session", "", "", ALL_PANES, ""])):
             self.select(text)
             got = self.said()
             self.assertEqual(got[1:], ["the file suites"] + want, text)
@@ -207,9 +213,15 @@ class TimeTest(unittest.TestCase):
         self.assertEqual(selection.SUITES, self.number(r'BUDGET="\$\{BASELINE_BUDGET:-(\d+)\}"', "baseline", "guest-baseline.sh"))
         self.assertEqual(selection.STAGE1, self.number(r'BUDGET="\$\{STAGE1_BUDGET:-(\d+)\}"', "baseline", "guest-stage1.sh") +
                          self.number(r"BASELINE_BUDGET=(\d+)", "probes", "guest-run.sh"))
-        self.assertEqual(selection.PANES, self.number(r'"PANES_BUDGET", "(\d+)"', "panes", "run_panes.py"))
+        self.assertEqual(selection.PANES, run_panes.whole(run_panes.RUNS))
+        self.assertGreaterEqual(selection.PANES_LEAST, run_panes.whole(run_panes.RUNS[:10]))
         self.assertEqual(selection.BOUNDS["before-login"], self.number(r"NODE_PREPARE_BOUND:-(\d+)", "probes", "guest-prepare.sh"))
         self.assertEqual(selection.BOUNDS["session"], self.number(r'bound\.py" (\d+) sh', "probes", "guest-run.sh"))
+
+    def test_the_panes_get_what_the_others_leave_and_never_more_than_they_can_use(self):
+        for names, want in ((["panes"], selection.PANES), (["panes", "session"], selection.PANES),
+                            (["stage0", "panes"], selection.ROOM - selection.PROBES - selection.SUITES), (["stage0"], 0)):
+            self.assertEqual(selection.plan(names, "a test")["panes"], want)
 
     def test_the_job_holds_the_longest_selection(self):
         with open(os.path.join(HERE, "..", "..", "..", ".github", "workflows", "release.yml")) as f:
@@ -239,7 +251,7 @@ class LanesTest(Case):
 
     def test_each_selection_passes_on_its_own_verifier(self):
         self.node_programs()
-        halves = FILTERED + ["NODE-PROBE before-login", "NODE-PROBE session"]
+        halves = HALVES
         self.assertEqual(self.lanes("stage0", probe_lines()), ["stage0: PASS", "PASS"])
         self.assertEqual(self.lanes("panes", pane_lines()), ["panes: PASS", "PASS"])
         self.assertEqual(self.lanes("node", halves), ["node: PASS", "PASS"])
@@ -289,7 +301,7 @@ class LanesTest(Case):
 
     def test_no_lane_passes_with_the_network_filter_off(self):
         self.node_programs()
-        halves = FILTERED + ["NODE-PROBE before-login", "NODE-PROBE session"]
+        halves = HALVES
         whole = probe_lines() + stage1_lines("stage1-before")
         for names, lines in (("panes", pane_lines()), ("node", halves), ("stage1-before", whole), ("stage0", probe_lines()),
                              ("session", FILTERED + [l for l in probe_lines() if '"mode": "session"' in l])):
@@ -298,12 +310,57 @@ class LanesTest(Case):
             self.assertIn("network filter: FAIL pf_before: PF not enabled", found)
             found = self.lanes(names, [l for l in lines if l != FILTERED[0]])
             self.assertFalse([l for l in found if l.split(": ")[-1].startswith("PASS")], (names, found))
-            self.assertIn("network filter: INCOMPLETE no report", found)
+            self.assertIn("network filter: INCOMPLETE no report: pf_before pf_after", found)
         # off by the time the upstream suites had run
         after = json.loads(json.dumps(probes.LANE_SUITES))
         after["pf_after_suites"]["enabled"] = False
         lines = ["ELECTRON-PROBE " + json.dumps(after) if '"lane-suites"' in l else l for l in whole]
         self.assertIn("network filter: FAIL pf_after_suites: PF not enabled", self.lanes("stage1-before", lines))
+
+    def test_the_filter_must_last_through_the_panes_and_node(self):
+        self.node_programs()
+        for name, lines, line in (("panes", pane_lines(), probes.LANE_PANES), ("node", HALVES, probes.LANE_NODE)):
+            when, = [key for key in line if key != "mode"]
+            for alone, all_lines in ((name, lines), ("stage0 " + name, probe_lines() + lines[1:])):
+                off = json.loads(json.dumps(line))
+                off[when]["enabled"] = False
+                had = "ELECTRON-PROBE " + json.dumps(line)
+                self.assertEqual(all_lines.count(had), 1)
+                self.assertEqual(self.lanes(alone, all_lines)[-1], "PASS")
+                found = self.lanes(alone, ["ELECTRON-PROBE " + json.dumps(off) if l == had else l for l in all_lines])
+                self.assertIn("network filter: FAIL %s: PF not enabled" % when, found)
+                self.assertIn(name + ": INCOMPLETE the network was not filtered", found)
+                self.assertEqual(found[-1], "FAIL")
+                # it never got to look
+                found = self.lanes(alone, [l for l in all_lines if l != had])
+                self.assertIn("network filter: INCOMPLETE no report: %s" % when, found)
+                self.assertEqual(found[-1], "INCOMPLETE")
+
+    def test_text_that_is_not_ascii_ends_no_verdict(self):
+        # under the guest's python 2.7 (GUEST_PYTHON) print cannot write it to a pipe
+        self.node_programs()
+        said = u"the certificate isn\u2019t valid"
+        curly = {"mode": "p0", "variant": "spi", "status": "incomplete", "reason": said}
+        found = self.lanes("panes", pane_lines(p0_spi=curly))
+        self.assertEqual(found, ["panes: INCOMPLETE p0:spi: the certificate isn\\u2019t valid", "INCOMPLETE"])
+        with open(os.path.join(self.probes, "node", "verify.py"), "w") as f:
+            f.write("import sys\ngetattr(sys.stdout, 'buffer', sys.stdout).write(b'node: FAIL isn\\xe2\\x80\\x99t\\n')\nsys.exit(1)\n")
+        self.assertEqual(self.lanes("node", HALVES)[0], "node: FAIL isn\\u2019t")
+        reports = [json.loads(l[len("ELECTRON-PROBE "):]) for l in probe_lines()]
+        for one in reports:
+            if one["mode"] in ("selftest", "sandbox"):
+                one.update(status="incomplete", reason=said)
+            if one["mode"] == "session":
+                one["checks"] = dict(one["checks"], **{name: {"value": said, "control": True} for name in one["checks"]})
+            if one["mode"] == "baseline":
+                one["checks"] = dict(one["checks"], **{u"x\t" + said: {"value": "FAIL", "detail": said}})
+        found = self.lanes("stage0", ["ELECTRON-PROBE " + json.dumps(one) for one in reports])
+        self.assertEqual((found[0].split()[:2], found[-1]), (["stage0:", "FAIL"], "FAIL"))
+        # a suite named with it is refused in words
+        self.select("p\u0101nes\n")
+        code, out, err = self.run_it(PYTHON, os.path.join(self.probes, "selection.py"), "plan")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("error: no suite is named p", err)
 
     def test_a_lane_that_says_it_needs_no_filter_is_not_held_to_it(self):
         path = os.path.join(self.probes, "selection.py")

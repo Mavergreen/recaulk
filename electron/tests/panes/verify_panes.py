@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(HERE, os.pardir, "probes"))                     
 import verify  # noqa: E402  (electron/tests/probes/verify.py: the pinned WebKit)
 
 MARK = "ELECTRON-PANE "
+ascii_only = verify.ascii_only
 PIECE = 16000             # characters of a report in one line: a log is known to keep lines of 27 KB, not of 200 KB
 FRAME = 1000.0 / 60       # the design's frame: 60 Hz
 COVER_FRAMES = 3          # P2b: guest pixels over an overlay
@@ -714,7 +715,7 @@ def judge_p0(report, reports, found):
         check = checks.get(leg)
         if not isinstance(check, dict):
             continue  # said to be missing
-        if not check.get("loaded") or not str(check.get("address")).startswith("https:"):
+        if not check.get("loaded") or not (check.get("address") or "").startswith("https:"):
             # that WebKit takes the probe's own certificate through the delegate is UNVERIFIED
             if check.get("why"):
                 found.doubt("%s: %s" % (leg, check["why"]))
@@ -770,7 +771,7 @@ def judge_p7(checks, found):
     for name, want in (("parked", [536, 260]), ("parked_resized", [436, 200])):
         if name not in checks:
             continue
-        got, clip = size(name), str(checks[name].get("clip"))
+        got, clip = size(name), "%s" % checks[name].get("clip")
         if not clip.endswith("{1, 1}}"):
             found.doubt("%s: the guest was clipped to %s, not to one point" % (name, clip))
         if not isinstance(got, list):
@@ -931,10 +932,10 @@ def main(arguments):
         reports = joined(raw.decode("utf-8", "replace") for raw in log)
     for report in reports:
         for text in lines_for(report, reports):
-            print(text)
+            print(ascii_only(text))
     lines = summary(reports)
     for text in lines:
-        print(text)
+        print(ascii_only(text))
     return 0 if lines[-1].endswith(" PASS") and not [r for r in reports if r.get("reason") == LOST] else 1
 
 

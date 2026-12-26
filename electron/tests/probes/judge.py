@@ -24,6 +24,10 @@ KINDS = ("PASS", "FAIL", "INCOMPLETE")
 SAID = "electron judge: "
 
 
+def say(text):
+    print(SAID + selection.verify.ascii_only(text))
+
+
 def selected(log):
     found = set()
     with io.open(log, encoding="utf-8", errors="replace") as opened:
@@ -88,13 +92,16 @@ def pane_verdict(log):
     return "PASS" if kind == "PASS" and status == 0 else "INCOMPLETE the overlay: %s, exit status %d" % (kind, status)
 
 
-def filter_verdict(log, suites):
-    """PASS if the network filter was on whenever guest-run.sh looked, which after the upstream SUITES is once more."""
+def filter_verdict(log, names):
+    """PASS if the network filter was on whenever guest-run.sh looked: around the probes, and after each other part of NAMES."""
     reports, _ = selection.verify.read_reports(log)
-    for mode, dumps in (("lane", ("pf_before", "pf_after")),) + ((("lane-suites", ("pf_after_suites",)),) if suites else ()):
+    held = [name for name in names if name not in selection.UNFILTERED]
+    parts = (["suites"] if [name for name in held if name.startswith("stage")] else []) + [
+        name for name in ("panes", "node") if name in held]
+    for mode, dumps in [("lane", ("pf_before", "pf_after"))] + [("lane-" + part, ("pf_after_" + part,)) for part in parts]:
         found = reports.get(mode, [])
         if len(found) != 1:
-            return selection.verify.not_once(found)
+            return "%s: %s" % (selection.verify.not_once(found), " ".join(dumps))
         for when in dumps:
             wrong = selection.verify.judge_pf(when, found[0].get(when))
             if wrong:
@@ -108,7 +115,7 @@ def main(arguments):
     log = arguments[0]
     names = selected(log)
     if not names:
-        print(SAID + "INCOMPLETE the log names no selection")
+        say("INCOMPLETE the log names no selection")
         return 1
     verdicts, told = [], []
     probes = [name for name in names if name not in ("panes", "node")]
@@ -133,7 +140,7 @@ def main(arguments):
             verdict = "INCOMPLETE its verifier said PASS and exited %d" % status
         verdicts.append(("node", verdict))
     if [name for name in names if name not in selection.UNFILTERED]:
-        filtered = filter_verdict(log, [name for name in names if name.startswith("stage")])
+        filtered = filter_verdict(log, names)
         if filtered != "PASS":
             verdicts = [(name, "INCOMPLETE the network was not filtered" if verdict.startswith("PASS") and
                          name not in selection.UNFILTERED else verdict) for name, verdict in verdicts]
@@ -141,12 +148,12 @@ def main(arguments):
     if len(arguments) == 3 and arguments[2] != "0":
         verdicts.append(("guest-run.sh", "FAIL it exited %s" % (arguments[2] or "with no status")))
     for name, verdict in verdicts:
-        print("%s%s: %s" % (SAID, name, verdict))
+        say("%s: %s" % (name, verdict))
     for line in told:
-        print(SAID + line)
+        say(line)
     kinds = [verdict.split()[0] for _, verdict in verdicts]
     final = "FAIL" if "FAIL" in kinds else "PASS" if kinds == ["PASS"] * len(kinds) else "INCOMPLETE"
-    print(SAID + final)
+    say(final)
     return 0 if final == "PASS" else 1
 
 

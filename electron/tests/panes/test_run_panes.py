@@ -44,6 +44,14 @@ if plan == "hang":
     line(check="child", value=child.pid)
     time.sleep(60)
 if plan == "exit": sys.exit(4)
+if plan == "curly":  # as NSJSONSerialization writes it
+    text = b"NSURLErrorDomain -1202: The certificate for \\xe2\\x80\\x9cthis server\\xe2\\x80\\x9d isn\\xe2\\x80\\x99t valid"
+    out.close()
+    with open(options["--out"], "ab") as raw:
+        raw.write(b'{"check": "served", "value": {"loaded": false, "error": "' + text + b'"}}\\n')
+        raw.write(b'{"status": "incomplete", "reason": "' + text + b'"}\\n')
+    getattr(sys.stderr, "buffer", sys.stderr).write(text + b"\\n")
+    sys.exit(0)
 if plan == "fetch":
     try: from urllib2 import urlopen
     except ImportError: from urllib.request import urlopen
@@ -77,8 +85,8 @@ class RunPanesTest(unittest.TestCase):
             out.write(text)
         os.chmod(path, 0o755)
 
-    def drive(self, names, plan=None, python=sys.executable, limit=None, **env):
-        program = os.path.join(HERE, "run_panes.py")
+    def drive(self, names, plan=None, python=sys.executable, limit=None, program=None, **env):
+        program = program or os.path.join(HERE, "run_panes.py")
         if limit:  # the driver itself, with short limits
             program = os.path.join(self.dir, "short.py")
             self.write(program, "import sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, %r)\nimport run_panes\n"
@@ -129,6 +137,29 @@ class RunPanesTest(unittest.TestCase):
             self.assertFalse([text for text in lines if "older" in text], lines)
             os.unlink(os.path.join(self.crashes, "panes_1.crash"))
 
+    def test_text_that_is_not_ascii_ends_nothing(self):
+        # Python 2.7 cannot print it to a pipe, which is what the guest's log is
+        planned = ["%s:%s" % run[:2] for run in run_panes.RUNS]
+        quote = u"isn\u2019t valid"
+        for python in PYTHONS:
+            reports, lines = self.drive([], {"p0:plain": "curly", "p3:spi": "curly"}, python, limit=2)
+            self.assertEqual(sorted(planned), sorted(reports), python)
+            self.assertTrue(reports["p0:plain"]["reason"].endswith(quote))
+            self.assertTrue(reports["p0:plain"]["checks"]["served"]["error"].endswith(quote))
+            self.assertEqual(len(planned), len([text for text in lines if text.startswith("ELECTRON-PANE-VERDICT ")]))
+            said, = [text for text in lines if text.startswith("ELECTRON-PANE-VERDICT p0:plain: ")]
+            self.assertIn("isn\\u2019t valid", said)
+            self.assertTrue([text for text in lines if text.startswith("panes: p0:plain: NSURLErrorDomain ") and
+                             text.endswith("isn\\u2019t valid")], lines)
+            self.assertTrue(lines[-1].startswith("panes: took "), lines[-1])
+            # and off the guest, or in it, judged again
+            log = os.path.join(self.dir, "log")
+            self.write(log, "\n".join(lines) + "\n")
+            again = subprocess.run([python, "-B", os.path.join(HERE, "verify_panes.py"), log], stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, env=dict(os.environ, LC_ALL="C"))
+            self.assertEqual((1, b""), (again.returncode, again.stderr))
+            self.assertIn(said, again.stdout.decode("ascii").splitlines())
+
     def test_a_probe_out_of_time_stays_unfinished(self):
         reports, _ = self.drive(["p7:plain"], {"p7:plain": "late"})
         self.assertEqual(("incomplete", "timeout"), (reports["p7:plain"]["status"], reports["p7:plain"]["reason"]))
@@ -165,8 +196,40 @@ class RunPanesTest(unittest.TestCase):
     def test_the_plan(self):
         self.assertEqual(set(verify_panes.PARTS), set(mode for mode, _, _ in run_panes.RUNS))
         self.assertEqual(len(run_panes.RUNS), len(set(run[:2] for run in run_panes.RUNS)))
-        # the plan a converted app would run, whole, fits the budget even if every probe takes all its time
-        self.assertLessEqual(sum(limit + run_panes.OVERRUN + 5 for _, _, limit in run_panes.RUNS[:10]), 900)
+        # the plan a converted app would run, whole, fits the least budget guest-run.sh gives even if every probe takes all its time
+        self.assertLessEqual(run_panes.whole(run_panes.RUNS[:10]), 900)
+        # and what the overlay's verdict does not read takes no time from the longest that it does
+        self.assertNotIn(run_panes.RUNS[-1][0], verify_panes.OVERLAY)
+        self.assertEqual(("p8", "spi"), run_panes.RUNS[-2][:2])
+
+    def test_without_a_budget_every_run_fits_whatever_the_others_took(self):
+        # a clock on which every probe takes its limit, is killed, and leaves WebContent processes and a crash behind
+        program = os.path.join(self.dir, "slow.py")
+        self.write(program, """import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, %r)
+import run_panes
+class Clock(object):
+    now = 1000.0
+    def time(self): return self.now
+    def sleep(self, seconds): self.now += seconds
+run_panes.time = clock = Clock()
+def run_one(mode, variant, limit, *rest):
+    clock.now += limit + run_panes.OVERRUN + run_panes.AFTER
+    return {"mode": mode, "variant": variant, "status": "ok", "reason": None, "checks": {}}
+run_panes.run_one = run_one
+def wait_for(path, child, seconds):
+    clock.now += seconds
+    return '{"loop": "http://127.0.0.1:1", "http": "http://127.0.0.1:1"}'
+run_panes.wait_for = wait_for
+run_panes.main(sys.argv[1:])
+""" % HERE)
+        for python in PYTHONS:
+            reports, lines = self.drive([], python=python, program=program)
+            self.assertEqual([], [r["reason"] for r in reports.values() if r["reason"]])
+            self.assertEqual(len(run_panes.RUNS), len(reports))
+        reports, _ = self.drive([], program=program, PANES_BUDGET="900")
+        self.assertTrue(reports["p8:spi"]["reason"].startswith("not run"))
 
 
 class ServersTest(unittest.TestCase):

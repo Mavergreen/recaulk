@@ -397,7 +397,7 @@ RULES = collections.OrderedDict([
 ])
 
 # lines that are records about the run, not a probe mode's report
-NOT_MODES = ("lane", "server", "baseline", "lane-suites", "stage1")
+NOT_MODES = ("lane", "server", "baseline", "lane-suites", "lane-panes", "lane-node", "stage1")
 
 # spec: electron/tests/baseline/guest-baseline.sh -- how many times it runs the upstream suites
 BASELINE_RUNS = 5
@@ -409,6 +409,12 @@ SSH_PASSES = (
     re.compile(r"^pass in quick inet proto tcp from any to any port = (22|ssh)( flags \S+)? no state$"),
     re.compile(r"^pass out quick inet proto tcp from any port = (22|ssh) to any( flags \S+)? no state$"),
 )
+
+
+def ascii_only(text):
+    """TEXT with the rest of Unicode escaped: python 2.7 cannot print it to a pipe, which is what the guest's log is."""
+    text = text.decode("utf-8", "replace") if isinstance(text, bytes) else text
+    return str(text.encode("ascii", "backslashreplace").decode("ascii"))
 
 
 def native(value):

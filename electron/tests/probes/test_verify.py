@@ -287,6 +287,10 @@ def alt_value(mode, **changes):
     return value
 
 
+LANE_PANES = {"mode": "lane-panes", "pf_after_panes": LANE_SUITES["pf_after_suites"]}
+LANE_NODE = {"mode": "lane-node", "pf_after_node": LANE_SUITES["pf_after_suites"]}
+
+
 class VerifyTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="test-verify.")
