@@ -1,7 +1,7 @@
 'use strict';
 // spec: ../../questions.json -- what the second run with genuine Electron left open. package.json's "over" puts these files over
 //       those of ../more, none of which may change: recorded answers are theirs
-const { BrowserWindow, ipcMain, session } = require('electron');
+const { app, BrowserWindow, ipcMain, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { run } = require('./run.js');
@@ -29,6 +29,65 @@ function listen({ webContents }, names) {
 
 const LOADING = ['did-start-loading', 'did-start-navigation', 'did-navigate', 'dom-ready', 'did-fail-provisional-load', 'did-fail-load',
   'did-finish-load', 'did-stop-loading'];
+
+// What goes wrong while `work` runs, in the app: what nothing caught, and what is written on the console. run.js would take the
+// first for a fault of the case, so its listeners are away meanwhile: only one case may run at a time.
+async function overhear(heard, work) {
+  const say = (where, ...what) => { if (heard.length < 12) heard.push([where, ...what.map((v) => (v instanceof Error ? `${v.name}: ${v.message}` : String(v)))]); };
+  const names = ['uncaughtException', 'unhandledRejection'];
+  const usual = names.map((name) => process.listeners(name));
+  const [mine, own] = [names.map((name) => (error) => say(name, error)), { ...console }];
+  // Electron's own code might have a console of its own, which ends here.
+  const streams = ['stderr', 'stdout'].map((name) => [process[name], process[name].write, name]);
+  names.forEach((name, i) => { process.on(name, mine[i]); usual[i].forEach((f) => process.removeListener(name, f)); });
+  for (const name of ['error', 'warn', 'log']) console[name] = (...values) => say(`console.${name}`, ...values);
+  for (const [stream, , name] of streams) stream.write = (text) => { say(name, text); return true; };
+  try {
+    return await work(say);
+  } finally {
+    Object.assign(console, own);
+    for (const [stream, write] of streams) stream.write = write;
+    names.forEach((name, i) => { usual[i].forEach((f) => process.on(name, f)); process.removeListener(name, mine[i]); });
+  }
+}
+
+// One window.open for each of `handlers`, by name: what the page gets, whether a window comes, and where a complaint goes.
+async function opened(r, handlers) {
+  const its = await site();
+  const shown = { overrideBrowserWindowOptions: { show: false } };
+  const all = { 'it allows': () => ({ action: 'allow', ...shown }), 'it denies': () => ({ action: 'deny' }), ...handlers };
+  const got = await r.cases(Object.keys(all), async (name) => {
+    const [win, heard, made] = [make(), [], []];
+    let asked = 0;
+    let created = 0;
+    const note = (_event, one) => { made.push(one); };
+    try {
+      await win.loadURL(`${its.origin}/quick`);
+      app.on('browser-window-created', note);
+      win.webContents.on('did-create-window', () => { created += 1; });
+      win.webContents.setWindowOpenHandler(() => { asked += 1; return all[name](); });
+      return await overhear(heard, async (say) => {
+        // platform: the message is the third value at 28, and the event's own at 44 (read, not measured)
+        win.webContents.on('console-message', (event, _level, message) => say('the page\'s console', event && typeof event.message === 'string' ? event.message : message));
+        const page = await outcome(ask(win, `(() => {
+          window.errors = [];
+          addEventListener('error', (event) => { errors.push(event.message); });
+          try { window.child = window.open('/quick?child'); } catch (e) { return 'throws ' + e.name + ': ' + e.message; }
+          return child === null ? 'null' : typeof child === 'object' ? 'a window' : typeof child;
+        })()`).then((value) => { throw Object.assign(new Error(value), { code: 'its value' }); }), 2500);
+        await wait(700);
+        return { 'window.open gives': page.rejects === 'its value' ? page.message : page, 'the handler was asked': asked,
+          'windows made': made.length, 'did-create-window': created, heard: [...heard],
+          'later, in the page': await Promise.race([ask(win, `({ errors, closed: window.child ? child.closed : 'no child' })`), wait(1000).then(() => 'no answer')]) };
+      });
+    } finally {
+      app.removeListener('browser-window-created', note);
+      for (const one of [...made, win]) if (!one.isDestroyed()) one.destroy();
+    }
+  }, { ms: 8000 });
+  const windows = (name) => (got[name] || {})['windows made'];
+  r.control('a window comes if it is allowed, and none if it is denied', [windows('it allows'), windows('it denies')], [1, 0]);
+}
 
 run({
   // A page that owes nothing is done before it leaves. These aren't.
@@ -228,5 +287,64 @@ run({
       }
     }, { atOnce: 4, ms: 7000 });
     r.control('a page that lets it go is closed', (got['close: the page lets it go'] || {})['the window is there'], false);
+  },
+
+  async 'open-throws'(r) {
+    await opened(r, { 'it throws': () => { throw new Error('the handler failed'); } });
+  },
+
+  async 'open-no-action'(r) {
+    await opened(r, { 'it gives undefined': () => undefined, 'it gives null': () => null, 'it gives {}': () => ({}),
+      'it gives an unknown action': () => ({ action: 'maybe' }) });
+  },
+
+  // Each link by a click as a person's, by the page's own click(), and by that during a gesture.
+  async 'link-clicks'(r) {
+    const links = { '_blank': { target: '_blank' }, '_blank, noopener': { target: '_blank', rel: 'noopener' }, '_blank, opener': { target: '_blank', rel: 'opener' },
+      'a name': { target: 'other' }, 'a name, noopener': { target: 'other', rel: 'noopener' }, 'no target, noopener': { rel: 'noopener' } };
+    const cases = {};
+    for (const link of Object.keys(links)) for (const how of ['sendInputEvent', 'click()', 'click() with a gesture']) cases[`${link}: ${how}`] = [links[link], how];
+    const got = await r.cases(Object.keys(cases), async (name) => {
+      const [link, how] = cases[name];
+      const its = await site();
+      const [win, asked, made] = [make(), [], []];
+      const { webContents } = win;
+      try {
+        await win.loadURL(`${its.origin}/quick`);
+        webContents.on('did-create-window', (one) => { made.push(one); });
+        webContents.setWindowOpenHandler((details) => { asked.push(details); return { action: 'allow', overrideBrowserWindowOptions: { show: false } }; });
+        const plainly = (code) => webContents.executeJavaScript(code, false);
+        await plainly(`(() => {
+          window.clicks = [];
+          document.addEventListener('click', (event) => { clicks.push(event.isTrusted); navigator.sendBeacon('/said/click'); });
+          const a = window.link = document.createElement('a');
+          Object.assign(a, ${JSON.stringify(link)}, { href: '/quick?child', textContent: 'link' });
+          Object.assign(a.style, { position: 'fixed', left: '0', top: '0', width: '100%', height: '100%', display: 'block' });
+          document.body.appendChild(a);
+        })()`);
+        const active = await plainly('navigator.userActivation.hasBeenActive');
+        const press = () => {
+          for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) webContents.sendInputEvent({ type, x: 100, y: 100, ...(type === 'mouseMove' ? {} : { button: 'left', clickCount: 1 }) });
+        };
+        let shown = false;
+        if (how === 'sendInputEvent') {
+          await wait(200);
+          press();
+          await until('the click', () => its.said.length, 1000).catch(() => {});
+          // A hidden window may take no input at all.
+          if (!its.said.length) { shown = true; win.showInactive(); await wait(500); press(); }
+        } else await webContents.executeJavaScript('void link.click()', how !== 'click()');
+        await until('the handler or a window', () => asked.length || made.length, 1200).catch(() => {});
+        await wait(500);
+        const child = made[0] && !made[0].isDestroyed() ? await Promise.race([wait(1000).then(() => 'no answer'),
+          made[0].webContents.executeJavaScript('({ opener: !!window.opener, name: window.name, at: location.href })')]) : 'no window';
+        return JSON.parse(JSON.stringify({ asked, 'windows made': made.length, child, 'the window had to be shown': shown, 'a gesture before it': active,
+          'the opener is at': webContents.getURL(), 'clicks, and if trusted': webContents.getURL().endsWith('?child') ? 'the page is gone' : await plainly('clicks'), 'clicks heard': its.said.length }).split(its.origin).join('SITE'));
+      } finally {
+        for (const one of [...made, win]) if (!one.isDestroyed()) one.destroy();
+      }
+    }, { atOnce: 3 });
+    const one = got['_blank: sendInputEvent'] || {};
+    r.control('a click as a person\'s reaches the link', one['clicks, and if trusted'], [true]);
   },
 });

@@ -41,6 +41,9 @@ Some answers come from how they were asked. Don't build anything on these:
 | `page-objects`: `isTrusted: false` | A script made every Event that was asked. One of a person's wasn't. |
 | `unloads`: "no gesture", for `close` | No answers yet. Electron itself counts a gesture before it closes a window (read in its source), so a page may stop that though nobody touched it. Its `the page had a gesture` was read before the close. |
 | `unloads`: a page that stays, and went | No answers yet. Chromium lets a page go that is silent for 500 ms (read). If the app listened and heard no `will-prevent-unload`, after a gesture or by `close`, the page may have been only slow. |
+| `open-throws`, `open-no-action`: `heard` is empty | No answers yet. It has what Node and the page's console said. What Chromium itself writes to stderr isn't heard. |
+| `link-clicks`: `the window had to be shown` | No answers yet. A hidden window that took no click within a second was shown and clicked again, so that window alone wasn't hidden. If `clicks heard` is more than 1, the first click was only late. |
+| `link-clicks`: "a gesture", for `click()` | No answers yet. It is `executeJavaScript(code, true)`. Only `sendInputEvent` makes a trusted click. |
 | `loads`: "a page whose script moves on" resolves | That page waited for nothing, so it was done first. `moves-on` asks about others. |
 | `nodes`: `NODE_OPTIONS` with `--no-warnings` kept | The app isn't packaged. A packaged one keeps fewer options (read in the source, not run). |
 | `defaults-seen`: `javascript: other` failed | A page without JavaScript can't answer. That it can't is the answer. |

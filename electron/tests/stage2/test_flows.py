@@ -31,7 +31,7 @@ class Flows(unittest.TestCase):
     def test_all(self):
         result = self.run_as()
         found = r.verdicts(result)
-        self.assertEqual({v: found.count(v) for v in set(found)}, {'holds': 42, 'noticed': 30, 'recorded': 37},
+        self.assertEqual({v: found.count(v) for v in set(found)}, {'holds': 42, 'noticed': 30, 'recorded': 40},
                          self.why(result, 'holds', 'noticed'))
         self.assertEqual({n: r.went_wrong(x) for n, x in result['questions'].items() if r.went_wrong(x)}, {})
         # Here, where everything can be taken out, a claim that is only told of Electron has to be noticed too.
@@ -158,6 +158,27 @@ class Flows(unittest.TestCase):
         notes = self.question('page-cookies', '')['notes']
         self.assertEqual({name: [one[0] for one in x['heard']] for name, x in notes.items() if 'changes' in name},
                          {name: [1, 2] for name in ('a page changes one', 'a server changes one', "a page changes a server's", "the app changes a page's")})
+
+    def test_a_handler_that_gives_no_action(self):
+        thrown = self.question('open-throws', '')['notes']
+        self.assertEqual(thrown['it throws']['heard'], [['uncaughtException', 'Error: the handler failed']])
+        notes = self.question('open-no-action', '')['notes']
+        self.assertEqual({name: one['heard'] for name, one in notes.items() if one['heard']},
+                         {'it gives ' + x: [['console.error', 'no action']] for x in ('undefined', 'null', '{}', 'an unknown action')})
+        for name, one in {**thrown, **notes}.items():
+            self.assertEqual((one['window.open gives'], one['windows made'], one['the handler was asked']),
+                             ('a window', 1, 1) if name == 'it allows' else ('null', 0, 1), name)
+
+    def test_only_a_click_as_a_persons_is_trusted(self):
+        for faults in ('', 'deaf-hidden'):
+            notes = self.question('link-clicks', faults)['notes']
+            self.assertEqual(len(notes), 18)
+            for name, one in notes.items():
+                person, gone = name.endswith('sendInputEvent'), name.startswith('no target')
+                self.assertEqual(one['clicks, and if trusted'], 'the page is gone' if gone else [person], name)
+                self.assertEqual(one['the window had to be shown'], person and bool(faults), name)
+                self.assertEqual([x['frameName'] for x in one['asked']], [] if gone else ['other' if 'a name' in name else '_blank'], name)
+                self.assertEqual(one['clicks heard'], 1, name)
 
     def differs(self, faults, slug, *claims):
         result = self.run_as(only='A1-sandboxed/' + slug, faults=faults)

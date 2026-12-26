@@ -243,11 +243,20 @@ class Page extends EventEmitter {
       e[Symbol.toStringTag] = 'WebView';
       e.setAttribute = (k, v) => { e[k] = v; };
     }
-    if (tag === 'a') e.dispatchEvent = () => { this.contents.opens(this, e.href, '', '', 'link'); };
+    if (tag === 'a') {
+      e.dispatchEvent = () => { this.contents.opens(this, e.href, '', '', 'link'); };
+      e.click = (isTrusted = false) => {
+        this.emit('click', { isTrusted });
+        const to = new URL(e.href, this.url).href;
+        if (e.target) this.contents.opens(this, to, '', e.target, 'target', /noopener/.test(e.rel) || e.target === '_blank' && e.rel !== 'opener');
+        else this.contents.loadURL(to);
+      };
+    }
     return e;
   }
 
   append(e) {
+    if (e.tag === 'a') this.link = e;
     if (e.tag === 'webview') this.contents.attach(e);
     else if (e.src) this.fetchFor(e);
     return e;
@@ -319,7 +328,7 @@ class Page extends EventEmitter {
     const local = () => (page.ses.kept.local[page.origin] = page.ses.kept.local[page.origin] || {});
     Object.assign(this.window, {
       origin: this.origin, Notification: { requestPermission: () => this.permission('notifications') },
-      open: (url, _name, features) => this.contents.opens(this, url || '', features || ''),
+      open: (url, _name, features) => this.contents.opens(this, url && new URL(url, this.url).href, features || ''),
       MouseEvent: class {},
       prompt: () => { throw new Error('prompt() is not supported.'); },
       fetch: (url, options) => this.read(url, options),
@@ -577,8 +586,20 @@ class Contents extends EventEmitter {
   async insertCSS() { return 'key'; }
   async executeJavaScript(code, gesture) { if (gesture && this.page.window.navigator) this.page.window.navigator.userActivation.hasBeenActive = true; return cloned(await vm.runInContext(code, this.page.window)); }
   setWindowOpenHandler(f) { this.opensBy = f; }
-  opens(page, url, features, _name, how = 'open') {
-    const { overrideBrowserWindowOptions: own } = this.opensBy({ url, features, disposition: how === 'open' ? 'new-window' : 'background-tab' });
+  sendInputEvent({ type }) { if (type === 'mouseUp' && !(FAULTS.has('deaf-hidden') && !this.shown)) setImmediate(() => this.page.link.click(true)); }
+  opens(page, url, features, frameName, how = 'open', alone = false) {
+    let said;
+    try {
+      said = this.opensBy({ url, frameName: frameName || '', features, disposition: { open: 'new-window', link: 'background-tab', target: 'foreground-tab' }[how] });
+    } catch (e) {
+      setImmediate(() => { throw e; });
+      return null;
+    }
+    if (!said || said.action !== 'allow') {
+      if (!said || said.action !== 'deny') console.error('no action');
+      return null;
+    }
+    const own = said.overrideBrowserWindowOptions || {};
     const asked = Object.fromEntries([...features.matchAll(/(contextIsolation|nodeIntegration|webviewTag)=(yes|no)/g)].map(([, k, v]) => [k, v === 'yes']));
     // What the opener lacks the page can't ask for.
     if (this.prefs.contextIsolation) asked.contextIsolation = true;
@@ -594,10 +615,10 @@ class Contents extends EventEmitter {
       if (FAULTS.has('child-database')) ses = { ...this.ses, kept: { cookies: {}, local: {}, database: this.ses.kept.database } };
     }
     const win = new BrowserWindow(options, ses);
-    win.webContents.loadURL(url || 'about:blank', page.window);
+    win.webContents.loadURL(url || 'about:blank', alone ? null : page.window);
     this.emit('did-create-window', win);
     // Until its page is there a real one has the first empty document: this gives the page's window at once.
-    return win.webContents.page.window;
+    return alone ? null : win.webContents.page.window;
   }
 }
 
@@ -610,6 +631,7 @@ class BrowserWindow extends EventEmitter {
   loadURL(url) { return this.webContents.loadURL(url); }
   loadFile(file) { return this.webContents.loadURL(pathToFileURL(file).href); }
   destroy() { this.webContents.gone = true; }
+  showInactive() { this.webContents.shown = true; }
   close() { this.emit('close', {}); if (this.webContents.leave()) { this.destroy(); this.emit('closed'); } }
   isDestroyed() { return this.webContents.isDestroyed(); }
 }
