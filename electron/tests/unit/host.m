@@ -105,7 +105,8 @@ static StandInView *view(void) { return [gEngine lastView]; }
 
 #pragma mark - What may be created
 
-// It writes down what it is asked, and gives what the test says. Its own words for a refusal must reach the app.
+// It writes down what it is asked, and gives what the test says. Its own words for a refusal must reach the app. As EHAcceptance
+// does, it refuses `uncarried`, and an opener that isn't what it gave.
 @interface StandInAccepted : NSObject <EHAccepted>
 @property (copy) NSDictionary *preferences;
 @end
@@ -123,13 +124,18 @@ static StandInView *view(void) { return [gEngine lastView]; }
 - (void)dealloc { [_effective release]; [super dealloc]; }
 - (id<EHAccepted>)acceptCreation:(NSDictionary *)creation error:(NSError **)error {
     NSMutableDictionary *shown = [NSMutableDictionary dictionaryWithDictionary:creation];
+    NSMutableDictionary *left = [NSMutableDictionary dictionaryWithDictionary:creation[@"uncarried"] ?: @{}];
+    BOOL itsOwn = YES;
     if ([shown[@"opener"] isKindOfClass:[NSDictionary class]]) {
+        itsOwn = [creation[@"opener"][@"creation"] isKindOfClass:[StandInAccepted class]];
+        for (NSDictionary *hook in [creation[@"opener"][@"hooks"] allValues]) [left addEntriesFromDictionary:hook[@"uncarried"] ?: @{}];
         NSMutableDictionary *opener = shown[@"opener"] = [[shown[@"opener"] mutableCopy] autorelease];
         opener[@"creation"] = opener[@"creation"] == _last ? @"the opener's" : @"not the opener's";
     }
     [gCalls addObject:[@"accept " stringByAppendingString:standInText(shown)]];
-    if (!_effective) {
-        *error = [NSError errorWithDomain:@"host" code:1 userInfo:@{NSLocalizedDescriptionKey: @"because of: sandbox"}];
+    if (!_effective || [left count] || !itsOwn) {
+        NSString *why = [left count] ? [@"because of: " stringByAppendingString:standInText(left)] : @"because of: sandbox";
+        *error = [NSError errorWithDomain:@"host" code:1 userInfo:@{NSLocalizedDescriptionKey: why}];
         return nil;
     }
     StandInAccepted *accepted = [[[StandInAccepted alloc] init] autorelease];
@@ -685,13 +691,16 @@ static void value_that_cannot_be_carried(void) {
     id<EHAcceptor> lenient = [gApp acceptor];
     [gApp setAcceptor:acceptor];
     command(@"window.create", payload);
-    EXPECT(@"reply {refused: \"This browser-window isn't available in this converted app because of: b, which is a function; sandbox, which is a Date\"}");
+    NSString *left = @"uncarried: {b: \"a function\", sandbox: \"a Date\"}";
+    EXPECT(([NSString stringWithFormat:@"accept {decided: [], explicit: {}, %@, kind: \"browser-window\", opener: null, preload: null, "
+               "store: null, %@}", kHandlers, left]),
+           @"reply {refused: \"because of: {b: \"a function\", sandbox: \"a Date\"}\"}");
     [gApp setAcceptor:lenient];
     command(@"window.create", payload);
     EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 6", @"reply {partition: \"\", windowId: 6}");
     // Never the default session in place of the one that the app gave
     command(@"window.create", @{@"windowId": @8, @"options": options(), @"creation": creation(@{@"uncarried": @{@"partition": @"a Date"}})});
-    EXPECT(@"reply {refused: \"This browser-window isn't available in this converted app because of: partition, which is a Date\"}");
+    EXPECT(@"reply {refused: \"The test host can't leave this out: partition\"}");
 }
 
 // spec: electron/runtime/content/EHAccept.h -- what a creation has for each preload that an app can name
@@ -897,7 +906,8 @@ static void window_open_as_accepted(void) {
     EXPECT(asked, [accept stringByReplacingOccurrencesOfString:@"link: false" withString:@"link: true"], @"browser http://unit.invalid/new");
     uncarried = @{@"sandbox": @"a Date"};
     open_requested(NO);
-    EXPECT(asked);
+    EXPECT(asked, [accept stringByReplacingOccurrencesOfString:@"store: \"persist:a\"" withString:
+        @"store: \"persist:a\", uncarried: {sandbox: \"a Date\"}"]);
 }
 
 static void response_to_decide(NSString *disposition, BOOL canShow) {

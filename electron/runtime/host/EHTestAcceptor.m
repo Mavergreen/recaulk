@@ -28,9 +28,17 @@ static void take(NSDictionary *given, NSMutableDictionary *preferences) {
 
 - (id<EHAccepted>)acceptCreation:(NSDictionary *)creation error:(NSError **)error {
     NSMutableDictionary *preferences = [NSMutableDictionary dictionary];
+    NSDictionary *opener = [creation[@"opener"] isKindOfClass:[NSDictionary class]] ? creation[@"opener"] : nil;
+    for (NSDictionary *given in [@[creation] arrayByAddingObjectsFromArray:[opener[@"hooks"] allValues] ?: @[]]) {
+        NSDictionary *uncarried = given[@"uncarried"];
+        if (![uncarried count] || [self goesOnWithout:uncarried]) continue;
+        NSString *names = [[[uncarried allKeys] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "];
+        if (error) *error = [NSError errorWithDomain:@"EHTestAcceptor" code:1 userInfo:@{NSLocalizedDescriptionKey:
+            [@"The test host can't leave this out: " stringByAppendingString:names]}];
+        return nil;
+    }
     take(creation, preferences);
-    NSDictionary *opener = creation[@"opener"];
-    if ([opener isKindOfClass:[NSDictionary class]]) {
+    if (opener) {
         for (NSDictionary *hook in [opener[@"hooks"] allValues]) take(hook, preferences);
         preferences[@"partition"] = [opener[@"creation"] preferences][@"partition"];
     }

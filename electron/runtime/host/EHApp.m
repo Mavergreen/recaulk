@@ -297,8 +297,8 @@ static NSString *refusal(NSString *partition) {
     return [_acceptor respondsToSelector:@selector(preloadOutsidePayload:)] ? [_acceptor preloadOutsidePayload:path] : @NO;
 }
 
-// What the app gave and JSON can't hold (carry.js), by name, each with what it is. The acceptor would never see it, so the host
-// refuses it here, and nowhere else. nil: there is nothing, or the acceptor goes on without it.
+// What the app gave to a use and JSON can't hold (carry.js), by name, each with what it is. The acceptor takes no such thing, so
+// the host refuses it here; a creation's goes to the acceptor. nil: there is nothing, or the acceptor goes on without it.
 - (NSString *)refusalOf:(NSDictionary *)uncarried in:(NSString *)kind {
     if (![uncarried count] || ([_acceptor respondsToSelector:@selector(goesOnWithout:)] && [_acceptor goesOnWithout:uncarried])) return nil;
     NSMutableArray *each = [NSMutableArray array];
@@ -307,16 +307,17 @@ static NSString *refusal(NSString *partition) {
     return [NSString stringWithFormat:@"This %@ isn't available in this converted app because of: %@", kind, [each componentsJoinedByString:@"; "]];
 }
 
-// The explicit, store and preload of a creation, or of a hook's part in one, from what our JavaScript says of it (creation.js).
+// The explicit, store, preload and uncarried of a creation, or of a hook's part in one, from what our JavaScript says of it (creation.js).
 // nil, with *why set: the host refuses it by itself.
 - (NSMutableDictionary *)given:(NSDictionary *)said to:(NSString *)kind why:(NSString **)why {
     if (![said isKindOfClass:[NSDictionary class]] || ![said[@"explicit"] isKindOfClass:[NSDictionary class]]) {
         *why = [NSString stringWithFormat:@"This %@ can't be read", kind];
         return nil;
     }
-    if ((*why = [self refusalOf:said[@"uncarried"] in:kind])) return nil;
-    return [NSMutableDictionary dictionaryWithDictionary:@{@"explicit": said[@"explicit"], @"store": said[@"store"] ?: [NSNull null],
-                                                           @"preload": [self payloadPathOf:said[@"preload"]]}];
+    NSMutableDictionary *given = [NSMutableDictionary dictionaryWithDictionary:@{@"explicit": said[@"explicit"],
+        @"store": said[@"store"] ?: [NSNull null], @"preload": [self payloadPathOf:said[@"preload"]]}];
+    if (said[@"uncarried"] && ![said[@"uncarried"] isEqual:@{}]) given[@"uncarried"] = said[@"uncarried"];
+    return given;
 }
 
 - (id<EHAccepted>)accept:(NSDictionary *)creation why:(NSString **)why {

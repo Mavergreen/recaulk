@@ -11,7 +11,9 @@
 
 @protocol EHAcceptor <NSObject>
 // spec: electron/runtime/content/EHAccept.h EHAcceptCreation -- which has CREATION's keys; but `creation` in its `opener` is what
-//       this gave for the opener, so that a page's window is judged by what was accepted. nil: refused, and it isn't made.
+//       this gave for the opener, so that a page's window is judged by what was accepted. Beside each `explicit`, a hook's too,
+//       there may be `uncarried`: {preference: what it is}, as in {"zoomFactor": "a function"}, for what the app gave that JSON
+//       can't hold. It never is in `explicit`, nor null there. nil: refused, and it isn't made.
 - (id<EHAccepted>)acceptCreation:(NSDictionary *)creation error:(NSError **)error;
 - (void)creationWasMade:(id<EHAccepted>)accepted;   // once the engine has made it
 
@@ -26,6 +28,6 @@
 - (void)finishObservations;
 
 @optional   // only EHTestAcceptor has these. Without them the host refuses by itself
-- (BOOL)goesOnWithout:(NSDictionary *)uncarried;    // the preferences that JSON can't hold, by name, each with what it is
+- (BOOL)goesOnWithout:(NSDictionary *)uncarried;    // what a use was given that JSON can't hold, by name, each with what it is
 - (id)preloadOutsidePayload:(NSString *)path;       // what a creation has for one that isn't in the payload, or isn't there
 @end
