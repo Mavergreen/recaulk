@@ -1004,7 +1004,7 @@ function build(channel, env) {
 
   const dialog = {
     showMessageBox: (window, options) =>
-      channel.call('dialog.showMessageBox', messageBoxPayload(window, options))
+      channel.call('dialog.showMessageBox', messageBoxPayload(window, options), true)
         .then((result) => result || { response: 0, checkboxChecked: false }),
     showMessageBoxSync: (window, options) => {
       const result = channel.callSync(
@@ -1012,7 +1012,7 @@ function build(channel, env) {
       return result ? result.response : 0;
     },
     showOpenDialog: (window, options) =>
-      channel.call('dialog.showOpenDialog', filePayload(window, options))
+      channel.call('dialog.showOpenDialog', filePayload(window, options), true)
         .then((result) => result || { canceled: true, filePaths: [] }),
     showOpenDialogSync: (window, options) => {
       const result = channel.callSync(
@@ -1020,7 +1020,7 @@ function build(channel, env) {
       return !result || result.canceled ? undefined : result.filePaths;
     },
     showSaveDialog: (window, options) =>
-      channel.call('dialog.showSaveDialog', filePayload(window, options))
+      channel.call('dialog.showSaveDialog', filePayload(window, options), true)
         .then((result) => result || { canceled: true, filePath: '' }),
     showSaveDialogSync: (window, options) => {
       const result = channel.callSync(
@@ -1039,7 +1039,7 @@ function build(channel, env) {
         windowId: args.windowId,
         certificate: (args.certificate && args.certificate.data) || '',
         message: args.message ? String(args.message) : '',
-      }).then(() => undefined);
+      }, true).then(() => undefined);
     },
   };
 

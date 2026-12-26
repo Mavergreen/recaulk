@@ -13,6 +13,7 @@
     NSInteger _nextCallId;
     BOOL _running;
     BOOL _draining;
+    NSInteger _waiting;                 // how many callSync:s the main thread is in
 }
 
 - (id)initWithFileDescriptor:(int)fd {
@@ -145,17 +146,23 @@
 
 #pragma mark - Command execution
 
+// With the lock held. A command that waits for a person stays queued while the host waits for the app: a dialog must not hold
+// up an answer that may be here already. The app marks it (channel.js), but not one that it waits for itself.
+- (NSUInteger)nextCommand {
+    return [_pendingCommands indexOfObjectPassingTest:^BOOL(NSDictionary *command, NSUInteger at, BOOL *stop) {
+        return !_waiting || ![command[@"waits"] boolValue];
+    }];
+}
+
 - (void)drainCommands {
     NSAssert([NSThread isMainThread], @"drainCommands must run on the main thread");
     if (_draining) return;   // guard against re-entry from a nested pump
     _draining = YES;
     for (;;) {
         [_condition lock];
-        NSDictionary *command = nil;
-        if ([_pendingCommands count] > 0) {
-            command = [[_pendingCommands objectAtIndex:0] retain];
-            [_pendingCommands removeObjectAtIndex:0];
-        }
+        NSUInteger next = [self nextCommand];
+        NSDictionary *command = next == NSNotFound ? nil : [_pendingCommands[next] retain];
+        if (command) [_pendingCommands removeObjectAtIndex:next];
         [_condition unlock];
         if (!command) break;
         [self executeCommand:command];
@@ -210,14 +217,29 @@
 - (id)callSync:(NSString *)method payload:(NSDictionary *)payload timeout:(NSTimeInterval)timeout {
     NSNumber *callId = @(_nextCallId++);
     if (![self writeObject:@{@"t": @"call", @"id": callId, @"m": method, @"p": (payload ?: @{})}]) return nil;
+    if (![NSThread isMainThread]) return [self replyTo:callId method:method timeout:timeout];
+    _waiting++;
+    @try { return [self replyTo:callId method:method timeout:timeout]; }
+    @finally {
+        // What stayed queued has no turn of its own left if a dialog's loop ran in here
+        if (--_waiting == 0) [self performSelectorOnMainThread:@selector(drainCommands) withObject:nil waitUntilDone:NO];
+    }
+}
+
+// Inside callSync:, the commands so far, in place of whoever is running one now.
+- (void)drainInside {
+    BOOL wasDraining = _draining;
+    _draining = NO;
+    [self drainCommands];
+    _draining = wasDraining;
+}
+
+- (id)replyTo:(NSNumber *)callId method:(NSString *)method timeout:(NSTimeInterval)timeout {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
     for (;;) {
         // Keep servicing Node's own commands so a handler that calls back in can complete.
         if ([NSThread isMainThread]) {
-            BOOL wasDraining = _draining;
-            _draining = NO;
-            [self drainCommands];
-            _draining = wasDraining;
+            [self drainInside];
             CFRunLoopRunInMode((CFStringRef)EHMainProcessWaitMode, 0, false);
         }
         [_condition lock];
@@ -226,6 +248,8 @@
         if (!reply && _running) [_condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
         [_condition unlock];
         if (reply) {
+            // The commands that Node sent before it are queued by now, if they came since the last look
+            if ([NSThread isMainThread]) [self drainInside];
             id value = [[reply[@"ok"] boolValue] ? reply[@"r"] : nil retain];
             if (![reply[@"ok"] boolValue])
                 NSLog(@"[host] sync call %@ failed: %@", method, reply[@"e"]);

@@ -266,6 +266,51 @@ static void reentrant_command(void) {
     CHECK(p.host->commands == 1, @"%d", p.host->commands);
 }
 
+// What Node writes while callSync: waits, all of it there before the wait looks again for the answer: "ANSWER" becomes one.
+static NSMutableArray *callSyncWhileNodeWrites(Pair p, NSString *lines) {
+    NSMutableArray *ran = [NSMutableArray array];
+    p.host->answer = [^id(NSString *method, NSDictionary *payload, NSString **error) {
+        [ran addObject:method];
+        if ([method isEqual:@"modal"]) turn(0.05, nil);   // as a dialog's own loop, which services what waits for the main thread
+        return method;
+    } copy];
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), (CFStringRef)EHMainProcessWaitMode, ^{
+        NSString *answer = [NSString stringWithFormat:@"{\"t\":\"res\",\"id\":%@,\"ok\":true,\"r\":5}", decode(readLine(p.node, 5))[@"id"]];
+        sendLine(p.node, [lines stringByReplacingOccurrencesOfString:@"ANSWER" withString:answer]);
+        usleep(100000);
+    });
+    id result = [p.process callSync:@"ask" payload:@{} timeout:5];
+    CHECK([result isEqual:@5], @"%@", result);
+    return ran;
+}
+
+// spec: electron/runtime/host/EHMainProcess.h callSync: -- what the app sent before its answer has been executed by then
+static void earlier_commands_run_first(void) {
+    Pair p = start();
+    NSArray *ran = callSyncWhileNodeWrites(p, @"{\"t\":\"cmd\",\"m\":\"window.setTitle\"}\n{\"t\":\"cmd\",\"m\":\"window.show\"}\nANSWER");
+    CHECK([ran isEqual:(@[@"window.setTitle", @"window.show"])], @"%@", ran);
+}
+
+// The same place: except one that waits for a person, which runs once nobody waits for the app. The app itself may wait for
+// one, as in showMessageBoxSync, and that has to run at once.
+static void command_for_a_person_waits(void) {
+    Pair p = start();
+    NSString *person = @"{\"t\":\"cmd\",\"id\":1,\"m\":\"person\",\"waits\":true}\n";
+    NSMutableArray *ran = callSyncWhileNodeWrites(p, [person stringByAppendingString:
+        @"{\"t\":\"cmd\",\"id\":2,\"m\":\"sync\"}\n{\"t\":\"cmd\",\"m\":\"window.setTitle\"}\nANSWER"]);
+    CHECK([ran isEqual:(@[@"sync", @"window.setTitle"])], @"%@", ran);
+    CHECK([decode(readLine(p.node, 1))[@"id"] isEqual:@2]);
+    turn(1, ^BOOL { return [ran count] == 3; });
+    CHECK([[ran lastObject] isEqual:@"person"] && [ran count] == 3, @"%@", ran);
+    CHECK([decode(readLine(p.node, 1))[@"id"] isEqual:@1]);
+
+    // A dialog's loop inside the wait has already used up the turn that would have run it
+    ran = callSyncWhileNodeWrites(p, [person stringByAppendingString:@"{\"t\":\"cmd\",\"m\":\"modal\"}\nANSWER"]);
+    CHECK([ran isEqual:@[@"modal"]], @"%@", ran);
+    turn(1, ^BOOL { return [ran count] == 2; });
+    CHECK([ran isEqual:(@[@"modal", @"person"])], @"it is still queued: %@", ran);
+}
+
 // EHMainProcessWaitMode is serviced by the wait, and by nothing else.
 static void wait_mode(void) {
     Pair p = start();
@@ -455,7 +500,8 @@ static void spawned_child(void) {
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message),
-    CASE(reentrant_command), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
+    CASE(reentrant_command), CASE(earlier_commands_run_first),
+    CASE(command_for_a_person_waits), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
     CASE(frame_equality), CASE(late_reply), CASE(exception_becomes_error), CASE(result_that_json_cannot_hold),
     CASE(peer_exit_ends_callsync),
     CASE(stop_completes_once), CASE(release_in_completion),

@@ -81,13 +81,14 @@ class Channel extends EventEmitter {
     catch (err) { /* socket closed during shutdown */ }
   }
 
-  // Call into the host and await its reply.
-  call(method, payload) {
+  // Call into the host and await its reply. waits: the command waits for a person, so the host may not run it while it waits
+  // for this process itself (EHChannel.m drainCommands).
+  call(method, payload, waits) {
     const id = this.nextId++;
     const startedAt = Date.now();
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.write({ t: 'cmd', id, m: method, p: payload || {} });
+      this.write({ t: 'cmd', id, m: method, p: payload || {}, waits: waits || undefined });
     }).then((result) => {
       this.trace(method, startedAt);
       return result;
@@ -97,9 +98,9 @@ class Channel extends EventEmitter {
     });
   }
 
-  // Call into the host without awaiting a reply.
-  post(method, payload) {
-    this.write({ t: 'cmd', m: method, p: payload || {} });
+  // Call into the host without awaiting a reply. waits: as in call.
+  post(method, payload, waits) {
+    this.write({ t: 'cmd', m: method, p: payload || {}, waits: waits || undefined });
     this.trace(method, Date.now());
   }
 

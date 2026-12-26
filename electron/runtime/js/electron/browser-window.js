@@ -164,7 +164,7 @@ function createBrowserWindow(ctx) {
         : Promise.reject(new Error('the page could not be rendered to PDF'));
     }
     print(options = {}, callback) {
-      ctx.channel.post('window.print', { windowId: this.window.id, silent: !!options.silent });
+      ctx.channel.post('window.print', { windowId: this.window.id, silent: !!options.silent }, !options.silent);
       if (typeof callback === 'function') setImmediate(() => callback(true));
     }
     focus() { this.window.focus(); }

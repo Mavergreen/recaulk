@@ -34,8 +34,8 @@ extern NSString *const EHMainProcessWaitMode;   // a run loop mode serviced by a
 //   it, and in the host's own process it gives nil. A caller must be right either way.
 // - The timeout holds only where the handler can be left running, as in a child process. In the host's own process the call
 //   ends when the handler returns.
-// - From stage 2's Task 8 on: every command that the app sent before its answer has been executed by the time this returns,
-//   except one that waits for a person, which may still be queued. Until then that is up to the implementation.
+// - Every command that the app sent before its answer has been executed by the time this returns, except one that waits for a
+//   person, which may still be queued.
 // - An engine's completions don't come while this waits, so an answer must not depend on one.
 // - It may enter JavaScript that is already running, as when a page load that a command started asks a listener.
 - (id)callSync:(NSString *)method payload:(NSDictionary *)payload timeout:(NSTimeInterval)timeout;
