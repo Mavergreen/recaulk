@@ -21,7 +21,8 @@
 
 static NSMutableArray *gWaiting;
 static CFMutableSetRef gInOrder;          // the owners of EHKeepInOrder, not retained
-static NSUInteger gLastNumber, gAsking;   // gAsking: how many of EHAskNow's questions WebKit waits for
+static NSUInteger gLastNumber;
+static CFMutableBagRef gAsking;           // the owners that EHAskNow asks for, once for each question; not retained
 static CFRunLoopSourceRef gTurn;
 
 static BOOL defers(void) {
@@ -31,6 +32,12 @@ static BOOL defers(void) {
         answer = value && strcmp(value, "1") == 0;
     }
     return answer;
+}
+
+static BOOL asksFor(id owner) { return owner && gAsking && CFBagContainsValue(gAsking, owner); }
+static BOOL waitsFor(id owner) {
+    for (EHWaiting *each in gWaiting) if (each->owner == owner) return YES;
+    return NO;
 }
 
 static void askForTurn(void) {
@@ -46,7 +53,7 @@ static void deliverWaiting(void *unused) {
         EHWaiting *next = nil;
         for (EHWaiting *each in gWaiting) {
             if (each->number > last) break;
-            if (each->forWebKit && gAsking) continue;
+            if (each->forWebKit && asksFor(each->owner)) continue;
             next = [[each retain] autorelease];
             break;
         }
@@ -78,12 +85,16 @@ static void enqueue(id owner, void (^deliver)(id), void (^gone)(void), BOOL forW
     askForTurn();
 }
 
+static BOOL keepsOrder(id owner) { return owner && gInOrder && CFSetContainsValue(gInOrder, owner); }
 static void later(id owner, void (^deliver)(id), void (^gone)(void), BOOL forWebKit) {
-    BOOL waits = defers() || (owner && gInOrder && CFSetContainsValue(gInOrder, owner));
+    BOOL waits = defers() || (keepsOrder(owner) && (waitsFor(owner) || (forWebKit && asksFor(owner))));
     if (waits) enqueue(owner, deliver, gone, forWebKit); else deliver(owner);
 }
 
 void EHLater(id owner, void (^deliver)(id owner), void (^gone)(void)) { later(owner, deliver, gone, NO); }
+void EHTell(id owner, void (^deliver)(id owner)) {
+    if (defers() || keepsOrder(owner)) enqueue(owner, deliver, nil, NO); else deliver(owner);
+}
 void EHAnswerLater(id owner, void (^deliver)(id owner), void (^gone)(void)) { later(owner, deliver, gone, YES); }
 
 void EHKeepInOrder(id owner) {
@@ -99,13 +110,14 @@ void EHForget(id owner) {
     for (EHWaiting *each in its) if (each->gone) each->gone();
 }
 
-void EHAskNow(void (^question)(void)) {
-    gAsking++;
+void EHAskNow(id owner, void (^question)(void)) {
+    if (!gAsking) gAsking = CFBagCreateMutable(NULL, 0, NULL);
+    if (owner) CFBagAddValue(gAsking, owner);
     @try {
         deliverWaiting(NULL);
         question();
     } @finally {
-        gAsking--;
+        if (owner) CFBagRemoveValue(gAsking, owner);
         askForTurn();
     }
 }

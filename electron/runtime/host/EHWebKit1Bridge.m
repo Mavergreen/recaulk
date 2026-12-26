@@ -40,7 +40,7 @@
     // view may be closed by then too; its window's answer still counts.
     __block NSString *answer = nil;
     __block BOOL answered = NO, asked = NO;
-    EHAskNow(^{
+    EHAskNow(view, ^{
         id<EHEngineViewDelegate> delegate = [view heldDelegate];
         asked = ![view closed];   // what was delivered first may have closed it
         [delegate view:view answerSyncMessage:message from:sender reply:^(EHIPCPayload *reply) {

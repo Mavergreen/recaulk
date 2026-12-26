@@ -4,7 +4,7 @@
 // - A completion, decision, reply or event may come before the call that asks for it returns, or on a later turn; both
 //   must work. A block named "completion", "decision" or "reply" is called exactly once: a second call does nothing.
 //   Copy it to call it after returning. To be answered before returning: openRequested: and menuItemsForContext:defaults:,
-//   and with WebKit1 also answerSyncMessage:, runDialog:, decideRequest: and decideDestinationForName:. What the view had to
+//   and with WebKit1 also answerSyncMessage:, runDialog:, decideRequest: and decideDestinationForName:. What any view had to
 //   tell before one of these is told first, inside the same call.
 // - The host may close a view inside any event. The engine holds the view, and what it passes, across each delegate call,
 //   and checks "closed" before it sends another event; the host holds its own delegate object the same way.
@@ -98,6 +98,7 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 //   hadn't finished, even if the load that replaces it then fails. A javascript: address ends so too. An address that isn't
 //   valid, and a load that fails by itself, give another code. One that decideResponse: didn't allow gives an error whose code
 //   isn't promised. A load that becomes a download ends as one that wasn't allowed: the download is told of by itself.
+//   When the page's process goes, each load that hasn't ended does, with another code, and pageProcessGone: comes after that.
 // Within one load the order is viewDidStartLoading:, didCommitURL:, the end; after the end nothing more is told of it. A load
 // can end without its start or commit, but a page that finishes had both, and a move in the page has neither. A redirect doesn't
 // change the number. The end never comes inside the loadURL:number: that began the load. The host may call this view inside any
@@ -108,7 +109,8 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // it is about; 0 for one that the page began, a reload or a step through the history, and outside those events.
 @property (readonly) NSInteger eventLoadNumber;
 // Not for a page of the app's: WebKit1 crashes if the view is closed while the engine asks about this load's request (seen on
-// 10.9, in DocumentLoader::tryLoadingSubstituteData). After loadURL: it does not.
+// 10.9, in DocumentLoader::tryLoadingSubstituteData). After loadURL: it does not. In a view that has been given a number,
+// this load's viewDidStartLoading: comes inside that very question if the host answers decideRequest:, so don't close it there.
 - (void)loadHTML:(NSString *)html baseURL:(NSURL *)base;
 - (void)reloadIgnoringCache:(BOOL)ignoringCache;
 - (void)stop;

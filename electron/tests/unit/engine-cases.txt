@@ -63,6 +63,7 @@ load_numbers both
 load_ends_once both
 replaced_at_its_start both
 messages_after_a_number both
+others_load_while_one_waits both
 request_stages webkit1 decideRequest: is optional, and webRequest is stage 3's
 request_cancelled webkit1 decideRequest: is optional, and webRequest is stage 3's
 request_redirected webkit1 decideRequest: is optional, and webRequest is stage 3's
@@ -90,6 +91,7 @@ defer_send_then_sync_keeps_order webkit1 tests WebKit1's switch to answer a turn
 defer_asks_after_what_came_before webkit1 tests WebKit1's switch to answer a turn later
 defer_evaluate_inside_callsync webkit1 tests WebKit1's switch to answer a turn later
 defer_close_drops_events_and_completes_once webkit1 tests WebKit1's switch to answer a turn later
+blank_page_at_once webkit1 WebKit1 loads one inside the call
 defer_leaves_webkit_alone_while_it_waits webkit1 tests WebKit1's switch to answer a turn later
 cancelled_download_says_no_more host EHApp, with a download of the test's own
 pause_answered_late host EHApp, with a download of the test's own

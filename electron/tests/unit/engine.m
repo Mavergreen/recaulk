@@ -74,6 +74,7 @@
     BOTH(load_ends_once) \
     BOTH(replaced_at_its_start) \
     BOTH(messages_after_a_number) \
+    BOTH(others_load_while_one_waits) \
     WEBKIT1(request_stages, "decideRequest: is optional, and webRequest is stage 3's") \
     WEBKIT1(request_cancelled, "decideRequest: is optional, and webRequest is stage 3's") \
     WEBKIT1(request_redirected, "decideRequest: is optional, and webRequest is stage 3's") \
@@ -101,6 +102,7 @@
     WEBKIT1(defer_asks_after_what_came_before, "tests WebKit1's switch to answer a turn later") \
     WEBKIT1(defer_evaluate_inside_callsync, "tests WebKit1's switch to answer a turn later") \
     WEBKIT1(defer_close_drops_events_and_completes_once, "tests WebKit1's switch to answer a turn later") \
+    WEBKIT1(blank_page_at_once, "WebKit1 loads one inside the call") \
     WEBKIT1(defer_leaves_webkit_alone_while_it_waits, "tests WebKit1's switch to answer a turn later") \
     HOST(cancelled_download_says_no_more, "EHApp, with a download of the test's own") \
     HOST(pause_answered_late, "EHApp, with a download of the test's own") \

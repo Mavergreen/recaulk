@@ -1116,6 +1116,31 @@ void defer_close_drops_events_and_completes_once(void) {
     }
 }
 
+// spec: EHWebKit1Engine.h EHKeepInOrder -- WebKit1 loads about:blank inside the call, for the host and in a frame. An app and
+//       its pages count on that, with numbers as without.
+void blank_page_at_once(void) {
+    for (int number = 0; number < 3; number++) {
+        Host *host = [[Host new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        NSUInteger (^finished)(void) = ^NSUInteger { return [host count:@"finish"]; };
+        [view loadURL:served(@"page") number:number];
+        CHECK(turn(10, ^BOOL { return finished() == 1; }), @"%@", host->events);
+        // Something of this view's waits meanwhile, as the message does
+        valueInWebView([view view], @"__electronHostBridge.send('first'); var f = document.createElement('iframe');"
+            "f.src = 'about:blank'; document.body.appendChild(f); f.contentDocument.body.textContent = 'kept'");
+        turn(0.3, nil);
+        NSString *kept = valueInWebView([view view], @"document.querySelector('iframe').contentDocument.body.textContent");
+        if (!gDefers) CHECK([kept isEqual:@"kept"], @"number %d: the frame has \"%@\"", number, kept);
+        [view loadURL:@"about:blank" number:number ? number + 10 : 0];
+        valueInWebView([view view], @"document.body.textContent = 'mine'");
+        CHECK(turn(10, ^BOOL { return finished() == 2; }), @"%@", host->events);
+        turn(0.1, nil);
+        NSString *mine = valueInWebView([view view], @"document.body.textContent");
+        if (!gDefers) CHECK([mine isEqual:@"mine"], @"number %d: the page has \"%@\"", number, mine);
+        [view close];
+    }
+}
+
 // spec: EHWebKit1Engine.h EHAnswerLater -- while the page's script waits for an answer, its frame is not given a new document
 void defer_leaves_webkit_alone_while_it_waits(void) {
     Host *host = [[Host new] autorelease];

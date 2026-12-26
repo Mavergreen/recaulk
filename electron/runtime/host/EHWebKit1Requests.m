@@ -73,7 +73,7 @@
             // WebKit1 wants the answer when this returns, so none by then is a cancel.
             __block NSURLRequest *decided = nil;
             __block BOOL answered = NO;
-            EHAskNow(^{
+            EHAskNow(_owner, ^{
                 if ([self hasLost:source wasProvisional:provisional]) return;   // by what was delivered first
                 [[_owner heldDelegate] view:_owner decideRequest:request stage:stage
                                   details:details
