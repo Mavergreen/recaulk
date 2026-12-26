@@ -968,7 +968,7 @@ class Nodes(unittest.TestCase):
         self.addCleanup(self.m.cli.close)
 
     def test_random(self):
-        rng, found = random.Random(SEED), collections.Counter()
+        rng, found, words = random.Random(SEED), collections.Counter(), collections.Counter()
         libraries = [None] + [{"product": x, "version": v} for x in ("libcxx22", "libcxx30", "system") for v in (
             "22.1.8-mavericks.50", "22.1.8-mavericks.9", "22.2.0-mavericks.1", "30.1.0-mavericks.2", "30.1.0-mavericks.10", "22.1.8", None)]
         for n in range(NODES):
@@ -993,6 +993,7 @@ class Nodes(unittest.TestCase):
             addons = [dict(rng.choice([{"napi": rng.choice([1, 8, 10, 11, 12])}, {"napi": 8}, {"modules": rng.choice([137, 137, 147, 138])}]), **rng.choice([
                 {}, {}, {}, {"cxx_runtime": rng.choice([tn.EMBEDDING["cxx_runtime"], tn.CXX30, {"product": "system"}])}])) for _ in range(rng.choice([0, 1, 1, 2, 3]))]
             r = tn.receipt(recorded=rng.choice(["24", "24", "26", "22", "24.24.0", "2"]), mode=rng.choice(["strict", "no-strict"]), addons=addons)
+            refused = False
             with self.subTest(n), self.m.watching():
                 for item in nodes:
                     if p.major(item) in installed:
@@ -1003,7 +1004,15 @@ class Nodes(unittest.TestCase):
                     found["chosen %d" % p.major(p.choose_node(nodes, r, installed))] += 1
                 except s.Refused:
                     found["none chosen"] += 1
-        print("random nodes: %s; both refuse: %s" % (dict(found), dict(self.m.refusals)), file=sys.stderr)
+                    refused = True
+            if refused:
+                with self.subTest(n):
+                    want = self.word(nodes, r, installed)
+                    self.assertEqual(self.m.ask_choose_node(nodes, r, installed)["requirement"], want)
+                    words[want] += 1
+        print("random nodes: %s; words: %s; both refuse: %s" % (dict(found), dict(words), dict(self.m.refusals)), file=sys.stderr)
+        self.assertEqual(set(words), set(self.WORDS))
+        self.assertGreater(min(words.values()), NODES // 50)
         self.assertGreater(min(found.values()), NODES // 12)
         self.assertGreater(min(self.m.refusals.values()), NODES // 12)
         self.assertEqual(self.m.skipped, {})
@@ -1051,33 +1060,86 @@ class Nodes(unittest.TestCase):
         self.assertEqual(good, 16)
         self.assertGreater(bad, 100)
 
-    def test_whose_need_refuses(self):
-        """The observation says `addon` where a Node would do but for one, and `node` otherwise."""
+    @staticmethod
+    def lacking(node, r, installed):
+        """What keeps R's app from NODE, by the reference: a number, the higher the nearer it is to running, and 3 for nothing"""
+        if p.major(node) not in installed:
+            return 0
+        embedding, library = installed[p.major(node)]
+        try:
+            p.check_installed(node, embedding, {"product": embedding["cxx_runtime"]["product"], "version": embedding["cxx_runtime"]["min_version"]})
+        except (s.Refused, TypeError, KeyError):
+            return 0
+        numbers = dict(r, requirements=dict(r["requirements"], node=[{k: v for k, v in a.items() if k != "cxx_runtime"} for a in r["requirements"]["node"]]))
+        if p.addons_lack(numbers, embedding["module_version"], embedding["napi_version"], None):
+            return 1
+        try:
+            p.check_installed(node, embedding, library)
+        except s.Refused:
+            return 2
+        return 2 if p.addons_lack(r, embedding["module_version"], embedding["napi_version"], embedding["cxx_runtime"]["product"]) else 3
+
+    WORDS = ("node", "addon", "cxx-runtime")
+
+    def word(self, nodes, r, installed):
+        """The word for the observation, of an app that no Node will do for"""
+        own = r["environment"]["process.versions.node"].split(".")[0]
+        nearest = max([self.lacking(n, r, installed) for n in nodes if r["mode"] != "strict" or str(p.major(n)) == own], default=0)
+        return self.WORDS[nearest]
+
+    def test_which_word_a_refusal_gives(self):
+        """spec: observation-schema.json, requirement-refused -- `node`, `addon` or `cxx-runtime`, and of two Nodes the word of the
+        one that is nearer to running the app"""
+        own, other = tn.LIBRARIES["libcxx22"], tn.LIBRARIES["libcxx30"]
+        old = dict(own, version="22.1.8-mavericks.9")
+        system = {"cxx_runtime": {"product": "system"}}
+        good24, good26 = (tn.EMBEDDING, own), (tn.EMBEDDING26, other)
+        arm = dict(tn.EMBEDDING, arch="arm64"), own
+        numbers, module, product, both = {"napi": 99}, {"modules": 138}, dict(system, napi=1), dict(system, napi=99)
+        fine = {"napi": 8}
+        counted = collections.Counter()
+        for mode, recorded, addons, installed, want in (
+                # one Node
+                ("no-strict", "24", [fine], {}, "node"),
+                ("no-strict", "24", [numbers], {24: (None, own)}, "node"),
+                ("no-strict", "24", [product], {24: arm}, "node"),
+                ("no-strict", "24", [numbers], {24: good24}, "addon"),
+                ("no-strict", "24", [module], {24: good24}, "addon"),
+                ("no-strict", "24", [both], {24: good24}, "addon"),
+                ("no-strict", "24", [product, numbers], {24: good24}, "addon"),
+                ("no-strict", "24", [fine, product], {24: good24}, "cxx-runtime"),
+                # its own library, by the files
+                ("no-strict", "24", [], {24: (tn.EMBEDDING, old)}, "cxx-runtime"),
+                ("no-strict", "24", [fine], {24: (tn.EMBEDDING, None)}, "cxx-runtime"),
+                ("no-strict", "24", [numbers], {24: (tn.EMBEDDING, old)}, "addon"),
+                ("no-strict", "24", [fine], {24: (arm[0], old)}, "node"),
+                # two, that lack different things
+                ("no-strict", "24", [module], {24: arm, 26: good26}, "addon"),
+                ("no-strict", "24", [fine], {24: arm, 26: (tn.EMBEDDING26, None)}, "cxx-runtime"),
+                ("no-strict", "24", [product], {24: arm, 26: good26}, "cxx-runtime"),
+                ("no-strict", "24", [dict(system, modules=137)], {24: good24, 26: good26}, "cxx-runtime"),
+                ("no-strict", "26", [dict(system, modules=147)], {24: good24, 26: good26}, "cxx-runtime"),
+                ("no-strict", "22", [{"modules": 127}], {24: good24, 26: good26}, "addon"),
+                # a strict app has its own major alone, so what keeps it from another isn't said
+                ("strict", "24", [module], {26: good26}, "node"),
+                ("strict", "24", [product], {24: arm, 26: good26}, "node"),
+                ("strict", "24", [module], {24: good24, 26: (tn.EMBEDDING26, None)}, "addon"),
+                ("strict", "24", [fine], {26: good26}, "node"),
+                ("strict", "26", [{"modules": 137}], {24: (tn.EMBEDDING, old), 26: good26}, "addon"),
+                ("strict", "22", [product], {24: good24, 26: good26}, "node")):
+            with self.subTest(mode=mode, recorded=recorded, addons=addons, installed=sorted(installed), want=want):
+                r = tn.receipt(recorded=recorded, mode=mode, addons=addons)
+                got = self.m.ask_choose_node(tn.BOTH, r, installed)
+                self.assertEqual((got["ok"], got["requirement"]), (False, want), got)
+                self.assertEqual(self.word(tn.BOTH, r, installed), want, "the reference")
+                counted[want] += 1
+        self.assertEqual(counted, {"node": 8, "addon": 9, "cxx-runtime": 7})
+        # each part says which Node it is of
+        got = self.m.ask_choose_node(tn.BOTH, tn.receipt(addons=[module]), {24: good24, 26: good26})
+        self.assertRegex(got["why"], "node24 won't do, because [^;]*0.node needs .*; node26 won't do, because [^;]*0.node needs ")
+
+    def test_which_of_the_installed_is_looked_at(self):
         library = tn.LIBRARIES["libcxx22"]
-        for embedding, addons, want in ((tn.EMBEDDING, ({"napi": 11},), 1), (None, ({"napi": 11},), 0), (dict(tn.EMBEDDING, arch="arm64"), ({"napi": 1},), 0)):
-            r = tn.receipt(addons=addons)
-            self.assertTrue(self.m.judged(r, p.CONTENT))
-            got = self.m.ask("chosen", installed=[self.m.node(24, embedding, library)])
-            self.assertEqual((got["ok"], got["addon"]), (False, want), got)
-            self.assertIn("0.node" if want else "node24 24.24.0-mavericks.15 or later", got["why"])
-        got = self.m.ask("chosen", installed=[])
-        self.assertEqual((got["ok"], got["addon"]), (False, 0))
-        # an addon that another Node takes isn't what a strict app lacks
-        self.assertTrue(self.m.judged(tn.receipt(mode="strict", addons=({"napi": 8},)), p.CONTENT))
-        self.assertTrue(self.m.open(p.CONTENT, dict(p.CONTENT.files["requirements.json"], node=sorted(tn.BOTH, key=c.canonical))))
-        got = self.m.ask("chosen", installed=[self.m.node(26, tn.EMBEDDING26, tn.LIBRARIES["libcxx30"])])
-        self.assertEqual((got["ok"], got["addon"]), (False, 0), got)
-        # nor what it lacks where only an addon of its own Node's keeps the app from another; and each part names its Node
-        both = [self.m.node(24, tn.EMBEDDING, library), self.m.node(26, tn.EMBEDDING26, tn.LIBRARIES["libcxx30"])]
-        for mode, recorded, addon, installed, want in (
-                ("strict", "24", {"modules": 137}, both[1:], 0), ("no-strict", "24", {"modules": 137}, both[1:], 1), ("strict", "24", {"modules": 138}, both, 1),
-                ("strict", "22", {"modules": 127}, both, 0), ("no-strict", "22", {"modules": 127}, both, 1), ("strict", "26", {"modules": 137}, both, 1)):
-            with self.subTest(mode=mode, recorded=recorded, addon=addon):
-                self.assertTrue(self.m.judged(tn.receipt(recorded=recorded, mode=mode, addons=(addon,)), p.CONTENT))
-                self.assertTrue(self.m.open(p.CONTENT, dict(p.CONTENT.files["requirements.json"], node=sorted(tn.BOTH, key=c.canonical))))
-                got = self.m.ask("chosen", installed=installed)
-                self.assertEqual((got["ok"], got["addon"]), (False, want), got)
-                self.assertRegex(got["why"], "node26 won't do, because [^;]*0.node needs ")
         # of two with one major, the first is the one; and one that the content doesn't list isn't looked at
         self.assertTrue(self.m.judged(tn.receipt(), p.CONTENT))
         good, bad = self.m.node(24, tn.EMBEDDING, library), self.m.node(24, None, None)

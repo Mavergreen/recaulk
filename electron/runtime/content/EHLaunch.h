@@ -21,7 +21,8 @@
 //   the C++ library  the loader's own, by grammar.md "The C++ runtime": the image that Node's own library is bound to, by
 //                    dladdr on a symbol taken from there, is in a prefix whose mavergreen.plist has the PRODUCT and at least the
 //                    release that EMBEDDING's cxx_runtime asks for. A plist that can't be read refuses. Until then only the files
-//                    were looked at, and dyld may have taken another library
+//                    were looked at, and dyld may have taken another library. The observation requirement-refused says
+//                    `cxx-runtime` for whatever this refuses
 //   addons, again    EHLaunchAddons with that plist's product and version, and the same NAPI and MODULES: each addon's
 //                    min_version is of the library that is really loaded. The first time was for the files' alone
 // Those before bound load nothing, so the core may be opened last, once an app that they refuse is out. The order changes no
@@ -50,10 +51,14 @@ typedef struct {
 // spec: requirements-schema.json, rule chosen -- CHOSEN gets the one of INSTALLED, which has COUNT, that the app runs on. Of two
 // with one major, only the first is looked at. It refuses in either mode, saying what is wrong with each Node that the content
 // lists, and then CHOSEN is NULL. WHY is cut short where it doesn't fit: give it 700 bytes for each Node that the content lists,
-// and 200 more. ADDON is then 1 if one that the mode allows would do but for an addon's needs, and the observation says `addon`,
-// and not `node`. A strict app is allowed only the major that it was converted for.
+// and 200 more. REQUIREMENT is then the word for the observation requirement-refused, by what a Node lacks: `node` if it is not
+// there, or is none that the content takes; `addon` if it is, and its napi or modules won't do for an addon; `cxx-runtime` if only
+// the C++ library won't, for an addon or for the Node itself. Of several Nodes, the word is of the one that is nearest to running
+// the app: `cxx-runtime` before `addon`, and that before `node`. The least that is lacking is the least to put right, and one Node
+// is enough, so that a second one which isn't installed at all is no reason. A strict app is allowed only the major that it was
+// converted for, so no other one has a say. It isn't to free, and it is NULL if this returns 1.
 int EHLaunchChosen(const EHContent *content, const EHReceipt *receipt, const EHInstalled *installed, size_t count, const EHInstalled **chosen,
-                   int *addon, char *why, size_t size);
+                   const char **requirement, char *why, size_t size);
 // The rule installed by itself, of one Node, for a report. EHLaunchChosen looks at each Node by it.
 int EHLaunchInstalled(const EHContent *content, const EHInstalled *node, char *why, size_t size);
 

@@ -176,6 +176,12 @@ static void withdrawn(void) {
 }
 
 // The request's `installed`, each with `embedding` in hexadecimal, or null. ALONE: the first by itself, by the rule installed
+static void word(const char *requirement) {
+    if (requirement) say("requirement", requirement);
+    else printf("\"requirement\":null");
+    printf(",");
+}
+
 static void chosen(const EHJSON *request, int alone) {
     enum { Most = 20 };
     EHInstalled installed[Most];
@@ -187,10 +193,12 @@ static void chosen(const EHJSON *request, int alone) {
         installed[count] = (EHInstalled){EHJSONInteger(of(i, "major")), texts[count], length, text(i, "product"), text(i, "version")};
     }
     const EHInstalled *one = installed;
-    int addon = 2, ok = alone ? EHLaunchInstalled(content, installed, why, sizeof why) :
-        EHLaunchChosen(content, receipt, installed, count, &one, &addon, why, sizeof why);
-    if (!alone && (ok ? !one || addon : !!one)) exit(4);
-    printf("{\"ok\":%s,\"major\":%lld,\"addon\":%d,", ok ? "true" : "false", one ? (long long)one->major : -1, addon);
+    const char *requirement = alone ? NULL : "unset";
+    int ok = alone ? EHLaunchInstalled(content, installed, why, sizeof why) :
+        EHLaunchChosen(content, receipt, installed, count, &one, &requirement, why, sizeof why);
+    if (!alone && (ok ? !one || requirement : one || !requirement)) exit(4);
+    printf("{\"ok\":%s,\"major\":%lld,", ok ? "true" : "false", one ? (long long)one->major : -1);
+    word(requirement);
     say("why", why);
     printf("}\n");
     while (count) free(texts[--count]);
@@ -210,9 +218,7 @@ static void addons(const EHJSON *request) {
     int ok = EHLaunchAddons(receipt, EHJSONInteger(of(request, "napi")), EHJSONInteger(of(request, "modules")), text(request, "product"),
                             text(request, "version"), &requirement, why, sizeof why);
     printf("{\"ok\":%s,", ok ? "true" : "false");
-    if (requirement) say("requirement", requirement);
-    else printf("\"requirement\":null");
-    printf(",");
+    word(requirement);
     say("why", why);
     printf("}\n");
 }
