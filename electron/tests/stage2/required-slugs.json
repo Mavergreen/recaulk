@@ -3,7 +3,7 @@
   "launches": {"default-store": 2},
   "never_unprotected": {"popup-asks-webviewtag": "no app can make a runtime that refuses such a popup open it"},
   "only_told": {
-    "cross-origin": {"a frame's document": "with webSecurity off, Electron may still keep the two sites in processes of their own"}
+    "cross-origin": {"a frame's document": "the two ports of 127.0.0.1 are one site but two origins, and whether webSecurity off opens a frame's document across origins in Electron is not known until it has run"}
   },
   "cells": [
     {"class": "A1-sandboxed", "app": "a1", "kind": "browser-window",

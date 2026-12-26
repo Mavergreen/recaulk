@@ -44,9 +44,22 @@ class Flows(unittest.TestCase):
             result = self.run_as(only=only, faults=faults, genuine=True)
             self.assertEqual(set(r.verdicts(result)), {'differs, expected'}, self.why(result))
             self.assertEqual(r.summary(result, '44.12.2', True)[1], 0)
-            sound = self.run_as(only=only, genuine=True)
+            sound = self.run_as(only=only, genuine=True)  # as our design has it
             self.assertEqual(set(r.verdicts(sound)), {'no longer differs'}, self.why(sound))
             self.assertEqual(r.summary(sound, '44.12.2', True)[1], 1)
+
+    def test_another_answer_than_genuine_electrons_is_not_expected(self):
+        where, other = 'geolocation with no handler', 'a child of another partition'
+        for faults, slug, claim, answer in (
+                ('grants-notifications,no-position', 'browser-window-permission', where, 'error 2'),
+                ('grants-notifications,silent-position', 'browser-window-permission', where, 'silent'),
+                ('throwing-other', 'window-open-other-partition', other, 'throws Error'),
+                ('child-database', 'window-open-other-partition', other,
+                 {'cookie': None, 'localStorage': None, 'indexedDB': 'opener'})):
+            result = self.run_as(only='A1-sandboxed/' + slug, faults=faults, genuine=True)
+            record = result['fixtures']['A1-sandboxed'][slug]
+            self.assertEqual(record['claims'][claim]['got'], answer, faults)
+            self.assertEqual(record['verdict'], 'differs', faults)
 
     def differs(self, faults, slug, *claims):
         result = self.run_as(only='A1-sandboxed/' + slug, faults=faults)

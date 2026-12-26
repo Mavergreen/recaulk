@@ -246,22 +246,23 @@ bad = {'c': {'got': 7, 'want': 1}}
         _, (line, status), _ = self.result(body, record=True)
         self.assertEqual((status, line.split(': ')[1]), (1, 'FAIL'))
 
-    def known(self, *claims, versions=('1.2.3',), about='no'):
-        return {'differences': [{'about': about, 'versions': list(versions), 'claims': list(claims), 'reason': 'why'}]}
+    def known(self, versions=('1.2.3',), about='no', **claims):
+        return {'differences': [{'about': about, 'versions': list(versions), 'claims': claims, 'reason': 'why'}]}
 
     def test_differs_as_expected(self):
         body = "say(claims=bad) if unprotected or name.endswith('no') else say()"
-        result, (line, status), lines = self.result(body, record=True, expected=self.known('c'))
+        result, (line, status), lines = self.result(body, record=True, expected=self.known(c=7))
         self.assertEqual((line, status), (
             'fixtures 1.2.3: RECORDED: 5 run, 0 INCOMPLETE, 0 differ, 1 differ as expected, 0 no longer differ, 0 unnoticed', 0))
         self.assertIn('differs, expected A browser-window-no: c: got 7', lines)
         self.assertEqual(result['unprotected'], {})
-        for other in (self.known('c', 'd'), self.known('d'), self.known('c', versions=['1.2.4']), self.known('c', about='yes'), None):
+        for other in (self.known(c=7, d=7), self.known(d=7), self.known(c=8), self.known(c='7'), self.known(c=None),
+                      self.known(c=7, versions=['1.2.4']), self.known(c=7, about='yes'), None):
             result, (_, status), _ = self.result(body, record=True, expected=other)
             self.assertEqual((result['fixtures']['A']['browser-window-no']['verdict'], status), ('differs', 1), other)
 
     def test_expected_and_no_longer_so(self):
-        result, (_, status), _ = self.result('say(claims=bad) if unprotected else say()', record=True, expected=self.known('c'))
+        result, (_, status), _ = self.result('say(claims=bad) if unprotected else say()', record=True, expected=self.known(c=7))
         self.assertEqual((result['fixtures']['A']['browser-window-no']['verdict'], status), ('no longer differs', 1))
 
     def test_noticed_needs_another_answer(self):
@@ -334,6 +335,20 @@ say(claims=dict(two, **bad)) if unprotected else say(claims=two)'''
         finally:
             sys.stdout.close()
             sys.stdout = real
+
+    def test_the_expected_differences_count_only_with_record(self):
+        # spec: run_fixtures.py --record -- our own runtime must not pass for granting what genuine Electron grants
+        out = os.path.join(self.own, 'out.json')
+        one = next(d for d in r.load('expected-differences.json')['differences'] if d['about'] == 'permission')
+        program = self.program('''
+claims = %r
+say(electron=%r, claims={n: {'got': got, 'want': 'denied'} for n, got in claims.items()})''' % (one['claims'], one['versions'][0]))
+        for flag, want in (([], (1, 'differs')), (['--record'], (0, 'differs, expected'))):
+            status = self.main(['--electron', program, '--version', one['versions'][0], '--out', out,
+                                '--only', 'A1-sandboxed/browser-window-permission'] + flag)
+            with open(out) as f:
+                got = json.load(f)
+            self.assertEqual((status, got['fixtures']['A1-sandboxed']['browser-window-permission']['verdict']), want, flag)
 
     def test_the_record_grows(self):
         out, seen = os.path.join(self.own, 'out.json'), os.path.join(self.own, 'seen')

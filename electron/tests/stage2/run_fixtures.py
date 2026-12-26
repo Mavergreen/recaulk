@@ -14,7 +14,7 @@ each of its claims then fails and says something else than before; and the quest
 recorded. A claim that required-slugs.json calls only told need not be noticed.
 
 --record is for a genuine Electron. Where expected-differences.json says that its version does otherwise than our design,
-the slug must differ, in just the claims listed, and has no protection to take out.
+the slug must differ in just the claims listed, with just the answers listed, and has no protection to take out.
 
 Exit: 0 all complete, all noticed, and nothing differs but as expected; 1 something differs, no longer differs, or is
 unnoticed; 2 something is INCOMPLETE. --out is written after every fixture, whatever comes of it.
@@ -132,7 +132,9 @@ def stop(group, seconds):
 
 def launch(command, seconds, grace=5):
     """(exit status, stdout, stderr's end). Raises Incomplete if it is still running after `seconds`, or if anything that it
-    started is still running `grace` seconds after it ended. Nothing of it is left running, however this ends."""
+    started is still running `grace` seconds after it ended. However this ends, nothing in the launch's own process group is
+    left running. A program that made a session or a group of its own is not seen: if it still writes, removing the launch's
+    directory fails, and that is INCOMPLETE; if it is quiet, nothing tells."""
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         def text(f, last=None):
             f.seek(0)
@@ -301,10 +303,10 @@ def without_file_fuse(app, to, sign=codesign):
 # ---- a run
 
 def expectation(expected, version, about):
-    """The claims in which this version is known to differ, or None."""
+    """{claim: answer} where this version is known to differ, or None."""
     for one in expected['differences'] if expected else []:
         if one['about'] == about and version in one['versions']:
-            return sorted(one['claims'])
+            return one['claims']
     return None
 
 
@@ -330,7 +332,7 @@ def run(runner, required, questions, only='', fuse_off=False, expected=None, say
             if 'claims' in record:
                 record['told'] = sorted('%s: refused' % n for n, c in record['claims'].items()
                                         if 'one_of' in c and c['got'] == 'refused')
-                if known and differing(record) == known:
+                if known and same({n: record['claims'][n]['got'] for n in differing(record)}, known):
                     record['verdict'] = 'differs, expected'
                 elif known and record['verdict'] == 'holds':
                     record['verdict'] = 'no longer differs'

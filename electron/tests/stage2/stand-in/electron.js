@@ -236,8 +236,10 @@ class Page extends EventEmitter {
       localStorage: { getItem: (k) => (k in local() ? local()[k] : null), setItem: (k, v) => { local()[k] = v; } },
       navigator: {
         permissions: { query: async ({ name }) => ({ state: (page.ses.checks ? page.ses.checks() : FAULTS.has('grants')) ? 'granted' : 'prompt', name }) },
-        geolocation: { getCurrentPosition: (yes, no) => this.permission('geolocation').then((how) =>
-          (how === 'granted' ? yes({}) : no({ code: 1 }))) },
+        geolocation: { getCurrentPosition: (yes, no) => this.permission('geolocation').then((how) => {
+          if (how === 'granted') yes({});
+          else if (page.ses.asks || !FAULTS.has('silent-position')) no({ code: !page.ses.asks && FAULTS.has('no-position') ? 2 : 1 });
+        }) },
       },
       indexedDB: { open: () => {
         const fresh = !database[page.origin];
@@ -416,7 +418,12 @@ class Contents extends EventEmitter {
     if (options.webPreferences.webviewTag && !FAULTS.has('webview-popup')) return null;
     if (!url && FAULTS.has('null-child')) return null;
     if (!url && FAULTS.has('throwing-child')) throw new Error('no child');
-    const win = new BrowserWindow(options, FAULTS.has('child-store') ? this.ses : null);
+    let ses = FAULTS.has('child-store') ? this.ses : null;
+    if (options.webPreferences.partition === 'other') {
+      if (FAULTS.has('throwing-other')) throw new Error('no child');
+      if (FAULTS.has('child-database')) ses = { ...this.ses, kept: { cookies: {}, local: {}, database: this.ses.kept.database } };
+    }
+    const win = new BrowserWindow(options, ses);
     win.webContents.loadURL(url || 'about:blank', page.window);
     this.emit('did-create-window', win);
     // Until its page is there a real one has the first empty document: this gives the page's window at once.

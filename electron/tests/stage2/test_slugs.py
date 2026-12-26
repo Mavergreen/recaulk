@@ -105,7 +105,8 @@ class Slugs(unittest.TestCase):
             self.assertIn(one['about'], negatives)
             self.assertLessEqual(set(one['versions']), pins)
             self.assertTrue(one['reason'] and one['claims'] and one['versions'])
-            for claim in one['claims']:
+            for claim, got in one['claims'].items():
+                self.assertIsNotNone(got)
                 self.assertIn("'%s'" % claim, checks)
             for v in one['versions']:
                 self.assertNotIn((one['about'], v), seen)

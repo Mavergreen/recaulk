@@ -17,7 +17,15 @@ MAY = re.compile(r'(\.github/workflows/electron-genuine\.yml|tests/electron-genu
 JOB_KEYS = {'if', 'needs', 'runs-on', 'timeout-minutes', 'env', 'steps'}
 STEP_KEYS = {'name', 'if', 'run', 'uses', 'with'}
 USES = {'actions/checkout@v7', 'actions/upload-artifact@v7'}
-COMMANDS = {'set', 'mkdir', 'for', 'sh', 'python3'}
+ENV = ['      RUN: electron/tests/stage2/run_fixtures.py']
+EXPRESSIONS = {'!cancelled()', 'runner.temp'}
+# Whole commands: a list of programs would let any script of the repository through.
+COMMANDS = [re.compile(c) for c in (
+    r'set -eu', r'mkdir "\$RUNNER_TEMP/answers"', r'for v in [\d. ]+', r'done',
+    r'sh tests/electron-(fixtures|fixture-flows)\.sh',
+    r'do sh electron/tests/stage2/fetch-genuine\.sh "\$v" arm64 "\$RUNNER_TEMP/genuine"',
+    r'python3 -B "\$RUN" --record --version [\d.]+ --extra=--use-mock-keychain( --budget \d+)?( --file-fuse-off)?'
+    r' --electron "\$RUNNER_TEMP/genuine/[\d.]+/Electron\.app/Contents/MacOS/Electron" --out "\$RUNNER_TEMP/answers/[\w.-]+\.json"')]
 
 
 def files():
@@ -72,6 +80,13 @@ def problems(text, others):
         uses = {m.group(1) for l in job for m in [re.search(r'\buses: *(.*)', l)] if m}
         if not keys <= JOB_KEYS or not steps <= STEP_KEYS or not uses <= USES:
             found.append('%s has more than it needs: %s' % (name, sorted((keys - JOB_KEYS) | (steps - STEP_KEYS) | (uses - USES))))
+        given = set(re.findall(r'\$\{\{ *(.*?) *\}\}', '\n'.join(job)))
+        if not given <= EXPRESSIONS:
+            found.append('%s asks for %s' % (name, sorted(given - EXPRESSIONS)))
+        at = job.index('    env:') + 1 if '    env:' in job else None
+        env = job[at:job.index('    steps:')] if at else []
+        if env != (ENV if name == 'genuine' else []):
+            found.append('%s has the environment %s' % (name, env))
         if re.search(r'secrets|github\.token|GITHUB_TOKEN', '\n'.join(job)):
             found.append('%s asks for a secret' % name)
         if job.count('          persist-credentials: false') != sum('uses: actions/checkout@' in l for l in job):
@@ -84,7 +99,8 @@ def problems(text, others):
                 first += [l.strip() for l in body.split('\n')]
             elif re.search(r'\brun: *>-', head):
                 first.append(body.strip())
-        bad = [c for c in first if c.split()[0] not in COMMANDS or re.search(r'[&`]|\$\(|\|', c)]
+        commands = [' '.join(c.split()) for line in first for c in line.split(';')]
+        bad = [c for c in commands if not any(allowed.fullmatch(c) for allowed in COMMANDS)]
         if bad:
             found.append('%s runs what it has no need of: %s' % (name, bad))
     limits = {n: [int(l.split(':')[1]) for l in job if re.fullmatch(r'    timeout-minutes: \d+', l)] for n, job in jobs.items()}
@@ -154,6 +170,14 @@ mutants = {
     'another way to fetch': edit('          mkdir "$RUNNER_TEMP/answers"', '          npx electron@28'),
     'another way to fetch, later in a line': edit('mkdir "$RUNNER_TEMP/answers"', 'mkdir "$RUNNER_TEMP/answers" && npx electron@28'),
     'another action': edit('uses: actions/checkout@v7', 'uses: someone/setup-electron@v1'),
+    'a program after a semicolon': edit('          set -eu\n', '          set -eu; npx electron@28\n'),
+    'another script of the repository': edit('          set -eu\n', '          set -eu\n          sh build/cut.sh\n'),
+    'another script in flows': edit('sh tests/electron-fixtures.sh', 'sh build/cut.sh'),
+    'the token by its name': edit('persist-credentials: false\n', "persist-credentials: false\n          token: ${{ github['token'] }}\n"),
+    'another place to fetch from': edit('      RUN: electron', '      ELECTRON_RELEASES: https://example.org\n      RUN: electron'),
+    'another place, in the line': edit('do sh electron', 'do ELECTRON_RELEASES=https://example.org sh electron'),
+    'another place, for every job': edit('\njobs:\n', '\nenv:\n  ELECTRON_RELEASES: https://example.org\njobs:\n'),
+    'another runner': edit('RUN: electron/tests/stage2/run_fixtures.py', 'RUN: build/cut.py'),
     'a longer budget': edit('--budget 780', '--budget 7800'),
     'no budget': edit(' --budget 780', ''),
     'answers lost': edit('        if: always()\n', ''),
