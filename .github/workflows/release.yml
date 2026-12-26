@@ -397,14 +397,14 @@ jobs:
         with:
           name: electron-probes
           path: ${{ runner.temp }}
-      # spec: electron/tests/probes/selection.py -- a selection the guest could not run stops the job here
-      - name: Read what the probes run
-        if: inputs.electron_probes
-        id: probes
-        run: python3 electron/tests/probes/selection.py output >> "$GITHUB_OUTPUT"
       - name: Unpack the probes into the workspace the guest gets
         if: inputs.electron_probes
         run: mkdir electron-probes && tar -xzf "$RUNNER_TEMP/electron-probes.tgz" -C electron-probes
+      # spec: electron/tests/probes/selection.py -- read from the build the guest gets: one it could not run stops the job here
+      - name: Read what the probes run
+        if: inputs.electron_probes
+        id: probes
+        run: python3 electron-probes/probes/selection.py output >> "$GITHUB_OUTPUT"
       - name: Fetch what the probes install in the guest
         if: inputs.electron_probes
         run: |

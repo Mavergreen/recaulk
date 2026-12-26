@@ -257,8 +257,8 @@ job build | grep -qxF '          (cd "$RUNNER_TEMP/electron-probes" && tar -czf 
 job build | grep -qxF '          sh tests/electron/probes-build.sh' && job build | grep -qxF '          sh tests/electron/probes-verify.sh' \
   && [ "$(job build | steps 'tests/electron/probes-' | grep -c .)" -eq 1 ] && ! job build | steps 'tests/electron/probes-' | grep -qx gated \
   || { echo "the build job must run tests/electron/probes-build.sh and probes-verify.sh on every run"; exit 1; }
-[ "$(printf '%s\n' "$om" | steps 'electron-probe|MavericksShipyard|shipyard/|apt-get' | grep -vxF '      - name: Install this run'"'"'s pkg on Mac OS X 10.9, run the runtime tests against it and launch the updater' | tr '\n' ' ')" = 'gated gated gated gated ' ] \
-  || { echo "on-mavericks: the shipyard install and the probes' download, unpack and fetch run only when asked"; exit 1; }
+[ "$(printf '%s\n' "$om" | steps 'electron-probe|MavericksShipyard|shipyard/|apt-get' | grep -vxF '      - name: Install this run'"'"'s pkg on Mac OS X 10.9, run the runtime tests against it and launch the updater' | tr '\n' ' ')" = 'gated gated gated gated gated ' ] \
+  || { echo "on-mavericks: the shipyard install and the probes' download, unpack, selection and fetch run only when asked"; exit 1; }
 printf '%s\n' "$om" | grep -qxF '          name: electron-probes' \
   && printf '%s\n' "$om" | grep -qxF '        run: mkdir electron-probes && tar -xzf "$RUNNER_TEMP/electron-probes.tgz" -C electron-probes' \
   && printf '%s\n' "$om" | grep -qxF '          sh build/fetch-electron-probe-inputs.sh electron-probe-inputs' \
@@ -272,14 +272,15 @@ printf '%s\n' "$om" | grep -qxF '          RECAULK_ELECTRON_PROBES: ${{ inputs.e
   '            sh build/launch-updater.sh || late="$late launch-updater.sh"
             if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-lanes.sh electron-probe-inputs; fi' ] \
   || { echo "the guest runs launch-updater.sh after run-runtime-tests.sh, then guest-lanes.sh when asked"; exit 1; }
-# spec: electron/tests/probes/selection.py -- the runner reads the selection before the guest boots, so a wrong name stops the
-#       job there. Only with node selected is there a prepare, before the login, and no sampling of the guest's processes; and
+# spec: electron/tests/probes/selection.py -- the runner reads the selection from the build the guest gets, before it boots, so one
+#       that build cannot run stops the job there. Only with node selected is there a prepare, before the login, and no sampling of the guest's processes; and
 #       no guest is cached after a prepare
 [ "$(printf '%s\n' "$om" | grep -A3 '^      - name: Read what the probes run$')" = \
   '      - name: Read what the probes run
         if: inputs.electron_probes
         id: probes
-        run: python3 electron/tests/probes/selection.py output >> "$GITHUB_OUTPUT"' ] \
+        run: python3 electron-probes/probes/selection.py output >> "$GITHUB_OUTPUT"' ] \
+  && [ "$(printf '%s\n' "$om" | grep -e '^      - name: Unpack the probes' -e '^      - name: Read what the probes run' | tail -1)" = '      - name: Read what the probes run' ] \
   && [ "$(printf '%s\n' "$om" | grep -n -e 'id: probes$' -e 'uses: Mavergreen/mavericks-vm@' | sed 's/^[0-9]*: *//' | tr '\n' ' ')" = 'id: probes uses: Mavergreen/mavericks-vm@v1 ' ] \
   && [ "$(printf '%s\n' "$om" | grep -c 'steps\.probes')" -eq 2 ] \
   && printf '%s\n' "$om" | grep -qxF "          prepare: \${{ steps.probes.outputs.node == 'true' && 'sh electron-probes/probes/guest-prepare.sh' || '' }}" \

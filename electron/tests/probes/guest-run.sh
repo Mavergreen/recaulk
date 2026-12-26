@@ -9,7 +9,7 @@
 #          back. A selection that cannot run is an error, exit 2, before anything changes. In order: wkprobe's modes; an
 #          ELECTRON-PROBE lane line; a stage-1 lane (baseline/guest-stage1.sh); the upstream suites
 #          (baseline/guest-baseline.sh); the panes (panes/run_panes.py); node (node/guest-node.sh). Exits 1 when a part of a
-#          stage-1 lane or of node failed, after everything has run, and else 0: the verdicts are the verifiers', which
+#          stage-1 lane or of node failed, or run_panes.py died, after everything has run, and else 0: the verdicts are the verifiers', which
 #          guest-lanes.sh runs on this log. GUEST_AQUA, GUEST_MARKER, MIP_DIR, PYTHON and NODE_PREPARE_LOG replace the
 #          guest's paths (test_guest_run.py). Without RECAULK_ELECTRON_PROBES=true in the environment, which release.yml sets
 #          for a probes dispatch, it changes nothing.
@@ -194,9 +194,9 @@ PY
 fi
 
 # spec: electron/tests/probes/test_guest_run.py -- the panes go last, so that nothing they leave behind reaches the suites
-# spec: electron/tests/panes/run_panes.py -- it checks for the guest itself, and keeps to its own budget
+# spec: electron/tests/panes/run_panes.py -- it checks for the guest itself, keeps to its own budget, and exits 0 unless it died
 [ -z "$panes" ] || "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" "$PYTHON" "$HERE/panes/run_panes.py" ||
-  say "run_panes.py exited $?"
+  { say "run_panes.py exited $?"; failed=1; }
 
 # spec: electron/tests/probes/selection.py node -- last, since it crashes things on purpose. Its verifier reads both halves here
 if [ -n "$node" ]; then

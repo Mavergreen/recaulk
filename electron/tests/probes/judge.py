@@ -6,7 +6,7 @@
 
 LOG is a run's log: guest-lanes.sh's in the guest, with N guest-run.sh's exit status, or the job's, fetched. Prints what the
 verifiers of the selections print, then, last, "electron judge: NAME: VERDICT" for each and "electron judge: PASS|FAIL|
-INCOMPLETE". Exits 0 only on PASS.
+INCOMPLETE". Exits 0 only on PASS. No selection passes with the network filter off, but for selection.py's UNFILTERED.
 """
 import io
 import os
@@ -52,18 +52,54 @@ def line_of(name, status, lines):
     return said[0]
 
 
-def pane_verdict(status, lines):
-    """verify_panes.py exits 0 when the overlay passes. A probe beside the overlay that did not run is missing here too."""
+def pane_directory():
+    directory = os.path.join(HERE, "panes")
+    return directory if os.path.isdir(directory) else os.path.join(HERE, os.pardir, "panes")
+
+
+def pane_verdict(log):
+    """The overlay's verdict, from verify_panes.py, if every run that run_panes.py plans finished: what one of them measured beside
+    the overlay is only told, and one that is missing or did not finish measured nothing."""
+    status, lines = run(os.path.join(pane_directory(), "verify_panes.py"), log)
     summary = [line.split(" ", 1)[1] for line in lines if line.startswith("ELECTRON-PANE-SUMMARY ")]
     if not summary or not summary[-1].startswith("overlay: "):
         return "INCOMPLETE its verifier gave no verdict (exit status %d)" % status
-    absent = [line.split(":")[0] for line in summary if line.endswith(": not run")]
     kind = summary[-1].split(": ", 1)[1]
     if kind == "FAIL":
         return "FAIL the overlay"
+    sys.path.insert(0, pane_directory())
+    import run_panes
+    with io.open(log, encoding="utf-8", errors="replace") as opened:
+        reports = run_panes.verify_panes.joined(opened)
+    absent, short = [], []
+    for mode, variant, _ in run_panes.RUNS:
+        name = "%s:%s" % (mode, variant)
+        found = [one for one in reports if (one.get("mode"), one.get("variant")) == (mode, variant)]
+        if not found:
+            absent.append(name)
+        elif len(found) > 1:
+            short.append("reported %d times: %s" % (len(found), name))
+        elif found[0].get("status") != "ok":
+            short.append("%s: %s" % (name, found[0].get("reason")))
     if absent:
-        return "INCOMPLETE not run: %s" % " ".join(absent)
+        short.insert(0, "no report: %s" % " ".join(absent))
+    if short:
+        return "INCOMPLETE %s" % "; ".join(short)
     return "PASS" if kind == "PASS" and status == 0 else "INCOMPLETE the overlay: %s, exit status %d" % (kind, status)
+
+
+def filter_verdict(log, suites):
+    """PASS if the network filter was on whenever guest-run.sh looked, which after the upstream SUITES is once more."""
+    reports, _ = selection.verify.read_reports(log)
+    for mode, dumps in (("lane", ("pf_before", "pf_after")),) + ((("lane-suites", ("pf_after_suites",)),) if suites else ()):
+        found = reports.get(mode, [])
+        if len(found) != 1:
+            return selection.verify.not_once(found)
+        for when in dumps:
+            wrong = selection.verify.judge_pf(when, found[0].get(when))
+            if wrong:
+                return wrong
+    return "PASS"
 
 
 def main(arguments):
@@ -89,16 +125,19 @@ def main(arguments):
             if "stage0" not in names:
                 told.append("(not selected) stage0: %s" % line_of("stage0", status, lines))
     if "panes" in names:
-        directory = os.path.join(HERE, "panes")
-        if not os.path.isdir(directory):
-            directory = os.path.join(HERE, os.pardir, "panes")
-        verdicts.append(("panes", pane_verdict(*run(os.path.join(directory, "verify_panes.py"), log))))
+        verdicts.append(("panes", pane_verdict(log)))
     if "node" in names:
         status, lines = run(os.path.join(selection.node_directory(), "verify.py"), log)
         verdict = line_of("node", status, lines[-1:])
         if status and verdict.startswith("PASS"):
             verdict = "INCOMPLETE its verifier said PASS and exited %d" % status
         verdicts.append(("node", verdict))
+    if [name for name in names if name not in selection.UNFILTERED]:
+        filtered = filter_verdict(log, [name for name in names if name.startswith("stage")])
+        if filtered != "PASS":
+            verdicts = [(name, "INCOMPLETE the network was not filtered" if verdict.startswith("PASS") and
+                         name not in selection.UNFILTERED else verdict) for name, verdict in verdicts]
+            verdicts.append(("network filter", filtered))
     if len(arguments) == 3 and arguments[2] != "0":
         verdicts.append(("guest-run.sh", "FAIL it exited %s" % (arguments[2] or "with no status")))
     for name, verdict in verdicts:

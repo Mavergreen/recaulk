@@ -207,13 +207,12 @@ class GuestRunTest(unittest.TestCase):
                              {"mode": "stage1", "part": "lane", "lane": name})
 
     def test_a_part_that_fails_in_a_stage1_lane_stops_nothing_and_fails_the_job(self):
-        self.select("stage1-before panes")
+        self.select("stage1-before")
         for broken in ({"STAGE1_STATUS": "1"}, {"PROBES_STATUS": "3"}, {"HDIUTIL_STATUS": "1", "STAGE1_STATUS": "1"}):
             code, out, log, lanes = self.run_to_status("inputs", **broken)
             self.assertEqual(code, 1, out)
             self.index(log, "guest-stage1 stage1-before")
             self.index(log, "guest-baseline run ")
-            self.index(log, "run_panes ")
             self.index(log, "pfctl -X 4242")
             self.index(log, "security delete-keychain ")
             self.assertEqual(len(lanes), 1)
@@ -309,7 +308,9 @@ class GuestRunTest(unittest.TestCase):
         self.assertEqual(len(lanes), 1)
 
     def test_panes_alone(self):
-        out, log, lanes = self.run_guest("inputs", "panes", PANES_STATUS="3")
+        code, out, log, lanes = self.run_to_status("inputs", "panes", PANES_STATUS="3")
+        # it exits 0 by its own contract, so this one died
+        self.assertEqual(code, 1, out)
         self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline run"))], log)
         # P0's TLS server needs the Node that prepare installs, before the network is filtered
         self.assertLess(self.index(log, "guest-baseline prepare "), self.index(log, "pfctl -E"))

@@ -12,7 +12,8 @@ one of
   stage1-final   the same, with its other lane
   panes          the browser-pane probes (panes/run_panes.py)
   node           stage 4's run A. Its programs are not written yet; "node" below says what they must be
-or one of verify.py's modes, or baseline, alone. Several may be named, if their time limits fit in the job together.
+or selftest or session, the two of verify.py's modes that have a verdict without the others: it judges none of the rest, nor
+the suites, in a log that lacks session's report. Several may be named, if their time limits fit in the job together.
 A name it does not know, no name, or a selection that cannot run exits 2 with the reason, and prints nothing else.
 
 node: the build puts at probes/node/ (electron/tests/node-probes in the checkout)
@@ -21,7 +22,9 @@ node: the build puts at probes/node/ (electron/tests/node-probes in the checkout
                        Before the login no Node, Aqua WebKit or keychain of the run's is there yet.
                        Both print their reports to stdout, and are killed at BOUNDS' seconds
   verify.py LOG        reads the reports of both halves from LOG; its last line is "node: " and a verdict that starts with
-                       PASS, FAIL or INCOMPLETE, and it exits 0 only on PASS. The guest runs it too, under python 2.7
+                       PASS, FAIL or INCOMPLETE, and it exits 0 only on PASS. The guest runs it too, under python 2.7. In
+                       the guest LOG holds the first half once. In a job's log, fetched, it is there twice, line for line
+                       the same: guest-prepare.sh printed it, in case the job ended there, and guest-run.sh again
 """
 import collections
 import os
@@ -33,11 +36,14 @@ sys.path.insert(0, HERE)
 import verify  # noqa: E402
 
 STAGES = ("stage0", "stage1-before", "stage1-final", "panes", "node")
-MODES = tuple(verify.RULES) + ("baseline",)
-# spec: .github/workflows/release.yml on-mavericks -- its 120 minutes, less 15 for the boot, the install and the runtime tests
+MODES = ("selftest", "session")
+# spec: electron/tests/probes/judge.py -- the selections that may pass with the network filter off. None says so today
+UNFILTERED = ()
+# spec: .github/workflows/release.yml on-mavericks -- its 120 minutes, less 15 for what is not counted below: 620 s in G1 (run
+#       51867871824), which are the boot, the install, the runtime tests, and what guest-run.sh installs
 ROOM = 6300
-# seconds each may take. The probes' 300 is no limit they hold: they took 2 minutes (run 51791824941)
-PROBES = 300
+# the seconds after which each part stops itself; test_selection.py holds them to the scripts' own
+PROBES = 45 * (6 + 3 * 4)  # spec: electron/tests/probes/run-probes.sh PROBE_WATCHDOG -- six modes, and three of four legs, the cleaning included
 SUITES = 4500             # spec: electron/tests/baseline/guest-baseline.sh BASELINE_BUDGET
 STAGE1 = 3600 + 1500      # spec: electron/tests/baseline/guest-stage1.sh STAGE1_BUDGET, and guest-run.sh's for the suites then
 PANES = 900               # spec: electron/tests/panes/run_panes.py PANES_BUDGET
@@ -77,7 +83,7 @@ def plan(names, by):
         raise Refused("%s cannot share a run" % " and ".join(stage1))
     whole = "stage0" in names or bool(stage1)
     found = {"names": names, "by": by, "stage1": "".join(stage1), "panes": "panes" in names, "node": "node" in names,
-             "probes": [mode for mode in verify.RULES if whole or mode in names], "baseline": whole or "baseline" in names}
+             "probes": [mode for mode in verify.RULES if whole or mode in names], "baseline": whole}
     if found["node"]:
         for program in ("guest-node.sh", "verify.py"):
             if not os.path.isfile(os.path.join(node_directory(), program)):

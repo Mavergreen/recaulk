@@ -13,7 +13,8 @@ KEPT="${NODE_PREPARE_LOG:-/private/var/tmp/recaulk-electron-node-before-login.lo
 # spec: electron/tests/probes/test_selection.py -- the same two keys as guest-run.sh's
 [ -x "${GUEST_MARKER:-/usr/local/sbin/guest-macosx-shutdown}" ] || { say "not a disposable mavericks-vm guest, so nothing ran"; exit 0; }
 [ "${RECAULK_ELECTRON_PROBES:-}" = true ] || { say "no probes run asked for this, so nothing ran"; exit 0; }
-plan="$("$PYTHON" "$HERE/selection.py" plan 2>&1)" || { say "$plan"; exit 0; }
+exec 2>&1
+plan="$("$PYTHON" "$HERE/selection.py" plan)" || { say "the selection cannot run, so nothing ran"; exit 0; }
 eval "$plan"
 [ -n "$node" ] || { say "node is not selected, so nothing ran"; exit 0; }
 { : > "$KEPT"; } 2>/dev/null || { say "could not write $KEPT, so nothing ran"; exit 0; }
