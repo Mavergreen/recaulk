@@ -1,5 +1,6 @@
 # platform: host-agnostic
 # spec: electron/content/grammar.md -- the committed content of I = 1, C = 0 is what the document says it is
+import copy
 import glob
 import hashlib
 import json
@@ -13,11 +14,12 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 CONTENT = os.path.join(ROOT, "electron", "content")
 sys.path[:0] = [CONTENT, HERE]
 import contentlib as c  # noqa: E402
+import receiptlib  # noqa: E402
 import variant  # noqa: E402
 
 C0 = os.path.join(CONTENT, "I1-C0")
 FILES = ["aliases.json", "classes.json", "constraints.json", "defaults-table.json", "inventory.json",
-         "preferences.json", "runtime.json"]
+         "preferences.json", "requirements.json", "runtime.json", "vocabulary.json"]
 
 
 def read(path):
@@ -50,8 +52,21 @@ class Files(unittest.TestCase):
     def test_an_unknown_or_missing_file_refuses(self):
         # spec: grammar.md "The content's files" (Drydock's freeze review of c8ffdab, B1)
         self.variant(lambda d: None)
-        for f in (lambda d: d.update({"vocabulary.json": {"content": 0, "interface": 1}}), lambda d: d.pop("runtime.json"),
+        for f in (lambda d: d.update({"another.json": {"content": 0, "interface": 1}}), lambda d: d.pop("runtime.json"),
+                  lambda d: d.pop("requirements.json"), lambda d: d.pop("vocabulary.json"),
                   lambda d: d["runtime.json"].update(webkit={"floor": "1"})):
+            with self.assertRaises(c.ContentError):
+                self.variant(f)
+
+    def test_the_requirements_and_the_vocabulary_are_read(self):
+        entry = {"name": "a", "world": "main", "parameters": [], "returns": ["undefined"], "implements": ["api:app"], "meaning": "x",
+                 "tests": ["recaulk:tests/x.js#a"]}
+        self.variant(lambda d: d["vocabulary.json"]["entries"].append(entry))
+        for f in (lambda d: d["requirements.json"].update(node=[]), lambda d: d["requirements.json"]["node"][0].update(more=1),
+                  lambda d: d["requirements.json"].pop("capabilities"), lambda d: d["requirements.json"].update(webkit={"floor": "1"}),
+                  lambda d: d["runtime.json"]["cxx_runtime"].update(product="libcxx30"),
+                  lambda d: d["vocabulary.json"]["entries"].append(dict(entry, implements=["api:nothing"])),
+                  lambda d: d["vocabulary.json"]["entries"].append(dict(entry, world="page")), lambda d: d["vocabulary.json"].pop("entries")):
             with self.assertRaises(c.ContentError):
                 self.variant(f)
 
@@ -101,6 +116,12 @@ class Inventory(unittest.TestCase):
             self.assertEqual(sorted(e), ["electron", "failure", "id", "status", "tests"], e["id"])
             self.assertEqual((e["status"], e["failure"], e["tests"]), ("unverified", "error", []), e["id"])
             c.check_ranges(e["electron"])
+
+    def test_the_supplement_gives_every_cap(self):
+        # platform: the rest of the inventory needs 480 MB of Electron's files (tests/electron/content-regenerate.sh); this doesn't
+        caps = json.loads(read(os.path.join(CONTENT, "supplement.json")).decode())["caps"]
+        want = {"cap:" + x["name"] + ("@" + i if i else ""): x["electron"] for x in caps for i in x["contexts"] or [None]}
+        self.assertEqual({e["id"]: e["electron"] for e in self.inv["entries"] if e["id"].startswith("cap:")}, want)
 
     def test_context_is_written_exactly_when_the_owner_has_several(self):
         # spec: grammar.md "Contexts" -- decided for good in C = 0
@@ -459,6 +480,31 @@ class Revisions(unittest.TestCase):
             for (_, a), (_, b) in zip(dirs, dirs[1:]):
                 for old, new in zip(self.ids(a), self.ids(b)):
                     c.check_superset(old, new)
+
+    def test_each_content_keeps_the_rest_that_receipts_rely_on(self):
+        dirs = sorted(glob.glob(os.path.join(CONTENT, "I1-C*")), key=lambda d: int(d.rpartition("C")[2]))
+        for a, b in zip(dirs, dirs[1:]):
+            c.check_next_inventory(c.load("inventory.json", a), c.load("inventory.json", b))
+            receiptlib.check_next_node(c.load("requirements.json", a), c.load("requirements.json", b))
+            receiptlib.check_next_vocabulary(c.load("vocabulary.json", a), c.load("vocabulary.json", b))
+
+    def test_an_id_that_informs_never_gets_worse(self):
+        # spec: grammar.md "Ids" -- a strict app would be refused for something that no runtime can lack
+        old = c.load("inventory.json")
+
+        def changed(ident, **more):
+            new = copy.deepcopy(old)
+            [e.update(more) for e in new["entries"] if e["id"] == ident]
+            return new
+        c.check_next_inventory(old, old)
+        for ident in c.INFORMING:
+            c.check_next_inventory(old, changed(ident, status="full"))
+            for more in ({"status": "unavailable"}, {"electron": [["4.0.0", "45.0.0"]]}):
+                with self.subTest(ident, more=more), self.assertRaisesRegex(c.ContentError, ident):
+                    c.check_next_inventory(old, changed(ident, **more))
+        c.check_next_inventory(old, changed("cap:service-worker-preload", status="unavailable"))
+        with self.assertRaises(c.ContentError):
+            c.check_next_inventory(old, dict(old, entries=[e for e in old["entries"] if e["id"] != "cap:node-minor"]))
 
     def test_the_check_can_fail(self):
         c.check_superset({"api:app"}, {"api:app", "api:app.quit"})

@@ -1,0 +1,66 @@
+{
+ "schema": 1,
+ "document": "vocabulary",
+ "interface": 1,
+ "file": [
+  "vocabulary.json: the functions of the runtime's that an adapted file may call. It is one of the content's files, encoded as grammar.md says.",
+  "An edit is one call: globalThis.__mavergreenElectronAdaptations.entry_name(arguments), the entry's name with _ for each -, with as many arguments as there are parameters."
+ ],
+ "limits": {"bytes": 1048576, "depth": 64, "values": 1048576},
+ "wrong": "The runtime isn't built, and Drydock doesn't take the content.",
+ "root": "vocabulary",
+ "types": {
+  "vocabulary": {"type": "object", "fields": {
+   "content": {"type": "revision", "required": true, "about": "C, as in the content's other files"},
+   "entries": {"type": "entries", "required": true, "about": "None yet"},
+   "interface": {"type": "interface", "required": true, "about": "I"}
+  }},
+  "revision": {"type": "integer", "min": 0, "max": 9007199254740991},
+  "interface": {"type": "integer", "min": 1, "max": 1},
+  "entries": {"type": "array", "items": "entry", "min": 0, "max": 1000, "order": "by:name"},
+  "entry": {"type": "object", "fields": {
+   "name": {"type": "entry-name", "required": true, "about": "It starts with a letter, because the call has it as a property's name"},
+   "world": {"type": "world", "required": true, "about": "Where it is defined"},
+   "parameters": {"type": "parameters", "required": true, "about": "In the order of the call"},
+   "returns": {"type": "value-types", "required": true, "about": "What a call may give"},
+   "implements": {"type": "inventory-ids", "required": true, "about": "The uses that a call of it may stand for"},
+   "meaning": {"type": "note", "required": true, "about": "What it does, with each difference from the API, and what its promise gives if it returns one"},
+   "tests": {"type": "test-refs", "required": true, "about": "The tests that back it, in grammar.md's form"},
+   "withdrawn": {"type": "withdrawn", "required": false, "about": "The C that withdrew it. Absent on a good entry"}
+  }},
+  "withdrawn": {"type": "integer", "min": 1, "max": 9007199254740991},
+  "entry-name": {"type": "string", "min": 1, "max": 64, "pattern": "[a-z][0-9a-z]*(-[0-9a-z]+)*"},
+  "world": {"type": "word", "of": ["main", "page", "preload"]},
+  "parameters": {"type": "array", "items": "parameter", "min": 0, "max": 16, "order": "kept"},
+  "parameter": {"type": "object", "fields": {
+   "name": {"type": "parameter-name", "required": true, "about": "For people, and unlike the others of its entry"},
+   "types": {"type": "value-types", "required": true, "about": "What an argument may be"}
+  }},
+  "parameter-name": {"type": "string", "min": 1, "max": 64, "pattern": "[a-z][0-9A-Za-z]*"},
+  "value-types": {"type": "array", "items": "value-type", "min": 1, "max": 9, "order": "code-point"},
+  "value-type": {"type": "word", "of": ["array", "boolean", "function", "null", "number", "object", "promise", "string", "undefined"]},
+  "inventory-ids": {"type": "array", "items": "inventory-id", "min": 1, "max": 1000, "order": "code-point"},
+  "inventory-id": {"type": "known", "of": "inventory-id"},
+  "note": {"type": "string", "min": 1, "max": 1024},
+  "test-refs": {"type": "array", "items": "test-ref", "min": 1, "max": 1000, "order": "code-point"},
+  "test-ref": {"type": "string", "min": 1, "max": 1024, "pattern": "recaulk:[0-9A-Za-z._-]+(/[0-9A-Za-z._-]+)*#[0-9a-z]+(-[0-9a-z]+)*(@sha256:[0-9a-f]{64})?"}
+ },
+ "rules": [
+  {"id": "file", "by": ["drydock", "runtime"], "when": "reading", "wrong": "Refused.",
+   "says": "It is canonical and within the limits, and its content is that of the content it is in."},
+  {"id": "interface", "by": ["drydock", "runtime"], "when": "reading", "wrong": "Refused.",
+   "says": "interface is an I that the reader serves. It is read before the shape is."},
+  {"id": "shape", "by": ["drydock", "runtime"], "when": "reading", "wrong": "Refused.",
+   "says": "Every field is there, no other is, and each has its type and is within its limits."},
+  {"id": "entries", "by": ["drydock", "runtime"], "when": "reading", "wrong": "Refused.",
+   "says": "Each id in implements runs where the entry is defined: main is the context main, preload is preload, and page is renderer. An id with no context has its owner's bare_context, and a cap: with none fits every world. An entry's parameters have different names. Its tests are as parse_test_ref says."},
+  {"id": "worlds", "by": ["drydock", "runtime"], "when": "reading", "wrong": "Refused.",
+   "says": "Every entry's world is main. What preload and page can promise rests on something that no run on 10.9 has measured (the rule defined). When one has, the content that first has such an entry comes with a reader that takes it, and this rule goes; the format stays as it is."},
+  {"id": "kept", "by": ["drydock", "runtime"], "when": "writing", "wrong": "The later content isn't published.",
+   "says": "A later C has every entry of the earlier one, with nothing changed but tests (Drydock's amendment 13, B). One thing may be added: withdrawn, on an entry that turns out to be unsafe or broken. It is the C that first has it, and is never changed or removed. Withdrawing doesn't touch the status of what the entry implements, which says how the API itself does. What a receipt that names such an entry gets is in the receipt's rules vocabulary and withdrawn."},
+  {"id": "defined", "by": ["runtime"], "when": "launch", "wrong": "Without it the call throws a TypeError, and does nothing.",
+   "says": "In main, before any of the app's code, __mavergreenElectronAdaptations is a property of globalThis that isn't enumerable, writable or configurable. Its value is a frozen object with no prototype, which has the entries of main that the receipt's adaptations name, and no others. Where a receipt names none, there is no such property. main is the main process's own thread and context: a process that runs as Node, a utility process, a worker thread and a new context of vm have none. For the other two worlds nothing is promised yet. preload would have the like in the main frame only. In page, which documents have it is UNVERIFIED: frames get none of the runtime's scripts, and a popup's first empty document and one after document.open() are doubtful. That either has it before any of the app's code is UNVERIFIED too."},
+  {"id": "called", "by": ["runtime"], "when": "launch", "wrong": "It throws a TypeError, and does nothing.",
+   "says": "Arguments are as many as the parameters, and each is of one of its types. The first of these that fits is a value's type: undefined, null, boolean, number, string, function, array (Array.isArray), promise (one of the language's own, of any realm), object. A symbol and a BigInt are none. A withdrawn entry throws whatever its arguments are. An entry checks who calls as the API's own call would, and never takes the call as proof that Drydock's edit made it. So an entry in page grants nothing that every script of that page may not have."}
+ ]
+}

@@ -1,0 +1,83 @@
+{
+ "schema": 1,
+ "document": "requirements",
+ "interface": 1,
+ "file": [
+  "requirements.json: what the runtime asks of the target, and what it presents to an app. It is one of the content's files, encoded as grammar.md says, so its values may change with each C.",
+  "It is built into the runtime. No switch, variable or file chooses another."
+ ],
+ "limits": {"bytes": 1048576, "depth": 64, "values": 1048576},
+ "wrong": "The runtime isn't built.",
+ "root": "requirements",
+ "types": {
+  "requirements": {"type": "object", "fields": {
+   "content": {"type": "revision", "required": true, "about": "C, as in the content's other files"},
+   "interface": {"type": "interface", "required": true, "about": "I"},
+   "webkit": {"type": "webkit", "required": true, "about": "What the runtime asks of Aqua WebKit"},
+   "node": {"type": "nodes", "required": true, "about": "Each Node that the runtime can run an app on. What it says is the same for everybody; share/node/embedding.json says what is installed"},
+   "presentations": {"type": "presentations", "required": true, "about": "Every pair of versions that the runtime presents to an app, superseded ones that it still serves included. An app whose pair isn't here is refused, so an empty list refuses every app"},
+   "capabilities": {"type": "capabilities", "required": true, "about": "What a receipt's requirements.capabilities may name. A runtime with this content has every one, and a later C removes none"}
+  }},
+  "revision": {"type": "integer", "min": 0, "max": 9007199254740991},
+  "interface": {"type": "integer", "min": 1, "max": 1},
+  "webkit": {"type": "object", "fields": {
+   "floor": {"type": "webkit-version", "required": true, "about": "The lowest CFBundleVersion of WebKit.framework that the runtime runs on"}
+  }},
+  "webkit-version": {"type": "string", "min": 6, "max": 64, "pattern": "9[0-9]{3}(\\.(0|[1-9][0-9]*))+"},
+  "nodes": {"type": "array", "items": "node", "min": 1, "max": 16, "order": "json-text"},
+  "node": {"type": "object", "fields": {
+   "cxx_runtime": {"type": "cxx-runtime", "required": true, "about": "The C++ runtime that the floor's libnode is built against, as its embedding.json has it"},
+   "floor": {"type": "product-release", "required": true, "about": "The lowest release of the product that the runtime runs on. Its first number is Node's major version, N, and the product is nodeN, in /usr/local/mavergreen/nodeN"},
+   "modules": {"type": "modules-version", "required": true, "about": "process.versions.modules: the NODE_MODULE_VERSION that every release of it has. Conversion takes an addon that isn't N-API only if it was built for this. The number that Electron gives its own Node never counts"},
+   "napi": {"type": "napi-version", "required": true, "about": "The process.versions.napi of the floor. That no later release of the major has less is UNVERIFIED, so the loader checks it. Conversion takes an N-API addon that needs no more"}
+  }},
+  "cxx-runtime": {"type": "object", "fields": {
+   "min_version": {"type": "product-release", "required": true, "about": "The lowest release of the product that the floor takes. It is there to be named. At launch the installed Node's own min_version counts (rule installed), because a later release may take another, and each addon's (the receipt's rule addons)"},
+   "product": {"type": "product-name", "required": true, "about": "The Mavergreen product, such as libcxx22. Every release of this Node that the runtime takes is on it"}
+  }},
+  "product-name": {"type": "string", "min": 1, "max": 64, "pattern": "[0-9a-z]+(-[0-9a-z]+)*"},
+  "product-release": {"type": "string", "min": 17, "max": 64, "pattern": "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)-mavericks\\.(0|[1-9][0-9]*)"},
+  "modules-version": {"type": "integer", "min": 1, "max": 99999},
+  "napi-version": {"type": "integer", "min": 1, "max": 999},
+  "presentations": {"type": "array", "items": "presentation", "min": 0, "max": 1000, "order": "json-text"},
+  "presentation": {"type": "object", "fields": {
+   "electron": {"type": "version-ranges", "required": true, "about": "The Electron versions of the originals it is for. process.versions.electron is the original's own"},
+   "chrome": {"type": "number-text", "required": true, "null": true, "about": "process.versions.chrome for them, or null for each original's own, as its receipt has it"},
+   "reason": {"type": "note", "required": true, "about": "Why the runtime says so, though its engine is another"},
+   "test": {"type": "test-ref", "required": true, "about": "The test that backs it, in grammar.md's form"}
+  }},
+  "version-ranges": {"type": "ranges", "max": 100},
+  "capabilities": {"type": "array", "items": "capability", "min": 0, "max": 1000, "order": "by:name"},
+  "capability": {"type": "object", "fields": {
+   "name": {"type": "capability-name", "required": true, "about": "Its name, which never changes its meaning"},
+   "meaning": {"type": "note", "required": true, "about": "What an app gets"},
+   "test": {"type": "test-ref", "required": true, "about": "The test that backs it, in grammar.md's form"}
+  }},
+  "capability-name": {"type": "string", "min": 1, "max": 64, "pattern": "[0-9a-z]+(-[0-9a-z]+)*"},
+  "number-text": {"type": "string", "min": 1, "max": 64, "pattern": "(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*))*"},
+  "note": {"type": "string", "min": 1, "max": 1024},
+  "test-ref": {"type": "string", "min": 1, "max": 1024, "pattern": "recaulk:[0-9A-Za-z._-]+(/[0-9A-Za-z._-]+)*#[0-9a-z]+(-[0-9a-z]+)*(@sha256:[0-9a-f]{64})?"}
+ },
+ "rules": [
+  {"id": "file", "by": ["drydock", "runtime"], "when": "reading", "wrong": "Refused.",
+   "says": "It is canonical and within the limits, and its content is that of the content it is in."},
+  {"id": "interface", "by": ["drydock", "runtime"], "when": "reading", "wrong": "Refused.",
+   "says": "interface is an I that the reader serves. It is read before the shape is."},
+  {"id": "shape", "by": ["drydock", "runtime"], "when": "reading", "wrong": "Refused.",
+   "says": "Every field is there, no other is, and each has its type and is within its limits."},
+  {"id": "nodes", "by": ["drydock", "runtime"], "when": "reading", "wrong": "Refused.",
+   "says": "No two items of node have one major version, or one modules. runtime.json's cxx_runtime is that of the item with the lowest major, and no item's product is system, which is 10.9's own library and has no release. For an app, the cxx_runtime of the item it is converted for or runs on is the one that counts."},
+  {"id": "kept", "by": ["drydock", "runtime"], "when": "writing", "wrong": "The later content isn't published.",
+   "says": "A later C has an item for every major that an earlier one has, unless the maintainer has decided, on record, that the major leaves (Drydock's amendment 13, B). Then strict refuses the apps recorded for it, naming the major, and no-strict goes by the rule chosen. An item that stays keeps this: its floor and its napi never go down, and the floor goes up only when the runtime can't work with less (Drydock's amendment 12, A). modules, napi and cxx_runtime are facts of the floor, so they change only when it does. A new modules or another C++ product asks for a new conversion of the apps whose addons depend on it, and of no others."},
+  {"id": "converted", "by": ["drydock"], "when": "writing", "wrong": "strict: conversion refuses, naming both versions. no-strict: the item with the highest major, and a finding, cap:node-major, unresolved, with a note (Drydock's amendment 9).",
+   "says": "An app is converted for the item that has the major version of input.electron.node. environment's process.versions.node is that major alone, and every modules in requirements.node is that item's. If the major is the same, and input.electron.node has a later minor version than the floor, the app may use something that this Node lacks. That refuses nothing, and gets a finding, cap:node-minor, unresolved, with a note."},
+  {"id": "imports", "by": ["drydock"], "when": "writing", "wrong": "Conversion refuses the addon, or replaces it.",
+   "says": "This judges the import table of an addon's x86_64 slice, and of no other slice. A name counts as taken from the program that loads the addon if it is looked up dynamically, or in the main executable; in a flat namespace, where no name says its library, if no library that the addon links exports it. An addon is recorded with napi only if every such name is an N-API function, napi_ or node_api_, that the item's Node exports. Its number is what its node_api_module_get_api_version_v1 returns, or 8 if it has none; one that returns anything but a constant that can be read from its code refuses. An addon that takes any other name, such as uv_ or V8's, is recorded with modules, and was built with that Node's headers. The module version that it registers says so. One that takes N-API and another name such as uv_ registers none, so it refuses unless conversion built it with those headers itself. A name that neither the item's Node nor a library that the addon links exports, such as SSL_ and EVP_ names, which this Node keeps in a library of its own, refuses, and so does one that conversion can't place. A weak import that nothing exports is no refusal: the addon can look whether it is there before it calls it. That 10.9 then gives it null is UNVERIFIED. What each item's Node exports is in the interface artifact, in node-exports/FLOOR.txt, which Recaulk makes from that release's libnode. What a Mac's own libraries export is Drydock's to pin. dlopen and dlsym can take a name that no table shows. An addon that imports either isn't refused for it, and gets a finding, cap:node-addon-lookup, unresolved, with a note. An addon's cxx_runtime, if it has one, is of the item's product. One on another, 10.9's own included, refuses unless conversion relinks it (Drydock's amendment 4), which gets a finding, cap:cxx-runtime-relinked, unresolved, with a note."},
+  {"id": "installed", "by": ["runtime"], "when": "launch", "wrong": "That Node counts as not installed. If no other will do, the app is refused, naming what is wrong, and the product and release to install.",
+   "says": "An installed Node is one of these if its share/node/embedding.json is of schema 1, and has every key that 24.24.0-mavericks.15 has, each of its type, cxx_runtime's two included. A key that the runtime doesn't know is passed over. That is node24's own promise, in mavergreen-nodejs's README.md, Embedding libnode, at e25849d, which isn't on its main branch yet: the file stays at schema 1 for as long as node24 is released, every key stays, and a new fact is a new key, which never changes or narrows what the others say. Another product, such as node26, is listed only once it promises the same. arch is x86_64. release is of node_version, of the same major, and at least the floor, compared number by number. module_version is the same, napi_version is at least napi, and cxx_runtime's product is the same. The C++ library that its libnode's load commands lead to is of that product, and of a release at least cxx_runtime's min_version, by the mavergreen.plist of the prefix that holds its real path; without one that can be read, it isn't (Drydock's amendment 13, B). This is read from the files, before any of them is loaded. The library that is then loaded is checked as grammar.md says. None of this tells whether the release still fits the C++ interface that the runtime was built against, which is the rule bound's. A release without the file is too old."},
+  {"id": "bound", "by": ["runtime"], "when": "launch", "wrong": "Refused in either mode, by name, before any of the app's code, giving the release of the Node, with an observation: requirement-refused, node. No other Node is tried, because this one's libnode may be loaded.",
+   "says": "The runtime's core binds to the chosen Node's libnode with every name found at once (RTLD_NOW), so a name that this release no longer has is a refusal, and not a crash later. node24 promises that addons keep working across releases of one module_version, and promises nothing of the kind for a program built against its C++ interface, across minor versions. A class that changed its form and kept its names can't be seen here: UNVERIFIED, and to be caught before a release, by a test of the core as built against the floor's headers. A release that is known to break the runtime is one that a later runtime refuses by name, from a list of its own and not the content's. This is Drydock's amendment 13, A, which narrows its amendments 10, A and 12, A."},
+  {"id": "chosen", "by": ["runtime"], "when": "launch", "wrong": "Refused in either mode, naming the addon or the product that is lacking, with an observation: requirement-refused, node or addon.",
+   "says": "The app runs on the installed Node that has the major of environment's process.versions.node, if it meets every addon: by the napi, the modules and the C++ product that it really has, not only the content's. One that doesn't counts as missing (Drydock's amendment 13, B). If there is none such, no-strict takes the highest that does, and strict refuses. The receipt's rules node and addons are then checked against the one chosen. This is Drydock's amendment 12, A."}
+ ]
+}

@@ -1,0 +1,156 @@
+{
+ "schema": 1,
+ "document": "observation",
+ "interface": 1,
+ "file": [
+  "~/Library/Logs/<CFBundleIdentifier>/drydock-electron/: the files' names and their rotation are Recaulk's own.",
+  "One document is one line: RFC 8785 canonical JSON in UTF-8 and one newline, written with one write.",
+  "A line has no host, address, title, message, channel name, argument, switch, environment variable or path, and no text of the app's or a page's. Every string in it is a digest, a version, a time or a name that this schema or the content lists."
+ ],
+ "limits": {"bytes": 4096, "depth": 64, "values": 1048576},
+ "wrong": "The writer doesn't write the line, and counts it as dropped; the app goes on. The reader leaves out that line and no other, and says how many it left out and why. A line left out is never read as an absence of trouble.",
+ "root": "line",
+ "types": {
+  "line": {"type": "object", "fields": {
+   "time": {"type": "time", "required": true, "about": "When, in UTC"},
+   "receipt": {"type": "sha256", "required": true, "about": "The SHA-256 of the app's receipt.json. An app with no valid receipt writes no line"},
+   "runtime": {"type": "runtime", "required": true, "about": "What wrote the line"},
+   "webkit": {"type": "version-text", "required": true, "null": true, "about": "CFBundleVersion of the installed WebKit.framework, null if it couldn't be read"},
+   "node": {"type": "node", "required": true, "null": true, "about": "The Node in use, null if none is yet"},
+   "mip": {"type": "flag", "required": true, "null": true, "about": "Whether MIP is active, null if that couldn't be told"},
+   "event": {"type": "event", "required": true, "about": "What happened"}
+  }},
+  "time": {"type": "string", "min": 20, "max": 20, "pattern": "[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)Z"},
+  "sha256": {"type": "string", "min": 64, "max": 64, "pattern": "[0-9a-f]{64}"},
+  "version-text": {"type": "string", "min": 1, "max": 64, "pattern": "[0-9][0-9A-Za-z.+_-]*"},
+  "flag": {"type": "boolean"},
+  "runtime": {"type": "object", "fields": {
+   "build": {"type": "version-text", "required": true, "about": "Recaulk's release"},
+   "interface": {"type": "interface", "required": true, "about": "The I of the app's receipt, whose schema the line has"},
+   "content": {"type": "revision", "required": true, "about": "The runtime's own C"}
+  }},
+  "interface": {"type": "integer", "min": 1, "max": 1},
+  "revision": {"type": "integer", "min": 0, "max": 9007199254740991},
+  "node": {"type": "object", "fields": {
+   "version": {"type": "version-text", "required": true, "about": "process.versions.node"},
+   "modules": {"type": "modules-version", "required": true, "about": "process.versions.modules"}
+  }},
+  "modules-version": {"type": "integer", "min": 1, "max": 99999},
+
+  "event": {"type": "choice", "by": "kind", "of": {
+   "adaptation-withdrawn": "adaptation-withdrawn",
+   "configuration-created": "configuration-created", "configuration-refused": "configuration-refused",
+   "entry-used": "entry-used", "failure": "failure", "launched": "launched", "late-message-refused": "late-message-refused",
+   "launch-switches": "launch-switches",
+   "lines-dropped": "lines-dropped", "outside-preload": "outside-preload", "record-refused": "record-refused",
+   "requirement-refused": "requirement-refused", "status-worse": "status-worse", "sync-unanswered": "sync-unanswered",
+   "unclean-end": "unclean-end", "unrecorded": "unrecorded"
+  }},
+  "launched": {"type": "object", "fields": {
+   "mode": {"type": "launch-mode", "required": true, "about": "How the run began: app, or node if it was asked to run as plain Node"},
+   "cxx_runtime": {"type": "product-release", "required": true, "null": true, "about": "The release of libcxx22 that Node is bound to, null if it couldn't be read"},
+   "snapshot": {"type": "flag", "required": true, "about": "Whether Node started from its snapshot"},
+   "node_major_differs": {"type": "flag", "required": true, "about": "Whether this Node's major version isn't the original's, or isn't the one the app was converted for. The receipt's rule node: a strict app doesn't get this far"}
+  }},
+  "adaptation-withdrawn": {"type": "object", "fields": {
+   "entry": {"type": "vocabulary-entry", "required": true, "about": "An entry of vocabulary.json that the receipt names, and that the runtime's content has withdrawn. One line for each, at launch (Drydock's amendment 12, B)"},
+   "refused": {"type": "flag", "required": true, "about": "true: the app is strict, and stopped. false: it went on, and a call of the entry throws"}
+  }},
+  "vocabulary-entry": {"type": "known", "of": "vocabulary"},
+  "launch-switches": {"type": "object", "fields": {
+   "count": {"type": "count", "required": true, "about": "How many words of the command line it is about"},
+   "refused": {"type": "flag", "required": true, "about": "true: they ask for protection or a route that the runtime can't give, and the app stopped. false: they look like switches and were not applied, and the app went on"}
+  }},
+  "launch-mode": {"type": "word", "of": ["app", "node"]},
+  "product-release": {"type": "string", "min": 17, "max": 64, "pattern": "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)-mavericks\\.(0|[1-9][0-9]*)"},
+  "unclean-end": {"type": "object", "fields": {}},
+  "configuration-created": {"type": "object", "fields": {
+   "creation": {"type": "creation-kind", "required": true, "about": "The kind of creation"},
+   "class": {"type": "class-id", "required": true, "about": "The class it fell in"}
+  }},
+  "configuration-refused": {"type": "object", "fields": {
+   "creation": {"type": "creation-kind", "required": true, "about": "The kind of creation"},
+   "reason": {"type": "creation-reason", "required": true, "about": "Which check refused it"},
+   "preferences": {"type": "preferences", "required": true, "about": "The names, never the values, of the content's preferences that it was refused for. An unknown one isn't named"},
+   "attribute": {"type": "attribute-name", "required": true, "null": true, "about": "The <webview> attribute it was refused for, if it is one that the content lists"}
+  }},
+  "creation-reason": {"type": "word", "of": ["always-refused", "attach-request", "attribute", "no-class", "not-recorded", "preload", "session"]},
+  "record-refused": {"type": "object", "fields": {
+   "record": {"type": "app-record", "required": true, "about": "The app-wide record that the call, switch or option isn't allowed by. The line never names the switch or scheme"}
+  }},
+  "requirement-refused": {"type": "object", "fields": {
+   "requirement": {"type": "requirement", "required": true, "about": "What wasn't met, at launch or when an addon was asked for"}
+  }},
+  "requirement": {"type": "word", "of": ["addon", "arch", "capability", "cxx-runtime", "environment", "node", "os", "webkit"]},
+  "status-worse": {"type": "object", "fields": {
+   "entry": {"type": "inventory-id", "required": true, "about": "The entry the receipt relied on"},
+   "before": {"type": "status", "required": true, "about": "Its status in the receipt"},
+   "now": {"type": "status", "required": true, "null": true, "about": "Its status now, null if it has none for the app's version"},
+   "refused": {"type": "flag", "required": true, "about": "true for a strict app, which stops, and false for a no-strict one, which goes on"}
+  }},
+  "entry-used": {"type": "object", "fields": {
+   "entry": {"type": "inventory-id", "required": true, "about": "The entry the app used"},
+   "status": {"type": "lesser-status", "required": true, "null": true, "about": "Its status, which isn't full, null if it has none for the app's version"}
+  }},
+  "failure": {"type": "object", "fields": {
+   "entry": {"type": "inventory-id", "required": true, "about": "The entry the app used"},
+   "failure": {"type": "failure-word", "required": true, "about": "What the app got: an error, its end, or nothing. ignored is a call that returns nothing and can't work: it did nothing, and the app goes on"}
+  }},
+  "sync-unanswered": {"type": "object", "fields": {
+   "count": {"type": "count", "required": true, "about": "How many sendSync calls got no answer, because their page was closing"},
+   "origin": {"type": "origin", "required": true, "about": "The class of the page's origin"}
+  }},
+  "late-message-refused": {"type": "object", "fields": {
+   "count": {"type": "count", "required": true, "about": "How many"},
+   "message": {"type": "message-kind", "required": true, "about": "Which kind of message"},
+   "origin": {"type": "origin", "required": true, "about": "The class of the origin of the document it came from"}
+  }},
+  "lines-dropped": {"type": "object", "fields": {
+   "count": {"type": "count", "required": true, "about": "How many lines were lost since the last one written"}
+  }},
+  "outside-preload": {"type": "object", "fields": {}},
+  "unrecorded": {"type": "either", "has": "fuses", "then": "unrecorded-fuses", "else": "unrecorded-preferences"},
+  "unrecorded-fuses": {"type": "object", "fields": {
+   "fuses": {"type": "fuses", "required": true, "about": "Fuses that the runtime took the stricter state of, because the receipt is from before the content knew them"}
+  }},
+  "unrecorded-preferences": {"type": "object", "fields": {
+   "preferences": {"type": "some-preferences", "required": true, "about": "Preferences that the class alone decided, because the matching record lacks them"}
+  }},
+
+  "count": {"type": "integer", "min": 1, "max": 9007199254740991},
+  "origin": {"type": "word", "of": ["app", "file", "loopback", "remote"]},
+  "message-kind": {"type": "word", "of": ["claim", "invoke", "private", "send", "sync", "sync-unanswered", "to-host"]},
+  "failure-word": {"type": "word", "of": ["error", "ignored", "terminate"]},
+  "status": {"type": "word", "of": ["full", "partial", "unavailable", "unverified"]},
+  "lesser-status": {"type": "word", "of": ["partial", "unavailable", "unverified"]},
+  "creation-kind": {"type": "known", "of": "creation"},
+  "class-id": {"type": "known", "of": "class"},
+  "app-record": {"type": "known", "of": "app-record"},
+  "inventory-id": {"type": "known", "of": "inventory-id"},
+  "attribute-name": {"type": "known", "of": "attribute"},
+  "preference": {"type": "known", "of": "preference"},
+  "preferences": {"type": "array", "items": "preference", "min": 0, "max": 100, "order": "code-point"},
+  "some-preferences": {"type": "array", "items": "preference", "min": 1, "max": 100, "order": "code-point"},
+  "fuse": {"type": "known", "of": "fuse"},
+  "fuses": {"type": "array", "items": "fuse", "min": 1, "max": 100, "order": "code-point"}
+ },
+ "rules": [
+  {"id": "file", "by": ["runtime", "report"], "when": "reading", "wrong": "The line is left out, or not written.",
+   "says": "The line ends in its one newline, is canonical with no key twice, and is within the limits, newline included. A line torn by a crash fails this."},
+  {"id": "interface", "by": ["report"], "when": "reading", "wrong": "The line is left out, and report says that a newer Drydock is needed.",
+   "says": "runtime.interface is an I that the reader knows. It is read before the shape is."},
+  {"id": "shape", "by": ["runtime", "report"], "when": "reading", "wrong": "The line is left out, or not written.",
+   "says": "As for the receipt. A name must be one that the content defines. If runtime.content is later than the reader's own C, a name that the grammar allows and the reader doesn't know is kept, because ids are only ever added, and report marks it as unknown."},
+  {"id": "worse", "by": ["runtime", "report"], "when": "reading", "wrong": "The line is left out, or not written.",
+   "says": "In status-worse, now is worse than before, as got_worse says."},
+
+  {"id": "origin", "by": ["runtime"], "when": "writing", "wrong": "Never written wrongly: remote is the answer in doubt.",
+   "says": "app is a scheme of the app's own, file is file:, loopback is http or https to 127.0.0.0/8, ::1 or localhost, and everything else, an opaque origin included, is remote."},
+  {"id": "bounded", "by": ["runtime"], "when": "writing", "wrong": "Counted, and said in the next line that can be written.",
+   "says": "A line that can't be written is counted, and lines-dropped gives the number. entry-used is written once for each entry and run, and so is failure with ignored, which stands in place of entry-used for that call."},
+  {"id": "switches", "by": ["runtime"], "when": "writing", "wrong": "No line.",
+   "says": "launch-switches is written at most once for each run, and a launch that stops writes only the one that is refused. Each argument is judged by itself, wherever it stands. Not counted: one that doesn't start with -; one that starts with -psn_, which the system adds, or with -NS or -Apple, which are Cocoa's own settings (Drydock's amendment 12, C); anything after a bare --; and the arguments of a run as Node, which are Node's."},
+  {"id": "ends", "by": ["runtime"], "when": "writing", "wrong": "No line.",
+   "says": "launched is written once for each run of the app, when it starts. A process that runs as Node writes one only if neither the app nor another such process started it: an app may start many, and their lines would push out the others. unclean-end is written at the next launch after one that didn't end cleanly: a crash, but also a forced quit or a power cut."}
+ ]
+}

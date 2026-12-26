@@ -1,6 +1,6 @@
 # The interface artifact's grammars and content, `I = 1, C = 0`
 
-Provisional until Recaulk's first Electron release. Recaulk owns these grammars and Drydock reviews them (interfaces design, "Conformance fixtures"). Phases 5 and 6 may replace them only by bumping to `I = 2` before any release. `C = 0` claims no support: every inventory entry in it is `unverified`, and no class in it is enforced.
+Provisional until Recaulk's first Electron release. Recaulk owns these grammars and Drydock reviews them (interfaces design, "Conformance fixtures"). Drydock agreed the ten files and the four schemas on 2026-12-26. Phases 5 and 6 may replace them only by bumping to `I = 2` before any release. `C = 0` claims no support: every inventory entry in it is `unverified`, and no class in it is enforced.
 
 It answers Drydock's reviews of a619db2 (findings F1 to F20), fb33efa (N1 to N16) and ed409dd (R1 to R6), cited here by number, and its amendment 3. The later reviews' numbers are explained where they are used.
 
@@ -21,6 +21,8 @@ A claim about Electron here was read from Electron's source or from its `electro
 | `constraints.json` | the constraint kinds, the kinds of creation, the app-wide and handler records with their types, and the words for where a value came from |
 | `classes.json` | the configuration classes, and the kinds of creation that are always refused |
 | `runtime.json` | what the runtime requires and reports: the C++ runtime |
+| `requirements.json` | what the runtime asks of the target (WebKit's floor, and each Node it takes) and what it presents to an app |
+| `vocabulary.json` | the functions of the runtime's that an adapted file may call. It has none yet |
 | `defaults-table.json` | a stand-in for Drydock's defaults table, in the format `defaults-table.md` defines |
 
 **Encoding.** Each file is RFC 8785 canonical JSON in UTF-8 with no trailing newline, like the receipt. There are no floats, host paths or timestamps, and every integer is one a double holds exactly.
@@ -33,19 +35,21 @@ A set whose elements may be something other than strings (a condition's `in`, an
 
 ## What `I = 1` freezes
 
-**Only the format and meaning of the eight files above, as this document and `defaults-table.md` give them.** These parts of the interfaces design are not defined yet:
+**The format and meaning of the ten files above, of the receipt and of an observation,** as this document, `defaults-table.md` and the schemas give them. That includes the WebKit floor, the Node facts, the environment presentations and the adaptation vocabulary. A file or a field that these don't have is refused.
 
-- the WebKit floor, and the order of WebKit versions;
-- the environment presentations;
-- the Node facts;
-- the adaptation vocabulary;
-- the schemas of the receipt and of an observation.
-
-They join `I = 1` before anything with `I = 1` is published. Until then a file or field for one of them is refused.
-
-**These are closed, and a new one needs a new `I`:** the files and their fields, contexts, constraint kinds, the kinds of creation, the kinds of partition, the statuses, provenance words, the app-wide and handler records, the types a preference takes, the words of a defaults-table row, the values every A class has, the names a creation's record must have (`MUST_RECORD`), and which fuses a version's receipt must have (`FUSES`).
+**These are closed, and a new one needs a new `I`:** the files and their fields, the schemas' fields, words and rules (but for a rule that says itself how it may change, as `worlds` does), contexts, constraint kinds, the kinds of creation, the kinds of partition, the statuses, provenance words, the app-wide and handler records, the types a preference takes, the words of a defaults-table row, the values every A class has, the names a creation's record must have (`MUST_RECORD`), and which fuses a version's receipt must have (`FUSES`).
 
 **These lists of the reference code are facts about Electron, and may grow within `I = 1`** with a `C` that needs it, so a reader must not take them as frozen: `ALWAYS_INHERITED`, `APP_RECORDS`, `CHANGES`, `GUEST_ATTRIBUTES`, `LAST_BEFORE_20`, `LATER_FUSES`, `REFUSABLE` (the entries, not the kinds), `STRICT_TRUE` and `VALUED_SWITCHES`. An addition must leave every committed `C` valid, with the same answers.
+
+## The schemas
+
+`schemas/` holds one for the receipt, the observation, `requirements.json` and `vocabulary.json`: every field, its type and limits, and every rule, with who holds to it and what happens when it is broken. `schemalib.py` says what their language means, and `receiptlib.py` is the reference reader. Beside them, and part of the interface artifact too:
+
+- `schemas/hfs-names.json`, by which two names are one on a Mac's disk (`hfsnames.py`);
+- `webkit-order.json`, the order of the WebKit versions that `requirements.json`'s floor is compared in;
+- `node-exports/FLOOR.txt`, one for each Node in `requirements.json`: what that release's libnode exports, one name a line, in byte order. The rule `imports` uses it. `make-node-exports.sh` makes it from the released package.
+
+None of these is a file of the content, so `content.json` doesn't name them. **A new `C` that raises a Node's floor, or adds a Node, comes with its list.**
 
 ## Common rules
 
@@ -88,6 +92,12 @@ The module or class before the separator is the id's **owner**.
 - **`cap:`** is a property of the runtime that is not one API, or a documented surface that no module or class owns: `cap:partition-memory`, `cap:partition-persist`, `cap:renderer-node-integration`, `cap:window-open`, `cap:drag-regions`, `cap:sync-require@preload`, `cap:sync-require@renderer`.
   - `cap:remote-package` is the finding for an app that requires `@electron/remote`, and `cap:node-keychain` for a Node addon that uses the Keychain.
   - `cap:opaque-electron-use` is a use of Electron that names nothing ("Findings").
+  - `cap:service-worker-preload` is a session preload of `type: 'service-worker'`, which the runtime doesn't have: the call fails. Its finding is `unsupported`, with a note.
+  - **Four ids inform:** they say something of the app, and nothing that a runtime can lack. **So their status never gets worse in a later `C`**, and neither do their versions change. Each finding is `unresolved`, with a note.
+    - `cap:node-major`: the app's own Node has another major version than the one it is converted for (amendment 9). Only a `no-strict` app has it, because `strict` refuses.
+    - `cap:node-minor`: the app's own Node is of the same major and of a later minor version than the lowest release that the runtime takes, so the app may use something that isn't there.
+    - `cap:cxx-runtime-relinked`: a Node addon that conversion relinked from 10.9's own C++ library to the runtime's (amendment 4).
+    - `cap:node-addon-lookup`: a Node addon that imports `dlopen` or `dlsym`, so its import table may not show all that it uses.
   - `cap:default-permission-grant` is an app that has a page and no permission handler. Electron then approves every request, and the runtime denies it (N16).
 
 ### One surface, one spelling (F1)
@@ -172,7 +182,7 @@ Within an `I`, each `C`'s ids include every earlier `C`'s. An id is never rename
 
 An entry's fields are the ones interfaces seam 4 names: `id`, `status`, `electron`, `failure`, `tests`, and `notes` for a `partial` entry and no other. Every entry of `C = 0` is `unverified`, with `failure` `error` and no tests.
 
-**It is the whole surface (F3):** 2431 entries. `generate-inventory.py` takes the union of every module, class, member and event in `electron-api.json`, which Electron publishes with each release, over the releases `electron-api.pins` names. An API that a later release dropped keeps its entry. `api:remote@renderer`, for one, has the range 4.0.0 up to 14.0.0.
+**It is the whole surface (F3):** 2436 entries. `generate-inventory.py` takes the union of every module, class, member and event in `electron-api.json`, which Electron publishes with each release, over the releases `electron-api.pins` names. An API that a later release dropped keeps its entry. `api:remote@renderer`, for one, has the range 4.0.0 up to 14.0.0.
 
 - **The releases:** 307 of them, from 4.0.0 to 45.8.2. They are the first stable release of each minor version, the last release of each major version, and 44.12.2. `inventory.json`'s `releases` lists them, and `electron-api.pins` has the SHA-256 of each file.
   - 44.12.2 is Paseo's: `packages/desktop/package.json` at getpaseo/paseo v0.22.4, the version the installed Mavericks Paseo was converted from, has `"electron": "44.12.2"`.
@@ -371,7 +381,7 @@ So a class accepts `codeCache+secure+standard+supportFetchAPI` as one thing, and
 
 **`session_preloads` does not identify the script.** It says only that there is one, so another script, or a second one, is not refused. Each gets the surface and the world that the class gives a preload. Drydock reports the paths it can read as findings, and the runtime writes an observation when a script outside the payload is registered.
 
-**A session preload with `type: 'service-worker'` is not available in `C = 0`.** The call fails with `error`, and an observation, whatever this record says. A later `C` can give it a `cap:` id.
+**A session preload with `type: 'service-worker'` is not available in `C = 0`.** The call fails with `error`, and an observation, whatever this record says. Its finding is `cap:service-worker-preload`.
 
 ### Fuses
 

@@ -12,10 +12,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 C0 = os.path.join(HERE, "I1-C0")
 CONTEXTS = ("main", "node", "preload", "renderer", "service-worker", "utility", "worker")
 OPAQUE = "cap:opaque-electron-use"
+# spec: grammar.md "Ids" -- they say something of the app, and nothing that a runtime can lack
+INFORMING = ("cap:cxx-runtime-relinked", "cap:node-addon-lookup", "cap:node-major", "cap:node-minor")
 INTERFACE = 1
 # spec: grammar.md "The content's files" -- the files whose format I = 1 freezes; content.json names the others
 FILES = ("aliases.json", "classes.json", "constraints.json", "content.json", "defaults-table.json", "inventory.json",
-         "preferences.json", "runtime.json")
+         "preferences.json", "requirements.json", "runtime.json", "vocabulary.json")
 # spec: grammar.md "The inventory" -- from best to worst
 STATUSES = ("full", "partial", "unverified", "unavailable")
 PROVENANCE = ("default", "enforced", "explicit", "unresolved")
@@ -447,6 +449,16 @@ def got_worse(before, after):
     return order.index(after) > order.index(before)
 
 
+def check_next_inventory(old, new):
+    """spec: grammar.md "Ids are never removed", "Ids" -- NEW, a later content's, has every id of OLD, and no status of INFORMING
+    got worse."""
+    before, after = [{e["id"]: e for e in x["entries"]} for x in (old, new)]
+    check_superset(set(before), set(after))
+    for i in INFORMING:
+        if i in before and (got_worse(before[i]["status"], after[i]["status"]) or before[i]["electron"] != after[i]["electron"]):
+            raise ContentError("%s got worse, or is for other versions" % i)
+
+
 def check_refused_kinds(classes):
     """spec: grammar.md "Kinds that are always refused" -- none that a class enforces."""
     if not isinstance(classes["always_refused"], list):
@@ -658,6 +670,7 @@ def check_addon_links(required, links):
 
 def validate_content(directory):
     import defaultslib
+    import receiptlib
     # spec: interfaces design "Unknowns fail closed" -- a file this reader does not know would go unread
     if sorted(os.listdir(directory)) != sorted(FILES):
         raise ContentError("the content's files are %s, not %s" % (sorted(os.listdir(directory)), sorted(FILES)))
@@ -688,3 +701,7 @@ def validate_content(directory):
     fields(d["runtime.json"]["cxx_runtime"], ["min_version", "product"], "runtime.json's cxx_runtime")
     product_key(d["runtime.json"]["cxx_runtime"]["min_version"])
     defaultslib.validate(d["defaults-table.json"], d["preferences.json"], d["constraints.json"])
+    try:
+        receiptlib.check_content(d)
+    except receiptlib.s.Refused as e:
+        raise ContentError(str(e))
