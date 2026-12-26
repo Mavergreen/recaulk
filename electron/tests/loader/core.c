@@ -20,6 +20,8 @@ int ENTRY(int argc, char **argv, char **envp, const EHStart *start) {
     if (!f) return 3;
     fprintf(f, "app=%d envp=%d id=%s next=%d", start->app != NULL, envp && *envp, id, next > 2);
     fprintf(f, " given=%s", start->run.bundleId);
+    fprintf(f, " node=%s/%lld cxx=%s differs=%d", start->run.node, (long long)start->run.modules, start->cxxRelease, start->nodeMajorDiffers);
+    fprintf(f, " facts=%s resources=%s", start->node->release, start->resources);
     for (int i = 1; i < argc; i++) fprintf(f, " %s", argv[i]);
     fprintf(f, "\n");
     fclose(f);

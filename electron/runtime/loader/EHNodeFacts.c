@@ -324,38 +324,54 @@ int EHNodeInstalledRead(const char *prefix, EHNodeInstalled *out, char *why, siz
     return out->product[0] != '\0';
 }
 
-int EHNodeImagesCheck(const EHNodeFacts *facts, char *why, size_t size) {
-    EHImage node = {NULL, NULL}, self = {&__dso_handle, NULL};
-    char path[PATH_MAX], node_cxx[PATH_MAX], self_cxx[PATH_MAX], product[64], version[64];
+// NODE gets the one libnode that is loaded, if it is the one of FACTS.
+static int loaded_libnode(const EHNodeFacts *facts, EHImage *node, char *why, size_t size) {
+    char path[PATH_MAX];
     uint32_t i;
-    int at_least;
+    node->header = NULL;
     for (i = 0; i < _dyld_image_count(); i++) {
         const struct mach_header *header = _dyld_get_image_header(i);
         EHImage image;
         image.header = (const struct mach_header_64 *)header;
         image.path = _dyld_get_image_name(i);
         if (!header || !image.path || header->magic != MH_MAGIC_64) continue;
-        if (image.header == self.header) self.path = image.path;
         if (!EHIsLibnode(image.path) && !EHImageEach(&image, EHImageNames, named_libnode, NULL)) continue;
         if (!realpath(image.path, path) || strcmp(path, facts->libnode) != 0)
             return refuse(why, size, "%s is loaded, and the only libnode may be %s", image.path, facts->libnode);
-        if (node.header) return refuse(why, size, "%s is loaded twice", facts->libnode);
-        node = image;
+        if (node->header) return refuse(why, size, "%s is loaded twice", facts->libnode);
+        *node = image;
     }
-    if (!node.header) return refuse(why, size, "no libnode is loaded");
+    return node->header ? 0 : refuse(why, size, "no libnode is loaded");
+}
+
+static int loaded_libcxx(const EHNodeFacts *facts, const char *real, char product[64], char version[64], char *why, size_t size) {
+    int at_least;
+    if (check_only_libcxx(real, why, size) != 0 || EHProductOf(real, product, version, why, size) != 0) return -1;
+    if (strcmp(product, facts->cxx_product) != 0) return refuse(why, size, "%s is %s, not %s", real, product, facts->cxx_product);
+    at_least = EHReleaseAtLeast(version, facts->cxx_min);
+    if (at_least < 0) return refuse(why, size, "%s has a version that isn't X.Y.Z-mavericks.N: %s", real, version);
+    return at_least ? 0 : refuse(why, size, "%s is %s %s, older than %s", real, product, version, facts->cxx_min);
+}
+
+EHNodeLoad EHNodeLoadedCheck(const EHNodeFacts *facts, char product[64], char version[64], char *why, size_t size) {
+    EHImage node;
+    char cxx[PATH_MAX];
+    if (loaded_libnode(facts, &node, why, size) != 0 || find_libcxx(&node, cxx, why, size) != 0) return EHNodeNotLoaded;
+    return loaded_libcxx(facts, cxx, product, version, why, size) != 0 ? EHNodeCxxWrong : EHNodeLoaded;
+}
+
+int EHNodeImagesCheck(const EHNodeFacts *facts, char *why, size_t size) {
+    EHImage node, self = {&__dso_handle, NULL};
+    char node_cxx[PATH_MAX], self_cxx[PATH_MAX], product[64], version[64];
+    uint32_t i;
+    if (loaded_libnode(facts, &node, why, size) != 0) return -1;
+    for (i = 0; i < _dyld_image_count(); i++)
+        if ((const struct mach_header_64 *)_dyld_get_image_header(i) == self.header) self.path = _dyld_get_image_name(i);
     if (!self.path) return refuse(why, size, "dyld doesn't list the image that asks");
 
     if (find_libcxx(&node, node_cxx, why, size) != 0 || find_libcxx(&self, self_cxx, why, size) != 0) return -1;
     if (strcmp(node_cxx, self_cxx) != 0)
         return refuse(why, size, "%s is on %s, but libnode is on %s", self.path, self_cxx, node_cxx);
-    if (check_only_libcxx(node_cxx, why, size) != 0) return -1;
-    if (EHProductOf(node_cxx, product, version, why, size) != 0) return -1;
-    if (strcmp(product, facts->cxx_product) != 0)
-        return refuse(why, size, "%s is %s, not %s", node_cxx, product, facts->cxx_product);
-    at_least = EHReleaseAtLeast(version, facts->cxx_min);
-    if (at_least < 0) return refuse(why, size, "%s has a version that isn't X.Y.Z-mavericks.N: %s", node_cxx, version);
-    if (!at_least)
-        return refuse(why, size, "%s is %s %s, older than %s", node_cxx, product, version, facts->cxx_min);
-    return 0;
+    return loaded_libcxx(facts, node_cxx, product, version, why, size);
 }
 #endif

@@ -25,6 +25,7 @@ sys.path[:0] = [os.path.join(ELECTRON, "content"), os.path.join(TESTS, "content"
 import receiptlib as p  # noqa: E402
 import receipts  # noqa: E402
 import test_defaults as t  # noqa: E402
+import test_node as tn  # noqa: E402
 import test_receipt as tr  # noqa: E402
 
 c = p.c
@@ -34,6 +35,7 @@ GOOD = [e for e in tr.GOOD if e["kind"] != "adaptation-withdrawn"]
 PROGRAMS = os.environ["PROGRAMS"]
 ID = "dev.mavergreen.test.loader"
 FLOOR = p.CONTENT.files["requirements.json"]["webkit"]["floor"]
+CXX = "22.1.8-mavericks.51"
 REAL_WEBKIT = "/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist"
 RUN = {"id": ID, "receipt": "ab" * 32, "build": "20261225.1", "webkit": FLOOR, "node": None, "modules": 0, "mip": None}
 
@@ -361,11 +363,43 @@ class Loader(Base):
         os.makedirs(self.macos)
         shutil.copy(os.path.join(PROGRAMS, "start"), self.z)
         self.write_info(CFBundleIdentifier=ID)
-        self.receipt = receipts.whole(t.PASEO, {n: receipts.record(v) for n, v in copy.deepcopy(t.no_app(t.PASEO)).items()})
+        self.prefixes = os.path.join(self.home, "prefixes")
+        self.library = os.path.join(self.prefixes, "libcxx22")
+        self.libnode = self.node()
+        self.receipt = self.of(t.PASEO)
         self.write_receipt()
         self.webkit = os.path.join(self.home, "WebKit.plist")
         self.write_webkit(FLOOR)
         self.marker, self.dialog = os.path.join(self.home, "marker"), os.path.join(self.home, "dialog")
+
+    def of(self, version, *creations):
+        return receipts.whole(version, {n: receipts.record(v) for n, v in copy.deepcopy(t.no_app(version)).items()}, creations)
+
+    def put(self, name, to):
+        os.makedirs(os.path.dirname(to), exist_ok=True)
+        shutil.copy(os.path.join(PROGRAMS, name), to)
+
+    def cxx(self, version=CXX, at=None):
+        self.put("libcxx.dylib", os.path.join(at or self.library, "lib", "libc++.1.dylib"))
+        with open(os.path.join(at or self.library, "mavergreen.plist"), "wb") as f:
+            plistlib.dump({"product": "libcxx22", "version": version}, f)
+
+    def node(self, major=24, release="24.99.0-mavericks.1", modules=137, program="libnode-full.dylib", **embedding):
+        """An installed Node, made up, and its libnode's path"""
+        prefix, dylib = os.path.join(self.prefixes, "node%d" % major), "lib/libnode.%d.dylib" % modules
+        self.cxx()
+        self.put(program, os.path.join(prefix, dylib))
+        os.makedirs(os.path.join(prefix, "share", "node"), exist_ok=True)
+        with open(os.path.join(prefix, "share", "node", "embedding.json"), "w") as f:
+            json.dump(dict(tn.EMBEDDING, release=release, node_version=release.split("-")[0], module_version=modules, dylib=dylib,
+                           install_name="@rpath/" + os.path.basename(dylib), **embedding), f)
+        return os.path.join(prefix, dylib)
+
+    def refused_for(self, requirement, why, *args, **how):
+        """Refused, with that observation and no other"""
+        n = len(self.lines())
+        self.refuses(why, *args, **how)
+        self.assertEqual(self.events()[n:], [{"kind": "requirement-refused", "requirement": requirement}])
 
     def write_info(self, **more):
         with open(os.path.join(self.app, "Contents", "Info.plist"), "wb") as f:
@@ -398,7 +432,8 @@ class Loader(Base):
             if os.path.exists(f):
                 os.remove(f)
         env = {"HOME": self.home, "PATH": "/usr/bin:/bin", "LOADER_TEST_RUNTIME": os.path.join(self.home, "runtime.dylib"),
-               "LOADER_TEST_WEBKIT": self.webkit, "LOADER_TEST_MARKER": self.marker, "LOADER_TEST_DIALOG": self.dialog}
+               "LOADER_TEST_WEBKIT": self.webkit, "LOADER_TEST_MARKER": self.marker, "LOADER_TEST_DIALOG": self.dialog,
+               "LOADER_TEST_PREFIXES": self.prefixes}
         env.update(how.get("env", {}))
         r = subprocess.run(how.get("start", [self.z]) + list(args), cwd=how.get("cwd", "/"), env=env, stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
@@ -435,11 +470,14 @@ class Loader(Base):
 
     def test_the_core_gets_what_the_launcher_gave(self):
         self.assertEqual(self.starts("-psn_0_1", "file", "--disable-web-security", "--lang=en"),
-                         "app=1 envp=1 id=%s next=1 given=%s -psn_0_1 file --disable-web-security --lang=en" % (ID, ID))
+                         "app=1 envp=1 id=%s next=1 given=%s node=24.99.0/137 cxx=%s differs=0 facts=24.99.0-mavericks.1 resources=%s "
+                         "-psn_0_1 file --disable-web-security --lang=en" % (ID, ID, CXX, self.resources))
 
     def test_a_link_to_the_executable_has_no_main_bundle(self):
         """What 10.9 does, for the core to know: it must take the identifier that it is given."""
-        self.assertIn("id=none next=1 given=" + ID, self.starts(**self.each_way()["a link"]))
+        said = self.starts(**self.each_way()["a link"])
+        self.assertIn("id=none next=1 given=" + ID, said)
+        self.assertIn("resources=" + self.resources, said)
         for way in ("absolute", "./z", "../MacOS/z", "PATH", "a relative PATH"):
             self.assertIn("id=" + ID, self.starts(**self.each_way()[way]))
 
@@ -583,10 +621,20 @@ class Loader(Base):
     def test_the_order(self):
         self.write_webkit("9537.1")
         self.refuses("the command line", "--proxy-server=x")
-        self.refuses("ELECTRON_RUN_AS_NODE: ", "--proxy-server=x", "--x", env={"ELECTRON_RUN_AS_NODE": "1"}, dialogs=0)
+        self.assertEqual(self.events(), [{"kind": "launch-switches", "count": 1, "refused": True}])
+        # a run as Node keeps every rule but `configurations`, and its arguments are Node's
+        node = {"env": {"ELECTRON_RUN_AS_NODE": "1"}, "dialogs": 0}
+        self.refused_for("webkit", "WebKit: ", "--proxy-server=x", "--x", **node)
+        self.write_webkit(FLOOR)
+        self.receipt = self.of(t.PASEO, copy.deepcopy(receipts.SAMPLE["configurations"]["creations"][0]))
+        self.write_receipt()
+        n = len(self.lines())
+        self.refuses("ELECTRON_RUN_AS_NODE: ", "--proxy-server=x", "--x", **node)
+        self.assertEqual(self.events()[n:], [])
+        os.rename(os.path.join(self.prefixes, "node24"), os.path.join(self.prefixes, "gone"))
+        self.refused_for("node", "Node: ", **node)
         self.write_receipt("0" * 64)
         self.refuses("the app's receipt", "--proxy-server=x")
-        self.assertEqual(self.events(), [{"kind": "launch-switches", "count": 1, "refused": True}])
 
     def test_a_core_that_is_no_use(self):
         core = os.path.join(self.home, "core.dylib")
@@ -603,62 +651,178 @@ class Loader(Base):
         self.refuses("EHCoreMain")
         other = os.path.join(self.home, "other")
         os.mkdir(other)
-        shutil.copy(os.path.join(PROGRAMS, "core.dylib"), other)
+        shutil.copy(os.path.join(PROGRAMS, "core-alone.dylib"), os.path.join(other, "core.dylib"))
         self.refuses("EHCoreMain is not defined in", env={"DYLD_LIBRARY_PATH": other})
+
+    def test_the_committed_content_refuses_every_app(self):
+        """spec: receipt-schema.json, rule presented -- at C = 0 the product presents nothing"""
+        for version in (t.PASEO, "9.4.4", "28.3.3"):
+            self.receipt = self.of(version)
+            self.write_receipt()
+            self.starts()
+            self.refused_for("environment", "doesn't present Electron " + version, env={"LOADER_TEST_RUNTIME": self.real_content()})
+
+    def real_content(self):
+        to = os.path.join(self.home, "real-content.dylib")
+        self.put("real-content.dylib", to)
+        return to
+
+    def test_what_the_runtime_presents(self):
+        plist = os.path.join(self.home, "System.plist")
+        for version, starts in (("10.9.5", True), ("10.9", True), ("10.90", False), ("10.10.1", False), (None, False)):
+            with open(plist, "wb") as f:
+                plistlib.dump({"ProductVersion": version} if version else {}, f)
+            with self.subTest(version):
+                if starts:
+                    self.starts(env={"LOADER_TEST_SYSTEM": plist})
+                else:
+                    self.refused_for("environment", "process.getSystemVersion", env={"LOADER_TEST_SYSTEM": plist})
+
+    def test_the_node_that_is_installed(self):
+        for how, why in (({"release": "24.23.9-mavericks.99"}, "it is 24.23.9-mavericks.99"), ({"schema": 2}, "schema"),
+                         ({"napi_version": 9}, "N-API 9"), ({"min_macos": 7}, "min_macos"),
+                         ({"cxx_runtime": {"product": "libcxx22", "min_version": "22.1.8-mavericks.52"}}, "or later, and what it would load is"),
+                         ({"program": "libnode-alone.dylib"}, "none that can be read")):
+            with self.subTest(how):
+                self.node(**how)
+                self.refused_for("node", "node24 24.24.0-mavericks.15 or later is needed: ")
+                self.assertIn(why, self.refuses("Node: the app was converted for Node 24"))
+        self.node()
+        self.starts()
+        for data in (b"text", tn.struct.pack("<II", 0xFEEDFACF, 0x0100000C) + b"\0" * 5000):
+            with open(self.libnode, "wb") as f:
+                f.write(data)
+            self.refused_for("node", "none that can be read")
+        shutil.rmtree(os.path.join(self.prefixes, "node24"))
+        self.refused_for("node", "node24 24.24.0-mavericks.15 or later is needed: there is none")
+
+    def test_another_major_of_node(self):
+        os.rename(os.path.join(self.prefixes, "node24"), os.path.join(self.prefixes, "gone"))
+        self.node(26, "26.2.0-mavericks.1", 147, "libnode-147.dylib", napi_version=11)
+        self.put("core-on-147.dylib", os.path.join(self.home, "core.dylib"))
+        self.receipt["mode"] = "strict"
+        self.write_receipt()
+        self.refused_for("node", "node24 24.24.0-mavericks.15 or later is needed: there is none")
+        self.receipt["mode"] = "no-strict"
+        self.write_receipt()
+        self.assertIn("node=26.2.0/147 cxx=%s differs=1" % CXX, self.starts())
+        # and its own comes first, where both are installed
+        self.put("core.dylib", os.path.join(self.home, "core.dylib"))
+        self.node()
+        self.assertIn("node=24.99.0/137 cxx=%s differs=0" % CXX, self.starts())
+
+    def test_what_an_addon_needs(self):
+        cxx = {"product": "libcxx22", "min_version": CXX}
+        path = receipts.RES + "app.asar/a.node"
+        self.receipt["files"]["outputs"].append(dict([f for f in self.receipt["files"]["outputs"] if f["path"] == receipts.MAIN][0], path=path))
+        self.receipt["files"]["outputs"].sort(key=lambda f: f["path"])
+        for needs, requirement in (({"napi": 10}, None), ({"napi": 10, "cxx_runtime": cxx}, None), ({"modules": 137, "cxx_runtime": cxx}, None),
+                                   ({"napi": 11}, "addon"), ({"modules": 147}, "addon"),
+                                   ({"napi": 8, "cxx_runtime": {"product": "libcxx30", "min_version": "30.1.0-mavericks.1"}}, "addon"),
+                                   ({"napi": 8, "cxx_runtime": dict(cxx, min_version="22.1.8-mavericks.52")}, "cxx-runtime")):
+            self.receipt["requirements"]["node"] = [dict(needs, path=path)]
+            self.write_receipt()
+            with self.subTest(needs):
+                if requirement:
+                    self.refused_for(requirement, "a.node")
+                else:
+                    self.starts()
+
+    def test_a_status_that_got_worse(self):
+        finding = [f for f in receipts.SAMPLE["findings"] if f.get("id") == "cap:window-open"][0]
+        self.receipt["findings"] = [dict(finding, id="api:app.quit")]
+        for mode, refused in (("strict", True), ("no-strict", False)):
+            self.receipt["mode"] = mode
+            self.write_receipt()
+            n = len(self.lines())
+            if refused:
+                self.refuses("api:app.quit was unverified when the app was converted, and is unavailable now")
+            else:
+                self.starts()
+            self.assertEqual(self.events()[n:], [{"kind": "status-worse", "entry": "api:app.quit", "before": "unverified", "now": "unavailable",
+                                                  "refused": refused}])
+        # false says that the app went on, so it isn't written of one that something else stops
+        n = len(self.lines())
+        os.remove(os.path.join(self.home, "core.dylib"))
+        self.refuses("Recaulk's Electron runtime: ")
+        self.assertEqual(self.events()[n:], [])
+
+    def test_an_entry_that_was_withdrawn(self):
+        one = dict(tr.whole()["adaptations"][0], entry="old-entry")
+        self.receipt["adaptations"] = [one]
+        [f.update(state="adapted") for f in self.receipt["files"]["outputs"] if f["path"] == receipts.MAIN]
+        tr.adapted_findings(self.receipt)
+        for mode, refused in (("strict", True), ("no-strict", False)):
+            self.receipt["mode"] = mode
+            self.write_receipt()
+            n = len(self.lines())
+            if refused:
+                self.refuses("old-entry")
+            else:
+                self.starts()
+            with open(self.file, "rb") as f:
+                got = [json.loads(x.decode())["event"] for x in f.read().splitlines()[n:]]     # C = 0's reader doesn't know the entry
+            self.assertEqual(got, [{"kind": "adaptation-withdrawn", "entry": "old-entry", "refused": refused}])
+
+    def test_a_creation_that_no_class_takes(self):
+        self.receipt = self.of(t.PASEO, copy.deepcopy(receipts.SAMPLE["configurations"]["creations"][0]))
+        for mode in ("strict", "no-strict"):
+            self.receipt["mode"] = mode
+            self.write_receipt()
+            n = len(self.lines())
+            self.refuses("the app: ")
+            self.assertEqual(self.events()[n:], [{"kind": "configuration-refused", "creation": "browser-window", "reason": "no-class",
+                                                  "attribute": None, "preferences": []}])
 
     def test_a_core_that_its_node_does_not_fit(self):
         """The refusal says whether the Node or the runtime itself is what is wrong."""
-        core, prefix = os.path.join(self.home, "core.dylib"), os.path.join(self.home, "node24")
-        libnode = os.path.join(prefix, "lib", "libnode.137.dylib")
-        os.makedirs(os.path.dirname(libnode))
-        with open(os.path.join(prefix, "mavergreen.plist"), "wb") as f:
-            plistlib.dump({"product": "node24", "version": "24.99.0-mavericks.1"}, f)
-
-        def put(name, to):
-            shutil.copy(os.path.join(PROGRAMS, name), to)
-        put("core-on-node.dylib", core)
-        put("libnode-full.dylib", libnode)
-        self.starts()
-        n = len(self.events())
-        node = [{"kind": "requirement-refused", "requirement": "node"}]
-        put("libnode-alone.dylib", libnode)
-        self.refuses("Node: node24 24.99.0-mavericks.1 doesn't have _EHTestNode, which this runtime needs")
-        self.assertEqual(self.events()[n:], node)
-        put("libnode-needs-other.dylib", libnode)
-        self.refuses("Node: node24 24.99.0-mavericks.1 can't be loaded: Library not loaded: @rpath/libother.dylib")
-        put("libcxx.dylib", os.path.join(prefix, "lib", "libother.dylib"))
-        self.refuses("Node: node24 24.99.0-mavericks.1 can't be loaded: Symbol not found: _EHTestNode")
+        core = os.path.join(self.home, "core.dylib")
+        self.put("libnode.dylib", self.libnode)
+        self.refused_for("node", "Node: node24 24.99.0-mavericks.1 doesn't have _EHTestNode, which this runtime needs")
+        self.put("libnode-needs-other.dylib", self.libnode)
+        self.refused_for("node", "Node: node24 24.99.0-mavericks.1 can't be loaded: Library not loaded: @rpath/libother.dylib")
+        self.put("libcxx.dylib", os.path.join(os.path.dirname(self.libnode), "libother.dylib"))
+        self.refused_for("node", "Node: node24 24.99.0-mavericks.1 can't be loaded: Symbol not found: _EHTestNode")
         with open(os.path.join(PROGRAMS, "libnode-full.dylib"), "rb") as f:
-            arm = bytearray(f.read())
-        arm[4:8] = b"\x0c\0\0\x01"
-        for data in (b"text", bytes(arm)):
-            with open(libnode, "wb") as f:
-                f.write(data)
-            self.refuses("Node: node24 24.99.0-mavericks.1 can't be loaded: Library not loaded: @rpath/libnode.137.dylib")
-        put("core-on-newer.dylib", core)
-        put("libnode-full.dylib", libnode)
-        self.refuses("Node: node24 24.99.0-mavericks.1 can't be loaded: ")
-        put("core-on-node.dylib", core)
-        os.remove(libnode)
-        # nothing of the current directory may say what Node it is
-        here = os.path.join(self.home, "@rpath")
-        os.mkdir(here)
-        with open(os.path.join(here, "mavergreen.plist"), "wb") as f:
-            plistlib.dump({"product": "made-up", "version": "6.6.6"}, f)
-        self.refuses("Node: @rpath/libnode.137.dylib can't be loaded: ", cwd=self.home)
-        os.remove(os.path.join(prefix, "mavergreen.plist"))
-        put("libnode-alone.dylib", libnode)
-        self.refuses("Node: %s doesn't have _EHTestNode" % libnode)
-        self.assertEqual(self.events()[n:], node * 8)
+            whole = f.read()
+        with open(self.libnode, "wb") as f:     # its load commands, and nothing of what they speak of
+            f.write(whole[:32 + tn.struct.unpack_from("<I", whole, 20)[0]])
+        self.refused_for("node", "Node: node24 24.99.0-mavericks.1 can't be loaded: Library not loaded: @rpath/libnode.137.dylib")
+        self.put("libnode-full.dylib", self.libnode)
+        self.put("core-on-newer.dylib", core)
+        self.refused_for("node", "Node: node24 24.99.0-mavericks.1 can't be loaded: ")
         # another library, or the core itself, is no Node's fault
-        put("core-on-other.dylib", core)
+        n = len(self.lines())
+        self.put("core-on-other.dylib", core)
         self.refuses("Recaulk's Electron runtime: dlopen(")
-        put("libnode-alone.dylib", os.path.join(self.home, "libother.dylib"))
+        self.put("libnode-alone.dylib", os.path.join(self.home, "libother.dylib"))
         self.refuses("Recaulk's Electron runtime: dlopen(")
         with open(os.path.join(PROGRAMS, "core.dylib"), "rb") as f, open(core, "wb") as to:
             to.write(f.read()[:3000])
         self.refuses("Recaulk's Electron runtime: dlopen(")
-        self.assertEqual(self.events()[n:], node * 8)
+        self.assertEqual(self.events()[n:], [])
+
+    def test_the_node_that_is_really_loaded(self):
+        core = os.path.join(self.home, "core.dylib")
+        self.put("core-alone.dylib", core)
+        self.refused_for("node", "no libnode is loaded")
+        # one that the core finds elsewhere is not the one that was looked at
+        shutil.copytree(self.prefixes, os.path.join(self.home, "elsewhere"))
+        self.put("core-elsewhere.dylib", core)
+        self.refused_for("node", "the only libnode may be " + self.libnode)
+        self.put("libnode.dylib", os.path.join(self.home, "elsewhere", "node24", "lib", "libnode.137.dylib"))
+        self.refused_for("node", "Node: %s doesn't have _EHTestNode" % os.path.join(self.home, "elsewhere", "node24", "lib", "libnode.137.dylib"))
+
+    def test_the_cxx_library_that_is_really_loaded(self):
+        """Its load commands lead to one that dyld can't load, so dyld goes on to the next"""
+        none = os.path.join(os.path.dirname(self.libnode), "none")
+        self.cxx("22.1.8-mavericks.60", none)
+        os.rename(os.path.join(none, "lib", "libc++.1.dylib"), os.path.join(none, "libc++.1.dylib"))
+        self.assertIn("cxx=22.1.8-mavericks.60", self.starts())
+        with open(os.path.join(none, "libc++.1.dylib"), "rb+") as f:
+            whole = f.read()
+            f.truncate(32 + tn.struct.unpack_from("<I", whole, 20)[0])
+        self.refused_for("cxx-runtime", "but another was loaded in its place")
 
     def test_asked_to_run_as_node(self):
         node = {"ELECTRON_RUN_AS_NODE": "1"}
@@ -671,7 +835,7 @@ class Loader(Base):
             self.fuse(state)
             self.starts(env=node)
         # Electron 9 has no fuses, and always takes the variable
-        self.receipt = receipts.whole("9.4.4", {n: receipts.record(v) for n, v in copy.deepcopy(t.no_app("9.4.4")).items()})
+        self.receipt = self.of("9.4.4")
         self.write_receipt()
         self.refuses("ELECTRON_RUN_AS_NODE: ", env=node, dialogs=0)
 
@@ -707,7 +871,7 @@ class Loader(Base):
             pass
         fcntl.fcntl(w, fcntl.F_SETFL, flags)
         env = {"HOME": self.home, "LOADER_TEST_RUNTIME": os.path.join(self.home, "runtime.dylib"), "LOADER_TEST_WEBKIT": self.webkit,
-               "LOADER_TEST_MARKER": self.marker, "LOADER_TEST_DIALOG": self.dialog}
+               "LOADER_TEST_MARKER": self.marker, "LOADER_TEST_DIALOG": self.dialog, "LOADER_TEST_PREFIXES": self.prefixes}
         self.assertEqual(subprocess.call([self.z], env=env, stderr=w, timeout=20), 78)
         os.close(r)
         self.assertEqual(subprocess.call([self.z], env=env, stderr=w, timeout=20), 78)      # SIGPIPE's case

@@ -2,7 +2,9 @@
 //       app's or of WebKit's, and then opens the core. It links libSystem and CoreFoundation, and never WebKit or AppKit
 #ifndef LOADER_H
 #define LOADER_H
+#include "EHLaunch.h"
 #include "EHAccept.h"
+#include "EHNodeFacts.h"
 #include "EHObserve.h"
 
 #define EHCoreFile "core.dylib"     // beside runtime.dylib
@@ -10,6 +12,8 @@
 // This is the system's WebKit. DYLD_FRAMEWORK_PATH could give the core another one, so the core compares it with the image
 // that its WKWebView came from.
 #define EHWebKitPlist "/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist"
+#define EHSystemPlist "/System/Library/CoreServices/SystemVersion.plist"
+#define EHNodePrefixes "/usr/local/mavergreen"      // node24 and the others are in it
 
 // The frozen entry.
 int recaulk_electron_main(int argc, char **argv, char **envp);
@@ -20,6 +24,9 @@ typedef struct {
     // for it: 10.9's has none in an app that was started through a link to its executable (measured, electron/tests/loader/run.py)
     EHRun run;
     const char *resources;      // as EHReceiptOpen takes it, for EHEntry, EHAddonPrepare and EHPayloadPath
+    const EHNodeFacts *node;    // of the Node that was chosen, whose libnode the core is on
+    const char *cxxRelease;     // of the C++ library that is loaded for it
+    int nodeMajorDiffers;       // spec: receipt-schema.json, rule node -- for `launched`
 } EHStart;
 // The core's. What it returns is the process's status.
 int EHCoreMain(int argc, char **argv, char **envp, const EHStart *start);

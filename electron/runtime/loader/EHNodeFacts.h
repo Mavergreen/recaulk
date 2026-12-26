@@ -31,6 +31,10 @@ typedef struct {
 } EHNodeInstalled;
 // Whether all of it could be read. If not, what could be is in OUT, and WHY says what couldn't.
 int EHNodeInstalledRead(const char *prefix, EHNodeInstalled *out, char *why, size_t size);
+// After loading, for a caller that isn't on a C++ library itself: whether the only libnode is the one of FACTS, on the only C++
+// library of its name, which is at least what FACTS asks for. PRODUCT and VERSION are that library's.
+typedef enum { EHNodeLoaded, EHNodeNotLoaded, EHNodeCxxWrong } EHNodeLoad;
+EHNodeLoad EHNodeLoadedCheck(const EHNodeFacts *facts, char product[64], char version[64], char *why, size_t size);
 // 0, and the product and version of the prefix that LIBRARY, a real path, is in, by the nearest mavergreen.plist above it.
 int EHProductOf(const char *library, char product[64], char version[64], char *why, size_t size);
 // By its name alone, in a load command or as a file.

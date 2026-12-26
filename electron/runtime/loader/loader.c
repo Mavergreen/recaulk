@@ -1,7 +1,4 @@
 #include "loader.h"
-#include "EHImage.h"
-#include "EHNodeFacts.h"
-#include "EHObserve.h"
 #include "EHRefusal.h"
 #include "webkit_order.h"
 
@@ -15,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 // spec: tests/electron/loader.sh -- only a test build has these settings, and the shipped one must not have their names
@@ -22,6 +20,8 @@
 #include "loader-test-settings.h"
 #else
 #define WEBKIT_PLIST EHWebKitPlist
+#define SYSTEM_PLIST EHSystemPlist
+#define NODE_PREFIXES EHNodePrefixes
 #endif
 #ifndef EH_BUILD
 #error "EH_BUILD is Recaulk's release, for the observations"
@@ -34,12 +34,13 @@ static void openStandardFiles(void) {
     if (f >= 0) close(f);
 }
 
-const char *EHWebKitVersionOf(const char *plist, char version[65]) {
+// NULL: it can't be read, or isn't a version by its characters.
+static const char *versionOf(const char *plist, CFStringRef key, char version[65]) {
     size_t length = 0;
     char *bytes = EHReadFile(plist, 1 << 20, &length, NULL, 0);
     CFDataRef data = bytes ? CFDataCreate(NULL, (const UInt8 *)bytes, (CFIndex)length) : NULL;
     CFPropertyListRef list = data ? CFPropertyListCreateWithData(NULL, data, kCFPropertyListImmutable, NULL, NULL) : NULL;
-    CFTypeRef value = list && CFGetTypeID(list) == CFDictionaryGetTypeID() ? CFDictionaryGetValue(list, CFSTR("CFBundleVersion")) : NULL;
+    CFTypeRef value = list && CFGetTypeID(list) == CFDictionaryGetTypeID() ? CFDictionaryGetValue(list, key) : NULL;
     int ok = value && CFGetTypeID(value) == CFStringGetTypeID() && CFStringGetCString(value, version, 65, kCFStringEncodingASCII) && *version;
     // spec: observation-schema.json, version-text
     for (const char *c = version; ok && *c; c++)
@@ -49,6 +50,8 @@ const char *EHWebKitVersionOf(const char *plist, char version[65]) {
     free(bytes);
     return ok ? version : NULL;
 }
+
+const char *EHWebKitVersionOf(const char *plist, char version[65]) { return versionOf(plist, CFSTR("CFBundleVersion"), version); }
 
 // Whether the N characters at TEXT are NAME. As V8 compares its flags, "_" is "-".
 static int isFlag(const char *text, size_t n, const char *name) {
@@ -148,43 +151,25 @@ static int lineAfter(const char *text, const char *label, char out[PATH_MAX]) {
     return n && snprintf(out, PATH_MAX, "%.*s", n, at + strlen(label)) < PATH_MAX;
 }
 
-typedef struct { char product[64], version[64]; } Release;
-
-static int releaseOf(void *release, const char *file) {
-    Release *r = release;
-    return !EHProductOf(file, r->product, r->version, NULL, 0);
-}
-
-// Of LIBNODE, as dyld named it: a path, or the name that the image at FROM loads it by, which dyld found no use in.
-static int findRelease(const char *libnode, const char *from, Release *release) {
-    char real[PATH_MAX];
-    if (libnode[0] == '/') return realpath(libnode, real) && releaseOf(release, real);
-    EHImage image = {EHImageRead(from, NULL, 0), from};
-    int found = image.header && EHImageEachFile(&image, libnode, releaseOf, release);
-    free((void *)(uintptr_t)image.header);
-    return found;
-}
-
-// spec: requirements-schema.json, rule bound -- whether SAID, dlopen's error for the core, is about a Node. Then WHY names
-//       its release, as the mavergreen.plist of its prefix has it.
+// spec: requirements-schema.json, rule bound -- whether SAID, dlopen's error for the core, is about a Node. Then WHY names the
+//       release of the chosen one, whose facts are FACTS, or the path of another that dyld came to.
 // platform: dyld says "Symbol not found: ", "Referenced from: " and "Expected in: ", or "Library not loaded: " and the second,
 //           each on a line (measured on 10.9.5, with libraries made for it)
-static int isNodesFault(const char *said, char *why, size_t size) {
-    char symbol[PATH_MAX], from[PATH_MAX] = "", in[PATH_MAX], node[PATH_MAX + 1];
-    Release release;
+static int isNodesFault(const char *said, const EHNodeFacts *facts, char *why, size_t size) {
+    char symbol[PATH_MAX], from[PATH_MAX], in[PATH_MAX], real[PATH_MAX], node[PATH_MAX];
     int misses = lineAfter(said, "Symbol not found: ", symbol) && lineAfter(said, "Expected in: ", in) && EHIsLibnode(in);
     const char *libnode = misses ? in : lineAfter(said, "Referenced from: ", from) && EHIsLibnode(from) ? from
                         : lineAfter(said, "Library not loaded: ", in) && EHIsLibnode(in) ? in : NULL;
     if (!libnode) return 0;
-    if (findRelease(libnode, from, &release)) snprintf(node, sizeof node, "%s %s", release.product, release.version);
-    else snprintf(node, sizeof node, "%s", libnode);
+    if (libnode[0] == '/' && !(realpath(libnode, real) && !strcmp(real, facts->libnode))) snprintf(node, sizeof node, "%s", libnode);
+    else snprintf(node, sizeof node, "node%.*s %s", (int)strcspn(facts->version, "."), facts->version, facts->release);
     if (misses) return !EHRefused(why, size, "%s doesn't have %s, which this runtime needs", node, symbol);
     const char *what = strstr(said, "): ");         // after "dlopen(PATH, MODE"
     return !EHRefused(why, size, "%s can't be loaded: %s", node, what ? what + 3 : said);
 }
 
 // NODE is whether the core didn't open because of the Node that it is bound to.
-static CoreMain openCore(int *node, char *why, size_t size) {
+static CoreMain openCore(const EHNodeFacts *facts, int *node, char *why, size_t size) {
     char path[PATH_MAX];
     Dl_info from;
     struct stat s;
@@ -199,7 +184,7 @@ static CoreMain openCore(int *node, char *why, size_t size) {
     if (!entry) {
         const char *said = dlerror();
         if (!said) said = "dlopen gives no reason";
-        *node = !image && isNodesFault(said, why, size);
+        *node = !image && isNodesFault(said, facts, why, size);
         if (!*node) EHRefused(why, size, "%s", said);
         return NULL;
     }
@@ -232,59 +217,152 @@ static int runsAsNode(const EHReceipt *receipt) {
     return !EHHas(fuses, "run_as_node=off") && !EHHas(fuses, "run_as_node=removed");
 }
 
+// Every Node that the content lists and that is there, for as long as the process runs. NULL: no memory.
+static EHNodeInstalled *installedNodes(EHInstalled **installed, size_t *count) {
+    const EHJSON *items = EHJSONMember(EHContentRequirements(EHContentBuiltIn()), "node");
+    size_t most = EHJSONCount(items) + 1;
+    EHNodeInstalled *read = calloc(most, sizeof *read);
+    *installed = calloc(most, sizeof **installed);
+    *count = 0;
+    if (!read || !*installed) return NULL;
+    for (const EHJSON *i = EHJSONFirst(items); i; i = EHJSONNext(i)) {
+        const char *floor = EHJSONString(EHJSONMember(i, "floor"));
+        char prefix[PATH_MAX];
+        struct stat s;
+        int n = snprintf(prefix, sizeof prefix, "%s/node%.*s", NODE_PREFIXES, (int)strcspn(floor, "."), floor);
+        if (n < 0 || (size_t)n >= sizeof prefix || (stat(prefix, &s) && errno == ENOENT)) continue;
+        EHNodeInstalled *node = &read[*count];
+        // one that isn't whole has no PRODUCT, which refuses it
+        int whole = EHNodeInstalledRead(prefix, node, NULL, 0);
+        (*installed)[(*count)++] = (EHInstalled){.major = atoi(floor), .embedding = node->embedding, .length = node->length,
+            .product = whole ? node->product : NULL, .version = whole ? node->version : NULL};
+    }
+    return read;
+}
+
+// A launch, as far as it has come
+typedef struct {
+    EHRun run;
+    int dialog;
+    const char *why;        // the reason of the rule that was asked last
+} Launch;
+
+// WHY without the id of the rule that it starts with
+static int refuseLaunch(const Launch *l, const char *subject) {
+    const char *text = strstr(l->why, ": ");
+    return EHRefuse(subject, text ? text + 2 : l->why, l->dialog);
+}
+
+static int refuseFor(const Launch *l, const char *requirement, const char *subject, int hasRule) {
+    EHObserveEvent(&l->run, &(EHEvent){.kind = "requirement-refused", .requirement = requirement});
+    return hasRule ? refuseLaunch(l, subject) : EHRefuse(subject, l->why, l->dialog);
+}
+
+static void noteWithdrawn(const EHRun *run, const EHJSON *names, int refused) {
+    for (const EHJSON *i = EHJSONFirst(names); i; i = EHJSONNext(i))
+        EHObserveEvent(run, &(EHEvent){.kind = "adaptation-withdrawn", .entry = EHJSONString(i), .refused = refused});
+}
+
+static void noteWorse(const EHRun *run, const EHJSON *worse, int refused) {
+    for (const EHJSON *i = EHJSONFirst(worse); i; i = EHJSONNext(i))
+        EHObserveEvent(run, &(EHEvent){.kind = "status-worse", .entry = EHJSONString(EHJSONMember(i, "entry")), .refused = refused,
+            .before = EHJSONString(EHJSONMember(i, "before")), .now = EHJSONString(EHJSONMember(i, "now"))});
+}
+
 __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char **argv, char **envp) {
-    char why[1200], executable[PATH_MAX], text[65], given[64];
-    static char id[1024], resources[PATH_MAX];      // the core has them
+    const EHContent *content = EHContentBuiltIn();
+    // spec: EHLaunch.h, EHLaunchChosen -- 700 bytes for each Node of the content, and 200 more
+    const size_t size = 1200 + (content ? 700 * EHJSONCount(EHJSONMember(EHContentRequirements(content), "node")) : 0);
+    char *why = malloc(size), executable[PATH_MAX], text[65], system[65], given[64];
+    static char id[1024], resources[PATH_MAX], cxxProduct[64], cxxRelease[64];      // the core has them
     uint32_t room = sizeof executable;
-    int others;
+    int others = 0;
     openStandardFiles();
     // spec: electron/launcher/README.md "Asked to run as Node" -- Electron's own test
     const char *variable = getenv("ELECTRON_RUN_AS_NODE");
     int asNode = variable && *variable;
+    if (!why) return EHRefuse("the app", "no memory", !asNode);
     if (_NSGetExecutablePath(executable, &room)) return EHRefuse("the app", "the path of its executable is too long", !asNode);
 
-    EHReceipt *receipt = EHReceiptOpenFor(executable, EHContentBuiltIn(), why, sizeof why);
+    EHReceipt *receipt = EHReceiptOpenFor(executable, content, why, size);
     if (!receipt) return EHRefuse("the app's receipt", why, !asNode);
     asNode = asNode && runsAsNode(receipt);
 
     readBundle(executable, resources, id);
     if (!EHIsBundleId(id)) {
-        if (*id) EHRefused(why, sizeof why, "%.80s is not one that this runtime takes", id);
-        else EHRefused(why, sizeof why, "the app has none");
+        if (*id) EHRefused(why, size, "%.80s is not one that this runtime takes", id);
+        else EHRefused(why, size, "the app has none");
         return EHRefuse("CFBundleIdentifier", why, !asNode);
     }
-    EHAppState *app = EHAppStateMake(EHContentBuiltIn(), receipt);
+    EHAppState *app = EHAppStateMake(content, receipt);
     if (!app) return EHRefuse("the app's receipt", "no memory", !asNode);
+
+    // spec: EHLaunch.h -- every check of a launch. A run as Node has no switches and no windows, and has every other one
+    const char *webkit = EHWebKitVersionOf(WEBKIT_PLIST, text);
+    Launch l = {.run = {.bundleId = id, .receipt = EHReceiptDigest(receipt), .build = EH_BUILD, .webkit = webkit, .mip = -1},
+                .dialog = !asNode, .why = why};
+    int matter = asNode ? 0 : EHSwitchesThatMatter(argc, argv, given, &others);
+    if (matter) {
+        EHObserveEvent(&l.run, &(EHEvent){.kind = "launch-switches", .count = matter, .refused = 1});
+        EHRefused(why, size, "--%s has no effect here, so the app doesn't start without what it asks for", given);
+        return EHRefuse("the command line", why, 1);
+    }
+
+    // spec: receipt-schema.json, rule webkit -- the later of the app's and the runtime's own
+    const char *floor = EHJSONString(EHJSONMember(EHJSONMember(EHContentRequirements(content), "webkit"), "floor"));
+    if (recaulk_webkit_order(EHReceiptWebKit(receipt), floor) > RECAULK_WEBKIT_SAME) floor = EHReceiptWebKit(receipt);
+    if (recaulk_webkit_order(webkit, floor) < RECAULK_WEBKIT_SAME) {
+        if (webkit) EHRefused(why, size, "version %s is installed, and %s or later is needed", webkit, floor ? floor : "an unknown one");
+        else EHRefused(why, size, "its version can't be read, and %s or later is needed", floor ? floor : "an unknown one");
+        return refuseFor(&l, "webkit", "WebKit", 0);
+    }
+
+    size_t count;
+    EHInstalled *installed;
+    const EHInstalled *chosen;
+    int forAddon, differs;
+    const EHNodeInstalled *read = installedNodes(&installed, &count);
+    if (!read) return EHRefuse("the app", "no memory", l.dialog);
+    if (!EHLaunchChosen(content, receipt, installed, count, &chosen, &forAddon, why, size))
+        return refuseFor(&l, forAddon ? "addon" : "node", "Node", 1);
+    const EHNodeFacts *node = &read[chosen - installed].facts;
+    if (!EHLaunchNode(receipt, node->version, &differs, why, size)) return refuseFor(&l, "node", "Node", 1);
+    // the numbers were held to the addons' needs in choosing, so only the C++ library's release can fail here
+    if (!EHLaunchAddons(receipt, node->napi, node->modules, chosen->product, chosen->version, why, size))
+        return refuseFor(&l, "cxx-runtime", "the app's addons", 1);
+
+    struct utsname kernel;
+    EHMeasured real = {.node = node->version, .osRelease = uname(&kernel) ? NULL : kernel.release,
+                       .systemVersion = versionOf(SYSTEM_PLIST, CFSTR("ProductVersion"), system)};
+    if (!EHLaunchPresented(content, receipt, &real, why, size)) return refuseFor(&l, "environment", "the app", 1);
+    EHJSON *withdrawn, *worse;
+    if (!EHLaunchWithdrawn(content, receipt, &withdrawn, why, size)) return noteWithdrawn(&l.run, withdrawn, 1), refuseLaunch(&l, "the app");
+    if (!EHLaunchStatuses(content, receipt, &worse, why, size)) return noteWorse(&l.run, worse, 1), refuseLaunch(&l, "the app");
+    const char *kind;
+    if (!asNode && !EHAcceptConfigurations(content, receipt, &kind, why, size)) {
+        // PREFERENCES is empty until the content library gives their names
+        if (kind) EHObserveEvent(&l.run, &(EHEvent){.kind = "configuration-refused", .creation = kind, .reason = "no-class"});
+        return refuseLaunch(&l, "the app");
+    }
+
+    int isNodes;
+    CoreMain core = openCore(node, &isNodes, why, size);
+    if (isNodes) return refuseFor(&l, "node", "Node", 0);
+    if (!core) return EHRefuse("Recaulk's Electron runtime", why, l.dialog);
+    EHNodeLoad loaded = EHNodeLoadedCheck(node, cxxProduct, cxxRelease, why, size);
+    if (loaded == EHNodeNotLoaded) return refuseFor(&l, "node", "Node", 0);
+    if (loaded == EHNodeCxxWrong) return refuseFor(&l, "cxx-runtime", "the C++ runtime", 0);
+    if (!EHLaunchAddons(receipt, node->napi, node->modules, cxxProduct, cxxRelease, why, size))
+        return refuseFor(&l, "cxx-runtime", "the app's addons", 1);
+    l.run.node = node->version;
+    l.run.modules = node->modules;
 
     // Not run as an app instead: whoever set the variable wants no window. Stage 4 runs Node here
     if (asNode) return EHRefuse("ELECTRON_RUN_AS_NODE", "this runtime can't run an app as Node yet", 0);
-
-    // spec: receipt-schema.json, rule webkit -- the later of the app's and the runtime's own
-    const char *floor = EHJSONString(EHJSONMember(EHJSONMember(EHContentRequirements(EHContentBuiltIn()), "webkit"), "floor"));
-    if (recaulk_webkit_order(EHReceiptWebKit(receipt), floor) > RECAULK_WEBKIT_SAME) floor = EHReceiptWebKit(receipt);
-    const char *webkit = EHWebKitVersionOf(WEBKIT_PLIST, text);
-    EHRun run = {.bundleId = id, .receipt = EHReceiptDigest(receipt), .build = EH_BUILD, .webkit = webkit, .mip = -1};
-    int matter = EHSwitchesThatMatter(argc, argv, given, &others);
-    if (matter) {
-        EHObserveEvent(&run, &(EHEvent){.kind = "launch-switches", .count = matter, .refused = 1});
-        snprintf(why, sizeof why, "--%s has no effect here, so the app doesn't start without what it asks for", given);
-        return EHRefuse("the command line", why, 1);
-    }
-    if (recaulk_webkit_order(webkit, floor) < RECAULK_WEBKIT_SAME) {
-        EHObserveEvent(&run, &(EHEvent){.kind = "requirement-refused", .requirement = "webkit"});
-        if (webkit) snprintf(why, sizeof why, "version %s is installed, and %s or later is needed", webkit, floor ? floor : "an unknown one");
-        else snprintf(why, sizeof why, "its version can't be read, and %s or later is needed", floor ? floor : "an unknown one");
-        return EHRefuse("WebKit", why, 1);
-    }
-
-    int node;
-    CoreMain core = openCore(&node, why, sizeof why);
-    if (node) {
-        EHObserveEvent(&run, &(EHEvent){.kind = "requirement-refused", .requirement = "node"});
-        return EHRefuse("Node", why, 1);
-    }
-    if (!core) return EHRefuse("Recaulk's Electron runtime", why, 1);
-    // only now, because the line says that the app went on
-    if (others) EHObserveEvent(&run, &(EHEvent){.kind = "launch-switches", .count = others});
-    return core(argc, argv, envp, &(EHStart){app, run, resources});
+    // only now, because these lines say that the app went on
+    noteWithdrawn(&l.run, withdrawn, 0);
+    noteWorse(&l.run, worse, 0);
+    if (others) EHObserveEvent(&l.run, &(EHEvent){.kind = "launch-switches", .count = others});
+    return core(argc, argv, envp, &(EHStart){.app = app, .run = l.run, .resources = resources, .node = node, .cxxRelease = cxxRelease,
+                                             .nodeMajorDiffers = differs});
 }

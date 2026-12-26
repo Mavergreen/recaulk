@@ -29,13 +29,18 @@ SDK="$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")"
 mavericks() { "$CL/bin/clang" --no-default-config --target=x86_64-apple-macos10.9 -isysroot "$SDK" -std=c11 -O1 -g -fvisibility=hidden \
   -Wall -Wextra -Wshadow -Wconversion -Werror "-I$C" "-I$L" "-I$W" "$@"; }
 link() { mavericks -fuse-ld=lld "--ld-path=$CL/bin/ld64.lld" "$@"; }
-runtime() { # OUT, then what differs between the shipped build and the test's
-  out=$1; shift
+runtime() { # OUT CONTENT, then what else differs between the shipped build and the test's
+  out=$1 content=$2; shift 2
   link -dynamiclib -install_name /usr/local/mavergreen/recaulk/libexec/electron/runtime.dylib '-DEH_BUILD="20261225.1"' \
-    "$C"/*.c "$D/embedded.c" "$D/names.c" "$D/schema.c" "$L/EHObserve.c" "$L/EHRefusal.c" "$L/EHImage.c" "$L/EHNodeFacts.c" "$L/loader.c" "$W/webkit_order.c" \
+    "$C"/*.c "$content" "$D/names.c" "$D/schema.c" "$L/EHObserve.c" "$L/EHRefusal.c" "$L/EHImage.c" "$L/EHNodeFacts.c" "$L/loader.c" "$W/webkit_order.c" \
     -framework CoreFoundation "$@" -o "$out"
 }
-runtime "$D/shipped/runtime.dylib" "$L/EHDialog.c"
+runtime "$D/shipped/runtime.dylib" "$D/embedded.c" "$L/EHDialog.c"
+# spec: electron/tests/loader/make-content.py -- the shipped loader has the committed content, which presents nothing
+grep -aqF "$(cat electron/content/I1-C0/requirements.json)" "$D/shipped/runtime.dylib" || bad "the shipped loader has not the committed requirements.json"
+if grep -aq loader-test-presentation "$D/shipped/runtime.dylib"; then bad "the shipped loader has the test's content"; fi
+# spec: README.md "Licences" -- the notice of the HFS+ tables stays with them
+grep -aq 'contains Covered Code from hfs/hfscommon/Unicode/UCStringCompareData.h' "$D/shipped/runtime.dylib" || bad "the loader has no APSL notice of the HFS+ tables"
 
 "$CL/bin/llvm-otool" -l "$D/shipped/runtime.dylib" > "$D/load"
 loads="$(awk '$1 == "cmd" { dylib = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") } dylib && $1 == "name" { print $2 }' "$D/load" | sort | xargs)"
@@ -83,23 +88,36 @@ lib libnode-two.dylib @rpath/libnode.137.dylib "$cxx" "-Wl,-needed_library,$D/pr
 lib libnode-two-rpaths.dylib @rpath/libnode.137.dylib "$cxx" -Wl,-rpath,@loader_path/none -Wl,-rpath,@loader_path/../../libcxx22/lib
 PROGRAMS="$D/programs" python3 -B "$T/test_node.py"
 
-runtime "$D/programs/runtime.dylib" -DEH_LOADER_TEST "-I$T" "$T/dialog.c"
+python3 -B "$T/make-content.py" "$D/content"
+python3 -B "$C/embed-content.py" "$D/content" "$D/test-content.c"
+runtime "$D/programs/runtime.dylib" "$D/test-content.c" -DEH_LOADER_TEST "-I$T" "$T/dialog.c"
+runtime "$D/programs/real-content.dylib" "$D/embedded.c" -DEH_LOADER_TEST "-I$T" "$T/dialog.c"
 # spec: electron/runtime/loader/EHRefusal.h -- no dialog on a developer's screen: nothing that runs here has the one that shows it
-if "$CL/bin/llvm-nm" -u "$D/programs/runtime.dylib" | grep -q CFUserNotification; then bad "the test build can show a dialog"; fi
+for x in runtime real-content; do
+  if "$CL/bin/llvm-nm" -u "$D/programs/$x.dylib" | grep -q CFUserNotification; then bad "the test build can show a dialog"; fi
+done
 "$CL/bin/llvm-nm" -u "$D/shipped/runtime.dylib" | grep -q _CFUserNotificationDisplayAlert || bad "the check for a dialog sees none in the shipped build"
 core() { link -dynamiclib -fvisibility=default "$T/core.c" -framework CoreFoundation "$@"; }
-core -o "$D/programs/core.dylib"
+core -o "$D/programs/core-alone.dylib"
 core -DENTRY=EHOther -Wno-missing-prototypes -o "$D/programs/no-entry.dylib"
 link "$T/start.c" -framework CoreFoundation -o "$D/programs/start"
 link "$C/EHJSON.c" "$L/EHRefusal.c" "$T/dialog.c" "$T/refuse.c" -o "$D/programs/refuse"
 link -dynamiclib electron/tests/launcher/stuck-syslog.c -o "$D/programs/stuck-syslog.dylib"
 # spec: electron/content/schemas/requirements-schema.json, rule bound -- cores that take a name from a libnode, or from another library
-lib libnode-full.dylib @rpath/libnode.137.dylib -DHAS
-lib libnode-newer.dylib @rpath/libnode.137.dylib -DHAS -Wl,-compatibility_version,2 -Wl,-current_version,2
+prefixes=-Wl,-rpath,@loader_path/prefixes
+libnode() { # OUT MODULES [FLAG...]
+  out=$1 modules=$2; shift 2
+  lib "$out" "@rpath/libnode.$modules.dylib" "$cxx" -Wl,-rpath,@loader_path/none -Wl,-rpath,@loader_path/../../libcxx22/lib "$@"
+}
+libnode libnode-full.dylib 137 -DHAS
+libnode libnode-147.dylib 147 -DHAS
+libnode libnode-newer.dylib 137 -DHAS -Wl,-compatibility_version,2 -Wl,-current_version,2
 lib libother.dylib @rpath/libother.dylib -DHAS
-lib libnode-needs-other.dylib @rpath/libnode.137.dylib -DNEEDS "$D/programs/libother.dylib" -Wl,-rpath,@loader_path
-core "$T/library.c" -DNEEDS "$D/programs/libnode-full.dylib" -Wl,-rpath,@loader_path/node24/lib -o "$D/programs/core-on-node.dylib"
-core "$T/library.c" -DNEEDS "$D/programs/libnode-newer.dylib" -Wl,-rpath,@loader_path/node24/lib -o "$D/programs/core-on-newer.dylib"
+libnode libnode-needs-other.dylib 137 -DNEEDS "$D/programs/libother.dylib" -Wl,-rpath,@loader_path
+core "$T/library.c" -DNEEDS "$D/programs/libnode-full.dylib" "$prefixes/node24/lib" -o "$D/programs/core.dylib"
+core "$T/library.c" -DNEEDS "$D/programs/libnode-147.dylib" "$prefixes/node26/lib" -o "$D/programs/core-on-147.dylib"
+core "$T/library.c" -DNEEDS "$D/programs/libnode-newer.dylib" "$prefixes/node24/lib" -o "$D/programs/core-on-newer.dylib"
 core "$T/library.c" -DNEEDS "$D/programs/libother.dylib" -Wl,-rpath,@loader_path -o "$D/programs/core-on-other.dylib"
+core "$T/library.c" -DNEEDS "$D/programs/libnode-full.dylib" -Wl,-rpath,@loader_path/elsewhere/node24/lib -o "$D/programs/core-elsewhere.dylib"
 PROGRAMS="$D/programs" python3 -B "$T/run.py" Loader
 echo 'loader OK'
