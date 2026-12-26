@@ -14,7 +14,9 @@ Each such record names its fuse in `fuse_off` and has the copy's states in `fuse
 
 `fixtures-since.json` names the fixtures that changed after that run, and why the answers still hold.
 
-`stores` is INCOMPLETE at 44.12.2, and stays so here, because that is what the run said: Electron was still running after 40 s. Every case had its answer by then: the same 16 as at 28.3.3, of which the four about `changed` events differ. `cut_short` in `questions.json` declares it, and `test_slugs.py` holds the record to that. A later run says `never_ended` instead, once an app has given its whole answer; that has to be declared in the same way. An INCOMPLETE answer whose question still `awaits_a_run`, everywhere or in that record, is kept and not believed.
+`stores` at 44.12.2 gave its whole answer and then never ended, in run 51949593053 too: Electron was still running after 40 s, with nothing left to do but quit. Why isn't known. `never_ended` in `questions.json` declares it, and `test_slugs.py` holds the record to that. A question that is cut short before its last line is INCOMPLETE. It is declared as `cut_short`, or goes on awaiting a run: `awaits_a_run`, everywhere or for that record, and then its answer is kept and not believed.
+
+Since run 51949593053 no older answer changed but one: see `endings` below.
 
 ## Not Electron's behaviour
 
@@ -39,11 +41,15 @@ Some answers come from how they were asked. Don't build anything on these:
 | `stores`: a cookie of `persist:Name` is there for `persist:name` | The second session was first asked after the first had written its file. Whether one that is open sees a later write wasn't asked. |
 | `downloads`: "no file" | None at the path that was set. Whether a partial one is left elsewhere wasn't looked for. |
 | `page-objects`: `isTrusted: false` | A script made every Event that was asked. One of a person's wasn't. |
-| `unloads`: "no gesture", for `close` | No answers yet. Electron itself counts a gesture before it closes a window (read in its source), so a page may stop that though nobody touched it. Its `the page had a gesture` was read before the close. |
-| `unloads`: a page that stays, and went | No answers yet. Chromium lets a page go that is silent for 500 ms (read). If the app listened and heard no `will-prevent-unload`, after a gesture or by `close`, the page may have been only slow. |
-| `open-throws`, `open-no-action`: `heard` is empty | No answers yet. It has what Node and the page's console said. What Chromium itself writes to stderr isn't heard. |
-| `link-clicks`: `the window had to be shown` | No answers yet. A hidden window that took no click within a second was shown and clicked again, so that window alone wasn't hidden. If `clicks heard` is more than 1, the first click was only late. |
-| `link-clicks`: "a gesture", for `click()` | No answers yet. It is `executeJavaScript(code, true)`. Only `sendInputEvent` makes a trusted click. |
+| `unloads`: "no gesture", for `close` | Electron itself counts a gesture before it closes a window (read in its source), so a page may stop that though nobody touched it. Its `the page had a gesture` was read before the close. |
+| `unloads`: `beforeunload came: 0`, for `loadURL` | The promise was rejected before the page's beacon arrived. `will-prevent-unload` and the page's staying show that the event came. |
+| `unloads`, everywhere | The pages were of one site. A page that leaves for another wasn't asked. |
+| `link-clicks` at 28.3.3: a name, and `windows made: 0` or another port | Another case's window had that name, and Electron 28 loads the address there: it keeps one list of names for the whole app (read: guest-window-manager.ts). The handler was asked all the same. 44.12.2 has no such list. |
+| `endings` at 28.3.3: "a timer ran", after `process.exit` in a window's `close` | It ran in run 52016099374 and not in 51949593053. Which comes first is a race. |
+| `moves-on`: `its` | It is the first page's promise. It rejects if the next page begins to load before the first has finished, which `did-finish-load` before `did-start-navigation` tells. |
+| `open-throws`, `open-no-action`: `heard` | It has what Node and the page's console said. What Chromium itself writes to stderr isn't heard. The security warning and the deprecation of `console-message`'s arguments are of the asking. |
+| `link-clicks`: `the window had to be shown` | False in every case: a hidden window takes clicks. |
+| `link-clicks`: "a gesture", for `click()` | It is `executeJavaScript(code, true)`. Only `sendInputEvent` makes a trusted click. |
 | `loads`: "a page whose script moves on" resolves | That page waited for nothing, so it was done first. `moves-on` asks about others. |
 | `nodes`: `NODE_OPTIONS` with `--no-warnings` kept | The app isn't packaged. A packaged one keeps fewer options (read in the source, not run). |
 | `defaults-seen`: `javascript: other` failed | A page without JavaScript can't answer. That it can't is the answer. |
@@ -61,4 +67,4 @@ These are asked by comparison in `defaults-seen`: left out, written out as the t
 
 `autoplayPolicy`, `backgroundThrottling`, `enableDeprecatedPaste`, `enablePreferredSizeMode`, `enableWebSQL`, `experimentalFeatures`, `images`, `javascript`, `minimumFontSize`, `offscreen`, `plugins`, `textAreasAreResizable`, `webgl`.
 
-In run 51949593053 that was `backgroundThrottling` and `plugins` at both releases, `enableWebSQL` and `webgl` at 28.3.3, and `enableDeprecatedPaste` at 44.12.2.
+In runs 51949593053 and 52016099374 that was `backgroundThrottling` and `plugins` at both releases, `enableWebSQL` and `webgl` at 28.3.3, and `enableDeprecatedPaste` at 44.12.2.

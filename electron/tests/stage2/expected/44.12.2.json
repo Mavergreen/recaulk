@@ -196,28 +196,28 @@
     "claims": {
      "after a relaunch": {
       "got": {
-       "cookie": "7d1e2edde8184701923beae3a714bf20",
-       "indexedDB": "7d1e2edde8184701923beae3a714bf20",
-       "localStorage": "7d1e2edde8184701923beae3a714bf20"
+       "cookie": "c7c87097271449ef975d65efd0e6cd52",
+       "indexedDB": "c7c87097271449ef975d65efd0e6cd52",
+       "localStorage": "c7c87097271449ef975d65efd0e6cd52"
       },
       "want": {
-       "cookie": "7d1e2edde8184701923beae3a714bf20",
-       "indexedDB": "7d1e2edde8184701923beae3a714bf20",
-       "localStorage": "7d1e2edde8184701923beae3a714bf20"
+       "cookie": "c7c87097271449ef975d65efd0e6cd52",
+       "indexedDB": "c7c87097271449ef975d65efd0e6cd52",
+       "localStorage": "c7c87097271449ef975d65efd0e6cd52"
       }
      }
     },
     "controls": {
      "it is written": {
       "got": {
-       "cookie": "7d1e2edde8184701923beae3a714bf20",
-       "indexedDB": "7d1e2edde8184701923beae3a714bf20",
-       "localStorage": "7d1e2edde8184701923beae3a714bf20"
+       "cookie": "c7c87097271449ef975d65efd0e6cd52",
+       "indexedDB": "c7c87097271449ef975d65efd0e6cd52",
+       "localStorage": "c7c87097271449ef975d65efd0e6cd52"
       },
       "want": {
-       "cookie": "7d1e2edde8184701923beae3a714bf20",
-       "indexedDB": "7d1e2edde8184701923beae3a714bf20",
-       "localStorage": "7d1e2edde8184701923beae3a714bf20"
+       "cookie": "c7c87097271449ef975d65efd0e6cd52",
+       "indexedDB": "c7c87097271449ef975d65efd0e6cd52",
+       "localStorage": "c7c87097271449ef975d65efd0e6cd52"
       }
      },
      "nothing of this run is there yet": {
@@ -608,8 +608,8 @@
       }
      },
      "its opener": {
-      "got": "http://127.0.0.1:49693/page.html",
-      "want": "http://127.0.0.1:49693/page.html"
+      "got": "http://127.0.0.1:49887/page.html",
+      "want": "http://127.0.0.1:49887/page.html"
      },
      "sendSync on its preload's first line": {
       "got": "first answer",
@@ -1126,8 +1126,8 @@
       "want": "undefined"
      },
      "its opener": {
-      "got": "http://127.0.0.1:49770/page.html",
-      "want": "http://127.0.0.1:49770/page.html"
+      "got": "http://127.0.0.1:49964/page.html",
+      "want": "http://127.0.0.1:49964/page.html"
      },
      "its script ran": {
       "got": "object",
@@ -1373,28 +1373,28 @@
     "claims": {
      "after a relaunch": {
       "got": {
-       "cookie": "97c936adf280454d9dd5b7311eba6ead",
-       "indexedDB": "97c936adf280454d9dd5b7311eba6ead",
-       "localStorage": "97c936adf280454d9dd5b7311eba6ead"
+       "cookie": "936a084268ff4445a162aad003fad28c",
+       "indexedDB": "936a084268ff4445a162aad003fad28c",
+       "localStorage": "936a084268ff4445a162aad003fad28c"
       },
       "want": {
-       "cookie": "97c936adf280454d9dd5b7311eba6ead",
-       "indexedDB": "97c936adf280454d9dd5b7311eba6ead",
-       "localStorage": "97c936adf280454d9dd5b7311eba6ead"
+       "cookie": "936a084268ff4445a162aad003fad28c",
+       "indexedDB": "936a084268ff4445a162aad003fad28c",
+       "localStorage": "936a084268ff4445a162aad003fad28c"
       }
      }
     },
     "controls": {
      "it is written": {
       "got": {
-       "cookie": "97c936adf280454d9dd5b7311eba6ead",
-       "indexedDB": "97c936adf280454d9dd5b7311eba6ead",
-       "localStorage": "97c936adf280454d9dd5b7311eba6ead"
+       "cookie": "936a084268ff4445a162aad003fad28c",
+       "indexedDB": "936a084268ff4445a162aad003fad28c",
+       "localStorage": "936a084268ff4445a162aad003fad28c"
       },
       "want": {
-       "cookie": "97c936adf280454d9dd5b7311eba6ead",
-       "indexedDB": "97c936adf280454d9dd5b7311eba6ead",
-       "localStorage": "97c936adf280454d9dd5b7311eba6ead"
+       "cookie": "936a084268ff4445a162aad003fad28c",
+       "indexedDB": "936a084268ff4445a162aad003fad28c",
+       "localStorage": "936a084268ff4445a162aad003fad28c"
       }
      },
      "nothing of this run is there yet": {
@@ -1831,6 +1831,472 @@
     "send gives": "undefined",
     "sendSync: null": "null",
     "sendSync: undefined": "undefined"
+   },
+   "verdict": "recorded"
+  },
+  "app-cookies": {
+   "claims": {},
+   "controls": {
+    "one that is removed is gone": {
+     "got": 0,
+     "want": 0
+    },
+    "one that is set is heard of and kept": {
+     "got": [
+      true,
+      1
+     ],
+     "want": [
+      true,
+      1
+     ]
+    },
+    "where nothing is done nothing is heard of": {
+     "got": [
+      false,
+      0
+     ],
+     "want": [
+      false,
+      0
+     ]
+    }
+   },
+   "notes": {
+    "an expired one of another value over one that is there": {
+     "in the end": [],
+     "order": [
+      [
+       1,
+       "changed",
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "expired-overwrite",
+       true
+      ],
+      [
+       2,
+       "set resolves"
+      ]
+     ]
+    },
+    "an expired one over one that is there": {
+     "in the end": [],
+     "order": [
+      [
+       1,
+       "changed",
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "expired-overwrite",
+       true
+      ],
+      [
+       2,
+       "set resolves"
+      ]
+     ]
+    },
+    "an expired one, and none is there": {
+     "in the end": [],
+     "order": [
+      [
+       1,
+       "set resolves"
+      ]
+     ]
+    },
+    "another value": {
+     "in the end": [
+      {
+       "days left": "none",
+       "httpOnly": false,
+       "name": "a",
+       "session": true,
+       "value": "2"
+      }
+     ],
+     "order": [
+      [
+       1,
+       "changed",
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       2,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "2",
+       "inserted",
+       false
+      ]
+     ]
+    },
+    "nothing is done": {
+     "in the end": [],
+     "order": []
+    },
+    "one is removed": {
+     "in the end": [],
+     "order": [
+      [
+       1,
+       "changed",
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "explicit",
+       true
+      ],
+      [
+       2,
+       "remove resolves"
+      ]
+     ]
+    },
+    "one is set": {
+     "in the end": [
+      {
+       "days left": "none",
+       "httpOnly": false,
+       "name": "a",
+       "session": true,
+       "value": "1"
+      }
+     ],
+     "order": [
+      [
+       1,
+       "changed",
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "set resolves"
+      ]
+     ]
+    },
+    "one that isn't there is removed": {
+     "in the end": [],
+     "order": [
+      [
+       1,
+       "remove resolves"
+      ]
+     ]
+    },
+    "the same again": {
+     "in the end": [
+      {
+       "days left": "none",
+       "httpOnly": false,
+       "name": "a",
+       "session": true,
+       "value": "1"
+      }
+     ],
+     "order": [
+      [
+       1,
+       "changed",
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       2,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "inserted-no-change-overwrite",
+       false
+      ]
+     ]
+    },
+    "the same with a later expiry": {
+     "in the end": [
+      {
+       "days left": 2,
+       "httpOnly": false,
+       "name": "a",
+       "session": false,
+       "value": "1"
+      }
+     ],
+     "order": [
+      [
+       1,
+       "changed",
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       2,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "inserted-no-value-change-overwrite",
+       false
+      ]
+     ]
+    },
+    "the same with an expiry": {
+     "in the end": [
+      {
+       "days left": 1,
+       "httpOnly": false,
+       "name": "a",
+       "session": false,
+       "value": "1"
+      }
+     ],
+     "order": [
+      [
+       1,
+       "changed",
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       2,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "inserted-no-value-change-overwrite",
+       false
+      ]
+     ]
+    },
+    "the same with httpOnly": {
+     "in the end": [
+      {
+       "days left": "none",
+       "httpOnly": true,
+       "name": "a",
+       "session": true,
+       "value": "1"
+      }
+     ],
+     "order": [
+      [
+       1,
+       "changed",
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       2,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "inserted-no-value-change-overwrite",
+       false
+      ]
+     ]
+    },
+    "the same with the same expiry": {
+     "in the end": [
+      {
+       "days left": 1,
+       "httpOnly": false,
+       "name": "a",
+       "session": false,
+       "value": "1"
+      }
+     ],
+     "order": [
+      [
+       1,
+       "changed",
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       2,
+       "set resolves"
+      ],
+      [
+       2,
+       "changed",
+       "a",
+       "1",
+       "inserted-no-change-overwrite",
+       false
+      ]
+     ]
+    },
+    "the same without httpOnly": {
+     "in the end": [
+      {
+       "days left": "none",
+       "httpOnly": true,
+       "name": "a",
+       "session": true,
+       "value": "1"
+      }
+     ],
+     "order": [
+      [
+       1,
+       "changed",
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "set resolves"
+      ],
+      [
+       2,
+       "set rejects",
+       "Failed to set cookie - The cookie would have overwritten an HttpOnly cookie, and was not allowed to do so.EXCLUDE_OVERWRITE_HTTP_ONLY, DO_NOT_WARN, NO_EXEMPTION"
+      ]
+     ]
+    }
    },
    "verdict": "recorded"
   },
@@ -3972,6 +4438,176 @@
    },
    "verdict": "recorded"
   },
+  "elements": {
+   "claims": {},
+   "controls": {
+    "an ordinary object arrives with its property": {
+     "got": {
+      "a": "number 1"
+     },
+     "want": {
+      "a": "number 1"
+     }
+    }
+   },
+   "notes": {
+    "a div": {
+     "comes back": {
+      "own": {},
+      "prototype": "Object",
+      "tag": "[object Object]"
+     },
+     "it": {
+      "own": {},
+      "prototype": "HTMLDivElement",
+      "tag": "[object HTMLDivElement]"
+     },
+     "the app got": {
+      "own": {},
+      "prototype": "Object",
+      "tag": "[object Object]"
+     }
+    },
+    "a form": {
+     "it": {
+      "own": {},
+      "prototype": "HTMLFormElement",
+      "tag": "[object HTMLFormElement]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "a form with named fields": {
+     "it": {
+      "own": {
+       "0": "[object HTMLInputElement]",
+       "1": "[object HTMLInputElement]"
+      },
+      "prototype": "HTMLFormElement",
+      "tag": "[object HTMLFormElement]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "a select": {
+     "it": {
+      "own": {},
+      "prototype": "HTMLSelectElement",
+      "tag": "[object HTMLSelectElement]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "a select with options": {
+     "it": {
+      "own": {
+       "0": "[object HTMLOptionElement]",
+       "1": "[object HTMLOptionElement]"
+      },
+      "prototype": "HTMLSelectElement",
+      "tag": "[object HTMLSelectElement]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "an element's classList": {
+     "it": {
+      "own": {
+       "0": "string one",
+       "1": "string two"
+      },
+      "prototype": "DOMTokenList",
+      "tag": "[object DOMTokenList]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "an element's style": {
+     "it": {
+      "own": {
+       "0": "string color",
+       "accentColor": "string ",
+       "additiveSymbols": "string ",
+       "alignContent": "string ",
+       "alignItems": "string ",
+       "alignSelf": "string ",
+       "alignmentBaseline": "string ",
+       "all": "string ",
+       "anchorName": "string ",
+       "anchorScope": "string ",
+       "animation": "string ",
+       "animationComposition": "string ",
+       "animationDelay": "string ",
+       "animationDirection": "string ",
+       "animationDuration": "string ",
+       "animationFillMode": "string ",
+       "animationIterationCount": "string ",
+       "animationName": "string ",
+       "animationPlayState": "string ",
+       "animationRange": "string "
+      },
+      "prototype": "CSSStyleDeclaration",
+      "tag": "[object CSSStyleDeclaration]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "an embed element": {
+     "it": {
+      "own": {},
+      "prototype": "HTMLEmbedElement",
+      "tag": "[object HTMLEmbedElement]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "an object element": {
+     "it": {
+      "own": {},
+      "prototype": "HTMLObjectElement",
+      "tag": "[object HTMLObjectElement]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "an ordinary object": {
+     "comes back": {
+      "own": {
+       "a": "number 1"
+      },
+      "prototype": "Object",
+      "tag": "[object Object]"
+     },
+     "it": {
+      "own": {
+       "a": "number 1"
+      },
+      "prototype": "Object",
+      "tag": "[object Object]"
+     },
+     "the app got": {
+      "own": {
+       "a": "number 1"
+      },
+      "prototype": "Object",
+      "tag": "[object Object]"
+     }
+    },
+    "the options of a select": {
+     "it": {
+      "own": {
+       "0": "[object HTMLOptionElement]",
+       "1": "[object HTMLOptionElement]"
+      },
+      "prototype": "HTMLOptionsCollection",
+      "tag": "[object HTMLOptionsCollection]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    }
+   },
+   "verdict": "recorded"
+  },
   "endings": {
    "claims": {},
    "controls": {
@@ -3996,11 +4632,11 @@
     "an unhandled rejection": {
      "ended": 9,
      "errors": [
-      "(node:9708) UnhandledPromiseRejectionWarning: Error: nobody handles this",
+      "(node:10734) UnhandledPromiseRejectionWarning: Error: nobody handles this",
       "    at an unhandled rejection (OWN/app/ended/main.js:69:52)",
       "    at OWN/app/ended/main.js:172:10",
       "(Use `Electron --trace-warnings ...` to show where the warning was created)",
-      "(node:9708) UnhandledPromiseRejectionWarning: Unhandled promise rejection. This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). To terminate the node process on unhandled promise rejection, use the CLI flag `--unhandled-rejections=strict` (see https://nodejs.org/api/cli.html#cli_unhandled_rejections_mode). (rejection id: 1)"
+      "(node:10734) UnhandledPromiseRejectionWarning: Unhandled promise rejection. This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). To terminate the node process on unhandled promise rejection, use the CLI flag `--unhandled-rejections=strict` (see https://nodejs.org/api/cli.html#cli_unhandled_rejections_mode). (rejection id: 1)"
      ],
      "said": [
       "ready",
@@ -4191,7 +4827,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 13:23:04 GMT"
+        "Sat, 26 Dec 2026 22:25:58 GMT"
        ]
       ],
       "ok": true,
@@ -4209,7 +4845,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 13:23:04 GMT"
+        "Sat, 26 Dec 2026 22:25:58 GMT"
        ]
       ],
       "ok": true,
@@ -4231,7 +4867,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 13:23:04 GMT"
+        "Sat, 26 Dec 2026 22:25:58 GMT"
        ]
       ],
       "ok": true,
@@ -4249,7 +4885,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 13:23:04 GMT"
+        "Sat, 26 Dec 2026 22:25:58 GMT"
        ]
       ],
       "ok": true,
@@ -4267,7 +4903,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 13:23:04 GMT"
+        "Sat, 26 Dec 2026 22:25:58 GMT"
        ]
       ],
       "ok": true,
@@ -4285,7 +4921,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 13:23:04 GMT"
+        "Sat, 26 Dec 2026 22:25:58 GMT"
        ]
       ],
       "ok": true,
@@ -4303,7 +4939,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 13:23:04 GMT"
+        "Sat, 26 Dec 2026 22:25:58 GMT"
        ]
       ],
       "ok": true,
@@ -4321,7 +4957,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 13:23:04 GMT"
+        "Sat, 26 Dec 2026 22:25:58 GMT"
        ]
       ],
       "ok": true,
@@ -4339,7 +4975,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 13:23:04 GMT"
+        "Sat, 26 Dec 2026 22:25:58 GMT"
        ]
       ],
       "ok": true,
@@ -4358,7 +4994,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 13:23:04 GMT"
+        "Sat, 26 Dec 2026 22:25:58 GMT"
        ]
       ],
       "ok": true,
@@ -4377,7 +5013,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 13:23:04 GMT"
+        "Sat, 26 Dec 2026 22:25:58 GMT"
        ]
       ],
       "ok": true,
@@ -4396,7 +5032,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 13:23:04 GMT"
+        "Sat, 26 Dec 2026 22:25:58 GMT"
        ]
       ],
       "ok": true,
@@ -4426,7 +5062,7 @@
      "json": "rejects TypeError: Failed to fetch",
      "missing": "rejects TypeError: Failed to fetch",
      "no-cors": "rejects TypeError: Failed to fetch",
-     "origin": "http://127.0.0.1:49904",
+     "origin": "http://127.0.0.1:50096",
      "same-origin": "rejects TypeError: Failed to fetch",
      "secure": true,
      "with a query": "rejects TypeError: Failed to fetch"
@@ -4546,6 +5182,364 @@
    },
    "verdict": "recorded"
   },
+  "first-message": {
+   "claims": {},
+   "controls": {
+    "a later message is the main frame's, and after did-navigate": {
+     "got": [
+      true,
+      true
+     ],
+     "want": [
+      true,
+      true
+     ]
+    },
+    "a message of a frame in it is not": {
+     "got": false,
+     "want": false
+    }
+   },
+   "notes": {
+    "a page with a frame, by send": [
+     [
+      "did-frame-navigate",
+      "SITE/framed"
+     ],
+     [
+      "did-navigate",
+      "SITE/framed"
+     ],
+     {
+      "from": "SITE/framed",
+      "its frame is at": "SITE/framed",
+      "message": "first",
+      "the main frame's": true,
+      "the window is at": "SITE/framed"
+     },
+     [
+      "dom-ready"
+     ],
+     [
+      "did-frame-navigate",
+      "SITE/quick?frame"
+     ],
+     {
+      "from": "SITE/quick?frame",
+      "its frame is at": "SITE/quick?frame",
+      "message": "first",
+      "the main frame's": false,
+      "the window is at": "SITE/framed"
+     },
+     [
+      "did-finish-load"
+     ],
+     {
+      "from": "SITE/quick?frame",
+      "its frame is at": "SITE/quick?frame",
+      "message": "later",
+      "the main frame's": false,
+      "the window is at": "SITE/framed"
+     },
+     {
+      "from": "SITE/framed",
+      "its frame is at": "SITE/framed",
+      "message": "later",
+      "the main frame's": true,
+      "the window is at": "SITE/framed"
+     }
+    ],
+    "a page with a frame, by sendSync": [
+     [
+      "did-frame-navigate",
+      "SITE/framed"
+     ],
+     [
+      "did-navigate",
+      "SITE/framed"
+     ],
+     {
+      "from": "SITE/framed",
+      "its frame is at": "SITE/framed",
+      "message": "first",
+      "the main frame's": true,
+      "the window is at": "SITE/framed"
+     },
+     [
+      "dom-ready"
+     ],
+     [
+      "did-frame-navigate",
+      "SITE/quick?frame"
+     ],
+     {
+      "from": "SITE/quick?frame",
+      "its frame is at": "SITE/quick?frame",
+      "message": "first",
+      "the main frame's": false,
+      "the window is at": "SITE/framed"
+     },
+     [
+      "did-finish-load"
+     ],
+     {
+      "from": "SITE/quick?frame",
+      "its frame is at": "SITE/quick?frame",
+      "message": "later",
+      "the main frame's": false,
+      "the window is at": "SITE/framed"
+     },
+     {
+      "from": "SITE/framed",
+      "its frame is at": "SITE/framed",
+      "message": "later",
+      "the main frame's": true,
+      "the window is at": "SITE/framed"
+     }
+    ],
+    "the first page, by send": [
+     [
+      "did-frame-navigate",
+      "SITE/quick?first"
+     ],
+     [
+      "did-navigate",
+      "SITE/quick?first"
+     ],
+     {
+      "from": "SITE/quick?first",
+      "its frame is at": "SITE/quick?first",
+      "message": "first",
+      "the main frame's": true,
+      "the window is at": "SITE/quick?first"
+     },
+     [
+      "dom-ready"
+     ],
+     [
+      "did-finish-load"
+     ],
+     {
+      "from": "SITE/quick?first",
+      "its frame is at": "SITE/quick?first",
+      "message": "later",
+      "the main frame's": true,
+      "the window is at": "SITE/quick?first"
+     }
+    ],
+    "the first page, by sendSync": [
+     [
+      "did-frame-navigate",
+      "SITE/quick?first"
+     ],
+     [
+      "did-navigate",
+      "SITE/quick?first"
+     ],
+     {
+      "from": "SITE/quick?first",
+      "its frame is at": "SITE/quick?first",
+      "message": "first",
+      "the main frame's": true,
+      "the window is at": "SITE/quick?first"
+     },
+     [
+      "dom-ready"
+     ],
+     [
+      "did-finish-load"
+     ],
+     {
+      "from": "SITE/quick?first",
+      "its frame is at": "SITE/quick?first",
+      "message": "later",
+      "the main frame's": true,
+      "the window is at": "SITE/quick?first"
+     }
+    ],
+    "then a reload, by send": [
+     [
+      "did-frame-navigate",
+      "SITE/quick?first"
+     ],
+     [
+      "did-navigate",
+      "SITE/quick?first"
+     ],
+     {
+      "from": "SITE/quick?first",
+      "its frame is at": "SITE/quick?first",
+      "message": "first",
+      "the main frame's": true,
+      "the window is at": "SITE/quick?first"
+     },
+     [
+      "dom-ready"
+     ],
+     [
+      "did-finish-load"
+     ],
+     {
+      "from": "SITE/quick?first",
+      "its frame is at": "SITE/quick?first",
+      "message": "later",
+      "the main frame's": true,
+      "the window is at": "SITE/quick?first"
+     }
+    ],
+    "then a reload, by sendSync": [
+     [
+      "did-frame-navigate",
+      "SITE/quick?first"
+     ],
+     [
+      "did-navigate",
+      "SITE/quick?first"
+     ],
+     {
+      "from": "SITE/quick?first",
+      "its frame is at": "SITE/quick?first",
+      "message": "first",
+      "the main frame's": true,
+      "the window is at": "SITE/quick?first"
+     },
+     [
+      "dom-ready"
+     ],
+     [
+      "did-finish-load"
+     ],
+     {
+      "from": "SITE/quick?first",
+      "its frame is at": "SITE/quick?first",
+      "message": "later",
+      "the main frame's": true,
+      "the window is at": "SITE/quick?first"
+     }
+    ],
+    "then one of another site, by send": [
+     [
+      "did-frame-navigate",
+      "OTHER/quick?second"
+     ],
+     [
+      "did-navigate",
+      "OTHER/quick?second"
+     ],
+     {
+      "from": "OTHER/quick?second",
+      "its frame is at": "OTHER/quick?second",
+      "message": "first",
+      "the main frame's": true,
+      "the window is at": "OTHER/quick?second"
+     },
+     [
+      "dom-ready"
+     ],
+     [
+      "did-finish-load"
+     ],
+     {
+      "from": "OTHER/quick?second",
+      "its frame is at": "OTHER/quick?second",
+      "message": "later",
+      "the main frame's": true,
+      "the window is at": "OTHER/quick?second"
+     }
+    ],
+    "then one of another site, by sendSync": [
+     [
+      "did-frame-navigate",
+      "OTHER/quick?second"
+     ],
+     [
+      "did-navigate",
+      "OTHER/quick?second"
+     ],
+     {
+      "from": "OTHER/quick?second",
+      "its frame is at": "OTHER/quick?second",
+      "message": "first",
+      "the main frame's": true,
+      "the window is at": "OTHER/quick?second"
+     },
+     [
+      "dom-ready"
+     ],
+     [
+      "did-finish-load"
+     ],
+     {
+      "from": "OTHER/quick?second",
+      "its frame is at": "OTHER/quick?second",
+      "message": "later",
+      "the main frame's": true,
+      "the window is at": "OTHER/quick?second"
+     }
+    ],
+    "then one of the same site, by send": [
+     [
+      "did-frame-navigate",
+      "SITE/quick?second"
+     ],
+     [
+      "did-navigate",
+      "SITE/quick?second"
+     ],
+     {
+      "from": "SITE/quick?second",
+      "its frame is at": "SITE/quick?second",
+      "message": "first",
+      "the main frame's": true,
+      "the window is at": "SITE/quick?second"
+     },
+     [
+      "dom-ready"
+     ],
+     [
+      "did-finish-load"
+     ],
+     {
+      "from": "SITE/quick?second",
+      "its frame is at": "SITE/quick?second",
+      "message": "later",
+      "the main frame's": true,
+      "the window is at": "SITE/quick?second"
+     }
+    ],
+    "then one of the same site, by sendSync": [
+     [
+      "did-frame-navigate",
+      "SITE/quick?second"
+     ],
+     [
+      "did-navigate",
+      "SITE/quick?second"
+     ],
+     {
+      "from": "SITE/quick?second",
+      "its frame is at": "SITE/quick?second",
+      "message": "first",
+      "the main frame's": true,
+      "the window is at": "SITE/quick?second"
+     },
+     [
+      "dom-ready"
+     ],
+     [
+      "did-finish-load"
+     ],
+     {
+      "from": "SITE/quick?second",
+      "its frame is at": "SITE/quick?second",
+      "message": "later",
+      "the main frame's": true,
+      "the window is at": "SITE/quick?second"
+     }
+    ]
+   },
+   "verdict": "recorded"
+  },
   "guests": {
    "claims": {},
    "controls": {},
@@ -4657,6 +5651,644 @@
      "sandbox": true,
      "webSecurity": false,
      "zoomFactor": 1
+    }
+   },
+   "verdict": "recorded"
+  },
+  "handlers": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "by handle": {
+     "isProtocolHandled": {
+      "added": "undefined",
+      "and once more": true,
+      "gives": true,
+      "then it is handled": true
+     },
+     "isProtocolIntercepted": {
+      "added": "undefined",
+      "and once more": false,
+      "gives": false,
+      "then it is handled": true
+     },
+     "isProtocolRegistered": {
+      "added": "undefined",
+      "and once more": true,
+      "gives": true,
+      "then it is handled": true
+     },
+     "unhandle": {
+      "added": "undefined",
+      "and once more": "throws Error: Failed to unhandle protocol: kept",
+      "gives": "undefined",
+      "then it is handled": false
+     },
+     "uninterceptProtocol": {
+      "added": "undefined",
+      "and once more": false,
+      "gives": false,
+      "then it is handled": true
+     },
+     "unregisterProtocol": {
+      "added": "undefined",
+      "and once more": false,
+      "gives": true,
+      "then it is handled": false
+     }
+    },
+    "by interceptStringProtocol": {
+     "isProtocolHandled": {
+      "added": "true",
+      "and once more": true,
+      "gives": true,
+      "then it is handled": true
+     },
+     "isProtocolIntercepted": {
+      "added": "true",
+      "and once more": true,
+      "gives": true,
+      "then it is handled": true
+     },
+     "isProtocolRegistered": {
+      "added": "true",
+      "and once more": false,
+      "gives": false,
+      "then it is handled": true
+     },
+     "unhandle": {
+      "added": "true",
+      "and once more": "throws Error: Failed to unhandle protocol: http",
+      "gives": "undefined",
+      "then it is handled": false
+     },
+     "uninterceptProtocol": {
+      "added": "true",
+      "and once more": false,
+      "gives": true,
+      "then it is handled": false
+     },
+     "unregisterProtocol": {
+      "added": "true",
+      "and once more": false,
+      "gives": false,
+      "then it is handled": true
+     }
+    },
+    "by registerStringProtocol": {
+     "isProtocolHandled": {
+      "added": "true",
+      "and once more": true,
+      "gives": true,
+      "then it is handled": true
+     },
+     "isProtocolIntercepted": {
+      "added": "true",
+      "and once more": false,
+      "gives": false,
+      "then it is handled": true
+     },
+     "isProtocolRegistered": {
+      "added": "true",
+      "and once more": true,
+      "gives": true,
+      "then it is handled": true
+     },
+     "unhandle": {
+      "added": "true",
+      "and once more": "throws Error: Failed to unhandle protocol: kept",
+      "gives": "undefined",
+      "then it is handled": false
+     },
+     "uninterceptProtocol": {
+      "added": "true",
+      "and once more": false,
+      "gives": false,
+      "then it is handled": true
+     },
+     "unregisterProtocol": {
+      "added": "true",
+      "and once more": false,
+      "gives": true,
+      "then it is handled": false
+     }
+    },
+    "isProtocolHandled, of others": {
+     "": false,
+     "KEPT": false,
+     "file": false,
+     "http": false,
+     "kept": true,
+     "kept:": false,
+     "kept://host/": false,
+     "none": false
+    },
+    "no handler": {
+     "isProtocolHandled": {
+      "added": "undefined",
+      "and once more": false,
+      "gives": false,
+      "then it is handled": false
+     },
+     "isProtocolIntercepted": {
+      "added": "undefined",
+      "and once more": false,
+      "gives": false,
+      "then it is handled": false
+     },
+     "isProtocolRegistered": {
+      "added": "undefined",
+      "and once more": false,
+      "gives": false,
+      "then it is handled": false
+     },
+     "unhandle": {
+      "added": "undefined",
+      "and once more": "throws Error: Failed to unhandle protocol: kept",
+      "gives": "throws Error: Failed to unhandle protocol: kept",
+      "then it is handled": false
+     },
+     "uninterceptProtocol": {
+      "added": "undefined",
+      "and once more": false,
+      "gives": false,
+      "then it is handled": false
+     },
+     "unregisterProtocol": {
+      "added": "undefined",
+      "and once more": false,
+      "gives": false,
+      "then it is handled": false
+     }
+    }
+   },
+   "verdict": "recorded"
+  },
+  "link-clicks": {
+   "claims": {},
+   "controls": {
+    "a click as a person's reaches the link": {
+     "got": true,
+     "want": true
+    },
+    "a link that nobody clicks opens nothing": {
+     "got": [
+      0,
+      [],
+      0
+     ],
+     "want": [
+      0,
+      [],
+      0
+     ]
+    }
+   },
+   "notes": {
+    "_blank, noopener: click()": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "",
+      "opener": false
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      false
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "_blank, noopener: click() with a gesture": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "",
+      "opener": false
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      false
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "_blank, noopener: sendInputEvent": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "",
+      "opener": false
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      true
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "_blank, opener: click()": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "",
+      "opener": true
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      false
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "_blank, opener: click() with a gesture": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "",
+      "opener": true
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      false
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "_blank, opener: sendInputEvent": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "",
+      "opener": true
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      true
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "_blank: click()": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "",
+      "opener": false
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      false
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "_blank: click() with a gesture": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "",
+      "opener": false
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      false
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "_blank: nobody clicks": {
+     "a gesture before it": false,
+     "asked": [],
+     "child": "no window",
+     "clicks heard": 0,
+     "clicks, and if trusted": [],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 0
+    },
+    "_blank: sendInputEvent": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "",
+      "opener": false
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      true
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "a name, noopener: click()": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "other",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "other",
+      "opener": false
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      false
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "a name, noopener: click() with a gesture": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "other",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "other",
+      "opener": false
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      false
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "a name, noopener: sendInputEvent": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "other",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "other",
+      "opener": false
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      true
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "a name: click()": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "other",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "other",
+      "opener": true
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      false
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "a name: click() with a gesture": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "other",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "other",
+      "opener": true
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      false
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "a name: sendInputEvent": {
+     "a gesture before it": false,
+     "asked": [
+      {
+       "disposition": "foreground-tab",
+       "features": "",
+       "frameName": "other",
+       "referrer": {
+        "policy": "strict-origin-when-cross-origin",
+        "url": "SITE/quick"
+       },
+       "url": "SITE/quick?child"
+      }
+     ],
+     "child": {
+      "at": "SITE/quick?child",
+      "name": "other",
+      "opener": true
+     },
+     "clicks heard": 1,
+     "clicks, and if trusted": [
+      true
+     ],
+     "the opener is at": "SITE/quick",
+     "the window had to be shown": false,
+     "windows made": 1
+    },
+    "no target, noopener: click()": {
+     "a gesture before it": false,
+     "asked": [],
+     "child": "no window",
+     "clicks heard": 1,
+     "clicks, and if trusted": "the page is gone",
+     "the opener is at": "SITE/quick?child",
+     "the window had to be shown": false,
+     "windows made": 0
+    },
+    "no target, noopener: click() with a gesture": {
+     "a gesture before it": false,
+     "asked": [],
+     "child": "no window",
+     "clicks heard": 1,
+     "clicks, and if trusted": "the page is gone",
+     "the opener is at": "SITE/quick?child",
+     "the window had to be shown": false,
+     "windows made": 0
+    },
+    "no target, noopener: sendInputEvent": {
+     "a gesture before it": false,
+     "asked": [],
+     "child": "no window",
+     "clicks heard": 1,
+     "clicks, and if trusted": "the page is gone",
+     "the opener is at": "SITE/quick?child",
+     "the window had to be shown": false,
+     "windows made": 0
     }
    },
    "verdict": "recorded"
@@ -5501,6 +7133,663 @@
    },
    "verdict": "recorded"
   },
+  "moves-on": {
+   "claims": {},
+   "controls": {
+    "a page that owes nothing moves on once it is done": {
+     "got": "resolves",
+     "want": "resolves"
+    },
+    "a page that waits for an image for good is never done": {
+     "got": "still pending after 3500 ms",
+     "want": "still pending after 3500 ms"
+    }
+   },
+   "notes": {
+    "a frame owed, after 300 ms": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/owes?what=frame&ms=300&to=/quick",
+       false,
+       true,
+       8
+      ],
+      [
+       "did-navigate",
+       "SITE/owes?what=frame&ms=300&to=/quick",
+       200,
+       "OK"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/never",
+       false,
+       false,
+       8
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       8
+      ],
+      [
+       "did-fail-load",
+       -3,
+       "",
+       "SITE/owes?what=frame&ms=300&to=/quick",
+       true
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "it is then at": "SITE/quick",
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick"
+     },
+     "the server had been asked, as it moved": true
+    },
+    "a frame owed, at once": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/owes?what=frame&ms=0&to=/quick",
+       false,
+       true,
+       10
+      ],
+      [
+       "did-navigate",
+       "SITE/owes?what=frame&ms=0&to=/quick",
+       200,
+       "OK"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/never",
+       false,
+       false,
+       10
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       10
+      ],
+      [
+       "did-fail-load",
+       -3,
+       "",
+       "SITE/owes?what=frame&ms=0&to=/quick",
+       true
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "it is then at": "SITE/quick",
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick"
+     },
+     "the server had been asked, as it moved": false
+    },
+    "a script owed, after 300 ms": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/owes?what=script&ms=300&to=/quick",
+       false,
+       true,
+       6
+      ],
+      [
+       "did-navigate",
+       "SITE/owes?what=script&ms=300&to=/quick",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       6
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "it is then at": "SITE/quick",
+     "its": "resolves",
+     "the server had been asked, as it moved": true
+    },
+    "a script's image owed, after 300 ms": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/owes?what=a%20script%27s%20image&ms=300&to=/quick",
+       false,
+       true,
+       13
+      ],
+      [
+       "did-navigate",
+       "SITE/owes?what=a%20script%27s%20image&ms=300&to=/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       13
+      ],
+      [
+       "did-fail-load",
+       -3,
+       "",
+       "SITE/owes?what=a%20script%27s%20image&ms=300&to=/quick",
+       true
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "it is then at": "SITE/quick",
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick"
+     },
+     "the server had been asked, as it moved": true
+    },
+    "a script's image owed, at once": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/owes?what=a%20script%27s%20image&ms=0&to=/quick",
+       false,
+       true,
+       14
+      ],
+      [
+       "did-navigate",
+       "SITE/owes?what=a%20script%27s%20image&ms=0&to=/quick",
+       200,
+       "OK"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       14
+      ],
+      [
+       "did-fail-load",
+       -3,
+       "",
+       "SITE/owes?what=a%20script%27s%20image&ms=0&to=/quick",
+       true
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "it is then at": "SITE/quick",
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick"
+     },
+     "the server had been asked, as it moved": true
+    },
+    "an XHR owed, after 300 ms": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/owes?what=an%20XHR&ms=300&to=/quick",
+       false,
+       true,
+       11
+      ],
+      [
+       "did-navigate",
+       "SITE/owes?what=an%20XHR&ms=300&to=/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ],
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       11
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "it is then at": "SITE/quick",
+     "its": "resolves",
+     "the server had been asked, as it moved": true
+    },
+    "an XHR owed, and it stays": {
+     "its": "resolves"
+    },
+    "an XHR owed, at once": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/owes?what=an%20XHR&ms=0&to=/quick",
+       false,
+       true,
+       12
+      ],
+      [
+       "did-navigate",
+       "SITE/owes?what=an%20XHR&ms=0&to=/quick",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       12
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "it is then at": "SITE/quick",
+     "its": "resolves",
+     "the server had been asked, as it moved": true
+    },
+    "an async script owed, after 300 ms": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/owes?what=async%20script&ms=300&to=/quick",
+       false,
+       true,
+       7
+      ],
+      [
+       "did-navigate",
+       "SITE/owes?what=async%20script&ms=300&to=/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       7
+      ],
+      [
+       "did-fail-load",
+       -3,
+       "",
+       "SITE/owes?what=async%20script&ms=300&to=/quick",
+       true
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "it is then at": "SITE/quick",
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick"
+     },
+     "the server had been asked, as it moved": true
+    },
+    "an image owed, after 300 ms": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/owes?what=image&ms=300&to=/quick",
+       false,
+       true,
+       5
+      ],
+      [
+       "did-navigate",
+       "SITE/owes?what=image&ms=300&to=/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       5
+      ],
+      [
+       "did-fail-load",
+       -3,
+       "",
+       "SITE/owes?what=image&ms=300&to=/quick",
+       true
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "it is then at": "SITE/quick",
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick"
+     },
+     "the server had been asked, as it moved": true
+    },
+    "an image owed, and it stays": {
+     "its": "still pending after 3500 ms"
+    },
+    "an image owed, at once": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/owes?what=image&ms=0&to=/quick",
+       false,
+       true,
+       9
+      ],
+      [
+       "did-navigate",
+       "SITE/owes?what=image&ms=0&to=/quick",
+       200,
+       "OK"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       9
+      ],
+      [
+       "did-fail-load",
+       -3,
+       "",
+       "SITE/owes?what=image&ms=0&to=/quick",
+       true
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "it is then at": "SITE/quick",
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick"
+     },
+     "the server had been asked, as it moved": true
+    },
+    "nothing owed, after 300 ms": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/owes?what=nothing&ms=300&to=/quick",
+       false,
+       true,
+       4
+      ],
+      [
+       "did-navigate",
+       "SITE/owes?what=nothing&ms=300&to=/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ],
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       4
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "dom-ready"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "it is then at": "SITE/quick",
+     "its": "resolves",
+     "the server had been asked, as it moved": false
+    }
+   },
+   "verdict": "recorded"
+  },
   "nodes": {
    "claims": {},
    "controls": {},
@@ -5678,6 +7967,629 @@
    },
    "verdict": "recorded"
   },
+  "off-alone": {
+   "claims": {},
+   "controls": {
+    "left out, all three are on": {
+     "got": [
+      false,
+      "refused",
+      "refused: TypeError"
+     ],
+     "want": [
+      false,
+      "refused",
+      "refused: TypeError"
+     ]
+    }
+   },
+   "notes": {
+    "all left out": {
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "nodeIntegration": false,
+      "sandbox": true,
+      "webSecurity": true
+     },
+     "leaked": false,
+     "node": [],
+     "preload": {
+      "fs": "refused",
+      "isolated": true,
+      "sandboxed": true
+     }
+    },
+    "contextIsolation null": {
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": false,
+      "nodeIntegration": false,
+      "sandbox": true,
+      "webSecurity": true
+     },
+     "leaked": true,
+     "node": [],
+     "preload": {
+      "fs": "refused",
+      "isolated": false,
+      "sandboxed": true
+     }
+    },
+    "contextIsolation undefined": {
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": false,
+      "nodeIntegration": false,
+      "sandbox": true,
+      "webSecurity": true
+     },
+     "leaked": true,
+     "node": [],
+     "preload": {
+      "fs": "refused",
+      "isolated": false,
+      "sandboxed": true
+     }
+    },
+    "nodeIntegration, not isolated, sandbox null": {
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": false,
+      "nodeIntegration": true,
+      "sandbox": false,
+      "webSecurity": true
+     },
+     "leaked": true,
+     "node": [
+      "require",
+      "process",
+      "Buffer",
+      "module"
+     ],
+     "preload": {
+      "fs": "required",
+      "isolated": false,
+      "sandboxed": false
+     }
+    },
+    "nodeIntegration, not isolated, sandbox undefined": {
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": false,
+      "nodeIntegration": true,
+      "sandbox": false,
+      "webSecurity": true
+     },
+     "leaked": true,
+     "node": [
+      "require",
+      "process",
+      "Buffer",
+      "module"
+     ],
+     "preload": {
+      "fs": "required",
+      "isolated": false,
+      "sandboxed": false
+     }
+    },
+    "nodeIntegration, sandbox left out": {
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "nodeIntegration": true,
+      "sandbox": false,
+      "webSecurity": true
+     },
+     "leaked": false,
+     "node": [],
+     "preload": {
+      "fs": "required",
+      "isolated": true,
+      "sandboxed": false
+     }
+    },
+    "nodeIntegration, sandbox null": {
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "nodeIntegration": true,
+      "sandbox": false,
+      "webSecurity": true
+     },
+     "leaked": false,
+     "node": [],
+     "preload": {
+      "fs": "required",
+      "isolated": true,
+      "sandboxed": false
+     }
+    },
+    "nodeIntegration, sandbox true": {
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "nodeIntegration": true,
+      "sandbox": true,
+      "webSecurity": true
+     },
+     "leaked": false,
+     "node": [],
+     "preload": {
+      "fs": "refused",
+      "isolated": true,
+      "sandboxed": true
+     }
+    },
+    "nodeIntegration, sandbox undefined": {
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "nodeIntegration": true,
+      "sandbox": false,
+      "webSecurity": true
+     },
+     "leaked": false,
+     "node": [],
+     "preload": {
+      "fs": "required",
+      "isolated": true,
+      "sandboxed": false
+     }
+    },
+    "sandbox null": {
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "nodeIntegration": false,
+      "sandbox": false,
+      "webSecurity": true
+     },
+     "leaked": false,
+     "node": [],
+     "preload": {
+      "fs": "required",
+      "isolated": true,
+      "sandboxed": false
+     }
+    },
+    "sandbox undefined": {
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "nodeIntegration": false,
+      "sandbox": false,
+      "webSecurity": true
+     },
+     "leaked": false,
+     "node": [],
+     "preload": {
+      "fs": "required",
+      "isolated": true,
+      "sandboxed": false
+     }
+    },
+    "webSecurity null": {
+     "foreign": "secret",
+     "last": {
+      "allowRunningInsecureContent": true,
+      "contextIsolation": true,
+      "nodeIntegration": false,
+      "sandbox": true,
+      "webSecurity": false
+     },
+     "leaked": false,
+     "node": [],
+     "preload": {
+      "fs": "refused",
+      "isolated": true,
+      "sandboxed": true
+     }
+    },
+    "webSecurity undefined": {
+     "foreign": "secret",
+     "last": {
+      "allowRunningInsecureContent": true,
+      "contextIsolation": true,
+      "nodeIntegration": false,
+      "sandbox": true,
+      "webSecurity": false
+     },
+     "leaked": false,
+     "node": [],
+     "preload": {
+      "fs": "refused",
+      "isolated": true,
+      "sandboxed": true
+     }
+    }
+   },
+   "verdict": "recorded"
+  },
+  "open-no-action": {
+   "claims": {},
+   "controls": {
+    "a complaint is heard in each place": {
+     "got": [
+      "console.error",
+      "console.log",
+      "console.warn",
+      "stderr",
+      "stdout",
+      "the page",
+      "the page's console",
+      "uncaughtException",
+      "unhandledRejection"
+     ],
+     "want": [
+      "console.error",
+      "console.log",
+      "console.warn",
+      "stderr",
+      "stdout",
+      "the page",
+      "the page's console",
+      "uncaughtException",
+      "unhandledRejection"
+     ]
+    },
+    "a window comes if it is allowed, and none if it is denied": {
+     "got": [
+      1,
+      0
+     ],
+     "want": [
+      1,
+      0
+     ]
+    },
+    "and none where there was none": {
+     "got": [],
+     "want": []
+    }
+   },
+   "notes": {
+    "it allows": {
+     "did-create-window": 1,
+     "heard": [
+      [
+       "console.warn",
+       "(electron) 'console-message' arguments are deprecated and will be removed. Please use Event<WebContentsConsoleMessageEventParams> object instead."
+      ],
+      [
+       "the page's console",
+       "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+      ]
+     ],
+     "later, in the page": {
+      "closed": false,
+      "errors": []
+     },
+     "the handler was asked": 1,
+     "window.open gives": "a window",
+     "windows made": 1
+    },
+    "it denies": {
+     "did-create-window": 0,
+     "heard": [
+      [
+       "the page's console",
+       "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+      ]
+     ],
+     "later, in the page": {
+      "closed": "no child",
+      "errors": []
+     },
+     "the handler was asked": 1,
+     "window.open gives": "null",
+     "windows made": 0
+    },
+    "it denies, and complains": {
+     "did-create-window": 0,
+     "heard": [
+      [
+       "the page's console",
+       "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+      ],
+      [
+       "the page's console",
+       "known"
+      ],
+      [
+       "console.error",
+       "known"
+      ],
+      [
+       "console.warn",
+       "known"
+      ],
+      [
+       "console.log",
+       "known"
+      ],
+      [
+       "stderr",
+       "known"
+      ],
+      [
+       "stdout",
+       "known"
+      ],
+      [
+       "unhandledRejection",
+       "Error: known"
+      ],
+      [
+       "uncaughtException",
+       "Error: known"
+      ],
+      [
+       "the page's console",
+       "Uncaught Error: known"
+      ]
+     ],
+     "later, in the page": {
+      "closed": "no child",
+      "errors": [
+       "Uncaught Error: known"
+      ]
+     },
+     "the handler was asked": 1,
+     "window.open gives": "null",
+     "windows made": 0
+    },
+    "it gives an unknown action": {
+     "did-create-window": 0,
+     "heard": [
+      [
+       "the page's console",
+       "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+      ],
+      [
+       "console.error",
+       "The window open handler response must be an object with an 'action' property of 'allow' or 'deny'."
+      ]
+     ],
+     "later, in the page": {
+      "closed": "no child",
+      "errors": []
+     },
+     "the handler was asked": 1,
+     "window.open gives": "null",
+     "windows made": 0
+    },
+    "it gives null": {
+     "did-create-window": 0,
+     "heard": [
+      [
+       "the page's console",
+       "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+      ],
+      [
+       "console.error",
+       "The window open handler response must be an object, but was instead null."
+      ]
+     ],
+     "later, in the page": {
+      "closed": "no child",
+      "errors": []
+     },
+     "the handler was asked": 1,
+     "window.open gives": "null",
+     "windows made": 0
+    },
+    "it gives undefined": {
+     "did-create-window": 0,
+     "heard": [
+      [
+       "the page's console",
+       "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+      ],
+      [
+       "console.error",
+       "The window open handler response must be an object, but was instead of type 'undefined'."
+      ]
+     ],
+     "later, in the page": {
+      "closed": "no child",
+      "errors": []
+     },
+     "the handler was asked": 1,
+     "window.open gives": "null",
+     "windows made": 0
+    },
+    "it gives {}": {
+     "did-create-window": 0,
+     "heard": [
+      [
+       "the page's console",
+       "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+      ],
+      [
+       "console.error",
+       "The window open handler response must be an object with an 'action' property of 'allow' or 'deny'."
+      ]
+     ],
+     "later, in the page": {
+      "closed": "no child",
+      "errors": []
+     },
+     "the handler was asked": 1,
+     "window.open gives": "null",
+     "windows made": 0
+    }
+   },
+   "verdict": "recorded"
+  },
+  "open-throws": {
+   "claims": {},
+   "controls": {
+    "a complaint is heard in each place": {
+     "got": [
+      "console.error",
+      "console.log",
+      "console.warn",
+      "stderr",
+      "stdout",
+      "the page",
+      "the page's console",
+      "uncaughtException",
+      "unhandledRejection"
+     ],
+     "want": [
+      "console.error",
+      "console.log",
+      "console.warn",
+      "stderr",
+      "stdout",
+      "the page",
+      "the page's console",
+      "uncaughtException",
+      "unhandledRejection"
+     ]
+    },
+    "a window comes if it is allowed, and none if it is denied": {
+     "got": [
+      1,
+      0
+     ],
+     "want": [
+      1,
+      0
+     ]
+    },
+    "and none where there was none": {
+     "got": [],
+     "want": []
+    }
+   },
+   "notes": {
+    "it allows": {
+     "did-create-window": 1,
+     "heard": [
+      [
+       "console.warn",
+       "(electron) 'console-message' arguments are deprecated and will be removed. Please use Event<WebContentsConsoleMessageEventParams> object instead."
+      ],
+      [
+       "the page's console",
+       "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+      ]
+     ],
+     "later, in the page": {
+      "closed": false,
+      "errors": []
+     },
+     "the handler was asked": 1,
+     "window.open gives": "a window",
+     "windows made": 1
+    },
+    "it denies": {
+     "did-create-window": 0,
+     "heard": [
+      [
+       "the page's console",
+       "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+      ]
+     ],
+     "later, in the page": {
+      "closed": "no child",
+      "errors": []
+     },
+     "the handler was asked": 1,
+     "window.open gives": "null",
+     "windows made": 0
+    },
+    "it denies, and complains": {
+     "did-create-window": 0,
+     "heard": [
+      [
+       "the page's console",
+       "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+      ],
+      [
+       "the page's console",
+       "known"
+      ],
+      [
+       "console.error",
+       "known"
+      ],
+      [
+       "console.warn",
+       "known"
+      ],
+      [
+       "console.log",
+       "known"
+      ],
+      [
+       "stderr",
+       "known"
+      ],
+      [
+       "stdout",
+       "known"
+      ],
+      [
+       "unhandledRejection",
+       "Error: known"
+      ],
+      [
+       "uncaughtException",
+       "Error: known"
+      ],
+      [
+       "the page's console",
+       "Uncaught Error: known"
+      ]
+     ],
+     "later, in the page": {
+      "closed": "no child",
+      "errors": [
+       "Uncaught Error: known"
+      ]
+     },
+     "the handler was asked": 1,
+     "window.open gives": "null",
+     "windows made": 0
+    },
+    "it throws": {
+     "did-create-window": 0,
+     "heard": [
+      [
+       "the page's console",
+       "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+      ],
+      [
+       "uncaughtException",
+       "Error: the handler failed"
+      ]
+     ],
+     "later, in the page": {
+      "closed": "no child",
+      "errors": []
+     },
+     "the handler was asked": 1,
+     "window.open gives": "null",
+     "windows made": 0
+    }
+   },
+   "verdict": "recorded"
+  },
   "ordinary-http": {
    "claims": {},
    "controls": {},
@@ -5715,6 +8627,347 @@
       "secure": true,
       "serviceWorker": true
      }
+    }
+   },
+   "verdict": "recorded"
+  },
+  "page-cookies": {
+   "claims": {},
+   "controls": {
+    "a page can set a cookie here": {
+     "got": [
+      [
+       "a",
+       "1"
+      ]
+     ],
+     "want": [
+      [
+       "a",
+       "1"
+      ]
+     ]
+    }
+   },
+   "notes": {
+    "a page changes a server's": {
+     "heard": [
+      [
+       1,
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       2,
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       2,
+       "a",
+       "2",
+       "inserted",
+       false
+      ]
+     ],
+     "in the end": [
+      [
+       "a",
+       "2"
+      ]
+     ]
+    },
+    "a page changes one": {
+     "heard": [
+      [
+       1,
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       2,
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       2,
+       "a",
+       "2",
+       "inserted",
+       false
+      ]
+     ],
+     "in the end": [
+      [
+       "a",
+       "2"
+      ]
+     ]
+    },
+    "a page removes one": {
+     "heard": [
+      [
+       1,
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       2,
+       "a",
+       "1",
+       "expired-overwrite",
+       true
+      ]
+     ],
+     "in the end": []
+    },
+    "a page sets and removes one in one turn": {
+     "heard": [
+      [
+       1,
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "a",
+       "1",
+       "expired-overwrite",
+       true
+      ]
+     ],
+     "in the end": []
+    },
+    "a page sets one": {
+     "heard": [
+      [
+       1,
+       "a",
+       "1",
+       "inserted",
+       false
+      ]
+     ],
+     "in the end": [
+      [
+       "a",
+       "1"
+      ]
+     ]
+    },
+    "a page sets one again as it was": {
+     "heard": [
+      [
+       1,
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       2,
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       2,
+       "a",
+       "1",
+       "inserted-no-change-overwrite",
+       false
+      ]
+     ],
+     "in the end": [
+      [
+       "a",
+       "1"
+      ]
+     ]
+    },
+    "a page sets one twice in one turn": {
+     "heard": [
+      [
+       1,
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       1,
+       "a",
+       "2",
+       "inserted",
+       false
+      ]
+     ],
+     "in the end": [
+      [
+       "a",
+       "2"
+      ]
+     ]
+    },
+    "a server changes one": {
+     "heard": [
+      [
+       1,
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       2,
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       2,
+       "a",
+       "2",
+       "inserted",
+       false
+      ]
+     ],
+     "in the end": [
+      [
+       "a",
+       "2"
+      ]
+     ]
+    },
+    "a server removes one": {
+     "heard": [
+      [
+       1,
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       2,
+       "a",
+       "1",
+       "expired-overwrite",
+       true
+      ]
+     ],
+     "in the end": []
+    },
+    "a server sets one again as it was": {
+     "heard": [
+      [
+       1,
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       2,
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       2,
+       "a",
+       "1",
+       "inserted-no-change-overwrite",
+       false
+      ]
+     ],
+     "in the end": [
+      [
+       "a",
+       "1"
+      ]
+     ]
+    },
+    "a server sets two": {
+     "heard": [
+      [
+       1,
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       1,
+       "b",
+       "2",
+       "inserted",
+       false
+      ]
+     ],
+     "in the end": [
+      [
+       "a",
+       "1"
+      ],
+      [
+       "b",
+       "2"
+      ]
+     ]
+    },
+    "the app changes a page's": {
+     "heard": [
+      [
+       1,
+       "a",
+       "1",
+       "inserted",
+       false
+      ],
+      [
+       2,
+       "a",
+       "1",
+       "overwrite",
+       true
+      ],
+      [
+       2,
+       "a",
+       "2",
+       "inserted",
+       false
+      ]
+     ],
+     "in the end": [
+      [
+       "a",
+       "2"
+      ]
+     ]
     }
    },
    "verdict": "recorded"
@@ -6702,13 +9955,13 @@
      "--enable-zero-copy",
      "--enable-gpu-memory-buffer-compositor-resources",
      "--renderer-client-id=4",
-     "--launch-time-ticks=322499998",
+     "--launch-time-ticks=404871999",
      "--shared-files",
-     "--field-trial-handle=1718379636,r,16633771006324612127,17259425473785669054,262144",
+     "--field-trial-handle=1718379636,r,16523785098433483253,2206176300742285434,262144",
      "--enable-features=PdfUseShowSaveFilePicker,ScreenCaptureKitPickerScreen,ScreenCaptureKitStreamPickerSonoma",
      "--disable-features=DropInputEventsWhilePaintHolding,LocalNetworkAccessChecks,ScreenAIOCREnabled,SpareRendererForSitePerProcess,TimeoutHangingVideoCaptureStarts,TraceSiteInstanceGetProcessCreation",
      "--variations-seed-version",
-     "--pseudonymization-salt-handle=1935764596,r,4095111910924795672,12266096237531115513,4",
+     "--pseudonymization-salt-handle=1935764596,r,9781710068874924470,8182540651999326789,4",
      "--trace-process-track-uuid=3190708990060038890",
      "--seatbelt-client=53"
     ],
@@ -6736,17 +9989,17 @@
       "OWN/app",
       "fixture=process",
       "step=1",
-      "port=49891",
-      "token=efbebfe5b9ce479cae71c1b8785771d9",
+      "port=50084",
+      "token=c11aad0f9d3847a49b7bb5da4717d5c8",
       "data=OWN/data",
       "scratch=OWN/scratch"
      ],
      "execPath": "ELECTRON/Electron.app/Contents/MacOS/Electron",
      "getSystemVersion": "26.7.3",
-     "pid": 6751
+     "pid": 7108
     },
     "names of webFrame that can be listed": [],
-    "pid": 6756,
+    "pid": 7111,
     "sandboxed": true,
     "the main frame's": {
      "firstChild": "object",
@@ -7281,6 +10534,9 @@
    "verdict": "recorded"
   },
   "stores": {
+   "claims": {},
+   "controls": {},
+   "never_ended": "still running after 40 s",
    "notes": {
     "\"changed\", for a cookie that is set again as it was": [
      [
@@ -7411,8 +10667,7 @@
     },
     "with persist: and without are one": false
    },
-   "verdict": "INCOMPLETE",
-   "why": "still running after 40 s; stderr ends: 2026-12-26 13:23:48.769 Electron[7976:45279] ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/com.github.Electron.savedState"
+   "verdict": "recorded"
   },
   "style": {
    "claims": {},
@@ -7816,6 +11071,333 @@
       "exit 0",
       "quit 0"
      ]
+    }
+   },
+   "verdict": "recorded"
+  },
+  "unloads": {
+   "claims": {},
+   "controls": {
+    "a page that lets it go is closed": {
+     "got": false,
+     "want": false
+    }
+   },
+   "notes": {
+    "close: after a gesture, and the app has no listener": {
+     "beforeunload came": 1,
+     "events": [
+      "close"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "close: after a gesture, and the app lets it go": {
+     "beforeunload came": 1,
+     "events": [
+      "close",
+      "will-prevent-unload",
+      "destroyed",
+      "closed"
+     ],
+     "it is at": "none",
+     "its": "no promise",
+     "the page had a gesture": true,
+     "the window is there": false
+    },
+    "close: after a gesture, and the app listens": {
+     "beforeunload came": 1,
+     "events": [
+      "close",
+      "will-prevent-unload"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "close: no gesture but Electron's own, and the app has no listener": {
+     "beforeunload came": 1,
+     "events": [
+      "close"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": false,
+     "the window is there": true
+    },
+    "close: no gesture but Electron's own, and the app lets it go": {
+     "beforeunload came": 1,
+     "events": [
+      "close",
+      "will-prevent-unload",
+      "destroyed",
+      "closed"
+     ],
+     "it is at": "none",
+     "its": "no promise",
+     "the page had a gesture": false,
+     "the window is there": false
+    },
+    "close: no gesture but Electron's own, and the app listens": {
+     "beforeunload came": 1,
+     "events": [
+      "close",
+      "will-prevent-unload"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": false,
+     "the window is there": true
+    },
+    "close: the page lets it go": {
+     "beforeunload came": 1,
+     "events": [
+      "close",
+      "destroyed",
+      "closed"
+     ],
+     "it is at": "none",
+     "its": "no promise",
+     "the page had a gesture": true,
+     "the window is there": false
+    },
+    "loadURL: after a gesture, and the app has no listener": {
+     "beforeunload came": 0,
+     "events": [
+      "did-fail-load"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick?second'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick?second"
+     },
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "loadURL: after a gesture, and the app lets it go": {
+     "beforeunload came": 1,
+     "events": [
+      "will-prevent-unload",
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?second",
+     "its": "resolves",
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "loadURL: after a gesture, and the app listens": {
+     "beforeunload came": 0,
+     "events": [
+      "will-prevent-unload",
+      "did-fail-load"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick?second'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick?second"
+     },
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "loadURL: no gesture, and the app has no listener": {
+     "beforeunload came": 1,
+     "events": [
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?second",
+     "its": "resolves",
+     "the page had a gesture": false,
+     "the window is there": true
+    },
+    "loadURL: no gesture, and the app lets it go": {
+     "beforeunload came": 1,
+     "events": [
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?second",
+     "its": "resolves",
+     "the page had a gesture": false,
+     "the window is there": true
+    },
+    "loadURL: no gesture, and the app listens": {
+     "beforeunload came": 1,
+     "events": [
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?second",
+     "its": "resolves",
+     "the page had a gesture": false,
+     "the window is there": true
+    },
+    "loadURL: the page lets it go": {
+     "beforeunload came": 1,
+     "events": [
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?second",
+     "its": "resolves",
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "reload: after a gesture, and the app has no listener": {
+     "beforeunload came": 1,
+     "events": [],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "reload: after a gesture, and the app lets it go": {
+     "beforeunload came": 1,
+     "events": [
+      "will-prevent-unload",
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "reload: after a gesture, and the app listens": {
+     "beforeunload came": 1,
+     "events": [
+      "will-prevent-unload"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "reload: no gesture, and the app has no listener": {
+     "beforeunload came": 1,
+     "events": [
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": false,
+     "the window is there": true
+    },
+    "reload: no gesture, and the app lets it go": {
+     "beforeunload came": 1,
+     "events": [
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": false,
+     "the window is there": true
+    },
+    "reload: no gesture, and the app listens": {
+     "beforeunload came": 1,
+     "events": [
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": false,
+     "the window is there": true
+    },
+    "reload: the page lets it go": {
+     "beforeunload came": 1,
+     "events": [
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "the page goes itself: after a gesture, and the app has no listener": {
+     "beforeunload came": 1,
+     "events": [],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "the page goes itself: after a gesture, and the app lets it go": {
+     "beforeunload came": 1,
+     "events": [
+      "will-prevent-unload",
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?second",
+     "its": "no promise",
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "the page goes itself: after a gesture, and the app listens": {
+     "beforeunload came": 1,
+     "events": [
+      "will-prevent-unload"
+     ],
+     "it is at": "SITE/quick?first",
+     "its": "no promise",
+     "the page had a gesture": true,
+     "the window is there": true
+    },
+    "the page goes itself: no gesture, and the app has no listener": {
+     "beforeunload came": 1,
+     "events": [
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?second",
+     "its": "no promise",
+     "the page had a gesture": false,
+     "the window is there": true
+    },
+    "the page goes itself: no gesture, and the app lets it go": {
+     "beforeunload came": 1,
+     "events": [
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?second",
+     "its": "no promise",
+     "the page had a gesture": false,
+     "the window is there": true
+    },
+    "the page goes itself: no gesture, and the app listens": {
+     "beforeunload came": 1,
+     "events": [
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?second",
+     "its": "no promise",
+     "the page had a gesture": false,
+     "the window is there": true
+    },
+    "the page goes itself: the page lets it go": {
+     "beforeunload came": 1,
+     "events": [
+      "did-start-navigation",
+      "did-navigate"
+     ],
+     "it is at": "SITE/quick?second",
+     "its": "no promise",
+     "the page had a gesture": true,
+     "the window is there": true
     }
    },
    "verdict": "recorded"

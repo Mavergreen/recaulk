@@ -235,23 +235,26 @@ class Recorded(unittest.TestCase):
             self.assertEqual(unrecorded(self.required, self.questions, self.expected, record), [], name)
 
     def test_what_was_cut_short_has_every_answer(self):
-        declared = [(q, v) for q in self.questions['questions'] for v in q.get('cut_short', {})]
-        for q, version in declared:
-            others = [v for v in take_records.pins() if v not in q['cut_short']]
-            self.assertTrue(others, 'no whole record says which answers %s has' % q['name'])
-            for other in others:
-                # What it had to hold to be believed is in the last line, which a record that was cut short lacks.
-                self.assertFalse(self.record('%s.json' % other)['questions'][q['name']]['controls'], '%s has controls' % q['name'])
-                self.assertEqual(*[sorted(self.record('%s.json' % v)['questions'][q['name']]['notes']) for v in (version, other)])
-            for change in ({'verdict': 'recorded'}, {'why': 'exit status 1'}, {'notes': {}}, {'notes': {'a case': 'failed: nothing after 6000 ms'}}):
-                bad = self.record('%s.json' % version)
-                bad['questions'][q['name']].update(change)
-                self.assertEqual(self.lacks(bad), 1, change)
-        undeclared = copy.deepcopy(self.questions)
-        for q in undeclared['questions']:
-            q.pop('cut_short', None)
-        self.assertEqual(sum(len(unrecorded(self.required, undeclared, self.expected, self.record('%s.json' % v))) for v in take_records.pins()),
-                         len(declared))
+        for q in self.questions['questions']:
+            for version in q.get('cut_short', {}):
+                others = [v for v in take_records.pins() if v not in q['cut_short']]
+                self.assertTrue(others, 'no whole record says which answers %s has' % q['name'])
+                for other in others:
+                    # What it had to hold to be believed is in the last line, which a record that was cut short lacks.
+                    self.assertFalse(self.record('%s.json' % other)['questions'][q['name']]['controls'], '%s has controls' % q['name'])
+                    self.assertEqual(*[sorted(self.record('%s.json' % v)['questions'][q['name']]['notes']) for v in (version, other)])
+
+    def test_only_a_declared_question_may_be_cut_short(self):
+        record, declared = self.record(), copy.deepcopy(self.questions)
+        one = record['questions']['loads']
+        record['questions']['loads'] = short = {'verdict': 'INCOMPLETE', 'why': 'still running after 40 s', 'notes': one['notes']}
+        found = lambda questions: len(unrecorded(self.required, questions, self.expected, record))  # noqa: E731
+        self.assertEqual(found(declared), 1)
+        next(q for q in declared['questions'] if q['name'] == 'loads')['cut_short'] = {'44.12.2': 'why'}
+        self.assertEqual(found(declared), 0)
+        for change in ({'verdict': 'recorded'}, {'why': 'exit status 1'}, {'notes': {}}, {'notes': {'a case': 'failed: nothing after 6000 ms'}}):
+            record['questions']['loads'] = dict(short, **change)
+            self.assertEqual(found(declared), 1, change)
 
     def test_a_question_that_never_ended_is_declared(self):
         record, declared = self.record(), copy.deepcopy(self.questions)
