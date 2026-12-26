@@ -340,16 +340,15 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     size_t count;
     EHInstalled *installed;
     const EHInstalled *chosen;
-    int forAddon;
+    const char *lacks;
     const EHNodeInstalled *read = installedNodes(&installed, &count);
     if (!read) return EHRefuse("the app", "no memory", l.dialog);
-    if (!EHLaunchChosen(content, receipt, installed, count, &chosen, &forAddon, why, size))
-        return refuseFor(&l, forAddon ? "addon" : "node", "Node", 1);
+    if (!EHLaunchChosen(content, receipt, installed, count, &chosen, &lacks, why, size))
+        return refuseFor(&l, lacks, "Node", 1);
     const EHNodeFacts *node = &read[chosen - installed].facts;
     if (!EHLaunchNode(receipt, node->version, &through.differs, why, size)) return refuseFor(&l, "node", "Node", 1);
-    // the numbers were held to the addons' needs in choosing, so only the C++ library's release can fail here
-    if (!EHLaunchAddons(receipt, node->napi, node->modules, chosen->product, chosen->version, why, size))
-        return refuseFor(&l, "cxx-runtime", "the app's addons", 1);
+    if (!EHLaunchAddons(receipt, node->napi, node->modules, chosen->product, chosen->version, &lacks, why, size))
+        return refuseFor(&l, lacks, "the app's addons", 1);
 
     struct utsname kernel;
     EHMeasured real = {.node = node->version, .osRelease = uname(&kernel) ? NULL : kernel.release,
@@ -358,9 +357,11 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     if (!EHLaunchWithdrawn(content, receipt, &through.withdrawn, why, size)) return noteWithdrawn(&l.run, through.withdrawn, 1), refuseLaunch(&l, "the app");
     if (!EHLaunchStatuses(content, receipt, &through.worse, why, size)) return noteWorse(&l.run, through.worse, 1), refuseLaunch(&l, "the app");
     const char *kind;
-    if (!asNode && !EHAcceptConfigurations(content, receipt, &kind, why, size)) {
-        // PREFERENCES is empty until the content library gives their names
-        if (kind) EHObserveEvent(&l.run, &(EHEvent){.kind = "configuration-refused", .creation = kind, .reason = "no-class"});
+    EHJSON *preferences;
+    if (!asNode && !EHAcceptConfigurations(content, receipt, &kind, &preferences, why, size)) {
+        // without memory for the list there is no line: an empty one would say that there was no such preference
+        if (kind && preferences)
+            EHObserveEvent(&l.run, &(EHEvent){.kind = "configuration-refused", .creation = kind, .reason = "no-class", .preferences = preferences});
         size_t used = strlen(why);
         if (kind) snprintf(why + used, size - used, ": a new conversion is needed");
         return refuseLaunch(&l, "the app");
@@ -373,8 +374,8 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     EHNodeLoad loaded = EHNodeLoadedCheck(node, cxxProduct, through.cxxRelease, why, size);
     if (loaded == EHNodeNotLoaded) return refuseFor(&l, "node", "Node", 0);
     if (loaded == EHNodeCxxWrong) return refuseFor(&l, "cxx-runtime", "the C++ runtime", 0);
-    if (!EHLaunchAddons(receipt, node->napi, node->modules, cxxProduct, through.cxxRelease, why, size))
-        return refuseFor(&l, "cxx-runtime", "the app's addons", 1);
+    if (!EHLaunchAddons(receipt, node->napi, node->modules, cxxProduct, through.cxxRelease, &lacks, why, size))
+        return refuseFor(&l, lacks, "the app's addons", 1);
     l.run.node = node->version;
     l.run.modules = node->modules;
 

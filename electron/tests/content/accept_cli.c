@@ -138,11 +138,15 @@ static void beside(const EHJSON *request) {
 static void configurations(void) {
     char why[1000] = "unset";
     const char *kind = "unset";
-    int ok = EHAcceptConfigurations(content, receipt, &kind, why, sizeof why);
+    EHJSON *preferences = NULL;
+    int ok = EHAcceptConfigurations(content, receipt, &kind, &preferences, why, sizeof why);
+    char *list = EHJSONText(preferences);
     printf("{\"ok\":%s,", ok ? "true" : "false");
     if (kind) say("kind", kind);
     else printf("\"kind\":null");
-    printf(",");
+    printf(",\"preferences\":%s,", list ? list : "null");
+    free(list);
+    EHJSONFree(preferences);
     say("why", why);
     printf("}\n");
 }
@@ -172,6 +176,12 @@ static void withdrawn(void) {
 }
 
 // The request's `installed`, each with `embedding` in hexadecimal, or null. ALONE: the first by itself, by the rule installed
+static void word(const char *requirement) {
+    if (requirement) say("requirement", requirement);
+    else printf("\"requirement\":null");
+    printf(",");
+}
+
 static void chosen(const EHJSON *request, int alone) {
     enum { Most = 20 };
     EHInstalled installed[Most];
@@ -183,10 +193,12 @@ static void chosen(const EHJSON *request, int alone) {
         installed[count] = (EHInstalled){EHJSONInteger(of(i, "major")), texts[count], length, text(i, "product"), text(i, "version")};
     }
     const EHInstalled *one = installed;
-    int addon = 2, ok = alone ? EHLaunchInstalled(content, installed, why, sizeof why) :
-        EHLaunchChosen(content, receipt, installed, count, &one, &addon, why, sizeof why);
-    if (!alone && (ok ? !one || addon : !!one)) exit(4);
-    printf("{\"ok\":%s,\"major\":%lld,\"addon\":%d,", ok ? "true" : "false", one ? (long long)one->major : -1, addon);
+    const char *requirement = alone ? NULL : "unset";
+    int ok = alone ? EHLaunchInstalled(content, installed, why, sizeof why) :
+        EHLaunchChosen(content, receipt, installed, count, &one, &requirement, why, sizeof why);
+    if (!alone && (ok ? !one || requirement : one || !requirement)) exit(4);
+    printf("{\"ok\":%s,\"major\":%lld,", ok ? "true" : "false", one ? (long long)one->major : -1);
+    word(requirement);
     say("why", why);
     printf("}\n");
     while (count) free(texts[--count]);
@@ -196,6 +208,17 @@ static void node(const EHJSON *request) {
     char why[1000] = "unset";
     int differs = 2, ok = EHLaunchNode(receipt, text(request, "node"), &differs, why, sizeof why);
     printf("{\"ok\":%s,\"differs\":%s,", ok ? "true" : "false", differs ? "true" : "false");
+    say("why", why);
+    printf("}\n");
+}
+
+static void addons(const EHJSON *request) {
+    char why[1000] = "";
+    const char *requirement = "unset";
+    int ok = EHLaunchAddons(receipt, EHJSONInteger(of(request, "napi")), EHJSONInteger(of(request, "modules")), text(request, "product"),
+                            text(request, "version"), &requirement, why, sizeof why);
+    printf("{\"ok\":%s,", ok ? "true" : "false");
+    word(requirement);
     say("why", why);
     printf("}\n");
 }
@@ -345,10 +368,10 @@ static void one(const char *op, const EHJSON *request) {
         else if (!strcmp(op, "presented")) {
             EHMeasured real = {text(request, "node"), text(request, "osRelease"), text(request, "systemVersion")};
             ok = EHLaunchPresented(content, receipt, &real, why, sizeof why);
-        } else if (!strcmp(op, "addons"))
-            ok = EHLaunchAddons(receipt, EHJSONInteger(of(request, "napi")), EHJSONInteger(of(request, "modules")), text(request, "product"),
-                                text(request, "version"), why, sizeof why);
-        else if (!strcmp(op, "matches")) ok = EHShapeMatches(text(request, "pattern"), text(request, "text"));
+        } else if (!strcmp(op, "addons")) {
+            addons(request);
+            return;
+        } else if (!strcmp(op, "matches")) ok = EHShapeMatches(text(request, "pattern"), text(request, "text"));
         else if (!strcmp(op, "floors")) {
             snprintf(why, sizeof why, "%s %s", EHReceiptWebKit(receipt), EHJSONString(of(of(EHContentRequirements(content), "webkit"), "floor")));
             ok = 1;

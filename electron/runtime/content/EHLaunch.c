@@ -52,14 +52,20 @@ static int isRelease(const char *version) {
     return dash && EHIsVersion(version) && !strncmp(dash, "-mavericks.", 11) && strspn(dash + 11, "0123456789") == strlen(dash + 11);
 }
 
-// What ADDON needs that a Node with these numbers, on PRODUCT, doesn't have. PRODUCT's version is not looked at
-static int isMet(const EHJSON *addon, int64_t napi, int64_t modules, const char *product, char *why, size_t size) {
-    const char *path = EHTextAt(addon, F(napi-addon, "path")), *its = EHTextAt(EHAt(addon, F(napi-addon, "cxx_runtime")), F(cxx-product, "product"));
+// What ADDON needs that a Node with these numbers doesn't have
+static int areItsNumbersMet(const EHJSON *addon, int64_t napi, int64_t modules, char *why, size_t size) {
+    const char *path = EHTextAt(addon, F(napi-addon, "path"));
     const EHJSON *needsNapi = EHAt(addon, F(napi-addon, "napi")), *needs = EHAt(addon, F(node-addon, "modules"));
     if (needsNapi && napi < EHJSONInteger(needsNapi))
         return EHRefused(why, size, "%.300s needs N-API %lld, and this Node has %lld", path, (long long)EHJSONInteger(needsNapi), (long long)napi);
     if (!needsNapi && modules != EHJSONInteger(needs))
         return EHRefused(why, size, "%.300s needs a Node of module version %lld, and this one's is %lld", path, (long long)EHJSONInteger(needs), (long long)modules);
+    return 1;
+}
+
+// What ADDON needs that PRODUCT isn't. Its version is not looked at
+static int isItsProductMet(const EHJSON *addon, const char *product, char *why, size_t size) {
+    const char *path = EHTextAt(addon, F(napi-addon, "path")), *its = EHTextAt(EHAt(addon, F(napi-addon, "cxx_runtime")), F(cxx-product, "product"));
     return !its || (product && !strcmp(its, product)) ||
            EHRefused(why, size, "%.300s needs the C++ runtime %s, and this Node is on %.64s", path, its, product ? product : "none that can be read");
 }
@@ -68,17 +74,34 @@ static const EHJSON *addonsOf(const EHReceipt *receipt) {
     return EHAt(EHAt(EHReceiptRoot(receipt), F(receipt, "requirements")), F(requirements, "node"));
 }
 
-int EHLaunchAddons(const EHReceipt *receipt, int64_t napi, int64_t modules, const char *product, const char *version, char *why, size_t size) {
+// spec: observation-schema.json, requirement-refused -- its words for a Node, from what is furthest from running an app to what is
+// nearest to it. Each says that nothing before it is lacking
+typedef enum { LacksNode, LacksNumbers, LacksLibrary, LacksNothing } Lack;
+static const char *const Words[] = {"node", "addon", "cxx-runtime", NULL};
+
+// What a Node with these numbers, on PRODUCT, lacks for the addons. VERSION is of PRODUCT, and looked at only if VERSIONS
+static Lack lackOfAddons(const EHReceipt *receipt, int64_t napi, int64_t modules, const char *product, const char *version, int versions, char *why, size_t size) {
+    // the numbers of every addon first, because the word is of all of them
+    for (const EHJSON *a = EHJSONFirst(addonsOf(receipt)); a; a = EHJSONNext(a)) if (!areItsNumbersMet(a, napi, modules, why, size)) return LacksNumbers;
+    for (const EHJSON *a = EHJSONFirst(addonsOf(receipt)); a; a = EHJSONNext(a)) {
+        if (!isItsProductMet(a, product, why, size)) return LacksLibrary;
+        const char *least = EHTextAt(EHAt(a, F(napi-addon, "cxx_runtime")), F(cxx-product, "min_version"));
+        if (versions && least && (!isRelease(version) || EHVersionOrder(version, least) < 0)) {
+            EHRefused(why, size, "%.300s needs the C++ runtime %s %s, and this runtime has %.64s", EHTextAt(a, F(napi-addon, "path")), product, least,
+                      version ? version : "none that it can read");
+            return LacksLibrary;
+        }
+    }
+    return LacksNothing;
+}
+
+int EHLaunchAddons(const EHReceipt *receipt, int64_t napi, int64_t modules, const char *product, const char *version, const char **requirement,
+                   char *why, size_t size) {
     char what[600];
     if (why && size) why[0] = 0;
-    for (const EHJSON *a = EHJSONFirst(addonsOf(receipt)); a; a = EHJSONNext(a)) {
-        if (!isMet(a, napi, modules, product, what, sizeof what)) return EHRefused(why, size, "addons: %s", what);
-        const char *least = EHTextAt(EHAt(a, F(napi-addon, "cxx_runtime")), F(cxx-product, "min_version"));
-        if (least && (!isRelease(version) || EHVersionOrder(version, least) < 0))
-            return EHRefused(why, size, "addons: %.300s needs the C++ runtime %s %s, and this runtime has %.64s", EHTextAt(a, F(napi-addon, "path")), product, least,
-                             version ? version : "none that it can read");
-    }
-    return 1;
+    Lack lack = lackOfAddons(receipt, napi, modules, product, version, 1, what, sizeof what);
+    *requirement = Words[lack];
+    return lack == LacksNothing || EHRefused(why, size, "addons: %s", what);
 }
 
 // platform: every key that share/node/embedding.json of nodejs-24.24.0-mavericks.15 has, and what each is
@@ -98,8 +121,9 @@ static int isFact(const EHJSON *v, Fact is) {
     return EHJSONTypeOf(v) == EHJSONIsArray;
 }
 
-// spec: receiptlib.check_installed -- ITEM is of the content's node, and E the value of embedding.json
-static int isInstalled(const EHJSON *item, const EHJSON *e, const EHInstalled *node, char *why, size_t size) {
+// spec: receiptlib.check_installed -- ITEM is of the content's node, and E the value of embedding.json. LACK gets LacksLibrary if
+// the Node itself will do, and what its load commands lead to won't
+static int isInstalled(const EHJSON *item, const EHJSON *e, const EHInstalled *node, Lack *lack, char *why, size_t size) {
     const char *floor = EHTextAt(item, F(node, "floor")), *wants = EHTextAt(EHAt(item, F(node, "cxx_runtime")), F(cxx-runtime, "product"));
     int64_t modules = EHJSONInteger(EHAt(item, F(node, "modules"))), napi = EHJSONInteger(EHAt(item, F(node, "napi")));
     // the schema comes first, because another one's keys may be others, or mean something else
@@ -119,22 +143,29 @@ static int isInstalled(const EHJSON *item, const EHJSON *e, const EHInstalled *n
                          (long long)modules, (long long)napi);
     if (strcmp(product, wants)) return EHRefused(why, size, "it is on the C++ runtime %.64s, not %s", product, wants);
     if (!isRelease(least)) return EHRefused(why, size, "its min_version %.64s is no release", least);
-    return (node->product && !strcmp(node->product, product) && isRelease(node->version) && EHVersionOrder(node->version, least) >= 0) ||
+    int isOn = node->product && !strcmp(node->product, product) && isRelease(node->version) && EHVersionOrder(node->version, least) >= 0;
+    *lack = isOn ? LacksNothing : LacksLibrary;
+    return isOn ||
            EHRefused(why, size, "it needs %.64s %.64s or later, and what it would load is %.64s %.64s", product, least,
                      node->product ? node->product : "none that can be read", node->version ? node->version : "");
 }
 
-static int takes(const EHJSON *item, const EHInstalled *node, EHJSON **embedding, char *why, size_t size) {
+// EMBEDDING gets the value of embedding.json, for EHJSONFree, unless the Node itself is lacking.
+static Lack lackOf(const EHJSON *item, const EHInstalled *node, EHJSON **embedding, char *why, size_t size) {
+    Lack lack = LacksNode;
     char what[400] = "";
     const char *floor = EHTextAt(item, F(node, "floor"));
     int major = (int)strcspn(floor, ".");
     *embedding = node && node->embedding ? EHJSONParse(node->embedding, node->length, 0, what, sizeof what) : NULL;
-    if (*embedding && isInstalled(item, *embedding, node, what, sizeof what)) return 1;
-    EHJSONFree(*embedding);
-    *embedding = NULL;
+    if (*embedding && isInstalled(item, *embedding, node, &lack, what, sizeof what)) return LacksNothing;
+    if (lack == LacksNode) {
+        EHJSONFree(*embedding);
+        *embedding = NULL;
+    }
     if (!node) snprintf(what, sizeof what, "there is none");
     else if (!node->embedding) snprintf(what, sizeof what, "it has no embedding.json, so it is too old");
-    return EHRefused(why, size, "node%.*s %s or later is needed: %s", major, floor, floor, what);
+    EHRefused(why, size, "node%.*s %s or later is needed: %s", major, floor, floor, what);
+    return lack;
 }
 
 static const EHInstalled *ofMajor(const char *floor, const EHInstalled *installed, size_t count) {
@@ -154,7 +185,7 @@ int EHLaunchInstalled(const EHContent *content, const EHInstalled *node, char *w
     for (const EHJSON *i = EHJSONFirst(itemsOf(content)); i; i = EHJSONNext(i)) {
         EHJSON *embedding;
         if (!ofMajor(EHTextAt(i, F(node, "floor")), node, 1)) continue;
-        int ok = takes(i, node, &embedding, what, sizeof what);
+        int ok = lackOf(i, node, &embedding, what, sizeof what) == LacksNothing;
         EHJSONFree(embedding);
         return ok || EHRefused(why, size, "installed: %s", what);
     }
@@ -163,35 +194,39 @@ int EHLaunchInstalled(const EHContent *content, const EHInstalled *node, char *w
 
 // spec: receiptlib.choose_node
 int EHLaunchChosen(const EHContent *content, const EHReceipt *receipt, const EHInstalled *installed, size_t count, const EHInstalled **chosen,
-                   int *addon, char *why, size_t size) {
+                   const char **requirement, char *why, size_t size) {
     const char *recorded = EHTextAt(environment(receipt), F(environment, "process.versions.node")), *highest = NULL;
     const EHInstalled *best = NULL, *own = NULL;
     int listed = 0;
+    Lack nearest = LacksNode;
     EHText t = {0};
     if (why && size) why[0] = 0;
     *chosen = NULL;
-    *addon = 0;
+    *requirement = Words[LacksNode];
     for (const EHJSON *i = EHJSONFirst(itemsOf(content)); i; i = EHJSONNext(i)) {
         const char *floor = EHTextAt(i, F(node, "floor"));
         const EHInstalled *node = ofMajor(floor, installed, count);
         EHJSON *embedding;
-        char what[600];
-        int isOwn = EHSameMajor(recorded, floor), ok = takes(i, node, &embedding, what, sizeof what), forAddon = 0;
+        char what[600], its[600];
+        int isOwn = EHSameMajor(recorded, floor), forAddon = 0;
+        Lack lack = lackOf(i, node, &embedding, what, sizeof what);
         listed |= isOwn;
-        for (const EHJSON *a = EHJSONFirst(addonsOf(receipt)); ok && a; a = EHJSONNext(a)) {
-            ok = isMet(a, EHJSONInteger(EHJSONMember(embedding, "napi_version")), EHJSONInteger(EHJSONMember(embedding, "module_version")),
-                       fact(EHJSONMember(embedding, "cxx_runtime"), "product"), what, sizeof what);
-            // a strict app runs on its own major alone, so no other one's lack of an addon's needs is why it can't
-            *addon |= !ok && (isOwn || !EHReceiptIsStrict(receipt));
-            forAddon = !ok;
+        if (lack != LacksNode) {
+            // an addon that needs other numbers comes before the Node's own library, by the order of the words
+            Lack addons = lackOfAddons(receipt, EHJSONInteger(EHJSONMember(embedding, "napi_version")), EHJSONInteger(EHJSONMember(embedding, "module_version")),
+                                       fact(EHJSONMember(embedding, "cxx_runtime"), "product"), NULL, 0, its, sizeof its);
+            forAddon = addons < lack;
+            if (forAddon) lack = addons;
         }
+        // a strict app runs on its own major alone, so what another one lacks is not why it can't
+        if (lack > nearest && (isOwn || !EHReceiptIsStrict(receipt))) nearest = lack;
         EHJSONFree(embedding);
-        if (!ok) {
+        if (lack != LacksNothing) {
             char which[64] = "";
             if (forAddon) snprintf(which, sizeof which, "node%.*s won't do, because ", (int)strcspn(floor, "."), floor);
             EHTextAdd(&t, t.length ? "; " : "");
             EHTextAdd(&t, which);
-            EHTextAdd(&t, what);
+            EHTextAdd(&t, forAddon ? its : what);
             continue;
         }
         if (isOwn) own = node;
@@ -199,10 +234,11 @@ int EHLaunchChosen(const EHContent *content, const EHReceipt *receipt, const EHI
     }
     if (own || (best && !EHReceiptIsStrict(receipt))) {
         free(t.text);
-        *addon = 0;
+        *requirement = NULL;
         *chosen = own ? own : best;
         return 1;
     }
+    *requirement = Words[nearest];
     EHRefused(why, size, "chosen: the app was converted for Node %.32s%s%s%s", recorded, listed ? "" : ", which this runtime doesn't take", t.length ? ": " : "",
               t.text && !t.failed ? t.text : "");
     free(t.text);

@@ -62,7 +62,8 @@ static uint32_t next(const unsigned char **at, const unsigned char *end) {
     return c;
 }
 
-// spec: hfsnames.py, stored -- the units that a disk has for TEXT. With NFC, it also takes apart what a disk leaves whole
+// spec: hfsnames.py, stored -- the units that a disk has for TEXT. With NFC, it also takes apart what a disk leaves whole, and
+//       puts every run of marks in order, so that a name and what the disk makes of it give the same
 static size_t stored(const char *text, size_t length, int nfc, uint16_t *out) {
     const unsigned char *at = (const unsigned char *)text, *end = at + length;
     uint16_t *to = out;
@@ -70,7 +71,8 @@ static size_t stored(const char *text, size_t length, int nfc, uint16_t *out) {
     while (at < end) {
         uint32_t c = next(&at, end);
         if (c > 0xffff) {
-            // platform: 10.9.5's kernel goes on without ending the run of combining characters
+            // platform: 10.9.5's kernel goes on without ending the run of combining characters, and so leaves it unsorted
+            if (nfc) { sort(to, run); run = 0; }
             c -= 0x10000;
             *to++ = (uint16_t)(0xd800 + (c >> 10));
             *to++ = (uint16_t)(0xdc00 + (c & 0x3ff));
@@ -79,12 +81,13 @@ static size_t stored(const char *text, size_t length, int nfc, uint16_t *out) {
         const EHNameParts *parts = find(EHNameDecomposed, EHNameDecomposedCount, sizeof *EHNameDecomposed, (uint16_t)c);
         if (nfc && !parts) parts = find(EHNameLeftWhole, EHNameLeftWholeCount, sizeof *EHNameLeftWhole, (uint16_t)c);
         if (c < 0xfffe && !parts && !(c >= 0xac00 && c < 0xd7a4) && isCombining(c)) { run++; *to++ = (uint16_t)c; continue; }
-        sort(to, run);
-        run = 0;
+        // platform: the kernel starts another run at a mark that comes apart, as U+0344, though its parts are marks too
+        int joins = nfc && parts && isCombining(parts->to[0]);
+        if (!joins) { sort(to, run); run = 0; }
         if (c >= 0xfffe) for (const char *s = c == 0xfffe ? "%EF%BF%BE" : "%EF%BF%BF"; *s; s++) *to++ = (uint16_t)*s;
         else if (parts) {
             for (int i = 0; i < 4 && parts->to[i]; i++, run++) *to++ = parts->to[i];
-            run--;
+            if (!joins) run--;
         } else if (c >= 0xac00 && c < 0xd7a4) {
             uint32_t n = c - 0xac00;
             *to++ = (uint16_t)(0x1100 + n / 588);

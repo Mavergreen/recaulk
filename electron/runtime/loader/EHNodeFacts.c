@@ -356,8 +356,8 @@ static int loaded_libcxx(const EHNodeFacts *facts, const char *real, char produc
 EHNodeLoad EHNodeLoadedCheck(const EHNodeFacts *facts, char product[64], char version[64], char *why, size_t size) {
     EHImage node;
     char cxx[PATH_MAX];
-    if (loaded_libnode(facts, &node, why, size) != 0 || find_libcxx(&node, cxx, why, size) != 0) return EHNodeNotLoaded;
-    return loaded_libcxx(facts, cxx, product, version, why, size) != 0 ? EHNodeCxxWrong : EHNodeLoaded;
+    if (loaded_libnode(facts, &node, why, size) != 0) return EHNodeNotLoaded;
+    return find_libcxx(&node, cxx, why, size) != 0 || loaded_libcxx(facts, cxx, product, version, why, size) != 0 ? EHNodeCxxWrong : EHNodeLoaded;
 }
 
 int EHNodeImagesCheck(const EHNodeFacts *facts, char *why, size_t size) {

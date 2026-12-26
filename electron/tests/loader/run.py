@@ -696,20 +696,21 @@ class Loader(Base):
         self.refused_for("environment", "os.release is 14.0.0", env={"DYLD_INSERT_LIBRARIES": os.path.join(PROGRAMS, "other-kernel.dylib")})
 
     def test_the_node_that_is_installed(self):
-        for how, why in (({"release": "24.23.9-mavericks.99"}, "it is 24.23.9-mavericks.99"), ({"schema": 2}, "schema"),
-                         ({"napi_version": 9}, "N-API 9"), ({"min_macos": 7}, "min_macos"),
-                         ({"cxx_runtime": {"product": "libcxx22", "min_version": "22.1.8-mavericks.52"}}, "or later, and what it would load is"),
-                         ({"program": "libnode-alone.dylib"}, "none that can be read")):
+        for how, word, why in (({"release": "24.23.9-mavericks.99"}, "node", "it is 24.23.9-mavericks.99"), ({"schema": 2}, "node", "schema"),
+                               ({"napi_version": 9}, "node", "N-API 9"), ({"min_macos": 7}, "node", "min_macos"),
+                               ({"cxx_runtime": {"product": "libcxx22", "min_version": "22.1.8-mavericks.52"}}, "cxx-runtime",
+                                "or later, and what it would load is"),
+                               ({"program": "libnode-alone.dylib"}, "cxx-runtime", "none that can be read")):
             with self.subTest(how):
                 self.node(**how)
-                self.refused_for("node", "node24 24.24.0-mavericks.15 or later is needed: ")
+                self.refused_for(word, "node24 24.24.0-mavericks.15 or later is needed: ")
                 self.assertIn(why, self.refuses("Node: the app was converted for Node 24"))
         self.node()
         self.starts()
         for data in (b"text", tn.struct.pack("<II", 0xFEEDFACF, 0x0100000C) + b"\0" * 5000):
             with open(self.libnode, "wb") as f:
                 f.write(data)
-            self.refused_for("node", "none that can be read")
+            self.refused_for("cxx-runtime", "none that can be read")
         shutil.rmtree(os.path.join(self.prefixes, "node24"))
         self.refused_for("node", "node24 24.24.0-mavericks.15 or later is needed: there is none")
 
@@ -749,7 +750,7 @@ class Loader(Base):
         self.receipt["files"]["outputs"].sort(key=lambda f: f["path"])
         for needs, requirement in (({"napi": 10}, None), ({"napi": 10, "cxx_runtime": cxx}, None), ({"modules": 137, "cxx_runtime": cxx}, None),
                                    ({"napi": 11}, "addon"), ({"modules": 147}, "addon"),
-                                   ({"napi": 8, "cxx_runtime": {"product": "libcxx30", "min_version": "30.1.0-mavericks.1"}}, "addon"),
+                                   ({"napi": 8, "cxx_runtime": {"product": "libcxx30", "min_version": "30.1.0-mavericks.1"}}, "cxx-runtime"),
                                    ({"napi": 8, "cxx_runtime": dict(cxx, min_version="22.1.8-mavericks.52")}, "cxx-runtime")):
             self.receipt["requirements"]["node"] = [dict(needs, path=path)]
             self.write_receipt()
@@ -825,14 +826,19 @@ class Loader(Base):
         self.refuses("Recaulk's Electron runtime: ")
 
     def test_a_creation_that_no_class_takes(self):
-        self.receipt = self.of(t.PASEO, copy.deepcopy(receipts.SAMPLE["configurations"]["creations"][0]))
+        window = copy.deepcopy([x for x in receipts.SAMPLE["configurations"]["creations"] if x["kind"] == "browser-window"][0])
+        self.receipt = self.of(t.PASEO, window)
+        self.write_receipt()
+        self.starts()
+        window["values"]["webSecurity"] = {"provenance": "explicit", "value": False}
+        self.receipt = self.of(t.PASEO, window)
         for mode in ("strict", "no-strict"):
             self.receipt["mode"] = mode
             self.write_receipt()
             n = len(self.lines())
             self.assertTrue(self.refuses("the app: ").endswith(": a new conversion is needed\n"))
             self.assertEqual(self.events()[n:], [{"kind": "configuration-refused", "creation": "browser-window", "reason": "no-class",
-                                                  "attribute": None, "preferences": []}])
+                                                  "attribute": None, "preferences": ["allowRunningInsecureContent", "webSecurity"]}])
 
     def test_a_core_that_its_node_does_not_fit(self):
         """The refusal says whether the Node or the runtime itself is what is wrong."""

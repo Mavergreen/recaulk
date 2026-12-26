@@ -44,10 +44,13 @@ int EHAcceptArgument(EHAppState *app, const char *argument, char *why, size_t si
 
 // spec: receipt-schema.json, rule configurations -- before any of the app's code: whether each recorded creation falls in a
 //       class that CONTENT enforces. The reason starts with "configurations: ", and an app is refused in either mode.
-//       It stops at the first creation that no class takes, and KIND gets its kind, which the observation
-//       configuration-refused needs; it is the receipt's, and not to free. KIND is NULL otherwise: if this returns 1, or if
-//       there is no receipt or no memory, where no creation was refused and there is no such observation
-int EHAcceptConfigurations(const EHContent *content, const EHReceipt *receipt, const char **kind, char *why, size_t size);
+//       It stops at the first creation that no class takes. The observation configuration-refused is then of KIND, its kind,
+//       with the reason no-class, the attribute null, and PREFERENCES as it is: the names, sorted, of the content's preferences
+//       that it was refused for, in any of its combinations of values. That is [] only if it was for none, as where no class has
+//       the kind. KIND is the receipt's, and not to free; PREFERENCES is the caller's, for EHJSONFree.
+//       Both are NULL otherwise: if this returns 1, or if there is no receipt or no memory, where no creation was refused and
+//       there is no such observation. PREFERENCES alone is NULL if there was no memory for the list
+int EHAcceptConfigurations(const EHContent *content, const EHReceipt *receipt, const char **kind, EHJSON **preferences, char *why, size_t size);
 
 // The class alone, whatever is recorded, for diagnosis and never for a verdict: {"class", "decided", "effective",
 // "names", "outcome", "unread"}. NULL: not a creation.

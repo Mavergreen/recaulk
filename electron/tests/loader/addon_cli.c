@@ -41,7 +41,9 @@ int main(int argc, char **argv) {
     for (int i = 3; i < argc; i++) {
         if (!strcmp(argv[2], "payload")) printf("%s\n", EHPayloadPath(argv[1], argv[i], file, sizeof file) ? file : "none");
         else {
-            EHAddonAnswer answer = !strcmp(argv[2], "bare") ? EHAddonReady : EHAddonPrepare(receipt, argv[1], argv[i], why, sizeof why);
+            const char *requirement = NULL;
+            EHAddonAnswer answer = !strcmp(argv[2], "bare") ? EHAddonReady : EHAddonPrepare(receipt, argv[1], argv[i], &requirement, why, sizeof why);
+            if ((answer == EHAddonRefused) != (requirement != NULL)) return 4;
             const char *said = "refused ";
             if (answer != EHAddonRefused && !strcmp(argv[2], "ask")) said = "may open";
             else if (answer != EHAddonRefused) {
@@ -51,7 +53,7 @@ int main(int argc, char **argv) {
                 snprintf(why, sizeof why, "%s", open ? "" : dlerror());
             }
             for (char *p = why; *p; p++) if (*p == '\n') *p = ' ';
-            printf("%s%s\n", said, why);
+            printf("%s%s%s%s\n", said, requirement ? requirement : "", requirement ? ": " : "", why);
         }
     }
     EHReceiptFree(receipt);

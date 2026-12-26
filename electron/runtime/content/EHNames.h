@@ -17,17 +17,15 @@ size_t EHNameFold(const char *text, size_t length, uint16_t *out);
 // after conversion is in no receipt, so nothing covers it (grammar.md "The recorded set", rule 6): with app.asar/K/p.js recorded,
 // one that is later put at app.asar/U+212A/p.js is taken for it.
 // A caller opens the file that it was given, never one that it looked up by the receipt's name.
-// Two names with one NFC are still told apart if they have combining marks in two orders that HFS+ keeps, as U+0300 and U+0F73,
-// and some are that have a character outside the BMP, as U+2F800, whose NFC is U+4E3D. At a creation that only refuses. The
-// reader takes a receipt with two such names, which the rule paths refuses. That is a known limit, and lets no file pass for
-// another: both compare by EHNameKey, so names that are two to the reader are two at a creation.
+// Two names with one NFC are still told apart if they have two marks in two orders and HFS+'s table lacks one of them, as it does
+// U+0358, or if a character outside the BMP comes apart in one, as U+2F800, whose NFC is U+4E3D. At a creation that only refuses.
+// The reader takes a receipt with two such names, which the rule paths refuses. That is a known limit, and lets no file of the
+// receipt pass for another: both compare by EHNameKey, which gives the same for a name as for what a disk makes of it.
 // No two names with another NFC are taken for one, but for U+FFFE and U+FFFF, which the kernel writes as the texts %EF%BF%BE
 // and %EF%BF%BF.
-// platform: the kernel leaves combining marks unsorted around a character outside the BMP, so that it writes such a name in
-//           another order when it is given back its own. Such a name can be told apart from itself
 int EHNameSame(const char *a, const char *b);
 // What EHNameSame compares, for sorting many names: two are one if these are the same. As EHNameFold, but for letter case, the
-// characters that HFS+ ignores, and those that it leaves whole.
+// characters that HFS+ ignores, those that it leaves whole, and marks: these are all put in order, also where the kernel doesn't.
 size_t EHNameKey(const char *text, size_t length, uint16_t *out);
 
 typedef struct { uint16_t unit, to; } EHNameUnit;

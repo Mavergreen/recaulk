@@ -101,7 +101,8 @@ class Bundle(unittest.TestCase):
 
     def refuses(self, path, *said, **more):
         got, = self.cli("open", path, **more)
-        self.assertTrue(got.startswith("refused "), got)
+        word = "cxx-runtime" if "libc++" in got or "libstdc++" in got else "addon"
+        self.assertTrue(got.startswith("refused %s: " % word), got)
         for s in said:
             self.assertIn(s, got)
 
@@ -336,6 +337,10 @@ class Addon(Bundle):
         self.put("app.asar/lib/last.dylib", b"text")
         self.library("app.asar/by/lib/last.dylib", "last-plain.dylib")
         self.opens(link)
+        os.remove(os.path.join(self.resources, "app.asar", "by", "lib", "last.dylib"))
+        del self.outputs[RES + "app.asar/by/lib/last.dylib"]
+        self.library("app.asar/lib/last.dylib", "last.dylib")
+        self.refuses(link, "last.dylib loads /usr/lib/libc++.1.dylib")
 
     def test_a_link_in_a_circle(self):
         for name, to in (("b.node", "c.node"), ("c.node", "b.node")):

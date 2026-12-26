@@ -146,25 +146,27 @@ static int loadBefore(const char *resources, const EHJSON *images, int open, cha
     return 1;
 }
 
-EHAddonAnswer EHAddonPrepare(const EHReceipt *receipt, const char *resources, const char *path, char *why, size_t size) {
+EHAddonAnswer EHAddonPrepare(const EHReceipt *receipt, const char *resources, const char *path, const char **requirement, char *why, size_t size) {
     const EHJSON *root = EHReceiptRoot(receipt), *addon = NULL;
     const EHJSON *addons = EHAt(EHAt(root, F(receipt, "requirements")), F(requirements, "node"));
     const EHJSON *loads = EHAt(EHAt(root, F(receipt, "files")), F(files, "load_before"));
     char name[PATH_MAX];
+    *requirement = "addon";
     if (!path || path[0] != '/') return EHRefused(why, size, "%s isn't an absolute path", path ? path : "nothing"), EHAddonRefused;
     if (!EHImageHas(path)) {
         EHRefused(why, size, "%s isn't there, or has no x86_64 image", path);
-        if (!dlopen_preflight(path)) return EHAddonNodeFails;
+        if (!dlopen_preflight(path)) return *requirement = NULL, EHAddonNodeFails;
         return EHRefused(why, size, "%s isn't there, or has no x86_64 image, and dyld would open another file", path), EHAddonRefused;
     }
     if (EHBundlePath(resources, path, name, sizeof name))
         for (addon = EHJSONFirst(addons); addon && !EHNameSame(EHTextAt(addon, F(node-addon, "path")), name);) addon = EHJSONNext(addon);
     if (!addon) return EHRefused(why, size, "%s is no addon that the app's receipt has", path), EHAddonRefused;
-    if (!EHAt(addon, F(node-addon, "cxx_runtime")) && !hasNoCxx(resources, path, why, size)) return EHAddonRefused;
+    if (!EHAt(addon, F(node-addon, "cxx_runtime")) && !hasNoCxx(resources, path, why, size)) return *requirement = "cxx-runtime", EHAddonRefused;
     for (int open = 0; open < 2; open++)
         for (const EHJSON *load = EHJSONFirst(loads); load; load = EHJSONNext(load))
             if (EHNameSame(EHTextAt(load, F(load, "addon")), name) && !loadBefore(resources, EHAt(load, F(load, "images")), open, why, size))
                 return EHAddonRefused;
+    *requirement = NULL;
     return EHAddonReady;
 }
 #endif

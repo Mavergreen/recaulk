@@ -5,6 +5,7 @@
 #   usage: ACCEPT_CLI=PROGRAM python3 test_receipt_c.py [TestCase...]
 #          SHARD=N/M runs that part of the random receipts; without it, all of them
 #          SMALL_CLI names a build with small limits, for Limits
+import ast
 import collections
 import contextlib
 import copy
@@ -41,8 +42,7 @@ def readable(receipt):
 
 # spec: EHNames.h, EHNameSame -- the names in these tests whose NFC is the same and that the C tells apart, each with one that it
 # may as well be: it has another NFC, and nothing else is different for a reader
-TOLD_APART = {("\U0002f800", "\u4e3d"): "\U0002f7fd", ("a\u0344\u0323", "a\u0323\u0308\u0301"): "a\u0344\u0316",
-              ("a\u0301\u0323\U0001f600", "a\u0323\u0301\U0001f600"): "a\u0301\u0316\U0001f600"}
+TOLD_APART = {("\U0002f800", "\u4e3d"): "\U0002f7fd"}
 
 
 class Beside(a.Mirror):
@@ -50,7 +50,7 @@ class Beside(a.Mirror):
 
     def __init__(self):
         super().__init__()
-        self.opened, self.told, self.unread = {}, collections.Counter(), []
+        self.opened, self.told, self.unread, self.preferences = {}, collections.Counter(), [], collections.Counter()
         self.beside = {}            # what was last put beside the content of each directory
 
     @staticmethod
@@ -265,10 +265,14 @@ class Beside(a.Mirror):
                 assert got["why"].startswith(rule + ": "), (name, "the reference: %s" % error, got)
             self.refusals[rule] += 1
             if name == "check_configurations":
-                named = re.match("configurations: a ([a-z-]+) at ", str(error))
+                named = re.fullmatch(r"configurations: a ([a-z-]+) at .* is [a-z]+: (\[.*\])", str(error))
                 assert got["kind"] == named[1] if named else got["kind"], (name, "the reference: %s" % error, got)
+                if named:
+                    known = {x["name"] for x in self.now.files["preferences.json"]["preferences"]}
+                    assert got["preferences"] == [n for n in ast.literal_eval(named[2]) if n in known], (name, "the reference: %s" % error, got)
+                    self.preferences[len(got["preferences"])] += 1
         elif name == "check_configurations":
-            assert got["kind"] is None, got
+            assert got["kind"] is got["preferences"] is None, got
         elif name == "check_node":
             assert got["differs"] == result, (result, got)
         elif name == "check_withdrawn":
@@ -308,7 +312,7 @@ class Reference(unittest.TestCase):
         self.assertGreater(m.agreed, 400)
         # a comparison that is passed over only because no reader takes the receipt would hide a rule that nothing holds
         self.assertEqual(m.unread, [])
-        self.assertEqual(m.told, {"'\\U0002f800'": 14, "'a\\u0344\\u0323'": 1, "'a\\u0301\\u0323\\U0001f600'": 1}, "told apart")
+        self.assertEqual(m.told, {"'\\U0002f800'": 14}, "told apart")
         rules = {x["id"] for f in (p.RECEIPT, p.REQUIREMENTS, p.VOCABULARY) for x in f["rules"] if x["when"] == "reading"} | {
             "configurations", "presented", "node", "statuses", "withdrawn", "installed", "chosen"}
         self.assertEqual(set(m.refusals), rules, "a rule that never refused in both")
@@ -424,7 +428,7 @@ class Damaged(unittest.TestCase):
         self.assertTrue(self.both(r))
         content = tr.later(tr.enforced)
         self.assertEqual(p.check_configurations(r, content), None)
-        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": "", "kind": None})
+        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": "", "kind": None, "preferences": None})
         [f for f in r["findings"] if f["note"] == "The handler denies it."][0]["note"] = None
         self.sort(r)
         self.assertFalse(self.both(r))
@@ -529,7 +533,7 @@ class Damaged(unittest.TestCase):
         r = self.lists(partitions=4096)
         p.read_receipt(*packed(r), content)
         p.check_configurations(r, content)
-        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": "", "kind": None})
+        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": "", "kind": None, "preferences": None})
 
     def test_a_chain_of_links(self):
         """platform: MAXSYMLINKS is 32 on 10.9 (sys/param.h)"""
@@ -739,16 +743,16 @@ class Parts(unittest.TestCase):
         self.assertGreater(tried, 40000)
 
     def test_random_names_are_one_by_their_nfc(self):
-        """What is left is told apart, and only that: marks that HFS+ puts in another order than Unicode, or in none, and characters
-        outside the BMP"""
+        """What is left is told apart, and only that: marks that HFS+'s table lacks, in two orders, and characters outside the BMP that
+        come apart"""
         rng, found, hfs = random.Random(SEED), collections.Counter(), p.hfsnames.read(p.load("hfs-names.json"))
         marks = [chr(u) for u in range(1, 0x10000) if unicodedata.combining(chr(u))]
         letters = [chr(u) for u in range(1, 0x10000) if not 0xD800 <= u < 0xE000 and unicodedata.normalize("NFD", chr(u)) != chr(u)]
 
         def odd(name):
-            return any(ord(x) > 0xFFFF or unicodedata.combining(x) != hfs["class"].get(ord(x), 0) or
-                       (unicodedata.combining(unicodedata.normalize("NFD", x)[0]) and (ord(x) not in hfs["combining"] or ord(x) in hfs["decompose"]))
-                       for x in name + unicodedata.normalize("NFD", name))
+            return any(ord(x) > 0xFFFF and unicodedata.normalize("NFD", x) != x for x in name) or any(
+                unicodedata.combining(x) != hfs["class"].get(ord(x), 0) or (unicodedata.combining(x) and ord(x) not in hfs["combining"])
+                for x in unicodedata.normalize("NFD", name))
         for _ in range(20000):
             x = "".join(rng.choice(rng.choice([letters, letters, marks, "aK=/", "\U0001f600\U0002f800\U0001d15e"] if rng.randrange(3) == 0 else [letters, marks, "aK=/"]))
                         for _ in range(rng.randrange(1, 7)))
@@ -964,7 +968,7 @@ class Nodes(unittest.TestCase):
         self.addCleanup(self.m.cli.close)
 
     def test_random(self):
-        rng, found = random.Random(SEED), collections.Counter()
+        rng, found, words = random.Random(SEED), collections.Counter(), collections.Counter()
         libraries = [None] + [{"product": x, "version": v} for x in ("libcxx22", "libcxx30", "system") for v in (
             "22.1.8-mavericks.50", "22.1.8-mavericks.9", "22.2.0-mavericks.1", "30.1.0-mavericks.2", "30.1.0-mavericks.10", "22.1.8", None)]
         for n in range(NODES):
@@ -989,6 +993,7 @@ class Nodes(unittest.TestCase):
             addons = [dict(rng.choice([{"napi": rng.choice([1, 8, 10, 11, 12])}, {"napi": 8}, {"modules": rng.choice([137, 137, 147, 138])}]), **rng.choice([
                 {}, {}, {}, {"cxx_runtime": rng.choice([tn.EMBEDDING["cxx_runtime"], tn.CXX30, {"product": "system"}])}])) for _ in range(rng.choice([0, 1, 1, 2, 3]))]
             r = tn.receipt(recorded=rng.choice(["24", "24", "26", "22", "24.24.0", "2"]), mode=rng.choice(["strict", "no-strict"]), addons=addons)
+            refused = False
             with self.subTest(n), self.m.watching():
                 for item in nodes:
                     if p.major(item) in installed:
@@ -999,7 +1004,15 @@ class Nodes(unittest.TestCase):
                     found["chosen %d" % p.major(p.choose_node(nodes, r, installed))] += 1
                 except s.Refused:
                     found["none chosen"] += 1
-        print("random nodes: %s; both refuse: %s" % (dict(found), dict(self.m.refusals)), file=sys.stderr)
+                    refused = True
+            if refused:
+                with self.subTest(n):
+                    want = self.word(nodes, r, installed)
+                    self.assertEqual(self.m.ask_choose_node(nodes, r, installed)["requirement"], want)
+                    words[want] += 1
+        print("random nodes: %s; words: %s; both refuse: %s" % (dict(found), dict(words), dict(self.m.refusals)), file=sys.stderr)
+        self.assertEqual(set(words), set(self.WORDS))
+        self.assertGreater(min(words.values()), NODES // 50)
         self.assertGreater(min(found.values()), NODES // 12)
         self.assertGreater(min(self.m.refusals.values()), NODES // 12)
         self.assertEqual(self.m.skipped, {})
@@ -1047,33 +1060,86 @@ class Nodes(unittest.TestCase):
         self.assertEqual(good, 16)
         self.assertGreater(bad, 100)
 
-    def test_whose_need_refuses(self):
-        """The observation says `addon` where a Node would do but for one, and `node` otherwise."""
+    @staticmethod
+    def lacking(node, r, installed):
+        """What keeps R's app from NODE, by the reference: a number, the higher the nearer it is to running, and 3 for nothing"""
+        if p.major(node) not in installed:
+            return 0
+        embedding, library = installed[p.major(node)]
+        try:
+            p.check_installed(node, embedding, {"product": embedding["cxx_runtime"]["product"], "version": embedding["cxx_runtime"]["min_version"]})
+        except (s.Refused, TypeError, KeyError):
+            return 0
+        numbers = dict(r, requirements=dict(r["requirements"], node=[{k: v for k, v in a.items() if k != "cxx_runtime"} for a in r["requirements"]["node"]]))
+        if p.addons_lack(numbers, embedding["module_version"], embedding["napi_version"], None):
+            return 1
+        try:
+            p.check_installed(node, embedding, library)
+        except s.Refused:
+            return 2
+        return 2 if p.addons_lack(r, embedding["module_version"], embedding["napi_version"], embedding["cxx_runtime"]["product"]) else 3
+
+    WORDS = ("node", "addon", "cxx-runtime")
+
+    def word(self, nodes, r, installed):
+        """The word for the observation, of an app that no Node will do for"""
+        own = r["environment"]["process.versions.node"].split(".")[0]
+        nearest = max([self.lacking(n, r, installed) for n in nodes if r["mode"] != "strict" or str(p.major(n)) == own], default=0)
+        return self.WORDS[nearest]
+
+    def test_which_word_a_refusal_gives(self):
+        """spec: observation-schema.json, requirement-refused -- `node`, `addon` or `cxx-runtime`, and of two Nodes the word of the
+        one that is nearer to running the app"""
+        own, other = tn.LIBRARIES["libcxx22"], tn.LIBRARIES["libcxx30"]
+        old = dict(own, version="22.1.8-mavericks.9")
+        system = {"cxx_runtime": {"product": "system"}}
+        good24, good26 = (tn.EMBEDDING, own), (tn.EMBEDDING26, other)
+        arm = dict(tn.EMBEDDING, arch="arm64"), own
+        numbers, module, product, both = {"napi": 99}, {"modules": 138}, dict(system, napi=1), dict(system, napi=99)
+        fine = {"napi": 8}
+        counted = collections.Counter()
+        for mode, recorded, addons, installed, want in (
+                # one Node
+                ("no-strict", "24", [fine], {}, "node"),
+                ("no-strict", "24", [numbers], {24: (None, own)}, "node"),
+                ("no-strict", "24", [product], {24: arm}, "node"),
+                ("no-strict", "24", [numbers], {24: good24}, "addon"),
+                ("no-strict", "24", [module], {24: good24}, "addon"),
+                ("no-strict", "24", [both], {24: good24}, "addon"),
+                ("no-strict", "24", [product, numbers], {24: good24}, "addon"),
+                ("no-strict", "24", [fine, product], {24: good24}, "cxx-runtime"),
+                # its own library, by the files
+                ("no-strict", "24", [], {24: (tn.EMBEDDING, old)}, "cxx-runtime"),
+                ("no-strict", "24", [fine], {24: (tn.EMBEDDING, None)}, "cxx-runtime"),
+                ("no-strict", "24", [numbers], {24: (tn.EMBEDDING, old)}, "addon"),
+                ("no-strict", "24", [fine], {24: (arm[0], old)}, "node"),
+                # two, that lack different things
+                ("no-strict", "24", [module], {24: arm, 26: good26}, "addon"),
+                ("no-strict", "24", [fine], {24: arm, 26: (tn.EMBEDDING26, None)}, "cxx-runtime"),
+                ("no-strict", "24", [product], {24: arm, 26: good26}, "cxx-runtime"),
+                ("no-strict", "24", [dict(system, modules=137)], {24: good24, 26: good26}, "cxx-runtime"),
+                ("no-strict", "26", [dict(system, modules=147)], {24: good24, 26: good26}, "cxx-runtime"),
+                ("no-strict", "22", [{"modules": 127}], {24: good24, 26: good26}, "addon"),
+                # a strict app has its own major alone, so what keeps it from another isn't said
+                ("strict", "24", [module], {26: good26}, "node"),
+                ("strict", "24", [product], {24: arm, 26: good26}, "node"),
+                ("strict", "24", [module], {24: good24, 26: (tn.EMBEDDING26, None)}, "addon"),
+                ("strict", "24", [fine], {26: good26}, "node"),
+                ("strict", "26", [{"modules": 137}], {24: (tn.EMBEDDING, old), 26: good26}, "addon"),
+                ("strict", "22", [product], {24: good24, 26: good26}, "node")):
+            with self.subTest(mode=mode, recorded=recorded, addons=addons, installed=sorted(installed), want=want):
+                r = tn.receipt(recorded=recorded, mode=mode, addons=addons)
+                got = self.m.ask_choose_node(tn.BOTH, r, installed)
+                self.assertEqual((got["ok"], got["requirement"]), (False, want), got)
+                self.assertEqual(self.word(tn.BOTH, r, installed), want, "the reference")
+                counted[want] += 1
+        self.assertEqual(counted, {"node": 8, "addon": 9, "cxx-runtime": 7})
+        # each part says which Node it is of
+        got = self.m.ask_choose_node(tn.BOTH, tn.receipt(addons=[module]), {24: good24, 26: good26})
+        self.assertRegex(got["why"], "node24 won't do, because [^;]*0.node needs .*; node26 won't do, because [^;]*0.node needs ")
+
+    def test_which_of_the_installed_is_looked_at(self):
         library = tn.LIBRARIES["libcxx22"]
-        for embedding, addons, want in ((tn.EMBEDDING, ({"napi": 11},), 1), (None, ({"napi": 11},), 0), (dict(tn.EMBEDDING, arch="arm64"), ({"napi": 1},), 0)):
-            r = tn.receipt(addons=addons)
-            self.assertTrue(self.m.judged(r, p.CONTENT))
-            got = self.m.ask("chosen", installed=[self.m.node(24, embedding, library)])
-            self.assertEqual((got["ok"], got["addon"]), (False, want), got)
-            self.assertIn("0.node" if want else "node24 24.24.0-mavericks.15 or later", got["why"])
-        got = self.m.ask("chosen", installed=[])
-        self.assertEqual((got["ok"], got["addon"]), (False, 0))
-        # an addon that another Node takes isn't what a strict app lacks
-        self.assertTrue(self.m.judged(tn.receipt(mode="strict", addons=({"napi": 8},)), p.CONTENT))
-        self.assertTrue(self.m.open(p.CONTENT, dict(p.CONTENT.files["requirements.json"], node=sorted(tn.BOTH, key=c.canonical))))
-        got = self.m.ask("chosen", installed=[self.m.node(26, tn.EMBEDDING26, tn.LIBRARIES["libcxx30"])])
-        self.assertEqual((got["ok"], got["addon"]), (False, 0), got)
-        # nor what it lacks where only an addon of its own Node's keeps the app from another; and each part names its Node
-        both = [self.m.node(24, tn.EMBEDDING, library), self.m.node(26, tn.EMBEDDING26, tn.LIBRARIES["libcxx30"])]
-        for mode, recorded, addon, installed, want in (
-                ("strict", "24", {"modules": 137}, both[1:], 0), ("no-strict", "24", {"modules": 137}, both[1:], 1), ("strict", "24", {"modules": 138}, both, 1),
-                ("strict", "22", {"modules": 127}, both, 0), ("no-strict", "22", {"modules": 127}, both, 1), ("strict", "26", {"modules": 137}, both, 1)):
-            with self.subTest(mode=mode, recorded=recorded, addon=addon):
-                self.assertTrue(self.m.judged(tn.receipt(recorded=recorded, mode=mode, addons=(addon,)), p.CONTENT))
-                self.assertTrue(self.m.open(p.CONTENT, dict(p.CONTENT.files["requirements.json"], node=sorted(tn.BOTH, key=c.canonical))))
-                got = self.m.ask("chosen", installed=installed)
-                self.assertEqual((got["ok"], got["addon"]), (False, want), got)
-                self.assertRegex(got["why"], "node26 won't do, because [^;]*0.node needs ")
         # of two with one major, the first is the one; and one that the content doesn't list isn't looked at
         self.assertTrue(self.m.judged(tn.receipt(), p.CONTENT))
         good, bad = self.m.node(24, tn.EMBEDDING, library), self.m.node(24, None, None)
@@ -1149,6 +1215,16 @@ class Disk(unittest.TestCase):
                         took = self.m.ask("create", creation=dict(creation, preload="app.asar/%s/p.js" % asked))["ok"]
                         self.assertTrue(took)
 
+    def test_marks_in_two_orders_on_this_disk(self):
+        """platform: HFS+ keeps two files here, though the NFC is the same, and gives the first back with its marks in a third order"""
+        for x, y in (("a\u0344\u0323", "a\u0323\u0308\u0301"), ("a\u0300\u0f73", "a\u0f71\u0f72\u0300")):
+            for name in (x, y):
+                file = self.file("Resources/app.asar", name + ".js")
+                self.addCleanup(os.remove, file)        # the name that the disk gives back doesn't find it
+                got = self.path(file)
+                for spelled in (x, y):
+                    self.assertTrue(self.same(got, "app.asar/%s.js" % spelled), ascii((got, spelled)))
+
     def test_names_that_the_reader_takes_as_two_are_two_at_a_creation(self):
         """spec: EHNames.h, EHNameSame -- so that no file passes for another, also where the names have one NFC, which the reference
         refuses. Two files, and one file in two folders"""
@@ -1157,9 +1233,17 @@ class Disk(unittest.TestCase):
         marks = [chr(u) for u in range(0x300, 0x10000) if unicodedata.combining(chr(u))]
         main = [f for f in receipts.SAMPLE["files"]["outputs"] if f["path"] == receipts.MAIN][0]
 
+        table = p.hfsnames.read(p.load("hfs-names.json"))
+
+        def on_the_disk(name):
+            """As HFS+ gives NAME back"""
+            return b"".join(u.to_bytes(2, "little") for u in p.hfsnames.stored(name, table)).decode("utf-16-le")
+
         def check(x, y, form):
             paths = ["app.asar/" + i % j for i, j in zip(form, (x, y))]
             same = self.same(*paths)
+            for one, two in itertools.product(paths, paths):
+                self.assertEqual(self.same(on_the_disk(one), two), one == two or same, (ascii(paths), ascii(one)))
             found["one to the C" if same else "two, with one NFC" if unicodedata.normalize("NFC", paths[0]) == unicodedata.normalize("NFC", paths[1]) else "two"] += 1
             for own, other in (paths, paths[::-1]):
                 r = copy.deepcopy(receipts.SAMPLE)
@@ -1179,13 +1263,18 @@ class Disk(unittest.TestCase):
                     continue
                 self.assertFalse(same, ascii(paths))
                 found["taken"] += 1
-                self.assertTrue(self.m.ask("create", creation=dict(creation, preload=own))["ok"], ascii(own))
-                self.assertIn("recorded set", self.m.ask("create", creation=dict(creation, preload=other))["why"], ascii(paths))
+                for asked in (own, on_the_disk(own)):
+                    self.assertTrue(self.m.ask("create", creation=dict(creation, preload=asked))["ok"], ascii(asked))
+                for asked in (other, on_the_disk(other)):
+                    self.assertIn("recorded set", self.m.ask("create", creation=dict(creation, preload=asked))["why"], (ascii(paths), ascii(asked)))
         forms = [("%s.js", "%s.js"), ("%s/p.js", "%s/p.js"), ("x/%s/p.js", "x/%s/p.js")]
         for x, y in list(TOLD_APART) + [("K", "\u212a"), ("k", "\u212a"), ("\u2260", "=\u0338"), ("\u00e9", "e\u0301")]:
             for form in forms:
                 check(x, y, form)
-        self.assertEqual(found["two, with one NFC"], 9)
+        for x, y in (("a\u0344\u0323", "a\u0323\u0308\u0301"), ("a\u0301\u0323\U0001f600", "a\u0323\u0301\U0001f600"), ("a\u0300\u0f73", "a\u0f71\u0f72\u0300")):
+            for form in forms:
+                check(x, y, form)       # in orders that HFS+ keeps apart
+        self.assertEqual(found["two, with one NFC"], 3)
         for _ in range(3000):
             x = "".join(rng.choice(rng.choice([marks, marks, "aeK=", "\u00e9\u212a\u2260\uf900\uc338", "\U0002f800\U0001d15e\U0001f600\u4e3d"]))
                         for _ in range(rng.randrange(1, 6)))
@@ -1196,7 +1285,7 @@ class Disk(unittest.TestCase):
             if x != y:
                 check(x, y, rng.choice(forms))
         print("random names of two files: %s" % dict(found), file=sys.stderr)
-        self.assertGreater(min(found.values()), 300)
+        self.assertGreater(min(found.values()), 200)
 
     def test_the_references_own_cases(self):
         """spec: test_receipt.py, test_the_first_root_whose_directory_holds_the_preload and every other that asks payload_path of
@@ -1286,7 +1375,7 @@ class Launch(unittest.TestCase):
         content = tr.later(tr.every_kind)
         kinds = {x["kind"] for x in self.r["configurations"]["creations"]}
         self.assertGreater(len(kinds), 1)
-        self.assertEqual(self.m.ask_check_configurations(self.r, content), {"ok": True, "why": "", "kind": None})
+        self.assertEqual(self.m.ask_check_configurations(self.r, content), {"ok": True, "why": "", "kind": None, "preferences": None})
         for refused in [{i} for i in sorted(kinds)] + [kinds]:
             def without(files):
                 tr.every_kind(files)
@@ -1296,8 +1385,37 @@ class Launch(unittest.TestCase):
             now = tr.later(without)
             first = [x["kind"] for x in self.r["configurations"]["creations"] if x["kind"] in refused][0]
             got = self.m.ask_check_configurations(self.r, now)
-            self.assertEqual((got["ok"], got["kind"]), (False, first), got)
+            self.assertEqual((got["ok"], got["kind"], got["preferences"]), (False, first, []), got)
             self.assertIn("a %s at " % first, got["why"])
+
+    def test_the_preferences_that_it_was_refused_for(self):
+        """spec: observation-schema.json, configuration-refused -- a line with the kind and the list as they are is one that it takes"""
+        r = [x for x in self.r["configurations"]["creations"] if x["kind"] == "browser-window"][0]
+        self.r["configurations"]["creations"], values = [r], r["values"]
+        content, lines = tr.later(tr.every_kind), 0
+        # without webSecurity, allowRunningInsecureContent is on unless it is given
+        for change, want in (({"webSecurity": False}, ["allowRunningInsecureContent", "webSecurity"]),
+                             ({"webSecurity": False, "allowRunningInsecureContent": False}, ["webSecurity"]),
+                             ({"allowRunningInsecureContent": True, "webSecurity": [False, True]}, ["allowRunningInsecureContent", "webSecurity"]),
+                             ({"nodeIntegration": [False, True], "webSecurity": False},
+                              ["allowRunningInsecureContent", "nodeIntegration", "sandbox", "webSecurity"]),
+                             # what can't be told is named only where nothing is refused: in one combination, and in another one
+                             ({"experimentalFeatures": None}, ["experimentalFeatures"]),
+                             ({"allowRunningInsecureContent": False, "experimentalFeatures": None, "webSecurity": False}, ["webSecurity"]),
+                             ({"allowRunningInsecureContent": False, "experimentalFeatures": None, "webSecurity": [False, True]}, ["webSecurity"])):
+            r["values"] = dict(values, **{n: {"provenance": "unresolved" if v is None else "explicit", "value": v} for n, v in change.items()})
+            with self.subTest(change), self.m.watching():
+                try:
+                    p.check_configurations(self.r, content)
+                    self.fail("it was taken")
+                except s.Refused:
+                    pass
+                got = self.m.ask("configurations")
+                self.assertEqual(got["preferences"], want)
+                line = tr.line({"kind": "configuration-refused", "creation": got["kind"], "reason": "no-class", "preferences": got["preferences"], "attribute": None})
+                p.read_line(c.canonical(line) + b"\n", content)
+                lines += 1
+        self.assertEqual(lines, 7)
 
     def test_both_floors(self):
         self.r["requirements"]["webkit"] = "9625.2.8.11.10"
@@ -1369,6 +1487,36 @@ class Launch(unittest.TestCase):
                     self.assertIn(path, got["why"])
         self.assertGreater(refused, 10)
         self.assertRegex(self.addon(product=None, version=None)["why"], "^addons: ")
+
+    def test_what_the_addons_lack(self):
+        """spec: observation-schema.json, requirement-refused -- one word for all of them: `addon` if a Node of other numbers is
+        needed for any, wherever it is in the list, and `cxx-runtime` if another C++ library is all that is"""
+        def on(product, *least):
+            return {"napi": 1, "cxx_runtime": dict({"product": product}, **{"min_version": v for v in least})}
+        paths = [x["path"] for x in self.r["requirements"]["node"]]
+        self.assertEqual(len(paths), 3)
+
+        def put(needs):
+            """NEEDS, in the receipt's order, and then addons that every Node will do for"""
+            self.r["requirements"]["node"] = [dict(n, path=x) for n, x in zip(needs + [{"napi": 1}] * 3, paths)]
+            self.put()
+        fine, newer, other = on("libcxx22", "22.1.8-mavericks.2"), on("libcxx22", "22.1.8-mavericks.60"), on("system")
+        numbers, module, both = {"napi": 11}, {"modules": 136}, dict(on("system"), napi=11)
+        words = collections.Counter()
+        for needs, want, at in (([], None, None), ([fine], None, None), ([newer], "cxx-runtime", 0), ([fine, other], "cxx-runtime", 1),
+                                ([numbers], "addon", 0), ([module], "addon", 0), ([both], "addon", 0),
+                                ([newer, numbers], "addon", 1), ([other, fine, module], "addon", 2), ([numbers, newer], "addon", 0)):
+            with self.subTest(needs):
+                put(needs)
+                got = self.addon()
+                self.assertEqual((got["ok"], got["requirement"]), (want is None, want), got)
+                self.assertEqual([i for i, x in enumerate(paths) if x in got["why"]], [] if at is None else [at], got)
+                words[want] += 1
+        self.assertEqual(words, {None: 2, "cxx-runtime": 2, "addon": 6})
+        # the files' library would do, and the one that dyld took is older
+        put([newer])
+        self.assertEqual(self.addon(version="22.1.8-mavericks.60")["requirement"], None)
+        self.assertEqual(self.addon(version="22.1.8-mavericks.55")["requirement"], "cxx-runtime")
 
 
 class Limits(unittest.TestCase):
