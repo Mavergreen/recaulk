@@ -23,6 +23,7 @@
 #undef EHChannelDelegate
 
 static const char *gCase;
+static NSString *gDirectory;
 static int gFailures;
 #define CHECK(condition, ...) do { if (!(condition)) { \
     gFailures++; \
@@ -340,6 +341,46 @@ static void command_for_a_person_waits(void) {
     CHECK([ran isEqual:(@[@"modal", @"person"])], @"it is still queued: %@", ran);
 }
 
+// What this process writes to standard error while the block runs
+static NSString *errorsOf(dispatch_block_t work) {
+    NSString *file = [gDirectory stringByAppendingPathComponent:@"errors"];
+    int kept = dup(2), fd = open([file fileSystemRepresentation], O_RDWR | O_CREAT | O_TRUNC, 0600);
+    dup2(fd, 2);
+    @try { work(); } @finally { dup2(kept, 2); close(kept); close(fd); }
+    return [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:NULL] ?: @"";
+}
+// spec: electron/runtime/js/channel.js call -- "waits". A command that opens a dialog and doesn't say so is found by the log
+static void dialog_during_a_wait(void) {
+    for (NSString *mode in @[NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode, NSDefaultRunLoopMode]) {
+        Pair p = start();
+        void (^dialog)(void) = ^{      // as AppKit runs a dialog's loop: once for each event
+            NSTimer *timer = [NSTimer timerWithTimeInterval:60 target:p.host selector:@selector(description) userInfo:nil repeats:NO];
+            [[NSRunLoop mainRunLoop] addTimer:timer forMode:mode];
+            for (int i = 0; i < 3; i++) CFRunLoopRunInMode((CFStringRef)mode, 0.01, false);
+            [timer invalidate];
+        };
+        p.host->answer = [^id(NSString *method, NSDictionary *payload, NSString **error) {
+            if ([method isEqual:@"share"]) dialog();
+            return method;
+        } copy];
+        NSString *said = errorsOf(^{
+            onThread(^{
+                id callId = decode(readLine(p.node, 5))[@"id"];
+                sendLine(p.node, @"{\"t\":\"cmd\",\"m\":\"window.setTitle\"}\n{\"t\":\"cmd\",\"m\":\"share\"}");
+                sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"res\",\"id\":%@,\"ok\":true}", callId]);
+            });
+            [p.process callSync:@"ask" payload:@{} timeout:5];
+        });
+        NSUInteger times = [[said componentsSeparatedByString:@"share waits for a person"] count] - 1;
+        CHECK(p.host->commands == 2 && times == ([mode isEqual:NSDefaultRunLoopMode] ? 0 : 1), @"%@: %@", mode, said);
+        said = errorsOf(^{
+            sendLine(p.node, @"{\"t\":\"cmd\",\"m\":\"share\"}");
+            turn(5, ^BOOL { return p.host->commands == 3; });
+        });
+        CHECK(p.host->commands == 3 && [said rangeOfString:@"waits for a person"].location == NSNotFound, @"nobody waits: %@", said);
+    }
+}
+
 // A frame may have 2 ** 28 characters, and comes 65536 bytes at a time
 static NSUInteger (*gLineEndIn)(id, SEL, NSRange);
 static NSUInteger gLooked;
@@ -564,7 +605,6 @@ static void release_in_completion(void) {
 }
 
 // The child itself: a shell script in Node's place, which says on descriptor 3 what it was given.
-static NSString *gDirectory;
 static void spawned_child(void) {
     NSString *script = [gDirectory stringByAppendingPathComponent:@"node.sh"];
     [@"printf '{\"t\":\"cmd\",\"m\":\"hello\",\"p\":{\"fd\":\"%s\",\"app\":\"%s\",\"inherited\":\"%s\",\"inserted\":\"%s\"}}\\n' "
@@ -644,7 +684,8 @@ static void spawned_from_another_app(void) {
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message), CASE(message_too_long),
     CASE(reentrant_command), CASE(earlier_commands_run_first),
-    CASE(command_for_a_person_waits), CASE(long_frame), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
+    CASE(command_for_a_person_waits), CASE(dialog_during_a_wait),
+    CASE(long_frame), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
     CASE(message_names_its_document),
     CASE(frame_equality), CASE(late_reply), CASE(exception_becomes_error), CASE(result_that_json_cannot_hold),
     CASE(question_that_json_cannot_hold),

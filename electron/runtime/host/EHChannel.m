@@ -14,6 +14,8 @@
     BOOL _running;
     BOOL _draining;
     NSInteger _waiting;                 // how many callSync:s the main thread is in
+    NSString *_command;                 // the command that it runs, or nil
+    NSUInteger _commands;               // how many it has begun
 }
 
 - (id)initWithFileDescriptor:(int)fd {
@@ -180,7 +182,9 @@
 }
 
 - (void)executeCommand:(NSDictionary *)command {
-    NSString *method = command[@"m"];
+    NSString *method = command[@"m"], *outer = _command;
+    _command = method;
+    _commands++;
     if (getenv("EH_DEBUG")) NSLog(@"[host] <- cmd %@", method);
     NSDictionary *payload = command[@"p"];
     if (![payload isKindOfClass:[NSDictionary class]]) payload = @{};
@@ -204,6 +208,7 @@
         error = [[NSString alloc] initWithFormat:@"%@: %@", [exception name], [exception reason]];
     }
     executing = NO;
+    _command = outer;
     [result autorelease];
     [error autorelease];
     if (replied) [self answerCommand:method id:callId with:result error:error];
@@ -231,12 +236,29 @@
     NSNumber *callId = @(_nextCallId++);
     if (![self writeObject:@{@"t": @"call", @"id": callId, @"m": method, @"p": (payload ?: @{})}]) return nil;
     if (![NSThread isMainThread]) return [self replyTo:callId method:method timeout:timeout refused:refused];
-    _waiting++;
+    CFRunLoopObserverRef watch = _waiting++ ? NULL : [self watchForModalLoopsIn:method];
     @try { return [self replyTo:callId method:method timeout:timeout refused:refused]; }
     @finally {
+        if (watch) { CFRunLoopObserverInvalidate(watch); CFRelease(watch); }
         // What stayed queued has no turn of its own left if a dialog's loop ran in here
         if (--_waiting == 0) [self performSelectorOnMainThread:@selector(drainCommands) withObject:nil waitUntilDone:NO];
     }
+}
+
+// Says so if a dialog or a menu opens while the host waits for the app's answer to this method: the app then waits for a person,
+// and the command that opened it should be one that "waits" (nextCommand). Such a loop runs in one of these two modes, and enters
+// it anew for each event.
+- (CFRunLoopObserverRef)watchForModalLoopsIn:(NSString *)method {
+    __block NSUInteger told = NSNotFound;
+    CFRunLoopObserverRef watch = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopEntry, true, 0,
+        ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+            if (told == _commands) return;
+            told = _commands;
+            NSLog(@"[host] %@ waits for a person, while the host waits for the app's answer to %@", _command ?: @"no command", method);
+        });
+    for (NSString *mode in @[NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode])
+        CFRunLoopAddObserver(CFRunLoopGetMain(), watch, (CFStringRef)mode);
+    return watch;
 }
 
 // Inside callSync:, the commands so far, in place of whoever is running one now.
