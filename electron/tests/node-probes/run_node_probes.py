@@ -56,7 +56,7 @@ BUDGET = {"nobody": 480, "session": 5500}
 SLOW_START_MS = 3000                        # an app's case begins within about 2 s, but a few took 8 to 9 more in run A
 SYSTEM_LINES = 3000                         # of the system's log, and of each line so many characters
 CRASH_LINES, FRAMES = 400, 15               # of a crash report, and of each of its threads
-N4_RECORDED = ("heap", "gc", "live", "malloc", "regions", "jump")      # probe.js's and cases.m's notes
+N4_RECORDED = ("heap", "gc", "live", "malloc", "regions", "jump", "mark")      # probe.js's and cases.m's notes
 SAYS = "run-as-node ok"
 RUN_AS_NODE = {"ELECTRON_RUN_AS_NODE": "1"}
 DENIED = ("com.apple.windowserver", "com.apple.windowserver.active", "com.apple.coreservices.launchservicesd",
@@ -1075,6 +1075,17 @@ class Probes(object):
                     children.update(webkit_children() - before)
                 except Missing as why:
                     say("n4: %s" % worded(why))
+                tell()
+
+            def tell():
+                """What the apps have noted since the last time, at once: a job that is killed keeps the marks it had."""
+                for case, app in apps:
+                    notes = app.notes()
+                    for at, name, value in notes[told[case]:]:
+                        if name in N4_RECORDED:
+                            say("n4 %s: %d %s %s" % (case, at - app.zero, name, value))
+                    told[case] = len(notes)
+            told = dict((case, 0) for case in cases)
             options = {"with_node": {}, "without_node": {"without_node": "1"}, "work_only": {"work_only": "1"}}
             apps = [(case, App(self, "n4", **options[case])) for case in cases]
             end, found = time.time() + N4_LONGEST, []
@@ -1085,9 +1096,6 @@ class Probes(object):
                     if case != "work_only" and not self.windowless and report["pages_loaded"] < 0.9 * report["pages_opened"]:
                         raise Missing("not a timeout: only %(pages_loaded)s of the %(pages_opened)s pages opened were loaded" % report)
                     fields = dict(report, zero=int(app.zero), pids=pids(case, app), rss=sampled(report))
-                    if case == "without_node":      # the others have it at each mark
-                        fields["malloc"] = [[int(at - app.zero), json.loads(value)["in_use"]] for at, name, value in app.notes()
-                                            if name == "malloc"]
                     found.append(fields)
                 except Crashed as crash:
                     crash.more = {"pids": pids(case, app), "crash_reports": crashes.look()}
@@ -1095,9 +1103,7 @@ class Probes(object):
                 except Missing as why:
                     found.append(why)
                 finally:
-                    for at, name, value in app.notes():
-                        if name in N4_RECORDED:
-                            say("n4 %s: %d %s %s" % (case, at - app.zero, name, value))
+                    tell()
             late = crashes.look(3)
             return [one if isinstance(one, Missing) else dict(one, crash_reports=late) for one in found]
         self.try_it("n4", cases, N4_LONGEST + N4_MORE, work)

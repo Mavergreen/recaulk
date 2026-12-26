@@ -112,8 +112,9 @@ n4      with_node, without_node, work_only    for 30 minutes: pages and Node's w
                  right after a forced full collection and with no work under way; "drained" is false if some still was. "malloc" is
                  what the whole process has in use from malloc then. If that grows more than the "external" of both can explain, it is
                  INCOMPLETE: a person must look
-  malloc         without_node: [[MS, KB]...], what its process has in use from malloc, every 10 s. Said beside such a growth, since
-                 pages alone may use more and more too
+                 In with_node only what is more than without_node's marks grew counts, if it has them. No page is open at a mark
+  marks          without_node: [{"minute": N, "malloc": KB, "closed": bool}...] at the same moments, 10, 20 and 30: what the pages alone
+                 add to malloc's use. "closed" is false if a page was open all the same
   rss            [[MS, KB]...], the host's resident memory, once a second in the 30 s before minutes 2, 10, 20 and 30, and at least
                  every 10 s between. Recorded only: N4's verdict was the growth from minute 2 to 10 in run A
   pages_opened, pages_closed; pages_per_minute: [N...], those really closed in each minute from "from" on, the last one
@@ -242,14 +243,16 @@ N4_MS = N4_MINUTES * MINUTE_MS
 # 32.7 and 32.6 MB with Node and 5.6 without. 28 MB of that came in one step, after 421 and 434 s, and before and after it memory
 # rose by 0.58 and 0.56 MB a minute. Resident memory can not say whether that is a leak, or garbage that V8 has not collected yet;
 # what a full collection leaves can. If either were a leak, 20 minutes would show it: the slope alone is 11 MB, and two such steps, one
-# every 7 minutes, are 56. 5 MB is under half the smaller of the two, and 5 bytes for each operation: less than any lost object.
+# every 7 minutes, are 56. 5 MB is under half the smaller of the two. It is about 12 bytes for each kevent64 event, or 24 for each
+# operation of another kind: an object of 32 bytes or more that every one of a kind loses passes it
 # A heap without a leak varies less: with this script alone under plain node 24.24.0 on 10.9.5, 2026-12-26, twice, over a million
 # operations from minute 10 to 30, it grew by 109 and by -975 KB, while resident memory went on growing in steps
 N4_LIVE_KB = 5 * 1024
 # Ours: malloc's growth from minute 10 to 30 that V8's external memory does not explain. Past it a person must look, for a leak in
 # native code is in no heap of V8's. In the second of those runs malloc had 10,910, 10,915 and 10,897 KB in use at the three marks, and
-# kept 138 to 146 MB of address space for it: much of what stays resident can be that. What pages do to it is not measured, so a run may
-# stop here for the pages alone; the line has what without_node's grew
+# kept 138 to 146 MB of address space for it: much of what stays resident can be that. The pages may add to it on their
+# own (resident memory grew 0.7 MB a minute without Node in both runs A), so with_node is held to what it adds to without_node's growth
+# between the same marks
 N4_NATIVE_KB = 5 * 1024
 N4_LIVE_MINUTES = (10, 20, 30, 31)      # the last after a minute at rest
 N4_LIVE_FROM, N4_LIVE_TO = 10, 30       # by then everything is loaded and compiled
@@ -1019,8 +1022,8 @@ def live(report):
             raise Incomplete("no live heap at minute %d" % minute)
     series = lambda values: " and ".join(filter(None, [", ".join(values[:-1]), values[-1]]))
     (used, outside), (used_then, outside_then) = native[N4_LIVE_FROM], native[N4_LIVE_TO]
-    # V8's own heap is not malloc's, so only what V8 holds outside of it explains anything; one that shrank explains nothing
-    unexplained = used_then - used - max(0, outside_then - outside)
+    # V8's own heap is not malloc's, so only what V8 holds outside of it explains anything. If that shrank, malloc's use should have too
+    unexplained = used_then - used - (outside_then - outside)
     return size, unexplained, "%s KB at minutes %s, with malloc %s" % (
         series(["?" if kb is None else "%d" % kb for _, kb in sorted(size.items())]), series(["%d" % one for one in sorted(size)]),
         series(["%d" % kb if whole(kb) else "?" for kb in malloc]))
@@ -1044,19 +1047,25 @@ def pages(report):
 
 
 def pages_malloc(run):
-    """How much malloc's use grew with the pages alone, in words for the person who must look. It decides nothing."""
-    try:
-        report = run.one("n4", "without_node")
-        start, _ = window_of(report, N4_MS)
-        used = list_of(report, "malloc", lambda one: isinstance(one, list) and len(one) == 2 and number(one[0]) and number(one[1]),
-                       "[time, KB]")
-        at = [[kb for ms, kb in used if start + minute * MINUTE_MS - N4_MEDIAN_MS <= ms <= start + minute * MINUTE_MS]
-              for minute in (N4_LIVE_FROM, N4_LIVE_TO)]
-        if not all(at):
-            raise Incomplete("no sample at minute %d" % (N4_LIVE_TO if at[0] else N4_LIVE_FROM))
-        return "without_node's grew %d KB" % (median(at[1]) - median(at[0]))
-    except Incomplete as why:
-        return "without_node's is unknown: %s" % why
+    """The KB that malloc's use grew with the same pages alone, between the same marks as with_node's."""
+    report = run.one("n4", "without_node")
+    check_crashes(report)
+    if crashes_of(report):
+        raise Incomplete("it crashed")
+    window_of(report, N4_MS)
+    opened, with_node = pages(report), pages(run.one("n4", "with_node"))
+    if abs(with_node - opened) > N4_PAGES_APART * with_node:
+        raise Incomplete("%d pages, and %d with Node: not the same cycle" % (opened, with_node))
+    used = {}
+    for one in list_of(report, "marks", lambda one: isinstance(one, dict), "marks"):
+        minute = count_of(one, "minute")
+        if minute in used:
+            raise Incomplete("two marks at minute %d" % minute)
+        used[minute] = count_of(one, "malloc") if flag_of(one, "closed") else None
+    for minute in (N4_LIVE_FROM, N4_LIVE_TO):
+        if used.get(minute) is None:
+            raise Incomplete("no mark without a page at minute %d" % minute)
+    return used[N4_LIVE_TO] - used[N4_LIVE_FROM]
 
 
 def judge_n4(run, found):
@@ -1091,10 +1100,20 @@ def judge_n4(run, found):
             found.add("FAIL", words)
         else:
             found.note(words)
+        words = "native memory grew %d KB from minute %d to %d that the live heap does not explain" % (
+            unexplained, N4_LIVE_FROM, N4_LIVE_TO)
+        if case == "with_node":
+            try:
+                alone = pages_malloc(run)
+                unexplained -= alone
+                words += ", and %d with the same pages alone, so %d are Node's or ours" % (alone, unexplained)
+            except Incomplete as why:       # then nothing is known of the pages, and nothing is forgiven for them
+                words += "; without_node's is unknown: %s" % why
         if unexplained > N4_NATIVE_KB:
-            found.add("INCOMPLETE", "%s: A PERSON MUST LOOK: native memory grew %d KB from minute %d to %d that the live heap does not "
-                      "explain, over %d; %s. This case's malloc and regions lines say more" % (
-                          case, unexplained, N4_LIVE_FROM, N4_LIVE_TO, N4_NATIVE_KB, pages_malloc(run)))
+            found.add("INCOMPLETE", "%s: A PERSON MUST LOOK: %s, over %d. This case's malloc and regions lines say more" % (
+                case, words, N4_NATIVE_KB))
+        else:
+            found.note("%s: %s" % (case, words))
 
     def measured(case):
         """(MB grown from minute 2 to 10, the peak), for the plan's limit; and the later growth, said."""

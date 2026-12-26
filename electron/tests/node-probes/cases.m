@@ -561,10 +561,18 @@ static NSDictionary *regions(void) {
     return all;
 }
 
+int pagesOpen;
+
+// THEN once no page is open, or after 5 s, with whether that is so
+static void whenNoPageIsOpen(double until, void (^then)(BOOL)) {
+    if (!pagesOpen || probe_now() > until) then(!pagesOpen);
+    else after(20, ^{ whenNoPageIsOpen(until, then); });
+}
+
 // --without-node: only the pages. --work-only: only Node's work, without a window, as it runs beside the other
 static void n4(void) {
     NSMutableArray *rss = [NSMutableArray new];
-    double length = (option(@"minutes") ? [option(@"minutes") doubleValue] : 30) * 60000 + 5000;    // shorter for a test only
+    double half = option(@"minutes") ? [option(@"minutes") doubleValue] : 30, length = half * 60000 + 5000;     // shorter for a test only
     BOOL paging = !option(@"work-only"), showing = paging && !windowless;
     __block int opened = 0, closed = 0, seconds = 0;
     __block long long last = 0;
@@ -596,10 +604,12 @@ static void n4(void) {
             if (closing) return;
             id view = showing ? openView(NSMakeRect(0, 200, 400, 200), PAGE) : [NSNull null];
             opened++;
+            pagesOpen++;
             after(4000, ^{
                 NSUInteger minute = (NSUInteger)((probe_now() - from) / 60000);
                 if (showing) closeView(view);
                 closed++;
+                pagesOpen--;
                 while ([minutes count] <= minute) [minutes addObject:@0];
                 [minutes replaceObjectAtIndex:minute withObject:@([[minutes objectAtIndex:minute] intValue] + 1)];
             });
@@ -607,11 +617,24 @@ static void n4(void) {
         CFRunLoopTimerRef cycle = NULL;
         if (paging) { page(); cycle = every(5000, kCFRunLoopCommonModes, page); }
         tell(@"work", @(from));
+        // spec: probe.js mark -- where there is no Node, malloc's use at the same moments: what the pages alone add to it
+        NSMutableArray *marks = [NSMutableArray new];
+        void (^mark)(double, BOOL) = [^(double minute, BOOL none) {
+            NSDictionary *one = @{@"minute": @(llround(minute)), @"malloc": @(mallocKB()), @"closed": @(none)};
+            [marks addObject:one];
+            note(@"mark", json(one));
+        } copy];
+        if (!node)
+            for (int third = 1; third < 3; third++)
+                after(half * third * 20000 + 4500, ^{
+                    whenNoPageIsOpen(probe_now() + 5000, ^(BOOL none) { mark(half * third / 3, none); });
+                });
         void (^report)(void) = [^{
             double to = probe_now();
             stop(sampler);
             note(@"regions", json(regions()));
             NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:@{@"from": ms(from), @"to": ms(to), @"rss": rss}];
+            if (!node) [all setObject:marks forKey:@"marks"];
             if (paging) [all addEntriesFromDictionary:@{@"pages_opened": @(opened), @"pages_closed": @(closed),
                                                         @"pages_per_minute": minutes, @"pages_loaded": @(pagesLoaded)}];
             for (NSString *name in @[@"work", @"live"])
@@ -622,7 +645,7 @@ static void n4(void) {
             closing = YES;
             if (cycle) stop(cycle);
             after(4500, ^{      // the last page has closed. With Node, once its last operation is over and it has rested for a minute
-                if (!node) { report(); return; }
+                if (!node) { whenNoPageIsOpen(probe_now() + 5000, ^(BOOL none) { mark(half, none); report(); }); return; }
                 onDone = [report copy];
                 tell(@"rest", nil);
             });

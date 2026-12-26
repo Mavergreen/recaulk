@@ -132,7 +132,7 @@ def n4(case, grew=0, minute2=200, live=0, **changes):
         report["work"] = dict((name, {"begun": 21000, "done": 21000, "bad": 0, "per_minute": [700] * 30}) for name in v.N4_WORK)
         report["live"] = lived(grew=live)
     else:
-        report["malloc"] = [[ms, 20000 + ms // 1000] for ms in range(0, 1870001, 10000)]
+        report["marks"] = [{"minute": minute, "malloc": 20000, "closed": True} for minute in (10, 20, 30)]
     return dict(report, **changes)
 
 
@@ -1148,35 +1148,68 @@ class N4(Case):
         self.assertIn("15500, 16500, 17500 and 17500 KB at minutes 10, 20, 30 and 31", words)
         self.assertIn("malloc 30000, 30000, 30000 and 30000", words)
 
+    def grown(self, case, malloc, external=0, heap=0):
+        """CASE, in which malloc's use, V8's external memory and its heap grow by so many KB between minutes 10 and 30."""
+        if case == "without_node":
+            marks = n4(case)["marks"]
+            marks[2]["malloc"] += malloc
+            return n4(case) | {"marks": marks}
+        points = n4(case)["live"]
+        for one in points[2:]:
+            one["malloc"] += malloc
+            one["worker"] = dict(one["worker"], external=one["worker"]["external"] + external)
+            one["main"] = dict(one["main"], heap=one["main"]["heap"] + heap)
+        return n4(case) | {"live": points}
+
     def test_native_memory_that_grows_needs_a_person(self):
-        def grown(case, malloc, external=0, heap=0):
-            points = n4(case)["live"]
-            for one in points[2:]:
-                one["malloc"] += malloc
-                one["worker"] = dict(one["worker"], external=one["worker"]["external"] + external)
-                one["main"] = dict(one["main"], heap=one["main"]["heap"] + heap)
-            return n4(case) | {"live": points}
         for case in ("with_node", "work_only"):
-            self.passes(grown(case, 5120))
-            words = "%s: A PERSON MUST LOOK: native memory grew 5121 KB from minute 10 to 30 that the live heap does not explain" % case
-            self.verdict("INCOMPLETE", words, grown(case, 5121))
-            # what V8 holds outside of its heap is malloc's; its heap is not, and what it let go of explains nothing
-            self.passes(grown(case, 7120, external=2000))
-            self.verdict("INCOMPLETE", words, grown(case, 7121, external=2000))
-            self.verdict("INCOMPLETE", words, grown(case, 5121, heap=2000))
-            self.verdict("INCOMPLETE", words, grown(case, 5121, external=-300))
-            # beside it, what the pages alone did
-            self.assertIn("without_node's grew 1200 KB", judged(grown(case, 5121))["n4"][1])
-            for spoiled, why in ((n4("without_node", malloc=[]), "no sample at minute 10"),
-                                 (n4("without_node", malloc=[5]), "malloc is not a list"),
-                                 (dict(n4("without_node"), status="timeout"), "it did not finish")):
-                self.assertIn("without_node's is unknown: " + why, judged(grown(case, 5121), spoiled)["n4"][1])
+            self.passes(self.grown(case, 5120))
+            look = lambda kb: ("%s: A PERSON MUST LOOK: native memory grew %d KB from minute 10 to 30 that the live heap does not explain"
+                               % (case, kb))
+            self.verdict("INCOMPLETE", look(5121), self.grown(case, 5121))
+            # what V8 holds outside of its heap is malloc's; its heap is not
+            self.passes(self.grown(case, 7120, external=2000))
+            self.verdict("INCOMPLETE", look(5121), self.grown(case, 7121, external=2000))
+            self.verdict("INCOMPLETE", look(5121), self.grown(case, 5121, heap=2000))
+            # what V8 let go of hides nothing
+            self.passes(self.grown(case, 4620, external=-500))
+            self.verdict("INCOMPLETE", look(5121), self.grown(case, 4621, external=-500))
             # a live heap that grew is the clearer answer
-            self.verdict("FAIL", "A PERSON MUST LOOK", grown(case, 20000, external=5121))
+            self.verdict("FAIL", "A PERSON MUST LOOK", self.grown(case, 20000, external=5121))
             for n, minute in ((0, 10), (2, 30)):
                 points = lived()
                 del points[n]["malloc"]
                 self.verdict("INCOMPLETE", "no malloc", n4(case) | {"live": points})
+
+    def test_what_the_pages_alone_add_is_not_nodes(self):
+        mb = 1024
+        self.assertIn("with_node: native memory grew 14336 KB from minute 10 to 30 that the live heap does not explain, and 14336 with the "
+                      "same pages alone, so 0 are Node's or ours",
+                      self.passes(self.grown("with_node", 14 * mb), self.grown("without_node", 14 * mb)))
+        self.verdict("INCOMPLETE", "with_node: A PERSON MUST LOOK: native memory grew 20480 KB from minute 10 to 30 that the live heap does "
+                     "not explain, and 14336 with the same pages alone, so 6144 are Node's or ours, over 5120",
+                     self.grown("with_node", 20 * mb), self.grown("without_node", 14 * mb))
+        # to the KB, and pages that let go of memory forgive nothing
+        self.passes(self.grown("with_node", 14 * mb + 5120), self.grown("without_node", 14 * mb))
+        self.verdict("INCOMPLETE", "so 5121 are", self.grown("with_node", 14 * mb + 5121), self.grown("without_node", 14 * mb))
+        self.verdict("INCOMPLETE", "so 5121 are", self.grown("with_node", 5021), self.grown("without_node", -100))
+        # work_only has no pages
+        self.verdict("INCOMPLETE", "work_only: A PERSON MUST LOOK", self.grown("work_only", 14 * mb), self.grown("without_node", 14 * mb))
+
+    def test_pages_that_give_no_answer_forgive_nothing(self):
+        control = self.grown("without_node", 14336)
+        marks = control["marks"]
+        for spoiled, why in ((dict(control, marks=marks[1:]), "no mark without a page at minute 10"),
+                             (dict(control, marks=marks[:2]), "no mark without a page at minute 30"),
+                             (dict(control, marks=[dict(marks[0], closed=False)] + marks[1:]), "no mark without a page at minute 10"),
+                             (dict(control, marks=marks + marks[2:]), "two marks at minute 30"),
+                             (dict(control, marks=[5]), "marks is not a list"),
+                             (dict(control, pages_opened=300, pages_closed=300, pages_per_minute=[10] * 30),
+                              "300 pages, and 360 with Node"),
+                             (dict(control, crash_reports=[CRASH]), "it crashed"), (dict(control, to=1799999), "it lasted 1799999 ms"),
+                             (dict(control, status="timeout"), "it did not finish")):
+            self.verdict("INCOMPLETE", "without_node's is unknown: " + why, self.grown("with_node", 5121), spoiled)
+            self.assertIn("without_node's is unknown: " + why, self.passes(self.grown("with_node", 5120), spoiled))
 
     def test_a_point_that_shows_nothing(self):
         for n, minute in ((0, 10), (2, 30)):

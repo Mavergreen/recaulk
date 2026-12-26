@@ -606,7 +606,7 @@ class Root(Base):
 class Growth(Base):
     """N4, with stand-ins for the apps."""
 
-    def ran(self, cases, broken=None):
+    def ran(self, cases, broken=None, still_running=None):
         test, probes, self.started = self, self.probes(), []
         good = dict((case, bare(t.n4(case))) for case in v.CASES["n4"])
 
@@ -623,15 +623,16 @@ class Growth(Base):
                 test.assertEqual(test.started, cases)
                 test.assertIsNotNone(grace)
                 watch()
+                if still_running:
+                    test.at_the_first_watch = sys.stdout.getvalue()
                 if self.case == broken:
                     raise r.Crashed("signal 11")
                 rss = [[ms, 200 * 1024] for ms in range(0, 1870001, 1000)]
-                report = dict((name, value) for name, value in good[self.case].items() if name not in ("pids", "crash_reports", "malloc"))
+                report = dict((name, value) for name, value in good[self.case].items() if name not in ("pids", "crash_reports"))
                 return [dict(report, rss=rss, pages_loaded=report.get("pages_opened", 0))]
 
             def notes(self, name=None):
-                return [(5.0, "heap", "{\"ops\": 7}"), (5.5, "started", ""), (5.7, "malloc", '{"in_use":9,"allocated":12}'),
-                        (6.0, "jump", "5000 KB of " + self.case)]
+                return [(5.0, "heap", "{\"ops\": 7}"), (5.5, "started", ""), (6.0, "jump", "5000 KB of " + self.case)]
         for name, stand_in in (("App", App), ("webkit_children", lambda: set() if not self.started else {301})):
             self.addCleanup(setattr, r, name, getattr(r, name))
             setattr(r, name, stand_in)
@@ -647,7 +648,6 @@ class Growth(Base):
     def test_two_at_a_time(self):
         lines, found = self.ran(["without_node", "work_only"])
         self.assertEqual([found[case]["status"] for case in ("without_node", "work_only")], ["ok", "ok"])
-        self.assertEqual((found["without_node"]["malloc"], "malloc" in found["work_only"]), ([[5, 9]], False))
         # WebKit's processes belong to the app that has pages
         self.assertEqual((found["without_node"]["pids"], found["work_only"]["pids"]), ([300, 301], [300]))
 
@@ -664,7 +664,20 @@ class Growth(Base):
             for case in ("without_node", "work_only"):
                 self.assertIn("node-probes: n4 %s: 5 heap {\"ops\": 7}" % case, lines)
                 self.assertIn("node-probes: n4 %s: 6 jump 5000 KB of %s" % (case, case), lines)
+                self.assertEqual(len([line for line in lines if line.startswith("node-probes: n4 %s: 6 jump" % case)]), 1)
             self.assertFalse([line for line in lines if " started " in line])
+
+    def test_a_note_is_printed_as_it_comes(self):
+        """The driver killed in the middle: what both apps had noted by then is in the log."""
+        self.addCleanup(setattr, r, "sampled", r.sampled)
+
+        def killed(report):
+            raise KeyboardInterrupt
+        r.sampled = killed
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(KeyboardInterrupt):
+            self.ran(["without_node", "work_only"], still_running=out)
+        self.assertIn("n4 work_only: 6 jump", self.at_the_first_watch)
 
 
 class Recorded(Base):

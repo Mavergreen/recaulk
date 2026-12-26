@@ -96,7 +96,7 @@ on.exit = answers.exit = () => process.exit(24);
 on.fatal = () => setTimeout(() => { throw new Error('nothing catches this'); }, 1);
 
 // N4: four kinds of work, each begun a few ms after the last of its lane ended, until "rest". At each mark all of it waits while a
-// full collection shows what is live
+// full collection shows what is live. No page is open at any, so that they are alike, and like those of without_node (cases.m)
 const work = {}, live = [], parked = [];
 let halted = false, collect, ask, workers = null;
 const kb = (bytes) => Math.round(bytes / 1024);
@@ -104,7 +104,7 @@ const total = (name) => Object.values(work).reduce((sum, one) => sum + one[name]
 const drained = (limit, over) => {
   const until = hr() + limit;
   const wait = () => {
-    const all = total('begun') === total('done');
+    const all = total('begun') === total('done') && host.callSync('pagesOpen', null) === 0;
     if (all || hr() > until) over(all); else setTimeout(wait, 20);
   };
   wait();
@@ -243,9 +243,10 @@ on.work = (from) => {
   });
 
   record();
-  // just after the 30 s in which the driver takes the median of the resident memory
+  // after the 30 s in which the driver takes the median of the resident memory, and between two pages: one is open from each 5 s
+  // on, for 4. The mark of the end comes at the same place
   for (const minute of [minutes / 3, minutes * 2 / 3])
-    setTimeout(() => mark(minute, 5000, resume), from + minute * 60000 + 500 - (hr() + offset));
+    setTimeout(() => mark(minute, 5000, resume), from + minute * 60000 + 4500 - (hr() + offset));
 };
 const minutes = Number(options.minutes || 30);       // fewer for a test only
 on.rest = () => mark(minutes, 30000, () => setTimeout(() => mark(minutes + 1, 0, () => {
