@@ -611,6 +611,27 @@ static void uses(void) {
     EXPECT(@"reply {refused: \"Nothing can be used now\"}");
 }
 
+// spec: electron/content/grammar.md, the kinds of creation -- the app starts it itself, once it may
+static void utility_process(void) {
+    StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
+    [gApp setAcceptor:acceptor];
+    NSDictionary *payload = @{@"creation": creation(@{@"kind": @"utility-process"})};
+    NSString *asked = [NSString stringWithFormat:@"accept {decided: [], explicit: {}, %@, kind: \"utility-process\", opener: null, preload: null, store: null}", kHandlers];
+    command(@"process.accept", payload);
+    EXPECT(asked, @"reply {refused: \"because of: sandbox\"}");
+    [acceptor setEffective:@{@"partition": @"1"}];
+    command(@"process.accept", payload);
+    [acceptor setEffective:@{@"partition": @"2"}];
+    command(@"process.accept", payload);
+    EXPECT(asked, @"reply {accepted: 1}", asked, @"reply {accepted: 2}");
+    for (id number in @[@1, @1, @3]) command(@"process.made", @{@"accepted": number});     // one line for each that started
+    EXPECT(@"made {partition: \"1\"}", @"reply null", @"reply null", @"reply null");
+    command(@"process.accept", @{@"creation": creation(@{})});
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": payload[@"creation"]});
+    for (NSString *call in gCalls) CHECK([call hasPrefix:@"reply {refused: "], @"%@", call);
+    [gCalls removeAllObjects];
+}
+
 // spec: electron/runtime/js/electron/creation.js uncarried -- left out, it would be as if the app had not given it
 static void value_that_cannot_be_carried(void) {
     NSDictionary *payload = @{@"windowId": @6, @"options": options(), @"creation": creation(@{@"uncarried": @{@"sandbox": @"a Date",
@@ -1064,7 +1085,7 @@ static void ground_beside_a_held_page(void) {
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
-    CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
+    CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_as_accepted), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),

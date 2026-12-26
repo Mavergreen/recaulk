@@ -54,6 +54,8 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     NSMutableDictionary *_downloads;         // downloadId -> id<EHEngineDownload>
     NSMutableDictionary *_downloadInfo;      // downloadId -> mutable state
     NSInteger _nextDownloadId;
+    NSMutableDictionary *_processes;         // number -> id<EHAccepted>, until the app has started that process
+    NSInteger _lastProcess;
     BOOL _quitting;
     BOOL _nodeReady;
 }
@@ -82,7 +84,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [_powerBlockers release];
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release]; [_pausing release]; [_downloadPartitions release];
-    [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release]; [_acceptor release];
+    [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release]; [_acceptor release]; [_processes release];
     [_rendererRuntimeSource release];
     [super dealloc];
 }
@@ -343,18 +345,26 @@ static NSString *refusal(NSString *partition) {
 
 static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; }
 
+// The whole creation, of what our JavaScript says; nil, with *why set, if it is of no kind that is made here.
+- (NSMutableDictionary *)creation:(NSDictionary *)said ofKinds:(NSArray *)kinds why:(NSString **)why {
+    NSString *kind = [said isKindOfClass:[NSDictionary class]] ? said[@"kind"] : nil;
+    if (![kinds containsObject:kind ?: @""]) {
+        *why = @"What the app is about to make can't be read";
+        return nil;
+    }
+    NSMutableDictionary *creation = [self given:said to:kind why:why];
+    [creation addEntriesFromDictionary:@{@"kind": kind, @"handlers": said[@"handlers"] ?: @{}, @"decided": @[], @"opener": [NSNull null]}];
+    return creation;
+}
+
 // Nothing is made before the acceptance, and what is made has the preferences that this gives, never those that the app gave.
 - (NSDictionary *)createWindow:(NSDictionary *)payload {
     NSNumber *windowId = @([payload[@"windowId"] integerValue]);
-    NSDictionary *said = [payload[@"creation"] isKindOfClass:[NSDictionary class]] ? payload[@"creation"] : nil;
-    NSString *why = nil, *kind = said[@"kind"];
-    if (![@[@"browser-window", @"browser-view", @"web-contents-view"] containsObject:kind ?: @""])
-        return refusedBecause(@"This window or view can't be read");
-    NSMutableDictionary *creation = [self given:said to:kind why:&why];
-    if (!creation) return refusedBecause(why);
-    [creation addEntriesFromDictionary:@{@"kind": kind, @"handlers": said[@"handlers"] ?: @{}, @"decided": @[], @"opener": [NSNull null]}];
-    id<EHAccepted> accepted = [self accept:creation why:&why];
+    NSString *why = nil;
+    NSMutableDictionary *creation = [self creation:payload[@"creation"] ofKinds:@[@"browser-window", @"browser-view", @"web-contents-view"] why:&why];
+    id<EHAccepted> accepted = creation ? [self accept:creation why:&why] : nil;
     if (!accepted) return refusedBecause(why);
+    NSString *kind = creation[@"kind"];
     NSDictionary *preferences = [accepted preferences];
     NSString *partition = preferences[@"partition"];
     if (![partition isKindOfClass:[NSString class]]) return refusedBecause([NSString stringWithFormat:@"This %@'s session can't be read", kind]);
@@ -370,6 +380,18 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     _windows[windowId] = window;
     [_acceptor creationWasMade:accepted];
     return @{@"windowId": windowId, @"partition": partition};
+}
+
+// The app forks a process of its own once it has this answer, and says so by the number.
+- (NSDictionary *)acceptProcess:(NSDictionary *)payload {
+    NSString *why = nil;
+    NSMutableDictionary *creation = [self creation:payload[@"creation"] ofKinds:@[@"utility-process"] why:&why];
+    id<EHAccepted> accepted = creation ? [self accept:creation why:&why] : nil;
+    if (!accepted) return refusedBecause(why);
+    if (!_processes) _processes = [[NSMutableDictionary alloc] init];
+    NSNumber *number = @(++_lastProcess);
+    _processes[number] = accepted;
+    return @{@"accepted": number};
 }
 
 // What the app is about to use, before it does (ask-host.js askUse): {} or {refused: why}.
@@ -426,6 +448,13 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
         return [NSNull null];
     }
     if ([method isEqualToString:@"app.accept"]) return [self answerToUse:payload];
+    if ([method isEqualToString:@"process.accept"]) return [self acceptProcess:payload];
+    if ([method isEqualToString:@"process.made"]) {
+        NSNumber *number = @([payload[@"accepted"] integerValue]);
+        if (_processes[number]) [_acceptor creationWasMade:_processes[number]];
+        [_processes removeObjectForKey:number];
+        return [NSNull null];
+    }
     if ([method isEqualToString:@"app.setName"]) {
         return [NSNull null];
     }

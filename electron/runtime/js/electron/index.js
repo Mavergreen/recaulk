@@ -13,7 +13,7 @@ const { createNet } = require('./net');
 const { createNativeImage } = require('./native-image');
 const { createWebRequest } = require('./web-request');
 const { MessageChannelMain, MessagePortMain } = require('./message-channel');
-const { utilityProcess } = require('./utility-process');
+const { createUtilityProcess } = require('./utility-process');
 const { TouchBar } = require('./touch-bar');
 
 function build(channel, env) {
@@ -1550,7 +1550,7 @@ function build(channel, env) {
     TouchBar,
     ShareMenu,
     webFrameMain,
-    utilityProcess,
+    utilityProcess: createUtilityProcess(channel, handlersNow),
     MessageChannelMain,
     MessagePortMain,
     contentTracing,

@@ -22,6 +22,7 @@ const { build } = require(path.join(ROOT, 'js/electron/index.js'));
 const accepts = {
   'window.create': ({ windowId, creation: { store, explicit } }) => ({ windowId, partition: store || (store === null && explicit.partition) || '' }),
   'app.accept': () => ({}),
+  'process.accept': () => ({ accepted: 7 }),
 };
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
@@ -485,6 +486,31 @@ const cases = {
       assert.deepStrictEqual([commandLine.hasSwitch('bad'), commandLine.hasSwitch('cut'), commandLine.getArguments()], [false, false, ['--argument']]);
       assert.deepStrictEqual(ends, [1, 1, 1, 1, 1]);
     } finally { process.exit = exit; }
+  },
+
+  async 'a utility process starts once it is accepted, and the host hears that it has'() {
+    const host = start();
+    const { utilityProcess } = host.electron;
+    const started = path.join(home, 'started'), script = path.join(home, 'child.js');
+    fs.writeFileSync(script, `require('fs').writeFileSync(${JSON.stringify(started)}, 'yes')`);
+    const child_process = require('child_process'), { fork } = child_process;
+    let forks = 0;
+    child_process.fork = (...args) => { forks++; return fork(...args); };
+    try {
+      for (const [answer, says] of [[{ refused: 'not in this app' }, /^not in this app$/], [null, /no answer/]]) {
+        host.answers['process.accept'] = () => answer;
+        assert.throws(() => utilityProcess.fork(script), { message: says });
+      }
+    } finally { child_process.fork = fork; }
+    assert.strictEqual(forks, 0);
+    host.answers['process.accept'] = accepts['process.accept'];
+    host.asked = [];
+    const child = utilityProcess.fork(script);
+    await new Promise((resolve) => child.on('exit', resolve));
+    assert.strictEqual(fs.readFileSync(started, 'utf8'), 'yes');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(host.asked)), [['process.accept', { creation: { kind: 'utility-process',
+      handlers: { navigation: false, permission: false, window_open: false }, explicit: {}, store: null, preload: null, uncarried: {} } }]]);
+    assert.deepStrictEqual(host.take('process.made').map((frame) => frame.p), [{ accepted: 7 }]);
   },
 
   async '@electron/remote is asked for before the app gets it'() {
