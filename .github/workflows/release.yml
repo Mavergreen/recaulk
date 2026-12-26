@@ -165,6 +165,9 @@ jobs:
       # spec: tests/electron/accept-c.sh -- not at the top level of tests/ either. Here it has AddressSanitizer, which 10.9 lacks
       - name: The Electron runtime's C acceptance agrees with the interface content's reference
         run: sh tests/electron/accept-c.sh
+      # spec: tests/electron/loader.sh -- likewise. The loader itself runs on 10.9 only, so here it is built and read
+      - name: The Electron runtime's loader links what it may, and its observations keep to their schema
+        run: sh tests/electron/loader.sh
 
       # spec: components/aquawebkit/version -- a Renovate bump moves VERSION alone, so each pull request checks that
       #       SHA256 is that release's digest; otherwise the bump would merge green and fail the next probes run. A run

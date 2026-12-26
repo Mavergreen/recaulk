@@ -1,0 +1,561 @@
+# platform: host-agnostic -- python3; Observations runs the observe_cli of tests/electron/loader.sh on any host, and Loader
+#           starts x86_64 programs of 10.9 there alone
+# spec: electron/runtime/loader/loader.h, EHObserve.h -- what the loader refuses, before the core is opened, and what may
+#       be written of an app. The dialog here is a file (dialog.c): loader.sh checks that before it runs this
+#   usage: PROGRAMS=DIRECTORY python3 run.py Observations|Loader
+import calendar
+import copy
+import fcntl
+import hashlib
+import json
+import os
+import plistlib
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TESTS = os.path.dirname(HERE)
+ELECTRON = os.path.dirname(TESTS)
+sys.path[:0] = [os.path.join(ELECTRON, "content"), os.path.join(TESTS, "content"), os.path.join(TESTS, "provisional"),
+                os.path.join(ELECTRON, "runtime-support", "provisional")]
+import contentlib as c  # noqa: E402
+import provisional as p  # noqa: E402
+import test_defaults as t  # noqa: E402
+import test_provisional as tp  # noqa: E402
+
+PROGRAMS = os.environ["PROGRAMS"]
+ID = "dev.mavergreen.test.loader"
+FLOOR = json.load(open(os.path.join(p.HERE, "requirements.json")))["webkit"]["floor"]
+REAL_WEBKIT = "/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist"
+RUN = {"id": ID, "receipt": "ab" * 32, "build": "20261225.1", "webkit": FLOOR, "node": None, "modules": 0, "mip": None}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.home = os.path.realpath(tempfile.mkdtemp(prefix="ld."))
+        self.addCleanup(shutil.rmtree, self.home)
+        self.logs = os.path.join(self.home, "Library", "Logs", ID, "drydock-electron")
+        self.file = os.path.join(self.logs, "observations.jsonl")
+
+    def lines(self, old=""):
+        """Every line of the file, each of which the reference reader takes."""
+        if not os.path.exists(self.file + old):
+            return []
+        with open(self.file + old, "rb") as f:
+            return [p.read_line(x) for x in f.read().splitlines(True)]
+
+    def events(self, old=""):
+        return [x["event"] for x in self.lines(old)]
+
+
+class Observations(Base):
+    def setUp(self):
+        Base.setUp(self)
+        self.p = subprocess.Popen([os.path.join(PROGRAMS, "observe_cli")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  env={"HOME": self.home})
+        self.addCleanup(self.end)
+
+    def end(self):
+        self.p.stdin.close()
+        self.p.stdout.close()
+        self.assertEqual(self.p.wait(), 0)
+
+    def ask(self, op, **request):
+        self.p.stdin.write(json.dumps(dict(request, op=op)).encode("ascii") + b"\n")
+        self.p.stdin.flush()
+        return int(self.p.stdout.readline())
+
+    def event(self, kind, run=(), **event):
+        return self.ask("event", **dict(RUN, event=dict(event, kind=kind), **dict(run)))
+
+    def ok(self):
+        self.assertEqual(self.event("sync-unanswered", count=1, origin="file"), 0)
+
+    def dropped(self):
+        return [e["count"] for e in self.events() if e["kind"] == "lines-dropped"]
+
+    # -- the schema
+
+    def test_it_takes_what_the_reference_takes(self):
+        r = random.Random(20261225)
+        values = [None, True, 0, 1, -1, 2 ** 53 - 1, "", "x", "file", "webkit", "error", "a\nb", "sandbox", "session", "zz", [], ["sandbox"],
+                  ["webSecurity", "sandbox"], ["sandbox", "sandbox"], {}, {"kind": "outside-preload"}, "run_as_node", "webpreferences",
+                  "browser-window", "switches", "\u00e9", "9625.1"]
+        taken = refused = 0
+
+        def spots(x, at=()):
+            for k in list(x) if isinstance(x, dict) else range(len(x)):
+                yield at + (k,)
+                if isinstance(x[k], (dict, list)):
+                    for s in spots(x[k], at + (k,)):
+                        yield s
+        cases = [tp.line(e) for e in tp.GOOD]
+        for good in list(cases):
+            for where in spots(good):
+                for value in values + ["gone", "more"]:
+                    bad = copy.deepcopy(good)
+                    x = bad
+                    for k in where[:-1]:
+                        x = x[k]
+                    if value == "gone":
+                        del x[where[-1]]
+                    elif value == "more" and isinstance(x, dict):
+                        x["more"] = 1
+                    else:
+                        x[where[-1]] = copy.deepcopy(value)
+                    cases.append(bad)
+        cases = cases[:len(tp.GOOD)] + r.sample(cases[len(tp.GOOD):], 6000)
+        for x in cases:
+            try:
+                p._shape(p.OBSERVATION, x, p.CONTENT)
+                want = 1
+            except p.s.Refused:
+                want = 0
+            self.assertEqual(self.ask("fits", line=x), want, x)
+            taken, refused = taken + want, refused + 1 - want
+        self.assertGreater(taken, 100)
+        self.assertGreater(refused, 3000)
+
+    def test_a_line_of_every_kind_is_written_as_it_is(self):
+        for e in tp.GOOD:
+            self.assertEqual(self.ask("observe", id=ID, line=tp.line(e)), 0, e)
+        self.assertEqual(self.lines(), [tp.line(e) for e in tp.GOOD])
+
+    def test_a_line_that_does_not_fit_is_dropped_and_counted(self):
+        bad = [tp.line({"kind": "failure", "entry": "api:app", "failure": "https://example.com/"}),
+               tp.line({"kind": "sync-unanswered", "count": 1, "origin": "file", "channel": "secret"}),
+               tp.line({"kind": "status-worse", "entry": tp.GOOD[0].get("entry", "api:app"), "before": "partial", "now": "full", "refused": True}),
+               dict(tp.line(tp.GOOD[0]), page="text"), [], None]
+        for x in bad:
+            self.assertEqual(self.ask("observe", id=ID, line=x), -1, x)
+        self.assertEqual(self.lines(), [])
+        self.ok()
+        self.assertEqual([e["kind"] for e in self.events()], ["lines-dropped", "sync-unanswered"])
+        self.assertEqual(self.dropped(), [len(bad)])
+
+    # -- the events
+
+    def test_each_event_made_here(self):
+        entry = "api:crashReporter.addExtraParameter@preload"
+        for given, want in (
+                ({"kind": "configuration-created", "creation": "browser-window", "class": "A1-sandboxed"}, None),
+                ({"kind": "configuration-refused", "creation": "webview", "reason": "attribute", "attribute": "plugins", "preferences": []}, None),
+                ({"kind": "configuration-refused", "creation": "browser-window", "reason": "session"},
+                 {"kind": "configuration-refused", "creation": "browser-window", "reason": "session", "attribute": None, "preferences": []}),
+                ({"kind": "record-refused", "record": "switches"}, None), ({"kind": "requirement-refused", "requirement": "webkit"}, None),
+                ({"kind": "entry-used", "entry": entry, "status": "unverified"}, None),
+                ({"kind": "failure", "entry": entry, "failure": "error"}, None), ({"kind": "outside-preload"}, None),
+                ({"kind": "sync-unanswered", "count": 3, "origin": "remote"}, None),
+                ({"kind": "late-message-refused", "count": 2, "origin": "app", "message": "send"}, None),
+                ({"kind": "unrecorded", "preferences": ["plugins"]}, None)):
+            self.assertEqual(self.event(**given), 0, given)
+            self.assertEqual(self.events()[-1], want or given)
+        x = self.lines()[0]
+        self.assertLess(abs(time.time() - calendar.timegm(time.strptime(x.pop("time"), "%Y-%m-%dT%H:%M:%SZ"))), 60)
+        x.pop("event")
+        self.assertEqual(x, {"receipt": RUN["receipt"], "runtime": {"build": "20261225.1", "interface": 1, "content": 0}, "webkit": FLOOR,
+                             "node": None, "mip": None})
+        self.event("outside-preload", run={"node": "24.24.0", "modules": 137, "mip": True, "webkit": None})
+        x = self.lines()[-1]
+        self.assertEqual((x["node"], x["mip"], x["webkit"]), ({"version": "24.24.0", "modules": 137}, True, None))
+
+    def test_only_the_contents_preferences_are_named(self):
+        made_up = ["webSecurity", "https://example.com/?q=secret", "kind", "preload", "fixtures", "session", "sandbox", "switches", "sandbox",
+                   "a\nb", 7]
+        for kind, more in (("configuration-refused", {"creation": "browser-window", "reason": "no-class"}), ("unrecorded", {})):
+            self.assertEqual(self.event(kind, preferences=made_up, **more), 0)
+            self.assertEqual(self.events()[-1]["preferences"], ["preload", "sandbox", "webSecurity"])
+        self.assertEqual(self.event("configuration-refused", preferences=["made up"], creation="browser-window", reason="no-class"), 0)
+        self.assertEqual(self.events()[-1]["preferences"], [])
+        before = self.lines()
+        self.assertEqual(self.event("unrecorded", preferences=["made up"]), 0)
+        self.assertEqual(self.lines(), before)
+        # handed over whole, without the writer's filter, such a name is refused
+        self.assertEqual(self.ask("observe", id=ID, line=tp.line({"kind": "unrecorded", "preferences": ["made up"]})), -1)
+
+    def test_no_free_text_gets_in(self):
+        text = "https://example.com/secret"
+        for kind, field, rest in (("failure", "entry", {"failure": "error"}), ("failure", "failure", {"entry": "api:app"}),
+                                  ("configuration-refused", "attribute", {"creation": "webview", "reason": "attribute"}),
+                                  ("record-refused", "record", {}), ("requirement-refused", "requirement", {}),
+                                  ("configuration-created", "class", {"creation": "browser-window"}), ("outside-preload", "message", {}),
+                                  ("sync-unanswered", "origin", {"count": 1})):
+            self.assertEqual(self.event(kind, **dict(rest, **{field: text})), -1, (kind, field))
+        for field in ("receipt", "build", "webkit", "node"):
+            self.assertEqual(self.event("outside-preload", run={field: text, "modules": 137}), -1, field)
+        self.ok()
+        with open(self.file) as f:
+            self.assertNotIn("secret", f.read())
+        self.assertEqual(self.dropped(), [12])
+
+    def test_a_call_that_only_warned_is_noted_once(self):
+        # spec: the maintainer, 2026-12-25 -- a call that returns nothing and can't work goes on, with a warning and one line
+        one, other = ("api:crashReporter.addExtraParameter@" + x for x in ("preload", "main"))
+        self.ask("room", bytes=0)
+        self.assertEqual(self.event("entry-used", entry=one, status="unavailable"), -1)
+        self.ask("room", bytes=-1)
+        for _ in range(3):
+            for entry in (one, other):
+                self.assertEqual(self.event("entry-used", entry=entry, status="unavailable"), 0)
+        self.assertEqual([e.get("entry") for e in self.events()], [None, one, other])
+
+    # -- the file
+
+    def test_eight_processes_leave_whole_lines(self):
+        n = 1000
+        ps = [subprocess.Popen([os.path.join(PROGRAMS, "observe_cli"), ID, str(n)], stdout=subprocess.PIPE, env={"HOME": self.home})
+              for _ in range(8)]
+        wrote = [int(x.communicate()[0]) for x in ps]
+        self.assertEqual([x.returncode for x in ps], [0] * 8)
+        events = self.events(".2") + self.events(".1") + self.events()
+        mine = [e["count"] for e in events if e["kind"] == "sync-unanswered"]
+        self.assertGreater(len(self.events(".1")), 1000)
+        self.assertEqual(len(mine), sum(wrote))
+        for x, w in zip(ps, wrote):
+            self.assertEqual(mine.count(x.pid), w)
+        self.assertGreaterEqual(sum(wrote), 7900)
+
+    def test_it_is_rotated_and_two_old_files_are_kept(self):
+        self.ok()
+        with open(self.file, "rb") as f:
+            line = f.read()
+        full = line * ((1 << 20) // len(line))
+        for i in range(4):
+            with open(self.file, "wb") as f:
+                f.write(full)
+            self.ok()
+            self.assertEqual(len(self.lines()), 1)
+        self.assertEqual(sorted(os.listdir(self.logs)), ["observations.jsonl", "observations.jsonl.1", "observations.jsonl.2"])
+        self.assertLessEqual(os.path.getsize(self.file + ".1"), 1 << 20)
+        # a full file that can't be moved doesn't grow
+        with open(self.file, "wb") as f:
+            f.write(full)
+        for old in (".1", ".2"):
+            os.remove(self.file + old)
+            os.makedirs(os.path.join(self.file + old, "x"))
+        self.assertEqual(self.event("outside-preload"), -1)
+        self.assertEqual(os.path.getsize(self.file), len(full))
+
+    def test_one_write_for_a_line(self):
+        self.ok()
+        self.ok()
+        self.assertEqual(self.ask("writes"), 2)
+
+    def test_a_full_disk(self):
+        self.ok()
+        for room in (0, 10):
+            self.ask("room", bytes=room)
+            self.assertEqual(self.event("outside-preload"), -1)
+        self.assertEqual(len(self.lines()), 1)      # what was half written is gone
+        self.ask("room", bytes=-1)
+        self.ok()
+        self.assertEqual([e["kind"] for e in self.events()], ["sync-unanswered", "lines-dropped", "sync-unanswered"])
+        self.assertEqual(self.dropped(), [2])
+
+    def test_a_directory_that_cannot_be_written(self):
+        self.ok()
+        os.remove(self.file)
+        os.chmod(self.logs, 0o500)
+        self.addCleanup(os.chmod, self.logs, 0o700)
+        if os.access(self.logs, os.W_OK):
+            self.skipTest("root may write anywhere")
+        self.assertEqual(self.event("outside-preload"), -1)
+        os.chmod(self.logs, 0o700)
+        self.ok()
+        self.assertEqual(self.dropped(), [1])
+
+    def test_something_else_in_its_place(self):
+        os.makedirs(os.path.dirname(os.path.dirname(self.logs)))
+        parent = os.path.dirname(self.logs)
+        with open(parent, "w"):
+            pass
+        self.assertEqual(self.event("outside-preload"), -1)
+        os.remove(parent)
+        os.makedirs(self.logs)
+        os.mkfifo(self.file)
+        self.assertEqual(self.event("outside-preload"), -1)
+        os.remove(self.file)
+        other = os.path.join(self.home, "other")
+        with open(other, "w"):
+            pass
+        os.symlink(other, self.file)
+        self.assertEqual(self.event("outside-preload"), -1)
+        self.assertEqual(os.path.getsize(other), 0)
+        os.remove(self.file)
+        self.ok()
+        self.assertEqual(self.dropped(), [3])
+
+    def test_a_line_torn_by_a_crash_loses_only_itself(self):
+        self.ok()
+        with open(self.file, "ab") as f:
+            f.write(b'{"event":{"ki')
+        self.ok()
+        with open(self.file, "rb") as f:
+            whole, torn, last = f.read().splitlines(True)
+        self.assertEqual(torn, b'{"event":{"ki\n')
+        p.read_line(whole)
+        p.read_line(last)
+
+    def test_a_lock_that_is_held(self):
+        self.ok()
+        d = os.open(self.logs, os.O_RDONLY)
+        fcntl.flock(d, fcntl.LOCK_EX)
+        start = time.time()
+        for _ in range(20):
+            self.assertEqual(self.event("outside-preload"), -1)
+        self.assertLess(time.time() - start, 5)     # only the first waits
+        os.close(d)
+        self.ok()
+        self.assertEqual(self.dropped(), [20])
+
+    def test_the_bundle_identifier(self):
+        for bad in (None, "", ".", "..", "a/b", "../a", "a..b", ".a", "a.", "a b", "\u00e9", "a" * 256):
+            self.assertEqual(self.event("outside-preload", run={"id": bad}), -1, bad)
+        self.assertEqual(os.listdir(self.home), [])
+        self.assertEqual(self.event("outside-preload", run={"id": "a_b.C-9"}), 0)
+        self.assertEqual(os.listdir(os.path.join(self.home, "Library", "Logs")), ["a_b.C-9"])
+        mode = os.stat(os.path.join(self.home, "Library", "Logs", "a_b.C-9", "drydock-electron", "observations.jsonl")).st_mode
+        self.assertEqual(mode & 0o777, 0o600)
+
+
+def record(value, provenance="explicit"):
+    return {"provenance": provenance, "value": value}
+
+
+class Loader(Base):
+    def setUp(self):
+        Base.setUp(self)
+        for name in ("runtime.dylib", "core.dylib"):
+            shutil.copy(os.path.join(PROGRAMS, name), self.home)
+        self.app = os.path.join(self.home, "Some.app")
+        self.macos = os.path.join(self.app, "Contents", "MacOS")
+        self.resources = os.path.join(self.app, "Contents", "Resources")
+        self.z = os.path.join(self.macos, "z")
+        os.makedirs(self.macos)
+        shutil.copy(os.path.join(PROGRAMS, "start"), self.z)
+        with open(os.path.join(self.app, "Contents", "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleExecutable": "z", "CFBundleIdentifier": ID, "CFBundlePackageType": "APPL"}, f)
+        self.receipt = {"configurations": {"app": {n: record(v) for n, v in t.no_app(t.PASEO).items()}, "creations": []},
+                        "content": 0, "input": {"electron": t.PASEO}, "interface": 1}
+        self.write_receipt()
+        self.webkit = os.path.join(self.home, "WebKit.plist")
+        self.write_webkit(FLOOR)
+        self.marker, self.dialog = os.path.join(self.home, "marker"), os.path.join(self.home, "dialog")
+
+    def write_receipt(self, digest=None):
+        where = os.path.join(self.resources, "drydock-electron")
+        os.makedirs(where, exist_ok=True)
+        data = c.canonical(self.receipt)
+        self.digest = hashlib.sha256(data).hexdigest()
+        with open(os.path.join(where, "receipt.json"), "wb") as f:
+            f.write(data)
+        with open(os.path.join(where, "receipt.json.sha256"), "w") as f:
+            f.write((digest or self.digest) + "\n")
+
+    def write_webkit(self, version, fmt=plistlib.FMT_XML):
+        with open(self.webkit, "wb") as f:
+            plistlib.dump({"CFBundleVersion": version} if version is not None else {"Other": 1}, f, fmt=fmt)
+
+    def start(self, *args, **how):
+        """(its status, its stderr, the core's marker or None, the dialogs), each new for this start."""
+        for f in (self.marker, self.dialog):
+            if os.path.exists(f):
+                os.remove(f)
+        env = {"HOME": self.home, "PATH": "/usr/bin:/bin", "LOADER_TEST_RUNTIME": os.path.join(self.home, "runtime.dylib"),
+               "LOADER_TEST_WEBKIT": self.webkit, "LOADER_TEST_MARKER": self.marker, "LOADER_TEST_DIALOG": self.dialog}
+        env.update(how.get("env", {}))
+        r = subprocess.run(how.get("start", [self.z]) + list(args), cwd=how.get("cwd", "/"), env=env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+
+        def said(f):
+            if os.path.exists(f):
+                with open(f, encoding="utf-8") as x:
+                    return x.read().splitlines()
+        return r.returncode, r.stderr.decode("utf-8"), said(self.marker), said(self.dialog) or []
+
+    def starts(self, *args, **how):
+        status, err, marker, dialogs = self.start(*args, **how)
+        self.assertEqual((status, err, dialogs), (41, "", []))
+        self.assertEqual(len(marker), 1)
+        return marker[0]
+
+    def refuses(self, why, *args, **how):
+        dialogs = how.pop("dialogs", 1)
+        status, err, marker, shown = self.start(*args, **how)
+        self.assertEqual((status, marker), (78, None), err)
+        self.assertRegex(err, r"\Arecaulk-electron: [^\n]*\n\Z")
+        self.assertIn(why, err)
+        self.assertEqual(shown, [err[len("recaulk-electron: "):-1]] * dialogs)
+        return err
+
+    def each_way(self):
+        link = os.path.join(self.home, "link")
+        if not os.path.lexists(link):
+            os.symlink(self.z, link)
+        return {"absolute": {}, "a link": {"start": [link]}, "./z": {"start": ["./z"], "cwd": self.macos},
+                "../MacOS/z": {"start": ["../MacOS/z"], "cwd": self.macos},
+                "PATH": {"start": ["/usr/bin/env", "z"], "env": {"PATH": self.macos}},
+                "a relative PATH": {"start": ["/usr/bin/env", "z"], "env": {"PATH": "."}, "cwd": self.macos}}
+
+    def test_the_core_gets_what_the_launcher_gave(self):
+        self.assertEqual(self.starts("-psn_0_1", "file", "--disable-web-security", "--lang=en"),
+                         "app=1 envp=1 id=%s next=1 -psn_0_1 file --disable-web-security --lang=en" % ID)
+        self.assertEqual(self.lines(), [])
+
+    def test_a_link_to_the_executable_has_no_main_bundle(self):
+        """What 10.9 does, for the core to know: only the receipt and the loader's own observation still find the app."""
+        self.assertIn("id=none", self.starts(**self.each_way()["a link"]))
+        for way in ("absolute", "./z", "../MacOS/z", "PATH", "a relative PATH"):
+            self.assertIn("id=" + ID, self.starts(**self.each_way()[way]))
+
+    def test_each_way_of_starting(self):
+        for way, how in self.each_way().items():
+            with self.subTest(way):
+                self.assertIn("app=1", self.starts(**how))
+        self.write_webkit("9537.1")
+        for n, (way, how) in enumerate(self.each_way().items(), 1):
+            with self.subTest(way + ", an observation"):
+                self.refuses("WebKit: ", **how)
+                self.assertEqual(len(self.lines()), n)
+        outside = os.path.join(self.home, "outside")
+        os.rename(self.resources, outside)
+        os.symlink(outside, self.resources)
+        for way, how in self.each_way().items():
+            with self.subTest(way + ", Resources linked out"):
+                self.refuses("a link to a file outside the bundle", **how)
+
+    def test_a_bad_receipt(self):
+        self.write_receipt("0" * 64)
+        self.refuses("the app's receipt: drydock-electron/receipt.json.sha256 is not the hash of")
+        self.receipt["interface"] = 2
+        self.write_receipt()
+        self.refuses("the receipt is not of interface I = 1")
+        shutil.rmtree(self.resources)
+        self.refuses("the app's receipt: drydock-electron/receipt.json: No such file")
+        self.refuses("the app's receipt: ", start=[os.path.join(PROGRAMS, "start")])
+        self.assertFalse(os.path.exists(self.logs))
+
+    def test_switches_that_ask_for_protection(self):
+        names = ["disable-geolocation", "host-resolver-rules", "host-rules", "isolate-origins", "proxy-pac-url", "proxy-server",
+                 "site-per-process", "ssl-version-min"]
+        for given, name in [("--%s=x" % n, n) for n in names] + [("-proxy-server=x", "proxy-server"), ("--site-per-process", "site-per-process"),
+                                                                 ("--js-flags=--jitless", "js-flags"), ("--js-flags=--a -jitless --b", "js-flags")]:
+            with self.subTest(given):
+                self.assertNotIn("=x", self.refuses("the command line: --" + name, "file", given))
+        for given in (["--", "--proxy-server=x"], ["proxy-server=x"], ["--proxy-server-x"], ["--proxy"], ["--js-flags=--a"],
+                      ["--js-flags=--jitless-x"], ["--js-flags"], ["-"], [""], ["---proxy-server=x"], ["--no-sandbox"]):
+            with self.subTest(given):
+                self.starts(*given)
+
+    def test_webkit(self):
+        for version in ("9537.86.7", "9625.2.8.11.9.2", "9625.1"):
+            self.write_webkit(version)
+            self.refuses("WebKit: version %s is installed, and %s or later" % (version, FLOOR))
+            x = self.lines()[-1]
+            self.assertEqual((x["webkit"], x["receipt"], x["event"]),
+                             (version, self.digest, {"kind": "requirement-refused", "requirement": "webkit"}))
+        n = len(self.lines())
+        self.write_webkit("615.1+")
+        self.refuses("WebKit: version 615.1+ is installed")
+        for version in (None, 7, "", "9625 .2", "9" * 65):
+            self.write_webkit(version)
+            self.refuses("WebKit: its version can't be read")
+            self.assertIsNone(self.lines()[-1]["webkit"])
+        with open(self.webkit, "w") as f:
+            f.write("not a plist")
+        self.refuses("WebKit: its version can't be read")
+        os.remove(self.webkit)
+        self.refuses("WebKit: its version can't be read")
+        self.assertEqual(len(self.lines()), n + 8)
+        for version in (FLOOR, FLOOR + ".1", "9626.1"):
+            self.write_webkit(version, plistlib.FMT_BINARY)
+            self.starts()
+
+    def test_the_installed_webkit(self):
+        with open(REAL_WEBKIT, "rb") as f:
+            version = plistlib.load(f)["CFBundleVersion"]
+        shutil.copy(REAL_WEBKIT, self.webkit)
+        status, err, marker, _ = self.start()
+        self.assertTrue(status == 41 or version in err, (version, status, err))
+
+    def test_the_order(self):
+        self.write_webkit("9537.1")
+        self.refuses("the command line", "--proxy-server=x")
+        self.write_receipt("0" * 64)
+        self.refuses("the app's receipt", "--proxy-server=x")
+        self.assertEqual(self.lines(), [])
+
+    def test_a_core_that_is_no_use(self):
+        core = os.path.join(self.home, "core.dylib")
+        os.remove(core)
+        self.refuses("Recaulk's Electron runtime: dlopen(")
+        with open(core, "w") as f:
+            f.write("text")
+        self.refuses("core.dylib")
+        os.remove(core)
+        os.mkfifo(core)
+        self.refuses("core.dylib is not a file")
+        os.remove(core)
+        shutil.copy(os.path.join(PROGRAMS, "no-entry.dylib"), core)
+        self.refuses("EHCoreMain")
+        other = os.path.join(self.home, "other")
+        os.mkdir(other)
+        shutil.copy(os.path.join(PROGRAMS, "core.dylib"), other)
+        self.refuses("EHCoreMain is not defined in", env={"DYLD_LIBRARY_PATH": other})
+
+    def test_asked_to_run_as_node(self):
+        node = {"ELECTRON_RUN_AS_NODE": "1"}
+        self.receipt["configurations"]["app"]["fuses"]["value"] = [
+            "run_as_node=on" if x.startswith("run_as_node") else x for x in self.receipt["configurations"]["app"]["fuses"]["value"]]
+        self.write_receipt()
+        self.refuses("ELECTRON_RUN_AS_NODE: ", env=node, dialogs=0)
+        self.starts(env={"ELECTRON_RUN_AS_NODE": ""})
+        self.write_receipt("0" * 64)
+        self.refuses("the app's receipt", env=node, dialogs=0)
+        fuses = self.receipt["configurations"]["app"]["fuses"]["value"]
+        fuses[fuses.index("run_as_node=on")] = "run_as_node=off"
+        self.write_receipt()
+        self.starts(env=node)
+
+    def test_closed_descriptors(self):
+        self.assertIn("next=1", self.starts(env={"LOADER_TEST_CLOSED": "1"}))
+        self.write_webkit("9537.1")
+        status, err, marker, dialogs = self.start(env={"LOADER_TEST_CLOSED": "1"})
+        self.assertEqual((status, err, marker, len(dialogs)), (78, "", None, 1))
+        self.assertEqual(len(self.lines()), 1)      # and nothing meant for stderr is in the file
+
+    def test_a_log_that_cannot_be_written_does_not_hold_it(self):
+        with open(os.path.join(self.home, "Library"), "w"):
+            pass
+        self.write_webkit("9537.1")
+        self.refuses("WebKit: ")
+
+    def test_a_stuck_syslogd_and_a_stderr_that_nobody_reads(self):
+        self.write_webkit("9537.1")
+        start = time.time()
+        self.refuses("WebKit: ", env={"DYLD_INSERT_LIBRARIES": os.path.join(PROGRAMS, "stuck-syslog.dylib")})
+        self.assertLess(time.time() - start, 8)
+        r, w = os.pipe()
+        flags = fcntl.fcntl(w, fcntl.F_GETFL)
+        fcntl.fcntl(w, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+        try:
+            while True:
+                os.write(w, b"x" * 512)
+        except BlockingIOError:
+            pass
+        fcntl.fcntl(w, fcntl.F_SETFL, flags)
+        env = {"HOME": self.home, "LOADER_TEST_RUNTIME": os.path.join(self.home, "runtime.dylib"), "LOADER_TEST_WEBKIT": self.webkit,
+               "LOADER_TEST_MARKER": self.marker, "LOADER_TEST_DIALOG": self.dialog}
+        self.assertEqual(subprocess.call([self.z], env=env, stderr=w, timeout=20), 78)
+        os.close(r)
+        self.assertEqual(subprocess.call([self.z], env=env, stderr=w, timeout=20), 78)      # SIGPIPE's case
+        os.close(w)
+
+
+if __name__ == "__main__":
+    unittest.main()
