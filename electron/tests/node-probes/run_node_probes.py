@@ -50,10 +50,13 @@ HARMLESS = ("jitter", "n1", "n1b", "n4", "n6", "n7")   # without a window, anywh
 N5_WAIT, N5_LEAST = 420, 90
 N5_MORE = 90                                # what an n5 case takes beside its wait
 N5_CASES = ["addon_no_libnode", "addon", "app"]
+# what an n4 case takes: its start, 5 s, 30 minutes and 5 s, its last work, and a minute at rest; and what may come after
+N4_LONGEST, N4_MORE = 1950, 60
 BUDGET = {"nobody": 480, "session": 3400}
 SLOW_START_MS = 3000                        # an app's case begins within about 2 s, but a few took 8 to 9 more in run A
 SYSTEM_LINES = 3000                         # of the system's log, and of each line so many characters
 CRASH_LINES, FRAMES = 400, 15               # of a crash report, and of each of its threads
+N4_RECORDED = ("heap", "gc", "live", "malloc", "regions", "jump")      # probe.js's and cases.m's notes
 SAYS = "run-as-node ok"
 RUN_AS_NODE = {"ELECTRON_RUN_AS_NODE": "1"}
 DENIED = ("com.apple.windowserver", "com.apple.windowserver.active", "com.apple.coreservices.launchservicesd",
@@ -120,6 +123,17 @@ def report_line(report):
     if len(text) > LINE_MOST:
         raise ValueError("the report has %d characters" % len(text))
     return text
+
+
+def sampled(report):
+    """Its resident memory, without most of the samples that no median needs: a report has only so much room."""
+    kept, last = [], None
+    for ms, kb in report["rss"]:
+        into = (ms - report["from"]) / 1000.0
+        if last is None or into - last >= 9.5 or [1 for minute in (2, 10, 20, 30) if -31 <= into - 60 * minute <= 1]:
+            kept.append([ms, kb])
+            last = into
+    return kept
 
 
 def seen_of(look, cover):
@@ -669,7 +683,8 @@ class Probes(object):
 
     def try_it(self, probe, cases, limit, work):
         """WORK gives the reports' fields, one for each of CASES, within LIMIT seconds. Whatever goes wrong with it is said in a
-        report of each, and the run goes on. Returns them as printed."""
+        report of each, and the run goes on. In place of a case's fields WORK may give the Missing that explains why there are none.
+        Returns them as printed."""
         attempt = None
         if isinstance(cases, tuple):
             cases, attempt = cases
@@ -682,7 +697,8 @@ class Probes(object):
         else:
             try:
                 fields = work()
-                printed = [self.printed(probe, case, dict(one, **more)) for case, one in zip(cases, fields)]
+                printed = [self.lost(probe, case, more, one) if isinstance(one, Missing) else self.printed(probe, case, dict(one, **more))
+                           for case, one in zip(cases, fields)]
                 say("%s %s took %d s" % (probe, " ".join(cases), time.time() - began))
                 return printed
             except Crashed as crash:
@@ -696,6 +712,12 @@ class Probes(object):
                 self.tidy()
         say("%s %s: %s after %d s: %s" % (probe, " ".join(cases), status, time.time() - began, reason))
         return [self.printed(probe, case, more, status, reason) for case in cases]
+
+    def lost(self, probe, case, more, why):
+        """The report of one of several cases, that crashed or gave no answer."""
+        crashed = isinstance(why, Crashed)
+        say("%s %s: %s" % (probe, case, worded(why)))
+        return self.printed(probe, case, dict(why.more if crashed else {}, **more), "crashed" if crashed else "timeout", worded(why))
 
     def repeat(self, probe, cases, limit, work):
         """TRY_IT again while verify.py calls the attempt INCONCLUSIVE, at most twice."""
@@ -1039,7 +1061,8 @@ class Probes(object):
             return [fields]
         self.try_it("n3", [case], 190, work)
 
-    def n4(self, case):
+    def n4(self, cases):
+        """CASES at the same time. WebKit's processes are those of the one that opens pages."""
         def work():
             crashes, before, children = self.crashes, webkit_children(), set()
 
@@ -1048,16 +1071,28 @@ class Probes(object):
                     children.update(webkit_children() - before)
                 except Missing as why:
                     say("n4: %s" % worded(why))
-            app = App(self, "n4", **({"without_node": "1"} if case == "without_node" else {}))
-            try:
-                report = app.reports(680, watch)[0]
-            except Crashed as crash:
-                crash.more = {"pids": sorted([app.pid] + list(children)), "crash_reports": crashes.look()}
-                raise
-            if not self.windowless and report["pages_loaded"] < 0.9 * report["pages_opened"]:
-                raise Missing("not a timeout: only %(pages_loaded)s of the %(pages_opened)s pages opened were loaded" % report)
-            return [dict(report, zero=int(app.zero), pids=sorted([app.pid] + list(children)), crash_reports=crashes.look(3))]
-        self.try_it("n4", [case], 740, work)
+            options = {"with_node": {}, "without_node": {"without_node": "1"}, "work_only": {"work_only": "1"}}
+            apps = [(case, App(self, "n4", **options[case])) for case in cases]
+            end, found = time.time() + N4_LONGEST, []
+            pids = lambda case, app: sorted([app.pid] + (list(children) if case != "work_only" else []))
+            for case, app in apps:
+                try:                        # what becomes of one does not cost the other its report
+                    report = app.reports(max(5, end - time.time()), watch, grace=20)[0]
+                    if case != "work_only" and not self.windowless and report["pages_loaded"] < 0.9 * report["pages_opened"]:
+                        raise Missing("not a timeout: only %(pages_loaded)s of the %(pages_opened)s pages opened were loaded" % report)
+                    found.append(dict(report, zero=int(app.zero), pids=pids(case, app), rss=sampled(report)))
+                except Crashed as crash:
+                    crash.more = {"pids": pids(case, app), "crash_reports": crashes.look()}
+                    found.append(crash)
+                except Missing as why:
+                    found.append(why)
+                finally:
+                    for at, name, value in app.notes():
+                        if name in N4_RECORDED:
+                            say("n4 %s: %d %s %s" % (case, at - app.zero, name, value))
+            late = crashes.look(3)
+            return [one if isinstance(one, Missing) else dict(one, crash_reports=late) for one in found]
+        self.try_it("n4", cases, N4_LONGEST + N4_MORE, work)
 
     # ---- N5, last
 
@@ -1323,11 +1358,12 @@ class Probes(object):
                 [(("first", "first:beside"), self.beside_first), (("jitter",), self.jitter)] +
                 each("n1", [run + ":" + kind for run in ("planted", "real") for kind in kinds] + ["idle"], self.n1) +
                 [(("n1b",), self.n1b)] + each("n7", ["session"], self.n7) + [(("n8",), self.n8)] +
-                each("n4", ["with_node"], self.n4) + each("n2", ["covered:held", "hidden:held"], self.n2) +
+                [(("n4", "n4:with_node"), lambda: self.n4(["with_node"]))] + each("n2", ["covered:held", "hidden:held"], self.n2) +
                 each("n3", ["quit", "logout", "exit_menu", "exit_modal", "exit_will_quit", "exit_webkit_delegate", "term_twice",
                             "int", "hup", "fatal"], self.n3) +
                 each("n6", [who + ":" + handler for handler in ("off", "on") for who in ("main", "worker", "spawnSync")], self.n6) +
-                [(("n7b",), self.n7b)] + each("n4", ["without_node"], self.n4) +
+                [(("n7b",), self.n7b)] +
+                [(("n4", "n4:without_node", "n4:work_only"), lambda: self.n4(["without_node", "work_only"]))] +
                 each("n2", ["covered:free", "hidden:free", "background:free"], self.n2) + [(("guest",), self.guest)] +
                 # what crashes on purpose, so that nothing runs beside a held process
                 each("n5", N5_CASES, self.n5))

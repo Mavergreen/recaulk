@@ -111,14 +111,26 @@ def n3(case, **changes):
     return dict(report, **changes)
 
 
-def n4(case, grew=0, minute2=200, **changes):
-    """GREW is in MB, and comes at minute 5."""
-    report = {"probe": "n4", "case": case, "status": "ok", "from": 0, "to": 600000, "pages_opened": 400, "pages_closed": 400,
-              "pages_per_minute": [40] * 10, "pids": [300, 301],
-              "rss": [[ms, int((minute2 + (grew if ms > 300000 else 0)) * 1024)] for ms in range(0, 600001, 1000)],
-              "crash_reports": []}
-    if case == "with_node":
-        report["work"] = dict((name, {"begun": 7000, "done": 7000, "bad": 0, "per_minute": [700] * 10}) for name in v.N4_WORK)
+def lived(main=(9000, 2000), worker=(4000, 500), grew=0, **changes):
+    """N4's live heap at each mark. GREW is in KB, and comes to the main thread's heap between minutes 10 and 30."""
+    share = {10: 0, 20: 0.5, 30: 1, 31: 1}
+    return [dict({"minute": minute, "drained": True, "main": {"heap": main[0] + int(grew * share[minute]), "external": main[1]},
+                  "worker": {"heap": worker[0], "external": worker[1]}, "malloc": 30000}, **changes) for minute in v.N4_LIVE_MINUTES]
+
+
+# when the driver keeps a sample of resident memory: every second only where a median is taken, or the line would be too long
+SAMPLED = [ms for ms in range(0, 1870001, 1000) if ms % 10000 == 0 or [1 for m in (2, 10, 20, 30) if m * 60000 - 30000 <= ms <= m * 60000]]
+
+
+def n4(case, grew=0, minute2=200, live=0, **changes):
+    """GREW is in MB of resident memory, and comes at minute 5. LIVE is in KB of the live heap."""
+    report = {"probe": "n4", "case": case, "status": "ok", "from": 0, "to": 1870000, "pids": [300, 301], "crash_reports": [],
+              "rss": [[ms, int((minute2 + (grew if ms > 300000 else 0)) * 1024)] for ms in SAMPLED]}
+    if case != "work_only":
+        report.update(pages_opened=360, pages_closed=360, pages_per_minute=[12] * 30)
+    if case != "without_node":
+        report["work"] = dict((name, {"begun": 21000, "done": 21000, "bad": 0, "per_minute": [700] * 30}) for name in v.N4_WORK)
+        report["live"] = lived(grew=live)
     return dict(report, **changes)
 
 
@@ -293,6 +305,7 @@ class TheLog(Case):
         # what is right there all the same: judge_lane asks only for something true, or for something that is there
         fine = lambda path, nonsense: (report["case"] in ("without_node", "background:free") or
                                        report["case"].endswith(":free") and path[0] == "state" or
+                                       report["probe"] == "n4" and (path[0] == "rss" or path[-1] == "malloc") or
                                        path in (("mip", "installed"), ("mip", "plugins")) or
                                        path == ("mip", "disabled") and nonsense is not gone or
                                        path == ("keychain",) and nonsense not in (gone, "") or
@@ -348,7 +361,8 @@ class TheLog(Case):
         for probe, words in (("n1", "idle: 0.30% of a CPU"), ("n1", "real:menu: Node 201 fires, gap 50 ms"),
                              ("n1b", "idle 5 and 5 ms, busy 5 and 5 ms"), ("n2", "hidden:free: longest gap 1000 ms"),
                              ("n2", "covered:held: longest gap 1000 ms"), ("n3", "quit: 400 ms, will-quit 1, quit 1"),
-                             ("n4", "grew 0.0 MB"), ("n5", "app, relaunch_ms: 8000"), ("n7", "nobody: 160 ms a start, node 80"),
+                             ("n4", "with_node: the live heap grew 0 KB"), ("n5", "app, relaunch_ms: 8000"),
+                             ("n7", "nobody: 160 ms a start, node 80"),
                              ("jitter", "session: the guest's idle 50 ms timer had gaps up to 50 ms")):
             self.assertIn(words, found[probe][1])
 
@@ -364,12 +378,10 @@ class TheLog(Case):
             v.JUDGES["n5"] = kept
 
     def test_the_worst_kind_is_the_runs(self):
-        fail, view_leak = n4("with_node", crash_reports=[CRASH]), n4("with_node", grew=60)
+        fail = n4("with_node", crash_reports=[CRASH])
         late, long_ = n3("quit", gone_ms=5001), n5("app", open_ms=60001)
         lost = dict(n8("addon"), status="timeout")
-        leak = n4("without_node", grew=60)
-        for want, changed in (("FAIL", (fail, late, long_, lost)), ("INCOMPLETE", (lost, late, view_leak, leak, long_)),
-                              ("INCONCLUSIVE", (late, view_leak, leak, long_)), ("VIEW LEAK", (view_leak, leak, long_)),
+        for want, changed in (("FAIL", (fail, late, long_, lost)), ("INCOMPLETE", (lost, late, long_)), ("INCONCLUSIVE", (late, long_)),
                               ("MAINTAINER", (long_,))):
             self.assertEqual(want, judged(*changed)["run A"][0])
 
@@ -419,10 +431,9 @@ class TheLog(Case):
         for case in v.CASES["n5"]:
             self.verdict("INCOMPLETE", "%s: it crashed, and not as it was meant to: signal 11" % case, dict(n5(case), status="crashed", reason="signal 11"))
         for crashed in (dict(n4("without_node"), status="crashed", reason="signal 11"), n4("without_node", crash_reports=[CRASH])):
-            # named first; it matters where the control does
+            # named first; it is only the control of a recorded value
             self.assertTrue(self.passes(crashed).startswith("without_node: it crashed without Node"))
-            self.passes(n4("with_node", grew=50), crashed)
-            self.verdict("INCOMPLETE", "without_node: it crashed without Node", n4("with_node", grew=51), crashed)
+            self.assertIn("NO ANSWER: resident memory: without_node: it", self.passes(n4("with_node", grew=51), crashed))
             self.verdict("FAIL", "with_node: it crashed", n4("with_node", crash_reports=[CRASH]), crashed)
 
     def test_a_line_that_is_too_long(self):
@@ -496,9 +507,11 @@ class Limits(unittest.TestCase):
         self.assertEqual((23, 24, 1), (v.EXIT_CODE, v.EXIT_CALL, v.FATAL_STATUS))
         # SecBase.h: errSecAuthFailed, errSecInteractionNotAllowed; errSecItemNotFound
         self.assertEqual((("-25293", "-25308"), "-25300"), (v.N8_DENIED, v.N8_ABSENT))
-        self.assertEqual((600000, 2, 10, 30000, 20, 51200, 25600, 0.1), (
-            v.N4_MS, v.N4_FROM_MINUTE, v.N4_TO_MINUTE, v.N4_MEDIAN_MS, v.N4_SAMPLES, v.N4_GROWTH_KB, v.N4_OVER_CONTROL_KB,
-            v.N4_PAGES_APART))
+        self.assertEqual((1800000, 30, (10, 20, 30, 31), 10, 30, 5120), (
+            v.N4_MS, v.N4_MINUTES, v.N4_LIVE_MINUTES, v.N4_LIVE_FROM, v.N4_LIVE_TO, v.N4_LIVE_KB))
+        # the plan's, which are only recorded since run A
+        self.assertEqual((2, 10, 30000, 20, 51200, 25600, 0.1), (
+            v.N4_FROM_MINUTE, v.N4_TO_MINUTE, v.N4_MEDIAN_MS, v.N4_SAMPLES, v.N4_GROWTH_KB, v.N4_OVER_CONTROL_KB, v.N4_PAGES_APART))
         self.assertEqual((60000, 20, 100, 20), (v.N5_MOST_MS, v.N7_STARTS, v.N7_SLOWER_MS, v.FIRST_EXITS))
 
 
@@ -802,7 +815,7 @@ class N1(Case):
         for one in (100000, [100000], ["x", 5], [100000, "x"]):
             made = n4("with_node")
             made["rss"][100] = one
-            self.verdict("INCOMPLETE", "rss is not a list of [time, KB]", made)
+            self.assertIn("NO ANSWER: resident memory: with_node: rss is not a list of [time, KB]", self.passes(made))
 
     def test_one_case_decides(self):
         self.verdict("FAIL", "real:menu", n1("real", "menu", node=[]), n1("real", "panel", mode=DEFAULT))
@@ -1116,80 +1129,100 @@ class N3(Case):
 
 
 class N4(Case):
-    def test_growth(self):
-        """The rows of "N4's verdict"."""
-        self.assertEqual("PASS", judged(n4("with_node", grew=50))["n4"][0])
-        self.assertEqual("PASS", judged(n4("with_node", grew=50), n4("without_node", minute2=100, grew=0))["n4"][0])
-        self.verdict("FAIL", "grew 51.0 MB with Node and 0.0 without", n4("with_node", grew=51))
-        self.verdict("FAIL", "grew 60.0 MB", n4("with_node", grew=60), n4("without_node", grew=34))
-        self.verdict("VIEW LEAK", "grew 60.0 MB with Node and 35.0 without", n4("with_node", grew=60), n4("without_node", grew=35))
-        self.verdict("VIEW LEAK", "grew 60.0 MB", n4("with_node", grew=60), n4("without_node", grew=90))
-        # size is recorded, not judged
-        self.assertIn("peaks 900 and 200 MB", judged(n4("with_node", minute2=900))["n4"][1])
+    def test_the_live_heap_decides(self):
+        """What is left after a forced full collection, on the main thread and in the worker, from minute 10 to minute 30."""
+        for case in ("with_node", "work_only"):
+            self.assertIn("%s: the live heap grew 5120 KB from minute 10 to 30" % case, self.passes(n4(case, live=5120)))
+            self.verdict("FAIL", "%s: the live heap grew 5121 KB" % case, n4(case, live=5121))
+            self.assertIn("grew -300 KB", self.passes(n4(case, live=-300)))
+            # wherever it is: 3 MB in one place and 3 in another are 6
+            points = n4(case)["live"]
+            for one in points[2:]:
+                one["worker"] = {"heap": 4000 + 3072, "external": 500}
+                one["main"] = {"heap": 9000, "external": 2000 + 3072}
+            self.verdict("FAIL", "%s: the live heap grew 6144 KB" % case, n4(case) | {"live": points})
+        # every point is said, and what malloc has in use beside them
+        words = self.passes(n4("with_node", live=2000))
+        self.assertIn("15500, 16500, 17500 and 17500 KB at minutes 10, 20, 30 and 31", words)
+        self.assertIn("malloc 30000, 30000, 30000 and 30000", words)
 
-    def test_where_growth_is_measured(self):
+    def test_a_point_that_shows_nothing(self):
+        for n, minute in ((0, 10), (2, 30)):
+            for spoiled, words in ((dict(drained=False), "work was under way at minute %d" % minute), (dict(worker=None), "worker is not"),
+                                   (dict(main={"heap": 0, "external": 0}), "minute %d is 0" % minute)):
+                points = lived()
+                points[n].update(spoiled)
+                self.verdict("INCOMPLETE", words, n4("with_node") | {"live": points})
+            self.verdict("INCOMPLETE", "no live heap at minute %d" % minute, n4("work_only") | {"live": lived()[:n] + lived()[n + 1:]})
+        # the middle one and the one at rest are only said
+        self.passes(n4("with_node") | {"live": [lived()[0], lived()[2]]})
+
+    def test_resident_memory_is_recorded_and_decides_nothing(self):
+        """The plan's ten-minute limit, whose verdict it was in run A."""
+        for changed, words in (((n4("with_node", grew=50),),
+                                "grew 50.0 MB with Node and 0.0 without, peaks 250 and 200 MB: within the ten-minute limit"),
+                               ((n4("with_node", grew=51),), "PAST the ten-minute limit of 50 MB, and 51.0 over the control's"),
+                               ((n4("with_node", grew=60), n4("without_node", grew=35)), "the pages grow without Node too"),
+                               ((n4("work_only", grew=60),), "work_only grew 60.0 MB from minute 2 to 10 and 0.0 from 10 to 30"),
+                               ((n4("with_node", minute2=900),), "peaks 900 and 200 MB")):
+            self.assertIn(words, self.passes(*changed))
+
+    def test_where_resident_growth_is_measured(self):
         def shaped(size):
-            return n4("with_node", rss=[[ms, size(ms) * 1024] for ms in range(0, 600001, 1000)])
-        # growth before minute 2 is the start, and a peak between is not growth
-        self.assertEqual("PASS", judged(shaped(lambda ms: 100 if ms < 90000 else 300))["n4"][0])
-        self.assertEqual("PASS", judged(shaped(lambda ms: 400 if 200000 < ms < 500000 else 100))["n4"][0])
-        self.verdict("FAIL", "grew 200.0", shaped(lambda ms: 100 if ms <= 120000 else 300))
-        self.verdict("FAIL", "grew 200.0", shaped(lambda ms: 100 if ms < 570000 else 300))
-        # a median: a third of the samples out of line changes nothing
-        self.assertEqual("PASS", judged(shaped(lambda ms: 400 if ms > 590000 else 100))["n4"][0])
+            return n4("with_node") | {"rss": [[ms, size(ms) * 1024] for ms in SAMPLED]}
+        for size, words in ((lambda ms: 100 if ms < 90000 else 300, "grew 0.0 MB with Node"),
+                            (lambda ms: 400 if 200000 < ms < 500000 else 100, "grew 0.0 MB with Node"),
+                            (lambda ms: 100 if ms <= 120000 else 300, "grew 200.0 MB with Node"),
+                            (lambda ms: 100 if ms < 570000 else 300, "grew 200.0 MB with Node"),
+                            (lambda ms: 100 if ms < 1770000 else 300, "with_node grew 0.0 MB from minute 2 to 10 and 200.0 from 10 to 30"),
+                            # a median: a third of the samples out of line changes nothing
+                            (lambda ms: 400 if 590000 < ms <= 600000 else 100, "grew 0.0 MB with Node")):
+            self.assertIn(words, self.passes(shaped(size)))
         moved = n4("with_node", grew=60)
-        moved.update({"from": 5000, "to": 605000}, rss=[[ms + 5000, kb] for ms, kb in moved["rss"]])
-        self.verdict("FAIL", "grew 60.0", moved)
+        moved.update({"from": 5000, "to": 1875000}, rss=[[ms + 5000, kb] for ms, kb in moved["rss"]])
+        self.assertIn("grew 60.0", self.passes(moved))
+
+    def test_a_recorded_value_that_is_lost_is_counted(self):
+        for changed, words in ((dict(n4("without_node"), status="timeout"), "without_node: it did not finish"),
+                               (n4("without_node", to=1799999), "without_node: it lasted 1799999 ms"),
+                               (n4("without_node") | {"rss": []}, "without_node: only 0 memory samples"),
+                               (n4("without_node", pages_opened=300, pages_closed=300, pages_per_minute=[10] * 30),
+                                "without_node: 300 pages, and 360 with Node: not the same cycle"),
+                               (n4("with_node") | {"rss": []}, "with_node: only 0 memory samples at minute 2"),
+                               (n4("work_only") | {"rss": [[ms, 0] for ms in SAMPLED]}, "work_only: a memory sample at minute 2 is 0")):
+            words = "NO ANSWER: resident memory: " + words
+            found = judged(changed)
+            self.assertEqual(("PASS", "PASS"), (found["n4"][0], found["run A"][0]))
+            self.assertIn(words, found["n4"][1])
+            self.assertIn("NO ANSWER: n4", found["run A"][1])
+        gone = [one for one in GOOD if one["case"] != "without_node"]
+        self.assertIn("without_node: no report", dict((probe, words) for probe, _, words in v.judge(log(gone)))["n4"])
 
     def test_crashes_and_losses(self):
-        self.verdict("FAIL", "it crashed", n4("with_node", crash_reports=[CRASH]))
-        for name in v.N4_WORK:
-            work = lambda **changes: dict(n4("with_node")["work"], **{name: dict(n4("with_node")["work"][name], **changes)})
-            self.verdict("FAIL", name + ": 7000 begun and 6999 completed", n4("with_node", work=work(done=6999)))
-            self.verdict("FAIL", name + ": 1 wrong checksums", n4("with_node", work=work(bad=1)))
-            for minutes in ([599] + [700] * 9, [700] * 9 + [599], [700] * 9):
-                self.verdict("INCOMPLETE", "too little %s load" % name, n4("with_node", work=work(per_minute=minutes)))
-            self.passes(n4("with_node", work=work(begun=6000, done=6000, per_minute=[600] * 10 + [0])))
-            self.verdict("INCOMPLETE", "%s: 7001 in its minutes" % name, n4("with_node", work=work(per_minute=[700] * 10 + [1])))
+        for case in ("with_node", "work_only"):
+            self.verdict("FAIL", case + ": it crashed", n4(case, crash_reports=[CRASH]))
+            for name in v.N4_WORK:
+                work = lambda **changes: dict(n4(case)["work"], **{name: dict(n4(case)["work"][name], **changes)})
+                self.verdict("FAIL", name + ": 21000 begun and 20999 completed", n4(case, work=work(done=20999)))
+                self.verdict("FAIL", name + ": 1 wrong checksums", n4(case, work=work(bad=1)))
+                for minutes in ([599] + [700] * 29, [700] * 29 + [599], [700] * 29):
+                    self.verdict("INCOMPLETE", "%s: %s: too little %s load" % (case, name, name), n4(case, work=work(per_minute=minutes)))
+                self.passes(n4(case, work=work(begun=18000, done=18000, per_minute=[600] * 30 + [0])))
+                self.verdict("INCOMPLETE", "%s: 21001 in its minutes" % name, n4(case, work=work(per_minute=[700] * 30 + [1])))
         # known at once, whatever became of the control
         self.verdict("FAIL", "it crashed", n4("with_node", crash_reports=[CRASH]), dict(n4("without_node"), status="timeout"))
 
-    def test_the_control(self):
-        """Needed only where growth is over the limit."""
-        grew = n4("with_node", grew=60)
-        pages = lambda count: dict(pages_opened=count, pages_closed=count, pages_per_minute=[count // 10] * 9 + [count - count // 10 * 9])
-        for control, words in ((dict(n4("without_node"), status="timeout"), "without_node: it did not finish"),
-                               (n4("without_node", **pages(359)), "not the same cycle"), (n4("without_node", **pages(441)), "not the same cycle"),
-                               (n4("without_node", to=599999), "without_node: it lasted 599999 ms"),
-                               (n4("without_node", rss=[]), "without_node: only 0 memory samples")):
-            self.verdict("INCOMPLETE", words, grew, control)
-            self.assertIn("without_node: ", self.passes(control))
-        # the fewest pages a minute, and what there were
-        few = dict(pages_opened=60, pages_closed=60)
-        self.assertIn("6 to 6 pages a minute", self.passes(n4("with_node", pages_per_minute=[6] * 10, **few)))
-        self.verdict("INCOMPLETE", "too few pages", n4("with_node", pages_per_minute=[5] + [6] * 8 + [7], **few))
-        for count in (360, 440):
-            self.verdict("FAIL", "grew 60.0", grew, n4("without_node", **pages(count)))
-        gone = [one for one in GOOD if one["case"] != "without_node"]
-        self.assertEqual("PASS", v.judge(log(gone))[-1][1])
-        at_limit = [placed(n4("with_node", grew=50)) if one["case"] == "with_node" else one for one in gone]
-        self.assertEqual("PASS", v.judge(log(at_limit))[-1][1])
-        made = [placed(grew) if one["case"] == "with_node" else one for one in gone]
-        self.assertIn(("n4", "INCOMPLETE", "without_node: no report; closed 40 to 40 pages a minute"), v.judge(log(made)))
+    def test_the_pages(self):
+        few = lambda minutes: dict(pages_opened=sum(minutes), pages_closed=sum(minutes), pages_per_minute=minutes)
+        self.assertIn("6 to 6 pages a minute", self.passes(n4("with_node", **few([6] * 30)), n4("without_node", **few([6] * 30))))
+        for minutes in ([5] + [6] * 29, [12] * 29 + [5], [12] * 29):
+            self.verdict("INCOMPLETE", "too few pages", n4("with_node", **few(minutes)))
+        self.verdict("INCOMPLETE", "360 pages opened and 359 closed", n4("with_node", pages_closed=359))
+        self.verdict("INCOMPLETE", "361 in its minutes", n4("with_node", pages_per_minute=[12] * 30 + [1]))
 
-    def test_what_was_measured(self):
-        self.verdict("INCOMPLETE", "it lasted 599999 ms", n4("with_node", to=599999))
-        self.verdict("INCOMPLETE", "400 pages opened and 399 closed", n4("with_node", pages_closed=399))
-        for minutes in ([5] + [40] * 9, [40] * 9 + [5], [40] * 9):
-            self.verdict("INCOMPLETE", "too few pages", n4("with_node", pages_per_minute=minutes))
-        self.passes(n4("with_node", pages_opened=200, pages_closed=200, pages_per_minute=[20] * 10 + [0]), n4(
-            "without_node", pages_opened=200, pages_closed=200, pages_per_minute=[20] * 10))
-        self.verdict("INCOMPLETE", "401 in its minutes", n4("with_node", pages_per_minute=[40] * 10 + [1]))
-        rss = n4("with_node")["rss"]
-        self.verdict("INCOMPLETE", "only 19 memory samples at minute 2", n4("with_node", rss=rss[:90] + rss[102:]))
-        self.verdict("INCOMPLETE", "only 19 memory samples at minute 10", n4("with_node", rss=rss[:589]))
-        self.passes(n4("with_node", rss=rss[:590]))
-        self.verdict("INCOMPLETE", "is 0", n4("with_node", rss=[[ms, 0 if ms == 100000 else kb] for ms, kb in rss]))
+    def test_how_long(self):
+        for case in ("with_node", "work_only"):
+            self.verdict("INCOMPLETE", "%s: it lasted 1799999 ms" % case, n4(case, to=1799999))
 
 
 class N5ToN8(Case):

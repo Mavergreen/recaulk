@@ -5,6 +5,8 @@
 #import "probe.h"
 #include <fcntl.h>
 #include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <malloc/malloc.h>
 #include <pthread.h>
 #include <sys/resource.h>
 #include "keychain.h"
@@ -522,50 +524,104 @@ static void n3(void) {
 
 #pragma mark - N4 (windowless)
 
+static NSString *json(id value) {
+    NSData *said = [NSJSONSerialization dataWithJSONObject:value options:0 error:NULL];
+    return [[[NSString alloc] initWithData:said ?: [NSData data] encoding:NSUTF8StringEncoding] autorelease];
+}
+
+long long mallocKB(void) {
+    malloc_statistics_t all;
+    malloc_zone_statistics(NULL, &all);
+    return (long long)(all.size_in_use / 1024);
+}
+
+static long long residentKB(void) {
+    struct mach_task_basic_info info;
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) return -1;
+    return (long long)(info.resident_size / 1024);
+}
+
+// Resident KB by who mapped it, mach/vm_statistics.h's tags: 1 to 11 are malloc's, 30 stacks, 255 V8's, 0 nobody's. Without the
+// region that all processes share, which is no part of the resident size either
+static NSDictionary *regions(void) {
+    uint64_t kb[256] = {0};
+    mach_vm_address_t at = 0;
+    mach_vm_size_t size = 0;
+    natural_t depth = 0;
+    for (;; at += size) {
+        struct vm_region_submap_info_64 info;
+        mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+        depth = 0;                      // a submap is one step, whatever is in it
+        if (mach_vm_region_recurse(mach_task_self(), &at, &size, &depth, (vm_region_recurse_info_t)&info, &count) != KERN_SUCCESS) break;
+        if (!info.is_submap) kb[info.user_tag & 255] += (uint64_t)info.pages_resident * 4;
+    }
+    NSMutableDictionary *all = [NSMutableDictionary dictionary];
+    for (int tag = 0; tag < 256; tag++) if (kb[tag]) [all setObject:@(kb[tag]) forKey:[@(tag) stringValue]];
+    return all;
+}
+
+// --without-node: only the pages. --work-only: only Node's work, without a window, as it runs beside the other
 static void n4(void) {
     NSMutableArray *rss = [NSMutableArray new];
-    double length = option(@"minutes") ? [option(@"minutes") doubleValue] * 60000 : 605000;     // shorter for a test only
-    __block int opened = 0, closed = 0;
+    double length = (option(@"minutes") ? [option(@"minutes") doubleValue] : 30) * 60000 + 5000;    // shorter for a test only
+    BOOL paging = !option(@"work-only"), showing = paging && !windowless;
+    __block int opened = 0, closed = 0, seconds = 0;
+    __block long long last = 0;
     __block NSMutableArray *minutes = [NSMutableArray new];
-    if (!windowless) { openWindow(); openView(NSMakeRect(0, 0, 200, 150), PAGE); openView(NSMakeRect(200, 0, 200, 150), PAGE); }
+    // two of these run at once, and only one is in front
+    [[[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"N4"] retain];
+    if (showing) { openWindow(); openView(NSMakeRect(0, 0, 200, 150), PAGE); openView(NSMakeRect(200, 0, 200, 150), PAGE); }
     after(windowless ? 300 : 5000, ^{
         double from = probe_now();
         __block BOOL closing = NO;
         CFRunLoopTimerRef sampler = every(1000, kCFRunLoopCommonModes, ^{
-            struct mach_task_basic_info info;
-            mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
-            if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) == KERN_SUCCESS)
-                [rss addObject:@[ms(probe_now()), @(info.resident_size / 1024)]];
+            long long kb = residentKB();
+            if (kb < 0) return;
+            [rss addObject:@[ms(probe_now()), @(kb)]];
+            BOOL jumped = last && llabs(kb - last) > 5 * 1024;
+            if (jumped) note(@"jump", [NSString stringWithFormat:@"%+lld KB in a second, to %lld", kb - last, kb]);
+            if (jumped || seconds % 60 == 0) note(@"regions", json(regions()));
+            if (jumped || seconds % 10 == 0) {
+                malloc_statistics_t all;
+                malloc_zone_statistics(NULL, &all);
+                note(@"malloc", json(@{@"in_use": @(all.size_in_use / 1024), @"allocated": @(all.size_allocated / 1024),
+                                       @"blocks": @(all.blocks_in_use)}));
+            }
+            last = kb;
+            seconds++;
         });
         // A page every 5 s, open for 4: the same cycle with Node and without it, however fast either is
         void (^page)(void) = [^{
             if (closing) return;
-            id view = windowless ? [NSNull null] : openView(NSMakeRect(0, 200, 400, 200), PAGE);
+            id view = showing ? openView(NSMakeRect(0, 200, 400, 200), PAGE) : [NSNull null];
             opened++;
             after(4000, ^{
                 NSUInteger minute = (NSUInteger)((probe_now() - from) / 60000);
-                if (!windowless) closeView(view);
+                if (showing) closeView(view);
                 closed++;
                 while ([minutes count] <= minute) [minutes addObject:@0];
                 [minutes replaceObjectAtIndex:minute withObject:@([[minutes objectAtIndex:minute] intValue] + 1)];
             });
         } copy];
-        page();
-        CFRunLoopTimerRef cycle = every(5000, kCFRunLoopCommonModes, page);
+        CFRunLoopTimerRef cycle = NULL;
+        if (paging) { page(); cycle = every(5000, kCFRunLoopCommonModes, page); }
         tell(@"work", @(from));
         void (^report)(void) = [^{
             double to = probe_now();
             stop(sampler);
-            NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:
-                @{@"from": ms(from), @"to": ms(to), @"rss": rss, @"pages_opened": @(opened), @"pages_closed": @(closed),
-                  @"pages_per_minute": minutes, @"pages_loaded": @(pagesLoaded)}];
-            if ([given objectForKey:@"work"]) [all setObject:[given objectForKey:@"work"] forKey:@"work"];
+            note(@"regions", json(regions()));
+            NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:@{@"from": ms(from), @"to": ms(to), @"rss": rss}];
+            if (paging) [all addEntriesFromDictionary:@{@"pages_opened": @(opened), @"pages_closed": @(closed),
+                                                        @"pages_per_minute": minutes, @"pages_loaded": @(pagesLoaded)}];
+            for (NSString *name in @[@"work", @"live"])
+                if ([given objectForKey:name]) [all setObject:[given objectForKey:name] forKey:name];
             finish(@[all]);
         } copy];
         after(length, ^{
             closing = YES;
-            stop(cycle);
-            after(4500, ^{      // the last page has closed. With Node, once its last operation is over, or in 30 s
+            if (cycle) stop(cycle);
+            after(4500, ^{      // the last page has closed. With Node, once its last operation is over and it has rested for a minute
                 if (!node) { report(); return; }
                 onDone = [report copy];
                 tell(@"rest", nil);

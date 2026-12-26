@@ -3,6 +3,7 @@
 'use strict';
 const fs = require('fs'), path = require('path'), net = require('net'), crypto = require('crypto');
 const {Worker} = require('worker_threads'), {PerformanceObserver} = require('perf_hooks');
+const v8 = require('v8'), vm = require('vm');
 const load = require('module').createRequire(settings.directory + '/');
 const {options} = settings;
 const note = (name, value = '') => host.post('note', [name, String(value)]);
@@ -94,14 +95,63 @@ on.quit = () => {
 on.exit = answers.exit = () => process.exit(24);
 on.fatal = () => setTimeout(() => { throw new Error('nothing catches this'); }, 1);
 
-// N4: four kinds of work, each begun a few ms after the last of its lane ended, until "rest"
-let resting = false;
-const work = {};
+// N4: four kinds of work, each begun a few ms after the last of its lane ended, until "rest". At each mark all of it waits while a
+// full collection shows what is live
+const work = {}, live = [], parked = [];
+let halted = false, collect, ask, workers = null;
+const kb = (bytes) => Math.round(bytes / 1024);
+const total = (name) => Object.values(work).reduce((sum, one) => sum + one[name], 0);
+const drained = (limit, over) => {
+  const until = hr() + limit;
+  const wait = () => {
+    const all = total('begun') === total('done');
+    if (all || hr() > until) over(all); else setTimeout(wait, 20);
+  };
+  wait();
+};
+const mark = (minute, limit, over) => {
+  halted = true;
+  drained(limit, (all) => ask(true, (worker) => {
+    const began = hr();
+    collect(); collect();       // what the first one's weak callbacks let go of, the second takes
+    setImmediate(() => {
+      const {heapUsed, external} = process.memoryUsage();
+      live.push({minute: Math.round(minute), drained: all && worker !== null, main: {heap: kb(heapUsed), external: kb(external)},
+        worker: worker && {heap: kb(worker.heapUsed), external: kb(worker.external)}, malloc: host.callSync('malloc', null)});
+      note('live', JSON.stringify({...live[live.length - 1], ops: total('done'), took: Math.round(hr() - began)}));
+      over();
+    });
+  }));
+};
+const resume = () => { halted = false; for (const next of parked.splice(0)) next(); };
+// Recorded, and never kept, so that it does not grow the heap that it is about
+const record = () => {
+  // {kind: [how many, ms]}; a full collection comes every 3 s or so, and only a long one gets a line of its own
+  const collections = {}, constants = require('perf_hooks').constants;
+  const kinds = {[constants.NODE_PERFORMANCE_GC_MINOR]: 'minor', [constants.NODE_PERFORMANCE_GC_MAJOR]: 'major'};
+  new PerformanceObserver((list) => {
+    for (const {detail, duration} of list.getEntries()) {
+      const mine = collections[kinds[detail.kind] || 'other'] ||= [0, 0];
+      mine[0]++;
+      mine[1] = Math.round(mine[1] * 10 + duration * 10) / 10;
+      if (duration >= 20) note('gc', `main kind ${detail.kind} flags ${detail.flags} ${duration.toFixed(1)} ms`);
+    }
+  }).observe({entryTypes: ['gc']});
+  setInterval(() => {
+    ask(false, (worker) => { workers = worker; });
+    const {rss, heapTotal, heapUsed, external, arrayBuffers} = process.memoryUsage();
+    note('heap', JSON.stringify({ops: total('done'), rss: kb(rss), total: kb(heapTotal), used: kb(heapUsed), external: kb(external),
+      buffers: kb(arrayBuffers), gc: collections,
+      worker: workers && [kb(workers.heapTotal), kb(workers.heapUsed), kb(workers.external)],
+      spaces: Object.fromEntries(v8.getHeapSpaceStatistics().filter((one) => one.space_size)
+        .map((one) => [one.space_name.replace('_space', ''), [kb(one.space_used_size), kb(one.space_size)]]))}));
+  }, 10000);
+};
 on.work = (from) => {
   const kind = (name, lanes, begin) => {
     const mine = work[name] = {begun: 0, done: 0, bad: 0, per_minute: []};
     const next = (lane) => {
-      if (resting) return;
+      if (halted) { parked.push(() => next(lane)); return; }
       mine.begun++;
       begin(lane, (right) => {
         const minute = Math.floor((hr() + offset - from) / 60000);
@@ -141,11 +191,37 @@ on.work = (from) => {
     });
   }));
 
+  // from here on every new context has a function gc, the worker's included
+  v8.setFlagsFromString('--expose-gc');
+  collect = vm.runInNewContext('gc');
   const worker = new Worker(`const {parentPort} = require('worker_threads'), crypto = require('crypto');
-    parentPort.on('message', ({lane, bytes}) => parentPort.postMessage({lane,
-      sum: crypto.createHash('sha256').update(bytes).digest('hex')}));`, {eval: true});
-  const asked = [];
-  worker.on('message', ({lane, sum: got}) => { const {want, over} = asked[lane]; asked[lane] = null; over(got === want); });
+    const {PerformanceObserver} = require('perf_hooks');
+    new PerformanceObserver((list) => {
+      for (const {detail, duration} of list.getEntries())
+        if (duration >= 20)
+          parentPort.postMessage({gc: 'worker kind ' + detail.kind + ' flags ' + detail.flags + ' ' + duration.toFixed(1) + ' ms'});
+    }).observe({entryTypes: ['gc']});
+    parentPort.on('message', ({lane, bytes, memory, full}) => {
+      if (!memory) {
+        parentPort.postMessage({lane, sum: crypto.createHash('sha256').update(bytes).digest('hex')});
+        return;
+      }
+      if (full) { gc(); gc(); }
+      setImmediate(() => parentPort.postMessage({memory, is: process.memoryUsage()}));
+    });`, {eval: true});
+  const asked = [], waits = new Map();
+  let asks = 0;
+  ask = (full, over) => {       // the worker's memory, after a full collection if FULL; null if it says nothing for 10 s
+    const mine = ++asks, late = setTimeout(() => { waits.delete(mine); over(null); }, 10000);
+    waits.set(mine, (is) => { clearTimeout(late); waits.delete(mine); over(is); });
+    worker.postMessage({memory: mine, full});
+  };
+  worker.on('message', ({lane, sum: got, memory, is, gc}) => {
+    if (gc) { note('gc', gc); return; }
+    if (memory) { if (waits.has(memory)) waits.get(memory)(is); return; }
+    const {want, over} = asked[lane]; asked[lane] = null;
+    over(got === want);
+  });
   kind('worker', 2, (lane, over) => {
     const bytes = crypto.randomBytes(8192);
     asked[lane] = {want: sum(bytes), over};
@@ -165,16 +241,18 @@ on.work = (from) => {
     sent[lane] = {want: ++number, over};
     if (!addon.send(lane, number, 4 + number % 4000)) throw new Error('the pipe took nothing');
   });
+
+  record();
+  // just after the 30 s in which the driver takes the median of the resident memory
+  for (const minute of [minutes / 3, minutes * 2 / 3])
+    setTimeout(() => mark(minute, 5000, resume), from + minute * 60000 + 500 - (hr() + offset));
 };
-on.rest = () => {
-  resting = true;
-  const until = hr() + 30000;
-  const wait = () => {
-    if (Object.values(work).some((one) => one.begun !== one.done) && hr() < until) setTimeout(wait, 20);
-    else { result('work', work); done(); }
-  };
-  wait();
-};
+const minutes = Number(options.minutes || 30);       // fewer for a test only
+on.rest = () => mark(minutes, 30000, () => setTimeout(() => mark(minutes + 1, 0, () => {
+  result('work', work);
+  result('live', live);
+  done();
+}), Math.min(1, minutes / 30) * 60000));
 
 // N6: the same code on the main thread and in a worker
 const family = `(require, options, over) => {

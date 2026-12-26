@@ -10,7 +10,6 @@ electron/tests/probes/judge.py reads, "node: " with PASS, FAIL or INCOMPLETE. Ex
   FAIL          a limit was passed, or something happened that must not
   INCOMPLETE    something is missing: a line, a field, a control, the state a case is about, or time ran out
   INCONCLUSIVE  only the clock says no, and the guest was slow or may have been
-  VIEW LEAK     N4 only: the views grow without Node too
   MAINTAINER    N5 only: measured, and over the limit past which the maintainer hears of it
   PASS          for N5, "recorded"
 
@@ -39,7 +38,7 @@ THE LOG FORMAT. A report is one line of compact JSON, in whole milliseconds, any
   (mach_absolute_time). Every report with an MS in it has a "zero", from before all of them: no MS is negative. Lists of times
   are in order, and go on for a second before "from" and after "to".
 - "from" and "to" are the MS between which a case was in the state it is about. A shorter case is no case, so hold N1's for
-  11 s, idle for 31 s, N1b's halves for 31 s, N2's for 121 s and N4's for 10 minutes and 5 s.
+  11 s, idle for 31 s, N1b's halves for 31 s, N2's for 121 s and N4's for 30 minutes and 5 s.
 - CONTROL is what a 50 ms timer in a process of its own, with no window, reports: {"first": MS, "last": MS, "fires": N,
   "gaps": [[MS, MS]...]}, the gaps being every stretch over 60 ms between two fires. It starts before "from" and ends after
   "to".
@@ -105,16 +104,21 @@ n3      quit, logout, exit_menu, exit_modal, exit_will_quit, exit_webkit_delegat
   held           term_twice only: a synchronous dialog still held the quit back at the second signal
   load           {"views": live WKWebViews, "prompt_waiting": bool, "worker_busy": bool, "file": N, "crypto": N, "gc": N}, the
                  last three being operations finished in the 2 s before the request: at least 100, 20 and 2
-n4      with_node, without_node
+n4      with_node, without_node, work_only    for 30 minutes: pages and Node's work, only the pages, only the work. The last two run at
+                 the same time, and each app holds an NSProcessInfo activity
   from, to
-  rss            [[MS, KB]...], the host's resident memory, once a second
+  live           with_node and work_only: [{"minute": N, "drained": bool, "main": HEAP, "worker": HEAP, "malloc": KB}...] at minutes 10,
+                 20, 30, and 31, after one at rest. HEAP is {"heap": KB, "external": KB}, V8's heapUsed and external of that isolate,
+                 right after a forced full collection and with no work under way; "drained" is false if some still was. "malloc" is
+                 what the whole process has in use from malloc then, recorded only
+  rss            [[MS, KB]...], the host's resident memory, once a second in the 30 s before minutes 2, 10, 20 and 30, and at least
+                 every 10 s between. Recorded only: N4's verdict was the growth from minute 2 to 10 in run A
   pages_opened, pages_closed; pages_per_minute: [N...], those really closed in each minute from "from" on, the last one
-                 cut short. At least 6 in each of the first ten
+                 cut short. At least 6 in each of the 30. Not in work_only
   pids; crash_reports: CRASHES
-  work           with_node only: {"file", "socket", "worker", "kevent64"}, each {"begun": N, "done": N, "bad": N, "per_minute":
-                 [N...]}. An operation is a file read or written, a message there and back through a socket or to a worker,
-                 or an event delivered; bad counts wrong checksums. At
-                 least 600 of each kind in each of the first ten minutes
+  work           with_node and work_only: {"file", "socket", "worker", "kevent64"}, each {"begun": N, "done": N, "bad": N,
+                 "per_minute": [N...]}. An operation is a file read or written, a message there and back through a socket or to a
+                 worker, or an event delivered; bad counts wrong checksums. At least 600 of each kind in each of the 30 minutes
 n5      addon, addon_no_libnode, app
   signal         what ended the crashed process
   waited_ms      how long the probe waited for what follows; a null below means that it had not happened by then
@@ -229,14 +233,26 @@ N3_CASES = {
 }
 
 MINUTE_MS = 60000
-N4_MS = 10 * MINUTE_MS
+N4_MINUTES = 30
+N4_MS = N4_MINUTES * MINUTE_MS
+# Ours, from the numbers of runs 51905742901 and 51919168244. In ten minutes of about 55,000 operations a minute, resident memory grew
+# 32.7 and 32.6 MB with Node and 5.6 without. 28 MB of that came in one step, after 421 and 434 s, and before and after it memory
+# rose by 0.58 and 0.56 MB a minute. Resident memory can not say whether that is a leak, or garbage that V8 has not collected yet;
+# what a full collection leaves can. If either were a leak, 20 minutes would show it: the slope alone is 11 MB, and two such steps, one
+# every 7 minutes, are 56. 5 MB is under half the smaller of the two, and 5 bytes for each operation: less than any lost object.
+# A heap without a leak varies far less: with this script alone under plain node 24.24.0 on 10.9.5, 2026-12-26, a stand-in for the
+# addon, it grew 109 KB from minute 10 to 30, over 1,055,660 operations. Resident memory grew 60 MB in those 20 minutes, in steps
+N4_LIVE_KB = 5 * 1024
+N4_LIVE_MINUTES = (10, 20, 30, 31)      # the last after a minute at rest
+N4_LIVE_FROM, N4_LIVE_TO = 10, 30       # by then everything is loaded and compiled
+# The plan's limit, on resident memory. Recorded, not judged, since run A
 N4_FROM_MINUTE, N4_TO_MINUTE = 2, 10
 N4_MEDIAN_MS = 30000          # the 30 s that end at each of those minutes
 N4_SAMPLES = 20               # ours: the fewest in those 30 s
 N4_GROWTH_KB = 50 * 1024
 N4_OVER_CONTROL_KB = 25 * 1024
-N4_WORK_A_MINUTE = 600        # ours: the fewest operations of each kind, 10 a second, in each of the ten minutes
-N4_PAGES_A_MINUTE = 6         # ours, and unmeasured: nobody has timed a page cycle beside this load
+N4_WORK_A_MINUTE = 600        # ours: the fewest operations of each kind, 10 a second, in each of the 30 minutes
+N4_PAGES_A_MINUTE = 6         # ours: half of what run A's cycle gave, 12
 N4_PAGES_APART = 0.1          # ours: how far apart the two runs' page counts may be, as a share of Node's
 N4_WORK = ("file", "socket", "worker", "kevent64")
 
@@ -263,7 +279,7 @@ CASES = {
     "n1b": ("idle", "busy"),
     "n2": ("covered:held", "hidden:held", "covered:free", "hidden:free", "background:free"),
     "n3": tuple(N3_CASES),
-    "n4": ("with_node", "without_node"),
+    "n4": ("with_node", "without_node", "work_only"),
     "n6": tuple("%s:%s" % (who, handler) for handler in ("on", "off") for who in ("main", "worker", "spawnSync")),
     "n7": ("nobody", "session"),
     "n7b": ("open",),
@@ -275,7 +291,7 @@ UNORDERED = (("guest", "session"), ("guest", "nobody"), ("jitter", "session"), (
 # runs with no Node in them: a crash there is not Node's
 WITHOUT_NODE = UNORDERED[:4] + (("n4", "without_node"),)
 
-KINDS = ("FAIL", "INCOMPLETE", "INCONCLUSIVE", "VIEW LEAK", "MAINTAINER", "PASS")
+KINDS = ("FAIL", "INCOMPLETE", "INCONCLUSIVE", "MAINTAINER", "PASS")
 
 
 class Incomplete(Exception):
@@ -950,13 +966,13 @@ def judge_n3(run, found):
 
 # ---- N4
 
-def growth(report):
-    """KB from minute 2 to minute 10, and the peak."""
+def resident(report, minutes):
+    """KB of resident memory at each of MINUTES, and the peak."""
     start, _ = window_of(report, N4_MS)
     rss = list_of(report, "rss", lambda one: isinstance(one, list) and len(one) == 2 and number(one[0]) and number(one[1]),
                   "[time, KB]")
     size = []
-    for minute in (N4_FROM_MINUTE, N4_TO_MINUTE):
+    for minute in minutes:
         end = start + minute * MINUTE_MS
         values = [kb for ms, kb in rss if end - N4_MEDIAN_MS <= ms <= end]
         if len(values) < N4_SAMPLES:
@@ -964,14 +980,45 @@ def growth(report):
         if not all(values):
             raise Incomplete("a memory sample at minute %d is 0" % minute)
         size.append(median(values))
-    return size[1] - size[0], max(kb for _, kb in rss)
+    return size, max(kb for _, kb in rss)
+
+
+def live(report):
+    """{minute: KB}: what a full collection left at each mark, on the main thread and in the worker, V8's heap and what it holds
+    outside. And the words for all of it."""
+    points = list_of(report, "live", lambda one: isinstance(one, dict), "marks")
+    size, malloc = {}, []
+    for one in points:
+        minute = count_of(one, "minute")
+        if minute in size:
+            raise Incomplete("two marks at minute %d" % minute)
+        needed = minute in (N4_LIVE_FROM, N4_LIVE_TO)
+        try:
+            if not flag_of(one, "drained"):
+                raise Incomplete("work was under way at minute %d" % minute)
+            parts = [count_of(object_of(one, which), name) for which in ("main", "worker") for name in ("heap", "external")]
+            if not parts[0] or not parts[2]:
+                raise Incomplete("a live heap at minute %d is 0" % minute)
+            size[minute] = sum(parts)
+        except Incomplete:
+            if needed:
+                raise
+            size[minute] = None
+        malloc.append(one.get("malloc"))
+    for minute in (N4_LIVE_FROM, N4_LIVE_TO):
+        if minute not in size:
+            raise Incomplete("no live heap at minute %d" % minute)
+    series = lambda values: " and ".join(filter(None, [", ".join(values[:-1]), values[-1]]))
+    return size, "%s KB at minutes %s, with malloc %s" % (
+        series(["?" if kb is None else "%d" % kb for _, kb in sorted(size.items())]), series(["%d" % one for one in sorted(size)]),
+        series(["%d" % kb if whole(kb) else "?" for kb in malloc]))
 
 
 def each_minute(report, name, least, total, what):
-    """REPORT[NAME] counts what happened in each minute: LEAST or more in each of the ten, and TOTAL in all."""
+    """REPORT[NAME] counts what happened in each minute: LEAST or more in each of the 30, and TOTAL in all."""
     minutes = list_of(report, name, whole, "counts")
-    if len(minutes) < N4_TO_MINUTE or min(minutes[:N4_TO_MINUTE]) < least:
-        raise Incomplete("too %s: %s in the minutes, not %d in each of %d" % (what, minutes, least, N4_TO_MINUTE))
+    if len(minutes) < N4_MINUTES or min(minutes[:N4_MINUTES]) < least:
+        raise Incomplete("too %s: %s in the minutes, not %d in each of %d" % (what, minutes, least, N4_MINUTES))
     if sum(minutes) != total:
         raise Incomplete("%d in its minutes, and %d in all" % (sum(minutes), total))
 
@@ -985,61 +1032,78 @@ def pages(report):
 
 
 def judge_n4(run, found):
+    """A live heap that grows is Node's leak, or that of what we put under it. Resident memory is recorded beside it."""
     def load(case):
         report = run.one("n4", case)
         check_crashes(report)
+        window_of(report, N4_MS)
         work = object_of(report, "work")
         for name in N4_WORK:
             part = object_of(work, name)
             begun, done, wrong = (count_of(part, one) for one in ("begun", "done", "bad"))
             if done != begun:
-                found.add("FAIL", "%s: %d begun and %d completed" % (name, begun, done))
+                found.add("FAIL", "%s: %s: %d begun and %d completed" % (case, name, begun, done))
             if wrong:
-                found.add("FAIL", "%s: %d wrong checksums" % (name, wrong))
+                found.add("FAIL", "%s: %s: %d wrong checksums" % (case, name, wrong))
         for name in N4_WORK:
             try:
                 each_minute(work[name], "per_minute", N4_WORK_A_MINUTE, work[name]["done"], "little %s load" % name)
             except Incomplete as why:
                 raise Incomplete("%s: %s" % (name, why))
+        if case == "with_node":
+            pages(report)
+            minutes = report["pages_per_minute"][:N4_MINUTES]
+            found.note("closed %d to %d pages a minute" % (min(minutes), max(minutes)))
 
-    def without_node(opened):
-        """Growth and peak without Node, for the same cycle of pages."""
-        try:
-            control = run.one("n4", "without_node")
-            check_crashes(control)
-            if crashes_of(control):
-                raise Incomplete("it crashed")
-            control_opened = pages(control)
-            if abs(opened - control_opened) > N4_PAGES_APART * opened:
-                raise Incomplete("%d pages, and %d with Node: not the same cycle" % (control_opened, opened))
-            return growth(control)
-        except Incomplete as why:
-            raise Incomplete("without_node: %s" % why)
-
-    def memory(case):
-        report = run.one("n4", case)
-        opened, (grew, peak) = pages(report), growth(report)
-        found.note("closed %d to %d pages a minute" % (min(report["pages_per_minute"][:N4_TO_MINUTE]),
-                                                        max(report["pages_per_minute"][:N4_TO_MINUTE])))
-        words = "grew %.1f MB with Node, peak %.0f" % (grew / 1024.0, peak / 1024.0)
-        try:
-            control_grew, control_peak = without_node(opened)
-        except Incomplete as why:
-            if grew > N4_GROWTH_KB:
-                found.add("INCOMPLETE", str(why))
-            else:   # the control is there to explain growth, and there is none to explain
-                found.note("%s; %s" % (words, why))
-            return
-        words = "grew %.1f MB with Node and %.1f without, peaks %.0f and %.0f MB" % tuple(
-            kb / 1024.0 for kb in (grew, control_grew, peak, control_peak))
-        if grew <= N4_GROWTH_KB:
-            found.note(words)
-        elif grew - control_grew > N4_OVER_CONTROL_KB:
+    def heap(case):
+        size, words = live(run.one("n4", case))
+        grew = size[N4_LIVE_TO] - size[N4_LIVE_FROM]
+        words = "%s: the live heap grew %d KB from minute %d to %d: %s" % (case, grew, N4_LIVE_FROM, N4_LIVE_TO, words)
+        if grew > N4_LIVE_KB:
             found.add("FAIL", words)
         else:
-            found.add("VIEW LEAK", words)
-    each(found, ("with_node",), load)
-    each(found, ("with_node",), memory)
+            found.note(words)
+
+    def measured(case):
+        """(MB grown from minute 2 to 10, the peak), for the plan's limit; and the later growth, said."""
+        try:
+            report = run.one("n4", case)
+            check_crashes(report)
+            if crashes_of(report):
+                raise Incomplete("it crashed")
+            size, peak = resident(report, (N4_FROM_MINUTE, N4_TO_MINUTE, N4_MINUTES))
+        except Incomplete as why:
+            raise Incomplete("%s: %s" % (case, why))
+        found.note("resident memory: %s grew %.1f MB from minute 2 to 10 and %.1f from 10 to 30" % (
+            case, (size[1] - size[0]) / 1024.0, (size[2] - size[1]) / 1024.0))
+        return size[1] - size[0], peak
+
+    def recorded(case):
+        """The plan's limit, on resident memory in the first ten minutes: with it run A was judged, and it goes on being said."""
+        (grew, peak), (control_grew, control_peak) = (measured(one) for one in ("with_node", "without_node"))
+        try:
+            opened, control_opened = (pages(run.one("n4", one)) for one in ("with_node", "without_node"))
+        except Incomplete as why:
+            raise Incomplete("the pages: %s" % why)
+        if abs(opened - control_opened) > N4_PAGES_APART * opened:
+            raise Incomplete("without_node: %d pages, and %d with Node: not the same cycle" % (control_opened, opened))
+        words = "grew %.1f MB with Node and %.1f without, peaks %.0f and %.0f MB: " % tuple(
+            kb / 1024.0 for kb in (grew, control_grew, peak, control_peak))
+        if grew <= N4_GROWTH_KB:
+            words += "within the ten-minute limit"
+        else:
+            words += "PAST the ten-minute limit of %d MB, and %.1f over the control's%s" % (
+                N4_GROWTH_KB // 1024, (grew - control_grew) / 1024.0,
+                "" if grew - control_grew > N4_OVER_CONTROL_KB else ": the pages grow without Node too")
+        found.note("resident memory, recorded only: " + words)
+
+    each(found, ("with_node", "work_only"), load)
+    each(found, ("with_node", "work_only"), heap)
+    for case, record in (("with_node", recorded), ("work_only", measured)):
+        try:
+            record(case)
+        except Incomplete as why:
+            found.unanswered("resident memory: %s" % why)
 
 
 # ---- N5 to N8

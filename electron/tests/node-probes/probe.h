@@ -65,5 +65,6 @@ void holdQuit(void);                    // the dialog of term_twice
 
 // cases.m
 void (^caseNamed(NSString *name))(void);
+long long mallocKB(void);               // what is in use, of all of malloc's zones
 
 #endif

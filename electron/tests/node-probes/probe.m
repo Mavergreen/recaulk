@@ -88,6 +88,7 @@ static void endNow(void) {
 
 static id command(NSString *method, id payload, int *status, NSString **error) {
     if ([method isEqual:@"now"]) return @(probe_now());
+    if ([method isEqual:@"malloc"]) return @(mallocKB());
     if ([method isEqual:@"note"]) note([payload objectAtIndex:0], [payload objectAtIndex:1]);
     else if ([method isEqual:@"result"]) [given setObject:[payload objectAtIndex:1] forKey:[payload objectAtIndex:0]];
     else if ([method isEqual:@"done"]) after(1, ^{ if (onDone) onDone(); });
