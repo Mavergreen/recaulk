@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -88,7 +89,7 @@ GOOD = {
     "p5": {"frames": dict((name, frame(name)) for name in rows.FRAMES), "crossing": {"tried": 6, "accepted": 0, "heard": 0},
            "main_only": {"main": True, "others": 0, "frames": len(rows.FRAMES)}},
     "p6": {"scheme": scheme("eapp://bundle"), "foreign": {"fetch": "failed", "frame": "blocked", "image": "blocked"}, "other_session": {"loaded": False},
-           "https": scheme("https://127.0.0.1:4433")},
+           "http": scheme("http://127.0.0.1:8080"), "https": dict(scheme("https://127.0.0.1:4433"), websocket="failed: insecure")},
     "leak": {"closed": {"start": 1, "most": 4, "end": 1, "made": 100, "grown_mb": 31.5}, "left_open": {"before": 1, "during": 11}},
 }
 
@@ -192,6 +193,29 @@ class WholeTest(Case):
         found = self.judge([])
         self.assertEqual(set(words.split()[0] for words in found.values()), {"INCOMPLETE"})
         self.assertEqual(len(found), len(rows.ROWS) + 3)
+
+
+class ProgramsTest(unittest.TestCase):
+    def test_the_programs_have_the_planned_runs_and_no_other(self):
+        had = []
+        for name in ("facts.m", "p1.m", "p5.m", "p6.m"):
+            with io.open(os.path.join(HERE, name), encoding="utf-8") as source:
+                table = source.read().split("// runs begin")[1].split("// runs end")[0]
+            had += re.findall(r'\{"([^"]+)", \w+\}', table)
+        self.assertEqual(sorted(had), sorted(name for name, _, _ in rows.RUNS))
+
+    def test_each_check_that_is_judged_is_one_a_program_writes(self):
+        said = ""
+        for name in ("facts.m", "p1.m", "p5.m", "p6.m"):
+            with io.open(os.path.join(HERE, name), encoding="utf-8") as source:
+                said += source.read()
+        for run, checks in GOOD.items():
+            for check in checks:
+                self.assertIn('@"%s"' % check, said, run)
+
+    def test_what_may_leave_a_question_on_the_screen_comes_last(self):
+        # f12 has the system asked where it is; the two before it need the pointer
+        self.assertEqual([name for name, _, _ in rows.RUNS][-3:], ["f15", "f6", "f12"])
 
 
 class ShortTest(Case):
@@ -312,7 +336,7 @@ UNCONTROLLED = [
     ("p1-write", "found/default/cookie", "absent"), ("p1-write", "found/persist:two/caches", "unavailable"), ("p1-other", "found/default/indexed_db", "absent"),
     ("p1-clear", "primed/persist:one/credentials", "absent"), ("p1-again", "found/default/service_worker", "error: x"),
     ("p5", "main_only/main", False), ("p5", "main_only/others", 2), ("p5", "main_only/frames", 1), ("p5", "crossing/tried", 0), ("p5", "frames/srcdoc", None),
-    ("p6", "https/subtle", "failed"), ("p6", "https/loaded", False), ("p6", "scheme/loaded", False), ("p6", "foreign/fetch", "timeout"),
+    ("p6", "https/subtle", "failed"), ("p6", "http/websocket", "failed"), ("p6", "http", None), ("p6", "https/loaded", False), ("p6", "scheme/loaded", False), ("p6", "foreign/fetch", "timeout"),
     ("leak", "left_open/during", 9), ("leak", "closed/made", 99), ("leak", "closed/most", 1),
 ] + [("f15", state + "/" + part, False) for state in rows.STATES for part in ("began", "without_call")]
 

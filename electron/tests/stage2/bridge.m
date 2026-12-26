@@ -1,0 +1,89 @@
+// spec: facts.h FactsBridge -- and electron/tests/js/worlds-env.js, which composes and answers the same scripts without WebKit
+#import "facts.h"
+
+static NSString *hex(void) {
+    uint8_t bytes[16];
+    arc4random_buf(bytes, sizeof bytes);
+    NSMutableString *text = [NSMutableString string];
+    for (size_t i = 0; i < sizeof bytes; i++) [text appendFormat:@"%02x", bytes[i]];
+    return text;
+}
+static NSString *file(NSString *name) {
+    NSString *path = [[[factsHelper stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"js"] stringByAppendingPathComponent:name];
+    NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    if (!text) factsFinish(@"incomplete", [@"this build has no world scripts: no js/" stringByAppendingString:name]);
+    return text;
+}
+static NSString *json(id value) {
+    return [[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:value options:0 error:NULL] encoding:NSUTF8StringEncoding] autorelease];
+}
+static NSString *script(NSString *world, NSDictionary *argument) {
+    return [NSString stringWithFormat:@"(function (module) {\n%@\n%@\nreturn (\n%@\n)(%@);\n})()", file(@"clone.js"), file(@"world-common.js"),
+            file([NSString stringWithFormat:@"world-%@.js", world]), json(argument)];
+}
+
+@implementation FactsBridge {
+    NSDictionary *secrets;  // {secret: world}
+}
+
+- (id)initWithHost:(FactsHost *)one preload:(NSString *)source privateFirst:(BOOL)first {
+    if (!(self = [super init])) return nil;
+    host = one;
+    tokens = [NSMutableDictionary new];
+    claimed = [NSMutableSet new];
+    NSString *ofPreload = hex(), *ofPrivate = hex(), *nonce = hex();
+    secrets = [@{ofPreload: @"preload", ofPrivate: @"private"} retain];
+    NSDictionary *surfaces = [factsParsed(file(@"sandbox-surface.json")) objectForKey:@"rows"];
+    NSString *version = [[[surfaces allKeys] sortedArrayUsingSelector:@selector(localizedStandardCompare:)] lastObject];
+    if (!version) factsFinish(@"incomplete", @"sandbox-surface.json has no rows");
+    [host preload:script(@"page", @{@"nonce": nonce}) world:factsWorld(nil) everyFrame:NO];
+    void (^private)(void) = ^{ [host preload:script(@"private", @{@"secret": ofPrivate}) world:factsWorld(@"recaulk-private") everyFrame:NO]; };
+    if (first) private();
+    [host preload:script(@"preload", @{@"secret": ofPreload, @"nonce": nonce, @"viewId": @1, @"surface": [surfaces objectForKey:version],
+                                       @"versions": @{@"electron": version, @"node": @"24.6.0"}, @"argv": @[@"/stage2"], @"env": @{},
+                                       @"preloads": @[@{@"path": @"/stage2/preload.js", @"source": source}]})
+            world:factsWorld(@"recaulk-preload") everyFrame:NO];
+    if (!first) private();
+    [host listen:@"recaulk" world:factsWorld(@"recaulk-preload")];
+    [host listen:@"recaulk" world:factsWorld(@"recaulk-private")];
+    FactsBridge *me = self;  // which lives as long as the run
+    host->prompted = [^NSString *(NSString *text, id frame) { return [me prompted:text]; } copy];
+    host->message = [^(id message) { [me take:factsParsed([message body])]; } copy];
+    host->committed = [^{ [me->claimed removeAllObjects]; } copy];
+    return self;
+}
+
+- (NSString *)prompted:(NSString *)text {
+    if (![text hasPrefix:@"recaulk:"]) return asked ? asked(text) : nil;
+    NSDictionary *said = factsParsed([[text substringFromIndex:8] stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding]), *answer = nil;
+    if ([[said objectForKey:@"k"] isEqual:@"claim"]) answer = [self claim:[said objectForKey:@"s"]];
+    else if ([self take:said]) answer = @{@"a": [said objectForKey:@"a"]};
+    if (!answer) return nil;
+    // spec: electron/runtime/js/world-common.js ask -- encodeURIComponent's set
+    return [(id)CFURLCreateStringByAddingPercentEscapes(NULL, (CFStringRef)json(answer), NULL, CFSTR(";/?:@&=+$,#[]%\"\\"), kCFStringEncodingUTF8) autorelease];
+}
+- (NSDictionary *)claim:(NSString *)secret {
+    NSString *world = secret ? [secrets objectForKey:secret] : nil;
+    // told in the order whether or not it is answered, so that one before its commit is seen
+    if (world) [host->order appendString:[world isEqual:@"preload"] ? @"p" : @"h"];
+    if (!world || [claimed containsObject:world]) {
+        refused++;
+        return nil;
+    }
+    [claimed addObject:world];
+    NSString *token = hex();
+    [tokens setObject:@[world, @(host->commits)] forKey:token];
+    return @{@"t": token, @"d": [NSString stringWithFormat:@"%d", host->commits]};
+}
+- (BOOL)take:(NSDictionary *)said {
+    if (![said isKindOfClass:[NSDictionary class]]) return NO;
+    NSArray *known = [said objectForKey:@"t"] ? [tokens objectForKey:[said objectForKey:@"t"]] : nil;
+    if (!known) {
+        refused++;
+        return NO;
+    }
+    if (heard) heard([said objectForKey:@"k"], [said objectForKey:@"c"], [said objectForKey:@"a"], [[known objectAtIndex:1] intValue] != host->commits);
+    return YES;
+}
+
+@end

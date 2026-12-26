@@ -1,0 +1,13 @@
+<!doctype html><title>frames</title>
+<!-- p5.m knows each by its name -->
+<iframe name="same_origin" src="/frame.html"></iframe>
+<iframe name="srcdoc" srcdoc="<p>in the attribute</p>"></iframe>
+<iframe name="about_blank" src="about:blank"></iframe>
+<iframe name="opaque" sandbox="allow-scripts" src="/frame.html"></iframe>
+<iframe name="data" src="data:text/html,<p>in the address</p>"></iframe>
+<script>
+const other = document.createElement('iframe');
+other.name = 'other_origin';
+other.src = new URLSearchParams(location.search).get('other') + '/frame.html';
+document.body.append(other);
+</script>

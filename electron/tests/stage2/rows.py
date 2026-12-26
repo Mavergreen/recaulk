@@ -23,14 +23,14 @@ PIECE = 16000  # characters of a report in one line: a log is known to keep line
 LOST = "the log lost part of its report"
 
 # the run, the bundle it runs in, and the seconds it may take. What could stop the design comes first; the two that need a click or a
-# drag come after what needs none, so that nothing they leave on screen is under the others
+# drag come after what needs none, so that nothing they leave on screen is under the others. f12 may have the system ask whether this app
+# may know where it is, a question nothing here answers, so it is the last
 RUNS = [
     ("f1", "a", 90), ("f3", "a", 45), ("leak", "a", 240), ("f16", "a", 25), ("f14", "a", 25),
     ("p1-write", "a", 50), ("p1-other", "b", 50), ("p1-again", "a", 35), ("p1-clear", "a", 50), ("p1-after", "a", 35),
     ("p5", "a", 35), ("p6", "a", 45),
     ("f2", "a", 75), ("f4", "a", 35), ("f5", "a", 30), ("f7", "a", 40), ("f8", "a", 30), ("f9", "a", 25), ("f10", "a", 25), ("f11", "a", 25),
-    ("f12", "a", 45), ("f13", "a", 25),
-    ("f15", "a", 60), ("f6", "a", 130),
+    ("f13", "a", 25), ("f15", "a", 60), ("f6", "a", 130), ("f12", "a", 60),
 ]
 EVENTS = ("beforeunload", "visibilitychange", "pagehide", "unload")
 CLOSINGS = ("navigate-same", "navigate-other", "reload", "close")
@@ -480,8 +480,14 @@ def p6_other(found, seen, _):
     found.want(not flag(seen["loaded"]), "a session without the scheme loads it")
 
 
+def p6_http(found, seen, _):
+    found.need(flag(seen["loaded"]) and "websocket" not in refused_privileges(seen), "an http page's own socket did not open")
+
+
 def p6_https(found, seen, _):
     lacking = refused_privileges(seen) if flag(seen["loaded"]) else ["load"]
+    # a ws: socket may be insecure content to an https page, whatever its server does
+    lacking = [name for name in lacking if name != "websocket"]
     found.need(not lacking and seen["origin"].startswith("https://"), "an https page lacks %s" % " ".join(lacking))
 
 
@@ -534,7 +540,7 @@ ROWS = [
         ("p1-after", [("found", p1("a", CLEARED, credentials_last=False))])]),
     row("P5", "every frame", "no preload in every frame", [("p5", [("frames", p5_frames), ("crossing", p5_crossing), ("main_only", p5_main)])]),
     row("P6", "scheme", "the privileges named stay refused",
-        [("p6", [("scheme", p6_scheme), ("foreign", p6_foreign), ("other_session", p6_other), ("https", p6_https)])]),
+        [("p6", [("scheme", p6_scheme), ("foreign", p6_foreign), ("other_session", p6_other), ("http", p6_http), ("https", p6_https)])]),
     row("Leak", "closed views", "_close is not enough", [("leak", [("closed", leak_closed), ("left_open", leak_open)])], DESIGN),
 ]
 

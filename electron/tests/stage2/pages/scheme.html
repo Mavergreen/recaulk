@@ -1,0 +1,44 @@
+<!doctype html><meta charset="utf-8"><title>scheme</title>
+<!-- p6.m: what a page of this origin may do. Each answer is "ok" or "failed: " and why. -->
+<script>
+const within = (promise) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error('no answer in 4 s')), 4000))]);
+async function attempt(what) {
+  try { return (await within(what())) === true ? 'ok' : 'failed: another answer'; } catch (e) { return `failed: ${e.name}: ${e.message}`; }
+}
+function database() {
+  return new Promise((done, no) => {
+    const opening = indexedDB.open('stage2', 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('kv');
+    opening.onerror = () => no(opening.error);
+    opening.onsuccess = () => {
+      const all = opening.result.transaction('kv', 'readwrite').objectStore('kv');
+      all.put('kept', 'key');
+      const reading = all.get('key');
+      reading.onerror = () => no(reading.error);
+      reading.onsuccess = () => { opening.result.close(); done(reading.result === 'kept'); };
+    };
+  });
+}
+const address = new URLSearchParams(location.search).get('ws');
+const socket = () => new Promise((done, no) => {
+  const ws = new WebSocket(address);
+  ws.onmessage = (event) => done(event.data === 'hello');
+  ws.onerror = () => no(new Error('the socket did not open'));
+});
+const asked = (async () => ({
+  origin: self.origin,
+  secure: isSecureContext,
+  fetch: await attempt(async () => (await (await fetch(location.href)).text()).includes('p6.m')),
+  push_state: await attempt(async () => {
+    history.pushState({}, '', '/pushed');
+    const held = location.pathname === '/pushed';
+    history.back();
+    return held;
+  }),
+  cookie: await attempt(async () => { document.cookie = 'stage2=kept'; return document.cookie.includes('stage2=kept'); }),
+  local_storage: await attempt(async () => { localStorage.setItem('stage2', 'kept'); return localStorage.getItem('stage2') === 'kept'; }),
+  indexed_db: await attempt(database),
+  subtle: await attempt(async () => (await crypto.subtle.digest('SHA-256', new Uint8Array(1))).byteLength === 32),
+  websocket: await attempt(socket),
+}))();
+</script>
