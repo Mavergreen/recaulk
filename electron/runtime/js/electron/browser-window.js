@@ -22,6 +22,16 @@ function traceMethods(prototype, label) {
   }
 }
 
+// The error that loadURL's promise rejects with, as Electron makes it.
+// spec: electron 44.12.2, lib/browser/api/web-contents.ts, _awaitNextLoad -- by reading; UNVERIFIED against a genuine run
+function loadError(name, number, url) {
+  return Object.assign(new Error(`${name} (${number}) loading '${String(url).slice(0, 2048)}'`),
+    { errno: number, code: name, url });
+}
+// What Electron calls the two failures by which the engine tells of a load that never got to a server: one that was
+// stopped, refused or replaced, and one whose address isn't valid. Apps ignore the first by its number.
+const FAILURES = new Map([[-999, ['ERR_ABORTED', -3]], [-1000, ['ERR_INVALID_URL', -300]]]);
+
 function createBrowserWindow(ctx) {
   const windows = new Map();
   let nextWindowId = 1;
@@ -328,6 +338,7 @@ function createBrowserWindow(ctx) {
       this.options = options;
       this.destroyed = false;
       this.loadFinished = false;
+      this.documentFinished = false;   // as loadFinished, but loadURL alone doesn't change it
       this.currentURL = '';
       this.currentTitle = options.title || '';
       this.alwaysOnTop = !!options.alwaysOnTop;
@@ -397,24 +408,32 @@ function createBrowserWindow(ctx) {
     // — closing a hidden window once a file has been fetched, for instance — so
     // resolving straight away tears the page down before it has done anything.
     loadURL(url) {
-      // A load still waiting when another one starts has been abandoned, and
-      // saying so here is the only place that can attribute it to the right
-      // load: the cancellation the engine reports afterwards carries nothing
-      // that ties it back to one.
-      if (this.pendingLoad) {
-        const aborted = new Error('the load was replaced by another one');
-        aborted.code = -3;
-        aborted.errno = -3;
-        this.pendingLoad.reject(aborted);
-        this.pendingLoad = null;
-      }
+      // A load still waiting when another one starts has been abandoned.
+      this.settleLoad(loadError('ERR_ABORTED', -3, url));
       this.currentURL = url;
       this.loadFinished = false;
       const loadId = ++this.loadSequence;
       ctx.channel.post('window.loadURL', { windowId: this.id, url, loadId });
-      return new Promise((resolve, reject) => {
+      const promise = new Promise((resolve, reject) => {
         this.pendingLoad = { resolve, reject, url, loadId };
       });
+      promise.catch(() => {});   // as Electron does: an app that ignores the promise has no unhandled rejection
+      return promise;
+    }
+    // Whether an event is the end of the load that the promise waits for. Without a number, it is taken to be.
+    endsPendingLoad(p) {
+      return !!this.pendingLoad && (!p || p.loadId === undefined || p.loadId === this.pendingLoad.loadId);
+    }
+    // The window is gone, and the host tells no more of its load.
+    abandonLoad() {
+      if (this.pendingLoad) this.settleLoad(loadError('ERR_FAILED', -2, this.pendingLoad.url));
+    }
+    settleLoad(error) {
+      const load = this.pendingLoad;
+      if (!load) return;
+      this.pendingLoad = null;
+      if (error) load.reject(error);
+      else load.resolve();
     }
     loadFile(file) { return this.loadURL('file://' + file); }
     show() { ctx.channel.post('window.show', { windowId: this.id }); this.emit('show'); }
@@ -425,6 +444,7 @@ function createBrowserWindow(ctx) {
       this.destroyed = true;
       ctx.channel.post('window.destroy', { windowId: this.id });
       windows.delete(this.id);
+      this.abandonLoad();
     }
     focus() { this.show(); }
     blur() { this.command('blur'); }
@@ -690,8 +710,7 @@ function createBrowserWindow(ctx) {
       // Only the load the promise was made for settles it; a load that came
       // before can still be finishing while a newer one is under way.
       if (p && p.url) w.currentURL = p.url;
-      const mine = !w.pendingLoad || !p || !p.loadId || p.loadId === w.pendingLoad.loadId;
-      if (w.pendingLoad && mine) { w.pendingLoad.resolve(); w.pendingLoad = null; }
+      if (w.endsPendingLoad(p)) w.settleLoad();
       if (process.env.EH_DEBUG) {
         console.error(`[main] didFinishLoad w=${w.id} listeners: dom-ready=${
           w.webContents.listenerCount('dom-ready')} did-finish-load=${
@@ -700,6 +719,7 @@ function createBrowserWindow(ctx) {
           w.webContents.listenerCount('did-navigate')}`);
       }
       w.loadFinished = true;
+      w.documentFinished = true;
       w.webContents.emit('dom-ready');
       w.webContents.emit('did-frame-finish-load', {}, true);
       w.webContents.emit('did-finish-load');
@@ -713,6 +733,11 @@ function createBrowserWindow(ctx) {
     },
     'window.didNavigateInPage': (w, p) => {
       w.currentURL = p.url;
+      // Only a load of the app's has a number here; the page's own steps settle nothing.
+      if (p.loadId !== undefined && w.endsPendingLoad(p)) {
+        w.loadFinished = w.documentFinished;
+        w.settleLoad();
+      }
       w.webContents.emit('did-navigate-in-page', {}, p.url, true, 0);
     },
     'window.willNavigate': (w, p) =>
@@ -724,25 +749,32 @@ function createBrowserWindow(ctx) {
       // run yet, so there is nothing to judge until it has loaded and beaten.
       w.rendererInitialized = false;
       w.loadFinished = false;
+      w.documentFinished = false;
       w.lastHeartbeat = Date.now();
       w.webContents.emit('did-start-loading');
     },
     'window.didFailLoad': (w, p) => {
-      // A cancellation is what the engine reports for a load something else
-      // replaced, and it arrives with nothing tying it to a particular load.
-      // The load that was actually abandoned has already been told, so a
-      // cancellation here belongs to a load nobody is waiting on any more.
-      const cancelled = p.errorCode === -999;
-      const superseded = w.pendingLoad && p.loadId && p.loadId !== w.pendingLoad.loadId;
-      if (w.pendingLoad && !cancelled && !superseded) {
-        const error = new Error(p.errorDescription || 'load failed');
-        error.errno = p.errorCode;
-        error.code = p.errorCode;
-        error.url = w.currentURL;
-        w.pendingLoad.reject(error);
-        w.pendingLoad = null;
+      const [name, number] = FAILURES.get(p.errorCode) || [];
+      // A cancellation without a number belongs to a load nobody is waiting on
+      // any more: the one that was abandoned has already been told.
+      const cancelled = p.errorCode === -999 && p.loadId === undefined;
+      if (w.endsPendingLoad(p) && !cancelled) {
+        let error;
+        if (name) {
+          error = loadError(name, number, p.url || w.currentURL);
+        } else {
+          error = new Error(p.errorDescription || 'load failed');
+          error.errno = p.errorCode;
+          error.code = p.errorCode;
+          error.url = w.currentURL;
+        }
+        // One that never started leaves the page that was there.
+        w.loadFinished = w.documentFinished;
+        w.settleLoad(error);
       }
-      w.webContents.emit('did-fail-load', {}, p.errorCode, p.errorDescription, w.currentURL);
+      // A cancelled load is seldom the latest one, so its own address goes with it.
+      if (name) w.webContents.emit('did-fail-load', {}, number, name, p.url || w.currentURL);
+      else w.webContents.emit('did-fail-load', {}, p.errorCode, p.errorDescription, w.currentURL);
     },
     'window.pageTitleUpdated': (w, p) => {
       w.currentTitle = p.title;
@@ -753,7 +785,7 @@ function createBrowserWindow(ctx) {
     'window.closed': (w) => {
       w.destroyed = true;
       if (w.heartbeatWatch) clearInterval(w.heartbeatWatch);
-      if (w.pendingLoad) { w.pendingLoad.resolve(); w.pendingLoad = null; }
+      w.abandonLoad();
       windows.delete(w.id);
       w.emit('closed');
     },
