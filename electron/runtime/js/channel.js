@@ -43,8 +43,15 @@ class Channel extends EventEmitter {
     if (last) this.unfinished.push(last);
   }
 
+  // What callSync read and wasn't its answer, before anything that is read later: the socket can have more before setImmediate's turn.
+  routeDeferred() {
+    try { while (this.deferred.length) this.route(this.deferred.shift()); }
+    finally { if (this.deferred.length) setImmediate(() => this.routeDeferred()); }     // a handler of the app's threw
+  }
+
   onData(chunk) {
     this.take(chunk);
+    this.routeDeferred();
     while (this.lines.length) {
       const line = this.lines.shift();
       if (!line) continue;
@@ -189,9 +196,7 @@ class Channel extends EventEmitter {
       }
     } finally {
       this.socket.resume();
-      const pending = this.deferred;
-      this.deferred = [];
-      for (const frame of pending) setImmediate(() => this.route(frame));
+      if (this.deferred.length) setImmediate(() => this.routeDeferred());
     }
     if (!settled) console.error(`[main] sync call ${method} timed out`);
     this.trace(method, deadline - timeoutMs);

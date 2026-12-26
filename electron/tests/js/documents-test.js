@@ -974,6 +974,22 @@ const cases = {
     assert.deepStrictEqual(heard, ['caf\u00e9 \ud83d\ude00', '\ud83d\ude00']);
   },
 
+  async 'one read ends a frame and starts the next, whoever does the next read'() {
+    const { channel, end } = wired();
+    const heard = [];
+    channel.on('event:x', (payload) => heard.push(payload.text));
+    const frame = (text) => `${JSON.stringify({ t: 'evt', n: 'x', p: { text } })}\n`;
+    const cut = (text, at) => [text.slice(0, at), text.slice(at)];
+    const [a, b] = cut(frame('one'), 9), [c, d] = cut(frame('two'), 9), [e, f] = cut(frame('three'), 9);
+    for (const read of [a, b + c, d + e]) channel.onData(Buffer.from(read));
+    const [g, h] = cut(frame('four'), 9);
+    fs.writeSync(end, `${f}{"t":"res","id":1,"ok":true,"r":5}\n${g}`);
+    assert.strictEqual(channel.callSync('y'), 5);
+    channel.onData(Buffer.from(h));
+    await settle();
+    assert.deepStrictEqual(heard, ['one', 'two', 'three', 'four']);
+  },
+
   // A frame may have 2 ** 28 characters, and comes 65536 bytes at a time
   async 'what has been looked at once is not looked at again'() {
     const { channel, end } = wired();
