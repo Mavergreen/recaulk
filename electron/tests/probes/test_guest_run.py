@@ -22,13 +22,14 @@ STUBS = {
   create-keychain*) exit ${CREATE_KEYCHAIN_STATUS:-0} ;;
 esac''',
     "pfctl": '''case "$*" in
-  -si) echo "Status: $(cat "$STATE" 2>/dev/null || echo Disabled) for 0 days" ;;
+  -si) s="$(cat "$STATE" 2>/dev/null)"; echo "Status: ${s:-Disabled} for 0 days" ;;
   "-vvs rules") echo "@0 block drop all"; echo "  [ Evaluations: 1 ]" ;;
   -E*) [ -z "${PFCTL_E_STATUS:-}" ] || { echo "pfctl: enable failed" >&2; exit "$PFCTL_E_STATUS"; }
        echo Enabled > "$STATE"; echo "Token : 4242" >&2 ;;
   -d|"-X 4242") echo Disabled > "$STATE" ;;
 esac''',
     "guest-macosx-aqua": 'exec "$@"',
+    "defaults": "exit ${DEFAULTS_STATUS:-0}",
 }
 
 RUN_PROBES = """#!/bin/sh
@@ -40,9 +41,33 @@ exit ${PROBES_STATUS:-0}
 """
 
 
+STAGE1 = """#!/bin/sh
+echo "guest-stage1 $*" >> "$LOG"
+exit ${STAGE1_STATUS:-0}
+"""
+
 BASELINE = """#!/bin/sh
-echo "guest-baseline $*" >> "$LOG"
+echo "guest-baseline $* watchdog=${BASELINE_WATCHDOG:-} budget=${BASELINE_BUDGET:-}" >> "$LOG"
 echo "guest-baseline ran: $1"
+"""
+
+
+PANES = """import os
+with open(os.environ["LOG"], "a") as log:
+    log.write("run_panes %s %s budget=%s\\n" % tuple(os.environ[name] for name in ("RECAULK_ELECTRON_PROBES", "GUEST_MARKER", "PANES_BUDGET")))
+if os.environ.get("PANES_FILTER_OFF"):
+    open(os.environ["STATE"], "w").close()
+raise SystemExit(int(os.environ.get("PANES_STATUS", "0")))
+"""
+
+
+# the check itself is test_guest_dialogs.py's
+DIALOGS = """import os, sys
+with open(os.environ["LOG"], "a") as log:
+    log.write("dialogs %s %s %s\\n" % (os.environ["RECAULK_ELECTRON_PROBES"], os.environ["GUEST_MARKER"], sys.argv[1:]))
+print("guest-dialogs: found a dialog of SecurityAgent (PID 7)")
+print("guest-dialogs: a dialog could not be cleared: SecurityAgent (PID 7)" if os.environ.get("DIALOGS_STATUS") == "3" else "guest-dialogs: done")
+raise SystemExit(int(os.environ.get("DIALOGS_STATUS", "0")))
 """
 
 
@@ -52,11 +77,17 @@ class GuestRunTest(unittest.TestCase):
         self.log = os.path.join(self.dir, "log")
         self.probes = os.path.join(self.dir, "probes")
         os.mkdir(self.probes)
-        for name in ("guest-run.sh", "guest.pf", "verify.py"):
+        for name in ("guest-run.sh", "guest.pf", "verify.py", "selection.py"):
             shutil.copy(os.path.join(HERE, name), self.probes)
+        self.write(os.path.join(self.probes, "suites"), "stage0\npanes\n")
         self.write(os.path.join(self.probes, "run-probes.sh"), RUN_PROBES)
         os.mkdir(os.path.join(self.probes, "baseline"))
         self.write(os.path.join(self.probes, "baseline", "guest-baseline.sh"), BASELINE)
+        self.write(os.path.join(self.probes, "baseline", "guest-stage1.sh"), STAGE1)
+        shutil.copy(os.path.join(HERE, "..", "baseline", "bound.py"), os.path.join(self.probes, "baseline"))
+        self.write(os.path.join(self.probes, "guest_dialogs.py"), DIALOGS)
+        os.mkdir(os.path.join(self.probes, "panes"))
+        self.write(os.path.join(self.probes, "panes", "run_panes.py"), PANES)
         bin = os.path.join(self.dir, "bin")
         os.mkdir(bin)
         for name, body in STUBS.items():
@@ -81,18 +112,25 @@ class GuestRunTest(unittest.TestCase):
         os.chmod(path, 0o755)
 
     def run_guest(self, *args, **env):
+        code, out, log, lanes = self.run_to_status(*args, **env)
+        self.assertEqual(code, 0, out)
+        return out, log, lanes
+
+    def run_to_status(self, *args, **env):
+        # each run has a log and a packet filter of its own
+        for name in (self.log, self.env["STATE"]):
+            self.write(name, "")
         p = subprocess.Popen(["sh", os.path.join(self.probes, "guest-run.sh")] + list(args), cwd=self.dir,
                              env=dict(self.env, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              universal_newlines=True)
         out, err = p.communicate()
-        self.assertEqual(p.returncode, 0, out + err)
         log = []
         if os.path.exists(self.log):
             with open(self.log) as f:
                 log = f.read().splitlines()
         lanes = [json.loads(l[len("ELECTRON-PROBE "):]) for l in out.splitlines()
-                 if l.startswith('ELECTRON-PROBE {') and '"lane"' in l]
-        return out, log, lanes
+                 if l.startswith('ELECTRON-PROBE {') and '"mode": "lane"' in l]
+        return p.returncode, out + err, log, lanes
 
     def index(self, log, start):
         found = [i for i, line in enumerate(log) if line.startswith(start)]
@@ -105,6 +143,8 @@ class GuestRunTest(unittest.TestCase):
         self.assertIn("-applyChoiceChangesXML", log[install])
         run = self.index(log, "run-probes selftest session bridge-world context-bridge sync-path storage storage-named storage-identified sandbox restart=1")
         self.assertLess(install, run)
+        # a crash's dialog would be in a later pass's picture of the screen, and may take the keyboard
+        self.assertLess(self.index(log, "defaults write com.apple.CrashReporter DialogType none"), run)
         load = self.index(log, "pfctl -f " + os.path.join(self.probes, "guest.pf"))
         self.assertLess(load, self.index(log, "pfctl -E"))
         # states made before the filter loaded would outlive it
@@ -121,8 +161,17 @@ class GuestRunTest(unittest.TestCase):
         self.assertLess(prepare, self.index(log, "pfctl -f " + os.path.join(self.probes, "guest.pf")))
         self.assertLess(prepare, self.index(log, "pfctl -E"))
         suites = self.index(log, "guest-baseline run ")
+        # the pane probes come last, under the filter, and are told where they are
+        panes = self.index(log, "run_panes true " + self.marker)
+        self.assertLess(suites, panes)
+        self.assertLess(panes, self.index(log, "pfctl -f /etc/pf.conf"))
+        self.assertLess(panes, self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain"))
+        # no crash may put a dialog over them
+        self.assertLess(self.index(log, "defaults write com.apple.CrashReporter DialogType none"), run)
+        # said first of all, for judge.py
+        self.assertEqual("electron guest-run: suites selected: stage0 panes (the file suites)", out.splitlines()[0])
         self.assertLess(run, suites)
-        self.assertEqual(log[prepare].split()[-1], log[suites].split()[-1])
+        self.assertEqual(log[prepare].split()[3], log[suites].split()[2])
         lines = out.splitlines()
         lane_line = [i for i, l in enumerate(lines) if l.startswith("ELECTRON-PROBE ") and '"lane"' in l]
         self.assertLess(lane_line[0], lines.index("guest-baseline ran: run"))
@@ -144,7 +193,149 @@ class GuestRunTest(unittest.TestCase):
         self.assertEqual(suites_lines, [{"mode": "lane-suites", "pf_after_suites": lane["pf_before"]}])
         self.assertLess(lines.index("guest-baseline ran: run"),
                         [i for i, l in enumerate(lines) if '"lane-suites"' in l][0])
+        # and the one the panes ran under is another, for judge.py; they get the seconds that the others leave
+        self.assertEqual(self.after(out, "panes"), [{"mode": "lane-panes", "pf_after_panes": lane["pf_before"]}])
+        self.assertTrue(log[panes].endswith(" budget=990"), log[panes])
+        self.assertEqual(self.after(out, "node"), [])
         self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
+
+    def after(self, out, name):
+        return [json.loads(l[len("ELECTRON-PROBE "):]) for l in out.splitlines()
+                if l.startswith("ELECTRON-PROBE ") and '"lane-%s"' % name in l]
+
+    def test_the_filter_is_looked_at_after_what_turned_it_off(self):
+        out, _, lanes = self.run_guest("inputs", "panes", PANES_FILTER_OFF="1")
+        self.assertTrue(lanes[0]["pf_after"]["enabled"])
+        self.assertFalse(self.after(out, "panes")[0]["pf_after_panes"]["enabled"])
+
+    def test_a_dialog_left_on_screen_is_looked_for_before_any_lane(self):
+        out, log, _ = self.run_guest("inputs")
+        look = self.index(log, "dialogs true %s []" % self.marker)
+        self.assertIn("guest-macosx-aqua ", log[look - 1])
+        # an installer may leave one too
+        self.assertLess(self.index(log, "guest-baseline prepare "), look)
+        self.assertLess(look, self.index(log, "run-probes "))
+        self.assertIn("guest-dialogs: found a dialog of SecurityAgent (PID 7)", out.splitlines())
+
+    def test_a_dialog_that_stays_stops_the_run_before_the_lanes_and_everything_is_put_back(self):
+        code, out, log, lanes = self.run_to_status("inputs", DIALOGS_STATUS="3")
+        self.assertEqual((code, lanes), (3, []), out)
+        self.assertIn("electron guest-run: stopped before the lanes: a dialog could not be cleared: SecurityAgent (PID 7)",
+                      out.splitlines())
+        self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline run", "run_panes"))], log)
+        self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain")
+        self.index(log, "security delete-keychain ")
+        self.index(log, "pfctl -X 4242")
+        self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
+
+    def test_a_dialog_that_stays_is_only_told_when_no_pane_is_to_be_drawn(self):
+        for names in (["stage0"], ["session"]):
+            out, log, lanes = self.run_guest("inputs", *names, DIALOGS_STATUS="3")
+            self.index(log, "run-probes ")
+            self.assertEqual(len(lanes), 1)
+            self.assertNotIn("stopped before the lanes", out)
+            self.assertIn("electron guest-run: going on, since no pane is measured: a dialog could not be cleared: SecurityAgent (PID 7)",
+                          out.splitlines())
+            self.assertEqual(len([l for l in log if l.startswith("dialogs ")]), 1)
+
+    def test_the_windows_are_listed_after_the_panes_and_that_decides_nothing(self):
+        for status in ("0", "1", "124"):
+            code, out, log, _ = self.run_to_status("inputs", "panes", DIALOGS_STATUS=status)
+            self.assertEqual(code, 0, out)
+            listed = self.index(log, "dialogs true %s ['--list']" % self.marker)
+            self.assertLess(self.index(log, "run_panes "), listed)
+            self.assertIn("guest-macosx-aqua ", log[listed - 1])
+            self.assertIn("electron guest-run: the windows after the panes:", out.splitlines())
+            self.assertEqual(len(self.after(out, "panes")), 1)
+
+    def test_a_check_for_dialogs_that_breaks_stops_nothing(self):
+        for status in ("1", "124"):
+            out, log, _ = self.run_guest("inputs", "session", DIALOGS_STATUS=status)
+            self.index(log, "run-probes session")
+            self.assertIn("electron guest-run: guest_dialogs.py exited %s, so whether a dialog is on screen is not known" % status,
+                          out.splitlines())
+
+    def test_default_lane_is_unchanged(self):
+        # spec: guest-run.sh -- stage0: what stage 0's runs did, and nothing of stage 1
+        self.select("stage0")
+        out, log, _ = self.run_guest("inputs", STAGE1_STATUS="1", PROBES_STATUS="3")
+        self.assertNotIn("stage1", out)
+        self.assertEqual([l.split()[0] for l in log if l.startswith(("run-probes", "guest-", "run_panes"))
+                          and not l.startswith("guest-macosx-aqua")],
+                         ["guest-baseline", "run-probes", "guest-baseline"])
+        self.assertTrue(log[self.index(log, "guest-baseline run ")].endswith(" watchdog= budget="), log)
+
+    def test_a_stage1_lane_runs_before_the_untraced_suites(self):
+        for name in ("stage1-before", "stage1-final"):
+            self.select(name)
+            code, out, log, _ = self.run_to_status("inputs")
+            self.assertEqual(code, 0, out)
+            stage1, suites = self.index(log, "guest-stage1 " + name), self.index(log, "guest-baseline run ")
+            self.assertLess(self.index(log, "run-probes "), stage1)
+            self.assertLess(stage1, suites)
+            self.assertEqual(log[stage1].split()[2], log[suites].split()[2])
+            self.assertTrue(log[suites].endswith(" watchdog=300 budget=1500"), log)
+            self.assertLess(suites, self.index(log, "pfctl -f /etc/pf.conf"))
+            # the first line but one, so that no log cut short is taken for stage 0's
+            self.assertEqual(json.loads(out.splitlines()[1][len("ELECTRON-PROBE "):]),
+                             {"mode": "stage1", "part": "lane", "lane": name})
+
+    def test_a_part_that_fails_in_a_stage1_lane_stops_nothing_and_fails_the_job(self):
+        self.select("stage1-before")
+        for broken in ({"STAGE1_STATUS": "1"}, {"PROBES_STATUS": "3"}, {"HDIUTIL_STATUS": "1", "STAGE1_STATUS": "1"}):
+            code, out, log, lanes = self.run_to_status("inputs", **broken)
+            self.assertEqual(code, 1, out)
+            self.index(log, "guest-stage1 stage1-before")
+            self.index(log, "guest-baseline run ")
+            self.index(log, "pfctl -X 4242")
+            self.index(log, "security delete-keychain ")
+            self.assertEqual(len(lanes), 1)
+
+    def test_a_mode_alone_runs_only_what_was_named(self):
+        self.select("stage1-before")
+        out, log, _ = self.run_guest("inputs", "session", STAGE1_STATUS="1")
+        self.assertFalse([l for l in log if l.startswith(("guest-stage1", "guest-baseline"))], log)
+        self.assertNotIn("stage1", out)
+
+    def node_programs(self):
+        os.mkdir(os.path.join(self.probes, "node"))
+        self.write(os.path.join(self.probes, "node", "guest-node.sh"),
+                   '#!/bin/sh\necho "guest-node $*" >> "$LOG"\necho "node says $1"\nexit ${NODE_STATUS:-0}\n')
+        self.write(os.path.join(self.probes, "node", "verify.py"), "")
+
+    def test_node_runs_last_in_the_same_lane_after_what_ran_before_the_login(self):
+        self.node_programs()
+        self.select("panes node")
+        kept = os.path.join(self.dir, "kept")
+        self.write(kept, "the first half's log\n")
+        for status in ("0", "5"):
+            code, out, log, lanes = self.run_to_status("inputs", NODE_PREPARE_LOG=kept, NODE_STATUS=status)
+            self.assertEqual(code, 0 if status == "0" else 1, out)
+            node = self.index(log, "guest-node session")
+            self.assertLess(self.index(log, "guest-baseline prepare "), self.index(log, "pfctl -E"))
+            self.assertLess(self.index(log, "run_panes "), node)
+            self.assertLess(self.index(log, "pfctl -E"), node)
+            self.assertLess(node, self.index(log, "pfctl -f /etc/pf.conf"))
+            self.assertLess(node, self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain"))
+            self.assertIn("guest-macosx-aqua ", log[node - 1])
+            lines = out.splitlines()
+            self.assertLess(lines.index("the first half's log"), lines.index("node says session"))
+            for name in ("panes", "node"):
+                self.assertEqual(self.after(out, name), [{"mode": "lane-" + name, "pf_after_" + name: lanes[0]["pf_before"]}])
+            self.assertLess(lines.index("node says session"), [i for i, l in enumerate(lines) if '"lane-node"' in l][0])
+            self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline run"))], log)
+            self.assertEqual(len(lanes), 1)
+        os.unlink(kept)
+        code, out, log, _ = self.run_to_status("inputs", NODE_PREPARE_LOG=kept)
+        self.assertEqual(code, 1)
+        self.assertIn("nothing ran before the login", out)
+        self.index(log, "guest-node session")
+
+    def test_node_without_its_programs_changes_nothing(self):
+        self.select("node")
+        code, out, log, lanes = self.run_to_status("inputs")
+        self.assertEqual((code, log, lanes), (2, [], []))
+        self.assertIn("error: node is selected and its programs are not in this build", out)
 
     def test_with_no_default_keychain_it_makes_none(self):
         # spec: guest-run.sh -- a default it cannot put back would be left naming a deleted keychain
@@ -185,12 +376,57 @@ class GuestRunTest(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
 
     def test_failures_still_restore_and_never_fail_the_job(self):
-        _, log, lanes = self.run_guest("inputs", "session", PROBES_STATUS="3", HDIUTIL_STATUS="1")
+        _, log, lanes = self.run_guest("inputs", "session", PROBES_STATUS="3", HDIUTIL_STATUS="1", DEFAULTS_STATUS="1")
         self.index(log, "run-probes session restart=0")
         self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain")
         self.index(log, "pfctl -X 4242")
         self.assertFalse([l for l in log if l.startswith("installer ") or l.startswith("guest-baseline ")])
         self.assertEqual(len(lanes), 1)
+
+    def test_panes_alone(self):
+        code, out, log, lanes = self.run_to_status("inputs", "panes", PANES_STATUS="3")
+        # it exits 0 by its own contract, so this one died
+        self.assertEqual(code, 1, out)
+        self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline run"))], log)
+        # P0's TLS server needs the Node that prepare installs, before the network is filtered
+        self.assertLess(self.index(log, "guest-baseline prepare "), self.index(log, "pfctl -E"))
+        self.assertLess(self.index(log, "pfctl -E"), self.index(log, "run_panes "))
+        self.assertIn("electron guest-run: suites selected: panes (its arguments)", out.splitlines())
+        self.assertIn("electron guest-run: run_panes.py exited 3", out.splitlines())
+        self.index(log, "pfctl -f /etc/pf.conf")
+        self.assertEqual(len(lanes), 1)
+
+    def select(self, text):
+        self.write(os.path.join(self.probes, "suites"), text)
+
+    def test_the_file_selects(self):
+        self.select("# why\npanes   # these\n")
+        out, log, _ = self.run_guest("inputs")
+        self.assertIn("electron guest-run: suites selected: panes (the file suites)", out.splitlines())
+        self.index(log, "run_panes ")
+        self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline run"))], log)
+        # arguments come before it
+        out, log, _ = self.run_guest("inputs", "session")
+        self.index(log, "run-probes session")
+        self.assertIn("electron guest-run: suites selected: session (its arguments)", out.splitlines())
+
+    def test_a_selection_it_cannot_follow_is_an_error_and_changes_nothing(self):
+        self.select("session\npains\n")
+        out, log, lanes = self.refused("inputs")
+        self.assertEqual((log, lanes), ([], []))
+        self.assertIn("error: no suite is named pains; there are: stage0 ", out)
+        out, log, _ = self.refused("inputs", "panes", "-x")
+        self.assertEqual(log, [])
+        self.assertIn("error: no suite is named -x", out)
+        os.unlink(os.path.join(self.probes, "suites"))
+        out, log, _ = self.refused("inputs")
+        self.assertEqual(log, [])
+        self.assertIn("error: no file ", out)
+
+    def refused(self, *args):
+        code, out, log, lanes = self.run_to_status(*args)
+        self.assertEqual(code, 2, out)
+        return out, log, lanes
 
     def test_changes_nothing_outside_a_disposable_guest(self):
         out, log, lanes = self.run_guest("inputs", GUEST_MARKER=os.path.join(self.dir, "absent"))
