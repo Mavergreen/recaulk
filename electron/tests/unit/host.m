@@ -277,6 +277,65 @@ static void released_without_teardown(void) {
     EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 8", @"view 8 close, delegate nil");
 }
 
+// Writes down the loads' events with their numbers
+@interface Loads : NSObject
+@end
+@implementation Loads
+- (void)note:(NSString *)event of:(id<EHEngineView>)from url:(NSString *)url {
+    [gCalls addObject:[NSString stringWithFormat:@"%@ %ld %@", event, (long)[from eventLoadNumber], url]];
+}
+- (void)viewDidStartLoading:(id<EHEngineView>)from { [self note:@"start" of:from url:@""]; }
+- (void)view:(id<EHEngineView>)from didFinishLoadOfURL:(NSString *)url { [self note:@"finish" of:from url:url]; }
+- (void)view:(id<EHEngineView>)from didNavigateInPageToURL:(NSString *)url { [self note:@"inPage" of:from url:url]; }
+- (void)view:(id<EHEngineView>)from didFailLoadOfURL:(NSString *)url error:(NSError *)error {
+    [self note:[NSString stringWithFormat:@"fail %ld", (long)[error code]] of:from url:url];
+}
+@end
+
+static BOOL raises(void (^act)(void)) {
+    @try { act(); } @catch (NSException *e) { return YES; }
+    return NO;
+}
+
+// spec: EHEngine.h loadURL:number: -- the stand-in keeps what an engine promises of a load with a number
+static void stand_in_ends_each_load(void) {
+    id<EHEngineViewDelegate> before = [view() delegate];
+    [view() setDelegate:(id<EHEngineViewDelegate>)[[[Loads alloc] init] autorelease]];
+    [view() loadURL:@"a:1" number:1];
+    [view() start:1];
+    [view() finish:1 url:nil];
+    [view() loadURL:@"a:1#x" number:2];
+    [view() move:2 url:nil];
+    EXPECT(@"view 5 loadURL: a:1 number: 1", @"start 1 ", @"finish 1 a:1", @"view 5 loadURL: a:1#x number: 2", @"inPage 2 a:1#x");
+    [view() start:0];
+    [view() finish:0 url:@"a:link"];
+    EXPECT(@"start 0 ", @"finish 0 a:link");
+    [view() loadURL:@"a:3" number:3];
+    [view() fail:3 url:nil code:NSURLErrorCannotConnectToHost];
+    EXPECT(@"view 5 loadURL: a:3 number: 3", @"fail -1004 3 a:3");
+    // replaced before it starts, replaced after, stopped; and an address that isn't one. None ends inside a call.
+    [view() loadURL:@"a:4" number:4];
+    [view() loadURL:@"a:5" number:5];
+    [view() start:5];
+    [view() loadURL:@"a:6"];
+    [view() loadURL:@"a:7" number:7];
+    [view() stop];
+    [view() loadURL:@"http://a b/" number:8];
+    EXPECT(@"view 5 loadURL: a:4 number: 4", @"view 5 loadURL: a:5 number: 5", @"start 5 ", @"view 5 loadURL: a:6",
+           @"view 5 loadURL: a:7 number: 7", @"view 5 stop", @"view 5 loadURL: http://a b/ number: 8");
+    turn();
+    EXPECT(@"fail -999 4 a:4", @"fail -999 5 a:5", @"fail -999 7 a:7", @"fail -1000 8 http://a b/");
+    CHECK([view() eventLoadNumber] == 0);
+    CHECK(raises(^{ [view() finish:4 url:nil]; }) && raises(^{ [view() start:1]; }) && raises(^{ [view() move:9 url:nil]; }));
+    [view() loadURL:@"a:9" number:9];
+    [view() loadURL:@"http://a b/" number:10];
+    [view() close];
+    turn();
+    CHECK(raises(^{ [view() finish:9 url:nil]; }));
+    [gCalls removeAllObjects];
+    [view() setDelegate:before];
+}
+
 // EHWindow.m's view beside a page that is held still, which writes down each repaint
 @interface EHFullFrameView : NSView
 - (void)setDeclaredGround:(NSColor *)color;
@@ -363,6 +422,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
+    CASE(stand_in_ends_each_load),
 };
 
 static void runCase(void (*run)(void)) {

@@ -16,6 +16,8 @@ void EHLater(id owner, void (^deliver)(id owner), void (^gone)(void));
 // The same, for telling WebKit of a decision. It waits for as long as WebKit itself waits for an answer: by then the page's
 // script or a load can be on the stack, and WebKit1 has never had to begin or end a load there.
 void EHAnswerLater(id owner, void (^deliver)(id owner), void (^gone)(void));
+// Always on the main run loop's next turn, in the same queue and modes.
+void EHNextTurn(id owner, void (^deliver)(id owner), void (^gone)(void));
 // The owner has closed: whatever still waits for it is dropped, and its "gone" run instead, unless nil.
 void EHForget(id owner);
 // Asks what must be answered before this returns, once everything queued before it has been delivered.

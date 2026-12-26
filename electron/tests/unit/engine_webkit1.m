@@ -257,7 +257,7 @@ void file_listener_kinds(void) {
     __block NSArray *paths = nil;
     __block id asked = nil;
     host->onChoose = [^(id<EHEngineView> from, NSDictionary *options, void (^decision)(NSArray *)) {
-        asked = options[@"multiple"];
+        asked = keep(options[@"multiple"]);
         decision(paths);
         decision(@[@"/again"]);
     } copy];
@@ -306,7 +306,7 @@ void edge_color_of_a_clear_page(void) {
     id<EHEngineView> view = viewFor(host, 1, nil);
     __block NSColor *color = nil;
     __block int times = 0;
-    void (^completion)(NSColor *) = ^(NSColor *given) { times++; color = [[given retain] autorelease]; };
+    void (^completion)(NSColor *) = ^(NSColor *given) { times++; color = keep(given); };
     // The colour's channels, 0 to 255, or "nil"
     NSString *(^edge)(void) = ^NSString *{
         times = 0;
@@ -1186,7 +1186,7 @@ static void withCache(void (*use)(void)) {
 
 const EHForms kWebKit1Forms = {
     .runtime = renderer, .textOf = textOf, .resultOf = resultOf, .push = pushed, .reply = reply, .poke = poke,
-    .withCookies = withCookies, .withCache = withCache, .attributed = NO, .failsBeforeNext = YES,
+    .withCookies = withCookies, .withCache = withCache, .attributed = NO,
 };
 
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- WKWebView hands the CFHTTPCookieStorage inside the shared cookie storage to its

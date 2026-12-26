@@ -5,6 +5,9 @@
 // answers is in the properties beside it. A test sends an event by calling the view's delegate itself, as the engine would.
 // late: a completion comes on the main run loop's next turn, not before the call returns. close gives the ones that wait
 // their empty answer, once.
+//
+// spec: EHEngine.h loadURL:number: -- the view ends each load with a number once. By itself it ends, a turn later, one whose
+// address isn't valid, and one that stop or another loadURL: replaces. A test starts and ends the others; closed, it ends none.
 #import "EHEngine.h"
 #import "EHMainProcess.h"
 
@@ -31,7 +34,12 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property (retain) NSBitmapImageRep *image;
 @property (retain) NSData *pdf;
 @property (retain) NSColor *edgeColor;               // as it is when edgeColorWithCompletion: is called
-@property NSInteger eventLoadNumber;                 // for a test to set round an event
+// Each tells the delegate at once, with this number. Raises for a load that has ended or never began, and for a second start; 0
+// is one that the page began. finish: and move: (to a place in the page) name the load's own address, or url for 0.
+- (void)start:(NSInteger)number;
+- (void)finish:(NSInteger)number url:(NSString *)url;
+- (void)move:(NSInteger)number url:(NSString *)url;
+- (void)fail:(NSInteger)number url:(NSString *)url code:(NSInteger)code;
 @end
 
 @interface StandInEngine : NSObject <EHEngine>

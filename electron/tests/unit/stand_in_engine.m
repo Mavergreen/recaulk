@@ -99,6 +99,8 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
     NSView *_view;
     BOOL _closed;
     NSMutableArray *_waiting;   // blocks, each given whether the view closed first
+    NSMutableDictionary *_loads;   // number -> address, of the loads with a number that haven't ended
+    NSMutableSet *_started;        // those of them that have started
 }
 @synthesize calls = _calls, late = _late, entries = _entries, at = _at, result = _result, found = _found, printed = _printed;
 @synthesize dragsWindow = _dragsWindow, image = _image, pdf = _pdf, delegate = _delegate, viewId = _viewId;
@@ -117,13 +119,16 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
     _userAgent = [[configuration userAgent] copy];
     _view = [[NSView alloc] initWithFrame:[configuration frame]];
     _waiting = [[NSMutableArray alloc] init];
+    _loads = [[NSMutableDictionary alloc] init];
+    _started = [[NSMutableSet alloc] init];
     _zoomFactor = 1;
     return self;
 }
 - (void)dealloc {
     [self close];
     [_calls release]; [_entries release]; [_result release]; [_image release]; [_pdf release]; [_edgeColor release]; [_preloadScripts release];
-    [_userAgent release]; [_view release]; [_waiting release];
+    [_userAgent release]; [_view release]; [_waiting release]; [_loads release];
+    [_started release];
     [super dealloc];
 }
 
@@ -143,11 +148,67 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 
 - (NSView *)view { return _view; }
 - (BOOL)closed { return _closed; }
-- (void)loadURL:(NSString *)url { SAY(@"loadURL: %@", url); }
-- (void)loadURL:(NSString *)url number:(NSInteger)number { SAY(@"loadURL: %@ number: %ld", url, (long)number); }
+- (void)loadURL:(NSString *)url { SAY(@"loadURL: %@", url); [self replaceWith:url number:0]; }
+- (void)loadURL:(NSString *)url number:(NSInteger)number {
+    SAY(@"loadURL: %@ number: %ld", url, (long)number);
+    [self replaceWith:url number:number];
+}
+- (void)replaceWith:(NSString *)url number:(NSInteger)number {
+    BOOL valid = [NSURL URLWithString:url] != nil;
+    if (valid) [self giveUp];
+    if (!number || _closed) return;
+    _loads[@(number)] = url;
+    if (!valid) [self end:number later:NSURLErrorBadURL];
+}
+- (void)giveUp { for (NSNumber *number in [_loads allKeys]) [self end:[number integerValue] later:NSURLErrorCancelled]; }
+- (void)end:(NSInteger)number later:(NSInteger)code {
+    NSString *url = [[_loads[@(number)] retain] autorelease];
+    [_loads removeObjectForKey:@(number)];
+    [_started removeObject:@(number)];
+    nextTurn(^{
+        NSError *error = [NSError errorWithDomain:NSURLErrorDomain code:code userInfo:nil];
+        if (!_closed) [self tellOf:number event:^{ [_delegate view:self didFailLoadOfURL:url error:error]; }];
+    });
+}
+// As an engine does, it holds itself and the delegate meanwhile
+- (void)tellOf:(NSInteger)number event:(void (^)(void))event {
+    [[self retain] autorelease];
+    [[(id)_delegate retain] autorelease];
+    NSInteger outer = _eventLoadNumber;
+    _eventLoadNumber = number;
+    event();
+    _eventLoadNumber = outer;
+}
+- (void)start:(NSInteger)number {
+    if (number && (!_loads[@(number)] || [_started containsObject:@(number)]))
+        [NSException raise:NSInvalidArgumentException format:@"load %ld can't start", (long)number];
+    if (number) [_started addObject:@(number)];
+    [self tellOf:number event:^{ [_delegate viewDidStartLoading:self]; }];
+}
+- (NSString *)end:(NSInteger)number url:(NSString *)url {
+    if (!number) return url;
+    NSString *its = [[_loads[@(number)] retain] autorelease];
+    if (!its) [NSException raise:NSInvalidArgumentException format:@"load %ld has ended, or never began", (long)number];
+    [_loads removeObjectForKey:@(number)];
+    [_started removeObject:@(number)];
+    return its;
+}
+- (void)finish:(NSInteger)number url:(NSString *)url {
+    url = [self end:number url:url];
+    [self tellOf:number event:^{ [_delegate view:self didFinishLoadOfURL:url]; }];
+}
+- (void)move:(NSInteger)number url:(NSString *)url {
+    url = [self end:number url:url];
+    [self tellOf:number event:^{ [_delegate view:self didNavigateInPageToURL:url]; }];
+}
+- (void)fail:(NSInteger)number url:(NSString *)url code:(NSInteger)code {
+    url = [self end:number url:url];
+    NSError *error = [NSError errorWithDomain:NSURLErrorDomain code:code userInfo:nil];
+    [self tellOf:number event:^{ [_delegate view:self didFailLoadOfURL:url error:error]; }];
+}
 - (void)loadHTML:(NSString *)html baseURL:(NSURL *)base { SAY(@"loadHTML:"); }
 - (void)reloadIgnoringCache:(BOOL)ignoringCache { SAY(@"reloadIgnoringCache: %d", ignoringCache); }
-- (void)stop { SAY(@"stop"); }
+- (void)stop { SAY(@"stop"); [self giveUp]; }
 - (void)reloadInFreshPage { SAY(@"reloadInFreshPage"); }
 - (BOOL)moveTo:(NSInteger)index {
     if (index < 0 || index >= (NSInteger)[_entries count]) return NO;
@@ -201,6 +262,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
     if (_closed) return;
     _closed = YES;
     SAY(@"close, delegate %@", _delegate ? @"set" : @"nil");
+    [_loads removeAllObjects];
     NSArray *waiting = [[_waiting copy] autorelease];
     [_waiting removeAllObjects];
     for (void (^each)(BOOL) in waiting) each(YES);
