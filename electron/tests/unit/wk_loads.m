@@ -345,19 +345,22 @@ static void steps_not_taken(void) {
 
 // The WKNavigation of each request that the engine gives WebKit
 static NSMutableArray *gNavigations;
+static void (^gAfterRequest)(void);   // called a turn after each, before WebKit asks about it
 static WKNavigation *(*gLoadRequest)(id, SEL, NSURLRequest *);
 static WKNavigation *noteRequest(id self, SEL _cmd, NSURLRequest *request) {
     WKNavigation *navigation = gLoadRequest(self, _cmd, request);
     if (navigation) [gNavigations addObject:navigation];
+    if (gAfterRequest) dispatch_async(dispatch_get_main_queue(), gAfterRequest);
     return navigation;
 }
 
-// Whatever comes late of a load that was replaced, the next one waits for the host. The late start is made up.
+// Whatever comes late of a load that was replaced, the next one waits for the host. The late start is made up, and so is the commit.
 static void host_decides(void) {
     gNavigations = [NSMutableArray array];
     Method method = class_getInstanceMethod([WKWebView class], @selector(loadRequest:));
     gLoadRequest = (void *)method_setImplementation(method, (IMP)noteRequest);
-    for (int allow = 0; allow < 2; allow++) {
+    for (int way = 0; way < 4; way++) {
+        BOOL allow = way & 1, commits = way >> 1;   // commits: before WebKit has asked about the second
         Host *host = [[Host new] autorelease];
         id<EHEngineView> view = viewFor(host, 1, nil);
         WKWebView *page = pageOf(view);
@@ -370,11 +373,17 @@ static void host_decides(void) {
             asked++;
             if (asked == 1) { decision(EHPolicyAllow); [from loadURL:served(@"page?second") number:2]; } else held = [decision copy];
         } copy];
+        __block int made = 0;
+        if (commits) gAfterRequest = [[^{
+            if ([gNavigations count] == 2 && !made++) { CHECK(asked == 1, @"too late to test"); [[page navigationDelegate] webView:page didCommitNavigation:nil]; }
+        } copy] autorelease];
         [view loadURL:otherSite(@"page?first") number:1];
-        CHECK(waitFor(^BOOL { return held != nil; }));
-        [[page navigationDelegate] webView:page didStartProvisionalNavigation:gNavigations[0]];
+        CHECK(waitFor(^BOOL { return held != nil; }), @"%d: the host wasn't asked: %@", way, host->loads);
+        if (!commits) [[page navigationDelegate] webView:page didStartProvisionalNavigation:gNavigations[0]];
         letPass(0.5);
-        CHECK(asked == 2 && [endsOf(2, host->loads) count] == 0 && [[view currentURL] isEqual:served(@"page")], @"before the host answered: %d %@", asked, host->loads);
+        gAfterRequest = nil;
+        CHECK(made == commits && asked == 2 && [endsOf(2, host->loads) count] == 0 && [[view currentURL] isEqual:served(@"page")], @"%d, before the host answered: %d %d %@", way, made, asked, host->loads);
+        if (!held) { [view close]; continue; }
         held(allow);
         CHECK(waitFor(^BOOL { return ended(host, 2); }));
         letPass(0.3);
