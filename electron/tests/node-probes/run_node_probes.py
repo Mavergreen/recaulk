@@ -901,13 +901,14 @@ class Probes(object):
             tick, cover = Tick(self), None
             try:
                 app = App(self, "n2", zero=zero, state=state, **({"held": "1"} if held == "held" else {}))
-                if state == "covered":
+                if state in ("covered", "background"):
                     if not app.until(["ready"], 20):
                         app.complain()
                         app.check()
                         raise Missing("it was not ready within 20 s")
                     time.sleep(1.5)
-                    cover = App(self, "cover", app="Node Cover", without_node="1")
+                    cover = App(self, "cover", app="Node Cover", without_node="1",
+                                **({"beside": "1"} if state == "background" else {}))
                     covering = cover.until(["covering"], 20)
                     if not covering:
                         cover.complain()
@@ -1281,7 +1282,7 @@ class Probes(object):
                             "int", "hup", "fatal"], self.n3) +
                 each("n6", [who + ":" + handler for handler in ("off", "on") for who in ("main", "worker", "spawnSync")], self.n6) +
                 [(("n7b",), self.n7b)] + each("n4", ["without_node"], self.n4) +
-                each("n2", ["covered:free", "hidden:free"], self.n2) + [(("guest",), self.guest)] +
+                each("n2", ["covered:free", "hidden:free", "background:free"], self.n2) + [(("guest",), self.guest)] +
                 # what crashes on purpose, so that nothing runs beside a held process
                 each("n5", N5_CASES, self.n5))
 

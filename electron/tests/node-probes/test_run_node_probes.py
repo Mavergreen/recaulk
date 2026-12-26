@@ -448,10 +448,10 @@ class Covered(Base):
         self.assertFalse(r.seen_of(self.looked(self.OURS, occlusion=8192), 90)["visible"])
         self.assertIs(r.seen_of(self.looked(self.OVER, self.OURS), None)["covered"], False)     # a case without a cover
 
-    def attempt(self, covering="(1.0, '{}')", ends=False):
-        """What N2 covered:free reports, with stand-ins for both apps and the control."""
-        test, probes = self, self.probes()
-        good = bare(t.MAKE["n2"]("covered:free"))
+    def attempt(self, covering="(1.0, '{}')", ends=False, case="covered:free", windows=None):
+        """What N2's CASE reports, with stand-ins for both apps and the control."""
+        test, probes, self.options = self, self.probes(), {}
+        good, asked = bare(t.MAKE["n2"](case)), case
 
         class App(object):
             stopped = []
@@ -459,13 +459,14 @@ class Covered(Base):
 
             def __init__(self, probes, case, **more):
                 self.case = case
+                test.options[case] = more
 
             def until(self, names, seconds):
                 return eval(covering) if self.case == "cover" else (1.0, "")
 
             def reports(self, limit):
                 return [dict((name, good[name]) for name in ("from", "to", "node", "state")) | {
-                    "looks": [test.looked(test.OVER, test.OURS)]}]
+                    "looks": [test.looked(*windows or (test.OVER, test.OURS))]}]
 
             def alive(self):
                 return not (ends and self.case == "cover")
@@ -487,9 +488,17 @@ class Covered(Base):
         for name, stand_in in (("App", App), ("Tick", Tick)):
             self.addCleanup(setattr, r, name, getattr(r, name))
             setattr(r, name, stand_in)
-        lines = self.printed(lambda: probes.n2("covered:free"))
+        lines = self.printed(lambda: probes.n2(asked))
         self.assertEqual(App.stopped, ["cover"])
-        return v.read_log(lines)[0]["n2", "covered:free"][0]
+        return v.read_log(lines)[0]["n2", asked][0]
+
+    def test_an_app_in_the_background_has_another_beside_it(self):
+        report = self.attempt(case="background:free", windows=(dict(self.OVER, layer=0, bounds=[804, 42, 200, 100]), self.OURS))
+        self.assertEqual((report["status"], report["seen"][0]["covered"], report["seen"][0]["above"]), ("ok", False, []))
+        self.assertEqual((self.options["cover"]["beside"], self.options["n2"]["state"]), ("1", "background"))
+        self.assertNotIn("held", self.options["n2"])
+        self.attempt()
+        self.assertNotIn("beside", self.options["cover"])
 
     def test_the_report_says_what_was_above(self):
         report = self.attempt()

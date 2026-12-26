@@ -90,6 +90,9 @@ n2      covered:held, hidden:held, covered:free, hidden:free    with the NSProce
                  false, true and true and "state" does not go back from covered; then covered:held passes only if covered:free
                  naps in the same run. The rest is recorded: the windows above, AppKit's occlusionState, whether the app was
                  active, the screens and the displays
+        background:free    recorded, not judged: the same without the activity, with the app behind another one that covers none of its
+                 window. "state" says whether the window was visible (occlusionState) and the app not active. If it naps, being covered
+                 is not what App Nap waits for. No answer, or one that shows nothing, is NO ANSWER, as in n8
 n3      quit, logout, exit_menu, exit_modal, exit_will_quit, exit_webkit_delegate, term_twice, int, hup, fatal
                  The app sets process.exitCode to 23 first, and the exit_ cases call process.exit(24). An AppKit ending gives
                  0, so the status tells which it was. fatal is an exception that nothing catches
@@ -258,7 +261,7 @@ CASES = {
               "exit_under_load"),
     "n1": tuple("%s:%s" % (run, case) for run in ("planted", "real") for case in N1_MODES) + ("idle",),
     "n1b": ("idle", "busy"),
-    "n2": ("covered:held", "hidden:held", "covered:free", "hidden:free"),
+    "n2": ("covered:held", "hidden:held", "covered:free", "hidden:free", "background:free"),
     "n3": tuple(N3_CASES),
     "n4": ("with_node", "without_node"),
     "n6": tuple("%s:%s" % (who, handler) for handler in ("on", "off") for who in ("main", "worker", "spawnSync")),
@@ -836,6 +839,25 @@ def taken_back(report, start, end):
     return False
 
 
+def background(run, found):
+    """Whether an app naps with its window in full view, once it is not in front. Recorded only."""
+    try:
+        report = finished(run.attempts("n2", "background:free")[0][0])
+        start, end = window_of(report, N2_MS)
+        node, stalls = times_of(report, "node"), control_of(report, start, end)
+        if not held(report, start, end):
+            raise Incomplete("it was not in view behind another app all through")
+        if "seen" in report and [one for one in list_of(report, "seen", lambda one: isinstance(one, dict), "looks") if one.get("covered")]:
+            raise Incomplete("Node Cover's window hid it")
+        late = [alike(stalls, a, b, b - a - N2_PERIOD_MS) for a, b in gaps(node, start, end) if b - a > N2_GAP_MS]
+        if late and False not in late:
+            raise Incomplete("Node was late as the guest was")
+        found.note("background:free: in view, and not in front: %s, longest gap %d ms" % (
+            "IT NAPPED" if late else "no nap", longest_gap(node, start, end)))
+    except Incomplete as why:
+        found.unanswered("background:free: %s" % why)
+
+
 def judge_n2(run, found):
     """AppKit's word that the window was covered is enough. In run 51905742901 it never came, so the window server's list is too,
     unless AppKit takes such a word back. But then only a covered:free that naps shows that the cover did anything."""
@@ -875,7 +897,8 @@ def judge_n2(run, found):
             found.note("%s: %s" % (case, words))
         else:
             found.add(kind, "%s: %s" % (case, words))
-    each(found, CASES["n2"], judge)
+    each(found, [case for case in CASES["n2"] if case != "background:free"], judge)
+    background(run, found)
     if needs_nap and "covered:free" not in napped:
         found.add("INCOMPLETE", "covered:held: only the window server lists its window as covered, and covered:free did not nap")
     found.notes.insert(0, "App Nap seen without the activity" if napped else "App Nap not seen")

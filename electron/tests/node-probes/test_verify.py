@@ -266,8 +266,8 @@ class TheLog(Case):
     def test_every_case_must_be_there_once_and_finished(self):
         for report in GOOD:
             others = [one for one in GOOD if one is not report]
-            if (report["probe"], report["case"]) == ("n4", "without_node"):
-                continue    # N4's own tests say when it is needed
+            if (report["probe"], report["case"]) in (("n4", "without_node"), ("n2", "background:free")):
+                continue    # only recorded: their own tests say what becomes of a lost answer
             for made, words in ((others, "no report"), (GOOD + [dict(report, seq=5)], "attempts 1, 1" if "attempt" in report else "reported 2 times"),
                                 (others + [dict(report, status="timeout", reason="killed")], "did not finish: timeout, killed"),
                                 (others + [dict((k, x) for k, x in report.items() if k != "status")], "did not finish")):
@@ -291,7 +291,8 @@ class TheLog(Case):
     def test_no_field_can_be_left_out_or_be_nonsense(self):
         gone = object()
         # what is right there all the same: judge_lane asks only for something true, or for something that is there
-        fine = lambda path, nonsense: (report["case"] == "without_node" or report["case"].endswith(":free") and path[0] == "state" or
+        fine = lambda path, nonsense: (report["case"] in ("without_node", "background:free") or
+                                       report["case"].endswith(":free") and path[0] == "state" or
                                        path in (("mip", "installed"), ("mip", "plugins")) or
                                        path == ("mip", "disabled") and nonsense is not gone or
                                        path == ("keychain",) and nonsense not in (gone, "") or
@@ -1027,6 +1028,33 @@ class N2(Case):
             self.assertEqual("App Nap not seen", naps(node=slow(9000), control=stalled(49000, 58000)))
             self.assertEqual("App Nap not seen", naps(node=slow(1500)))
             self.assertEqual("App Nap not seen", naps(node=slow(9000), state=[]))
+
+
+class N2InTheBackground(Case):
+    """A window in full view of an app that is not in front: whether App Nap needs a window to be covered at all."""
+
+    def test_it_is_recorded(self):
+        self.assertIn("background:free: in view, and not in front: no nap, longest gap 1000 ms", self.passes(n2("background:free")))
+        self.assertIn("background:free: in view, and not in front: IT NAPPED, longest gap 9000 ms",
+                      self.passes(n2("background:free", node=slow(9000))))
+        # and it is not what shows that a covered window naps
+        self.assertIn("App Nap not seen", self.passes(n2("background:free", node=slow(9000))))
+
+    def test_no_answer(self):
+        covered = [{"ms": ms, "covered": on} for ms, on in ((100, False), (400, True), (121000, True))]
+        late = n2("background:free", node=slow(9000), control=stalled(49000, 58000))
+        for changed, words in ((n2("background:free", state=[[0, True], [60000, False]]),
+                                "it was not in view behind another app all through"),
+                               (n2("background:free", seen=covered), "Node Cover's window hid it"),
+                               (late, "Node was late as the guest was"),
+                               (dict(n2("background:free"), status="timeout", reason="killed"), "did not finish: timeout, killed")):
+            found = judged(changed)
+            self.assertEqual(("PASS", "PASS"), (found["n2"][0], found["run A"][0]))
+            self.assertIn("NO ANSWER: background:free: ", found["n2"][1])
+            self.assertIn(words, found["n2"][1])
+        gone = [one for one in GOOD if one["case"] != "background:free"]
+        self.assertIn("background:free: no report", dict((probe, words) for probe, _, words in v.judge(log(gone)))["n2"])
+        self.verdict("FAIL", "it crashed", dict(n2("background:free"), status="crashed", reason="signal 11"))
 
 
 class N3(Case):

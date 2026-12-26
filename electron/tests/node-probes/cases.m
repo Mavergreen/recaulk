@@ -370,12 +370,19 @@ static NSDictionary *look(NSWindow *which) {
              @"number": @([which windowNumber]), @"screens": screens, @"displays": displays, @"windows": windows};
 }
 
-static void cover(void) {       // another app's, above every normal window, until it is killed
+// another app's, above every normal window, until it is killed. With --beside, a small one that hides nothing of n2's, whose app
+// takes n2's place in front
+static void cover(void) {
+    BOOL beside = option(@"beside") != nil;
     NSRect everywhere = NSZeroRect;
     for (NSScreen *screen in [NSScreen screens]) everywhere = NSUnionRect(everywhere, [screen frame]);
+    if (beside) {               // the far corner from openWindow's
+        NSRect screen = [[NSScreen mainScreen] visibleFrame];
+        everywhere = NSMakeRect(NSMaxX(screen) - 220, NSMaxY(screen) - 120, 200, 100);
+    }
     NSWindow *all = [[NSWindow alloc] initWithContentRect:everywhere styleMask:NSBorderlessWindowMask
                                                   backing:NSBackingStoreBuffered defer:NO];
-    [all setLevel:NSFloatingWindowLevel];
+    [all setLevel:beside ? NSNormalWindowLevel : NSFloatingWindowLevel];
     [all setAnimationBehavior:NSWindowAnimationBehaviorNone];   // 10.9's window server lets no window that is scaled or faded hide one
     [all setOpaque:YES];
     [all setBackgroundColor:[NSColor grayColor]];
@@ -395,16 +402,22 @@ static void cover(void) {       // another app's, above every normal window, unt
 
 static void n2(void) {
     NSMutableArray *state = [NSMutableArray new], *looks = [NSMutableArray new];
-    BOOL hiding = [option(@"state") isEqual:@"hidden"];
+    BOOL hiding = [option(@"state") isEqual:@"hidden"], background = [option(@"state") isEqual:@"background"];
     openWindow();
     openView(NSMakeRect(0, 0, 300, 200), PAGE);
-    BOOL (^now)(void) = [^BOOL { return hiding ? [NSApp isHidden] : !([window occlusionState] & NSWindowOcclusionStateVisible); } copy];
+    BOOL (^now)(void) = [^BOOL {
+        BOOL visible = ([window occlusionState] & NSWindowOcclusionStateVisible) != 0;
+        return hiding ? [NSApp isHidden] : background ? visible && ![NSApp isActive] : !visible;
+    } copy];
     void (^mark)(NSNotification *) = ^(NSNotification *n) { [state addObject:@[ms(probe_now()), @(now())]]; };
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     if (hiding)
         for (NSString *name in @[NSApplicationDidHideNotification, NSApplicationDidUnhideNotification])
             [center addObserverForName:name object:nil queue:nil usingBlock:mark];
     else [center addObserverForName:NSWindowDidChangeOcclusionStateNotification object:window queue:nil usingBlock:mark];
+    if (background)
+        for (NSString *name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification])
+            [center addObserverForName:name object:nil queue:nil usingBlock:mark];
     if (option(@"held"))
         [[[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
                                                         reason:@"Node's timers"] retain];
