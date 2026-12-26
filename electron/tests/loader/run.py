@@ -711,6 +711,17 @@ class Loader(Base):
         self.node()
         self.assertIn("node=24.99.0/137 cxx=%s differs=0" % CXX, self.starts())
 
+    def test_a_strict_app_keeps_the_major_that_it_was_made_for(self):
+        """An app made for an older Node was converted for this one: its own major isn't there"""
+        self.receipt = self.of("28.3.3")
+        self.receipt["input"]["electron"]["node"] = "18.18.2"
+        self.receipt["mode"] = "strict"
+        self.write_receipt()
+        self.refused_for("node", "Node: this runtime has Node 24.99.0; the app was made for ")
+        self.receipt["mode"] = "no-strict"
+        self.write_receipt()
+        self.assertIn("node=24.99.0/137 cxx=%s differs=1" % CXX, self.starts())
+
     def test_what_an_addon_needs(self):
         cxx = {"product": "libcxx22", "min_version": CXX}
         path = receipts.RES + "app.asar/a.node"
@@ -727,6 +738,9 @@ class Loader(Base):
                     self.refused_for(requirement, "a.node")
                 else:
                     self.starts()
+        # and that is seen before the core is opened: here there is none
+        os.remove(os.path.join(self.home, "core.dylib"))
+        self.refused_for("cxx-runtime", "a.node")
 
     def test_a_status_that_got_worse(self):
         finding = [f for f in receipts.SAMPLE["findings"] if f.get("id") == "cap:window-open"][0]
