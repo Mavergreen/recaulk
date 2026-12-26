@@ -44,7 +44,7 @@ build mavericks "$D/mavericks" -fuse-ld=lld "--ld-path=$CL/bin/ld64.lld"
 loads="$("$CL/bin/llvm-otool" -l "$D/mavericks" | awk '$1 == "cmd" { d = ($2 ~ /_DYLIB$/) } d && $1 == "name" { print $2 }' | sort | xargs)"
 want='/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation /usr/lib/libSystem.B.dylib /usr/lib/libobjc.A.dylib'
 [ "$loads" = "$want" ] || bad "it loads $loads"
-found="$(mavericks -M "$H/EHAcceptance.m" | tr ' ' '\n' | grep -E '/(WebKit|AppKit|Cocoa)\.framework/|runtime/host/' | grep -v 'host/EHAcceptance\.[hm]$' || :)"
+found="$(mavericks -M "$H/EHAcceptance.m" | tr ' ' '\n' | grep -E '/(WebKit|AppKit|Cocoa)\.framework/|runtime/host/' | grep -v -e 'host/EHAcceptance\.[hm]$' -e 'host/EHAcceptor\.h$' || :)"
 [ -z "$found" ] || bad "EHAcceptance includes $found"
 
 [ "$(uname -s)" = Darwin ] || { echo 'acceptance: built, but NOTRUN on this host: it runs on macOS only'; exit 0; }

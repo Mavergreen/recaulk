@@ -67,6 +67,8 @@ scan() {   # scan DIR: applies every rule to DIR
   rule 'the child' 'EHChildMainProcess' 'EHChildMainProcess.*' 'main.m'
   # spec: electron/runtime/host/EHTestAcceptor.h -- it lets an app do all; the core has neither of these files
   rule 'what accepts everything' 'EHTestAccept[a-z]*' 'EHTestAcceptor.*' 'main.m'
+  # spec: electron/runtime/loader/loader.h launched -- it alone gives the app's state, and writes that the app was launched
+  rule "the app's state" 'EHAppStateMake'
   # spec: electron/runtime/host/EHEnvironment.h -- nothing in the host asks the environment, which another app may have set, except
   #       for what a test program delays; and only the test host has switches
   rule 'the environment' 'getenv|setenv|putenv|environ|_NSGetEnviron|NSProcessInfo[^;]* environment' 'EHEnvironment.*' 'EHWebKit1Engine.m' 'EHChildMainProcess.m'
@@ -125,6 +127,7 @@ planted Planted.mm 'the fd 3 channel' '@class EHChannel;'
 planted EHApp.m 'the child' '#import "EHChildMainProcess.h"'
 planted EHApp.m 'what accepts everything' '#import "EHTestAcceptor.h"'
 planted EHApp.m 'what accepts everything' '_acceptor = [NSClassFromString(@"EHTestAcceptor") new];'
+planted EHAcceptance.m "the app's state" 'EHAppState *state = EHAppStateMake(content, receipt);'
 planted EHWindow.m 'the environment' 'const char *url = getenv("EH_START_URL");'
 planted main.m 'the environment' 'setenv("EH_DEFAULT_UA", "x", 1);'
 planted EHApp.m 'the environment' 'id e = [[NSProcessInfo processInfo] environment];'

@@ -1,12 +1,13 @@
 // spec: electron/content/grammar.md "The recorded set" -- whether the app may do what it is about to do, for the host: the
 //       checks of EHAccept.h, in the words of an app's developer, each refusal with its observation. Foundation only
 #import <Foundation/Foundation.h>
+#import "EHAcceptor.h"
 #include "loader.h"
 
 extern NSString *const EHAcceptanceErrorDomain;
 
 // What the app was allowed to create. It is its own creation, whatever others are accepted before it is made.
-@interface EHAcceptedCreation : NSObject
+@interface EHAcceptedCreation : NSObject <EHAccepted>
 // Every preference to make it with, as the C library gave it: NSString, NSNumber, NSNull, NSArray and NSDictionary.
 // `partition` is the store's name, and `preload` is relative to the payload's parent. Nothing else may decide either.
 - (NSDictionary *)preferences;
@@ -16,7 +17,7 @@ extern NSString *const EHAcceptanceErrorDomain;
 // What can't be read, or for which there is no memory, is refused too. A refusal always sets the error: its description is for
 // the app, and its failure reason is the C library's. There is no observation where none of the schema's reasons is true: for
 // want of memory, for what only a mistake of the host's can give, and for a value that isn't JSON where no class looks at it.
-@interface EHAcceptance : NSObject
+@interface EHAcceptance : NSObject <EHAcceptor>
 // STATE is what START's launched gave. nil: either is missing, or they are of two receipts.
 + (EHAcceptance *)acceptanceWithState:(EHAppState *)state start:(const EHStart *)start;
 
