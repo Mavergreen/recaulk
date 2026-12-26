@@ -579,15 +579,19 @@ static NSError *pageIsGone(void) {
     NSURL *imageURL = element[@"WebElementImageURL"];
     NSString *selection = [sender stringByEvaluatingJavaScriptFromString:
         @"(window.getSelection && window.getSelection().toString()) || ''"];
-    id<EHEngineViewDelegate> delegate = [self heldDelegate];
-    if (!delegate) return defaultMenuItems;
-    return [delegate view:self menuItemsForContext:@{
+    NSDictionary *context = @{
         @"linkURL": [linkURL absoluteString] ?: @"",
         @"srcURL": [imageURL absoluteString] ?: @"",
         @"selectionText": selection ?: @"",
         @"isEditable": @([[element[@"WebElementIsSelected"] class] isSubclassOfClass:[NSNumber class]]
-                         ? [element[@"WebElementIsSelected"] boolValue] : NO)}
-                 defaults:defaultMenuItems];
+                         ? [element[@"WebElementIsSelected"] boolValue] : NO)};
+    __block NSArray *items = defaultMenuItems;
+    [[self retain] autorelease];
+    EHAskNow(^{
+        id<EHEngineViewDelegate> delegate = [self heldDelegate];
+        if (delegate) items = [delegate view:self menuItemsForContext:context defaults:defaultMenuItems];
+    });
+    return items;
 }
 
 - (void)requestOpen:(NSURL *)url viaLink:(BOOL)viaLink {

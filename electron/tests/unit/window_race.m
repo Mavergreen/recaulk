@@ -39,6 +39,7 @@ static const struct {
 enum { kCaseCount = sizeof kCases / sizeof kCases[0] };
 
 static volatile BOOL gRan, gAnswered, gLoaded;   // the command; the answer; the page that a kLoad asked for
+static volatile int gStarted;                    // responseStarted, told to the app
 
 @interface WebPreferences (WindowRace)
 + (WebPreferences *)standardPreferences;
@@ -129,11 +130,16 @@ static int runCase(int number, const char *port, NSString *directory) {
             gAnswered = YES;
         } else if ([frame[@"n"] isEqual:@"window.didFinishLoad"] && [frame[@"p"][@"url"] isEqual:other]) {
             gLoaded = YES;
+        } else if ([frame[@"p"][@"stage"] isEqual:@"responseStarted"]) {
+            gStarted++;
         }
     }];
 
     if ([question rangeOfString:@"."].location == NSNotFound)
         command(app, @"webRequest.setFilters", @{@"stage": question, @"patterns": @[]});
+    // spec: electron/upstream/runtime/host/EHWindow.m didReceiveResponse: -- told even so, once
+    BOOL response = [question isEqual:@"headersReceived"];
+    if (response) command(app, @"webRequest.setFilters", @{@"stage": @"responseStarted", @"patterns": @[]});
     BOOL redirect = strncmp(kCases[number].name, "redirect", 8) == 0;
     BOOL image = strncmp(kCases[number].name, "image", 5) == 0;
     NSString *page = redirect ? [NSString stringWithFormat:@"http://127.0.0.1:%s/redirect", port]
@@ -157,7 +163,7 @@ static int runCase(int number, const char *port, NSString *directory) {
     for (int i = 0; i < 100 && !gAnswered; i++) turn(0.1);
     turn(1);
     BOOL right = gRan && gAnswered && [[NSApp windows] count] == 0
-        && ([app windowWithId:kWindow] == nil) == (meanwhile == kDestroy) && (meanwhile != kLoad || gLoaded);
+        && ([app windowWithId:kWindow] == nil) == (meanwhile == kDestroy) && (meanwhile != kLoad || gLoaded) && gStarted == response;
     printf("window_race %s: %s\n", kCases[number].name, right ? "ran the command while it waited"
            : !gAnswered ? "the case did not happen" : "ended in the wrong state");
     fflush(stdout);
