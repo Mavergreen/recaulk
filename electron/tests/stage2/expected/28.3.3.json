@@ -196,28 +196,28 @@
     "claims": {
      "after a relaunch": {
       "got": {
-       "cookie": "be029e90e4d14ff1b8d8146b4034822b",
-       "indexedDB": "be029e90e4d14ff1b8d8146b4034822b",
-       "localStorage": "be029e90e4d14ff1b8d8146b4034822b"
+       "cookie": "17fdcce4ef9845d5806ba032ea5f7c84",
+       "indexedDB": "17fdcce4ef9845d5806ba032ea5f7c84",
+       "localStorage": "17fdcce4ef9845d5806ba032ea5f7c84"
       },
       "want": {
-       "cookie": "be029e90e4d14ff1b8d8146b4034822b",
-       "indexedDB": "be029e90e4d14ff1b8d8146b4034822b",
-       "localStorage": "be029e90e4d14ff1b8d8146b4034822b"
+       "cookie": "17fdcce4ef9845d5806ba032ea5f7c84",
+       "indexedDB": "17fdcce4ef9845d5806ba032ea5f7c84",
+       "localStorage": "17fdcce4ef9845d5806ba032ea5f7c84"
       }
      }
     },
     "controls": {
      "it is written": {
       "got": {
-       "cookie": "be029e90e4d14ff1b8d8146b4034822b",
-       "indexedDB": "be029e90e4d14ff1b8d8146b4034822b",
-       "localStorage": "be029e90e4d14ff1b8d8146b4034822b"
+       "cookie": "17fdcce4ef9845d5806ba032ea5f7c84",
+       "indexedDB": "17fdcce4ef9845d5806ba032ea5f7c84",
+       "localStorage": "17fdcce4ef9845d5806ba032ea5f7c84"
       },
       "want": {
-       "cookie": "be029e90e4d14ff1b8d8146b4034822b",
-       "indexedDB": "be029e90e4d14ff1b8d8146b4034822b",
-       "localStorage": "be029e90e4d14ff1b8d8146b4034822b"
+       "cookie": "17fdcce4ef9845d5806ba032ea5f7c84",
+       "indexedDB": "17fdcce4ef9845d5806ba032ea5f7c84",
+       "localStorage": "17fdcce4ef9845d5806ba032ea5f7c84"
       }
      },
      "nothing of this run is there yet": {
@@ -1126,8 +1126,8 @@
       "want": "undefined"
      },
      "its opener": {
-      "got": "http://127.0.0.1:49329/page.html",
-      "want": "http://127.0.0.1:49329/page.html"
+      "got": "http://127.0.0.1:49328/page.html",
+      "want": "http://127.0.0.1:49328/page.html"
      },
      "its script ran": {
       "got": "object",
@@ -1373,28 +1373,28 @@
     "claims": {
      "after a relaunch": {
       "got": {
-       "cookie": "61477b7790b14006b0b95d3453859e86",
-       "indexedDB": "61477b7790b14006b0b95d3453859e86",
-       "localStorage": "61477b7790b14006b0b95d3453859e86"
+       "cookie": "e8fdea6e7c1f4443974e7eea912f034a",
+       "indexedDB": "e8fdea6e7c1f4443974e7eea912f034a",
+       "localStorage": "e8fdea6e7c1f4443974e7eea912f034a"
       },
       "want": {
-       "cookie": "61477b7790b14006b0b95d3453859e86",
-       "indexedDB": "61477b7790b14006b0b95d3453859e86",
-       "localStorage": "61477b7790b14006b0b95d3453859e86"
+       "cookie": "e8fdea6e7c1f4443974e7eea912f034a",
+       "indexedDB": "e8fdea6e7c1f4443974e7eea912f034a",
+       "localStorage": "e8fdea6e7c1f4443974e7eea912f034a"
       }
      }
     },
     "controls": {
      "it is written": {
       "got": {
-       "cookie": "61477b7790b14006b0b95d3453859e86",
-       "indexedDB": "61477b7790b14006b0b95d3453859e86",
-       "localStorage": "61477b7790b14006b0b95d3453859e86"
+       "cookie": "e8fdea6e7c1f4443974e7eea912f034a",
+       "indexedDB": "e8fdea6e7c1f4443974e7eea912f034a",
+       "localStorage": "e8fdea6e7c1f4443974e7eea912f034a"
       },
       "want": {
-       "cookie": "61477b7790b14006b0b95d3453859e86",
-       "indexedDB": "61477b7790b14006b0b95d3453859e86",
-       "localStorage": "61477b7790b14006b0b95d3453859e86"
+       "cookie": "e8fdea6e7c1f4443974e7eea912f034a",
+       "indexedDB": "e8fdea6e7c1f4443974e7eea912f034a",
+       "localStorage": "e8fdea6e7c1f4443974e7eea912f034a"
       }
      },
      "nothing of this run is there yet": {
@@ -1834,6 +1834,49 @@
    },
    "verdict": "recorded"
   },
+  "boxes": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "a box that does not wait": {
+     "ended": "still running after 5000 ms",
+     "errors": [],
+     "said": [
+      "ready",
+      "the box"
+     ],
+     "the page said": []
+    },
+    "a box that waits": {
+     "ended": "still running after 5000 ms",
+     "errors": [],
+     "said": [
+      "ready",
+      "the box"
+     ],
+     "the page said": []
+    },
+    "a box that waits, and SIGTERM": {
+     "ended": "still running after 5000 ms",
+     "errors": [],
+     "said": [
+      "ready",
+      "now"
+     ],
+     "the page said": []
+    },
+    "a box that waits, and SIGTERM twice": {
+     "ended": "SIGTERM",
+     "errors": [],
+     "said": [
+      "ready",
+      "now"
+     ],
+     "the page said": []
+    }
+   },
+   "verdict": "recorded"
+  },
   "bridge": {
    "claims": {},
    "controls": {
@@ -1966,6 +2009,65 @@
      "one object given twice is one there": true,
      "setting it": "object",
      "the exposed object is frozen": true
+    }
+   },
+   "verdict": "recorded"
+  },
+  "bytes": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "a Buffer from a page with Node": {
+     "got": {
+      "invoke": "Uint8Array 2",
+      "sendSync": "Uint8Array 2"
+     },
+     "the app heard": [
+      "Uint8Array(2)",
+      "Uint8Array(2)"
+     ]
+    },
+    "a buffer": {
+     "got": {
+      "invoke": "ArrayBuffer",
+      "sendSync": "ArrayBuffer",
+      "the page then has": 0,
+      "the preload saw": "ArrayBuffer of ArrayBuffer(2)",
+      "the preload wrote": "written"
+     },
+     "the app heard": [
+      "ArrayBuffer(2)",
+      "ArrayBuffer(2)"
+     ]
+    },
+    "a shared buffer": {
+     "got": {
+      "invoke": "throws Error: An object could not be cloned.",
+      "sendSync": "throws Error: An object could not be cloned.",
+      "the page then has": 0,
+      "the preload saw": "throws Error: An object could not be cloned.",
+      "the preload wrote": "throws Error: An object could not be cloned."
+     },
+     "the app heard": []
+    },
+    "a shared buffer from the preload": "throws Uncaught Error: An object could not be cloned.",
+    "a view of a shared buffer": {
+     "got": {
+      "invoke": "throws Error: An object could not be cloned.",
+      "sendSync": "throws Error: An object could not be cloned.",
+      "the page then has": 0,
+      "the preload saw": "throws Error: An object could not be cloned.",
+      "the preload wrote": "throws Error: An object could not be cloned."
+     },
+     "the app heard": []
+    },
+    "the page": {
+     "SharedArrayBuffer": "function",
+     "isolated": "true"
+    },
+    "the preload": {
+     "SharedArrayBuffer": "function",
+     "isolated": "true"
     }
    },
    "verdict": "recorded"
@@ -2475,6 +2577,1543 @@
    },
    "verdict": "recorded"
   },
+  "defaults": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "a preload that is not absolute": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": null,
+     "session": "default",
+     "the preload ran in": []
+    },
+    "no webPreferences at all": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": null,
+     "session": "default",
+     "the preload ran in": []
+    },
+    "no webSecurity": {
+     "a frame with no address got a preload": false,
+     "foreign": "secret",
+     "last": {
+      "allowRunningInsecureContent": true,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": false,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "refused",
+      "isolated": true,
+      "sandboxed": true,
+      "webFrame": {
+       "nodeIntegration": false,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "the page"
+     ]
+    },
+    "nodeIntegration": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": true,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": false,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "required",
+      "isolated": true,
+      "sandboxed": false,
+      "webFrame": {
+       "nodeIntegration": true,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "the page"
+     ]
+    },
+    "nodeIntegration, not isolated": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": false,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": true,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": false,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": true,
+      "mono": "13px",
+      "node": [
+       "require",
+       "process",
+       "Buffer",
+       "module"
+      ],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "required",
+      "isolated": false,
+      "sandboxed": false,
+      "webFrame": {
+       "nodeIntegration": true,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "the page"
+     ]
+    },
+    "nodeIntegrationInSubFrames": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": true,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "refused",
+      "isolated": true,
+      "sandboxed": true,
+      "webFrame": {
+       "nodeIntegration": false,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "a frame",
+      "a srcdoc frame",
+      "the page"
+     ]
+    },
+    "nodeIntegrationInWorker": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": false,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "required",
+      "isolated": true,
+      "sandboxed": false,
+      "webFrame": {
+       "nodeIntegration": false,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "the page"
+     ]
+    },
+    "not isolated": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": false,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": true,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "refused",
+      "isolated": false,
+      "sandboxed": true,
+      "webFrame": {
+       "nodeIntegration": false,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "the page"
+     ]
+    },
+    "not sandboxed": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": false,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "required",
+      "isolated": true,
+      "sandboxed": false,
+      "webFrame": {
+       "nodeIntegration": false,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "the page"
+     ]
+    },
+    "null ones": {
+     "a frame with no address got a preload": false,
+     "foreign": "secret",
+     "last": {
+      "allowRunningInsecureContent": true,
+      "contextIsolation": false,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": false,
+      "webSecurity": false,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": true,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "required",
+      "isolated": false,
+      "sandboxed": false,
+      "webFrame": {
+       "nodeIntegration": false,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "the page"
+     ]
+    },
+    "only a preload": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "refused",
+      "isolated": true,
+      "sandboxed": true,
+      "webFrame": {
+       "nodeIntegration": false,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "the page"
+     ]
+    },
+    "partition empty": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "refused",
+      "isolated": true,
+      "sandboxed": true,
+      "webFrame": {
+       "nodeIntegration": false,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "the page"
+     ]
+    },
+    "partition memory": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "refused",
+      "isolated": true,
+      "sandboxed": true,
+      "webFrame": {
+       "nodeIntegration": false,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "memory",
+     "the preload ran in": [
+      "the page"
+     ]
+    },
+    "partition undefined": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "refused",
+      "isolated": true,
+      "sandboxed": true,
+      "webFrame": {
+       "nodeIntegration": false,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "the page"
+     ]
+    },
+    "the encoding of a page that names none": "windows-1252",
+    "undefined ones": {
+     "a frame with no address got a preload": false,
+     "foreign": "secret",
+     "last": {
+      "allowRunningInsecureContent": true,
+      "contextIsolation": false,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": false,
+      "webSecurity": false,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": true,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "required",
+      "isolated": false,
+      "sandboxed": false,
+      "webFrame": {
+       "nodeIntegration": false,
+       "webviewTag": false
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "the page"
+     ]
+    },
+    "webviewTag": {
+     "a frame with no address got a preload": false,
+     "foreign": "refused: TypeError",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": true
+     },
+     "page": {
+      "WebView": true,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "preload": {
+      "fs": "refused",
+      "isolated": true,
+      "sandboxed": true,
+      "webFrame": {
+       "nodeIntegration": false,
+       "webviewTag": true
+      },
+      "zoom": 1
+     },
+     "session": "default",
+     "the preload ran in": [
+      "the page"
+     ]
+    }
+   },
+   "verdict": "recorded"
+  },
+  "defaults-insecure-content": {
+   "claims": {},
+   "controls": {
+    "no webPreferences at all: the page is secure": {
+     "got": "https:",
+     "want": "https:"
+    },
+    "no webSecurity: the page is secure": {
+     "got": "https:",
+     "want": "https:"
+    }
+   },
+   "notes": {
+    "no webPreferences at all": [
+     "refused",
+     "undefined"
+    ],
+    "no webSecurity": [
+     "loaded",
+     "boolean"
+    ]
+   },
+   "verdict": "recorded"
+  },
+  "defaults-seen": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "autoplayPolicy: other": {
+     "autoplayPolicy": "suspended",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "autoplayPolicy: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "backgroundThrottling: other": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "backgroundThrottling: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "enableDeprecatedPaste: other": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "enableDeprecatedPaste: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "enablePreferredSizeMode: other": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": true,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "enablePreferredSizeMode: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "enableWebSQL: other": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "enableWebSQL: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "experimentalFeatures: other": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1208,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "experimentalFeatures: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "images: other": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "silent",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "images: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "javascript: other": "failed: Script failed to execute, this normally means an error was thrown. Check the renderer console for the error.",
+    "javascript: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "left out": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "minimumFontSize: other": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "larger",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "minimumFontSize: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "offscreen: other": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": true,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "offscreen: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "plugins: other": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "plugins: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "textAreasAreResizable: other": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "none",
+     "webgl": "false"
+    },
+    "textAreasAreResizable: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "webgl: other": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    },
+    "webgl: usual": {
+     "autoplayPolicy": "running",
+     "backgroundThrottling": "visible",
+     "enableDeprecatedPaste": true,
+     "enablePreferredSizeMode": false,
+     "enableWebSQL": true,
+     "experimentalFeatures": 1115,
+     "images": "loaded",
+     "javascript": "object",
+     "minimumFontSize": "as asked",
+     "offscreen": false,
+     "plugins": [
+      5,
+      "true"
+     ],
+     "textAreasAreResizable": "both",
+     "webgl": "false"
+    }
+   },
+   "verdict": "recorded"
+  },
+  "downloads": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "cancelled inside": {
+     "bytes on the disk": "no file",
+     "order": [
+      [
+       "downloadURL returned"
+      ],
+      [
+       "will-download",
+       "progressing",
+       "no bytes",
+       200000
+      ],
+      [
+       "done",
+       "cancelled",
+       "cancelled"
+      ],
+      [
+       "the listener returns",
+       "cancelled",
+       false
+      ]
+     ]
+    },
+    "left alone": {
+     "bytes on the disk": 200000,
+     "order": [
+      [
+       "downloadURL returned"
+      ],
+      [
+       "will-download",
+       "progressing",
+       "no bytes",
+       200000
+      ],
+      [
+       "the listener returns",
+       "progressing",
+       false
+      ],
+      [
+       "updated",
+       "progressing",
+       false
+      ],
+      [
+       "done",
+       "completed",
+       "completed"
+      ]
+     ]
+    },
+    "paused and resumed inside": {
+     "bytes on the disk": 200000,
+     "order": [
+      [
+       "downloadURL returned"
+      ],
+      [
+       "will-download",
+       "progressing",
+       "no bytes",
+       200000
+      ],
+      [
+       "updated",
+       "progressing",
+       true
+      ],
+      [
+       "updated",
+       "progressing",
+       false
+      ],
+      [
+       "the listener returns",
+       "progressing",
+       false
+      ],
+      [
+       "updated",
+       "progressing",
+       false
+      ],
+      [
+       "done",
+       "completed",
+       "completed"
+      ]
+     ]
+    },
+    "paused inside, and cancelled later": {
+     "bytes on the disk": "no file",
+     "order": [
+      [
+       "downloadURL returned"
+      ],
+      [
+       "will-download",
+       "progressing",
+       "no bytes",
+       200000
+      ],
+      [
+       "updated",
+       "progressing",
+       true
+      ],
+      [
+       "the listener returns",
+       "progressing",
+       true
+      ],
+      [
+       "updated",
+       "progressing",
+       true
+      ],
+      [
+       "cancel",
+       true
+      ],
+      [
+       "done",
+       "cancelled",
+       "cancelled"
+      ]
+     ]
+    },
+    "paused inside, and resumed later": {
+     "bytes on the disk": 200000,
+     "order": [
+      [
+       "downloadURL returned"
+      ],
+      [
+       "will-download",
+       "progressing",
+       "no bytes",
+       200000
+      ],
+      [
+       "updated",
+       "progressing",
+       true
+      ],
+      [
+       "the listener returns",
+       "progressing",
+       true
+      ],
+      [
+       "updated",
+       "progressing",
+       true
+      ],
+      [
+       "resume",
+       true,
+       true
+      ],
+      [
+       "updated",
+       "progressing",
+       false
+      ],
+      [
+       "done",
+       "completed",
+       "completed"
+      ]
+     ]
+    },
+    "refused by preventDefault": {
+     "bytes on the disk": "no file",
+     "order": [
+      [
+       "downloadURL returned"
+      ],
+      [
+       "will-download",
+       "progressing",
+       "no bytes",
+       200000
+      ],
+      [
+       "the listener returns",
+       "progressing",
+       false
+      ],
+      [
+       "done",
+       "cancelled",
+       "cancelled"
+      ],
+      [
+       "done",
+       "cancelled",
+       "cancelled"
+      ]
+     ]
+    }
+   },
+   "verdict": "recorded"
+  },
+  "endings": {
+   "claims": {},
+   "controls": {
+    "an app that quits starts first": {
+     "got": "ready",
+     "want": "ready"
+    }
+   },
+   "notes": {
+    "an exception": {
+     "ended": "still running after 4500 ms",
+     "errors": [],
+     "said": [
+      "ready"
+     ]
+    },
+    "an exception before ready": {
+     "ended": "still running after 4500 ms",
+     "errors": [],
+     "said": []
+    },
+    "an unhandled rejection": {
+     "ended": 9,
+     "errors": [
+      "(node:3966) UnhandledPromiseRejectionWarning: Error: nobody handles this",
+      "    at an unhandled rejection (OWN/app/ended/main.js:69:52)",
+      "    at OWN/app/ended/main.js:172:10",
+      "(Use `Electron --trace-warnings ...` to show where the warning was created)",
+      "(node:3966) UnhandledPromiseRejectionWarning: Unhandled promise rejection. This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). To terminate the node process on unhandled promise rejection, use the CLI flag `--unhandled-rejections=strict` (see https://nodejs.org/api/cli.html#cli_unhandled_rejections_mode). (rejection id: 1)"
+     ],
+     "said": [
+      "ready",
+      "a timer ran",
+      "still here",
+      "exit 9",
+      "quit 9"
+     ]
+    },
+    "app.exit": {
+     "ended": 4,
+     "errors": [],
+     "said": [
+      "ready",
+      "exit 4",
+      "quit 4",
+      "after app.exit"
+     ]
+    },
+    "app.quit": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      "before-quit",
+      "will-quit",
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "app.quit, and a window refuses": {
+     "ended": 9,
+     "errors": [],
+     "said": [
+      "ready",
+      "before-quit",
+      "close",
+      "refused",
+      "a timer ran",
+      "still here",
+      "closed",
+      "exit 9",
+      "quit 9"
+     ]
+    },
+    "app.quit, with a window": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      "before-quit",
+      "close",
+      "closed",
+      "will-quit",
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "app.quit, with an exitCode": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      "before-quit",
+      "will-quit",
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "nothing left to do": {
+     "ended": "still running after 4500 ms",
+     "errors": [],
+     "said": [
+      "ready"
+     ]
+    },
+    "process.exit": {
+     "ended": 5,
+     "errors": [],
+     "said": [
+      "ready",
+      "exit 5",
+      "quit 5",
+      "after process.exit"
+     ]
+    },
+    "process.exit before ready": {
+     "ended": 5,
+     "errors": [],
+     "said": []
+    },
+    "process.exit in a window's close": {
+     "ended": 7,
+     "errors": [],
+     "said": [
+      "ready",
+      "close",
+      "closed",
+      "exit 7",
+      "quit 7",
+      "after process.exit"
+     ]
+    },
+    "process.exit in before-quit": {
+     "ended": 6,
+     "errors": [],
+     "said": [
+      "ready",
+      "before-quit",
+      "exit 6",
+      "quit 6",
+      "after process.exit"
+     ]
+    },
+    "process.exit, with a window": {
+     "ended": 5,
+     "errors": [],
+     "said": [
+      "ready",
+      "closed",
+      "exit 5",
+      "quit 5",
+      "after process.exit"
+     ]
+    },
+    "process.exit, with an exitCode": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      "exit 0",
+      "quit 0",
+      "after process.exit"
+     ]
+    },
+    "the last window closes": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      "close",
+      "closed",
+      "before-quit",
+      "will-quit",
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "the last window closes, and somebody listens": {
+     "ended": 9,
+     "errors": [],
+     "said": [
+      "ready",
+      "close",
+      "closed",
+      "window-all-closed",
+      "a timer ran",
+      "still here",
+      "exit 9",
+      "quit 9"
+     ]
+    }
+   },
+   "verdict": "recorded"
+  },
   "fetch-file": {
    "claims": {},
    "controls": {
@@ -2500,7 +4139,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 10:42:13 GMT"
+        "Sat, 26 Dec 2026 13:20:10 GMT"
        ]
       ],
       "ok": true,
@@ -2518,7 +4157,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 10:42:13 GMT"
+        "Sat, 26 Dec 2026 13:20:10 GMT"
        ]
       ],
       "ok": true,
@@ -2540,7 +4179,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 10:42:13 GMT"
+        "Sat, 26 Dec 2026 13:20:10 GMT"
        ]
       ],
       "ok": true,
@@ -2558,7 +4197,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 10:42:13 GMT"
+        "Sat, 26 Dec 2026 13:20:10 GMT"
        ]
       ],
       "ok": true,
@@ -2576,7 +4215,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 10:42:13 GMT"
+        "Sat, 26 Dec 2026 13:20:10 GMT"
        ]
       ],
       "ok": true,
@@ -2594,7 +4233,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 10:42:13 GMT"
+        "Sat, 26 Dec 2026 13:20:10 GMT"
        ]
       ],
       "ok": true,
@@ -2612,7 +4251,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 10:42:13 GMT"
+        "Sat, 26 Dec 2026 13:20:10 GMT"
        ]
       ],
       "ok": true,
@@ -2630,7 +4269,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 10:42:13 GMT"
+        "Sat, 26 Dec 2026 13:20:10 GMT"
        ]
       ],
       "ok": true,
@@ -2648,7 +4287,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 10:42:13 GMT"
+        "Sat, 26 Dec 2026 13:20:10 GMT"
        ]
       ],
       "ok": true,
@@ -2667,7 +4306,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 10:42:13 GMT"
+        "Sat, 26 Dec 2026 13:20:10 GMT"
        ]
       ],
       "ok": true,
@@ -2686,7 +4325,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 10:42:13 GMT"
+        "Sat, 26 Dec 2026 13:20:10 GMT"
        ]
       ],
       "ok": true,
@@ -2705,7 +4344,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 10:42:13 GMT"
+        "Sat, 26 Dec 2026 13:20:10 GMT"
        ]
       ],
       "ok": true,
@@ -2735,7 +4374,7 @@
      "json": "rejects TypeError: Failed to fetch",
      "missing": "rejects TypeError: Failed to fetch",
      "no-cors": "rejects TypeError: Failed to fetch",
-     "origin": "http://127.0.0.1:49462",
+     "origin": "http://127.0.0.1:49461",
      "same-origin": "rejects TypeError: Failed to fetch",
      "secure": true,
      "with a query": "rejects TypeError: Failed to fetch"
@@ -2855,6 +4494,1552 @@
    },
    "verdict": "recorded"
   },
+  "guests": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "a preload: a bad escape": {
+     "preload": "/a%zzb.js"
+    },
+    "a preload: a drive letter": {
+     "preload": "/C:/a/b.js"
+    },
+    "a preload: a query and a fragment": {
+     "preload": "/a/b.js"
+    },
+    "a preload: a relative one, on an http: page": {
+     "preload": "undefined"
+    },
+    "a preload: a space and an accent": {
+     "preload": "/a/b \u00e9.js"
+    },
+    "a preload: an empty one": {
+     "preload": "undefined"
+    },
+    "a preload: an encoded NUL": "no hook, though a plain guest after it had one",
+    "a preload: an encoded backslash": {
+     "preload": "/a\\b.js"
+    },
+    "a preload: an encoded slash": "no hook, though a plain guest after it had one",
+    "a preload: an http: one": {
+     "preload": "undefined"
+    },
+    "a preload: an ordinary file": {
+     "preload": "/a/b.js"
+    },
+    "a preload: another host": "no hook, though a plain guest after it had one",
+    "a preload: dots": {
+     "preload": "/b/c.js"
+    },
+    "a preload: the host localhost": {
+     "preload": "/a/b.js"
+    },
+    "every flag, bare": {
+     "contextIsolation": true,
+     "disableBlinkFeatures": "",
+     "disablePopups": true,
+     "enableBlinkFeatures": "",
+     "nodeIntegration": false,
+     "nodeIntegrationInSubFrames": false,
+     "partition": "memory",
+     "plugins": true,
+     "sandbox": true,
+     "webSecurity": false,
+     "zoomFactor": 1
+    },
+    "hooks that came after \"no hook\" was said": [],
+    "no attribute": {
+     "contextIsolation": true,
+     "disableBlinkFeatures": "",
+     "disablePopups": true,
+     "enableBlinkFeatures": "",
+     "nodeIntegration": false,
+     "nodeIntegrationInSubFrames": false,
+     "partition": "",
+     "plugins": false,
+     "sandbox": true,
+     "webSecurity": true,
+     "zoomFactor": 1
+    },
+    "the guest": {
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": true,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "session": "default"
+    },
+    "webpreferences": {
+     "contextIsolation": true,
+     "disableBlinkFeatures": "",
+     "disablePopups": true,
+     "enableBlinkFeatures": "",
+     "javascript": true,
+     "nodeIntegration": false,
+     "nodeIntegrationInSubFrames": false,
+     "partition": "",
+     "plugins": false,
+     "sandbox": true,
+     "webSecurity": false,
+     "zoomFactor": 1
+    }
+   },
+   "verdict": "recorded"
+  },
+  "loads": {
+   "claims": {},
+   "controls": {
+    "a load with nothing in its way": {
+     "got": "resolves",
+     "want": "resolves"
+    }
+   },
+   "notes": {
+    "a fragment of the page that is there": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       15
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick?first#part",
+       true,
+       true,
+       15
+      ],
+      [
+       "did-navigate-in-page",
+       "SITE/quick?first#part",
+       true,
+       15,
+       1
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": {
+      "message": "ERR_FAILED (-2) loading 'SITE/slow'",
+      "number": "-2",
+      "rejects": "ERR_FAILED",
+      "url": "SITE/slow"
+     },
+     "other": "resolves"
+    },
+    "a page that is missing": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/missing",
+       false,
+       true,
+       27
+      ],
+      [
+       "did-navigate",
+       "SITE/missing",
+       404,
+       "Not Found"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": "resolves"
+    },
+    "a page whose script moves on": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/moves?to=/quick",
+       false,
+       true,
+       18
+      ],
+      [
+       "did-navigate",
+       "SITE/moves?to=/quick",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       18
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": "resolves"
+    },
+    "a page whose script moves on to a slow one": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/moves?to=/slow",
+       false,
+       true,
+       19
+      ],
+      [
+       "did-navigate",
+       "SITE/moves?to=/slow",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       19
+      ]
+     ],
+     "its": "resolves"
+    },
+    "a page whose script moves to a fragment": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/moves?to=%23itself",
+       false,
+       true,
+       20
+      ],
+      [
+       "did-navigate",
+       "SITE/moves?to=%23itself",
+       200,
+       "OK"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/moves?to=%23itself#itself",
+       true,
+       true,
+       20
+      ],
+      [
+       "did-navigate-in-page",
+       "SITE/moves?to=%23itself#itself",
+       true,
+       20,
+       1
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": "resolves"
+    },
+    "an address that is none": {
+     "events": [
+      [
+       "did-fail-load",
+       -300,
+       "ERR_INVALID_URL",
+       "",
+       true
+      ]
+     ],
+     "its": {
+      "message": "ERR_INVALID_URL (-300) loading ''",
+      "number": "-300",
+      "rejects": "ERR_INVALID_URL",
+      "url": ""
+     }
+    },
+    "close": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       21
+      ],
+      [
+       "destroyed"
+      ]
+     ],
+     "its": {
+      "message": "ERR_FAILED (-2) loading 'SITE/slow'",
+      "number": "-2",
+      "rejects": "ERR_FAILED",
+      "url": "SITE/slow"
+     },
+     "other": "no promise"
+    },
+    "close, over a page": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       22
+      ],
+      [
+       "destroyed"
+      ]
+     ],
+     "its": {
+      "message": "ERR_FAILED (-2) loading 'SITE/slow'",
+      "number": "-2",
+      "rejects": "ERR_FAILED",
+      "url": "SITE/slow"
+     },
+     "other": "no promise"
+    },
+    "destroy": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       23
+      ],
+      [
+       "destroyed"
+      ]
+     ],
+     "its": {
+      "message": "ERR_FAILED (-2) loading 'SITE/slow'",
+      "number": "-2",
+      "rejects": "ERR_FAILED",
+      "url": "SITE/slow"
+     },
+     "other": "no promise"
+    },
+    "loadFile": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       10
+      ],
+      [
+       "did-start-navigation",
+       "file://OWN/app/pages/here.html",
+       false,
+       true,
+       10
+      ],
+      [
+       "did-navigate",
+       "file://OWN/app/pages/here.html",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'file://OWN/app/pages/here.html'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "file://OWN/app/pages/here.html"
+     },
+     "other": "resolves"
+    },
+    "loadURL": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       6
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       6
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick"
+     },
+     "other": "resolves"
+    },
+    "loadURL of the same address": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       8
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       8
+      ],
+      [
+       "did-navigate",
+       "SITE/slow",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/slow'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/slow"
+     },
+     "other": "resolves"
+    },
+    "loadURL, in the same turn": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       5
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       5
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick"
+     },
+     "other": "resolves"
+    },
+    "loadURL, once its document is there": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/unfinished",
+       false,
+       true,
+       9
+      ],
+      [
+       "did-navigate",
+       "SITE/unfinished",
+       200,
+       "OK"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       9
+      ],
+      [
+       "did-fail-load",
+       -3,
+       "",
+       "SITE/unfinished",
+       true
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick"
+     },
+     "other": {
+      "message": " (-3) loading 'SITE/unfinished'",
+      "number": "-3",
+      "rejects": "",
+      "url": "SITE/unfinished"
+     }
+    },
+    "loadURL, over a page": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       7
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick",
+       false,
+       true,
+       7
+      ],
+      [
+       "did-navigate",
+       "SITE/quick",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick"
+     },
+     "other": "resolves"
+    },
+    "no answer from the server": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "NOBODY/",
+       false,
+       true,
+       26
+      ],
+      [
+       "did-fail-provisional-load",
+       -102,
+       "ERR_CONNECTION_REFUSED",
+       "NOBODY/",
+       true
+      ],
+      [
+       "did-fail-load",
+       -102,
+       "ERR_CONNECTION_REFUSED",
+       "NOBODY/",
+       true
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": {
+      "message": "ERR_CONNECTION_REFUSED (-102) loading 'NOBODY/'",
+      "number": "-102",
+      "rejects": "ERR_CONNECTION_REFUSED",
+      "url": "NOBODY/"
+     }
+    },
+    "nothing in its way": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       4
+      ],
+      [
+       "did-navigate",
+       "SITE/slow",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": "resolves"
+    },
+    "only a fragment": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick?first#part",
+       true,
+       true,
+       24
+      ],
+      [
+       "did-navigate-in-page",
+       "SITE/quick?first#part",
+       true,
+       24,
+       1
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": "resolves"
+    },
+    "reload, over a page": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       11
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick?first",
+       false,
+       true,
+       11
+      ],
+      [
+       "did-navigate",
+       "SITE/quick?first",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick?first'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick?first"
+     },
+     "other": "no promise"
+    },
+    "reload, over no page": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       12
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       12
+      ]
+     ],
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/slow'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/slow"
+     },
+     "other": "no promise"
+    },
+    "stop": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       13
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": {
+      "message": "ERR_FAILED (-2) loading 'SITE/slow'",
+      "number": "-2",
+      "rejects": "ERR_FAILED",
+      "url": "SITE/slow"
+     },
+     "other": "no promise"
+    },
+    "stop, once its document is there": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/unfinished",
+       false,
+       true,
+       14
+      ],
+      [
+       "did-navigate",
+       "SITE/unfinished",
+       200,
+       "OK"
+      ],
+      [
+       "did-fail-load",
+       -3,
+       "",
+       "SITE/unfinished",
+       true
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": {
+      "message": " (-3) loading 'SITE/unfinished'",
+      "number": "-3",
+      "rejects": "",
+      "url": "SITE/unfinished"
+     },
+     "other": "no promise"
+    },
+    "the page goes itself": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       16
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick?itself",
+       false,
+       true,
+       16
+      ],
+      [
+       "did-navigate",
+       "SITE/quick?itself",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": {
+      "message": "ERR_ABORTED (-3) loading 'SITE/quick?itself'",
+      "number": "-3",
+      "rejects": "ERR_ABORTED",
+      "url": "SITE/quick?itself"
+     }
+    },
+    "the page goes to a fragment": {
+     "events": [
+      [
+       "did-start-loading"
+      ],
+      [
+       "did-start-navigation",
+       "SITE/slow",
+       false,
+       true,
+       17
+      ],
+      [
+       "did-start-navigation",
+       "SITE/quick?first#itself",
+       true,
+       true,
+       17
+      ],
+      [
+       "did-navigate-in-page",
+       "SITE/quick?first#itself",
+       true,
+       17,
+       1
+      ],
+      [
+       "did-navigate",
+       "SITE/slow",
+       200,
+       "OK"
+      ],
+      [
+       "did-finish-load"
+      ],
+      [
+       "did-stop-loading"
+      ]
+     ],
+     "its": "resolves"
+    }
+   },
+   "verdict": "recorded"
+  },
+  "nodes": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "NODE_OPTIONS": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      {
+       "execArgv": [],
+       "header": 12345,
+       "options": "--max-http-header-size=12345 --no-warnings",
+       "packaged": false
+      },
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "a web worker with Node": {
+     "Buffer": "function",
+     "electron": [
+      "clipboard",
+      "contextBridge",
+      "crashReporter",
+      "ipcRenderer",
+      "nativeImage",
+      "shell",
+      "webFrame"
+     ],
+     "members": [
+      "_debugEnd",
+      "_debugProcess",
+      "_events",
+      "_eventsCount",
+      "_exiting",
+      "_fatalException",
+      "_getActiveHandles",
+      "_getActiveRequests",
+      "_getOrCreateArchive",
+      "_kill",
+      "_linkedBinding",
+      "_maxListeners",
+      "_preload_modules",
+      "_rawDebug",
+      "_startProfilerIdleNotifier",
+      "_stopProfilerIdleNotifier",
+      "_tickCallback",
+      "abort",
+      "activateUvLoop",
+      "allowedNodeEnvironmentFlags",
+      "arch",
+      "argv",
+      "argv0",
+      "assert",
+      "binding",
+      "chdir",
+      "config",
+      "constrainedMemory",
+      "cpuUsage",
+      "crash",
+      "cwd",
+      "debugPort",
+      "dlopen",
+      "domain",
+      "emitWarning",
+      "env",
+      "execArgv",
+      "execPath",
+      "exit",
+      "exitCode",
+      "features",
+      "getActiveResourcesInfo",
+      "getBlinkMemoryInfo",
+      "getCPUUsage",
+      "getCreationTime",
+      "getHeapStatistics",
+      "getIOCounters",
+      "getSystemMemoryInfo",
+      "getSystemVersion",
+      "getegid",
+      "geteuid",
+      "getgid",
+      "getgroups",
+      "getuid",
+      "hang",
+      "hasUncaughtExceptionCaptureCallback",
+      "helperExecPath",
+      "hrtime",
+      "initgroups",
+      "kill",
+      "memoryUsage",
+      "moduleLoadList",
+      "nextTick",
+      "openStdin",
+      "pid",
+      "platform",
+      "ppid",
+      "reallyExit",
+      "release",
+      "report",
+      "resourceUsage",
+      "resourcesPath",
+      "setFdLimit",
+      "setSourceMapsEnabled",
+      "setUncaughtExceptionCaptureCallback",
+      "setegid",
+      "seteuid",
+      "setgid",
+      "setgroups",
+      "setuid",
+      "stderr",
+      "stdin",
+      "stdout",
+      "takeHeapSnapshot",
+      "title",
+      "type",
+      "umask",
+      "uptime",
+      "version",
+      "versions"
+     ],
+     "process": "object",
+     "require": "function",
+     "type": "worker"
+    },
+    "a worker thread": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      {
+       "electron": "throws MODULE_NOT_FOUND",
+       "members": [
+        "resourcesPath",
+        "helperExecPath"
+       ],
+       "type": "undefined",
+       "versions": {
+        "chrome": "string",
+        "electron": "28.3.3"
+       }
+      },
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "run as Node": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      {
+       "electron": "throws MODULE_NOT_FOUND",
+       "members": [
+        "crash",
+        "resourcesPath",
+        "helperExecPath"
+       ],
+       "type": "undefined",
+       "versions": {
+        "chrome": "string",
+        "electron": "28.3.3"
+       }
+      }
+     ]
+    }
+   },
+   "verdict": "recorded"
+  },
+  "ordinary-http": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "another address": {
+     "bridge": "object",
+     "page": {
+      "Notification": "function",
+      "SharedArrayBuffer": "undefined",
+      "clipboard": false,
+      "crypto": [
+       "object",
+       "undefined",
+       "undefined"
+      ],
+      "geolocation": "granted",
+      "mediaDevices": false,
+      "secure": false,
+      "serviceWorker": false
+     }
+    },
+    "the loopback": {
+     "bridge": "object",
+     "page": {
+      "Notification": "function",
+      "SharedArrayBuffer": "undefined",
+      "clipboard": true,
+      "crypto": [
+       "object",
+       "object",
+       "function"
+      ],
+      "geolocation": "granted",
+      "mediaDevices": true,
+      "secure": true,
+      "serviceWorker": true
+     }
+    }
+   },
+   "verdict": "recorded"
+  },
+  "page-objects": {
+   "claims": {},
+   "controls": {
+    "an ordinary object arrives with its property": {
+     "got": {
+      "a": "number 1"
+     },
+     "want": {
+      "a": "number 1"
+     }
+    }
+   },
+   "notes": {
+    "from a preload that is not isolated: an element with a property that the page added": {
+     "it": {
+      "own": {
+       "ofThePage": "string word"
+      },
+      "prototype": "HTMLDivElement",
+      "tag": "[object HTMLDivElement]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the app: a DOMException from atob": {
+     "arrives": {
+      "own": {},
+      "prototype": "Object",
+      "tag": "[object Object]"
+     },
+     "it": {
+      "message": "Invalid character",
+      "name": "InvalidCharacterError",
+      "own": {
+       "stack": "accessor, not enumerable"
+      },
+      "prototype": "DOMException",
+      "tag": "[object DOMException]"
+     }
+    },
+    "from the app: a DOMException from structuredClone": {
+     "arrives": {
+      "own": {},
+      "prototype": "Object",
+      "tag": "[object Object]"
+     },
+     "it": {
+      "message": "() => {} could not be cloned.",
+      "name": "DataCloneError",
+      "own": {
+       "stack": "accessor, not enumerable"
+      },
+      "prototype": "DOMException",
+      "tag": "[object DOMException]"
+     }
+    },
+    "from the app: a DOMException that was made": {
+     "arrives": {
+      "own": {},
+      "prototype": "Object",
+      "tag": "[object Object]"
+     },
+     "it": {
+      "message": "m",
+      "name": "AbortError",
+      "own": {
+       "stack": "accessor, not enumerable"
+      },
+      "prototype": "DOMException",
+      "tag": "[object DOMException]"
+     }
+    },
+    "from the app: an Event": {
+     "arrives": {
+      "own": {},
+      "prototype": "Object",
+      "tag": "[object Object]"
+     },
+     "it": {
+      "own": {
+       "Symbol(kIsBeingDispatched)": "boolean false",
+       "Symbol(kTarget)": "object null",
+       "Symbol(type)": "string made"
+      },
+      "prototype": "Event",
+      "tag": "[object Event]"
+     }
+    },
+    "from the app: an Event with a property added": {
+     "arrives": {
+      "own": {
+       "added": "string later"
+      },
+      "prototype": "Object",
+      "tag": "[object Object]"
+     },
+     "it": {
+      "own": {
+       "Symbol(kIsBeingDispatched)": "boolean false",
+       "Symbol(kTarget)": "object null",
+       "Symbol(type)": "string made",
+       "added": "string later"
+      },
+      "prototype": "Event",
+      "tag": "[object Event]"
+     }
+    },
+    "from the preload: a CustomEvent": {
+     "it": {
+      "own": {
+       "isTrusted": "accessor"
+      },
+      "prototype": "CustomEvent",
+      "tag": "[object CustomEvent]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: a DOMException from a fetch": {
+     "it": {
+      "message": "signal is aborted without reason",
+      "name": "AbortError",
+      "own": {
+       "stack": "string Error: signal is aborted without reason\n    at a DOMException from a fetch (<anonymous>:68:10)\n    at Object.send (<anonymous>:79:35)\n    at node:electron/js2c/sandbox_bundle:2:58241\n    at EventEmitter.<anonymous> (node:electron/js2c/sandbox_bundle:2:52393)\n    at EventEmitter.emit (node:electron/js2c/sandbox_bundle:2:34768)\n    at Object.onMessage (node:electron/js2c/sandbox_bundle:2:50471)"
+      },
+      "prototype": "DOMException",
+      "tag": "[object DOMException]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: a DOMException from atob": {
+     "it": {
+      "message": "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded.",
+      "name": "InvalidCharacterError",
+      "own": {
+       "stack": "string Error: Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded.\n    at <anonymous>:65:50\n    at caught (<anonymous>:29:9)\n    at a DOMException from atob (<anonymous>:65:37)\n    at Object.send (<anonymous>:79:35)\n    at node:electron/js2c/sandbox_bundle:2:58241\n    at EventEmitter.<anonymous> (node:electron/js2c/sandbox_bundle:2:52393)\n    at EventEmitter.emit (node:electron/js2c/sandbox_bundle:2:34768)\n    at Object.onMessage (node:electron/js2c/sandbox_bundle:2:50471)"
+      },
+      "prototype": "DOMException",
+      "tag": "[object DOMException]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: a DOMException from querySelector": {
+     "it": {
+      "message": "Failed to execute 'querySelector' on 'Document': '[' is not a valid selector.",
+      "name": "SyntaxError",
+      "own": {
+       "stack": "string Error: Failed to execute 'querySelector' on 'Document': '[' is not a valid selector.\n    at <anonymous>:64:68\n    at caught (<anonymous>:29:9)\n    at a DOMException from querySelector (<anonymous>:64:46)\n    at Object.send (<anonymous>:79:35)\n    at node:electron/js2c/sandbox_bundle:2:58241\n    at EventEmitter.<anonymous> (node:electron/js2c/sandbox_bundle:2:52393)\n    at EventEmitter.emit (node:electron/js2c/sandbox_bundle:2:34768)\n    at Object.onMessage (node:electron/js2c/sandbox_bundle:2:50471)"
+      },
+      "prototype": "DOMException",
+      "tag": "[object DOMException]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: a DOMException that was made": {
+     "it": {
+      "message": "m",
+      "name": "AbortError",
+      "own": {},
+      "prototype": "DOMException",
+      "tag": "[object DOMException]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: a FileList with a file": {
+     "it": {
+      "own": {
+       "0": "[object File]"
+      },
+      "prototype": "FileList",
+      "tag": "[object FileList]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: a NodeList": {
+     "it": {
+      "own": {
+       "0": "[object HTMLElement]",
+       "1": "[object HTMLElement]"
+      },
+      "prototype": "NodeList",
+      "tag": "[object NodeList]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: a NodeList inside an object": {
+     "it": {
+      "own": {
+       "list": "[object NodeList]"
+      },
+      "prototype": "Object",
+      "tag": "[object Object]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: a NodeList with a property added": {
+     "it": {
+      "own": {
+       "0": "[object HTMLElement]",
+       "1": "[object HTMLElement]",
+       "added": "string later"
+      },
+      "prototype": "NodeList",
+      "tag": "[object NodeList]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: a dataset": {
+     "it": {
+      "own": {
+       "kept": "string word"
+      },
+      "prototype": "DOMStringMap",
+      "tag": "[object DOMStringMap]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: a live NodeList": {
+     "it": {
+      "own": {
+       "0": "[object HTMLElement]",
+       "1": "[object HTMLElement]"
+      },
+      "prototype": "NodeList",
+      "tag": "[object NodeList]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: an Event": {
+     "it": {
+      "own": {
+       "isTrusted": "accessor"
+      },
+      "prototype": "Event",
+      "tag": "[object Event]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: an Event that was dispatched": {
+     "it": {
+      "own": {
+       "isTrusted": "accessor"
+      },
+      "prototype": "PointerEvent",
+      "tag": "[object PointerEvent]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: an Event with a property added": {
+     "it": {
+      "own": {
+       "added": "string later",
+       "isTrusted": "accessor"
+      },
+      "prototype": "Event",
+      "tag": "[object Event]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: an HTMLCollection": {
+     "it": {
+      "own": {
+       "0": "[object HTMLElement]",
+       "1": "[object HTMLElement]"
+      },
+      "prototype": "HTMLCollection",
+      "tag": "[object HTMLCollection]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: an element with a property that the page added": {
+     "it": {
+      "own": {},
+      "prototype": "HTMLDivElement",
+      "tag": "[object HTMLDivElement]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: an element with a property that the preload added": {
+     "it": {
+      "own": {
+       "added": "string later"
+      },
+      "prototype": "HTMLDivElement",
+      "tag": "[object HTMLDivElement]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: an element's attributes": {
+     "it": {
+      "own": {
+       "0": "[object Attr]",
+       "data-kept": "[object Attr], not enumerable"
+      },
+      "prototype": "NamedNodeMap",
+      "tag": "[object NamedNodeMap]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: an empty FileList": {
+     "it": {
+      "own": {},
+      "prototype": "FileList",
+      "tag": "[object FileList]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: an ordinary object": {
+     "comes back": {
+      "own": {
+       "a": "number 1"
+      },
+      "prototype": "Object",
+      "tag": "[object Object]"
+     },
+     "it": {
+      "own": {
+       "a": "number 1"
+      },
+      "prototype": "Object",
+      "tag": "[object Object]"
+     },
+     "the app got": {
+      "own": {
+       "a": "number 1"
+      },
+      "prototype": "Object",
+      "tag": "[object Object]"
+     }
+    },
+    "from the preload: localStorage with an entry": {
+     "it": {
+      "own": {
+       "kept": "string word"
+      },
+      "prototype": "Storage",
+      "tag": "[object Storage]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: sessionStorage with an entry": {
+     "it": {
+      "own": {
+       "kept": "string word"
+      },
+      "prototype": "Storage",
+      "tag": "[object Storage]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    },
+    "from the preload: the elements of a form with named fields": {
+     "it": {
+      "own": {
+       "0": "[object HTMLInputElement]",
+       "1": "[object HTMLInputElement]",
+       "first": "[object HTMLInputElement]",
+       "second": "[object HTMLInputElement]"
+      },
+      "prototype": "HTMLFormControlsCollection",
+      "tag": "[object HTMLFormControlsCollection]"
+     },
+     "rejects": "Error: An object could not be cloned.",
+     "the app got": "nothing"
+    }
+   },
+   "verdict": "recorded"
+  },
   "policy": {
    "claims": {},
    "controls": {
@@ -2879,6 +6064,363 @@
      "new Function in the preload's world": 2,
      "the colour after it": "rgb(1, 2, 3)",
      "webFrame.executeJavaScript": 2
+    }
+   },
+   "verdict": "recorded"
+  },
+  "popups": {
+   "claims": {},
+   "controls": {
+    "the opener of popup-asks-webviewtag has it": {
+     "got": true,
+     "want": true
+    }
+   },
+   "notes": {
+    "a link": {
+     "asked": {
+      "disposition": "foreground-tab",
+      "features": ""
+     },
+     "got": "clicked",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "session": "other",
+     "window": true
+    },
+    "a link, from a page with webviewTag": {
+     "asked": {
+      "disposition": "foreground-tab",
+      "features": ""
+     },
+     "got": "clicked",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": true
+     },
+     "page": {
+      "WebView": true,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "session": "default",
+     "window": true
+    },
+    "no sandbox and no webSecurity asked": {
+     "asked": {
+      "disposition": "new-window",
+      "features": "popup,sandbox=no,webSecurity=no"
+     },
+     "got": "opened",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "session": "default",
+     "window": true
+    },
+    "nodeIntegration and no isolation asked": {
+     "asked": {
+      "disposition": "new-window",
+      "features": "popup,nodeIntegration=yes,contextIsolation=no"
+     },
+     "got": "opened",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "session": "default",
+     "window": true
+    },
+    "nothing asked": {
+     "asked": {
+      "disposition": "new-window",
+      "features": "popup"
+     },
+     "got": "opened",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "session": "default",
+     "window": true
+    },
+    "popup-asks-webviewtag": {
+     "asks": true,
+     "does not ask": false
+    },
+    "the opener's partition": {
+     "asked": {
+      "disposition": "new-window",
+      "features": "popup"
+     },
+     "got": "opened",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "session": "memory",
+     "window": true
+    },
+    "webviewTag asked, and the opener has it": {
+     "asked": {
+      "disposition": "new-window",
+      "features": "popup,webviewTag=yes"
+     },
+     "got": "opened",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": true
+     },
+     "page": {
+      "WebView": true,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "session": "default",
+     "window": true
+    },
+    "webviewTag asked, and the opener lacks it": {
+     "asked": {
+      "disposition": "new-window",
+      "features": "popup,webviewTag=yes"
+     },
+     "got": "opened",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "session": "default",
+     "window": true
+    },
+    "webviewTag from the handler": {
+     "asked": {
+      "disposition": "new-window",
+      "features": "popup"
+     },
+     "got": "opened",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": true
+     },
+     "page": {
+      "WebView": true,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "session": "default",
+     "window": true
+    },
+    "webviewTag from the handler, and the opener lacks it": {
+     "asked": {
+      "disposition": "new-window",
+      "features": "popup"
+     },
+     "got": "opened",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": true
+     },
+     "page": {
+      "WebView": true,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "session": "default",
+     "window": true
+    },
+    "webviewTag not asked, and the opener has it": {
+     "asked": {
+      "disposition": "new-window",
+      "features": "popup"
+     },
+     "got": "opened",
+     "last": {
+      "allowRunningInsecureContent": false,
+      "contextIsolation": true,
+      "disablePopups": false,
+      "enableBlinkFeatures": "",
+      "enableWebSQL": true,
+      "experimentalFeatures": false,
+      "javascript": true,
+      "nodeIntegration": false,
+      "nodeIntegrationInSubFrames": false,
+      "sandbox": true,
+      "webSecurity": true,
+      "webviewTag": false
+     },
+     "page": {
+      "WebView": false,
+      "leaked": false,
+      "mono": "13px",
+      "node": [],
+      "text": "16px",
+      "webSQL": true
+     },
+     "session": "default",
+     "window": true
     }
    },
    "verdict": "recorded"
@@ -2934,10 +6476,10 @@
      "--enable-zero-copy",
      "--enable-gpu-memory-buffer-compositor-resources",
      "--renderer-client-id=4",
-     "--time-ticks-at-unix-epoch=-1798281555434918",
-     "--launch-time-ticks=169008146",
+     "--time-ticks-at-unix-epoch=-1798291053416710",
+     "--launch-time-ticks=148218667",
      "--shared-files",
-     "--field-trial-handle=1718379636,r,11773628783601017282,408849347387469753,262144",
+     "--field-trial-handle=1718379636,r,7168753341089399168,7471844458207781718,262144",
      "--enable-features=kWebSQLAccess",
      "--disable-features=SpareRendererForSitePerProcess",
      "--variations-seed-version",
@@ -2967,14 +6509,14 @@
       "OWN/app",
       "fixture=process",
       "step=1",
-      "port=49450",
-      "token=4968abaf104b48aeb7876fa3e26b16a0",
+      "port=49448",
+      "token=bc249e6d0dfc4838babdf285ec49686d",
       "data=OWN/data",
       "scratch=OWN/scratch"
      ],
      "execPath": "ELECTRON/Electron.app/Contents/MacOS/Electron",
      "getSystemVersion": "26.7.3",
-     "pid": 2572
+     "pid": 2500
     },
     "names of webFrame that can be listed": [
      "getWebFrameId",
@@ -3008,7 +6550,7 @@
      "nextSibling",
      "routingId"
     ],
-    "pid": 2575,
+    "pid": 2504,
     "sandboxed": true,
     "the main frame's": {
      "firstChild": "object",
@@ -3059,6 +6601,644 @@
     "webFrame.setSpellCheckProvider": "undefined",
     "webFrame.setVisualZoomLevelLimits": "undefined",
     "what world 1001 sees of it": "{\"a\":1}"
+   },
+   "verdict": "recorded"
+  },
+  "schemes": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "no privileged schemes": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      {
+       "one": {
+        "origin": "null",
+        "secure": false,
+        "stores": "SecurityError"
+       }
+      },
+      {
+       "two": {
+        "origin": "null",
+        "secure": false,
+        "stores": "SecurityError"
+       }
+      },
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "privileged schemes, in one call": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      {
+       "one": {
+        "origin": "one://host",
+        "secure": true,
+        "stores": "object"
+       }
+      },
+      {
+       "two": {
+        "origin": "two://host",
+        "secure": true,
+        "stores": "object"
+       }
+      },
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "privileged schemes, in two calls": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      {
+       "one": {
+        "origin": "one://host",
+        "secure": false,
+        "stores": "object"
+       }
+      },
+      {
+       "two": {
+        "origin": "two://host",
+        "secure": true,
+        "stores": "object"
+       }
+      },
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "protocol.handle twice": {
+     "again": "throws Error: Failed to register protocol: kept",
+     "anew": "undefined",
+     "first": "undefined",
+     "is handled": true,
+     "the page at last has": "third",
+     "the page has": "first",
+     "the page then has": {
+      "message": "ERR_FAILED (-2) loading 'kept://host/'",
+      "number": "-2",
+      "rejects": "ERR_FAILED",
+      "url": "kept://host/"
+     },
+     "unhandle": "undefined",
+     "unhandle one that is not there": "throws Error: Failed to unhandle protocol: none"
+    },
+    "registerStringProtocol twice": {
+     "again": false,
+     "first": true,
+     "the page has": "first",
+     "then protocol.handle": "throws Error: Failed to register protocol: kept"
+    }
+   },
+   "verdict": "recorded"
+  },
+  "senders": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "a reload": {
+     "arrived": [
+      {
+       "as it arrives": {
+        "destroyed": "no such method",
+        "detached": "undefined",
+        "main": true,
+        "parent": "null",
+        "url": "SITE/page.html?first"
+       },
+       "at": "/page.html?first",
+       "why": "start"
+      },
+      {
+       "as it arrives": {
+        "destroyed": "no such method",
+        "detached": "undefined",
+        "main": true,
+        "parent": "null",
+        "url": "SITE/page.html?first"
+       },
+       "at": "/page.html?first",
+       "why": "pagehide"
+      },
+      {
+       "as it arrives": {
+        "destroyed": "no such method",
+        "detached": "undefined",
+        "main": true,
+        "parent": "null",
+        "url": "SITE/page.html?first"
+       },
+       "at": "/page.html?first",
+       "why": "unload"
+      },
+      {
+       "as it arrives": {
+        "destroyed": "no such method",
+        "detached": "undefined",
+        "main": true,
+        "parent": "null",
+        "url": "SITE/page.html?first"
+       },
+       "at": "/page.html?first",
+       "why": "start"
+      }
+     ],
+     "calls": {
+      "event.reply": "undefined",
+      "event.sender.send": "undefined",
+      "the kept frame's send": "undefined"
+     },
+     "its frame, kept": {
+      "destroyed": "no such method",
+      "detached": "undefined",
+      "main": true,
+      "parent": "null",
+      "url": "SITE/page.html?first"
+     },
+     "the first message, later": {
+      "destroyed": "no such method",
+      "detached": "undefined",
+      "main": true,
+      "parent": "null",
+      "url": "SITE/page.html?first"
+     },
+     "the window destroyed": {
+      "frame": {
+       "destroyed": "no such method",
+       "detached": "undefined",
+       "main": true,
+       "parent": "null",
+       "url": "SITE/page.html?first"
+      },
+      "reply": "undefined",
+      "send": "undefined",
+      "sender": "false"
+     },
+     "what reached a page": [
+      {
+       "at": "/page.html?first",
+       "how": "event.reply"
+      },
+      {
+       "at": "/page.html?first",
+       "how": "event.sender.send"
+      },
+      {
+       "at": "/page.html?first",
+       "how": "the kept frame's send"
+      }
+     ]
+    },
+    "to another site": {
+     "arrived": [
+      {
+       "as it arrives": {
+        "destroyed": "no such method",
+        "detached": "undefined",
+        "main": true,
+        "parent": "null",
+        "url": "SITE/page.html?first"
+       },
+       "at": "/page.html?first",
+       "why": "start"
+      },
+      {
+       "as it arrives": {
+        "destroyed": "no such method",
+        "detached": "undefined",
+        "main": true,
+        "parent": "null",
+        "url": "OTHER/page.html?second"
+       },
+       "at": "/page.html?first",
+       "why": "pagehide"
+      },
+      {
+       "as it arrives": {
+        "destroyed": "no such method",
+        "detached": "undefined",
+        "main": true,
+        "parent": "null",
+        "url": "OTHER/page.html?second"
+       },
+       "at": "/page.html?first",
+       "why": "unload"
+      },
+      {
+       "as it arrives": {
+        "destroyed": "no such method",
+        "detached": "undefined",
+        "main": true,
+        "parent": "null",
+        "url": "OTHER/page.html?second"
+       },
+       "at": "/page.html?second",
+       "why": "start"
+      }
+     ],
+     "calls": {
+      "event.reply": "undefined",
+      "event.sender.send": "undefined",
+      "the kept frame's send": "undefined"
+     },
+     "its frame, kept": {
+      "destroyed": "no such method",
+      "detached": "undefined",
+      "main": true,
+      "parent": "null",
+      "url": "OTHER/page.html?second"
+     },
+     "the first message, later": "undefined",
+     "the window destroyed": {
+      "frame": "undefined",
+      "reply": "undefined",
+      "send": "undefined",
+      "sender": "false"
+     },
+     "what reached a page": [
+      {
+       "at": "/page.html?second",
+       "how": "event.sender.send"
+      },
+      {
+       "at": "/page.html?second",
+       "how": "the kept frame's send"
+      }
+     ]
+    },
+    "to the same site": {
+     "arrived": [
+      {
+       "as it arrives": {
+        "destroyed": "no such method",
+        "detached": "undefined",
+        "main": true,
+        "parent": "null",
+        "url": "SITE/page.html?first"
+       },
+       "at": "/page.html?first",
+       "why": "start"
+      },
+      {
+       "as it arrives": {
+        "destroyed": "no such method",
+        "detached": "undefined",
+        "main": true,
+        "parent": "null",
+        "url": "SITE/page.html?first"
+       },
+       "at": "/page.html?first",
+       "why": "pagehide"
+      },
+      {
+       "as it arrives": {
+        "destroyed": "no such method",
+        "detached": "undefined",
+        "main": true,
+        "parent": "null",
+        "url": "SITE/page.html?first"
+       },
+       "at": "/page.html?first",
+       "why": "unload"
+      },
+      {
+       "as it arrives": {
+        "destroyed": "no such method",
+        "detached": "undefined",
+        "main": true,
+        "parent": "null",
+        "url": "SITE/page.html?second"
+       },
+       "at": "/page.html?second",
+       "why": "start"
+      }
+     ],
+     "calls": {
+      "event.reply": "undefined",
+      "event.sender.send": "undefined",
+      "the kept frame's send": "undefined"
+     },
+     "its frame, kept": {
+      "destroyed": "no such method",
+      "detached": "undefined",
+      "main": true,
+      "parent": "null",
+      "url": "SITE/page.html?second"
+     },
+     "the first message, later": {
+      "destroyed": "no such method",
+      "detached": "undefined",
+      "main": true,
+      "parent": "null",
+      "url": "SITE/page.html?second"
+     },
+     "the window destroyed": {
+      "frame": {
+       "destroyed": "no such method",
+       "detached": "undefined",
+       "main": true,
+       "parent": "null",
+       "url": "SITE/page.html?second"
+      },
+      "reply": "undefined",
+      "send": "undefined",
+      "sender": "false"
+     },
+     "what reached a page": [
+      {
+       "at": "/page.html?second",
+       "how": "event.reply"
+      },
+      {
+       "at": "/page.html?second",
+       "how": "event.sender.send"
+      },
+      {
+       "at": "/page.html?second",
+       "how": "the kept frame's send"
+      }
+     ]
+    }
+   },
+   "verdict": "recorded"
+  },
+  "signals": {
+   "claims": {},
+   "controls": {
+    "without a signal it goes on": {
+     "got": 9,
+     "want": 9
+    }
+   },
+   "notes": {
+    "SIGHUP": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "before-quit",
+      "will-quit",
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "SIGINT": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "before-quit",
+      "will-quit",
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "SIGINT, and somebody listens": {
+     "ended": 9,
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "heard SIGINT",
+      "exit 9",
+      "quit 9"
+     ]
+    },
+    "SIGTERM": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "before-quit",
+      "will-quit",
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "SIGTERM twice, and it will not quit": {
+     "ended": "SIGTERM",
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "before-quit"
+     ]
+    },
+    "SIGTERM, and somebody listens": {
+     "ended": 9,
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "heard SIGTERM",
+      "exit 9",
+      "quit 9"
+     ]
+    },
+    "SIGUSR1": {
+     "ended": 9,
+     "errors": [
+      "Debugger listening on ws://127.0.0.1:9229/ID",
+      "For help, see: https://nodejs.org/en/docs/inspector"
+     ],
+     "said": [
+      "ready",
+      "now",
+      "nothing ended it",
+      "exit 9",
+      "quit 9"
+     ]
+    },
+    "no signal": {
+     "ended": 9,
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "nothing ended it",
+      "exit 9",
+      "quit 9"
+     ]
+    }
+   },
+   "verdict": "recorded"
+  },
+  "starts": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "an ES module": {
+     "ended": "still running after 5000 ms",
+     "errors": [],
+     "said": [
+      "the entry starts",
+      "the entry ends, and it is not ready"
+     ]
+    },
+    "an ES module that waits": {
+     "ended": "still running after 5000 ms",
+     "errors": [],
+     "said": [
+      "the entry starts",
+      "the entry ends, and it is not ready"
+     ]
+    },
+    "an ES module that waits for nothing": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "the entry starts",
+      "a timer ran"
+     ]
+    }
+   },
+   "verdict": "recorded"
+  },
+  "stores": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "\"changed\", for a cookie that is set again as it was": [
+     [
+      "a",
+      "1",
+      "explicit",
+      false
+     ],
+     [
+      "a",
+      "1",
+      "overwrite",
+      true
+     ],
+     [
+      "a",
+      "1",
+      "explicit",
+      false
+     ]
+    ],
+    "\"changed\", for one cookie twice in one turn": [
+     [
+      "a",
+      "1",
+      "explicit",
+      false
+     ],
+     [
+      "a",
+      "1",
+      "overwrite",
+      true
+     ],
+     [
+      "a",
+      "2",
+      "explicit",
+      false
+     ]
+    ],
+    "\"changed\", for one that is set and removed in one turn": [
+     [
+      "a",
+      "1",
+      "explicit",
+      false
+     ],
+     [
+      "a",
+      "1",
+      "explicit",
+      true
+     ]
+    ],
+    "\"changed\", for two cookies in one turn": [
+     [
+      "a",
+      "1",
+      "explicit",
+      false
+     ],
+     [
+      "b",
+      "2",
+      "explicit",
+      false
+     ]
+    ],
+    "an empty name is the default session": true,
+    "persist: with no name is the default session": true,
+    "two that differ in Unicode form are one": false,
+    "two that differ in Unicode form: a cookie of the one is there for the other": {
+     "one": 1,
+     "other": 0
+    },
+    "two that differ in Unicode form: are they in one directory": {
+     "one directory": false,
+     "there after one in each": [
+      true,
+      true
+     ],
+     "there before any cookie": [
+      true,
+      true
+     ]
+    },
+    "two that differ in case are one": false,
+    "two that differ in case: a cookie of the one is there for the other": {
+     "one": 1,
+     "other": 1
+    },
+    "two that differ in case: are they in one directory": {
+     "one directory": true,
+     "there after one in each": [
+      true,
+      true
+     ],
+     "there before any cookie": [
+      true,
+      true
+     ]
+    },
+    "two that differ: a cookie of the one is there for the other": {
+     "one": 1,
+     "other": 0
+    },
+    "two that differ: are they in one directory": {
+     "one directory": false,
+     "there after one in each": [
+      true,
+      true
+     ],
+     "there before any cookie": [
+      true,
+      true
+     ]
+    },
+    "where each is kept": {
+     "": "OWN/data",
+     "name": "null",
+     "persist:": "OWN/data",
+     "persist:Name": "OWN/data/Partitions/name",
+     "persist:a/b c": "OWN/data/Partitions/a/b%20c",
+     "persist:e\u0301": "OWN/data/Partitions/e%CC%81",
+     "persist:name": "OWN/data/Partitions/name",
+     "persist:\u00e9": "OWN/data/Partitions/%C3%A9"
+    },
+    "with persist: and without are one": false
    },
    "verdict": "recorded"
   },
@@ -3366,6 +7546,80 @@
      "node:fs": "throws Error: module not found: node:fs",
      "os": "throws Error: module not found: os",
      "path": "throws Error: module not found: path"
+    }
+   },
+   "verdict": "recorded"
+  },
+  "switches": {
+   "claims": {},
+   "controls": {
+    "with no switch another site is closed": {
+     "got": "refused: TypeError",
+     "want": "refused: TypeError"
+    }
+   },
+   "notes": {
+    "app.enableSandbox": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      {
+       "fs": "refused",
+       "sandboxed": true
+      },
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "no app.enableSandbox": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      {
+       "fs": "required",
+       "sandboxed": false
+      },
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "no switch": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      "refused: TypeError",
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "the argument --disable-web-security": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      {
+       "hasSwitch": false
+      },
+      "ready",
+      "refused: TypeError",
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "the switch disable-web-security": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      {
+       "hasSwitch": true
+      },
+      "ready",
+      "secret",
+      "exit 0",
+      "quit 0"
+     ]
     }
    },
    "verdict": "recorded"

@@ -53,8 +53,9 @@ def window_facts(eff):
 
 
 def given(one):
+    # spec: defaults-table.md "A version's row" -- `null` says what an undefined does, and it isn't always what a missing one does
     explicit = {n: '/OWN/report.js' if v == 'PRELOAD' else v for n, v in one.get('given', {}).items()}
-    return {**explicit, **{n: d.ABSENT for n in one.get('unset', [])}}
+    return {**explicit, **dict.fromkeys(one.get('unset', []))}
 
 
 def expected(table, version):

@@ -164,6 +164,14 @@ def rejudged(verdict, judge):
     return [] if now == verdict else ['recorded as %s, and today it is %s' % (verdict, now)]
 
 
+def cut_short(question, record):
+    """Nothing if the record of a question whose "cut_short" names this release is as it says: every answer, and no end."""
+    one = record['questions'].get(question['name'], {})
+    if one.get('verdict') != 'INCOMPLETE' or not one.get('why', '').startswith('still running after '):
+        return ['it is said to be cut short, and is %s' % one.get('verdict')]
+    return ['no answer for: ' + ', '.join(r.went_wrong(one))] if r.went_wrong(one) or not one.get('notes') else []
+
+
 def unrecorded(required, questions, expected, record):
     """What a committed record of a genuine Electron lacks, by today's lists and today's judging."""
     off = record['fuse_off']
@@ -185,6 +193,8 @@ def unrecorded(required, questions, expected, record):
         one = record['questions'].get(q['name'])
         if q['name'] in awaited:
             found += ['question %s is recorded, and still awaits a run' % q['name']] if one else []
+        elif not off and record['electron'] in q.get('cut_short', {}):
+            found += ['question %s: %s' % (q['name'], x) for x in cut_short(q, record)]
         elif not off or record['electron'] in q.get('fuse_off', []):
             said = rejudged('recorded', lambda: one['verdict'] == 'recorded' and r.settled(one, None, question=True))
             found += ['question %s: %s' % (q['name'], said[0])] if said else []
@@ -206,6 +216,23 @@ class Recorded(unittest.TestCase):
                 record = json.load(f)
             self.assertEqual(name, take_records.name_of(record))
             self.assertEqual(unrecorded(self.required, self.questions, self.expected, record), [], name)
+
+    def test_what_was_cut_short_has_every_answer(self):
+        declared = [(q, v) for q in self.questions['questions'] for v in q.get('cut_short', {})]
+        for q, version in declared:
+            others = [v for v in take_records.pins() if v not in q['cut_short']]
+            self.assertTrue(others, 'no whole record says which answers %s has' % q['name'])
+            for other in others:
+                self.assertEqual(*[sorted(self.record('%s.json' % v)['questions'][q['name']]['notes']) for v in (version, other)])
+            for change in ({'verdict': 'recorded'}, {'why': 'exit status 1'}, {'notes': {}}, {'notes': {'a case': 'failed: nothing after 6000 ms'}}):
+                bad = self.record('%s.json' % version)
+                bad['questions'][q['name']].update(change)
+                self.assertEqual(self.lacks(bad), 1, change)
+        undeclared = copy.deepcopy(self.questions)
+        for q in undeclared['questions']:
+            q.pop('cut_short', None)
+        self.assertEqual(sum(len(unrecorded(self.required, undeclared, self.expected, self.record('%s.json' % v))) for v in take_records.pins()),
+                         len(declared))
 
     def test_they_are_what_these_fixtures_answered(self):
         with open(os.path.join(take_records.EXPECTED, 'source.json'), encoding='utf-8') as f:
@@ -258,6 +285,18 @@ class Recorded(unittest.TestCase):
             self.assertEqual(table_answers.contradictions(table, record, decided - awaited), [], version)
             if 'defaults-seen' not in awaited:
                 self.assertEqual(table_answers.seen(table, record)[0], [], version)
+
+    def test_an_undefined_preference_is_not_a_missing_one(self):
+        table, keys = contentlib.load('defaults-table.json'), [('defaults', name, 'foreign') for name in ('undefined ones', 'null ones')]
+        for version in take_records.pins():
+            answers = self.record('%s.json' % version)['questions']['defaults']['notes']
+            row = {p['name']: p for p in table_answers.d.version_row(table, version)['preferences']}
+            for null, want in (('unresolved', None), ('false', 'secret'), ('unset', 'refused: TypeError')):
+                for name in ('contextIsolation', 'sandbox', 'webSecurity'):
+                    row[name]['null'] = null
+                self.assertEqual([table_answers.expected(table, version).get(k) for k in keys], [want] * 2)
+                wrong = table_answers.contradictions(table, {'electron': version, 'questions': {'defaults': {'notes': answers}}}, ('defaults',))
+                self.assertEqual(bool(wrong), null == 'unset', wrong)
 
     def test_the_expected_answers_depend_on(self):
         table = contentlib.load('defaults-table.json')

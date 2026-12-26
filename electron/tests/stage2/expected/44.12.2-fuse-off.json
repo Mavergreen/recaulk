@@ -2,7 +2,6 @@
  "electron": "44.12.2",
  "fixtures": {},
  "fuse_off": true,
- "fuses": "101100001",
  "machine": "arm64",
  "macos": "26.7.3",
  "partial": false,
@@ -19,6 +18,8 @@
      "want": "open"
     }
    },
+   "fuse_off": "file",
+   "fuses": "101100001",
    "notes": {
     "from a file: page": {
      "XMLHttpRequest": "refused: error",
@@ -71,10 +72,289 @@
      "json": "rejects TypeError: Failed to fetch",
      "missing": "rejects TypeError: Failed to fetch",
      "no-cors": "rejects TypeError: Failed to fetch",
-     "origin": "http://127.0.0.1:49768",
+     "origin": "http://127.0.0.1:50054",
      "same-origin": "rejects TypeError: Failed to fetch",
      "secure": true,
      "with a query": "rejects TypeError: Failed to fetch"
+    }
+   },
+   "verdict": "recorded"
+  },
+  "nodes": {
+   "claims": {},
+   "controls": {},
+   "fuse_off": "node_options",
+   "fuses": "100100011",
+   "notes": {
+    "NODE_OPTIONS": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      {
+       "execArgv": [],
+       "header": 16384,
+       "options": "undefined",
+       "packaged": false
+      },
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "a web worker with Node": {
+     "Buffer": "function",
+     "electron": [
+      "contextBridge",
+      "crashReporter",
+      "ipcRenderer",
+      "nativeImage",
+      "sharedTexture",
+      "shell",
+      "webFrame",
+      "webUtils"
+     ],
+     "members": [
+      "_debugEnd",
+      "_debugProcess",
+      "_events",
+      "_eventsCount",
+      "_exiting",
+      "_fatalException",
+      "_getActiveHandles",
+      "_getActiveRequests",
+      "_getOrCreateArchive",
+      "_kill",
+      "_linkedBinding",
+      "_maxListeners",
+      "_preload_modules",
+      "_rawDebug",
+      "_startProfilerIdleNotifier",
+      "_stopProfilerIdleNotifier",
+      "_tickCallback",
+      "abort",
+      "activateUvLoop",
+      "allowedNodeEnvironmentFlags",
+      "arch",
+      "argv",
+      "argv0",
+      "availableMemory",
+      "binding",
+      "chdir",
+      "config",
+      "constrainedMemory",
+      "cpuUsage",
+      "crash",
+      "cwd",
+      "debugPort",
+      "dlopen",
+      "domain",
+      "emitWarning",
+      "env",
+      "execArgv",
+      "execPath",
+      "execve",
+      "exit",
+      "exitCode",
+      "features",
+      "finalization",
+      "getActiveResourcesInfo",
+      "getBlinkMemoryInfo",
+      "getBuiltinModule",
+      "getCPUUsage",
+      "getCreationTime",
+      "getHeapStatistics",
+      "getSystemMemoryInfo",
+      "getSystemVersion",
+      "getegid",
+      "geteuid",
+      "getgid",
+      "getgroups",
+      "getuid",
+      "hang",
+      "hasUncaughtExceptionCaptureCallback",
+      "helperExecPath",
+      "hrtime",
+      "initgroups",
+      "kill",
+      "loadEnvFile",
+      "memoryUsage",
+      "moduleLoadList",
+      "nextTick",
+      "openStdin",
+      "pid",
+      "platform",
+      "ppid",
+      "reallyExit",
+      "ref",
+      "release",
+      "report",
+      "resourceUsage",
+      "resourcesPath",
+      "setFdLimit",
+      "setSourceMapsEnabled",
+      "setUncaughtExceptionCaptureCallback",
+      "setegid",
+      "seteuid",
+      "setgid",
+      "setgroups",
+      "setuid",
+      "sourceMapsEnabled",
+      "stderr",
+      "stdin",
+      "stdout",
+      "takeHeapSnapshot",
+      "threadCpuUsage",
+      "title",
+      "type",
+      "umask",
+      "unref",
+      "uptime",
+      "version",
+      "versions"
+     ],
+     "process": "object",
+     "require": "function",
+     "type": "worker"
+    },
+    "a worker thread": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      {
+       "electron": "throws MODULE_NOT_FOUND",
+       "members": [
+        "resourcesPath",
+        "helperExecPath"
+       ],
+       "type": "undefined",
+       "versions": {
+        "chrome": "string",
+        "electron": "44.12.2"
+       }
+      },
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "run as Node": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      {
+       "electron": "throws MODULE_NOT_FOUND",
+       "members": [
+        "crash",
+        "resourcesPath",
+        "helperExecPath"
+       ],
+       "type": "undefined",
+       "versions": {
+        "chrome": "string",
+        "electron": "44.12.2"
+       }
+      }
+     ]
+    }
+   },
+   "verdict": "recorded"
+  },
+  "signals": {
+   "claims": {},
+   "controls": {
+    "without a signal it goes on": {
+     "got": 9,
+     "want": 9
+    }
+   },
+   "fuse_off": "inspect",
+   "fuses": "101000011",
+   "notes": {
+    "SIGHUP": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "before-quit",
+      "will-quit",
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "SIGINT": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "before-quit",
+      "will-quit",
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "SIGINT, and somebody listens": {
+     "ended": 9,
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "heard SIGINT",
+      "exit 9",
+      "quit 9"
+     ]
+    },
+    "SIGTERM": {
+     "ended": 0,
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "before-quit",
+      "will-quit",
+      "exit 0",
+      "quit 0"
+     ]
+    },
+    "SIGTERM twice, and it will not quit": {
+     "ended": "SIGTERM",
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "before-quit"
+     ]
+    },
+    "SIGTERM, and somebody listens": {
+     "ended": 9,
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "heard SIGTERM",
+      "exit 9",
+      "quit 9"
+     ]
+    },
+    "SIGUSR1": {
+     "ended": "SIGUSR1",
+     "errors": [],
+     "said": [
+      "ready",
+      "now"
+     ]
+    },
+    "no signal": {
+     "ended": 9,
+     "errors": [],
+     "said": [
+      "ready",
+      "now",
+      "nothing ended it",
+      "exit 9",
+      "quit 9"
+     ]
     }
    },
    "verdict": "recorded"
