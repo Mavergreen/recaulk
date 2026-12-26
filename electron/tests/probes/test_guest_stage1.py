@@ -468,7 +468,7 @@ class GuestStage1Test(fake.Fixture):
 
     def test_an_unprepared_guest_still_runs_the_unit_programs(self):
         code, _, parts, hosts = self.stage1("stage1-before", prepared="the nodejs install failed")
-        self.assertEqual((code, hosts, len(parts["unit"])), (1, [], 4))
+        self.assertEqual((code, hosts, len(parts["unit"])), (1, [], 5))
         self.assertEqual(parts["pass"][0]["reason"], "the nodejs install failed")
 
     def test_changes_nothing_outside_a_disposable_guest(self):
