@@ -17,7 +17,8 @@ exec 2>&1
 plan="$("$PYTHON" "$HERE/selection.py" plan)" || { say "the selection cannot run, so nothing ran"; exit 0; }
 eval "$plan"
 [ -n "$node" ] || { say "node is not selected, so nothing ran"; exit 0; }
-{ : > "$KEPT"; } 2>/dev/null || { say "could not write $KEPT, so nothing ran"; exit 0; }
+# platform: a failed redirection of : ends dash and ksh, so it has its own shell
+( : > "$KEPT" ) 2>/dev/null || { say "could not write $KEPT, so nothing ran"; exit 0; }
 status=0
 "$PYTHON" "$HERE/baseline/bound.py" "${NODE_PREPARE_BOUND:-600}" sh "$HERE/node/guest-node.sh" before-login >> "$KEPT" 2>&1 || status=$?
 say "guest-node.sh before-login exited $status" >> "$KEPT"
