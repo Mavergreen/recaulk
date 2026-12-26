@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+# platform: host-agnostic -- python3; no Mac tool
+# spec: verify.py "THE LOG FORMAT", n8 -- signs a launcher ad hoc with an identifier, as 10.9's codesign does, since a stock
+#       10.9 guest has no codesign_allocate and Linux builds these. The Mach-O alone: no bundle is sealed. On 10.9 with the
+#       Command Line Tools, tests/electron/node-probes-build.sh holds the result beside codesign's own
+"""usage: sign.py IDENTIFIER MACHO [INFO.PLIST]    signs MACHO, a thin x86_64 executable without a signature, in place
+
+INFO.PLIST, the bundle's, is bound by the signature when it is given. Measured on 10.9.5, 2026-12-25: `codesign -v` refuses the
+program in its bundle either way (without: "invalid Info.plist"; with: "code has no resources but signature indicates they must be
+present"), and `codesign -v PID` accepts the running process either way."""
+import hashlib
+import struct
+import sys
+
+PAGE = 4096
+LC_SEGMENT_64, LC_CODE_SIGNATURE = 0x19, 0x1d
+ADHOC = 2
+
+
+def blob(magic, body):
+    return struct.pack(">II", magic, len(body) + 8) + body
+
+
+def signature(code, identifier, plist=None):
+    """The superblob: a code directory of SHA-1 page hashes, the empty requirements, and the empty CMS wrapper."""
+    requirements = blob(0xfade0c01, struct.pack(">I", 0))
+    pages = [hashlib.sha1(code[at:at + PAGE]).digest() for at in range(0, len(code), PAGE)]
+    special = [hashlib.sha1(requirements).digest(),                 # slots -2 and -1; the second is Info.plist
+               bytes(20) if plist is None else hashlib.sha1(plist).digest()]
+    name = identifier.encode() + b"\0"
+    head = 48                                       # a code directory of version 0x20100, magic and length included
+    hashes = head + len(name) + 20 * len(special)
+    directory = blob(0xfade0c02, struct.pack(">IIIIIIIBBBBII", 0x20100, ADHOC, hashes, head, len(special), len(pages), len(code),
+                                             20, 1, 0, 12, 0, 0) + name + b"".join(special + pages))
+    parts = [(0, directory), (2, requirements), (0x10000, blob(0xfade0b01, b""))]
+    at, index, body = 12 + 8 * len(parts), b"", b""
+    for slot, part in parts:
+        index += struct.pack(">II", slot, at + len(body))
+        body += part
+    return blob(0xfade0cc0, struct.pack(">I", len(parts)) + index + body)
+
+
+def signed(data, identifier, plist=None):
+    data = bytearray(data)
+    magic, cpu, _, kind, count, size = struct.unpack_from("<IIIIII", data)
+    if (magic, cpu, kind) != (0xfeedfacf, 0x01000007, 2):
+        raise ValueError("not a thin x86_64 executable")
+    at, linkedit, first = 32, None, len(data)
+    for _ in range(count):
+        command, length = struct.unpack_from("<II", data, at)
+        if command == LC_CODE_SIGNATURE:
+            raise ValueError("signed already")
+        if command == LC_SEGMENT_64:
+            if data[at + 8:at + 24].rstrip(b"\0") == b"__LINKEDIT":
+                linkedit = at
+            for section in range(struct.unpack_from("<I", data, at + 64)[0]):
+                offset = struct.unpack_from("<I", data, at + 72 + 80 * section + 48)[0]
+                first = min(first, offset or first)
+        at += length
+    if linkedit is None or at + 16 > first or any(data[at:at + 16]):
+        raise ValueError("no room for the load command")
+    data += bytes(-len(data) % 16)
+    limit = len(data)
+    room = (len(signature(bytes(limit), identifier)) + 15) // 16 * 16
+    struct.pack_into("<IIII", data, at, LC_CODE_SIGNATURE, 16, limit, room)
+    struct.pack_into("<II", data, 16, count + 1, size + 16)
+    start = struct.unpack_from("<Q", data, linkedit + 40)[0]
+    length = limit + room - start
+    struct.pack_into("<Q", data, linkedit + 48, length)
+    struct.pack_into("<Q", data, linkedit + 32, (length + PAGE - 1) // PAGE * PAGE)
+    return bytes(data) + signature(bytes(data), identifier, plist).ljust(room, b"\0")
+
+
+def main(arguments):
+    if len(arguments) not in (2, 3):
+        print(__doc__)
+        return 2
+    with open(arguments[1], "rb") as f:
+        data = f.read()
+    plist = None
+    if len(arguments) == 3:
+        with open(arguments[2], "rb") as f:
+            plist = f.read()
+    with open(arguments[1], "r+b") as f:
+        f.write(signed(data, arguments[0], plist))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
