@@ -61,7 +61,7 @@ clang22 builds Recaulk on every host, so the Linux build and a native build on 1
 - linux: recaulk-materialize and the back-fill libraries serve porters and CI cross-building Mavericks targets on Linux (swift's Linux build materializes its SDK view with it); x86_64 only, a tarball under opt/mavergreen/recaulk/, no .deb; recaulk-materialize is linked -static, so it has no glibc floor (it uses no NSS or dlopen)
 - self-upstream-exclude:electron/tests/**: stage-0 probes of the Electron runtime, and their tests; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:electron/sdk/**: the SPI the Electron runtime uses, and the probe lines that show it; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
-- self-upstream-exclude:electron/content/**: the draft interface artifact's grammar and content, and what builds them; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
+- self-upstream-exclude:electron/content/**: the interface artifact's grammar and content, and what builds them; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:build/build-electron-probes.sh: builds the stage-0 probes; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:build/fetch-electron-probe-inputs.sh: fetches what the stage-0 probes install in the guest; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:release-notes/**: release-note sources; not in the pkg

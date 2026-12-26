@@ -48,7 +48,7 @@
   }},
   "launched": {"type": "object", "fields": {
    "mode": {"type": "launch-mode", "required": true, "about": "How the run began: app, or node if it was asked to run as plain Node"},
-   "cxx_runtime": {"type": "product-release", "required": true, "null": true, "about": "The release of libcxx22 that Node is bound to, null if it couldn't be read"},
+   "cxx_runtime": {"type": "product-release", "required": true, "null": true, "about": "The release of the C++ runtime that Node is bound to, null if it couldn't be read. Its product is that of the Node's item in requirements.json"},
    "snapshot": {"type": "flag", "required": true, "about": "Whether Node started from its snapshot"},
    "node_major_differs": {"type": "flag", "required": true, "about": "Whether this Node's major version isn't the original's, or isn't the one the app was converted for. The receipt's rule node: a strict app doesn't get this far"}
   }},

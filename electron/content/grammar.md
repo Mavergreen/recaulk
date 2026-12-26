@@ -1,6 +1,6 @@
 # The interface artifact's grammars and content, `I = 1, C = 0`
 
-Provisional until Recaulk's first Electron release. Recaulk owns these grammars and Drydock reviews them (interfaces design, "Conformance fixtures"). Drydock agreed the ten files and the four schemas on 2026-12-26. Phases 5 and 6 may replace them only by bumping to `I = 2` before any release. `C = 0` claims no support: every inventory entry in it is `unverified`, and no class in it is enforced.
+Recaulk owns these grammars and Drydock reviews them (interfaces design, "Conformance fixtures"). Drydock agreed the ten files and the four schemas on 2026-12-26. Phases 5 and 6 may replace them only by bumping to `I = 2` before any release. `C = 0` claims no support: every inventory entry in it is `unverified`, and no class in it is enforced.
 
 It answers Drydock's reviews of a619db2 (findings F1 to F20), fb33efa (N1 to N16) and ed409dd (R1 to R6), cited here by number, and its amendment 3. The later reviews' numbers are explained where they are used.
 
@@ -20,9 +20,9 @@ A claim about Electron here was read from Electron's source or from its `electro
 | `preferences.json` | every `webPreferences` name, with its class: `constrained`, `isolation` or `inert` |
 | `constraints.json` | the constraint kinds, the kinds of creation, the app-wide and handler records with their types, and the words for where a value came from |
 | `classes.json` | the configuration classes, and the kinds of creation that are always refused |
-| `runtime.json` | what the runtime requires and reports: the C++ runtime |
+| `runtime.json` | the C++ runtime of the Node with the lowest major in `requirements.json` |
 | `requirements.json` | what the runtime asks of the target (WebKit's floor, and each Node it takes) and what it presents to an app |
-| `vocabulary.json` | the functions of the runtime's that an adapted file may call. It has none yet |
+| `vocabulary.json` | the functions of the runtime's that an adapted file may call. At `C = 0` there is none |
 | `defaults-table.json` | a stand-in for Drydock's defaults table, in the format `defaults-table.md` defines |
 
 **Encoding.** Each file is RFC 8785 canonical JSON in UTF-8 with no trailing newline, like the receipt. There are no floats, host paths or timestamps, and every integer is one a double holds exactly.
@@ -116,7 +116,9 @@ In all but the last, no element is there twice. These are all the arrays of the 
 `schemas/` holds one for the receipt, the observation, `requirements.json` and `vocabulary.json`: every field, its type and limits, and every rule, with who holds to it and what happens when it is broken. `schemalib.py` says what their language means, and `receiptlib.py` is the reference reader. Beside them, and part of the interface artifact too:
 
 - `schemas/hfs-names.json`, by which two names are one on a Mac's disk (`hfsnames.py`);
-- `webkit-order.json`, the order of the WebKit versions that `requirements.json`'s floor is compared in;
+- `webkit-order.json`, the versions of WebKit that are known, oldest first, and examples of ones that have no order. The version is `CFBundleVersion` of `WebKit.framework`:
+  - One has an order only if it is of `order`'s `form`: 9 and three more digits, then one or more numbers, each after a full stop and with no leading zero. Any other is unknown, whether or not `unknown` lists it, and a check that needs its order refuses.
+  - Two are compared number by number from the left, each as a whole number of any length, and the first that differs decides. A longer version that starts with all of a shorter one is newer, so `9625.2.8.11.9` is older than `9625.2.8.11.9.1`. `webkit_key` is the reference;
 - `node-exports/FLOOR.txt`, one for each Node in `requirements.json`: what that release's libnode exports, one name a line, in byte order. The rule `imports` uses it. `make-node-exports.sh` makes it from the released package.
 
 None of these is a file of the content, so `content.json` doesn't name them. **A new `C` that raises a Node's floor, or adds a Node, comes with its list.**
@@ -233,7 +235,7 @@ A context is where the code that uses the surface runs:
 - `node`: a process that runs Electron's binary as plain Node: `ELECTRON_RUN_AS_NODE` is set, as `child_process.fork` sets it (`lib/node/init.ts` at v28.3.3). It has Node, asar paths, and a few of Electron's `process` members.
 - `worker`: a thread that a script started and that has Node: a web worker or a worklet under `nodeIntegrationInWorker`, or a Node `worker_threads` worker in any process. A web worker with no Node has no Electron, so nothing in it is a use.
 
-`node` and `worker` are defined in `C = 0` because the list of contexts is closed, and adding one later needs `I = 2`. Only `process` has entries in them yet. Electron's documentation says that none of its built-in modules can be used in a worker (`docs/tutorial/multithreading.md` at v44.12.2), though its worker bundle is built to resolve `electron` to the renderer's modules (`build/webpack/webpack.config.worker.js` at v28.3.3). A use of one there is reported against its owner ("Findings", rule 2). Every class refuses `nodeIntegrationInWorker`. UNVERIFIED: which members a `worker_threads` worker sees, and all of this at run time.
+`node` and `worker` are defined in `C = 0` because the list of contexts is closed, and adding one later needs `I = 2`. At `C = 0` only `process` has entries in them. Electron's documentation says that none of its built-in modules can be used in a worker (`docs/tutorial/multithreading.md` at v44.12.2), though its worker bundle is built to resolve `electron` to the renderer's modules (`build/webpack/webpack.config.worker.js` at v28.3.3). A use of one there is reported against its owner ("Findings", rule 2). Every class refuses `nodeIntegrationInWorker`. UNVERIFIED: which members a `worker_threads` worker sees, and all of this at run time.
 
 **When an id carries one.** Each owner in `inventory.json` lists its `contexts` and a `bare_context`.
 
@@ -650,7 +652,7 @@ The identifier is a Mavergreen product's name, because the product is the librar
   - The limit: a C++ library linked in statically does not show in load commands. Refusing that is Drydock's part, at conversion.
 - A release is `X.Y.Z-mavericks.N`, exactly four numbers, compared number by number.
 
-`runtime.json` holds the runtime's own requirement, `22.1.8-mavericks.50`. It is the lowest release node24's libnode package takes (its session's findings, 2026-12-25), and moves with the node24 the runtime binds.
+`runtime.json` holds the same `cxx_runtime` as the item of `requirements.json`'s `node` with the lowest major, and moves only with it. At `C = 0` that is node24's, `22.1.8-mavericks.50`, the lowest release its libnode package takes (its session's findings, 2026-12-25). **With two Nodes, `runtime.json` is about the one with the lowest major alone.** For an app, the `cxx_runtime` that counts is that of the item it is converted for, and then of the Node it runs on (`requirements-schema.json`, the rules `nodes`, `installed` and `chosen`).
 
 ## Storage
 

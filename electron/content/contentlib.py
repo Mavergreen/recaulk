@@ -649,6 +649,13 @@ def product_key(text):
     return tuple(int(n) for n in m[1].split(".")), int(m[2])
 
 
+def webkit_key(text):
+    """spec: grammar.md "The schemas" -- a WebKit.framework's CFBundleVersion, as a key that sorts older ones first."""
+    _full(r"9[0-9]{3}(?:\.(?:0|[1-9][0-9]*))+", text, "WebKit version that has an order")
+    # with no leading zero the longer number is the larger, whatever its length
+    return [(len(n), n) for n in text.split(".")]
+
+
 def check_cxx_runtime(required, own):
     """spec: grammar.md "The C++ runtime" -- REQUIRED is a receipt's field, OWN what the runtime reports for itself."""
     if required.get("product") == "system":

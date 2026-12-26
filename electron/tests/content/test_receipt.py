@@ -257,6 +257,41 @@ class Files(unittest.TestCase):
             self.assertEqual(bool(re.fullmatch(own["pattern"], text)), bool(re.search(order["order"]["form"], text)), text)
         self.assertEqual(p.REQUIREMENTS["types"]["webkit-version"], own)
 
+    def test_the_order_of_webkit_versions(self):
+        # spec: grammar.md "The schemas" -- webkit-order.json's list, oldest first, and what it says is unknown
+        with open(os.path.join(ELECTRON, "content", "webkit-order.json")) as f:
+            order = json.load(f)
+        known = [v["version"] for v in order["versions"]]
+        for texts in (known, ["9625.2.8", "9625.2.8.0", "9625.2.8.0.1", "9625.2.9", "9625.2.10", "9625.2.%d" % 2 ** 64, "9626.0"],
+                      ["9625.%s" % ("9" * 5000), "9625.1%s" % ("0" * 5000)]):
+            keys = [c.webkit_key(v) for v in texts]
+            self.assertTrue(all(a < b for a, b in zip(keys, keys[1:])))
+        for text in [u["version"] for u in order["unknown"]] + ["9625.2.8junk", "9625.", "9625.2\n", None]:
+            with self.subTest(text), self.assertRaises(c.ContentError):
+                c.webkit_key(text)
+        with open(os.path.join(ELECTRON, "content", "grammar.md"), encoding="utf-8") as f:
+            self.assertIn("A longer version that starts with all of a shorter one is newer", f.read())
+
+    def test_there_is_one_copy(self):
+        # spec: electron/content/grammar.md "The schemas" -- the stage branches have them there still, as they were before they
+        #       were agreed. A merge brings that back with no conflict
+        for gone in ("runtime-support/provisional", "tests/provisional"):
+            self.assertFalse(os.path.exists(os.path.join(ELECTRON, gone)), "delete electron/" + gone)
+
+    def test_no_schema_says_what_is_true_only_for_now(self):
+        # spec: 2026-12-26 review of 25d902d, 3 and 5 -- its words are closed for I = 1, and the content's are not
+        def texts(x):
+            return [x] if isinstance(x, str) else [t for v in (x.values() if isinstance(x, dict) else x if isinstance(x, list) else ())
+                                                   for t in texts(v)]
+        for schema in (p.RECEIPT, p.OBSERVATION, p.REQUIREMENTS, p.VOCABULARY):
+            for text in texts(schema):
+                # node24's promise isn't on its main branch: that sentence goes when it is
+                text = text.replace("which isn't on its main branch yet", "").replace("null if none is yet", "")
+                self.assertNotRegex(text, "(?i)\\b(yet|today|so far|for now|provisional|draft)\\b")
+                self.assertNotRegex(text, "\\brecaulk_|\\bEH[A-Z]", "a C function")
+        says = " ".join(texts(p.RECEIPT) + texts(p.VOCABULARY))
+        self.assertGreaterEqual(says.count("At C = 0"), 5)
+
     def test_the_product_presents_nothing_yet(self):
         # spec: 2026-12-25 review of task 4B, Important 2 -- only the test build of guest run C has a list with something in it
         self.assertEqual(requirements()["presentations"], [], "a shipped runtime would accept converted apps")

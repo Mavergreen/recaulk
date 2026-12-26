@@ -200,6 +200,10 @@ class Document(unittest.TestCase):
         self.assertNotIn("both classes", self.text)
         self.assertIn("gives a preload at the app's version", " ".join(self.text.split()))
 
+    def test_what_runtime_json_says_of_two_nodes(self):
+        self.assertIn("With two Nodes, `runtime.json` is about the one with the lowest major alone", self.text)
+        self.assertNotRegex(self.text, "(?i)\\b(provisional|draft)\\b")
+
     def test_the_recorded_sets_words(self):
         # spec: Drydock's re-review of eb03d34, the clauses that are text only
         text = self.section("The recorded set")

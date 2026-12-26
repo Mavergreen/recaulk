@@ -111,6 +111,14 @@ class Node(unittest.TestCase):
                 check_installed(NODE[0], embedding, library)
             self.assertNotIn("addon", str(e.exception))
 
+    def test_the_rule_installed_names_every_key_and_its_type(self):
+        says = [x["says"] for x in p.REQUIREMENTS["rules"] if x["id"] == "installed"][0]
+        self.assertEqual(set(p.EMBEDDING_KEYS), set(EMBEDDING))
+        for kind, wanted in ((int, "whole numbers above 0"), (str, "strings that aren't empty"), ([str], "arrays of such strings")):
+            names = [n for n, k in p.EMBEDDING_KEYS.items() if k == kind]
+            self.assertIn("%s and %s, %s" % (", ".join(names[:-1]), names[-1], wanted), says)
+        self.assertIn("cxx_runtime, an object with two such strings, product and min_version", says)
+
     def test_an_embedding_that_is_malformed(self):
         wrong = {int: (None, True, "1", 1.0, [], 0, -1), str: (None, 1, True, [], {}, ""), list: (None, "x", {}, [1], [None]),
                  dict: (None, "libcxx22", [], {})}
