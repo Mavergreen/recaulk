@@ -1,0 +1,73 @@
+// spec: electron/runtime/loader/EHObserve.h -- one JSON request a line on standard input, one number a line on standard output
+//   usage: observe_cli               requests
+//          observe_cli ID COUNT      writes COUNT lines, and says how many EHObserve said it wrote
+#define _DEFAULT_SOURCE
+#include "EHObserve.h"
+#include "EHSchema.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+// EHObserve.c is built with this for write. LEFT is what the disk still takes; then it is full, -1: never
+static long long left = -1;
+static int calls;
+ssize_t eh_test_write(int f, const void *bytes, size_t n);
+ssize_t eh_test_write(int f, const void *bytes, size_t n) {
+    calls++;
+    if (left < 0) return write(f, bytes, n);
+    if (!left) return errno = ENOSPC, -1;
+    if (n > (size_t)left) n = (size_t)left;
+    left -= (long long)n;
+    return write(f, bytes, n);
+}
+
+static const char *text(const EHJSON *request, const char *name) { return EHJSONString(EHJSONMember(request, name)); }
+
+static EHRun runOf(const EHJSON *r) {
+    return (EHRun){text(r, "id"), text(r, "receipt"), text(r, "build"), text(r, "webkit"), text(r, "node"),
+                   EHJSONInteger(EHJSONMember(r, "modules")), EHJSONIs(EHJSONMember(r, "mip"), 1) ? 1 : EHJSONIs(EHJSONMember(r, "mip"), 0) ? 0 : -1};
+}
+
+static int answer(const EHJSON *r) {
+    const char *op = text(r, "op");
+    const EHJSON *e = EHJSONMember(r, "event");
+    if (!strcmp(op, "fits")) return EHFits(EHProvisional("observation-schema.json"), NULL, EHJSONMember(r, "line"));
+    if (!strcmp(op, "observe")) return EHObserve(text(r, "id"), EHJSONMember(r, "line"));
+    if (!strcmp(op, "room")) return left = EHJSONInteger(EHJSONMember(r, "bytes")), 0;
+    if (!strcmp(op, "writes")) return calls;
+    if (strcmp(op, "event")) exit(3);
+    EHRun run = runOf(r);
+    EHEvent event = {text(e, "kind"), text(e, "creation"), text(e, "class"), text(e, "reason"), text(e, "attribute"), text(e, "record"),
+                     text(e, "requirement"), text(e, "entry"), text(e, "status"), text(e, "failure"), text(e, "origin"), text(e, "message"),
+                     EHJSONInteger(EHJSONMember(e, "count")), EHJSONMember(e, "preferences")};
+    return EHObserveEvent(&run, &event);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 3) {
+        char digest[65];
+        int written = 0;
+        memset(digest, 'a', 64);
+        digest[64] = 0;
+        EHRun run = {.bundleId = argv[1], .receipt = digest, .build = "1", .modules = 0, .mip = -1};
+        for (int i = 0; i < atoi(argv[2]); i++)
+            written += !EHObserveEvent(&run, &(EHEvent){.kind = "sync-unanswered", .count = getpid(), .origin = "file"});
+        printf("%d\n", written);
+        return 0;
+    }
+    char *line = NULL;
+    size_t room = 0;
+    for (ssize_t n; (n = getline(&line, &room, stdin)) > 0;) {
+        EHJSON *r = EHJSONParse(line, (size_t)n, 0, NULL, 0);
+        if (!r) exit(3);
+        printf("%d\n", answer(r));
+        fflush(stdout);
+        EHJSONFree(r);
+    }
+    free(line);
+    return 0;
+}
