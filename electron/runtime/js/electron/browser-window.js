@@ -2,6 +2,7 @@
 const { EventEmitter } = require('events');
 const codec = require('../codec');
 const compat = require('../compat');
+const { askHost } = require('./ask-host');
 const { preferencesOf } = require('./creation');
 
 // EH_TRACE logs every shim method an app calls, so a startup that stalls
@@ -58,7 +59,8 @@ function createBrowserWindow(ctx) {
   const UNRESPONSIVE_AFTER = 30000;
 
   class WebContents extends EventEmitter {
-    constructor(window) {
+    // session: the object that the app gave, if any; partition: the name of the one that its page has
+    constructor(window, session, partition) {
       super();
       this.setMaxListeners(0);
       this.window = window;
@@ -67,14 +69,13 @@ function createBrowserWindow(ctx) {
       this.main = this.newFrame(1);
       // A window created with its own session must report that session, not the
       // default one; apps use the difference as a trust signal.
-      const { session: requested, partition } = (window.options && window.options.webPreferences) || {};
-      this.session = requested || (partition ? ctx.fromPartition(String(partition)) : ctx.session);
-      this.partition = requested || partition ? ctx.partitionOf(this.session) : '';
+      this.session = session || (partition ? ctx.sessionNamed(partition) : ctx.session);
+      this.partition = partition;
       // Remembered for the process's lifetime: an app may create a short-lived
       // window, close it, and still expect session events from work it started.
       if (this.session && ctx.knownSessions) ctx.knownSessions.add(this.session);
       if (process.env.EH_DEBUG) {
-        console.error(`[main] webContents ${this.id} session: requested=${!!requested} ` +
+        console.error(`[main] webContents ${this.id} session: requested=${!!session} ` +
           `isDefault=${this.session === ctx.session} type=${typeof this.session}`);
       }
     }
@@ -448,19 +449,18 @@ function createBrowserWindow(ctx) {
         width: options.width || 800,
         height: options.height || 600,
       };
-      this.webContents = new WebContents(this);
-      const { said } = preferencesOf(options.webPreferences, ctx.storeOf);
+      const { said, session } = preferencesOf(options.webPreferences, ctx.storeOf);
       const creation = { kind: 'browser-window', handlers: handlersNow(), ...said };
       const wireOptions = serializeOptions(options);
       if (process.env.EH_DEBUG)
         console.error('[main] window.create options: ' + JSON.stringify(wireOptions));
-      const { partition } = this.webContents;
-      if (!partition) ctx.channel.post('window.create', { windowId: this.id, creation, options: wireOptions });
-      else {
-        // The engine may not be able to keep that session apart, and then there is no window, in this one or another
-        const answer = ctx.channel.callSync('window.create', { windowId: this.id, creation, options: wireOptions, partition });
-        if (answer && answer.refused) throw new Error(answer.refused);
+      let made;
+      try { made = askHost(ctx.channel, 'window.create', { windowId: this.id, creation, options: wireOptions }); }
+      catch (error) {
+        ctx.channel.post('window.destroy', { windowId: this.id });     // one that was made after all, if its answer was late
+        throw error;
       }
+      this.webContents = new WebContents(this, session, made.partition || '');
       windows.set(this.id, this);
       // Apps hang lifecycle registration off these app-level events; without
       // them a window is never registered and everything gated on its load
@@ -850,18 +850,11 @@ function createBrowserWindow(ctx) {
     };
   }
 
-  // Only JSON-safe option keys cross the wire; the host reads what it supports.
+  // Only JSON-safe option keys cross the wire; the host reads what it supports. webPreferences cross in the creation.
   function serializeOptions(options) {
     const out = {};
     for (const [key, value] of Object.entries(options)) {
-      if (key === 'webPreferences') {
-        out.webPreferences = {};
-        for (const [k, v] of Object.entries(value || {})) {
-          if (['string', 'number', 'boolean'].includes(typeof v)) out.webPreferences[k] = v;
-        }
-        continue;
-      }
-      if (['string', 'number', 'boolean'].includes(typeof value)) out[key] = value;
+      if (key !== 'webPreferences' && ['string', 'number', 'boolean'].includes(typeof value)) out[key] = value;
     }
     return out;
   }

@@ -37,6 +37,7 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property (retain) EHIPCPayload *result;             // evaluate:'s
 @property (retain) NSError *failure;                 // evaluate:'s too, if there is one
 @property (readonly) StandInStore *dataStore;        // what it was made with
+@property (readonly) NSDictionary *webPreferences;   // and these
 @property BOOL found, printed, dragsWindow;
 @property (retain) NSBitmapImageRep *image;
 @property (retain) NSData *pdf;
@@ -56,6 +57,7 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property (readonly) StandInStore *store;            // for every partition, as WebKit1's
 @property BOOL keepsApart;                           // or for the default session only: each other partition has its own
 @property (copy) NSString *refused;                  // the partition that it can't keep apart
+@property BOOL makesNone;                            // no view
 - (StandInStore *)storeOf:(NSString *)partition;
 @property (readonly) StandInView *lastView;
 @end

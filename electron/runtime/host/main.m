@@ -4,6 +4,7 @@
 #import <signal.h>
 #import "EHApp.h"
 #import "EHChildMainProcess.h"
+#import "EHTestAcceptor.h"
 #import "EHWebKitVersion.h"
 
 static NSString *ReadTextFile(NSString *path) {
@@ -82,6 +83,8 @@ int main(int argc, const char *argv[]) {
 
         EHApp *delegate = [[EHApp alloc] init];
         [delegate setResourcePath:resourcePath];
+        // There is no receipt here to compare with
+        [delegate setAcceptor:[[[EHTestAcceptor alloc] init] autorelease]];
         [delegate setRendererRuntimeSource:
             ReadTextFile([resourcePath stringByAppendingPathComponent:@"runtime/renderer.js"]) ?: @""];
 

@@ -11,8 +11,11 @@
 
 @property (readonly) NSString *partition;       // its session's; @"" for the default one
 
-// nil if the engine can't keep the partition's session apart from the others
-- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options partition:(NSString *)partition
+@property (copy) NSDictionary *creation;        // as it was accepted, for what its page opens
+
+// preferences: EHAccepted's, for the page. nil if the engine can't keep their partition's session apart from the others, or can't
+// make the page
+- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options preferences:(NSDictionary *)preferences
      mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine;
 // Whether the page covers the title bar strip.
 - (BOOL)hidesTitleBar;

@@ -65,6 +65,10 @@ scan() {   # scan DIR: applies every rule to DIR
   # spec: electron/runtime/host/EHMainProcess.h -- the rest of the host knows its main process only as an
   #       id<EHMainProcess>; main.m makes it.
   rule 'the child' 'EHChildMainProcess' 'EHChildMainProcess.*' 'main.m'
+  # spec: electron/runtime/host/EHTestAcceptor.h -- it lets an app do all; the core has neither of these files
+  rule 'what accepts everything' 'EHTestAccept[a-z]*' 'EHTestAcceptor.*' 'main.m'
+  # spec: electron/runtime/host/EHAcceptor.h -- the one place where a window is made, after the acceptance
+  rule 'the making of a window' 'EHWindow alloc|createViewWithConfiguration *:' 'EHWindow.m' 'EHWebKit1Engine.m' 'EHWK*' 'EHEngine.h' 'EHApp.m'
   # spec: electron/runtime/host/EHIPCPayload+Wire.h -- EHIPCPayload.m implements the wire form
   rule 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*'
   # spec: electron/runtime/host/EHEngine.h -- the rest of the host knows its engine only as an id<EHEngine>;
@@ -115,6 +119,9 @@ planted main.m 'the fd 3 channel' 'static EHChannel *planted;'
 planted EHWindow.m 'the fd 3 channel' '/* a comment */ @class EHChannel;'
 planted Planted.mm 'the fd 3 channel' '@class EHChannel;'
 planted EHApp.m 'the child' '#import "EHChildMainProcess.h"'
+planted EHApp.m 'what accepts everything' '#import "EHTestAcceptor.h"'
+planted EHApp.m 'what accepts everything' '_acceptor = [NSClassFromString(@"EHTestAcceptor") new];'
+planted main.m 'the making of a window' '[[EHWindow alloc] init];'
 planted EHApp.m 'the wire form' '#import "EHIPCPayload+Wire.h"'
 planted EHWindow.m 'the wire form' '#import "EHIPCPayload+Wire.h"'
 planted EHWindow.m 'the WebKit1 engine' '#import "EHWebKit1View.h"'

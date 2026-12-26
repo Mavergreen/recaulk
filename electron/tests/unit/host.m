@@ -7,6 +7,7 @@
 //   prints what each recorded. Exit 0: every case passed, and nothing was shown on the screen.
 #import <objc/runtime.h>
 #import "EHApp.h"
+#import "EHTestAcceptor.h"
 #import "EHWebKit1Engine.h"
 #import "EHWindow.h"
 #import "stand_in.h"
@@ -16,6 +17,7 @@ enum { kWindow = 5 };
 static const char *gCase;
 static int gFailures;
 static BOOL gLate;
+static NSString *gHome;
 #define CHECK(condition, ...) do { if (!(condition)) { \
     gFailures++; \
     printf("host %s%s: line %d: %s: %s\n", gCase, gLate ? ", late" : "", __LINE__, #condition, \
@@ -96,6 +98,51 @@ static void command(NSString *method, NSDictionary *payload) {
 }
 static void turn(void) { @autoreleasepool { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false); } }
 static StandInView *view(void) { return [gEngine lastView]; }
+
+#pragma mark - What may be created
+
+// It writes down what it is asked, and gives what the test says. Its own words for a refusal must reach the app.
+@interface StandInAccepted : NSObject <EHAccepted>
+@property (copy) NSDictionary *preferences;
+@end
+@implementation StandInAccepted
+@synthesize preferences = _preferences;
+- (void)dealloc { [_preferences release]; [super dealloc]; }
+@end
+@interface StandInAcceptor : NSObject <EHAcceptor>
+@property (copy) NSDictionary *effective;            // nil: it refuses
+@end
+@implementation StandInAcceptor
+@synthesize effective = _effective;
+- (void)dealloc { [_effective release]; [super dealloc]; }
+- (id<EHAccepted>)acceptCreation:(NSDictionary *)creation error:(NSError **)error {
+    [gCalls addObject:[@"accept " stringByAppendingString:standInText(creation)]];
+    if (!_effective) {
+        *error = [NSError errorWithDomain:@"host" code:1 userInfo:@{NSLocalizedDescriptionKey: @"because of: sandbox"}];
+        return nil;
+    }
+    StandInAccepted *accepted = [[[StandInAccepted alloc] init] autorelease];
+    [accepted setPreferences:_effective];
+    return accepted;
+}
+- (void)creationWasMade:(StandInAccepted *)accepted { [gCalls addObject:[@"made " stringByAppendingString:standInText([accepted preferences])]]; }
+- (BOOL)acceptUse:(NSString *)name item:(id)item error:(NSError **)error { return NO; }
+- (BOOL)acceptSessionPreload:(NSString *)path type:(NSString *)type error:(NSError **)error { return NO; }
+- (BOOL)acceptPartition:(NSString *)partition error:(NSError **)error { return NO; }
+- (BOOL)acceptSessionPathWithError:(NSError **)error { return NO; }
+- (BOOL)acceptSwitch:(NSString *)name value:(NSString *)value error:(NSError **)error { return NO; }
+- (BOOL)acceptArgument:(NSString *)argument error:(NSError **)error { return NO; }
+- (void)finishObservations { }
+@end
+
+// spec: electron/runtime/js/electron/creation.js -- of an app that gave CHANGES, over a window with no preferences
+static NSDictionary *creation(NSDictionary *changes) {
+    NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:@{@"kind": @"browser-window", @"explicit": @{},
+        @"handlers": @{@"navigation": @NO, @"permission": @NO, @"window_open": @YES}, @"store": [NSNull null],
+        @"preload": [NSNull null], @"uncarried": @{}}];
+    [all addEntriesFromDictionary:changes];
+    return all;
+}
 
 // spec: electron/runtime/host/EHWindow.m initWithId: -- a view hosted in another window makes none; here that other is absent
 static NSDictionary *options(void) { return @{@"width": @300, @"height": @200, @"hostedInWindowId": @99}; }
@@ -336,8 +383,8 @@ static void commands_name_a_session(void) {
 static void window_of_a_session(void) {
     [gEngine setKeepsApart:YES];
     CHECK([view() dataStore] == [gEngine store]);
-    command(@"window.create", @{@"windowId": @6, @"options": options(), @"partition": @"persist:a"});
-    EXPECT(@"engine dataStoreForPartition: \"persist:a\"", @"engine createView: 6", @"reply {windowId: 6}");
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{@"store": @"persist:a"})});
+    EXPECT(@"engine dataStoreForPartition: \"persist:a\"", @"engine createView: 6", @"reply {partition: \"persist:a\", windowId: 6}");
     CHECK([view() dataStore] == [gEngine storeOf:@"persist:a"]);
 
     // A download that its page begins goes on in the same session, which needs its cookies
@@ -372,7 +419,7 @@ static void session_that_cannot_be_kept_apart(void) {
     [gEngine setKeepsApart:YES];
     [gEngine setRefused:@"persist:no"];
     StandInView *before = view();
-    command(@"window.create", @{@"windowId": @6, @"options": options(), @"partition": @"persist:no"});
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{@"store": @"persist:no"})});
     CHECK([[gCalls lastObject] hasPrefix:@"reply {refused: "] && [[gCalls lastObject] rangeOfString:@"persist:no"].length, @"%@", gCalls);
     CHECK(view() == before && ![gApp windowWithId:6]);
     for (NSString *method in @[@"cookies.get", @"cookies.set", @"session.clearCache", @"protocol.register", @"download.start"]) {
@@ -445,12 +492,115 @@ static void will_navigate(void) {
 static void preload_error(void) {
     [[view() delegate] view:view() preloadFailed:@"Error: x"];
     EXPECT(@"app told window.preloadError {error: \"Error: x\", windowId: 5}");
-    NSMutableDictionary *with = [NSMutableDictionary dictionaryWithDictionary:options()];
-    with[@"webPreferences"] = @{@"preload": @"/nonexistent/preload.js"};
-    command(@"window.create", @{@"windowId": @6, @"options": with});
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{@"preload": @"/nonexistent/preload.js"})});
     EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 6",
            @"app told window.preloadError {error: \"the preload script could not be read\", preloadPath: \"/nonexistent/preload.js\"}",
-           @"reply {windowId: 6}");
+           @"reply {partition: \"\", windowId: 6}");
+}
+
+// The payload is gHome/app; a file that the app names is written there, and what stands for it in a creation is app/NAME
+static NSString *payloadFile(NSString *name, NSString *text) {
+    NSString *file = [[gHome stringByAppendingPathComponent:@"app"] stringByAppendingPathComponent:name];
+    [[NSFileManager defaultManager] createDirectoryAtPath:[file stringByDeletingLastPathComponent] withIntermediateDirectories:YES
+                                               attributes:nil error:NULL];
+    CHECK([text writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL], @"%@", file);
+    return file;
+}
+static NSString *preloadOf(StandInView *of) { return [[[of preloadScripts] valueForKey:@"source"] componentsJoinedByString:@"|"]; }
+static NSString *const kHandlers = @"handlers: {navigation: false, permission: false, window_open: true}";
+
+// spec: electron/runtime/host/EHAcceptor.h -- the page gets what the acceptance gave, whatever the app did
+static void window_as_accepted(void) {
+    StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
+    [gApp setAcceptor:acceptor];
+    [gApp setResourcePath:gHome];
+    [gEngine setKeepsApart:YES];
+    payloadFile(@"accepted.js", @"/* the accepted one */");
+    NSDictionary *effective = @{@"partition": @"one", @"preload": @"app/accepted.js", @"sandbox": @YES, @"nodeIntegration": [NSNull null]};
+    [acceptor setEffective:effective];
+    NSMutableDictionary *with = [NSMutableDictionary dictionaryWithDictionary:options()];
+    with[@"webPreferences"] = @{@"sandbox": @NO, @"partition": @"two", @"preload": @"/etc/hosts"};
+    command(@"window.create", @{@"windowId": @6, @"options": with, @"creation": creation(@{@"kind": @"browser-view", @"store": @"two",
+        @"explicit": @{@"sandbox": @NO}, @"preload": payloadFile(@"asked.js", @"/* the one asked for */")})});
+    NSString *made = [@"made " stringByAppendingString:standInText(effective)];
+    NSString *asked = [NSString stringWithFormat:@"accept {decided: [], explicit: {sandbox: false}, %@, kind: \"browser-view\", "
+        "opener: null, preload: \"app/asked.js\", store: \"two\"}", kHandlers];
+    EXPECT(asked, @"engine dataStoreForPartition: \"one\"", @"engine createView: 6", made, @"reply {partition: \"one\", windowId: 6}");
+    CHECK([[view() webPreferences] isEqual:effective], @"%@", [view() webPreferences]);
+    CHECK([view() dataStore] == [gEngine storeOf:@"one"]);
+    CHECK([preloadOf(view()) rangeOfString:@"the accepted one"].length && ![preloadOf(view()) rangeOfString:@"asked for"].length, @"%@", preloadOf(view()));
+}
+
+// Its error is the app's; and none of it exists: no view, no window, no entry.
+static void window_not_accepted(void) {
+    StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
+    [gApp setAcceptor:acceptor];
+    StandInView *before = view();
+    NSDictionary *whole = @{@"windowId": @6, @"options": options(), @"creation": creation(@{})};
+    command(@"window.create", whole);
+    EXPECT([NSString stringWithFormat:@"accept {decided: [], explicit: {}, %@, kind: \"browser-window\", opener: null, preload: null, store: null}", kHandlers],
+           @"reply {refused: \"because of: sandbox\"}");
+    [acceptor setEffective:@{@"partition": [NSNull null]}];      // its session could not be read
+    command(@"window.create", whole);
+    CHECK([[gCalls lastObject] hasPrefix:@"reply {refused: "], @"%@", gCalls);
+    // What the host can't read, or has nobody to ask about, it refuses itself
+    [acceptor setEffective:@{@"partition": @""}];
+    for (id bad in @[[NSNull null], @"x", creation(@{@"kind": @"window-open"}), creation(@{@"kind": @7}), creation(@{@"explicit": @[]})]) {
+        [gCalls removeAllObjects];
+        command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": bad});
+        CHECK([gCalls count] == 1 && [[gCalls lastObject] hasPrefix:@"reply {refused: "], @"%@: %@", bad, gCalls);
+    }
+    [gApp setAcceptor:nil];
+    [gCalls removeAllObjects];
+    command(@"window.create", whole);
+    EXPECT(@"reply {refused: \"Nothing can be created now\"}");
+    CHECK(view() == before && ![gApp windowWithId:6]);
+}
+
+// spec: electron/runtime/js/electron/creation.js uncarried -- left out, it would be as if the app had not given it
+static void value_that_cannot_be_carried(void) {
+    NSDictionary *payload = @{@"windowId": @6, @"options": options(), @"creation": creation(@{@"uncarried": @{@"sandbox": @"a Date",
+        @"b": @"a function"}})};
+    StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
+    [acceptor setEffective:@{@"partition": @""}];
+    id<EHAcceptor> lenient = [gApp acceptor];
+    [gApp setAcceptor:acceptor];
+    command(@"window.create", payload);
+    EXPECT(@"reply {refused: \"This browser-window isn't available in this converted app because of: b, which is a function; sandbox, which is a Date\"}");
+    [gApp setAcceptor:lenient];
+    command(@"window.create", payload);
+    EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 6", @"reply {partition: \"\", windowId: 6}");
+}
+
+// spec: electron/runtime/content/EHAccept.h -- what a creation has for each preload that an app can name
+static void preload_in_the_payload(void) {
+    StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
+    [gApp setAcceptor:acceptor];
+    [gApp setResourcePath:gHome];
+    NSString *inside = payloadFile(@"sub/p.js", @""), *outside = [gHome stringByAppendingPathComponent:@"outside.js"];
+    CHECK([@"" writeToFile:outside atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
+    NSArray *each = @[@[inside, @"\"app/sub/p.js\""], @[[gHome stringByAppendingPathComponent:@"app/sub/../sub/p.js"], @"\"app/sub/p.js\""],
+        @[outside, @"false"], @[[inside stringByAppendingString:@"x"], @"false"], @[@"p.js", @"\"\""], @[@"", @"\"\""], @[[NSNull null], @"null"]];
+    for (NSArray *one in each) {
+        [gCalls removeAllObjects];
+        command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{@"preload": one[0]})});
+        NSString *wanted = [NSString stringWithFormat:@"preload: %@, store", one[1]];
+        CHECK([gCalls count] == 2 && [gCalls[0] rangeOfString:wanted].length, @"%@: %@", one, gCalls);
+    }
+    [gCalls removeAllObjects];
+}
+
+// spec: electron/runtime/host/EHEngine.h createViewWithConfiguration: -- it can fail to make one
+static void view_that_the_engine_does_not_make(void) {
+    StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
+    [acceptor setEffective:@{@"partition": @""}];
+    [gApp setAcceptor:acceptor];
+    [gEngine setMakesNone:YES];
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{})});
+    CHECK([[gCalls lastObject] hasPrefix:@"reply {refused: "], @"%@", gCalls);
+    for (NSString *call in gCalls) CHECK(![call hasPrefix:@"made"], @"%@", gCalls);
+    CHECK(![gApp windowWithId:6]);
+    [gCalls removeAllObjects];
 }
 
 static void context_menu(void) {
@@ -475,7 +625,7 @@ static Shown *shownWindow(void) {
 static void stays_closed_or_hidden(void) {
     NSString *finished = @"app told window.didFinishLoad {loadId: 0, url: \"http://unit.invalid/\", windowId: 5}";
     for (int way = 0; way < 3; way++) {
-        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options(), @"creation": creation(@{})});
         shownWindow();
         if (way == 1) [[gApp windowWithId:kWindow] windowWillClose:nil];
         else if (way == 2) command(@"window.hide", @{@"windowId": @(kWindow)});
@@ -491,7 +641,7 @@ static void stays_closed_or_hidden(void) {
 static void forced_to_show(void) {
     setenv("EH_FORCE_SHOW", "1", 1);
     for (int closed = 0; closed < 2; closed++) {
-        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options(), @"creation": creation(@{})});
         shownWindow();
         if (closed) [[gApp windowWithId:kWindow] windowWillClose:nil];
         else command(@"window.hide", @{@"windowId": @(kWindow)});
@@ -506,7 +656,7 @@ static void forced_to_show(void) {
 // The same place: a window waits for its first page only. Minimized later, or hidden with its app, it isn't visible either.
 static void shown_once(void) {
     for (int byApp = 0; byApp < 3; byApp++) {      // 2: by something else, before its first page came
-        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options(), @"creation": creation(@{})});
         Shown *shown = shownWindow();
         if (byApp == 1) command(@"window.show", @{@"windowId": @(kWindow)});
         if (byApp == 2) shown->visible = YES;
@@ -531,7 +681,7 @@ static void closed_once(void) {
 static void page_wants_to_close(void) {
     NSArray *told = nil;
     for (int byPage = 0; byPage < 2; byPage++) {
-        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options(), @"creation": creation(@{})});
         shownWindow();
         [gCalls removeAllObjects];
         if (!byPage) {
@@ -624,7 +774,7 @@ static void response_after_destroy(void) {
     NSString *told = [@"app told webRequest.event " stringByAppendingFormat:said, @"responseStarted"];
     // 0: it does not destroy it. 1: it does. 2: it does, but the engine has said that the response started by then.
     for (int destroys = 0; destroys < 3; destroys++) {
-        if (destroys == 2) command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        if (destroys == 2) command(@"window.create", @{@"windowId": @(kWindow), @"options": options(), @"creation": creation(@{})});
         [gCalls removeAllObjects];
         if (destroys) [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) {
             if (destroys == 2) [[view() delegate] view:view() request:@"responseStarted" details:details];
@@ -648,7 +798,7 @@ static void response_after_destroy(void) {
 //       being freed must not hear of it
 static void released_without_teardown(void) {
     @autoreleasepool {
-        [[[EHWindow alloc] initWithId:8 options:options() partition:nil mainProcess:gProcess engine:gEngine] release];
+        [[[EHWindow alloc] initWithId:8 options:options() preferences:@{@"partition": @""} mainProcess:gProcess engine:gEngine] release];
     }
     EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 8", @"view 8 close, delegate nil");
 }
@@ -823,6 +973,8 @@ static void ground_beside_a_held_page(void) {
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
+    CASE(window_as_accepted), CASE(window_not_accepted), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
+    CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
     CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(files_entering),
@@ -843,7 +995,8 @@ static void runCase(void (*run)(void)) {
         [NSApp setDelegate:gApp];
         [gProcess setDelegate:gApp];
         [gApp setMainProcess:gProcess];
-        command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
+        [gApp setAcceptor:[[[EHTestAcceptor alloc] init] autorelease]];
+        command(@"window.create", @{@"windowId": @(kWindow), @"options": options(), @"creation": creation(@{})});
         [gCalls removeAllObjects];
         run();
         turn();
@@ -868,6 +1021,9 @@ int main(int argc, char **argv) {
     }
     alarm(60);
     @autoreleasepool {
+        char home[PATH_MAX];
+        if (!realpath(argv[1], home)) { perror("host: realpath"); return 2; }
+        gHome = [@(home) retain];
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
         if (!standInFor([[[NSAlert alloc] init] autorelease], @selector(runModal), @selector(standIn_runModal))
             || !standInFor([NSWorkspace sharedWorkspace], @selector(openURL:), @selector(standIn_openURL:))

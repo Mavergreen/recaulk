@@ -1,0 +1,30 @@
+// What the host asks before the app creates or uses anything. In the core this is EHAcceptance, which compares the app's
+// receipt with what an enforced class allows; a host with none (EHApp.h acceptor) refuses all of these.
+// Main thread only. A refusal sets the error, whose description is for the app.
+#import <Foundation/Foundation.h>
+
+@protocol EHAccepted <NSObject>
+// Every preference to make it with: NSString, NSNumber, NSNull, NSArray and NSDictionary. `partition` is its session's name,
+// and `preload` is relative to the payload's parent. Nothing else may decide either.
+- (NSDictionary *)preferences;
+@end
+
+@protocol EHAcceptor <NSObject>
+// spec: electron/runtime/content/EHAccept.h EHAcceptCreation -- which has CREATION's keys. nil: refused, and it isn't made.
+- (id<EHAccepted>)acceptCreation:(NSDictionary *)creation error:(NSError **)error;
+- (void)creationWasMade:(id<EHAccepted>)accepted;   // once the engine has made it
+
+// Each before the call takes effect.
+- (BOOL)acceptUse:(NSString *)name item:(id)item error:(NSError **)error;   // remote_package, scheme_privileges or enable_sandbox
+- (BOOL)acceptSessionPreload:(NSString *)path type:(NSString *)type error:(NSError **)error;
+- (BOOL)acceptPartition:(NSString *)partition error:(NSError **)error;
+- (BOOL)acceptSessionPathWithError:(NSError **)error;
+// NO: the host ends the app, after finishObservations.
+- (BOOL)acceptSwitch:(NSString *)name value:(NSString *)value error:(NSError **)error;
+- (BOOL)acceptArgument:(NSString *)argument error:(NSError **)error;
+- (void)finishObservations;
+
+@optional   // only EHTestAcceptor has these. Without them the host refuses by itself
+- (BOOL)goesOnWithout:(NSDictionary *)uncarried;    // the preferences that JSON can't hold, by name, each with what it is
+- (id)preloadOutsidePayload:(NSString *)path;       // what a creation has for one that isn't in the payload, or isn't there
+@end

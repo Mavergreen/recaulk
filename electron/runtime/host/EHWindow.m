@@ -117,9 +117,10 @@ static BOOL EHReflowsDuringLiveResize(void) {
     NSMutableSet *_responsesHeld;   // requestIds whose headers the app is being asked about, before responseStarted
 }
 
-- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options partition:(NSString *)partition
+- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options preferences:(NSDictionary *)preferences
      mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine {
     if (!(self = [super init])) return nil;
+    NSString *partition = preferences[@"partition"];
     id<EHEngineDataStore> store = [engine dataStoreForPartition:[partition length] ? partition : nil];
     if (!store) { [self release]; return nil; }
     _partition = [partition ?: @"" copy];
@@ -172,7 +173,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     [configuration setViewId:windowId];
     [configuration setFrame:NSMakeRect(0, 0, width, height)];
     [configuration setDataStore:store];
-    [configuration setWebPreferences:options[@"webPreferences"]];
+    [configuration setWebPreferences:preferences];
     [configuration setReportsDragRegions:_hidesTitleBar];
     [configuration setDelegate:self];
     // Every request the page makes carries the user agent an Electron build of
@@ -183,6 +184,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     if (defaultUserAgent && *defaultUserAgent)
         [configuration setUserAgent:[NSString stringWithUTF8String:defaultUserAgent]];
     _page = [[engine createViewWithConfiguration:configuration] retain];
+    if (!_page) { [self release]; return nil; }
     NSView *pageView = [_page view];
     [pageView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
     if (getenv("EH_DASHBOARD_REGIONS") || _hidesTitleBar) {
@@ -214,7 +216,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)dealloc {
     [_page setDelegate:nil];   // closing it can still report a load that ends, and no event may retain this object now
     [self teardown];
-    [_page release]; [_window release]; [_responsesHeld release]; [_partition release];
+    [_page release]; [_window release]; [_responsesHeld release]; [_partition release]; [_creation release];
 
     [super dealloc];
 }

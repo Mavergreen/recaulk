@@ -6,6 +6,7 @@
 #import "engine_host.h"
 #import "EHApp.h"
 #import "EHChildMainProcess.h"
+#import "EHTestAcceptor.h"
 #import "EHWebKit1Bridge.h"
 #import "EHWebKit1Engine.h"
 #import "EHIPCPayload+Wire.h"
@@ -1062,8 +1063,10 @@ void defer_evaluate_inside_callsync(void) {
     EHChildMainProcess *process = [[[EHChildMainProcess alloc] initWithFileDescriptor:ends[0]] autorelease];
     [process setDelegate:app];
     [app setMainProcess:process];
+    [app setAcceptor:[[[EHTestAcceptor alloc] init] autorelease]];
     [process startWithEntry:nil environment:nil error:NULL];
-    [app mainProcess:process didReceiveCommand:@"window.create" payload:@{@"windowId": @5, @"options": @{@"hostedInWindowId": @99}}
+    [app mainProcess:process didReceiveCommand:@"window.create" payload:@{@"windowId": @5, @"options": @{@"hostedInWindowId": @99},
+        @"creation": @{@"kind": @"browser-window", @"explicit": @{}}}
                reply:^(id result, NSString *error) {}];
     app->answeredAtOnce = 0;
     __block id asked = nil;

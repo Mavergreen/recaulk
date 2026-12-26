@@ -14,6 +14,7 @@
 #import <sys/wait.h>
 #import "EHApp.h"
 #import "EHChildMainProcess.h"
+#import "EHTestAcceptor.h"
 #import "EHWindow.h"
 #import "WebKitLegacy.h"
 #import "fake_node.h"
@@ -106,6 +107,7 @@ static int runCase(int number, const char *port, NSString *directory) {
     EHChildMainProcess *process = [[EHChildMainProcess alloc] initWithFileDescriptor:ends[0]];
     [process setDelegate:app];
     [app setMainProcess:process];
+    [app setAcceptor:[[[EHTestAcceptor alloc] init] autorelease]];
     [process startWithEntry:nil environment:nil error:NULL];
     NSString *other = writePage(directory, @"other.html", @"");
     gEnds = [[NSMutableString alloc] init];
@@ -154,7 +156,8 @@ static int runCase(int number, const char *port, NSString *directory) {
             : image ? [NSString stringWithFormat:@"new Image().src = 'http://127.0.0.1:%s/page'", port] : @"");
     // spec: EHWindow.m initWithId: -- a view hosted in another window makes no window of its own; here that other is absent
     command(app, @"window.create", @{@"windowId": @(kWindow),
-        @"options": @{@"width": @300, @"height": @200, @"hostedInWindowId": @(kNoWindow)}});
+        @"options": @{@"width": @300, @"height": @200, @"hostedInWindowId": @(kNoWindow)},
+        @"creation": @{@"kind": @"browser-window", @"explicit": @{}}});
     command(app, @"window.loadURL", @{@"windowId": @(kWindow), @"url": page, @"loadId": @1});
     if ([question isEqual:@"window.openRequest"]) {
         turn(1);

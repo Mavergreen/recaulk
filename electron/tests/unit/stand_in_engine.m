@@ -112,7 +112,8 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 @synthesize calls = _calls, late = _late, entries = _entries, at = _at, result = _result, found = _found, printed = _printed;
 @synthesize dragsWindow = _dragsWindow, image = _image, pdf = _pdf, delegate = _delegate, viewId = _viewId;
 @synthesize preloadScripts = _preloadScripts, userAgent = _userAgent, zoomFactor = _zoomFactor, spellChecking = _spellChecking;
-@synthesize frozen = _frozen, eventLoadNumber = _eventLoadNumber, edgeColor = _edgeColor, dataStore = _dataStore;
+@synthesize frozen = _frozen, eventLoadNumber = _eventLoadNumber, edgeColor = _edgeColor, dataStore = _dataStore,
+    webPreferences = _webPreferences;
 
 #define SAY(format, ...) NOTE(@"view %ld " format, (long)_viewId, ##__VA_ARGS__)
 
@@ -123,6 +124,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
     _viewId = [configuration viewId];
     _delegate = [configuration delegate];
     _dataStore = (StandInStore *)[[configuration dataStore] retain];
+    _webPreferences = [[configuration webPreferences] copy];
     _preloadScripts = [[configuration preloadScripts] copy];
     _userAgent = [[configuration userAgent] copy];
     _view = [[NSView alloc] initWithFrame:[configuration frame]];
@@ -136,7 +138,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
     [self close];
     [_calls release]; [_entries release]; [_result release]; [_image release]; [_pdf release]; [_edgeColor release]; [_preloadScripts release];
     [_failure release]; [_userAgent release]; [_view release]; [_waiting release]; [_loads release];
-    [_started release]; [_dataStore release];
+    [_started release]; [_dataStore release]; [_webPreferences release];
     [super dealloc];
 }
 
@@ -281,7 +283,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 @implementation StandInEngine {
     NSMutableDictionary *_stores;
 }
-@synthesize keepsApart = _keepsApart, refused = _refused, delegate = _delegate, calls = _calls, late = _late, store = _store, lastView = _lastView;
+@synthesize keepsApart = _keepsApart, refused = _refused, makesNone = _makesNone, delegate = _delegate, calls = _calls, late = _late, store = _store, lastView = _lastView;
 - (id)initWithCalls:(NSMutableArray *)calls {
     if (!(self = [super init])) return nil;
     _calls = [calls retain];
@@ -309,6 +311,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 - (void)setLate:(BOOL)late { _late = late; [_store setLate:late]; }
 - (id<EHEngineView>)createViewWithConfiguration:(EHViewConfiguration *)configuration {
     NOTE(@"engine createView: %ld", (long)[configuration viewId]);
+    if (_makesNone) return nil;
     [_lastView release];
     _lastView = [[StandInView alloc] initWithConfiguration:configuration calls:_calls late:_late];
     return _lastView;

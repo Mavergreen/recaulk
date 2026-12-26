@@ -18,6 +18,10 @@ process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }));
 const { Channel } = require(path.join(ROOT, 'js/channel.js'));
 const { loadRenderer } = require('./renderer-env');
 const { build } = require(path.join(ROOT, 'js/electron/index.js'));
+// spec: electron/runtime/host/EHApp.m createWindow: -- a host that accepts all; the partition is the session's, or else the one named
+const accepts = {
+  'window.create': ({ windowId, creation: { store, explicit } }) => ({ windowId, partition: store || (store === null && explicit.partition) || '' }),
+};
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
 // The whole of our electron module on a channel whose other end is this test. sent: every frame but callSync's; asked: callSync's
@@ -26,7 +30,7 @@ function start(environment = {}) {
   Object.assign(process.env, environment);
   const channel = Object.create(Channel.prototype);
   Object.assign(channel, { unfinished: [], lines: [], nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
-  const host = { channel, sent: [], asked: [], answers: {} };
+  const host = { channel, sent: [], asked: [], answers: { ...accepts } };
   channel.socket = { write: (line) => host.sent.push(JSON.parse(line)) };
   channel.callSync = (method, payload) => {
     host.asked.push([method, payload]);
@@ -106,7 +110,12 @@ function runApp(main, hears) {
   socket.on('data', (text) => {
     const lines = (frames + text).split('\n');
     frames = lines.pop();
-    for (const line of lines) { sentByLastApp.push(JSON.parse(line)); hears(JSON.parse(line), write); }
+    for (const line of lines) {
+      const frame = JSON.parse(line);
+      sentByLastApp.push(frame);
+      if (accepts[frame.m]) write({ t: 'res', id: frame.id, ok: true, r: accepts[frame.m](frame.p) });
+      hears(frame, write);
+    }
   });
   let said = '';
   return new Promise((resolve, reject) => {
@@ -141,10 +150,10 @@ const cases = {
   async 'no command that the host may answer late is sent by callSync'() {
     const sync = new Set();
     for (const name of fs.readdirSync(path.join(ROOT, 'js'), { recursive: true })) {
-      if (!name.endsWith('.js') || name === 'channel.js') continue;
+      if (!name.endsWith('.js') || name === 'channel.js' || name === 'electron/ask-host.js') continue;
       const text = fs.readFileSync(path.join(ROOT, 'js', name), 'utf8');
-      const named = [...text.matchAll(/callSync\(\s*'([^']+)'/g)].map((match) => match[1]);
-      assert.strictEqual((text.match(/callSync\(/g) || []).length, named.length, `${name} hides which command it sends`);
+      const named = [...text.matchAll(/(?:callSync\(|askHost\([^,']*,)\s*'([^']+)'/g)].map((match) => match[1]);
+      assert.strictEqual((text.match(/callSync\(|askHost\(/g) || []).length, named.length, `${name} hides which command it sends`);
       named.forEach((method) => sync.add(method));
     }
     const host = fs.readFileSync(path.join(ROOT, 'host/EHApp.m'), 'utf8');
@@ -271,7 +280,6 @@ const cases = {
     const host = start();
     const { session, net, BrowserWindow, BrowserView } = host.electron;
     host.answers['protocol.register'] = () => 1;
-    host.answers['window.create'] = () => ({});
     const use = async (one, webPreferences) => {
       host.sent = []; host.asked = [];
       one.cookies.get({}); one.cookies.set({ url: 'http://a' }); one.cookies.remove('http://a', 'n'); one.cookies.flushStore();
@@ -289,10 +297,10 @@ const cases = {
     };
     const names = ['cookies.get', 'cookies.set', 'cookies.remove', 'cookies.flushStore', 'session.clearCache', 'session.getCacheSize',
       'session.clearAuthCache', 'session.clearStorageData', 'session.resolveProxy', 'download.start', 'protocol.register',
-      'protocol.unregister', 'window.create'];
+      'protocol.unregister'];
     const a = session.fromPartition('persist:a');
     const wanted = (partition) => Object.fromEntries(names.map((name) => [name,
-      Array(['cookies.get', 'session.clearStorageData', 'download.start', 'window.create'].includes(name) ? 2 : 1).fill(partition)]));
+      Array(['cookies.get', 'session.clearStorageData', 'download.start'].includes(name) ? 2 : 1).fill(partition)]));
     const sorted = (of) => Object.fromEntries(names.map((name) => [name, of[name]]));
     assert.deepStrictEqual(sorted(await use(a, { session: a })), wanted('persist:a'));
     assert.deepStrictEqual(sorted(await use(a, { partition: 'persist:a' })), wanted('persist:a'));
@@ -316,7 +324,8 @@ const cases = {
     const { session, BrowserWindow } = host.electron;
     const said = (webPreferences) => {
       new BrowserWindow({ webPreferences });
-      const { creation } = createdBy(host).pop();
+      const { creation, options } = createdBy(host).pop();
+      assert.strictEqual(options.webPreferences, undefined);     // what is made comes from the acceptance alone
       assert.strictEqual(creation.kind, 'browser-window');
       const { explicit, store, preload, uncarried } = creation;
       return { explicit, ...(store === null ? {} : { store }), ...(preload === null ? {} : { preload }),
@@ -353,7 +362,7 @@ const cases = {
     is(new Proxy({ sandbox: true }, {}), { explicit: { sandbox: true }, uncarried: { webPreferences: 'a Proxy' } });
   },
 
-  async 'a preference is found wherever Electron would find it'() {
+  async 'a preference is found wherever Electron would find it, and read once'() {
     const host = start();
     const { BrowserWindow } = host.electron;
     const explicit = (webPreferences) => { new BrowserWindow({ webPreferences }); return createdBy(host).pop().creation.explicit; };
@@ -362,6 +371,9 @@ const cases = {
     assert.deepStrictEqual(explicit(new Mine()), { webviewTag: true, sandbox: false });
     const hidden = Object.defineProperty({}, 'nodeIntegration', { value: true });
     assert.deepStrictEqual(explicit(hidden), { nodeIntegration: true });
+    let reads = 0;
+    assert.deepStrictEqual(explicit({ get nodeIntegration() { return ++reads > 1; } }), { nodeIntegration: false });
+    assert.strictEqual(reads, 1);
     Object.prototype.webviewTag = true;
     try { assert.deepStrictEqual(explicit({}), { webviewTag: true }); } finally { delete Object.prototype.webviewTag; }
   },
@@ -395,15 +407,30 @@ const cases = {
   },
 
   // spec: EHEngine.h dataStoreForPartition: -- "nil if it can't be kept apart, and then the window must be refused"
-  async 'a window whose session can not be kept apart is refused'() {
+  // spec: electron/runtime/host/EHAcceptor.h -- and so must one that isn't accepted, or that nobody answers for
+  async 'a window or view that is refused throws in the app and leaves nothing'() {
     const host = start();
-    const { BrowserWindow } = host.electron;
-    host.answers['window.create'] = () => ({ refused: 'the session "x" can not be kept apart' });
-    assert.throws(() => new BrowserWindow({ webPreferences: { partition: 'x' } }), /the session "x"/);
-    assert.deepStrictEqual(BrowserWindow.getAllWindows(), []);
-    host.answers['window.create'] = () => ({ windowId: 2 });
-    new BrowserWindow({ webPreferences: { partition: 'y' } });
-    assert.strictEqual(BrowserWindow.getAllWindows().length, 1);
+    const { app, session, webContents, BrowserWindow, BrowserView, WebContentsView } = host.electron;
+    const told = [];
+    for (const name of ['web-contents-created', 'browser-window-created']) app.on(name, () => told.push(name));
+    const intervals = [], { setInterval } = global;
+    global.setInterval = (...args) => { intervals.push(args); return setInterval(...args); };
+    const of = (partition) => ({ webPreferences: { partition } });
+    try {
+      for (const [answer, says] of [[{ refused: 'because of: sandbox' }, /^because of: sandbox$/], [null, /no answer/]]) {
+        host.answers['window.create'] = () => answer;
+        for (const make of [() => new BrowserWindow(of('x')), () => new BrowserWindow(), () => new BrowserView(of('x')), () => new WebContentsView(of('x'))]) {
+          assert.throws(make, { message: says });
+          assert.deepStrictEqual(host.take('window.destroy').length, 1);    // it may have been made too late to answer
+        }
+      }
+      await settle();
+      assert.deepStrictEqual([BrowserWindow.getAllWindows(), webContents.getAllWebContents(), told, intervals, host.sent], [[], [], [], [], []]);
+      host.answers['window.create'] = accepts['window.create'];
+      const window = new BrowserWindow(of('y'));
+      assert.deepStrictEqual(BrowserWindow.getAllWindows(), [window]);
+      assert.strictEqual(window.webContents.session, session.fromPartition('y'));
+    } finally { global.setInterval = setInterval; }
   },
 
   // spec: EHApp.m tellOfCookiesIn: -- the host tells a session of its changes once the app listens to it

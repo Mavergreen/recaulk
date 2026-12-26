@@ -176,8 +176,9 @@ function build(channel, env) {
   // The partition of what an app gives as a session; false if it is none.
   ctx.storeOf = (session) => (session === guardedSession || session === defaultSession ? '' : partitions.get(session) || false);
   ctx.partitionOf = (session) => partitions.get(session) || '';
-  ctx.fromPartition = (partition) => {
-    if (!partition) return guardedSession;
+  ctx.fromPartition = (partition) => (partition ? ctx.sessionNamed(partition) : guardedSession);
+  // The one that a window has, which was accepted with it
+  ctx.sessionNamed = (partition) => {
     if (!partitionSessions.has(partition)) {
       const session = compat.guard(`session(${partition})`, Object.assign(Object.create(defaultSession),
         sessionCommands(partition), { protocol: createProtocol(partition) }));

@@ -1,6 +1,8 @@
 #import "EHApp.h"
 #import "EHWebKit1Engine.h"
 #import "EHWindow.h"
+#include "EHDisk.h"
+#include <limits.h>
 #import <CoreServices/CoreServices.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -80,7 +82,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [_powerBlockers release];
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release]; [_pausing release]; [_downloadPartitions release];
-    [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release];
+    [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release]; [_acceptor release];
     [_rendererRuntimeSource release];
     [super dealloc];
 }
@@ -106,7 +108,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [control setTitle:@"CONTROL"];
     // A page in a window that does not exist, and that says nothing to the app; never released, like the window.
     EHWindow *source = [[EHWindow alloc] initWithId:-1 options:@{@"width": @420, @"height": @320, @"show": @NO,
-        @"hostedInWindowId": @-1} partition:nil mainProcess:nil engine:_engine];
+        @"hostedInWindowId": @-1} preferences:@{@"partition": @""} mainProcess:nil engine:_engine];
     [[source page] loadHTML:@"<body style='margin:0;background:#0a7d3a;height:100%'></body>" baseURL:nil];
     [control setContentView:[[source page] view]];
     [control makeKeyAndOrderFront:nil];
@@ -193,8 +195,8 @@ static NSString *refusal(NSString *partition) {
 - (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method
             payload:(NSDictionary *)payload reply:(EHReply)reply {
     NSString *partition = partitionOf(payload);
-    // Never another session's store in its place. window.create says so by its answer.
-    if ([partition length] && ![method isEqualToString:@"window.create"] && ![self storeOf:partition]) {
+    // Never another session's store in its place
+    if ([partition length] && ![self storeOf:partition]) {
         reply(nil, refusal(partition));
         return;
     }
@@ -298,6 +300,76 @@ static NSString *refusal(NSString *partition) {
     [[[self windowWithId:viewId] page] pushMessage:message toFrame:frame];
 }
 
+#pragma mark - What may be created
+
+// spec: electron/runtime/content/EHAccept.h -- a creation's `preload`, from the path that the app gave
+- (id)payloadPathOf:(id)path {
+    if (![path isKindOfClass:[NSString class]]) return [NSNull null];
+    if (![path hasPrefix:@"/"]) return @"";
+    char inPayload[PATH_MAX];
+    const char *resources = [_resourcePath UTF8String];
+    if (resources && EHPayloadPath(resources, [path UTF8String], inPayload, sizeof inPayload)) return @(inPayload) ?: @NO;
+    return [_acceptor respondsToSelector:@selector(preloadOutsidePayload:)] ? [_acceptor preloadOutsidePayload:path] : @NO;
+}
+
+// The explicit, store and preload of a creation, or of a hook's part in one, from what our JavaScript says of it (creation.js).
+// nil, with *why set: the host refuses it by itself.
+- (NSMutableDictionary *)given:(NSDictionary *)said to:(NSString *)kind why:(NSString **)why {
+    if (![said isKindOfClass:[NSDictionary class]] || ![said[@"explicit"] isKindOfClass:[NSDictionary class]]) {
+        *why = [NSString stringWithFormat:@"This %@ can't be read", kind];
+        return nil;
+    }
+    NSDictionary *uncarried = said[@"uncarried"];
+    if ([uncarried count] && !([_acceptor respondsToSelector:@selector(goesOnWithout:)] && [_acceptor goesOnWithout:uncarried])) {
+        NSMutableArray *each = [NSMutableArray array];
+        for (NSString *name in [[uncarried allKeys] sortedArrayUsingSelector:@selector(compare:)])
+            [each addObject:[NSString stringWithFormat:@"%@, which is %@", name, uncarried[name]]];
+        *why = [NSString stringWithFormat:@"This %@ isn't available in this converted app because of: %@", kind,
+                [each componentsJoinedByString:@"; "]];
+        return nil;
+    }
+    return [NSMutableDictionary dictionaryWithDictionary:@{@"explicit": said[@"explicit"], @"store": said[@"store"] ?: [NSNull null],
+                                                           @"preload": [self payloadPathOf:said[@"preload"]]}];
+}
+
+- (id<EHAccepted>)accept:(NSDictionary *)creation why:(NSString **)why {
+    NSError *error = nil;
+    id<EHAccepted> accepted = [_acceptor acceptCreation:creation error:&error];
+    if (!accepted) *why = [error localizedDescription] ?: @"Nothing can be created now";
+    return accepted;
+}
+
+static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; }
+
+// Nothing is made before the acceptance, and what is made has the preferences that this gives, never those that the app gave.
+- (NSDictionary *)createWindow:(NSDictionary *)payload {
+    NSNumber *windowId = @([payload[@"windowId"] integerValue]);
+    NSDictionary *said = [payload[@"creation"] isKindOfClass:[NSDictionary class]] ? payload[@"creation"] : nil;
+    NSString *why = nil, *kind = said[@"kind"];
+    if (![@[@"browser-window", @"browser-view", @"web-contents-view"] containsObject:kind ?: @""])
+        return refusedBecause(@"This window or view can't be read");
+    NSMutableDictionary *creation = [self given:said to:kind why:&why];
+    if (!creation) return refusedBecause(why);
+    [creation addEntriesFromDictionary:@{@"kind": kind, @"handlers": said[@"handlers"] ?: @{}, @"decided": @[], @"opener": [NSNull null]}];
+    id<EHAccepted> accepted = [self accept:creation why:&why];
+    if (!accepted) return refusedBecause(why);
+    NSDictionary *preferences = [accepted preferences];
+    NSString *partition = preferences[@"partition"];
+    if (![partition isKindOfClass:[NSString class]]) return refusedBecause([NSString stringWithFormat:@"This %@'s session can't be read", kind]);
+
+    EHWindow *window = [[[EHWindow alloc] initWithId:[windowId integerValue] options:payload[@"options"] ?: @{} preferences:preferences
+                                         mainProcess:_mainProcess engine:_engine] autorelease];
+    if (!window) return refusedBecause([self storeOf:partition] ? [NSString stringWithFormat:@"This %@ can't be made", kind] : refusal(partition));
+    [window setCreation:creation];
+    EHPreloadScript *preload = [[[EHPreloadScript alloc] init] autorelease];
+    [preload setSource:[self preloadSourceAt:preferences[@"preload"]]];
+    [preload setWorld:EHWorldPreload];
+    [[window page] setPreloadScripts:@[preload]];
+    _windows[windowId] = window;
+    [_acceptor creationWasMade:accepted];
+    return @{@"windowId": windowId, @"partition": partition};
+}
+
 // A JSON-encodable result or an EHIPCPayload, or nil with *error set.
 - (id)resultForCommand:(NSString *)method payload:(NSDictionary *)payload error:(NSString **)error {
 
@@ -335,28 +407,15 @@ static NSString *refusal(NSString *partition) {
 
     // --- window ---
     if ([method isEqualToString:@"window.create"]) {
-        NSInteger windowId = [payload[@"windowId"] integerValue];
         if (getenv("EH_DEBUG")) {
             NSDictionary *o = payload[@"options"] ?: @{};
-            NSLog(@"[host] window %ld options: frame=%@ titleBarStyle=%@ transparent=%@ "
-                   "size=%@x%@ alwaysOnTop=%@", (long)windowId,
+            NSLog(@"[host] window %@ options: frame=%@ titleBarStyle=%@ transparent=%@ "
+                   "size=%@x%@ alwaysOnTop=%@", payload[@"windowId"],
                   o[@"frame"] ?: @"(unset)", o[@"titleBarStyle"] ?: @"(unset)",
                   o[@"transparent"] ?: @"(unset)", o[@"width"] ?: @"?", o[@"height"] ?: @"?",
                   o[@"alwaysOnTop"] ?: @"(unset)");
         }
-        EHWindow *window = [[EHWindow alloc] initWithId:windowId
-                                                options:payload[@"options"] ?: @{}
-                                              partition:partitionOf(payload)
-                                            mainProcess:_mainProcess
-                                                 engine:_engine];
-        if (!window) return @{@"refused": refusal(partitionOf(payload))};
-        EHPreloadScript *preload = [[[EHPreloadScript alloc] init] autorelease];
-        [preload setSource:[self preloadSourceFor:payload[@"options"]]];
-        [preload setWorld:EHWorldPreload];
-        [[window page] setPreloadScripts:@[preload]];
-        _windows[@(windowId)] = window;
-        [window release];
-        return @{@"windowId": @(windowId)};
+        return [self createWindow:payload];
     }
     if ([method isEqualToString:@"window.loadURL"]) {
         NSString *url = payload[@"url"];
@@ -2385,12 +2444,12 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     return [home stringByAppendingPathComponent:@"Library/Application Support"];
 }
 
-- (NSString *)preloadSourceFor:(NSDictionary *)options {
+// PATH is as EHAccepted's preferences have it; an absolute one is only EHTestAcceptor's.
+- (NSString *)preloadSourceAt:(id)path {
     NSMutableString *source = [NSMutableString string];
     if ([_rendererRuntimeSource length]) [source appendString:_rendererRuntimeSource];
-    NSDictionary *webPreferences = options[@"webPreferences"];
-    NSString *preloadPath = [webPreferences isKindOfClass:[NSDictionary class]] ? webPreferences[@"preload"] : nil;
-    if ([preloadPath length]) {
+    if ([path isKindOfClass:[NSString class]] && [path length]) {
+        NSString *preloadPath = [path hasPrefix:@"/"] ? path : [_resourcePath stringByAppendingPathComponent:path];
         NSString *preload = [NSString stringWithContentsOfFile:preloadPath
                                                       encoding:NSUTF8StringEncoding error:NULL];
         if (preload) {

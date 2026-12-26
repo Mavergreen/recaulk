@@ -24,7 +24,7 @@ function start() {
   const channel = new EventEmitter();
   const sent = [];
   channel.post = (method, payload) => { sent.push([method, payload]); };
-  const answers = {};
+  const answers = { 'window.create': {} };
   channel.callSync = (method) => answers[method] || null;
   channel.call = () => Promise.resolve(null);
   const { BrowserWindow } = createBrowserWindow({ channel, session: null });

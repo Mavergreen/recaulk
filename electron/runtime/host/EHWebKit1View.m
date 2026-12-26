@@ -296,8 +296,7 @@ static NSNumber *modified(const struct stat *file) {
     if ([prefs respondsToSelector:@selector(setFetchAPIEnabled:)])
         [prefs setFetchAPIEnabled:YES];
     // Electron's webSecurity:false maps onto the WebPreferences SPI directly.
-    if ([webPreferences isKindOfClass:[NSDictionary class]] &&
-        webPreferences[@"webSecurity"] && ![webPreferences[@"webSecurity"] boolValue]) {
+    if ([webPreferences[@"webSecurity"] respondsToSelector:@selector(boolValue)] && ![webPreferences[@"webSecurity"] boolValue]) {
         if ([prefs respondsToSelector:@selector(setWebSecurityEnabled:)])
             [prefs setWebSecurityEnabled:NO];
         if ([prefs respondsToSelector:@selector(setAllowUniversalAccessFromFileURLs:)])
