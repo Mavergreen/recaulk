@@ -99,26 +99,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
              andEventID:kAEGetURL];
 }
 
-// EH_CONTROL_WINDOW puts a bare window on screen built the simplest way
-// possible, to compare against the windows this host builds for the app.
-- (void)showControlWindow {
-    NSUInteger style = NSTitledWindowMask | NSClosableWindowMask |
-                       NSMiniaturizableWindowMask | NSResizableWindowMask;
-    NSWindow *control = [[NSWindow alloc] initWithContentRect:NSMakeRect(60, 60, 420, 320)
-                                                    styleMask:style
-                                                      backing:NSBackingStoreBuffered
-                                                        defer:NO];
-    [control setTitle:@"CONTROL"];
-    // A page in a window that does not exist, and that says nothing to the app; never released, like the window.
-    EHWindow *source = [[EHWindow alloc] initWithId:-1 options:@{@"width": @420, @"height": @320, @"show": @NO,
-        @"hostedInWindowId": @-1} preferences:@{@"partition": @""} mainProcess:nil engine:_engine];
-    [[source page] loadHTML:@"<body style='margin:0;background:#0a7d3a;height:100%'></body>" baseURL:nil];
-    [control setContentView:[[source page] view]];
-    [control makeKeyAndOrderFront:nil];
-}
-
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    if (getenv("EH_CONTROL_WINDOW")) [self showControlWindow];
     _nodeReady = YES;
     [self startCookieMonitor];
     [self startPowerMonitor];
