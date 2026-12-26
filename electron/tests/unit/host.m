@@ -491,12 +491,13 @@ static void forced_to_show(void) {
 
 // The same place: a window waits for its first page only. Minimized later, or hidden with its app, it isn't visible either.
 static void shown_once(void) {
-    for (int byApp = 0; byApp < 2; byApp++) {
+    for (int byApp = 0; byApp < 3; byApp++) {      // 2: by something else, before its first page came
         command(@"window.create", @{@"windowId": @(kWindow), @"options": options()});
         Shown *shown = shownWindow();
-        if (byApp) command(@"window.show", @{@"windowId": @(kWindow)});
-        else [view() finish:0 url:@"http://unit.invalid/"];
-        CHECK([gCalls containsObject:@"front"] && [gCalls containsObject:@"activate"], @"%@", gCalls);
+        if (byApp == 1) command(@"window.show", @{@"windowId": @(kWindow)});
+        if (byApp == 2) shown->visible = YES;
+        if (byApp != 1) [view() finish:0 url:@"http://unit.invalid/"];
+        if (byApp != 2) CHECK([gCalls containsObject:@"front"] && [gCalls containsObject:@"activate"], @"%@", gCalls);
         shown->visible = NO;
         [gCalls removeAllObjects];
         [view() finish:0 url:@"http://unit.invalid/link"];
