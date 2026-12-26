@@ -596,6 +596,9 @@ def validate_inventory(inv, aliases):
     fields(aliases, ["aliases", "content", "interface"], "aliases.json")
     check_set([e["id"] for e in inv["entries"]])
     check_set([o["name"] for o in inv["owners"]])
+    releases = [version_key(v) for v in inv["releases"]]
+    if any(a >= b for a, b in zip(releases, releases[1:])):
+        raise ContentError("inventory.json's releases are not in version order")
     owners = {o["name"]: o for o in inv["owners"]}
     for o in inv["owners"]:
         fields(o, ["bare_context", "contexts", "extends", "kind", "name"], o["name"])

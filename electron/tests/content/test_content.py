@@ -5,6 +5,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -102,6 +103,78 @@ class Files(unittest.TestCase):
                   lambda d: d["constraints.json"]["app"].update(session_preloads="strings")):
             with self.assertRaises(c.ContentError):
                 self.variant(f)
+
+
+def arrays(value, at):
+    """(path, array) for each array in VALUE, as grammar.md's table names them: a constraint by its kind, and a range's pair
+    never."""
+    if isinstance(value, dict):
+        kind = value.get("kind")
+        for n, v in value.items():
+            named = n in ("allowed", "values") and kind in ("one-of", "partition", "subset")
+            yield from arrays(v, "a `%s`'s `%s`" % (kind, n) if named else at + "." + n if at else n)
+    elif isinstance(value, list):
+        yield at, value
+        if at.rpartition(".")[2] != "electron":
+            for v in value:
+                yield from arrays(v, at + "[]")
+
+
+def schema_arrays(schema, name=None, at=""):
+    """(path, order) for each array that SCHEMA allows, in the same way."""
+    t = schema["types"][name or schema["root"]]
+    if t["type"] == "object":
+        for n, f in t["fields"].items():
+            yield from schema_arrays(schema, f["type"], at + "." + n if at else n)
+    elif t["type"] == "array":
+        yield at, t["order"]
+        yield from schema_arrays(schema, t["items"], at + "[]")
+    elif t["type"] == "ranges":
+        yield at, "version"
+
+
+class Arrays(unittest.TestCase):
+    WORDS = {"code point": "code-point", "JSON text": "json-text", "version": "version", "kept": "kept"}
+
+    def setUp(self):
+        with open(os.path.join(CONTENT, "grammar.md"), encoding="utf-8") as f:
+            table = f.read().split("<!-- arrays -->")[1].split("<!-- /arrays -->")[0]
+        self.said = {}
+        for file, name, order in re.findall(r"^\| `([a-z-]+\.json)` \| (.+?) \| ([^|:,]+?)(?:[:,][^|]*)? \|$", table, re.M):
+            name = name if name.startswith("a ") else name.strip("`")
+            self.assertNotIn((file, name), self.said)
+            self.said[file, name] = self.WORDS.get(order) or "by:" + re.fullmatch("by `([a-z]+)`", order)[1]
+
+    def test_the_grammar_gives_the_order_of_every_array(self):
+        # spec: 2026-12-26 review of 25d902d, 1 -- a reader written from grammar.md alone refuses what this one does
+        for file in c.FILES:
+            for at, value in arrays(c.load(file), ""):
+                with self.subTest(file, at=at):
+                    order = self.said[file, at]
+                    keys = [c.version_key(v if isinstance(v, str) else v["electron"][0][0] if isinstance(v, dict) else v[0]) for v in value] \
+                        if order == "version" else [c.canonical(v).decode("utf-8") for v in value] if order == "json-text" else \
+                        [v[order[3:]] for v in value] if order.startswith("by:") else value if order == "code-point" else []
+                    self.assertTrue(all(a < b for a, b in zip(keys, keys[1:])), order)
+
+    def test_the_schemas_say_the_same(self):
+        for file, schema in (("requirements.json", receiptlib.REQUIREMENTS), ("vocabulary.json", receiptlib.VOCABULARY)):
+            self.assertEqual({at: o for (f, at), o in self.said.items() if f == file}, dict(schema_arrays(schema)))
+
+    def test_no_order_that_is_said_is_left_unchecked(self):
+        # the first array of each name that has two elements is turned round
+        turned = set()
+        for file in set(c.FILES) - {"requirements.json", "vocabulary.json"}:
+            first = {}
+            for n, (at, value) in enumerate(arrays(variant.BASE[file], "")):
+                if len(value) > 1 and self.said[file, at] != "kept":
+                    first.setdefault(at, n)
+            for at, n in first.items():
+                def change(x):
+                    [v for _, v in arrays(x[file], "")][n].reverse()
+                turned.add((file, at))
+                with self.subTest(file, at=at), self.assertRaises(c.ContentError):
+                    variant.validated(change)
+        self.assertGreater(len(turned), 20)
 
 
 class Inventory(unittest.TestCase):

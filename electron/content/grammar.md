@@ -4,7 +4,7 @@ Provisional until Recaulk's first Electron release. Recaulk owns these grammars 
 
 It answers Drydock's reviews of a619db2 (findings F1 to F20), fb33efa (N1 to N16) and ed409dd (R1 to R6), cited here by number, and its amendment 3. The later reviews' numbers are explained where they are used.
 
-The grammars use ABNF (RFC 5234) with RFC 7405's `%s"…"` for case-sensitive literals. Every id is case-sensitive ASCII and at most 128 bytes. A reader that meets an id the grammar does not produce, or that the pinned content does not define, refuses the whole document (interfaces design, "Unknowns fail closed"). So does one that meets an unknown field, an unknown constraint kind, or an array that should be a sorted set and is not.
+The grammars use ABNF (RFC 5234) with RFC 7405's `%s"…"` for case-sensitive literals. Every id is case-sensitive ASCII and at most 128 bytes. A reader that meets an id the grammar does not produce, or that the pinned content does not define, refuses the whole document (interfaces design, "Unknowns fail closed"). So does one that meets an unknown field, an unknown constraint kind, or an array that isn't in its order ("Arrays", below).
 
 A claim about Electron here was read from Electron's source or from its `electron-api.json` at the tag named, unless it is marked UNVERIFIED.
 
@@ -27,9 +27,79 @@ A claim about Electron here was read from Electron's source or from its `electro
 
 **Encoding.** Each file is RFC 8785 canonical JSON in UTF-8 with no trailing newline, like the receipt. There are no floats, host paths or timestamps, and every integer is one a double holds exactly.
 
-**Arrays (F8).** RFC 8785 sorts an object's keys but not an array. Every array here that is a set is sorted by its elements' code points (records by their `id`, `name`, `from`, `kind` or `selector`), with no duplicates. Four kinds of array are not sets and keep a meaningful order: version ranges and releases, in version order; an alias's `via`, and the hooks of a defaults-table row, in the order Electron runs them.
+**Arrays (F8).** RFC 8785 sorts an object's keys but not an array. So each array has an order here, and a reader refuses one that isn't in it:
 
-A set whose elements may be something other than strings (a condition's `in`, and `one-of`'s `values`) is sorted by each element's canonical JSON text, by code point, strings included. So `"a"` comes before `false`, `null` and `true` (N12, N14).
+- **code point:** strings, compared by code point.
+- **by a field:** records, by that field's text, compared in the same way.
+- **JSON text:** by each element's canonical JSON text, compared by code point, strings included (N12, N14). So `"a"` comes before `false`, `null` and `true`. This is for elements that may be something other than strings, and for records that no one field tells apart.
+- **version:** oldest first, by SemVer 2.0.0 precedence. Version ranges come in the order of their versions and don't touch (`electron`, in "The inventory"). In a range, the two ends are a pair and not a set.
+- **kept:** the order means what the table says, so no reader sorts it, or refuses it for its order alone.
+
+In all but the last, no element is there twice. These are all the arrays of the ten files:
+
+<!-- arrays -->
+| File | Array | Order |
+|---|---|---|
+| `aliases.json` | `aliases` | by `from` |
+| `aliases.json` | `aliases[].via` | kept: what to do, first to last |
+| `classes.json` | `always_refused` | code point |
+| `classes.json` | `classes` | by `id` |
+| `classes.json` | `classes[].creations` | code point |
+| `classes.json` | `classes[].fixtures.negative` | code point |
+| `classes.json` | `classes[].fixtures.positive` | code point |
+| `classes.json` | `classes[].worlds` | code point |
+| `classes.json` | a `one-of`'s `values` | JSON text |
+| `classes.json` | a `partition`'s `allowed` | code point |
+| `classes.json` | a `subset`'s `values` | code point |
+| `constraints.json` | `creations` | code point |
+| `constraints.json` | `kinds` | by `kind` |
+| `constraints.json` | `kinds[].fields` | code point |
+| `constraints.json` | `provenance` | code point |
+| `defaults-table.json` | `versions` | version, of each row's first range |
+| `defaults-table.json` | `versions[].electron` | version |
+| `defaults-table.json` | `versions[].preferences` | by `name` |
+| `defaults-table.json` | `versions[].preferences[].types` | code point |
+| `defaults-table.json` | `versions[].preferences[].when` | kept: tried first to last, and no two have the same `if` |
+| `defaults-table.json` | `versions[].preferences[].when[].if` | by `name` |
+| `defaults-table.json` | `versions[].preferences[].when[].if[].in` | JSON text |
+| `defaults-table.json` | `versions[].after_defaults` | kept: applied first to last |
+| `defaults-table.json` | `versions[].after_defaults[].if` | by `name` |
+| `defaults-table.json` | `versions[].after_defaults[].if[].in` | JSON text |
+| `defaults-table.json` | `versions[].app` | kept: applied first to last. Format 1 has one |
+| `defaults-table.json` | `versions[].ignored` | by `name` |
+| `defaults-table.json` | `versions[].window_open.features` | code point |
+| `defaults-table.json` | `versions[].window_open.handlers` | kept: as Electron runs the hooks |
+| `defaults-table.json` | `versions[].window_open.inherit` | by `name` |
+| `defaults-table.json` | `versions[].window_open.sources` | kept: for people, in any order |
+| `defaults-table.json` | `versions[].link_open.features` | code point |
+| `defaults-table.json` | `versions[].link_open.handlers` | kept: as Electron runs the hooks |
+| `defaults-table.json` | `versions[].link_open.inherit` | by `name` |
+| `defaults-table.json` | `versions[].link_open.sources` | kept: for people, in any order |
+| `defaults-table.json` | `versions[].webview.attributes` | by `name` |
+| `defaults-table.json` | `versions[].webview.handlers` | kept: as Electron runs the hooks |
+| `defaults-table.json` | `versions[].webview.inherit` | by `name` |
+| `defaults-table.json` | `versions[].webview.sources` | kept: for people, in any order |
+| `inventory.json` | `entries` | by `id` |
+| `inventory.json` | `entries[].electron` | version |
+| `inventory.json` | `entries[].tests` | code point |
+| `inventory.json` | `owners` | by `name` |
+| `inventory.json` | `owners[].contexts` | code point |
+| `inventory.json` | `releases` | version |
+| `preferences.json` | `preferences` | by `name` |
+| `preferences.json` | `preferences[].electron` | version |
+| `requirements.json` | `capabilities` | by `name` |
+| `requirements.json` | `node` | JSON text |
+| `requirements.json` | `presentations` | JSON text |
+| `requirements.json` | `presentations[].electron` | version |
+| `vocabulary.json` | `entries` | by `name` |
+| `vocabulary.json` | `entries[].implements` | code point |
+| `vocabulary.json` | `entries[].parameters` | kept: as in the call |
+| `vocabulary.json` | `entries[].parameters[].types` | code point |
+| `vocabulary.json` | `entries[].returns` | code point |
+| `vocabulary.json` | `entries[].tests` | code point |
+<!-- /arrays -->
+
+`content.json` and `runtime.json` have none. For the receipt and an observation, the schemas give each array's `order` in the same words: `code-point`, `by:NAME`, `json-text` and `kept`. A type `ranges` is in version order.
 
 **The numbers.** `interface` is 1 and `content` is a whole number, and both are the same in every file that has them. `defaults-table.json` has neither: it has its own `format`, and `content.json` pins it by digest. A change to its format or meaning needs a new `format` and a new `I`. A reader refuses any other number, and any file it does not know or does not find.
 
