@@ -486,7 +486,7 @@ void capture_size(void) {
     __block int times = 0;
     NSBitmapImageRep *(^capture)(NSRect) = ^NSBitmapImageRep *(NSRect rect) {
         times = 0;
-        [view captureRect:rect completion:^(NSBitmapImageRep *given) { times++; image = [[given retain] autorelease]; }];
+        [view captureRect:rect completion:^(NSBitmapImageRep *given) { times++; image = keep(given); }];
         waitFor(^BOOL { return times > 0; });
         CHECK(times == 1, @"%d completions", times);
         return image;
@@ -506,7 +506,7 @@ void edge_color(void) {
     id<EHEngineView> view = viewFor(host, 1, nil);
     __block NSColor *color = nil;
     __block int times = 0;
-    void (^completion)(NSColor *) = ^(NSColor *given) { times++; color = [[given retain] autorelease]; };
+    void (^completion)(NSColor *) = ^(NSColor *given) { times++; color = keep(given); };
     BOOL (^near)(int, int, int) = ^BOOL(int red, int green, int blue) {   // whether the edge has this colour
         times = 0;
         color = nil;
@@ -542,8 +542,8 @@ void pdf_header(void) {
     __block int times = 0;
     void (^completion)(NSData *, NSError *) = ^(NSData *data, NSError *error) {
         times++;
-        pdf = [[data retain] autorelease];
-        failure = [[error retain] autorelease];
+        pdf = keep(data);
+        failure = keep(error);
     };
     [view PDFWithOptions:nil completion:completion];
     waitFor(^BOOL { return times > 0; });
@@ -765,12 +765,18 @@ void load_ends_once(void) {
         });
     }
     // stopped, and replaced, before it started; what the host answers then changes nothing
-    hold();
-    ends(@"fail", page, ^{ CHECK(waitFor(^BOOL { return held != nil; })); [view stop]; });
-    [host->loads removeAllObjects];
-    answer(EHPolicyAllow);
-    letPass(0.1);
-    CHECK([host->loads count] == 0, @"%@", host->loads);
+    Owner *owner = [[Owner new] autorelease];
+    owner->fetcher = fetcherTo(@"given-up.html");
+    [gEngine setDelegate:owner];
+    for (int policy = EHPolicyAllow; policy <= EHPolicyDownload; policy++) {
+        hold();
+        ends(@"fail", page, ^{ CHECK(waitFor(^BOOL { return held != nil; })); [view stop]; });
+        [host->loads removeAllObjects];
+        answer(policy);
+        letPass(0.1);
+        CHECK([host->loads count] == 0 && !owner->started, @"%@, %d downloads", host->loads, owner->started);
+    }
+    [gEngine setDelegate:nil];
     for (NSString *next in @[[page stringByAppendingString:@"?plain"], @"javascript:void(0)"]) {
         hold();
         ends(@"fail", page, ^{ CHECK(waitFor(^BOOL { return held != nil; })); [view loadURL:next]; });
@@ -1164,7 +1170,7 @@ void pause_answered_late(void) {
         __block id paused = nil;
         [app mainProcess:nil didReceiveCommand:@"download.pause" payload:@{@"downloadId": @1} reply:^(id result, NSString *error) {
             replies++;
-            paused = [[result[@"paused"] retain] autorelease];
+            paused = keep(result[@"paused"]);
         }];
         CHECK(replies == 0 && download->cancelled);
         if (ends) [app downloadDidFinish:download];
@@ -1216,7 +1222,7 @@ void files_are_noted_before_the_answer(void) {
                                               engine:(id<EHEngine>)engine] autorelease];
     __block int times = 0;
     __block NSArray *answer = nil;
-    void (^decision)(NSArray *) = ^(NSArray *paths) { times++; answer = [[paths retain] autorelease]; };
+    void (^decision)(NSArray *) = ^(NSArray *paths) { times++; answer = keep(paths); };
     gPanelURLs = nil;
     [window view:(id<EHEngineView>)engine->page chooseFiles:@{} decision:decision];
     CHECK(times == 1 && !answer && !engine->page->script, @"cancelled: %d %@", times, answer);

@@ -39,6 +39,16 @@ void checkFailed(const char *file, int line, const char *what, NSString *details
     printf("%s: %s:%d: %s: %s\n", gCase, slash ? slash + 1 : file, line, what, [details UTF8String]);
 }
 
+id keep(id object) {
+    static const char *kept;
+    static NSMutableArray *objects;
+    if (!objects) objects = [[NSMutableArray alloc] init];
+    if (kept != gCase) [objects removeAllObjects];   // an earlier case's
+    kept = gCase;
+    if (object) [objects addObject:object];
+    return object;
+}
+
 void letPass(NSTimeInterval seconds) { turn(seconds, nil); }
 
 #pragma mark - The host's end

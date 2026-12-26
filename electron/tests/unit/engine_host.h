@@ -44,6 +44,7 @@ void checkFailed(const char *file, int line, const char *what, NSString *details
 
 BOOL turn(NSTimeInterval seconds, BOOL (^done)(void));   // runs the loop until done, or for so long. NO: it never was
 BOOL waitFor(BOOL (^done)(void));        // the same for at most 10 s, after which the case has failed
+id keep(id object);                      // holds what a completion gives until the case ends: the turn that it came in frees its own
 void letPass(NSTimeInterval seconds);    // so that what must not come could
 
 // Records what one view reports. A block, where there is one, answers or acts for the host.
