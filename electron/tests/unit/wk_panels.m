@@ -100,6 +100,8 @@ static void open_tells_the_host(void) {
         CHECK([last()[@"url"] isEqual:@"about:blank"] && [last()[@"features"] count] == 0, @"%@: %@", call, last());
     }
     CHECK([host->asked count] == 4);
+    CHECK([value(view, @"String(open('about:blank#x'))") isEqual:@"null"] && [last()[@"url"] isEqual:@"about:blank#x"], @"%@", last());
+    [host->asked removeLastObject];
     value(view, [NSString stringWithFormat:kClick, @"{ href: '/page?link', target: '_blank' }"]);
     CHECK(waitFor(^BOOL { return [host->asked count] == 5; }) && [last()[@"link"] boolValue] && [last()[@"url"] isEqual:served(@"page?link")], @"%@", last());
     value(view, @"(() => { const f = document.createElement('form'); f.action = '/page'; f.target = '_blank'; document.body.append(f); f.submit(); })(); ''");

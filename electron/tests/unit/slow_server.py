@@ -6,7 +6,7 @@
 #         /strict       a page whose policy forbids eval
 #         /sjis         a page in Shift_JIS, which says U+3042
 #         /nocontent, /resetcontent, /notmodified, /auth, /empty: an answer of that kind; /loop goes to itself; /hangup
-#                       says nothing; /refresh a page with a Refresh header, which goes to /page
+#                       says nothing, and /latehang a second later; /refresh a page with a Refresh header, which goes to /page
 #         /moves/PATH   a page whose script goes to /PATH, or to a place in it if that begins with #
 #         /unfinished   a page with an image that never arrives
 #         /late         a small page, a second later
@@ -58,6 +58,9 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path in ANSWERS:
             status, headers, body = ANSWERS[self.path]
             self.answer(status, dict(headers, **{"Content-Length": str(len(body))}), body)
+        elif self.path == "/latehang":
+            time.sleep(1)
+            self.close_connection = True
         elif self.path == "/hangup":
             self.close_connection = True
         elif self.path in PAGES:
