@@ -481,8 +481,8 @@ class TraceCompare(unittest.TestCase):
         gone = "fd3.out evt gone"
         lines = self.expect("PASS", before, [self.resized(1, 2)],
                             varying="# note\n%s\nfd3.out evt app.ready\n%s\n" % (self.LANE, gone))
-        self.assertIn("3 lanes are listed as varying, 1 of them in no pass; the others hold 9 of 30 frames (30.0%)", lines)
-        self.assertIn("0 lanes are listed as varying, 0 of them in no pass; the others hold 0 of 24 frames (0.0%)",
+        self.assertIn("3 lanes are listed as varying, 1 of them in no pass; the others hold 9 of 33 frames (27.3%)", lines)
+        self.assertIn("0 lanes are listed as varying, 0 of them in no pass; the others hold 0 of 27 frames (0.0%)",
                       self.expect("PASS", [Run(), Run()], [Run()]))
 
     def test_every_after_pass_is_compared(self):
@@ -945,6 +945,36 @@ class TraceCompare(unittest.TestCase):
         lines = self.expect("FAIL", self.history(False), self.history(True, odd))
         self.assertIn("history after pass 1: " + first + "before it: the page showed, nothing left out", lines)
 
+    def test_load_events_and_ipc_keep_their_order(self):
+        def page_of(window, *names):
+            made = []
+            for name in names:
+                made.append(call("ipc.rendererSync", 900 + window, windowId=window, channel="ask", args=[])
+                            if name == "ask" else renderer("say", window) if name == "say"
+                            else evt("window." + name, windowId=window, url="u"))
+            return made
+
+        def shown(*events):
+            run = Run()
+            run.bridge += [page("sendSync", {"channel": "ask"}), sent("say")] * 2
+            run.fd3_out += events
+            return [run]
+        names = ("willNavigate", "didStartLoading", "didNavigate", "ask", "say", "didFinishLoad", "didFailLoad")
+        usual = shown(*page_of(1, *names))
+        self.expect("PASS", usual, usual)
+        for at in range(len(names) - 1):
+            swapped = names[:at] + (names[at + 1], names[at]) + names[at + 2:]
+            self.expect("FAIL", usual, shown(*page_of(1, *swapped)), why="lane fd3.out loads and IPC in order w1")
+        # two windows' events, titles, findings and heartbeats come when they come
+        one, two = page_of(1, *names), page_of(2, *names)
+        self.expect("PASS", shown(*(one + two)), shown(*(two + one)))
+        for loose in (evt("window.pageTitleUpdated", windowId=1, title="t"), renderer("api-test-findings"),
+                      renderer("__electron_heartbeat")):
+            ends = [shown(*([loose] + one)), shown(*(one + [loose]))]
+            for run, in ends:
+                run.bridge += [sent("api-test-findings")]
+            self.expect("PASS", *ends)
+
     def test_a_load_that_shows_and_then_fails_otherwise_still_fails(self):
         usual = self.history(False)
 
@@ -974,10 +1004,10 @@ class TraceCompare(unittest.TestCase):
 
     def test_lanes_prints_the_varying_ones(self):
         a, b = self.put(self.resized(1, 2)), self.put(self.resized(2, 1))
-        # Run holds 8 lanes of one frame each, and LANE two frames
+        # Run holds 9 lanes of one frame each, and LANE two frames
         self.assertEqual(self.tool("lanes", a, b), (0, [
-            self.LANE, "# 1 of 9 lanes varies, holding 4 of 20 frames (20.0%)"]))
-        self.assertEqual(self.tool("lanes", a, a)[1], ["# 0 of 9 lanes vary, holding 0 of 20 frames (0.0%)"])
+            self.LANE, "# 1 of 10 lanes varies, holding 4 of 22 frames (18.2%)"]))
+        self.assertEqual(self.tool("lanes", a, a)[1], ["# 0 of 10 lanes vary, holding 0 of 22 frames (0.0%)"])
         self.assertEqual(self.tool("lanes", a), (2, ["INCOMPLETE one pass cannot show what varies"]))
         empty = Run()
         empty.bridge = []

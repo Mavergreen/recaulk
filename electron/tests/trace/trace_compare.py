@@ -272,6 +272,10 @@ PRELOAD_SENDS = (SYNC, u"api-test-invoke", u"api-test-invoke-throws", FINDINGS)
 INVOKE_REPLY = u"__electron_invoke_reply"
 
 
+LOAD_EVENTS = ("window.willNavigate", "window.didStartLoading", "window.didNavigate", "window.didNavigateInPage",
+               "window.didFinishLoad", "window.didFailLoad")
+
+
 def payload(frame):
     return frame["p"] if isinstance(frame.get("p"), dict) else {}
 
@@ -857,6 +861,15 @@ def normalize(streams):
                 found[one], found[two] = found[two], found[one]
             number += 2 if set((first, second)) == set(("1", "2")) else 1
     found += host_kept
+
+    # Lanes are not compared with each other, but this order the host decides, and it was the same in every pass of G1.
+    # A title comes when WebKit has read it, which was not
+    for frame in streams["fd3.out"]:
+        part, name = payload(frame), frame.get("n") or frame.get("m") or ""
+        if part.get("windowId") is not None and (name in LOAD_EVENTS or name.startswith("ipc.")) \
+                and channel_of(part) not in (HEARTBEAT, FINDINGS):
+            add(lane_name(u"fd3.out loads and IPC in order", window(part["windowId"])),
+                [name, part.get("url") if name in LOAD_EVENTS else channel_of(part)])
 
     # masked lane by lane, so that which lane went first, which is not compared, numbers nothing
     masks, made = Masks(), [None] * len(found)
