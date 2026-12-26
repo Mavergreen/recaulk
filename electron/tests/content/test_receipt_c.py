@@ -1398,8 +1398,12 @@ class Launch(unittest.TestCase):
                              ({"webSecurity": False, "allowRunningInsecureContent": False}, ["webSecurity"]),
                              ({"allowRunningInsecureContent": True, "webSecurity": [False, True]}, ["allowRunningInsecureContent", "webSecurity"]),
                              ({"nodeIntegration": [False, True], "webSecurity": False},
-                              ["allowRunningInsecureContent", "nodeIntegration", "sandbox", "webSecurity"])):
-            r["values"] = dict(values, **{n: {"provenance": "explicit", "value": v} for n, v in change.items()})
+                              ["allowRunningInsecureContent", "nodeIntegration", "sandbox", "webSecurity"]),
+                             # what can't be told is named only where nothing is refused: in one combination, and in another one
+                             ({"experimentalFeatures": None}, ["experimentalFeatures"]),
+                             ({"allowRunningInsecureContent": False, "experimentalFeatures": None, "webSecurity": False}, ["webSecurity"]),
+                             ({"allowRunningInsecureContent": False, "experimentalFeatures": None, "webSecurity": [False, True]}, ["webSecurity"])):
+            r["values"] = dict(values, **{n: {"provenance": "unresolved" if v is None else "explicit", "value": v} for n, v in change.items()})
             with self.subTest(change), self.m.watching():
                 try:
                     p.check_configurations(self.r, content)
@@ -1411,7 +1415,7 @@ class Launch(unittest.TestCase):
                 line = tr.line({"kind": "configuration-refused", "creation": got["kind"], "reason": "no-class", "preferences": got["preferences"], "attribute": None})
                 p.read_line(c.canonical(line) + b"\n", content)
                 lines += 1
-        self.assertEqual(lines, 4)
+        self.assertEqual(lines, 7)
 
     def test_both_floors(self):
         self.r["requirements"]["webkit"] = "9625.2.8.11.10"

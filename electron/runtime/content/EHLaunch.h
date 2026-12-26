@@ -4,7 +4,8 @@
 // make every one of these checks, before any of the app's code runs, and go on only if each returns 1. The library can't
 // tell when one was left out.
 //   webkit           the loader's own: the WebKit that is installed is at least EHReceiptWebKit, and at least the floor in
-//                    EHContentRequirements, by recaulk_webkit_order (webkit_order.h); one that it can't order refuses
+//                    EHContentRequirements, by recaulk_webkit_order (webkit_order.h); one that it can't order refuses. The
+//                    observation requirement-refused says `webkit`
 //   chosen           EHLaunchChosen, which looks at each Node by the rule installed. The next three, and bound, are of the one
 //                    that it gives
 //                    Nothing of it is loaded yet, so what they take is in EHInstalled: node_version, napi_version and
@@ -18,19 +19,23 @@
 //   configurations   EHAcceptConfigurations, in EHAccept.h
 //   bound            the loader's own: the core is opened with RTLD_NOW, and a name that the chosen Node lacks refuses, giving
 //                    that Node's release. No other Node is tried then
-//   the C++ library  the loader's own, by grammar.md "The C++ runtime": the image that Node's own library is bound to, by
-//                    dladdr on a symbol taken from there, is in a prefix whose mavergreen.plist has the PRODUCT and at least the
-//                    release that EMBEDDING's cxx_runtime asks for. A plist that can't be read refuses. Until then only the files
-//                    were looked at, and dyld may have taken another library. The observation requirement-refused says
-//                    `cxx-runtime` for whatever this refuses
+//   the C++ library  the loader's own, by grammar.md "The C++ runtime": the image that Node's own library is bound to is in a
+//                    prefix whose mavergreen.plist has the PRODUCT and at least the release that EMBEDDING's cxx_runtime asks for.
+//                    The loader finds that image by the load commands of the libnode that is loaded, among the images that dyld
+//                    has loaded, or by dladdr on a symbol taken from there, and never by its file name alone. A plist that can't
+//                    be read refuses. Until then only the files were looked at, and dyld may have taken another library. The
+//                    observation requirement-refused says `cxx-runtime` for whatever this refuses
 //   addons, again    EHLaunchAddons with that plist's product and version, and the same NAPI and MODULES: each addon's
 //                    min_version is of the library that is really loaded. The first time was for the files' alone
 // Those before bound load nothing, so the core may be opened last, once an app that they refuse is out. The order changes no
 // verdict: an app runs only if each check lets it. Of an app that several would refuse, only the reason that is named differs.
 // Two more come later, the loader's own too, before an addon is opened:
 //   its links        of an addon with no cxx_runtime in requirements.node, the load commands of it and of the payload's libraries
-//                    that it loads name no libc++, libc++abi or libstdc++, or it refuses. contentlib.py's check_addon_links has it
+//                    that it loads name no libc++, libc++abi or libstdc++, or it refuses. contentlib.py's check_addon_links has it.
+//                    The observation requirement-refused says `cxx-runtime`
 //   load_before      files.load_before, by EHBundlePath (EHDisk.h) and EHNameSame (EHNames.h)
+// A run as Node, by ELECTRON_RUN_AS_NODE where the receipt's fuse run_as_node is on, makes no window, so it skips configurations
+// and the launch rules on switches, and no other check. The fuses node_options and node_cli_inspect still decide there.
 // The rule creations is for the engine, at each creation, call and switch: the rest of EHAccept.h.
 #ifndef EHLAUNCH_H
 #define EHLAUNCH_H
