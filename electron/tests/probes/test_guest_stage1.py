@@ -233,7 +233,7 @@ class GuestStage1Test(fake.Fixture):
         self.assertIn("before: 4 of 5 complete passes", self.verdict(out))
         self.assertIn("the system wrote no crash report", out)
         # and the parts after it ran
-        self.assertEqual((len(parts["unit"]), len(parts["downloads"]), len(hosts)), (5, 2, 10))
+        self.assertEqual((len(parts["unit"]), len(parts["downloads"]), len(hosts)), (len(UNITS), 2, 10))
 
     def test_crashed_after_pass_fails(self):
         self.plan(7, status="139")
@@ -371,7 +371,7 @@ class GuestStage1Test(fake.Fixture):
         self.assertEqual(hosts, [])
         self.assertIn("no room for another run", parts["pass"][0]["reason"])
         self.assertIn("no room for another run", parts["downloads"][0]["reason"])
-        self.assertEqual(len(parts["unit"]), 5)
+        self.assertEqual(len(parts["unit"]), len(UNITS))
         self.assertEqual((code, len(parts["end"])), (1, 1))
 
     def test_raw_traces_round_trip(self):
@@ -468,7 +468,7 @@ class GuestStage1Test(fake.Fixture):
 
     def test_an_unprepared_guest_still_runs_the_unit_programs(self):
         code, _, parts, hosts = self.stage1("stage1-before", prepared="the nodejs install failed")
-        self.assertEqual((code, hosts, len(parts["unit"])), (1, [], 5))
+        self.assertEqual((code, hosts, len(parts["unit"])), (1, [], len(UNITS)))
         self.assertEqual(parts["pass"][0]["reason"], "the nodejs install failed")
 
     def test_changes_nothing_outside_a_disposable_guest(self):
