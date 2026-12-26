@@ -284,6 +284,23 @@ static void found_in_will_download(void) {
     [gCalls removeAllObjects];
 }
 
+// spec: electron/runtime/js/electron/browser-window.js executeJavaScript -- "reports", with an engine that says what a script
+//       threw; and a script for a document is for no other
+static void script_that_fails(void) {
+    NSError *why = [NSError errorWithDomain:@"unit" code:1 userInfo:@{NSLocalizedDescriptionKey: @"Error: no"}];
+    for (int reports = 0; reports < 2; reports++) {
+        [view() setFailure:why];
+        command(@"window.executeJavaScript", reports ? @{@"windowId": @(kWindow), @"script": @"x", @"reports": @YES, @"documentId": @"d1"}
+                                                     : @{@"windowId": @(kWindow), @"script": @"x"});
+        turn();
+        EXPECT(reports ? @"view 5 evaluate: x world: 0 in d1" : @"view 5 evaluate: x world: 0",
+               reports ? @"reply null error Error: no" : @"reply null");
+        [view() setFailure:nil];
+    }
+    command(@"window.executeJavaScript", @{@"windowId": @99, @"script": @"x", @"reports": @YES});
+    EXPECT(@"reply null error Object has been destroyed");
+}
+
 #pragma mark - Sessions
 
 static BOOL named(NSString *start) {   // whether something recorded starts so
@@ -793,7 +810,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(files_entering),
     CASE(forced_to_show), CASE(shown_once), CASE(closed_once),
     CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(paused_in_will_download), CASE(found_in_will_download),
-    CASE(commands_name_a_session), CASE(window_of_a_session), CASE(session_that_cannot_be_kept_apart), CASE(cookie_changes),
+    CASE(script_that_fails), CASE(commands_name_a_session), CASE(window_of_a_session), CASE(session_that_cannot_be_kept_apart), CASE(cookie_changes),
 };
 
 static void runCase(void (*run)(void)) {

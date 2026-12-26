@@ -135,7 +135,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 - (void)dealloc {
     [self close];
     [_calls release]; [_entries release]; [_result release]; [_image release]; [_pdf release]; [_edgeColor release]; [_preloadScripts release];
-    [_userAgent release]; [_view release]; [_waiting release]; [_loads release];
+    [_failure release]; [_userAgent release]; [_view release]; [_waiting release]; [_loads release];
     [_started release]; [_dataStore release];
     [super dealloc];
 }
@@ -233,8 +233,8 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 - (NSString *)currentURL { return [self historyURL]; }
 - (void)evaluate:(NSString *)script inFrame:(EHFrameRef *)frame world:(EHWorld)world
       completion:(void (^)(EHIPCPayload *result, NSError *error))completion {
-    SAY(@"evaluate: %@ world: %ld", script, (long)world);
-    [self finish:^(BOOL gone) { completion(gone ? nil : _result, [self gone:gone]); }];
+    SAY(@"evaluate: %@ world: %ld%@", script, (long)world, frame ? [@" in " stringByAppendingString:[frame documentId]] : @"");
+    [self finish:^(BOOL gone) { completion(gone || _failure ? nil : _result, [self gone:gone] ?: _failure); }];
 }
 - (void)pushMessage:(EHIPCPayload *)message toFrame:(EHFrameRef *)frame { SAY(@"pushMessage:"); }
 - (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion {

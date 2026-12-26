@@ -1,5 +1,5 @@
-// The app's main process as a Node child on fd 3. Under it a message for a page names no document, and the child's exit
-// status is always unknown: the host never waits for it. A synchronous message is always answered before it returns.
+// The app's main process as a Node child on fd 3. The child's exit status is always unknown: the host never
+// waits for it. A synchronous message is always answered before it returns.
 #import "EHMainProcess.h"
 
 @interface EHChildMainProcess : NSObject <EHMainProcess>

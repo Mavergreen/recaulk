@@ -35,6 +35,7 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property (copy) NSArray *entries;                   // the history's URLs; at: which one is shown
 @property NSInteger at;
 @property (retain) EHIPCPayload *result;             // evaluate:'s
+@property (retain) NSError *failure;                 // evaluate:'s too, if there is one
 @property (readonly) StandInStore *dataStore;        // what it was made with
 @property BOOL found, printed, dragsWindow;
 @property (retain) NSBitmapImageRep *image;

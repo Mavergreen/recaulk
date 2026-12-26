@@ -354,6 +354,37 @@ static void message_names_no_document(void) {
     CHECK(p.host->view == 4 && p.host->commands == 0, @"%ld, %d", (long)p.host->view, p.host->commands);
 }
 
+// spec: EHEngine.h EHFrameRef attributed -- with an engine that knows it, the app learns which document speaks, and answers that one
+static void message_names_its_document(void) {
+    Pair p = start();
+    EHFrameRef *from = [EHFrameRef frameWithViewId:3 documentId:@"d1" frameId:@"f" isMainFrame:YES url:@"http://a.invalid/x"
+                                            origin:@"http://a.invalid" world:EHWorldPreload attributed:YES];
+    EHIPCPayload *message = [EHIPCPayload payloadWithWire:@"{\"channel\":\"c\",\"args\":\"TEXT\",\"frame\":{\"url\":\"a lie\"}}"];
+    NSDictionary *frame = @{@"documentId": @"d1", @"frameId": @"f", @"isMainFrame": @YES, @"url": @"http://a.invalid/x",
+                            @"origin": @"http://a.invalid", @"attributed": @YES};
+    [p.process sendMessage:message from:from];
+    NSDictionary *line = decode(readLine(p.node, 2));
+    CHECK([line[@"p"] isEqual:(@{@"channel": @"c", @"args": @"TEXT", @"windowId": @3, @"frame": frame})], @"%@", line);
+    [p.process sendSyncMessage:message from:from timeout:0.01 reply:^(EHIPCPayload *reply) {}];
+    line = decode(readLine(p.node, 2));
+    CHECK([line[@"p"][@"frame"] isEqual:frame], @"%@", line);
+    // A page of an engine that doesn't know can't say it does
+    [p.process sendMessage:message from:frameOfView(3)];
+    line = decode(readLine(p.node, 2));
+    CHECK(line && !line[@"p"][@"frame"], @"%@", line);
+
+    sendLine(p.node, @"{\"t\":\"cmd\",\"m\":\"window.send\",\"p\":{\"windowId\":3,\"documentId\":\"d1\",\"requestId\":1,\"ok\":true}}");
+    turn(5, ^BOOL { return p.host->message != nil; });
+    CHECK(p.host->view == 3 && [[p.host->frame documentId] isEqual:@"d1"] && [p.host->frame attributed], @"%@", p.host->frame);
+    CHECK([decode([p.host->message wire]) isEqual:(@{@"windowId": @3, @"requestId": @1, @"ok": @YES})], @"%@", [p.host->message wire]);
+    for (NSString *none in @[@"\"\"", @"null", @"7"]) {
+        p.host->message = nil;
+        sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"cmd\",\"m\":\"window.send\",\"p\":{\"windowId\":3,\"documentId\":%@}}", none]);
+        turn(5, ^BOOL { return p.host->message != nil; });
+        CHECK(p.host->message && !p.host->frame, @"%@", none);
+    }
+}
+
 static void frame_equality(void) {
     EHFrameRef *frame = frameNamed(1, @"d", @"f", EHWorldPage, @"http://a/");
     EHFrameRef *same = frameNamed(1, [NSMutableString stringWithString:@"d"], @"f", EHWorldPage, @"http://a/#moved");
@@ -510,6 +541,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message),
     CASE(reentrant_command), CASE(earlier_commands_run_first),
     CASE(command_for_a_person_waits), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
+    CASE(message_names_its_document),
     CASE(frame_equality), CASE(late_reply), CASE(exception_becomes_error), CASE(result_that_json_cannot_hold),
     CASE(question_that_json_cannot_hold),
     CASE(peer_exit_ends_callsync),

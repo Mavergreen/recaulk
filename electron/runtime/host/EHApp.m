@@ -208,9 +208,17 @@ static NSString *refusal(NSString *partition) {
 - (BOOL)askEngine:(NSString *)method payload:(NSDictionary *)payload reply:(EHReply)reply {
     id<EHEngineView> page = [[self windowForPayload:payload] page];   // nil once its window is destroyed
     if ([method isEqualToString:@"window.executeJavaScript"]) {
-        if (!page) { reply([NSNull null], nil); return YES; }
-        [page evaluate:payload[@"script"] inFrame:nil world:EHWorldPage
-            completion:^(EHIPCPayload *value, NSError *failure) { reply(value ?: [NSNull null], nil); }];
+        if (!page) { reply([NSNull null], payload[@"reports"] ? @"Object has been destroyed" : nil); return YES; }
+        // reports: the value is as the engine wrote it, and the app is told what went wrong. Without it our own script has
+        // said so in the value (browser-window.js executeJavaScript).
+        BOOL reports = [payload[@"reports"] boolValue];
+        NSString *document = payload[@"documentId"];
+        EHFrameRef *frame = ![document isKindOfClass:[NSString class]] || ![document length] ? nil
+            : [EHFrameRef frameWithViewId:[payload[@"windowId"] integerValue] documentId:document frameId:nil isMainFrame:YES
+                                      url:nil origin:nil world:EHWorldPage attributed:YES];
+        [page evaluate:payload[@"script"] inFrame:frame world:EHWorldPage completion:^(EHIPCPayload *value, NSError *failure) {
+            reply(value ?: [NSNull null], reports ? [failure localizedDescription] : nil);
+        }];
         return YES;
     }
     if ([method isEqualToString:@"window.findInPage"]) {

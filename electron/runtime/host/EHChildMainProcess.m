@@ -14,7 +14,8 @@ static NSString *JSONText(id object) {
     return [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
 }
 
-// A page's message as the channel's payload: what the page wrote, and the window it came from. nil if it can't be read.
+// A page's message as the channel's payload: what the page wrote, the window it came from and, if the engine knows it, the
+// document. "frame" is always the engine's, never the page's. nil if it can't be read.
 static NSDictionary *channelPayload(EHIPCPayload *message, EHFrameRef *frame) {
     NSString *text = [message wire];
     if (![text isKindOfClass:[NSString class]]) return nil;
@@ -23,6 +24,11 @@ static NSDictionary *channelPayload(EHIPCPayload *message, EHFrameRef *frame) {
     if (!value) return nil;
     NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:value];
     payload[@"windowId"] = @([frame viewId]);
+    [payload removeObjectForKey:@"frame"];
+    if ([frame attributed])
+        payload[@"frame"] = @{@"documentId": [frame documentId] ?: @"", @"frameId": [frame frameId] ?: @"",
+                              @"isMainFrame": [frame isMainFrame] ? @YES : @NO, @"url": [frame url] ?: @"",
+                              @"origin": [frame origin] ?: @"", @"attributed": @YES};
     return payload;
 }
 
@@ -159,9 +165,15 @@ static NSError *failure(NSInteger code, NSString *description) {
 - (void)channel:(EHChannel *)channel didReceiveCommand:(NSString *)method payload:(NSDictionary *)payload
           reply:(EHReply)reply {
     if ([method isEqualToString:@"window.send"]) {
-        // The page gets the window's id with the message, as it always has.
-        [_delegate mainProcess:self deliverMessage:[EHIPCPayload payloadWithWire:JSONText(payload)]
-                        toView:[payload[@"windowId"] integerValue] frame:nil];
+        // The page gets the window's id with the message, as it always has, but not the document's, which is for the engine.
+        NSInteger viewId = [payload[@"windowId"] integerValue];
+        NSString *document = payload[@"documentId"];
+        NSMutableDictionary *message = [NSMutableDictionary dictionaryWithDictionary:payload];
+        [message removeObjectForKey:@"documentId"];
+        EHFrameRef *frame = ![document isKindOfClass:[NSString class]] || ![document length] ? nil
+            : [EHFrameRef frameWithViewId:viewId documentId:document frameId:nil isMainFrame:YES url:nil origin:nil
+                                    world:EHWorldPage attributed:YES];
+        [_delegate mainProcess:self deliverMessage:[EHIPCPayload payloadWithWire:JSONText(message)] toView:viewId frame:frame];
         reply([NSNull null], nil);
         return;
     }
