@@ -63,12 +63,16 @@ function createBrowserWindow(ctx) {
       if (process.env.EH_DEBUG && !/heartbeat|ping/i.test(channel))
         console.error(`[main] -> renderer ${this.window.id}: ${channel}`);
       ctx.channel.post('window.send',
-        { windowId: this.window.id, channel, args: codec.encodeArgs(args) });
+        { windowId: this.window.id, channel, args: codec.encodeArgs(args, ctx.attributed) });
     }
     postMessage(channel, message) { this.send(channel, message); }
     // WebKit hands back a string, so the result is serialised in the page and
     // parsed here. A promise is left pending until the page reports it settled.
-    executeJavaScript(script, userGesture) {
+    // documentId: not in any other document than that one.
+    executeJavaScript(script, userGesture, documentId) {
+      if (ctx.attributed)      // EHWKEngine.h: the engine awaits the value itself, and says what a script threw
+        return ctx.channel.call('window.executeJavaScript', { windowId: this.window.id, documentId, script: String(script), reports: true })
+          .then((text) => codec.decodeResult(text));
       const wrapped =
         `(function(){var __r;try{__r=(0,eval)(${JSON.stringify(String(script))});}` +
         `catch(e){return JSON.stringify({e:String((e&&e.message)||e)});}` +

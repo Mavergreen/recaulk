@@ -20,6 +20,9 @@ function build(channel, env) {
   let defaultUserAgent = process.env.EH_DEFAULT_UA || '';
   const ctx = {
     channel,
+    // The host sets this with an engine that says which document each message is from (EHEngine.h EHFrameRef attributed). Such
+    // an engine also takes and gives values as clone.js's text.
+    attributed: process.env.EH_ATTRIBUTED === '1',
     appPath: env.appPath,
     appName: env.appName,
     appVersion: env.appVersion,
@@ -438,8 +441,43 @@ function build(channel, env) {
     return window ? window.webContents : { send: () => {}, id: windowId };
   }
 
+  // A number for each subframe that has sent something; the main frame's is 1 (browser-window.js mainFrame).
+  const subframes = new Map();
+  function subframeNumber(frameId) {
+    if (!subframes.has(frameId)) subframes.set(frameId, subframes.size + 2);
+    return subframes.get(frameId);
+  }
+
+  // The document that sent a message, as it was then: another may be in the page by the time an app asks.
+  function senderFrameOf(payload, sender) {
+    const { documentId, frameId, isMainFrame, url, origin } = payload.frame;
+    const send = (channelName, ...args) => channel.post('window.send',
+      { windowId: payload.windowId, documentId, channel: channelName, args: codec.encodeArgs(args, true) });
+    const frame = Object.create(sender.mainFrame, Object.getOwnPropertyDescriptors({
+      url, origin, send, postMessage: (channelName, message) => send(channelName, message),
+      executeJavaScript: (code) => sender.executeJavaScript(code, false, documentId),
+    }));
+    if (!isMainFrame) {
+      const number = subframeNumber(frameId);
+      Object.assign(frame, { parent: sender.mainFrame, routingId: number, frameTreeNodeId: number });
+    }
+    return frame;
+  }
+
   function makeEvent(payload) {
     const sender = senderFor(payload.windowId);
+    if (payload.frame) {
+      const senderFrame = senderFrameOf(payload, sender);
+      return {
+        sender, senderFrame,
+        frameId: senderFrame.routingId,
+        processId: senderFrame.processId,
+        returnValue: undefined,
+        ports: [],
+        reply: senderFrame.send,
+        preventDefault: () => {},
+      };
+    }
     return {
       sender,
       // Apps validate the originating frame before trusting a message; without
@@ -459,8 +497,8 @@ function build(channel, env) {
   // Synchronous renderer messages block the host's main thread until this returns.
   channel.handle('ipc.rendererSync', (payload) => {
     const event = makeEvent(payload);
-    ipcMain.emit(payload.channel, event, ...(codec.decodeArgs(payload.args) || []));
-    return codec.encodeResult(event.returnValue === undefined ? null : event.returnValue);
+    ipcMain.emit(payload.channel, event, ...(codec.decodeArgs(payload.args, !!payload.frame) || []));
+    return codec.encodeResult(event.returnValue === undefined ? null : event.returnValue, !!payload.frame);
   });
 
   // A stylesheet the page could not read itself, fetched for it so that the
@@ -481,7 +519,7 @@ function build(channel, env) {
   channel.on('event:ipc.rendererAsync', (payload) => {
     if (payload.channel !== '__electron_eval_settled') return;
     const window = windows.get(payload.windowId);
-    const args = codec.decodeArgs(payload.args);
+    const args = codec.decodeArgs(payload.args, !!payload.frame);
     if (window) window.noteEvalSettled(args && args[0]);
   });
 
@@ -489,7 +527,7 @@ function build(channel, env) {
   channel.on('event:ipc.rendererAsync', (payload) => {
     if (payload.channel !== '__electron_audio_state') return;
     const window = windows.get(payload.windowId);
-    const wireArgs = codec.decodeArgs(payload.args);
+    const wireArgs = codec.decodeArgs(payload.args, !!payload.frame);
     const args = wireArgs && wireArgs[0];
     if (window) window.noteAudioState(!!(args && args.audible));
   });
@@ -502,6 +540,24 @@ function build(channel, env) {
       console.error(`[main] ipc from renderer: ${payload.channel} (${payload.mode || 'send'}) ${
         /ERROR|error/.test(payload.channel) ? JSON.stringify(payload.args).slice(0, 1200) : ''}`);
     const event = makeEvent(payload);
+    if (payload.mode === 'invoke' && payload.frame) {
+      // To the document that asked, or to none: requestId says nothing in another one. The engine drops what comes too late.
+      const answer = { windowId: payload.windowId, documentId: payload.frame.documentId, requestId: payload.requestId };
+      try {
+        const handler = invokeHandlers.get(payload.channel);
+        if (!handler) {
+          compat.record('ipcMain.handle missing', payload.channel);
+          throw new Error(`No handler registered for '${payload.channel}'`);
+        }
+        const value = await handler(event, ...codec.decodeArgs(payload.args, true));
+        channel.post('window.send', { ...answer, ok: true, value: codec.encodeResult(value, true) });
+      } catch (err) {
+        let why = 'Error';
+        try { why = String(err); } catch { /* it has no text */ }
+        channel.post('window.send', { ...answer, ok: false, value: why });
+      }
+      return;
+    }
     if (payload.mode === 'invoke') {
       const handler = invokeHandlers.get(payload.channel);
       let ok = true, value = null;
@@ -522,7 +578,7 @@ function build(channel, env) {
         ipcMain.listenerCount(payload.channel)} listener(s); args=${
         JSON.stringify(payload.args).slice(0, 120)}`);
     }
-    ipcMain.emit(payload.channel, event, ...(codec.decodeArgs(payload.args) || []));
+    ipcMain.emit(payload.channel, event, ...(codec.decodeArgs(payload.args, !!payload.frame) || []));
   });
 
   // --- Tray ---

@@ -22,7 +22,8 @@ const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((reso
 
 // The whole of our electron module on a channel whose other end is this test. sent: every frame but callSync's; asked: callSync's
 // methods and payloads, which answers[method] answers.
-function start() {
+function start(environment = {}) {
+  Object.assign(process.env, environment);
   const channel = Object.create(Channel.prototype);
   Object.assign(channel, { buffer: '', nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
   const host = { channel, sent: [], asked: [], answers: {} };
@@ -43,20 +44,42 @@ function start() {
   host.electron = build(channel, {
     appPath: home, resourcePath: home, bundlePath: home, appName: 'DocumentsTest', appVersion: '1',
   });
+  for (const name of Object.keys(environment)) delete process.env[name];
   return host;
 }
+
+// An engine that says which document speaks, as EHWKEngine.h writes its messages: arguments and values are clone.js's text.
+// A page of it: say(mode, channel, args) sends as that document, and got is what the host was given for the view.
+const clone = require(path.join(ROOT, 'js/clone.js'));
+const startAttributed = () => start({ EH_ATTRIBUTED: '1' });
+function documentOf(host, windowId, documentId, url) {
+  const frame = { documentId, frameId: 'main', isMainFrame: true, url, origin: new URL(url).origin, attributed: true };
+  const payload = (mode, channel, args, requestId) => ({
+    channel, mode, args: clone.encode(args), windowId, frame: { ...frame }, ...(requestId === undefined ? {} : { requestId }),
+  });
+  return {
+    frame,
+    say: (mode, channel, args, requestId) => host.emit('ipc.rendererAsync', payload(mode, channel, args, requestId)),
+    ask: (channel, args) => host.channel.handlers.get('ipc.rendererSync')(payload('sendSync', channel, args)),
+  };
+}
+const sentTo = (host) => host.take('window.send').map(({ p }) => ({
+  ...p, ...(p.args === undefined ? {} : { args: clone.decode(p.args) }), ...(p.ok ? { value: clone.decode(p.value) } : {}),
+}));
 
 // bootstrap.js itself in a child, with this app and a real socket on fd 3, whose other end is this test: hears(frame, write)
 // gets each frame the child sends. The app calls report(value) once; that's the result.
 let apps = 0;
+let sentByLastApp = [];
 function runApp(main, hears) {
+  sentByLastApp = [];
   const appPath = path.join(home, `app${++apps}`);
   fs.mkdirSync(appPath);
   fs.writeFileSync(path.join(appPath, 'index.js'),
     `const report = (value) => console.log('REPORT ' + JSON.stringify(value));\n(${main})(require('electron'), report);\n`);
   const child = spawn(process.execPath, [path.join(ROOT, 'js/bootstrap.js')], {
     stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
-    env: { ...process.env, HOME: home, EH_APP_PATH: appPath, EH_RESOURCE_PATH: home, EH_BUNDLE_PATH: home, EH_APP_NAME: 'Unit' },
+    env: { ...process.env, EH_ATTRIBUTED: '1', HOME: home, EH_APP_PATH: appPath, EH_RESOURCE_PATH: home, EH_BUNDLE_PATH: home, EH_APP_NAME: 'Unit' },
   });
   const socket = child.stdio[3];
   const write = (frame) => socket.write(`${JSON.stringify(frame)}\n`);
@@ -66,7 +89,7 @@ function runApp(main, hears) {
   socket.on('data', (text) => {
     const lines = (frames + text).split('\n');
     frames = lines.pop();
-    for (const line of lines) hears(JSON.parse(line), write);
+    for (const line of lines) { sentByLastApp.push(JSON.parse(line)); hears(JSON.parse(line), write); }
   });
   let said = '';
   return new Promise((resolve, reject) => {
@@ -283,6 +306,146 @@ const cases = {
     host.emit('cookies.changed', { cookie: 2, cause: 'overwrite', removed: true });
     host.emit('cookies.changed', { cookie: 3, cause: 'explicit', partition: 'persist:nobody' });
     assert.deepStrictEqual(heard, [['a', 1, 'explicit', false], ['a again', 1, 'explicit', false], ['default', 2, 'overwrite', true]]);
+  },
+
+  async 'an invoke is answered to the document that asked'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const { id } = new BrowserWindow();
+    const waiting = [];
+    ipcMain.handle('ask', (event, name) => new Promise((resolve) => waiting.push(() => resolve(`${name}'s`))));
+    const one = documentOf(host, id, 'd1', 'http://one.invalid/'), two = documentOf(host, id, 'd2', 'http://two.invalid/');
+    one.say('invoke', 'ask', ['one'], 1);
+    two.say('invoke', 'ask', ['two'], 1);       // the same id, in the document that replaced it
+    await settle();
+    waiting[1](); waiting[0]();
+    await settle();
+    assert.deepStrictEqual(sentTo(host), [
+      { windowId: id, documentId: 'd2', requestId: 1, ok: true, value: "two's" },
+      { windowId: id, documentId: 'd1', requestId: 1, ok: true, value: "one's" },   // the engine drops it: that one has gone
+    ]);
+  },
+
+  // spec: Electron 44.12.2, lib/browser/api/web-contents.ts, by reading: a handler's error crosses as its text
+  async 'an invoke that fails says why, whatever failed'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const { id } = new BrowserWindow();
+    const page = documentOf(host, id, 'd', 'http://a.invalid/');
+    ipcMain.handle('throws', () => { throw new RangeError('no'); });
+    ipcMain.handle('text', () => { throw 'just text'; });
+    ipcMain.handle('function', () => () => {});
+    ['throws', 'text', 'function', 'nobody'].forEach((channel, at) => page.say('invoke', channel, [], at));
+    host.emit('ipc.rendererAsync', { channel: 'throws', mode: 'invoke', requestId: 9, args: 'not clone text', windowId: id, frame: page.frame });
+    await settle();
+    const answers = new Map(sentTo(host).map((each) => [each.requestId, each]));
+    for (const [at, why] of [[0, /^RangeError: no$/], [1, /^just text$/], [2, /could not be cloned/], [3, /^Error: No handler registered for 'nobody'$/], [9, /deserialize/]]) {
+      assert.strictEqual(answers.get(at).ok, false, String(at));
+      assert.match(answers.get(at).value, why);
+    }
+  },
+
+  // spec: Electron 44.12.2, by reading: event.reply goes to the frame that sent, event.sender.send to the page there is now
+  async 'event.reply answers the document that sent, event.sender.send the one that is there'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const { id } = new BrowserWindow();
+    const page = documentOf(host, id, 'd1', 'http://one.invalid/a');
+    let event = null;
+    ipcMain.on('hello', (given) => { event = given; });
+    page.say('send', 'hello', []);
+    host.emit('window.didNavigate', { windowId: id, url: 'http://two.invalid/' });
+    event.reply('to', 1);
+    event.sender.send('to', 2);
+    event.senderFrame.send('to', 3);
+    assert.deepStrictEqual(sentTo(host), [
+      { windowId: id, documentId: 'd1', channel: 'to', args: [1] },
+      { windowId: id, channel: 'to', args: [2] },
+      { windowId: id, documentId: 'd1', channel: 'to', args: [3] },
+    ]);
+    // The sender is as it was then, though the page has moved on
+    assert.strictEqual(event.senderFrame.url, 'http://one.invalid/a');
+    assert.strictEqual(event.senderFrame.origin, 'http://one.invalid');
+    assert.strictEqual(event.sender.mainFrame.url, 'http://two.invalid/');
+    assert.strictEqual(event.frameId, event.senderFrame.routingId);
+    event.senderFrame.executeJavaScript('1').catch(() => {});
+    event.sender.executeJavaScript('2').catch(() => {});
+    assert.deepStrictEqual(host.take('window.executeJavaScript').map(({ p }) => [p.script, p.documentId]), [['1', 'd1'], ['2', undefined]]);
+  },
+
+  async 'a message from a subframe is not one from the main frame'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow, webFrameMain } = host.electron;
+    const { id } = new BrowserWindow();
+    const page = documentOf(host, id, 'd', 'http://ads.invalid/');
+    const events = [];
+    ipcMain.on('x', (event) => events.push(event));
+    page.say('send', 'x', []);
+    Object.assign(page.frame, { isMainFrame: false, frameId: 'f7' });
+    page.say('send', 'x', []);
+    const [main, sub] = events;
+    assert.strictEqual(main.senderFrame.parent, null);
+    assert.strictEqual(webFrameMain.fromId(main.processId, main.frameId), main.sender.mainFrame);
+    assert.notStrictEqual(sub.senderFrame.parent, null);
+    assert.notStrictEqual(sub.frameId, main.frameId);
+    assert.strictEqual(sub.frameId, sub.senderFrame.routingId);
+    assert.strictEqual(webFrameMain.fromId(sub.processId, sub.frameId), null);
+  },
+
+  // spec: Paseo's writeAttachmentBytes, which sends a file's bytes to the main process
+  async 'bytes arrive as bytes, both ways'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const { id, webContents } = new BrowserWindow();
+    const page = documentOf(host, id, 'd', 'http://a.invalid/');
+    const bytes = Uint8Array.of(137, 80, 0, 255);
+    const heard = [];
+    ipcMain.handle('writeAttachmentBytes', (event, input) => { heard.push(input.bytes); return input.bytes; });
+    ipcMain.on('sync', (event, given) => { heard.push(given); event.returnValue = given; });
+    ipcMain.on('send', (event, given) => { heard.push(given); event.reply('back', given); });
+    page.say('invoke', 'writeAttachmentBytes', [{ name: 'a.png', bytes }], 1);
+    assert.deepStrictEqual(clone.decode(page.ask('sync', [bytes])), bytes);
+    page.say('send', 'send', [bytes]);
+    await settle();
+    webContents.send('unasked', bytes, new Map([[1, undefined]]));
+    for (const each of heard) assert.ok(each instanceof Uint8Array, String(each));
+    assert.deepStrictEqual(heard, [bytes, bytes, bytes]);
+    const sent = sentTo(host);
+    assert.deepStrictEqual(sent.find((each) => each.requestId === 1).value, bytes);
+    assert.deepStrictEqual(sent.find((each) => each.channel === 'back').args, [bytes]);
+    assert.deepStrictEqual(sent.find((each) => each.channel === 'unasked').args, [bytes, new Map([[1, undefined]])]);
+    assert.strictEqual(clone.decode(page.ask('nobody', [])), null);
+    assert.throws(() => webContents.send('x', () => {}), /could not be cloned/);
+    assert.throws(() => { ipcMain.once('f', (event) => { event.returnValue = () => {}; }); page.ask('f', []); }, /could not be cloned/);
+  },
+
+  // spec: electron/runtime/host/EHWKEngine.h -- it awaits a promise itself, and gives the value's text or an error
+  async 'a script gives its value, or its error'() {
+    const host = startAttributed();
+    const { webContents } = new host.electron.BrowserWindow();
+    const value = webContents.executeJavaScript('new Set([1])');
+    const thrown = webContents.executeJavaScript('nobody');
+    const [first, second] = host.take('window.executeJavaScript');
+    assert.strictEqual(first.p.script, 'new Set([1])');
+    host.answer(first, clone.encode(new Set([1])));
+    host.fail(second, 'ReferenceError: nobody');
+    assert.deepStrictEqual(await value, new Set([1]));
+    await assert.rejects(thrown, { message: 'ReferenceError: nobody' });
+  },
+
+  async "the runtime's own messages are not the app's"() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const window = new BrowserWindow();
+    const page = documentOf(host, window.id, 'd', 'http://a.invalid/');
+    const heard = [];
+    ipcMain.emit = (channel) => { heard.push(channel); };
+    window.webContents.on('audio-state-changed', (event) => heard.push(event.audible));
+    page.say('send', '__electron_heartbeat', []);
+    page.say('send', '__electron_audio_state', [{ audible: true }]);
+    await settle();
+    assert.strictEqual(window.rendererInitialized, true);
+    assert.deepStrictEqual(heard, [true]);
   },
 
   // spec: electron/runtime/js/renderer.js getPathForFile -- a File tells the time that its file has now, the note the one it had
