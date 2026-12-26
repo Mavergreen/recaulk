@@ -1,0 +1,436 @@
+// spec: engine_host.h
+#import <netinet/in.h>
+#import <sys/socket.h>
+#import "engine_host.h"
+#import "WebKitLegacy.h"
+
+NSString *gServer, *gDirectory;
+const char *gCase = "main";
+int gFailures;
+const char *gNotRun;
+BOOL gDefers;
+id<EHEngine> gEngine;
+NSMutableArray *gPrinted;
+NSArray *gPanelURLs;
+
+BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    while (!(done && done()) && [end timeIntervalSinceNow] > 0)
+        @autoreleasepool { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false); }
+    return done && done();
+}
+
+// What is due by now: at once, or in the next few turns
+void settle(void) { if (gDefers) turn(0.1, nil); }
+
+#pragma mark - The host's end
+
+@implementation Host
+- (id)init {
+    if (!(self = [super init])) return nil;
+    events = [[NSMutableArray alloc] init];
+    messages = [[NSMutableArray alloc] init];
+    frames = [[NSMutableArray alloc] init];
+    requests = [[NSMutableArray alloc] init];
+    loads = [[NSMutableArray alloc] init];
+    forResponse = EHPolicyAllow;
+    return self;
+}
+- (void)dealloc {
+    [events release]; [messages release]; [frames release]; [finishedURL release]; [failedURL release];
+    [failure release]; [openURL release]; [files release];
+    [onMessage release]; [onStart release];
+    [onFinish release]; [onSync release]; [onDialog release]; [onOpen release]; [onMenu release]; [onNavigate release];
+    [onChoose release]; [requests release]; [loads release]; [onRequest release]; [onStage release];
+    [super dealloc];
+}
+- (NSUInteger)count:(NSString *)event {
+    return [[events indexesOfObjectsPassingTest:^BOOL(id name, NSUInteger i, BOOL *stop) {
+        return [name isEqual:event]; }] count];
+}
+- (void)note:(NSString *)event of:(id<EHEngineView>)view {
+    [loads addObject:[NSString stringWithFormat:@"%@ %ld", event, (long)[view eventLoadNumber]]];
+}
+- (void)view:(id<EHEngineView>)view didReceiveMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame {
+    [events addObject:@"message"];
+    [messages addObject:[message wire]];
+    [frames addObject:frame];
+    if (onMessage) onMessage(view, [message wire]);
+}
+- (void)view:(id<EHEngineView>)view answerSyncMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame
+       reply:(void (^)(EHIPCPayload *reply))reply {
+    [events addObject:@"sync"];
+    [messages addObject:[message wire]];
+    [frames addObject:frame];
+    if (onSync) onSync(view, [message wire], reply); else reply(nil);
+}
+- (void)view:(id<EHEngineView>)view preloadFailed:(NSString *)message { [events addObject:@"preloadFailed"]; }
+- (void)viewDidStartLoading:(id<EHEngineView>)view {
+    [events addObject:@"start"];
+    [self note:@"start" of:view];
+    if (onStart) onStart(view);
+}
+- (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url {
+    [events addObject:@"commit"];
+    [self note:@"commit" of:view];
+}
+- (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url { [events addObject:@"inPage"]; }
+- (void)view:(id<EHEngineView>)view willRedirectToURL:(NSString *)url { [events addObject:@"redirect"]; }
+- (void)view:(id<EHEngineView>)view didFinishLoadOfURL:(NSString *)url {
+    [events addObject:@"finish"];
+    [self note:@"finish" of:view];
+    [finishedURL release]; finishedURL = [url copy];
+    if (onFinish) onFinish(view);
+}
+- (void)view:(id<EHEngineView>)view didFailLoadOfURL:(NSString *)url error:(NSError *)error {
+    [events addObject:@"fail"];
+    [self note:@"fail" of:view];
+    [failedURL release]; failedURL = [url copy];
+    [failure release]; failure = [error retain];
+}
+- (void)view:(id<EHEngineView>)view didChangeTitle:(NSString *)title {
+    [events addObject:[@"title " stringByAppendingString:title]];
+}
+- (void)view:(id<EHEngineView>)view didChangeFavicons:(NSArray *)urls { [events addObject:@"favicons"]; }
+- (void)view:(id<EHEngineView>)view pageProcessGone:(NSString *)reason { [events addObject:@"gone"]; }
+- (void)view:(id<EHEngineView>)view decideNavigationToURL:(NSString *)url isMainFrame:(BOOL)isMainFrame
+    decision:(void (^)(EHPolicy policy))decision {
+    if (onNavigate) onNavigate(view, decision); else decision(EHPolicyAllow);
+}
+- (void)view:(id<EHEngineView>)view decideResponse:(NSURLResponse *)response canShow:(BOOL)canShow
+    decision:(void (^)(EHPolicy policy))decision { decision(forResponse); }
+- (id<EHEngineView>)view:(id<EHEngineView>)view openRequested:(EHOpenRequest *)request {
+    [events addObject:@"open"];
+    [openURL release]; openURL = [[request url] copy];
+    openViaLink = [request viaLink];
+    CHECK([[request opener] viewId] == [view viewId]);
+    if (onOpen) onOpen(view);
+    return nil;
+}
+- (void)view:(id<EHEngineView>)view filesEntering:(NSArray *)paths {
+    [events addObject:@"files"];
+    [files release]; files = [paths copy];
+}
+- (void)view:(id<EHEngineView>)view runDialog:(NSString *)kind text:(NSString *)text
+    decision:(void (^)(BOOL accepted))decision {
+    [events addObject:[NSString stringWithFormat:@"%@ %@", kind, text]];
+    if (onDialog) onDialog(view, decision); else decision(NO);
+}
+- (void)view:(id<EHEngineView>)view chooseFiles:(NSDictionary *)options decision:(void (^)(NSArray *paths))decision {
+    if (onChoose) onChoose(view, options, decision); else decision(nil);
+}
+- (void)view:(id<EHEngineView>)view decidePermission:(NSString *)permission from:(EHFrameRef *)frame
+    decision:(void (^)(BOOL allow))decision { decision(NO); }
+- (NSArray *)view:(id<EHEngineView>)view menuItemsForContext:(NSDictionary *)context defaults:(NSArray *)items {
+    [events addObject:@"menu"];
+    if (onMenu) onMenu(view);
+    return items;
+}
+- (void)viewWantsToClose:(id<EHEngineView>)view { [events addObject:@"wantsToClose"]; }
+- (void)view:(id<EHEngineView>)view console:(NSDictionary *)entry { NSLog(@"console: %@", entry); }
+- (void)view:(id<EHEngineView>)view decideRequest:(NSURLRequest *)request stage:(NSString *)stage
+     details:(NSDictionary *)details decision:(void (^)(NSURLRequest *request))decision {
+    if (intercepts) [requests addObject:@[stage, details]];
+    decision(onRequest ? onRequest(view, request, stage, details) : request);
+    decision(nil);   // a second answer is none
+}
+- (void)view:(id<EHEngineView>)view request:(NSString *)stage details:(NSDictionary *)details {
+    if (intercepts) [requests addObject:@[stage, details]];
+    if (onStage) onStage(view, stage);
+}
+// The stages that name a URL, in order
+- (NSArray *)stagesOf:(NSString *)url {
+    NSMutableArray *stages = [NSMutableArray array];
+    for (NSArray *pair in requests) if ([pair[1][@"url"] isEqual:url]) [stages addObject:pair[0]];
+    return stages;
+}
+- (NSDictionary *)detailsOf:(NSString *)stage url:(NSString *)url {
+    for (NSArray *pair in requests) if ([pair[0] isEqual:stage] && [pair[1][@"url"] isEqual:url]) return pair[1];
+    return nil;
+}
+@end
+
+@implementation PlainHost
+- (BOOL)respondsToSelector:(SEL)selector {
+    return selector != @selector(view:menuItemsForContext:defaults:) && [super respondsToSelector:selector];
+}
+@end
+
+id<EHEngineView> viewFor(Host *host, NSInteger viewId, NSString *preload) {
+    EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
+    [configuration setViewId:viewId];
+    [configuration setFrame:NSMakeRect(0, 0, 300, 200)];
+    [configuration setDelegate:host];
+    if (preload) {
+        EHPreloadScript *script = [[[EHPreloadScript alloc] init] autorelease];
+        [script setSource:preload];
+        [script setWorld:EHWorldPreload];
+        [configuration setPreloadScripts:@[script]];
+    }
+    return [gEngine createViewWithConfiguration:configuration];
+}
+
+NSString *served(NSString *path) { return [gServer stringByAppendingString:path]; }
+
+void begin(id<EHEngineView> view, NSString *name, NSString *html) {
+    [view loadHTML:html baseURL:[NSURL URLWithString:[kBase stringByAppendingString:name]]];
+}
+
+void load(Host *host, id<EHEngineView> view, NSString *name, NSString *html) {
+    NSUInteger before = [host count:@"finish"];
+    begin(view, name, html);
+    CHECK(turn(10, ^BOOL { return [host count:@"finish"] > before; }), @"%@ did not load: %@", name, host->events);
+}
+
+// What a script gives, as the engine's evaluate: reports it
+NSString *value(id<EHEngineView> view, NSString *script) {
+    __block NSString *wire = nil;
+    __block int times = 0;
+    [view evaluate:script inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {
+        times++;
+        wire = [[result wire] retain];
+    }];
+    turn(5, ^BOOL { return times > 0; });
+    CHECK(times == 1, @"%d completions", times);
+    return [wire autorelease];
+}
+
+// The same, for a view that is closed
+NSString *valueInWebView(NSView *webView, NSString *script) {
+    return [(WebView *)webView stringByEvaluatingJavaScriptFromString:script];
+}
+
+EHIPCPayload *payload(NSString *wire) { return [EHIPCPayload payloadWithWire:wire]; }
+
+// After a close, nothing more may come: long enough for what a page still had to do
+void quiet(Host *host, id<EHEngineView> view) {
+    NSArray *before = [[host->events copy] autorelease];
+    valueInWebView([view view], @"window.__electronHostBridge && __electronHostBridge.send('after'); document.title = 'after'");
+    turn(0.3, nil);
+    CHECK([host->events isEqual:before], @"%@, then %@", before, host->events);
+}
+
+// The last page shown, once the view has finished showing it
+void show(Host *host, id<EHEngineView> view, NSString *url) {
+    NSUInteger before = [host count:@"finish"];
+    [view loadURL:url];
+    CHECK(turn(10, ^BOOL { return [host count:@"finish"] > before; }), @"%@ did not load: %@", url, host->events);
+}
+
+@implementation Drag
+- (NSPasteboard *)draggingPasteboard { return pasteboard; }
+@end
+
+NSURLRequest *requestFor(NSString *url) { return [NSURLRequest requestWithURL:[NSURL URLWithString:url]]; }
+
+// The address of a page that never answers: something listens there, and takes no connection. close(*listening) ends it.
+NSString *silentURL(int *listening) {
+    struct sockaddr_in address = {.sin_len = sizeof address, .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t size = sizeof address;
+    *listening = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(bind(*listening, (struct sockaddr *)&address, size) == 0 && listen(*listening, 5) == 0
+          && getsockname(*listening, (struct sockaddr *)&address, &size) == 0);
+    return [NSString stringWithFormat:@"http://127.0.0.1:%d/silent", ntohs(address.sin_port)];
+}
+
+// On a port that was free a moment ago
+NSString *nobodysURL(void) {
+    struct sockaddr_in address = {.sin_len = sizeof address, .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t size = sizeof address;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(bind(s, (struct sockaddr *)&address, size) == 0 && getsockname(s, (struct sockaddr *)&address, &size) == 0);
+    close(s);
+    return [NSString stringWithFormat:@"http://127.0.0.1:%d/none", ntohs(address.sin_port)];
+}
+
+#pragma mark - What is never shown, or printed
+
+@implementation FakePrint
+- (void)setShowsPrintPanel:(BOOL)flag { [gPrinted addObject:@(flag)]; }
+- (BOOL)runOperation { [gPrinted addObject:@"run"]; return [gPrinted[0] boolValue]; }
+@end
+
+@interface NSPrintOperation (Engine)
++ (id)standIn_printOperationWithView:(NSView *)view;
+@end
+
+@implementation NSPrintOperation (Engine)
++ (id)standIn_printOperationWithView:(NSView *)view { return [[FakePrint new] autorelease]; }
+@end
+
+@interface FakePanel : NSObject
+@end
+
+@implementation FakePanel
+- (void)setCanChooseFiles:(BOOL)flag {}
+- (void)setCanChooseDirectories:(BOOL)flag {}
+- (void)setAllowsMultipleSelection:(BOOL)flag {}
+- (NSInteger)runModal { return gPanelURLs ? NSFileHandlingPanelOKButton : NSFileHandlingPanelCancelButton; }
+- (NSArray *)URLs { return gPanelURLs; }
+@end
+
+@interface NSOpenPanel (Engine)
++ (id)standIn_openPanel;
+@end
+
+@implementation NSOpenPanel (Engine)
++ (id)standIn_openPanel { return [[FakePanel new] autorelease]; }
+@end
+
+@implementation Owner
+- (id)init { if ((self = [super init])) schemeRequests = [[NSMutableArray alloc] init]; return self; }
+- (void)dealloc { [schemeRequests release]; [download release]; [from release]; [super dealloc]; }
+- (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request {
+    @synchronized (self) {
+        [schemeRequests addObject:request];
+        askedOnMain |= [NSThread isMainThread];
+    }
+}
+- (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)begun inView:(id<EHEngineView>)view {
+    started++;
+    [download release]; download = [begun retain];
+    [from release]; from = [view retain];
+    [begun setDelegate:fetcher];
+}
+@end
+
+#pragma mark - Downloads
+
+@implementation Fetcher
+- (id)init { if ((self = [super init])) events = [[NSMutableArray alloc] init]; return self; }
+- (void)dealloc {
+    [events release]; [path release]; [name release]; [later release]; [onDecide release]; [response release]; [failure release];
+    [super dealloc];
+}
+- (void)note:(NSString *)event { if (![events containsObject:event]) [events addObject:event]; }
+- (BOOL)ended { return [events containsObject:@"finish"] || [events containsObject:@"fail"]; }
+- (void)downloadDidBegin:(id<EHEngineDownload>)download { [self note:@"begin"]; }
+- (void)download:(id<EHEngineDownload>)download didReceiveResponse:(NSURLResponse *)given {
+    [self note:@"response"];
+    [response release]; response = [given retain];
+}
+- (void)download:(id<EHEngineDownload>)download didReceiveBytes:(NSUInteger)length {
+    [self note:@"bytes"];
+    bytes += length;
+}
+- (void)download:(id<EHEngineDownload>)download decideDestinationForName:(NSString *)suggested
+        decision:(void (^)(NSString *path, BOOL overwrite))decision {
+    [self note:@"decide"];
+    [name release]; name = [suggested copy];
+    if (onDecide) onDecide(download);
+    if (holds) { later = [decision copy]; return; }
+    decision(path, overwrite);
+    decision(@"/nonexistent/second", NO);   // a second answer is none
+}
+- (void)downloadDidFinish:(id<EHEngineDownload>)download { [self note:@"finish"]; }
+- (void)download:(id<EHEngineDownload>)download didFailWithError:(NSError *)error {
+    [self note:@"fail"];
+    [failure release]; failure = [error retain];
+}
+@end
+
+Fetcher *fetcherTo(NSString *file) {
+    Fetcher *fetcher = [[Fetcher new] autorelease];
+    fetcher->path = [[gDirectory stringByAppendingPathComponent:file] retain];
+    return fetcher;
+}
+
+// spec: this machine may be someone's desktop -- no download here reads or writes cookies
+NSMutableURLRequest *fetchRequest(NSString *name) {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:served(name)]
+        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10];
+    [request setHTTPShouldHandleCookies:NO];
+    return request;
+}
+
+id<EHEngineDownload> fetch(NSString *name, Fetcher *fetcher) {
+    id<EHEngineDownload> download = [[gEngine dataStoreForPartition:nil] downloadRequest:fetchRequest(name)];
+    CHECK([[download url] isEqual:served(name)], @"%@", [download url]);
+    CHECK([fetcher->events count] == 0);
+    [download setDelegate:fetcher];
+    return download;
+}
+
+NSData *wholeFile(void) {   // slow_server.py's
+    NSMutableData *data = [NSMutableData data];
+    for (int i = 0; i < 64 * 1024; i++) {
+        char line[16];
+        [data appendBytes:line length:(NSUInteger)snprintf(line, sizeof line, "%07d\n", i)];
+    }
+    return data;
+}
+
+NSData *fileAt(NSString *path) { return [NSData dataWithContentsOfFile:path]; }
+
+#pragma mark - Cookies
+
+NSArray *cookiesFor(NSDictionary *filter) {
+    __block NSArray *found = nil;
+    [[gEngine dataStoreForPartition:nil] cookiesMatching:filter completion:^(NSArray *cookies) { found = [cookies retain]; }];
+    CHECK(turn(5, ^BOOL { return found != nil; }));
+    return [found autorelease];
+}
+
+// Set, get by URL, name and domain, change, remove; and what the observer hears of each
+void useCookies(void) {
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    NSMutableArray *changes = [NSMutableArray array];
+    __block int answered = 0;
+    __block NSString *failure = nil;
+    void (^set)(NSDictionary *) = ^(NSDictionary *details) {
+        int before = answered;
+        [store setCookie:details completion:^(NSString *error) { answered++; failure = [[error copy] autorelease]; }];
+        CHECK(turn(5, ^BOOL { return answered > before; }) && answered == before + 1);
+    };
+    // the one change that the observer is told of, once, since the last call
+    NSDictionary *(^change)(void) = ^NSDictionary * {
+        turn(5, ^BOOL { return [changes count] > 0; });
+        turn(0.2, nil);
+        CHECK([changes count] == 1, @"%@", changes);
+        NSDictionary *one = [[[changes firstObject] retain] autorelease];
+        [changes removeAllObjects];
+        return one;
+    };
+    [store setCookieObserver:^(NSDictionary *one) { [changes addObject:one]; }];
+    [store setCookieObserver:^(NSDictionary *one) { [changes addObject:one]; }];   // instead of the first, not as well
+    set(@{@"url": @"http://unit.invalid/", @"name": @"one", @"value": @"1"});
+    CHECK(!failure, @"%@", failure);
+    NSDictionary *told = change();
+    CHECK([told[@"cause"] isEqual:@"explicit"] && [told[@"removed"] isEqual:@NO] && [told[@"cookie"][@"value"] isEqual:@"1"],
+          @"%@", told);
+    set(@{@"url": @"http://unit.invalid/", @"name": @"one", @"value": @"2"});
+    told = change();
+    CHECK([told[@"cause"] isEqual:@"overwrite"] && [told[@"cookie"][@"value"] isEqual:@"2"], @"%@", told);
+    set(@{@"url": @"http://unit.invalid/", @"name": @"two", @"value": @"3", @"expirationDate": @4102444800});
+    change();
+    set(@{@"value": @"it names no site"});
+    CHECK(failure != nil && [changes count] == 0, @"%@", changes);
+
+    CHECK([cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 2, @"%@", cookiesFor(@{@"url": @"http://unit.invalid/"}));
+    CHECK([cookiesFor(@{@"url": @"http://other.invalid/"}) count] == 0);
+    CHECK([cookiesFor(@{@"domain": @"unit.inv"}) count] == 2);
+    NSArray *two = cookiesFor(@{@"url": @"http://unit.invalid/", @"name": @"two"});
+    CHECK([two count] == 1 && [two[0][@"domain"] isEqual:@"unit.invalid"] && [two[0][@"path"] isEqual:@"/"]
+          && [two[0][@"session"] isEqual:@NO] && [two[0][@"expirationDate"] isEqual:@4102444800], @"%@", two);
+
+    __block int removed = 0;
+    [store removeCookieNamed:@"one" url:@"http://unit.invalid/" completion:^{ removed++; }];
+    CHECK(turn(5, ^BOOL { return removed > 0; }) && removed == 1);
+    told = change();
+    CHECK([told[@"removed"] isEqual:@YES] && [told[@"cookie"][@"name"] isEqual:@"one"], @"%@", told);
+    CHECK([cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 1);
+    __block int cleared = 0;
+    [store clearData:@[@"cookies"] origin:@"http://other.invalid" completion:^{ cleared++; }];
+    CHECK(turn(5, ^BOOL { return cleared == 1; }) && [cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 1);
+    [store clearData:@[@"cookies"] origin:@"http://unit.invalid" completion:^{ cleared++; }];
+    CHECK(turn(5, ^BOOL { return cleared == 2; }) && [cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 0);
+    change();
+    [store setCookieObserver:^(NSDictionary *one) { [changes addObject:one]; [store setCookieObserver:nil]; }];
+    set(@{@"url": @"http://unit.invalid/", @"name": @"last", @"value": @"1"});
+    change();
+    [store removeCookieNamed:@"last" url:@"http://unit.invalid/" completion:^{}];
+    set(@{@"url": @"http://unit.invalid/", @"name": @"unheard", @"value": @"1"});
+    [store removeCookieNamed:@"unheard" url:@"http://unit.invalid/" completion:^{ removed++; }];
+    turn(0.3, nil);
+    CHECK(removed == 2 && [changes count] == 0, @"%@", changes);
+}
