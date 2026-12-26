@@ -10,6 +10,8 @@ typedef struct EHReceipt EHReceipt;
 
 // spec: Drydock's interfaces design, seam 3 -- RESOURCES is the bundle's Contents/Resources, and the receipt is
 //       drydock-electron/receipt.json there, with its hash in receipt.json.sha256: 64 hexadecimal digits and a newline.
+// RESOURCES is spelled as the app was started, as "/Applications/Some.app/Contents/Resources", and not resolved: the
+// bundle is what is left without its last two names, and neither they nor the receipt may link out of it.
 // CONTENT must outlive the receipt. NULL: refused, and WHY says what.
 EHReceipt *EHReceiptOpen(const char *resources, const EHContent *content, char *why, size_t size);
 EHReceipt *EHReceiptRead(const char *bytes, size_t length, const EHContent *content, char *why, size_t size);  // the file's text

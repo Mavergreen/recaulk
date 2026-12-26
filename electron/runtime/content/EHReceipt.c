@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
 
 // PROVISIONAL: Drydock may rename these, and Task 4B proposes the rest. A list of names is sorted, for EHKeys.
 #define Interface "interface"
@@ -220,34 +222,52 @@ void EHReceiptFree(EHReceipt *receipt) {
     free(receipt);
 }
 
-// A file's text, once its real path is known to be in the bundle. BUNDLE is a real path.
-static char *inBundle(const char *bundle, const char *resources, const char *name, size_t limit, size_t *length, char *why, size_t size) {
+// Whether a real path is of something in the directory. By identity and not by name: a disk may take any letter case.
+static int isIn(const struct stat *directory, const char *path) {
+    char at[PATH_MAX];
+    struct stat s;
+    snprintf(at, sizeof at, "%s", path);
+    for (char *slash; (slash = strrchr(at, '/')) && slash != at;) {
+        *slash = 0;
+        if (!stat(at, &s) && s.st_dev == directory->st_dev && s.st_ino == directory->st_ino) return 1;
+    }
+    return 0;
+}
+
+// A file's text, once its real path is known to be in the bundle.
+static char *inBundle(const struct stat *bundle, const char *resources, const char *name, size_t limit, size_t *length, char *why, size_t size) {
     char path[PATH_MAX], real[PATH_MAX], what[160];
     int n = snprintf(path, sizeof path, "%s/%s", resources, name);
     if (n < 0 || (size_t)n >= sizeof path || !realpath(path, real)) {
         EHRefused(why, size, "%s: %s", name, n >= 0 && (size_t)n < sizeof path ? strerror(errno) : "its path is too long");
         return NULL;
     }
-    size_t in = strlen(bundle);
-    if (strncmp(real, bundle, in) || real[in] != '/') { EHRefused(why, size, "%s is a link to a file outside the bundle", name); return NULL; }
+    if (!isIn(bundle, real)) { EHRefused(why, size, "%s is reached through a link to a file outside the bundle", name); return NULL; }
     char *bytes = EHReadFile(real, limit, length, what, sizeof what);
     if (!bytes) EHRefused(why, size, "%s: %s", name, what);
     return bytes;
 }
 
+// The bundle that RESOURCES names, before any link in it is followed: "Contents/Resources" is taken off the text.
+static int bundleOf(const char *resources, struct stat *bundle, char *why, size_t size) {
+    static const char tail[] = "/Contents/Resources";
+    char app[PATH_MAX], real[PATH_MAX];
+    size_t n = strlen(resources), t = sizeof tail - 1;
+    if (n <= t || n >= sizeof app || strcasecmp(resources + n - t, tail)) return EHRefused(why, size, "it is not a bundle's Contents/Resources");
+    memcpy(app, resources, n - t);
+    app[n - t] = 0;
+    if (!realpath(app, real) || stat(real, bundle)) return EHRefused(why, size, "the bundle: %s", strerror(errno));
+    return strcmp(real, "/") ? 1 : EHRefused(why, size, "it is not a bundle's Contents/Resources");
+}
+
 EHReceipt *EHReceiptOpen(const char *resources, const EHContent *content, char *why, size_t size) {
-    char real[PATH_MAX], bundle[PATH_MAX], hash[65];
+    char hash[65];
+    struct stat bundle;
     if (why && size) why[0] = 0;
-    if (!realpath(resources, real)) { EHRefused(why, size, "the bundle's resources: %s", strerror(errno)); return NULL; }
-    strcpy(bundle, real);
-    for (int up = 0; up < 2; up++) {
-        char *slash = strrchr(bundle, '/');
-        if (slash) *slash = 0;
-    }
-    if (!bundle[0]) { EHRefused(why, size, "the resources are not in a bundle"); return NULL; }
+    if (!bundleOf(resources, &bundle, why, size)) return NULL;
     size_t length = 0, hashLength = 0;
-    char *bytes = inBundle(bundle, real, ReceiptFile, MaxReceiptBytes, &length, why, size);
-    char *want = bytes ? inBundle(bundle, real, HashFile, 65, &hashLength, why, size) : NULL;
+    char *bytes = inBundle(&bundle, resources, ReceiptFile, MaxReceiptBytes, &length, why, size);
+    char *want = bytes ? inBundle(&bundle, resources, HashFile, 65, &hashLength, why, size) : NULL;
     EHReceipt *receipt = NULL;
     if (want) {
         EHSHA256(bytes, length, hash);
