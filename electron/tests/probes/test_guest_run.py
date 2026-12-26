@@ -29,6 +29,7 @@ esac''',
   -d|"-X 4242") echo Disabled > "$STATE" ;;
 esac''',
     "guest-macosx-aqua": 'exec "$@"',
+    "defaults": "exit ${DEFAULTS_STATUS:-0}",
 }
 
 RUN_PROBES = """#!/bin/sh
@@ -118,6 +119,8 @@ class GuestRunTest(unittest.TestCase):
         self.assertIn("-applyChoiceChangesXML", log[install])
         run = self.index(log, "run-probes selftest session bridge-world context-bridge sync-path storage storage-named storage-identified sandbox restart=1")
         self.assertLess(install, run)
+        # a crash's dialog would be in a later pass's picture of the screen, and may take the keyboard
+        self.assertLess(self.index(log, "defaults write com.apple.CrashReporter DialogType none"), run)
         load = self.index(log, "pfctl -f " + os.path.join(self.probes, "guest.pf"))
         self.assertLess(load, self.index(log, "pfctl -E"))
         # states made before the filter loaded would outlive it
@@ -258,7 +261,7 @@ class GuestRunTest(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
 
     def test_failures_still_restore_and_never_fail_the_job(self):
-        _, log, lanes = self.run_guest("inputs", "session", PROBES_STATUS="3", HDIUTIL_STATUS="1")
+        _, log, lanes = self.run_guest("inputs", "session", PROBES_STATUS="3", HDIUTIL_STATUS="1", DEFAULTS_STATUS="1")
         self.index(log, "run-probes session restart=0")
         self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain")
         self.index(log, "pfctl -X 4242")

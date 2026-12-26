@@ -75,6 +75,10 @@ case "$lane" in
 esac
 # spec: electron/tests/probes/verify.py judge_stage1 -- said first, so that a log cut short after this is not taken for stage 0's
 [ -z "$stage1" ] || echo "ELECTRON-PROBE {\"lane\": \"$stage1\", \"mode\": \"stage1\", \"part\": \"lane\"}"
+# platform: 10.9 tells a user of a crash in a dialog, which would be in a later pass's picture of the screen and may take the
+#           keyboard. That it does so in this guest, and that this stops it, are UNVERIFIED
+"$AQUA" defaults write com.apple.CrashReporter DialogType none || say "could not turn crash dialogs off"
+
 suites() { GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" sh "$HERE/baseline/guest-baseline.sh" "$@" ||
   say "guest-baseline.sh exited $?"; }
 

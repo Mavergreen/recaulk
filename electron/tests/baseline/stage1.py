@@ -13,7 +13,7 @@
 
 PASSES, BEFORE and AFTER are directories guest-baseline.sh passes wrote: one numbered directory for each pass, with its
 trace and checks.json, and "complete", which lists the numbers of the complete ones.
-raw prints at most 5 MB in all, counted in the file LEDGER (STAGE1_RAW_LIMIT, in bytes, replaces that). What does not fit
+raw prints at most 25 MB in all, counted in the file LEDGER (STAGE1_RAW_LIMIT, in bytes, replaces that). What does not fit
 is named as dropped, except that the first trace is always printed whole. read is for the machine the log was fetched to:
 it takes a log with or without what GitHub puts before each line, checks every trace against its SHA-256, and exits 1 if
 any is damaged or there is none.
@@ -147,7 +147,7 @@ def do_details(name, before, after):
 
 
 def do_raw(ledger, name, directory):
-    limit = int(os.environ.get("STAGE1_RAW_LIMIT", 5 * 1000 * 1000))
+    limit = int(os.environ.get("STAGE1_RAW_LIMIT", 25 * 1000 * 1000))
     packed = io.BytesIO()
     archive = tarfile.open(fileobj=packed, mode="w:bz2")
     held = [kept for kept in KEPT if os.path.isfile(os.path.join(directory, kept))]

@@ -1036,7 +1036,7 @@ class VerifyTest(unittest.TestCase):
             "details": [{"set": name, "status": "ok", "differences": 0} for name in sets[1:]],
             "unit": [{"name": name, "status": "PASS"} for name in verify.STAGE1_UNITS],
             "downloads": [{"attempt": 1, "status": "ok"}] if which == "stage1-before" else [],
-            "raw": [{"name": "before-1", "status": "printed"}],
+            "raw": [{"name": "%s-%d" % (name, n), "status": "printed"} for name in sets for n in range(1, 6)],
             "end": [{}]}
         found.update(changes)
         return [dict(one, mode="stage1", part=part) for part in found for one in found[part] or []]
@@ -1059,9 +1059,17 @@ class VerifyTest(unittest.TestCase):
     def test_stage1_judges_each_part(self):
         passes = [one for one in self.stage1() if one["part"] == "pass"]
         final = [one for one in self.stage1("stage1-final") if one["part"] == "pass"]
+        raw = [one for one in self.stage1() if one["part"] == "raw"]
         crash = {"set": "before", "attempt": 6, "status": "incomplete", "reason": "check-suite exit 2", "crashed": True}
         for lane, changes, starts in (
                 ("stage1-before", {"pass": passes + [crash]}, "PASS (stage1-before: before pass 6 crashed"),
+                ("stage1-before", {"raw": raw[:4] + [dict(raw[4], status="dropped")]}, "INCOMPLETE raw traces not printed: before-5 ("),
+                ("stage1-before", {"raw": raw[1:]}, "INCOMPLETE raw traces not printed: before-1 ("),
+                ("stage1-before", {"pass": passes + [crash], "raw": raw + [{"name": "before-6", "status": "dropped"}]},
+                 "PASS (stage1-before: before pass 6 crashed"),
+                ("stage1-before", {"downloads": [{"attempt": 1, "status": "ok", "failed": 0},
+                                                 {"attempt": 2, "status": "ok", "failed": 1}]},
+                 "PASS (stage1-before: 1 of 9 lanes vary; downloads alone: 2 run(s), no crash; a check failed in downloads run(s) 2)"),
                 ("stage1-before", {"pass": passes[1:] + [crash]}, "INCOMPLETE before: 4 of 5 complete passes"),
                 ("stage1-before", {"pass": passes[1:] + [baseline(1, set="before", attempt=1)]},
                  "FAIL before pass 1: not the known failure alone: 11-web-contents / a failed load reports the failure passes"),
@@ -1080,7 +1088,7 @@ class VerifyTest(unittest.TestCase):
                 ("stage1-before", {"downloads": [{"attempt": 1, "status": "incomplete", "crashed": True}]}, "PASS ("),
                 ("stage1-before", {"downloads": [{"attempt": 1, "status": "incomplete", "reason": "timeout"}]},
                  "INCOMPLETE downloads run 1: timeout"),
-                ("stage1-before", {"raw": [{"name": "before-1", "status": "dropped"}]}, "INCOMPLETE no raw trace printed"),
+                ("stage1-before", {"raw": [{"name": "before-1", "status": "dropped"}]}, "INCOMPLETE raw traces not printed: before-1 before-2 before-3 before-4 before-5 ("),
                 ("stage1-before", {"varying": [{"status": "incomplete", "reason": "x"}]}, "INCOMPLETE varying: x"),
                 ("stage1-before", {"odd": [{}]}, "FAIL unknown part odd"),
                 ("stage1-before", {"lane": [{"lane": "stage1-before"}, {"lane": "stage1-final"}]}, "INCOMPLETE no one lane")):

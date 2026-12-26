@@ -1,6 +1,7 @@
 # platform: host-agnostic -- python3 and node; test_guest_baseline.py's fake guest, with fake suites that leave traces
 # spec: electron/tests/baseline/guest-stage1.sh -- one failing part stops no other and is never a PASS; the raw traces come
 #       back from the log whole
+import base64
 import filecmp
 import json
 import os
@@ -157,7 +158,8 @@ class GuestStage1Test(fake.Fixture):
     def test_the_before_lane_records_everything_and_passes(self):
         code, out, parts, hosts = self.stage1("stage1-before", STAGE1_DOWNLOADS="")
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.verdict(out), "PASS (stage1-before: 0 of 5 lanes vary; downloads alone: 20 run(s), no crash)")
+        self.assertEqual(self.verdict(out), "PASS (stage1-before: 0 of 5 lanes vary; downloads alone: 20 run(s), no crash; "
+                         "a check failed in downloads run(s) %s)" % " ".join(str(n) for n in range(1, 21)))
         self.assertEqual(self.attempts(parts), [(n, "ok") for n in range(1, 6)])
         self.assertEqual([(one["name"], one["status"]) for one in parts["unit"]], [(name, "PASS") for name in UNITS])
         self.assertEqual(len(hosts), 25)
@@ -360,12 +362,41 @@ class GuestStage1Test(fake.Fixture):
             self.assertEqual(len(os.listdir(back)), 4)
 
     def test_raw_traces_past_the_limit_are_dropped_by_name_and_the_first_is_kept(self):
-        _, out, parts, _ = self.stage1("stage1-before", STAGE1_RAW_LIMIT="10")
+        code, out, parts, _ = self.stage1("stage1-before", STAGE1_RAW_LIMIT="10")
         self.assertEqual([(one["name"], one["status"]) for one in parts["raw"]],
                          [("before-1", "printed")] + [("before-%d" % n, "dropped") for n in range(2, 6)])
-        self.assertIn("4 raw trace(s) dropped", self.verdict(out))
+        self.assertTrue(self.verdict(out).startswith(
+            "INCOMPLETE raw traces not printed: before-2 before-3 before-4 before-5 ("), self.verdict(out))
+        self.assertEqual(code, 1)
         _, code, back = self.read_back(out)
         self.assertEqual((code, os.listdir(back)), (0, ["before-1"]))
+
+    def picture(self):
+        """Every launch answers with a picture of 2 MB, as 16-capture-media.js has the host do with the whole screen."""
+        shot = {"t": "res", "id": 2, "ok": True, "r": base64.b64encode(os.urandom(2000000)).decode("ascii")}
+        said = trace()
+        self.plan("electron-webkit-host", **dict(said, **{"fd3.out": said["fd3.out"] + lines(shot)}))
+
+    def test_eight_traces_with_a_picture_each_are_all_printed(self):
+        self.picture()
+        for n in (2, 3, 4):
+            self.plan(n, status="139")
+        code, out, parts, _ = self.stage1("stage1-before")
+        self.assertEqual([(one["name"], one["status"]) for one in parts["raw"]],
+                         [("before-%d" % n, "printed") for n in (1, 5, 6, 7, 8, 2, 3, 4)])
+        self.assertEqual(code, 0, self.verdict(out))
+        said, code, back = self.read_back(out)
+        self.assertEqual((code, len(os.listdir(back))), (0, 8), said)
+        for n in range(1, 9):
+            self.assertTrue(filecmp.cmp(os.path.join(back, "before-%d" % n, "fd3.out"),
+                                        os.path.join(self.work, "before", str(n), "fd3.out"), False))
+
+    def test_pictures_past_the_limit_never_pass(self):
+        self.picture()
+        code, out, _, _ = self.stage1("stage1-before", STAGE1_RAW_LIMIT="6000000")
+        self.assertEqual(code, 1)
+        self.assertTrue(self.verdict(out).startswith("INCOMPLETE raw traces not printed: before-3 before-4 before-5 ("),
+                        self.verdict(out))
 
     def test_an_unprepared_guest_still_runs_the_unit_programs(self):
         code, _, parts, hosts = self.stage1("stage1-before", prepared="the nodejs install failed")

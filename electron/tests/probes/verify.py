@@ -599,6 +599,7 @@ def judge_stage1(found):
         return None
 
     known = frozenset(expected_checks())
+    complete = []
     for name in STAGE1_SETS[lane]:
         whole, short = 0, []
         for one in parts("pass", set=name):
@@ -610,6 +611,7 @@ def judge_stage1(found):
                     (notes if name == "before" else wrong).append("%s crashed" % shown)
                 continue
             whole += 1
+            complete.append("%s-%s" % (name, one.get("attempt")))
             failing = frozenset(check for check, seen in one["checks"].items() if seen["value"] == "FAIL")
             if failing != KNOWN_FAILING:
                 wrong.append("%s: not the known failure alone: %s" % (shown, "; ".join(
@@ -647,11 +649,17 @@ def judge_stage1(found):
             missing.append("downloads: no report")
         notes.append("downloads alone: %d run(s), %s" % (
             len(loop), "crashed in run %s" % crashes[0] if crashes else "no crash"))
-    raw = [one.get("status") for one in parts("raw")]
-    if "printed" not in raw:
-        missing.append("no raw trace printed")
-    if "dropped" in raw:
-        notes.append("%d raw trace(s) dropped" % raw.count("dropped"))
+        failed = [str(one.get("attempt")) for one in loop if one.get("failed")]
+        if failed:
+            notes.append("a check failed in downloads run(s) %s" % " ".join(failed))
+    # spec: electron/tests/baseline/stage1.py raw -- it says "printed" only after a trace's last line
+    printed = set(one.get("name") for one in parts("raw", status="printed"))
+    unprinted = [name for name in complete if name not in printed]
+    if unprinted or not printed:
+        missing.append("raw traces not printed: %s" % (" ".join(unprinted) or "all"))
+    dropped = [str(one.get("name")) for one in parts("raw", status="dropped") if one.get("name") not in complete]
+    if dropped:
+        notes.append("raw traces of incomplete passes dropped: %s" % " ".join(dropped))
     if not parts("end"):
         missing.append("it did not reach its end")
     verdict = "FAIL " + "; ".join(wrong + missing) if wrong else "INCOMPLETE " + "; ".join(missing) if missing else "PASS"

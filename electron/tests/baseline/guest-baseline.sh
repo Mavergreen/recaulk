@@ -371,7 +371,7 @@ one() {
   if [ "$checked" -le 1 ] && [ "$phase" = downloads ]; then
     ok=1
     "$PYTHON" "$HERE/stage1.py" part part=downloads set=downloads attempt:="$n" status=ok exit:="$status" seconds:="$seconds" \
-      passed="$(tail -n 1 "$run/check")"
+      failed:="$(grep -c '^   FAIL ' "$run/stdout")" passed="$(tail -n 1 "$run/check")"
     grep '^   FAIL ' "$run/stdout" | sed "s/^/$prefix stdout: /"
   elif [ "$checked" -le 1 ]; then
     if [ -n "$untraced" ]; then
