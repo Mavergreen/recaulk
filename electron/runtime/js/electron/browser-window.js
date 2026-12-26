@@ -55,6 +55,11 @@ const withoutFragment = (url) => {
 
 function createBrowserWindow(ctx) {
   const windows = new Map();
+  // The pages of destroyed windows that haven't told of their own end yet. The app's end doesn't come before it: this process may be
+  // gone a turn later.
+  const untold = new Set();
+  const tellDestroyed = (webContents) => { if (untold.delete(webContents)) lets(webContents, 'destroyed'); };
+  ctx.finishDestroyed = () => { for (const each of untold) tellDestroyed(each); };
   // A number for each subframe that has sent something
   const subframes = new Map();
   function subframeNumber(frameId) {
@@ -611,7 +616,8 @@ function createBrowserWindow(ctx) {
     show() { ctx.channel.post('window.show', { windowId: this.id }); this.emit('show'); }
     showInactive() { this.show(); }
     hide() { ctx.channel.post('window.hide', { windowId: this.id }); this.emit('hide'); }
-    // The app is asked first, and the page only if the app lets it (EHWindow.m closeAfterPage).
+    // The app is asked first, and the page only if the app lets it (EHWindow.m closeAfterPage). A listener that closes again and then
+    // prevents has let it by the inner one, as in Electron (read, native_window.cc NotifyWindowCloseButtonClicked).
     // spec: Electron 28.3.3 and 44.12.2 (run 52016099374, unloads): close, then the page's beforeunload, destroyed, closed
     close() {
       if (this.destroyed) return;
@@ -626,9 +632,10 @@ function createBrowserWindow(ctx) {
       if (this.destroyed) return;
       ctx.channel.post('window.destroy', { windowId: this.id });
       this.leave();
-      setImmediate(() => lets(this.webContents, 'destroyed'));
+      untold.add(this.webContents);
+      setImmediate(tellDestroyed, this.webContents);
       lets(this, 'closed');
-      if (!this.isView) ctx.windowClosed();
+      if (!this.isView) ctx.windowClosed(this);
     }
     leave() {
       this.destroyed = true;
@@ -912,6 +919,10 @@ function createBrowserWindow(ctx) {
     };
   }
 
+  // Whether the beforeunload of the page that is there ended a numbered load. The engine doesn't say so (EHEngine.h): it is taken for that
+  // if the load never started, and nobody stopped or replaced it. Another load that is refused before its start looks the same.
+  const stoppedByPage = (started, url) => !started && !/^javascript:/i.test(url);
+
   // Host events are routed to the matching window instance.
   const routes = {
     'window.didFinishLoad': (w, p) => {
@@ -1048,8 +1059,7 @@ function createBrowserWindow(ctx) {
         } else if (its && w.documentURL && !w.stopped) {
           const load = w.pendingLoad;
           load.cut = true;
-          // Over a page, one that nobody stopped or replaced and that never started: the page has stopped it
-          const stays = !started && !/^javascript:/i.test(url) && tellsOfStaying();
+          const stays = stoppedByPage(started, url) && tellsOfStaying();
           setTimeout(() => {
             if (w.pendingLoad !== load) return;
             settle(stays ? loadError('ERR_ABORTED', -3, url) : loadError('ERR_FAILED', -2, url));
@@ -1089,7 +1099,7 @@ function createBrowserWindow(ctx) {
       w.leave();
       lets(w.webContents, 'destroyed');
       lets(w, 'closed');
-      if (!w.isView) ctx.windowClosed();
+      if (!w.isView) ctx.windowClosed(w);
     },
     'window.focus': (w) => w.emit('focus'),
     'window.enterFullScreen': (w) => {

@@ -1031,7 +1031,7 @@ static void quit_asks_the_app(void) {
     NSAppleEventDescriptor *(^event)(AEEventClass, AEEventID) = ^(AEEventClass kind, AEEventID its) {
         return [NSAppleEventDescriptor appleEventWithEventClass:kind eventID:its targetDescriptor:nil returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
     };
-    for (NSAppleEventDescriptor *other in @[[NSNull null], event(kInternetEventClass, kAEGetURL)]) {
+    for (NSAppleEventDescriptor *other in @[[NSNull null], event(kInternetEventClass, kAEGetURL), event(kCoreEventClass, kAEReopenApplication)]) {
         gEvent = other == (id)[NSNull null] ? nil : other;
         CHECK([gApp applicationShouldTerminate:NSApp] == NSTerminateCancel);
         EXPECT(asked);

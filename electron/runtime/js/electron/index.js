@@ -516,11 +516,14 @@ function build(channel, env) {
     if (decision === null) return `${mustBe}, but was instead null.`;
     return ['allow', 'deny'].includes(decision.action) ? null : `${mustBe} with an 'action' property of 'allow' or 'deny'.`;
   };
+  // The engine doesn't tell it, and an app may read its fields: an empty address is what a page that sends none has
+  const referrerOf = () => ({ url: '', policy: 'strict-origin-when-cross-origin' });
   // spec: Chromium 120.0.6099.291, create_window.cc GetWindowFeaturesFromString, read -- any feature but noopener and noreferrer makes a
   //       popup, unless the page asks for every bar, or for popup=0. The engine tells of sizes, places, menubar and resizable only, so
   //       those two, and `popup` alone, are taken for the other.
-  const dispositionOf = (viaLink, features) => (!viaLink && Object.keys(features).length ? 'new-window' : 'foreground-tab');
-  channel.handle('window.openRequest', ({ windowId, url, frameName = '', viaLink = false, features = {} }) => {
+  const asksForPopup = ({ features = {} }) => Object.keys(features).length > 0;
+  channel.handle('window.openRequest', (request) => {
+    const { windowId, url, frameName = '', viaLink = false } = request;
     const window = windows.get(windowId);
     if (!window) return { action: 'deny' };
     const handler = window.webContents.windowOpenHandler;
@@ -528,9 +531,8 @@ function build(channel, env) {
     if (!handler) return { action: 'allow', handlers, hooks: {} };
     try {
       const decision = handler({
-        url, frameName: /^_blank$/i.test(frameName) ? '' : frameName, features: '', disposition: dispositionOf(viaLink, features),
-        // The engine doesn't tell it, and an app may read its fields: an empty address is what a page that sends none has
-        referrer: { url: '', policy: 'strict-origin-when-cross-origin' },
+        url, frameName: /^_blank$/i.test(frameName) ? '' : frameName, features: '',
+        disposition: !viaLink && asksForPopup(request) ? 'new-window' : 'foreground-tab', referrer: referrerOf(request),
       });
       const why = whyNoWindow(decision);
       if (why) console.error(why);

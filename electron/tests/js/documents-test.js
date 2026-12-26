@@ -1633,6 +1633,7 @@ const cases = {
   },
   async 'destroy() gives closed and no close, also from inside close'() {
     const host = start();
+    host.electron.app.on('window-all-closed', () => {});
     for (const inside of [false, true]) {
       const { window, heard } = watched(host);
       if (inside) { window.on('close', () => window.destroy()); window.close(); } else window.destroy();
@@ -1674,9 +1675,12 @@ const cases = {
       quit();
       assert.deepStrictEqual([all.length, host.sent.filter((frame) => /^app/.test(frame.m))], [4, []]);
     }
-    const host = start(), { app } = host.electron;       // and with no window
-    app.quit();
-    assert.strictEqual(host.take('app.quit').length, 1);
+    for (const view of [false, true]) {                  // and with no window; a view is none
+      const host = start(), { app, BrowserView } = host.electron;
+      if (view) new BrowserView();
+      app.quit();
+      assert.strictEqual(host.take('app.quit').length, 1);
+    }
   },
   async 'any of them can call the quit off, and it can be asked for again'() {
     for (const who of ['before-quit', 'close', 'the page', 'will-quit']) {
@@ -1715,6 +1719,72 @@ const cases = {
     assert.deepStrictEqual([asked, host.take('app.quit').length, host.take('app.stays').length], [1, 1, 0]);
   },
 
+  // DIFFERS, on purpose. By Electron's browser.cc (read, both releases) such a quit stays under way for good: a later one returns at
+  // once, until the new window closes. Here the system may be waiting for an answer.
+  async 'a quit is over once the windows that it asked are gone, though there are others'() {
+    for (const person of [false, true]) for (const where of ['close', 'closed']) {
+      const host = start(), { app, BrowserWindow } = host.electron, all = [];
+      for (const name of ['before-quit', 'will-quit', 'quit', 'window-all-closed']) app.on(name, () => all.push(name));
+      const quit = () => (person ? host.emit('app.beforeQuit') : app.quit());
+      const told = () => [host.take('app.quit').length, host.take('app.stays').length];
+      let made = 0;
+      const again = (window) => window.on(where, () => { if (made++ < 50) again(watched(host, all).window); });     // each time
+      const asked = () => host.take('window.close').map((frame) => frame.p.windowId);
+      again(watched(host, all).window);
+      const other = watched(host).window;
+      for (let time = 1; time <= 3; time++) {
+        const before = BrowserWindow.getAllWindows().map((window) => window.id);
+        quit();
+        assert.deepStrictEqual(asked(), [...before].reverse());                  // those that are open, and each once
+        quit();                                                                  // it is under way still
+        assert.deepStrictEqual([asked(), told()], [[], [0, 0]]);
+        for (const windowId of before) host.emit('window.closed', { windowId });
+        assert.deepStrictEqual([told(), made, BrowserWindow.getAllWindows().length], [[0, 1], time, 1], `${where}, ${time}`);
+        assert.ok(other.isDestroyed() && !all.includes('will-quit') && !all.includes('window-all-closed'));
+      }
+      made = 50;                                                                 // no more of them, and it ends
+      quit();
+      for (const windowId of asked()) host.emit('window.closed', { windowId });
+      assert.deepStrictEqual([told(), all.slice(-2)], [[1, 0], ['will-quit', 'quit']]);
+    }
+    for (const person of [false, true]) for (const where of ['before-quit', 'will-quit']) for (const keeps of [false, true]) {
+      const host = start(), { app, BrowserWindow } = host.electron;
+      const told = () => [host.take('app.quit').length, host.take('app.stays').length];
+      app.once(where, (event) => { watched(host); if (keeps) event.preventDefault(); });
+      if (person) host.emit('app.beforeQuit'); else app.quit();
+      const windows = BrowserWindow.getAllWindows();
+      assert.strictEqual(windows.length, 1);
+      if (keeps) assert.deepStrictEqual(told(), [0, 1]);
+      else if (where === 'will-quit') assert.deepStrictEqual(told(), [1, 0]);    // so late, as in Electron, it goes with the app
+      else assert.deepStrictEqual([told(), host.take('window.close').length], [[0, 0], 1]);   // it is asked like any other
+      if (keeps) app.quit();
+      if (!keeps && where === 'will-quit') continue;
+      host.emit('window.closed', { windowId: windows[0].id });
+      assert.deepStrictEqual(told(), [1, 0]);
+    }
+  },
+  async 'windows that come and go inside will-quit or quit neither end the app twice nor call it off'() {
+    for (const where of ['will-quit', 'quit']) for (const stay of [false, true]) {
+      const host = start(), { app, BrowserWindow } = host.electron;
+      let times = 0;
+      app.on(where, () => { times++; if (stay) new BrowserWindow(); new BrowserWindow().destroy(); });
+      app.quit();
+      assert.deepStrictEqual([times, host.take('app.quit').length, host.take('app.stays').length], [1, 1, 0], where);
+    }
+  },
+  // By the source, native_window.cc NotifyWindowCloseButtonClicked and browser.cc Quit, read at both releases: the inner request is one
+  // of its own, which nobody prevented, so the window closes; and the outer one, prevented, calls the quit off
+  async 'a close listener that closes or quits, and then prevents, keeps nothing'() {
+    for (const inner of ['close', 'quit']) {
+      const host = start(), { app } = host.electron, { window, heard } = watched(host);
+      app.on('window-all-closed', () => heard.push('window-all-closed'));
+      window.once('close', (event) => { if (inner === 'quit') app.quit(); else window.close(); event.preventDefault(); });
+      window.close();
+      assert.deepStrictEqual([heard, host.take('window.close').length, host.take('app.stays').length], [['close', 'close'], 1, inner === 'quit' ? 1 : 0]);
+      host.emit('window.closed', { windowId: window.id });
+      assert.deepStrictEqual([heard.slice(2), host.take('app.quit').length], [['destroyed', 'closed', 'window-all-closed'], 0]);
+    }
+  },
   // GENUINE: 28.3.3 and 44.12.2 alike, run 52016099374, `endings`: "the last window closes", "the last window closes, and somebody
   // listens", "nothing left to do". What isn't there is by the source: init.ts and window_list.cc
   async 'the last window that closes ends an app that does not listen for it'() {
@@ -1732,11 +1802,16 @@ const cases = {
       const { BrowserView } = host.electron;
       new BrowserView();                                               // a view is no window
       const ends = ({ window }) => (by === 'destroy()' ? window.destroy() : host.emit('window.closed', { windowId: window.id }));
-      const gone = by === 'destroy()' ? ['closed'] : ['destroyed', 'closed'];
+      const destroyed = by === 'destroy()', gone = destroyed ? ['closed'] : ['destroyed', 'closed'];
       ends(first);
-      assert.deepStrictEqual([all.splice(0), quits()], [gone, 0]);
+      await settle();
+      assert.deepStrictEqual([all.splice(0), quits()], [destroyed ? ['closed', 'destroyed'] : gone, 0]);
       ends(second);
-      assert.deepStrictEqual([all.splice(0), quits()], [[...gone, ...(listens ? STAYS : ENDS)], listens ? 0 : 1], by);
+      const [before, ...rest] = ENDS;                  // `destroyed` comes a turn after destroy(), but not after the app's end
+      const then = listens ? STAYS : [before, ...(destroyed ? ['destroyed'] : []), ...rest];
+      assert.deepStrictEqual([all.splice(0), quits()], [[...gone, ...then], listens ? 0 : 1], by);
+      await settle();
+      assert.deepStrictEqual(all.splice(0), listens && destroyed ? ['destroyed'] : []);
       if (!listens) continue;
       ends(watched(host));                                             // and each time that there is none again
       assert.deepStrictEqual([all.splice(0), quits()], [STAYS, 0]);
