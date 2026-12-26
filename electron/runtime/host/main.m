@@ -4,6 +4,7 @@
 #import <signal.h>
 #import "EHApp.h"
 #import "EHChildMainProcess.h"
+#import "EHEnvironment.h"
 #import "EHTestAcceptor.h"
 #import "EHWebKitVersion.h"
 
@@ -13,6 +14,9 @@ static NSString *ReadTextFile(NSString *path) {
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
+        // First, before anything reads the environment. Here a developer may switch things on; the core gives nothing on.
+        EHSetSwitches(EHTakeEnvironment());
+
         // Node closing its end of the socket first must not take the host down
         // with it; the write fails with EPIPE and shutdown carries on.
         signal(SIGPIPE, SIG_IGN);
@@ -57,10 +61,6 @@ int main(int argc, const char *argv[]) {
             @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
             @"(KHTML, like Gecko) %@/%@ Chrome/120.0.0.0 Electron/28.0.0 Safari/537.36",
             appName, appVersion];
-        // Read back by each web view as it is created, and by the shim through
-        // the child's environment, so both sides name the same agent.
-        setenv("EH_DEFAULT_UA", [defaultUserAgent UTF8String], 1);
-
         // Addons are linked with dynamic lookup, so a symbol this OS's
         // Objective-C runtime lacks is searched for across the images loaded in
         // the process when it is first called. Loading the shim into Node ahead
@@ -83,6 +83,7 @@ int main(int argc, const char *argv[]) {
 
         EHApp *delegate = [[EHApp alloc] init];
         [delegate setResourcePath:resourcePath];
+        [delegate setUserAgent:defaultUserAgent];      // and the shim gets the same below
         // There is no receipt here to compare with
         [delegate setAcceptor:[[[EHTestAcceptor alloc] init] autorelease]];
         [delegate setRendererRuntimeSource:
@@ -92,13 +93,15 @@ int main(int argc, const char *argv[]) {
         [node setDelegate:delegate];
         [delegate setMainProcess:node];
         NSError *error = nil;
-        if (![node startWithEntry:bootstrapPath environment:@{
-                @"EH_APP_PATH": appPath,
-                @"EH_RESOURCE_PATH": resourcePath,
-                @"EH_BUNDLE_PATH": [bundle bundlePath],
-                @"EH_DEFAULT_UA": defaultUserAgent,
-                @"EH_APP_NAME": appName,
-                @"EH_APP_VERSION": appVersion} error:&error]) {
+        if (![node startWithEntry:bootstrapPath values:@{
+                @"appPath": appPath,
+                @"resourcePath": resourcePath,
+                @"bundlePath": [bundle bundlePath],
+                @"userAgent": defaultUserAgent,
+                @"appName": appName,
+                @"appVersion": appVersion,
+                @"debug": EHSwitch("EH_DEBUG") ? @YES : @NO,
+                @"trace": EHSwitch("EH_TRACE") ? @YES : @NO} error:&error]) {
             NSLog(@"[host] %@", [error localizedDescription]);
             return 1;
         }

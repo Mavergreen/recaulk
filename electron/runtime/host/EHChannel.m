@@ -1,3 +1,4 @@
+#import "EHEnvironment.h"
 #import "EHChannel.h"
 #import <unistd.h>
 #import <sys/socket.h>
@@ -185,7 +186,7 @@
     NSString *method = command[@"m"], *outer = _command;
     _command = method;
     _commands++;
-    if (getenv("EH_DEBUG")) NSLog(@"[host] <- cmd %@", method);
+    if (EHSwitch("EH_DEBUG")) NSLog(@"[host] <- cmd %@", method);
     NSDictionary *payload = command[@"p"];
     if (![payload isKindOfClass:[NSDictionary class]]) payload = @{};
     id callId = command[@"id"];

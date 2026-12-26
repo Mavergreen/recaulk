@@ -6,6 +6,7 @@
 //   Each case runs twice: with an engine that answers at once, and with one that answers a turn later. HOST_SHOW=1 also
 //   prints what each recorded. Exit 0: every case passed, and nothing was shown on the screen.
 #import <objc/runtime.h>
+#import "EHEnvironment.h"
 #import "EHApp.h"
 #import "EHTestAcceptor.h"
 #import "EHWebKit1Engine.h"
@@ -750,7 +751,7 @@ static void stays_closed_or_hidden(void) {
 
 // spec: electron/runtime/host/EHWindow.m view:didFinishLoadOfURL: -- EH_FORCE_SHOW is for a window that the app never showed
 static void forced_to_show(void) {
-    setenv("EH_FORCE_SHOW", "1", 1);
+    EHSetSwitches(@{@"EH_FORCE_SHOW": @"1"});
     for (int closed = 0; closed < 2; closed++) {
         command(@"window.create", @{@"windowId": @(kWindow), @"options": options(), @"creation": creation(@{})});
         shownWindow();
@@ -760,7 +761,7 @@ static void forced_to_show(void) {
         [view() finish:0 url:@"http://unit.invalid/"];
         CHECK([gCalls containsObject:@"front"] == !closed, @"%@", gCalls);
     }
-    unsetenv("EH_FORCE_SHOW");
+    EHSetSwitches(nil);
     [gCalls removeAllObjects];
 }
 
@@ -943,7 +944,7 @@ static void response_after_destroy(void) {
 //       being freed must not hear of it
 static void released_without_teardown(void) {
     @autoreleasepool {
-        [[[EHWindow alloc] initWithId:8 options:options() preferences:@{@"partition": @""} mainProcess:gProcess engine:gEngine] release];
+        [[[EHWindow alloc] initWithId:8 options:options() preferences:@{@"partition": @""} userAgent:nil mainProcess:gProcess engine:gEngine] release];
     }
     EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 8", @"view 8 close, delegate nil");
 }

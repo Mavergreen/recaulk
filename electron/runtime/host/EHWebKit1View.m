@@ -1,4 +1,5 @@
 #import <sys/stat.h>
+#import "EHEnvironment.h"
 #import "EHWebKit1View.h"
 #import "EHIPCPayload+Wire.h"
 #import "EHWebKit1Bridge.h"
@@ -220,7 +221,7 @@ static NSNumber *modified(const struct stat *file) {
     //   0 AlwaysSendMouseEventsToAllWindows  1 AlwaysSendActiveNullEventsToPlugIns
     //   3 AllowWheelScrolling                4 UseBackwardCompatibilityMode
     // EH_DASHBOARD_REGIONS overrides the set, for looking into region problems.
-    const char *dashboardMode = getenv("EH_DASHBOARD_REGIONS");
+    const char *dashboardMode = EHSwitch("EH_DASHBOARD_REGIONS");
     if ((dashboardMode || _reportsDragRegions) &&
         [_webView respondsToSelector:@selector(_setDashboardBehavior:to:)]) {
         if (!dashboardMode) dashboardMode = "0134";
@@ -230,7 +231,7 @@ static NSNumber *modified(const struct stat *file) {
                 [_webView _setDashboardBehavior:(NSUInteger)(*cursor - '0') to:YES];
             }
         }
-        if (getenv("EH_DEBUG"))
+        if (EHSwitch("EH_DEBUG"))
             NSLog(@"[host] window drag regions enabled");
     }
 
@@ -622,7 +623,7 @@ static NSNumber *modified(const struct stat *file) {
     // declarations into the ones this engine understands.
     if (_reportsDragRegions) {
         [sender stringByEvaluatingJavaScriptFromString:@"window.__electronDragRegions=true"];
-        if (getenv("EH_DRAG_REGION_DEBUG"))
+        if (EHSwitch("EH_DRAG_REGION_DEBUG"))
             [sender stringByEvaluatingJavaScriptFromString:
                 @"window.__electronDragRegionsDebug=true"];
     }
@@ -638,7 +639,7 @@ static NSNumber *modified(const struct stat *file) {
     if (_reportsDragRegions)
         [sender stringByEvaluatingJavaScriptFromString:
             @"window.__electronScanDragRegions&&window.__electronScanDragRegions()"];
-    if (getenv("EH_DEBUG")) {
+    if (EHSwitch("EH_DEBUG")) {
         NSString *cookies = [sender stringByEvaluatingJavaScriptFromString:
             @"(document.cookie||'').split('; ').map(function(c){return c.split('=')[0];}).join(',')"];
         NSLog(@"[host] window %ld loaded %@ | cookies: %@", (long)_viewId,
@@ -907,7 +908,7 @@ static NSNumber *modified(const struct stat *file) {
 // draggable areas keeps up with a page that rearranges itself.
 - (void)webView:(WebView *)sender dashboardRegionsChanged:(NSDictionary *)regions {
     [self takeRegions:regions];
-    if (getenv("EH_DEBUG")) {
+    if (EHSwitch("EH_DEBUG")) {
         NSMutableArray *shown = [NSMutableArray array];
         for (NSValue *v in _dragRegions) [shown addObject:NSStringFromRect([v rectValue])];
         NSLog(@"[host] drag regions: %@", [shown componentsJoinedByString:@" "]);

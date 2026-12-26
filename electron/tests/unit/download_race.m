@@ -127,7 +127,7 @@ static int runCase(const char *port) {
     EHChildMainProcess *process = [[EHChildMainProcess alloc] initWithFileDescriptor:ends[0]];
     [process setDelegate:app];
     [app setMainProcess:process];
-    [process startWithEntry:nil environment:nil error:NULL];
+    [process startWithEntry:nil values:nil error:NULL];
     [FakeNode nodeWithFileDescriptor:ends[1] handler:^(FakeNode *node, NSDictionary *frame) { nodeReceived(node, frame); }];
 
     NSDictionary *start = @{@"url": [NSString stringWithFormat:@"http://127.0.0.1:%s/slow.bin", port]};

@@ -11,6 +11,7 @@
 #import <signal.h>
 #import <sys/socket.h>
 #import <sys/stat.h>
+#import "EHEnvironment.h"
 #import "EHChildMainProcess.h"
 #import "EHEngine.h"
 #import "EHIPCPayload+Wire.h"
@@ -21,6 +22,8 @@
 #import "../../upstream/runtime/host/EHChannel.h"
 #undef EHChannel
 #undef EHChannelDelegate
+
+extern char **environ;
 
 static const char *gCase;
 static NSString *gDirectory;
@@ -119,7 +122,7 @@ static Pair start(void) {
     p.host = [[Host alloc] init];
     [p.process setDelegate:p.host];
     NSError *error = nil;
-    CHECK([p.process startWithEntry:nil environment:nil error:&error], @"%@", error);
+    CHECK([p.process startWithEntry:nil values:nil error:&error], @"%@", error);
     return p;
 }
 static UpstreamChannel *startUpstream(int *node, Host *host) {
@@ -634,8 +637,8 @@ static void release_in_completion(void) {
 // The child itself: a shell script in Node's place, which says on descriptor 3 what it was given.
 static void spawned_child(void) {
     NSString *script = [gDirectory stringByAppendingPathComponent:@"node.sh"];
-    [@"printf '{\"t\":\"cmd\",\"m\":\"hello\",\"p\":{\"fd\":\"%s\",\"app\":\"%s\",\"inherited\":\"%s\",\"inserted\":\"%s\"}}\\n' "
-      "\"$EH_IPC_FD\" \"$EH_APP_PATH\" \"$MAIN_PROCESS_TEST\" \"$DYLD_INSERT_LIBRARIES\" >&3\n"
+    [@"printf '{\"t\":\"cmd\",\"m\":\"hello\",\"p\":{\"told\":%s,\"inherited\":\"%s\",\"inserted\":\"%s\"}}\\n' "
+      "\"$1\" \"$MAIN_PROCESS_TEST\" \"$DYLD_INSERT_LIBRARIES\" >&3\n"
         writeToFile:script atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     setenv("MAIN_PROCESS_TEST", "yes", 1);
     unsetenv("DYLD_INSERT_LIBRARIES");
@@ -649,62 +652,58 @@ static void spawned_child(void) {
     EHChildMainProcess *process = [[EHChildMainProcess alloc] initWithNodePath:@"/bin/sh" insertLibraries:libraries];
     [process setDelegate:host];
     NSError *error = nil;
-    CHECK([process startWithEntry:script environment:@{@"EH_APP_PATH": @"/a b"} error:&error], @"%@", error);
+    CHECK([process startWithEntry:script values:(@{@"appPath": @"/a b", @"appName": @"\u00e9\"'", @"debug": @NO}) error:&error], @"%@", error);
     turn(5, ^BOOL { return host->exits > 0; });
-    CHECK([given isEqual:(@{@"fd": @"3", @"app": @"/a b", @"inherited": @"yes",
+    CHECK([given isEqual:(@{@"told": @{@"appPath": @"/a b", @"appName": @"\u00e9\"'", @"debug": @NO, @"ipcFd": @3}, @"inherited": @"yes",
                             @"inserted": [libraries componentsJoinedByString:@":"]})], @"%@", given);
     CHECK(host->exits == 1, @"%d", host->exits);
 
     process = [[EHChildMainProcess alloc] initWithNodePath:[gDirectory stringByAppendingPathComponent:@"none"]
                                            insertLibraries:nil];
     error = nil;
-    CHECK(![process startWithEntry:script environment:@{} error:&error]);
+    CHECK(![process startWithEntry:script values:@{} error:&error]);
     CHECK([[error localizedDescription] isEqual:@"failed to spawn node: 2"], @"%@", error);
 }
 
-// spec: electron/runtime/js/bootstrap.js -- it starts the app that EH_APP_PATH names. A program that a converted app starts has
-//       all of that app's EH_ variables, and may be another converted app
+// spec: electron/runtime/host/EHEnvironment.h -- a program that a converted app starts may be another converted app. main.m calls
+//       EHTakeEnvironment first (electron/tests/js/documents-test.js)
 static void spawned_from_another_app(void) {
     NSString *script = [gDirectory stringByAppendingPathComponent:@"foreign.sh"], *seen = [gDirectory stringByAppendingPathComponent:@"seen"];
     [[NSString stringWithFormat:@"/usr/bin/env > '%@'\n", seen] writeToFile:script atomically:YES encoding:NSUTF8StringEncoding
                                                                       error:NULL];
-    const char *const names[] = {"EH_APP_PATH", "EH_RESOURCE_PATH", "EH_BUNDLE_PATH", "EH_DEFAULT_UA", "EH_APP_NAME",
-                                 "EH_APP_VERSION", "EH_IPC_FD", "EH_ATTRIBUTED"};
-    enum { count = sizeof names / sizeof names[0] };
-    char *were[count];
-    for (size_t i = 0; i < count; i++) {
-        const char *was = getenv(names[i]);
-        were[i] = was ? strdup(was) : NULL;
-        setenv(names[i], "another app's", 1);
-    }
-    setenv("EH_APP_PATHS", "kept", 1);
-    setenv("MAIN_PROCESS_TEST", "\xff", 1);        // no text, and still the app's to have
+    EHTakeEnvironment();                 // what this shell's app may have left
+    char **was = environ;
+    // Two entries have one name, one has none that is text, one no value and one no equals sign. The last four aren't a host's.
+    char *planted[] = {"EH_APP_PATH=first", "EH_APP_PATH=second", "EH_\xff=1", "EH_EMPTY=", "EH_ODD", "RECAULK_ENGINE_DEFER=load",
+                       "RECAULK_ENGINE_DEFER_NOT=kept", "RECAULK_ENGINE=kept", "NOT_EH_THIS=kept", "MAIN_PROCESS_TEST=\xff", NULL};
     Host *host = [[Host alloc] init];
     EHChildMainProcess *process = [[EHChildMainProcess alloc] initWithNodePath:@"/bin/sh" insertLibraries:nil];
     [process setDelegate:host];
     NSError *error = nil;
+    NSDictionary *taken = nil;
+    environ = planted;
     @try {
-        NSDictionary *own = @{@"EH_APP_PATH": @"/a b", @"EH_RESOURCE_PATH": @"/r", @"EH_BUNDLE_PATH": @"/b", @"EH_DEFAULT_UA": @"ua",
-                              @"EH_APP_NAME": @"\u00e9", @"EH_APP_VERSION": @"1"};
-        CHECK([process startWithEntry:script environment:own error:&error], @"%@", error);
-        turn(5, ^BOOL { return host->exits > 0; });
+        taken = EHTakeEnvironment();
+        CHECK([process startWithEntry:script values:@{@"appPath": @"/a b"} error:&error], @"%@", error);
     } @finally {
-        for (size_t i = 0; i < count; i++) {
-            if (were[i]) setenv(names[i], were[i], 1); else unsetenv(names[i]);
-            free(were[i]);
-        }
-        unsetenv("EH_APP_PATHS");
-        unsetenv("MAIN_PROCESS_TEST");
+        environ = was;
     }
+    turn(5, ^BOOL { return host->exits > 0; });
+    CHECK([taken isEqual:(@{@"EH_APP_PATH": @"first", @"EH_EMPTY": @"", @"RECAULK_ENGINE_DEFER": @"load"})], @"%@", taken);
     CHECK(host->exits == 1, @"%d", host->exits);
     NSData *data = [NSData dataWithContentsOfFile:seen];
     NSString *text = [[[NSString alloc] initWithData:data ?: [NSData data] encoding:NSISOLatin1StringEncoding] autorelease];
     NSArray *given = [[text componentsSeparatedByString:@"\n"] filteredArrayUsingPredicate:
-        [NSPredicate predicateWithFormat:@"self MATCHES '(EH_(APP|RESOURCE|BUNDLE|DEFAULT|IPC|ATTR)|MAIN_PROCESS).*'"]];
+        [NSPredicate predicateWithFormat:@"self MATCHES '.*(EH_|RECAULK_|MAIN_PROCESS).*'"]];
     given = [given sortedArrayUsingSelector:@selector(compare:)];
-    NSArray *wanted = [@[@"EH_APP_NAME=\u00c3\u00a9", @"EH_APP_PATH=/a b", @"EH_APP_PATHS=kept", @"EH_APP_VERSION=1", @"EH_BUNDLE_PATH=/b",
-        @"EH_DEFAULT_UA=ua", @"EH_IPC_FD=3", @"EH_RESOURCE_PATH=/r", @"MAIN_PROCESS_TEST=\u00ff"] sortedArrayUsingSelector:@selector(compare:)];
-    CHECK([given isEqual:wanted], @"%@", given);
+    CHECK([given isEqual:(@[@"MAIN_PROCESS_TEST=\u00ff", @"NOT_EH_THIS=kept", @"RECAULK_ENGINE=kept", @"RECAULK_ENGINE_DEFER_NOT=kept"])],
+          @"%@", given);
+
+    CHECK(!EHSwitch("EH_EMPTY"));         // taken is not given
+    EHSetSwitches(taken);
+    CHECK(!strcmp(EHSwitch("EH_APP_PATH") ?: "", "first") && !strcmp(EHSwitch("EH_EMPTY") ?: "none", "") && !EHSwitch("EH_DEBUG"));
+    EHSetSwitches(nil);
+    CHECK(!EHSwitch("EH_APP_PATH"));
 }
 
 #define CASE(name) {#name, name}

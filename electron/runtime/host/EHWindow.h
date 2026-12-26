@@ -17,7 +17,7 @@
 // preferences: EHAccepted's, for the page. nil if the engine can't keep their partition's session apart from the others, or can't
 // make the page
 - (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options preferences:(NSDictionary *)preferences
-     mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine;
+       userAgent:(NSString *)userAgent mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine;
 // Whether the page covers the title bar strip.
 - (BOOL)hidesTitleBar;
 // Shows the window, over other apps' too. From then on a load that ends doesn't: it may be minimized, or hidden with its app.

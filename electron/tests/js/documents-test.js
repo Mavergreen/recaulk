@@ -28,8 +28,7 @@ const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((reso
 
 // The whole of our electron module on a channel whose other end is this test. sent: every frame but callSync's; asked: callSync's
 // methods and payloads, which answers[method] answers.
-function start(environment = {}) {
-  Object.assign(process.env, environment);
+function start(told = {}) {
   const channel = Object.create(Channel.prototype);
   Object.assign(channel, { unfinished: [], lines: [], nextId: 1, pending: new Map(), handlers: new Map(), deferred: [] });
   const host = { channel, sent: [], asked: [], answers: { ...accepts } };
@@ -48,16 +47,15 @@ function start(environment = {}) {
     return taken;
   };
   host.electron = build(channel, {
-    appPath: home, resourcePath: home, bundlePath: home, appName: 'DocumentsTest', appVersion: '1',
+    appPath: home, resourcePath: home, bundlePath: home, appName: 'DocumentsTest', appVersion: '1', ...told,
   });
-  for (const name of Object.keys(environment)) delete process.env[name];
   return host;
 }
 
 // An engine that says which document speaks, as EHWKEngine.h writes its messages: arguments and values are clone.js's text.
 // A page of it: say(mode, channel, args) sends as that document, and got is what the host was given for the view.
 const clone = require(path.join(ROOT, 'js/clone.js'));
-const startAttributed = () => start({ EH_ATTRIBUTED: '1' });
+const startAttributed = () => start({ attributed: true });
 function documentOf(host, windowId, documentId, url) {
   const frame = { documentId, frameId: 'main', isMainFrame: true, url, origin: new URL(url).origin, attributed: true };
   const payload = (mode, channel, args, requestId) => ({
@@ -93,16 +91,17 @@ function wired() {
 // bootstrap.js itself in a child, with this app and a real socket on fd 3, whose other end is this test: hears(frame, write)
 // gets each frame the child sends. The app calls report(value) once; that's the result.
 let apps = 0;
-let sentByLastApp = [];
-function runApp(main, hears) {
+let sentByLastApp = [], saidByLastApp = '';
+function runApp(main, hears, environment = {}) {
   sentByLastApp = [];
   const appPath = path.join(home, `app${++apps}`);
   fs.mkdirSync(appPath);
   fs.writeFileSync(path.join(appPath, 'index.js'),
     `const report = (value) => console.log('REPORT ' + JSON.stringify(value));\n(${main})(require('electron'), report);\n`);
-  const child = spawn(process.execPath, [path.join(ROOT, 'js/bootstrap.js')], {
+  const told = { appPath, resourcePath: home, bundlePath: home, appName: 'Unit', userAgent: 'UnitAgent', attributed: true, ipcFd: 3 };
+  const child = spawn(process.execPath, [path.join(ROOT, 'js/bootstrap.js'), JSON.stringify(told)], {
     stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
-    env: { ...process.env, EH_ATTRIBUTED: '1', HOME: home, EH_APP_PATH: appPath, EH_RESOURCE_PATH: home, EH_BUNDLE_PATH: home, EH_APP_NAME: 'Unit' },
+    env: { ...process.env, HOME: home, ...environment },
   });
   const socket = child.stdio[3];
   const write = (frame) => socket.write(`${JSON.stringify(frame)}\n`);
@@ -119,7 +118,7 @@ function runApp(main, hears) {
       hears(frame, write);
     }
   });
-  let said = '';
+  let said = saidByLastApp = '';
   return new Promise((resolve, reject) => {
     const end = (how, value) => { clearTimeout(timer); socket.destroy(); child.kill(); how(value); };
     const timer = setTimeout(() => end(reject, new Error(`no report in 15 s: ${said}`)), 15000);
@@ -127,6 +126,7 @@ function runApp(main, hears) {
     child.stdout.on('data', (text) => {
       said += text;
       const report = /^REPORT (.*)\n/m.exec(said);
+      saidByLastApp = said;
       if (report) end(resolve, JSON.parse(report[1]));
     });
     child.on('exit', () => end(reject, new Error(`it exited: ${said}`)));
@@ -134,18 +134,33 @@ function runApp(main, hears) {
 }
 
 const cases = {
-  // spec: electron/runtime/host/EHChildMainProcess.m hostsOwnNames -- a converted app may be started by another one
+  // spec: electron/runtime/host/EHMainProcess.h startWithEntry: -- by an argument, which the app doesn't see. main.m clears the EH_*
+  //       variables, and here they are of another app that started this one
   async 'what the app is told of itself comes from its own host'() {
-    const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
-    const boot = read('js/bootstrap.js');
-    const names = new Set([...boot.matchAll(/process\.env\.(EH_\w+)/g)].map((match) => match[1]).filter((name) => name !== 'EH_DEBUG'));
-    const own = /hostsOwnNames[\s\S]*?\n}/.exec(read('host/EHChildMainProcess.m'))[0];
-    const told = /startWithEntry:bootstrapPath environment:@\{([\s\S]*?)\}/.exec(read('host/main.m'))[1];
-    for (const name of names) {
-      assert.ok(own.includes(`@"${name}"`), `${name} can come from another app`);
-      assert.ok(name === 'EH_IPC_FD' || told.includes(`@"${name}"`), `main.m doesn't tell ${name}`);
+    const foreign = Object.fromEntries(['APP_PATH', 'RESOURCE_PATH', 'BUNDLE_PATH', 'DEFAULT_UA', 'APP_NAME', 'APP_VERSION', 'IPC_FD', 'DEBUG', 'TRACE']
+      .map((name) => [`EH_${name}`, '/another']));
+    const report = await runApp(({ app, session }, report) => {
+      report({ name: app.getName(), path: app.getAppPath(), agent: app.userAgentFallback, session: session.defaultSession.getUserAgent(),
+        argv: process.argv.slice(2), main: require('path').basename(process.argv[1]) });
+    }, () => {}, foreign);
+    assert.deepStrictEqual(report, { name: 'Unit', path: path.join(home, `app${apps}`), agent: 'UnitAgent', session: 'UnitAgent', argv: [], main: 'bootstrap.js' });
+    assert.deepStrictEqual(saidByLastApp.split('\n').filter((line) => line && !/^(REPORT |\[main\] Unit )/.test(line)), [], 'a switch was on');
+
+    const names = [];
+    for (const name of fs.readdirSync(path.join(ROOT, 'js'), { recursive: true })) {
+      if (name.endsWith('.js') && /process\.env\.EH_|env\[['"`]EH_/.test(fs.readFileSync(path.join(ROOT, 'js', name), 'utf8'))) names.push(name);
     }
-    assert.ok(names.size >= 6 && own.includes('@"EH_DEFAULT_UA"') && own.includes('@"EH_ATTRIBUTED"'));
+    assert.deepStrictEqual(names, [], 'these read a variable of a host');
+  },
+
+  // spec: electron/runtime/host/EHEnvironment.h -- main clears them before anything else runs, and tells our JavaScript what it reads
+  async 'main clears the environment first, and tells all that bootstrap.js reads'() {
+    const main = fs.readFileSync(path.join(ROOT, 'host/main.m'), 'utf8');
+    assert.match(main, /int main\([^)]*\) \{\s*@autoreleasepool \{\s*(\/\/[^\n]*\s*)*EHSetSwitches\(EHTakeEnvironment\(\)\);/);
+    const told = /startWithEntry:bootstrapPath values:@\{([\s\S]*?)\}/.exec(main)[1];
+    for (const name of ['appPath', 'resourcePath', 'bundlePath', 'appName', 'appVersion', 'userAgent', 'debug', 'trace']) {
+      assert.ok(told.includes(`@"${name}"`), `main.m doesn't tell ${name}`);
+    }
   },
 
   // spec: electron/runtime/host/EHMainProcess.h didReceiveCommand: -- the app waits only for what is answered before that returns

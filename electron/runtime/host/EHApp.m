@@ -1,3 +1,4 @@
+#import "EHEnvironment.h"
 #import "EHApp.h"
 #import "EHWebKit1Engine.h"
 #import "EHWindow.h"
@@ -86,7 +87,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release]; [_pausing release]; [_downloadPartitions release];
     [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release]; [_acceptor release]; [_processes release]; [_sessionPreloads release];
-    [_rendererRuntimeSource release];
+    [_rendererRuntimeSource release]; [_userAgent release];
     [super dealloc];
 }
 
@@ -352,7 +353,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     if (![partition isKindOfClass:[NSString class]]) return refusedBecause([NSString stringWithFormat:@"This %@'s session can't be read", kind]);
 
     EHWindow *window = [[[EHWindow alloc] initWithId:[windowId integerValue] options:payload[@"options"] ?: @{} preferences:preferences
-                                         mainProcess:_mainProcess engine:_engine] autorelease];
+                                           userAgent:_userAgent mainProcess:_mainProcess engine:_engine] autorelease];
     if (!window) return refusedBecause([self storeOf:partition] ? [NSString stringWithFormat:@"This %@ can't be made", kind] : refusal(partition));
     [window setAccepted:accepted];
     [self givePreloadsTo:window];
@@ -470,7 +471,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
 
     // --- window ---
     if ([method isEqualToString:@"window.create"]) {
-        if (getenv("EH_DEBUG")) {
+        if (EHSwitch("EH_DEBUG")) {
             NSDictionary *o = payload[@"options"] ?: @{};
             NSLog(@"[host] window %@ options: frame=%@ titleBarStyle=%@ transparent=%@ "
                    "size=%@x%@ alwaysOnTop=%@", payload[@"windowId"],
@@ -483,7 +484,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     if ([method isEqualToString:@"window.loadURL"]) {
         NSString *url = payload[@"url"];
         // Debug override for the app's first window, to test a page directly.
-        const char *override = getenv("EH_START_URL");
+        const char *override = EHSwitch("EH_START_URL");
         if (override && [payload[@"windowId"] integerValue] == 1) {
             url = [NSString stringWithUTF8String:override];
             NSLog(@"[host] EH_START_URL overriding first window -> %@", url);
@@ -559,7 +560,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     if ([method isEqualToString:@"window.setUserAgent"]) {
         NSString *userAgent = payload[@"userAgent"];
         if ([userAgent length]) [[[self windowForPayload:payload] page] setUserAgent:userAgent];
-        if (getenv("EH_DEBUG")) NSLog(@"[host] user agent -> %@", userAgent);
+        if (EHSwitch("EH_DEBUG")) NSLog(@"[host] user agent -> %@", userAgent);
         return [NSNull null];
     }
     // --- window state ---
@@ -1215,7 +1216,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     if ([method isEqualToString:@"menu.setApplicationMenu"]) {
         NSArray *template = payload[@"template"];
         NSMenu *menu = [self buildMenuFromTemplate:template];
-        if (getenv("EH_DEBUG")) {
+        if (EHSwitch("EH_DEBUG")) {
             NSMutableArray *shape = [NSMutableArray array];
             for (NSDictionary *entry in template)
                 [shape addObject:[NSString stringWithFormat:@"%@(sub=%@)", entry[@"label"],

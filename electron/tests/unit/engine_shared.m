@@ -1368,7 +1368,7 @@ void pause_answered_late(void) {
 void files_are_noted_before_the_answer(void) {
     LateEngine *engine = [[LateEngine new] autorelease];
     engine->page = [[LateView new] autorelease];
-    EHWindow *window = [[[EHWindow alloc] initWithId:1 options:@{@"hostedInWindowId": @99} preferences:@{@"partition": @""} mainProcess:nil
+    EHWindow *window = [[[EHWindow alloc] initWithId:1 options:@{@"hostedInWindowId": @99} preferences:@{@"partition": @""} userAgent:nil mainProcess:nil
                                               engine:(id<EHEngine>)engine] autorelease];
     __block int times = 0;
     __block NSArray *answer = nil, *known = nil;

@@ -6,6 +6,7 @@ const path = require('path');
 const os = require('os');
 const codec = require('../codec');
 const compat = require('../compat');
+const switches = require('../switches');
 const { askUse } = require('./ask-host');
 const { preferencesOf } = require('./creation');
 const { createApp } = require('./app');
@@ -20,12 +21,13 @@ const { TouchBar } = require('./touch-bar');
 function build(channel, env) {
   // The user agent an Electron build of this app would have presented, which
   // the host also sets on every web view it creates.
-  let defaultUserAgent = process.env.EH_DEFAULT_UA || '';
+  let defaultUserAgent = env.userAgent || '';
   const ctx = {
     channel,
     // The host sets this with an engine that says which document each message is from (EHEngine.h EHFrameRef attributed). Such
     // an engine also takes and gives values as clone.js's text.
-    attributed: process.env.EH_ATTRIBUTED === '1',
+    attributed: !!env.attributed,
+    userAgent: env.userAgent || '',
     appPath: env.appPath,
     appName: env.appName,
     appVersion: env.appVersion,
@@ -315,7 +317,7 @@ function build(channel, env) {
     for (const window of BrowserWindow.getAllWindows()) {
       if (window.webContents && window.webContents.session) listeners.add(window.webContents.session);
     }
-    if (process.env.EH_DEBUG) {
+    if (switches.debug) {
       const counts = [...listeners].map((target) =>
         (typeof target.listenerCount === 'function' ? target.listenerCount('will-download') : '?'));
       const names = (target) => {
@@ -500,7 +502,7 @@ function build(channel, env) {
   ipcMain.setMaxListeners(0);
   const invokeHandlers = new Map();
   ipcMain.handle = (channelName, fn) => {
-    if (process.env.EH_DEBUG) console.error(`[main] ipcMain.handle registered: ${channelName}`);
+    if (switches.debug) console.error(`[main] ipcMain.handle registered: ${channelName}`);
     return invokeHandlers.set(channelName, fn);
   };
   ipcMain.handleOnce = (channelName, fn) => invokeHandlers.set(channelName, fn);
@@ -572,7 +574,7 @@ function build(channel, env) {
     if (payload.channel === '__electron_heartbeat') return;
     if (payload.channel === '__electron_audio_state') return;
     if (payload.channel === '__electron_eval_settled') return;
-    if (process.env.EH_DEBUG)
+    if (switches.debug)
       console.error(`[main] ipc from renderer: ${payload.channel} (${payload.mode || 'send'}) ${
         /ERROR|error/.test(payload.channel) ? JSON.stringify(payload.args).slice(0, 1200) : ''}`);
     const event = makeEvent(payload);
@@ -611,7 +613,7 @@ function build(channel, env) {
       catch (err) { answer(false, codec.encodeResult(err.message)); }      // it is too long to send
       return;
     }
-    if (process.env.EH_DEBUG) {
+    if (switches.debug) {
       console.error(`[main] delivering ${payload.channel} to ${
         ipcMain.listenerCount(payload.channel)} listener(s); args=${
         JSON.stringify(payload.args).slice(0, 120)}`);
@@ -746,7 +748,7 @@ function build(channel, env) {
     clickHandlers.clear();
     nextMenuItemId = 1;
     currentApplicationMenu = menu || null;
-    if (process.env.EH_DEBUG)
+    if (switches.debug)
       console.error('[main] setApplicationMenu -> ' + JSON.stringify(serializeMenu(menu).map(i => i.label)));
     channel.post('menu.setApplicationMenu', { template: serializeMenu(menu) });
   }
@@ -1615,7 +1617,7 @@ function build(channel, env) {
     },
   };
 
-  if (process.env.EH_TRACE) traceModules(electron);
+  if (switches.trace) traceModules(electron);
   return electron;
 }
 

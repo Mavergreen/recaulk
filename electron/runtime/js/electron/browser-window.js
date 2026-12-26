@@ -2,13 +2,14 @@
 const { EventEmitter } = require('events');
 const codec = require('../codec');
 const compat = require('../compat');
+const switches = require('../switches');
 const { askHost } = require('./ask-host');
 const { preferencesOf } = require('./creation');
 
 // EH_TRACE logs every shim method an app calls, so a startup that stalls
 // silently can be traced to its last successful call.
 function traceMethods(prototype, label) {
-  if (!process.env.EH_TRACE) return;
+  if (!switches.trace) return;
   for (const name of Object.getOwnPropertyNames(prototype)) {
     if (name === 'constructor') continue;
     const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
@@ -74,13 +75,13 @@ function createBrowserWindow(ctx) {
       // Remembered for the process's lifetime: an app may create a short-lived
       // window, close it, and still expect session events from work it started.
       if (this.session && ctx.knownSessions) ctx.knownSessions.add(this.session);
-      if (process.env.EH_DEBUG) {
+      if (switches.debug) {
         console.error(`[main] webContents ${this.id} session: requested=${!!session} ` +
           `isDefault=${this.session === ctx.session} type=${typeof this.session}`);
       }
     }
     send(channel, ...args) {
-      if (process.env.EH_DEBUG && !/heartbeat|ping/i.test(channel))
+      if (switches.debug && !/heartbeat|ping/i.test(channel))
         console.error(`[main] -> renderer ${this.window.id}: ${channel}`);
       this.sendTo(undefined, channel, args);
     }
@@ -206,7 +207,7 @@ function createBrowserWindow(ctx) {
     getOSProcessId() { return process.pid; }
     // Assigned as a property by apps (webContents.userAgent = ...), and the
     // value has to reach the WebView: servers branch on the desktop UA.
-    get userAgent() { return this._userAgent || process.env.EH_DEFAULT_UA || ''; }
+    get userAgent() { return this._userAgent || ctx.userAgent || ''; }
     set userAgent(value) { this.setUserAgent(value); }
     getUserAgent() { return this.userAgent; }
     setUserAgent(value) {
@@ -371,7 +372,7 @@ function createBrowserWindow(ctx) {
       this.main.navigated = true;
     }
     on(event, listener) {
-      if (process.env.EH_DEBUG) console.error(`[main] webContents.on(${event})`);
+      if (switches.debug) console.error(`[main] webContents.on(${event})`);
       if (!KNOWN_WEBCONTENTS_EVENTS.has(event)) compat.record('webContents.on', event);
       const result = super.on(event, listener);
       // Load events fire once. Apps that subscribe through a lazily-subscribed
@@ -455,7 +456,7 @@ function createBrowserWindow(ctx) {
       const { said, session } = preferencesOf(options.webPreferences, ctx.storeOf);
       const creation = { kind: as === browserView || as === webContentsView ? as.kind : 'browser-window', handlers: handlersNow(), ...said };
       const wireOptions = serializeOptions(options);
-      if (process.env.EH_DEBUG)
+      if (switches.debug)
         console.error('[main] window.create options: ' + JSON.stringify(wireOptions));
       let made;
       try { made = askHost(ctx.channel, 'window.create', { windowId: this.id, creation, options: wireOptions }); }
@@ -503,7 +504,7 @@ function createBrowserWindow(ctx) {
       this.heartbeatWatch.unref();
 
       this.once('did-finish-load-internal', () => {
-        if (process.env.EH_DEBUG)
+        if (switches.debug)
           console.error(`[main] emitting ready-to-show for window ${this.id}; listeners=${this.listenerCount('ready-to-show')}`);
         this.emit('ready-to-show');
       });
@@ -813,13 +814,13 @@ function createBrowserWindow(ctx) {
     }
     setBackgroundMaterial(material) { this.setVibrancy(material === 'none' ? null : material); }
     on(event, listener) {
-      if (process.env.EH_DEBUG) console.error(`[main] BrowserWindow.on(${event})`);
+      if (switches.debug) console.error(`[main] BrowserWindow.on(${event})`);
       if (!KNOWN_WINDOW_EVENTS.has(event) && !event.endsWith('-internal'))
         compat.record('BrowserWindow.on', event);
       return super.on(event, listener);
     }
     once(event, listener) {
-      if (process.env.EH_DEBUG) console.error(`[main] BrowserWindow.once(${event})`);
+      if (switches.debug) console.error(`[main] BrowserWindow.once(${event})`);
       return super.once(event, listener);
     }
     static getAllWindows() { return [...windows.values()]; }
@@ -827,14 +828,14 @@ function createBrowserWindow(ctx) {
       // Apps look windows up by id from their own state and quietly do nothing
       // when the lookup misses, so a mismatch here is invisible without this.
       const found = windows.get(id) || windows.get(Number(id)) || null;
-      if (process.env.EH_DEBUG)
+      if (switches.debug)
         console.error(`[main] BrowserWindow.fromId(${JSON.stringify(id)}) -> ${
           found ? 'window ' + found.id : 'NULL'} (known: ${[...windows.keys()].join(',')})`);
       return found;
     }
     static fromWebContents(wc) {
       const found = wc && wc.window ? wc.window : null;
-      if (process.env.EH_DEBUG)
+      if (switches.debug)
         console.error(`[main] BrowserWindow.fromWebContents(${wc && wc.id}) -> ${found ? found.id : 'NULL'}`);
       return found;
     }
@@ -884,7 +885,7 @@ function createBrowserWindow(ctx) {
       if (!w.document || w.document.loadId !== loadId) w.document = { loadId };
       if (w.provisional && (w.provisional.loadId === loadId || loadId === undefined)) w.provisional = null;
       if (p.url) w.currentURL = p.url;
-      if (process.env.EH_DEBUG) {
+      if (switches.debug) {
         console.error(`[main] didFinishLoad w=${w.id} listeners: dom-ready=${
           w.webContents.listenerCount('dom-ready')} did-finish-load=${
           w.webContents.listenerCount('did-finish-load')} did-frame-finish-load=${

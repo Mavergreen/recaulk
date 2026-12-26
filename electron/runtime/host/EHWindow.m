@@ -1,3 +1,4 @@
+#import "EHEnvironment.h"
 #import "EHWindow.h"
 #import <QuartzCore/QuartzCore.h>
 #import "EHMainProcess.h"
@@ -98,7 +99,7 @@ static void EHSetPagesFrozen(NSView *view, BOOL frozen) {
 // EH_LIVE_RESIZE=1 lays the page out on every step of a drag instead, which is
 // how Electron on an OS whose engine can afford it behaves.
 static BOOL EHReflowsDuringLiveResize(void) {
-    const char *value = getenv("EH_LIVE_RESIZE");
+    const char *value = EHSwitch("EH_LIVE_RESIZE");
     return value && *value && strcmp(value, "0") != 0;
 }
 
@@ -118,7 +119,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 }
 
 - (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options preferences:(NSDictionary *)preferences
-     mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine {
+       userAgent:(NSString *)userAgent mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine {
     if (!(self = [super init])) return nil;
     NSString *partition = preferences[@"partition"];
     id<EHEngineDataStore> store = [engine dataStoreForPartition:[partition length] ? partition : nil];
@@ -180,14 +181,12 @@ static BOOL EHReflowsDuringLiveResize(void) {
     // this app would have sent, rather than the engine's own, which names
     // Safari. Servers do read it. An app that sets its own through
     // webContents.setUserAgent replaces this afterwards.
-    const char *defaultUserAgent = getenv("EH_DEFAULT_UA");
-    if (defaultUserAgent && *defaultUserAgent)
-        [configuration setUserAgent:[NSString stringWithUTF8String:defaultUserAgent]];
+    if ([userAgent length]) [configuration setUserAgent:userAgent];
     _page = [[engine createViewWithConfiguration:configuration] retain];
     if (!_page) { [self release]; return nil; }
     NSView *pageView = [_page view];
     [pageView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-    if (getenv("EH_DASHBOARD_REGIONS") || _hidesTitleBar) {
+    if (EHSwitch("EH_DASHBOARD_REGIONS") || _hidesTitleBar) {
         // A press that lands on a region the page declared as draggable moves
         // the window instead of reaching the page.
         EHWindow *window = self;
@@ -357,7 +356,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
         @"windowId": @(_windowId), @"loadId": @([view eventLoadNumber]), @"url": url}];
     // EH_FORCE_SHOW reveals windows the app created hidden and never showed,
     // which is how a stalled startup handshake is diagnosed.
-    BOOL forceShow = getenv("EH_FORCE_SHOW") != NULL;
+    BOOL forceShow = EHSwitch("EH_FORCE_SHOW") != NULL;
     if ((_showWhenReady || forceShow) && !_closed && ![_window isVisible]) [self showWindow];
     _showWhenReady = NO;
 }
@@ -398,7 +397,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
                                  objectForKey:@"Content-Disposition"];
         attachment = [[disposition lowercaseString] hasPrefix:@"attachment"];
     }
-    if (getenv("EH_DEBUG"))
+    if (EHSwitch("EH_DEBUG"))
         NSLog(@"[host] MIME policy: %@ canShow=%d attachment=%d",
               [response MIMEType], (int)canShow, (int)attachment);
     decision(attachment || !canShow ? EHPolicyDownload : EHPolicyAllow);
@@ -657,7 +656,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     [_cornerClip setWantsLayer:YES];
     [self updateCornerMask];
 
-    if (getenv("EH_DEBUG"))
+    if (EHSwitch("EH_DEBUG"))
         NSLog(@"[host] window %ld covers its title bar (buttons %@)", (long)_windowId,
               _hidesWindowButtons ? @"hidden" : @"kept");
     NSArray *buttons = @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton),

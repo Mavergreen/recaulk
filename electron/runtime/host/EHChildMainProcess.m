@@ -1,3 +1,4 @@
+#import "EHEnvironment.h"
 #import "EHChildMainProcess.h"
 #import "EHChannel.h"
 #import "EHIPCPayload+Wire.h"
@@ -36,13 +37,6 @@ static NSError *failure(NSInteger code, NSString *description) {
     return [NSError errorWithDomain:NSPOSIXErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: description}];
 }
 
-// What only the host may tell its app. An app that another converted app started has that one's in its environment, and must
-// see none of it.
-static NSSet *hostsOwnNames(void) {
-    return [NSSet setWithObjects:@"EH_IPC_FD", @"EH_APP_PATH", @"EH_RESOURCE_PATH", @"EH_BUNDLE_PATH", @"EH_DEFAULT_UA",
-        @"EH_APP_NAME", @"EH_APP_VERSION", @"EH_ATTRIBUTED", nil];
-}
-
 @interface EHChildMainProcess () <EHChannelDelegate>
 @end
 
@@ -77,9 +71,9 @@ static NSSet *hostsOwnNames(void) {
     [super dealloc];
 }
 
-- (BOOL)startWithEntry:(NSString *)entry environment:(NSDictionary *)environment error:(NSError **)error {
+- (BOOL)startWithEntry:(NSString *)entry values:(NSDictionary *)values error:(NSError **)error {
     if (!_channel) {
-        int fd = [self spawnWithEntry:entry environment:environment error:error];
+        int fd = [self spawnWithEntry:entry values:values error:error];
         if (fd < 0) return NO;
         _channel = [[EHChannel alloc] initWithFileDescriptor:fd];
         [_channel setDelegate:self];
@@ -89,7 +83,7 @@ static NSSet *hostsOwnNames(void) {
 }
 
 // Spawns Node with one end of a socketpair on fd 3, and returns the other end; or -1, with *error set.
-- (int)spawnWithEntry:(NSString *)entry environment:(NSDictionary *)added error:(NSError **)error {
+- (int)spawnWithEntry:(NSString *)entry values:(NSDictionary *)values error:(NSError **)error {
     int sockets[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
         if (error) *error = failure(errno, @"socketpair failed");
@@ -102,34 +96,27 @@ static NSSet *hostsOwnNames(void) {
     posix_spawn_file_actions_adddup2(&fileActions, sockets[1], 3);
     posix_spawn_file_actions_addclose(&fileActions, sockets[1]);
 
-    // Of two entries with one name, getenv gives the first. An inherited one crosses as the bytes it is, text or not.
-    NSMutableArray *environment = [NSMutableArray array], *inherited = [NSMutableArray array];
-    NSSet *own = [hostsOwnNames() setByAddingObjectsFromArray:[added allKeys] ?: @[]];
-    for (char **entry = environ; *entry; entry++) {
-        const char *equals = strchr(*entry, '=');
-        NSString *name = equals ? [[[NSString alloc] initWithBytes:*entry length:(NSUInteger)(equals - *entry)
-                                                          encoding:NSUTF8StringEncoding] autorelease] : nil;
-        if (!name || ![own containsObject:name]) [inherited addObject:[NSValue valueWithPointer:*entry]];
-    }
+    // The rest of the environment is as it was: an entry crosses as the bytes it is, text or not. main has taken out what would be
+    // for a host (EHEnvironment.h).
+    NSString *inserted = nil;
+    size_t inherited = 0;
+    while (environ[inherited]) inherited++;
     if ([_insertLibraries count]) {
-        [environment addObject:[NSString stringWithFormat:@"DYLD_INSERT_LIBRARIES=%@",
-                                [_insertLibraries componentsJoinedByString:@":"]]];
-        if (getenv("EH_DEBUG"))
+        inserted = [@"DYLD_INSERT_LIBRARIES=" stringByAppendingString:[_insertLibraries componentsJoinedByString:@":"]];
+        if (EHSwitch("EH_DEBUG"))
             NSLog(@"[host] preloading %@", [_insertLibraries componentsJoinedByString:@", "]);
     }
-    [environment addObject:[NSString stringWithFormat:@"EH_IPC_FD=%d", 3]];
-    for (NSString *name in [[added allKeys] sortedArrayUsingSelector:@selector(compare:)])
-        [environment addObject:[NSString stringWithFormat:@"%@=%@", name, added[name]]];
 
-    const char *spawnArgv[] = {[_nodePath UTF8String], [entry UTF8String], NULL};
-    char **spawnEnvp = (char **)calloc([inherited count] + [environment count] + 1, sizeof(char *)), **next = spawnEnvp;
-    for (NSValue *entry in inherited) *next++ = strdup([entry pointerValue]);
-    for (NSString *entry in environment) *next++ = strdup([entry UTF8String]);
+    NSMutableDictionary *told = [NSMutableDictionary dictionaryWithDictionary:values ?: @{}];
+    told[@"ipcFd"] = @3;
+    const char *spawnArgv[] = {[_nodePath UTF8String], [entry UTF8String], [JSONText(told) UTF8String], NULL};
+    const char **spawnEnvp = calloc(inherited + 2, sizeof(char *));
+    for (size_t i = 0; i < inherited; i++) spawnEnvp[i] = environ[i];
+    spawnEnvp[inherited] = [inserted UTF8String];
 
     pid_t nodePid = 0;
     int rc = posix_spawn(&nodePid, [_nodePath UTF8String], &fileActions, NULL,
-                         (char *const *)spawnArgv, spawnEnvp);
-    for (char **entry = spawnEnvp; *entry; entry++) free(*entry);
+                         (char *const *)spawnArgv, (char *const *)spawnEnvp);
     free(spawnEnvp);
     posix_spawn_file_actions_destroy(&fileActions);
     close(sockets[1]);

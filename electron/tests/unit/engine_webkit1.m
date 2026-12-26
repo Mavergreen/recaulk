@@ -1064,7 +1064,7 @@ void defer_evaluate_inside_callsync(void) {
     [process setDelegate:app];
     [app setMainProcess:process];
     [app setAcceptor:[[[EHTestAcceptor alloc] init] autorelease]];
-    [process startWithEntry:nil environment:nil error:NULL];
+    [process startWithEntry:nil values:nil error:NULL];
     [app mainProcess:process didReceiveCommand:@"window.create" payload:@{@"windowId": @5, @"options": @{@"hostedInWindowId": @99},
         @"creation": @{@"kind": @"browser-window", @"explicit": @{}}}
                reply:^(id result, NSString *error) {}];

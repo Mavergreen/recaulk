@@ -67,6 +67,10 @@ scan() {   # scan DIR: applies every rule to DIR
   rule 'the child' 'EHChildMainProcess' 'EHChildMainProcess.*' 'main.m'
   # spec: electron/runtime/host/EHTestAcceptor.h -- it lets an app do all; the core has neither of these files
   rule 'what accepts everything' 'EHTestAccept[a-z]*' 'EHTestAcceptor.*' 'main.m'
+  # spec: electron/runtime/host/EHEnvironment.h -- nothing in the host asks the environment, which another app may have set, except
+  #       for what a test program delays; and only the test host has switches
+  rule 'the environment' 'getenv|setenv|putenv|environ|_NSGetEnviron|NSProcessInfo[^;]* environment' 'EHEnvironment.*' 'EHWebKit1Engine.m' 'EHChildMainProcess.m'
+  rule 'the switches' 'EHSetSwitches' 'EHEnvironment.*' 'main.m'
   # spec: electron/runtime/host/EHAcceptor.h -- the one place where a window is made, after the acceptance
   rule 'the making of a window' 'EHWindow alloc|createViewWithConfiguration *:' 'EHWindow.m' 'EHWebKit1Engine.m' 'EHWK*' 'EHEngine.h' 'EHApp.m'
   # spec: electron/runtime/host/EHIPCPayload+Wire.h -- EHIPCPayload.m implements the wire form
@@ -121,6 +125,10 @@ planted Planted.mm 'the fd 3 channel' '@class EHChannel;'
 planted EHApp.m 'the child' '#import "EHChildMainProcess.h"'
 planted EHApp.m 'what accepts everything' '#import "EHTestAcceptor.h"'
 planted EHApp.m 'what accepts everything' '_acceptor = [NSClassFromString(@"EHTestAcceptor") new];'
+planted EHWindow.m 'the environment' 'const char *url = getenv("EH_START_URL");'
+planted main.m 'the environment' 'setenv("EH_DEFAULT_UA", "x", 1);'
+planted EHApp.m 'the environment' 'id e = [[NSProcessInfo processInfo] environment];'
+planted EHApp.m 'the switches' 'EHSetSwitches(nil);'
 planted main.m 'the making of a window' '[[EHWindow alloc] init];'
 planted EHApp.m 'the wire form' '#import "EHIPCPayload+Wire.h"'
 planted EHWindow.m 'the wire form' '#import "EHIPCPayload+Wire.h"'

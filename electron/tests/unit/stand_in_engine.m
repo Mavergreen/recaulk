@@ -328,7 +328,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 @implementation StandInMainProcess
 @synthesize delegate = _delegate, calls = _calls, late = _late, answer = _answer, syncReply = _syncReply;
 - (void)dealloc { [_calls release]; [_answer release]; [_syncReply release]; [super dealloc]; }
-- (BOOL)startWithEntry:(NSString *)entry environment:(NSDictionary *)environment error:(NSError **)error { return YES; }
+- (BOOL)startWithEntry:(NSString *)entry values:(NSDictionary *)values error:(NSError **)error { return YES; }
 - (void)emit:(NSString *)name payload:(NSDictionary *)payload { NOTE(@"app told %@ %@", name, standInText(payload)); }
 - (id)callSync:(NSString *)method payload:(NSDictionary *)payload timeout:(NSTimeInterval)timeout {
     NOTE(@"app asked %@ %@ within %g s", method, standInText(payload), timeout);

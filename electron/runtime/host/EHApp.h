@@ -15,6 +15,7 @@
 @property (retain) id<EHAcceptor> acceptor;
 @property (copy) NSString *resourcePath;            // the payload's parent
 @property (copy) NSString *rendererRuntimeSource;
+@property (copy) NSString *userAgent;               // every page's, unless the app sets another
 @property (retain) NSMenu *dockMenu;
 - (EHWindow *)windowWithId:(NSInteger)windowId;
 // Closes the window and its page, and forgets both.

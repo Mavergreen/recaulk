@@ -23,7 +23,9 @@ extern NSString *const EHMainProcessWaitMode;   // a run loop mode serviced by a
 
 @protocol EHMainProcess <NSObject>
 @property (assign) id<EHMainProcessDelegate> delegate;
-- (BOOL)startWithEntry:(NSString *)entry environment:(NSDictionary *)environment error:(NSError **)error;
+// values: what our JavaScript is told of the app and of itself, in JSON's types, by bootstrap.js's names. They are for it alone, and
+// never in an environment: what the app starts may be another converted app, and would take them for its own.
+- (BOOL)startWithEntry:(NSString *)entry values:(NSDictionary *)values error:(NSError **)error;
 // Neither emit: nor sendMessage: runs JavaScript before returning. Both are delivered in order, and not while the app is
 // inside a blocking host call. A command that the app posts in answer is executed on a later turn, or inside a later
 // callSync:; never before emit: returns, if that was called on the main thread.

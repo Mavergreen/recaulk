@@ -8,17 +8,14 @@ const Module = require('module');
 const path = require('path');
 const fs = require('fs');
 const { Channel } = require('./channel');
+const switches = require('./switches');
 const compat = require('./compat');
 const { askUse } = require('./electron/ask-host');
 
-const env = {
-  appPath: process.env.EH_APP_PATH,
-  resourcePath: process.env.EH_RESOURCE_PATH,
-  bundlePath: process.env.EH_BUNDLE_PATH,
-  appName: process.env.EH_APP_NAME || 'App',
-  appVersion: process.env.EH_APP_VERSION || '0.0.0',
-  ipcFd: parseInt(process.env.EH_IPC_FD || '3', 10),
-};
+// spec: electron/runtime/host/EHMainProcess.h startWithEntry: values -- as this script's one argument, which the app doesn't get to see
+const [text] = process.argv.splice(2, 1);
+const env = { appName: 'App', appVersion: '0.0.0', ipcFd: 3, userAgent: '', attributed: false, debug: false, trace: false, ...JSON.parse(text) };
+Object.assign(switches, { debug: env.debug, trace: env.trace });
 
 compat.setReportPath(path.join(
   process.env.HOME, 'Library', 'Application Support', env.appName, 'conversion-report.json'));
@@ -38,13 +35,13 @@ const parentWatch = setInterval(() => {
 }, 2000);
 parentWatch.unref();
 channel.on('disconnect', (err) => {
-  if (process.env.EH_DEBUG) console.error('[main] host disconnected', err || '');
+  if (switches.debug) console.error('[main] host disconnected', err || '');
   clearInterval(keepAlive);
   clearInterval(parentWatch);
   compat.flush();
   process.exit(0);
 });
-if (process.env.EH_DEBUG) {
+if (switches.debug) {
   channel.on('event', (name) => console.error(`[main] host event: ${name}`));
   process.on('beforeExit', (code) => console.error(`[main] beforeExit ${code}`));
 }

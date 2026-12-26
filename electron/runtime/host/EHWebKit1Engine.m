@@ -1,3 +1,4 @@
+#import "EHEnvironment.h"
 #import "EHWebKit1Engine.h"
 #import "EHProtocol.h"
 #import "EHMainProcess.h"
@@ -28,7 +29,8 @@ static CFRunLoopSourceRef gTurn;
 static BOOL defers(void) {
     static int answer = -1;
     if (answer < 0) {
-        const char *value = getenv("RECAULK_ENGINE_DEFER");
+        // As main took it, or from the environment of a test program, whose main takes nothing
+        const char *value = EHSwitch("RECAULK_ENGINE_DEFER") ?: getenv("RECAULK_ENGINE_DEFER");
         answer = value && strcmp(value, "1") == 0;
     }
     return answer;

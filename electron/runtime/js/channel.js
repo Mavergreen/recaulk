@@ -1,10 +1,11 @@
 'use strict';
 // Node end of the host channel. Frames are newline-delimited JSON over the
-// inherited socket on EH_IPC_FD.
+// inherited socket.
 const net = require('net');
 const fs = require('fs');
 const { EventEmitter } = require('events');
 const { StringDecoder } = require('string_decoder');
+const switches = require('./switches');
 
 class Channel extends EventEmitter {
   constructor(fd) {
@@ -93,7 +94,7 @@ class Channel extends EventEmitter {
   }
 
   write(frame) {
-    if (process.env.EH_DEBUG && (frame.t === 'cmd')) console.error(`[main] -> host ${frame.m}`);
+    if (switches.debug && (frame.t === 'cmd')) console.error(`[main] -> host ${frame.m}`);
     let encoded;
     try {
       encoded = JSON.stringify(frame);

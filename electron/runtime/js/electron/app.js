@@ -102,7 +102,7 @@ function createApp(ctx) {
       overrides.logs = value || path.join(ctx.userDataRoot, name, 'logs');
       ensureDir(overrides.logs);
     },
-    userAgentFallback: process.env.EH_DEFAULT_UA || '',
+    userAgentFallback: ctx.userAgent,
     getLocale: () => localeInfo().locale,
     getSystemLocale: () => localeInfo().locale,
     getLocaleCountryCode: () => localeInfo().countryCode,

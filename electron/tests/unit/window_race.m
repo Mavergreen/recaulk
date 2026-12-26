@@ -109,7 +109,7 @@ static int runCase(int number, const char *port, NSString *directory) {
     [process setDelegate:app];
     [app setMainProcess:process];
     [app setAcceptor:[[[EHTestAcceptor alloc] init] autorelease]];
-    [process startWithEntry:nil environment:nil error:NULL];
+    [process startWithEntry:nil values:nil error:NULL];
     NSString *other = writePage(directory, @"other.html", @"");
     gEnds = [[NSMutableString alloc] init];
     __block id asked = nil;
