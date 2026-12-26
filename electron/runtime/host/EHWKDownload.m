@@ -9,6 +9,20 @@ static NSError *failed(NSInteger code, NSString *text) {
 }
 
 @interface EHWKDownload () <WKDownloadDelegate>
+- (void)failWith:(NSError *)error;
+@end
+
+// Goes with the block that WebKit is to give the download to.
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- it never calls that block for one that can't begin, such as the rest of a file that isn't as it
+//           was left: it only lets go of it
+@interface EHWKAsked : NSObject { @public EHWKDownload *download; BOOL given; }
+@end
+@implementation EHWKAsked
+- (void)dealloc {
+    EHWKDownload *mine = [download autorelease];
+    if (!given) dispatch_async(dispatch_get_main_queue(), ^{ [mine failWith:failed(NSURLErrorUnknown, @"the download could not begin")]; });
+    [super dealloc];
+}
 @end
 
 @implementation EHWKDownload {
@@ -43,9 +57,12 @@ static NSError *failed(NSInteger code, NSString *text) {
     EHWKDownload *download = [[[self alloc] initWithURL:url had:had] autorelease];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (download->_over) return;
-        // platform: Aqua WebKit 9625.2.8.11.9.3 -- it raises for resume data that it can't read
+        EHWKAsked *asked = [[[EHWKAsked alloc] init] autorelease];
+        asked->download = [download retain];
+        // platform: the same -- it raises for resume data that it can't read
         @try {
             ask(^(WKDownload *native) {
+                asked->given = YES;
                 if (download->_over) { [native cancel:nil]; return; }
                 [download take:native];
                 [download begin];

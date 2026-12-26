@@ -1,0 +1,712 @@
+// platform: 10.9 x86_64 with Aqua WebKit -- WKWebViews in no window, with stores that keep nothing. No panel is shown and nothing is
+//           printed: the delegate answers, and FakePrint stands in for the print
+// spec: electron/runtime/host/EHWKPanels.h, EHWKDownload.h -- what a page asks for beside itself, and what the shared cases don't ask
+//
+//   usage: wk_panels PORT DIR [CASE...]
+//     PORT  slow_server.py's; DIR  a scratch directory, which is also this program's home
+//   Prints "CASE wk NAME PASS", FAIL or NOTRUN and why. Exit 0: none failed.
+#import <objc/message.h>
+#import "engine_host.h"
+#import "wk_scripts.h"
+#import "EHWKDownload.h"
+#import "EHWKPanels.h"
+
+#pragma mark - Helpers
+
+// Answers openRequested: with a view, and keeps what it was asked
+@interface Opener : Host {
+@public
+    NSMutableArray *asked;     // dictionaries of what each request had
+    NSMutableArray *decided;   // the addresses of decideNavigationToURL:
+    NSMutableArray *permissions;
+    id<EHEngineView> (^onOpenRequest)(id<EHEngineView> view, EHOpenRequest *request);
+    void (^onPermission)(NSString *permission, EHFrameRef *frame, void (^decision)(BOOL));
+}
+@end
+@implementation Opener
+- (id)init {
+    if ((self = [super init])) { asked = [[NSMutableArray alloc] init]; decided = [[NSMutableArray alloc] init]; permissions = [[NSMutableArray alloc] init]; }
+    return self;
+}
+- (void)dealloc { [asked release]; [decided release]; [permissions release]; [onOpenRequest release]; [onPermission release]; [super dealloc]; }
+- (id<EHEngineView>)view:(id<EHEngineView>)view openRequested:(EHOpenRequest *)request {
+    [super view:view openRequested:request];
+    [asked addObject:@{@"url": [request url], @"name": [request frameName] ?: [NSNull null], @"features": [request features], @"link": @([request viaLink]),
+                       @"opener": [request opener]}];
+    return onOpenRequest ? onOpenRequest(view, request) : nil;
+}
+- (void)view:(id<EHEngineView>)view decideNavigationToURL:(NSString *)url isMainFrame:(BOOL)isMainFrame decision:(void (^)(EHPolicy))decision {
+    [decided addObject:url];
+    [super view:view decideNavigationToURL:url isMainFrame:isMainFrame decision:decision];
+}
+- (void)view:(id<EHEngineView>)view decidePermission:(NSString *)permission from:(EHFrameRef *)frame decision:(void (^)(BOOL))decision {
+    [permissions addObject:permission];
+    if (onPermission) onPermission(permission, frame, decision); else decision(NO);
+}
+@end
+
+static WKWebView *pageOf(id<EHEngineView> view) { return [[[view view] subviews] firstObject]; }
+static Opener *opener(void) { return [[Opener new] autorelease]; }
+
+static EHViewConfiguration *childOf(EHOpenRequest *request, Host *host, NSInteger viewId, NSArray *scripts) {
+    EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
+    [configuration setViewId:viewId];
+    [configuration setFrame:NSMakeRect(0, 0, 300, 200)];
+    [configuration setDelegate:host];
+    [configuration setPreloadScripts:scripts];
+    [configuration setOpenRequest:request];
+    return configuration;
+}
+
+// An opener's view that shows a page, and gives each child to `child`, with a preload that says where it runs
+static NSString *const kSays = @"const { ipcRenderer, contextBridge } = require('electron');\n"
+    "contextBridge.exposeInMainWorld('say', (text) => ipcRenderer.send('unit', text));\n"
+    "contextBridge.exposeInMainWorld('ask', (text) => ipcRenderer.sendSync('unit', text));\n"
+    "ipcRenderer.send('unit', 'preload at ' + location.href);";
+static id<EHEngineView> gChild;   // held; the last one
+static void keepChild(id<EHEngineView> view) { [gChild autorelease]; gChild = [view retain]; }
+static id<EHEngineView> openingView(Opener *host, Host *child) {
+    host->onOpenRequest = [^id<EHEngineView>(id<EHEngineView> view, EHOpenRequest *request) {
+        keepChild([gEngine createViewWithConfiguration:childOf(request, child, 2, @[preloadScript(kSays)])]);
+        return gChild;
+    } copy];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    return view;
+}
+static void endBoth(id<EHEngineView> view) { [gChild close]; keepChild(nil); [view close]; }
+static void run(id<EHEngineView> view, NSString *script) {
+    [view evaluate:script inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {}];
+}
+static NSString *const kClick = @"(() => { const a = document.createElement('a'); Object.assign(a, %@); document.body.append(a); a.click(); })(); ''";
+
+#pragma mark - Children
+
+// spec: EHEngine.h EHOpenRequest
+static void open_tells_the_host(void) {
+    Opener *host = opener();
+    id<EHEngineView> view = viewFor(host, 1, kSays);
+    show(host, view, served(@"page"));
+    NSDictionary *(^last)(void) = ^{ return (NSDictionary *)[host->asked lastObject]; };
+    CHECK([value(view, @"String(open('/page?a', 'name', 'width=310,height=210,left=5,top=6'))") isEqual:@"null"]);
+    CHECK([last()[@"url"] isEqual:served(@"page?a")] && [last()[@"features"] isEqual:(@{@"x": @5, @"y": @6, @"width": @310, @"height": @210})]
+          && ![last()[@"link"] boolValue], @"%@", last());
+    CHECK(last()[@"name"] == [NSNull null], @"WebKit tells of it now: %@", last()[@"name"]);
+    EHFrameRef *from = last()[@"opener"];
+    CHECK([from viewId] == 1 && [from isMainFrame] && [from attributed] && [[from url] isEqual:served(@"page")]
+          && [[from documentId] isEqual:[view documentId]] && [[from origin] isEqual:[gServer substringToIndex:[gServer length] - 1]], @"%@ %@ %@", [from url], [from origin], [from documentId]);
+    for (NSString *call in @[@"open()", @"open('')", @"open('about:blank')"]) {
+        CHECK([value(view, [NSString stringWithFormat:@"String(%@)", call]) isEqual:@"null"]);
+        CHECK([last()[@"url"] isEqual:@"about:blank"] && [last()[@"features"] count] == 0, @"%@: %@", call, last());
+    }
+    CHECK([host->asked count] == 4);
+    value(view, [NSString stringWithFormat:kClick, @"{ href: '/page?link', target: '_blank' }"]);
+    CHECK(waitFor(^BOOL { return [host->asked count] == 5; }) && [last()[@"link"] boolValue] && [last()[@"url"] isEqual:served(@"page?link")], @"%@", last());
+    value(view, @"(() => { const f = document.createElement('form'); f.action = '/page'; f.target = '_blank'; document.body.append(f); f.submit(); })(); ''");
+    CHECK(waitFor(^BOOL { return [host->asked count] == 6; }) && [last()[@"link"] boolValue], @"%@", last());
+
+    // What the page did just before is told first
+    [host->events removeAllObjects];
+    value(view, @"history.pushState(1, '', '/page?moved'); say('before'); open('/page?b'); ''");
+    CHECK([host->events count] >= 3 && [host->events indexOfObject:@"inPage"] < [host->events indexOfObject:@"open"], @"%@", host->events);
+    CHECK([[last()[@"opener"] url] isEqual:served(@"page?moved")], @"%@", [last()[@"opener"] url]);
+
+    // A frame of another site has no document that the app could be told of
+    NSString *other = [gServer stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:@"localhost"];
+    [host->asked removeAllObjects];
+    value(view, [NSString stringWithFormat:@"(() => { const f = document.createElement('iframe'); f.name = 'f'; document.body.append(f);"
+        " f.srcdoc = '<script>parent.name; open(\"%@page?f\")</script>'; })(); ''", other]);
+    CHECK(waitFor(^BOOL { return [host->asked count] == 1; }));
+    from = last()[@"opener"];
+    CHECK(![from isMainFrame] && ![from documentId] && [from viewId] == 1, @"%@", from);
+    [view close];
+}
+
+// No view is made, of ours or of WebKit's, unless the host makes one
+static void no_child_no_view(void) {
+    Opener *host = opener();
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    __block int made = 0;
+    Method method = class_getInstanceMethod([WKWebView class], @selector(initWithFrame:configuration:));
+    typedef id (*Make)(id, SEL, CGRect, id);
+    __block Make real = (Make)method_getImplementation(method);
+    IMP counting = imp_implementationWithBlock(^id(id self, CGRect frame, id configuration) {
+        made++;
+        return real(self, @selector(initWithFrame:configuration:), frame, configuration);
+    });
+    real = (Make)method_setImplementation(method, counting);
+    CHECK([value(view, @"String(open('/page?a'))") isEqual:@"null"] && [host->asked count] == 1);
+    letPass(0.3);
+    CHECK(made == 0, @"%d", made);
+    host->onOpenRequest = [^id<EHEngineView>(id<EHEngineView> from, EHOpenRequest *request) {   // made, and not given
+        keepChild([gEngine createViewWithConfiguration:childOf(request, [[Host new] autorelease], 2, nil)]);
+        return nil;
+    } copy];
+    CHECK([value(view, @"String(open('/page?a'))") isEqual:@"null"] && made == 1 && [gChild closed], @"%d", made);
+    method_setImplementation(method, (IMP)real);
+    endBoth(view);
+}
+
+static void child_and_opener(void) {
+    Opener *host = opener();
+    Opener *child = opener();
+    id<EHEngineView> view = openingView(host, child);
+    value(view, @"localStorage.setItem('k', 'shared'); document.cookie = 'c=1'; window.mine = 7; ''");
+    CHECK([value(view, @"window.w = open('/page?child', 'kid', 'width=200'); String(w !== null && w.closed === false)") isEqual:@"true"]);
+    CHECK(waitFor(^BOOL { return [child->loads containsObject:@"finish 0"]; }), @"%@", child->loads);
+    CHECK([child->decided isEqual:@[served(@"page?child")]] && [child->loads isEqual:(@[@"start 0", @"commit 0", @"finish 0"])], @"%@ %@", child->decided, child->loads);
+    CHECK([[gChild currentURL] isEqual:served(@"page?child")], @"%@", [gChild currentURL]);
+    CHECK([value(gChild, @"`${window.opener !== null} ${opener.mine} ${name} ${localStorage.getItem('k')} ${document.cookie}`") isEqual:@"true 7 kid shared c=1"],
+          @"%@", value(gChild, @"`${window.opener !== null} ${opener && opener.mine} ${name} ${localStorage.getItem('k')} ${document.cookie}`"));
+    // Its own preload, once, which speaks for itself alone; and the opener, which has none, still has none
+    CHECK(waitFor(^BOOL { return [child->messages count] > 0; }) && [child->messages isEqual:@[[@"preload at " stringByAppendingString:served(@"page?child")]]], @"%@", child->messages);
+    CHECK([(EHFrameRef *)[child->frames lastObject] viewId] == 2 && [host->messages count] == 0, @"%@", host->messages);
+    CHECK([value(view, @"typeof say + typeof w.say") isEqual:@"undefinedfunction"]);
+    child->onSync = [^(id<EHEngineView> from, NSString *text, void (^reply)(EHIPCPayload *)) { reply(wkAnswer([text stringByAppendingString:@" heard"])); } copy];
+    CHECK([value(gChild, @"ask('it')") isEqual:@"it heard"]);
+    // The opener writes in it, moves it, and closes it
+    value(view, @"w.document.body.textContent = 'written'; ''");
+    CHECK([value(gChild, @"document.body.textContent") isEqual:@"written"]);
+    value(view, @"w.location = '/page?moved'; ''");
+    CHECK(waitFor(^BOOL { return [child->finishedURL isEqual:served(@"page?moved")]; }) && [value(gChild, @"typeof say + (opener !== null)") isEqual:@"functiontrue"], @"%@", child->finishedURL);
+    value(view, @"w.close(); ''");
+    CHECK(waitFor(^BOOL { return [child count:@"wantsToClose"] == 1; }) && ![gChild closed]);
+    [gChild close];
+    CHECK(waitFor(^BOOL { return [value(view, @"String(w.closed)") isEqual:@"true"]; }));
+    endBoth(view);
+}
+
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- it runs a new WKWebView's own scripts in the blank document that such a child begins with
+static void blank_child(void) {
+    for (NSString *call in @[@"open()", @"open('about:blank')", @"open('about:blank', 'n', 'width=100,height=100')"]) @autoreleasepool {
+        Opener *host = opener();
+        Opener *child = opener();
+        id<EHEngineView> view = openingView(host, child);
+        child->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) {   // an app answers later than its opener's script goes on
+            decision = [[decision copy] autorelease];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ decision(EHPolicyAllow); });
+        } copy];
+        value(view, [NSString stringWithFormat:@"window.w = %@; w.document.write('<p id=p>written</p><script>window.ran = typeof say</script>'); w.document.close(); ''", call]);
+        letPass(0.5);
+        CHECK([value(gChild, @"`${document.getElementById('p') && document.getElementById('p').textContent} ${window.ran} ${opener !== null}`") isEqual:@"written function true"],
+              @"%@: %@", call, value(gChild, @"document.documentElement.outerHTML"));
+        CHECK([child->messages count] > 0 && [child->messages[0] isEqual:@"preload at about:blank"], @"%@: %@", call, child->messages);
+        CHECK([child count:@"preloadFailed"] == 0 && [child count:@"commit"] == 1, @"%@: %@", call, child->events);
+        value(gChild, @"say('still'); ''");
+        CHECK(waitFor(^BOOL { return [child->messages containsObject:@"still"]; }), @"%@: %@", call, child->messages);
+        CHECK([[(EHFrameRef *)[child->frames lastObject] documentId] isEqual:[gChild documentId]]);
+        value(view, @"w.document.open(); w.document.write('<p id=p>again</p>'); w.document.close(); ''");
+        letPass(0.3);
+        value(gChild, @"say('and still'); ''");
+        CHECK(waitFor(^BOOL { return [child->messages containsObject:@"and still"]; }), @"%@: %@", call, child->messages);
+        CHECK([[child->messages filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'preload'"]] count] == 1, @"%@: %@", call, child->messages);
+        endBoth(view);
+    }
+}
+
+// What isn't made, and that nothing raises
+static void child_refused(void) {
+    Opener *host = opener();
+    Host *child = [[Host new] autorelease];
+    __block id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    __block EHOpenRequest *held = nil;
+    __block id<EHEngineView> made = nil, second = nil;
+    __block id<EHEngineDataStore> store = nil;
+    __block NSArray *scripts = nil;
+    host->onOpenRequest = [^id<EHEngineView>(id<EHEngineView> from, EHOpenRequest *request) {
+        EHViewConfiguration *configuration = childOf(request, child, 2, scripts);
+        [configuration setDataStore:store];
+        [held release]; held = [request retain];
+        made = keep([gEngine createViewWithConfiguration:configuration]);
+        second = made ? [gEngine createViewWithConfiguration:configuration] : nil;
+        return made;
+    } copy];
+    BOOL (^opens)(NSString *) = ^BOOL(NSString *url) { return [value(view, [NSString stringWithFormat:@"String(open('%@') !== null)", url]) isEqual:@"true"]; };
+    store = [gEngine dataStoreForPartition:@"another"];
+    CHECK(!opens(@"/page") && !made, @"another store");
+    store = [gEngine dataStoreForPartition:nil];
+    CHECK(opens(@"/page") && made && !second, @"the opener's own store, once");
+    [made close];
+    CHECK([gEngine createViewWithConfiguration:childOf(held, child, 3, nil)] == nil, @"too late");
+    CHECK([gEngine createViewWithConfiguration:childOf([EHOpenRequest requestWithURL:@"about:blank" frameName:nil features:nil viaLink:NO opener:nil], child, 3, nil)] == nil, @"not this engine's");
+    scripts = @[preloadScript(kSays)];
+    CHECK(!opens(@"javascript:1") && !made, @"no preload would run");
+    scripts = nil;
+    CHECK(opens(@"javascript:1") && made);
+    [made close];
+    [held release];
+    [view close];
+
+    // The opener is in another partition: its child is there too, and only there
+    id<EHEngineDataStore> other = [gEngine dataStoreForPartition:@"another"];
+    EHViewConfiguration *configuration = childOf(nil, host, 1, nil);
+    [configuration setDataStore:other];
+    view = [gEngine createViewWithConfiguration:configuration];
+    show(host, view, served(@"page"));
+    store = nil;
+    held = nil;
+    CHECK(!opens(@"/page") && !made);
+    store = other;
+    CHECK(opens(@"/page") && made);
+    [made close];
+    [held release];
+    [view close];
+}
+
+// The host closes either of them, or gives another view, inside the question
+static void close_while_opening(void) {
+    enum { ITS_OWN, OPENER, OTHER, WAYS };
+    for (int way = 0; way < WAYS; way++) @autoreleasepool {
+        Opener *host = opener();
+        Host *child = [[Host new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil), other = viewFor(child, 3, nil);
+        show(host, view, served(@"page"));
+        host->onOpenRequest = [^id<EHEngineView>(id<EHEngineView> from, EHOpenRequest *request) {
+            keepChild([gEngine createViewWithConfiguration:childOf(request, child, 2, nil)]);
+            if (way == ITS_OWN) [gChild close]; else if (way == OPENER) [from close];
+            return way == OTHER ? other : gChild;
+        } copy];
+        __block int times = 0;
+        __block NSString *gave = nil;
+        [view evaluate:@"String(open('/page?x'))" inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) { times++; gave = keep(result ? wkResultOf(result) : nil); }];
+        CHECK(waitFor(^BOOL { return times > 0; }) && times == 1 && [host->asked count] == 1);
+        CHECK(way == OPENER ? [view closed] && !gave : [gave isEqual:@"null"], @"%d: %@", way, gave);
+        CHECK([gChild closed], @"%d", way);
+        letPass(0.2);
+        CHECK([child->events count] == 0, @"%d: %@", way, child->events);
+        [other close];
+        endBoth(view);
+    }
+}
+
+// An app's own scheme, whose handler the child's configuration has already
+static void child_with_schemes(void) {
+    Owner *owner = [[Owner new] autorelease];
+    [gEngine setDelegate:owner];
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    CHECK([store registerScheme:@"kid" privileges:nil]);
+    Opener *host = opener();
+    Host *child = [[Host new] autorelease];
+    id<EHEngineView> view = openingView(host, child);
+    value(view, @"open('kid://host/a'); ''");
+    CHECK(waitFor(^BOOL { return [owner->schemeRequests count] == 1; }), @"%@", child->loads);
+    NSString *(^answer)(NSString *) = ^(NSString *text) { return [[text dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0]; };
+    if ([owner->schemeRequests count])
+        [gEngine completeSchemeRequest:owner->schemeRequests[0][@"requestId"] with:@{@"data": answer(@"<body>kid</body>"), @"statusCode": @200, @"mimeType": @"text/html"}];
+    CHECK(waitFor(^BOOL { return [child count:@"finish"] == 1; }) && [value(gChild, @"document.body.textContent") isEqual:@"kid"], @"%@", child->events);
+    [store unregisterScheme:@"kid"];
+    [gEngine setDelegate:nil];
+    endBoth(view);
+}
+
+// An opener that writes at once in a child whose address is still on its way: the page is WebKit's, and the app hears of the one that comes
+static void child_written_in_early(void) {
+    Opener *host = opener();
+    Host *child = [[Host new] autorelease];
+    id<EHEngineView> view = openingView(host, child);
+    value(view, @"window.w = open('/late'); w.document.body.textContent = 'early'; ''");
+    CHECK(waitFor(^BOOL { return [child->finishedURL isEqual:served(@"late")]; }), @"%@", child->loads);
+    CHECK([child->messages isEqual:@[[@"preload at " stringByAppendingString:served(@"late")]]], @"%@", child->messages);
+    endBoth(view);
+}
+
+#pragma mark - Dialogs
+
+static void dialogs_answered_late(void) {
+    Opener *host = opener();
+    __block id<EHEngineView> view = viewFor(host, 1, kSays);
+    show(host, view, served(@"page"));
+    NSMutableArray *decisions = [NSMutableArray array];
+    host->onDialog = [^(id<EHEngineView> from, void (^decision)(BOOL)) { [decisions addObject:[[decision copy] autorelease]]; } copy];
+    void (^decide)(NSUInteger, BOOL) = ^(NSUInteger which, BOOL accepted) { ((void (^)(BOOL))decisions[which])(accepted); };
+    __block NSString *gave = nil;
+    __block int times = 0;
+    void (^asks)(NSString *) = ^(NSString *script) {
+        gave = nil; times = 0;
+        NSUInteger before = [decisions count];
+        [view evaluate:script inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) { times++; gave = keep(result ? wkResultOf(result) : nil); }];
+        CHECK(waitFor(^BOOL { return [decisions count] == before + 1; }), @"%@", script);
+        letPass(0.2);
+        CHECK(times == 0, @"%@ didn't wait", script);
+    };
+    asks(@"history.pushState(1, '', '/page?m'); say('first'); alert('look'); 'on'");
+    CHECK([[host->events lastObject] isEqual:@"alert look"] && [host->messages containsObject:@"first"]
+          && [host->events indexOfObject:@"inPage"] < [host->events indexOfObject:@"alert look"], @"%@", host->events);
+    decide(0, NO);
+    decide(0, YES);
+    CHECK(waitFor(^BOOL { return times > 0; }) && times == 1 && [gave isEqual:@"on"], @"%@", gave);
+    for (int accepted = 0; accepted < 2; accepted++) {
+        asks(@"String(confirm('sure?'))");
+        decide([decisions count] - 1, accepted);
+        CHECK(waitFor(^BOOL { return times > 0; }) && [gave isEqual:accepted ? @"true" : @"false"], @"%@", gave);
+    }
+    // The page's own prompt() has no panel in Electron
+    CHECK([value(view, @"String(prompt('who?'))") isEqual:@"null"] && [decisions count] == 3);
+    [view setDelegate:nil];
+    CHECK([value(view, @"alert('x'); String(confirm('y'))") isEqual:@"false"] && [decisions count] == 3);
+    [view setDelegate:host];
+    for (NSString *script in @[@"alert('last'); 'x'", @"String(confirm('last'))"]) {
+        if ([view closed]) { view = viewFor(host, 1, nil); show(host, view, served(@"page")); }
+        asks(script);
+        [view close];
+        CHECK(waitFor(^BOOL { return times > 0; }) && times == 1, @"%d", times);
+        decide([decisions count] - 1, YES);
+        letPass(0.1);
+        CHECK(times == 1);
+    }
+}
+
+#pragma mark - Permissions
+
+@interface FakeOrigin : NSObject
+@end
+@implementation FakeOrigin
+- (NSString *)protocol { return @"https"; }
+- (NSString *)host { return @"asks.invalid"; }
+- (NSInteger)port { return 0; }
+@end
+@interface FakeFrame : NSObject { @public BOOL isMain; }
+@end
+@implementation FakeFrame
+- (BOOL)isMainFrame { return isMain; }
+- (NSURLRequest *)request { return requestFor(@"https://asks.invalid/frame"); }
+- (id)securityOrigin { return [[FakeOrigin new] autorelease]; }
+@end
+
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- it asks for no page in no window (getUserMedia and getCurrentPosition stayed unanswered), so what
+//           it calls is called here; and no camera is opened, whatever is answered
+static void permissions(void) {
+    Opener *host = opener();
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    id<WKUIDelegate> asks = [pageOf(view) UIDelegate];
+    FakeFrame *frame = [[FakeFrame new] autorelease];
+    __block WKPermissionDecision gave = WKPermissionDecisionPrompt;
+    __block int times = 0;
+    void (^handler)(WKPermissionDecision) = ^(WKPermissionDecision decision) { times++; gave = decision; };
+    void (^media)(void) = ^{ times = 0; [asks webView:pageOf(view) requestMediaCapturePermissionForOrigin:(id)[[FakeOrigin new] autorelease] initiatedByFrame:(id)frame type:WKMediaCaptureTypeCamera decisionHandler:handler]; };
+    void (^place)(void) = ^{ times = 0; [asks webView:pageOf(view) requestGeolocationPermissionForOrigin:(id)[[FakeOrigin new] autorelease] initiatedByFrame:(id)frame decisionHandler:handler]; };
+    media();
+    CHECK(times == 1 && gave == WKPermissionDecisionDeny && [host->permissions isEqual:@[@"media"]], @"%@", host->permissions);
+    place();
+    CHECK(times == 1 && gave == WKPermissionDecisionDeny && [host->permissions isEqual:(@[@"media", @"geolocation"])], @"%@", host->permissions);
+    __block EHFrameRef *from = nil;
+    __block void (^later)(BOOL) = nil;
+    host->onPermission = [^(NSString *permission, EHFrameRef *asked, void (^decision)(BOOL)) { from = keep(asked); later = keep([[decision copy] autorelease]); } copy];
+    place();
+    CHECK(times == 0 && ![from isMainFrame] && ![from documentId] && [[from origin] isEqual:@"https://asks.invalid"] && [[from url] isEqual:@"https://asks.invalid/frame"], @"%@ %@", [from origin], [from url]);
+    if (later) { later(YES); later(NO); }
+    CHECK(times == 1 && gave == WKPermissionDecisionGrant);
+    frame->isMain = YES;
+    media();
+    CHECK([from isMainFrame] && [[from documentId] isEqual:[view documentId]] && [[from url] isEqual:served(@"page")], @"%@", [from url]);
+    [view close];
+    CHECK(times == 1 && gave == WKPermissionDecisionDeny, @"%d", times);
+    if (later) later(YES);
+    CHECK(times == 1);
+    view = viewFor(nil, 2, nil);
+    asks = [pageOf(view) UIDelegate];
+    media();
+    CHECK(times == 1 && gave == WKPermissionDecisionDeny, @"nobody to ask");
+    [view close];
+}
+
+// WebKit has only a private question for them, which isn't answered here
+static void notifications_denied(void) {
+    Opener *host = opener();
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    run(view, @"Notification.requestPermission().then((r) => { window.said = r; }); ''");
+    CHECK(waitFor(^BOOL { return [value(view, @"String(window.said)") isEqual:@"denied"]; }), @"%@", value(view, @"String(window.said)"));
+    CHECK([host->permissions count] == 0);
+    [view close];
+}
+
+#pragma mark - What is made of the page
+
+static void capture_what_was_asked(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body style='margin:0'><div style='width:100px;height:50px;background:rgb(10,200,30)'></div>"
+        "<div id=d style='position:absolute;left:100px;top:50px;width:200px;height:150px;background:rgb(200,20,30)'></div></body>");
+    __block NSBitmapImageRep *image = nil;
+    __block int times = 0;
+    BOOL (^has)(NSRect, NSInteger, NSInteger, int, int, int) = ^BOOL(NSRect rect, NSInteger x, NSInteger y, int red, int green, int blue) {
+        times = 0;
+        [view captureRect:rect completion:^(NSBitmapImageRep *given) { times++; image = keep(given); }];
+        waitFor(^BOOL { return times > 0; });
+        CHECK(times == 1 && NSEqualSizes([image size], NSEqualRects(rect, NSZeroRect) ? NSMakeSize(300, 200) : rect.size), @"%@", image);
+        CGFloat scale = [image pixelsWide] / [image size].width, is[4] = {0};
+        [[image colorAtX:x * scale y:y * scale] getComponents:is];
+        return fabs(is[0] * 255 - red) <= 2 && fabs(is[1] * 255 - green) <= 2 && fabs(is[2] * 255 - blue) <= 2;
+    };
+    CHECK(has(NSZeroRect, 10, 10, 10, 200, 30) && has(NSZeroRect, 290, 190, 200, 20, 30), @"%@", image);
+    CHECK(has(NSMakeRect(90, 40, 20, 20), 5, 5, 10, 200, 30) && has(NSMakeRect(90, 40, 20, 20), 15, 15, 200, 20, 30), @"measured from the top left");
+    value(view, @"document.getElementById('d').style.background = 'rgb(1,2,250)'; ''");
+    CHECK(has(NSZeroRect, 290, 190, 1, 2, 250), @"what was drawn before");
+    times = 0;
+    [view captureRect:NSMakeRect(5, 5, 0, 9) completion:^(NSBitmapImageRep *given) { times++; image = keep(given); }];
+    CHECK(waitFor(^BOOL { return times == 1; }) && !image);
+    [view close];
+}
+
+static void each_ends_once_on_close(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    load(host, view, @"a", @"<body>word word</body>");
+    __block int found = 0, captured = 0, printed = 0;
+    __block BOOL gave = NO;
+    [view find:@"word" options:nil completion:^(BOOL yes) { found++; gave |= yes; }];
+    [view captureRect:NSZeroRect completion:^(NSBitmapImageRep *image) { captured++; gave |= image != nil; }];
+    [view PDFWithOptions:nil completion:^(NSData *pdf, NSError *error) { printed++; gave |= pdf != nil || !error; }];
+    CHECK(found + captured + printed == 0, @"%d %d %d", found, captured, printed);
+    [view close];
+    letPass(0.3);
+    CHECK(found == 1 && captured == 1 && printed == 1 && !gave, @"%d %d %d", found, captured, printed);
+}
+
+// A window's print runs beside the main thread, which WebKit draws the pages on
+@interface WindowPrint : NSObject { @public NSMutableArray *told; void (^end)(BOOL); }
+@end
+@implementation WindowPrint
+- (void)setShowsPrintPanel:(BOOL)shows { [told addObject:@(shows)]; }
+- (BOOL)runOperation { [told addObject:@"in no window"]; return YES; }
+- (void)runOperationModalForWindow:(NSWindow *)window delegate:(id)delegate didRunSelector:(SEL)selector contextInfo:(void *)context {
+    [told addObject:window];
+    end = [^(BOOL printed) { ((void (*)(id, SEL, id, BOOL, void *))objc_msgSend)(delegate, selector, self, printed, context); } copy];
+}
+@end
+@interface PrintedPage : NSObject { @public WindowPrint *print; }
+@end
+@implementation PrintedPage
+- (id)printOperationWithPrintInfo:(NSPrintInfo *)info { return print; }
+@end
+static void print_of_a_window(void) {
+    PrintedPage *page = [[PrintedPage new] autorelease];
+    WindowPrint *print = page->print = [[WindowPrint new] autorelease];
+    print->told = [NSMutableArray array];
+    __block int times = 0;
+    __block BOOL gave = NO;
+    void (^completion)(BOOL) = ^(BOOL printed) { times++; gave = printed; };
+    EHWKPrint((id)page, (id)@"the window", NO, completion);
+    CHECK([print->told isEqual:(@[@NO, @"the window"])] && times == 0, @"%@", print->told);
+    print->end(YES);
+    CHECK(times == 1 && gave);
+    [print->told removeAllObjects];
+    EHWKPrint((id)page, nil, YES, completion);
+    CHECK([print->told isEqual:(@[@YES, @"in no window"])] && times == 2 && gave, @"%@", print->told);
+    [print->end release];
+}
+
+#pragma mark - Downloads
+
+static NSString *textFrom(NSString *name) {
+    NSData *answer = [NSURLConnection sendSynchronousRequest:fetchRequest(name) returningResponse:NULL error:NULL];
+    return [[[NSString alloc] initWithData:answer encoding:NSUTF8StringEncoding] autorelease];
+}
+
+static void cancelled_before_it_begins(void) {
+    Fetcher *fetcher = fetcherTo(@"never.bin");
+    __block int times = 0;
+    __block BOOL offered = NO;
+    void (^completion)(NSData *) = ^(NSData *data) { times++; offered |= data != nil; };
+    id<EHEngineDownload> download = fetch(@"cached/never", fetcher);
+    [download cancelWithResumeData:completion];
+    CHECK(times == 0);
+    letPass(0.5);
+    CHECK(times == 1 && !offered && [fetcher->events count] == 0, @"%d %@", times, fetcher->events);
+    CHECK([textFrom(@"cached/never") isEqual:@"1"], @"it was fetched");
+    [download cancelWithResumeData:completion];
+    CHECK(waitFor(^BOOL { return times == 2; }) && !offered);
+
+    // A turn later WebKit has been asked, and may not have answered
+    for (int i = 0; i < 5; i++) {
+        Fetcher *other = fetcherTo([NSString stringWithFormat:@"soon%d.bin", i]);
+        times = 0;
+        offered = NO;
+        download = fetch(@"soon.bin", other);
+        turn(0.0005 * i, ^BOOL { return NO; });
+        [download cancelWithResumeData:completion];
+        CHECK(waitFor(^BOOL { return times == 1; }), @"%d", i);
+        letPass(0.2);
+        CHECK(times == 1 && (!offered || other->bytes) && ![other ended], @"%d: %d %@", i, times, other->events);
+    }
+}
+
+// spec: EHApp.m pauseDownload: -- a pause is a cancel. What goes on after it doesn't ask again, if there is anything to go on from
+static void paused_while_it_asks(void) {
+    for (int answered = 0; answered < 2; answered++) @autoreleasepool {
+        Fetcher *fetcher = fetcherTo(answered ? @"p1.bin" : @"p0.bin");
+        fetcher->holds = YES;
+        __block int times = 0;
+        __block NSData *offered = nil;
+        id<EHEngineDownload> download = fetch(@"dated.bin", fetcher);
+        CHECK(waitFor(^BOOL { return fetcher->later != nil; }));
+        if (answered) fetcher->later(fetcher->path, NO);
+        [download cancelWithResumeData:^(NSData *data) { times++; offered = [data retain]; }];
+        if (!answered) fetcher->later(fetcher->path, NO);
+        CHECK(waitFor(^BOOL { return times > 0; }));
+        letPass(0.2);
+        CHECK(times == 1 && ![fetcher ended], @"%d %@", times, fetcher->events);
+        CHECK(answered || (!offered && !fileAt(fetcher->path)), @"nothing was there yet");
+        printf("  paused %s its answer: %s, and %lu bytes\n", answered ? "after" : "before", offered ? "resume data" : "none", (unsigned long)[fileAt(fetcher->path) length]);
+        Fetcher *rest = fetcherTo(@"unasked.bin");
+        if (offered) {
+            [[[gEngine dataStoreForPartition:nil] resumeDownload:offered path:fetcher->path] setDelegate:rest];
+            CHECK(waitFor(^BOOL { return [rest ended]; }) && ![rest->events containsObject:@"decide"], @"%@ %@", rest->events, rest->failure);
+        } else {   // from the start, and the host knows the place
+            unlink([fetcher->path fileSystemRepresentation]);
+            [rest->path release]; rest->path = [fetcher->path copy];
+            fetch(@"whole.bin", rest);
+            CHECK(waitFor(^BOOL { return [rest ended]; }), @"%@", rest->events);
+        }
+        CHECK([fileAt(fetcher->path) isEqual:wholeFile()], @"%@ %@", rest->events, rest->failure);
+        [offered release];
+    }
+}
+
+static void unreadable_resume_data(void) {
+    NSData *plain = [NSPropertyListSerialization dataWithPropertyList:@{@"a": @1} format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL];
+    NSData *list = [NSPropertyListSerialization dataWithPropertyList:@[@1] format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL];
+    for (NSData *data in @[[@"garbage" dataUsingEncoding:NSUTF8StringEncoding], [NSData data], plain, list]) {
+        Fetcher *fetcher = fetcherTo(@"unread.bin");
+        id<EHEngineDownload> download = [[gEngine dataStoreForPartition:nil] resumeDownload:data path:fetcher->path];
+        CHECK(download && [[download url] isEqual:@""]);
+        [download setDelegate:fetcher];
+        CHECK(waitFor(^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
+        letPass(0.1);
+        CHECK([[fetcher->events lastObject] isEqual:@"fail"] && ![fetcher->events containsObject:@"decide"] && fetcher->failure && !fileAt(fetcher->path), @"%@", fetcher->events);
+        printf("  %lu bytes: %s\n", (unsigned long)[data length], [[fetcher->failure localizedDescription] UTF8String]);
+    }
+}
+
+// The file isn't as the download left it, or has gone
+static void resumed_from_another_file(void) {
+    for (int gone = 0; gone < 2; gone++) @autoreleasepool {
+        Fetcher *fetcher = fetcherTo(gone ? @"gone.bin" : @"cut.bin");
+        id<EHEngineDownload> download = fetch(@"dated.bin", fetcher);
+        CHECK(waitFor(^BOOL { return fetcher->bytes >= 16384; }), @"%@", fetcher->events);
+        __block NSData *offered = nil;
+        __block int times = 0;
+        [download cancelWithResumeData:^(NSData *data) { times++; offered = [data retain]; }];
+        CHECK(waitFor(^BOOL { return times > 0; }) && offered);
+        if (gone) unlink([fetcher->path fileSystemRepresentation]); else truncate([fetcher->path fileSystemRepresentation], 100);
+        Fetcher *rest = fetcherTo(@"unasked.bin");
+        [[[gEngine dataStoreForPartition:nil] resumeDownload:offered path:fetcher->path] setDelegate:rest];
+        CHECK(waitFor(^BOOL { return [rest ended]; }) && [rest->events isEqual:@[@"fail"]], @"%d: %@", gone, rest->events);
+        CHECK([fileAt(fetcher->path) length] == (gone ? 0 : 100));
+        [offered release];
+    }
+}
+
+static void places_it_cannot_go(void) {
+    NSString *directory = [gDirectory stringByAppendingPathComponent:@"folder"], *inside = [directory stringByAppendingPathComponent:@"kept"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
+    [[NSData dataWithBytes:"x" length:1] writeToFile:inside atomically:NO];
+    for (NSString *place in @[@"nowhere/file.bin", @"folder"]) for (int overwrite = 0; overwrite < 2; overwrite++) {
+        Fetcher *fetcher = fetcherTo(place);
+        fetcher->overwrite = overwrite;
+        fetch(@"whole.bin", fetcher);
+        CHECK(waitFor(^BOOL { return [fetcher ended]; }), @"%@", fetcher->events);
+        CHECK([[fetcher->events lastObject] isEqual:@"fail"] && [fetcher->failure code] == NSURLErrorCannotCreateFile, @"%@ %d: %@", place, overwrite, fetcher->failure);
+    }
+    CHECK([fileAt(inside) length] == 1);
+}
+
+// A load of a page that becomes a download ends as one that wasn't allowed, and the download is told of once, with its view
+static void loads_that_become_downloads(void) {
+    enum { ASKED, ANSWERED, WAYS };
+    for (int way = 0; way < WAYS; way++) @autoreleasepool {
+        Fetcher *fetcher = fetcherTo(way ? @"answered.bin" : @"asked.bin");
+        Owner *owner = [[Owner new] autorelease];
+        owner->fetcher = fetcher;
+        [gEngine setDelegate:owner];
+        Host *host = [[Host new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        show(host, view, served(@"page"));
+        if (way == ASKED) host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) { decision(EHPolicyDownload); } copy];
+        else host->forResponse = EHPolicyDownload;
+        [host->loads removeAllObjects];
+        [view loadURL:served(@"whole.bin") number:5];
+        CHECK(waitFor(^BOOL { return [fetcher ended] && [host->loads containsObject:@"fail 5"]; }), @"%d: %@ %@", way, host->loads, fetcher->events);
+        letPass(0.2);
+        CHECK([[host->loads filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'fail'"]] count] == 1, @"%d: %@", way, host->loads);
+        CHECK([host->failure code] == NSURLErrorCancelled && [[host->failure domain] isEqual:NSURLErrorDomain], @"%d: %@", way, host->failure);
+        CHECK(owner->started == 1 && owner->from == view && [[owner->download url] isEqual:served(@"whole.bin")], @"%d: %d", way, owner->started);
+        CHECK([fetcher->events isEqual:(@[@"begin", @"response", @"decide", @"bytes", @"finish"])] && [fileAt(fetcher->path) isEqual:wholeFile()], @"%d: %@", way, fetcher->events);
+        CHECK([[view currentURL] isEqual:served(@"page")], @"%d: %@", way, [view currentURL]);
+        [host->onNavigate release]; host->onNavigate = nil;
+        host->forResponse = EHPolicyAllow;
+        show(host, view, served(@"page?after"));
+        [gEngine setDelegate:nil];
+        [view close];
+    }
+}
+
+// Those a page asks for with <a download>, and by a frame: the app hears of the download, and of no navigation of the page
+static void page_begins_downloads(void) {
+    Owner *owner = [[Owner new] autorelease];
+    [gEngine setDelegate:owner];
+    Opener *host = opener();
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    [host->decided removeAllObjects];
+    [host->loads removeAllObjects];
+    NSArray *kinds = @[@[@"{ href: '/whole.bin', download: '' }", @(512 * 1024)], @[@"{ href: URL.createObjectURL(new Blob(['hello'])), download: 'b.txt' }", @5],
+                       @[@"{ href: 'data:text/plain,hey', download: 'd.txt' }", @3], @[@"{ href: '/whole.bin', download: '', target: '_blank' }", @(512 * 1024)]];
+    int begun = 0;
+    for (NSArray *kind in kinds) {
+        Fetcher *fetcher = owner->fetcher = fetcherTo([NSString stringWithFormat:@"begun%d", begun]);
+        value(view, [NSString stringWithFormat:kClick, kind[0]]);
+        CHECK(waitFor(^BOOL { return [fetcher ended]; }) && owner->started == ++begun && owner->from == view, @"%@: %@", kind, fetcher->events);
+        CHECK([fileAt(fetcher->path) length] == [kind[1] unsignedIntegerValue] && fetcher->bytes == [kind[1] unsignedLongLongValue], @"%@: %llu, %@", kind, fetcher->bytes, fetcher->failure);
+        CHECK([kind[0] rangeOfString:@".txt"].location == NSNotFound || [kind[0] rangeOfString:fetcher->name].location != NSNotFound, @"%@", fetcher->name);
+    }
+    CHECK([host->decided count] == 0 && [host->loads count] == 0 && [host->asked count] == 0, @"%@ %@", host->decided, host->loads);
+    host->forResponse = EHPolicyDownload;
+    Fetcher *fetcher = owner->fetcher = fetcherTo(@"framed.bin");
+    value(view, @"(() => { const f = document.createElement('iframe'); f.src = '/whole.bin'; document.body.append(f); })(); ''");
+    CHECK(waitFor(^BOOL { return [fetcher ended]; }) && owner->started == ++begun && [fileAt(fetcher->path) isEqual:wholeFile()], @"%@", fetcher->events);
+    CHECK([host->loads count] == 0 && [[view currentURL] isEqual:served(@"page")], @"%@", host->loads);
+    [gEngine setDelegate:nil];
+    // With nobody to tell, there is nobody to say where it goes
+    value(view, [NSString stringWithFormat:kClick, @"{ href: '/untold.bin', download: '' }"]);
+    CHECK(waitFor(^BOOL { letPass(0.2); return [textFrom(@"closed/untold.bin") isEqual:@"yes"]; }));
+    [view close];
+}
+
+// The delegate lets go of a download, or cancels it, inside each of its events
+static void ended_inside_its_events(void) {
+    for (int cancels = 0; cancels < 2; cancels++) @autoreleasepool {
+        Fetcher *fetcher = fetcherTo(cancels ? @"inside1.bin" : @"inside0.bin");
+        __block int times = 0;
+        id<EHEngineDownload> download = fetch(@"whole.bin", fetcher);
+        fetcher->onDecide = [^(id<EHEngineDownload> asking) {
+            if (cancels) for (int i = 0; i < 2; i++) [asking cancelWithResumeData:^(NSData *data) { times++; }];
+            else [asking setDelegate:nil];
+        } copy];
+        CHECK(waitFor(^BOOL { return cancels ? times == 2 : [fileAt(fetcher->path) isEqual:wholeFile()]; }), @"%d: %d %@", cancels, times, fetcher->events);
+        letPass(0.2);
+        CHECK(![fetcher ended] && times == 2 * cancels && (cancels ? !fileAt(fetcher->path) : YES), @"%d: %d %@", cancels, times, fetcher->events);
+        [download setDelegate:nil];
+    }
+}
+
+#pragma mark -
+
+static NSString *textOf(EHIPCPayload *message) { return [firstArgument(message, @"unit") description]; }
+static EHIPCPayload *replied(NSString *text) { return wkAnswer(text); }
+static const EHForms kForms = {.textOf = textOf, .resultOf = wkResultOf, .reply = replied, .attributed = YES};
+
+#define CASE(name) {#name, name, 0, NULL}
+static const EHCase kCases[] = {
+    CASE(open_tells_the_host), CASE(no_child_no_view), CASE(child_and_opener), CASE(blank_child), CASE(child_refused), CASE(close_while_opening),
+    CASE(child_with_schemes), CASE(child_written_in_early), CASE(dialogs_answered_late), CASE(permissions), CASE(notifications_denied),
+    CASE(capture_what_was_asked), CASE(each_ends_once_on_close), CASE(print_of_a_window), CASE(cancelled_before_it_begins), CASE(paused_while_it_asks),
+    CASE(unreadable_resume_data), CASE(resumed_from_another_file), CASE(places_it_cannot_go), CASE(loads_that_become_downloads), CASE(page_begins_downloads), CASE(ended_inside_its_events),
+};
+id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
+
+int main(int argc, char **argv) { return wkMain(argc, argv, kCases, sizeof kCases / sizeof kCases[0], &kForms, 300, nil); }

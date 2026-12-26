@@ -98,6 +98,7 @@
     BOTH(download_cancel_then_resume) \
     WEBKIT1(download_resumed, "its server is a class in this program, to keep the user's cookies out of it; wk_download_resumed") \
     WK(wk_download_resumed, "another process fetches, so it needs a real server; download_resumed") \
+    WK(wk_downloads_leave_nothing, "counts the files of the process that fetches; WebKit1 fetches in this one") \
     BOTH(download_without_delegate) \
     BOTH(response_download) \
     BOTH(download_survives_close) \

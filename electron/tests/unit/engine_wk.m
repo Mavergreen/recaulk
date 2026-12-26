@@ -1,6 +1,8 @@
 // The cases for WKWebView only. Those at the top need no engine of ours: they measure what the engine is built on.
 #import "engine_host.h"
 #import "wk_scripts.h"
+#include <arpa/inet.h>
+#include <libproc.h>
 
 // spec: engine_host.m FakePrint -- it also replaces what a WKWebView gives to print with, before any case could ask for it
 static id fakePrint(id self, SEL command, NSPrintInfo *info) { return [NSPrintOperation printOperationWithView:self]; }
@@ -912,4 +914,72 @@ void wk_download_resumed(void) {
           rest->events, rest->failure);
     CHECK(rest->bytes <= [wholeFile() length] - had, @"%llu, had %lu", rest->bytes, (unsigned long)had);   // not all of it again
     [offered release];
+}
+
+// WebKit's process that has a connection to slow_server.py, or 0
+static pid_t fetchingProcess(void) {
+    int port = [[(NSURL *)[NSURL URLWithString:served(@"")] port] intValue];
+    pid_t pids[4096];
+    int count = proc_listpids(PROC_UID_ONLY, getuid(), pids, sizeof pids) / (int)sizeof pids[0];
+    for (int i = 0; i < count; i++) {
+        char path[PROC_PIDPATHINFO_MAXSIZE] = "";
+        if (proc_pidpath(pids[i], path, sizeof path) <= 0 || !strstr(path, "/com.apple.WebKit.Networking")) continue;
+        struct proc_fdinfo open[1024];
+        int have = proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, open, sizeof open) / (int)sizeof open[0];
+        for (int k = 0; k < have; k++) {
+            struct socket_fdinfo info;
+            if (open[k].proc_fdtype == PROX_FDTYPE_SOCKET && proc_pidfdinfo(pids[i], open[k].proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof info) == sizeof info &&
+                info.psi.soi_kind == SOCKINFO_TCP && ntohs((uint16_t)info.psi.soi_proto.pri_tcp.tcpsi_ini.insi_fport) == port) return pids[i];
+        }
+    }
+    return 0;
+}
+
+static int filesOpenIn(pid_t pid) {
+    struct proc_fdinfo open[1024];
+    int have = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, open, sizeof open) / (int)sizeof open[0], files = 0;
+    for (int k = 0; k < have; k++) files += open[k].proc_fdtype == PROX_FDTYPE_VNODE;
+    return have > 0 ? files : -1;
+}
+
+// In that process's own directory for them; -1: there is no such directory
+static int filesLeft(void) {
+    char temporary[PATH_MAX];
+    if (!confstr(_CS_DARWIN_USER_TEMP_DIR, temporary, sizeof temporary)) return -1;
+    NSString *directory = [[NSString stringWithUTF8String:temporary] stringByAppendingPathComponent:
+        [@"com.apple.WebKit.Networking+" stringByAppendingString:[[NSProcessInfo processInfo] processName]]];
+    BOOL isDirectory = NO;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:directory isDirectory:&isDirectory] || !isDirectory) return -1;
+    int files = 0;
+    NSDirectoryEnumerator *each = [[NSFileManager defaultManager] enumeratorAtPath:directory];
+    while ([each nextObject]) files += [[each fileAttributes] fileType] == NSFileTypeRegular;
+    return files;
+}
+
+// WebKit1 leaves a file behind for each download that is refused
+void wk_downloads_leave_nothing(void) {
+    Fetcher *first = fetcherTo(@"first.bin");   // it stays, so the process does
+    id<EHEngineDownload> stays = fetch(@"first.bin", first);
+    CHECK(waitFor(^BOOL { return [fileAt(first->path) length] > 0; }), @"%@", first->events);
+    pid_t pid = fetchingProcess();
+    int open = pid ? filesOpenIn(pid) : -1, left = filesLeft();
+    CHECK(pid && open > 0 && left >= 0, @"process %d, %d open, %d left", pid, open, left);
+    for (int i = 0; i < 50; i++) @autoreleasepool {
+        Fetcher *fetcher = fetcherTo([NSString stringWithFormat:@"none%d.bin", i]);
+        BOOL refused = i % 2;
+        if (refused) { [fetcher->path release]; fetcher->path = nil; }
+        id<EHEngineDownload> download = fetch([NSString stringWithFormat:@"none%d.bin", i], fetcher);
+        if (refused) {
+            CHECK(waitFor(^BOOL { return [fetcher->events containsObject:@"decide"]; }), @"%d %@", i, fetcher->events);
+        } else {
+            CHECK(waitFor(^BOOL { return [fileAt(fetcher->path) length] > 0; }), @"%d %@", i, fetcher->events);
+            __block int times = 0;
+            [download cancelWithResumeData:^(NSData *data) { times++; }];
+            CHECK(waitFor(^BOOL { return times == 1; }), @"%d", i);
+        }
+    }
+    CHECK(turn(5, ^BOOL { return filesOpenIn(pid) <= open && filesLeft() <= left; }), @"%d open, was %d; %d left, was %d", filesOpenIn(pid), open,
+          filesLeft(), left);
+    CHECK(fetchingProcess() == pid, @"another process");
+    [stays cancelWithResumeData:^(NSData *data) {}];
 }

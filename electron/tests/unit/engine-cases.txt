@@ -87,6 +87,7 @@ download_cancelled_while_deciding both
 download_cancel_then_resume both
 download_resumed webkit1 its server is a class in this program, to keep the user's cookies out of it; wk_download_resumed
 wk_download_resumed wk another process fetches, so it needs a real server; download_resumed
+wk_downloads_leave_nothing wk counts the files of the process that fetches; WebKit1 fetches in this one
 download_without_delegate both
 response_download both
 download_survives_close both

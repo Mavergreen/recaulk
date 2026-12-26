@@ -1,5 +1,5 @@
 # platform: host-agnostic -- Python 2.7: 10.9's /usr/bin/python runs this in the guest
-# spec: download_race.m, window_race.m, engine.m, wk_bridge.m, wk_loads.m -- a loopback server. By path:
+# spec: download_race.m, window_race.m, engine.m, wk_bridge.m, wk_loads.m, wk_panels.m -- a loopback server. By path:
 #         /redirect     goes to /page, and /redirect?ADDRESS there
 #         / or /page... a small page
 #         /sandboxed    a page whose policy gives it an origin of its own, and no prompt()
