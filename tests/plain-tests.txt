@@ -139,6 +139,7 @@ tests/kext-libraries.sh
 tests/macports-own-verdict.sh
 tests/electron-content.sh
 tests/electron-fixtures.sh
+tests/electron-genuine-workflow.sh
 tests/electron-vendored.sh
 tests/electron/probes-verify.sh
 tests/macports-vendored.sh
