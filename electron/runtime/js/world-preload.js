@@ -30,13 +30,15 @@ function ({ secret, nonce, viewId, surface, versions, systemVersion, argv, env, 
   const remoteError = (channel, e) => new Error(`Error invoking remote method '${channel}': ${e}`);
 
   // What this runtime cannot do. An answer that the app needs is never made up: the call throws, or where Electron gives a promise,
-  // rejects. A call that gives the app nothing goes on, since throwing at the top of a preload would cost the app everything after
-  // it; it warns, and the host is told. process.crash and hang give nothing either, but the app expects no return from them.
+  // rejects. In GOES_ON belongs only a call that gives the app nothing and loses nothing of the app's: throwing at the top of a
+  // preload would cost the app everything after it, so it warns, and the host is told. So ipcRenderer.sendTo, postMessage with
+  // ports and webFrame.insertText, which would lose the app's own message or text, throw. So do process.crash and hang, from
+  // which the app expects no return.
   const REJECTS = new Set(['desktopCapturer.getSources', 'process.getProcessMemoryInfo', 'webFrame.executeJavaScriptInIsolatedWorld']);
   const GOES_ON = new Set(['contextBridge.exposeInIsolatedWorld', 'crashReporter.addExtraParameter', 'crashReporter.removeExtraParameter',
-    'crashReporter.setUploadToServer', 'crashReporter.start', 'ipcRenderer.postMessage with a transfer', 'ipcRenderer.sendTo', 'process.log',
-    'sharedTexture.setSharedTextureReceiver', 'webFrame.allowGuestViewElementDefinition', 'webFrame.clearCache', 'webFrame.insertText',
-    'webFrame.setIsolatedWorldInfo', 'webFrame.setName', 'webFrame.setSpellCheckProvider', 'webFrame.setVisualZoomLevelLimits']);
+    'crashReporter.setUploadToServer', 'crashReporter.start', 'process.log', 'sharedTexture.setSharedTextureReceiver',
+    'webFrame.allowGuestViewElementDefinition', 'webFrame.clearCache', 'webFrame.setIsolatedWorldInfo',
+    'webFrame.setName', 'webFrame.setSpellCheckProvider', 'webFrame.setVisualZoomLevelLimits']);
   const told = new Set();
   function unavailable(what) {
     const message = `${what} is not available in a sandboxed preload here`;

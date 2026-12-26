@@ -513,7 +513,9 @@ const ALL = `window.e = require('electron'); window.p = process; window.done = {
 inEveryOrder('a call whose answer the app needs throws, and one that promises it rejects', async (order) => {
   const old = new View({ order, version: '9.4.4', preloads: [{ path: '/p', source: ALL }] }), view = new View({ order, preloads: [{ path: '/p', source: ALL }] });
   for (const call of ['e.nativeImage.createEmpty()', 'e.crashReporter.getParameters()', 'e.crashReporter.getUploadedReports()', 'p.getHeapStatistics()', 'e.webFrame.getResourceUsage()',
-    'e.webFrame.findFrameByName("x")', 'e.webFrame.routingId', 'p.crash()', 'p.hang()'])
+    'e.webFrame.findFrameByName("x")', 'e.webFrame.routingId', 'p.crash()', 'p.hang()',
+    // These give nothing, but would lose the app's own message or text.
+    `e.ipcRenderer.sendTo(1, 'c')`, `e.ipcRenderer.postMessage('c', 1, [{}])`, `e.webFrame.insertText('x')`])
     assert.throws(() => old.preload(call), /not available/, call);
   for (const call of ['e.webFrame.findFrameByRoutingId(1)', 'e.webFrame.findFrameByToken("x")', 'e.webFrame.frameToken', 'e.webFrame.opener', 'e.webFrame.firstChild', 'e.sharedTexture.subtle'])
     assert.throws(() => view.preload(call), /not available/, call);
@@ -535,13 +537,11 @@ inEveryOrder('a call that gives nothing and does nothing here goes on, with a wa
   assert.match(warned[0], /crashReporter\.addExtraParameter is not available/);
   const [, message] = view.of('unavailable').map((m) => Object.keys(m).sort().join());
   assert.strictEqual(message, 'a,k,t');
-  const calls = { 'webFrame.setName': `('x')`, 'webFrame.insertText': `('x')`, 'webFrame.clearCache': '()', 'webFrame.setSpellCheckProvider': `('en', {})`, 'webFrame.setIsolatedWorldInfo': '(1, {})',
-    'webFrame.allowGuestViewElementDefinition': '({}, () => {})', 'crashReporter.removeExtraParameter': `('a')`, 'crashReporter.start': '({})', 'crashReporter.setUploadToServer': '(true)', 'ipcRenderer.sendTo': `(1, 'c')` };
+  const calls = { 'webFrame.setName': `('x')`, 'webFrame.clearCache': '()', 'webFrame.setSpellCheckProvider': `('en', {})`, 'webFrame.setIsolatedWorldInfo': '(1, {})',
+    'webFrame.allowGuestViewElementDefinition': '({}, () => {})', 'crashReporter.removeExtraParameter': `('a')`, 'crashReporter.start': '({})', 'crashReporter.setUploadToServer': '(true)' };
   for (const [name, args] of Object.entries(calls)) assert.strictEqual(old.preload(`e.${name}${args}`), undefined, name);
   assert.strictEqual(old.preload(`p.log('x')`), undefined);
-  assert.strictEqual(old.preload(`e.ipcRenderer.postMessage('c', 1, [{}])`), undefined);
-  assert.deepStrictEqual(old.absent(), [...Object.keys(calls), 'process.log', 'ipcRenderer.postMessage with a transfer']);
-  assert.deepStrictEqual(old.of('send'), [], 'a message without its ports is not the app\'s message');
+  assert.deepStrictEqual(old.absent(), [...Object.keys(calls), 'process.log']);
   view.preload(`e.contextBridge.exposeInIsolatedWorld(5, 'other', {}); e.sharedTexture.setSharedTextureReceiver(() => {})`);
   assert.deepStrictEqual(view.absent().slice(2), ['contextBridge.exposeInIsolatedWorld', 'sharedTexture.setSharedTextureReceiver']);
   assert.strictEqual(view.page('typeof other'), 'undefined');
