@@ -131,6 +131,8 @@ def n4(case, grew=0, minute2=200, live=0, **changes):
     if case != "without_node":
         report["work"] = dict((name, {"begun": 21000, "done": 21000, "bad": 0, "per_minute": [700] * 30}) for name in v.N4_WORK)
         report["live"] = lived(grew=live)
+    else:
+        report["malloc"] = [[ms, 20000 + ms // 1000] for ms in range(0, 1870001, 10000)]
     return dict(report, **changes)
 
 
@@ -305,7 +307,7 @@ class TheLog(Case):
         # what is right there all the same: judge_lane asks only for something true, or for something that is there
         fine = lambda path, nonsense: (report["case"] in ("without_node", "background:free") or
                                        report["case"].endswith(":free") and path[0] == "state" or
-                                       report["probe"] == "n4" and (path[0] == "rss" or path[-1] == "malloc") or
+                                       report["probe"] == "n4" and path[0] == "rss" or
                                        path in (("mip", "installed"), ("mip", "plugins")) or
                                        path == ("mip", "disabled") and nonsense is not gone or
                                        path == ("keychain",) and nonsense not in (gone, "") or
@@ -507,8 +509,8 @@ class Limits(unittest.TestCase):
         self.assertEqual((23, 24, 1), (v.EXIT_CODE, v.EXIT_CALL, v.FATAL_STATUS))
         # SecBase.h: errSecAuthFailed, errSecInteractionNotAllowed; errSecItemNotFound
         self.assertEqual((("-25293", "-25308"), "-25300"), (v.N8_DENIED, v.N8_ABSENT))
-        self.assertEqual((1800000, 30, (10, 20, 30, 31), 10, 30, 5120), (
-            v.N4_MS, v.N4_MINUTES, v.N4_LIVE_MINUTES, v.N4_LIVE_FROM, v.N4_LIVE_TO, v.N4_LIVE_KB))
+        self.assertEqual((1800000, 30, (10, 20, 30, 31), 10, 30, 5120, 5120), (
+            v.N4_MS, v.N4_MINUTES, v.N4_LIVE_MINUTES, v.N4_LIVE_FROM, v.N4_LIVE_TO, v.N4_LIVE_KB, v.N4_NATIVE_KB))
         # the plan's, which are only recorded since run A
         self.assertEqual((2, 10, 30000, 20, 51200, 25600, 0.1), (
             v.N4_FROM_MINUTE, v.N4_TO_MINUTE, v.N4_MEDIAN_MS, v.N4_SAMPLES, v.N4_GROWTH_KB, v.N4_OVER_CONTROL_KB, v.N4_PAGES_APART))
@@ -1145,6 +1147,36 @@ class N4(Case):
         words = self.passes(n4("with_node", live=2000))
         self.assertIn("15500, 16500, 17500 and 17500 KB at minutes 10, 20, 30 and 31", words)
         self.assertIn("malloc 30000, 30000, 30000 and 30000", words)
+
+    def test_native_memory_that_grows_needs_a_person(self):
+        def grown(case, malloc, external=0, heap=0):
+            points = n4(case)["live"]
+            for one in points[2:]:
+                one["malloc"] += malloc
+                one["worker"] = dict(one["worker"], external=one["worker"]["external"] + external)
+                one["main"] = dict(one["main"], heap=one["main"]["heap"] + heap)
+            return n4(case) | {"live": points}
+        for case in ("with_node", "work_only"):
+            self.passes(grown(case, 5120))
+            words = "%s: A PERSON MUST LOOK: native memory grew 5121 KB from minute 10 to 30 that the live heap does not explain" % case
+            self.verdict("INCOMPLETE", words, grown(case, 5121))
+            # what V8 holds outside of its heap is malloc's; its heap is not, and what it let go of explains nothing
+            self.passes(grown(case, 7120, external=2000))
+            self.verdict("INCOMPLETE", words, grown(case, 7121, external=2000))
+            self.verdict("INCOMPLETE", words, grown(case, 5121, heap=2000))
+            self.verdict("INCOMPLETE", words, grown(case, 5121, external=-300))
+            # beside it, what the pages alone did
+            self.assertIn("without_node's grew 1200 KB", judged(grown(case, 5121))["n4"][1])
+            for spoiled, why in ((n4("without_node", malloc=[]), "no sample at minute 10"),
+                                 (n4("without_node", malloc=[5]), "malloc is not a list"),
+                                 (dict(n4("without_node"), status="timeout"), "it did not finish")):
+                self.assertIn("without_node's is unknown: " + why, judged(grown(case, 5121), spoiled)["n4"][1])
+            # a live heap that grew is the clearer answer
+            self.verdict("FAIL", "A PERSON MUST LOOK", grown(case, 20000, external=5121))
+            for n, minute in ((0, 10), (2, 30)):
+                points = lived()
+                del points[n]["malloc"]
+                self.verdict("INCOMPLETE", "no malloc", n4(case) | {"live": points})
 
     def test_a_point_that_shows_nothing(self):
         for n, minute in ((0, 10), (2, 30)):

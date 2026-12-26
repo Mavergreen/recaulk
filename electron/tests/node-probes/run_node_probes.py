@@ -1084,7 +1084,11 @@ class Probes(object):
                     report = app.reports(max(5, end - time.time()), watch, grace=20)[0]
                     if case != "work_only" and not self.windowless and report["pages_loaded"] < 0.9 * report["pages_opened"]:
                         raise Missing("not a timeout: only %(pages_loaded)s of the %(pages_opened)s pages opened were loaded" % report)
-                    found.append(dict(report, zero=int(app.zero), pids=pids(case, app), rss=sampled(report)))
+                    fields = dict(report, zero=int(app.zero), pids=pids(case, app), rss=sampled(report))
+                    if case == "without_node":      # the others have it at each mark
+                        fields["malloc"] = [[int(at - app.zero), json.loads(value)["in_use"]] for at, name, value in app.notes()
+                                            if name == "malloc"]
+                    found.append(fields)
                 except Crashed as crash:
                     crash.more = {"pids": pids(case, app), "crash_reports": crashes.look()}
                     found.append(crash)

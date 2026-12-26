@@ -110,7 +110,10 @@ n4      with_node, without_node, work_only    for 30 minutes: pages and Node's w
   live           with_node and work_only: [{"minute": N, "drained": bool, "main": HEAP, "worker": HEAP, "malloc": KB}...] at minutes 10,
                  20, 30, and 31, after one at rest. HEAP is {"heap": KB, "external": KB}, V8's heapUsed and external of that isolate,
                  right after a forced full collection and with no work under way; "drained" is false if some still was. "malloc" is
-                 what the whole process has in use from malloc then, recorded only
+                 what the whole process has in use from malloc then. If that grows more than the "external" of both can explain, it is
+                 INCOMPLETE: a person must look
+  malloc         without_node: [[MS, KB]...], what its process has in use from malloc, every 10 s. Said beside such a growth, since
+                 pages alone may use more and more too
   rss            [[MS, KB]...], the host's resident memory, once a second in the 30 s before minutes 2, 10, 20 and 30, and at least
                  every 10 s between. Recorded only: N4's verdict was the growth from minute 2 to 10 in run A
   pages_opened, pages_closed; pages_per_minute: [N...], those really closed in each minute from "from" on, the last one
@@ -240,9 +243,14 @@ N4_MS = N4_MINUTES * MINUTE_MS
 # rose by 0.58 and 0.56 MB a minute. Resident memory can not say whether that is a leak, or garbage that V8 has not collected yet;
 # what a full collection leaves can. If either were a leak, 20 minutes would show it: the slope alone is 11 MB, and two such steps, one
 # every 7 minutes, are 56. 5 MB is under half the smaller of the two, and 5 bytes for each operation: less than any lost object.
-# A heap without a leak varies far less: with this script alone under plain node 24.24.0 on 10.9.5, 2026-12-26, a stand-in for the
-# addon, it grew 109 KB from minute 10 to 30, over 1,055,660 operations. Resident memory grew 60 MB in those 20 minutes, in steps
+# A heap without a leak varies less: with this script alone under plain node 24.24.0 on 10.9.5, 2026-12-26, twice, over a million
+# operations from minute 10 to 30, it grew by 109 and by -975 KB, while resident memory went on growing in steps
 N4_LIVE_KB = 5 * 1024
+# Ours: malloc's growth from minute 10 to 30 that V8's external memory does not explain. Past it a person must look, for a leak in
+# native code is in no heap of V8's. In the second of those runs malloc had 10,910, 10,915 and 10,897 KB in use at the three marks, and
+# kept 138 to 146 MB of address space for it: much of what stays resident can be that. What pages do to it is not measured, so a run may
+# stop here for the pages alone; the line has what without_node's grew
+N4_NATIVE_KB = 5 * 1024
 N4_LIVE_MINUTES = (10, 20, 30, 31)      # the last after a minute at rest
 N4_LIVE_FROM, N4_LIVE_TO = 10, 30       # by then everything is loaded and compiled
 # The plan's limit, on resident memory. Recorded, not judged, since run A
@@ -985,9 +993,9 @@ def resident(report, minutes):
 
 def live(report):
     """{minute: KB}: what a full collection left at each mark, on the main thread and in the worker, V8's heap and what it holds
-    outside. And the words for all of it."""
+    outside; the words for all of it; and the KB that malloc's growth is over that of what V8 holds outside."""
     points = list_of(report, "live", lambda one: isinstance(one, dict), "marks")
-    size, malloc = {}, []
+    size, malloc, native = {}, [], {}
     for one in points:
         minute = count_of(one, "minute")
         if minute in size:
@@ -1000,6 +1008,7 @@ def live(report):
             if not parts[0] or not parts[2]:
                 raise Incomplete("a live heap at minute %d is 0" % minute)
             size[minute] = sum(parts)
+            native[minute] = count_of(one, "malloc"), parts[1] + parts[3]
         except Incomplete:
             if needed:
                 raise
@@ -1009,7 +1018,10 @@ def live(report):
         if minute not in size:
             raise Incomplete("no live heap at minute %d" % minute)
     series = lambda values: " and ".join(filter(None, [", ".join(values[:-1]), values[-1]]))
-    return size, "%s KB at minutes %s, with malloc %s" % (
+    (used, outside), (used_then, outside_then) = native[N4_LIVE_FROM], native[N4_LIVE_TO]
+    # V8's own heap is not malloc's, so only what V8 holds outside of it explains anything; one that shrank explains nothing
+    unexplained = used_then - used - max(0, outside_then - outside)
+    return size, unexplained, "%s KB at minutes %s, with malloc %s" % (
         series(["?" if kb is None else "%d" % kb for _, kb in sorted(size.items())]), series(["%d" % one for one in sorted(size)]),
         series(["%d" % kb if whole(kb) else "?" for kb in malloc]))
 
@@ -1029,6 +1041,22 @@ def pages(report):
         raise Incomplete("%d pages opened and %d closed" % (opened, closed))
     each_minute(report, "pages_per_minute", N4_PAGES_A_MINUTE, closed, "few pages")
     return opened
+
+
+def pages_malloc(run):
+    """How much malloc's use grew with the pages alone, in words for the person who must look. It decides nothing."""
+    try:
+        report = run.one("n4", "without_node")
+        start, _ = window_of(report, N4_MS)
+        used = list_of(report, "malloc", lambda one: isinstance(one, list) and len(one) == 2 and number(one[0]) and number(one[1]),
+                       "[time, KB]")
+        at = [[kb for ms, kb in used if start + minute * MINUTE_MS - N4_MEDIAN_MS <= ms <= start + minute * MINUTE_MS]
+              for minute in (N4_LIVE_FROM, N4_LIVE_TO)]
+        if not all(at):
+            raise Incomplete("no sample at minute %d" % (N4_LIVE_TO if at[0] else N4_LIVE_FROM))
+        return "without_node's grew %d KB" % (median(at[1]) - median(at[0]))
+    except Incomplete as why:
+        return "without_node's is unknown: %s" % why
 
 
 def judge_n4(run, found):
@@ -1056,13 +1084,17 @@ def judge_n4(run, found):
             found.note("closed %d to %d pages a minute" % (min(minutes), max(minutes)))
 
     def heap(case):
-        size, words = live(run.one("n4", case))
+        size, unexplained, words = live(run.one("n4", case))
         grew = size[N4_LIVE_TO] - size[N4_LIVE_FROM]
         words = "%s: the live heap grew %d KB from minute %d to %d: %s" % (case, grew, N4_LIVE_FROM, N4_LIVE_TO, words)
         if grew > N4_LIVE_KB:
             found.add("FAIL", words)
         else:
             found.note(words)
+        if unexplained > N4_NATIVE_KB:
+            found.add("INCOMPLETE", "%s: A PERSON MUST LOOK: native memory grew %d KB from minute %d to %d that the live heap does not "
+                      "explain, over %d; %s. This case's malloc and regions lines say more" % (
+                          case, unexplained, N4_LIVE_FROM, N4_LIVE_TO, N4_NATIVE_KB, pages_malloc(run)))
 
     def measured(case):
         """(MB grown from minute 2 to 10, the peak), for the plan's limit; and the later growth, said."""

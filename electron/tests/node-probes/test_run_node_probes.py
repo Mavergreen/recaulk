@@ -626,11 +626,12 @@ class Growth(Base):
                 if self.case == broken:
                     raise r.Crashed("signal 11")
                 rss = [[ms, 200 * 1024] for ms in range(0, 1870001, 1000)]
-                report = dict((name, value) for name, value in good[self.case].items() if name not in ("pids", "crash_reports"))
+                report = dict((name, value) for name, value in good[self.case].items() if name not in ("pids", "crash_reports", "malloc"))
                 return [dict(report, rss=rss, pages_loaded=report.get("pages_opened", 0))]
 
             def notes(self, name=None):
-                return [(5.0, "heap", "{\"ops\": 7}"), (5.5, "started", ""), (6.0, "jump", "5000 KB of " + self.case)]
+                return [(5.0, "heap", "{\"ops\": 7}"), (5.5, "started", ""), (5.7, "malloc", '{"in_use":9,"allocated":12}'),
+                        (6.0, "jump", "5000 KB of " + self.case)]
         for name, stand_in in (("App", App), ("webkit_children", lambda: set() if not self.started else {301})):
             self.addCleanup(setattr, r, name, getattr(r, name))
             setattr(r, name, stand_in)
@@ -646,6 +647,7 @@ class Growth(Base):
     def test_two_at_a_time(self):
         lines, found = self.ran(["without_node", "work_only"])
         self.assertEqual([found[case]["status"] for case in ("without_node", "work_only")], ["ok", "ok"])
+        self.assertEqual((found["without_node"]["malloc"], "malloc" in found["work_only"]), ([[5, 9]], False))
         # WebKit's processes belong to the app that has pages
         self.assertEqual((found["without_node"]["pids"], found["work_only"]["pids"]), ([300, 301], [300]))
 
