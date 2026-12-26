@@ -4,8 +4,9 @@
 //
 // The host's side: `a` is the text of clone.encode, of the list of arguments, or of the one value of a reply. `e`, in a reply or
 // a sync's answer, is text: String(error). preload-error's `a` is [path, error].
-//   unavailable: `a` is the name of a call that gives the app nothing and did nothing, once for each name and document.
-//   zoom, by prompt: `a`, if there is one, is the factor to set. The answer's `a` is the factor that the view has then.
+//   unavailable: `a` is the name of a call that gives the app nothing and did nothing, once for each name and document. In the
+//   inventory it is api:NAME@preload.
+//   zoom, by post: `a` is the factor to set. By prompt, without `a`: the answer's `a` is the factor that the view has.
 //   files, to here: `a` is no clone text but [{name, size, modified, path}]. modified is whole milliseconds since 1970, cut and
 //   not rounded, from stat's st_mtimespec.
 function ({ secret, nonce, viewId, surface, versions, systemVersion, argv, env, preloads }) {
@@ -36,15 +37,16 @@ function ({ secret, nonce, viewId, surface, versions, systemVersion, argv, env, 
   // which the app expects no return.
   const REJECTS = new Set(['desktopCapturer.getSources', 'process.getProcessMemoryInfo', 'webFrame.executeJavaScriptInIsolatedWorld']);
   const GOES_ON = new Set(['contextBridge.exposeInIsolatedWorld', 'crashReporter.addExtraParameter', 'crashReporter.removeExtraParameter',
-    'crashReporter.setUploadToServer', 'crashReporter.start', 'process.log', 'sharedTexture.setSharedTextureReceiver',
+    'crashReporter.setUploadToServer', 'crashReporter.start', 'sharedTexture.setSharedTextureReceiver',
     'webFrame.allowGuestViewElementDefinition', 'webFrame.clearCache', 'webFrame.setIsolatedWorldInfo',
     'webFrame.setName', 'webFrame.setSpellCheckProvider', 'webFrame.setVisualZoomLevelLimits']);
   const told = new Set();
-  function unavailable(what) {
+  // detail is for the warning only: what it names is the app's.
+  function unavailable(what, detail = '') {
     const message = `${what} is not available in a sandboxed preload here`;
     if (REJECTS.has(what)) return Promise.reject(new Error(message));
     if (!GOES_ON.has(what)) throw new Error(message);
-    console.warn(`${message}, and did nothing`);
+    console.warn(`${message}, and did nothing${detail}`);
     if (told.has(what) || !host.connected()) return undefined;
     told.add(what);
     try { host.post('unavailable', undefined, undefined, clone.encode(what)); } catch (e) { console.error(e); }
@@ -424,7 +426,7 @@ function ({ secret, nonce, viewId, surface, versions, systemVersion, argv, env, 
   const exposeInMainWorld = (key, api) => { bridge.request(`{"op":"expose","key":${JSON.stringify(String(key))},"v":${bridge.encode(api)}}`); };
   const bridgeMethods = {
     exposeInMainWorld,
-    exposeInIsolatedWorld(world, key, api) { if (world === 0) exposeInMainWorld(key, api); else unavailable('contextBridge.exposeInIsolatedWorld'); },
+    exposeInIsolatedWorld(world, key, api) { if (world === 0) exposeInMainWorld(key, api); else unavailable('contextBridge.exposeInIsolatedWorld', `: world ${String(world)} gets no ${String(key)}`); },
     executeInMainWorld(script) {
       if (script === null || typeof script !== 'object') throw new TypeError('Invalid script');
       if (typeof script.func !== 'function') throw new TypeError("Function 'func' is required in script");
@@ -434,9 +436,10 @@ function ({ secret, nonce, viewId, surface, versions, systemVersion, argv, env, 
     },
   };
 
-  // The view's zoom, which the app's main process sets too. Electron's level is the power of 1.2.
-  function zoom(factor) {
-    const answer = host.ask('zoom', undefined, undefined, factor === undefined ? undefined : clone.encode(factor));
+  // The view's zoom, which the app's main process sets too. Electron's level is the power of 1.2. Only asking takes a prompt,
+  // which ends full screen and a pointer lock (UNVERIFIED: F15); a post before it arrives first (UNVERIFIED: F3).
+  function zoom() {
+    const answer = host.ask('zoom');
     if (answer === null) throw new Error('webFrame: no answer from the app about the zoom');
     if ('e' in answer) throw new Error(answer.e);
     return clone.decode(answer.a);
@@ -444,29 +447,50 @@ function ({ secret, nonce, viewId, surface, versions, systemVersion, argv, env, 
   function setZoom(given, factor) {
     if (typeof given !== 'number' || !Number.isFinite(factor)) throw new TypeError('the zoom must be a finite number');
     if (factor < Number.EPSILON) throw new Error("'zoomFactor' must be a double greater than 0.0");
-    zoom(factor);
+    host.post('zoom', undefined, undefined, clone.encode(factor));
   }
 
   // insertCSS is a style element before all that the page has, so that the page's own rules win over an equal one, as in Electron.
+  // One that comes before the document has an element waits for it.
   const styles = new Map();        // by key, in the order they came
   const rootOf = getter(Document.prototype, 'documentElement');
+  function place(style) {
+    const root = rootOf(document);
+    const last = [...styles.values()].filter((each) => each.parentNode === root).pop();
+    root.insertBefore(style, last ? last.nextSibling : root.firstChild);
+    if (style.sheet) return;
+    style.remove();
+    throw new Error('webFrame.insertCSS: the page does not allow the style');
+  }
+  const waiting = new Set();
+  const forRoot = new MutationObserver(placeWaiting);
+  function placeWaiting() {
+    if (rootOf(document) === null) return;
+    forRoot.disconnect();
+    for (const key of waiting) try { place(styles.get(key)); } catch (error) { styles.delete(key); console.error(error); }
+    waiting.clear();
+  }
   function insertCSS(css, options) {
     const { cssOrigin = 'author' } = options || {};
     if (cssOrigin === 'user') unavailable('webFrame.insertCSS with cssOrigin user');
     if (cssOrigin !== 'author') throw new TypeError(`webFrame.insertCSS: no cssOrigin ${cssOrigin}`);
-    const root = rootOf(document);
-    if (root === null) throw new Error('webFrame.insertCSS: the document has no element yet');
     const style = createElement(document, 'style');
     style.textContent = String(css);
-    const last = [...styles.values()].filter((each) => each.parentNode === root).pop();
-    root.insertBefore(style, last ? last.nextSibling : root.firstChild);
-    if (!style.sheet) {
-      style.remove();
-      throw new Error('webFrame.insertCSS: the page does not allow the style');
-    }
     const key = `recaulk-css-${nextId++}`;
+    if (rootOf(document) === null) {
+      waiting.add(key);
+      forRoot.observe(document, { childList: true });
+    } else {
+      placeWaiting();
+      place(style);
+    }
     styles.set(key, style);
     return key;
+  }
+  function removeInsertedCSS(key) {
+    waiting.delete(key);
+    if (styles.has(key)) styles.get(key).remove();
+    styles.delete(key);
   }
 
   const frameMethods = {
@@ -483,7 +507,7 @@ function ({ secret, nonce, viewId, surface, versions, systemVersion, argv, env, 
     getZoomFactor: () => zoom(),
     getZoomLevel: () => Math.round(Math.log(zoom()) / Math.log(1.2) * 1e9) / 1e9 + 0,
     insertCSS,
-    removeInsertedCSS(key) { if (styles.has(key)) styles.get(key).remove(); styles.delete(key); },
+    removeInsertedCSS,
   };
 
   const [sizeOf, nameOf, modifiedOf] = [getter(Blob.prototype, 'size'), getter(File.prototype, 'name'), getter(File.prototype, 'lastModified')];
@@ -493,7 +517,8 @@ function ({ secret, nonce, viewId, surface, versions, systemVersion, argv, env, 
       if (!(file instanceof Blob)) throw new TypeError('getPathForFile expected to receive a File object but one was not provided');
       if (!(file instanceof File)) return '';
       const [name, size, modified] = isCrossed(file) ? [file.name, file.size, file.lastModified] : [nameOf(file), sizeOf(file), modifiedOf(file)];
-      // A File may tell its time in whole seconds (UNVERIFIED). Then every file of that second is meant.
+      // WebKit's File tells its time in whole seconds, by reading WebCore/fileapi/File.cpp (UNVERIFIED). So every file of that
+      // second is meant.
       const sameTime = (noted) => noted === modified || (modified % 1000 === 0 && noted - noted % 1000 === modified);
       const paths = new Set(files.filter((noted) => noted.name === name && noted.size === size && sameTime(noted.modified)).map((noted) => noted.path));
       if (paths.size > 1) throw new Error(`webUtils.getPathForFile: cannot tell which file ${name} is, of ${paths.size} with its name, size and time`);
@@ -521,6 +546,7 @@ function ({ secret, nonce, viewId, surface, versions, systemVersion, argv, env, 
     argv, env, versions, version: `v${versions.node}`, arch: 'x64', platform: 'darwin', execPath: argv[0] || '', type: 'renderer', sandboxed: true,
     isMainFrame: true, contextIsolated: true, contextId: `${viewId}-${host.documentId()}`, noDeprecation: undefined,
     pid: 0,      // no public API gives the page's process
+    log: (message) => { console.log(String(message)); },
     getSystemVersion: () => (systemVersion === undefined ? unavailable('process.getSystemVersion') : systemVersion),
     uptime: () => (Date.now() - started) / 1000,
   };

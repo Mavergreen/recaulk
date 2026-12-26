@@ -120,12 +120,19 @@ function DOM(host, hasHandler) {
     get name() { return impl(this, is('File')).name; }
     get lastModified() { return impl(this, is('File')).lastModified; }
   }
+  class MutationObserver {
+    #call;
+    constructor(fn) { this.#call = () => fn([], this); }
+    observe(node, { childList }) { if (childList && impl(node) === host.documentImpl) host.observe(this.#call); }
+    disconnect() { host.unobserve(this.#call); }
+  }
   class TextEncoder { encode(s) { return Uint8Array.from(host.utf8(String(s))); } }
   class TextDecoder { decode(b) { return host.text(b); } }
   Object.assign(kinds, { EventTarget, Node, Document, HTMLDocument, Element, HTMLStyleElement, HTMLMediaElement, Event, MouseEvent, PageTransitionEvent, Blob, File });
   const define = (name, value, more) => Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, ...more });
   for (const name of Object.keys(kinds)) define(name, kinds[name]);
   for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent']) define(name, EventTarget.prototype[name]);
+  define('MutationObserver', MutationObserver);
   define('TextEncoder', TextEncoder); define('TextDecoder', TextDecoder);
   define('window', globalThis, { writable: false, configurable: false });
   define('document', wrap(host.documentImpl), { writable: false, configurable: false });
@@ -148,7 +155,7 @@ const loneSurrogate = (s) => typeof s === 'string' && !s.isWellFormed();
 // document with no element yet. dead: prompt gives null.
 class View {
   constructor(options = {}) {
-    this.options = { order: ['page', 'preload', 'private'], version: '44.12.2', preloads: [], ...options };
+    this.options = { order: ['page', 'preload', 'private'], version: '44.12.2', systemVersion: '10.9.5', preloads: [], ...options };
     this.nonce = hex();
     this.secrets = { preload: hex(), private: hex() };
     this.viewId = 7;
@@ -172,12 +179,20 @@ class View {
     const target = (kind, more) => ({ kind, listeners: [], parent: null, ...more });
     this.windowImpl = target('Window', {});
     this.documentImpl = target('HTMLDocument', { nodeType: 9, named: new Map(), parent: this.windowImpl, children: [] });
-    this.root = this.options.noRoot ? null : target('Element', { nodeType: 1, attributes: new Map(), children: [], text: '', parent: this.documentImpl });
+    this.root = null;
+    this.observers = new Set();
+    if (!this.options.noRoot) this.addRoot();
     this.zoom = 1;
     this.worlds = {};
     for (const world of new Set(['page', ...this.options.order])) this.worlds[world] = this.makeWorld(world);
     if (this.options.before) this.page(this.options.before);
     this.inject();
+  }
+
+  // The parser makes the document's element, and tells who watches the document for it.
+  addRoot(tell = true) {
+    this.root = { kind: 'Element', nodeType: 1, listeners: [], attributes: new Map(), children: [], text: '', parent: this.documentImpl };
+    if (tell) for (const call of [...this.observers]) call();
   }
 
   makeWorld(world) {
@@ -190,7 +205,7 @@ class View {
       attribute: (i, n) => (i.attributes.has(n) ? i.attributes.get(n) : null), setAttribute: (i, n, v) => { i.attributes.set(n, v); }, removeAttribute: (i, n) => { i.attributes.delete(n); },
       element: (tag) => ({ kind: /^(audio|video)$/.test(tag) ? 'HTMLMediaElement' : tag === 'style' ? 'HTMLStyleElement' : 'Element', nodeType: 1, children: [], text: '', listeners: [], parent: null,
         attributes: new Map(), paused: true, ended: false, muted: false, volume: 1 }),
-      root: () => this.root,
+      root: () => this.root, observe: (call) => { this.observers.add(call); }, unobserve: (call) => { this.observers.delete(call); },
       unlink: (i) => { if (i.parent) i.parent.children = i.parent.children.filter((c) => c !== i); i.parent = null; },
       insert(into, i, next) {
         this.unlink(i);
@@ -248,7 +263,7 @@ class View {
     const argument = {
       page: { nonce },
       preload: { secret: this.secrets.preload, nonce, viewId, surface, versions: { electron: version, node: '24.6.0' },
-        argv: ['/App/Helper', '--flag'], env: { HOME: '/Users/x' }, systemVersion: '10.9.5', preloads },
+        argv: ['/App/Helper', '--flag'], env: { HOME: '/Users/x' }, systemVersion: this.options.systemVersion, preloads },
       private: { secret: this.secrets.private, viewId },
     };
     for (const world of order) {
@@ -282,7 +297,7 @@ class View {
       const from = this.take('prompt', world, sent, m);
       if (!from) return null;
       // The factor as clone.encode has a number: as it is.
-      if (m.k === 'zoom') { if (m.a !== undefined) this.zoom = JSON.parse(m.a).root; answer = { a: JSON.stringify({ v: 1, root: this.zoom, nodes: [] }) }; }
+      if (m.k === 'zoom' && m.a === undefined) { answer = { a: JSON.stringify({ v: 1, root: this.zoom, nodes: [] }) }; }
       else if (m.k === 'sync') answer = this.options.sync ? this.options.sync(m, this) : null;
       else throw new Error(`prompt carried ${m.k}`);
     }
@@ -301,7 +316,10 @@ class View {
     return { t: token, d: this.document.id };
   }
 
-  post(world, text) { this.take('post', world, text, JSON.parse(text)); }
+  post(world, text) {
+    const m = JSON.parse(text);
+    if (this.take('post', world, text, m) && m.k === 'zoom') this.zoom = JSON.parse(m.a).root;
+  }
 
   take(via, world, text, m) {
     if (Object.values(m).some(loneSurrogate)) throw new Error('Foundation cannot read a lone surrogate');

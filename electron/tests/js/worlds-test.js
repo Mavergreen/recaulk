@@ -540,10 +540,10 @@ inEveryOrder('a call that gives nothing and does nothing here goes on, with a wa
   const calls = { 'webFrame.setName': `('x')`, 'webFrame.clearCache': '()', 'webFrame.setSpellCheckProvider': `('en', {})`, 'webFrame.setIsolatedWorldInfo': '(1, {})',
     'webFrame.allowGuestViewElementDefinition': '({}, () => {})', 'crashReporter.removeExtraParameter': `('a')`, 'crashReporter.start': '({})', 'crashReporter.setUploadToServer': '(true)' };
   for (const [name, args] of Object.entries(calls)) assert.strictEqual(old.preload(`e.${name}${args}`), undefined, name);
-  assert.strictEqual(old.preload(`p.log('x')`), undefined);
-  assert.deepStrictEqual(old.absent(), [...Object.keys(calls), 'process.log']);
+  assert.deepStrictEqual(old.absent(), Object.keys(calls));
   view.preload(`e.contextBridge.exposeInIsolatedWorld(5, 'other', {}); e.sharedTexture.setSharedTextureReceiver(() => {})`);
   assert.deepStrictEqual(view.absent().slice(2), ['contextBridge.exposeInIsolatedWorld', 'sharedTexture.setSharedTextureReceiver']);
+  assert.ok(view.logs.some((l) => l.kind === 'warn' && /exposeInIsolatedWorld is not available.*world 5.*other/.test(l.text)), 'the warning names the world and the API');
   assert.strictEqual(view.page('typeof other'), 'undefined');
   assert.deepStrictEqual(view.refused, []);
 });
@@ -581,6 +581,17 @@ inEveryOrder('the ipcRenderer and webFrame that a page is given have what Electr
   assert.deepStrictEqual(VERSIONS.map((v) => surfaces.rows[v].methodsOn.ipcRenderer), ['object', 'object', 'object', 'prototype']);
 });
 
+test('without a systemVersion getSystemVersion throws, and makes none up', () => {
+  const view = new View({ systemVersion: undefined, preloads: [{ path: '/p', source: ALL }] });
+  assert.throws(() => view.preload('p.getSystemVersion()'), /process\.getSystemVersion is not available/);
+});
+
+test('process.log, where the version has it, writes to the console', () => {
+  const view = new View({ version: '9.4.4', preloads: [{ path: '/p', source: `${ALL} process.log('a line')` }] });
+  assert.deepStrictEqual(view.logs, [{ world: 'preload', kind: 'log', text: 'a line' }]);
+  assert.deepStrictEqual(view.absent(), []);
+});
+
 inEveryOrder('process.getSystemVersion, uptime and pid', (order) => {
   const view = new View({ order, preloads: [{ path: '/p', source: `${ALL} window.version = process.getSystemVersion()` }] });
   assert.strictEqual(view.preload('version'), '10.9.5');
@@ -588,11 +599,15 @@ inEveryOrder('process.getSystemVersion, uptime and pid', (order) => {
   assert.strictEqual(view.preload('p.pid'), 0);
 });
 
-inEveryOrder('zoom is the host\'s, asked for and set in one message', (order) => {
+inEveryOrder('zoom is the host\'s: set by a post, and only the two getters prompt', (order) => {
   const view = new View({ order, preloads: [{ path: '/p', source: `${ALL} e.webFrame.setZoomFactor(1.5); window.at = e.webFrame.getZoomFactor()` }] });
   assert.deepStrictEqual([view.zoom, view.preload('at')], [1.5, 1.5]);
   const sent = view.of('zoom');
   assert.deepStrictEqual(sent.map((m) => [Object.keys(m).join(), m.a && JSON.parse(m.a).root]), [['t,k,a', 1.5], ['t,k', undefined]]);
+  assert.deepStrictEqual(view.messages.filter((x) => x.m.k === 'zoom').map((x) => x.via), ['post', 'prompt']);
+  const prompts = view.promptTexts.length;
+  view.preload('e.webFrame.setZoomFactor(1.25); e.webFrame.setZoomLevel(1)');
+  assert.strictEqual(view.promptTexts.length, prompts, 'a prompt would end full screen');
   for (const level of [0, 1, 0.5, -3, 2.25]) {
     view.preload(`e.webFrame.setZoomLevel(${level})`);
     assert.ok(Math.abs(view.zoom - 1.2 ** level) < 1e-12, `${level}`);
@@ -605,7 +620,7 @@ inEveryOrder('zoom is the host\'s, asked for and set in one message', (order) =>
   for (const call of [`setZoomFactor('2')`, 'setZoomFactor(NaN)', 'setZoomFactor()', 'setZoomLevel(Infinity)', 'setZoomLevel(1e9)', 'setZoomLevel({})']) assert.throws(() => view.preload(`e.webFrame.${call}`), { name: 'TypeError' }, call);
   assert.strictEqual(view.of('zoom').length, before);
   view.dead = true;
-  for (const call of ['getZoomFactor()', 'getZoomLevel()', 'setZoomFactor(1)']) assert.throws(() => view.preload(`e.webFrame.${call}`), /no answer/, call);
+  for (const call of ['getZoomFactor()', 'getZoomLevel()']) assert.throws(() => view.preload(`e.webFrame.${call}`), /no answer/, call);
 });
 
 inEveryOrder('insertCSS puts a style before the page\'s own, in turn, and its key takes it away', (order) => {
@@ -626,12 +641,33 @@ inEveryOrder('insertCSS puts a style before the page\'s own, in turn, and its ke
   assert.strictEqual(view.styles().length, 2);
 });
 
-test('insertCSS says so when the page\'s policy or an empty document stops it, and leaves nothing', () => {
+test('insertCSS says so when the page\'s policy stops it, and leaves nothing', () => {
   const view = new View({ noInlineStyle: true, preloads: [{ path: '/p', source: ALL }] });
   assert.throws(() => view.preload(`e.webFrame.insertCSS('a{}')`), /insertCSS/);
   assert.deepStrictEqual(view.styles(), []);
-  const empty = new View({ noRoot: true, preloads: [{ path: '/p', source: ALL }] });
-  assert.throws(() => empty.preload(`e.webFrame.insertCSS('a{}')`), /insertCSS/);
+});
+
+inEveryOrder('insertCSS before the document has an element waits for it, in turn', (order) => {
+  const source = `${ALL} window.keys = ['a{}', 'b{}', 'c{}'].map((css) => e.webFrame.insertCSS(css)); e.webFrame.removeInsertedCSS(keys[1]); e.contextBridge.exposeInMainWorld('api', { n: 1 });`;
+  const view = new View({ order, noRoot: true, preloads: [{ path: '/p', source }] });
+  assert.strictEqual(view.page('api.n'), 1, 'the rest of the preload ran');
+  view.addRoot();
+  assert.deepStrictEqual(view.styles().map((x) => x[1]), ['a{}', 'c{}']);
+  assert.strictEqual(view.observers.size, 0);
+  assert.deepStrictEqual(view.logs, []);
+  view.preload(`e.webFrame.insertCSS('d{}'); e.webFrame.removeInsertedCSS(keys[0])`);
+  assert.deepStrictEqual(view.styles().map((x) => x[1]), ['c{}', 'd{}']);
+  // A call between the element and the word of it still comes last.
+  const between = new View({ order, noRoot: true, preloads: [{ path: '/p', source }] });
+  between.addRoot(false);
+  between.preload(`e.webFrame.insertCSS('d{}')`);
+  assert.deepStrictEqual(between.styles().map((x) => x[1]), ['a{}', 'c{}', 'd{}']);
+  assert.strictEqual(between.observers.size, 0);
+  // By then no call is left to throw from.
+  const refused = new View({ order, noRoot: true, noInlineStyle: true, preloads: [{ path: '/p', source }] });
+  refused.addRoot();
+  assert.deepStrictEqual(refused.styles(), []);
+  assert.strictEqual(refused.logs.filter((l) => l.kind === 'error' && /insertCSS/.test(l.text)).length, 2);
 });
 
 test('webFrame\'s properties that a main frame knows', () => {
