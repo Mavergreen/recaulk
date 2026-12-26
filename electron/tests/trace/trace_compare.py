@@ -11,8 +11,10 @@ its request's lane, prefixed "res" or "reply".
 lanes prints the lanes that are not the same in every DIR, one a line, then a "#" line with how many they are and the
 share of all frames they hold, and exits 0. compare prints the same share for the lanes FILE lists.
 compare prints "FAIL lane ..." for each lane that differs, "INCOMPLETE ..." for each reason a trace cannot be judged,
-or "PASS"; it exits 0 on PASS, 1 on FAIL, 2 on INCOMPLETE, which wins over FAIL. A lane that is the same in every
---before pass must be the same in every --after pass, listed or not. One that varies must be named in FILE (one a
+or "PASS"; it exits 0 on PASS, 1 on FAIL, 2 on INCOMPLETE, which wins over FAIL. Before that it prints "history ..."
+lines, which change no verdict: a person must see whether a page that goBack or goForward replaced shows in as many
+passes after the change as before (see overtaken_loads). A lane that is the same in every --before pass must be the same
+in every --after pass, listed or not. One that varies must be named in FILE (one a
 line, "#" starts a comment), and is then compared by the set of frames seen, whatever ids they carry: an --after pass
 may hold no frame that no --before pass held, and must hold every frame that all of them did. Heartbeats are not
 compared, except that a stream which had any must still have one.
@@ -399,19 +401,25 @@ def png_rows(data):
 
 
 def screen_picture(text):
-    """A picture of the whole screen without the menu bar's right half, which has the clock, and the Dock, which has the
-    Trash and the Downloads stack: all else on the screen was the same, pixel for pixel, in every pass of G1."""
+    """A picture of the whole screen without the menu bar's right half, which has the clock, and the end of the Dock,
+    which has the Downloads stack and the Trash: all else on the screen was the same, pixel for pixel, in every pass of
+    G1."""
     read = png_rows(unbase64(text))
     if read is None:
         return text
     shape, others, size, rows = read
     width, height = shape[:2]
     digest = hashlib.sha1()
-    # the menu bar is 22 of the guest's 800 rows, and the Dock's icons begin at 732; making a thumbnail spreads each by
-    # up to two of its own rows
-    menu_bar, dock = (height * 3 + 99) // 100 + 2, height * 9 // 10 - 2
-    for y, row in enumerate(rows[:max(dock, 0)]):
-        digest.update(bytes(row[:width // 2 * size] if y < menu_bar else row))
+    # the guest's screen is 1280 by 800: the menu bar is 22 rows, and the stack and the Trash differed at 1028 to 1147
+    # across, from 732 down. Making a thumbnail spreads each by up to two of its own pixels
+    menu_bar, dock = (height * 3 + 99) // 100 + 2, height * 91 // 100 - 2
+    left, right = max(width * 8 // 10 - 2, 0) * size, (width * 9 // 10 + 2) * size
+    for y, row in enumerate(rows):
+        if y < menu_bar:
+            row = row[:width // 2 * size]
+        elif y >= dock:
+            row = row[:left] + row[right:]
+        digest.update(bytes(row))
     return {u"screen": shape, u"chunks": others, u"pixels": digest.hexdigest()}
 
 
@@ -426,7 +434,6 @@ class Settled(object):
     def __init__(self):
         self.ciphers = Names()
         self.first_slow = None
-        self.received = {}
         self.requests = {}
         self.latest = None
 
@@ -468,17 +475,6 @@ class Settled(object):
             part["filename"] = name
         return part
 
-    def is_extra_part(self, part):
-        """Whether PART says that some of a body the server wrote at once has come: how many reads that takes is up to
-        the kernel. A body that takes longer still has every report compared."""
-        ident, count, total = part.get("downloadId"), part.get("receivedBytes"), part.get("totalBytes")
-        if not isinstance(count, INTEGERS) or not isinstance(total, INTEGERS):
-            return False
-        ident = json.dumps(ident)
-        before, self.received[ident] = self.received.get(ident, 0), count
-        # spec: electron/upstream/tests/app/server.js /download -- 65536 bytes in one response.end()
-        return part.get("state") == "progressing" and total == 65536 and before < count < total
-
     # spec: electron/runtime/host/EHWindow.m describeRequest: -- the id is an object's hash, which is its address, and
     #       WebKit makes a new request where an old one was. So an id that comes back, after another, for another URL
     #       or for a stage it has had, is a new request's; one that every request had would come back at once
@@ -493,7 +489,33 @@ class Settled(object):
         return [ident, known[0]] if known[0] else ident
 
 
-def overtaken_loads(streams):
+def extra_parts(frames):
+    """Which of fd3.out's FRAMES say only that some of a body the server wrote at once has come: how many reads that
+    takes is up to the kernel. Each must count up, and say what the next report left in says. A body that takes longer
+    still has every report compared."""
+    received, reports, extra = {}, collections.defaultdict(list), set()
+    for at, frame in enumerate(frames):
+        part = payload(frame)
+        if frame.get("n") != "download.updated":
+            continue
+        ident, count, total = json.dumps(part.get("downloadId")), part.get("receivedBytes"), part.get("totalBytes")
+        partial = False
+        if isinstance(count, INTEGERS) and isinstance(total, INTEGERS):
+            # spec: electron/upstream/tests/app/server.js /download -- 65536 bytes in one response.end()
+            partial = total == 65536 and received.get(ident, 0) < count < total
+            received[ident] = count
+        reports[ident].append((at, partial, json.dumps(dict(frame, p=dict(part, receivedBytes=0)), sort_keys=True)))
+    for some in reports.values():
+        kept = None
+        for at, partial, says in reversed(some):
+            if partial and says == kept:
+                extra.add(at)
+            else:
+                kept = says
+    return extra
+
+
+def overtaken_loads(streams, notes=None):
     """{stream: the frames to leave out} for a history load that showed before the next history command replaced it.
 
     spec: electron/upstream/tests/app/suites/11-web-contents.js "navigation history moves back and forward" -- its wait
@@ -501,7 +523,10 @@ def overtaken_loads(streams):
           If Node answers the load's protocol.request after it sends goForward, the load fails unseen (4 of G1's 5
           passes); if before, its page shows, runs its preload and then fails with the same -999, and the page after it
           is asked for again (1 of 5). Only which came first differs, so what the page added is left out: when every
-          frame of it is there, and is what the next load made.
+          frame of it is there, in order, and is what the next load made.
+
+    NOTES, a list, is given what compare says of each history load that was replaced: whether it showed is no fault, but
+    if it does so far more often after a change than before, the host takes Node's messages at another pace.
     """
     out, into, bridge = streams["fd3.out"], streams["fd3.in"], streams["bridge.jsonl"]
     dropped = dict((stream, set()) for stream in STREAMS)
@@ -522,12 +547,14 @@ def overtaken_loads(streams):
         window, url = part.get("windowId"), part.get("url")
         if part.get("errorCode") != -999 or window is None or url is None:
             continue
+        note = None
+
         started = where(out, lambda frame: event(frame, "window.willNavigate", window), 0, failed)
         shown = where(out, lambda frame: event(frame, "window.didNavigate", window), started[-1] if started else 0,
                       failed)
         again = where(out, lambda frame: event(frame, "window.willNavigate", window), failed)
         after = where(out, lambda frame: event(frame, "window.didNavigate", window), failed)
-        if not started or len(shown) != 1 or payload(out[shown[0]]).get("url") != url or not again or not after:
+        if not started or not again or not after:
             continue
         target = payload(out[again[0]]).get("url")
         if payload(out[after[0]]).get("url") != target or again[0] > after[0]:
@@ -535,16 +562,34 @@ def overtaken_loads(streams):
         replaced = [commands[json.dumps(frame["id"])] for frame in out[failed:after[0]]
                     if frame["t"] == "res" and json.dumps(frame["id"]) in commands
                     and isinstance(frame.get("r"), dict) and frame["r"].get("url") == target]
-        first = where(out, lambda frame: event(frame, "protocol.request", None, url), started[-1], shown[0])
+        first = where(out, lambda frame: event(frame, "protocol.request", None, url), started[-1],
+                      shown[0] if shown else failed)
         second = where(out, lambda frame: event(frame, "protocol.request", None, target), again[0], after[0])
-        if len(replaced) != 1 or len(first) != 1 or len(second) != 1:
+        if len(replaced) != 1 or len(first) != 1:
             continue
 
         def answers(request):
             ident = payload(out[request]).get("requestId")
             return where(into, lambda frame: frame.get("m") == "protocol.respond"
                          and payload(frame).get("requestId") == ident)
-        if len(answers(first[0])) != 1 or answers(first[0])[0] > replaced[0] or len(answers(second[0])) != 1:
+        if len(answers(first[0])) != 1:
+            continue
+        in_time = answers(first[0])[0] < replaced[0]
+        if notes is not None:
+            note = [u"%s replaced the load of %s, which Node had answered %s it: the page %s, " % (
+                payload(into[replaced[0]])["what"], MADE_DIR.sub(u"<made>", PORT.sub(u"<port>", url)),
+                u"before" if in_time else u"after", u"showed" if shown else u"did not show"), False]
+            notes.append(note)
+        if not in_time or len(shown) != 1 or payload(out[shown[0]]).get("url") != url or len(second) != 1:
+            continue
+
+        def alike(request):
+            """What REQUEST and its answer say, but for its id."""
+            told = [payload(out[request])] + [payload(into[at]) for at in answers(request)]
+            return json.dumps([dict(one, requestId=None) for one in told], sort_keys=True)
+        # the last time the page was asked for
+        before = where(out, lambda frame: event(frame, "protocol.request", None, target), 0, second[0])
+        if not before or len(answers(second[0])) != 1 or alike(second[0]) != alike(before[-1]):
             continue
 
         syncs = where(out, lambda frame: frame.get("m") == "ipc.rendererSync" and channel_of(payload(frame)) == SYNC)
@@ -556,6 +601,8 @@ def overtaken_loads(streams):
         made = [load_frames(streams, window, syncs, asks, number) for number in (nth[0], nth[0] + 1)]
         if not made[0] or not made[1] or made[0][1] != made[1][1]:
             continue
+        if note:
+            note[1] = True
         for stream, frames in made[0][0].items():
             dropped[stream].update(frames)
         dropped["fd3.out"].update([shown[0], second[0]])
@@ -569,13 +616,19 @@ def load_frames(streams, window, syncs, asks, number):
     if number >= len(syncs):
         return None
     out, into, bridge = streams["fd3.out"], streams["fd3.in"], streams["bridge.jsonl"]
-    found, says = dict((stream, []) for stream in STREAMS), []
+    found, says, reports = dict((stream, []) for stream in STREAMS), [], collections.defaultdict(int)
 
     def take(stream, at, label, value):
         said = [label, json.dumps(value, sort_keys=True)]
         found[stream].append(at)
-        # it may report twice: see normalize
-        if label[1] != FINDINGS or said not in says:
+        if FINDINGS in label:
+            reports[stream] += 1
+        # it may report twice, and Node may answer its two invokes in either order: see normalize
+        if FINDINGS in label and says[-1:] == [said]:
+            return
+        if INVOKE_REPLY in label and says[-1:] > [said] and says[-1][0] == label:
+            says.insert(-1, said)
+        else:
             says.append(said)
 
     ends = syncs[number + 1:] + [len(out)]
@@ -583,7 +636,8 @@ def load_frames(streams, window, syncs, asks, number):
         channel = channel_of(payload(out[at]))
         if (out[at].get("m") or out[at].get("n") or "").startswith("ipc.") and channel in PRELOAD_SENDS \
                 and payload(out[at]).get("windowId") == window:
-            take("fd3.out", at, ["fd3.out", channel], payload(out[at]))
+            take("fd3.out", at, ["fd3.out", out[at]["t"], out[at].get("m") or out[at].get("n"), channel],
+                 payload(out[at]))
     ident = json.dumps(out[syncs[number]].get("id"))
     for at, frame in enumerate(into):
         if frame["t"] == "res" and json.dumps(frame["id"]) == ident:
@@ -610,13 +664,41 @@ def load_frames(streams, window, syncs, asks, number):
             break
         reads, value = page_value(record)
         if record["kind"] in ("send", "sendSync") and record["view"] == sender and channel_of(value) in PRELOAD_SENDS:
-            take("bridge.jsonl", at, ["bridge.jsonl", channel_of(value)], value)
+            take("bridge.jsonl", at, ["bridge.jsonl", record["kind"], channel_of(value)], value)
         elif record["kind"] == "reply" and record["view"] == sender and not replied:
             replied = True
             take("bridge.jsonl", at, ["bridge.jsonl", "reply"], value)
         elif reads == "parts" and record["view"] == view and channel_of(value[1]) == INVOKE_REPLY:
             take("bridge.jsonl", at, ["bridge.jsonl", INVOKE_REPLY], value)
-    return found, sorted(says)
+    if not all(reports[stream] in (1, 2) for stream in ("fd3.out", "bridge.jsonl")):
+        return None
+    return found, says
+
+
+def passed_on(streams):
+    """[(lane, whether the host passed on what it should)], from every frame there is, those left out too."""
+    reports = dict((stream, 0) for stream in ("fd3.out", "bridge.jsonl"))
+    replies = dict((stream, []) for stream in ("fd3.in", "bridge.jsonl"))
+    for frame in streams["fd3.out"]:
+        reports["fd3.out"] += channel_of(payload(frame)) == FINDINGS
+    for frame in streams["fd3.in"]:
+        if frame.get("m") == "window.send" and channel_of(payload(frame)) == INVOKE_REPLY:
+            replies["fd3.in"].append(json.dumps(payload(frame), sort_keys=True))
+    for record in streams["bridge.jsonl"]:
+        reads, value = page_value(record)
+        if record["dir"] == "in":
+            reports["bridge.jsonl"] += channel_of(value) == FINDINGS
+        elif reads == "parts" and channel_of(value[1]) == INVOKE_REPLY:
+            replies["bridge.jsonl"].append(json.dumps(value[1], sort_keys=True))
+    found = []
+    if any(reports.values()):
+        found.append((lane_name(FINDINGS, u"passed on"), reports["fd3.out"] == reports["bridge.jsonl"]))
+    # spec: electron/runtime/js/electron/index.js __electron_invoke_reply -- Node answers the preload's two invokes as
+    #       each settles, in either order; the page must get them in the order Node sent them
+    if any(replies.values()):
+        found.append((lane_name(INVOKE_REPLY, u"in the order Node sent them"),
+                      replies["fd3.in"] == replies["bridge.jsonl"]))
+    return found
 
 
 def lane_name(*parts):
@@ -626,7 +708,9 @@ def lane_name(*parts):
 def normalize(streams):
     """[(lane, frame, frame without its numbered names)], each stream's heartbeats as one frame. Two frames are the same when their text
     is: JSON with sorted keys, where 1, 1.0 and true all differ, as Python's == does not say."""
+    host_kept = passed_on(streams)
     overtaken = overtaken_loads(streams)
+    overtaken["fd3.out"] |= extra_parts(streams["fd3.out"])
     streams = dict((stream, [frame for at, frame in enumerate(streams[stream]) if at not in overtaken[stream]])
                    for stream in STREAMS)
     settled = Settled()
@@ -665,26 +749,22 @@ def normalize(streams):
         return (frame.get("m") or frame.get("n"), channel_of(part), seen)
 
     # platform: preload.js -- it reports once its invokes have settled, and again at DOMContentLoaded if that is still
-    #           to come, so a page load has one report or two that are alike. Both must be passed on
-    reports, reported = {"fd3.out": 0, "bridge.jsonl": 0}, {}
+    #           to come, so a page load has one report or two that are alike. Both must be passed on: see passed_on
+    reported = {}
 
     def is_second_report(stream, who, channel, value):
         if channel == SYNC:
             reported[(stream, who)] = None
         if channel != FINDINGS:
             return False
-        reports[stream] += 1
         said, last = json.dumps(value, sort_keys=True), reported.get((stream, who))
         reported[(stream, who)] = said if last is None else True
         return last == said
 
-    # spec: electron/runtime/js/electron/index.js __electron_invoke_reply -- Node answers the preload's two invokes as
-    #       each settles, in either order; the page must get them in the order Node sent them
-    replies = {"fd3.in": [], "bridge.jsonl": []}
+    # Node answers the preload's two invokes in either order: see passed_on
     answered = collections.defaultdict(list)
 
-    def reply(stream, lane, message):
-        replies[stream].append(json.dumps(message, sort_keys=True))
+    def reply(lane, message):
         arguments = message.get("args")
         answered[lane].append((len(found), json.dumps(arguments[0]) if isinstance(arguments, list) and arguments
                                else None))
@@ -713,8 +793,6 @@ def normalize(streams):
             part = payload(frame)
             if is_second_report(stream, about[2] if len(about) > 2 else None, channel_of(part), part):
                 continue
-            if frame.get("n") == "download.updated" and settled.is_extra_part(part):
-                continue
             if frame.get("n") == "cookies.changed" and isinstance(part.get("cookie"), dict):
                 # spec: electron/runtime/host/EHApp.m cookiesChanged: -- one notification may stand for several
                 #       changes, and it then reports what was set before what was removed; each cookie's own events are
@@ -738,7 +816,7 @@ def normalize(streams):
                 if key in frame:
                     frame[key] = named(frame[key], family, lane)
             if stream == "fd3.in" and frame.get("m") == "window.send" and channel_of(part) == INVOKE_REPLY:
-                reply(stream, lane, part)
+                reply(lane, part)
             add(lane, frame)
 
     waiting = collections.defaultdict(list)
@@ -768,7 +846,7 @@ def normalize(streams):
         rest = dict((key, record[key]) for key in record if key not in ("seq", "dir", "kind", "view", "text"))
         lane = lane_name(u"bridge." + record["dir"], kind, channel, view)
         if kind == "script" and channel == INVOKE_REPLY:
-            reply("bridge.jsonl", lane, message)
+            reply(lane, message)
         add(lane, dict(rest, text=[reads, value]))
 
     for lane, places in answered.items():
@@ -778,10 +856,7 @@ def normalize(streams):
             if (first, second) == ("2", "1"):
                 found[one], found[two] = found[two], found[one]
             number += 2 if set((first, second)) == set(("1", "2")) else 1
-    if any(reports.values()):
-        add(lane_name(FINDINGS, u"passed on"), reports["fd3.out"] == reports["bridge.jsonl"])
-    if any(replies.values()):
-        add(lane_name(INVOKE_REPLY, u"in the order Node sent them"), replies["fd3.in"] == replies["bridge.jsonl"])
+    found += host_kept
 
     # masked lane by lane, so that which lane went first, which is not compared, numbers nothing
     masks, made = Masks(), [None] * len(found)
@@ -832,8 +907,32 @@ def difference(want, got):
         len(got), len(want), shorten(longer[min(len(want), len(got))][0]))
 
 
+class Pass(collections.OrderedDict):
+    """lanes() of one pass, with what overtaken_loads noted of it."""
+
+    history = None
+
+
+def say_history(before, after):
+    """Prints, for a person to judge, how each pass's replaced history loads went. It decides nothing."""
+    shares = []
+    for which, passes in (("before", before), ("after", after)):
+        read = [(number, one.history) for number, one in enumerate(passes, 1)
+                if getattr(one, "history", None) is not None]
+        for number, notes in read:
+            for text, used in notes or [(u"no load was replaced by goBack or goForward", None)]:
+                if used is not None:
+                    text += u"its frames left out" if used else u"nothing left out"
+                print(json.dumps(u"history %s pass %d: %s" % (which, number, text))[1:-1])
+        shares.append((len([1 for _, notes in read if any(used for _, used in notes)]), len(read)))
+    if shares[0][1] or shares[1][1]:
+        print("history: a page showed and was left out in %d of %d passes before, %d of %d after" % (
+            shares[0] + shares[1]))
+
+
 def compare(before, after, varying):
     """The reasons AFTER is not BEFORE, each a list of lanes() results, as "lane ..." lines; none when it is."""
+    say_history(before, after)
     wrong = []
     unstable = set(varying_lanes(before))
     for lane in every_lane(before + after):
@@ -861,7 +960,11 @@ def read_passes(directories):
     read, wrong = [], []
     for directory in directories:
         try:
-            read.append(lanes(normalize(read_frames(directory))))
+            frames = read_frames(directory)
+            one = Pass(lanes(normalize(frames)))
+            one.history = []
+            overtaken_loads(frames, one.history)
+            read.append(one)
         except Incomplete as reason:
             wrong.append("%s: %s" % (directory, reason))
         except EnvironmentError as reason:

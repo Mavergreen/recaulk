@@ -617,11 +617,12 @@ class TraceCompare(unittest.TestCase):
 
         def listed(name, **parts):
             return [self.answers("desktop.getSources", {"sources": [{"id": name, "thumbnail": self.png(**parts)}]})]
-        clock, dock, window = (90, 1), (70, 95), (50, 50)
+        clock, dock, window = (90, 1), (85, 95), (50, 50)
         for show in (captured, lambda **parts: listed("screen:1:0", **parts)):
             self.expect("PASS", show(), show(spots=[clock, dock]))
-            for wrong in (dict(spots=[window]), dict(spots=[(10, 1)]), dict(spots=[(90, 5)]), dict(spots=[(70, 87)]),
-                          dict(width=101), dict(height=99), dict(kind=6)):
+            for wrong in (dict(spots=[window]), dict(spots=[(10, 1)]), dict(spots=[(90, 5)]), dict(spots=[(85, 88)]),
+                          dict(spots=[(70, 95)]), dict(spots=[(93, 95)]), dict(width=101), dict(height=99),
+                          dict(kind=6)):
                 self.expect("FAIL", show(), show(**wrong), why="fd3.out res desktop")
         for filtered in (1, 2, 3, 4):
             self.expect("PASS", captured(spots=[window]), captured(spots=[window, clock], filtered=filtered))
@@ -661,6 +662,11 @@ class TraceCompare(unittest.TestCase):
         for wrong in ((0,), (65536,), (0, 65209), (0, 65536, 65209), (0, 200, 100, 65536), (0, 70000, 65536)):
             self.expect("FAIL", whole, progress(65536, *wrong), why="fd3.out evt download.updated")
         self.expect("FAIL", progress(524288, 0, 524288), progress(524288, 0, 65536, 524288))
+        # it must say what the report after it says, but for the count
+        for key, value in (("savePath", "/wrong"), ("paused", True), ("url", "wrong"), ("downloadId", 2)):
+            wrong = progress(65536, 0, 65209, 65536)
+            wrong[0].fd3_out[-2]["p"][key] = value
+            self.expect("FAIL", whole, wrong, why="fd3.out evt download.updated")
 
     def test_cookies_are_ordered_one_by_one(self):
         def changed(*names):
@@ -755,7 +761,7 @@ class TraceCompare(unittest.TestCase):
 
     def history(self, committed, spoil=lambda run: None):
         """A page goes back and at once forward. COMMITTED: Node answered the load going back in time for it to show."""
-        run = self.loads(Run(), "ab")
+        run = self.loads(Run(), "a")
 
         def asks(ident, url):
             run.fd3_out.append(evt("protocol.request", requestId=ident, url=url, headers={}))
@@ -769,6 +775,9 @@ class TraceCompare(unittest.TestCase):
         def went(what, ident, url):
             run.fd3_out.append(res(ident, {"ok": True, "url": url}))
             return cmd("window.navigation", ident, windowId=1, what=what)
+        asks(4, "b")
+        run.fd3_in.append(answer(4, "B"))
+        self.loads(run, "b")
         starts("a")
         run.fd3_in.append(went("goBack", 60, "a"))
         asks(5, "a")
@@ -815,12 +824,126 @@ class TraceCompare(unittest.TestCase):
                                    ("fd3_out", named("window.didFailLoad"))):
                 self.expect("FAIL", usual, self.history(committed, drops(stream, wanted)))
         # what the overtaken load should have made is not all there
-        for stream, wanted, nth in (("fd3_out", named("protocol.request", url="b"), 0),
-                                    ("fd3_in", named("protocol.respond", data="B"), 0),
+        for stream, wanted, nth in (("fd3_out", named("protocol.request", url="b"), 1),
+                                    ("fd3_in", named("protocol.respond", data="B"), 1),
                                     ("fd3_out", named("ipc.rendererSync"), 2),
                                     ("fd3_out", named("ipc.rendererAsync", channel="api-test-invoke"), 2),
                                     ("bridge", named("reply"), 2)):
             self.expect("FAIL", usual, self.history(True, drops(stream, wanted, nth)))
+
+    def overtaken(self, change):
+        """The run whose page shows and is overtaken, after CHANGE(fd3.in, fd3.out, bridge): the frames from that page's
+        first to the next page's first."""
+        run = self.history(True)[0]
+
+        def between(frames, starts):
+            at = [n for n, frame in enumerate(frames) if starts(frame)]
+            return at[2], at[3]
+        parts = [(run.fd3_in, lambda frame: frame["t"] == "res" and frame.get("r") == "sync"),
+                 (run.fd3_out, lambda frame: frame.get("n") == "window.didNavigate"),
+                 (run.bridge, lambda frame: frame["text"] == self.PRELOAD)]
+        cuts = [between(*part) for part in parts]
+        pieces = [frames[start:end] for (frames, _), (start, end) in zip(parts, cuts)]
+        change(*pieces)
+        for (frames, _), (start, end), piece in zip(parts, cuts, pieces):
+            frames[start:end] = piece
+        return [run]
+
+    @staticmethod
+    def places(frames, channel):
+        return [n for n, frame in enumerate(frames) if channel in json.dumps(frame).replace('\\"', '"')]
+
+    def test_the_overtaken_load_loses_no_ipc(self):
+        usual = self.history(False)
+        self.expect("PASS", usual, self.overtaken(lambda into, out, bridge: None))
+
+        def reports(made, passed_on):
+            def change(into, out, bridge):
+                for frames, count in ((bridge, made), (out, passed_on)):
+                    at = self.places(frames, "api-test-findings")
+                    frames[at[0]:at[-1] + 1] = [frames[at[0]]] * count
+            return self.overtaken(change)
+        self.expect("PASS", usual, reports(1, 1))
+        self.expect("PASS", usual, reports(2, 2))
+        for made, passed_on in ((2, 1), (6, 1), (3, 3)):
+            self.expect("FAIL", usual, reports(made, passed_on), why="api-test-findings")
+
+        def repeated(into, out, bridge):
+            # the bridge has enough for check_whole, but not for this load
+            at = self.places(out, "api-test-findings")
+            del out[at[1]]
+            bridge += [sent("elsewhere")] * 6
+            out += [renderer("elsewhere")]
+            out[at[0]:at[0]] = [out[at[0]]] * 5
+        self.expect("FAIL", usual, self.overtaken(repeated), why="api-test-findings")
+
+    def test_the_overtaken_load_is_in_order(self):
+        usual = self.history(False)
+
+        def swaps(stream, one, two):
+            def change(*pieces):
+                frames = pieces[stream]
+                a, b = self.places(frames, one)[0], self.places(frames, two)[-1]
+                frames[a], frames[b] = frames[b], frames[a]
+            return self.overtaken(change)
+        self.expect("FAIL", usual, swaps(2, "__electron_invoke_reply", "__electron_invoke_reply"),
+                    why="in the order Node sent them")
+        invoke, throws = '"api-test-invoke"', "api-test-invoke-throws"
+        for stream in (1, 2):
+            self.expect("FAIL", usual, swaps(stream, invoke, throws), why="window.didNavigate w1")
+
+        def answers_swapped(into, out, bridge):
+            for frames in (into, bridge):
+                a, b = self.places(frames, "__electron_invoke_reply")
+                frames[a], frames[b] = frames[b], frames[a]
+        self.expect("PASS", usual, self.overtaken(answers_swapped))
+
+        def reversed_bridge(into, out, bridge):
+            bridge.reverse()
+        self.expect("FAIL", usual, self.overtaken(reversed_bridge))
+
+        def renamed(into, out, bridge):
+            at = self.places(out, invoke)[0]
+            out[at] = dict(out[at], n="ipc.rendererAsyncX")
+        self.expect("FAIL", usual, self.overtaken(renamed))
+
+    def test_the_request_after_the_overtaken_load_is_read(self):
+        usual = self.history(False)
+
+        def says(stream, name, key, value):
+            def spoil(run):
+                frames = [frame for frame in getattr(run, stream) if name in (frame.get("n"), frame.get("m"))
+                          and frame["p"]["requestId"] == 6]
+                frames[0]["p"][key] = value
+            return self.history(True, spoil)
+        for key, value in (("method", "POST"), ("headers", {"Accept": "x"}), ("scheme", "x")):
+            self.expect("FAIL", usual, says("fd3_out", "protocol.request", key, value), why="protocol.request")
+        for key, value in (("data", "X"), ("statusCode", 500), ("mimeType", "x"), ("headers", {"a": "b"})):
+            self.expect("FAIL", usual, says("fd3_in", "protocol.respond", key, value), why="protocol.respond")
+
+    def test_compare_says_which_history_loads_were_overtaken(self):
+        # Run holds no history, and so is another trace
+        lines = self.expect("FAIL", self.history(False) + self.history(True), self.history(True) + [Run()])
+        first = "goForward replaced the load of a, which Node had answered "
+        self.assertEqual([line for line in lines if line.startswith("history")], [
+            "history before pass 1: " + first + "after it: the page did not show, nothing left out",
+            "history before pass 2: " + first + "before it: the page showed, its frames left out",
+            "history after pass 1: " + first + "before it: the page showed, its frames left out",
+            "history after pass 2: no load was replaced by goBack or goForward",
+            "history: a page showed and was left out in 1 of 2 passes before, 1 of 2 after"])
+
+        def hidden(run):
+            """Node answers first, yet the page never shows."""
+            at = [n for n, frame in enumerate(run.fd3_in) if frame.get("m") == "protocol.respond"][1]
+            run.fd3_in.insert(at - 1, run.fd3_in.pop(at))
+        lines = self.expect("PASS", self.history(False), self.history(False, hidden))
+        self.assertIn("history after pass 1: " + first + "before it: the page did not show, nothing left out", lines)
+
+        def odd(run):
+            run.fd3_out[[n for n, frame in enumerate(run.fd3_out) if frame.get("p", {}).get("requestId") == 6][0]][
+                "p"]["method"] = "POST"
+        lines = self.expect("FAIL", self.history(False), self.history(True, odd))
+        self.assertIn("history after pass 1: " + first + "before it: the page showed, nothing left out", lines)
 
     def test_a_load_that_shows_and_then_fails_otherwise_still_fails(self):
         usual = self.history(False)
@@ -845,7 +968,7 @@ class TraceCompare(unittest.TestCase):
                     why="window.didNavigate w1")
 
         def answered_late(run):
-            at = [n for n, frame in enumerate(run.fd3_in) if frame.get("m") == "protocol.respond"][0]
+            at = [n for n, frame in enumerate(run.fd3_in) if frame.get("m") == "protocol.respond"][1]
             run.fd3_in.append(run.fd3_in.pop(at))
         self.expect("FAIL", usual, self.history(True, answered_late), why="window.didNavigate w1")
 
