@@ -143,6 +143,7 @@ tests/electron-vendored.sh
 tests/electron-runtime.sh
 tests/electron-webkit-order.sh
 tests/electron/probes-verify.sh
+tests/electron/provisional.sh
 tests/macports-vendored.sh
 tests/objc-literal-selectors.sh
 tests/objc-workspace-reference-discovery.sh
