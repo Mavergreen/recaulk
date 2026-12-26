@@ -392,7 +392,7 @@ class Summary(Base):
     def test_it_has_what_no_verdict_shows(self):
         probes = self.probes()
         lines = self.printed(probes.sums)
-        for words in ("SUMMARY node24's older build: its snapshot was not tried", "SUMMARY n8: it did not come to Keys D",
+        for words in ("SUMMARY Stop, then End, with a busy worker: not tried", "SUMMARY n8: it did not come to Keys D",
                       "SUMMARY crash reports: none"):
             self.assertTrue([line for line in lines if words in line], words)
         self.printed(lambda: probes.sum_up("n8", "D read its own"))
@@ -403,19 +403,17 @@ class Summary(Base):
         self.assertTrue([line for line in lines if "SUMMARY n8: D read its own" in line])
         self.assertTrue([line for line in lines if "Node Probe [77], signal 11: Node Probe n1, for n1 real:panel" in line])
 
-    def test_the_older_builds_snapshot_is_named_when_it_crashes(self):
+    def test_what_has_no_verdict_is_named_when_it_crashes(self):
         probes = self.probes()
         path = os.path.join(self.dir, "program")
         with open(path, "w") as out:
             out.write("#!/bin/sh\nkill -KILL $$\n")
         os.chmod(path, 0o755)
         probes.launcher = lambda app="Node Probe": path
-        open(os.path.join(self.state, "other.blob"), "w").close()
         probes.rest = lambda otherwise: 0.1         # no crash report will come
         self.printed(probes.beside_first)
         said = dict(probes.summary)
-        self.assertIn("IT CRASHED: signal 9", said["node24's older build"])
-        self.assertIn("IT CRASHED", said["Stop, then End, with a busy worker"])
+        self.assertIn("IT CRASHED: signal 9", said["Stop, then End, with a busy worker"])
 
 
 class Snapshots(Base):
@@ -429,7 +427,7 @@ class Snapshots(Base):
             json.dump({"release": "24.24.0-mavericks.15", "node_version": "24.24.0"}, out)
         self.calls = os.path.join(self.dir, "calls")
         with open(os.path.join(prefix, "bin", "node"), "w") as out:     # node --snapshot-blob BLOB --build-snapshot|-e WHAT
-            out.write("#!/bin/sh\n[ -e \"$2.record\" ] && echo recorded >> %s\necho \"$3\" >> %s\n"
+            out.write("#!/bin/sh\n[ -e \"$2.record\" ] && echo recorded >> %s\nprintf '%%s\\n' \"$3\" >> %s\n"
                       "[ $3 = -e ] && exit %d\nprintf 'abcdefgh%%05000d' 7 > \"$2\"\n" % (self.calls, self.calls, starts))
         os.chmod(os.path.join(prefix, "bin", "node"), 0o755)
         shutil.copy(os.path.join(HERE, os.pardir, os.pardir, "runtime", "node", "record-snapshot.sh"), r.HERE)
@@ -469,6 +467,16 @@ class Snapshots(Base):
     def test_another_releases_is_whole(self):
         path, _, why = self.prepared().snapshot("snapshot_other_release")
         self.assertEqual(self.vouched(path), (True, True, "24.24.0-mavericks.159"))
+        self.host_says(why)
+
+    def test_the_older_builds_is_tried_as_the_older_build_left_it(self):
+        probes = self.prepared()
+        self.printed(lambda: self.assertRaises(r.Missing, probes.snapshot, "snapshot_older_build"))
+        other = os.path.join(self.state, "other.blob")
+        for path in (other, other + ".record"):
+            open(path, "w").close()
+        path, _, why = probes.snapshot("snapshot_older_build")
+        self.assertEqual(path, other)
         self.host_says(why)
 
     def host_says(self, why):
@@ -579,17 +587,19 @@ class GuestNode(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir)
         self.bin, self.called = os.path.join(self.dir, "bin"), os.path.join(self.dir, "called")
         here, inputs = os.path.join(self.dir, "work", "probes", "node"), os.path.join(self.dir, "electron-probe-inputs")
-        for path in (self.bin, here, os.path.join(inputs, "node")):
+        baseline = os.path.join(self.dir, "work", "probes", "baseline")
+        for path in (self.bin, here, baseline, os.path.join(inputs, "node")):
             os.makedirs(path)
         for name in ("sh", "date", "cat", "sed", "mkdir", "rm", "ls", "dirname", "env"):
             os.symlink(shutil.which(name), os.path.join(self.bin, name))
-        for name, says in (("sudo", "[ $2:$3 != pfctl:-E ] || echo 'Token : 42'"), ("defaults", ""), ("python", 'echo "$NODE_PROBES_BUDGET"'),
+        for name, says in (("sudo", "[ $2:$3 != pfctl:-E ] || echo 'Token : 42'"), ("defaults", ""), ("python", 'case $1 in */bound.py) exec "%s" "$@" ;; esac; echo "$NODE_PROBES_BUDGET"' % sys.executable),
                            ("security", 'echo "    \\"$DEFAULT_KEYCHAIN\\""')):
             with open(os.path.join(self.bin, name), "w") as out:
                 out.write('#!/bin/sh\necho "%s $*" >> "%s"\n%s\n' % (name, self.called, says))
                 out.write('[ %s != python ] || echo "keychain ${NODE_PROBES_KEYCHAIN:-none}"\n' % name)
             os.chmod(os.path.join(self.bin, name), 0o755)
         shutil.copy(os.path.join(HERE, "guest-node.sh"), here)
+        shutil.copy(os.path.join(HERE, os.pardir, "baseline", "bound.py"), baseline)
         with open(os.path.join(here, "node24-version"), "w") as out:
             out.write("1.2.3-mavericks.4\n")
         # the directory the build is unpacked in is beside the inputs
@@ -632,7 +642,7 @@ class GuestNode(unittest.TestCase):
         pf = [one.split("pfctl ")[1].replace(self.dir, "") for one in calls if "pfctl" in one]
         self.assertEqual(pf, ["-f " + os.path.dirname(self.script).replace(self.dir, "") + "/../guest.pf", "-F states", "-E",
                               "-f /etc/pf.conf", "-X 42"])
-        driver = [one for one in calls if one.startswith("python")]
+        driver = [one for one in calls if one.startswith("python") and "/bound.py" not in one]
         self.assertTrue(driver[0].endswith("run_node_probes.py before-login %s/state" % self.dir))
         self.assertLess(calls.index(driver[0]), len(calls) - 2)
         budget = [int(line) for line in said.splitlines() if line.isdigit()]
@@ -640,10 +650,11 @@ class GuestNode(unittest.TestCase):
 
     def test_session(self):
         said, calls = self.run_half("session")
-        self.assertEqual([one.split()[0] for one in calls], ["defaults", "sudo", "sudo", "started", "sudo", "security", "python"])
+        self.assertEqual([one.split()[0] for one in calls], ["defaults", "sudo", "sudo", "python", "started", "sudo", "security", "python"])
         blob = os.path.join(self.node, "lib", "node", "startup.blob")
-        self.assertEqual(calls[3], "started " + blob)
-        self.assertTrue(calls[4].endswith("/record-snapshot.sh %s 1.2.3-mavericks.4" % blob), calls[4])
+        self.assertIn("/bound.py 60 %s/bin/node --snapshot-blob %s " % (self.node, blob), calls[3])
+        self.assertEqual(calls[4], "started " + blob)
+        self.assertTrue(calls[5].endswith("/record-snapshot.sh %s 1.2.3-mavericks.4" % blob), calls[5])
         self.assertIn("nodejs-1.2.3-mavericks.4.pkg", calls[2])
         self.assertIn("keychain /x/electron-probes.keychain", said)
         self.assertIn("keychain none", self.run_half("session", DEFAULT_KEYCHAIN="/x/login.keychain")[0])
@@ -652,7 +663,7 @@ class GuestNode(unittest.TestCase):
         open(os.path.join(self.dir, "electron-probe-inputs", "nodejs-1.2.3-mavericks.1.pkg"), "w").close()
         for half in ("before-login", "session"):
             said, calls = self.run_half(half, STARTS="3")
-            self.assertEqual([one for one in calls if "record" in one], [])
+            self.assertEqual([one for one in calls if "record-snapshot" in one or one.startswith("record")], [])
             self.assertIn("so every start is slower", said)
         self.assertEqual(os.listdir(os.path.join(self.dir, "state")), [])
 
@@ -660,7 +671,7 @@ class GuestNode(unittest.TestCase):
         open(os.path.join(self.dir, "electron-probe-inputs", "nodejs-1.2.3-mavericks.1.pkg"), "w").close()
         said, calls = self.run_half("before-login")
         blob = os.path.join(self.dir, "state", "other.blob")
-        self.assertEqual([one for one in calls if blob in one], ["started " + blob, "record %s 1.2.3-mavericks.1" % blob])
+        self.assertEqual([one for one in calls if blob in one and "/bound.py" not in one], ["started " + blob, "record %s 1.2.3-mavericks.1" % blob])
         self.assertTrue(os.path.exists(blob + ".record"), said)
 
     def test_nothing_changes_elsewhere(self):

@@ -520,7 +520,7 @@ class First(Case):
         self.verdict("INCOMPLETE", "not tried with these closed: [[1]]", first("closed_fds", runs[:1] + runs[2:]))
         self.verdict("FAIL", "signal 6", first("closed_fds", runs[:3] + [dict(runs[3], exit=None, signal=6)]))
         self.verdict("FAIL", "status 1,", first("closed_fds", runs[:3] + [dict(runs[3], exit=1)]))
-        for case in ("snapshot_garbage", "snapshot_other_release"):
+        for case in ("snapshot_garbage", "snapshot_other_release", "snapshot_older_build"):
             good = {"exit": 0, "signal": None, "snapshot_used": False}
             self.verdict("FAIL", "signal 6", first(case, [dict(good, exit=None, signal=6)]))
             self.verdict("FAIL", "used the bad snapshot", first(case, [dict(good, snapshot_used=True)]))

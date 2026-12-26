@@ -54,8 +54,9 @@ jitter  session, nobody    an idle process with a 50 ms run-loop timer and nothi
   from, to, fires: [MS...]
 first   the tests that may crash. Each run is {"exit": N or null, "signal": N or null}
   closed_fds              runs, each also with "closed": [0], [1], [2] and [0, 1, 2]
-  snapshot_good           one run, also with "snapshot_used": a snapshot that this Node made, the control of the next two
-  snapshot_garbage, snapshot_other_release    the same, with a snapshot that Node must not use
+  snapshot_good           one run, also with "snapshot_used": a snapshot that this Node made, the control of the next three
+  snapshot_garbage, snapshot_other_release, snapshot_older_build    the same, with a snapshot that Node must not use; the last
+                          is one that an older build of the same Node made
   exit_under_load         20 runs, each ended by process.exit(24)
 n1      planted:CASE, then real:CASE, for CASE in panel, sheet, menu, resize; and idle
   program        the SHA-256 of the probe's executable, the same in every case but idle
@@ -239,7 +240,8 @@ FIRST_EXITS = 20
 CASES = {
     "guest": ("session", "nobody"),
     "jitter": ("session", "nobody"),
-    "first": ("closed_fds", "snapshot_good", "snapshot_garbage", "snapshot_other_release", "exit_under_load"),
+    "first": ("closed_fds", "snapshot_good", "snapshot_garbage", "snapshot_other_release", "snapshot_older_build",
+              "exit_under_load"),
     "n1": tuple("%s:%s" % (run, case) for run in ("planted", "real") for case in N1_MODES) + ("idle",),
     "n1b": ("idle", "busy"),
     "n2": ("covered:held", "hidden:held", "covered:free", "hidden:free"),

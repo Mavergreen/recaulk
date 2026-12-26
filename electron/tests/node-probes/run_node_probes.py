@@ -544,7 +544,7 @@ class Probes(object):
         self.disposable = os.access(GUEST, os.X_OK)
         self.crashes, self.deadline, self.doing = Crashes(), None, "nothing"
         self.children, self.ran, self.held = [], {}, []     # since the probe began; {pid: what}; crashed, without a report yet
-        self.summary = [("node24's older build", "its snapshot was not tried"), ("Stop, then End, with a busy worker", "not tried"),
+        self.summary = [("Stop, then End, with a busy worker", "not tried"),
                         ("n8", "it did not come to Keys D, whose signature binds its Info.plist")]
         self.environment = dict((name, value) for name, value in os.environ.items() if name in (
             "HOME", "USER", "LOGNAME", "TMPDIR", "SHELL", "__CF_USER_TEXT_ENCODING", "SECURITYSESSIONID", "DYLD_LIBRARY_PATH",
@@ -790,6 +790,12 @@ class Probes(object):
         end the process on one, is never given it."""
         if case == "snapshot_good":
             return self.good_snapshot(), "by this node24, which has started from it", None
+        if case == "snapshot_older_build":
+            # Measured 2026-12-25: the snapshots of 24.24.0-mavericks.11 and .15 begin alike, so Node can not tell them apart
+            path = os.path.join(self.state, "other.blob")      # guest-node.sh before-login made and recorded it
+            if not os.path.exists(path + ".record"):
+                raise Missing("not a timeout: the baseline's node24 made no snapshot before the login")
+            return path, "by the baseline's node24, an older build of the same Node", "of another release of node24"
         path = os.path.join(self.scratch, case + ".blob")
         with open(self.good_snapshot(), "rb") as good:
             blob = good.read()
@@ -806,18 +812,6 @@ class Probes(object):
 
     def beside_first(self):
         """What run A must also have seen, for which verify.py has no case: plain lines, and in the summary."""
-        # Measured 2026-12-25: the snapshots of 24.24.0-mavericks.11 and .15 begin alike, so Node can not tell them apart. The host
-        # must, by the record
-        other = os.path.join(self.state, "other.blob")     # guest-node.sh before-login made it with the baseline's node24
-        what = "node24's older build"
-        if not os.path.exists(other):
-            self.sum_up(what, "its snapshot was not made, so not tried")
-        else:
-            self.beside(what, lambda: App(self, "hello", windowless="1", snapshot=other),
-                        lambda app: "its snapshot: used: %s, and it must not be; it ended with status %s; the host said: %s" % (
-                            app.used_snapshot(), app.ended()["exit"], " ".join(
-                                line for line in app.read("err").splitlines() if "startup snapshot" in line)[:200] or "nothing"))
-
         def ended(app):
             stopped = app.notes("stopped")
             return "it ended with status %s, %s ms after Stop" % (
@@ -1225,7 +1219,8 @@ class Probes(object):
         if self.half == "nobody":
             return ([(("jitter",), self.jitter)] + each("n7", ["nobody"], self.n7) + [(("guest",), self.guest)])
         kinds = ["panel", "menu", "resize", "sheet"]
-        return (each("first", ["closed_fds", "snapshot_good", "snapshot_garbage", "snapshot_other_release", "exit_under_load"], self.first) +
+        return (each("first", ["closed_fds", "snapshot_good", "snapshot_garbage", "snapshot_other_release", "snapshot_older_build",
+                               "exit_under_load"], self.first) +
                 [(("first", "first:beside"), self.beside_first), (("jitter",), self.jitter)] +
                 each("n1", [run + ":" + kind for run in ("planted", "real") for kind in kinds] + ["idle"], self.n1) +
                 [(("n1b",), self.n1b)] + each("n7", ["session"], self.n7) + [(("n8",), self.n8)] +

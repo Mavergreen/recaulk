@@ -39,10 +39,13 @@ install() {   # install PKG...: the first that matches the caller's pattern
   sudo -n installer -pkg "$1" -target / || { say "$1 did not install"; return 1; }
 }
 # spec: electron/runtime/node/record-snapshot.sh -- record BLOB RELEASE SCRIPT AS...: writes BLOB's record with the command AS, once
-#       the installed node has started from BLOB and run SCRIPT with status 0. Without a record nothing starts from BLOB
+#       the installed node has started from BLOB and run SCRIPT with status 0. Without a record nothing starts from BLOB.
+#       A node that hangs must not take the half with it
+bounded() { "$PYTHON" "$HERE/../baseline/bound.py" 60 "$@"; }
 record() {
   blob="$1"; release="$2"; script="$3"; shift 3
-  if [ -s "$blob" ] && "$node/bin/node" --snapshot-blob "$blob" -e "$script" && "$@" sh "$HERE/record-snapshot.sh" "$blob" "$release"; then
+  if [ -s "$blob" ] && bounded "$node/bin/node" --snapshot-blob "$blob" -e "$script" &&
+     "$@" sh "$HERE/record-snapshot.sh" "$blob" "$release"; then
     say "recorded: $blob, of $release"
   else say "not recorded: $blob"; return 1; fi
 }
@@ -75,7 +78,7 @@ fi
 for name in ca-certs node/libcxx22 openssl35; do install "$INPUTS/$name"-*.pkg || :; done
 # the baseline's node24, an earlier build of the same Node, makes a snapshot, which the host must not give to this one
 if [ "$(spent)" -lt 150 ] && install "$INPUTS"/nodejs-*.pkg &&
-   "$node/bin/node" --snapshot-blob "$STATE/other.blob" --build-snapshot "$HERE/make-snapshot.js" &&
+   bounded "$node/bin/node" --snapshot-blob "$STATE/other.blob" --build-snapshot "$HERE/make-snapshot.js" &&
    older="$(ls "$INPUTS"/nodejs-*.pkg)" && older="${older##*/nodejs-}" && record "$STATE/other.blob" "${older%.pkg}" "$marked" env; then
   say "a snapshot is made with $("$node/bin/node" -p 'process.version') of $(ls "$INPUTS"/nodejs-*.pkg)"
 else
