@@ -694,11 +694,16 @@ const cases = {
         "}",
         "try { tries.push(typeof createRequire(import.meta.url)('@electron/remote').enable); } catch (error) { tries.push(error.message); }",
         "export default tries;"].join(''));
+      // Where it is isn't a use
+      for (const name of ['@electron/remote/main', '@electron/remote']) {
+        const at = require.resolve(name);
+        if (!at.endsWith(path.join(name, 'index.js'))) return report(at);
+      }
       import(path.join(__dirname, 'app.mjs')).then((got) => report(got.default), (error) => report(error.stack));
     }`;
     const names = () => sentByLastApp.filter((frame) => frame.m === 'app.accept').map((frame) => frame.p.name);
     assert.deepStrictEqual(await runApp(app, () => {}), [1, true, true, true, 'function', 'function', 'function', 'function', 'function', 'function', 'function']);
-    assert.ok(names().length >= 3 && names().every((name) => name === 'remote_package'), String(names()));
+    assert.deepStrictEqual(names(), Array(4).fill('remote_package'));
     const { 'app.accept': accept } = accepts;
     accepts['app.accept'] = () => ({ refused: 'not in this app' });
     try { assert.deepStrictEqual(await runApp(app, () => {}), [1, true, true, true, ...Array(4).fill('not in this app')]); }

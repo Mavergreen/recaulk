@@ -95,12 +95,12 @@ Module._load = function (request, parent, isMain) {
   }
   return originalLoad.apply(this, arguments);
 };
-// The same for an import. (A require comes here too, but not for this: it has been through Module._load.)
+// The same for an import. A require has been through Module._load, and require.resolve only asks where the file is.
 const REMOTE_MODULE = `const enable = () => {}, initialize = () => {}, its = () => ({}), getGlobal = () => undefined;
   export { enable, initialize, its as require, getGlobal };
   export default { enable, initialize, require: its, getGlobal };`;
 Module.registerHooks({ resolve(specifier, context, next) {
-  if (!isRemote(specifier)) return next(specifier, context);
+  if (!isRemote(specifier) || !context.conditions.includes('import')) return next(specifier, context);
   askForRemote();
   return { url: `data:text/javascript,${encodeURIComponent(REMOTE_MODULE)}`, format: 'module', shortCircuit: true };
 } });
