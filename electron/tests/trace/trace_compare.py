@@ -264,6 +264,9 @@ class Masks(object):
 # differs.
 
 SYNC, FINDINGS = u"api-test-sync", u"api-test-findings"
+# spec: electron/upstream/tests/app/preload.js -- what the suites' preload sends on every page load; SYNC goes first,
+#       so it is where a load starts in fd3.out, which has no frame for the preload itself
+PRELOAD_SENDS = (SYNC, u"api-test-invoke", u"api-test-invoke-throws", FINDINGS)
 INVOKE_REPLY = u"__electron_invoke_reply"
 
 
@@ -490,6 +493,132 @@ class Settled(object):
         return [ident, known[0]] if known[0] else ident
 
 
+def overtaken_loads(streams):
+    """{stream: the frames to leave out} for a history load that showed before the next history command replaced it.
+
+    spec: electron/upstream/tests/app/suites/11-web-contents.js "navigation history moves back and forward" -- its wait
+          for the load going back ends at once, on the replay of an earlier load's events, so goForward runs into it.
+          If Node answers the load's protocol.request after it sends goForward, the load fails unseen (4 of G1's 5
+          passes); if before, its page shows, runs its preload and then fails with the same -999, and the page after it
+          is asked for again (1 of 5). Only which came first differs, so what the page added is left out: when every
+          frame of it is there, and is what the next load made.
+    """
+    out, into, bridge = streams["fd3.out"], streams["fd3.in"], streams["bridge.jsonl"]
+    dropped = dict((stream, set()) for stream in STREAMS)
+
+    def event(frame, name, window=None, url=None):
+        part = payload(frame)
+        return (frame.get("n") == name and (window is None or part.get("windowId") == window)
+                and (url is None or part.get("url") == url))
+
+    def where(frames, wanted, start=0, end=None):
+        return [at for at in range(start, len(frames) if end is None else end) if wanted(frames[at])]
+
+    commands = dict((json.dumps(frame["id"]), at) for at, frame in enumerate(into)
+                    if frame.get("m") == "window.navigation" and "id" in frame
+                    and payload(frame).get("what") in ("goBack", "goForward"))
+    for failed in where(out, lambda frame: event(frame, "window.didFailLoad")):
+        part = payload(out[failed])
+        window, url = part.get("windowId"), part.get("url")
+        if part.get("errorCode") != -999 or window is None or url is None:
+            continue
+        started = where(out, lambda frame: event(frame, "window.willNavigate", window), 0, failed)
+        shown = where(out, lambda frame: event(frame, "window.didNavigate", window), started[-1] if started else 0,
+                      failed)
+        again = where(out, lambda frame: event(frame, "window.willNavigate", window), failed)
+        after = where(out, lambda frame: event(frame, "window.didNavigate", window), failed)
+        if not started or len(shown) != 1 or payload(out[shown[0]]).get("url") != url or not again or not after:
+            continue
+        target = payload(out[again[0]]).get("url")
+        if payload(out[after[0]]).get("url") != target or again[0] > after[0]:
+            continue
+        replaced = [commands[json.dumps(frame["id"])] for frame in out[failed:after[0]]
+                    if frame["t"] == "res" and json.dumps(frame["id"]) in commands
+                    and isinstance(frame.get("r"), dict) and frame["r"].get("url") == target]
+        first = where(out, lambda frame: event(frame, "protocol.request", None, url), started[-1], shown[0])
+        second = where(out, lambda frame: event(frame, "protocol.request", None, target), again[0], after[0])
+        if len(replaced) != 1 or len(first) != 1 or len(second) != 1:
+            continue
+
+        def answers(request):
+            ident = payload(out[request]).get("requestId")
+            return where(into, lambda frame: frame.get("m") == "protocol.respond"
+                         and payload(frame).get("requestId") == ident)
+        if len(answers(first[0])) != 1 or answers(first[0])[0] > replaced[0] or len(answers(second[0])) != 1:
+            continue
+
+        syncs = where(out, lambda frame: frame.get("m") == "ipc.rendererSync" and channel_of(payload(frame)) == SYNC)
+        asks = where(bridge, lambda record: record["kind"] == "sendSync"
+                     and channel_of(page_value(record)[1]) == SYNC)
+        nth = [number for number, at in enumerate(syncs) if shown[0] < at < after[0]]
+        if len(nth) != 1 or len(syncs) != len(asks) or payload(out[syncs[nth[0]]]).get("windowId") != window:
+            continue
+        made = [load_frames(streams, window, syncs, asks, number) for number in (nth[0], nth[0] + 1)]
+        if not made[0] or not made[1] or made[0][1] != made[1][1]:
+            continue
+        for stream, frames in made[0][0].items():
+            dropped[stream].update(frames)
+        dropped["fd3.out"].update([shown[0], second[0]])
+        dropped["fd3.in"].update(answers(second[0]))
+    return dropped
+
+
+def load_frames(streams, window, syncs, asks, number):
+    """({stream: the frames}, what they say) for what the preload of page load NUMBER sent and was sent, or None. SYNCS
+    and ASKS are where each load starts in fd3.out and bridge.jsonl."""
+    if number >= len(syncs):
+        return None
+    out, into, bridge = streams["fd3.out"], streams["fd3.in"], streams["bridge.jsonl"]
+    found, says = dict((stream, []) for stream in STREAMS), []
+
+    def take(stream, at, label, value):
+        said = [label, json.dumps(value, sort_keys=True)]
+        found[stream].append(at)
+        # it may report twice: see normalize
+        if label[1] != FINDINGS or said not in says:
+            says.append(said)
+
+    ends = syncs[number + 1:] + [len(out)]
+    for at in range(syncs[number], ends[0]):
+        channel = channel_of(payload(out[at]))
+        if (out[at].get("m") or out[at].get("n") or "").startswith("ipc.") and channel in PRELOAD_SENDS \
+                and payload(out[at]).get("windowId") == window:
+            take("fd3.out", at, ["fd3.out", channel], payload(out[at]))
+    ident = json.dumps(out[syncs[number]].get("id"))
+    for at, frame in enumerate(into):
+        if frame["t"] == "res" and json.dumps(frame["id"]) == ident:
+            take("fd3.in", at, ["fd3.in", SYNC], [frame.get("ok"), frame.get("r")])
+    replies = [at for at, frame in enumerate(into) if frame.get("m") == "window.send"
+               and payload(frame).get("windowId") == window and channel_of(payload(frame)) == INVOKE_REPLY]
+    if len(replies) != 2 * len(syncs):
+        return None
+    for at in replies[2 * number:2 * number + 2]:
+        take("fd3.in", at, ["fd3.in", INVOKE_REPLY], payload(into[at]))
+
+    def is_preload(record):
+        return record["kind"] == "script" and "window.__electronRuntime = {" in (record["text"] or "")
+
+    starts = [at for at in range(asks[number]) if is_preload(bridge[at])]
+    if not starts:
+        return None
+    view, sender = bridge[starts[-1]]["view"], bridge[asks[number]]["view"]
+    take("bridge.jsonl", starts[-1], ["bridge.jsonl", "preload"], bridge[starts[-1]]["text"])
+    replied = False
+    for at in range(starts[-1] + 1, len(bridge)):
+        record = bridge[at]
+        if is_preload(record) and record["view"] == view:
+            break
+        reads, value = page_value(record)
+        if record["kind"] in ("send", "sendSync") and record["view"] == sender and channel_of(value) in PRELOAD_SENDS:
+            take("bridge.jsonl", at, ["bridge.jsonl", channel_of(value)], value)
+        elif record["kind"] == "reply" and record["view"] == sender and not replied:
+            replied = True
+            take("bridge.jsonl", at, ["bridge.jsonl", "reply"], value)
+        elif reads == "parts" and record["view"] == view and channel_of(value[1]) == INVOKE_REPLY:
+            take("bridge.jsonl", at, ["bridge.jsonl", INVOKE_REPLY], value)
+    return found, sorted(says)
+
+
 def lane_name(*parts):
     return u" ".join(json.dumps(part)[1:-1] for part in parts if part)
 
@@ -497,6 +626,9 @@ def lane_name(*parts):
 def normalize(streams):
     """[(lane, frame, frame without its numbered names)], each stream's heartbeats as one frame. Two frames are the same when their text
     is: JSON with sorted keys, where 1, 1.0 and true all differ, as Python's == does not say."""
+    overtaken = overtaken_loads(streams)
+    streams = dict((stream, [frame for at, frame in enumerate(streams[stream]) if at not in overtaken[stream]])
+                   for stream in STREAMS)
     settled = Settled()
     opaque, bridges = Names(), Names()
     found, beating = [], set()

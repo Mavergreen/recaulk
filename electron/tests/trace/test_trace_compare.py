@@ -753,6 +753,102 @@ class TraceCompare(unittest.TestCase):
         del once.fd3_out[at[1]]
         self.expect("FAIL", usual, [once], why="api-test-findings passed on")
 
+    def history(self, committed, spoil=lambda run: None):
+        """A page goes back and at once forward. COMMITTED: Node answered the load going back in time for it to show."""
+        run = self.loads(Run(), "ab")
+
+        def asks(ident, url):
+            run.fd3_out.append(evt("protocol.request", requestId=ident, url=url, headers={}))
+
+        def answer(ident, data):
+            return cmd("protocol.respond", requestId=ident, data=data)
+
+        def starts(url):
+            run.fd3_out += [evt("window.willNavigate", windowId=1, url=url), evt("window.didStartLoading", windowId=1)]
+
+        def went(what, ident, url):
+            run.fd3_out.append(res(ident, {"ok": True, "url": url}))
+            return cmd("window.navigation", ident, windowId=1, what=what)
+        starts("a")
+        run.fd3_in.append(went("goBack", 60, "a"))
+        asks(5, "a")
+        failed = evt("window.didFailLoad", windowId=1, url="a", errorCode=-999)
+        if committed:
+            run.fd3_in.append(answer(5, "A"))
+            run.fd3_out.append(evt("window.didNavigate", windowId=1, url="a"))
+            self.preloads(run, 70, reports=2)
+        run.fd3_out.append(failed)
+        starts("b")
+        run.fd3_in.append(went("goForward", 61, "b"))
+        if committed:
+            asks(6, "b")
+            run.fd3_in.append(answer(6, "B"))
+        else:
+            run.fd3_in.append(answer(5, "A"))
+        self.loads(run, "b")
+        starts("c")
+        asks(7, "c")
+        run.fd3_in.append(answer(7, "C"))
+        self.loads(run, "c")
+        spoil(run)
+        return [run]
+
+    def test_a_history_load_may_show_before_the_next_one_replaces_it(self):
+        usual = self.history(False)
+        self.expect("PASS", usual, self.history(True))
+        self.expect("PASS", self.history(True), usual)
+
+        def drops(stream, wanted, nth=-1):
+            def spoil(run):
+                frames = getattr(run, stream)
+                del frames[[n for n, frame in enumerate(frames) if wanted(frame)][nth]]
+            return spoil
+
+        def named(name, **parts):
+            return lambda frame: (name in (frame.get("n"), frame.get("m"), frame.get("kind"))
+                                  and all(frame["p"].get(key) == parts[key] for key in parts))
+        for committed in (False, True):
+            for stream, wanted in (("fd3_out", named("window.didNavigate", url="b")),
+                                   ("fd3_out", named("protocol.request", url="c")),
+                                   ("fd3_in", named("protocol.respond", data="C")),
+                                   ("fd3_out", named("ipc.rendererSync")), ("bridge", named("script")),
+                                   ("fd3_out", named("window.didFailLoad"))):
+                self.expect("FAIL", usual, self.history(committed, drops(stream, wanted)))
+        # what the overtaken load should have made is not all there
+        for stream, wanted, nth in (("fd3_out", named("protocol.request", url="b"), 0),
+                                    ("fd3_in", named("protocol.respond", data="B"), 0),
+                                    ("fd3_out", named("ipc.rendererSync"), 2),
+                                    ("fd3_out", named("ipc.rendererAsync", channel="api-test-invoke"), 2),
+                                    ("bridge", named("reply"), 2)):
+            self.expect("FAIL", usual, self.history(True, drops(stream, wanted, nth)))
+
+    def test_a_load_that_shows_and_then_fails_otherwise_still_fails(self):
+        usual = self.history(False)
+
+        def shows(run):
+            at = [n for n, frame in enumerate(run.fd3_out) if frame.get("n") == "window.didFailLoad"][0]
+            run.fd3_out.insert(at, evt("window.didNavigate", windowId=1, url="a"))
+        self.expect("FAIL", usual, self.history(False, shows), why="window.didNavigate w1")
+
+        def changes(name, key, value):
+            def spoil(run):
+                [frame for frame in run.fd3_out if frame.get("n") == name][-1]["p"][key] = value
+            return spoil
+        self.expect("FAIL", usual, self.history(True, changes("window.didFailLoad", "errorCode", -1001)),
+                    why="window.didNavigate w1")
+
+        def no_command(run):
+            for frame in run.fd3_in:
+                if frame.get("m") == "window.navigation":
+                    frame["p"]["what"] = "reload"
+        self.expect("FAIL", self.history(False, no_command), self.history(True, no_command),
+                    why="window.didNavigate w1")
+
+        def answered_late(run):
+            at = [n for n, frame in enumerate(run.fd3_in) if frame.get("m") == "protocol.respond"][0]
+            run.fd3_in.append(run.fd3_in.pop(at))
+        self.expect("FAIL", usual, self.history(True, answered_late), why="window.didNavigate w1")
+
     def test_lanes_prints_the_varying_ones(self):
         a, b = self.put(self.resized(1, 2)), self.put(self.resized(2, 1))
         # Run holds 8 lanes of one frame each, and LANE two frames
