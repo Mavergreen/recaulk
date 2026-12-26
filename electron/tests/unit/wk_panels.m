@@ -383,12 +383,19 @@ static void dialogs_answered_late(void) {
 - (NSString *)host { return @"asks.invalid"; }
 - (NSInteger)port { return 0; }
 @end
-@interface FakeFrame : NSObject { @public BOOL isMain; }
+@interface OwnOrigin : FakeOrigin   // slow_server.py's
+@end
+@implementation OwnOrigin
+- (NSString *)protocol { return @"http"; }
+- (NSString *)host { return @"127.0.0.1"; }
+- (NSInteger)port { return [[(NSURL *)[NSURL URLWithString:gServer] port] integerValue]; }
+@end
+@interface FakeFrame : NSObject { @public BOOL isMain, isPages; }
 @end
 @implementation FakeFrame
 - (BOOL)isMainFrame { return isMain; }
 - (NSURLRequest *)request { return requestFor(@"https://asks.invalid/frame"); }
-- (id)securityOrigin { return [[FakeOrigin new] autorelease]; }
+- (id)securityOrigin { return isPages ? [[OwnOrigin new] autorelease] : [[FakeOrigin new] autorelease]; }
 @end
 
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- it asks for no page in no window (getUserMedia and getCurrentPosition stayed unanswered), so what
@@ -416,6 +423,10 @@ static void permissions(void) {
     if (later) { later(YES); later(NO); }
     CHECK(times == 1 && gave == WKPermissionDecisionGrant);
     frame->isMain = YES;
+    media();
+    CHECK([[from url] isEqual:@"https://asks.invalid"], @"not the address of a page of another origin: %@", [from url]);
+    if (later) later(NO);
+    frame->isPages = YES;
     media();
     CHECK([from isMainFrame] && [[from documentId] isEqual:[view documentId]] && [[from url] isEqual:served(@"page")], @"%@", [from url]);
     [view close];
