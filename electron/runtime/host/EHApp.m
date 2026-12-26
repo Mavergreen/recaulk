@@ -55,8 +55,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     NSMutableDictionary *_downloads;         // downloadId -> id<EHEngineDownload>
     NSMutableDictionary *_downloadInfo;      // downloadId -> mutable state
     NSInteger _nextDownloadId;
-    NSMutableDictionary *_processes;         // number -> id<EHAccepted>, until the app has started that process
-    NSInteger _lastProcess;
+    NSMutableDictionary *_processes;         // processId -> id<EHAccepted>, until the app has started that process, or couldn't
     NSMutableDictionary *_sessionPreloads;   // partition -> its preload scripts, in order: {path, type}
     NSString *_refusal;                      // of a switch or argument, which ends the app: from then on nothing is accepted
     BOOL _quitting;
@@ -369,16 +368,15 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     return @{@"windowId": windowId, @"partition": partition};
 }
 
-// The app forks a process of its own once it has this answer, and says so by the number.
+// The app forks a process of its own once it has this answer, and says so, or that it couldn't.
 - (NSDictionary *)acceptProcess:(NSDictionary *)payload {
     NSString *why = nil;
     NSMutableDictionary *creation = [self creation:payload[@"creation"] ofKinds:@[@"utility-process"] why:&why];
     id<EHAccepted> accepted = creation ? [self accept:creation why:&why] : nil;
     if (!accepted) return refusedBecause(why);
     if (!_processes) _processes = [[NSMutableDictionary alloc] init];
-    NSNumber *number = @(++_lastProcess);
-    _processes[number] = accepted;
-    return @{@"accepted": number};
+    _processes[@([payload[@"processId"] integerValue])] = accepted;
+    return @{};
 }
 
 // What the app is about to use, before it does (ask-host.js askUse): {} or {refused: why}.
@@ -459,10 +457,10 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
         return [NSNull null];
     }
     if ([method isEqualToString:@"process.accept"]) return [self acceptProcess:payload];
-    if ([method isEqualToString:@"process.made"]) {
-        NSNumber *number = @([payload[@"accepted"] integerValue]);
-        if (_processes[number]) [_acceptor creationWasMade:_processes[number]];
-        [_processes removeObjectForKey:number];
+    if ([method isEqualToString:@"process.made"] || [method isEqualToString:@"process.notMade"]) {
+        NSNumber *processId = @([payload[@"processId"] integerValue]);
+        if (_processes[processId] && [method isEqualToString:@"process.made"]) [_acceptor creationWasMade:_processes[processId]];
+        [_processes removeObjectForKey:processId];
         return [NSNull null];
     }
     if ([method isEqualToString:@"app.setName"]) {

@@ -22,7 +22,7 @@ const { build } = require(path.join(ROOT, 'js/electron/index.js'));
 const accepts = {
   'window.create': ({ windowId, creation: { store, explicit } }) => ({ windowId, partition: store || (store === null && explicit.partition) || '' }),
   'app.accept': () => ({}),
-  'process.accept': () => ({ accepted: 7 }),
+  'process.accept': () => ({}),
 };
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
@@ -592,14 +592,34 @@ const cases = {
       }
     } finally { child_process.fork = fork; }
     assert.strictEqual(forks, 0);
+    const told = () => host.sent.splice(0).filter(({ m }) => m.startsWith('process.')).map(({ m, p }) => [m, p.processId]);
+    assert.deepStrictEqual(told(), [['process.notMade', 1], ['process.notMade', 2]]);     // the answer may only have been late
     host.answers['process.accept'] = accepts['process.accept'];
     host.asked = [];
     const child = utilityProcess.fork(script);
     await new Promise((resolve) => child.on('exit', resolve));
     assert.strictEqual(fs.readFileSync(started, 'utf8'), 'yes');
-    assert.deepStrictEqual(JSON.parse(JSON.stringify(host.asked)), [['process.accept', { creation: { kind: 'utility-process',
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(host.asked)), [['process.accept', { processId: 3, creation: { kind: 'utility-process',
       handlers: { navigation: false, permission: false, window_open: false }, explicit: {}, store: null, preload: null, uncarried: {} } }]]);
-    assert.deepStrictEqual(host.take('process.made').map((frame) => frame.p), [{ accepted: 7 }]);
+    assert.deepStrictEqual(told(), [['process.made', 3]]);
+    // One that never starts: at once, and later
+    assert.throws(() => utilityProcess.fork(script, [], { cwd: 5 }), { code: 'ERR_INVALID_ARG_TYPE' });
+    const lost = utilityProcess.fork(script, [], { cwd: path.join(home, 'nowhere') });
+    assert.deepStrictEqual(told(), [['process.notMade', 4]]);
+    await new Promise((resolve) => lost.once('error', resolve));
+    await settle();
+    assert.deepStrictEqual(told(), [['process.notMade', 5]]);
+    // Not before the child runs, which it doesn't yet when fork returns
+    const running = utilityProcess.fork(script);
+    assert.deepStrictEqual(told(), []);
+    await new Promise((resolve) => running.child.once('spawn', resolve));
+    await settle();
+    assert.deepStrictEqual(told(), [['process.made', 6]]);
+    // An error of a child that has started isn't that it hasn't
+    running.once('error', () => {});
+    running.child.emit('error', new Error('mine'));
+    assert.deepStrictEqual(told(), []);
+    await new Promise((resolve) => running.child.once('exit', resolve));
   },
 
   async '@electron/remote is asked for before the app gets it'() {

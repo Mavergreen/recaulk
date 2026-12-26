@@ -718,13 +718,18 @@ static void utility_process(void) {
     NSString *asked = [NSString stringWithFormat:@"accept {decided: [], explicit: {}, %@, kind: \"utility-process\", opener: null, preload: null, store: null}", kHandlers];
     command(@"process.accept", payload);
     EXPECT(asked, @"reply {refused: \"because of: sandbox\"}");
-    [acceptor setEffective:@{@"partition": @"1"}];
-    command(@"process.accept", payload);
-    [acceptor setEffective:@{@"partition": @"2"}];
-    command(@"process.accept", payload);
-    EXPECT(asked, @"reply {accepted: 1}", asked, @"reply {accepted: 2}");
-    for (id number in @[@1, @1, @3]) command(@"process.made", @{@"accepted": number});     // one line for each that started
+    for (int number = 1; number <= 3; number++) {
+        [acceptor setEffective:@{@"partition": [@(number) stringValue]}];
+        command(@"process.accept", @{@"processId": @(number), @"creation": payload[@"creation"]});
+        EXPECT(asked, @"reply {}");
+    }
+    CHECK([[gApp valueForKey:@"processes"] count] == 3);
+    for (id number in @[@1, @1, @4]) command(@"process.made", @{@"processId": number});     // one line for each that started
     EXPECT(@"made {partition: \"1\"}", @"reply null", @"reply null", @"reply null");
+    command(@"process.notMade", @{@"processId": @2});
+    command(@"process.made", @{@"processId": @2});
+    EXPECT(@"reply null", @"reply null");
+    CHECK([[[gApp valueForKey:@"processes"] allKeys] isEqual:@[@3]], @"%@", [gApp valueForKey:@"processes"]);
     command(@"process.accept", @{@"creation": creation(@{})});
     command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": payload[@"creation"]});
     for (NSString *call in gCalls) CHECK([call hasPrefix:@"reply {refused: "], @"%@", call);
