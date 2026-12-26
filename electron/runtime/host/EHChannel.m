@@ -215,11 +215,16 @@
 #pragma mark - Synchronous calls into Node
 
 - (id)callSync:(NSString *)method payload:(NSDictionary *)payload timeout:(NSTimeInterval)timeout {
+    return [self callSync:method payload:payload timeout:timeout refused:NULL];
+}
+
+- (id)callSync:(NSString *)method payload:(NSDictionary *)payload timeout:(NSTimeInterval)timeout refused:(NSString **)refused {
+    if (refused) *refused = nil;
     NSNumber *callId = @(_nextCallId++);
     if (![self writeObject:@{@"t": @"call", @"id": callId, @"m": method, @"p": (payload ?: @{})}]) return nil;
-    if (![NSThread isMainThread]) return [self replyTo:callId method:method timeout:timeout];
+    if (![NSThread isMainThread]) return [self replyTo:callId method:method timeout:timeout refused:refused];
     _waiting++;
-    @try { return [self replyTo:callId method:method timeout:timeout]; }
+    @try { return [self replyTo:callId method:method timeout:timeout refused:refused]; }
     @finally {
         // What stayed queued has no turn of its own left if a dialog's loop ran in here
         if (--_waiting == 0) [self performSelectorOnMainThread:@selector(drainCommands) withObject:nil waitUntilDone:NO];
@@ -234,7 +239,7 @@
     _draining = wasDraining;
 }
 
-- (id)replyTo:(NSNumber *)callId method:(NSString *)method timeout:(NSTimeInterval)timeout {
+- (id)replyTo:(NSNumber *)callId method:(NSString *)method timeout:(NSTimeInterval)timeout refused:(NSString **)refused {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
     for (;;) {
         // Keep servicing Node's own commands so a handler that calls back in can complete.
@@ -253,6 +258,7 @@
             id value = [[reply[@"ok"] boolValue] ? reply[@"r"] : nil retain];
             if (![reply[@"ok"] boolValue])
                 NSLog(@"[host] sync call %@ failed: %@", method, reply[@"e"]);
+            if (refused && [reply[@"refused"] boolValue]) *refused = [[reply[@"e"] retain] autorelease];
             [reply release];
             return [value autorelease];
         }

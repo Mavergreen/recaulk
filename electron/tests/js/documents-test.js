@@ -437,7 +437,7 @@ const cases = {
     const value = webContents.executeJavaScript('new Set([1])');
     const thrown = webContents.executeJavaScript('nobody');
     const [first, second] = host.take('window.executeJavaScript');
-    assert.strictEqual(first.p.script, 'new Set([1])');
+    assert.deepStrictEqual([first.p.script, first.p.reports], ['new Set([1])', true]);
     host.answer(first, clone.encode(new Set([1])));
     host.fail(second, 'ReferenceError: nobody');
     assert.deepStrictEqual(await value, new Set([1]));
@@ -475,6 +475,74 @@ const cases = {
     assert.deepStrictEqual(heard, ['caf\u00e9 \ud83d\ude00', '\ud83d\ude00']);
   },
 
+  // spec: electron/runtime/js/channel.js limit -- the caller sees that a message is too long, whoever the caller is
+  async 'what is too long to cross is refused to whoever sent it'() {
+    const { channel, sent } = wired();
+    assert.strictEqual(channel.limit, 2 ** 28);
+    channel.limit = 300;
+    const long = 'x'.repeat(300);
+    assert.throws(() => channel.post('window.send', { args: [long] }), /too long/);
+    assert.throws(() => channel.callSync('window.send', { args: [long] }), /too long/);
+    await assert.rejects(channel.call('window.send', { args: [long] }), /too long/);
+    assert.strictEqual(channel.pending.size, 0);
+    assert.deepStrictEqual(sent, []);
+    channel.handle('now', () => long);
+    channel.handle('later', async () => long);
+    channel.handle('fails', () => { throw new Error('no'); });
+    channel.handle('fails at length', () => { throw new Error(long); });
+    ['now', 'later', 'fails', 'fails at length'].forEach((m, id) => channel.route({ t: 'call', id, m }));
+    await settle();
+    sent.sort((a, b) => a.id - b.id);
+    assert.deepStrictEqual(sent.map(({ id, ok, refused }) => [id, ok, refused]),
+      [[0, false, true], [1, false, true], [2, false, undefined], [3, false, true]]);
+    assert.match(sent[0].e, /too long/);
+    channel.limit = 100;
+    const text = (length) => 'y'.repeat(length - JSON.stringify({ t: 'cmd', m: 'x', p: { text: '' } }).length);
+    assert.throws(() => channel.post('x', { text: text(100) }), /too long/);
+    channel.post('x', { text: text(99) });
+    assert.strictEqual(JSON.stringify(sent.pop()).length, 99);
+  },
+
+  async 'an invoke whose answer is too long is told so'() {
+    const host = startAttributed();
+    const { ipcMain, BrowserWindow } = host.electron;
+    const { id } = new BrowserWindow();
+    ipcMain.handle('long', () => 'x'.repeat(500));
+    const { post } = host.channel;
+    host.channel.post = (method, payload) => {
+      if (JSON.stringify(payload).length > 400) throw new Error('window.send: the message is too long');
+      post.call(host.channel, method, payload);
+    };
+    documentOf(host, id, 'd', 'http://a.invalid/').say('invoke', 'long', [], 1);
+    host.emit('ipc.rendererAsync', { channel: 'long', mode: 'invoke', args: [], requestId: 2, windowId: id });   // WebKit1's
+    await settle();
+    const [first, second] = host.take('window.send').map(({ p }) => p);
+    assert.deepStrictEqual([first.requestId, first.ok, first.value], [1, false, 'Error: window.send: the message is too long']);
+    assert.strictEqual(second.channel, '__electron_invoke_reply');
+    assert.match(JSON.stringify(second.args), /too long/);
+  },
+
+  // spec: electron/runtime/js/renderer.js encodeEnvelope -- in the page too, before the host would drop it
+  async 'a page is told that its message is too long'() {
+    const sent = [];
+    let reply = null;
+    const page = loadRenderer(path.join(ROOT, 'js/renderer.js'), { log() {}, send: (text) => sent.push(text), sendSync: () => reply });
+    const ipc = page.window.__electronRuntime.electron.ipcRenderer;
+    reply = '{"error":"sendSync: the answer is too long"}';
+    assert.throws(() => ipc.sendSync('x'), { message: 'sendSync: the answer is too long' });
+    for (const none of [null, undefined, 'null', '', '{']) { reply = none; assert.strictEqual(ipc.sendSync('x'), undefined); }
+    reply = '{"value":{"error":"the app\'s own"}}';
+    assert.strictEqual(ipc.sendSync('x').error, "the app's own");
+    page.run('var real = JSON.stringify; JSON.stringify = function () { return { length: 268435456 }; }');
+    assert.throws(() => ipc.send('x'), /too long/);
+    assert.throws(() => ipc.sendSync('x'), /too long/);
+    await assert.rejects(ipc.invoke('x'), /too long/);
+    assert.deepStrictEqual(sent, []);
+    page.run('JSON.stringify = function () { return { length: 268435455 }; }');
+    ipc.send('x');
+    assert.strictEqual(sent.length, 1);
+  },
+
   // spec: electron/runtime/js/bootstrap.js -- a small Buffer is a view of a pool. clone.js sends a Buffer's own bytes only, but
   //       of a plain view it sends the whole of what it is a view of
   async "a message carries no other Buffer's bytes"() {
@@ -483,9 +551,10 @@ const cases = {
       Buffer.from('the password of someone else');
       const plain = (buffer) => new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.length);
       webContents.send('x', ...[Buffer.from('mine'), Buffer.concat([Buffer.from('m')]), Buffer.allocUnsafe(3).fill(1)].map(plain));
-      setTimeout(() => webContents.send('done'), 0);
-      report([0]);
-    }`, () => {}).then(() => sentByLastApp.filter((frame) => frame.m === 'window.send').map((frame) => frame.p.args));
+      ipcMain.on('seen', () => report(1));
+    }`, (frame, write) => {
+      if (frame.m === 'window.send') write({ t: 'evt', n: 'ipc.rendererAsync', p: { windowId: frame.p.windowId, channel: 'seen', args: [] } });
+    }).then(() => sentByLastApp.filter((frame) => frame.m === 'window.send').map((frame) => frame.p.args));
     assert.deepStrictEqual(clone.decode(text).map((each) => [Buffer.from(each).toString('latin1'), each.buffer.byteLength]),
       [['mine', 4], ['m', 1], ['\x01\x01\x01', 3]]);
   },

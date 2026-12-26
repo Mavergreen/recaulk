@@ -58,9 +58,15 @@ class Channel extends EventEmitter {
     }
     if (frame.t === 'call') {
       const handler = this.handlers.get(frame.m);
-      const reply = (ok, value) => this.write(
-        ok ? { t: 'res', id: frame.id, ok: true, r: value === undefined ? null : value }
-           : { t: 'res', id: frame.id, ok: false, e: String(value) });
+      // refused: the answer is there, and too long. The host tells whoever asked (EHChannel.h callSync:).
+      const reply = (ok, value) => {
+        try {
+          this.write(ok ? { t: 'res', id: frame.id, ok: true, r: value === undefined ? null : value }
+                        : { t: 'res', id: frame.id, ok: false, e: String(value) });
+        } catch (err) {
+          this.write({ t: 'res', id: frame.id, ok: false, refused: true, e: err.message });
+        }
+      };
       if (!handler) return reply(false, `no node handler for ${frame.m}`);
       try {
         const result = handler(frame.p || {});
@@ -84,6 +90,8 @@ class Channel extends EventEmitter {
       console.error(`[main] cannot encode frame for ${frame.m || frame.n || frame.t}: ${err && err.message}`);
       return;
     }
+    if (encoded && encoded.length >= this.limit)
+      throw new Error(`${frame.m || frame.n || 'the answer'}: the message is too long, ${encoded.length} characters`);
     try { this.socket.write(encoded + '\n'); }
     catch (err) { /* socket closed during shutdown */ }
   }
@@ -94,8 +102,8 @@ class Channel extends EventEmitter {
     const id = this.nextId++;
     const startedAt = Date.now();
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
       this.write({ t: 'cmd', id, m: method, p: payload || {}, waits: waits || undefined });
+      this.pending.set(id, { resolve, reject });
     }).then((result) => {
       this.trace(method, startedAt);
       return result;
@@ -180,5 +188,8 @@ class Channel extends EventEmitter {
     return result;
   }
 }
+
+// Of one frame, in characters. A string can be twice as long here, and a page's half of a message can grow on its way.
+Channel.prototype.limit = 2 ** 28;
 
 module.exports = { Channel };

@@ -569,8 +569,9 @@ function build(channel, env) {
         try { value = await handler(event, ...(codec.decodeArgs(payload.args) || [])); }
         catch (err) { ok = false; value = err && err.message; }
       }
-      senderFor(payload.windowId).send(
-        '__electron_invoke_reply', payload.requestId, ok, codec.encodeResult(value));
+      const answer = (...result) => senderFor(payload.windowId).send('__electron_invoke_reply', payload.requestId, ...result);
+      try { answer(ok, codec.encodeResult(value)); }
+      catch (err) { answer(false, codec.encodeResult(err.message)); }      // it is too long to send
       return;
     }
     if (process.env.EH_DEBUG) {

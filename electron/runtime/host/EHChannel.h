@@ -26,6 +26,8 @@
 - (void)emit:(NSString *)name payload:(NSDictionary *)payload;
 // Blocking request to Node. Pumps queued inbound commands while waiting.
 - (id)callSync:(NSString *)method payload:(NSDictionary *)payload timeout:(NSTimeInterval)timeout;
+// refused, if not NULL: what the app said if its answer can't cross (channel.js route), or else nil.
+- (id)callSync:(NSString *)method payload:(NSDictionary *)payload timeout:(NSTimeInterval)timeout refused:(NSString **)refused;
 // Node sees end of file. What it still sends is read until it closes its own end.
 - (void)finishWriting;
 @end

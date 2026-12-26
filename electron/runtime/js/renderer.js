@@ -102,10 +102,18 @@
       // An invoke's result arrives through both encodeResult and encodeArgs in the
       // main process, and only decodeResult is applied to it here.
       decodeResult: function (value) { return value; },
-      encodeEnvelope: function (envelope) { return JSON.stringify(envelope); },
+      encodeEnvelope: function (envelope) {
+        var text = JSON.stringify(envelope);
+        // The host drops one as long as this (EHChildMainProcess.m), and nobody would hear of it
+        if (text.length >= 268435456) throw new Error('the message is too long');
+        return text;
+      },
       // The host wraps the reply so that a bare value still travels as JSON.
       decodeSyncReply: function (raw) {
-        try { return decodeValue(JSON.parse(raw).value); } catch (e) { return undefined; }
+        var reply;
+        try { reply = JSON.parse(raw); } catch (e) { return undefined; }
+        if (reply && reply.error !== undefined) throw new Error(reply.error);
+        try { return decodeValue(reply.value); } catch (e) { return undefined; }
       },
     };
   })();
@@ -125,9 +133,9 @@
       var args = codec.encodeArgs(Array.prototype.slice.call(arguments, 1));
       var requestId = nextRequestId++;
       return new Promise(function (resolve, reject) {
+        var text = codec.encodeEnvelope({ channel: channel, args: args, mode: 'invoke', requestId: requestId });
         invokeCallbacks[requestId] = { resolve: resolve, reject: reject };
-        bridge.send(codec.encodeEnvelope({
-          channel: channel, args: args, mode: 'invoke', requestId: requestId }));
+        bridge.send(text);
       });
     },
     postMessage: function (channel, message) { ipcRenderer.send(channel, message); },

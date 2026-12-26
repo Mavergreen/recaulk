@@ -7,4 +7,7 @@
 - (id)initWithNodePath:(NSString *)nodePath insertLibraries:(NSArray *)paths;
 // For tests: Node is whoever holds the other end. startWithEntry:environment:error: spawns nothing, and starts reading.
 - (id)initWithFileDescriptor:(int)fd;
+// Of a page's message, in characters: 2^28. A longer one is dropped, or answered with an error if the page waits. Our own
+// JavaScript in the page refuses it before that (renderer.js encodeEnvelope). A test sets a shorter one.
+@property NSUInteger messageLimit;
 @end

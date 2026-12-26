@@ -235,6 +235,34 @@ static void sync_message_reply(void) {
     CHECK(calls == 2, @"%d", calls);
 }
 
+// spec: electron/runtime/host/EHChildMainProcess.h messageLimit, electron/runtime/js/channel.js limit
+static void message_too_long(void) {
+    Pair p = start();
+    CHECK([p.process messageLimit] == 1 << 28);
+    EHIPCPayload *message = [EHIPCPayload payloadWithWire:@"{\"channel\":\"c\"}"];
+    __block NSString *wire = nil;
+    void (^reply)(EHIPCPayload *) = ^(EHIPCPayload *payload) { wire = [[payload wire] retain]; };
+    [p.process setMessageLimit:15];
+    [p.process sendMessage:message from:frameOfView(3)];
+    [p.process sendSyncMessage:message from:frameOfView(3) timeout:0.05 reply:reply];
+    CHECK([wire isEqual:@"{\"error\":\"the message is too long\"}"], @"%@", wire);
+    CHECK(!readLine(p.node, 0.1));
+    [p.process setMessageLimit:16];
+    [p.process sendMessage:message from:frameOfView(3)];
+    CHECK(readLine(p.node, 2));
+
+    // The app's answer: an error of its own is as it was, one that can't cross says so
+    for (int refused = 0; refused < 2; refused++) {
+        onThread(^{
+            id callId = decode(readLine(p.node, 5))[@"id"];
+            sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"res\",\"id\":%@,\"ok\":false,%@\"e\":\"why\"}", callId,
+                              refused ? @"\"refused\":true," : @""]);
+        });
+        [p.process sendSyncMessage:message from:frameOfView(3) timeout:5 reply:reply];
+        CHECK([wire isEqual:refused ? @"{\"error\":\"why\"}" : @"{\"value\":null}"], @"%@", wire);
+    }
+}
+
 static void undecodable_message(void) {
     Pair p = start();
     __block int calls = 0;
@@ -538,7 +566,7 @@ static void spawned_child(void) {
 
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
-    CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message),
+    CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message), CASE(message_too_long),
     CASE(reentrant_command), CASE(earlier_commands_run_first),
     CASE(command_for_a_person_waits), CASE(wait_mode), CASE(eval_result_is_a_string), CASE(message_names_no_document),
     CASE(message_names_its_document),

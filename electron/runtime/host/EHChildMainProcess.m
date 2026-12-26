@@ -46,12 +46,13 @@ static NSError *failure(NSInteger code, NSString *description) {
     BOOL _exited;
     NSMutableArray *_stopCompletions;   // nil until the host asks for a stop
 }
-@synthesize delegate = _delegate;
+@synthesize delegate = _delegate, messageLimit = _messageLimit;
 
 - (id)initWithNodePath:(NSString *)nodePath insertLibraries:(NSArray *)paths {
     if (!(self = [super init])) return nil;
     _nodePath = [nodePath copy];
     _insertLibraries = [paths copy];
+    _messageLimit = 1 << 28;
     return self;
 }
 
@@ -59,6 +60,7 @@ static NSError *failure(NSInteger code, NSString *description) {
     if (!(self = [super init])) return nil;
     _channel = [[EHChannel alloc] initWithFileDescriptor:fd];
     [_channel setDelegate:self];
+    _messageLimit = 1 << 28;
     return self;
 }
 
@@ -139,16 +141,31 @@ static NSError *failure(NSInteger code, NSString *description) {
     return [_channel callSync:method payload:payload timeout:timeout];
 }
 
+// Before it is parsed: that alone takes several times its size.
+- (BOOL)isTooLong:(EHIPCPayload *)message from:(EHFrameRef *)frame {
+    NSString *text = [message wire];
+    if (![text isKindOfClass:[NSString class]] || [text length] < _messageLimit) return NO;
+    NSLog(@"[host] window %ld: the page's message is too long, %lu characters", (long)[frame viewId], (unsigned long)[text length]);
+    return YES;
+}
+
 - (void)sendMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame {
+    if ([self isTooLong:message from:frame]) return;
     NSDictionary *payload = channelPayload(message, frame);
     if (payload) [_channel emit:@"ipc.rendererAsync" payload:payload];
 }
 
 - (void)sendSyncMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame timeout:(NSTimeInterval)timeout
                   reply:(void (^)(EHIPCPayload *reply))reply {
+    NSString *refused = nil;
+    if ([self isTooLong:message from:frame]) {
+        reply([EHIPCPayload payloadWithWire:JSONText(@{@"error": @"the message is too long"})]);
+        return;
+    }
     NSDictionary *payload = channelPayload(message, frame);
     if (!payload) { reply(nil); return; }
-    id result = [_channel callSync:@"ipc.rendererSync" payload:payload timeout:timeout];
+    id result = [_channel callSync:@"ipc.rendererSync" payload:payload timeout:timeout refused:&refused];
+    if (refused) { reply([EHIPCPayload payloadWithWire:JSONText(@{@"error": refused})]); return; }
     reply([EHIPCPayload payloadWithWire:JSONText(@{@"value": result ?: [NSNull null]})]);
 }
 

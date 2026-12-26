@@ -464,8 +464,8 @@ async function test_codec_is_the_only_encoder() {
   // The debug log prints the wire's own text, which passes nothing on.
   const passed = index.replace(/codec\.decodeArgs\(payload\.args(, (!!payload\.frame|true))?\)/g, '').replace(/JSON\.stringify\(payload\.args\)/g, '');
   if (/payload\.args/.test(passed)) wrong.push('index.js passes payload.args on without codec.decodeArgs');
-  if ((index.match(/codec\.encodeResult\(/g) || []).length !== 3) {
-    wrong.push('index.js does not encode the sendSync and both kinds of invoke result with codec.encodeResult');
+  if ((index.match(/codec\.encodeResult\(/g) || []).length !== 4) {
+    wrong.push('index.js does not encode the sendSync result and the three of an invoke with codec.encodeResult');
   }
 
   const browserWindow = read('electron/browser-window.js');
