@@ -2,6 +2,7 @@
 //       JSON answer a line on standard output, for test_accept_c.py to compare with the Python reference
 #define _DEFAULT_SOURCE        // getline, under -std=c11 on Linux
 #include "EHAccept.h"
+#include "EHDisk.h"
 #include "EHLaunch.h"
 #include "EHNames.h"
 #include "EHShape.h"
@@ -152,8 +153,7 @@ static void node(const EHJSON *request) {
     printf("}\n");
 }
 
-static void fold(const char *name) {
-    size_t length = strlen(name);
+static void fold(const char *name, size_t length) {
     uint16_t *units = malloc((3 * length + 1) * sizeof *units);
     if (!units) exit(3);
     size_t n = EHNameFold(name, length, units);
@@ -161,6 +161,21 @@ static void fold(const char *name) {
     for (size_t i = 0; i < n; i++) printf("%s%u", i ? "," : "", units[i]);
     printf("]\n");
     free(units);
+}
+
+// Where the disk has a file, as the receipt would name it, and whether ROOM is respected.
+static void path(const EHJSON *request) {
+    int (*of_)(const char *, const char *, char *, size_t) = !strcmp(text(request, "from"), "payload") ? EHPayloadPath : EHBundlePath;
+    const char *resources = text(request, "resources"), *file = text(request, "path");
+    char out[2000] = "unset";
+    int ok = of_(resources, file, out, sizeof out);
+    size_t n = strlen(out);
+    char *exact = malloc(n + 1);
+    if (!exact) exit(3);
+    int fits = of_(resources, file, exact, n + 1) == ok && !strcmp(exact, out), less = of_(resources, file, exact, n);
+    if (!fits || less || (n && exact[0])) exit(4);
+    free(exact);
+    answer(ok, out);
 }
 
 static void take(EHReceipt *r, const char *why) {
@@ -237,8 +252,15 @@ static void one(const char *op, const EHJSON *request) {
     else if (!strcmp(op, "content")) useContent(request);
     else if (!strcmp(op, "beside")) beside(request);
     else if (!strcmp(op, "embedded")) embedded();
-    else if (!strcmp(op, "fold")) fold(text(request, "name"));
+    else if (!strcmp(op, "fold")) {
+        if (text(request, "name")) { fold(text(request, "name"), strlen(text(request, "name"))); return; }
+        char *bytes = block(text(request, "hex"), &length);
+        fold(bytes, length);
+        free(bytes);
+    }
     else if (!strcmp(op, "statuses")) statuses();
+    else if (!strcmp(op, "same-name")) answer(EHNameSame(text(request, "a"), text(request, "b")), "");
+    else if (!strcmp(op, "path")) path(request);
     else if (!strcmp(op, "node")) node(request);
     else if (!strcmp(op, "sha256")) {
         char *bytes = block(text(request, "hex"), &length);

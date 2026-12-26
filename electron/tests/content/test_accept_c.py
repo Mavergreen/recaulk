@@ -993,6 +993,17 @@ class State(unittest.TestCase):
             self.start([record(preload=path)])
             self.assertTrue(self.create(preload=path)["ok"], path)
 
+    def test_a_preload_as_the_disk_names_it(self):
+        """platform: HFS+ gives a name back decomposed, and the receipt has it composed"""
+        composed, apart = "app.asar/\u00e9/\uac01.js", "app.asar/e\u0301/\u1100\u1161\u11a8.js"
+        for value in (composed, d.one_of(composed, "app.asar/p.js")):
+            self.start([record(preload=value)])
+            for given in (composed, apart):
+                self.assertTrue(self.create(preload=given)["ok"], ascii(given))
+            # what is another file on a disk that tells cases apart, or another name on any
+            for given in ("app.asar/\u00c9/\uac01.js", "app.asar/e/\uac01.js", "app.asar/\u00e9/\uac01\u200c.js", "app/\u00e9/\uac01.js"):
+                self.refuses("recorded set", preload=given)
+
     def test_a_default_never_covers_another_preload_or_store(self):
         r = record(preload=None)
         for n in ("preload", "partition"):

@@ -1,5 +1,8 @@
 #include "EHNames.h"
 
+#include <stdlib.h>
+#include <string.h>
+
 // The first member of an item is its unit.
 static const void *find(const void *table, size_t count, size_t size, uint16_t unit) {
     const char *at = table;
@@ -44,21 +47,28 @@ static void sort(uint16_t *end, size_t count) {
     }
 }
 
-static uint32_t next(const unsigned char **at) {
+// A byte that is no part of a character is a lone surrogate, which no character is.
+static uint32_t next(const unsigned char **at, const unsigned char *end) {
+    static const uint32_t least[] = {0, 0x80, 0x800, 0x10000};
     const unsigned char *p = *at;
-    int more = *p >= 0xf0 ? 3 : *p >= 0xe0 ? 2 : *p >= 0xc0;
+    int more = *p >= 0xf0 ? 3 : *p >= 0xe0 ? 2 : *p >= 0xc0, i = 1;
     uint32_t c = more ? *p & (0x3fu >> more) : *p;
-    for (int i = 1; i <= more; i++) c = c << 6 | (p[i] & 0x3f);
+    while (i <= more && p + i < end && (p[i] & 0xc0) == 0x80) c = c << 6 | (p[i++] & 0x3f);
+    if (i <= more || c < least[more] || (!more && c >= 0x80) || c > 0x10ffff || (c >= 0xd800 && c < 0xe000)) {
+        *at = p + 1;
+        return 0xdc00 | *p;
+    }
     *at = p + more + 1;
     return c;
 }
 
-size_t EHNameFold(const char *text, size_t length, uint16_t *out) {
+// spec: hfsnames.py, stored -- the units that a disk has for TEXT
+static size_t stored(const char *text, size_t length, uint16_t *out) {
     const unsigned char *at = (const unsigned char *)text, *end = at + length;
     uint16_t *to = out;
     size_t run = 0;
     while (at < end) {
-        uint32_t c = next(&at);
+        uint32_t c = next(&at, end);
         if (c > 0xffff) {
             // platform: 10.9.5's kernel goes on without ending the run of combining characters
             c -= 0x10000;
@@ -83,11 +93,28 @@ size_t EHNameFold(const char *text, size_t length, uint16_t *out) {
         } else *to++ = (uint16_t)c;
     }
     sort(to, run);
+    return (size_t)(to - out);
+}
+
+size_t EHNameFold(const char *text, size_t length, uint16_t *out) {
+    const uint16_t *end = out + stored(text, length, out);
     uint16_t *kept = out;
-    for (const uint16_t *u = out; u < to; u++) {
+    for (const uint16_t *u = out; u < end; u++) {
         const EHNameUnit *f = find(EHNameFolds, EHNameFoldCount, sizeof *EHNameFolds, *u);
         if (!f) *kept++ = *u;
         else if (f->to) *kept++ = f->to;
     }
     return (size_t)(kept - out);
+}
+
+int EHNameSame(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    if (!strcmp(a, b)) return 1;
+    size_t m = strlen(a), n = strlen(b);
+    uint16_t *units = malloc(3 * (m + n) * sizeof *units);
+    if (!units) return 0;
+    size_t length = stored(a, m, units);
+    int same = stored(b, n, units + 3 * m) == length && !memcmp(units, units + 3 * m, length * sizeof *units);
+    free(units);
+    return same;
 }

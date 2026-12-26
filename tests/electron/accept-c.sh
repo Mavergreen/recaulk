@@ -81,7 +81,7 @@ run() { # NAME PROGRAM SHARD FILE TestCase...
 run readers "$guarded" 1/1 test_accept_c.py Receipt JSON State
 run content "$D/accept_cli" 1/1 test_accept_c.py Content
 run reference "$D/accept_cli" 1/1 test_accept_c.py Reference
-run receipts "$guarded" 1/1 test_receipt_c.py Reference Parts Launch Limits
+run receipts "$guarded" 1/1 test_receipt_c.py Reference Parts Disk Launch Limits
 for n in 1 2 3 4; do
   run "random-$n" "$D/accept_cli" "$n/4" test_accept_c.py Random
   run "damaged-$n" "$guarded" "$n/4" test_receipt_c.py Damaged

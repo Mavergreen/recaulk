@@ -13,6 +13,7 @@ import os
 import random
 import re
 import sys
+import unicodedata
 import unittest
 from unittest import mock
 
@@ -552,6 +553,17 @@ class Parts(unittest.TestCase):
         for _ in range(5000):
             same("".join(rng.choice(rng.choice([letters, marks, marks])) for _ in range(rng.randrange(1, 9))))
 
+    def test_names_that_are_not_utf_8(self):
+        """A disk that isn't a Mac's can give these. Each wrong byte stands for itself, and nothing past the name is read."""
+        def units(data):
+            return self.m.cli("fold", hex=data.hex())
+        whole = "\u00e9\uac01\U0001f600".encode()
+        for n in range(1, len(whole) + 1):
+            good = whole[:n].decode("utf-8", "ignore")
+            self.assertEqual(units(whole[:n]), list(p.hfsnames.fold(good)) + [0xDC00 | b for b in whole[len(good.encode()):n]], n)
+        for bad in (b"\xff", b"\x80", b"\xc0\xaf", b"\xe0\x80\xaf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xf0\x80\x80\xaf"):
+            self.assertEqual(units(b"x" + bad), [ord("x")] + [0xDC00 | b for b in bad], bad)
+
     def test_patterns(self):
         """Each pattern of the schemas, over strings near those that it takes."""
         rng, taken = random.Random(SEED), 0
@@ -589,6 +601,108 @@ class Parts(unittest.TestCase):
                 self.assertEqual(got["ok"], name == "autoplayPolicy", (name, word, got))
                 if not got["ok"]:
                     self.assertIn("defaults-table.json's row", got["why"])
+
+
+class Disk(unittest.TestCase):
+    """A file on this machine's disk, whatever that does to names, beside the receipt's name for it."""
+    COMPOSED, APART = "\u00e9", "e\u0301"
+
+    def setUp(self):
+        self.m = Beside()
+        self.addCleanup(self.m.cli.close)
+        self.contents = os.path.join(a.tempfile.mkdtemp(dir=a.TEMP), "A.app", "Contents")
+        self.resources = os.path.join(self.contents, "Resources")
+        self.file("Resources/app.asar", self.COMPOSED, "p.js")
+
+    def file(self, *names):
+        f = os.path.join(self.contents, *names)
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, "w"):
+            pass
+        return f
+
+    def path(self, path, origin="payload", resources=None):
+        got = self.m.cli("path", **{"from": origin, "path": path, "resources": resources or self.resources})
+        self.assertEqual(got["ok"], got["why"] != "")
+        return got["why"] or None
+
+    def same(self, x, y):
+        return self.m.cli("same-name", a=x, b=y)["ok"]
+
+    def test_a_directory_with_an_accent(self):
+        """platform: HFS+ keeps a name decomposed, and gives it back so; the receipt has it composed"""
+        recorded = "app.asar/%s/p.js" % self.COMPOSED
+        got = self.path(os.path.join(self.resources, "app.asar", self.COMPOSED, "p.js"))
+        self.assertTrue(self.same(got, recorded), ascii(got))
+        self.assertTrue(self.same(self.path(self.contents + "/Resources/" + recorded, "bundle"), "Contents/Resources/" + recorded))
+        if sys.platform == "darwin" and os.listdir(os.path.join(self.resources, "app.asar")) == [self.APART]:
+            self.assertEqual(got, "app.asar/%s/p.js" % self.APART)
+            for asked in ("app.asar/%s/p.js" % self.APART, "APP.asar/%s/P.js" % self.COMPOSED.upper()):
+                self.assertEqual(self.path(os.path.join(self.resources, asked)), got, ascii(asked))
+        # and a creation with it is the recorded one
+        r = copy.deepcopy(receipts.SAMPLE)
+        main = [f for f in r["files"]["outputs"] if f["path"] == receipts.MAIN][0]
+        r["files"]["outputs"].append(dict(main, path=tp.RES + recorded))
+        window = [x for x in r["configurations"]["creations"] if x["kind"] == "browser-window"][0]
+        window["values"]["preload"] = {"provenance": "explicit", "value": recorded}
+        Damaged.sort(r)
+        self.assertTrue(self.m.open(tp.later(tp.every_kind)))
+        self.assertEqual(self.m.ask("receipt", hex=packed(r)[0].hex()), {"ok": True, "why": ""})
+        creation = {"decided": [], "explicit": {n: v["value"] for n, v in window["values"].items() if n not in ("partition", "preload") and
+                                                v["provenance"] == "explicit"},
+                    "handlers": {n: v["value"] for n, v in window["handlers"].items()}, "kind": "browser-window", "opener": None,
+                    "preload": got, "store": window["values"]["partition"]["value"]}
+        took = self.m.ask("create", creation=creation)
+        self.assertTrue(took["ok"], took)
+        self.assertIn("recorded set", self.m.ask("create", creation=dict(creation, preload="app.asar/e/p.js"))["why"])
+
+    def test_as_the_reference_has_it(self):
+        """spec: defaultslib.payload_path -- links, "..", and two roots that are one"""
+        self.file("Resources", "app", "in", "q.js")
+        self.file("Resources", "app.asar.unpacked", "x.node")
+        self.file("Resources", "apple", "p.js")
+        self.file("Frameworks", "F", "f")
+        os.symlink("../app/in", os.path.join(self.resources, "app.asar", "link"))
+        os.symlink("../../Frameworks", os.path.join(self.resources, "app", "out"))
+        for asked in ("app/in/q.js", "app/in/../in/./q.js", "app.asar/link/q.js", "app.asar.unpacked/x.node", "app/out/F/f", "apple/p.js",
+                      "app.asar/../app/in/q.js", "app", "app/in"):
+            full = os.path.join(self.resources, asked)
+            self.assertEqual(self.path(full), d.payload_path(full, self.resources, p.ROOTS), asked)
+        self.assertEqual(self.path(self.resources + "/app/out/F/f", "bundle"), "Contents/Frameworks/F/f")
+        self.assertEqual(self.path(self.resources + "/app.asar/link/q.js", "bundle"), "Contents/Resources/app/in/q.js")
+        for asked in (self.resources + "/app/none.js", os.path.relpath(self.resources + "/app/in/q.js"), "", "/", "/usr/lib"):
+            for origin in ("payload", "bundle"):
+                self.assertIsNone(self.path(asked, origin), asked)
+        other = os.path.join(os.path.dirname(self.contents), "Other")
+        os.mkdir(other)
+        for r in ("app", "app.asar"):
+            os.symlink(os.path.join(self.resources, "app"), os.path.join(other, r))
+            self.assertEqual(self.path(self.resources + "/app/in/q.js", resources=other), "app/in/q.js")
+
+    def test_resources_by_another_name(self):
+        """The receipt always says Contents/Resources."""
+        os.rename(self.resources, os.path.join(self.contents, "Stuff"))
+        os.symlink("Stuff", self.resources)
+        self.file("Info", "x")
+        self.assertEqual(self.path(self.contents + "/Stuff/app.asar/%s/p.js" % self.COMPOSED, "bundle").split("/")[:3], ["Contents", "Resources", "app.asar"])
+        self.assertEqual(self.path(self.contents + "/Info/x", "bundle"), "Contents/Info/x")
+
+    def test_names_that_differ_in_spelling_alone(self):
+        """spec: hfsnames.py, stored"""
+        table = p.hfsnames.read(p.load("hfs-names.json"))
+        rng = random.Random(SEED)
+        composed = [chr(int(k, 16)) for k in p.load("hfs-names.json")["decompose"]] + [chr(u) for u in range(0xAC00, 0xD7A4, 97)]
+
+        def stored(name):
+            units = p.hfsnames.stored(name, table)
+            return b"".join(u.to_bytes(2, "little") for u in units).decode("utf-16-le", "surrogatepass")
+        for x in composed + ["".join(rng.choice(composed + list("aeAE/x")) for _ in range(5)) for _ in range(500)]:
+            x = unicodedata.normalize("NFC", x)         # as a receipt has it
+            self.assertTrue(self.same(x, stored(x)), ascii(x))
+            self.assertEqual(self.same(x, x.lower()), stored(x) == stored(x.lower()), ascii(x))
+        for x, y in (("a", "A"), ("a", "a\u200c"), ("\u00e9", "e"), ("a", ""), ("\u00e9/a", "\u00e9a")):
+            self.assertFalse(self.same(x, y))
+        self.assertTrue(self.same("", ""))
 
 
 class Launch(unittest.TestCase):

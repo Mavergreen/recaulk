@@ -1,4 +1,5 @@
 #include "EHAccept.h"
+#include "EHNames.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -441,6 +442,11 @@ static int takesUnread(const EHAppState *app, const EHJSON *class, const char *n
     return k && is(text(k, "kind"), "any");
 }
 
+// Each value that a recorded one may have
+#define EACH(one, value) \
+    for (const EHJSON *one = EHJSONTypeOf(value) == EHJSONIsArray ? EHJSONFirst(value) : value; one; \
+         one = EHJSONTypeOf(value) == EHJSONIsArray ? EHJSONNext(one) : NULL)
+
 static int isAnyOf(const EHJSON *recorded, const EHJSON *value) {
     return EHJSONTypeOf(recorded) == EHJSONIsArray ? has(recorded, value) : same(recorded, value);
 }
@@ -454,9 +460,12 @@ static int fits(const EHAppState *app, const EHJSON *recorded, const Creation *c
     if (r.value == UNREAD) return takesUnread(app, v->class, name);
     if (i == app->partition) {
         const char *real = store(app, &v->real);
-        for (const EHJSON *one = EHJSONTypeOf(r.value) == EHJSONIsArray ? EHJSONFirst(r.value) : r.value; one && real;
-             one = EHJSONTypeOf(r.value) == EHJSONIsArray ? EHJSONNext(one) : NULL)
-            if (EHJSONString(one) && !strcmp(EHJSONString(one), real)) return 1;
+        EACH(one, r.value) if (is(EHJSONString(one), real)) return 1;
+        return 0;
+    }
+    if (i == app->preload && v->real.at[i] != UNREAD && EHJSONString(v->real.at[i])) {
+        // the real one is as the disk has it, and the receipt's is composed
+        EACH(one, r.value) if (EHNameSame(EHJSONString(one), EHJSONString(v->real.at[i]))) return 1;
         return 0;
     }
     if (isAnyOf(r.value, v->real.at[i])) return 1;
