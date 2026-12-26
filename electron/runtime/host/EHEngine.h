@@ -164,7 +164,9 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // details: as a cookie has them, and "url", whose host is the domain if none is given
 - (void)setCookie:(NSDictionary *)details completion:(void (^)(NSString *error))completion;
 - (void)removeCookieNamed:(NSString *)name url:(NSString *)url completion:(void (^)(void))completion;
-// change: "cookie"; "cause", "explicit" or "overwrite"; "removed", an NSNumber, and then the cookie has no value. nil: stop.
+// change: "cookie"; "removed", an NSNumber; "cause", what happened, which index.js turns into the names that the app's release has:
+// "explicit" or "overwrite", or for a cookie that is set again "unchanged", or "unchanged-value" if something else of it did. One
+// that was removed has its value where the engine knows it, and may lack it (WebKit1). nil: stop.
 - (void)setCookieObserver:(void (^)(NSDictionary *change))observer;
 - (void)clearCacheWithCompletion:(void (^)(void))completion;
 - (void)cacheSizeWithCompletion:(void (^)(unsigned long long bytes))completion;
