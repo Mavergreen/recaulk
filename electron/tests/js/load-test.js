@@ -425,7 +425,7 @@ const cases = {
     assert.strictEqual(window.webContents.isLoading(), false);
     assert.strictEqual(heard.length, 1);
   },
-  // Not asked there. By Electron's source, _awaitNextLoad: UNVERIFIED
+  // GENUINE for an image, run 52016099374, moves-on. For an ordinary script it resolves there; the engine doesn't tell which it is
   async 'a page that waits for something, and moves on'() {
     for (const late of [false, true]) {
       const { host, load, events } = start();
@@ -442,6 +442,35 @@ const cases = {
       host('didFinishLoad', { loadId: 0, url: QUICK });
       assert.deepStrictEqual(events, [STARTS, ['navigate', UNFINISHED], ['fail-load', -3, '', UNFINISHED, true], ['navigate', QUICK], FINISHES, STOPS]);
     }
+  },
+  // GENUINE, run 52016099374, `unloads`: loadURL after a gesture, whether or not the app listens. The error is each release's
+  async 'a page that stays when the app loads another'() {
+    const { electron } = process.versions;
+    try {
+      for (const [release, name, number] of [['28.3.3', 'ERR_FAILED', -2], ['39.2.3', 'ERR_FAILED', -2], ['39.2.4', 'ERR_ABORTED', -3],
+        ['40.0.0', 'ERR_ABORTED', -3], ['44.12.2', 'ERR_ABORTED', -3]]) {
+        process.versions.electron = release;
+        const { window, host, load, events } = page();
+        const its = load(QUICK);
+        host('willNavigate', { url: QUICK });
+        host('didFailLoad', { loadId: its.id, url: QUICK, ...CANCELLED });
+        await is(its, 'pending');
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await rejected(its, name, number, QUICK);
+        assert.deepStrictEqual(events, number === -3 ? [['fail-load', -3, 'ERR_ABORTED', QUICK, true]] : [], release);
+        assert.deepStrictEqual([window.webContents.getURL(), window.webContents.isLoading()], [FIRST, false]);
+      }
+      // One that had started, or an address that is no page: not the page's doing
+      for (const url of [SLOW, 'javascript:0']) {
+        const { host, load, events } = page();
+        const its = load(url);
+        if (url === SLOW) starts(host, its.id, url);
+        host('didFailLoad', { loadId: its.id, url, ...CANCELLED });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await rejected(its, 'ERR_FAILED', -2, url);
+        assert.deepStrictEqual(events, url === SLOW ? [STARTS, STOPS] : []);
+      }
+    } finally { process.versions.electron = electron; }
   },
   // Not asked there either
   async 'a load that ends, and nobody says why'() {

@@ -231,8 +231,7 @@ function build(channel, env) {
   ctx.knownSessions = knownSessions;
 
   // EHEngine.h setCookieObserver:'s cause, as this release of Electron calls it. Read in shell/browser/api/electron_api_cookies.cc:
-  // v40.0.0 has "explicit" for every new cookie, v41.0.0 the three others. Measured at 28.3.3 and 44.12.2, but for
-  // inserted-no-value-change-overwrite, which is read only (net/cookies/cookie_monster.cc at 146.0.7680.65 and 152.0.7977.169).
+  // v40.0.0 has "explicit" for every new cookie, v41.0.0 the three others. Measured at 28.3.3 and 44.12.2.
   const SET_CAUSES = { unchanged: 'inserted-no-change-overwrite', 'unchanged-value': 'inserted-no-value-change-overwrite' };
   function cookieCause(cause, removed) {
     if (cause === 'overwrite') return cause;      // WebKit1 says so of the new one, too

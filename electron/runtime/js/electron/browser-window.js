@@ -33,6 +33,12 @@ function loadError(name, number, url) {
   return Object.assign(new Error(`${name} (${number}) loading '${String(url).slice(0, 2048)}'`),
     { errno: number, code: name, url });
 }
+// spec: Electron electron_api_web_contents.cc RunBeforeUnloadDialog -- whether a loadURL that the page's beforeunload stops is told as
+// aborted: 44.12.2 does and 28.3.3 doesn't, measured in run 52016099374; since v39.2.4, by reading it and v39.2.3
+function tellsOfStaying() {
+  const [major, minor, patch] = String(process.versions.electron).split('.').map((part) => parseInt(part, 10));
+  return major > 39 || (major === 39 && (minor > 2 || (minor === 2 && patch >= 4)));
+}
 // The engine's code (NSURLError) for a load that was stopped, refused or replaced, WebKit's for one that became a download, and
 // what Electron calls a server that isn't there. Other failures keep the engine's code and words.
 const CANCELLED = new Set([-999, 102]);
@@ -999,7 +1005,8 @@ function createBrowserWindow(ctx) {
       if (document && !document.ended && document.loadId === loadId && (cancelled || !w.provisional)) {
         document.ended = true;
         // Its own script or link moves on before it was finished: WebKit1 ends one that has nothing outstanding as finished
-        // (engine_webkit1.m page_goes_elsewhere). UNVERIFIED: that Electron rejects here is by its source.
+        // (engine_webkit1.m page_goes_elsewhere). Electron rejects for an image, an async script or a frame, and resolves for an
+        // ordinary script or an XHR (run 52016099374, moves-on); which it is the engine doesn't tell.
         const next = !document.left && (document.next || w.wanted);
         if (cancelled) {
           settle(next ? loadError('ERR_ABORTED', -3, next) : loadError('', -3, url));
@@ -1014,6 +1021,7 @@ function createBrowserWindow(ctx) {
         return;
       }
 
+      const started = !!w.provisional && w.provisional.loadId === loadId;
       // One whose page never came: of two in a row the end can be the first one's
       if (w.starts > 1 && !loadId) w.starts--;
       else if (w.provisional && (w.provisional.loadId === loadId || loadId === undefined)) { w.provisional = null; w.starts = 0; }
@@ -1027,10 +1035,13 @@ function createBrowserWindow(ctx) {
         } else if (its && w.documentURL && !w.stopped) {
           const load = w.pendingLoad;
           load.cut = true;
+          // Over a page, one that nobody stopped or replaced and that never started: the page has stopped it
+          const stays = !started && !/^javascript:/i.test(url) && tellsOfStaying();
           setTimeout(() => {
             if (w.pendingLoad !== load) return;
-            settle(loadError('ERR_FAILED', -2, url));
+            settle(stays ? loadError('ERR_ABORTED', -3, url) : loadError('ERR_FAILED', -2, url));
             backToDocument();
+            if (stays) tell(-3, 'ERR_ABORTED', url);
             if (!w.provisional) w.loadFinished = w.documentFinished;
             w.stopLoading();
           }, CUT_LOAD_WAITS);
