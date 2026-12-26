@@ -418,7 +418,22 @@ const cases = {
     assert.deepStrictEqual(answers({ action: 'deny', overrideBrowserWindowOptions: {} }), denied);
     webContents.setWindowOpenHandler(() => { throw new Error('mine'); });
     assert.deepStrictEqual(asked(), denied);
-    assert.deepStrictEqual(answers({ get overrideBrowserWindowOptions() { throw new Error('mine'); } }), denied);
+    assert.deepStrictEqual(answers({ action: 'allow', get overrideBrowserWindowOptions() { throw new Error('mine'); } }), denied);
+    // spec: Electron v28.3.3 and v44.12.2, lib/browser/api/web-contents.ts _callWindowOpenHandler, read
+    const mustBe = 'The window open handler response must be an object';
+    const noAction = `${mustBe} with an 'action' property of 'allow' or 'deny'.`;
+    const said = [], { error } = console;
+    console.error = (text) => said.push(text);
+    try {
+      for (const [strange, why] of [[undefined, `${mustBe}, but was instead of type 'undefined'.`], ['allow', `${mustBe}, but was instead of type 'string'.`],
+        [Object.assign(() => {}, { action: 'allow' }), `${mustBe}, but was instead of type 'function'.`], [null, `${mustBe}, but was instead null.`],
+        [{}, noAction], [{ action: 'Allow' }, noAction], [{ action: true }, noAction]]) {
+        said.length = 0;
+        assert.deepStrictEqual(answers(strange), denied);
+        assert.deepStrictEqual(said, [why]);
+      }
+    } finally { console.error = error; }
+    assert.deepStrictEqual(answers({ action: 'allow', overrideBrowserWindowOptions: 'text' }), hook());
     BrowserWindow.fromId(id).destroy();
     assert.deepStrictEqual(asked(), denied);
   },

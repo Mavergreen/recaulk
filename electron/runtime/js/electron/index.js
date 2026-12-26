@@ -480,6 +480,14 @@ function build(channel, env) {
   // The host asks before it opens a URL the page requested, so an app's
   // window-open handler gets its say. hooks: what each of the app's gave for the new window's page, which the host may refuse.
   // UNVERIFIED: what Electron does when the handler throws. Here there is no window, as the app has allowed none.
+  // spec: Electron v28.3.3 and v44.12.2, lib/browser/api/web-contents.ts _callWindowOpenHandler, read -- what allows nothing, and
+  //       its words for that
+  const whyNoWindow = (decision) => {
+    const mustBe = 'The window open handler response must be an object';
+    if (typeof decision !== 'object') return `${mustBe}, but was instead of type '${typeof decision}'.`;
+    if (decision === null) return `${mustBe}, but was instead null.`;
+    return ['allow', 'deny'].includes(decision.action) ? null : `${mustBe} with an 'action' property of 'allow' or 'deny'.`;
+  };
   channel.handle('window.openRequest', ({ windowId, url }) => {
     const window = windows.get(windowId);
     if (!window) return { action: 'deny' };
@@ -487,8 +495,10 @@ function build(channel, env) {
     const handlers = handlersNow();
     if (!handler) return { action: 'allow', handlers, hooks: {} };
     try {
-      const decision = handler({ url, frameName: '', features: '', disposition: 'new-window' }) || {};
-      if (decision.action === 'deny') return { action: 'deny' };
+      const decision = handler({ url, frameName: '', features: '', disposition: 'new-window' });
+      const why = whyNoWindow(decision);
+      if (why) console.error(why);
+      if (why || decision.action === 'deny') return { action: 'deny' };
       const { webPreferences } = decision.overrideBrowserWindowOptions || {};
       return { action: 'allow', handlers, hooks: { setWindowOpenHandler: preferencesOf(webPreferences, ctx.storeOf).said } };
     } catch (err) {
