@@ -44,9 +44,10 @@ lld="-fuse-ld=lld --ld-path=$CL/ld64.lld"
 {
   "$CC" $apple -std=c99 -c "$R/loader/EHNodeFacts.c" -o "$D/facts.o"
   "$CC" $apple -std=c99 -c "$R/node/EHNodeFilter.c" -o "$D/filter.o"
+  "$CC" $apple -std=c99 -c "$R/node/EHNodeSnapshot.c" -o "$D/snapshot.o"
   "$CXX" $apple $flags -isystem "$N/node24/include/node" -c "${RUNASNODE_SOURCE:-$R/node/runasnode.cc}" -I"$R/node" -o "$D/runasnode.o"
   "$CXX" $apple $lld -nostdlib++ -dynamiclib -install_name @rpath/runasnode.137.dylib -o "$D/runasnode.137.dylib" \
-    "$D/runasnode.o" "$D/filter.o" "$D/facts.o" "$P/lib/libnode.137.dylib" "$N/libcxx22/lib/libc++.1.dylib" -framework CoreFoundation \
+    "$D/runasnode.o" "$D/filter.o" "$D/snapshot.o" "$D/facts.o" "$P/lib/libnode.137.dylib" "$N/libcxx22/lib/libc++.1.dylib" -framework CoreFoundation \
     -Wl,-rpath,"$P/lib" -Wl,-rpath,/usr/local/mavergreen/libcxx22/lib
   "$CC" $apple $lld -std=c99 "$T/launcher.c" -o "$D/launcher"
   "$CC" $apple $lld -std=c99 -dynamiclib -install_name @rpath/runtime.dylib "$T/runtime.c" "$D/facts.o" \
@@ -78,9 +79,10 @@ fi
 
 mkdir "$D/other-node"
 ln "$P/lib/libnode.137.dylib" "$D/other-node/" 2>/dev/null || cp "$P/lib/libnode.137.dylib" "$D/other-node/"
-# platform: node24's pkg has no snapshot: its postinstall makes it, with this command
+# platform: node24's pkg has no snapshot: its postinstall makes it, with this command. The record is ours
 DYLD_LIBRARY_PATH="$P/lib" "$N/node24/bin/node" --snapshot-blob "$P/lib/node/startup.blob" \
   --build-snapshot node:generate_default_snapshot > /dev/null
+sh "$R/node/record-snapshot.sh" "$P/lib/node/startup.blob" "$(cat components/node24/version)"
 # spec: electron/tests/runasnode/run.py -- an ordinary node of the same release, for what must happen without the rules
 printf '#!/bin/sh\nDYLD_LIBRARY_PATH="%s" exec "%s" "$@"\n' "$P/lib" "$N/node24/bin/node" > "$D/node"
 chmod +x "$D/node"

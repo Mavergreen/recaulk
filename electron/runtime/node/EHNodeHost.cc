@@ -4,6 +4,7 @@
 // The loop: a CFFileDescriptor on uv_backend_fd and a timer set from uv_backend_timeout, both in the common modes, each
 // give libuv a turn. A turn never starts inside another, nor under any JavaScript.
 #include "EHNodeHost.h"
+#include "EHNodeSnapshot.h"
 
 #include <mach/mach.h>
 #include <mach/mach_time.h>
@@ -17,6 +18,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "node.h"
@@ -462,22 +464,16 @@ void Deliver(EHNodeHost *h, const char *name, const char *what, int64_t id, cons
 
 #pragma mark - Starting
 
-const uint32_t kSnapshotMagic = 0x143da19;   // Node's src/env.h, SnapshotData::kMagic
-
-// NULL: start without one. Node ends the process on a file that doesn't start with its magic number.
-node::EmbedderSnapshotData::Pointer ReadSnapshot(const char *path) {
-    FILE *file = *path ? fopen(path, "r") : nullptr;
-    if (!file) return nullptr;
-    std::vector<char> blob;
-    char buffer[65536];
-    for (size_t n; (n = fread(buffer, 1, sizeof buffer, file)) > 0; ) {
-        blob.insert(blob.end(), buffer, buffer + n);
-        if (blob.size() >= sizeof kSnapshotMagic && memcmp(blob.data(), &kSnapshotMagic, sizeof kSnapshotMagic) != 0) break;
-    }
-    bool whole = !ferror(file) && feof(file) && blob.size() > sizeof kSnapshotMagic
-        && memcmp(blob.data(), &kSnapshotMagic, sizeof kSnapshotMagic) == 0;
-    fclose(file);
-    return whole ? node::EmbedderSnapshotData::FromBlob(blob) : nullptr;
+// NULL: start without one, which costs time and nothing else.
+node::EmbedderSnapshotData::Pointer ReadSnapshot(const EHNodeFacts *facts) {
+    if (!*facts->snapshot) return nullptr;   // node24 has made none
+    char why[256] = "Node declined it";
+    size_t size;
+    std::unique_ptr<char, decltype(&free)> blob(EHNodeSnapshotRead(facts->snapshot, facts->release, &size, why, sizeof why), free);
+    node::EmbedderSnapshotData::Pointer snapshot;
+    if (blob) snapshot = node::EmbedderSnapshotData::FromBlob(std::string_view(blob.get(), size));
+    if (!snapshot) fprintf(stderr, "electron: starting without Node's startup snapshot: %s: %s\n", why, facts->snapshot);
+    return snapshot;
 }
 
 EHNodeHost *Refuse(char **error, const std::vector<std::string> &reasons) {
@@ -555,7 +551,7 @@ EHNodeHost *EHNodeHostCreate(const EHNodeFacts *facts, int argc, char **argv, co
     if (!(flags & EHFuseInspect)) environment |= node::EnvironmentFlags::kNoStartDebugSignalHandler;
     auto env_flags = (node::EnvironmentFlags::Flags)environment;
     std::vector<std::string> errors, none;
-    node::EmbedderSnapshotData::Pointer snapshot = ReadSnapshot(facts->snapshot);
+    node::EmbedderSnapshotData::Pointer snapshot = ReadSnapshot(facts);
     std::unique_ptr<node::CommonEnvironmentSetup> setup = snapshot
         ? node::CommonEnvironmentSetup::CreateFromSnapshot(started->platform(), &errors, snapshot.get(), own, none, env_flags)
         : node::CommonEnvironmentSetup::Create(started->platform(), &errors, own, none, env_flags);

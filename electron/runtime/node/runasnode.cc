@@ -3,6 +3,7 @@
 // Not node::Start. It takes no flags, so SIGUSR1 would open the inspector whatever the fuse says; and it calls
 // uv_setup_args, after which a program that sets process.title checks in with LaunchServices as the app.
 #include "EHRunAsNode.h"
+#include "EHNodeSnapshot.h"
 
 #include "node.h"
 #include "uv.h"
@@ -102,24 +103,22 @@ std::vector<std::string> WordsOf(const char *value) {
 
 // --- starting
 
-// The snapshot, or empty to start without one. FromBlob itself declines one of another Node version, but aborts on a file
-// that isn't a snapshot at all.
-node::EmbedderSnapshotData::Pointer ReadSnapshot(const char *path, const std::vector<std::string> &options) {
-  constexpr uint32_t kMagic = 0x143da19;  // spec: Node v24.24.0 src/env.h, SnapshotData::kMagic
+// The snapshot, or empty to start without one. What the program writes to stderr is its own, so the reason is given only to
+// who asks as they would ask Node: with NODE_DEBUG_NATIVE=SNAPSHOT_SERDES.
+node::EmbedderSnapshotData::Pointer ReadSnapshot(const EHNodeFacts *facts, const std::vector<std::string> &options) {
   for (const std::string &option : options)
     if (NameOf(option) == "--no-node-snapshot") return {};
-  FILE *file = *path ? fopen(path, "rb") : nullptr;
-  if (!file) return {};
-  std::vector<char> blob;
-  char part[65536];
-  for (size_t n; (n = fread(part, 1, sizeof part, file)) > 0;) blob.insert(blob.end(), part, part + n);
-  const bool failed = ferror(file);
-  fclose(file);
-  uint32_t magic;
-  if (failed || blob.size() < sizeof magic) return {};
-  memcpy(&magic, blob.data(), sizeof magic);
-  if (magic != kMagic) return {};
-  return node::EmbedderSnapshotData::FromBlob(blob);
+  if (!*facts->snapshot) return {};  // node24 has made none
+  char why[256] = "Node declined it";
+  size_t size;
+  std::unique_ptr<char, decltype(&free)> blob(
+      EHNodeSnapshotRead(facts->snapshot, facts->release, &size, why, sizeof why), free);
+  node::EmbedderSnapshotData::Pointer snapshot;
+  if (blob) snapshot = node::EmbedderSnapshotData::FromBlob(std::string_view(blob.get(), size));
+  const char *debug = getenv("NODE_DEBUG_NATIVE");
+  if (!snapshot && debug && strstr(debug, "SNAPSHOT_SERDES"))
+    fprintf(stderr, "starting without Node's startup snapshot: %s: %s\n", why, facts->snapshot);
+  return snapshot;
 }
 
 struct App {
@@ -154,7 +153,7 @@ void Prepare(node::Environment *environment, v8::Local<v8::Value> process, v8::L
 }
 
 int Run(node::InitializationResult *node, const EHNodeFacts *facts, const App &app) {
-  node::EmbedderSnapshotData::Pointer snapshot = ReadSnapshot(facts->snapshot, node->exec_args());
+  node::EmbedderSnapshotData::Pointer snapshot = ReadSnapshot(facts, node->exec_args());
   uint64_t flags = node::EnvironmentFlags::kDefaultFlags;
   // Without the handler the signal stays blocked, as Node's start left it. Not kNoCreateInspector: it takes inspector.Session
   // from the program, and Node crashes if --inspect-brk comes with it
