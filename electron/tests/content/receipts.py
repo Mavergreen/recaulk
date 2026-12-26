@@ -16,6 +16,33 @@ MAIN = RES + "app.asar/main.js"
 NOBODY = {"provenance": "enforced", "value": None}
 
 
+def _one_spelling(r, content, was):
+    was(r, content)
+    seen = {}
+    for f in r["files"]["outputs"]:
+        names, folded = f["path"].split("/"), p.hfsnames.fold_path(f["path"])
+        for n in range(1, len(names) + 1):
+            if seen.setdefault(folded[:n], names[:n]) != names[:n]:
+                p._refuse("paths", "%r is spelled in two ways" % "/".join(names[:n]))
+
+
+def _few_combinations(r, content, was):
+    was(r, content)
+    for x in r["configurations"]["creations"]:
+        lists = [v["value"] for part in ("values", "handlers") for v in x[part].values() if isinstance(v["value"], list)]
+        n = 1
+        for v in lists:
+            n *= len(v)
+        if n > 4096:
+            p._refuse("records", "a %s has %d combinations of values" % (x["kind"], n))
+
+
+# spec: Drydock's agreement of 2026-12-26 on two rules -- in provisional.py's place until its schema has them
+if not any("spelled in one way in all of files.outputs" in x["says"] for x in p.RECEIPT["rules"]):
+    more = {"paths": _one_spelling, "records": _few_combinations}
+    p.RULES = tuple((n, (lambda r, content, more=more[n], was=was: more(r, content, was)) if n in more else was) for n, was in p.RULES)
+
+
 def record(value):
     return {"provenance": "explicit", "value": value}
 

@@ -347,6 +347,89 @@ class Damaged(unittest.TestCase):
                         self.m.same("configurations", None, error, self.m.ask_check_configurations(r, runtime))
                         self.assertEqual(error is None, value is None)
 
+    def outputs(self, *paths, **originals):
+        """The sample, with these files more in its payload."""
+        r = copy.deepcopy(receipts.SAMPLE)
+        main = [f for f in r["files"]["outputs"] if f["path"] == receipts.MAIN][0]
+        for x in paths:
+            r["files"]["outputs"].append(dict(main, path=tp.RES + x, **originals))
+        self.sort(r)
+        return r
+
+    def test_a_directory_is_spelled_in_one_way(self):
+        """spec: Drydock's agreement of 2026-12-26, A -- names in an ASAR tell cases apart, and the disk doesn't"""
+        for paths, fine in ((("app.asar/Lib/a.js", "app.asar/Lib/b.js"), True), (("app.asar/Lib/a.js", "app.asar/lib/b.js"), False),
+                            (("app.asar/lib/a.js", "app.asar/LIB/b.js", "app.asar/lib/c.js"), False), (("App.asar/x.js",), False),
+                            (("app.asar/\u00e9/a.js", "app.asar/\u00e9/b.js"), True), (("app.asar/\u00e9/a.js", "app.asar/e\u0301/b.js"), False),
+                            (("app.asar/z/a/b/c.js", "app.asar/z/A/b/d.js"), False), (("app.asar/z/a/b/c.js", "app.asar/z/a/B/d/e.js"), False),
+                            (("app.asar/l\u200cib/a.js", "app.asar/lib/b.js"), False), (("app.asar/lib/a.js", "app.asar/lib2/b.js"), True),
+                            (("app.asar/lib/A.js", "app.asar/lib/b/a.js"), True), (("app.asar/ss/a.js", "app.asar/\u00df/b.js"), True)):
+            with self.subTest(paths):
+                self.assertEqual(self.both(self.outputs(*paths)), fine)
+        # an original is as the ASAR has it
+        self.assertTrue(self.both(self.outputs("app.asar/lib/a.js", original=tp.RES + "APP.asar/LIB/a.js")))
+
+    def lists(self, kind="browser-window", provenance="explicit", handlers=0, flags=(), partitions=0):
+        """The sample, whose creation of KIND may have any of these values."""
+        r = copy.deepcopy(receipts.SAMPLE)
+        x = [x for x in r["configurations"]["creations"] if x["kind"] == kind][0]
+        for n in sorted(x["handlers"])[:handlers]:
+            x["handlers"][n] = {"provenance": "explicit", "value": [False, True]}
+        for n in flags:
+            x["values"][n] = {"provenance": provenance, "value": [False, True]}
+        if partitions:
+            x["values"]["partition"] = {"provenance": "explicit", "value": ["p%04d" % n for n in range(partitions)]}
+        self.sort(r)
+        return r
+
+    def test_how_many_combinations_a_record_may_have(self):
+        """spec: Drydock's agreement of 2026-12-26, B"""
+        types = {x["name"]: x["types"] for x in d.version_row(p.CONTENT.table, tp.VERSION)["preferences"]}
+        flags = sorted(n for n, x in types.items() if x == ["boolean"])
+        self.assertGreater(len(flags), 13)
+        for kind in ("browser-window", "window-open"):
+            for given, fine in (({"partitions": 4096}, True), ({"partitions": 4097}, False), ({"flags": flags[:12]}, True), ({"flags": flags[:13]}, False),
+                                ({"flags": flags[:9], "handlers": 3}, True), ({"flags": flags[:9], "handlers": 3, "partitions": 2}, False),
+                                ({"handlers": 3, "partitions": 512}, True), ({"handlers": 3, "partitions": 513}, False)):
+                with self.subTest(kind, given=given):
+                    self.found.clear()
+                    self.assertEqual(self.both(self.lists(kind, **given)), fine)
+                    self.assertEqual(dict(self.found), {"taken" if fine else "records": 1})
+        # a value that is a default is never several, so no window's defaults come to a number of combinations
+        self.found.clear()
+        self.assertFalse(self.both(self.lists(provenance="default(%s)" % tp.VERSION, flags=flags[:13])))
+        self.assertEqual(self.found, {"provenance": 1})
+
+    def test_as_many_combinations_as_a_record_may_have_are_judged_at_launch(self):
+        content = tp.later(tp.every_kind)
+        r = self.lists(partitions=4096)
+        p.read_receipt(*packed(r), content)
+        p.check_configurations(r, content)
+        self.assertEqual(self.m.ask_check_configurations(r, content), {"ok": True, "why": ""})
+
+    def test_a_chain_of_links(self):
+        """platform: MAXSYMLINKS is 32 on 10.9 (sys/param.h)"""
+        for n, fine in ((32, True), (33, False)):
+            r = copy.deepcopy(receipts.SAMPLE)
+            r["files"]["outputs"] += [{"path": tp.RES + "zz/%02d" % i, "state": "linked", "target": "%02d" % (i + 1) if i + 1 < n else "../app.asar"}
+                                      for i in range(n)]
+            self.sort(r)
+            with self.subTest(n):
+                self.assertEqual(self.both(r), fine)
+
+    def test_an_edit_in_a_source_that_another_is_in(self):
+        for start, end, fine in ((50, 60, False), (12, 14, False), (100, 110, True), (0, 5, False)):
+            r = tp.whole()
+            one = r["configurations"]["creations"][0]
+            r["configurations"]["creations"] = [dict(copy.deepcopy(one), source={"path": receipts.MAIN, "start": x, "end": y})
+                                                for x, y in ((0, 100), (10, 20))]
+            r["adaptations"][0].update(original={"start": start, "end": end}, output={"start": 0, "end": 9})
+            self.sort(r)
+            self.found.clear()
+            with self.subTest(start):
+                self.assertEqual(self.both(r), fine)
+                self.assertEqual(dict(self.found), {"taken" if fine else "ranges": 1})
+
     def test_random_links(self):
         """Payloads with links, some to each other, and preloads by every way in: what the runtime would name them."""
         rng, main = random.Random(SEED), [f for f in receipts.SAMPLE["files"]["outputs"] if f["path"] == receipts.MAIN][0]
@@ -373,7 +456,15 @@ class Damaged(unittest.TestCase):
                 at = [p.hfsnames.fold_path(f["path"][len(tp.RES):]) for f in r["files"]["outputs"] if f["path"].startswith(tp.RES)]
                 if any(key[:len(i)] == i or i[:len(key)] == key for i in at) and rng.randrange(20):
                     continue
-                r["files"]["outputs"].append({"path": tp.RES + x, "state": "linked", "target": links[x]} if x in links else dict(main, path=tp.RES + x))
+                # and so is a directory that is spelled in two ways
+                spelled = x.split("/")
+                for count in range(1, len(spelled) + 1) if rng.randrange(20) else ():
+                    for f in r["files"]["outputs"]:
+                        there = f["path"].split("/")[2:2 + count]
+                        if f["path"].startswith(tp.RES) and [p.hfsnames.fold(i) for i in there] == [p.hfsnames.fold(i) for i in spelled[:count]]:
+                            spelled[:count] = there
+                path = tp.RES + "/".join(spelled)
+                r["files"]["outputs"].append({"path": path, "state": "linked", "target": links[x]} if x in links else dict(main, path=path))
             for x in r["configurations"]["creations"]:
                 x["values"]["preload"] = {"provenance": "explicit", "value": preload}
             self.sort(r)

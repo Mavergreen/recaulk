@@ -10,6 +10,8 @@ typedef struct { const EHReceipt *receipt; const EHJSON *root; const EHContent *
 static int is(const char *a, const char *b) { return a && b && !strcmp(a, b); }
 static int isNull(const EHJSON *v) { return EHJSONTypeOf(v) == EHJSONIsNull; }
 
+enum { MaxCombinations = 4096 };
+
 #define EACH(item, list) for (const EHJSON *item = EHJSONFirst(list); item; item = EHJSONNext(item))
 
 static const EHJSON *appRecords(const Reading *r) { return EHAt(EHAt(r->root, F(receipt, "configurations")), F(configurations, "app")); }
@@ -97,6 +99,17 @@ static int attributes(const EHJSON *row, const EHJSON *recorded, char *why, size
     return 1;
 }
 
+// spec: receipt-schema.json, rule records -- what the runtime may have to try at launch. The defaults count too
+static int isFew(const EHJSON *creation) {
+    const EHJSON *parts[] = {EHAt(creation, F(page-creation, "values")), EHAt(creation, F(page-creation, "handlers"))};
+    size_t product = 1;
+    for (int i = 0; i < 2; i++) EACH(x, parts[i]) {
+        const EHJSON *v = EHAt(x, F(setting, "value"));
+        if (EHJSONTypeOf(v) == EHJSONIsArray && (product *= EHJSONCount(v)) > MaxCombinations) return 0;
+    }
+    return 1;
+}
+
 static int records(const Reading *r, char *why, size_t size) {
     // spec: grammar.md "The recorded set", rule 7 -- frozen for I = 1
     static const char *const must[] = {"partition", "preload", "webviewTag", "sandbox", "contextIsolation", "webSecurity",
@@ -123,6 +136,7 @@ static int records(const Reading *r, char *why, size_t size) {
                 if (isNull(v) ? !isNullable(p, n) : !EHHas(types, EHJSONTypeOf(v) == EHJSONIsBoolean ? "boolean" : "string"))
                     return EHRefused(why, size, "%s is recorded as a value that Electron %s can't give it", n, r->version);
         }
+        if (!isFew(c)) return EHRefused(why, size, "a %s has more than %d combinations of values", kind, MaxCombinations);
         if (is(kind, "webview") && !attributes(row, EHAt(c, F(guest-creation, "attributes")), why, size)) return 0;
     }
     return 1;
@@ -205,13 +219,21 @@ static int follow(Disk *d, const char *first, const char *rest) {
     return d->names > 0;
 }
 
+// spec: receipt-schema.json, rule paths -- one directory has one name on a disk. Two outputs that are next to each other by
+//       their folded paths
+static int isOneSpelling(const Output *a, const Output *b) {
+    size_t folded = 0, spelled = 0;
+    for (size_t i = 0; i < a->length && i < b->length && a->key[i] == b->key[i]; i++) folded += a->key[i] == '/';
+    for (size_t i = 0; a->path[i] && a->path[i] == b->path[i]; i++) spelled += a->path[i] == '/';
+    return spelled >= folded;
+}
+
 // Where each of the payload's roots leads to, and how the outputs spell that
 static void findRoots(Disk *d) {
     for (int i = 0; i < 3; i++) {
         if (!follow(d, "Contents/Resources", Roots[i])) continue;
         size_t n = d->ends[d->names - 1];
-        // spec: provisional.py, spelled -- the last of them, if they differ, which they don't in a bundle that a disk held
-        for (size_t o = d->count; o-- && !d->roots[i].spelled;) {
+        for (size_t o = 0; o < d->count && !d->roots[i].spelled; o++) {
             const Output *at = &d->all[o];
             if (at->length <= n || at->key[n] != '/' || memcmp(at->key, d->units, n * sizeof *d->units)) continue;
             const char *end = at->path;
@@ -266,6 +288,7 @@ static int pathsOn(const Reading *r, Disk *d, char *why, size_t size) {
         if (is(EHTextAt(o->output, F(plain-file, "original")), o->path)) return EHRefused(why, size, "%.200s has an original that is its path", o->path);
         if (next && !keyOrder(d->byKey[i]->key, d->byKey[i]->length, next->key, next->length))
             return EHRefused(why, size, "%.200s and %.200s are one on a Mac's disk", d->byKey[i]->path, next->path);
+        if (next && !isOneSpelling(d->byKey[i], next)) return EHRefused(why, size, "%.200s and %.200s spell a directory in two ways", d->byKey[i]->path, next->path);
     }
     static const char *const own[] = {EHReceiptPath, EHReceiptPath ".sha256"};
     for (int i = 0; i < 2; i++)
