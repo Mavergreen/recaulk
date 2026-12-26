@@ -41,7 +41,11 @@ id firstArgument(EHIPCPayload *message, NSString *channel) {
 EHIPCPayload *wkEvent(NSString *channel, NSArray *args) {
     return [EHIPCPayload payloadWithWire:json(@{@"channel": channel, @"args": EHWKCloneText(args)})];
 }
-EHIPCPayload *wkAnswer(id value) { return [EHIPCPayload payloadWithWire:json(@{@"value": EHWKCloneText(value)})]; }
+EHIPCPayload *wkAnswerText(NSString *text) { return [EHIPCPayload payloadWithWire:json(@{@"value": text})]; }
+EHIPCPayload *wkAnswer(id value) { return wkAnswerText(EHWKCloneText(value)); }
+EHIPCPayload *wkInvokeReplyText(NSNumber *requestId, NSString *text) {
+    return [EHIPCPayload payloadWithWire:json(@{@"requestId": requestId, @"ok": @YES, @"value": text})];
+}
 EHIPCPayload *wkInvokeReply(NSNumber *requestId, id value, NSString *error) {
     return [EHIPCPayload payloadWithWire:json(@{@"requestId": requestId, @"ok": @(!error), @"value": error ?: EHWKCloneText(value)})];
 }

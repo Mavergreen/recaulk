@@ -1,7 +1,10 @@
 # platform: host-agnostic -- Python 2.7: 10.9's /usr/bin/python runs this in the guest
-# spec: download_race.m, window_race.m, engine.m -- a loopback server. By path:
+# spec: download_race.m, window_race.m, engine.m, wk_bridge.m -- a loopback server. By path:
 #         /redirect     goes to /page
 #         /page...      a small page
+#         /sandboxed    a page whose policy gives it an origin of its own, and no prompt()
+#         /strict       a page whose policy forbids eval
+#         /sjis         a page in Shift_JIS, which says U+3042
 #         /cached/NAME  how many times it was asked for, which a cache may keep
 #         /closed/NAME  "yes" once a client has hung up on /NAME, else "no"
 #         /NAME         a resumable file. /whole.bin arrives; of any other the first part does and the rest never, so a
@@ -26,6 +29,11 @@ except ImportError:
 FIRST = 16384
 FILE = b"".join(("%07d\n" % i).encode("ascii") for i in range(64 * 1024))   # each part of it differs
 PAGE = b"<html><body>page</body></html>"
+PAGES = {
+    "/sandboxed": ({"Content-Type": "text/html", "Content-Security-Policy": "sandbox allow-scripts"}, PAGE),
+    "/strict": ({"Content-Type": "text/html", "Content-Security-Policy": "script-src 'self'"}, PAGE),
+    "/sjis": ({"Content-Type": "text/html; charset=Shift_JIS"}, b"<html><body>\x82\xa0</body></html>"),
+}
 closed = set()   # the names of files that a client hung up on
 asked = {}       # times, by path
 
@@ -36,6 +44,9 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(302, {"Location": "/page", "Content-Length": "0"}, b"")
         elif self.path.startswith("/page"):
             self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(PAGE))}, PAGE)
+        elif self.path in PAGES:
+            headers, body = PAGES[self.path]
+            self.answer(200, dict(headers, **{"Content-Length": str(len(body))}), body)
         elif self.path.startswith("/cached/"):
             asked[self.path] = asked.get(self.path, 0) + 1
             body = str(asked[self.path]).encode("ascii")

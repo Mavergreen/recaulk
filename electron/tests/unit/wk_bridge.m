@@ -1,0 +1,775 @@
+// platform: 10.9 x86_64 with Aqua WebKit -- WKWebViews in no window, with stores that keep nothing
+// spec: electron/runtime/host/EHWKBridge.h -- who may speak for a page, and in which document
+//
+//   usage: wk_bridge PORT DIR [CASE...]
+//     PORT  slow_server.py's; DIR  a scratch directory, which is also this program's home
+//     RECAULK_MAY_KILL=1 lets page_process_dies kill the page's process, which only a disposable guest may do.
+//   Prints "CASE wk-bridge NAME PASS", FAIL or NOTRUN and why. Exit 0: none failed.
+#import <float.h>
+#import <signal.h>
+#import "engine_host.h"
+#import "stand_in.h"
+#import "wk_scripts.h"
+
+#pragma mark - Helpers
+
+static EHWKEngine *gWK;                  // gEngine
+static NSMutableArray *gObserved;        // @[kind, fields], of this case
+
+// A frame as WebKit describes one to its delegate
+@interface FakeOrigin : NSObject
+@property (copy) NSString *protocol, *host;
+@property NSInteger port;
+@end
+@implementation FakeOrigin
+@synthesize protocol = _protocol, host = _host, port = _port;
+- (void)dealloc { [_protocol release]; [_host release]; [super dealloc]; }
+@end
+@interface FakeFrame : NSObject
+@property BOOL isMainFrame;
+@property (retain) FakeOrigin *securityOrigin;
+@end
+@implementation FakeFrame
+@synthesize isMainFrame = _isMainFrame, securityOrigin = _securityOrigin;
+- (void)dealloc { [_securityOrigin release]; [super dealloc]; }
+@end
+static WKFrameInfo *frameOf(NSString *protocol, NSString *host, NSInteger port, BOOL isMain) {
+    FakeOrigin *origin = [[FakeOrigin new] autorelease];
+    [origin setProtocol:protocol];
+    [origin setHost:host];
+    [origin setPort:port];
+    FakeFrame *frame = [[FakeFrame new] autorelease];
+    [frame setSecurityOrigin:origin];
+    [frame setIsMainFrame:isMain];
+    return (WKFrameInfo *)frame;
+}
+static WKFrameInfo *appFrame(void) { return frameOf(@"http", @"app.invalid", 0, YES); }
+static NSURL *at(NSString *url) { return [NSURL URLWithString:url]; }
+
+static NSString *json(id object) {
+    return [[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:object options:0 error:NULL] encoding:NSUTF8StringEncoding] autorelease];
+}
+static id parsed(NSString *text) {
+    return text ? [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL] : nil;
+}
+static NSString *promptOf(NSDictionary *message) {
+    return [@"recaulk:" stringByAppendingString:[json(message) stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet alphanumericCharacterSet]]];
+}
+
+// The argument that this bridge's script for a world is given: its secret, the nonce. Read as a page never can.
+static NSDictionary *argumentIn(NSArray *userScripts, WKContentWorld *world) {
+    for (WKUserScript *script in userScripts) {
+        NSString *source = [script valueForKey:@"source"];
+        NSUInteger start = [source rangeOfString:@"\n)(" options:NSBackwardsSearch].location, end = [source rangeOfString:@");\n})()" options:NSBackwardsSearch].location;
+        if (start == NSNotFound || end == NSNotFound) continue;
+        NSDictionary *argument = parsed([source substringWithRange:NSMakeRange(start + 3, end - start - 3)]);
+        if (world == [WKContentWorld pageWorld] ? [argument count] == 1 : argument[@"secret"] && (argument[@"preloads"] != nil) == [[world valueForKey:@"name"] isEqual:@"recaulk-preload"])
+            return argument;
+    }
+    return nil;
+}
+static NSString *secretOf(EHWKBridge *bridge, WKContentWorld *world) {
+    return argumentIn([bridge userScriptsForPreloads:preloads(@[@"1"])], world)[@"secret"];
+}
+static NSDictionary *claimWith(EHWKBridge *bridge, NSString *secret, WKFrameInfo *frame) {   // {t, d}, or nil
+    return parsed([[bridge answerPrompt:promptOf(@{@"k": @"claim", @"s": secret}) frame:frame] stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding]);
+}
+static NSString *claim(EHWKBridge *bridge, WKContentWorld *world, WKFrameInfo *frame) {   // the token
+    return claimWith(bridge, secretOf(bridge, world), frame)[@"t"];
+}
+static EHWKBridge *bridgeAt(NSString *url) {
+    EHWKBridge *bridge = [[[EHWKBridge alloc] initWithSetup:[gWK setup] viewId:7] autorelease];
+    if (url) [bridge didCommitURL:at(url)];
+    return bridge;
+}
+// world nil: by prompt. Gives the kind that was accepted.
+static NSString *say(EHWKBridge *bridge, NSString *token, NSString *kind, WKContentWorld *world, WKFrameInfo *frame) {
+    NSString *accepted = nil;
+    EHFrameRef *from = [bridge frameForText:json(@{@"t": token ?: @"", @"k": kind, @"c": @"channel", @"id": @1, @"a": @"x"}) frame:frame world:world kind:&accepted];
+    CHECK(!from == !accepted, @"%@ %@", from, accepted);
+    return accepted;
+}
+static NSArray *observed(NSString *kind) {   // the fields
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSArray *each in gObserved) if ([each[0] isEqual:kind]) [found addObject:each[1]];
+    return found;
+}
+
+// Hears all that a page's preload says, and answers with clone.js's text as `answers` gives it. nil: not yet, or never.
+@interface Ears : Host {
+@public
+    NSMutableArray *heard;   // of Said
+    NSString *(^answers)(NSString *channel, NSString *args);
+    void (^reply)(EHIPCPayload *);   // of the last question that got no answer
+}
+- (NSArray *)on:(NSString *)channel;   // the first arguments
+@end
+@interface Said : NSObject {
+@public
+    NSString *channel, *mode, *args;
+    NSNumber *requestId;
+    EHFrameRef *frame;
+}
+// Methods, since a message to nil gives nil where a field of nil is a crash: a check before may have failed
+- (EHFrameRef *)frame;
+- (NSNumber *)requestId;
+@end
+@implementation Said
+- (EHFrameRef *)frame { return frame; }
+- (NSNumber *)requestId { return requestId; }
+- (void)dealloc { [channel release]; [mode release]; [args release]; [requestId release]; [frame release]; [super dealloc]; }
+- (id)first { return [EHWKCloneValue(args) firstObject]; }
+- (NSString *)description { return [NSString stringWithFormat:@"%@ %@ %@", mode, channel, [args length] > 200 ? @"(long)" : args]; }
+@end
+@implementation Ears
+- (id)init {
+    if (!(self = [super init])) return nil;
+    heard = [[NSMutableArray alloc] init];
+    return self;
+}
+- (void)dealloc { [heard release]; [answers release]; [reply release]; [super dealloc]; }
+- (Said *)take:(EHIPCPayload *)message from:(EHFrameRef *)from {
+    NSDictionary *wire = wireOf(message);
+    Said *said = [[Said new] autorelease];
+    said->channel = [wire[@"channel"] copy];
+    said->mode = [wire[@"mode"] copy];
+    said->args = [wire[@"args"] copy];
+    said->requestId = [wire[@"requestId"] retain];
+    said->frame = [from retain];
+    if (![said->channel hasPrefix:@"__electron_"]) [heard addObject:said];
+    return said;
+}
+- (NSArray *)on:(NSString *)channel {
+    NSMutableArray *found = [NSMutableArray array];
+    for (Said *said in heard) if ([said->channel isEqual:channel]) [found addObject:[said first] ?: [NSNull null]];
+    return found;
+}
+- (void)view:(id<EHEngineView>)view didReceiveMessage:(EHIPCPayload *)message from:(EHFrameRef *)from {
+    Said *said = [self take:message from:from];
+    NSString *text = [said->mode isEqual:@"invoke"] && answers ? answers(said->channel, said->args) : nil;
+    if (text) [view pushMessage:wkInvokeReplyText(said->requestId, text) toFrame:from];
+}
+- (void)view:(id<EHEngineView>)view answerSyncMessage:(EHIPCPayload *)message from:(EHFrameRef *)from reply:(void (^)(EHIPCPayload *))given {
+    Said *said = [self take:message from:from];
+    NSString *text = answers ? answers(said->channel, said->args) : nil;
+    if (text) { given(wkAnswerText(text)); return; }
+    [reply release];
+    reply = [given copy];
+}
+- (void)view:(id<EHEngineView>)view preloadFailed:(NSString *)message { [events addObject:[@"preloadFailed " stringByAppendingString:message]]; }
+@end
+
+static EHFrameRef *lastFrame(Ears *host) {
+    return [(Said *)[host->heard lastObject] frame];
+}
+
+static NSString *const kNames = @"const { ipcRenderer, contextBridge } = require('electron');\n";
+static Ears *ears(void) {   // gives back the first argument, or the list of them for "all"
+    Ears *host = [[Ears new] autorelease];
+    host->answers = [^NSString *(NSString *channel, NSString *args) {
+        if ([channel isEqual:@"never"]) return nil;
+        return [channel isEqual:@"all"] ? args : EHWKCloneText([EHWKCloneValue(args) firstObject]);
+    } copy];
+    return host;
+}
+static id<EHEngineView> viewOf(Ears *host, NSInteger viewId, NSString *preload) { return viewFor(host, viewId, [kNames stringByAppendingString:preload]); }
+static WKWebView *pageOf(id<EHEngineView> view) { return [[[view view] subviews] firstObject]; }
+static NSArray *scriptsOf(id<EHEngineView> view) { return [pageOf(view) valueForKeyPath:@"configuration.userContentController.userScripts"]; }
+static NSString *otherSite(NSString *path) { return [served(path) stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:@"localhost"]; }
+
+// Whether the preload that is shown can send, ask, and be answered and pushed to. It needs kEcho.
+static NSString *const kEcho =
+    @"ipcRenderer.on('pushed', (event, text) => ipcRenderer.send('got', text));\n"
+    "ipcRenderer.on('try', (event, text) => {\n"
+    "  let answer; try { answer = ipcRenderer.sendSync('sync', text); } catch (e) { answer = String(e); }\n"
+    "  ipcRenderer.send('answer', answer);\n"
+    "  ipcRenderer.invoke('invoke', text).then((v) => ipcRenderer.send('reply', v), (e) => ipcRenderer.send('reply', String(e)));\n"
+    "});\n";
+static void checkWorks(Ears *host, id<EHEngineView> view, NSString *what) {
+    [host->heard removeAllObjects];
+    NSString *text = [@"for " stringByAppendingString:what];
+    [view pushMessage:wkEvent(@"pushed", @[text]) toFrame:nil];
+    [view pushMessage:wkEvent(@"try", @[text]) toFrame:nil];
+    CHECK(waitFor(^BOOL { return [[host on:@"reply"] count] > 0; }), @"%@: %@", what, host->heard);
+    for (NSString *channel in @[@"got", @"answer", @"reply"]) CHECK([[host on:channel] isEqual:@[text]], @"%@, %@: %@", what, channel, host->heard);
+}
+
+#pragma mark - The bridge by itself
+
+static void claims(void) {
+    for (int first = 0; first < 2; first++) {
+        EHWKBridge *bridge = bridgeAt(nil);
+        WKContentWorld *preload = [bridge preloadWorld], *private = [bridge privateWorld];
+        CHECK(!claim(bridge, preload, appFrame()) && ![bridge documentId], @"a claim before any document");
+        [bridge didCommitURL:at(@"http://app.invalid/a")];
+        CHECK(!claimWith(bridge, @"guessed", appFrame()) && !claimWith(bridge, @"", appFrame()));
+        CHECK(!claimWith(bridge, argumentIn([bridge userScriptsForPreloads:preloads(@[@"1"])], [WKContentWorld pageWorld])[@"nonce"], appFrame()), @"the nonce is a secret");
+        CHECK(!claim(bridge, preload, frameOf(@"http", @"app.invalid", 0, NO)), @"a subframe");
+        CHECK(!claim(bridge, preload, frameOf(@"http", @"other.invalid", 0, YES)), @"another site");
+        CHECK(![bridge hasPreload]);
+        NSDictionary *one = claimWith(bridge, secretOf(bridge, first ? preload : private), appFrame());
+        NSDictionary *two = claimWith(bridge, secretOf(bridge, first ? private : preload), appFrame());
+        CHECK([one[@"t"] length] == 32 && [two[@"t"] length] == 32 && ![one[@"t"] isEqual:two[@"t"]], @"%@ %@", one, two);
+        CHECK([one[@"d"] isEqual:two[@"d"]] && [one[@"d"] isEqual:[bridge documentId]] && [bridge hasPreload], @"%@ %@", one, two);
+        CHECK(!claim(bridge, preload, appFrame()) && !claim(bridge, private, appFrame()), @"a second claim");
+        NSString *before = [bridge documentId];
+        [bridge didCommitURL:at(@"http://app.invalid/b")];
+        CHECK(![[bridge documentId] isEqual:before] && ![bridge hasPreload]);
+        CHECK(claim(bridge, preload, appFrame()) && claim(bridge, private, appFrame()), @"in the next document");
+        [bridge expire];
+        CHECK(!claim(bridge, preload, appFrame()) && ![bridge documentId], @"a claim after the end");
+        CHECK(![bridge answerPrompt:promptOf(@{@"k": @"claim", @"s": [@"" stringByPaddingToLength:4096 withString:@"x" startingAtIndex:0]}) frame:appFrame()]);
+    }
+}
+
+static void tokens_and_worlds(void) {
+    EHWKBridge *bridge = bridgeAt(@"http://app.invalid/a"), *other = bridgeAt(@"http://app.invalid/a");
+    WKContentWorld *preload = [bridge preloadWorld], *private = [bridge privateWorld], *page = [WKContentWorld pageWorld];
+    NSString *itsPreload = claim(bridge, preload, appFrame()), *itsPrivate = claim(bridge, private, appFrame());
+    NSString *others = claim(other, preload, appFrame());
+    NSArray *posted = @[@"send", @"sync-unanswered", @"invoke", @"to-host", @"preload-error", @"unavailable", @"zoom"], *asked = @[@"sync", @"zoom"];
+    for (NSString *kind in [posted arrayByAddingObjectsFromArray:@[@"sync", @"claim", @"beat", @"audio", @"made-up", @""]]) {
+        BOOL mayPost = [posted containsObject:kind], mayAsk = [asked containsObject:kind], mine = [@[@"beat", @"audio"] containsObject:kind];
+        CHECK(!!say(bridge, itsPreload, kind, preload, appFrame()) == mayPost, @"%@, posted", kind);
+        CHECK(!!say(bridge, itsPreload, kind, nil, appFrame()) == mayAsk, @"%@, asked", kind);
+        CHECK(!!say(bridge, itsPrivate, kind, private, appFrame()) == mine, @"%@, posted by the private world", kind);
+        CHECK(!say(bridge, itsPrivate, kind, nil, appFrame()), @"%@, asked by the private world", kind);
+        CHECK(!say(bridge, itsPrivate, kind, preload, appFrame()) && !say(bridge, itsPreload, kind, private, appFrame())
+              && !say(bridge, itsPreload, kind, page, appFrame()), @"%@, through another world's handler", kind);
+        for (NSString *token in @[others, @"guessed", @"", secretOf(bridge, preload)])
+            CHECK(!say(bridge, token, kind, preload, appFrame()) && !say(bridge, token, kind, nil, appFrame()), @"%@ with %@", kind, token);
+        CHECK(!say(bridge, itsPreload, kind, preload, frameOf(@"http", @"app.invalid", 0, NO)) && !say(bridge, itsPreload, kind, nil, frameOf(@"http", @"app.invalid", 0, NO)),
+              @"%@ from a subframe", kind);
+        CHECK(!say(bridge, itsPreload, kind, preload, frameOf(@"https", @"app.invalid", 0, YES)), @"%@ from another origin", kind);
+    }
+    EHFrameRef *from = [bridge frameForText:json(@{@"t": itsPreload, @"k": @"send", @"c": @"c", @"a": @"text"}) frame:appFrame() world:preload kind:NULL];
+    CHECK([from viewId] == 7 && [[from documentId] isEqual:[bridge documentId]] && [from isMainFrame] && [from attributed]
+          && [[from url] isEqual:@"http://app.invalid/a"] && [[from origin] isEqual:@"http://app.invalid"] && [from world] == EHWorldPreload, @"%@ %@", [from url], [from origin]);
+    CHECK([[bridge message][@"a"] isEqual:@"text"]);
+    // What is no message at all
+    NSString *kind = nil;
+    for (id text in @[@"", @"x", @"[]", @"null", @"3", @"{}", @5, @[], json(@{@"t": @5, @"k": @"send"}), json(@{@"t": itsPreload, @"k": @5}), json(@{@"t": itsPreload}),
+                      json(@{@"t": itsPreload, @"k": @"send", @"c": @5}), json(@{@"t": itsPreload, @"k": @"send", @"a": @[]}), json(@{@"t": itsPreload, @"k": @"send", @"id": @"1"})])
+        CHECK(![bridge frameForText:text frame:appFrame() world:preload kind:&kind] && !kind && ![bridge message], @"%@", text);
+    CHECK([observed(@"late-message-refused") count] == 0, @"none of these was late: %@", gObserved);
+}
+
+static void origins(void) {
+    struct { NSString *url, *protocol, *host; NSInteger port; BOOL allowed; } cases[] = {
+        {@"http://app.invalid/a", @"http", @"app.invalid", 0, YES}, {@"http://app.invalid:80/a", @"http", @"app.invalid", 0, YES},
+        {@"http://app.invalid/a", @"http", @"app.invalid", 80, YES}, {@"https://app.invalid:443/", @"https", @"app.invalid", 0, YES},
+        {@"HTTP://App.Invalid/a", @"http", @"app.invalid", 0, YES}, {@"http://[::1]:8080/", @"http", @"::1", 8080, YES},
+        {@"http://[::1]:8080/", @"http", @"[::1]", 8080, YES}, {@"blob:http://app.invalid/1-2", @"http", @"app.invalid", 0, YES},
+        {@"about:blank", @"http", @"app.invalid", 0, YES}, {@"about:blank", @"", @"", 0, YES}, {@"about:srcdoc", @"http", @"app.invalid", 0, YES},
+        {@"file:///a/b.html", @"file", @"", 0, YES}, {@"app://bundle/index.html", @"app", @"bundle", 0, YES}, {@"app://bundle/x", @"app", @"other", 0, NO},
+        {@"http://app.invalid/a", @"", @"", 0, YES},   // sandboxed
+        {@"http://app.invalid/a", @"http", @"evil.invalid", 0, NO}, {@"http://app.invalid/a", @"https", @"app.invalid", 0, NO},
+        {@"http://app.invalid/a", @"http", @"app.invalid", 81, NO}, {@"http://app.invalid:81/a", @"http", @"app.invalid", 0, NO},
+        {@"blob:http://app.invalid/1-2", @"http", @"evil.invalid", 0, NO}, {@"file:///a/b.html", @"http", @"evil.invalid", 0, NO},
+        {@"http://app.invalid/a", @"file", @"", 0, NO}, {@"app://bundle/x", @"http", @"bundle", 0, NO},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        EHWKBridge *bridge = bridgeAt(cases[i].url);
+        WKFrameInfo *frame = frameOf(cases[i].protocol, cases[i].host, cases[i].port, YES);
+        NSString *token = claim(bridge, [bridge preloadWorld], frame);
+        CHECK(!!token == cases[i].allowed, @"%@ as %@://%@:%ld", cases[i].url, cases[i].protocol, cases[i].host, (long)cases[i].port);
+        if (token) CHECK(say(bridge, token, @"send", [bridge preloadWorld], frame) && say(bridge, token, @"sync", nil, frame), @"%@", cases[i].url);
+    }
+}
+
+static void late_messages(void) {
+    NSArray *kinds = @[@"send", @"sync-unanswered", @"invoke", @"to-host", @"sync", @"zoom", @"preload-error", @"unavailable"];
+    WKFrameInfo *old = frameOf(@"http", @"old.invalid", 0, YES), *new = frameOf(@"http", @"127.0.0.1", 0, YES);
+    EHWKBridge *bridge = bridgeAt(@"http://old.invalid/a");
+    WKContentWorld *world = [bridge preloadWorld];
+    NSString *token = claim(bridge, world, old), *document = [bridge documentId], *beats = claim(bridge, [bridge privateWorld], old);
+    [bridge didMoveToURL:at(@"http://old.invalid/a#later")];
+    [bridge didCommitURL:at(@"http://127.0.0.1/b")];
+    claim(bridge, world, new);
+    EHFrameRef *from = [bridge frameForText:json(@{@"t": token, @"k": @"send"}) frame:old world:world kind:NULL];
+    CHECK([[from url] isEqual:@"http://old.invalid/a#later"] && [[from documentId] isEqual:document] && [[from origin] isEqual:@"http://old.invalid"], @"%@", [from url]);
+    for (NSString *kind in kinds) {
+        [gObserved removeAllObjects];
+        BOOL taken = [@[@"send", @"sync-unanswered"] containsObject:kind];
+        CHECK(!!say(bridge, token, kind, [kind isEqual:@"sync"] ? nil : world, old) == taken, @"%@", kind);
+        NSString *word = [@[@"invoke", @"send", @"sync", @"sync-unanswered", @"to-host"] containsObject:kind] ? kind : @"private";
+        NSArray *wanted = taken ? @[] : @[@{@"count": @1, @"message": word, @"origin": @"remote"}];
+        CHECK([observed(@"late-message-refused") isEqual:wanted], @"%@: %@", kind, gObserved);
+        CHECK(!say(bridge, token, kind, world, new) && !say(bridge, token, kind, [bridge privateWorld], old), @"%@ with the new document's origin", kind);
+    }
+    CHECK([observed(@"sync-unanswered") count] == 0);
+    CHECK(!say(bridge, beats, @"beat", [bridge privateWorld], old), @"a late heartbeat");
+    for (int how = 0; how < 3; how++) {   // a second commit, the end, and more documents than are remembered
+        [gObserved removeAllObjects];
+        if (how == 0) [bridge didCommitURL:at(@"file:///b")];
+        else if (how == 1) [bridge expire];
+        else for (int i = 0; i < 80; i++) { [bridge didCommitURL:at(@"file:///c")]; claim(bridge, world, frameOf(@"file", @"", 0, YES)); }
+        for (NSString *kind in @[@"send", @"sync-unanswered"]) CHECK(!say(bridge, token, kind, world, old), @"%@ %d", kind, how);
+        CHECK([observed(@"late-message-refused") count] == (how < 2 ? 2 : 0), @"%d: %@", how, gObserved);
+    }
+}
+
+static void unanswered_sync_counts_once(void) {
+    EHWKBridge *bridge = bridgeAt(@"file:///a");
+    WKFrameInfo *frame = frameOf(@"file", @"", 0, YES);
+    NSString *token = claim(bridge, [bridge preloadWorld], frame);
+    CHECK(say(bridge, token, @"sync-unanswered", [bridge preloadWorld], frame), @"the prompt never came");
+    CHECK([observed(@"sync-unanswered") isEqual:(@[@{@"count": @1, @"origin": @"file"}])], @"%@", gObserved);
+    CHECK(!say(bridge, token, @"sync-unanswered", [bridge preloadWorld], frame), @"the same again");
+    [bridge didCommitURL:at(@"file:///b")];
+    token = claim(bridge, [bridge preloadWorld], frame);
+    CHECK(say(bridge, token, @"sync", nil, frame) && !say(bridge, token, @"sync-unanswered", [bridge preloadWorld], frame), @"the prompt had come");
+    CHECK([observed(@"sync-unanswered") count] == 1 && [observed(@"late-message-refused") count] == 0, @"%@", gObserved);
+}
+
+static void held_blocks(void) {
+    EHWKBridge *bridge = bridgeAt(@"file:///a");
+    NSMutableArray *given = [NSMutableArray array];
+    void (^take)(id) = ^(id answer) { [given addObject:answer ?: @"nil"]; };
+    void (^one)(id) = [bridge hold:take], (^two)(id) = [bridge hold:take];
+    [[one retain] autorelease]; [[two retain] autorelease];
+    one(@"1"); one(@"again");
+    CHECK([given isEqual:@[@"1"]], @"%@", given);
+    [bridge didCommitURL:at(@"file:///b")];
+    two(@"late");
+    CHECK([given isEqual:(@[@"1", @"nil"])], @"%@", given);
+    [bridge hold:^(id answer) { take(answer); [bridge hold:take]; [bridge expire]; }];   // one held, and an end, inside an end
+    [bridge expire];
+    CHECK([given count] == 4, @"%@", given);
+}
+
+#pragma mark - Real pages
+
+// clone.js itself reads what EHWKCloneText writes, and it takes only what it would have written
+static void clone_text(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"ipcRenderer.on('value', (event, value, text) => ipcRenderer.send('read', JSON.stringify(value) === text ? 'same' : JSON.stringify(value)));");
+    load(host, view, @"a", @"<body>x</body>");
+    NSMutableArray *written = [NSMutableArray array];
+    NSMutableString *text = [NSMutableString string];   // what JSON.stringify makes of the same
+    void (^each)(id, NSString *) = ^(id value, NSString *stringified) {
+        [written addObject:value];
+        [text appendFormat:@"%@%@", [text length] ? @"," : @"[", stringified];
+    };
+    each(@"a/b", @"\"a/b\"");
+    each(@"q\"\\\n\r\t\b\f\x01\u2028\u00e9\U0001f600", @"\"q\\\"\\\\\\n\\r\\t\\b\\f\\u0001\u2028\u00e9\U0001f600\"");
+    each(@YES, @"true"); each(@NO, @"false"); each([NSNull null], @"null");
+    struct { double number; NSString *text; } numbers[] = {{0, @"0"}, {-1, @"-1"}, {1.5, @"1.5"}, {-0.25, @"-0.25"}, {0.1, @"0.1"}, {0.1 + 0.2, @"0.30000000000000004"},
+        {123456789012, @"123456789012"}, {1e20, @"100000000000000000000"}, {1e21, @"1e+21"}, {1.5e21, @"1.5e+21"}, {0.000001, @"0.000001"}, {1e-7, @"1e-7"},
+        {1.25e-7, @"1.25e-7"}, {DBL_MAX, @"1.7976931348623157e+308"}, {5e-324, @"5e-324"}, {9007199254740993.0, @"9007199254740992"}, {0.012, @"0.012"}, {120, @"120"}};
+    for (size_t i = 0; i < sizeof numbers / sizeof numbers[0]; i++) each(@(numbers[i].number), numbers[i].text);
+    each(@[@[@1, @[@2]], @{@"deep": @{@"er": @[@3]}}, @[@4]], @"[[1,[2]],{\"deep\":{\"er\":[3]}},[4]]");
+    each(@{}, @"{}"); each(@[], @"[]");
+    [text appendString:@"]"];
+    [view pushMessage:wkEvent(@"value", @[written, text]) toFrame:nil];
+    CHECK(waitFor(^BOOL { return [[host on:@"read"] count] > 0; }));
+    CHECK([[host on:@"read"] isEqual:@[@"same"]], @"%@, not %@", [host on:@"read"], text);
+    [host->heard removeAllObjects];
+    unichar half[] = {'a', 0xd800, 'b'};
+    [view pushMessage:wkEvent(@"value", @[[NSString stringWithCharacters:half length:3], @"\"a\\ud800b\""]) toFrame:nil];
+    CHECK(waitFor(^BOOL { return [[host on:@"read"] count] > 0; }) && [[host on:@"read"] isEqual:@[@"same"]], @"%@", host->heard);
+    [view close];
+}
+
+static void first_line_sync(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"const said = ipcRenderer.sendSync('first', 'line'); contextBridge.exposeInMainWorld('said', said);");
+    load(host, view, @"a", @"<script>document.title = said</script><body>x</body>");
+    CHECK([[host on:@"first"] isEqual:@[@"line"]] && [value(view, @"document.title") isEqual:@"line"], @"%@ %@", host->heard, value(view, @"document.title"));
+    [view close];
+}
+
+// All that a page can reach, even one that knows the secrets
+static void page_has_no_way_in(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, kEcho);
+    load(host, view, @"a", @"<body><iframe srcdoc='<p>x</p>'></iframe></body>");
+    [host->heard removeAllObjects];
+    CHECK([value(view, @"typeof webkit + typeof (window.webkit && webkit.messageHandlers && webkit.messageHandlers.recaulk) + typeof __recaulk") hasSuffix:@"undefinedundefined"],
+          @"%@", value(view, @"typeof webkit + ' ' + JSON.stringify(Object.keys(window))"));
+    CHECK([value(view, @"(() => { const w = document.querySelector('iframe').contentWindow; return [typeof w.__recaulk, typeof w.ipcRenderer, typeof w.require].join() })()")
+              isEqual:@"undefined,undefined,undefined"]);
+    CHECK([value(view, @"(() => { const w = document.querySelector('iframe').contentWindow; return w.webkit && w.webkit.messageHandlers && w.webkit.messageHandlers.recaulk ? 'way' : 'none' })()")
+              isEqual:@"none"]);
+    EHWKBridge *shown = [[[EHWKBridge alloc] initWithSetup:[gWK setup] viewId:1] autorelease];   // for its worlds' names alone
+    for (WKContentWorld *world in @[[shown preloadWorld], [shown privateWorld]]) {
+        NSString *secret = argumentIn(scriptsOf(view), world)[@"secret"];
+        CHECK([secret length] == 32);
+        for (NSString *text in @[json(@{@"k": @"claim", @"s": secret}), json(@{@"k": @"claim", @"s": @"guessed"}), json(@{@"k": @"send", @"t": secret, @"c": @"forged", @"a": @"x"}),
+                                 json(@{@"k": @"sync", @"t": @"guessed", @"c": @"forged", @"a": @"x"}), @"{", @""]) {
+            NSString *ask = [NSString stringWithFormat:@"String(prompt('recaulk:' + encodeURIComponent(%@[0])))", json(@[text])];
+            CHECK([value(view, ask) isEqual:@"null"], @"%@", text);
+            NSString *inFrame = [NSString stringWithFormat:@"String(document.querySelector('iframe').contentWindow.prompt('recaulk:' + encodeURIComponent(%@[0])))", json(@[text])];
+            CHECK([value(view, inFrame) isEqual:@"null"], @"%@ in a frame", text);
+        }
+    }
+    letPass(0.1);
+    CHECK([host->heard count] == 0, @"%@", host->heard);
+    checkWorks(host, view, @"the preload, still");
+    [view close];
+}
+
+static void real_origins(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, kEcho);
+    NSString *file = [gDirectory stringByAppendingPathComponent:@"a page.html"];
+    [@"<body>file</body>" writeToFile:file atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+    for (NSString *url in @[served(@"page"), otherSite(@"page"), @"about:blank", [[NSURL fileURLWithPath:file] absoluteString]]) {
+        show(host, view, url);
+        checkWorks(host, view, url);
+        CHECK([[lastFrame(host) url] isEqual:url], @"%@", [lastFrame(host) url]);
+    }
+    show(host, view, served(@"page"));
+    NSUInteger before = [host count:@"finish"];
+    value(view, @"location = URL.createObjectURL(new Blob(['<body>blob</body>'], {type: 'text/html'})); ''");
+    CHECK(waitFor(^BOOL { return [host count:@"finish"] > before; }) && [[view currentURL] hasPrefix:@"blob:"], @"%@", [view currentURL]);
+    checkWorks(host, view, @"blob:");
+    load(host, view, @"html", @"<body>html</body>");
+    checkWorks(host, view, @"content without an address");
+    [view close];
+}
+
+// Its policy leaves it no prompt(), so its worlds can't claim it
+static void document_that_never_claims(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, [kEcho stringByAppendingString:@"ipcRenderer.invoke('never', 1).catch(() => {});"]);
+    show(host, view, served(@"page"));
+    CHECK(waitFor(^BOOL { return [[host on:@"never"] count] == 1; }), @"%@", host->heard);
+    Said *waiting = [[[host->heard lastObject] retain] autorelease];
+    __block int ended = 0;
+    [view evaluate:@"new Promise(() => {})" inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) { ended += result ? 100 : 1; }];
+    [host->heard removeAllObjects];
+    show(host, view, served(@"sandboxed"));
+    CHECK(ended == 1, @"%d ends", ended);
+    [view pushMessage:wkInvokeReply([waiting requestId] ?: @0, @"late", nil) toFrame:[waiting frame]];
+    [view pushMessage:wkEvent(@"pushed", @[@"nobody"]) toFrame:nil];
+    CHECK([value(view, @"document.body.innerText + String(prompt('x'))") isEqual:@"pagenull"]);
+    letPass(0.3);
+    CHECK([host->heard count] == 0, @"%@", host->heard);
+    show(host, view, served(@"page"));
+    checkWorks(host, view, @"the next page");
+    [view close];
+}
+
+static void changes_in_a_document(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, kEcho);
+    show(host, view, served(@"page"));
+    checkWorks(host, view, @"at first");
+    NSString *document = [lastFrame(host) documentId];
+    for (NSArray *step in @[@[@"history.pushState(1, '', '/page?a'); ''", @"page?a"], @[@"location.hash = 'b'; ''", @"page?a#b"],
+                            @[@"document.open(); document.write('<body>written</body>'); document.close(); ''", @"page?a#b"]]) {
+        value(view, step[0]);
+        checkWorks(host, view, step[0]);
+        EHFrameRef *from = lastFrame(host);
+        CHECK([[from documentId] isEqual:document] && [[from url] isEqual:served(step[1])], @"%@: %@", step[0], [from url]);
+    }
+    CHECK([value(view, @"document.body.innerText") isEqual:@"written"]);
+    [view close];
+}
+
+// No page is ever given another's messages, nor says anything as another
+static void quick_navigations(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1,
+        @"ipcRenderer.on('yours', (event, href) => { ipcRenderer.send('mine', location.href); if (href !== location.href) ipcRenderer.send('wrong', [href, location.href]); });\n"
+        "ipcRenderer.send('hello', location.href);\n"
+        "ipcRenderer.invoke('echo', location.href).then((href) => { ipcRenderer.send('mine', location.href); if (href !== location.href) ipcRenderer.send('wrong', [href, location.href]); });\n"
+        "if (ipcRenderer.sendSync('sync', location.href) !== location.href) ipcRenderer.send('wrong', location.href);\n"
+        "addEventListener('pagehide', () => ipcRenderer.send('bye', location.href));");
+    int full = 0;
+    for (int i = 0; i < 400; i++) {
+        BOOL sites = i < 200;
+        NSString *path = [NSString stringWithFormat:@"page?%d", i], *url = sites && i % 2 ? otherSite(path) : served(path);
+        NSUInteger commits = [host count:@"commit"], heard = [host->heard count];
+        [view loadURL:url];
+        if (i % 4 == 3) continue;                         // replaced at once
+        CHECK(waitFor(^BOOL { return [host count:@"commit"] > commits; }), @"%d", i);
+        if (i % 4 == 2) continue;                         // as soon as it is shown
+        CHECK(waitFor(^BOOL { return [host->heard count] >= heard + 3; }), @"%d: %@", i, [host->heard lastObject]);
+        full++;
+        EHFrameRef *last = lastFrame(host);
+        [view pushMessage:wkEvent(@"yours", @[[last url] ?: @""]) toFrame:last];
+        [view pushMessage:wkEvent(@"yours", @[url]) toFrame:nil];
+    }
+    letPass(0.5);
+    CHECK([[host on:@"wrong"] count] == 0, @"%@", [host on:@"wrong"]);
+    NSMutableDictionary *documents = [NSMutableDictionary dictionary];
+    for (Said *said in host->heard) {
+        CHECK([[said first] isEqual:[[said frame] url]], @"%@ from %@", said, [[said frame] url]);
+        NSString *known = documents[[[said frame] documentId] ?: @""];
+        CHECK(!known || [known isEqual:[said first]], @"one document, %@ and %@", known, [said first]);
+        documents[[[said frame] documentId] ?: @""] = [said first];
+    }
+    printf("  %d pages stayed long enough to be pushed to; %lu documents spoke, %lu said goodbye\n", full, (unsigned long)[documents count],
+           (unsigned long)[[host on:@"bye"] count]);
+    // Two for each such page, less those of a page that was left at once twice over: only the last document's are still taken
+    CHECK([documents count] >= 200 && [[host on:@"mine"] count] >= (NSUInteger)full, @"%lu", (unsigned long)[[host on:@"mine"] count]);
+    [view close];
+}
+
+// spec: electron/tests/probes/pages/context-bridge/attack.js -- the same ways to see the bridge's node or a secret name, and some more
+static NSString *const kAttack =
+    @"var seen = { names: [], nodes: [], stacks: [] };\n"
+    "(function () {\n"
+    "  var add = EventTarget.prototype.addEventListener, fire = EventTarget.prototype.dispatchEvent, apply = Reflect.apply;\n"
+    "  var related = Object.getOwnPropertyDescriptor(MouseEvent.prototype, 'relatedTarget');\n"
+    "  function name(n) { if (/recaulk/.test(String(n))) seen.names.push(String(n)); }\n"
+    "  function node(n) { if (n && n.nodeType === 1) { seen.nodes.push(n); } }\n"
+    "  EventTarget.prototype.addEventListener = function (t) { name(t); return apply(add, this, arguments); };\n"
+    "  EventTarget.prototype.dispatchEvent = function (e) { name(e && e.type); node(this); return apply(fire, this, arguments); };\n"
+    "  var create = Document.prototype.createElement;\n"
+    "  Document.prototype.createElement = function () { var e = apply(create, this, arguments); node(e); return e; };\n"
+    "  Reflect.apply = function (f, self, args) { var r = apply(f, self, args); if (f === related.get) node(r); node(self); return r; };\n"
+    "  Object.defineProperty(MouseEvent.prototype, 'relatedTarget', { configurable: true, get: function () { var r = apply(related.get, this, []); node(r); return r; } });\n"
+    "  var js = JSON.parse; JSON.parse = function (t) { name(t); seen.stacks.push(new Error().stack); return apply(js, this, arguments); };\n"
+    "  var toString = Function.prototype.toString; Function.prototype.toString = function () { var t = apply(toString, this, []); name(t); return t; };\n"
+    "  Object.defineProperty(Object.prototype, 'nonce', { configurable: true, set: function (v) { seen.names.push('nonce ' + v); } });\n"
+    "  Error.prepareStackTrace = function (e, s) { seen.stacks.push(String(s)); return s; };\n"
+    "  add.call(document, 'DOMNodeInserted', function (e) { node(e.target); }, true);\n"
+    "  new MutationObserver(function (all) { all.forEach(function (m) { m.addedNodes.forEach(node); }); }).observe(document, { childList: true, subtree: true });\n"
+    "})();\n"
+    "function use() { try { seen.names.push('api ' + String(api.call)); api.call('legit'); } catch (e) { seen.stacks.push(String(e.stack)); } }\n"
+    "function forge(nonce, all) {\n"
+    "  var sent = '{\"op\":\"call\",\"key\":\"api\",\"name\":\"call\",\"args\":[\"forged\"]}';\n"
+    "  var made = document.createElement('span'); all = all.concat([made]);\n"
+    "  ['hello', 'give'].forEach(function (what) { document.dispatchEvent(new MouseEvent('recaulk-' + what + '-' + nonce, { relatedTarget: made })); });\n"
+    "  all.forEach(function (n) { ['q-preload', 'q-page', 'r-preload'].forEach(function (a) { n.setAttribute(a, sent); });\n"
+    "    ['to-preload', 'to-page', 'run'].forEach(function (t) { n.dispatchEvent(new Event(t)); }); });\n"
+    "}\n";
+
+static void hostile_pages(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, [kEcho stringByAppendingString:@"contextBridge.exposeInMainWorld('api', { call: (what) => { ipcRenderer.send('call', what); return 1; } });"]);
+    NSString *page = [NSString stringWithFormat:@"<script>%@</script><body>x</body>", kAttack];
+    load(host, view, @"first", page);
+    value(view, @"use(); forge('guessed', seen.nodes); document.open(); document.write('<body>again</body>'); document.close(); use(); "
+        "window.name = JSON.stringify({ names: seen.names, stacks: seen.stacks }); ''");
+    NSString *nonce = argumentIn(scriptsOf(view), [WKContentWorld pageWorld])[@"nonce"];
+    CHECK([nonce length] == 32);
+    NSString *left = value(view, @"window.name");
+    CHECK([left length] > 20 && [left rangeOfString:nonce].location == NSNotFound, @"the page learnt the nonce: %@", left);
+    CHECK([[host on:@"call"] isEqual:(@[@"legit", @"legit"])], @"%@", host->heard);
+    // The second is given all that the first has, and then the nonce itself
+    load(host, view, @"second", page);
+    CHECK([value(view, @"window.name") isEqual:left], @"nothing was left: %@", value(view, @"window.name"));
+    [host->heard removeAllObjects];
+    value(view, @"JSON.parse(window.name).names.forEach(function (n) { forge(n.replace(/^recaulk-(give|hello)-/, ''), seen.nodes); }); ''");
+    value(view, [NSString stringWithFormat:@"use(); forge('%@', seen.nodes); ''", nonce]);
+    letPass(0.2);
+    CHECK([[host on:@"call"] isEqual:@[@"legit"]], @"%@", host->heard);
+    checkWorks(host, view, @"after the attack");
+    [view close];
+}
+
+static void shift_jis(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"const text = '\"quote\\\\back\\nline\\u3042\\u00a5';\n"
+        "const same = [ipcRenderer.sendSync('echo', text) === text];\n"
+        "ipcRenderer.invoke('echo', text).then((v) => { same.push(v === text); ipcRenderer.send('same', same.join()); });");
+    show(host, view, served(@"sjis"));
+    CHECK([value(view, @"document.characterSet + document.body.innerText.charCodeAt(0)") isEqual:@"Shift_JIS12354"], @"%@", value(view, @"document.characterSet"));
+    CHECK(waitFor(^BOOL { return [[host on:@"same"] count] > 0; }) && [[host on:@"same"] isEqual:@[@"true,true"]], @"%@", host->heard);
+    CHECK([[host on:@"echo"][0] isEqual:@"\"quote\\back\nline\u3042\u00a5"], @"%@", [host on:@"echo"][0]);
+    [view close];
+}
+
+static void lone_surrogate(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"const text = 'a\\ud800b', key = { '\\udc00': 1 };\n"
+        "const same = (all) => all[0] === text && all[1]['\\udc00'] === 1;\n"
+        "const first = same(ipcRenderer.sendSync('all', text, key));\n"
+        "ipcRenderer.invoke('all', text, key).then((all) => ipcRenderer.send('same', [first, same(all)].join()), (e) => ipcRenderer.send('same', String(e)));");
+    show(host, view, served(@"page"));
+    CHECK(waitFor(^BOOL { return [[host on:@"same"] count] > 0; }) && [[host on:@"same"] isEqual:@[@"true,true"]], @"%@", host->heard);
+    [view close];
+}
+
+static void eight_mebibytes(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"const bytes = new Uint8Array(8 << 20).map((_, i) => i * 7 + (i >> 8));\n"
+        "const same = (b) => b.length === bytes.length && b.every((v, i) => v === bytes[i]);\n"
+        "ipcRenderer.on('try', () => {\n"
+        "  const start = performance.now(), back = ipcRenderer.sendSync('all', bytes)[0], sync = performance.now() - start;\n"
+        "  const again = performance.now();\n"
+        "  ipcRenderer.invoke('all', bytes).then(([b]) => { const took = performance.now() - again;\n"
+        "    ipcRenderer.send('same', [same(back), same(b), Math.round(sync), Math.round(took)].join()); }, (e) => ipcRenderer.send('same', String(e)));\n"
+        "});");
+    show(host, view, served(@"page"));
+    [view pushMessage:wkEvent(@"try", @[]) toFrame:nil];
+    CHECK(turn(60, ^BOOL { return [[host on:@"same"] count] > 0; }), @"nothing in 60 s");
+    NSString *same = [[host on:@"same"] firstObject];
+    printf("  same by sendSync, by invoke, and ms for each, both ways: %s\n", [same UTF8String]);
+    CHECK([same hasPrefix:@"true,true,"], @"%@", same);
+    [view close];
+}
+
+// The message once, and either an answer or a throw with one observation. NO: the page wasn't told that it is left
+static BOOL leaves(NSString *event) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, [NSString stringWithFormat:@"addEventListener('%@', () => {\n"
+        "  window.name = 'told'; try { window.name = 'answered ' + ipcRenderer.sendSync('leaving', location.href); } catch (e) { window.name = 'threw ' + e.message; }\n});", event]);
+    show(host, view, served(@"page?1"));
+    value(view, @"window.name = 'untold'");
+    show(host, view, served(@"page?2"));
+    letPass(0.3);
+    NSString *left = value(view, @"window.name");
+    printf("  %s: %s; observed %lu\n", [event UTF8String], [left UTF8String], (unsigned long)[observed(@"sync-unanswered") count]);
+    BOOL told = ![left isEqual:@"untold"], threw = [left hasPrefix:@"threw"];
+    if (told) {
+        CHECK([[host on:@"leaving"] isEqual:@[served(@"page?1")]], @"%@", host->heard);
+        CHECK(threw || [left hasPrefix:@"answered"], @"%@", left);
+        CHECK([observed(@"sync-unanswered") count] == (threw ? 1 : 0), @"%@", gObserved);
+    }
+    [view close];
+    return told;
+}
+static void sync_in_pagehide(void) { CHECK(leaves(@"pagehide")); }
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- it sends beforeunload only if its UI delegate has the private
+//           _webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:, which ours doesn't have
+static void sync_in_beforeunload(void) {
+    if (!leaves(@"beforeunload")) gNotRun = "WebKit sent the page no beforeunload";
+}
+
+static void page_prompt_is_not_ours(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, kEcho);
+    load(host, view, @"a", @"<body>x</body>");
+    [host->heard removeAllObjects];
+    NSArray *before = [[host->events copy] autorelease];
+    for (NSString *ask in @[@"prompt()", @"prompt('your name?', 'x')", @"prompt('recaulk:')", @"prompt('recaulk:%')", @"prompt('recaulk')", @"prompt('recaulk:' + 'x'.repeat(100000))"])
+        CHECK([value(view, [NSString stringWithFormat:@"String(%@)", ask]) isEqual:@"null"], @"%@", ask);
+    CHECK([host->heard count] == 0 && [host->events isEqual:before], @"%@ %@", host->heard, host->events);
+    checkWorks(host, view, @"after them");
+    [view close];
+}
+
+static void back_to_a_kept_page(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, [kEcho stringByAppendingString:@"let shows = 0; addEventListener('pageshow', (e) => ipcRenderer.send('shown', [++shows, e.persisted]));\n"
+        "ipcRenderer.invoke('never', 1).catch((e) => ipcRenderer.send('ended', String(e)));"]);
+    show(host, view, served(@"page?1"));
+    Said *first = [[[host->heard lastObject] retain] autorelease];
+    show(host, view, served(@"page?2"));
+    [host->heard removeAllObjects];
+    CHECK([view goBack]);
+    CHECK(waitFor(^BOOL { return [[host on:@"shown"] count] > 0; }), @"%@", host->heard);
+    if (![[host on:@"shown"][0] isEqual:(@[@2, @YES])]) { gNotRun = "not kept"; [view close]; return; }
+    CHECK([[host on:@"ended"] count] == 1, @"the invoke that the app never answered: %@", host->heard);
+    Said *now = [[[host->heard lastObject] retain] autorelease];
+    CHECK(![[[now frame] documentId] isEqual:[[first frame] documentId]] && [[[now frame] url] isEqual:served(@"page?1")], @"%@", [[now frame] url]);
+    checkWorks(host, view, @"the page gone back to");
+    [host->heard removeAllObjects];
+    [view pushMessage:wkEvent(@"pushed", @[@"old"]) toFrame:[first frame]];
+    [view pushMessage:wkEvent(@"pushed", @[@"new"]) toFrame:[now frame]];
+    CHECK(waitFor(^BOOL { return [[host on:@"got"] count] > 0; }));
+    letPass(0.1);
+    CHECK([[host on:@"got"] isEqual:@[@"new"]], @"%@", host->heard);
+    [view close];
+}
+
+// A page's process that dies: kill has it die, or has the engine told so
+static void afterDeath(void (^kill)(WKWebView *page)) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 9, [kEcho stringByAppendingString:@"ipcRenderer.on('wait', () => ipcRenderer.sendSync('never', 1));"]);
+    show(host, view, served(@"page"));
+    __block int evaluated = 0;
+    [view evaluate:@"new Promise(() => {})" inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) { evaluated += error ? 1 : 100; }];
+    [view pushMessage:wkEvent(@"wait", @[]) toFrame:nil];
+    BOOL waits = turn(3, ^BOOL { return host->reply != nil; });
+    CHECK(waits, @"%@", host->heard);
+    kill(pageOf(view));
+    CHECK(waitFor(^BOOL { return [host count:@"gone"] > 0; }), @"%@", host->events);
+    if (waits) host->reply(wkAnswer(@"too late"));
+    letPass(0.3);
+    CHECK([host count:@"gone"] == 1 && evaluated == 1, @"%@ %d", host->events, evaluated);
+    NSView *itself = [view view];
+    NSUInteger before = [host count:@"finish"];
+    [view reloadInFreshPage];
+    CHECK(waitFor(^BOOL { return [host count:@"finish"] > before; }), @"%@", host->events);
+    CHECK([view viewId] == 9 && [view view] == itself && [[view currentURL] isEqual:served(@"page")], @"%@", [view currentURL]);
+    checkWorks(host, view, @"the fresh page");
+    CHECK([lastFrame(host) viewId] == 9);
+    [view close];
+}
+static void page_process_told_dead(void) {
+    afterDeath(^(WKWebView *page) { [[page navigationDelegate] webViewWebContentProcessDidTerminate:page]; });
+}
+static void page_process_dies(void) {
+    const char *may = getenv("RECAULK_MAY_KILL");
+    if (!may || strcmp(may, "1") != 0) { gNotRun = "only in a disposable guest"; return; }
+    afterDeath(^(WKWebView *page) {
+        pid_t pid = [[page valueForKey:@"_webProcessIdentifier"] intValue];
+        CHECK(pid > 1 && pid != getpid(), @"%d", pid);
+        if (pid > 1 && pid != getpid()) kill(pid, SIGKILL);
+    });
+}
+
+static void a_thousand_in_order(void) {
+    Ears *host = ears();
+    id<EHEngineView> view = viewOf(host, 1, @"for (let i = 0; i < 1000; i++) { ipcRenderer.send('n', 2 * i); if (ipcRenderer.sendSync('n', 2 * i + 1) !== 2 * i + 1) throw new Error(`${i}`); }");
+    [view loadURL:served(@"page")];
+    CHECK(turn(60, ^BOOL { return [host count:@"finish"] > 0; }), @"%lu heard", (unsigned long)[host->heard count]);
+    NSArray *numbers = [host on:@"n"];
+    BOOL ordered = [numbers count] == 2000;
+    for (NSUInteger i = 0; ordered && i < 2000; i++) ordered = [numbers[i] isEqual:@(i)];
+    CHECK(ordered, @"%lu", (unsigned long)[numbers count]);
+    CHECK([host count:@"finish"] == 1 && [host->events count] == 3, @"%@", host->events);   // no preload failed
+    [view close];
+}
+
+#pragma mark -
+
+static NSString *resultOf(EHIPCPayload *result) { return [EHWKCloneValue([result wire]) description]; }
+static const EHForms kForms = {.resultOf = resultOf, .attributed = YES};
+
+#define CASE(name) {#name, name, 0, NULL}
+static const EHCase kCases[] = {
+    CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
+    CASE(first_line_sync), CASE(page_has_no_way_in), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
+    CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
+    CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
+};
+id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
+
+int main(int argc, char **argv) {
+    if (argc < 3) { fprintf(stderr, "usage: wk_bridge PORT DIR [CASE...]\n"); return 2; }
+    // spec: engine.m main -- the same, for the same reasons
+    if (!getenv("ENGINE_HOME_SET")) {
+        setenv("ENGINE_HOME_SET", "1", 1);
+        setenv("CFFIXED_USER_HOME", argv[2], 1);
+        setenv("MallocScribble", "1", 1);
+        execv(argv[0], argv);
+        perror("wk_bridge: execv");
+        return 2;
+    }
+    alarm(240);
+    @autoreleasepool {
+        gServer = [[NSString stringWithFormat:@"http://127.0.0.1:%s/", argv[1]] retain];
+        gDirectory = [@(argv[2]) retain];
+        [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        gForms = &kForms;
+        gEngine = gWK = [wkTestEngine() retain];
+        gObserved = [[NSMutableArray alloc] init];
+        [[gWK setup] setObserve:^(NSString *kind, NSDictionary *fields) { [gObserved addObject:@[kind, fields]]; }];
+        for (size_t i = 0; i < sizeof kCases / sizeof kCases[0]; i++) {
+            BOOL wanted = argc == 3;
+            for (int j = 3; j < argc; j++) wanted |= strcmp(argv[j], kCases[i].name) == 0;
+            if (!wanted) continue;
+            gCase = kCases[i].name;
+            gNotRun = NULL;
+            int before = gFailures;
+            [gObserved removeAllObjects];
+            @autoreleasepool {
+                @try { kCases[i].run(); }
+                @catch (NSException *e) { CHECK(NO, @"%@", e); }
+                CHECK([[NSApp windows] count] == 0);
+            }
+            BOOL failed = gFailures > before;
+            const char *why = failed ? gFirstFailure : gNotRun ?: "";
+            printf("CASE wk-bridge %s %s%s%s\n", gCase, failed ? "FAIL" : gNotRun ? "NOTRUN" : "PASS", *why ? " " : "", why);
+            fflush(stdout);
+        }
+    }
+    return gFailures ? 1 : 0;
+}

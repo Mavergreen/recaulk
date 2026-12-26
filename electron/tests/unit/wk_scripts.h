@@ -11,3 +11,6 @@ id firstArgument(EHIPCPayload *message, NSString *channel);
 EHIPCPayload *wkEvent(NSString *channel, NSArray *args);
 EHIPCPayload *wkAnswer(id value);
 EHIPCPayload *wkInvokeReply(NSNumber *requestId, id value, NSString *error);   // error nil: it went well
+// The same with clone.js's text as it is, so that nothing here reads it
+EHIPCPayload *wkAnswerText(NSString *text);
+EHIPCPayload *wkInvokeReplyText(NSNumber *requestId, NSString *text);

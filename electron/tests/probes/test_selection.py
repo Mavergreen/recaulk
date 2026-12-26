@@ -226,8 +226,8 @@ class TimeTest(unittest.TestCase):
         # run-unit.sh waits up to 50 times 0.2 s for the server
         self.assertIn("[ $n -lt 50 ]; do", self.source("unit", "run-unit.sh"))
         server, = re.findall(r"\n +([a-z_|-]+)\)\n +start_server", self.source("unit", "run-unit.sh"))
-        self.assertEqual(re.findall(r'case "\$name" in ([a-z|-]+)\) runs=asked ;; \*\) runs=\'at-once a-turn-late\'', self.source("unit", "run-unit.sh")),
-                         ["host|engine-wk"])
+        self.assertEqual(re.findall(r'case "\$name" in ([a-z_|-]+)\) runs=asked ;; \*\) runs=\'at-once a-turn-late\'', self.source("unit", "run-unit.sh")),
+                         ["host|engine-wk|wk_bridge"])
         for name, limit in limits.items():
             source = self.source("unit", name + ".m")
             seconds, cases = re.findall(r"\n    alarm\((\w+)\);", source), 1

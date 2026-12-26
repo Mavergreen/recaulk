@@ -4,7 +4,7 @@
 # spec: electron/tests/unit/CMakeLists.txt -- runs the unit programs built there, each with its own scratch directory
 #       and, if it needs one, server. Each is run twice, without RECAULK_ENGINE_DEFER=1 and with it
 #       (EHWebKit1Engine.h); both must pass. host is run once: it has no WebKit1 engine, and does both itself.
-#       engine-wk is the program engine for WKWebView's engine, run once: the switch is WebKit1's.
+#       engine-wk is the program engine for WKWebView's engine, run once, as wk_bridge is: the switch is WebKit1's.
 #       Prints "UNIT <name> PASS", "UNIT <name> FAIL <why>" or "UNIT <name> NOTRUN <why>" for each; exits 0 only if all
 #       pass.
 set -u
@@ -33,13 +33,13 @@ notrun() { echo "UNIT $1 NOTRUN $2"; fail=1; }
 for name in "$@"; do
   program="${name%-wk}"
   [ -x "$bin/$program" ] || { notrun "$name" "no program $bin/$program"; continue; }
-  case "$name" in host|engine-wk) runs=asked ;; *) runs='at-once a-turn-late' ;; esac
+  case "$name" in host|engine-wk|wk_bridge) runs=asked ;; *) runs='at-once a-turn-late' ;; esac
   verdict=PASS
   for run in $runs; do
     d="$W/$name.$run"
     mkdir "$d" "$d/scratch" || { verdict="NOTRUN no scratch directory"; break; }
     case "$name" in
-      download_race|window_race|engine|engine-wk)
+      download_race|window_race|engine|engine-wk|wk_bridge)
         start_server "$d"
         [ -n "$port" ] || { stop_server; verdict="NOTRUN slow_server.py did not start"; break; }
         set -- "$port" "$d/scratch" ;;

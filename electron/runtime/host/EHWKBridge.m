@@ -37,38 +37,98 @@ NSString *EHWKPromptAnswer(NSDictionary *answer) {
     return [jsonText(answer) stringByAddingPercentEncodingWithAllowedCharacters:kept];
 }
 
-// V of clone.js. nodes: those made so far
-static id cloneWrite(id value, NSMutableArray *nodes) {
-    if (!value) return @{@"u": @0};
-    if ([value isKindOfClass:[NSNumber class]]) {
-        double number = [value doubleValue];
-        if (isnan(number)) return @{@"n": @"NaN"};
-        if (isinf(number)) return @{@"n": number > 0 ? @"Infinity" : @"-Infinity"};
-        if (number == 0 && signbit(number)) return @{@"n": @"-0"};
-        return value;
+// spec: clone.js decode -- it takes only what encode would have written: JSON.stringify's strings, String()'s numbers, and
+//       nodes numbered in the order in which they are first named
+static void writeString(NSString *string, NSMutableString *out) {
+    NSUInteger length = [string length], from = 0;
+    [out appendString:@"\""];
+    for (NSUInteger i = 0; i < length; i++) {
+        unichar c = [string characterAtIndex:i];
+        NSString *escaped = nil;
+        if (c == '"' || c == '\\') escaped = [NSString stringWithFormat:@"\\%C", c];
+        else if (c == '\n') escaped = @"\\n";
+        else if (c == '\r') escaped = @"\\r";
+        else if (c == '\t') escaped = @"\\t";
+        else if (c == '\b') escaped = @"\\b";
+        else if (c == '\f') escaped = @"\\f";
+        else if (c < 0x20) escaped = [NSString stringWithFormat:@"\\u%04x", c];
+        else if (CFStringIsSurrogateHighCharacter(c) && i + 1 < length && CFStringIsSurrogateLowCharacter([string characterAtIndex:i + 1])) i++;
+        else if (c >= 0xd800 && c <= 0xdfff) escaped = [NSString stringWithFormat:@"\\u%04x", c];
+        if (!escaped) continue;
+        [out appendString:[string substringWithRange:NSMakeRange(from, i - from)]];
+        [out appendString:escaped];
+        from = i + 1;
     }
-    if ([value isKindOfClass:[NSString class]] || value == [NSNull null]) return value;
-    NSNumber *index = @([nodes count]);
-    NSMutableArray *node = [NSMutableArray array];
-    [nodes addObject:node];
-    if ([value isKindOfClass:[NSArray class]]) {
-        [node addObjectsFromArray:@[@"array", @([value count])]];
-        [value enumerateObjectsUsingBlock:^(id each, NSUInteger i, BOOL *stop) {
-            [node addObjectsFromArray:@[@(i), cloneWrite(each, nodes)]];
-        }];
-    } else if ([value isKindOfClass:[NSDictionary class]]) {
-        [node addObject:@"object"];
-        for (id key in value) [node addObjectsFromArray:@[[key description], cloneWrite(value[key], nodes)]];
-    } else if ([value isKindOfClass:[NSDate class]]) {
-        [node addObjectsFromArray:@[@"date", @(floor([value timeIntervalSince1970] * 1000))]];
-    } else [node addObjectsFromArray:@[@"object"]];
-    return @{@"r": index};
+    [out appendString:[string substringFromIndex:from]];
+    [out appendString:@"\""];
+}
+
+// As String(number) has it: the fewest digits that give the number back
+static NSString *numberText(double number) {
+    if (number == 0) return @"0";
+    char text[32];
+    int digits = 1;
+    do snprintf(text, sizeof text, "%.*e", digits - 1, fabs(number)); while (strtod(text, NULL) != fabs(number) && ++digits <= 17);
+    int exponent = atoi(strchr(text, 'e') + 1), point = exponent + 1;
+    NSMutableString *all = [NSMutableString stringWithFormat:@"%c", text[0]];
+    if (digits > 1) [all appendFormat:@"%.*s", digits - 1, text + 2];
+    if (point > 21 || point <= -6) {
+        if (digits > 1) [all insertString:@"." atIndex:1];
+        [all appendFormat:@"e%+d", exponent];
+    } else if (point <= 0) [all insertString:[@"0." stringByPaddingToLength:2 - point withString:@"0" startingAtIndex:0] atIndex:0];
+    else if (point >= digits) [all appendString:[@"" stringByPaddingToLength:point - digits withString:@"0" startingAtIndex:0]];
+    else [all insertString:@"." atIndex:point];
+    return number < 0 ? [@"-" stringByAppendingString:all] : all;
+}
+
+// V of clone.js. waiting: the values that are nodes, in the order of their numbers
+static void writeValue(id value, NSMutableArray *waiting, NSMutableString *out) {
+    if (!value) [out appendString:@"{\"u\":0}"];
+    else if (value == [NSNull null]) [out appendString:@"null"];
+    else if (value == (id)kCFBooleanTrue || value == (id)kCFBooleanFalse) [out appendString:[value boolValue] ? @"true" : @"false"];
+    else if ([value isKindOfClass:[NSNumber class]]) {
+        double number = [value doubleValue];
+        if (isnan(number)) [out appendString:@"{\"n\":\"NaN\"}"];
+        else if (isinf(number)) [out appendString:number > 0 ? @"{\"n\":\"Infinity\"}" : @"{\"n\":\"-Infinity\"}"];
+        else if (number == 0 && signbit(number)) [out appendString:@"{\"n\":\"-0\"}"];
+        else [out appendString:numberText(number)];
+    } else if ([value isKindOfClass:[NSString class]]) writeString(value, out);
+    else {
+        [out appendFormat:@"{\"r\":%lu}", (unsigned long)[waiting count]];
+        [waiting addObject:value];
+    }
 }
 
 NSString *EHWKCloneText(id value) {
+    NSMutableString *out = [NSMutableString stringWithString:@"{\"v\":1,\"root\":"];
     NSMutableArray *nodes = [NSMutableArray array];
-    id root = cloneWrite(value, nodes);
-    return jsonText(@{@"v": @1, @"root": root, @"nodes": nodes});
+    writeValue(value, nodes, out);
+    [out appendString:@",\"nodes\":["];
+    for (NSUInteger i = 0; i < [nodes count]; i++) {   // it grows meanwhile
+        id node = nodes[i];
+        if (i) [out appendString:@","];
+        if ([node isKindOfClass:[NSArray class]]) {
+            [out appendFormat:@"[\"array\",%lu", (unsigned long)[node count]];
+            for (NSUInteger at = 0; at < [node count]; at++) {
+                [out appendFormat:@",%lu,", (unsigned long)at];
+                writeValue(node[at], nodes, out);
+            }
+        } else if ([node isKindOfClass:[NSDate class]]) {
+            [out appendString:@"[\"date\","];
+            writeValue(@(floor([node timeIntervalSince1970] * 1000)), nodes, out);
+        } else {
+            [out appendString:@"[\"object\""];
+            for (id key in [node isKindOfClass:[NSDictionary class]] ? node : nil) {
+                [out appendString:@","];
+                writeString([key description], out);
+                [out appendString:@","];
+                writeValue(node[key], nodes, out);
+            }
+        }
+        [out appendString:@"]"];
+    }
+    [out appendString:@"]}"];
+    return out;
 }
 
 static id at(NSArray *list, NSUInteger i) { return i < [list count] ? list[i] : nil; }
