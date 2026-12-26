@@ -569,7 +569,7 @@ class Loader(Base):
     def test_a_core_that_is_no_use(self):
         core = os.path.join(self.home, "core.dylib")
         os.remove(core)
-        self.refuses("Recaulk's Electron runtime: dlopen(")
+        self.refuses("Recaulk's Electron runtime: there is no " + core)
         with open(core, "w") as f:
             f.write("text")
         self.refuses("core.dylib")
@@ -583,6 +583,47 @@ class Loader(Base):
         os.mkdir(other)
         shutil.copy(os.path.join(PROGRAMS, "core.dylib"), other)
         self.refuses("EHCoreMain is not defined in", env={"DYLD_LIBRARY_PATH": other})
+
+    def test_a_core_that_its_node_does_not_fit(self):
+        """The refusal says whether the Node or the runtime itself is what is wrong."""
+        core, prefix = os.path.join(self.home, "core.dylib"), os.path.join(self.home, "node24")
+        libnode = os.path.join(prefix, "lib", "libnode.137.dylib")
+        os.makedirs(os.path.dirname(libnode))
+        with open(os.path.join(prefix, "mavergreen.plist"), "wb") as f:
+            plistlib.dump({"product": "node24", "version": "24.99.0-mavericks.1"}, f)
+
+        def put(name, to):
+            shutil.copy(os.path.join(PROGRAMS, name), to)
+        put("core-on-node.dylib", core)
+        put("libnode-full.dylib", libnode)
+        self.starts()
+        n = len(self.events())
+        node = [{"kind": "requirement-refused", "requirement": "node"}]
+        put("libnode-alone.dylib", libnode)
+        self.refuses("Node: node24 24.99.0-mavericks.1 doesn't have _EHTestNode, which this runtime needs")
+        self.assertEqual(self.events()[n:], node)
+        put("libnode-needs-other.dylib", libnode)
+        self.refuses("Node: node24 24.99.0-mavericks.1 can't be loaded: Library not loaded: @rpath/libother.dylib")
+        put("libcxx.dylib", os.path.join(prefix, "lib", "libother.dylib"))
+        self.refuses("Node: node24 24.99.0-mavericks.1 can't be loaded: Symbol not found: _EHTestNode")
+        with open(libnode, "wb") as f:
+            f.write(b"text")
+        self.refuses("Node: %s can't be loaded: " % "@rpath/libnode.137.dylib")
+        os.remove(libnode)
+        self.refuses("Node: @rpath/libnode.137.dylib can't be loaded: ")
+        os.remove(os.path.join(prefix, "mavergreen.plist"))
+        put("libnode-alone.dylib", libnode)
+        self.refuses("Node: %s doesn't have _EHTestNode" % libnode)
+        self.assertEqual(self.events()[n:], node * 6)
+        # another library, or the core itself, is no Node's fault
+        put("core-on-other.dylib", core)
+        self.refuses("Recaulk's Electron runtime: dlopen(")
+        put("libnode-alone.dylib", os.path.join(self.home, "libother.dylib"))
+        self.refuses("Recaulk's Electron runtime: dlopen(")
+        with open(os.path.join(PROGRAMS, "core.dylib"), "rb") as f, open(core, "wb") as to:
+            to.write(f.read()[:3000])
+        self.refuses("Recaulk's Electron runtime: dlopen(")
+        self.assertEqual(self.events()[n:], node * 6)
 
     def test_asked_to_run_as_node(self):
         node = {"ELECTRON_RUN_AS_NODE": "1"}

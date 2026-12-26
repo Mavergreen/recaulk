@@ -29,7 +29,7 @@ link() { mavericks -fuse-ld=lld "--ld-path=$CL/bin/ld64.lld" "$@"; }
 runtime() { # OUT, then what differs between the shipped build and the test's
   out=$1; shift
   link -dynamiclib -install_name /usr/local/mavergreen/recaulk/libexec/electron/runtime.dylib '-DEH_BUILD="20261225.1"' \
-    "$C"/*.c "$D/embedded.c" "$D/provisional.c" "$L/EHSchema.c" "$L/EHObserve.c" "$L/EHRefusal.c" "$L/loader.c" "$W/webkit_order.c" \
+    "$C"/*.c "$D/embedded.c" "$D/provisional.c" "$L/EHSchema.c" "$L/EHObserve.c" "$L/EHRefusal.c" "$L/EHImage.c" "$L/EHNodeFacts.c" "$L/loader.c" "$W/webkit_order.c" \
     -framework CoreFoundation "$@" -o "$out"
 }
 runtime "$D/shipped/runtime.dylib" "$L/EHDialog.c"
@@ -87,5 +87,11 @@ core -DENTRY=EHOther -Wno-missing-prototypes -o "$D/programs/no-entry.dylib"
 link "$T/start.c" -framework CoreFoundation -o "$D/programs/start"
 link "$C/EHJSON.c" "$L/EHRefusal.c" "$T/dialog.c" "$T/refuse.c" -o "$D/programs/refuse"
 link -dynamiclib electron/tests/launcher/stuck-syslog.c -o "$D/programs/stuck-syslog.dylib"
+# spec: electron/content/schemas/requirements-schema.json, rule bound -- cores that take a name from a libnode, or from another library
+lib libnode-full.dylib @rpath/libnode.137.dylib -DHAS
+lib libother.dylib @rpath/libother.dylib -DHAS
+lib libnode-needs-other.dylib @rpath/libnode.137.dylib -DNEEDS "$D/programs/libother.dylib" -Wl,-rpath,@loader_path
+core "$T/library.c" -DNEEDS "$D/programs/libnode-full.dylib" -Wl,-rpath,@loader_path/node24/lib -o "$D/programs/core-on-node.dylib"
+core "$T/library.c" -DNEEDS "$D/programs/libother.dylib" -Wl,-rpath,@loader_path -o "$D/programs/core-on-other.dylib"
 PROGRAMS="$D/programs" python3 -B "$T/run.py" Loader
 echo 'loader OK'

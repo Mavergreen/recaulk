@@ -1,4 +1,5 @@
 #include "loader.h"
+#include "EHNodeFacts.h"
 #include "EHObserve.h"
 #include "EHRefusal.h"
 #include "EHSchema.h"
@@ -6,6 +7,7 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
@@ -139,17 +141,50 @@ static int sameFile(const char *a, const char *b) {
 
 typedef int (*CoreMain)(int argc, char **argv, char **envp, EHAppState *app);
 
-static CoreMain openCore(char *why, size_t size) {
+// Copies what follows LABEL on its line of TEXT.
+static int lineAfter(const char *text, const char *label, char out[PATH_MAX]) {
+    const char *at = strstr(text, label);
+    int n = at ? (int)strcspn(at + strlen(label), "\n") : 0;
+    return n && snprintf(out, PATH_MAX, "%.*s", n, at + strlen(label)) < PATH_MAX;
+}
+
+// spec: requirements-schema.json, rule bound -- whether SAID, dlopen's error for the core, is about a Node. Then WHY names
+//       its release, as the mavergreen.plist of its prefix has it.
+// platform: dyld says "Symbol not found: ", "Referenced from: " and "Expected in: ", or "Library not loaded: " and the second,
+//           each on a line (measured on 10.9.5, with libraries made for it)
+static int isNodesFault(const char *said, char *why, size_t size) {
+    char symbol[PATH_MAX], from[PATH_MAX], in[PATH_MAX], product[64], version[64], node[PATH_MAX + 1];
+    int misses = lineAfter(said, "Symbol not found: ", symbol) && lineAfter(said, "Expected in: ", in) && EHIsLibnode(in);
+    const char *libnode = misses ? in : lineAfter(said, "Referenced from: ", from) && EHIsLibnode(from) ? from
+                        : lineAfter(said, "Library not loaded: ", in) && EHIsLibnode(in) ? in : NULL;
+    if (!libnode) return 0;
+    if (EHProductOf(libnode, product, version, NULL, 0)) snprintf(node, sizeof node, "%s", libnode);
+    else snprintf(node, sizeof node, "%s %s", product, version);
+    if (misses) return !EHRefused(why, size, "%s doesn't have %s, which this runtime needs", node, symbol);
+    const char *what = strstr(said, "): ");         // after "dlopen(PATH, MODE"
+    return !EHRefused(why, size, "%s can't be loaded: %s", node, what ? what + 3 : said);
+}
+
+// NODE is whether the core didn't open because of the Node that it is bound to.
+static CoreMain openCore(int *node, char *why, size_t size) {
     char path[PATH_MAX];
     Dl_info from;
     struct stat s;
+    *node = 0;
     const char *slash = dladdr((const void *)recaulk_electron_main, &from) ? strrchr(from.dli_fname, '/') : NULL;
     int n = slash ? snprintf(path, sizeof path, "%.*s/%s", (int)(slash - from.dli_fname), from.dli_fname, EHCoreFile) : -1;
     if (n < 0 || (size_t)n >= sizeof path) return EHRefused(why, size, "its path can't be told"), NULL;
     // platform: dlopen of a FIFO waits for a writer
-    if (!stat(path, &s) && !S_ISREG(s.st_mode)) return EHRefused(why, size, "%s is not a file", path), NULL;
+    if (stat(path, &s)) return EHRefused(why, size, "there is no %s: %s", path, strerror(errno)), NULL;
+    if (!S_ISREG(s.st_mode)) return EHRefused(why, size, "%s is not a file", path), NULL;
     void *image = dlopen(path, RTLD_NOW | RTLD_LOCAL), *entry = image ? dlsym(image, EHCoreEntry) : NULL;
-    if (!entry) return EHRefused(why, size, "%s", dlerror()), NULL;
+    if (!entry) {
+        const char *said = dlerror();
+        if (!said) said = "dlopen gives no reason";
+        *node = !image && isNodesFault(said, why, size);
+        if (!*node) EHRefused(why, size, "%s", said);
+        return NULL;
+    }
     // platform: 10.9's dyld tries DYLD_LIBRARY_PATH/core.dylib before the path it was given
     if (!dladdr(entry, &from) || !sameFile(from.dli_fname, path)) return EHRefused(why, size, "%s is not defined in %s", EHCoreEntry, path), NULL;
     return (CoreMain)entry;
@@ -220,7 +255,12 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
         return EHRefuse("WebKit", why, 1);
     }
 
-    CoreMain core = openCore(why, sizeof why);
+    int node;
+    CoreMain core = openCore(&node, why, sizeof why);
+    if (node) {
+        EHObserveEvent(&run, &(EHEvent){.kind = "requirement-refused", .requirement = "node"});
+        return EHRefuse("Node", why, 1);
+    }
     if (!core) return EHRefuse("Recaulk's Electron runtime", why, 1);
     // only now, because the line says that the app went on
     if (others) EHObserveEvent(&run, &(EHEvent){.kind = "launch-switches", .count = others});
