@@ -8,6 +8,8 @@ foreach(host electron-webkit-host:upstream/runtime/host electron-runtime-host:ru
   list(GET host 0 name)
   list(GET host 1 dir)
   file(GLOB host_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../../${dir}/*.m")
+  # nothing of the host calls it yet, and it needs the C library: tests/electron/acceptance.sh builds it
+  list(FILTER host_sources EXCLUDE REGEX "/EHAcceptance[.]m$")
   add_executable(${name} ${host_sources})
   target_compile_options(${name} PRIVATE -fblocks)
   foreach(f Cocoa WebKit Security IOKit Carbon QuartzCore ApplicationServices CoreServices)

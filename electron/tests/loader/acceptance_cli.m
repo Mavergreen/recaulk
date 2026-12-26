@@ -168,12 +168,13 @@ static void raised(NSException *e) { fprintf(stderr, "acceptance_cli: %s\n", [[e
 static void fault(int number) { (void)number; _exit(71); }
 
 int main(void) {
-    static const int numbers[] = {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT};
+    static const int numbers[] = {SIGALRM, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT};
     for (size_t i = 0; i < sizeof numbers / sizeof *numbers; i++) signal(numbers[i], fault);
     NSSetUncaughtExceptionHandler(raised);
     char *line = NULL;
     size_t room = 0;
     for (ssize_t n; (n = getline(&line, &room, stdin)) > 0;) {
+        alarm(20);      // a call that never returns
         @autoreleasepool {
             NSMutableDictionary *r = lively([NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:line length:(NSUInteger)n]
                                                                             options:0 error:NULL]);
@@ -189,6 +190,7 @@ int main(void) {
             putchar('\n');
             fflush(stdout);
         }
+        alarm(0);
     }
     return 0;
 }

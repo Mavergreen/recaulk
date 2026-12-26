@@ -243,7 +243,7 @@ class Acceptance(unittest.TestCase):
     def test_no_word_of_the_grammars_own_is_said_to_the_app(self):
         self.begin()
         said = self.refuse(asked(kind="webview", preload=None), "webview")
-        for word in ("fixtures", "unsupported", "class"):
+        for word in ("fixtures", "unsupported", "class", "kind"):
             self.assertNotIn(word, said["error"])
 
     def test_a_kind_that_is_always_refused(self):
@@ -265,7 +265,8 @@ class Acceptance(unittest.TestCase):
                 x["fixtures"][side] = [f for f in x["fixtures"][side] if "#browser-window" not in f]
             self.begin(directory=self.with_content(change))
             before = len(self.lines())
-            self.refuse(asked(), "browser-window")
+            said = self.refuse(asked(), "browser-window")
+            self.assertNotIn("because of", said["error"])       # "fixtures" would mean nothing to the app's developer
             self.assertEqual(self.lines()[before:], [refused()], side)
         self.begin(directory=self.with_content(lambda d: None))
         self.accept(asked())
@@ -391,7 +392,8 @@ class Acceptance(unittest.TestCase):
                   {"name": "scheme_privileges", "item": "<date>"}, {"name": "scheme_privileges", "item": "<nul>"}):
             self.no("use", **k)
         self.assertEqual(len(self.lines()), 2)
-        self.begin(app={"scheme_privileges": ["secure"], "remote_package": True})
+        self.begin(app={"scheme_privileges": ["secure"], "remote_package": True, "session_preloads": True})
+        self.no("use", name="session_preloads")         # it would skip the look at the script
         self.yes("use", name="scheme_privileges", item="secure")
         self.yes("use", name="remote_package")
         self.no("use", name="scheme_privileges", item="secure+standard")
