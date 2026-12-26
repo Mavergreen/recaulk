@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # platform: host-agnostic
-# spec: required-slugs.json -- the slugs that content's classes must name are the ones the fixture apps have, and a genuine
-#       Electron's record, once there is one, has them all
+# spec: required-slugs.json -- the slugs that content's classes must name are the ones the fixture apps have, and the
+#       committed records of genuine Electron have them all and are these fixtures' answers
 import copy
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,6 +16,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '../../content'))
 import contentlib  # noqa: E402
 import run_fixtures as r  # noqa: E402
+import take_records  # noqa: E402
 
 SOURCE = 'recaulk:electron/tests/stage2/fixtures/%s/main.js#%s'
 APPS = ('a1', 'a2', 'a3')
@@ -95,8 +98,7 @@ class Slugs(unittest.TestCase):
         self.assertLessEqual(named, abouts)
 
     def test_the_differences_are_the_slugs_and_the_pins(self):
-        with open(os.path.join(HERE, 'genuine.pins'), encoding='utf-8') as f:
-            pins = {line.split()[0] for line in f if not line.startswith('#')}
+        pins = set(take_records.pins())
         with open(os.path.join(r.FIXTURES, 'common/checks.js'), encoding='utf-8') as f:
             checks = f.read()
         negatives = {t for _c, _a, _s, n, t in r.slugs(self.required) if n}
@@ -138,19 +140,23 @@ class Slugs(unittest.TestCase):
 
 
 def unrecorded(required, questions, expected, record):
-    """What a committed record of a genuine Electron lacks."""
+    """What a committed record of a genuine Electron lacks, by today's lists."""
     off = record['fuse_off']
     found = ['it is a partial run'] if record['partial'] else []
     found += [] if record['whole'] else ['it was cut short']
-    known = {t for _c, _a, _s, _n, t in r.slugs(required) if r.expectation(expected, record['electron'], t)}
-    want = [] if off else [('fixtures', c, s, t in known) for c, _a, s, _n, t in r.slugs(required)]
-    if not off:
-        want += [('unprotected', c, s, False) for c, _a, s, n, t in r.slugs(required)
-                 if n and t not in known and t not in required['never_unprotected']]
-    for group, cls, slug, differs in want:
-        verdict = record[group].get(cls, {}).get(slug, {}).get('verdict')
-        if verdict != ('noticed' if group == 'unprotected' else 'differs, expected' if differs else 'holds'):
-            found.append('%s %s %s: %s' % (group, cls, slug, verdict))
+    for cls, _app, slug, negative, about in [] if off else r.slugs(required):
+        known = r.expectation(expected, record['electron'], about)
+        one = record['fixtures'].get(cls, {}).get(slug, {})
+        verdict = one.get('verdict')
+        if verdict != ('differs, expected' if known else 'holds'):
+            found.append('fixtures %s %s: %s' % (cls, slug, verdict))
+        elif known and not r.same({n: one['claims'][n]['got'] for n in r.differing(one)}, known):
+            found.append('fixtures %s %s: other answers than expected-differences.json has' % (cls, slug))
+        if negative and not known and about not in required['never_unprotected']:
+            twin = record['unprotected'].get(cls, {}).get(slug, {})
+            blind = set(twin.get('unnoticed', [])) - set(required['only_told'].get(about, {}))
+            if twin.get('verdict') != 'noticed' or blind:
+                found.append('unprotected %s %s: %s %s' % (cls, slug, twin.get('verdict'), sorted(blind)))
     for q in questions['questions']:
         if (not off or record['electron'] in q.get('fuse_off', [])) and \
                 record['questions'].get(q['name'], {}).get('verdict') != 'recorded':
@@ -159,29 +165,60 @@ def unrecorded(required, questions, expected, record):
 
 
 class Recorded(unittest.TestCase):
-    """The committed records, if any: expected/<version>.json and expected/<version>-fuse-off.json."""
+    """The committed records: expected/<version>.json, expected/<version>-fuse-off.json, and where they are from."""
     def setUp(self):
         self.required, self.questions = r.load('required-slugs.json'), r.load('questions.json')
         self.expected = r.load('expected-differences.json')
 
     def test_committed_records_are_whole(self):
-        where = os.path.join(HERE, 'expected')
-        names = sorted(os.listdir(where)) if os.path.isdir(where) else []
-        if not names:
-            self.skipTest('no genuine Electron has been recorded yet')
-        for name in names:
-            with open(os.path.join(where, name), encoding='utf-8') as f:
+        pins, off = take_records.pins(), [v for q in self.questions['questions'] for v in q.get('fuse_off', [])]
+        wanted = {'%s.json' % v for v in pins} | {'%s-fuse-off.json' % v for v in off}
+        self.assertEqual(set(os.listdir(take_records.EXPECTED)), wanted | {'source.json'})
+        for name in sorted(wanted):
+            with open(os.path.join(take_records.EXPECTED, name), encoding='utf-8') as f:
                 record = json.load(f)
-            self.assertEqual(name, '%s%s.json' % (record['electron'], '-fuse-off' if record['fuse_off'] else ''))
+            self.assertEqual(name, take_records.name_of(record))
             self.assertEqual(unrecorded(self.required, self.questions, self.expected, record), [], name)
+
+    def test_they_are_what_these_fixtures_answered(self):
+        with open(os.path.join(take_records.EXPECTED, 'source.json'), encoding='utf-8') as f:
+            source = json.load(f)
+        self.assertEqual(take_records.changed(source['fixtures'], take_records.digests(r.FIXTURES)), [],
+                         'these fixtures changed after they were recorded: electron-genuine.yml has to run again')
+        records = take_records.digests(take_records.EXPECTED)
+        del records['source.json']
+        self.assertEqual(records, source['records'])
+        self.assertEqual(source['electron'], take_records.pins())
+        self.assertRegex(source['commit'], r'^[0-9a-f]{40}$')
+        self.assertGreater(source['run'], 0)
+
+    def test_a_changed_fixture_is_noticed(self):
+        with tempfile.TemporaryDirectory() as own:
+            tree = os.path.join(own, 'fixtures')
+            shutil.copytree(r.FIXTURES, tree)
+            before = take_records.digests(tree)
+            self.assertEqual(take_records.changed(before, take_records.digests(tree)), [])
+            with open(os.path.join(tree, 'common/checks.js'), 'a', encoding='utf-8') as f:
+                f.write('\n')
+            with open(os.path.join(tree, 'common/new.js'), 'w', encoding='utf-8'):
+                pass
+            os.remove(os.path.join(tree, 'a1/preferences.js'))
+            self.assertEqual(take_records.changed(before, take_records.digests(tree)),
+                             ['a1/preferences.js', 'common/checks.js', 'common/new.js'])
+
+    def test_the_runners_directory_is_left_out(self):
+        self.assertEqual(take_records.without_place('["/Users/runner/x/1.2.3/Electron.app/Contents/a b", "/x", "OWN/app"]'),
+                         '["ELECTRON/Electron.app/Contents/a b", "/x", "OWN/app"]')
 
     def test_a_gap_is_noticed(self):
         record = {'electron': '44.12.2', 'partial': False, 'whole': True, 'fuse_off': False, 'fixtures': {}, 'unprotected': {},
                   'questions': {q['name']: {'verdict': 'recorded'} for q in self.questions['questions']}}
         for cls, _app, slug, negative, about in r.slugs(self.required):
             record['fixtures'].setdefault(cls, {})[slug] = {'verdict': 'holds'}
-            if r.expectation(self.expected, '44.12.2', about):
-                record['fixtures'][cls][slug] = {'verdict': 'differs, expected'}
+            known = r.expectation(self.expected, '44.12.2', about)
+            if known:
+                record['fixtures'][cls][slug] = {'verdict': 'differs, expected',
+                                                 'claims': {n: {'got': got, 'want': 'other'} for n, got in known.items()}}
             elif negative and about not in self.required['never_unprotected']:
                 record['unprotected'].setdefault(cls, {})[slug] = {'verdict': 'noticed'}
         self.assertEqual(unrecorded(self.required, self.questions, self.expected, record), [])
@@ -193,6 +230,12 @@ class Recorded(unittest.TestCase):
             self.assertEqual(len(unrecorded(self.required, self.questions, self.expected, bad)), 1)
             del bad[group]['A1-sandboxed'][key]
             self.assertEqual(len(unrecorded(self.required, self.questions, self.expected, bad)), 1)
+        other = copy.deepcopy(record)
+        other['fixtures']['A1-sandboxed']['browser-window-permission']['claims']['geolocation with no handler']['got'] = 'error 2'
+        self.assertEqual(len(unrecorded(self.required, self.questions, self.expected, other)), 1)
+        blind = copy.deepcopy(record)
+        blind['unprotected']['A1-sandboxed']['browser-window-cross-origin']['unnoticed'] = ["a frame's document"]
+        self.assertEqual(len(unrecorded(self.required, self.questions, self.expected, blind)), 1)
         self.assertTrue(unrecorded(self.required, self.questions, self.expected, dict(record, questions={})))
         self.assertTrue(unrecorded(self.required, self.questions, self.expected, dict(record, partial=True)))
         self.assertTrue(unrecorded(self.required, self.questions, self.expected, dict(record, whole=False)))

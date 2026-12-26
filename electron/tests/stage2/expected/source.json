@@ -1,0 +1,57 @@
+{
+ "commit": "dde3ebba91ccd6564e8f8fb6e5a2d0f93e3dec30",
+ "electron": {
+  "28.3.3": "c310ab098d8849c4aa05f05b1c8521031241a046e023a911f964fd1db31c64c9",
+  "44.12.2": "5a4dc6de954dd767048159b8369aeb564e3fe35ffb688d0320094d791a0d187c"
+ },
+ "fixtures": {
+  "a1/main.js": "dcd39210f61d30da214abc2b12bd35b2af53c50eea686cc5a44a801efd778b2f",
+  "a1/package.json": "7a731137bfced32449f5483eb242bfa22a60608ce95d1dc809cbc933de9291f2",
+  "a1/preferences.js": "f2903bb2c3e180ca7bc9f0b689c1d521228cc1504cf9fce542e57b4141bb2f1c",
+  "a2/main.js": "dafff90280adaf1ca621159d2dbe77c8b23b9100108622118b28e1f25dadc983",
+  "a2/package.json": "d807c95acdb3e35374c0c01b66014b6ce13afdc75b6290aaa0842e094f6852c6",
+  "a2/preferences.js": "45bc63ab02237509653c9822cb69ef2896576fc50a4e77ba82274d3d34077b9e",
+  "a3/main.js": "508e62f59c9ec4ec99790f3a930520d81b56ead185b3b690ad301d19d3730856",
+  "a3/package.json": "4de6bc151bd3ca6e53a564e9638960f9cf854679dcf0bdbb9cdf292ee46f4261",
+  "a3/preferences.js": "ea2305ff67479a90026c4637a4bb4cb498183e98aa3bff11bcd2acdfc92b441a",
+  "common/checks.js": "93565504569b99c14f163688746c24be7e1b3666e7e670d42edd322ece429eda",
+  "common/pages/frames.html": "2b28c55b56b6af1521438b58b2b53a5aa549a7bc45883761adf737203c6ca553",
+  "common/pages/here.html": "5351e340fb6c22b325be84f48b95609313e446b458bf37c2103aad2cbeacfbcf",
+  "common/pages/page.html": "9cc453dd55668db254ad953a087a665d55833ac7bab3a513b8afa34daa3dae9c",
+  "common/pages/page.js": "fb7814e3ace6933ba72b209d8bf9cc431aeff77d0a85cb6bd5b762403b593e1c",
+  "common/preload.js": "e8157d0c7a32d7693ad6439f0559eae0ce231193ef93c706da5ccb57a7a71199",
+  "common/run.js": "4aa27ca920df444feabfecf3b23769191ffa6487f4b8d26603b44b8a52bdb5ea",
+  "common/server.js": "403c932d85916ea322c243fec243d302837445a3f1fabe6746308360200e10b9",
+  "common/session-preload.js": "b4372cf45dba25be3df8c66a7c591018092dcd5d28b64b489c0221c149a99207",
+  "common/windows.js": "e46bd5f71e9c390ce77ec5cb14efe3fb01becdaeab0eef2d2881876817f34d08",
+  "questions/main.js": "660f538524e35259d9a09507701ef2f9fe4c7d2af23feb5090707d665bbb2ecb",
+  "questions/package.json": "c3360da315039c7c8f529d766b241c83bad95e1eb1f27ba45173e426edbadef6",
+  "questions/preloads/answers.js": "f34ad6fafb2e66b6faa490e946b248569be7977b9b60cf693b4f1d517bbe8be5",
+  "questions/preloads/bridge.js": "0b9955d3ed8e27d15d422a17c5bfb2516aa7ec8c24994814e926979a7ab6cd94",
+  "questions/preloads/clone.js": "18d549f8025e215276254b75f211854274a56c3e006c89ee3d986be5eaa61b67",
+  "questions/preloads/closing.js": "812fb8ecc09fea3492045bb321d65b73924c16266077ef958480149976ad0fa5",
+  "questions/preloads/file.js": "01232c6156f47be615f14fa9426d011842a28def0851efb95b6e7d5982770cc8",
+  "questions/preloads/first.js": "3db5347a044f3ab024b96190f0e80262629068da7ff637f10c4a86ec110dac48",
+  "questions/preloads/order.js": "3f92f3a5a33b6cd0053adfca19f510cc7ab6addeeef7d7e84603f40cf890510c",
+  "questions/preloads/policy.js": "fb60d1a71bdbaf2c073fef4fb6631355ee4affcb182e690ff9863bb881ee0f49",
+  "questions/preloads/process.js": "d50bac98fe9a2b942c4f54ca291710f785f503d871e5949079b225b583747bc7",
+  "questions/preloads/quiet.js": "8b3cfb651dfc905ba16b2c731630d3fe182a15aeda076ebea591ed923633d48a",
+  "questions/preloads/style.js": "1820e73c90dd68e216ab0853e315a553cf410ccfc69b0ba91330b9159b5d2b96",
+  "questions/preloads/surface.js": "7a716b38cfe5ebcbc3a1c3194c06c45de2c5beb58a7bd63dc9f29e8d425d2615",
+  "questions/values.js": "b6f9ce361c2db9a7a88ed50a8e59df1c80f63da93c77a423e75c3fb449346d82",
+  "unprotected/leaky.js": "c7436a556f03a12e43bbce09fb2262c3e5a080746efe6d776720f60596ce0d3f",
+  "unprotected/preferences.js": "d31f1d5e933d9b57eb88c11a4da667f473c248af578a86f392232329f5ca608f",
+  "unprotected/unprotected.js": "b6cad0f9bf11c44343f2bc219e405a8375b54f8ff815f24c47c8879342baafbc"
+ },
+ "records": {
+  "28.3.3.json": "ea2599e765b4b023e32c9064be3ad3af8cda611bdc52154135f021bccbe279fa",
+  "44.12.2-fuse-off.json": "4af5cd9f3888d6198c6171d402a7e8474012b6bc05db3045d63b079364131358",
+  "44.12.2.json": "52f2366b12cdd1de346aab4b2cb26485b99a26c1379f7e7f5b873dadf00c6e14"
+ },
+ "run": 51916549265,
+ "uploaded": {
+  "28.3.3.json": "618c52c3ea194973bd10bbb05fe7fd82c1cd27d022e538b12d70a5063e0a3caf",
+  "44.12.2-fuse-off.json": "4af5cd9f3888d6198c6171d402a7e8474012b6bc05db3045d63b079364131358",
+  "44.12.2.json": "d0838d0a78ca40e5359b7841159233f3bce5544817474a1558a01e1c009e85df"
+ }
+}

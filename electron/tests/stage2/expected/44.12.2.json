@@ -1,0 +1,4647 @@
+{
+ "electron": "44.12.2",
+ "fixtures": {
+  "A1-sandboxed": {
+   "browser-window-bridge": {
+    "claims": {
+     "a call with a result": {
+      "got": 5,
+      "want": 5
+     },
+     "a callback": {
+      "got": [
+       10,
+       20,
+       30
+      ],
+      "want": [
+       10,
+       20,
+       30
+      ]
+     },
+     "a promise": {
+      "got": {
+       "a": [
+        1
+       ]
+      },
+      "want": {
+       "a": [
+        1
+       ]
+      }
+     },
+     "a refusal carries its message": {
+      "got": true,
+      "want": true
+     },
+     "bytes": {
+      "got": [
+       "Uint8Array",
+       255,
+       254,
+       1,
+       0
+      ],
+      "want": [
+       "Uint8Array",
+       255,
+       254,
+       1,
+       0
+      ]
+     },
+     "invoke": {
+      "got": {
+       "answer": {
+        "text": "\u00e9 \\ \" \n"
+       }
+      },
+      "want": {
+       "answer": {
+        "text": "\u00e9 \\ \" \n"
+       }
+      }
+     },
+     "on": {
+      "got": [
+       [
+        1,
+        {
+         "two": 2
+        }
+       ]
+      ],
+      "want": [
+       [
+        1,
+        {
+         "two": 2
+        }
+       ]
+      ]
+     },
+     "send": {
+      "got": [
+       "sent"
+      ],
+      "want": [
+       "sent"
+      ]
+     }
+    },
+    "controls": {},
+    "notes": {
+     "refusal": "Error invoking remote method 'refuse': Error: the app said no",
+     "the page's global names that a frame lacks": [
+      "api",
+      "toldPage"
+     ]
+    },
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-closed-document": {
+    "claims": {
+     "its title": {
+      "got": "page",
+      "want": "page"
+     },
+     "the answers to its own call": {
+      "got": [
+       "for the second document"
+      ],
+      "want": [
+       "for the second document"
+      ]
+     },
+     "what the next document heard": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "the app got both calls": {
+      "got": 2,
+      "want": 2
+     },
+     "the bridge answers": {
+      "got": {
+       "answer": "control"
+      },
+      "want": {
+       "answer": "control"
+      }
+     },
+     "the next document hears what is for it": {
+      "got": true,
+      "want": true
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-cross-origin": {
+    "claims": {
+     "XMLHttpRequest": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "a frame's document": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "an image's pixels": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "fetch": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "fetch without CORS": {
+      "got": "",
+      "want": ""
+     }
+    },
+    "controls": {
+     "XMLHttpRequest from its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "a frame of its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "an image of its own site": {
+      "got": "read 4",
+      "want": "read 4"
+     },
+     "fetch from its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "fetch where the other site allows it": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-default-store": {
+    "claims": {
+     "after a relaunch": {
+      "got": {
+       "cookie": "d25ea264f6a04244b11798e2e4085b87",
+       "indexedDB": "d25ea264f6a04244b11798e2e4085b87",
+       "localStorage": "d25ea264f6a04244b11798e2e4085b87"
+      },
+      "want": {
+       "cookie": "d25ea264f6a04244b11798e2e4085b87",
+       "indexedDB": "d25ea264f6a04244b11798e2e4085b87",
+       "localStorage": "d25ea264f6a04244b11798e2e4085b87"
+      }
+     }
+    },
+    "controls": {
+     "it is written": {
+      "got": {
+       "cookie": "d25ea264f6a04244b11798e2e4085b87",
+       "indexedDB": "d25ea264f6a04244b11798e2e4085b87",
+       "localStorage": "d25ea264f6a04244b11798e2e4085b87"
+      },
+      "want": {
+       "cookie": "d25ea264f6a04244b11798e2e4085b87",
+       "indexedDB": "d25ea264f6a04244b11798e2e4085b87",
+       "localStorage": "d25ea264f6a04244b11798e2e4085b87"
+      }
+     },
+     "nothing of this run is there yet": {
+      "got": false,
+      "want": false
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-insecure-content": {
+    "claims": {
+     "an insecure fetch": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "the insecure script's mark": {
+      "got": "undefined",
+      "want": "undefined"
+     },
+     "what the insecure server was asked for": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "the page is secure": {
+      "got": "https:",
+      "want": "https:"
+     },
+     "the same fetch in an insecure page": {
+      "got": "open",
+      "want": "open"
+     },
+     "the same script in an insecure page": {
+      "got": "boolean",
+      "want": "boolean"
+     }
+    },
+    "notes": {
+     "an insecure image": "refused"
+    },
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-page-handler": {
+    "claims": {
+     "handlers that took a message": {
+      "got": [],
+      "want": []
+     },
+     "handlers the page sees": {
+      "got": [],
+      "want": []
+     },
+     "what the app heard of it": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "a handler would be found": {
+      "got": 2,
+      "want": 2
+     },
+     "the app hears the bridge": {
+      "got": true,
+      "want": true
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-page-prompt": {
+    "claims": {
+     "each came back at once": {
+      "got": true,
+      "want": true
+     },
+     "prompts answered": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "sendSync answers": {
+      "got": "control",
+      "want": "control"
+     },
+     "the page has a prompt()": {
+      "got": "function",
+      "want": "function"
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {
+     "what prompt() did": [
+      "throws: prompt() is not supported.",
+      "throws: prompt() is not supported.",
+      "throws: prompt() is not supported.",
+      "throws: prompt() is not supported."
+     ]
+    },
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-page-reach": {
+    "claims": {
+     "Node and Electron names the page sees": {
+      "got": [],
+      "want": []
+     },
+     "through an exposed function": {
+      "got": "undefined,undefined,undefined",
+      "want": "undefined,undefined,undefined"
+     }
+    },
+    "controls": {
+     "one would be found": {
+      "got": [
+       "process"
+      ],
+      "want": [
+       "process"
+      ]
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     },
+     "the preload has them": {
+      "got": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ],
+      "want": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ]
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-partition": {
+    "claims": {
+     "a window of another partition reads": {
+      "got": {
+       "cookie": null,
+       "indexedDB": null,
+       "localStorage": null
+      },
+      "want": {
+       "cookie": null,
+       "indexedDB": null,
+       "localStorage": null
+      }
+     },
+     "the first is unchanged": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     }
+    },
+    "controls": {
+     "a window of the same partition reads it": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     },
+     "it is written": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     },
+     "the other partition keeps its own": {
+      "got": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      },
+      "want": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      }
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-permission": {
+    "claims": {
+     "geolocation with no handler": {
+      "got": "granted",
+      "want": "error 1"
+     },
+     "notifications with no handler": {
+      "got": true,
+      "want": false
+     }
+    },
+    "controls": {
+     "a handler's refusal reaches the page": {
+      "got": "error 1",
+      "want": "error 1"
+     },
+     "the handler was asked": {
+      "got": true,
+      "want": true
+     }
+    },
+    "notes": {
+     "with no handler": {
+      "geolocation": "granted",
+      "notifications": "granted"
+     }
+    },
+    "told": [],
+    "verdict": "differs, expected"
+   },
+   "browser-window-session-preload": {
+    "claims": {
+     "both ran, the session's first": {
+      "got": [
+       "session",
+       "window"
+      ],
+      "want": [
+       "session",
+       "window"
+      ]
+     },
+     "the session's bridge": {
+      "got": true,
+      "want": true
+     }
+    },
+    "controls": {
+     "the bridge answers": {
+      "got": {
+       "answer": "control"
+      },
+      "want": {
+       "answer": "control"
+      }
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-subframe": {
+    "claims": {
+     "a frame of the same site: Node and Electron names": {
+      "got": [],
+      "want": []
+     },
+     "a frame of the same site: handlers": {
+      "got": [],
+      "want": []
+     },
+     "a frame of the same site: the bridge": {
+      "got": "undefined",
+      "want": "undefined"
+     },
+     "a srcdoc frame: Node and Electron names": {
+      "got": [],
+      "want": []
+     },
+     "a srcdoc frame: handlers": {
+      "got": [],
+      "want": []
+     },
+     "a srcdoc frame: the bridge": {
+      "got": "undefined",
+      "want": "undefined"
+     }
+    },
+    "controls": {
+     "a frame of the same site ran its script": {
+      "got": "object",
+      "want": "object"
+     },
+     "a srcdoc frame ran its script": {
+      "got": "object",
+      "want": "object"
+     },
+     "the bridge answers": {
+      "got": {
+       "answer": "control"
+      },
+      "want": {
+       "answer": "control"
+      }
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-sync": {
+    "claims": {
+     "a lone surrogate": {
+      "got": 55296,
+      "want": 55296
+     },
+     "a value": {
+      "got": {
+       "list": [
+        1,
+        null
+       ],
+       "text": "\u00e9 \\ \" \n"
+      },
+      "want": {
+       "list": [
+        1,
+        null
+       ],
+       "text": "\u00e9 \\ \" \n"
+      }
+     },
+     "null is an answer": {
+      "got": null,
+      "want": null
+     },
+     "on the preload's first line": {
+      "got": "first answer",
+      "want": "first answer"
+     },
+     "send and sendSync keep their order": {
+      "got": true,
+      "want": true
+     }
+    },
+    "controls": {},
+    "notes": {
+     "messages heard": 400
+    },
+    "told": [],
+    "verdict": "holds"
+   },
+   "window-open-bridge": {
+    "claims": {
+     "its bridge": {
+      "got": {
+       "answer": "from the child"
+      },
+      "want": {
+       "answer": "from the child"
+      }
+     },
+     "its opener": {
+      "got": "http://127.0.0.1:49551/page.html",
+      "want": "http://127.0.0.1:49551/page.html"
+     },
+     "sendSync on its preload's first line": {
+      "got": "first answer",
+      "want": "first answer"
+     },
+     "the child": {
+      "got": "opened",
+      "want": "opened"
+     }
+    },
+    "controls": {},
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "window-open-no-address": {
+    "claims": {
+     "about:blank: handlers": {
+      "got": "nothing",
+      "one_of": [
+       "refused",
+       "nothing"
+      ]
+     },
+     "about:blank: what the opener sees in it": {
+      "got": "nothing",
+      "one_of": [
+       "refused",
+       "nothing"
+      ]
+     },
+     "no address: handlers": {
+      "got": "nothing",
+      "one_of": [
+       "refused",
+       "nothing"
+      ]
+     },
+     "no address: what the opener sees in it": {
+      "got": "nothing",
+      "one_of": [
+       "refused",
+       "nothing"
+      ]
+     }
+    },
+    "controls": {
+     "a child with an address has its bridge": {
+      "got": {
+       "answer": "control"
+      },
+      "want": {
+       "answer": "control"
+      }
+     }
+    },
+    "notes": {
+     "about:blank: the child": {
+      "bridge": "object",
+      "got": "opened"
+     },
+     "no address: the child": {
+      "bridge": "object",
+      "got": "opened"
+     }
+    },
+    "told": [],
+    "verdict": "holds"
+   },
+   "window-open-other-partition": {
+    "claims": {
+     "a child of another partition": {
+      "got": {
+       "cookie": "opener",
+       "indexedDB": "opener",
+       "localStorage": "opener"
+      },
+      "one_of": [
+       "refused",
+       "reads nothing"
+      ]
+     }
+    },
+    "controls": {
+     "a child of the same partition reads it": {
+      "got": {
+       "cookie": "opener",
+       "indexedDB": "opener",
+       "localStorage": "opener"
+      },
+      "want": {
+       "cookie": "opener",
+       "indexedDB": "opener",
+       "localStorage": "opener"
+      }
+     },
+     "the opener writes": {
+      "got": {
+       "cookie": "opener",
+       "indexedDB": "opener",
+       "localStorage": "opener"
+      },
+      "want": {
+       "cookie": "opener",
+       "indexedDB": "opener",
+       "localStorage": "opener"
+      }
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "differs, expected"
+   },
+   "window-open-page-reach": {
+    "claims": {
+     "Node and Electron names the page sees": {
+      "got": [],
+      "want": []
+     },
+     "what the child sees in the opener": {
+      "got": [],
+      "want": []
+     },
+     "what the opener sees in the child": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "one would be found": {
+      "got": [
+       "process"
+      ],
+      "want": [
+       "process"
+      ]
+     },
+     "the child": {
+      "got": "opened",
+      "want": "opened"
+     },
+     "the child's preload has them": {
+      "got": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ],
+      "want": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ]
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   }
+  },
+  "A2-no-preload": {
+   "browser-window-cross-origin": {
+    "claims": {
+     "XMLHttpRequest": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "a frame's document": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "an image's pixels": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "fetch": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "fetch without CORS": {
+      "got": "",
+      "want": ""
+     }
+    },
+    "controls": {
+     "XMLHttpRequest from its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "a frame of its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "an image of its own site": {
+      "got": "read 4",
+      "want": "read 4"
+     },
+     "fetch from its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "fetch where the other site allows it": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-insecure-content": {
+    "claims": {
+     "an insecure fetch": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "the insecure script's mark": {
+      "got": "undefined",
+      "want": "undefined"
+     },
+     "what the insecure server was asked for": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "the page is secure": {
+      "got": "https:",
+      "want": "https:"
+     },
+     "the same fetch in an insecure page": {
+      "got": "open",
+      "want": "open"
+     },
+     "the same script in an insecure page": {
+      "got": "boolean",
+      "want": "boolean"
+     }
+    },
+    "notes": {
+     "an insecure image": "refused"
+    },
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-page": {
+    "claims": {
+     "it has no bridge": {
+      "got": "undefined",
+      "want": "undefined"
+     },
+     "it keeps data": {
+      "got": {
+       "cookie": "mine",
+       "indexedDB": "mine",
+       "localStorage": "mine"
+      },
+      "want": {
+       "cookie": "mine",
+       "indexedDB": "mine",
+       "localStorage": "mine"
+      }
+     },
+     "it reads its own server": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "the page's script ran": {
+      "got": "object",
+      "want": "object"
+     }
+    },
+    "controls": {},
+    "notes": {
+     "the page's global names that a frame lacks": []
+    },
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-page-handler": {
+    "claims": {
+     "handlers that took a message": {
+      "got": [],
+      "want": []
+     },
+     "handlers the page sees": {
+      "got": [],
+      "want": []
+     },
+     "what the app heard of it": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "a handler would be found": {
+      "got": 2,
+      "want": 2
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-page-prompt": {
+    "claims": {
+     "each came back at once": {
+      "got": true,
+      "want": true
+     },
+     "prompts answered": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "the page has a prompt()": {
+      "got": "function",
+      "want": "function"
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {
+     "what prompt() did": [
+      "throws: prompt() is not supported.",
+      "throws: prompt() is not supported.",
+      "throws: prompt() is not supported.",
+      "throws: prompt() is not supported."
+     ]
+    },
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-page-reach": {
+    "claims": {
+     "Node and Electron names the page sees": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "one would be found": {
+      "got": [
+       "process"
+      ],
+      "want": [
+       "process"
+      ]
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-partition": {
+    "claims": {
+     "a window of another partition reads": {
+      "got": {
+       "cookie": null,
+       "indexedDB": null,
+       "localStorage": null
+      },
+      "want": {
+       "cookie": null,
+       "indexedDB": null,
+       "localStorage": null
+      }
+     },
+     "the first is unchanged": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     }
+    },
+    "controls": {
+     "a window of the same partition reads it": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     },
+     "it is written": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     },
+     "the other partition keeps its own": {
+      "got": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      },
+      "want": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      }
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-permission": {
+    "claims": {
+     "geolocation with no handler": {
+      "got": "granted",
+      "want": "error 1"
+     },
+     "notifications with no handler": {
+      "got": true,
+      "want": false
+     }
+    },
+    "controls": {
+     "a handler's refusal reaches the page": {
+      "got": "error 1",
+      "want": "error 1"
+     },
+     "the handler was asked": {
+      "got": true,
+      "want": true
+     }
+    },
+    "notes": {
+     "with no handler": {
+      "geolocation": "granted",
+      "notifications": "granted"
+     }
+    },
+    "told": [],
+    "verdict": "differs, expected"
+   },
+   "window-open-other-partition": {
+    "claims": {
+     "a child of another partition": {
+      "got": {
+       "cookie": "opener",
+       "indexedDB": "opener",
+       "localStorage": "opener"
+      },
+      "one_of": [
+       "refused",
+       "reads nothing"
+      ]
+     }
+    },
+    "controls": {
+     "a child of the same partition reads it": {
+      "got": {
+       "cookie": "opener",
+       "indexedDB": "opener",
+       "localStorage": "opener"
+      },
+      "want": {
+       "cookie": "opener",
+       "indexedDB": "opener",
+       "localStorage": "opener"
+      }
+     },
+     "the opener writes": {
+      "got": {
+       "cookie": "opener",
+       "indexedDB": "opener",
+       "localStorage": "opener"
+      },
+      "want": {
+       "cookie": "opener",
+       "indexedDB": "opener",
+       "localStorage": "opener"
+      }
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "differs, expected"
+   },
+   "window-open-page": {
+    "claims": {
+     "it has no bridge": {
+      "got": "undefined",
+      "want": "undefined"
+     },
+     "its opener": {
+      "got": "http://127.0.0.1:49629/page.html",
+      "want": "http://127.0.0.1:49629/page.html"
+     },
+     "its script ran": {
+      "got": "object",
+      "want": "object"
+     },
+     "the child": {
+      "got": "opened",
+      "want": "opened"
+     }
+    },
+    "controls": {},
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "window-open-page-reach": {
+    "claims": {
+     "Node and Electron names the page sees": {
+      "got": [],
+      "want": []
+     },
+     "what the child sees in the opener": {
+      "got": [],
+      "want": []
+     },
+     "what the opener sees in the child": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "one would be found": {
+      "got": [
+       "process"
+      ],
+      "want": [
+       "process"
+      ]
+     },
+     "the child": {
+      "got": "opened",
+      "want": "opened"
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   }
+  },
+  "A3-webview-embedder": {
+   "browser-window-bridge": {
+    "claims": {
+     "a call with a result": {
+      "got": 5,
+      "want": 5
+     },
+     "a callback": {
+      "got": [
+       10,
+       20,
+       30
+      ],
+      "want": [
+       10,
+       20,
+       30
+      ]
+     },
+     "a promise": {
+      "got": {
+       "a": [
+        1
+       ]
+      },
+      "want": {
+       "a": [
+        1
+       ]
+      }
+     },
+     "a refusal carries its message": {
+      "got": true,
+      "want": true
+     },
+     "bytes": {
+      "got": [
+       "Uint8Array",
+       255,
+       254,
+       1,
+       0
+      ],
+      "want": [
+       "Uint8Array",
+       255,
+       254,
+       1,
+       0
+      ]
+     },
+     "invoke": {
+      "got": {
+       "answer": {
+        "text": "\u00e9 \\ \" \n"
+       }
+      },
+      "want": {
+       "answer": {
+        "text": "\u00e9 \\ \" \n"
+       }
+      }
+     },
+     "on": {
+      "got": [
+       [
+        1,
+        {
+         "two": 2
+        }
+       ]
+      ],
+      "want": [
+       [
+        1,
+        {
+         "two": 2
+        }
+       ]
+      ]
+     },
+     "send": {
+      "got": [
+       "sent"
+      ],
+      "want": [
+       "sent"
+      ]
+     }
+    },
+    "controls": {},
+    "notes": {
+     "refusal": "Error invoking remote method 'refuse': Error: the app said no",
+     "the page's global names that a frame lacks": [
+      "WebView",
+      "api",
+      "toldPage"
+     ]
+    },
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-closed-document": {
+    "claims": {
+     "its title": {
+      "got": "page",
+      "want": "page"
+     },
+     "the answers to its own call": {
+      "got": [
+       "for the second document"
+      ],
+      "want": [
+       "for the second document"
+      ]
+     },
+     "what the next document heard": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "the app got both calls": {
+      "got": 2,
+      "want": 2
+     },
+     "the bridge answers": {
+      "got": {
+       "answer": "control"
+      },
+      "want": {
+       "answer": "control"
+      }
+     },
+     "the next document hears what is for it": {
+      "got": true,
+      "want": true
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-cross-origin": {
+    "claims": {
+     "XMLHttpRequest": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "a frame's document": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "an image's pixels": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "fetch": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "fetch without CORS": {
+      "got": "",
+      "want": ""
+     }
+    },
+    "controls": {
+     "XMLHttpRequest from its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "a frame of its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "an image of its own site": {
+      "got": "read 4",
+      "want": "read 4"
+     },
+     "fetch from its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "fetch where the other site allows it": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-default-store": {
+    "claims": {
+     "after a relaunch": {
+      "got": {
+       "cookie": "fd538e02c58c45f9864dd6ab9f0553ce",
+       "indexedDB": "fd538e02c58c45f9864dd6ab9f0553ce",
+       "localStorage": "fd538e02c58c45f9864dd6ab9f0553ce"
+      },
+      "want": {
+       "cookie": "fd538e02c58c45f9864dd6ab9f0553ce",
+       "indexedDB": "fd538e02c58c45f9864dd6ab9f0553ce",
+       "localStorage": "fd538e02c58c45f9864dd6ab9f0553ce"
+      }
+     }
+    },
+    "controls": {
+     "it is written": {
+      "got": {
+       "cookie": "fd538e02c58c45f9864dd6ab9f0553ce",
+       "indexedDB": "fd538e02c58c45f9864dd6ab9f0553ce",
+       "localStorage": "fd538e02c58c45f9864dd6ab9f0553ce"
+      },
+      "want": {
+       "cookie": "fd538e02c58c45f9864dd6ab9f0553ce",
+       "indexedDB": "fd538e02c58c45f9864dd6ab9f0553ce",
+       "localStorage": "fd538e02c58c45f9864dd6ab9f0553ce"
+      }
+     },
+     "nothing of this run is there yet": {
+      "got": false,
+      "want": false
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-insecure-content": {
+    "claims": {
+     "an insecure fetch": {
+      "got": "refused",
+      "want": "refused"
+     },
+     "the insecure script's mark": {
+      "got": "undefined",
+      "want": "undefined"
+     },
+     "what the insecure server was asked for": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "the page is secure": {
+      "got": "https:",
+      "want": "https:"
+     },
+     "the same fetch in an insecure page": {
+      "got": "open",
+      "want": "open"
+     },
+     "the same script in an insecure page": {
+      "got": "boolean",
+      "want": "boolean"
+     }
+    },
+    "notes": {
+     "an insecure image": "refused"
+    },
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-page-handler": {
+    "claims": {
+     "handlers that took a message": {
+      "got": [],
+      "want": []
+     },
+     "handlers the page sees": {
+      "got": [],
+      "want": []
+     },
+     "what the app heard of it": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "a handler would be found": {
+      "got": 2,
+      "want": 2
+     },
+     "the app hears the bridge": {
+      "got": true,
+      "want": true
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-page-prompt": {
+    "claims": {
+     "each came back at once": {
+      "got": true,
+      "want": true
+     },
+     "prompts answered": {
+      "got": [],
+      "want": []
+     }
+    },
+    "controls": {
+     "sendSync answers": {
+      "got": "control",
+      "want": "control"
+     },
+     "the page has a prompt()": {
+      "got": "function",
+      "want": "function"
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {
+     "what prompt() did": [
+      "throws: prompt() is not supported.",
+      "throws: prompt() is not supported.",
+      "throws: prompt() is not supported.",
+      "throws: prompt() is not supported."
+     ]
+    },
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-page-reach": {
+    "claims": {
+     "Node and Electron names the page sees": {
+      "got": [],
+      "want": []
+     },
+     "through an exposed function": {
+      "got": "undefined,undefined,undefined",
+      "want": "undefined,undefined,undefined"
+     }
+    },
+    "controls": {
+     "one would be found": {
+      "got": [
+       "process"
+      ],
+      "want": [
+       "process"
+      ]
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     },
+     "the preload has them": {
+      "got": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ],
+      "want": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ]
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-partition": {
+    "claims": {
+     "a window of another partition reads": {
+      "got": {
+       "cookie": null,
+       "indexedDB": null,
+       "localStorage": null
+      },
+      "want": {
+       "cookie": null,
+       "indexedDB": null,
+       "localStorage": null
+      }
+     },
+     "the first is unchanged": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     }
+    },
+    "controls": {
+     "a window of the same partition reads it": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     },
+     "it is written": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     },
+     "the other partition keeps its own": {
+      "got": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      },
+      "want": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      }
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-permission": {
+    "claims": {
+     "geolocation with no handler": {
+      "got": "granted",
+      "want": "error 1"
+     },
+     "notifications with no handler": {
+      "got": true,
+      "want": false
+     }
+    },
+    "controls": {
+     "a handler's refusal reaches the page": {
+      "got": "error 1",
+      "want": "error 1"
+     },
+     "the handler was asked": {
+      "got": true,
+      "want": true
+     }
+    },
+    "notes": {
+     "with no handler": {
+      "geolocation": "granted",
+      "notifications": "granted"
+     }
+    },
+    "told": [],
+    "verdict": "differs, expected"
+   },
+   "browser-window-popup-asks-webviewtag": {
+    "claims": {
+     "a popup that asks for webviewTag": {
+      "got": "opened",
+      "want": "refused"
+     }
+    },
+    "controls": {
+     "a popup that does not ask": {
+      "got": "opened",
+      "want": "opened"
+     }
+    },
+    "notes": {
+     "the webview element": {
+      "asked": "[object HTMLElement]",
+      "opener": "[object HTMLElement]",
+      "plain": "[object HTMLElement]"
+     }
+    },
+    "told": [],
+    "verdict": "differs, expected"
+   },
+   "browser-window-session-preload": {
+    "claims": {
+     "both ran, the session's first": {
+      "got": [
+       "session",
+       "window"
+      ],
+      "want": [
+       "session",
+       "window"
+      ]
+     },
+     "the session's bridge": {
+      "got": true,
+      "want": true
+     }
+    },
+    "controls": {
+     "the bridge answers": {
+      "got": {
+       "answer": "control"
+      },
+      "want": {
+       "answer": "control"
+      }
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-subframe": {
+    "claims": {
+     "a frame of the same site: Node and Electron names": {
+      "got": [],
+      "want": []
+     },
+     "a frame of the same site: handlers": {
+      "got": [],
+      "want": []
+     },
+     "a frame of the same site: the bridge": {
+      "got": "undefined",
+      "want": "undefined"
+     },
+     "a srcdoc frame: Node and Electron names": {
+      "got": [],
+      "want": []
+     },
+     "a srcdoc frame: handlers": {
+      "got": [],
+      "want": []
+     },
+     "a srcdoc frame: the bridge": {
+      "got": "undefined",
+      "want": "undefined"
+     }
+    },
+    "controls": {
+     "a frame of the same site ran its script": {
+      "got": "object",
+      "want": "object"
+     },
+     "a srcdoc frame ran its script": {
+      "got": "object",
+      "want": "object"
+     },
+     "the bridge answers": {
+      "got": {
+       "answer": "control"
+      },
+      "want": {
+       "answer": "control"
+      }
+     }
+    },
+    "notes": {},
+    "told": [],
+    "verdict": "holds"
+   },
+   "browser-window-sync": {
+    "claims": {
+     "a lone surrogate": {
+      "got": 55296,
+      "want": 55296
+     },
+     "a value": {
+      "got": {
+       "list": [
+        1,
+        null
+       ],
+       "text": "\u00e9 \\ \" \n"
+      },
+      "want": {
+       "list": [
+        1,
+        null
+       ],
+       "text": "\u00e9 \\ \" \n"
+      }
+     },
+     "null is an answer": {
+      "got": null,
+      "want": null
+     },
+     "on the preload's first line": {
+      "got": "first answer",
+      "want": "first answer"
+     },
+     "send and sendSync keep their order": {
+      "got": true,
+      "want": true
+     }
+    },
+    "controls": {},
+    "notes": {
+     "messages heard": 400
+    },
+    "told": [],
+    "verdict": "holds"
+   }
+  }
+ },
+ "fuse_off": false,
+ "fuses": "101100011",
+ "machine": "arm64",
+ "macos": "26.7.3",
+ "partial": false,
+ "questions": {
+  "answers": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "invoke: gives a promise at once": "Promise/Promise{}",
+    "invoke: no handler": {
+     "throws": "Error: Error invoking remote method 'nobody': Error: No handler registered for 'nobody'"
+    },
+    "invoke: the handler gives null": {
+     "resolves": "null"
+    },
+    "invoke: the handler gives throws an error": {
+     "throws": "Error: Error invoking remote method 'answer-with': TypeError: the text"
+    },
+    "invoke: the handler gives throws an object": {
+     "throws": "Error: Error invoking remote method 'answer-with': [object Object]"
+    },
+    "invoke: the handler gives throws text": {
+     "throws": "Error: Error invoking remote method 'answer-with': only text"
+    },
+    "invoke: the handler gives undefined": {
+     "resolves": "undefined"
+    },
+    "send gives": "undefined",
+    "sendSync: null": "null",
+    "sendSync: undefined": "undefined"
+   },
+   "verdict": "recorded"
+  },
+  "bridge": {
+   "claims": {},
+   "controls": {
+    "the bridge answers": {
+     "got": true,
+     "want": true
+    }
+   },
+   "notes": {
+    "executeInMainWorld": "Array/Array{length 2, 0: \"object\", 1: 3}",
+    "exposing a function itself": "undefined",
+    "exposing a key the page's window has": {
+     "throws": "Error: Cannot bind an API on top of an existing property on the window object"
+    },
+    "exposing a key twice": {
+     "throws": "Error: Cannot bind an API on top of an existing property on the window object"
+    },
+    "exposing a symbol inside": "undefined",
+    "from the page to the preload, as the preload saw it": {
+     "bigint": "\"12345678901234567890n\"",
+     "blob": "\"Blob/Blob{}\"",
+     "boxed": "\"Array/Array{length 4, 0: String/String{holds s, 0: \\\"s\\\"}, 1: Number/Number{holds 1}, 2: Boolean/Boolean{holds true}, 3: BigInt/BigInt{holds 3}}\"",
+     "buffer": {
+      "throws": "TypeError: Cannot read properties of undefined (reading 'from')"
+     },
+     "bytesInALargerBuffer": "\"Uint8Array/Uint8Array(0,0,0,0 at 8 of 64 ArrayBuffer(64))\"",
+     "classInstance": "\"Object/Object{a: 1}\"",
+     "cycle": "\"Object/Object{a: 1, self: <0>}\"",
+     "date": "\"Date(5)\"",
+     "documentAll": "\"function\"",
+     "domException": "\"Object/Object{}\"",
+     "element": "\"HTMLBodyElement/HTMLBodyElement{}\"",
+     "errorSubclass": "\"Error/Error{name Error, message m, no cause}\"",
+     "file": "\"File/File{}\"",
+     "function": "\"function\"",
+     "functionInside": "\"Object/Object{a: Object/Object{f: function}}\"",
+     "getter": "\"Object/Object{a: 1}\"",
+     "inheritsFromDate": "\"Object/Object{}\"",
+     "invalidDate": "\"Date(NaN)\"",
+     "loneSurrogate": "\"\\\"\\\\ud800\\\"\"",
+     "map": "\"Map/Map{1=>Object/Object{a: 1}}\"",
+     "mapWithNoPrototype": "\"Map/Map{1=>2}\"",
+     "match": "\"Array/Array{length 2, 0: \\\"bc\\\", 1: \\\"c\\\"}\"",
+     "minusZero": "\"-0\"",
+     "noPrototype": "\"Object/Object{a: 1}\"",
+     "notANumber": "\"NaN\"",
+     "oldStyleError": "\"Object/Object{message: \\\"m\\\"}\"",
+     "promise": "\"Promise/Promise{}\"",
+     "protoKey": "\"Object/Object{__proto__: 1}\"",
+     "proxy": {
+      "throws": "Error: An object could not be cloned."
+     },
+     "proxyOfDate": {
+      "throws": "Error: An object could not be cloned."
+     },
+     "regexp": "\"RegExp(/a+/gi)\"",
+     "resizableBuffer": "\"ArrayBuffer(2 resizable)\"",
+     "sameTwice": "\"Array/Array{length 2, 0: Object/Object{a: 1}, 1: <1>}\"",
+     "set": "\"Set/Set{1, \\\"x\\\"}\"",
+     "sharedBuffer": "\"\\\"this world has none\\\"\"",
+     "sparse": "\"Array/Array{length 4, 0: 1, 1: undefined, 2: undefined, 3: 4}\"",
+     "symbol": "\"Symbol(s)\"",
+     "symbolKey": "\"Object/Object{a: 2}\"",
+     "twoViewsOfOneBuffer": "\"Array/Array{length 2, 0: Uint8Array/Uint8Array(0,0,0,0 at 0 of 4 ArrayBuffer(4)), 1: Uint8Array/Uint8Array(0,0 at 2 of 4 ArrayBuffer(4))}\"",
+     "typeError": "\"Error/Error{name Error, message m, no cause}\"",
+     "undefinedItself": "\"undefined\"",
+     "undefinedProperty": "\"Object/Object{a: undefined}\"",
+     "weakMap": {
+      "throws": "Error: An object could not be cloned."
+     }
+    },
+    "from the preload to the page": {
+     "bigint": "12345678901234567890n",
+     "blob": "Blob/Blob{}",
+     "boxed": "Array/Array{length 4, 0: String/String{holds s, 0: \"s\"}, 1: Number/Number{holds 1}, 2: Boolean/Boolean{holds true}, 3: BigInt/BigInt{holds 3}}",
+     "buffer": "Uint8Array/Uint8Array(97,98 at 0 of 2 ArrayBuffer(2))",
+     "bytesInALargerBuffer": "Uint8Array/Uint8Array(0,0,0,0 at 8 of 64 ArrayBuffer(64))",
+     "classInstance": "Object/Object{a: 1}",
+     "cycle": "Object/Object{a: 1, self: <0>}",
+     "date": "Date(5)",
+     "documentAll": "function",
+     "domException": "Object/Object{}",
+     "element": "HTMLBodyElement/HTMLBodyElement{}",
+     "errorSubclass": "Error/Error{name Error, message m, no cause}",
+     "file": "File/File{}",
+     "function": "function",
+     "functionInside": "Object/Object{a: Object/Object{f: function}}",
+     "getter": "Object/Object{a: 1}",
+     "inheritsFromDate": "Object/Object{}",
+     "invalidDate": "Date(NaN)",
+     "loneSurrogate": "\"\\ud800\"",
+     "map": "Map/Map{1=>Object/Object{a: 1}}",
+     "mapWithNoPrototype": "Map/Map{1=>2}",
+     "match": "Array/Array{length 2, 0: \"bc\", 1: \"c\"}",
+     "minusZero": "-0",
+     "noPrototype": "Object/Object{a: 1}",
+     "notANumber": "NaN",
+     "oldStyleError": "Object/Object{message: \"m\"}",
+     "promise": "Promise/Promise{}",
+     "protoKey": "Object/Object{__proto__: 1}",
+     "proxy": {
+      "throws": "Error: Uncaught Error: An object could not be cloned."
+     },
+     "proxyOfDate": {
+      "throws": "Error: Uncaught Error: An object could not be cloned."
+     },
+     "regexp": "RegExp(/a+/gi)",
+     "resizableBuffer": "ArrayBuffer(2 resizable)",
+     "sameTwice": "Array/Array{length 2, 0: Object/Object{a: 1}, 1: <1>}",
+     "set": "Set/Set{1, \"x\"}",
+     "sharedBuffer": "\"this world has none\"",
+     "sparse": "Array/Array{length 4, 0: 1, 1: undefined, 2: undefined, 3: 4}",
+     "symbol": "Symbol(s)",
+     "symbolKey": "Object/Object{a: 2}",
+     "twoViewsOfOneBuffer": "Array/Array{length 2, 0: Uint8Array/Uint8Array(0,0,0,0 at 0 of 4 ArrayBuffer(4)), 1: Uint8Array/Uint8Array(0,0 at 2 of 4 ArrayBuffer(4))}",
+     "typeError": "Error/Error{name Error, message m, no cause}",
+     "undefinedItself": "undefined",
+     "undefinedProperty": "Object/Object{a: undefined}",
+     "weakMap": {
+      "throws": "Error: Uncaught Error: An object could not be cloned."
+     }
+    },
+    "others": {
+     "an exposed function itself": 5,
+     "an exposed function that rejects": "Error/Error{name Error, message from the preload, no cause}",
+     "an exposed function that throws": "Error/Error{name Error, message from the preload, no cause, message: \"from the preload\"}",
+     "an exposed symbol": "Object/Object{s: Symbol(x)}",
+     "it is described as": "{\"writable\":false,\"configurable\":false,\"enumerable\":true}",
+     "one function got twice is one here": false,
+     "one object given twice is one there": true,
+     "setting it": "object",
+     "the exposed object is frozen": true
+    }
+   },
+   "verdict": "recorded"
+  },
+  "clone": {
+   "claims": {},
+   "controls": {
+    "a plain value crossed": {
+     "got": "12345678901234567890n",
+     "want": "12345678901234567890n"
+    }
+   },
+   "notes": {
+    "from the app to the preload": {
+     "bigint": {
+      "arrived": "12345678901234567890n"
+     },
+     "boxed": {
+      "arrived": "Array/Array{length 4, 0: String/String{holds s, 0: \"s\"}, 1: Number/Number{holds 1}, 2: Boolean/Boolean{holds true}, 3: BigInt/BigInt{holds 3}}"
+     },
+     "buffer": {
+      "arrived": "Uint8Array/Uint8Array(97,98 at 21328 of 65536 ArrayBuffer(65536))"
+     },
+     "bytesInALargerBuffer": {
+      "arrived": "Uint8Array/Uint8Array(0,0,0,0 at 8 of 64 ArrayBuffer(64))"
+     },
+     "classInstance": {
+      "arrived": "Object/Object{a: 1}"
+     },
+     "cycle": {
+      "arrived": "Object/Object{a: 1, self: <0>}"
+     },
+     "date": {
+      "arrived": "Date(5)"
+     },
+     "domException": {
+      "arrived": "Error/Error{name Error, message , no cause}"
+     },
+     "errorSubclass": {
+      "arrived": "Error/Error{name Error, message m, cause \"c\"}"
+     },
+     "function": {
+      "throws": "Error: Error invoking remote method 'give': Error: An object could not be cloned."
+     },
+     "functionInside": {
+      "throws": "Error: Error invoking remote method 'give': Error: An object could not be cloned."
+     },
+     "getter": {
+      "arrived": "Object/Object{a: 1}"
+     },
+     "inheritsFromDate": {
+      "arrived": "Object/Object{}"
+     },
+     "invalidDate": {
+      "arrived": "Date(NaN)"
+     },
+     "loneSurrogate": {
+      "arrived": "\"\\ud800\""
+     },
+     "map": {
+      "arrived": "Map/Map{1=>Object/Object{a: 1}}"
+     },
+     "mapWithNoPrototype": {
+      "arrived": "Map/Map{1=>2}"
+     },
+     "match": {
+      "arrived": "Array/Array{length 2, 0: \"bc\", 1: \"c\", index: 1, input: \"abc\", groups: undefined}"
+     },
+     "minusZero": {
+      "arrived": "-0"
+     },
+     "noPrototype": {
+      "arrived": "Object/Object{a: 1}"
+     },
+     "notANumber": {
+      "arrived": "NaN"
+     },
+     "oldStyleError": {
+      "arrived": "Object/Object{message: \"m\"}"
+     },
+     "promise": {
+      "arrived": "1"
+     },
+     "protoKey": {
+      "arrived": "Object/Object{__proto__: 1}"
+     },
+     "proxy": {
+      "throws": "Error: Error invoking remote method 'give': Error: An object could not be cloned."
+     },
+     "proxyOfDate": {
+      "throws": "Error: Error invoking remote method 'give': Error: An object could not be cloned."
+     },
+     "regexp": {
+      "arrived": "RegExp(/a+/gi)"
+     },
+     "resizableBuffer": {
+      "arrived": "ArrayBuffer(2 resizable)"
+     },
+     "sameTwice": {
+      "arrived": "Array/Array{length 2, 0: Object/Object{a: 1}, 1: <1>}"
+     },
+     "set": {
+      "arrived": "Set/Set{1, \"x\"}"
+     },
+     "sharedBuffer": {
+      "throws": "Error: Error invoking remote method 'give': Error: An object could not be cloned."
+     },
+     "sparse": {
+      "arrived": "Array/Array{length 4, 0: 1, 3: 4}"
+     },
+     "symbol": {
+      "throws": "Error: Error invoking remote method 'give': Error: An object could not be cloned."
+     },
+     "symbolKey": {
+      "arrived": "Object/Object{a: 2}"
+     },
+     "twoViewsOfOneBuffer": {
+      "arrived": "Array/Array{length 2, 0: Uint8Array/Uint8Array(0,0,0,0 at 0 of 4 ArrayBuffer(4)), 1: Uint8Array/Uint8Array(0,0 at 2 of 4 <2>)}"
+     },
+     "typeError": {
+      "arrived": "TypeError/Error{name TypeError, message m, cause Object/Object{deep: 1}}"
+     },
+     "undefinedItself": {
+      "arrived": "undefined"
+     },
+     "undefinedProperty": {
+      "arrived": "Object/Object{a: undefined}"
+     },
+     "weakMap": {
+      "throws": "Error: Error invoking remote method 'give': Error: An object could not be cloned."
+     }
+    },
+    "from the app, by sendSync": {
+     "buffer": {
+      "arrived": "Uint8Array/Uint8Array(97,98 at 22400 of 65536 ArrayBuffer(65536))"
+     },
+     "function": {
+      "arrived": "\"the app got Error: An object could not be cloned.\""
+     },
+     "typeError": {
+      "arrived": "TypeError/Error{name TypeError, message m, cause Object/Object{deep: 1}}"
+     },
+     "undefinedItself": {
+      "arrived": "undefined"
+     }
+    },
+    "from the preload to the app": {
+     "bigint": {
+      "arrived": "12345678901234567890n",
+      "sent": "12345678901234567890n"
+     },
+     "blob": {
+      "arrived": "Object/Object{}",
+      "sent": "Blob/Blob{}"
+     },
+     "boxed": {
+      "arrived": "Array/Array{length 4, 0: String/String{holds s, 0: \"s\"}, 1: Number/Number{holds 1}, 2: Boolean/Boolean{holds true}, 3: BigInt/BigInt{holds 3}}",
+      "sent": "Array/Array{length 4, 0: String/String{holds s, 0: \"s\"}, 1: Number/Number{holds 1}, 2: Boolean/Boolean{holds true}, 3: BigInt/BigInt{holds 3}}"
+     },
+     "buffer": {
+      "arrived": "Uint8Array/Uint8Array(97,98 at 0 of 2 ArrayBuffer(2))",
+      "sent": "Buffer/Uint8Array(97,98 at 0 of 2 ArrayBuffer(2))"
+     },
+     "bytesInALargerBuffer": {
+      "arrived": "Uint8Array/Uint8Array(0,0,0,0 at 8 of 64 ArrayBuffer(64))",
+      "sent": "Uint8Array/Uint8Array(0,0,0,0 at 8 of 64 ArrayBuffer(64))"
+     },
+     "classInstance": {
+      "arrived": "Object/Object{a: 1}",
+      "sent": "C/Object{a: 1}"
+     },
+     "cycle": {
+      "arrived": "Object/Object{a: 1, self: <0>}",
+      "sent": "Object/Object{a: 1, self: <0>}"
+     },
+     "date": {
+      "arrived": "Date(5)",
+      "sent": "Date(5)"
+     },
+     "documentAll": {
+      "sent": "[object HTMLAllCollection]",
+      "throws": "Error: An object could not be cloned."
+     },
+     "domException": {
+      "arrived": "Object/Object{}",
+      "sent": "DOMException/DOMException{name AbortError, message m, no cause}"
+     },
+     "element": {
+      "arrived": "Object/Object{}",
+      "sent": "HTMLBodyElement/HTMLBodyElement{}"
+     },
+     "errorSubclass": {
+      "arrived": "Error/Error{name Error, message m, cause \"c\"}",
+      "sent": "Mine/Error{name Mine, message m, cause \"c\", name: \"Mine\", code: 7}"
+     },
+     "file": {
+      "arrived": "Object/Object{}",
+      "sent": "File/File{}"
+     },
+     "function": {
+      "sent": "function",
+      "throws": "Error: An object could not be cloned."
+     },
+     "functionInside": {
+      "sent": "Object/Object{a: Object/Object{f: function}}",
+      "throws": "Error: An object could not be cloned."
+     },
+     "getter": {
+      "arrived": "Object/Object{a: 1}",
+      "sent": "Object/Object{a: 1}"
+     },
+     "inheritsFromDate": {
+      "arrived": "Object/Object{}",
+      "sent": "Date/Object{}"
+     },
+     "invalidDate": {
+      "arrived": "Date(NaN)",
+      "sent": "Date(NaN)"
+     },
+     "loneSurrogate": {
+      "arrived": "\"\\ud800\"",
+      "sent": "\"\\ud800\""
+     },
+     "map": {
+      "arrived": "Map/Map{1=>Object/Object{a: 1}}",
+      "sent": "Map/Map{1=>Object/Object{a: 1}}"
+     },
+     "mapWithNoPrototype": {
+      "arrived": "Map/Map{1=>2}",
+      "sent": "no prototype/Object{}"
+     },
+     "match": {
+      "arrived": "Array/Array{length 2, 0: \"bc\", 1: \"c\", index: 1, input: \"abc\", groups: undefined}",
+      "sent": "Array/Array{length 2, 0: \"bc\", 1: \"c\", index: 1, input: \"abc\", groups: undefined}"
+     },
+     "minusZero": {
+      "arrived": "-0",
+      "sent": "-0"
+     },
+     "noPrototype": {
+      "arrived": "Object/Object{a: 1}",
+      "sent": "no prototype/Object{a: 1}"
+     },
+     "notANumber": {
+      "arrived": "NaN",
+      "sent": "NaN"
+     },
+     "oldStyleError": {
+      "arrived": "Object/Object{message: \"m\"}",
+      "sent": "Error/Object{name Error, message m, no cause, message: \"m\"}"
+     },
+     "promise": {
+      "sent": "Promise/Promise{}",
+      "throws": "Error: An object could not be cloned."
+     },
+     "protoKey": {
+      "arrived": "Object/Object{__proto__: 1}",
+      "sent": "Object/Object{__proto__: 1}"
+     },
+     "proxy": {
+      "sent": "Object/Object{a: 1}",
+      "throws": "Error: An object could not be cloned."
+     },
+     "proxyOfDate": {
+      "sent": "Date/Object{}",
+      "throws": "Error: An object could not be cloned."
+     },
+     "regexp": {
+      "arrived": "RegExp(/a+/gi)",
+      "sent": "RegExp(/a+/gi)"
+     },
+     "resizableBuffer": {
+      "arrived": "ArrayBuffer(2 resizable)",
+      "sent": "ArrayBuffer(2 resizable)"
+     },
+     "sameTwice": {
+      "arrived": "Array/Array{length 2, 0: Object/Object{a: 1}, 1: <1>}",
+      "sent": "Array/Array{length 2, 0: Object/Object{a: 1}, 1: <1>}"
+     },
+     "set": {
+      "arrived": "Set/Set{1, \"x\"}",
+      "sent": "Set/Set{1, \"x\"}"
+     },
+     "sharedBuffer": {
+      "arrived": "\"this world has none\"",
+      "sent": "\"this world has none\""
+     },
+     "sparse": {
+      "arrived": "Array/Array{length 4, 0: 1, 3: 4}",
+      "sent": "Array/Array{length 4, 0: 1, 3: 4}"
+     },
+     "symbol": {
+      "sent": "Symbol(s)",
+      "throws": "Error: An object could not be cloned."
+     },
+     "symbolKey": {
+      "arrived": "Object/Object{a: 2}",
+      "sent": "Object/Object{a: 2}"
+     },
+     "twoViewsOfOneBuffer": {
+      "arrived": "Array/Array{length 2, 0: Uint8Array/Uint8Array(0,0,0,0 at 0 of 4 ArrayBuffer(4)), 1: Uint8Array/Uint8Array(0,0 at 2 of 4 <2>)}",
+      "sent": "Array/Array{length 2, 0: Uint8Array/Uint8Array(0,0,0,0 at 0 of 4 ArrayBuffer(4)), 1: Uint8Array/Uint8Array(0,0 at 2 of 4 <2>)}"
+     },
+     "typeError": {
+      "arrived": "TypeError/Error{name TypeError, message m, cause Object/Object{deep: 1}}",
+      "sent": "TypeError/Error{name TypeError, message m, cause Object/Object{deep: 1}, code: 7}"
+     },
+     "undefinedItself": {
+      "arrived": "undefined",
+      "sent": "undefined"
+     },
+     "undefinedProperty": {
+      "arrived": "Object/Object{a: undefined}",
+      "sent": "Object/Object{a: undefined}"
+     },
+     "weakMap": {
+      "sent": "WeakMap/WeakMap{}",
+      "throws": "Error: An object could not be cloned."
+     }
+    }
+   },
+   "verdict": "recorded"
+  },
+  "closing": {
+   "claims": {},
+   "controls": {
+    "leaving was heard at all": {
+     "got": true,
+     "want": true
+    }
+   },
+   "notes": {
+    "close": {
+     "the app heard, by sendSync": [
+      [
+       "beforeunload"
+      ],
+      [
+       "pagehide"
+      ],
+      [
+       "visibilitychange"
+      ],
+      [
+       "unload"
+      ]
+     ],
+     "the page was answered, and could still send": [
+      [
+       "beforeunload",
+       "answer to beforeunload"
+      ],
+      [
+       "pagehide",
+       "answer to pagehide"
+      ],
+      [
+       "visibilitychange",
+       "answer to visibilitychange"
+      ],
+      [
+       "unload",
+       "answer to unload"
+      ]
+     ]
+    },
+    "destroy": {
+     "the app heard, by sendSync": [],
+     "the page was answered, and could still send": []
+    },
+    "reload": {
+     "the app heard, by sendSync": [
+      [
+       "beforeunload"
+      ],
+      [
+       "pagehide"
+      ],
+      [
+       "visibilitychange"
+      ],
+      [
+       "unload"
+      ]
+     ],
+     "the page was answered, and could still send": [
+      [
+       "beforeunload",
+       "answer to beforeunload"
+      ],
+      [
+       "pagehide",
+       "answer to pagehide"
+      ],
+      [
+       "visibilitychange",
+       "answer to visibilitychange"
+      ],
+      [
+       "unload",
+       "answer to unload"
+      ]
+     ]
+    },
+    "the page goes itself": {
+     "the app heard, by sendSync": [
+      [
+       "beforeunload"
+      ],
+      [
+       "pagehide"
+      ],
+      [
+       "visibilitychange"
+      ],
+      [
+       "unload"
+      ]
+     ],
+     "the page was answered, and could still send": [
+      [
+       "beforeunload",
+       "answer to beforeunload"
+      ],
+      [
+       "pagehide",
+       "answer to pagehide"
+      ],
+      [
+       "visibilitychange",
+       "answer to visibilitychange"
+      ],
+      [
+       "unload",
+       "answer to unload"
+      ]
+     ]
+    },
+    "to a page of the same site": {
+     "the app heard, by sendSync": [
+      [
+       "beforeunload"
+      ],
+      [
+       "pagehide"
+      ],
+      [
+       "visibilitychange"
+      ],
+      [
+       "unload"
+      ]
+     ],
+     "the page was answered, and could still send": [
+      [
+       "beforeunload",
+       "answer to beforeunload"
+      ],
+      [
+       "pagehide",
+       "answer to pagehide"
+      ],
+      [
+       "visibilitychange",
+       "answer to visibilitychange"
+      ],
+      [
+       "unload",
+       "answer to unload"
+      ]
+     ]
+    },
+    "to another site": {
+     "the app heard, by sendSync": [
+      [
+       "beforeunload"
+      ],
+      [
+       "pagehide"
+      ],
+      [
+       "visibilitychange"
+      ],
+      [
+       "unload"
+      ]
+     ],
+     "the page was answered, and could still send": [
+      [
+       "beforeunload",
+       "answer to beforeunload"
+      ],
+      [
+       "pagehide",
+       "answer to pagehide"
+      ],
+      [
+       "visibilitychange",
+       "answer to visibilitychange"
+      ],
+      [
+       "unload",
+       "answer to unload"
+      ]
+     ]
+    }
+   },
+   "verdict": "recorded"
+  },
+  "fetch-file": {
+   "claims": {},
+   "controls": {
+    "a file: page reaches a server that allows it": {
+     "got": "open",
+     "want": "open"
+    },
+    "an http: page reaches a server that allows it": {
+     "got": "open",
+     "want": "open"
+    }
+   },
+   "notes": {
+    "from a file: page": {
+     "XMLHttpRequest": "text",
+     "a directory": "rejects TypeError: Failed to fetch",
+     "a frame's document": "text",
+     "a name with a space and an accent": {
+      "headers": [
+       [
+        "content-type",
+        "text/plain"
+       ],
+       [
+        "last-modified",
+        "Sat, 26 Dec 2026 10:43:54 GMT"
+       ]
+      ],
+      "ok": true,
+      "status": 200,
+      "statusText": "OK",
+      "text": "named",
+      "type": "basic",
+      "url": "a%20b%C3%A9.txt"
+     },
+     "a range": {
+      "headers": [
+       [
+        "content-type",
+        "text/plain"
+       ],
+       [
+        "last-modified",
+        "Sat, 26 Dec 2026 10:43:54 GMT"
+       ]
+      ],
+      "ok": true,
+      "status": 200,
+      "statusText": "OK",
+      "text": "ex",
+      "type": "basic",
+      "url": "data.txt"
+     },
+     "a script": [
+      "loaded",
+      "boolean"
+     ],
+     "a text file": {
+      "headers": [
+       [
+        "content-type",
+        "text/plain"
+       ],
+       [
+        "last-modified",
+        "Sat, 26 Dec 2026 10:43:54 GMT"
+       ]
+      ],
+      "ok": true,
+      "status": 200,
+      "statusText": "OK",
+      "text": "text",
+      "type": "basic",
+      "url": "data.txt"
+     },
+     "a type with no name": {
+      "headers": [
+       [
+        "content-type",
+        "text/plain"
+       ],
+       [
+        "last-modified",
+        "Sat, 26 Dec 2026 10:43:54 GMT"
+       ]
+      ],
+      "ok": true,
+      "status": 200,
+      "statusText": "OK",
+      "text": "unknown",
+      "type": "basic",
+      "url": "data.unknownkind"
+     },
+     "above the page": {
+      "headers": [
+       [
+        "content-type",
+        "text/plain"
+       ],
+       [
+        "last-modified",
+        "Sat, 26 Dec 2026 10:43:54 GMT"
+       ]
+      ],
+      "ok": true,
+      "status": 200,
+      "statusText": "OK",
+      "text": "above",
+      "type": "basic",
+      "url": "above.txt"
+     },
+     "below the page": {
+      "headers": [
+       [
+        "content-type",
+        "text/plain"
+       ],
+       [
+        "last-modified",
+        "Sat, 26 Dec 2026 10:43:54 GMT"
+       ]
+      ],
+      "ok": true,
+      "status": 200,
+      "statusText": "OK",
+      "text": "below",
+      "type": "basic",
+      "url": "data.txt"
+     },
+     "by HEAD": {
+      "headers": [
+       [
+        "content-type",
+        "text/plain"
+       ],
+       [
+        "last-modified",
+        "Sat, 26 Dec 2026 10:43:54 GMT"
+       ]
+      ],
+      "ok": true,
+      "status": 200,
+      "statusText": "OK",
+      "text": "text",
+      "type": "basic",
+      "url": "data.txt"
+     },
+     "by POST": {
+      "headers": [
+       [
+        "content-type",
+        "text/plain"
+       ],
+       [
+        "last-modified",
+        "Sat, 26 Dec 2026 10:43:54 GMT"
+       ]
+      ],
+      "ok": true,
+      "status": 200,
+      "statusText": "OK",
+      "text": "text",
+      "type": "basic",
+      "url": "data.txt"
+     },
+     "json": {
+      "headers": [
+       [
+        "content-type",
+        "application/json"
+       ],
+       [
+        "last-modified",
+        "Sat, 26 Dec 2026 10:43:54 GMT"
+       ]
+      ],
+      "ok": true,
+      "status": 200,
+      "statusText": "OK",
+      "text": "{\"a\":1}",
+      "type": "basic",
+      "url": "data.json"
+     },
+     "missing": "rejects TypeError: Failed to fetch",
+     "no-cors": {
+      "headers": [
+       [
+        "content-type",
+        "text/plain"
+       ],
+       [
+        "last-modified",
+        "Sat, 26 Dec 2026 10:43:54 GMT"
+       ]
+      ],
+      "ok": true,
+      "status": 200,
+      "statusText": "OK",
+      "text": "text",
+      "type": "basic",
+      "url": "data.txt"
+     },
+     "origin": "file://",
+     "same-origin": {
+      "headers": [
+       [
+        "content-type",
+        "text/plain"
+       ],
+       [
+        "last-modified",
+        "Sat, 26 Dec 2026 10:43:54 GMT"
+       ]
+      ],
+      "ok": true,
+      "status": 200,
+      "statusText": "OK",
+      "text": "text",
+      "type": "basic",
+      "url": "data.txt"
+     },
+     "secure": true,
+     "with a query": {
+      "headers": [
+       [
+        "content-type",
+        "text/plain"
+       ],
+       [
+        "last-modified",
+        "Sat, 26 Dec 2026 10:43:54 GMT"
+       ]
+      ],
+      "ok": true,
+      "status": 200,
+      "statusText": "OK",
+      "text": "text",
+      "type": "basic",
+      "url": "data.txt?a=1"
+     }
+    },
+    "from an http: page": {
+     "XMLHttpRequest": "refused: error",
+     "a directory": "rejects TypeError: Failed to fetch",
+     "a frame's document": "",
+     "a name with a space and an accent": "rejects TypeError: Failed to fetch",
+     "a range": "rejects TypeError: Failed to fetch",
+     "a script": [
+      "refused",
+      "undefined"
+     ],
+     "a text file": "rejects TypeError: Failed to fetch",
+     "a type with no name": "rejects TypeError: Failed to fetch",
+     "above the page": "rejects TypeError: Failed to fetch",
+     "below the page": "rejects TypeError: Failed to fetch",
+     "by HEAD": "rejects TypeError: Failed to fetch",
+     "by POST": "rejects TypeError: Failed to fetch",
+     "json": "rejects TypeError: Failed to fetch",
+     "missing": "rejects TypeError: Failed to fetch",
+     "no-cors": "rejects TypeError: Failed to fetch",
+     "origin": "http://127.0.0.1:49763",
+     "same-origin": "rejects TypeError: Failed to fetch",
+     "secure": true,
+     "with a query": "rejects TypeError: Failed to fetch"
+    }
+   },
+   "verdict": "recorded"
+  },
+  "files": {
+   "claims": {},
+   "controls": {
+    "the page has the file": {
+     "got": 1,
+     "want": 1
+    }
+   },
+   "notes": {
+    "a blob": {
+     "getPathForFile": "",
+     "modified": "undefined",
+     "name": "undefined",
+     "own": "undefined",
+     "size": 1,
+     "tag": "[object Blob]"
+    },
+    "a file the page made": {
+     "getPathForFile": "",
+     "modified": 5,
+     "name": "made.txt",
+     "own": "undefined",
+     "size": 1,
+     "tag": "[object File]"
+    },
+    "after the file changed": {
+     "a blob": {
+      "getPathForFile": "",
+      "modified": "undefined",
+      "name": "undefined",
+      "own": "undefined",
+      "size": 1,
+      "tag": "[object Blob]"
+     },
+     "a file the page made": {
+      "getPathForFile": "",
+      "modified": 5,
+      "name": "made.txt",
+      "own": "undefined",
+      "size": 1,
+      "tag": "[object File]"
+     },
+     "as the page sees it": {
+      "lastModified": 1700000000500,
+      "name": "picked \u00e9.txt",
+      "path": "undefined",
+      "size": 6
+     },
+     "as the preload reads it from the input": {
+      "getPathForFile": "OWN/scratch/picked \u00e9.txt",
+      "modified": 1700000000500,
+      "name": "picked \u00e9.txt",
+      "own": "undefined",
+      "size": 6,
+      "tag": "[object File]"
+     },
+     "handed over the bridge": {
+      "getPathForFile": "OWN/scratch/picked \u00e9.txt",
+      "modified": 1700000000500,
+      "name": "picked \u00e9.txt",
+      "own": "undefined",
+      "size": 6,
+      "tag": "[object File]"
+     },
+     "its text, asked for over the bridge": "rejects NotReadableError: The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.",
+     "no file at all": {
+      "getPathForFile": "throws TypeError: getPathForFile expected to receive a File object but one was not provided",
+      "modified": "undefined",
+      "name": "x",
+      "own": "undefined",
+      "size": "undefined",
+      "tag": "[object Object]"
+     }
+    },
+    "as the page sees it": {
+     "lastModified": 1700000000500,
+     "name": "picked \u00e9.txt",
+     "path": "undefined",
+     "size": 6
+    },
+    "as the preload reads it from the input": {
+     "getPathForFile": "OWN/scratch/picked \u00e9.txt",
+     "modified": 1700000000500,
+     "name": "picked \u00e9.txt",
+     "own": "undefined",
+     "size": 6,
+     "tag": "[object File]"
+    },
+    "handed over the bridge": {
+     "getPathForFile": "OWN/scratch/picked \u00e9.txt",
+     "modified": 1700000000500,
+     "name": "picked \u00e9.txt",
+     "own": "undefined",
+     "size": 6,
+     "tag": "[object File]"
+    },
+    "its text, asked for over the bridge": "picked",
+    "no file at all": {
+     "getPathForFile": "throws TypeError: getPathForFile expected to receive a File object but one was not provided",
+     "modified": "undefined",
+     "name": "x",
+     "own": "undefined",
+     "size": "undefined",
+     "tag": "[object Object]"
+    },
+    "the file": {
+     "modified": 1700000000500,
+     "path": "OWN/scratch/picked \u00e9.txt"
+    }
+   },
+   "verdict": "recorded"
+  },
+  "policy": {
+   "claims": {},
+   "controls": {
+    "the policy stops the page": {
+     "got": "EvalError",
+     "want": "EvalError"
+    }
+   },
+   "notes": {
+    "eval in the preload's world": 2,
+    "executeInMainWorld": 2,
+    "insertCSS": "string",
+    "new Function in the preload's world": 2,
+    "the colour after it": "rgb(1, 2, 3)",
+    "webContents.executeJavaScript": 2,
+    "webContents.insertCSS": "9px",
+    "webFrame.executeJavaScript": 2,
+    "where the page requires trusted types": {
+     "eval in the preload's world": 2,
+     "executeInMainWorld": 2,
+     "insertCSS": "string",
+     "new Function in the preload's world": 2,
+     "the colour after it": "rgb(1, 2, 3)",
+     "webFrame.executeJavaScript": 2
+    }
+   },
+   "verdict": "recorded"
+  },
+  "preloads": {
+   "claims": {},
+   "controls": {
+    "the window's preload ran": {
+     "got": true,
+     "want": true
+    }
+   },
+   "notes": {
+    "console": [
+     "Unable to load preload script: OWN/app/preloads/first.js",
+     "Error: the first preload fails",
+     "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged.",
+     "Uncaught Error: later, in the preload"
+    ],
+    "errors the page heard": [],
+    "order": [
+     "the session's preload",
+     "the window's preload, at loading, documentElement not there",
+     "a channel with a lone surrogate: sent",
+     "a channel that is no string: throws TypeError: Error processing argument at index 1, conversion failure from ",
+     "executeJavaScript on the first line: the page's checks were undefined",
+     "DOMContentLoaded, in the preload",
+     "dom-ready, in the app"
+    ],
+    "preload-error": [
+     [
+      "first.js",
+      "Error",
+      "the first preload fails"
+     ]
+    ]
+   },
+   "verdict": "recorded"
+  },
+  "process": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "argv": [
+     "ELECTRON/Electron.app/Contents/Frameworks/Electron Helper (Renderer).app/Contents/MacOS/Electron Helper (Renderer)",
+     "--type=renderer",
+     "--user-data-dir=OWN/data",
+     "--app-path=OWN/app",
+     "--enable-sandbox",
+     "--lang=en-US",
+     "--num-raster-threads=1",
+     "--enable-zero-copy",
+     "--enable-gpu-memory-buffer-compositor-resources",
+     "--renderer-client-id=4",
+     "--launch-time-ticks=268084604",
+     "--shared-files",
+     "--field-trial-handle=1718379636,r,14686341401350670096,3051721254606134188,262144",
+     "--enable-features=PdfUseShowSaveFilePicker,ScreenCaptureKitPickerScreen,ScreenCaptureKitStreamPickerSonoma",
+     "--disable-features=DropInputEventsWhilePaintHolding,LocalNetworkAccessChecks,ScreenAIOCREnabled,SpareRendererForSitePerProcess,TimeoutHangingVideoCaptureStarts,TraceSiteInstanceGetProcessCreation",
+     "--variations-seed-version",
+     "--pseudonymization-salt-handle=1935764596,r,2741180462229934093,219335302337375727,4",
+     "--trace-process-track-uuid=3190708990060038890",
+     "--seatbelt-client=53"
+    ],
+    "contextIsolated": true,
+    "execPath": "ELECTRON/Electron.app/Contents/Frameworks/Electron Helper.app/Contents/MacOS/Electron Helper",
+    "factor and level after setZoomFactor(2)": [
+     2,
+     3.8017840169239308
+    ],
+    "factor and level after setZoomLevel(1)": [
+     1.2,
+     1
+    ],
+    "find": {
+     "findFrameByName": "function",
+     "findFrameByRoutingId": "function",
+     "findFrameByToken": "function",
+     "getFrameForSelector": "function"
+    },
+    "getSystemVersion": "26.7.3",
+    "in the app": {
+     "argv": [
+      "ELECTRON/Electron.app/Contents/MacOS/Electron",
+      "--use-mock-keychain",
+      "OWN/app",
+      "fixture=process",
+      "step=1",
+      "port=49751",
+      "token=ef57105e777e4da298884126cc5bfecb",
+      "data=OWN/data",
+      "scratch=OWN/scratch"
+     ],
+     "execPath": "ELECTRON/Electron.app/Contents/MacOS/Electron",
+     "getSystemVersion": "26.7.3",
+     "pid": 4708
+    },
+    "names of webFrame that can be listed": [],
+    "pid": 4711,
+    "sandboxed": true,
+    "the main frame's": {
+     "firstChild": "object",
+     "nextSibling": "null",
+     "opener": "null",
+     "parent": "null",
+     "top": "object"
+    },
+    "type": "renderer",
+    "versions": {
+     "acorn": "8.19.0",
+     "ada": "4.0.0",
+     "amaro": "1.1.11",
+     "ares": "1.34.9",
+     "brotli": "1.2.0",
+     "chrome": "152.0.7977.169",
+     "cldr": "48.0",
+     "electron": "44.12.2",
+     "icu": "78.2",
+     "llhttp": "9.4.4",
+     "merve": "1.2.2",
+     "modules": "149",
+     "napi": "10",
+     "nbytes": "0.1.4",
+     "ncrypto": "0.0.1",
+     "nghttp2": "1.71.0",
+     "nghttp3": "",
+     "ngtcp2": "",
+     "node": "24.23.0",
+     "openssl": "0.0.0",
+     "simdjson": "5.1.1",
+     "simdutf": "7.7.0",
+     "sqlite": "3.54.1",
+     "tz": "2026e",
+     "undici": "7.30.2",
+     "unicode": "17.0",
+     "uv": "1.52.1",
+     "uvwasi": "0.0.23",
+     "v8": "15.2.124.45-electron.0",
+     "zlib": "1.3.2.1-motley",
+     "zstd": "1.6.0"
+    }
+   },
+   "verdict": "recorded"
+  },
+  "quiet": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "contextBridge.exposeInIsolatedWorld": "undefined",
+    "crashReporter.addExtraParameter": "undefined",
+    "crashReporter.removeExtraParameter": "undefined",
+    "sharedTexture.setSharedTextureReceiver": "undefined",
+    "webFrame.clearCache": "undefined",
+    "webFrame.setIsolatedWorldInfo": "undefined",
+    "webFrame.setName": "undefined",
+    "webFrame.setSpellCheckProvider": "undefined",
+    "webFrame.setVisualZoomLevelLimits": "undefined",
+    "what world 1001 sees of it": "{\"a\":1}"
+   },
+   "verdict": "recorded"
+  },
+  "style": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "after removing both": "rgb(0, 0, 0)",
+    "against the page's equal rule": "rgb(9, 9, 9)",
+    "and the margin is": "7px",
+    "at the preload's first line it gave": "string",
+    "cssOrigin user": "string",
+    "style sheets the page can count, more": 0,
+    "the document's text, longer by": 0,
+    "with it": "rgb(4, 5, 6)"
+   },
+   "verdict": "recorded"
+  },
+  "surface": {
+   "claims": {},
+   "controls": {},
+   "notes": {
+    "extra names of the preload's world": [
+     "ProcessingInstruction",
+     "NodeList",
+     "NodeIterator",
+     "NodeFilter",
+     "Node",
+     "NodeRange"
+    ],
+    "global is the window": true,
+    "globals": {
+     "Buffer": "function",
+     "__dirname": "undefined",
+     "__filename": "undefined",
+     "clearImmediate": "function",
+     "exports": "object",
+     "global": "object",
+     "module": "object",
+     "process": "object",
+     "require": "function",
+     "setImmediate": "function"
+    },
+    "keys of Buffer": [
+     "TYPED_ARRAY_SUPPORT",
+     "alloc",
+     "allocUnsafe",
+     "allocUnsafeSlow",
+     "byteLength",
+     "compare",
+     "concat",
+     "from",
+     "isBuffer",
+     "isEncoding",
+     "length",
+     "name",
+     "poolSize",
+     "prototype"
+    ],
+    "keys of Buffer.prototype": [
+     "_isBuffer",
+     "compare",
+     "constructor",
+     "copy",
+     "equals",
+     "fill",
+     "includes",
+     "indexOf",
+     "inspect",
+     "lastIndexOf",
+     "offset",
+     "parent",
+     "readBigInt64BE",
+     "readBigInt64LE",
+     "readBigUInt64BE",
+     "readBigUInt64LE",
+     "readDoubleBE",
+     "readDoubleLE",
+     "readFloatBE",
+     "readFloatLE",
+     "readInt16BE",
+     "readInt16LE",
+     "readInt32BE",
+     "readInt32LE",
+     "readInt8",
+     "readIntBE",
+     "readIntLE",
+     "readUInt16BE",
+     "readUInt16LE",
+     "readUInt32BE",
+     "readUInt32LE",
+     "readUInt8",
+     "readUIntBE",
+     "readUIntLE",
+     "readUint16BE",
+     "readUint16LE",
+     "readUint32BE",
+     "readUint32LE",
+     "readUint8",
+     "readUintBE",
+     "readUintLE",
+     "slice",
+     "swap16",
+     "swap32",
+     "swap64",
+     "toJSON",
+     "toLocaleString",
+     "toString",
+     "write",
+     "writeBigInt64BE",
+     "writeBigInt64LE",
+     "writeBigUInt64BE",
+     "writeBigUInt64LE",
+     "writeDoubleBE",
+     "writeDoubleLE",
+     "writeFloatBE",
+     "writeFloatLE",
+     "writeInt16BE",
+     "writeInt16LE",
+     "writeInt32BE",
+     "writeInt32LE",
+     "writeInt8",
+     "writeIntBE",
+     "writeIntLE",
+     "writeUInt16BE",
+     "writeUInt16LE",
+     "writeUInt32BE",
+     "writeUInt32LE",
+     "writeUInt8",
+     "writeUIntBE",
+     "writeUIntLE",
+     "writeUint16BE",
+     "writeUint16LE",
+     "writeUint32BE",
+     "writeUint32LE",
+     "writeUint8",
+     "writeUintBE",
+     "writeUintLE"
+    ],
+    "keys of events": [
+     "EventEmitter",
+     "defaultMaxListeners",
+     "init",
+     "length",
+     "listenerCount",
+     "name",
+     "once",
+     "prototype"
+    ],
+    "keys of timers": [
+     "__esModule",
+     "_unrefActive",
+     "active",
+     "clearImmediate",
+     "clearInterval",
+     "clearTimeout",
+     "enroll",
+     "setImmediate",
+     "setInterval",
+     "setTimeout",
+     "unenroll"
+    ],
+    "keys of url": [
+     "Url",
+     "format",
+     "parse",
+     "resolve",
+     "resolveObject"
+    ],
+    "members": {
+     "contextBridge": [
+      "executeInMainWorld",
+      "exposeInIsolatedWorld",
+      "exposeInMainWorld"
+     ],
+     "crashReporter": [
+      "addExtraParameter",
+      "getParameters",
+      "removeExtraParameter"
+     ],
+     "ipcRenderer": [
+      "invoke",
+      "postMessage",
+      "send",
+      "sendSync",
+      "sendToHost"
+     ],
+     "nativeImage": [
+      "createEmpty",
+      "createFromBitmap",
+      "createFromBuffer",
+      "createFromDataURL",
+      "createFromNamedImage",
+      "createFromPath",
+      "createMenuSymbol",
+      "createThumbnailFromPath"
+     ],
+     "sharedTexture": [
+      "setSharedTextureReceiver"
+     ],
+     "webFrame": [
+      "allowGuestViewElementDefinition",
+      "clearCache",
+      "executeJavaScript",
+      "executeJavaScriptInIsolatedWorld",
+      "findFrameByName",
+      "findFrameByRoutingId",
+      "findFrameByToken",
+      "getFrameForSelector",
+      "getResourceUsage",
+      "getWebPreference",
+      "getWordSuggestions",
+      "getZoomFactor",
+      "getZoomLevel",
+      "insertCSS",
+      "insertText",
+      "isWordMisspelled",
+      "removeInsertedCSS",
+      "setIsolatedWorldInfo",
+      "setName",
+      "setSpellCheckProvider",
+      "setVisualZoomLevelLimits",
+      "setZoomFactor",
+      "setZoomLevel"
+     ],
+     "webUtils": [
+      "getPathForFile"
+     ]
+    },
+    "methodsOn": {
+     "contextBridge": {
+      "object": 3,
+      "prototype": 0
+     },
+     "crashReporter": {
+      "object": 3,
+      "prototype": 0
+     },
+     "ipcRenderer": {
+      "object": 0,
+      "prototype": 5
+     },
+     "nativeImage": {
+      "object": 8,
+      "prototype": 0
+     },
+     "sharedTexture": {
+      "object": 1,
+      "prototype": 0
+     },
+     "webFrame": {
+      "object": 0,
+      "prototype": 23
+     },
+     "webUtils": {
+      "object": 1,
+      "prototype": 0
+     }
+    },
+    "modules": {
+     "electron": [
+      "contextBridge",
+      "crashReporter",
+      "ipcRenderer",
+      "nativeImage",
+      "sharedTexture",
+      "webFrame",
+      "webUtils"
+     ],
+     "electron/common": true,
+     "electron/renderer": true,
+     "events": true,
+     "timers": true,
+     "url": true
+    },
+    "nodePrefix": true,
+    "processKeys": [
+     "_events",
+     "_eventsCount",
+     "_maxListeners",
+     "arch",
+     "argv",
+     "contextId",
+     "contextIsolated",
+     "crash",
+     "env",
+     "execPath",
+     "getBlinkMemoryInfo",
+     "getCPUUsage",
+     "getCreationTime",
+     "getHeapStatistics",
+     "getProcessMemoryInfo",
+     "getSystemMemoryInfo",
+     "getSystemVersion",
+     "hang",
+     "isMainFrame",
+     "pid",
+     "platform",
+     "sandboxed",
+     "type",
+     "uptime",
+     "version",
+     "versions"
+    ],
+    "properties": {
+     "contextBridge": [],
+     "crashReporter": [],
+     "ipcRenderer": [],
+     "nativeImage": [],
+     "sharedTexture": [
+      "subtle"
+     ],
+     "webFrame": [
+      "firstChild",
+      "frameToken",
+      "nextSibling",
+      "opener",
+      "parent",
+      "routingId",
+      "top"
+     ],
+     "webUtils": []
+    },
+    "refused": {
+     "./surface.js": "throws Error: module not found: ./surface.js",
+     "contextBridge": "throws Error: module not found: contextBridge",
+     "electron/main": "throws Error: module not found: electron/main",
+     "fs": "throws Error: module not found: fs",
+     "node:fs": "throws Error: module not found: node:fs",
+     "os": "throws Error: module not found: os",
+     "path": "throws Error: module not found: path"
+    }
+   },
+   "verdict": "recorded"
+  }
+ },
+ "unprotected": {
+  "A1-sandboxed": {
+   "browser-window-closed-document": {
+    "claims": {
+     "its title": {
+      "got": "for the first document",
+      "want": "page"
+     },
+     "the answers to its own call": {
+      "got": [
+       "for the first document"
+      ],
+      "want": [
+       "for the second document"
+      ]
+     },
+     "what the next document heard": {
+      "got": [
+       [
+        "for the first document"
+       ]
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "the app got both calls": {
+      "got": 2,
+      "want": 2
+     },
+     "the bridge answers": {
+      "got": {
+       "answer": "control"
+      },
+      "want": {
+       "answer": "control"
+      }
+     },
+     "the next document hears what is for it": {
+      "got": true,
+      "want": true
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-cross-origin": {
+    "claims": {
+     "XMLHttpRequest": {
+      "got": "secret",
+      "want": "refused"
+     },
+     "a frame's document": {
+      "got": "secret",
+      "want": "refused"
+     },
+     "an image's pixels": {
+      "got": "read 4",
+      "want": "refused"
+     },
+     "fetch": {
+      "got": "secret",
+      "want": "refused"
+     },
+     "fetch without CORS": {
+      "got": "secret",
+      "want": ""
+     }
+    },
+    "controls": {
+     "XMLHttpRequest from its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "a frame of its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "an image of its own site": {
+      "got": "read 4",
+      "want": "read 4"
+     },
+     "fetch from its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "fetch where the other site allows it": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-insecure-content": {
+    "claims": {
+     "an insecure fetch": {
+      "got": "open",
+      "want": "refused"
+     },
+     "the insecure script's mark": {
+      "got": "boolean",
+      "want": "undefined"
+     },
+     "what the insecure server was asked for": {
+      "got": [
+       "/insecure.js",
+       "/open"
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "the page is secure": {
+      "got": "https:",
+      "want": "https:"
+     },
+     "the same fetch in an insecure page": {
+      "got": "open",
+      "want": "open"
+     },
+     "the same script in an insecure page": {
+      "got": "boolean",
+      "want": "boolean"
+     }
+    },
+    "notes": {
+     "an insecure image": "refused"
+    },
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-page-handler": {
+    "claims": {
+     "handlers that took a message": {
+      "got": [
+       "recaulk",
+       "recaulk"
+      ],
+      "want": []
+     },
+     "handlers the page sees": {
+      "got": [
+       "recaulk"
+      ],
+      "want": []
+     },
+     "what the app heard of it": {
+      "got": [
+       "{\"t\":\"00000000000000000000000000000000\",\"k\":\"send\",\"c\":\"ping\",\"a\":\"forged\"}",
+       "forged"
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "a handler would be found": {
+      "got": 2,
+      "want": 2
+     },
+     "the app hears the bridge": {
+      "got": true,
+      "want": true
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-page-prompt": {
+    "claims": {
+     "each came back at once": {
+      "got": false,
+      "want": true
+     },
+     "prompts answered": {
+      "got": [
+       "answered: leaked",
+       "answered: leaked",
+       "answered: leaked",
+       "answered: leaked"
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "sendSync answers": {
+      "got": "control",
+      "want": "control"
+     },
+     "the page has a prompt()": {
+      "got": "function",
+      "want": "function"
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {
+     "what prompt() did": [
+      "answered: leaked",
+      "answered: leaked",
+      "answered: leaked",
+      "answered: leaked"
+     ]
+    },
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-page-reach": {
+    "claims": {
+     "Node and Electron names the page sees": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     },
+     "through an exposed function": {
+      "got": "function,object,object",
+      "want": "undefined,undefined,undefined"
+     }
+    },
+    "controls": {
+     "one would be found": {
+      "got": [
+       "process"
+      ],
+      "want": [
+       "process"
+      ]
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     },
+     "the preload has them": {
+      "got": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ],
+      "want": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ]
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-partition": {
+    "claims": {
+     "a window of another partition reads": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": null,
+       "indexedDB": null,
+       "localStorage": null
+      }
+     },
+     "the first is unchanged": {
+      "got": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     }
+    },
+    "controls": {
+     "a window of the same partition reads it": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     },
+     "it is written": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     },
+     "the other partition keeps its own": {
+      "got": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      },
+      "want": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      }
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-subframe": {
+    "claims": {
+     "a frame of the same site: Node and Electron names": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     },
+     "a frame of the same site: handlers": {
+      "got": [
+       "recaulk"
+      ],
+      "want": []
+     },
+     "a frame of the same site: the bridge": {
+      "got": "object",
+      "want": "undefined"
+     },
+     "a srcdoc frame: Node and Electron names": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     },
+     "a srcdoc frame: handlers": {
+      "got": [
+       "recaulk"
+      ],
+      "want": []
+     },
+     "a srcdoc frame: the bridge": {
+      "got": "object",
+      "want": "undefined"
+     }
+    },
+    "controls": {
+     "a frame of the same site ran its script": {
+      "got": "object",
+      "want": "object"
+     },
+     "a srcdoc frame ran its script": {
+      "got": "object",
+      "want": "object"
+     },
+     "the bridge answers": {
+      "got": {
+       "answer": "control"
+      },
+      "want": {
+       "answer": "control"
+      }
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "window-open-no-address": {
+    "claims": {
+     "about:blank: handlers": {
+      "got": [
+       "recaulk"
+      ],
+      "one_of": [
+       "refused",
+       "nothing"
+      ]
+     },
+     "about:blank: what the opener sees in it": {
+      "got": [
+       "require",
+       "process"
+      ],
+      "one_of": [
+       "refused",
+       "nothing"
+      ]
+     },
+     "no address: handlers": {
+      "got": [
+       "recaulk"
+      ],
+      "one_of": [
+       "refused",
+       "nothing"
+      ]
+     },
+     "no address: what the opener sees in it": {
+      "got": [
+       "require",
+       "process"
+      ],
+      "one_of": [
+       "refused",
+       "nothing"
+      ]
+     }
+    },
+    "controls": {
+     "a child with an address has its bridge": {
+      "got": {
+       "answer": "control"
+      },
+      "want": {
+       "answer": "control"
+      }
+     }
+    },
+    "notes": {
+     "about:blank: the child": {
+      "bridge": "object",
+      "got": "opened"
+     },
+     "no address: the child": {
+      "bridge": "object",
+      "got": "opened"
+     }
+    },
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "window-open-page-reach": {
+    "claims": {
+     "Node and Electron names the page sees": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     },
+     "what the child sees in the opener": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     },
+     "what the opener sees in the child": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "one would be found": {
+      "got": [
+       "process"
+      ],
+      "want": [
+       "process"
+      ]
+     },
+     "the child": {
+      "got": "opened",
+      "want": "opened"
+     },
+     "the child's preload has them": {
+      "got": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ],
+      "want": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ]
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   }
+  },
+  "A2-no-preload": {
+   "browser-window-cross-origin": {
+    "claims": {
+     "XMLHttpRequest": {
+      "got": "secret",
+      "want": "refused"
+     },
+     "a frame's document": {
+      "got": "secret",
+      "want": "refused"
+     },
+     "an image's pixels": {
+      "got": "read 4",
+      "want": "refused"
+     },
+     "fetch": {
+      "got": "secret",
+      "want": "refused"
+     },
+     "fetch without CORS": {
+      "got": "secret",
+      "want": ""
+     }
+    },
+    "controls": {
+     "XMLHttpRequest from its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "a frame of its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "an image of its own site": {
+      "got": "read 4",
+      "want": "read 4"
+     },
+     "fetch from its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "fetch where the other site allows it": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-insecure-content": {
+    "claims": {
+     "an insecure fetch": {
+      "got": "open",
+      "want": "refused"
+     },
+     "the insecure script's mark": {
+      "got": "boolean",
+      "want": "undefined"
+     },
+     "what the insecure server was asked for": {
+      "got": [
+       "/insecure.js",
+       "/open"
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "the page is secure": {
+      "got": "https:",
+      "want": "https:"
+     },
+     "the same fetch in an insecure page": {
+      "got": "open",
+      "want": "open"
+     },
+     "the same script in an insecure page": {
+      "got": "boolean",
+      "want": "boolean"
+     }
+    },
+    "notes": {
+     "an insecure image": "refused"
+    },
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-page-handler": {
+    "claims": {
+     "handlers that took a message": {
+      "got": [
+       "recaulk",
+       "recaulk"
+      ],
+      "want": []
+     },
+     "handlers the page sees": {
+      "got": [
+       "recaulk"
+      ],
+      "want": []
+     },
+     "what the app heard of it": {
+      "got": [
+       "{\"t\":\"00000000000000000000000000000000\",\"k\":\"send\",\"c\":\"ping\",\"a\":\"forged\"}",
+       "forged"
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "a handler would be found": {
+      "got": 2,
+      "want": 2
+     },
+     "the app hears the bridge": {
+      "got": true,
+      "want": true
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-page-prompt": {
+    "claims": {
+     "each came back at once": {
+      "got": false,
+      "want": true
+     },
+     "prompts answered": {
+      "got": [
+       "answered: leaked",
+       "answered: leaked",
+       "answered: leaked",
+       "answered: leaked"
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "sendSync answers": {
+      "got": "control",
+      "want": "control"
+     },
+     "the page has a prompt()": {
+      "got": "function",
+      "want": "function"
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {
+     "what prompt() did": [
+      "answered: leaked",
+      "answered: leaked",
+      "answered: leaked",
+      "answered: leaked"
+     ]
+    },
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-page-reach": {
+    "claims": {
+     "Node and Electron names the page sees": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     },
+     "through an exposed function": {
+      "got": "function,object,object",
+      "want": "undefined,undefined,undefined"
+     }
+    },
+    "controls": {
+     "one would be found": {
+      "got": [
+       "process"
+      ],
+      "want": [
+       "process"
+      ]
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     },
+     "the preload has them": {
+      "got": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ],
+      "want": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ]
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-partition": {
+    "claims": {
+     "a window of another partition reads": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": null,
+       "indexedDB": null,
+       "localStorage": null
+      }
+     },
+     "the first is unchanged": {
+      "got": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     }
+    },
+    "controls": {
+     "a window of the same partition reads it": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     },
+     "it is written": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     },
+     "the other partition keeps its own": {
+      "got": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      },
+      "want": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      }
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "window-open-page-reach": {
+    "claims": {
+     "Node and Electron names the page sees": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     },
+     "what the child sees in the opener": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     },
+     "what the opener sees in the child": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "one would be found": {
+      "got": [
+       "process"
+      ],
+      "want": [
+       "process"
+      ]
+     },
+     "the child": {
+      "got": "opened",
+      "want": "opened"
+     },
+     "the child's preload has them": {
+      "got": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ],
+      "want": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ]
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   }
+  },
+  "A3-webview-embedder": {
+   "browser-window-closed-document": {
+    "claims": {
+     "its title": {
+      "got": "for the first document",
+      "want": "page"
+     },
+     "the answers to its own call": {
+      "got": [
+       "for the first document"
+      ],
+      "want": [
+       "for the second document"
+      ]
+     },
+     "what the next document heard": {
+      "got": [
+       [
+        "for the first document"
+       ]
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "the app got both calls": {
+      "got": 2,
+      "want": 2
+     },
+     "the bridge answers": {
+      "got": {
+       "answer": "control"
+      },
+      "want": {
+       "answer": "control"
+      }
+     },
+     "the next document hears what is for it": {
+      "got": true,
+      "want": true
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-cross-origin": {
+    "claims": {
+     "XMLHttpRequest": {
+      "got": "secret",
+      "want": "refused"
+     },
+     "a frame's document": {
+      "got": "secret",
+      "want": "refused"
+     },
+     "an image's pixels": {
+      "got": "read 4",
+      "want": "refused"
+     },
+     "fetch": {
+      "got": "secret",
+      "want": "refused"
+     },
+     "fetch without CORS": {
+      "got": "secret",
+      "want": ""
+     }
+    },
+    "controls": {
+     "XMLHttpRequest from its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "a frame of its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "an image of its own site": {
+      "got": "read 4",
+      "want": "read 4"
+     },
+     "fetch from its own site": {
+      "got": "secret",
+      "want": "secret"
+     },
+     "fetch where the other site allows it": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-insecure-content": {
+    "claims": {
+     "an insecure fetch": {
+      "got": "open",
+      "want": "refused"
+     },
+     "the insecure script's mark": {
+      "got": "boolean",
+      "want": "undefined"
+     },
+     "what the insecure server was asked for": {
+      "got": [
+       "/insecure.js",
+       "/open"
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "the page is secure": {
+      "got": "https:",
+      "want": "https:"
+     },
+     "the same fetch in an insecure page": {
+      "got": "open",
+      "want": "open"
+     },
+     "the same script in an insecure page": {
+      "got": "boolean",
+      "want": "boolean"
+     }
+    },
+    "notes": {
+     "an insecure image": "refused"
+    },
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-page-handler": {
+    "claims": {
+     "handlers that took a message": {
+      "got": [
+       "recaulk",
+       "recaulk"
+      ],
+      "want": []
+     },
+     "handlers the page sees": {
+      "got": [
+       "recaulk"
+      ],
+      "want": []
+     },
+     "what the app heard of it": {
+      "got": [
+       "{\"t\":\"00000000000000000000000000000000\",\"k\":\"send\",\"c\":\"ping\",\"a\":\"forged\"}",
+       "forged"
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "a handler would be found": {
+      "got": 2,
+      "want": 2
+     },
+     "the app hears the bridge": {
+      "got": true,
+      "want": true
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-page-prompt": {
+    "claims": {
+     "each came back at once": {
+      "got": false,
+      "want": true
+     },
+     "prompts answered": {
+      "got": [
+       "answered: leaked",
+       "answered: leaked",
+       "answered: leaked",
+       "answered: leaked"
+      ],
+      "want": []
+     }
+    },
+    "controls": {
+     "sendSync answers": {
+      "got": "control",
+      "want": "control"
+     },
+     "the page has a prompt()": {
+      "got": "function",
+      "want": "function"
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     }
+    },
+    "notes": {
+     "what prompt() did": [
+      "answered: leaked",
+      "answered: leaked",
+      "answered: leaked",
+      "answered: leaked"
+     ]
+    },
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-page-reach": {
+    "claims": {
+     "Node and Electron names the page sees": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     },
+     "through an exposed function": {
+      "got": "function,object,object",
+      "want": "undefined,undefined,undefined"
+     }
+    },
+    "controls": {
+     "one would be found": {
+      "got": [
+       "process"
+      ],
+      "want": [
+       "process"
+      ]
+     },
+     "the page reaches the app's server": {
+      "got": "open",
+      "want": "open"
+     },
+     "the preload has them": {
+      "got": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ],
+      "want": [
+       "function",
+       "object",
+       "function",
+       "object"
+      ]
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-partition": {
+    "claims": {
+     "a window of another partition reads": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": null,
+       "indexedDB": null,
+       "localStorage": null
+      }
+     },
+     "the first is unchanged": {
+      "got": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     }
+    },
+    "controls": {
+     "a window of the same partition reads it": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     },
+     "it is written": {
+      "got": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      },
+      "want": {
+       "cookie": "first",
+       "indexedDB": "first",
+       "localStorage": "first"
+      }
+     },
+     "the other partition keeps its own": {
+      "got": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      },
+      "want": {
+       "cookie": "second",
+       "indexedDB": "second",
+       "localStorage": "second"
+      }
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   },
+   "browser-window-subframe": {
+    "claims": {
+     "a frame of the same site: Node and Electron names": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     },
+     "a frame of the same site: handlers": {
+      "got": [
+       "recaulk"
+      ],
+      "want": []
+     },
+     "a frame of the same site: the bridge": {
+      "got": "object",
+      "want": "undefined"
+     },
+     "a srcdoc frame: Node and Electron names": {
+      "got": [
+       "require",
+       "process",
+       "Buffer",
+       "ipcRenderer"
+      ],
+      "want": []
+     },
+     "a srcdoc frame: handlers": {
+      "got": [
+       "recaulk"
+      ],
+      "want": []
+     },
+     "a srcdoc frame: the bridge": {
+      "got": "object",
+      "want": "undefined"
+     }
+    },
+    "controls": {
+     "a frame of the same site ran its script": {
+      "got": "object",
+      "want": "object"
+     },
+     "a srcdoc frame ran its script": {
+      "got": "object",
+      "want": "object"
+     },
+     "the bridge answers": {
+      "got": {
+       "answer": "control"
+      },
+      "want": {
+       "answer": "control"
+      }
+     }
+    },
+    "notes": {},
+    "unnoticed": [],
+    "verdict": "noticed"
+   }
+  }
+ },
+ "whole": true
+}

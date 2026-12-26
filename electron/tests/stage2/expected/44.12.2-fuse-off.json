@@ -1,0 +1,85 @@
+{
+ "electron": "44.12.2",
+ "fixtures": {},
+ "fuse_off": true,
+ "fuses": "101100001",
+ "machine": "arm64",
+ "macos": "26.7.3",
+ "partial": false,
+ "questions": {
+  "fetch-file": {
+   "claims": {},
+   "controls": {
+    "a file: page reaches a server that allows it": {
+     "got": "open",
+     "want": "open"
+    },
+    "an http: page reaches a server that allows it": {
+     "got": "open",
+     "want": "open"
+    }
+   },
+   "notes": {
+    "from a file: page": {
+     "XMLHttpRequest": "refused: error",
+     "a directory": "rejects TypeError: Failed to fetch",
+     "a frame's document": "refused: no document",
+     "a name with a space and an accent": "rejects TypeError: Failed to fetch",
+     "a range": "rejects TypeError: Failed to fetch",
+     "a script": [
+      "loaded",
+      "boolean"
+     ],
+     "a text file": "rejects TypeError: Failed to fetch",
+     "a type with no name": "rejects TypeError: Failed to fetch",
+     "above the page": "rejects TypeError: Failed to fetch",
+     "below the page": "rejects TypeError: Failed to fetch",
+     "by HEAD": "rejects TypeError: Failed to fetch",
+     "by POST": "rejects TypeError: Failed to fetch",
+     "json": "rejects TypeError: Failed to fetch",
+     "missing": "rejects TypeError: Failed to fetch",
+     "no-cors": {
+      "headers": [],
+      "ok": false,
+      "status": 0,
+      "statusText": "",
+      "text": "",
+      "type": "opaque",
+      "url": ""
+     },
+     "origin": "null",
+     "same-origin": "rejects TypeError: Failed to fetch",
+     "secure": true,
+     "with a query": "rejects TypeError: Failed to fetch"
+    },
+    "from an http: page": {
+     "XMLHttpRequest": "refused: error",
+     "a directory": "rejects TypeError: Failed to fetch",
+     "a frame's document": "",
+     "a name with a space and an accent": "rejects TypeError: Failed to fetch",
+     "a range": "rejects TypeError: Failed to fetch",
+     "a script": [
+      "refused",
+      "undefined"
+     ],
+     "a text file": "rejects TypeError: Failed to fetch",
+     "a type with no name": "rejects TypeError: Failed to fetch",
+     "above the page": "rejects TypeError: Failed to fetch",
+     "below the page": "rejects TypeError: Failed to fetch",
+     "by HEAD": "rejects TypeError: Failed to fetch",
+     "by POST": "rejects TypeError: Failed to fetch",
+     "json": "rejects TypeError: Failed to fetch",
+     "missing": "rejects TypeError: Failed to fetch",
+     "no-cors": "rejects TypeError: Failed to fetch",
+     "origin": "http://127.0.0.1:49768",
+     "same-origin": "rejects TypeError: Failed to fetch",
+     "secure": true,
+     "with a query": "rejects TypeError: Failed to fetch"
+    }
+   },
+   "verdict": "recorded"
+  }
+ },
+ "unprotected": {},
+ "whole": true
+}

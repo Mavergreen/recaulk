@@ -1,5 +1,5 @@
 {
-  "basis": "Each answer is what Electron's source says, read and not yet run. Another answer is red: then the record shows the real one.",
+  "basis": "Each answer was read in Electron's source, and expected/ has the run that gave it. Another answer is red.",
   "differences": [
     {"about": "permission", "versions": ["28.3.3", "44.12.2"],
      "claims": {"geolocation with no handler": "granted", "notifications with no handler": true},
