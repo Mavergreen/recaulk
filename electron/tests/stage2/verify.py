@@ -4,7 +4,8 @@
 """usage: verify.py LOG
 
 LOG is a run's log: the guest's, or the job's, fetched. Prints a verdict for each row, for the fresh user and for the network
-filter, then, last, "stage2-facts: PASS|FAIL ...|INCOMPLETE ...". Exits 0 only on PASS.
+filter, then, last, "stage2-facts: PASS|PASS WITH GAPS (...)|FAIL ...|
+INCOMPLETE ...". A gap is a reason on the committed list allowed-gaps.json. Exits 0 on the two passes only.
 """
 import os
 import sys

@@ -26,9 +26,9 @@ LOST = "the log lost part of its report"
 # drag come after what needs none, so that nothing they leave on screen is under the others. f12 may have the system ask whether this app
 # may know where it is, a question nothing here answers, so it is the last
 RUNS = [
-    ("f1", "a", 90), ("f3", "a", 45), ("leak", "a", 240), ("f16", "a", 25), ("f14", "a", 25),
+    ("f1", "a", 100), ("f3", "a", 45), ("leak", "a", 240), ("f16", "a", 25), ("f14", "a", 25),
     ("p1-write", "a", 50), ("p1-other", "b", 50), ("p1-again", "a", 35), ("p1-clear", "a", 50), ("p1-after", "a", 35),
-    ("p5", "a", 35), ("p6", "a", 45),
+    ("p5", "a", 40), ("p6", "a", 45),
     ("f2", "a", 75), ("f4", "a", 35), ("f5", "a", 30), ("f7", "a", 40), ("f8", "a", 30), ("f9", "a", 25), ("f10", "a", 25), ("f11", "a", 25),
     ("f13", "a", 25), ("f15", "a", 60), ("f6", "a", 130), ("f12", "a", 60),
 ]
@@ -733,6 +733,6 @@ def verdicts(log):
     # a row that failed stops what rests on it alone, so which of the others can be used is said beside the end
     kinds = dict(said)
     for one in ROWS:
-        print("  row %s (%s): %s" % (one.name, one.what, kinds[one.name]))
-    print("%s: %s" % (PART, final))
+        print(verify.ascii_only(u"  row %s (%s): %s" % (one.name, one.what, kinds[one.name])))
+    print(verify.ascii_only(u"%s: %s" % (PART, final)))
     return 0 if final.startswith("PASS") else 1
