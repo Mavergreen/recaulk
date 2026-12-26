@@ -174,6 +174,7 @@ class Node(unittest.TestCase):
             p.check_next_requirements(of(), dict(of(), node=[NODE26]))
         says = [x["says"] for x in p.REQUIREMENTS["rules"] if x["id"] == "kept"][0]
         self.assertIn("every capability of an earlier one, with the same meaning", says)
+        self.assertIn("only its test may change, and the new one still covers the whole meaning.", says)
 
     def test_the_findings_that_the_rules_ask_for(self):
         # spec: electron/content/grammar.md "Ids" -- C = 0 has an id for each

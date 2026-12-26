@@ -450,13 +450,17 @@ def got_worse(before, after):
 
 
 def check_next_inventory(old, new):
-    """spec: grammar.md "Ids are never removed", "Ids" -- NEW, a later content's, has every id of OLD, and no status of INFORMING
-    got worse."""
+    """spec: grammar.md "Ids are never removed", "Ids" -- NEW, a later content's, has every id of OLD, no status of INFORMING
+    got worse, and each owner's ids mean the context that they did."""
     before, after = [{e["id"]: e for e in x["entries"]} for x in (old, new)]
     check_superset(set(before), set(after))
     for i in INFORMING:
         if i in before and (got_worse(before[i]["status"], after[i]["status"]) or before[i]["electron"] != after[i]["electron"]):
             raise ContentError("%s got worse, or is for other versions" % i)
+    bare = {o["name"]: o["bare_context"] for o in new["owners"]}
+    for o in old["owners"]:
+        if o["name"] not in bare or bare[o["name"]] != o["bare_context"]:
+            raise ContentError("%s's bare_context was %s, and is %s" % (o["name"], o["bare_context"], bare.get(o["name"])))
 
 
 def check_refused_kinds(classes):

@@ -600,9 +600,37 @@ class Revisions(unittest.TestCase):
             with self.subTest(lists), self.assertRaisesRegex(c.ContentError, "node-exports"):
                 self.tree(first, lists=lists)
 
+    def test_an_old_receipt_with_the_later_contents(self):
+        # made up: a C = 0 receipt that relied on app.quit, whose status is worse at C = 1. The sample relied on neither change
+        with open(os.path.join(HERE, "sample-receipt.json"), encoding="utf-8") as f:
+            sample = json.load(f)
+        relied = copy.deepcopy(sample)
+        relied["findings"].append(dict([x for x in sample["findings"] if x.get("id") == "cap:window-open"][0], id="api:app.quit"))
+        relied["findings"].sort(key=c.canonical)
+        files = copy.deepcopy(variant.BASE)
+        for n, change in enumerate((first, second), 1):
+            for name in set(files) - {"defaults-table.json"}:
+                files[name]["content"] = n
+            change(files)
+            content = receiptlib.Content(files)
+            for r, worse in ((sample, []), (relied, [("api:app.quit", "unverified", "unavailable")])):
+                data = c.canonical(r)
+                receiptlib.read_receipt(data, (hashlib.sha256(data).hexdigest() + "\n").encode(), content)
+                self.assertEqual(receiptlib.check_statuses(r, content), worse)
+                self.assertEqual(receiptlib.check_withdrawn(r, content), [])
+            with self.assertRaisesRegex(receiptlib.s.Refused, "^statuses: .*api:app.quit"):
+                receiptlib.check_statuses(dict(relied, mode="strict"), content)
+            called = dict(sample, adaptations=[{"entry": "open-url"}])
+            self.assertEqual(receiptlib.check_withdrawn(called, content), ["open-url"] if n == 2 else [])
+
     def test_a_later_content_that_is_broken(self):
         def entry(d, ident):
             return [e for e in d["inventory.json"]["entries"] if e["id"] == ident][0]
+
+        def owner(d, name):
+            return [o for o in d["inventory.json"]["owners"] if o["name"] == name][0]
+        # an owner may come to more contexts, and keep its bare one
+        self.tree(lambda d: (first(d), owner(d, "powerMonitor").update(contexts=["main", "utility"])))
         broken = {
             "aliases.json": [lambda d: d["aliases.json"]["aliases"][0].update(via=["jump"])],
             "classes.json": [lambda d: d["classes.json"]["classes"][0]["creations"].reverse(), lambda d: d["classes.json"]["classes"].pop()],
@@ -610,7 +638,8 @@ class Revisions(unittest.TestCase):
             "content.json": [lambda d: d["content.json"].update(content=2), lambda d: d["content.json"].update(more=1)],
             "defaults-table.json": [lambda d: d["defaults-table.json"].update(format=2)],
             "inventory.json": [lambda d: d["inventory.json"]["entries"].remove(entry(d, "api:app.quit")),
-                               lambda d: entry(d, "cap:node-minor").update(status="unavailable")],
+                               lambda d: entry(d, "cap:node-minor").update(status="unavailable"),
+                               lambda d: owner(d, "ipcMain").update(bare_context="utility", contexts=["main", "utility"])],
             "preferences.json": [lambda d: d["preferences.json"]["preferences"][0].update({"class": "other"})],
             "requirements.json": [lambda d: d["requirements.json"]["node"].pop(0), lambda d: d["requirements.json"]["node"][0].update(napi=9)],
             "runtime.json": [lambda d: d["runtime.json"].clear(), lambda d: d["runtime.json"]["cxx_runtime"].update(product="libcxx30")],

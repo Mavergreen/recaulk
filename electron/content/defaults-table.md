@@ -2,7 +2,7 @@
 
 The defaults table says what a page's preferences are when the app did not set them, for each original Electron version (interfaces seam 5). Drydock owns the real table and publishes it as an artifact. Recaulk's content names it and pins it by digest (`content.json`'s `defaults_table`). Recaulk defines the format, here, because its runtime must compute a configuration's effective values from the table alone.
 
-`I1-C0/defaults-table.json` is a **stand-in** (`"stand_in": true`), built from `src/defaults-table.json`. It has four versions: 9.4.4, for amendment 3's fixtures; 19.1.9, where a preload turns the sandbox off; 28.3.3, the version upstream's host presents as its own; and 44.12.2, Paseo's. Each row covers that one release and claims nothing about its neighbours.
+`I1-C0/defaults-table.json` is a **stand-in** (`"stand_in": true`), built from `src/defaults-table.json`. At `C = 0` it has four versions: 9.4.4, for amendment 3's fixtures; 19.1.9, where a preload turns the sandbox off; 28.3.3, the version upstream's host presents as its own; and 44.12.2, Paseo's. Each row covers that one release and claims nothing about its neighbours.
 
 `defaultslib.py` is the reference: `validate` checks a table, `effective`, `child` and `guest` compute from it, and `classify` matches the result. `electron/tests/content/test_defaults.py` tests them.
 
