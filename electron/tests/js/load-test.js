@@ -87,11 +87,11 @@ const cases = {
     const { host, load, heard } = start();
     const a = load(A), b = load(B);
     await rejected(a, 'ERR_ABORTED', -3, B);
-    host('didFinishLoad', { loadId: a.id, url: A });
-    await is(b, 'pending');
     host('didFailLoad', { loadId: a.id, url: A, errorCode: -999, errorDescription: 'cancelled' });
     await is(b, 'pending');
-    assert.strictEqual(heard.pop(), `failed -3 ERR_ABORTED ${A}`);
+    host('didFinishLoad', { loadId: a.id, url: A });   // no engine does both; neither is b's
+    await is(b, 'pending');
+    assert.strictEqual(heard[0], `failed -3 ERR_ABORTED ${A}`);
     host('didFinishLoad', { loadId: b.id, url: B });
     await is(b, 'resolved');
   },
@@ -111,12 +111,18 @@ const cases = {
     assert.strictEqual(window.webContents.isLoading(), true);   // no page has finished here yet
   },
   async 'another failure keeps its code'() {
-    const { host, load, heard } = start();
+    const { window, host, load, heard } = start();
     const a = load(A);
     host('didFailLoad', { loadId: a.id, url: A, errorCode: -1004, errorDescription: 'could not connect' });
     await is(a, 'rejected');
     assert.deepStrictEqual([a.error.message, a.error.code, a.error.errno], ['could not connect', -1004, -1004]);
     assert.deepStrictEqual(heard, [`failed -1004 could not connect ${A}`]);
+    // One that started has replaced the page, so there is none that finished, as always
+    host('didFinishLoad', { loadId: 0, url: A });
+    const b = load(B);
+    host('didStartLoading');
+    host('didFailLoad', { loadId: b.id, url: B, errorCode: -1004, errorDescription: 'could not connect' });
+    assert.strictEqual(window.webContents.isLoading(), true);
   },
   async 'a place in the page resolves it, and the page is as loaded as it was'() {
     const { window, host, load } = start();
