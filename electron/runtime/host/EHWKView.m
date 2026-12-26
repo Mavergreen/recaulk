@@ -509,6 +509,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
         BOOL inPage = allowed && load && [view isInPage:url];
         if (allowed && view && !view->_asked) [view setAllowed:isMainFrame ? url : nil];
         answer(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+        if (!load && isMainFrame && !allowed) [view setHistoryTarget:nil];   // WebKit says nothing of a step that was refused
         if (!load) return;
         if (inPage) [view watchInPage:load to:url]; else if (!allowed) [view end:load error:cancelled()];
     }];
@@ -631,6 +632,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 - (void)stop {
     if (_closed || _asked) return;
     [self endUnstarted];
+    if (!_provisional) [self setHistoryTarget:nil];
     [_page stopLoading];
 }
 
@@ -695,7 +697,7 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
 // platform: the same -- and of one that beforeunload stopped, with isLoading, until another starts or the page moves in itself
 - (BOOL)isURLOfStopped { return _stayed && [_page isLoading]; }
 - (NSString *)currentURL {
-    return _closed || _asked || [self isURLOfStopped] || (_shownURL && [self isLoadingAnother]) ? _shownURL ?: @"" : [self pageURL];
+    return _closed || _asked || [self isURLOfStopped] || (_shownURL && (_historyTarget || [self isLoadingAnother])) ? _shownURL ?: @"" : [self pageURL];
 }
 
 - (void)setUserAgent:(NSString *)userAgent {

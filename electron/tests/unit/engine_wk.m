@@ -484,6 +484,7 @@ void wk_fresh_page(void) {
     CHECK([view view] == itself && [[itself subviews] count] == 1 && [view zoomFactor] == 1.5);
     CHECK([value(view, @"innerWidth") isEqual:@"200"], @"%@", value(view, @"innerWidth"));
     CHECK([view canGoBack] && ![view canGoForward] && [view goBack]);
+    CHECK([[view currentURL] isEqual:served(@"page?2")] && [[view historyURL] isEqual:served(@"page?1")], @"before it is shown: %@", [view currentURL]);
     CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?1")]; }), @"%@", [view currentURL]);
     // Content that no address gives
     load(host, view, @"made", @"<body>made</body>");

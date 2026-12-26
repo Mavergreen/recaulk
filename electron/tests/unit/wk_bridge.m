@@ -660,12 +660,14 @@ static void sync_in_pagehide(void) { CHECK(leaves(@"pagehide")); }
 static void sync_in_beforeunload(void) { CHECK(leaves(@"beforeunload")); }
 
 // spec: electron/sdk/SPI.md, implemented and never called -- a page that prevents its beforeunload stays, without a dialog
-static NSString *const kStays = @"let holds = true, busy = 0;\n"
+static NSString *const kStays = @"let holds = true, busy = 0, moves;\n"
+    "ipcRenderer.on('move', (event, to) => { moves = to; ipcRenderer.send('moves'); });\n"
     "ipcRenderer.on('let', () => { holds = false; ipcRenderer.send('lets'); });\n"
     "ipcRenderer.on('busy', (event, ms) => { busy = ms; ipcRenderer.send('isBusy'); });\n"
     "addEventListener('beforeunload', (e) => {\n"
     "  ipcRenderer.send('asked', location.href);\n"
     "  const end = Date.now() + busy; while (Date.now() < end);\n"
+    "  if (moves) { history.pushState(1, '', moves); moves = null; }\n"
     "  if (holds) e.preventDefault();\n});\n"
     "addEventListener('pagehide', () => ipcRenderer.send('bye', location.href));\n";
 static void tell(Ears *host, id<EHEngineView> view, NSString *channel, id argument, NSString *heard) {
@@ -711,19 +713,23 @@ static void page_may_stay_open(void) {
         [view askToUnloadWithCompletion:answer];
         CHECK(waitFor(^BOOL { return yes + no == 4; }) && yes == 0, @"%d: %d %d", loading, yes, no);
         tell(host, view, @"busy", @0, @"isBusy");
+        tell(host, view, @"move", @"page?inside", @"moves");   // it moves while it is asked
+        [view askToUnloadWithCompletion:answer];
+        CHECK(waitFor(^BOOL { return yes + no == 5; }) && yes == 0, @"%d: %d %d", loading, yes, no);
+        CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?inside")]; }) && [[host->loads lastObject] isEqual:@"inPage 0"], @"%d: %@ %@", loading, [view currentURL], host->loads);
         if (loading) {   // closed while it is asked, and never answered NO
             [view askToUnloadWithCompletion:answer];
             [view close];
-            CHECK(yes == 1 && no == 4, @"%d %d", yes, no);
+            CHECK(yes == 1 && no == 5, @"%d %d", yes, no);
         } else {
             tell(host, view, @"let", nil, @"lets");
             [view askToUnloadWithCompletion:answer];
-            CHECK(waitFor(^BOOL { return yes == 1; }) && no == 4, @"%d %d", yes, no);
+            CHECK(waitFor(^BOOL { return yes == 1; }) && no == 5, @"%d %d", yes, no);
             CHECK([[host on:@"asked"] count] == 1 && [[host on:@"bye"] count] == 1, @"%@", host->heard);
             [view close];
         }
         letPass(0.2);
-        CHECK(yes == 1 && no == 4, @"%d %d", yes, no);
+        CHECK(yes == 1 && no == 5, @"%d %d", yes, no);
     }
     close(listening);
 }
