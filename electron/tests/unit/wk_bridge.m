@@ -500,6 +500,111 @@ static void changes_in_a_document(void) {
     [view close];
 }
 
+// Says of each message whether the app already knew of its page: its address as last told, and a commit since the last document
+@interface Knower : Ears {
+@public
+    NSString *told, *document;
+    NSUInteger commits, known, wrong;
+    void (^onFail)(id<EHEngineView>);
+}
+@end
+@implementation Knower
+- (void)dealloc { [told release]; [document release]; [onFail release]; [super dealloc]; }
+- (void)check:(EHFrameRef *)from {
+    BOOL first = ![[from documentId] isEqual:document];
+    if (![[from url] isEqual:told] || (first && commits == known)) {
+        wrong++;
+        printf("  %s message from %s, but the app knows of %s, %lu commits\n", first ? "first" : "later", [[from url] UTF8String], [told UTF8String], (unsigned long)commits);
+    }
+    if (!first) return;
+    known = commits;
+    [document release];
+    document = [[from documentId] copy];
+}
+- (void)tell:(NSString *)url { [told autorelease]; told = [url copy]; }
+- (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url { [super view:view didCommitURL:url]; [self tell:url]; commits++; }
+- (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url { [super view:view didNavigateInPageToURL:url]; [self tell:url]; }
+- (void)view:(id<EHEngineView>)view didFailLoadOfURL:(NSString *)url error:(NSError *)error {
+    [super view:view didFailLoadOfURL:url error:error];
+    if (onFail) onFail(view);
+}
+- (void)view:(id<EHEngineView>)view didReceiveMessage:(EHIPCPayload *)message from:(EHFrameRef *)from { [self check:from]; [super view:view didReceiveMessage:message from:from]; }
+- (void)view:(id<EHEngineView>)view answerSyncMessage:(EHIPCPayload *)message from:(EHFrameRef *)from reply:(void (^)(EHIPCPayload *))given {
+    [self check:from];
+    [super view:view answerSyncMessage:message from:from reply:given];
+}
+@end
+
+// spec: electron/runtime/js/electron/browser-window.js frameOf -- a first message from another address than the last that didNavigate or
+//       didNavigateInPage told is taken for that of a page which has gone. So no page may speak before the app is told of it.
+static NSString *const kSpeaksFirst[] = {   // how: the first thing that a preload does
+    @"ipcRenderer.send('first', location.href);", @"ipcRenderer.sendSync('first', location.href);", @"ipcRenderer.invoke('first', location.href);",
+};
+static void told_of_a_page_before_it_speaks(void) {
+    NSString *file = [[NSURL fileURLWithPath:fileFor(@"first.html", @"<body>file</body>")] absoluteString];
+    for (int how = 0; how < 3; how++) {
+        Knower *host = [[Knower new] autorelease];
+        host->answers = [^NSString *(NSString *channel, NSString *args) { return args; } copy];
+        // One that WebKit kept says it again when it is gone back to
+        id<EHEngineView> view = viewOf(host, 1, [NSString stringWithFormat:@"%@ addEventListener('pageshow', (e) => { if (e.persisted) { %@ } });", kSpeaksFirst[how], kSpeaksFirst[how]]);
+        NSString *page = served(@"page?1"), *other = otherSite(@"page?2");
+        void (^go)(NSString *, NSString *, void (^)(void)) = ^(NSString *what, NSString *url, void (^act)(void)) {
+            NSUInteger spoke = [[host on:@"first"] count], commits = host->commits, wrong = host->wrong;
+            act();
+            CHECK(waitFor(^BOOL { return [[host on:@"first"] count] > spoke && host->commits > commits; }), @"%d %@: %@", how, what, host->events);
+            letPass(0.05);
+            CHECK(host->wrong == wrong, @"%d, %@: it spoke before the app was told", how, what);
+            if (url) CHECK([host->told isEqual:url], @"%d, %@: %@", how, what, host->told);
+        };
+        for (int round = 0; round < 4; round++) {
+            go(@"the first, or back from another site", page, ^{ [view loadURL:page]; });
+            go(@"the same site", served(@"page?3"), ^{ [view loadURL:served(@"page?3")]; });
+            go(@"another site", other, ^{ [view loadURL:other]; });
+            go(@"reload", other, ^{ [view reloadIgnoringCache:round & 1]; });
+            go(@"a redirect", served(@"page"), ^{ [view loadURL:served(@"redirect")]; });
+            go(@"a redirect to another site", other, ^{ [view loadURL:[served(@"redirect?") stringByAppendingString:other]]; });
+            go(@"back", served(@"page"), ^{ [view goBack]; });
+            go(@"about:blank", @"about:blank", ^{ [view loadURL:@"about:blank"]; });
+            go(@"a file", file, ^{ [view loadURL:file]; });
+            go(@"content", nil, ^{ begin(view, @"made", @"<body>made</body>"); });
+            go(@"from content", page, ^{ [view loadURL:page]; });
+            go(@"the page's own", served(@"page?4"), ^{ value(view, @"location = '/page?4'; ''"); });
+            go(@"the page's own, another site", other, ^{ value(view, [NSString stringWithFormat:@"location = '%@'; ''", other]); });
+            go(@"a new WKWebView", other, ^{ [view reloadInFreshPage]; });
+            go(@"a page still loading", served(@"unfinished"), ^{ [view loadURL:served(@"unfinished") number:5]; });
+            // The app is told of its end first, and shows a dialog
+            __block int dialogs = 0;
+            host->onFail = [^(id<EHEngineView> its) { dialogs++; letPass(0.1); } copy];
+            go(@"a dialog of the app's just before", page, ^{ value(view, @"location = '/page?1'; ''"); });
+            CHECK(dialogs == 1, @"%d", dialogs);
+            [host->onFail release];
+            host->onFail = nil;
+        }
+        [view close];
+    }
+}
+
+// The same for a move in the page: its first message comes just after it
+static void told_of_a_move_before_it_speaks(void) {
+    for (int how = 0; how < 3; how++) for (NSString *move in @[@"history.replaceState(1, '', '/page?moved');", @"history.pushState(1, '', '/page?moved');", @"location.hash = 'moved';"]) {
+        Knower *host = [[Knower new] autorelease];
+        host->answers = [^NSString *(NSString *channel, NSString *args) { return args; } copy];
+        NSString *late = [NSString stringWithFormat:@"addEventListener('%@', () => { %@ %@ });", how == 2 ? @"DOMContentLoaded" : @"load", move, kSpeaksFirst[how]];
+        for (NSString *preload in @[[move stringByAppendingString:kSpeaksFirst[how]], late]) {
+            id<EHEngineView> view = viewOf(host, 1, preload);
+            for (int round = 0; round < 4; round++) {
+                NSUInteger spoke = [[host on:@"first"] count];
+                [view loadURL:served(round & 1 ? @"page?one" : @"page?two")];
+                CHECK(waitFor(^BOOL { return [[host on:@"first"] count] > spoke; }), @"%@: %@", preload, host->events);
+                letPass(0.1);
+                CHECK([host->told hasSuffix:@"moved"], @"%@: %@", preload, host->told);
+            }
+            [view close];
+        }
+        CHECK(host->wrong == 0, @"%d %@: %lu", how, move, (unsigned long)host->wrong);
+    }
+}
+
 // No page is ever given another's messages, nor says anything as another
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- WKWebView's URL is already the next load's, and changes again as that is sent elsewhere
 static void shown_while_another_loads(void) {
@@ -1198,6 +1303,7 @@ static const EHForms kForms = {.resultOf = wkResultOf, .attributed = YES};
 static const EHCase kCases[] = {
     CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
     CASE(first_line_sync), CASE(page_has_no_way_in), CASE(frames_do_not_speak_as_the_page), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
+    CASE(told_of_a_page_before_it_speaks), CASE(told_of_a_move_before_it_speaks),
     CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
     CASE(page_may_stay_open), CASE(page_may_refuse_to_go), CASE(frame_may_refuse_to_go), CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),

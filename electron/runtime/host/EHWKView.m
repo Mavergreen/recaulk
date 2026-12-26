@@ -238,6 +238,8 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     WKNavigation *_leave;           // to about:blank, for them; nil: it has left
     NSMutableArray *_kept;          // blocks: what would have been told since, and is if the page stays
     NSString *_allowed;             // the address that the page itself was last allowed to go to; nil: a frame of it was
+    NSUInteger _news;               // how many times something that the app must hear before any message is still to be told
+    NSMutableArray *_early;         // EHWKAnswers: the messages that came meanwhile, in order
     BOOL _stayed;                   // since the last start of a load, one was prevented by the page's beforeunload
     double _zoomFactor;
 }
@@ -254,6 +256,7 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     _held = [[NSMutableArray alloc] init];
     _loads = [[NSMutableArray alloc] init];
     _untold = [[NSMutableArray alloc] init];
+    _early = [[NSMutableArray alloc] init];
     _dropped = [[NSMutableArray alloc] init];
     _retired = [[NSMutableArray alloc] init];
     _zoomFactor = 1;
@@ -272,7 +275,7 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     [self close];
     [_link setView:nil];
     [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release];
-    [_dropped release]; [_retired release]; [_untold release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release];
+    [_dropped release]; [_retired release]; [_untold release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_early release];
     [_shownURL release]; [_entryURL release]; [_stoppedURL release]; [_html release]; [_base release];
     [_preloadScripts release]; [_userAgent release]; [_schemes release];
     [super dealloc];
@@ -887,8 +890,10 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
         [self drop:each];   // WebKit leaves out the end of a load that was shown before this one
     }
     if (next && next != load && next->stage != EHWKWaits) [self doubt:next];
+    _news++;   // the app may show a dialog when it hears of an end, and the new page goes on under it
     [self tellEnds];   // of what was shown before this
     [self tellOfLoad:0 event:^(id<EHEngineViewDelegate> delegate) { [delegate view:self didCommitURL:url]; }];
+    [self newsTold];
 }
 
 - (void)finished:(WKNavigation *)navigation {
@@ -1053,13 +1058,24 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     //           load that the page began, just before that is told of. What is left is a step in the page.
     NSString *url = [[_page URL] absoluteString];
     if (_asking || _asked || [self isURLOfStopped] || [self isLoadingAnother] || !url || [url isEqual:_shownURL]) return;
-    // For a message that comes before the next turn; a load's commit replaces it. A second line of defence: no test fails without it
-    [_bridge didMoveToURL:[_page URL]];
     NSString *document = [_bridge documentId];
+    _news++;
     [self later:^(EHWKView *view) {
-        if ([view provisional] || ![document isEqual:[view->_bridge documentId]] || [url isEqual:view->_shownURL]) return;
-        [view movedToURL:url number:0];
+        if (![view provisional] && [document isEqual:[view->_bridge documentId]] && ![url isEqual:view->_shownURL]) [view movedToURL:url number:0];
+        [view newsTold];
     }];
+}
+
+// spec: electron/runtime/js/electron/browser-window.js frameOf -- a document's first message from an address that the app hasn't been told
+//       of is taken for that of a page which has gone. So a message never overtakes the news of its page.
+- (void)holdEarly:(EHWKAnswer)act { [_early addObject:[self hold:act]]; }
+- (void)newsTold {
+    _news--;
+    while (!_news && [_early count]) {
+        EHWKAnswer once = [[_early[0] retain] autorelease];
+        [_early removeObjectAtIndex:0];
+        once(@YES);
+    }
 }
 
 #pragma mark - History
@@ -1130,6 +1146,8 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 }
 
 - (void)received:(NSString *)text frame:(WKFrameInfo *)frame world:(WKContentWorld *)world {
+    EHWKLink *link = _link;
+    if (_news) { [self holdEarly:^(id told) { if (told) [[link view] received:text frame:frame world:world]; }]; return; }
     NSString *kind = nil;
     EHFrameRef *from = _closed ? nil : [_bridge frameForText:text frame:frame world:world kind:&kind];
     if (!from) return;
@@ -1173,6 +1191,11 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     if (!text) { answer(nil); return; }   // the page's own: no panel, and nothing is said of it
     NSString *claimed = [_bridge answerPrompt:prompt frame:frame];
     if (claimed) { answer(claimed); return; }
+    EHWKLink *link = _link;
+    if (_news) {
+        [self holdEarly:^(id told) { EHWKView *view = told ? [link view] : nil; if (view) [view prompted:prompt frame:frame answer:answer]; else answer(nil); }];
+        return;
+    }
     NSString *kind = nil;
     EHFrameRef *from = [_bridge frameForText:text frame:frame world:nil kind:&kind];
     if (!from) { answer(nil); return; }
