@@ -17,7 +17,10 @@
 // Needs no Node and no DOM. Everything it uses of the built-ins is taken when it loads, and nothing it does later asks a
 // prototype: a page that replaces JSON.stringify, or puts a setter on Array.prototype, changes nothing.
 const clone = (() => {
-  // How much either side takes. What encode writes, decode reads, so both hold to the same.
+  // How much either side takes. What encode writes, decode reads, so both hold to the same. They bound one message's
+  // counts, not the memory and time it takes in all, and they don't hide Node's pool from a plain view of a small
+  // Buffer's memory. Those two are the host's: a much lower limit on a page's messages, and Buffer.poolSize = 0 before
+  // any app code.
   const MAX_TEXT = 2 ** 28;       // characters: 192 MiB of bytes. V8's longest string is twice that
   const MAX_NODES = 2 ** 20;
   const MAX_DEPTH = 2000;         // Node 24's structuredClone runs out of stack at about 2,490 objects
@@ -73,6 +76,9 @@ const clone = (() => {
   const { prototype: SetPrototype } = Set;
   const { prototype: BufferPrototype } = ArrayBuffer;
   const { prototype: BigIntPrototype } = BigInt;
+  const { prototype: DatePrototype } = Date;
+  const { prototype: RegExpPrototype } = RegExp;
+  const { prototype: ErrorPrototype } = Error;
 
   // An array or a table that inherits nothing, so that writing to it runs nobody's setter.
   const list = () => setPrototypeOf([], null);
@@ -140,8 +146,35 @@ const clone = (() => {
     }
   }
 
-  // Whether it is from one of the built-ins that only a tag tells apart, should somebody have deleted the tag.
-  function inheritsTagged(value) {
+  // The built-in prototypes whose objects are more than their properties, and which refuseHostObject cannot tell by a tag.
+  const HOLDERS = table(['Date', 'RegExp', 'Error', 'Number', 'String', 'Boolean', 'TypedArray'], () => true);
+  function isHolder(prototype) {
+    if (prototype === DatePrototype || prototype === RegExpPrototype || prototype === ErrorPrototype) return true;
+    // Another realm's, which only its constructor's name tells.
+    const made = getOwnPropertyDescriptor(prototype, 'constructor');
+    if (!made || !hasOwn(made, 'value') || typeof made.value !== 'function') return false;
+    const name = getOwnPropertyDescriptor(made.value, 'name');
+    return !!name && hasOwn(name, 'value') && typeof name.value === 'string' && HOLDERS[name.value] === true
+      && indexOf(sourceOfFunction(made.value), '[native code]') >= 0;
+  }
+  // Called for what is no Date, RegExp, Error and so on. If it inherits from one all the same, it is a proxy of one, whose
+  // contents nobody can get at. Except below a prototype that no class made: old-style errors, function MyError() {...}
+  // with a prototype from Error's, are plain objects, and cross as such.
+  function refuseImpostor(value) {
+    for (let p = getPrototypeOf(value); p !== null; p = getPrototypeOf(p)) {
+      if (isHolder(p)) cannot();
+      if (getPrototypeOf(p) === null) return;
+      const made = getOwnPropertyDescriptor(p, 'constructor');
+      if (!made || !hasOwn(made, 'value') || typeof made.value !== 'function') return;
+      const source = sourceOfFunction(made.value);
+      if (!startsWith(source, 'class') && indexOf(source, '[native code]') < 0) return;
+    }
+  }
+
+  // Whether only trying tells what it is: it has no prototype, or is from one of the built-ins that only a tag tells
+  // apart, and somebody deleted the tag.
+  function mustTry(value) {
+    if (getPrototypeOf(value) === null) return true;
     for (let p = getPrototypeOf(value); p !== null; p = getPrototypeOf(p)) {
       if (p === MapPrototype || p === SetPrototype || p === BufferPrototype || p === BigIntPrototype) return true;
     }
@@ -155,7 +188,7 @@ const clone = (() => {
     const tagged = TAG in value;
     const says = tagged ? '' : kindOf(value);
     switch (says) {
-      case '[object Object]': if (!inheritsTagged(value)) return 'object'; break;
+      case '[object Object]': if (!mustTry(value)) { refuseImpostor(value); return 'object'; } break;
       case '[object Date]': return 'date';
       case '[object RegExp]': return 'regexp';
       case '[object Error]': return 'error';
@@ -171,7 +204,9 @@ const clone = (() => {
     if (takes(numberValue, value) || takes(stringValue, value)) return 'boxed';
     if (takes(booleanValue, value) || takes(bigintValue, value)) return 'boxed';
     refuseHostObject(value);
-    return isError && isError(value) ? 'error' : 'object';
+    if (isError && isError(value)) return 'error';
+    refuseImpostor(value);
+    return 'object';
   }
 
   // Three bytes are four letters, two for each half of their 24 bits.
