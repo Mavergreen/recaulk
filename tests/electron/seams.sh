@@ -80,7 +80,10 @@ scan() {   # scan DIR: applies every rule to DIR
   # spec: electron/runtime/host/EHEngine.h -- the rest of the host knows a download only as an
   #       id<EHEngineDownload>, and schemes, cookies, credentials and the cache only by a data store.
   rule 'a WebKit1 download' 'NSURLDownload' 'EHWebKit1Download.*'
+  # spec: electron/runtime/host/EHWebKit1View.m EHLoadNumber -- a mark on a request uses no handler
+  allow='s/\[NSURLProtocol setProperty://g; s/\[NSURLProtocol propertyForKey://g'
   rule 'the scheme handler' 'EHProtocol|NSURLProtocol' 'EHProtocol.*' 'EHWebKit1DataStore.m' 'EHWebKit1Engine.m'
+  allow=''
   rule 'the session' 'NSHTTPCookie|NSURLCredentialStorage|NSURLCache([^A-Za-z0-9_]|$)' 'EHWebKit1DataStore.m'
 }
 
@@ -124,6 +127,7 @@ planted EHWindow.m 'WebKit1' '- (void)planted:(id<WebPolicyDecisionListener>)lis
 planted EHApp.m 'WebKit1' '@import WebKit;'
 planted EHApp.m 'the session' '[[NSURLCache sharedURLCache] removeAllCachedResponses];'
 planted EHApp.m 'the scheme handler' '[NSURLProtocol registerClass:[NSObject class]];'
+planted EHWebKit1View.m 'the scheme handler' '[NSURLProtocol registerClass:[NSObject class]];'
 planted EHApp.m 'a WebKit1 message' 'id v = [page view]; [v stringByEvaluatingJavaScriptFromString:@"1"];'
 planted EHWindow.m 'a WebKit1 message' '[[(id)[_page view] mainFrame] stopLoading];'
 planted EHWindow.m 'a WebKit1 message' 'SEL s = NSSelectorFromString(@"setCustomUserAgent:");'
