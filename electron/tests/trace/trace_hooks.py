@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# platform: 10.9 x86_64 -- python 2.7, which is all the guest has, and python3
+# platform: macOS-only -- runs x86_64 programs with a library inserted; python 2.7, all the 10.9 guest has, or 3
 # spec: electron/tests/trace/trace.m -- runs trace-hooks, whose traffic is known, with libelectron-trace.dylib inserted
 #       and compares what was traced; build/build-electron-probes.sh puts all of them in one directory
 """usage: trace_hooks.py DIR

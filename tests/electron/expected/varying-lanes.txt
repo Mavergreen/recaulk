@@ -1,3 +1,7 @@
 # spec: electron/tests/trace/trace_compare.py -- the lanes that differ among passes of the unmodified host by nature, one a
-#       line, each under a comment with its reason. Any other lane must be the same after a change. Taken from guest run
-#       G1 (lane stage1-before), which has not run yet, so none is listed.
+#       line, each under a comment with its reason. Any other lane must be the same after a change.
+#
+# None is listed. Guest run G1 (51867871824, lane stage1-before) traced five complete passes of the unmodified host, and
+# 27 of 305 lanes differed. Each difference had a cause narrower than its lane, which trace_compare.py masks by lane and
+# field, with the reason beside it; after that all five passes are the same in every lane. Before listing a lane here,
+# look for its cause in the raw traces, which the guest's log holds (stage1.py read).
