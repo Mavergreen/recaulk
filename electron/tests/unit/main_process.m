@@ -363,7 +363,8 @@ static void dialog_during_a_wait(void) {
             [timer invalidate];
         };
         p.host->answer = [^id(NSString *method, NSDictionary *payload, NSString **error) {
-            if ([method isEqual:@"share"]) dialog();
+            if ([method isEqual:@"asks"]) [p.process callSync:@"inner" payload:@{} timeout:5];
+            if ([method isEqual:@"share"] || [method isEqual:@"asks"]) dialog();
             return method;
         } copy];
         NSString *said = errorsOf(^{
@@ -376,11 +377,28 @@ static void dialog_during_a_wait(void) {
         });
         NSUInteger times = [[said componentsSeparatedByString:@"share waits for a person"] count] - 1;
         CHECK(p.host->commands == 2 && times == ([mode isEqual:NSDefaultRunLoopMode] ? 0 : 1), @"%@: %@", mode, said);
+        // Two dialogs in one wait, the second of a command that has run another one inside itself
+        said = errorsOf(^{
+            onThread(^{
+                id callId = decode(readLine(p.node, 5))[@"id"];
+                sendLine(p.node, @"{\"t\":\"cmd\",\"m\":\"share\"}\n{\"t\":\"cmd\",\"m\":\"asks\"}");
+                id inner = decode(readLine(p.node, 5))[@"id"];
+                sendLine(p.node, @"{\"t\":\"cmd\",\"m\":\"window.setTitle\"}");
+                sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"res\",\"id\":%@,\"ok\":true}", inner]);
+                sendLine(p.node, [NSString stringWithFormat:@"{\"t\":\"res\",\"id\":%@,\"ok\":true}", callId]);
+            });
+            [p.process callSync:@"ask" payload:@{} timeout:5];
+        });
+        NSMutableArray *named = [NSMutableArray array];
+        for (NSString *line in [said componentsSeparatedByString:@"\n"])
+            for (NSString *name in @[@"share", @"asks", @"window.setTitle", @"no command"])
+                if ([line rangeOfString:[name stringByAppendingString:@" waits for a person"]].length) [named addObject:name];
+        CHECK(p.host->commands == 5 && [named isEqual:([mode isEqual:NSDefaultRunLoopMode] ? @[] : @[@"share", @"asks"])], @"%@: %@", mode, said);
         said = errorsOf(^{
             sendLine(p.node, @"{\"t\":\"cmd\",\"m\":\"share\"}");
-            turn(5, ^BOOL { return p.host->commands == 3; });
+            turn(5, ^BOOL { return p.host->commands == 6; });
         });
-        CHECK(p.host->commands == 3 && [said rangeOfString:@"waits for a person"].location == NSNotFound, @"nobody waits: %@", said);
+        CHECK(p.host->commands == 6 && [said rangeOfString:@"waits for a person"].location == NSNotFound, @"nobody waits: %@", said);
     }
 }
 

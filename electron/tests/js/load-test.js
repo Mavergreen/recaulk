@@ -546,9 +546,11 @@ const cases = {
     host('didNavigate', { url: UNFINISHED });
     events.length = 0;
     for (const step of ['goBack', 'goForward']) {
-      answers['window.navigation'] = { ok: false, url: UNFINISHED };
-      window.webContents[step]();
-      assert.deepStrictEqual(events, []);
+      for (const answer of [{ ok: false, url: UNFINISHED }, null]) {     // null: the host didn't answer in time
+        answers['window.navigation'] = answer;
+        window.webContents[step]();
+        assert.deepStrictEqual(events, []);
+      }
     }
     // Nor has the app left the page: its own script goes on, as if nobody had asked
     host('willNavigate', { url: QUICK });
@@ -559,6 +561,37 @@ const cases = {
     window.webContents.goBack();
     assert.deepStrictEqual(events, [['navigate', FIRST]]);
     assert.strictEqual(window.webContents.getURL(), FIRST);
+  },
+  async 'a step that the host takes leaves the page, which then did not move on by itself'() {
+    const { window, host, load, answers } = start();
+    const its = load(UNFINISHED);
+    starts(host, its.id, UNFINISHED);
+    host('didNavigate', { url: UNFINISHED });
+    answers['window.navigation'] = { ok: true, url: FIRST };
+    window.webContents.goBack();
+    host('willNavigate', { url: FIRST });
+    host('didFailLoad', { loadId: its.id, url: UNFINISHED, ...CANCELLED });
+    await rejected(its, '', -3, UNFINISHED);
+  },
+  // A reload that never starts: the shim waits for it a while (CUT_LOAD_WAITS)
+  async 'one reload that never starts ends the loading, but not the wait for a later one, nor in a window that is gone'() {
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
+    const cutByReload = () => {
+      const it = start();
+      const its = it.load(UNFINISHED);
+      starts(it.host, its.id, UNFINISHED);
+      it.host('didNavigate', { url: UNFINISHED });
+      it.window.webContents.reload();
+      it.host('didFailLoad', { loadId: its.id, url: UNFINISHED, ...CANCELLED });
+      it.events.length = 0;
+      return it;
+    };
+    const [once, twice, gone] = [cutByReload(), cutByReload(), cutByReload()];
+    twice.window.webContents.reload();
+    gone.window.destroy();
+    await wait();
+    assert.deepStrictEqual([once.events, twice.events, gone.events], [[STOPS], [], []]);
+    assert.strictEqual(twice.window.webContents.isLoading(), true);
   },
   async 'a load is under way from the call to its end, at its own address'() {
     const { window, host, load } = page();
