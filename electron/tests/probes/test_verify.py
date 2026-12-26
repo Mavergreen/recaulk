@@ -287,6 +287,10 @@ def alt_value(mode, **changes):
     return value
 
 
+LANE_PANES = {"mode": "lane-panes", "pf_after_panes": LANE_SUITES["pf_after_suites"]}
+LANE_NODE = {"mode": "lane-node", "pf_after_node": LANE_SUITES["pf_after_suites"]}
+
+
 class VerifyTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="test-verify.")
@@ -300,6 +304,13 @@ class VerifyTest(unittest.TestCase):
             f.write(text)
         return path
 
+    def assert_judged(self, code, out, err):
+        """verify.py ends every run with its stage0: line. One without it was seen on 2026-12-25, with nothing on
+        stderr, and the failure did not say whether the child had been killed."""
+        if not out or not out.splitlines()[-1].startswith("stage0: "):
+            ended = "signal %d" % -code if code < 0 else "exit status %d" % code
+            self.fail("verify.py printed no stage0: line last: %s, stderr %r, stdout %r" % (ended, err, out))
+
     def verify(self, reports, toy=True, rules=None, around=True):
         # as `gh run view --log` prints a job: a prefix before each line, and other lines around them
         if around:  # a whole run also has its lane and server lines
@@ -312,6 +323,7 @@ class VerifyTest(unittest.TestCase):
             cmd += ["--rules", self.write("rules.py", rules or TOY_RULES)]
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         out, err = p.communicate()
+        self.assert_judged(p.returncode, out, err)
         self.assertEqual(err, "")
         return p.returncode, out.splitlines()
 
@@ -978,8 +990,27 @@ class VerifyTest(unittest.TestCase):
         p = subprocess.Popen([sys.executable, "-B", VERIFY, self.write("log", log)], stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, universal_newlines=True)
         out, err = p.communicate()
+        self.assert_judged(p.returncode, out, err)
         self.assertEqual(err, "")
         return p.returncode, [l for l in out.splitlines() if not l.startswith("  ")]
+
+    def test_a_verifier_that_gave_no_verdict_says_how_it_ended(self):
+        global VERIFY
+        real = VERIFY
+        try:
+            for source, ended in (("import os; os.kill(os.getpid(), 9)", "signal 9"), ("", "exit status 0"),
+                                  ("import sys; sys.stderr.write('why'); sys.exit(3)", "exit status 3"),
+                                  ("print('selftest: PASS')", "exit status 0")):
+                VERIFY = self.write("stand-in.py", source)
+                for run in (lambda: self.verify([ALIVE]), self.everything):
+                    with self.assertRaises(AssertionError) as failed:
+                        run()
+                    said = str(failed.exception)
+                    self.assertIn("verify.py printed no stage0: line last: %s" % ended, said)
+                    self.assertIn("stderr %r" % ("why" if "why" in source else ""), said)
+                    self.assertIn("stdout %r" % ("selftest: PASS\n" if "print" in source else ""), said)
+        finally:
+            VERIFY = real
 
     def test_a_mode_reported_twice_is_incomplete(self):
         # spec: verify.py not_once -- two reports of one mode leave it unknown which to judge
@@ -989,6 +1020,84 @@ class VerifyTest(unittest.TestCase):
             code, out = self.everything(json.dumps(line))
             self.assertIn("%s: INCOMPLETE reported 2 times" % mode, out)
             self.assertEqual((code, out[-1]), (1, "stage0: INCOMPLETE"), mode)
+
+    def test_failed_trace_hooks_alone_fail_the_job(self):
+        # spec: electron/tests/baseline/guest-baseline.sh -- it reports the mode only when trace_hooks.py failed
+        self.assertEqual((self.everything()[0], self.everything()[1][-1]), (0, "stage0: PASS"))
+        code, out = self.everything('{"mode": "trace-hooks", "status": "failed", "reason": "trace_hooks.py exited 1"}')
+        self.assertIn("trace-hooks: FAIL unknown mode", out)
+        self.assertEqual((code, out[-1]), (1, "stage0: FAIL"))
+
+    def stage1(self, which="stage1-before", **changes):
+        """The lines of stage-1 lane WHICH when it passes. CHANGES replace the lines of a part, and None drops them."""
+        known, = verify.KNOWN_FAILING
+        sets = verify.STAGE1_SETS[which]
+        found = {
+            "lane": [{"lane": which}],
+            "pass": [dict(baseline(n, {known: "FAIL"}), set=name, attempt=n) for name in sets for n in range(1, 6)],
+            "varying": [{"status": "ok", "lanes": ["a"], "of": 9}],
+            "compare": [{"set": name, "status": "ok", "differences": 0} for name in sets[1:]],
+            "details": [{"set": name, "status": "ok", "differences": 0} for name in sets[1:]],
+            "unit": [{"name": name, "status": "PASS"} for name in verify.STAGE1_UNITS],
+            "downloads": [{"attempt": 1, "status": "ok"}] if which == "stage1-before" else [],
+            "raw": [{"name": "%s-%d" % (name, n), "status": "printed"} for name in sets for n in range(1, 6)],
+            "end": [{}]}
+        found.update(changes)
+        return [dict(one, mode="stage1", part=part) for part in found for one in found[part] or []]
+
+    def test_stage1_passes_beside_stage0_and_both_are_needed(self):
+        for lane in ("stage1-before", "stage1-final"):
+            code, out = self.everything(*[json.dumps(one) for one in self.stage1(lane)])
+            self.assertEqual((code, out[-1]), (0, "stage0: PASS"))
+            self.assertTrue(out[-2].startswith("stage1: PASS (%s: 1 of 9 lanes vary" % lane), out)
+        code, out = self.everything(*[json.dumps(one) for one in self.stage1(unit=None)])
+        self.assertEqual((code, out[-1]), (1, "stage0: PASS"))
+        self.assertTrue(out[-2].startswith("stage1: INCOMPLETE unit download_race: no report"), out)
+
+    def test_stage1_without_a_part_never_passes(self):
+        for lane in ("stage1-before", "stage1-final"):
+            for part in sorted(set(one["part"] for one in self.stage1(lane))):
+                verdict = verify.judge_stage1(self.stage1(lane, **{part: None}))
+                self.assertTrue(verdict.startswith("INCOMPLETE "), "%s without %s: %s" % (lane, part, verdict))
+
+    def test_stage1_judges_each_part(self):
+        passes = [one for one in self.stage1() if one["part"] == "pass"]
+        final = [one for one in self.stage1("stage1-final") if one["part"] == "pass"]
+        raw = [one for one in self.stage1() if one["part"] == "raw"]
+        crash = {"set": "before", "attempt": 6, "status": "incomplete", "reason": "check-suite exit 2", "crashed": True}
+        for lane, changes, starts in (
+                ("stage1-before", {"pass": passes + [crash]}, "PASS (stage1-before: before pass 6 crashed"),
+                ("stage1-before", {"raw": raw[:4] + [dict(raw[4], status="dropped")]}, "INCOMPLETE raw traces not printed: before-5 ("),
+                ("stage1-before", {"raw": raw[1:]}, "INCOMPLETE raw traces not printed: before-1 ("),
+                ("stage1-before", {"pass": passes + [crash], "raw": raw + [{"name": "before-6", "status": "dropped"}]},
+                 "PASS (stage1-before: before pass 6 crashed"),
+                ("stage1-before", {"downloads": [{"attempt": 1, "status": "ok", "failed": 0},
+                                                 {"attempt": 2, "status": "ok", "failed": 1}]},
+                 "PASS (stage1-before: 1 of 9 lanes vary; downloads alone: 2 run(s), no crash; a check failed in downloads run(s) 2)"),
+                ("stage1-before", {"pass": passes[1:] + [crash]}, "INCOMPLETE before: 4 of 5 complete passes"),
+                ("stage1-before", {"pass": passes[1:] + [baseline(1, set="before", attempt=1)]},
+                 "FAIL before pass 1: not the known failure alone: 11-web-contents / a failed load reports the failure passes"),
+                ("stage1-final", {"pass": final + [dict(crash, set="after")]}, "FAIL after pass 6 crashed"),
+                ("stage1-final", {"pass": final + [dict(crash, set="deferred", crashed=False)]}, "INCOMPLETE deferred pass 6"),
+                ("stage1-final", {"compare": [{"set": "after", "status": "ok", "differences": 2},
+                                              {"set": "deferred", "status": "ok", "differences": 9}]},
+                 "FAIL after traces: 2 difference(s) ("),
+                ("stage1-final", {"details": [{"set": "after", "status": "ok", "differences": 0},
+                                              {"set": "deferred", "status": "ok", "differences": 1}]},
+                 "FAIL deferred checks: 1 difference(s)"),
+                ("stage1-before", {"unit": [{"name": name, "status": "FAIL exit 7"} for name in verify.STAGE1_UNITS]},
+                 "FAIL unit download_race: FAIL exit 7"),
+                ("stage1-before", {"unit": [{"name": name, "status": "NOTRUN x"} for name in verify.STAGE1_UNITS]},
+                 "INCOMPLETE unit download_race: NOTRUN x"),
+                ("stage1-before", {"downloads": [{"attempt": 1, "status": "incomplete", "crashed": True}]}, "PASS ("),
+                ("stage1-before", {"downloads": [{"attempt": 1, "status": "incomplete", "reason": "timeout"}]},
+                 "INCOMPLETE downloads run 1: timeout"),
+                ("stage1-before", {"raw": [{"name": "before-1", "status": "dropped"}]}, "INCOMPLETE raw traces not printed: before-1 before-2 before-3 before-4 before-5 ("),
+                ("stage1-before", {"varying": [{"status": "incomplete", "reason": "x"}]}, "INCOMPLETE varying: x"),
+                ("stage1-before", {"odd": [{}]}, "FAIL unknown part odd"),
+                ("stage1-before", {"lane": [{"lane": "stage1-before"}, {"lane": "stage1-final"}]}, "INCOMPLETE no one lane")):
+            verdict = verify.judge_stage1(self.stage1(lane, **changes))
+            self.assertTrue(verdict.startswith(starts), "%s: want %s" % (verdict, starts))
 
     def test_an_unreadable_report_line_is_incomplete(self):
         # spec: verify.py read_reports -- a line that is no report could have been any mode's

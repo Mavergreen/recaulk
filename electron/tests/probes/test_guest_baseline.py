@@ -61,8 +61,9 @@ def suite_report():
     return "\n".join(out)
 
 
-@unittest.skipUnless(shutil.which("node"), "check-suite.sh needs node")
-class GuestBaselineTest(unittest.TestCase):
+class Fixture(unittest.TestCase):
+    """A fake guest: guest-baseline.sh beside fake suites, with a stub for each command that would touch a system."""
+
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="test-guest-baseline.")
         self.log = os.path.join(self.dir, "log")
@@ -70,7 +71,7 @@ class GuestBaselineTest(unittest.TestCase):
         os.makedirs(os.path.join(here, "check"))
         os.makedirs(os.path.join(here, "upstream", "runtime", "js"))
         os.makedirs(os.path.join(here, "upstream", "tests", "app"))
-        for name in ("guest-baseline.sh", "assemble.sh"):
+        for name in ("guest-baseline.sh", "assemble.sh", "bound.py"):
             shutil.copy(os.path.join(BASELINE, name), here)
         shutil.copy(os.path.join(ROOT, "tests", "electron", "check-suite.sh"), os.path.join(here, "check"))
         shutil.copytree(EXPECTED, os.path.join(here, "check", "expected"))
@@ -80,6 +81,9 @@ class GuestBaselineTest(unittest.TestCase):
         self.write(os.path.join(here, "electron-webkit-host"),
                    '#!/bin/sh\necho "host $0 TMPDIR=$TMPDIR suites=${API_TEST_SUITES-unset}" >> "%s"\n'
                    'cat "%s"\nexit 1\n' % (self.log, os.path.join(self.dir, "report")))
+        self.write(os.path.join(here, "trace_hooks.py"),
+                   'import os, sys, time\nopen(os.environ["LOG"], "a").write("trace_hooks %s\\n" % sys.argv[1])\n'
+                   'time.sleep(float(os.environ.get("HOOKS_SLEEP", 0)))\nsys.exit(int(os.environ.get("HOOKS_STATUS", 0)))\n')
         bin = os.path.join(self.dir, "bin")
         os.mkdir(bin)
         for name, body in STUBS.items():
@@ -87,7 +91,8 @@ class GuestBaselineTest(unittest.TestCase):
         # the installed node: any bytes, pinned by their SHA-256
         self.node = os.path.join(self.dir, "node24", "node")
         os.mkdir(os.path.dirname(self.node))
-        os.symlink(shutil.which("node"), self.node)
+        # small, because every run copies it into its bundle
+        self.write(self.node, '#!/bin/sh\nexec "%s" "$@"\n' % shutil.which("node"))
         sha = subprocess.check_output(["sh", "-c", 'shasum -a 256 < "$1"', "sh", self.node],
                                       universal_newlines=True).split()[0]
         self.write(os.path.join(here, "pins"), "NODE24_NODE_SHA256=%s\n" % sha)
@@ -102,7 +107,7 @@ class GuestBaselineTest(unittest.TestCase):
         self.write(self.marker, "#!/bin/sh\n")
         self.env = dict(os.environ, LOG=self.log, HOME=self.home, PATH=bin + os.pathsep + os.environ["PATH"],
                         TMPDIR=os.path.join(self.dir, "tmp"), GUEST_AQUA=os.path.join(bin, "guest-macosx-aqua"),
-                        GUEST_MARKER=self.marker, PYTHON=sys.executable, BASELINE_NODE=self.node,
+                        GUEST_MARKER=self.marker, PYTHON=os.environ.get("GUEST_PYTHON", sys.executable), BASELINE_NODE=self.node,
                         PLISTBUDDY=os.path.join(bin, "PlistBuddy"), API_TEST_SUITES="leaked",
                         RECAULK_ELECTRON_PROBES="true",
                         DARWIN=os.path.join(self.dir, "darwin"))
@@ -136,6 +141,9 @@ class GuestBaselineTest(unittest.TestCase):
     def launches(self, log):
         return len([l for l in log if l.startswith("host ")])
 
+
+@unittest.skipUnless(shutil.which("node"), "check-suite.sh needs node")
+class GuestBaselineTest(Fixture):
     def test_five_judged_runs_each_on_a_fresh_keychain(self):
         out, log, reports = self.run_guest()
         self.assertEqual([(r["run"], r["status"], r.get("exit")) for r in reports],
@@ -190,18 +198,21 @@ class GuestBaselineTest(unittest.TestCase):
         self.assertEqual(self.launches(log), 0)
 
     def test_a_step_past_its_bound_is_stopped_and_no_run_follows(self):
-        self.write(os.path.join(self.here, "assemble.sh"), '#!/bin/sh\necho "assemble" >> "$LOG"\nsleep 60\n')
-        out, log, reports = self.run_guest(BASELINE_STEP_WATCHDOG="1")
-        why = "run 1: assemble.sh passed its bound of 1 s"
+        # it outlasts the bound by 10 s, so that one that is only waited for soon says it finished
+        self.write(os.path.join(self.here, "assemble.sh"),
+                   '#!/bin/sh\necho "assemble" >> "$LOG"\nsleep 30\necho "finished" >> "$LOG"\n')
+        out, log, reports = self.run_guest(BASELINE_STEP_WATCHDOG="20")
+        why = "run 1: assemble.sh passed its bound of 20 s"
         self.assertEqual([(r["run"], r["status"], r["reason"]) for r in reports],
                          [(n, "incomplete", why) for n in range(1, 6)])
         self.assertEqual(log.count("assemble"), 1)
+        self.assertNotIn("finished", log)
         self.assertEqual(self.launches(log), 0)
         self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
 
     def test_a_security_call_past_its_bound_is_stopped_and_its_keychain_never_made(self):
-        _, log, reports = self.run_guest(BASELINE_STEP_WATCHDOG="1", HANG_CREATE_KEYCHAIN="1")
-        why = "run 1: security passed its bound of 1 s"
+        _, log, reports = self.run_guest(BASELINE_STEP_WATCHDOG="20", HANG_CREATE_KEYCHAIN="1")
+        why = "run 1: security passed its bound of 20 s"
         self.assertEqual([(r["run"], r["status"], r["reason"]) for r in reports],
                          [(n, "incomplete", why) for n in range(1, 6)])
         created = [l.split()[-1] for l in log if l.startswith("security create-keychain ")]
@@ -236,6 +247,48 @@ class GuestBaselineTest(unittest.TestCase):
                          [(n, "security default-keychain exited 2") for n in range(1, 6)])
         self.assertFalse([l for l in log if l.startswith("security create-keychain ")], log)
 
+    def test_the_trace_hooks_are_tested_once_before_the_suites(self):
+        _, log, _ = self.run_guest()
+        tested = [n for n, l in enumerate(log) if l.startswith("trace_hooks ")]
+        self.assertEqual([log[n] for n in tested], ["trace_hooks " + self.here])
+        self.assertLess(tested[0], min(n for n, l in enumerate(log) if l.startswith("host ")))
+
+    def test_the_suites_run_and_the_job_fails_when_the_trace_hooks_fail(self):
+        out, log, reports = self.run_guest(HOOKS_STATUS="7")
+        self.assertEqual(reports[0], {"mode": "trace-hooks", "status": "failed", "reason": "trace_hooks.py exited 7"})
+        self.assertEqual([(r["mode"], r.get("run"), r["status"]) for r in reports[1:]],
+                         [("baseline", n, "ok") for n in range(1, 6)], out)
+        self.assertEqual(self.launches(log), 5)
+        code, verdicts = self.judged(out)
+        self.assertEqual(verdicts, ["trace-hooks: FAIL unknown mode"])
+        self.assertNotEqual(code, 0)
+
+    def test_trace_hooks_past_their_bound_are_stopped_and_have_failed(self):
+        # no suite fits the budget, so that only the hooks meet the bound
+        _, _, reports = self.run_guest(HOOKS_SLEEP="60", BASELINE_STEP_WATCHDOG="3", BASELINE_BUDGET="1")
+        self.assertEqual(reports[0], {"mode": "trace-hooks", "status": "failed", "reason": "trace_hooks.py exited 124"})
+        self.assertEqual([r["mode"] for r in reports[1:]], ["baseline"] * 5)
+
+    def test_nothing_is_reported_of_trace_hooks_that_pass(self):
+        out, _, reports = self.run_guest()
+        self.assertEqual([r["mode"] for r in reports], ["baseline"] * 5)
+        self.assertEqual(self.judged(out)[1], [])
+
+    def judged(self, out):
+        """(verify.py's exit status on OUT, its verdict lines on trace-hooks)."""
+        path = os.path.join(self.dir, "job")
+        self.write(path, out)
+        p = subprocess.Popen([sys.executable, "-B", os.path.join(HERE, "verify.py"), path], stdout=subprocess.PIPE,
+                             universal_newlines=True)
+        lines = p.communicate()[0].splitlines()
+        return p.returncode, [l for l in lines if l.startswith("trace-hooks")]
+
+    def test_the_trace_hooks_count_against_the_budget(self):
+        _, log, reports = self.run_guest(HOOKS_SLEEP="5", BASELINE_WATCHDOG="10", BASELINE_BUDGET="12")
+        self.assertEqual([(r["status"], r.get("reason")) for r in reports],
+                         [("incomplete", "no room for another run in the budget of 12 s")] * 5)
+        self.assertEqual(self.launches(log), 0)
+
     def test_prepare_lists_the_family_launchd_agents(self):
         out = self.phase("prepare", self.inputs, self.state)
         self.assertIn("electron guest-baseline: launchd after prepare: -\t0\torg.mavergreen.updater.example",
@@ -245,9 +298,9 @@ class GuestBaselineTest(unittest.TestCase):
 
     def test_a_run_that_does_not_fit_the_budget_does_not_start(self):
         host = os.path.join(self.here, "electron-webkit-host")
-        self.write(host, read(host).replace("exit 1", "sleep 3\nexit 1"))
-        _, log, reports = self.run_guest(BASELINE_WATCHDOG="10", BASELINE_BUDGET="12")
-        why = "no room for another run in the budget of 12 s"
+        self.write(host, read(host).replace("exit 1", "sleep 15\nexit 1"))
+        _, log, reports = self.run_guest(BASELINE_WATCHDOG="60", BASELINE_BUDGET="70")
+        why = "no room for another run in the budget of 70 s"
         self.assertEqual([(r["status"], r.get("reason")) for r in reports],
                          [("ok", None)] + [("incomplete", why)] * 4)
         self.assertEqual(self.launches(log), 1)
