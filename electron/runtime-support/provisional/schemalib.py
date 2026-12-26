@@ -43,11 +43,17 @@ class Refused(ValueError):
 class Known:
     """The content's names: SETS has those of this content, and SHAPES what any later content's could be."""
 
-    def __init__(self, sets, shapes):
-        self.sets, self.shapes = sets, shapes
+    def __init__(self, sets, shapes, unknown=None):
+        """UNKNOWN, a set, gets each name that only a later content can have."""
+        self.sets, self.shapes, self.unknown = sets, shapes, unknown
 
     def has(self, sort, text, newer):
-        return text in self.sets[sort] or (newer and bool(self.shapes[sort](text)))
+        if text in self.sets[sort]:
+            return True
+        later = newer and bool(self.shapes[sort](text))
+        if later and self.unknown is not None:
+            self.unknown.add(text)
+        return later
 
 
 def _need(truth, where, why):

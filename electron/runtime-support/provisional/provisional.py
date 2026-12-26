@@ -48,6 +48,11 @@ class Content:
         self.files = files
         self.revision = files["content.json"]["content"]
         self.table = files["defaults-table.json"]
+        # spec: Drydock's amendment 10, B -- none of these is recorded, so within I = 1 none may be constrained
+        constrained = {x["name"] for x in files["preferences.json"]["preferences"] if x["class"] == "constrained"} - {"session"}
+        for x in [x for v in self.table["versions"] for x in v["preferences"] if x["name"] in constrained]:
+            if not set(x["types"]) <= {"boolean", "string"}:
+                raise c.ContentError("%s is constrained, and no receipt can record it" % x["name"])
         names = {x["name"] for x in files["preferences.json"]["preferences"]} - {"session"}
         attributes = {a["name"] for v in self.table["versions"] for a in v["webview"]["attributes"]} | {"webpreferences"}
         self.known = s.Known({
@@ -95,9 +100,9 @@ def _parse(data, schema):
     return value
 
 
-def _shape(schema, value, content, newer=False):
+def _shape(schema, value, content):
     try:
-        s.check(schema, value, content.known, newer)
+        s.check(schema, value, content.known)
     except s.Refused as e:
         _refuse("shape", str(e))
 
@@ -230,10 +235,6 @@ def _paths(r, content):
     loads = r["files"]["load_before"]
     wanted += addons + [i for x in loads for i in x["images"]]
     wanted += [x["source"]["path"] for x in creations] + [i["path"] for f in r["findings"] for i in f["places"]]
-    preloads = {v for x in creations if "preload" in x["values"] for v in _several(x["values"]["preload"])} - {None}
-    outside = sorted(v for v in preloads if v.split("/")[0] not in ROOTS)
-    _need(not outside, "paths", "these preloads are not in the payload: %s" % outside)
-    wanted += ["Contents/Resources/" + v for v in preloads]
     _need(set(wanted) <= files, "paths", "these are no files of files.outputs: %s" % sorted(set(wanted) - files))
     strange = sorted({x["addon"] for x in loads} - set(addons))
     _need(not strange, "paths", "these are no addons of requirements.node: %s" % strange)
@@ -250,6 +251,15 @@ def _paths(r, content):
     links = {fold(n): f["target"] for n, f in outputs.items() if f["state"] == "linked"}
     for n in sorted(n for n, f in outputs.items() if f["state"] == "linked"):
         _need(_follow(n, links), "paths", "the link %r leaves Contents, or goes round in a circle" % n)
+
+    def real(path):
+        return "/".join(_follow(path, links) or ["nowhere"])
+    # spec: electron/content/grammar.md "The recorded set", rule 6 -- the runtime compares what payload_path gives, so a preload
+    #       that it would name otherwise matches nothing
+    for v in {v for x in creations if "preload" in x["values"] for v in _several(x["values"]["preload"])} - {None}:
+        at = "Contents/Resources/" + v
+        _need(real(at) in files and d.payload_path(at, "Contents/Resources", ROOTS, real) == v, "paths",
+              "the preload %r is no file of the payload, or not as the runtime names it" % v)
 
 
 def _ranges(r, content):
@@ -320,6 +330,7 @@ def check_configurations(r, content=CONTENT):
     f, version, app = content.files, r["input"]["electron"]["version"], records(r)[0]
     row, classes = d.version_row(content.table, version), f["classes.json"]["classes"]
     here = {p["name"] for p in row["preferences"]}
+    isolation = {p["name"] for p in f["preferences.json"]["preferences"] if p["class"] == "isolation"}
 
     def judge(creation, among):
         return d.classify(dict(f["classes.json"], classes=among), f["constraints.json"], f["preferences.json"], content.table,
@@ -332,18 +343,25 @@ def check_configurations(r, content=CONTENT):
         # spec: electron/content/grammar.md "The recorded set", rule 4 -- the table never excuses partition and preload
         given = {n: _value(v) for n, v in x["values"].items() if n in here and (
             n in ("partition", "preload") or not v["provenance"].startswith("default("))}
-        if "preload" in given:
-            given["preload"] = absolute(given["preload"])
+        # a null that the table gives is a preference that nobody set
+        whole = {n: d.ABSENT if v["value"] is None and n not in given else _value(v) for n, v in x["values"].items() if n in here}
+        for values in (given, whole):
+            if "preload" in values:
+                values["preload"] = absolute(values["preload"])
         creation = {"handlers": {n: _value(v) for n, v in x["handlers"].items()}, "kind": x["kind"], "preferences": given,
                     "unknown_keys": False}
+        inherits = x["kind"] in ("webview", "window-open")
         try:
-            outcome, why = judge(creation, classes)
-            if outcome != "supported" and x["kind"] in ("webview", "window-open"):
-                # the rest may be from an opener or a page that the record doesn't have, so the check at creation decides them
+            outcome, why = judge(dict(creation, preferences=whole) if inherits else creation, classes)
+            if outcome != "supported" and inherits:
+                # a default may have been corrected since, and may be from an opener or a page that the record doesn't have, so
+                # the check at creation decides those
                 left = here - set(given)
                 remote = {"remote": {"kind": "any"}} if row["remote"]["preference"] in left else {}
                 loose = [dict(k, preferences={n: v for n, v in k["preferences"].items() if n not in left}, **remote) for k in classes]
-                if any(judge(creation, [k])[0] == "supported" for k in loose):
+                # the others stay, because what an isolation preference would be unset can hang on them
+                context = {n: v for n, v in whole.items() if n in given or n not in isolation}
+                if any(judge(dict(creation, preferences=context), [k])[0] == "supported" for k in loose):
                     outcome = "supported"
         except c.ContentError as e:
             _refuse("configurations", str(e))
@@ -361,20 +379,38 @@ def check_presented(r, requirements, real):
     for n in MEASURED:
         value = real.get(n)
         _need(isinstance(value, str), "presented", "the runtime couldn't read its own %s" % n)
+        if n == "process.versions.node" and value.split(".")[0] != said[n].split(".")[0]:
+            continue    # check_node's
         _need((value + ".").startswith(said[n] + "."), "presented", "%s is %s, and the app was converted for %s" % (n, value, said[n]))
 
 
-def read_line(data, content=CONTENT, schema=OBSERVATION):
-    """The observation in one line, or Refused with the rule's id first."""
+def check_node(r, real):
+    """spec: receipt-schema.json, rule node -- whether the major of the running Node, in REAL as for check_presented, is another
+    than the original's or than the one R's app was converted for. Refused, if it is and R is strict."""
+    value = real.get("process.versions.node")
+    _need(isinstance(value, str) and re.fullmatch(r"[0-9]+\..*", value, re.S), "node",
+          "the runtime couldn't read its own Node's version")
+    original, recorded = r["input"]["electron"]["node"], r["environment"]["process.versions.node"]
+    differs = any(v.split(".")[0] != value.split(".")[0] for v in (original, recorded))
+    _need(not differs or r["mode"] != "strict", "node",
+          "this runtime has Node %s; the app was made for %s, and converted for %s" % (value, original, recorded))
+    return differs
+
+
+def read_line(data, content=CONTENT, schema=OBSERVATION, unknown=None):
+    """The observation in one line, or Refused with the rule's id first. UNKNOWN, a set, gets the names that CONTENT lacks,
+    which report marks as unknown."""
     _need(data.endswith(b"\n"), "file", "the line has no end")
     _need(len(data) <= schema["limits"]["bytes"], "file", "it has %d bytes" % len(data))
     x = _parse(data[:-1], schema)
     runtime = x.get("runtime") if isinstance(x, dict) else None
     _interface(schema, runtime)
     revision = runtime.get("content")
-    _shape(schema, x, content, type(revision) is int and revision > content.revision)
+    try:
+        s.check(schema, x, s.Known(content.known.sets, content.known.shapes, unknown),
+                type(revision) is int and revision > content.revision)
+    except s.Refused as e:
+        _refuse("shape", str(e))
     e = x["event"]
     _need(e["kind"] != "status-worse" or c.got_worse(e["before"], e["now"]), "worse", "the status didn't get worse")
-    _need(e["kind"] != "requirement-refused" or "addon" not in e or e["requirement"] in ("addon", "cxx-runtime"), "addon",
-          "it names an addon, and the requirement isn't about one")
     return x
