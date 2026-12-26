@@ -2,7 +2,8 @@
 # spec: electron/tests/stage2/run_facts.py -- two loopback origins that serve pages/, with what a row needs a page's headers to say
 """usage: fact_server.py PAGES STATE
 
-Writes STATE/origins, a JSON object with "a" and "b", once both listen; serves until killed. A page's query may ask for
+Writes STATE/origins, a JSON object with "a" and "b", once both listen: 127.0.0.1 and localhost, which are two sites, since WebKit changes
+the process between sites and a port is no part of one; serves until killed. A page's query may ask for
   csp=POLICY       a Content-Security-Policy
   charset=NAME     that name in its Content-Type
   open=1           Access-Control-Allow-Origin: *
@@ -117,13 +118,13 @@ class Server(ThreadingMixIn, HTTPServer):
 
 def main(pages, state):
     origins = {}
-    for name in ("a", "b"):
+    for name, host in (("a", "127.0.0.1"), ("b", "localhost")):
         server = Server(("127.0.0.1", 0), Handler)
         server.pages = pages
         thread = threading.Thread(target=server.serve_forever)
         thread.daemon = True
         thread.start()
-        origins[name] = "http://127.0.0.1:%d" % server.server_port
+        origins[name] = "http://%s:%d" % (host, server.server_port)
     path = os.path.join(state, "origins")
     with open(path + ".new", "w") as out:
         out.write(json.dumps(origins))

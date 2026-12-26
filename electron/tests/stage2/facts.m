@@ -18,10 +18,12 @@ static FactsHost *plainHost(NSString *path) {
 }
 
 // ---- F1: does a commit reach the host before any claim, and each claim before the page's own first script? Half of the loads inject
-// the preload's world first and half the private one. Control: a claim by the page itself, which must be refused.
+// the preload's world first and half the private one. Some go to the other site, for which WebKit has another web process, as do half of
+// the pages left. Controls: that the process did change, and a claim by the page itself, which must be refused.
 
 static void f1(void) {
     NSMutableDictionary *loads = [NSMutableDictionary dictionary], *restored = [NSMutableDictionary dictionary];
+    int loadsCrossed = 0, restoredCrossed = 0;
     for (int first = 0; first < 2; first++) {
         FactsHost *host = [[FactsHost alloc] initWithStore:nil];
         FactsBridge *bridge = [[FactsBridge alloc] initWithHost:host preload:@"" privateFirst:first];
@@ -31,7 +33,10 @@ static void f1(void) {
         } copy];
         for (int n = 0; n < 50; n++) {
             [host->order setString:@""];
-            if ([host load:factsURL(factsA, [NSString stringWithFormat:@"/first.html?%d", n])]) add(loads, [[host->order copy] autorelease]);
+            pid_t before = [host process];
+            if (![host load:factsURL(n >= 40 && n % 2 == 0 ? factsB : factsA, [NSString stringWithFormat:@"/first.html?%d", n])]) continue;
+            add(loads, [[host->order copy] autorelease]);
+            if (n && before && [host process] != before) loadsCrossed++;
         }
         if (!first) continue;
         factsCheck(@"loads", loads);
@@ -42,24 +47,28 @@ static void f1(void) {
                                       @"preload_same_document": @([bridge->claimed containsObject:@"preload"])});
 
         int persisted = 0;
-        for (int n = 0; n < 12; n++) {
-            if (![host load:factsURL(factsA, @"/kept.html")] || ![host load:factsURL(factsA, PLAIN)]) continue;
+        for (int n = 0; n < 14; n++) {
+            if (![host load:factsURL(factsA, @"/kept.html")] || ![host load:factsURL(n % 2 ? factsB : factsA, PLAIN)]) continue;
             [host->order setString:@""];
+            pid_t before = [host process];
             int finishes = host->finishes;
             [host->view goBack];
             [host settled:finishes + 1];
             factsUntil(2, ^BOOL { return [bridge->claimed count] == 2; });
             if (!yes([host in:nil run:@"window.kept"])) continue;
             persisted++;
+            if (before && [host process] != before) restoredCrossed++;
             add(restored, [[host->order copy] autorelease]);
         }
         factsCheck(@"restored", @{@"orders": restored, @"persisted": @(persisted)});
+        factsCheck(@"crossed", @{@"loads": @(loadsCrossed), @"restored": @(restoredCrossed)});
     }
 }
 
 // ---- F2: while a page closes, is each event sent, what does sendSync's prompt() give, and does a send arrive, before or after the next
-// commit? What the preload saw is kept in localStorage, which another view of the store reads afterwards; so "not sent" also covers an
-// event whose record was lost. Control: the same calls from a loaded page.
+// commit? What the preload saw is kept in localStorage, which another view of the store reads afterwards; so an event with
+// no sign of it was not sent, or its record was lost. Controls: the same calls from a loaded page; and that the other site's page had
+// another web process, which is what lets a message come late.
 
 static NSString *const CLOSING =
     @"const leg = new URLSearchParams(location.search).get('leg');\n"
@@ -103,7 +112,11 @@ static void f2(void) {
         factsSpin(0.5);
         if (loaded) [host in:preloadWorld() run:@"tell('loaded')"];
         else if ([leg isEqual:@"navigate-same"]) [host load:factsURL(factsA, @"/plain.html?next")];
-        else if ([leg isEqual:@"navigate-other"]) [host load:factsURL(factsB, PLAIN)];
+        else if ([leg isEqual:@"navigate-other"]) {
+            pid_t before = [host process];
+            [host load:factsURL(factsB, PLAIN)];
+            factsCheck(@"crossed", @(before && [host process] != before));
+        }
         else if ([leg isEqual:@"reload"]) {
             int finishes = host->finishes;
             [host->view reload];
@@ -235,7 +248,8 @@ static void f5(void) {
 }
 
 // ---- F6: does a path pushed in -performDragOperation:, before WebKit has the drop, reach the page before its drop event? A second
-// program (poster.m) makes each drag, and lets go in the turn it enters. Control: a path pushed 0.7 s late, which must be missed.
+// program (poster.m) makes each drag, and lets go in the turn it enters; then drags are handed to the view, in case none of those arrives.
+// Control of each: a path pushed 0.7 s late, which must be missed.
 
 static NSMutableArray *enteredToDrop;
 static double enteredAt;
@@ -271,14 +285,69 @@ static NSString *const DROPS =
     @"  if (file && paths.has(file.name)) found++;\n"
     @"}, true);\n";
 
-static NSArray *drops(int count, NSString *prefix, double seconds) {
-    NSPoint to = factsOnScreen(dropHost, 200, 150);
-    // the source's window is left of ours, which begins at 300
-    BOOL posted = factsPost(@[@"drag", @(to.x), @(to.y), @(count), [factsState stringByAppendingPathComponent:prefix], @((int)seconds)], seconds + 2);
-    factsSpin(1.5);
+// {dropped, found}, by the page's own count since it loaded.
+static NSArray *dropped(void) {
     NSArray *found = factsParsed([dropHost in:preloadWorld() run:@"JSON.stringify([dropped, found])"]);
     if ([found count] != 2) factsFinish(@"incomplete", @"the page could not say what was dropped");
-    return @[@(posted ? count : 0), [found objectAtIndex:0], [found objectAtIndex:1]];
+    return found;
+}
+static void afresh(void) {
+    if (![dropHost load:factsURL(factsA, PLAIN)]) factsFinish(@"incomplete", @"the page did not load");
+    [enteredToDrop removeAllObjects];
+}
+static int postDrags(int count, NSString *prefix) {
+    NSPoint to = factsOnScreen(dropHost, 200, 150);
+    BOOL posted = factsPost(@[@"drag", @(to.x), @(to.y), @(count), [factsState stringByAppendingPathComponent:prefix], @20], 22);
+    factsSpin(1);
+    return posted ? count : 0;
+}
+
+// NSDragging.h -- a drag that no window server sent, handed to the view by its own methods. It shows the order of a path and a drop, and
+// not that a drag arrives.
+@interface FactsDrag : NSObject <NSDraggingInfo> {
+@public
+    NSInteger valid;
+    NSDraggingFormation formation;
+    BOOL animates;
+}
+@end
+@implementation FactsDrag
+- (NSWindow *)draggingDestinationWindow { return dropHost->window; }
+- (NSDragOperation)draggingSourceOperationMask { return NSDragOperationCopy; }
+- (NSPoint)draggingLocation { return [dropHost->view convertPoint:NSMakePoint(200, 150) toView:nil]; }
+- (NSPoint)draggedImageLocation { return [self draggingLocation]; }
+- (NSImage *)draggedImage { return nil; }
+- (NSPasteboard *)draggingPasteboard { return [NSPasteboard pasteboardWithName:NSDragPboard]; }
+- (id)draggingSource { return nil; }
+- (NSInteger)draggingSequenceNumber { return 1; }
+- (void)slideDraggedImageTo:(NSPoint)point {}
+- (NSArray *)namesOfPromisedFilesDroppedAtDestination:(NSURL *)destination { return nil; }
+- (NSDraggingFormation)draggingFormation { return formation; }
+- (void)setDraggingFormation:(NSDraggingFormation)one { formation = one; }
+- (BOOL)animatesToDestination { return animates; }
+- (void)setAnimatesToDestination:(BOOL)does { animates = does; }
+- (NSInteger)numberOfValidItemsForDrop { return valid; }
+- (void)setNumberOfValidItemsForDrop:(NSInteger)count { valid = count; }
+- (void)enumerateDraggingItemsWithOptions:(NSEnumerationOptions)options forView:(NSView *)view classes:(NSArray *)classes
+                            searchOptions:(NSDictionary *)search usingBlock:(void (^)(NSDraggingItem *item, NSInteger index, BOOL *stop))block {}
+@end
+static NSArray *handDrags(int count, NSString *prefix) {
+    afresh();
+    for (int n = 0; n < count; n++) {
+        NSString *file = [factsState stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%d.txt", prefix, n]];
+        [@"stage2 drop\n" writeToFile:file atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+        NSPasteboard *board = [NSPasteboard pasteboardWithName:NSDragPboard];
+        [board clearContents];
+        [board writeObjects:@[[NSURL fileURLWithPath:file]]];
+        FactsDrag *drag = [[FactsDrag new] autorelease];
+        drag->valid = 1;
+        [dropHost->view draggingEntered:drag];
+        if ([dropHost->view prepareForDragOperation:drag]) [dropHost->view performDragOperation:drag];
+        [dropHost->view concludeDragOperation:drag];
+        factsSpin(0.1);
+    }
+    factsSpin(1);
+    return dropped();
 }
 static void f6(void) {
     enteredToDrop = [NSMutableArray new];
@@ -290,16 +359,29 @@ static void f6(void) {
     dropHost->viewClass = made;
     [dropHost preload:DROPS world:preloadWorld() everyFrame:NO];
     [dropHost show];
-    if (![dropHost load:factsURL(factsA, PLAIN)]) factsFinish(@"incomplete", @"the page did not load");
-    NSArray *quick = drops(50, @"quick", 75);
-    NSArray *sorted = [enteredToDrop sortedArrayUsingSelector:@selector(compare:)];
-    factsCheck(@"drops", @{@"posted": [quick objectAtIndex:0], @"dropped": [quick objectAtIndex:1], @"found": [quick objectAtIndex:2],
-                           @"entered_to_drop_ms": [sorted count] ? @[[sorted objectAtIndex:0], [sorted lastObject]] : @[]});
-    // a page that a drop has replaced would count from nothing
-    if (![dropHost load:factsURL(factsA, PLAIN)]) factsFinish(@"incomplete", @"the page did not load again");
+    afresh();
+    // some drags let go so soon may be refused, before the page has said that it takes one: so on until 50 were dropped
+    int posted = 0;
+    double began = factsNow();
+    NSArray *real = nil;
+    for (int round = 0; round < 10 && factsNow() - began < 65000; round++) {
+        posted += postDrags(10, [NSString stringWithFormat:@"quick%d", round]);
+        real = dropped();
+        int arrived = [[real objectAtIndex:0] intValue];
+        if (arrived >= 50 || (round == 1 && !arrived)) break;
+    }
+    factsCheck(@"drops", @{@"posted": @(posted), @"dropped": [real objectAtIndex:0], @"found": [real objectAtIndex:1],
+                           @"entered_to_drop_ms": [[enteredToDrop copy] autorelease]});
     late = YES;
-    NSArray *slow = drops(5, @"slow", 15);
-    factsCheck(@"slow", @{@"dropped": [slow objectAtIndex:1], @"found": [slow objectAtIndex:2]});
+    afresh();
+    if ([[real objectAtIndex:0] intValue]) postDrags(5, @"slow");
+    NSArray *slow = dropped();
+    factsCheck(@"slow", @{@"dropped": [slow objectAtIndex:0], @"found": [slow objectAtIndex:1]});
+    NSArray *lates = handDrags(3, @"handed-late");
+    late = NO;
+    NSArray *handed = handDrags(10, @"handed");
+    factsCheck(@"simulated", @{@"dropped": [handed objectAtIndex:0], @"found": [handed objectAtIndex:1], @"slow_dropped": [lates objectAtIndex:0],
+                               @"slow_found": [lates objectAtIndex:1]});
 }
 
 // ---- F7: does interactionState carry a history to another view? What does a state it cannot read do? Control: an ordinary reload, which
@@ -478,10 +560,11 @@ static void f11(void) {
     decide(decision);
 }
 @end
+// "timed out" is the page's own clock, which starts once it may ask; "no answer" is ours
 static NSString *const PLACE =
     @"window.place = navigator.geolocation ? '' : 'absent';\n"
     @"if (!place) navigator.geolocation.getCurrentPosition(() => { place = 'given'; },\n"
-    @"  (e) => { place = { 1: 'denied', 2: 'unavailable' }[e.code] || 'timeout'; }, { timeout: 7000 });\n1";
+    @"  (e) => { place = { 1: 'denied', 2: 'unavailable' }[e.code] || 'timed out'; }, { timeout: 7000 });\n1";
 static NSString *place(FactsHost *host) {
     [host show];
     if (![host load:factsURL(factsA, PLAIN)]) factsFinish(@"incomplete", @"the page did not load");
@@ -506,7 +589,7 @@ static NSString *place(FactsHost *host) {
     });
     over = YES;
     dispatch_source_cancel(look);
-    NSString *answer = prompted ? @"prompted" : [found length] ? found : @"timeout";
+    NSString *answer = prompted ? @"prompted" : [found length] ? found : @"no answer";
     [host close];
     return answer;
 }
@@ -554,12 +637,12 @@ static void f13(void) {
 }
 
 // ---- F14: in a page of an old Japanese encoding, do a quote, a backslash and a newline survive the scripts' own encoding, to the host and
-// back? Control: the same text without it, which must arrive changed.
+// back? Control: the same text without it, which must arrive at the host changed. What it does on the way back is told.
 
 static NSString *const HARD = @"'\"\\\n";
 static NSString *const HARD_JS = @"'\\'\"\\\\\\n'";
 static void f14(void) {
-    NSMutableDictionary *raw = [NSMutableDictionary dictionary];
+    NSMutableDictionary *raw = [NSMutableDictionary dictionary], *back = [NSMutableDictionary dictionary];
     for (NSArray *one in @[@[@"shift_jis", @"Shift_JIS"], @[@"euc_jp", @"EUC-JP"]]) {
         NSString *name = [one objectAtIndex:0];
         FactsHost *host = [[FactsHost alloc] initWithStore:nil];
@@ -576,7 +659,7 @@ static void f14(void) {
         } copy];
         bridge->asked = [^NSString *(NSString *text) {
             if ([text hasPrefix:@"stage2:raw"]) plain = [[text substringFromIndex:10] copy];
-            return nil;
+            return [text isEqual:@"stage2:back"] ? HARD : nil;
         } copy];
         if (![host load:factsURL(factsA, [NSString stringWithFormat:@"/plain.html?charset=%@", [one objectAtIndex:1]])])
             factsFinish(@"incomplete", [name stringByAppendingString:@": the page did not load"]);
@@ -584,17 +667,22 @@ static void f14(void) {
         factsCheck(name, @{@"character_set": said([host in:nil run:@"document.characterSet"]), @"to_host": @(toHost), @"to_page": @(toPage)});
         [host in:nil run:[NSString stringWithFormat:@"prompt('stage2:raw' + %@), 1", HARD_JS]];
         [raw setObject:!plain ? @"not seen" : [plain isEqual:HARD] ? @"unchanged" : @"changed" forKey:name];
+        NSString *came = [host in:nil run:[NSString stringWithFormat:@"((text) => text === null ? 'null' : text === %@ ? 'unchanged' : 'changed')"
+                                                                     @"(prompt('stage2:back'))", HARD_JS]];
+        [back setObject:said(came) forKey:name];
     }
     factsCheck(@"raw", raw);
+    factsCheck(@"raw_back", back);
 }
 
-// ---- F15: does one prompt() end full screen, a pointer lock or an open pop-up menu? Each begins by a click that poster.m posts.
-// Control: a second without the call, after which it must still be there.
+// ---- F15: does one prompt() end full screen, a pointer lock or an open pop-up menu? Each is begun by a script, which WebKit runs as if a
+// person had clicked (WKWebView.mm evaluateJavaScript:, by reading), or else by a click that poster.m posts. Control: a second without the
+// call, after which it must still be there; and that a call is answered on such a page.
 
 @interface FactsLocker : FactsHost
 @end
 @implementation FactsLocker
-// WKUIDelegatePrivate.h, a method of the delegate, not a send: without it WebKit gives no lock (from memory of UIDelegate.mm, UNVERIFIED)
+// WKUIDelegatePrivate.h, a method of the delegate, not a send: without it WebKit gives no lock (UIDelegate.mm requestPointerLock)
 - (void)_webViewDidRequestPointerLock:(id)one completionHandler:(void (^)(BOOL allow))done { done(YES); }
 @end
 static NSString *const CALL = @"prompt('stage2:call'), 1";
@@ -606,6 +694,7 @@ static void click(FactsHost *host, double y) {
 static NSDictionary *popup(FactsHost *host) {
     __block BOOL began = NO, open = NO, without = NO, after = NO, done = NO;
     __block NSMenu *menu = nil;
+    NSMutableArray *tried = [NSMutableArray arrayWithObject:@"script"];
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     void (^later)(double, void (^)(void)) = ^(double seconds, void (^what)(void)) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), what);
@@ -627,24 +716,37 @@ static NSDictionary *popup(FactsHost *host) {
     id end = [center addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         if ([note object] == menu) open = NO;
     }];
-    click(host, 220);
-    factsUntil(4, ^BOOL { return began; });
+    [host->view evaluateJavaScript:@"document.querySelector('select').showPicker(), 1" inFrame:nil inContentWorld:nil
+                 completionHandler:^(id result, NSError *error) {}];
+    if (!factsUntil(3, ^BOOL { return began; })) {
+        [tried addObject:@"click"];
+        click(host, 220);
+        factsUntil(4, ^BOOL { return began; });
+    }
     if (began) factsUntil(4, ^BOOL { return done; });
     [center removeObserver:begin];
     [center removeObserver:end];
-    return @{@"began": @(began), @"without_call": @(without), @"after_call": @(after)};
+    return @{@"began": @(began), @"tried": tried, @"without_call": @(without), @"after_call": @(after)};
 }
 static void f15(void) {
-    for (NSArray *one in @[@[@"fullscreen", @20, @"!!document.fullscreenElement", @"document.exitFullscreen(), 1"],
-                           @[@"pointer_lock", @120, @"!!document.pointerLockElement", @"document.exitPointerLock(), 1"]]) {
+    BOOL called = NO;
+    for (NSArray *one in @[@[@"fullscreen", @20, @"!!document.fullscreenElement", @"document.exitFullscreen(), 1", @"full.requestFullscreen(), 1"],
+                           @[@"pointer_lock", @120, @"!!document.pointerLockElement", @"document.exitPointerLock(), 1", @"lock.requestPointerLock(), 1"]]) {
         FactsHost *host = [[FactsLocker alloc] initWithStore:nil];
         host->prompted = [^NSString *(NSString *text, id frame) { return @"answered"; } copy];
         [host show];
         if (![host load:factsURL(factsA, @"/states.html")]) factsFinish(@"incomplete", @"the page did not load");
         factsSpin(0.5);
-        click(host, [[one objectAtIndex:1] doubleValue]);
+        if (!called) factsCheck(@"call", @(called = yes([host in:nil run:@"prompt('stage2:call') === 'answered'"])));
         BOOL (^there)(void) = ^BOOL { return yes([host in:nil run:[one objectAtIndex:2]]); };
-        BOOL began = factsUntil(4, there), without = NO, after = NO;
+        NSMutableArray *tried = [NSMutableArray arrayWithObject:@"script"];
+        [host in:nil run:[one objectAtIndex:4]];
+        BOOL began = factsUntil(3, there), without = NO, after = NO;
+        if (!began) {
+            [tried addObject:@"click"];
+            click(host, [[one objectAtIndex:1] doubleValue]);
+            began = factsUntil(4, there);
+        }
         if (began) {
             factsSpin(1);
             without = there();
@@ -654,7 +756,7 @@ static void f15(void) {
             [host in:nil run:[one objectAtIndex:3]];
             factsSpin(1.5);
         }
-        factsCheck([one objectAtIndex:0], @{@"began": @(began), @"without_call": @(without), @"after_call": @(after)});
+        factsCheck([one objectAtIndex:0], @{@"began": @(began), @"tried": tried, @"without_call": @(without), @"after_call": @(after)});
         [host close];
     }
     FactsHost *host = [[FactsHost alloc] initWithStore:nil];
@@ -686,7 +788,7 @@ static void f16(void) {
 }
 
 // ---- leak: do 100 views, each made, loaded and closed, leave a web process behind? What does each cost this process? Control: 10 views
-// left open, which must be counted.
+// left open, which must be counted. Every other view shares one store, as an app's windows do.
 
 static double megabytes(void) {
     struct mach_task_basic_info info;
@@ -714,14 +816,15 @@ static void leak(void) {
     int most = 0, made = 0;
     double before = 0, began = factsNow();
     int start = 0;
+    id shared = [NSClassFromString(@"WKWebsiteDataStore") nonPersistentDataStore];
     // the first few load what stays loaded, in this process and in WebKit's others
-    for (int n = -5; n < 100 && factsNow() - began < 160000; n++) {
+    for (int n = -5; n < 100 && factsNow() - began < 140000; n++) {
         if (n == 0) {
             start = settledCount();
             before = megabytes();
         }
         @autoreleasepool {
-            FactsHost *host = [[FactsHost alloc] initWithStore:nil];
+            FactsHost *host = [[FactsHost alloc] initWithStore:n % 2 ? shared : nil];
             BOOL loaded = [host load:factsURL(factsA, PLAIN)];
             int now = factsWebContents();
             if (now > most) most = now;
@@ -731,6 +834,11 @@ static void leak(void) {
         }
     }
     int end = settledCount();
+    if (end > start) {
+        // WebKit may keep one or two for a while, for the next page
+        factsUntil(20, ^BOOL { return factsWebContents() <= start; });
+        end = factsWebContents();
+    }
     factsCheck(@"closed", @{@"start": @(start), @"most": @(most), @"end": @(end), @"made": @(made), @"grown_mb": @(round((megabytes() - before) * 10) / 10)});
     for (int n = 0; n < 10; n++) [[[FactsHost alloc] initWithStore:nil] load:factsURL(factsA, PLAIN)];
     factsCheck(@"left_open", @{@"before": @(end), @"during": @(settledCount())});

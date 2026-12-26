@@ -1,5 +1,6 @@
 // spec: host.m, facts.m, p1.m, p5.m, p6.m -- the WebKit selectors these send, declared for the 10.9 SDK, which has no WKWebView. WebKit's
-//       classes are looked up at run time. Each comment names the WebKit header, read at 9625.2.8.11.9.3; all are public but _close.
+//       classes are looked up at run time. Each comment names the WebKit header, read at 9625.2.8.11.9.3; all are public but _close and
+//       _webProcessIdentifier, which the engine never sends: it tells F1 and F2 whether a page got another web process.
 #import <Cocoa/Cocoa.h>
 
 // WKSecurityOrigin.h, as a static type only: Foundation has other -protocol and -port.
@@ -75,4 +76,5 @@
 - (id)currentItem;
 // WKWebViewPrivate.h
 - (void)_close;
+- (pid_t)_webProcessIdentifier;
 @end

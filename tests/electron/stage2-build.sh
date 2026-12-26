@@ -18,7 +18,7 @@ if [ $# -eq 0 ]; then
 fi
 CL="$(sh build/fetch-clang22.sh)"
 S=electron/tests/stage2
-for f in run_facts.py fact_server.py rows.py verify.py; do
+for f in run_facts.py fact_server.py rows.py verify.py allowed-gaps.json; do
   cmp -s "$S/$f" "$1/$f" || bad "the build's $f is not the checkout's"
 done
 cmp -s electron/tests/panes/tls.js "$1/tls.js" || bad "the build's tls.js is not the checkout's"

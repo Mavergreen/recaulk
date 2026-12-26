@@ -1,7 +1,8 @@
 // spec: rows.py P5 -- the preload in every frame: does it run in each kind of one, does the page see any of it, and does a frame's
 //       message, reply or token reach another? The host tells frames apart by what the public API says of one: main or not, origin and
-//       address. Two frames of one address and origin are the same to it, which no row here tests. Control: the same page with the
-//       preload in the main frame only, where the others must be seen without it.
+//       address. Two frames, the twins, have one address and one origin: whether the host can tell them apart by running a script in the
+//       frame a message came from is measured, and is no PASS or FAIL. Control: the same page with the preload in the main frame only,
+//       where the others must be seen without it.
 #import "facts.h"
 
 static NSString *const PRELOAD =
@@ -16,15 +17,23 @@ static NSString *originOf(id frame) {
 
 @interface FactsFrames : NSObject {
 @public
+    FactsHost *host;
     NSMutableDictionary *frames, *tokens;  // by the frame's name: its WKFrameInfo; and what its token is bound to
-    int tried, accepted;
+    NSMutableDictionary *mine, *asked;     // by the frame's name: the secret it sent, and what the frame of its last message answered for it
+    int tried, accepted, twinTried, twinAccepted;
 }
 @end
 @implementation FactsFrames
 - (id)init {
-    if ((self = [super init])) frames = [NSMutableDictionary new], tokens = [NSMutableDictionary new];
+    if ((self = [super init])) frames = [NSMutableDictionary new], tokens = [NSMutableDictionary new], mine = [NSMutableDictionary new], asked = [NSMutableDictionary new];
     return self;
 }
+- (void)ask:(id)frame for:(NSString *)name {
+    [asked removeObjectForKey:name];
+    [host->view evaluateJavaScript:@"__stage2.mine" inFrame:frame inContentWorld:factsWorld(@"recaulk-preload")
+                 completionHandler:^(id result, NSError *error) { [asked setObject:result ? result : @"an error" forKey:name]; }];
+}
+- (BOOL)told:(NSString *)name { return [[asked objectForKey:name] isEqual:factsOrNull([mine objectForKey:name])]; }
 static NSArray *bound(id frame) { return @[@([frame isMainFrame]), originOf(frame), factsOrNull([frame valueForKeyPath:@"request.URL.absoluteString"])]; }
 // WKScriptMessageHandlerWithReply.h
 - (void)userContentController:(id)one didReceiveScriptMessage:(id)message replyHandler:(void (^)(id reply, NSString *error))answer {
@@ -32,8 +41,10 @@ static NSArray *bound(id frame) { return @[@([frame isMainFrame]), originOf(fram
     NSString *name = [said objectForKey:@"name"], *replayed = [said objectForKey:@"token"];
     id frame = [message frameInfo];
     if (replayed) {
-        tried++;
-        if ([[tokens objectForKey:replayed] isEqual:bound(frame)]) accepted++;
+        BOOL accept = [[tokens objectForKey:replayed] isEqual:bound(frame)], twin = [name hasPrefix:@"twin"];
+        *(twin ? &twinTried : &tried) += 1;
+        if (accept) *(twin ? &twinAccepted : &accepted) += 1;
+        if (twin) [self ask:frame for:name];
         answer(@"tried", nil);
         return;
     }
@@ -42,6 +53,8 @@ static NSArray *bound(id frame) { return @[@([frame isMainFrame]), originOf(fram
         return;
     }
     [frames setObject:frame forKey:name];
+    [mine setObject:[said objectForKey:@"mine"] forKey:name];
+    if ([name hasPrefix:@"twin"]) [self ask:frame for:name];
     [tokens setObject:bound(frame) forKey:[@"token of " stringByAppendingString:name]];
     answer([said objectForKey:@"mine"], nil);
 }
@@ -60,15 +73,45 @@ static id inFrame(FactsHost *host, id frame, id world, NSString *script) {
 static FactsHost *framed(BOOL every, FactsFrames **handler) {
     FactsHost *host = [[FactsHost alloc] initWithStore:nil];
     *handler = [FactsFrames new];
+    (*handler)->host = host;
     id world = factsWorld(@"recaulk-preload");
     [host preload:PRELOAD world:world everyFrame:every];
     [host->controller addScriptMessageHandlerWithReply:*handler contentWorld:world name:@"recaulk"];
     NSString *other = [factsB stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
     if (![host load:factsURL(factsA, [@"/frames.html?other=" stringByAppendingString:other])]) factsFinish(@"incomplete", @"the page did not load");
     FactsFrames *made = *handler;
-    factsUntil(every ? 4 : 2, ^BOOL { return [made->frames count] == 7; });
+    factsUntil(every ? 4 : 2, ^BOOL { return [made->frames count] == 9; });
     factsSpin(0.5);
     return host;
+}
+
+// Each answer, or "no answer" for all when a twin was not heard.
+static NSDictionary *twins(FactsHost *host, FactsFrames *seen) {
+    NSArray *keys = @[@"bound_alike", @"replay_accepted", @"replies_own", @"scripts_own", @"told_by_asking", @"told_after_leaving"];
+    NSDictionary *silent = [NSDictionary dictionaryWithObjects:@[@"no answer", @"no answer", @"no answer", @"no answer", @"no answer", @"no answer"] forKeys:keys];
+    id world = factsWorld(@"recaulk-preload"), one = [seen->frames objectForKey:@"twin_one"], two = [seen->frames objectForKey:@"twin_two"];
+    if (!one || !two || !factsUntil(2, ^BOOL { return [seen->asked count] == 2; })) return silent;
+    BOOL alike = [bound(one) isEqual:bound(two)], told = [seen told:@"twin_one"] && [seen told:@"twin_two"];
+    NSString *const OWN = @"__stage2.reply === __stage2.mine";
+    BOOL replies = [inFrame(host, one, world, OWN) boolValue] && [inFrame(host, two, world, OWN) boolValue];
+    inFrame(host, one, world, @"__stage2.heard.push('twin_one'), 1");
+    inFrame(host, two, world, @"__stage2.heard.push('twin_two'), 1");
+    BOOL scripts = [inFrame(host, one, world, @"'' + __stage2.heard") isEqual:@"twin_one"] && [inFrame(host, two, world, @"'' + __stage2.heard") isEqual:@"twin_two"];
+
+    BOOL (^replay)(void) = ^BOOL {
+        int before = seen->twinTried;
+        inFrame(host, two, world, @"void __stage2.post({ token: 'token of twin_one' })");
+        return factsUntil(2, ^BOOL { return seen->twinTried > before && [seen->asked objectForKey:@"twin_two"]; });
+    };
+    if (!replay()) return silent;
+    BOOL accepted = seen->twinAccepted == 1;
+    told = told && [seen told:@"twin_two"];
+
+    NSString *old = [seen->mine objectForKey:@"twin_one"];
+    inFrame(host, one, factsWorld(nil), @"location.href = '/frame.html?left', 1");
+    if (!factsUntil(4, ^BOOL { return ![[seen->mine objectForKey:@"twin_one"] isEqual:old] && [seen->asked objectForKey:@"twin_one"]; })) return silent;
+    BOOL after = [seen told:@"twin_one"] && replay() && [seen told:@"twin_two"];
+    return [NSDictionary dictionaryWithObjects:@[@(alike), @(accepted), @(replies), @(scripts), @(told), @(after)] forKeys:keys];
 }
 
 static void p5(void) {
@@ -91,7 +134,7 @@ static void p5(void) {
         NSString *origin = originOf(frame);
         BOOL opaque = [name isEqual:@"opaque"] || [name isEqual:@"data"];
         // an opaque origin has no host to say
-        BOOL right = opaque ? [origin rangeOfString:@"127.0.0.1"].location == NSNotFound : [origin isEqual:[name isEqual:@"other_origin"] ? factsB : factsA];
+        BOOL right = opaque ? ![origin hasSuffix:[[factsA componentsSeparatedByString:@":"] lastObject]] && ![origin hasSuffix:[[factsB componentsSeparatedByString:@":"] lastObject]] : [origin isEqual:[name isEqual:@"other_origin"] ? factsB : factsA];
         [found setObject:@{@"preload": @YES, @"page_sees": [inPage count] == 2 ? [inPage objectAtIndex:0] : @"no answer",
                            @"handler_in_page": [inPage count] == 2 ? [inPage objectAtIndex:1] : @"no answer", @"reply": reply ? reply : @"none",
                            @"frame_info": right && [frame isMainFrame] == [name isEqual:@"main"] ? @"right" : @"wrong"} forKey:name];
@@ -114,6 +157,7 @@ static void p5(void) {
     }
     factsSpin(0.5);
     factsCheck(@"crossing", @{@"tried": @(seen->tried), @"accepted": @(seen->accepted), @"heard": @(heard)});
+    factsCheck(@"twins", twins(host, seen));
     [host close];
 
     FactsFrames *only = nil;

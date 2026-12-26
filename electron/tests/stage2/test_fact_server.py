@@ -33,8 +33,9 @@ class ServerTest(unittest.TestCase):
 
     def ask(self, path, origin="a", **headers):
         host, port = self.origins[origin].split("//")[1].split(":")
-        self.assertEqual(host, "127.0.0.1")
-        peer = socket.create_connection((host, int(port)), 10)
+        # two names, since WebKit gives a page another process by its site, and a port is no part of that
+        self.assertEqual(host, {"a": "127.0.0.1", "b": "localhost"}[origin])
+        peer = socket.create_connection(("127.0.0.1", int(port)), 10)
         lines = ["GET %s HTTP/1.1" % path, "Host: x"] + ["%s: %s" % (name.replace("_", "-"), value) for name, value in headers.items()]
         if "Upgrade" not in headers:
             lines.append("Connection: close")

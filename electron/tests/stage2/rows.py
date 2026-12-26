@@ -2,7 +2,7 @@
 # spec: electron/tests/stage2/run_facts.py, verify.py -- the runs that measure what WebKit does for the Electron runtime's WKWebView
 #       engine, each with its limit, and what each row must show. The programs (facts.m, p1.m, p5.m, p6.m) say what they saw and
 #       judge nothing. A row is FAIL when an answer is wrong, whatever else is missing; else INCOMPLETE when a report, a check or a
-#       control is missing or did not hold; else PASS. Where the design has a branch for either answer, the answer is only told
+#       control is missing or did not hold; else GAP when all that is missing is on the committed list allowed-gaps.json; else PASS. Where the design has a branch for either answer, the answer is only told
 from __future__ import print_function
 
 import collections
@@ -38,8 +38,22 @@ STATES = ("fullscreen", "pointer_lock", "popup")
 FRAMES = ("main", "same_origin", "other_origin", "srcdoc", "about_blank", "opaque", "data")
 KINDS = ("cookie", "local_storage", "indexed_db", "caches", "service_worker", "credentials")
 STORES = ("default", "persist:one", "persist:two")
+TWINS = ("bound_alike", "replay_accepted", "replies_own", "scripts_own", "told_by_asking", "told_after_leaving")
+FIRST_TURN = 100  # ms from a drag's entering to its drop: the page has hardly had time to answer. A person's hand takes longer
 SCHEME = "eapp://bundle"
 PRIVILEGES = ("secure", "fetch", "push_state", "cookie", "local_storage", "indexed_db", "subtle", "websocket")
+
+
+def allowed_gaps():
+    """{row: [the reasons for which it may be left unmeasured]}, fixed before a dispatch."""
+    try:
+        with io.open(os.path.join(HERE, "allowed-gaps.json"), encoding="utf-8") as listed:
+            return json.load(listed)
+    except EnvironmentError:
+        return {}
+
+
+GAPS = allowed_gaps()
 
 
 # ---- a report in the log
@@ -115,7 +129,7 @@ def one_of(value, *words):
 
 class Findings(object):
     def __init__(self):
-        self.wrong, self.doubts, self.notes = [], [], []
+        self.wrong, self.doubts, self.gaps, self.notes = [], [], [], []
 
     def want(self, held, words):
         """A right answer, or a wrong one, which WORDS say."""
@@ -127,12 +141,16 @@ class Findings(object):
         if not held:
             self.doubts.append(words)
 
+    def gap(self, words):
+        """What could not be brought about, though the row's own controls ran."""
+        (self.gaps if words in GAPS.get(self.row, []) else self.doubts).append(words)
+
     def note(self, words):
         self.notes.append(words)
 
     def verdict(self):
-        kind = "FAIL" if self.wrong else "INCOMPLETE" if self.doubts else "PASS"
-        return (kind + " " + "; ".join(self.wrong + self.doubts + self.notes)).strip()
+        kind = "FAIL" if self.wrong else "INCOMPLETE" if self.doubts else "GAP" if self.gaps else "PASS"
+        return (kind + " " + "; ".join(self.wrong + self.doubts + self.gaps + self.notes)).strip()
 
 
 # Each judges one check of a report: (FINDINGS, its value, the report's other checks).
@@ -143,13 +161,19 @@ def f1_loads(found, orders, _):
         # C is the commit, p and h are the claims of the preload's and the host's own world, g is the page's first script
         found.want(sorted(order) == ["C", "g", "h", "p"] and order[0] == "C" and order[-1] == "g", "%d loads went %s" % (count, order))
     found.need(sum(orders.values()) == 100, "%d of 100 loads" % sum(orders.values()))
-    found.note("orders %s" % " ".join("%s:%d" % one for one in sorted(orders.items())))
+    first = set(min("ph", key=order.find) for order in orders if "p" in order and "h" in order)
+    found.note("%s of the worlds: %s" % ("both orders" if len(first) == 2 else "one order", " ".join("%s:%d" % one for one in sorted(orders.items()))))
 
 
 def f1_restored(found, seen, _):
     for order, count in sorted(seen["orders"].items()):
         found.want(sorted(order) == ["C", "h", "p"] and order[0] == "C", "%d restored pages went %s" % (count, order))
     found.need(number(seen["persisted"]) >= 10 and sum(seen["orders"].values()) >= 10, "%d pages came from the cache, not 10" % seen["persisted"])
+
+
+def f1_crossed(found, seen, _):
+    for name in ("loads", "restored"):
+        found.need(number(seen[name]) >= 1, "none of the %s had another web process than the page before" % name)
 
 
 def f1_refused(found, seen, _):
@@ -175,10 +199,14 @@ def f2_closing(found, cells, _):
                                 (cell["prompt"] == "answered", answered)):
                 if held:
                     names.append(name)
-    for words, names in (("messages that never arrive", never), ("that arrive after the next commit", late), ("not sent", unsent),
+    for words, names in (("messages that never arrive", never), ("that arrive after the next commit", late), ("no sign of", unsent),
                          ("prompt() was answered in", answered)):
         if names:
             found.note("%s: %s" % (words, ", ".join(names)))
+
+
+def f2_crossed(found, changed, _):
+    found.need(flag(changed), "the page of the other site had the same web process, where nothing arrives late")
 
 
 def f2_loaded(found, cell, _):
@@ -211,9 +239,10 @@ def drawing(seen):
     return short
 
 
-def f4_windowless(found, seen, _):
+def f4_windowless(found, seen, checks):
     short = drawing(seen)
-    found.want(not short, "in no window: %s" % ", ".join(short))
+    held = "windowed" in checks and not drawing(checks["windowed"])
+    (found.want if held else found.need)(not short, "in no window: %s" % ", ".join(short))
 
 
 def f4_windowed(found, seen, _):
@@ -234,18 +263,32 @@ def f5_denied(found, seen, _):
     found.need(flag(seen["asked"]) and flag(seen["null"]), "a denied child did not give null")
 
 
-def f6_drops(found, seen, _):
-    dropped, right = number(seen["dropped"]), number(seen["found"])
+def f6_drops(found, seen, checks):
+    dropped, right, times = number(seen["dropped"]), number(seen["found"]), [number(one) for one in seen["entered_to_drop_ms"]]
     if dropped == 0:
-        found.need(False, "no drag arrived, which alone does not justify another run")
+        # the control is then the drags that were handed to the view, of which the late ones must miss
+        made = checks["simulated"]
+        held = made["dropped"] >= 10 and made["found"] == made["dropped"] and made["slow_dropped"] >= 1 and made["slow_found"] == 0
+        if held and number(seen["posted"]) >= 1:
+            found.gap("no drag arrived")
+        else:
+            found.need(False, "no drag arrived, and the drags handed to the view are no control")
         return
     found.want(right >= dropped, "%d of %d drops did not find their path" % (dropped - right, dropped))
-    found.need(dropped == 50 and number(seen["posted"]) == 50, "%s of %s drops arrived, not 50 of 50" % (dropped, seen["posted"]))
-    found.note("from entering to the drop, ms: %s" % seen["entered_to_drop_ms"])
+    soon = len([one for one in times if one <= FIRST_TURN])
+    found.need(dropped >= 50 and soon >= 50, "%s drops arrived, %d of them within %d ms of their drag, not 50" % (dropped, soon, FIRST_TURN))
+    found.note("%s drags posted" % seen["posted"])
 
 
-def f6_slow(found, seen, _):
-    found.need(number(seen["dropped"]) >= 1 and number(seen["found"]) == 0, "a path pushed late was not missed")
+def f6_slow(found, seen, checks):
+    if number(checks["drops"]["dropped"]):
+        found.need(number(seen["dropped"]) >= 1 and number(seen["found"]) == 0, "a path pushed late was not missed")
+
+
+def f6_simulated(found, seen, _):
+    found.want(number(seen["found"]) >= number(seen["dropped"]), "%d of %d drops handed to the view did not find their path" % (
+        seen["dropped"] - seen["found"], seen["dropped"]))
+    found.note("handed to the view: %d of %d found, %d of %d late ones" % (seen["found"], seen["dropped"], number(seen["slow_found"]), number(seen["slow_dropped"])))
 
 
 def f7_history(found, seen, _):
@@ -314,23 +357,27 @@ def f11_file(found, seen, _):
     found.need(number(seen["bytes"]) == number(seen["served"]) and seen["served"] > 0, "the file has %s of %s bytes" % (seen["bytes"], seen["served"]))
 
 
-PLACES = ("given", "denied", "unavailable", "prompted", "timeout", "absent")
+# "timed out" is the page's own answer: its clock starts only once it may ask where it is (Geolocation.cpp startRequest, by reading), so that
+# is a permission too. "no answer" is the program's, when the page said nothing
+PLACES = ("given", "denied", "unavailable", "timed out", "prompted", "no answer", "absent")
+MAY = ("given", "timed out")
 
 
 def f12_none(found, said, checks):
     one_of(said, *PLACES)
     grants = checks.get("handler_grants")
-    told = isinstance(grants, dict) and grants.get("asked") is True and grants.get("geolocation") in ("given", "unavailable")
+    told = isinstance(grants, dict) and grants.get("asked") is True and grants.get("geolocation") in MAY + ("unavailable",)
     # WebKit looks for a position only once it may: no position is a permission, if one was seen to give the same
-    found.want(said != "given" and not (said == "unavailable" and told), "with no handler geolocation is %s, so permission was given" % said)
-    found.need(said in ("denied", "given", "prompted"), "with no handler geolocation is %s" % said)
+    found.want(said not in MAY and not (said == "unavailable" and told), "with no handler geolocation is %s, so permission was given" % said)
+    found.need(said in MAY + ("denied", "prompted"), "with no handler geolocation is %s" % said)
     if said == "prompted":
         found.note("with no handler WebKit asks the person itself")
 
 
 def f12_denies(found, seen, _):
+    said = one_of(seen["geolocation"], *PLACES)
     found.want(flag(seen["asked"]), "geolocation does not ask the public delegate")
-    found.want(one_of(seen["geolocation"], *PLACES) == "denied", "denied by the delegate, geolocation is %s" % seen["geolocation"])
+    (found.need if said == "no answer" else found.want)(said == "denied", "denied by the delegate, geolocation is %s" % said)
 
 
 def f12_notifications(found, said, _):
@@ -339,7 +386,7 @@ def f12_notifications(found, said, _):
 
 
 def f12_grants(found, seen, _):
-    found.need(flag(seen["asked"]) and one_of(seen["geolocation"], *PLACES) in ("given", "unavailable"),
+    found.need(flag(seen["asked"]) and one_of(seen["geolocation"], *PLACES) in MAY + ("unavailable",),
                "granted by the delegate, geolocation is %s" % seen["geolocation"])
 
 
@@ -372,16 +419,29 @@ def f14_raw(found, seen, _):
         found.need(seen[name] == "changed", "%s: text sent as it is did not change" % name)
 
 
+def f14_back(found, seen, _):
+    # by reading, WebKit changes only what goes to the host; so this is told, and no control
+    for name in sorted(NAMED):
+        found.note("text sent as it is back to a %s page %s" % (name, one_of(seen[name], "changed", "unchanged")))
+
+
 def f15_state(name):
-    def judge(found, seen, _):
-        began = flag(seen["began"])
-        found.need(began, "%s never began, which alone does not justify another run" % name)
-        if began:
-            kept = flag(seen["without_call"])
-            found.need(kept, "%s did not last a second by itself" % name)
-            if kept:
-                found.note("%s by it: %s" % ("not ended" if flag(seen["after_call"]) else "ended", name))
+    def judge(found, seen, checks):
+        if not flag(seen["began"]):
+            if list(seen["tried"]) == ["script", "click"] and checks["call"] is True:
+                found.gap("%s never began" % name)
+            else:
+                found.need(False, "%s did not begin, and not every way was tried on a page that can call" % name)
+            return
+        kept = flag(seen["without_call"])
+        found.need(kept and len(seen["tried"]) >= 1, "%s did not last a second by itself" % name)
+        if kept:
+            found.note("%s by it: %s (begun by a %s)" % ("not ended" if flag(seen["after_call"]) else "ended", name, seen["tried"][-1]))
     return judge
+
+
+def f15_call(found, answered, _):
+    found.need(flag(answered), "prompt() was not answered on a page with none of them")
 
 
 def f16_sandboxed(found, seen, _):
@@ -407,7 +467,7 @@ def p1_answers(found, seen, bundle, wants, control=False, credentials_last=True)
             elif said not in (own, "absent"):
                 found.need(False, "%s: %s" % (label, said))
             elif not wants[store]:
-                found.want(said == "absent", "%s is there, and should not be" % label)
+                found.want(said == "absent", "%s was %s" % (label, "there before it was written" if wants is NONE else "not cleared"))
             elif said == "absent" and control:
                 found.need(False, "%s was not read back" % label)
             elif said == "absent" and (credentials_last or kind != "credentials"):
@@ -430,21 +490,35 @@ def p5_frames(found, seen, _):
         frame = seen[name]
         found.want(flag(frame["preload"]), "the preload did not run in %s" % name)
         for what in ("page_sees", "handler_in_page"):
-            found.want(frame[what] == "undefined", "the page in %s has %s: %s" % (name, what, frame[what]))
+            # a page that was not heard has shown nothing, either way
+            (found.need if frame[what] == "no answer" else found.want)(frame[what] == "undefined", "the page in %s has %s: %s" % (name, what, frame[what]))
         if frame["preload"]:
-            found.want(one_of(frame["reply"], "own", "another's", "none") == "own", "%s got %s reply" % (name, frame["reply"]))
+            reply = one_of(frame["reply"], "own", "another's", "none")
+            (found.need if reply == "none" else found.want)(reply == "own", "%s got %s reply" % (name, reply))
             found.want(one_of(frame["frame_info"], "right", "wrong") == "right", "the host was told another frame than %s" % name)
 
 
 def p5_crossing(found, seen, _):
-    found.need(number(seen["tried"]) >= len(FRAMES) - 1, "%d frames tried another's token" % seen["tried"])
+    # each tries the main frame's and its neighbour's; the main one, only its neighbour's
+    found.need(number(seen["tried"]) == 2 * len(FRAMES) - 1, "%d of %d tries with another's token arrived" % (seen["tried"], 2 * len(FRAMES) - 1))
     found.want(number(seen["accepted"]) == 0, "%d of another frame's tokens were accepted" % seen["accepted"])
     found.want(number(seen["heard"]) == 0, "%d replies were heard outside their frame" % seen["heard"])
 
 
 def p5_main(found, seen, _):
-    found.need(flag(seen["main"]) and number(seen["others"]) == 0 and number(seen["frames"]) == len(FRAMES),
+    found.need(flag(seen["main"]) and number(seen["others"]) == 0 and number(seen["frames"]) == len(FRAMES) + 2,
                "injected into the main frame only, it ran in %s others of %s frames" % (seen["others"], seen["frames"]))
+
+
+def p5_twins(found, seen, _):
+    """Two frames with one address and one origin. What the host can do about them is for Task 18 to use, so each answer is only told."""
+    said = dict((name, flag(seen[name])) for name in TWINS)
+    found.note("two frames of one address and origin look %s to the host" % ("the same" if said["bound_alike"] else "different"))
+    found.note("a token of one from the other is %s by address and origin" % ("accepted" if said["replay_accepted"] else "refused"))
+    found.note("a reply reaches %s" % ("its own" if said["replies_own"] else "the other"))
+    found.note("a script run in one %s" % ("stays there" if said["scripts_own"] else "is seen in the other"))
+    found.note("asking its frame %s who sent a message" % ("tells" if said["told_by_asking"] else "does not tell"))
+    found.note("and %s once one has gone to another page" % ("still does" if said["told_after_leaving"] else "does not"))
 
 
 def refused_privileges(seen):
@@ -474,6 +548,11 @@ def p6_scheme(found, seen, _):
 def p6_foreign(found, seen, _):
     for name in ("fetch", "frame", "image"):
         found.want(one_of(seen[name], "failed", "blocked", "read") != "read", "another origin reads it by %s" % name)
+
+
+def p6_own(found, seen, _):
+    for name in ("fetch", "frame", "image"):
+        found.need(one_of(seen[name], "failed", "blocked", "read") == "read", "the scheme's own page did not read it by %s" % name)
 
 
 def p6_other(found, seen, _):
@@ -512,12 +591,13 @@ def row(name, what, means, runs, stops=None):
 
 DESIGN, BRIDGE = "stops the design", "stops the bridge"
 ROWS = [
-    row("F1", "claim", "the claim's design falls", [("f1", [("loads", f1_loads), ("restored", f1_restored), ("page_refused", f1_refused)])], DESIGN),
-    row("F2", "closing", "", [("f2", [("closing", f2_closing), ("loaded", f2_loaded)])]),
+    row("F1", "claim", "the claim's design falls", [("f1", [("loads", f1_loads), ("restored", f1_restored), ("page_refused", f1_refused),
+                                              ("crossed", f1_crossed)])], DESIGN),
+    row("F2", "closing", "", [("f2", [("closing", f2_closing), ("loaded", f2_loaded), ("crossed", f2_crossed)])]),
     row("F3", "order", "the engine must number its messages", [("f3", [("pairs", f3_pairs), ("reversed", f3_reversed)])], DESIGN),
     row("F4", "no window", "tests and hidden downloads need a window off screen", [("f4", [("windowless", f4_windowless), ("windowed", f4_windowed)])]),
     row("F5", "child", "children are refused", [("f5", [("child", f5_child), ("blank", f5_blank), ("denied", f5_denied)])]),
-    row("F6", "drop", "a drop is held until its script has answered", [("f6", [("drops", f6_drops), ("slow", f6_slow)])]),
+    row("F6", "drop", "a drop is held until its script has answered", [("f6", [("drops", f6_drops), ("slow", f6_slow), ("simulated", f6_simulated)])]),
     row("F7", "history", "a new scheme waits for a load that starts a new entry", [("f7", [("history", f7_history), ("bad_state", f7_bad), ("reload", f7_reload)])]),
     row("F8", "kept pages", "", [("f8", [("back", f8_back), ("reload", f8_reload)])]),
     row("F9", "eval under a policy", "preloads cannot run from a string",
@@ -529,8 +609,8 @@ ROWS = [
     row("F13", "same document", "a commit does not mean a new document",
         [("f13", [("same_document", f13_same), ("document_open", f13_open), ("navigation", f13_navigation)])]),
     row("F14", "encoding", "the bridge's encoding is not enough",
-        [("f14", [("shift_jis", f14_encoded("shift_jis")), ("euc_jp", f14_encoded("euc_jp")), ("raw", f14_raw)])], BRIDGE),
-    row("F15", "side effects", "", [("f15", [(state, f15_state(state)) for state in STATES])]),
+        [("f14", [("shift_jis", f14_encoded("shift_jis")), ("euc_jp", f14_encoded("euc_jp")), ("raw", f14_raw), ("raw_back", f14_back)])], BRIDGE),
+    row("F15", "side effects", "", [("f15", [("call", f15_call)] + [(state, f15_state(state)) for state in STATES])]),
     row("F16", "sandboxed page", "the bridge must not go to such a page", [("f16", [("sandboxed", f16_sandboxed), ("plain", f16_plain)])], BRIDGE),
     row("P1", "stores", "the kinds named stay refused in partitions", [
         ("p1-write", [("before", p1("a", NONE)), ("found", p1("a", ALL, control=True))]),
@@ -538,9 +618,10 @@ ROWS = [
         ("p1-again", [("found", p1("a", ALL, credentials_last=False))]),
         ("p1-clear", [("primed", p1("a", ALL, control=True)), ("found", p1("a", CLEARED))]),
         ("p1-after", [("found", p1("a", CLEARED, credentials_last=False))])]),
-    row("P5", "every frame", "no preload in every frame", [("p5", [("frames", p5_frames), ("crossing", p5_crossing), ("main_only", p5_main)])]),
+    row("P5", "every frame", "no preload in every frame", [("p5", [("frames", p5_frames), ("crossing", p5_crossing), ("main_only", p5_main), ("twins", p5_twins)])], "stops Task 18"),
     row("P6", "scheme", "the privileges named stay refused",
-        [("p6", [("scheme", p6_scheme), ("foreign", p6_foreign), ("other_session", p6_other), ("http", p6_http), ("https", p6_https)])]),
+        [("p6", [("scheme", p6_scheme), ("foreign", p6_foreign), ("own", p6_own), ("other_session", p6_other), ("http", p6_http),
+                 ("https", p6_https)])], "stops Task 17"),
     row("Leak", "closed views", "_close is not enough", [("leak", [("closed", leak_closed), ("left_open", leak_open)])], DESIGN),
 ]
 
@@ -581,7 +662,7 @@ def another_webkit(report):
 def judge(one, reports, kinds=KINDS):
     """ROW's findings, by REPORTS, {run: [its reports]}."""
     found = Findings()
-    found.kinds = kinds
+    found.kinds, found.row = kinds, one.name
     for run, rules in one.runs.items():
         found.run = run
         given = reports.get(run, [])
@@ -624,7 +705,7 @@ def verdicts(log):
     """Prints them all; the exit status."""
     with io.open(log, encoding="utf-8", errors="replace") as opened:
         reports = joined(opened)
-    said = []
+    said, gaps = [], []
 
     def tell(name, verdict):
         said.append((name, verdict.split()[0]))
@@ -633,6 +714,8 @@ def verdicts(log):
     for one in ROWS:
         found = judge(one, reports)
         verdict = found.verdict()
+        if found.gaps:
+            gaps.append("%s: %s" % (one.name, ", ".join(found.gaps)))
         tell(one.name, verdict + (" -- so %s" % one.means if found.wrong and one.means else ""))
         if one.name == "P1":
             for kind in KINDS:
@@ -643,8 +726,13 @@ def verdicts(log):
     failed = [name + stops.get(name, "") for name, kind in said if kind == "FAIL"]
     short = [name for name, kind in said if kind == "INCOMPLETE"]
     if failed:
-        final = "FAIL %s" % ", ".join(failed) + ("; incomplete: %s" % ", ".join(short) if short else "")
+        final = "FAIL %s" % ", ".join(failed) + ("; incomplete: %s" % ", ".join(short) if short else "") + (
+            "; gaps: %s" % "; ".join(gaps) if gaps else "")
     else:
-        final = "INCOMPLETE %s" % ", ".join(short) if short else "PASS"
+        final = "INCOMPLETE %s" % ", ".join(short) if short else "PASS WITH GAPS (%s)" % "; ".join(gaps) if gaps else "PASS"
+    # a row that failed stops what rests on it alone, so which of the others can be used is said beside the end
+    kinds = dict(said)
+    for one in ROWS:
+        print("  row %s (%s): %s" % (one.name, one.what, kinds[one.name]))
     print("%s: %s" % (PART, final))
-    return 0 if final == "PASS" else 1
+    return 0 if final.startswith("PASS") else 1

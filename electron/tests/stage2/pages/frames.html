@@ -5,6 +5,9 @@
 <iframe name="about_blank" src="about:blank"></iframe>
 <iframe name="opaque" sandbox="allow-scripts" src="/frame.html"></iframe>
 <iframe name="data" src="data:text/html,<p>in the address</p>"></iframe>
+<!-- these two have one address and one origin -->
+<iframe name="twin_one" src="/frame.html?twin"></iframe>
+<iframe name="twin_two" src="/frame.html?twin"></iframe>
 <script>
 const other = document.createElement('iframe');
 other.name = 'other_origin';

@@ -60,16 +60,20 @@ def pane_lines(leave=(), **change):
     return FILTERED + [line for name, one in made.items() if name not in leave for line in panes.vp.pieces(one)] + AFTER_PANES
 
 
-def fact_lines(**change):
-    """The lane's lines and a report for every run of rows.RUNS, each a good one but for those CHANGE names."""
-    # by its whole name: the probes have a test_verify too
+def facts_test():
+    """Stage 2's test_verify, by its whole name: the probes have one too."""
     around = [STAGE2, os.path.join(HERE, os.pardir, os.pardir, os.pardir)]
     sys.path[:0] = around
     try:
-        facts = importlib.import_module("electron.tests.stage2.test_verify")
+        return importlib.import_module("electron.tests.stage2.test_verify")
     finally:
         for one in around:
             sys.path.remove(one)
+
+
+def fact_lines(**change):
+    """The lane's lines and a report for every run of rows.RUNS, each a good one but for those CHANGE names."""
+    facts = facts_test()
     return [facts.lines([])[0]] + FILTERED + [l for one in facts.reports(**change) for l in facts.rows.pieces(one)] + facts.lines([])[-1:]
 
 
@@ -101,7 +105,7 @@ class Case(unittest.TestCase):
         for name in ("verify_panes.py", "run_panes.py"):
             shutil.copy(os.path.join(PANES, name), os.path.join(self.probes, "panes"))
         os.mkdir(os.path.join(self.probes, "stage2"))
-        for name in ("verify.py", "rows.py"):
+        for name in ("verify.py", "rows.py", "allowed-gaps.json"):
             shutil.copy(os.path.join(STAGE2, name), os.path.join(self.probes, "stage2"))
         shutil.copy(os.path.join(HERE, "..", "..", "..", "components", "aquawebkit", "version"),
                     os.path.join(self.probes, "aquawebkit-version"))
@@ -303,7 +307,7 @@ class LanesTest(Case):
         found = [l[len("electron judge: "):] for l in out.splitlines() if l.startswith("electron judge: ")]
         # the verdicts are the end of the log
         self.assertEqual(out.splitlines()[-len(found):], ["electron judge: " + l for l in found])
-        self.assertEqual(code, 0 if found[-1] == "PASS" else 1, out)
+        self.assertEqual(code, 0 if found[-1].split(" (")[0] in ("PASS", "PASS WITH GAPS") else 1, out)
         return found
 
     def test_each_selection_passes_on_its_own_verifier(self):
@@ -330,6 +334,15 @@ class LanesTest(Case):
                       self.lanes("stage2-facts", fact_lines(), **fresh))
         found = self.lanes("stage2-facts", fact_lines(f9=None), **fresh)
         self.assertEqual((found[0], found[-1]), ("stage2-facts: INCOMPLETE F9", "INCOMPLETE"))
+        # an allowed gap is told to the very end, and is no pass of anything else
+        gaps = fact_lines(f15=facts_test().never_began("popup"))
+        self.assertEqual([line for line in self.lanes("stage2-facts", gaps, **fresh) if "GAPS" in line],
+                         ["stage2-facts: PASS WITH GAPS (F15: popup never began)", "PASS WITH GAPS (F15: popup never began)"])
+        self.assertEqual(self.lanes("stage2-facts", gaps[1:], **fresh)[-1], "INCOMPLETE")
+        self.assertEqual(self.lanes("stage2-facts", unfiltered(gaps), **fresh)[-1], "FAIL")
+        self.assertEqual(self.lanes("stage2-facts", gaps, status=1, **fresh)[-1], "FAIL")
+        os.unlink(os.path.join(self.probes, "stage2", "allowed-gaps.json"))
+        self.assertEqual(self.lanes("stage2-facts", gaps, **fresh)[-1], "INCOMPLETE")
         found = self.lanes("stage2-facts", fact_lines()[1:], **fresh)
         self.assertIn("fresh-user: INCOMPLETE no report", found)
         self.assertEqual(found[-1], "INCOMPLETE")

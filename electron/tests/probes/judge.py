@@ -6,7 +6,7 @@
 
 LOG is a run's log: guest-lanes.sh's in the guest, with N guest-run.sh's exit status, or the job's, fetched. Prints what the
 verifiers of the selections print, then, last, "electron judge: NAME: VERDICT" for each and "electron judge: PASS|FAIL|
-INCOMPLETE". Exits 0 only on PASS. No selection passes with the network filter off, but for selection.py's UNFILTERED.
+INCOMPLETE", or "PASS WITH GAPS (...)" where stage 2's verifier says so. Exits 0 only on those two passes. No selection passes with the network filter off, but for selection.py's UNFILTERED.
 """
 import io
 import os
@@ -186,7 +186,9 @@ def main(arguments):
         say(line)
     kinds = [verdict.split()[0] for _, verdict in verdicts]
     final = "FAIL" if "FAIL" in kinds else "PASS" if kinds == ["PASS"] * len(kinds) else "INCOMPLETE"
-    say(final)
+    # spec: electron/tests/stage2/allowed-gaps.json -- what its verifier may leave unmeasured is told to the end
+    gaps = [verdict for name, verdict in verdicts if name == "stage2-facts" and verdict.startswith("PASS WITH GAPS (")]
+    say(gaps[0] if final == "PASS" and gaps else final)
     return 0 if final == "PASS" else 1
 
 

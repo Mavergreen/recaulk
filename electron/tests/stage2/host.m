@@ -181,6 +181,7 @@ id factsWorld(NSString *name) {
         [view callAsyncJavaScript:body arguments:nil inFrame:nil inContentWorld:world completionHandler:done];
     }];
 }
+- (pid_t)process { return [view respondsToSelector:@selector(_webProcessIdentifier)] ? [view _webProcessIdentifier] : 0; }
 // The delegates stay, for what a closing page still sends (F2). WebKit holds them weakly.
 - (void)close {
     [view _close];
@@ -194,6 +195,8 @@ id factsWorld(NSString *name) {
 }
 
 // WKNavigationDelegate.h
+// 1 is WKNavigationActionPolicyAllow. Without this method WebKit gives an address that it cannot load to NSWorkspace (NavigationState.mm)
+- (void)webView:(id)one decidePolicyForNavigationAction:(id)action decisionHandler:(void (^)(NSInteger policy))decide { decide(1); }
 - (void)webView:(id)one didCommitNavigation:(id)navigation {
     commits++;
     [order appendString:@"C"];

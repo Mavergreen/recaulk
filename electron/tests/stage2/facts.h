@@ -47,6 +47,7 @@ int factsWebContents(void);  // how many web processes this machine runs
 - (id)in:(id)world run:(NSString *)script;       // its completion value, or nil after 5 s or an error
 - (id)in:(id)world wait:(NSString *)body;        // a function's body, whose promise is waited for, 10 s at most
 - (void)close;
+- (pid_t)process;                    // its web process, or 0 when WebKit does not say
 @end
 
 // The host's half of the runtime's own world scripts (electron/runtime/js/world-*.js), for one view: it answers their claims, gives

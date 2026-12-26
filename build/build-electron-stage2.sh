@@ -52,7 +52,7 @@ PLIST
 done
 rm -rf "$OUT/pages" "$OUT/js"
 cp -R "$S/pages" "$OUT/pages"
-cp "$S/run_facts.py" "$S/fact_server.py" "$S/rows.py" "$S/verify.py" "$ROOT/electron/tests/panes/tls.js" "$OUT/"
+cp "$S/run_facts.py" "$S/fact_server.py" "$S/rows.py" "$S/verify.py" "$S/allowed-gaps.json" "$ROOT/electron/tests/panes/tls.js" "$OUT/"
 J="$ROOT/electron/runtime/js"
 if [ -f "$J/world-common.js" ]; then
   mkdir "$OUT/js"
