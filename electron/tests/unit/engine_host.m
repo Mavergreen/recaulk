@@ -188,6 +188,7 @@ void letPass(NSTimeInterval seconds) { turn(seconds, nil); }
 @implementation PlainHost
 - (BOOL)respondsToSelector:(SEL)selector {
     return selector != @selector(view:menuItemsForContext:defaults:) && selector != @selector(viewWantsToClose:)
+        && selector != @selector(view:decideRequest:stage:details:decision:) && selector != @selector(view:request:details:)
         && [super respondsToSelector:selector];
 }
 @end

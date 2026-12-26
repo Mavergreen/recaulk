@@ -1,7 +1,7 @@
 # platform: host-agnostic -- Python 2.7: 10.9's /usr/bin/python runs this in the guest
 # spec: download_race.m, window_race.m, engine.m -- a loopback server. By path:
 #         /redirect     goes to /page
-#         /page...      a small page
+#         / or /page... a small page
 #         /cached/NAME  how many times it was asked for, which a cache may keep
 #         /closed/NAME  "yes" once a client has hung up on /NAME, else "no"
 #         /NAME         a resumable file. /whole.bin arrives; of any other the first part does and the rest never, so a
@@ -34,7 +34,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/redirect":
             self.answer(302, {"Location": "/page", "Content-Length": "0"}, b"")
-        elif self.path.startswith("/page"):
+        elif self.path == "/" or self.path.startswith("/page"):
             self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(PAGE))}, PAGE)
         elif self.path.startswith("/cached/"):
             asked[self.path] = asked.get(self.path, 0) + 1

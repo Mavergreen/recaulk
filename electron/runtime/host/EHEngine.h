@@ -4,7 +4,8 @@
 // - A completion, decision, reply or event may come before the call that asks for it returns, or on a later turn; both
 //   must work. A block named "completion", "decision" or "reply" is called exactly once: a second call does nothing.
 //   Copy it to call it after returning. To be answered before returning: openRequested: and menuItemsForContext:defaults:,
-//   and with WebKit1 also answerSyncMessage:, runDialog:, decideRequest: and decideDestinationForName:.
+//   and with WebKit1 also answerSyncMessage:, runDialog:, decideRequest: and decideDestinationForName:. What the view had to
+//   tell before one of these is told first, inside the same call.
 // - The host may close a view inside any event. The engine holds the view, and what it passes, across each delegate call,
 //   and checks "closed" before it sends another event; the host holds its own delegate object the same way.
 // - close: a call still inside its callback keeps the answer that callback gives. What is held past its callback is
@@ -86,14 +87,22 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @property (readonly) NSView *view;
 @property (readonly) BOOL closed;
 @property (copy) NSArray *preloadScripts;           // takes effect at the next document
-- (void)loadURL:(NSString *)url;                    // number 0
-// Every load with a number other than 0 ends with exactly one event in which eventLoadNumber is that number, unless the view
-// closes first:
-// - didFinishLoadOfURL: or didFailLoadOfURL:error:; or didNavigateInPageToURL:, for a place in the page already shown (page#x).
-// - didFailLoadOfURL:error: also for a load that never starts, on a later turn: an address that isn't valid, one that
-//   decideNavigationToURL: refuses, a javascript: address, or a load that was stopped or replaced before it started.
-// It never comes inside the loadURL:number: that began the load. When one load replaces another, the first one's end may come
-// before or after the second one's start.
+- (void)loadURL:(NSString *)url;                    // number 0: as the page's own loads, with no promise that it ends
+// The host gives a number to one load only, but for 0. Every load with another number ends with exactly one event in which
+// eventLoadNumber is that number, unless the view closes first:
+// - didFinishLoadOfURL:.
+// - didNavigateInPageToURL:, for a place in the page already shown (page#x), however the host wrote the address. An engine may
+//   also load the page again for the place that it is at.
+// - didFailLoadOfURL:error:. The error is NSURLErrorCancelled, in NSURLErrorDomain, for a load that decideNavigationToURL:
+//   didn't allow or that was stopped or replaced, whether or not it had started or its page is shown; so also for a page that
+//   hadn't finished, even if the load that replaces it then fails. A javascript: address ends so too. An address that isn't
+//   valid, and a load that fails by itself, give another code. One that decideResponse: didn't allow gives an error whose code
+//   isn't promised. A load that becomes a download ends as one that wasn't allowed: the download is told of by itself.
+// Within one load the order is viewDidStartLoading:, didCommitURL:, the end; after the end nothing more is told of it. A load
+// can end without its start or commit, but a page that finishes had both, and a move in the page has neither. A redirect doesn't
+// change the number. The end never comes inside the loadURL:number: that began the load. The host may call this view inside any
+// of these events, and each load still ends as above. When one load replaces another, the first one's end may come before or
+// after the second one's start.
 - (void)loadURL:(NSString *)url number:(NSInteger)number;
 // Inside viewDidStartLoading:, didFinishLoadOfURL:, didFailLoadOfURL:error: and didNavigateInPageToURL:, the number of the load
 // it is about; 0 for one that the page began, a reload or a step through the history, and outside those events.
@@ -207,7 +216,7 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 - (void)view:(id<EHEngineView>)view willRedirectToURL:(NSString *)url;
 - (void)view:(id<EHEngineView>)view didFinishLoadOfURL:(NSString *)url;
 - (void)view:(id<EHEngineView>)view didFailLoadOfURL:(NSString *)url error:(NSError *)error;
-- (void)view:(id<EHEngineView>)view didChangeTitle:(NSString *)title;
+- (void)view:(id<EHEngineView>)view didChangeTitle:(NSString *)title;                // once for each change
 - (void)view:(id<EHEngineView>)view didChangeFavicons:(NSArray *)urls;               // unsent in stage 1
 - (void)view:(id<EHEngineView>)view pageProcessGone:(NSString *)reason;              // unsent in stage 1
 - (void)view:(id<EHEngineView>)view decideNavigationToURL:(NSString *)url isMainFrame:(BOOL)isMainFrame

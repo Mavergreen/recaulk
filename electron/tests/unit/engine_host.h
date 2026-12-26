@@ -77,7 +77,7 @@ void letPass(NSTimeInterval seconds);    // so that what must not come could
 - (NSDictionary *)detailsOf:(NSString *)stage url:(NSString *)url;
 @end
 
-// One that leaves out what a delegate may leave out
+// One that leaves out what a delegate may leave out: with WebKit1, nothing is then asked while a page loads
 @interface PlainHost : Host
 @end
 

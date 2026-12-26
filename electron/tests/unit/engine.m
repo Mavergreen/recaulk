@@ -72,6 +72,8 @@
     WK(wk_page_asks_to_close, "WebKit1 doesn't tell of window.close(); page_closes_itself") \
     BOTH(load_numbers) \
     BOTH(load_ends_once) \
+    BOTH(replaced_at_its_start) \
+    BOTH(messages_after_a_number) \
     WEBKIT1(request_stages, "decideRequest: is optional, and webRequest is stage 3's") \
     WEBKIT1(request_cancelled, "decideRequest: is optional, and webRequest is stage 3's") \
     WEBKIT1(request_redirected, "decideRequest: is optional, and webRequest is stage 3's") \
