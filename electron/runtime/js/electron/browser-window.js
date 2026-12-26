@@ -868,7 +868,7 @@ function createBrowserWindow(ctx) {
       const { loadId } = p;
       // Only the load the promise was made for settles it; a load that came
       // before can still be finishing while a newer one is under way.
-      if (!w.document || w.document.loadId !== loadId || w.document.ended) w.document = { loadId };
+      if (!w.document || w.document.loadId !== loadId) w.document = { loadId };
       if (w.provisional && (w.provisional.loadId === loadId || loadId === undefined)) w.provisional = null;
       if (p.url) w.currentURL = p.url;
       if (process.env.EH_DEBUG) {

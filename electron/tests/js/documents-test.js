@@ -514,6 +514,13 @@ const cases = {
     assert.ok(frame === second && second !== mainFrame);
     host.emit('window.didNavigate', { windowId: id, url: 'http://one.invalid/' });
     assert.strictEqual(webContents.mainFrame, second);
+    // And again, over a page whose news came first
+    host.emit('window.didNavigate', { windowId: id, url: 'http://one.invalid/' });
+    documentOf(host, id, 'd3', 'http://one.invalid/').say('send', 'x', []);
+    documentOf(host, id, 'd4', 'http://one.invalid/').say('send', 'x', []);
+    const fourth = webContents.mainFrame;
+    host.emit('window.didNavigate', { windowId: id, url: 'http://one.invalid/' });
+    assert.ok(frame === fourth && webContents.mainFrame === fourth);
   },
 
   async 'a message from a subframe is not one from the main frame'() {

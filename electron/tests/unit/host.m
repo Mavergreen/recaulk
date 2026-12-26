@@ -350,6 +350,20 @@ static void window_of_a_session(void) {
     [gCalls removeAllObjects];
     command(@"download.resume", @{@"downloadId": @1});
     CHECK(named(@"store persist:a resumeDownload:path:") && !named(@"store resume"), @"%@", gCalls);
+
+    // Also if the engine kept nothing to resume by, and the rest is asked for
+    command(@"download.setSavePath", @{@"downloadId": @1, @"path": @"/there/file"});
+    download = [[gEngine storeOf:@"persist:a"] lastDownload];
+    [download setResumeData:nil];
+    [[download delegate] download:download didReceiveResponse:[[[NSHTTPURLResponse alloc] initWithURL:
+        [NSURL URLWithString:@"http://unit.invalid/file"] statusCode:200 HTTPVersion:@"HTTP/1.1"
+        headerFields:@{@"Accept-Ranges": @"bytes", @"ETag": @"x"}] autorelease]];
+    command(@"download.pause", @{@"downloadId": @1});
+    turn();
+    [gCalls removeAllObjects];
+    command(@"download.resume", @{@"downloadId": @1});
+    turn();
+    CHECK(named(@"store persist:a downloadRequest:") && !named(@"store download"), @"%@", gCalls);
     [gCalls removeAllObjects];
 }
 

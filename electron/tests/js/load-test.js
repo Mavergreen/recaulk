@@ -454,6 +454,35 @@ const cases = {
     await new Promise((resolve) => setTimeout(resolve, 300));
     await is(next, 'pending');
   },
+  async 'where the page goes is heard a while after its load was cut short'() {
+    const { window, host, load } = page();
+    // An earlier stop, and a step within the page, say nothing about this load
+    const before = load(SLOW);
+    starts(host, before.id, SLOW);
+    window.webContents.stop();
+    host('didFailLoad', { loadId: before.id, url: SLOW, ...CANCELLED });
+    await is(before, 'rejected');
+    const its = load(SLOW);
+    starts(host, its.id, SLOW);
+    host('willNavigate', { url: `${FIRST}#x` });
+    host('didNavigateInPage', { url: `${FIRST}#x` });
+    host('didFailLoad', { loadId: its.id, url: SLOW, ...CANCELLED });
+    await is(its, 'pending');
+    await new Promise((resolve) => setTimeout(resolve, 50));     // sooner than CUT_LOAD_WAITS, however busy this machine is
+    host('willNavigate', { url: QUICK });
+    await rejected(its, 'ERR_ABORTED', -3, QUICK);
+  },
+  async "the app's load ends itself, though the page's own had started before it"() {
+    const { window, host, load, events } = page();
+    host('willNavigate', { url: B });
+    host('didStartLoading');
+    const its = load(SLOW);
+    starts(host, its.id, SLOW);
+    host('didFailLoad', { loadId: its.id, url: SLOW, errorCode: -1004, errorDescription: 'no' });
+    await is(its, 'rejected');
+    assert.strictEqual(window.webContents.isLoading(), false);
+    assert.deepStrictEqual(events.at(-1), STOPS);
+  },
   async 'a link that becomes a download is no failure'() {
     const { window, host, events } = page();
     host('willNavigate', { url: B });
