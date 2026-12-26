@@ -200,7 +200,7 @@
 
   "configurations": {"type": "object", "fields": {
    "app": {"type": "app-records", "required": true, "about": "The app-wide records"},
-   "creations": {"type": "creations", "required": true, "about": "The recorded set: one record for each combination of values at each site. A site of an always refused kind has none, and neither has a popup call that can't be read; each has a finding, the popup's on cap:window-open."}
+   "creations": {"type": "creations", "required": true, "about": "The recorded set: one record for each combination of values at each site. A site of an always refused kind has none, and neither has a popup call that can't be read; each has a finding, the popup's on cap:window-open. A popup that the app's handler denies on every path has none either (Drydock's amendment 11, C): a finding on cap:window-open names its site, with a note. If one opened after all, the check at creation would apply as for any other"}
   }},
   "app-records": {"type": "object", "fields": {
    "enable_sandbox": {"type": "flag-record", "required": true, "about": "app.enableSandbox() is called"},

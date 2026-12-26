@@ -713,6 +713,17 @@ class Receipt(unittest.TestCase):
                         x["values"]["sandbox"] = {"provenance": "enforced", "value": value}
                 self.refused("shape", r)
 
+    def test_a_popup_that_is_always_denied(self):
+        # spec: Drydock's amendment 11, C -- no record, and a finding that names the site. One that opens all the same refuses
+        content, r = later(enforced), copy.deepcopy(SAMPLE)
+        denied = [x for x in r["configurations"]["creations"] if x["kind"] == "window-open"][0]
+        r["configurations"]["creations"].remove(denied)
+        told = [f for f in r["findings"] if f.get("id") == "cap:window-open"][0]
+        self.assertTrue(told["note"] and denied["source"] in told["places"])
+        p.check_configurations(p.read_receipt(*packed(r), content), content)
+        self.assertEqual(accepts(content, VERSION, "window-open", {}, set(), SAMPLE), "A2-no-preload")
+        self.assertIsNone(accepts(content, VERSION, "window-open", {}, set(), r))
+
     def test_a_frozen_name_that_is_inert_by_now_may_be_missing(self):
         files = copy.deepcopy(variant.BASE)
         for x in files["preferences.json"]["preferences"]:
@@ -994,7 +1005,9 @@ GOOD = [
     {"kind": "entry-used", "entry": "api:WebContents#findInPage", "status": "partial"},
     {"kind": "entry-used", "entry": "api:app", "status": None},
     {"kind": "failure", "entry": "cap:opaque-electron-use", "failure": "error"},
-    {"kind": "entry-used", "entry": "api:crashReporter.addExtraParameter@main", "status": "unverified"},
+    {"kind": "failure", "entry": "api:crashReporter.addExtraParameter@main", "failure": "ignored"},
+    {"kind": "launch-switches", "count": 1, "refused": True},
+    {"kind": "launch-switches", "count": 2, "refused": False},
     {"kind": "sync-unanswered", "count": 1, "origin": "app"},
     {"kind": "late-message-refused", "count": 3, "message": "invoke", "origin": "remote"},
     {"kind": "lines-dropped", "count": 12},
@@ -1013,10 +1026,11 @@ BAD = {
     "requirement-refused": [{"requirement": "Contents/Resources/a.node"}, {"addon": 2}],
     "status-worse": [{"now": "full"}, {"now": "partial"}, {"before": None}],
     "entry-used": [{"status": "full"}, {"entry": "api:app.noSuchThing"}],
-    "failure": [{"failure": "degrade"}, {"failure": "ignored"}, {"text": "Error: x"}],
+    "failure": [{"failure": "degrade"}, {"text": "Error: x"}],
     "sync-unanswered": [{"count": 0}, {"channel": "save"}, {"origin": "https://example.com"}],
     "late-message-refused": [{"message": "save-document"}, {"count": -1}, {"channel": "save"}],
     "lines-dropped": [{"count": 0}, {"count": True}],
+    "launch-switches": [{"count": 0}, {"refused": None}, {"switch": "proxy-server"}, {"value": "x"}],
     "outside-preload": [{"path": "/Users/someone/p.js"}],
     "launched": [{"mode": "utility"}, {"cxx_runtime": "22"}, {"snapshot": None}, {"node_major_differs": 1},
                  {"libnode": "/usr/local/mavergreen/node24/lib/libnode.137.dylib"}],
@@ -1074,7 +1088,8 @@ class Observation(unittest.TestCase):
         self.refused(new)
 
     def test_a_line_holds_only_what_it_may(self):
-        # spec: Drydock's amendment 10, D -- digests, times, versions, counts, and names from the schema or the content
+        # spec: Drydock's amendment 10, D -- digests, times, versions, counts, and names from the schema or the content;
+        #       and amendment 11, D, a true or false
         types = p.OBSERVATION["types"]
         free = {n for n, t in types.items() if t["type"] in ("string", "integer", "scalar", "path", "ranges")}
         self.assertEqual(free, {"sha256", "time", "version-text", "product-release", "interface", "revision", "modules-version", "count"})
