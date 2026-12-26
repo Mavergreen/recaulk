@@ -336,6 +336,15 @@ class LanesTest(Case):
                 self.assertIn("network filter: INCOMPLETE no report: %s" % when, found)
                 self.assertEqual(found[-1], "INCOMPLETE")
 
+    def test_a_run_stopped_before_its_lanes_is_incomplete_with_the_reason(self):
+        said = "electron guest-run: stopped before the lanes: a dialog could not be cleared: SecurityAgent (PID 7)"
+        why = "INCOMPLETE stopped before the lanes: a dialog could not be cleared: SecurityAgent (PID 7)"
+        self.assertEqual(self.lanes("stage0 panes", [said], status=3), ["stage0: " + why, "panes: " + why, "INCOMPLETE"])
+        # any other end of the driver's is still told
+        self.assertEqual(self.lanes("panes", [said], status=1)[-2:], ["guest-run.sh: FAIL it exited 1", "FAIL"])
+        # and a run that did go on is not excused by the status alone
+        self.assertEqual(self.lanes("panes", pane_lines(), status=3)[-1], "FAIL")
+
     def test_text_that_is_not_ascii_ends_no_verdict(self):
         # under the guest's python 2.7 (GUEST_PYTHON) print cannot write it to a pipe
         self.node_programs()

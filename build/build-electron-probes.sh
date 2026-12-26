@@ -32,7 +32,7 @@ S="$ROOT/electron/tests/probes"
 rm -rf "$OUT/probes"
 mkdir -p "$OUT/probes"
 cp "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$S/selection.py" "$S/judge.py" "$S/guest-run.sh" \
-  "$S/guest-lanes.sh" "$S/guest-prepare.sh" "$S/guest.pf" "$S/suites" "$OUT/probes/"
+  "$S/guest-lanes.sh" "$S/guest-prepare.sh" "$S/guest_dialogs.py" "$S/guest.pf" "$S/suites" "$OUT/probes/"
 cp "$ROOT/components/aquawebkit/version" "$OUT/probes/aquawebkit-version"
 # spec: electron/tests/probes/verify.py pinned_webkit -- probe.m tests the two versions verify.py derives, so the
 #       pin has one reader

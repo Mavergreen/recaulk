@@ -20,6 +20,7 @@ sys.path.insert(0, HERE)
 import selection  # noqa: E402
 
 SELECTED = re.compile(r"electron guest-run: suites selected: ([a-z0-9 -]+) \(")
+STOPPED = re.compile(r"electron guest-run: (stopped before the lanes: .*)")
 KINDS = ("PASS", "FAIL", "INCOMPLETE")
 SAID = "electron judge: "
 
@@ -36,6 +37,13 @@ def selected(log):
             if named:
                 found.add(named.group(1))
     return str(found.pop()).split() if len(found) == 1 else []
+
+
+def stopped(log):
+    """Why guest-run.sh ran no lane, if it says so."""
+    with io.open(log, encoding="utf-8", errors="replace") as opened:
+        said = [match.group(1).rstrip() for match in map(STOPPED.search, opened) if match]
+    return said[-1] if said else None
 
 
 def run(program, log):
@@ -116,6 +124,12 @@ def main(arguments):
     names = selected(log)
     if not names:
         say("INCOMPLETE the log names no selection")
+        return 1
+    why, status = stopped(log), arguments[2] if len(arguments) == 3 else None
+    if why and status in ("3", None):
+        for name in names:
+            say("%s: INCOMPLETE %s" % (name, why))
+        say("INCOMPLETE")
         return 1
     verdicts, told = [], []
     probes = [name for name in names if name not in ("panes", "node")]

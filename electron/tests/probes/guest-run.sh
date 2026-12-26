@@ -6,10 +6,10 @@
 #          INPUTS holds Aqua.WebKit.dmg (build/fetch-electron-probe-inputs.sh). Installs its frameworks, makes a temporary
 #          default keychain, filters the network to loopback and SSH (guest.pf), runs in the Aqua session what
 #          selection.py makes of the NAMEs, or without one of the file suites, and puts the keychain and the packet filter
-#          back. A selection that cannot run is an error, exit 2, before anything changes. In order: wkprobe's modes; an
+#          back. A selection that cannot run is an error, exit 2, before anything changes. In order: guest_dialogs.py; wkprobe's modes; an
 #          ELECTRON-PROBE lane line; a stage-1 lane (baseline/guest-stage1.sh); the upstream suites
 #          (baseline/guest-baseline.sh); the panes (panes/run_panes.py); node (node/guest-node.sh). Exits 1 when a part of a
-#          stage-1 lane or of node failed, or run_panes.py died, after everything has run, and else 0: the verdicts are the verifiers', which
+#          stage-1 lane or of node failed, or run_panes.py died, after everything has run, 3 when a dialog that it cannot clear is on screen before any lane, and else 0: the verdicts are the verifiers', which
 #          guest-lanes.sh runs on this log. GUEST_AQUA, GUEST_MARKER, MIP_DIR, PYTHON and NODE_PREPARE_LOG replace the
 #          guest's paths (test_guest_run.py). Without RECAULK_ELECTRON_PROBES=true in the environment, which release.yml sets
 #          for a probes dispatch, it changes nothing.
@@ -124,6 +124,21 @@ sudo -n pfctl -F states || say "could not flush PF states"
 sudo -n pfctl -E > "$D/pfctl" 2>&1 || say "could not enable PF"
 cat "$D/pfctl"
 pf_token="$(sed -n 's/^Token *: *\([0-9][0-9]*\).*/\1/p' "$D/pfctl")"
+
+# spec: electron/tests/probes/guest_dialogs.py -- last before the lanes, since an installer may leave a dialog too: G1's first
+#       picture of the screen (run 51867871824) had one over the app's window, from tests/kext-runtime-test.sh
+looked=0
+"$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" "$PYTHON" "$HERE/baseline/bound.py" 60 \
+  "$PYTHON" "$HERE/guest_dialogs.py" > "$D/dialogs" 2>&1 || looked=$?
+cat "$D/dialogs"
+case "$looked" in
+  0) ;;
+  3) # spec: electron/tests/probes/judge.py -- it takes the reason from this line
+     say "stopped before the lanes: $(sed -n '$s/^guest-dialogs: //p' "$D/dialogs")"
+     failed=3
+     exit ;;
+  *) say "guest_dialogs.py exited $looked, so whether a dialog is on screen is not known" ;;
+esac
 
 snapshot pf_before
 # shellcheck disable=SC2086  # mode names hold no spaces

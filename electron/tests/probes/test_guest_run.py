@@ -61,6 +61,16 @@ raise SystemExit(int(os.environ.get("PANES_STATUS", "0")))
 """
 
 
+# the check itself is test_guest_dialogs.py's
+DIALOGS = """import os
+with open(os.environ["LOG"], "a") as log:
+    log.write("dialogs %s %s\\n" % (os.environ["RECAULK_ELECTRON_PROBES"], os.environ["GUEST_MARKER"]))
+print("guest-dialogs: found a dialog of SecurityAgent (PID 7)")
+print("guest-dialogs: a dialog could not be cleared: SecurityAgent (PID 7)" if os.environ.get("DIALOGS_STATUS") == "3" else "guest-dialogs: done")
+raise SystemExit(int(os.environ.get("DIALOGS_STATUS", "0")))
+"""
+
+
 class GuestRunTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="test-guest-run.")
@@ -74,6 +84,8 @@ class GuestRunTest(unittest.TestCase):
         os.mkdir(os.path.join(self.probes, "baseline"))
         self.write(os.path.join(self.probes, "baseline", "guest-baseline.sh"), BASELINE)
         self.write(os.path.join(self.probes, "baseline", "guest-stage1.sh"), STAGE1)
+        shutil.copy(os.path.join(HERE, "..", "baseline", "bound.py"), os.path.join(self.probes, "baseline"))
+        self.write(os.path.join(self.probes, "guest_dialogs.py"), DIALOGS)
         os.mkdir(os.path.join(self.probes, "panes"))
         self.write(os.path.join(self.probes, "panes", "run_panes.py"), PANES)
         bin = os.path.join(self.dir, "bin")
@@ -196,6 +208,33 @@ class GuestRunTest(unittest.TestCase):
         self.assertTrue(lanes[0]["pf_after"]["enabled"])
         self.assertFalse(self.after(out, "panes")[0]["pf_after_panes"]["enabled"])
 
+    def test_a_dialog_left_on_screen_is_looked_for_before_any_lane(self):
+        out, log, _ = self.run_guest("inputs")
+        look = self.index(log, "dialogs true " + self.marker)
+        self.assertIn("guest-macosx-aqua ", log[look - 1])
+        # an installer may leave one too
+        self.assertLess(self.index(log, "guest-baseline prepare "), look)
+        self.assertLess(look, self.index(log, "run-probes "))
+        self.assertIn("guest-dialogs: found a dialog of SecurityAgent (PID 7)", out.splitlines())
+
+    def test_a_dialog_that_stays_stops_the_run_before_the_lanes_and_everything_is_put_back(self):
+        code, out, log, lanes = self.run_to_status("inputs", DIALOGS_STATUS="3")
+        self.assertEqual((code, lanes), (3, []), out)
+        self.assertIn("electron guest-run: stopped before the lanes: a dialog could not be cleared: SecurityAgent (PID 7)",
+                      out.splitlines())
+        self.assertFalse([l for l in log if l.startswith(("run-probes", "guest-baseline run", "run_panes"))], log)
+        self.index(log, "security default-keychain -s /Users/vagrant/Library/Keychains/login.keychain")
+        self.index(log, "security delete-keychain ")
+        self.index(log, "pfctl -X 4242")
+        self.assertEqual(os.listdir(os.path.join(self.dir, "tmp")), [])
+
+    def test_a_check_for_dialogs_that_breaks_stops_nothing(self):
+        for status in ("1", "124"):
+            out, log, _ = self.run_guest("inputs", "session", DIALOGS_STATUS=status)
+            self.index(log, "run-probes session")
+            self.assertIn("electron guest-run: guest_dialogs.py exited %s, so whether a dialog is on screen is not known" % status,
+                          out.splitlines())
+
     def test_default_lane_is_unchanged(self):
         # spec: guest-run.sh -- stage0: what stage 0's runs did, and nothing of stage 1
         self.select("stage0")
@@ -246,7 +285,6 @@ class GuestRunTest(unittest.TestCase):
 
     def test_node_runs_last_in_the_same_lane_after_what_ran_before_the_login(self):
         self.node_programs()
-        shutil.copy(os.path.join(HERE, "..", "baseline", "bound.py"), os.path.join(self.probes, "baseline"))
         self.select("panes node")
         kept = os.path.join(self.dir, "kept")
         self.write(kept, "the first half's log\n")
