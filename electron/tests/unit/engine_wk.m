@@ -1,19 +1,31 @@
 // The cases for WKWebView only. Those at the top need no engine of ours: they measure what the engine is built on.
-#import "EHWKImports.h"
 #import "engine_host.h"
-
-// This program links nothing of WKWebView's, so a class is looked up; nil where WebKit lacks it
-#define LOOKED_UP(class) NSClassFromString(@#class)
+#import "wk_scripts.h"
 
 // spec: engine_host.m FakePrint -- it also replaces what a WKWebView gives to print with, before any case could ask for it
 static id fakePrint(id self, SEL command, NSPrintInfo *info) { return [NSPrintOperation printOperationWithView:self]; }
 
 id<EHEngine> makeWKEngine(void) {
-    Method print = class_getInstanceMethod(LOOKED_UP(WKWebView), @selector(printOperationWithPrintInfo:));
-    if (print) method_setImplementation(print, (IMP)fakePrint);
-    return nil;   // there is none yet
+    Method print = class_getInstanceMethod([WKWebView class], @selector(printOperationWithPrintInfo:));
+    if (!print) return nil;   // this WebKit has no WKWebView
+    method_setImplementation(print, (IMP)fakePrint);
+    return wkTestEngine();
 }
-const EHForms kWKForms = {0};   // nothing asks for these before there is an engine
+
+// Cases of the engine's parts that aren't built yet. Never a pass: the whole run is then NOTRUN.
+static NSString *notBuilt(NSString *name) {
+    NSString *const stores = @"it waits for Task 10: stores, cookies, schemes", *const panels = @"it waits for Task 11: downloads, panels, children";
+    if ([name hasPrefix:@"download_"] || [name hasPrefix:@"wk_download_"]) return panels;
+    return @{@"close_inside_open_requested": panels, @"wk_open_by_script": panels, @"close_inside_dialog": panels, @"find_hit_and_miss": panels,
+             @"capture_size": panels, @"pdf_header": panels, @"print_operation": panels, @"response_download": panels,
+             @"load_numbers": @"it expects no end of a load that never starts: the plan's amendment after 0B's review changes that",
+             @"scheme_request": stores, @"cache": stores, @"cookies_round_trip": stores}[name];
+}
+static NSString *textOf(EHIPCPayload *message) { return [firstArgument(message, @"unit") description]; }
+static NSString *resultOf(EHIPCPayload *result) { return [EHWKCloneValue([result wire]) description]; }
+static EHIPCPayload *pushed(NSString *text) { return wkEvent(@"unit", @[text]); }
+static EHIPCPayload *replied(NSString *text) { return wkAnswer(text); }
+const EHForms kWKForms = {.textOf = textOf, .resultOf = resultOf, .push = pushed, .reply = replied, .notBuilt = notBuilt, .attributed = YES};
 
 // Notes what a view tells of, in order: "commit", "finish", "fail" and the text of each prompt()
 @interface Watcher : NSObject <WKNavigationDelegate, WKUIDelegate> { @public NSMutableArray *told; }
@@ -38,10 +50,10 @@ const EHForms kWKForms = {0};   // nothing asks for these before there is an eng
 
 // In no window, with a store that keeps nothing. scripts: WKUserScripts
 static WKWebView *plainView(Watcher *watcher, NSArray *scripts) {
-    WKWebViewConfiguration *configuration = [[LOOKED_UP(WKWebViewConfiguration) new] autorelease];
-    [configuration setWebsiteDataStore:[LOOKED_UP(WKWebsiteDataStore) nonPersistentDataStore]];
+    WKWebViewConfiguration *configuration = [[WKWebViewConfiguration new] autorelease];
+    [configuration setWebsiteDataStore:[WKWebsiteDataStore nonPersistentDataStore]];
     for (WKUserScript *script in scripts) [[configuration userContentController] addUserScript:script];
-    WKWebView *view = [[[LOOKED_UP(WKWebView) alloc] initWithFrame:NSMakeRect(0, 0, 300, 200) configuration:configuration] autorelease];
+    WKWebView *view = [[[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200) configuration:configuration] autorelease];
     [view setNavigationDelegate:watcher];
     [view setUIDelegate:watcher];
     return view;
@@ -54,7 +66,7 @@ static void closePlain(WKWebView *view) {
 
 // The plan's F4. If this can't be, no other case can run here: it would need a window.
 void windowless_page(void) {
-    if (!LOOKED_UP(WKWebView)) { gNotRun = gNoPass = "this WebKit has no WKWebView"; return; }
+    if (![WKWebView class]) { gNotRun = gNoPass = "this WebKit has no WKWebView"; return; }
     Watcher *watcher = [[Watcher new] autorelease];
     WKWebView *view = plainView(watcher, nil);
     [view loadHTMLString:@"<body style='background:#ff0000'><script>setTimeout(function () { prompt('timer ' + document.visibilityState); }, 50);"
@@ -97,10 +109,10 @@ void windowless_pdf(void) {
 // then, and no script of the page has run.
 void commit_before_claim(void) {
     Watcher *watcher = [[Watcher new] autorelease];
-    WKUserScript *script = [[[LOOKED_UP(WKUserScript) alloc] initWithSource:
+    WKUserScript *script = [[[WKUserScript alloc] initWithSource:
         @"prompt('claim'); addEventListener('pageshow', function (e) { if (e.persisted) prompt('claim again'); });"
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES
-        inContentWorld:[LOOKED_UP(WKContentWorld) worldWithName:@"recaulk-preload"]] autorelease];
+        inContentWorld:[WKContentWorld worldWithName:@"recaulk-preload"]] autorelease];
     WKWebView *view = plainView(watcher, @[script]);
     NSArray *(^loaded)(void) = ^NSArray * {   // what it told of one load
         CHECK(waitFor(^BOOL { return [watcher count:@"finish"] > 0; }), @"%@", watcher->told);
@@ -157,6 +169,8 @@ static NSView *destination(NSView *view) {
 - (NSInteger)draggingSequenceNumber { return 1; }
 - (NSInteger)numberOfValidItemsForDrop { return 1; }
 - (void)setNumberOfValidItemsForDrop:(NSInteger)number {}
+- (void)enumerateDraggingItemsWithOptions:(NSDraggingItemEnumerationOptions)options forView:(NSView *)view classes:(NSArray *)classes
+    searchOptions:(NSDictionary *)search usingBlock:(void (^)(NSDraggingItem *item, NSInteger index, BOOL *stop))block {}
 @end
 
 void wk_files_entering(void) {
@@ -218,6 +232,163 @@ void wk_optional_left_out(void) {
         CHECK([host count:@"menu"] == 0 && [value(view, @"document.body.innerText") isEqual:@"word"], @"%@", host->events);
         [view close];
     }
+}
+
+#pragma mark - Loads and places
+
+// Notes the number inside a step in the page too
+@interface StepHost : Host
+@end
+@implementation StepHost
+- (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {
+    [super view:view didNavigateInPageToURL:url];
+    [loads addObject:[NSString stringWithFormat:@"inPage %ld", (long)[view eventLoadNumber]]];
+}
+@end
+
+// spec: electron/runtime/host/EHEngine.h -- each load with a number ends with one event of that number, on a later turn, unless
+//       the view closes first
+void wk_every_load_ends(void) {
+    Host *host = [[StepHost new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    int listening;
+    NSString *silent = silentURL(&listening), *page = served(@"page");
+    NSArray *(^endsOf)(NSInteger) = ^NSArray *(NSInteger number) {
+        return [host->loads filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *event, NSDictionary *bindings) {
+            return ([event hasPrefix:@"finish "] || [event hasPrefix:@"fail "] || [event hasPrefix:@"inPage "])
+                && [event hasSuffix:[NSString stringWithFormat:@" %ld", (long)number]];
+        }]];
+    };
+    __block NSInteger number = 100;
+    void (^ends)(NSString *, NSString *, void (^)(void)) = ^(NSString *how, NSString *url, void (^then)(void)) {
+        NSInteger mine = ++number;
+        [host->loads removeAllObjects];
+        [view loadURL:url number:mine];
+        CHECK([endsOf(mine) count] == 0, @"%@ ended inside the call", url);
+        if (then) then();
+        CHECK([endsOf(mine) count] == 0, @"%@ ended inside a call", url);
+        CHECK(waitFor(^BOOL { return [endsOf(mine) count] > 0; }), @"%@: %@", url, host->loads);
+        letPass(0.2);
+        CHECK([endsOf(mine) isEqual:(@[[NSString stringWithFormat:@"%@ %ld", how, (long)mine]])], @"%@: %@", url, host->loads);
+        CHECK([view eventLoadNumber] == 0);
+    };
+    void (^start)(void) = ^{ CHECK(waitFor(^BOOL { return [host->loads count] > 0; })); };
+    ends(@"finish", page, nil);
+    ends(@"inPage", [page stringByAppendingString:@"#a"], nil);
+    ends(@"finish", [page stringByAppendingString:@"#a"], nil);   // the same place once more loads the page again
+    ends(@"inPage", [page stringByAppendingString:@"#b"], nil);
+    for (NSString *bad in @[@"", @"not an address", @"javascript:document.title='ran'", @"JavaScript:1", @"noscheme"]) {
+        ends(@"fail", bad, nil);
+        CHECK([host->failedURL isEqual:bad] && [host->failure code] == NSURLErrorBadURL, @"%@ %@", host->failedURL, host->failure);
+    }
+    ends(@"fail", nil, nil);
+    CHECK([value(view, @"document.title") isEqual:@""]);
+    ends(@"fail", nobodysURL(), nil);
+    ends(@"fail", @"unknown-scheme://x/", nil);
+    ends(@"fail", @"file:///no/such/file", nil);
+    ends(@"fail", silent, ^{ [view stop]; });
+    ends(@"fail", silent, ^{ start(); [view stop]; });
+    ends(@"fail", silent, ^{ [view loadURL:page]; });
+    ends(@"fail", silent, ^{ start(); [view loadURL:page]; });
+    ends(@"fail", silent, ^{ [view reloadIgnoringCache:NO]; });
+    ends(@"fail", silent, ^{ [view reloadInFreshPage]; });
+    ends(@"fail", silent, ^{ begin(view, @"html", @"<body>html</body>"); });
+    ends(@"fail", silent, ^{ CHECK([view goBack]); });
+    host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) { decision(EHPolicyCancel); } copy];
+    ends(@"fail", page, nil);
+    __block void (^held)(EHPolicy) = nil;
+    host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) { held = [decision copy]; } copy];
+    ends(@"fail", page, ^{ CHECK(waitFor(^BOOL { return held != nil; })); [view stop]; });
+    held(EHPolicyAllow);
+    letPass(0.2);
+    CHECK([endsOf(number) count] == 1, @"%@", host->loads);
+    // The view closes first: then there is no end
+    host->onNavigate = nil;
+    [host->loads removeAllObjects];
+    [view loadURL:@"" number:900];
+    [view loadURL:silent number:901];
+    [view close];
+    letPass(0.3);
+    CHECK([host->loads count] == 0, @"%@", host->loads);
+    close(listening);
+}
+
+// What a load of an address tells beyond its number, and what of the view a page can see
+void wk_redirect_title_agent(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    NSMutableArray *told = host->events;
+    NSUInteger (^titles)(NSString *) = ^NSUInteger(NSString *title) { return [host count:[@"title " stringByAppendingString:title]]; };
+    [view loadURL:served(@"redirect") number:1];
+    CHECK([[view currentURL] isEqual:served(@"redirect")], @"%@", [view currentURL]);
+    CHECK(waitFor(^BOOL { return [host count:@"finish"] > 0; }), @"%@", told);
+    CHECK([told indexOfObject:@"redirect"] != NSNotFound && [told indexOfObject:@"redirect"] < [told indexOfObject:@"commit"], @"%@", told);
+    CHECK([host->finishedURL isEqual:served(@"page")] && [[view currentURL] isEqual:served(@"page")], @"%@", host->finishedURL);
+    load(host, view, @"titled", @"<title>one</title><body>x</body>");
+    CHECK(waitFor(^BOOL { return titles(@"one") == 1; }), @"%@", told);
+    value(view, @"document.title = 'two'");
+    CHECK(waitFor(^BOOL { return titles(@"two") == 1; }), @"%@", told);
+    load(host, view, @"untitled", @"<body>x</body>");
+    letPass(0.1);
+    CHECK([[told lastObject] isEqual:@"finish"] && titles(@"") == 0, @"a page without a title was told of: %@", told);
+    [view setUserAgent:@"Unit/1.0"];
+    CHECK([value(view, @"navigator.userAgent") isEqual:@"Unit/1.0"], @"%@", value(view, @"navigator.userAgent"));
+    [view reloadInFreshPage];
+    CHECK(waitFor(^BOOL { return [[view currentURL] hasSuffix:@"untitled"] && [value(view, @"document.body ? document.body.innerText : ''") isEqual:@"x"]; }));
+    CHECK([value(view, @"navigator.userAgent") isEqual:@"Unit/1.0"], @"in a fresh page: %@", value(view, @"navigator.userAgent"));
+    [view setUserAgent:nil];
+    CHECK([value(view, @"navigator.userAgent") hasPrefix:@"Mozilla/"], @"%@", value(view, @"navigator.userAgent"));
+    [view close];
+}
+
+// What WebKit tells no public delegate of
+void wk_steps_in_the_page(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    __block NSUInteger steps = [host count:@"inPage"];
+    NSUInteger commits = [host count:@"commit"];
+    void (^step)(NSString *, NSString *) = ^(NSString *script, NSString *where) {
+        value(view, script);
+        CHECK(waitFor(^BOOL { return [host count:@"inPage"] == steps + 1; }), @"%@: %@", script, host->events);
+        letPass(0.05);
+        steps++;
+        CHECK([host count:@"inPage"] == steps && [[view currentURL] isEqual:served(where)], @"%@: %@", script, [view currentURL]);
+    };
+    step(@"history.pushState(1, '', '/page?a'); ''", @"page?a");
+    step(@"location.hash = 'b'; ''", @"page?a#b");
+    step(@"history.replaceState(1, '', '/page?c'); ''", @"page?c");
+    step(@"history.back(); ''", @"page?a");
+    CHECK([view canGoForward] && [view goForward]);
+    CHECK(waitFor(^BOOL { return [host count:@"inPage"] == steps + 1; }) && [[view historyURL] isEqual:served(@"page?c")], @"%@", [view historyURL]);
+    CHECK([host count:@"commit"] == commits && [host count:@"start"] == 1, @"%@", host->events);
+    [view close];
+}
+
+// The page's process, secrets and history list go; the view, its zoom and what it shows stay
+void wk_fresh_page(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    NSView *itself = [view view];
+    show(host, view, served(@"page?1"));
+    show(host, view, served(@"page?2"));
+    [view setZoomFactor:1.5];
+    __block NSUInteger finished = [host count:@"finish"];
+    [view reloadInFreshPage];
+    CHECK([[view currentURL] isEqual:served(@"page?2")], @"%@", [view currentURL]);
+    CHECK(waitFor(^BOOL { return [host count:@"finish"] > finished; }), @"%@", host->events);
+    CHECK([view view] == itself && [[itself subviews] count] == 1 && [view zoomFactor] == 1.5);
+    CHECK([value(view, @"innerWidth") isEqual:@"200"], @"%@", value(view, @"innerWidth"));
+    CHECK([view canGoBack] && ![view canGoForward] && [view goBack]);
+    CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?1")]; }), @"%@", [view currentURL]);
+    // Content that no address gives
+    load(host, view, @"made", @"<body>made</body>");
+    finished = [host count:@"finish"];
+    [view reloadInFreshPage];
+    CHECK(waitFor(^BOOL { return [host count:@"finish"] > finished; }), @"%@", host->events);
+    CHECK([value(view, @"location.href + document.body.innerText") isEqual:[kBase stringByAppendingString:@"mademade"]], @"%@",
+          value(view, @"location.href + document.body.innerText"));
+    [view close];
 }
 
 void wk_download_decided_late(void) {

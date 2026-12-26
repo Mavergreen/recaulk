@@ -57,7 +57,7 @@ scan() {   # scan DIR: applies every rule to DIR
   #       id<EHMainProcess>; main.m makes it.
   rule 'the child' 'EHChildMainProcess' 'EHChildMainProcess.*' 'main.m'
   # spec: electron/runtime/host/EHIPCPayload+Wire.h -- EHIPCPayload.m implements the wire form
-  rule 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*'
+  rule 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*' 'EHWK*'
   # spec: electron/runtime/host/EHEngine.h -- the rest of the host knows its engine only as an id<EHEngine>;
   #       EHApp.m makes it, and names no more of it than that.
   rule 'the WebKit1 engine' 'EHWebKit1|EHBridge' 'EHWebKit1*' 'EHApp.m'
@@ -76,7 +76,7 @@ scan() {   # scan DIR: applies every rule to DIR
   #       name put together at run time, or a message that WebKitLegacy.h lacks; the compiler warns of the last, if nothing
   #       else declares it.
   rule 'a WebKit1 message' "($messages)([^A-Za-z0-9_]|\$)|(view\]|([A-Za-z0-9_]*[.])+view)[ ).]*($shared)([^A-Za-z0-9_]|\$)" \
-    'WebKitLegacy.h' 'EHWebKit1*' 'EHProtocol.m'
+    'WebKitLegacy.h' 'EHWebKit1*' 'EHProtocol.m' 'EHWK*'   # WKWebView has many of the same names
   # spec: electron/runtime/host/EHEngine.h -- the rest of the host knows a download only as an
   #       id<EHEngineDownload>, and schemes, cookies, credentials and the cache only by a data store.
   rule 'a WebKit1 download' 'NSURLDownload' 'EHWebKit1Download.*'

@@ -23,6 +23,7 @@ typedef struct {
     void (*poke)(id<EHEngineView> closed);       // has the page of a closed view do what the host would hear of; NULL: it can't
     void (*withCookies)(void (*use)(void));      // calls it, if the engine's own cookies may be used here
     void (*withCache)(void (*use)(void));        // calls it, with a cache that keeps what pages fetch
+    NSString *(*notBuilt)(NSString *name);       // why this case can't be asked of the engine yet; nil: it can. NULL: all can
     BOOL attributed;                             // EHFrameRef's
     BOOL failsBeforeNext;                        // a load that another replaces has failed before that one starts
 } EHForms;

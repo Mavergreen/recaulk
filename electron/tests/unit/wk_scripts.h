@@ -1,0 +1,13 @@
+// What the tests of WKWebView's engine share: an engine with the scripts that the program carries, and its payloads.
+// spec: electron/runtime/host/EHWKEngine.h -- the wire forms
+#import "EHWKEngine.h"
+#import "EHIPCPayload+Wire.h"
+
+NSString *wkScripts(void);                      // a directory with the runtime's scripts
+EHWKEngine *wkTestEngine(void);                 // of Electron 44.12.2
+NSDictionary *wireOf(EHIPCPayload *payload);
+// The first argument of a message on this channel, or of a question; nil: another's
+id firstArgument(EHIPCPayload *message, NSString *channel);
+EHIPCPayload *wkEvent(NSString *channel, NSArray *args);
+EHIPCPayload *wkAnswer(id value);
+EHIPCPayload *wkInvokeReply(NSNumber *requestId, id value, NSString *error);   // error nil: it went well

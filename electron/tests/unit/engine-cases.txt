@@ -58,6 +58,10 @@ wk_optional_left_out wk it can't ask about a menu; menu_items_unasked
 page_closes_itself webkit1 it doesn't tell of window.close(); wk_page_asks_to_close
 wk_page_asks_to_close wk WebKit1 doesn't tell of window.close(); page_closes_itself
 load_numbers both
+wk_every_load_ends wk the ends that WebKit doesn't tell of, which this engine makes itself; load_numbers
+wk_redirect_title_agent wk this engine watches WKWebView's properties for them
+wk_steps_in_the_page wk this engine watches WKWebView's address for them
+wk_fresh_page wk only this engine puts another page in its view's place
 request_stages webkit1 decideRequest: is optional, and webRequest is stage 3's
 request_cancelled webkit1 decideRequest: is optional, and webRequest is stage 3's
 request_redirected webkit1 decideRequest: is optional, and webRequest is stage 3's

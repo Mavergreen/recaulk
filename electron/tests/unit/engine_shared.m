@@ -508,9 +508,10 @@ void edge_color(void) {
     id<EHEngineView> view = viewFor(host, 1, nil);
     __block NSColor *color = nil;
     __block int times = 0;
-    void (^completion)(NSColor *) = ^(NSColor *given) { times++; color = [[given retain] autorelease]; };
+    void (^completion)(NSColor *) = ^(NSColor *given) { times++; [color release]; color = [given retain]; };
     BOOL (^near)(int, int, int) = ^BOOL(int red, int green, int blue) {   // whether the edge has this colour
         times = 0;
+        [color release];
         color = nil;
         [view edgeColorWithCompletion:completion];
         waitFor(^BOOL { return times > 0; });

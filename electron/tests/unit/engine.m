@@ -6,7 +6,7 @@
 //     RECAULK_ENGINE_DEFER=1 makes WebKit1's engine answer a turn later, and then every case must pass too.
 //   Prints "CASE ENGINE NAME PASS", or FAIL, SKIP (the case isn't for this engine) or NOTRUN (it can't run here) and why.
 //   Exit 0: every case for this engine passed or was NOTRUN, and no window was ever made. Exit 3: this engine can't be
-//   tested here, and the last line says "NOTRUN" and why.
+//   tested here, or not all of it is built, and the last line says "NOTRUN" and why. A failed case is exit 1 all the same.
 #import "engine_host.h"
 #import "leftovers.h"
 #import "stand_in.h"
@@ -71,6 +71,10 @@
     WEBKIT1(page_closes_itself, "it doesn't tell of window.close(); wk_page_asks_to_close") \
     WK(wk_page_asks_to_close, "WebKit1 doesn't tell of window.close(); page_closes_itself") \
     BOTH(load_numbers) \
+    WK(wk_every_load_ends, "the ends that WebKit doesn't tell of, which this engine makes itself; load_numbers") \
+    WK(wk_redirect_title_agent, "this engine watches WKWebView's properties for them") \
+    WK(wk_steps_in_the_page, "this engine watches WKWebView's address for them") \
+    WK(wk_fresh_page, "only this engine puts another page in its view's place") \
     WEBKIT1(request_stages, "decideRequest: is optional, and webRequest is stage 3's") \
     WEBKIT1(request_cancelled, "decideRequest: is optional, and webRequest is stage 3's") \
     WEBKIT1(request_redirected, "decideRequest: is optional, and webRequest is stage 3's") \
@@ -159,6 +163,7 @@ int main(int argc, char **argv) {
         gForms = gOn == ON_WK ? &kWKForms : &kWebKit1Forms;
         gEngine = [makeTestEngine() retain];
         if (!gEngine) gNoPass = "no engine";
+        int notBuilt = 0;
         for (size_t i = 0; i < sizeof kCases / sizeof kCases[0]; i++) {
             const EHCase *each = &kCases[i];
             int before = gFailures;
@@ -167,6 +172,11 @@ int main(int argc, char **argv) {
             const char *result = "PASS", *why = "";
             if (!(each->engines & gOn)) { result = "SKIP"; why = each->why; }
             else if (gNoPass && !(each->engines & NEEDS_NO_ENGINE)) { result = "NOTRUN"; why = gNoPass; }
+            else if (gForms->notBuilt && gForms->notBuilt(@(gCase))) {
+                result = "NOTRUN";
+                why = [gForms->notBuilt(@(gCase)) UTF8String];
+                notBuilt++;
+            }
             else @autoreleasepool {
                 @try { each->run(); }
                 @catch (NSException *e) { CHECK(NO, @"%@", e); }
@@ -177,6 +187,10 @@ int main(int argc, char **argv) {
             printf("CASE %s %s %s%s%s\n", argv[1], gCase, result, *why ? " " : "", why);
             fflush(stdout);
         }
+        // spec: run-unit.sh -- so that a caller can't take the run for a pass
+        static char unbuilt[80];
+        snprintf(unbuilt, sizeof unbuilt, "%d cases wait for parts of the engine that are not built", notBuilt);
+        if (notBuilt && !gNoPass) gNoPass = unbuilt;
     }
     removeLeftovers(begun);
     if (gFailures) return 1;

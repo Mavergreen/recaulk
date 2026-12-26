@@ -5,6 +5,9 @@ project(ElectronUnit LANGUAGES OBJC)
 set(host "${CMAKE_CURRENT_SOURCE_DIR}/../../runtime/host")
 file(GLOB host_sources "${host}/*.m")
 list(REMOVE_ITEM host_sources "${host}/main.m")
+# WKWebView's engine, which only its own tests make. It links WebKit as core.dylib will: electron/runtime/host/EHWKImports.h
+set(wk_sources "${host}/EHWKBridge.m" "${host}/EHWKEngine.m" "${host}/EHWKView.m")
+list(REMOVE_ITEM host_sources ${wk_sources})
 foreach(program download_race window_race main_process engine host store_identifier)
   add_executable(${program} ${program}.m fake_node.m ${host_sources})
   target_include_directories(${program} PRIVATE "${host}")
@@ -16,13 +19,25 @@ endforeach()
 
 target_sources(host PRIVATE stand_in_engine.m)
 target_sources(engine PRIVATE engine_host.m engine_shared.m engine_webkit1.m engine_wk.m)
-# engine_wk.m looks WKWebView's classes up, so it needs their declarations and links nothing more
-target_include_directories(engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/include")
-
-# engine gives a page the preload that WebKit1's host does, and carries it, since it also runs where this tree isn't
-set(renderer "${CMAKE_CURRENT_SOURCE_DIR}/../../runtime/js/renderer.js")
-target_link_libraries(engine PRIVATE "-Wl,-sectcreate,__TEXT,__renderer,${renderer}")
-set_target_properties(engine PROPERTIES LINK_DEPENDS "${renderer}")
+# The scripts that the engines give a page. The programs carry them, since they also run where this tree isn't
+set(js "${CMAKE_CURRENT_SOURCE_DIR}/../../runtime/js")
+target_link_libraries(engine PRIVATE "-Wl,-sectcreate,__TEXT,__renderer,${js}/renderer.js")
+set(carried "${js}/renderer.js")
+foreach(script clone:clone.js common:world-common.js page:world-page.js preload:world-preload.js private:world-private.js surface:sandbox-surface.json)
+  string(REPLACE ":" ";" script "${script}")
+  list(GET script 0 section)
+  list(GET script 1 file)
+  list(APPEND carried "${js}/${file}")
+  foreach(program engine)
+    target_link_libraries(${program} PRIVATE "-Wl,-sectcreate,__SCRIPTS,__${section},${js}/${file}")
+  endforeach()
+endforeach()
+foreach(program engine)
+  target_sources(${program} PRIVATE wk_scripts.m ${wk_sources})
+  target_include_directories(${program} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/include")
+  target_link_libraries(${program} PRIVATE "-weak_library ${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/WebKit.tbd")
+  set_target_properties(${program} PROPERTIES LINK_DEPENDS "${carried}")
+endforeach()
 
 # main_process compares the host's frames with those of electron/upstream's EHChannel, which it links under another name
 set(upstream_channel "${CMAKE_CURRENT_SOURCE_DIR}/../../upstream/runtime/host/EHChannel.m")
