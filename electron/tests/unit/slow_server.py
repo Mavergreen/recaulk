@@ -1,10 +1,12 @@
 # platform: host-agnostic -- Python 2.7: 10.9's /usr/bin/python runs this in the guest
-# spec: download_race.m, window_race.m, engine.m, wk_bridge.m -- a loopback server. By path:
+# spec: download_race.m, window_race.m, engine.m, wk_bridge.m, wk_loads.m -- a loopback server. By path:
 #         /redirect     goes to /page, and /redirect?ADDRESS there
 #         / or /page... a small page
 #         /sandboxed    a page whose policy gives it an origin of its own, and no prompt()
 #         /strict       a page whose policy forbids eval
 #         /sjis         a page in Shift_JIS, which says U+3042
+#         /nocontent, /resetcontent, /notmodified, /auth, /empty: an answer of that kind; /loop goes to itself; /hangup
+#                       says nothing; /refresh a page with a Refresh header, which goes to /page
 #         /cached/NAME  how many times it was asked for, which a cache may keep
 #         /closed/NAME  "yes" once a client has hung up on /NAME, else "no"
 #         /NAME         a resumable file. /whole.bin arrives; of any other the first part does and the rest never, so a
@@ -34,6 +36,12 @@ PAGES = {
     "/strict": ({"Content-Type": "text/html", "Content-Security-Policy": "script-src 'self'"}, PAGE),
     "/sjis": ({"Content-Type": "text/html; charset=Shift_JIS"}, b"<html><body>\x82\xa0</body></html>"),
 }
+ANSWERS = {   # status, headers, body; the length is added
+    "/nocontent": (204, {}, b""), "/resetcontent": (205, {}, b""), "/notmodified": (304, {}, b""),
+    "/auth": (401, {"WWW-Authenticate": 'Basic realm="unit"', "Content-Type": "text/html"}, PAGE),
+    "/empty": (200, {"Content-Type": "text/html"}, b""), "/loop": (302, {"Location": "/loop"}, b""),
+    "/refresh": (200, {"Content-Type": "text/html", "Refresh": "0; url=/page"}, PAGE),
+}
 closed = set()   # the names of files that a client hung up on
 asked = {}       # times, by path
 
@@ -44,6 +52,11 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(302, {"Location": self.path.partition("?")[2] or "/page", "Content-Length": "0"}, b"")
         elif self.path == "/" or self.path.startswith("/page"):
             self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(PAGE))}, PAGE)
+        elif self.path in ANSWERS:
+            status, headers, body = ANSWERS[self.path]
+            self.answer(status, dict(headers, **{"Content-Length": str(len(body))}), body)
+        elif self.path == "/hangup":
+            self.close_connection = True
         elif self.path in PAGES:
             headers, body = PAGES[self.path]
             self.answer(200, dict(headers, **{"Content-Length": str(len(body))}), body)

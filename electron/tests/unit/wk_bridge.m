@@ -1169,8 +1169,7 @@ static void pasted_files_are_noted(void) {
 
 #pragma mark -
 
-static NSString *resultOf(EHIPCPayload *result) { return [EHWKCloneValue([result wire]) description]; }
-static const EHForms kForms = {.resultOf = resultOf, .attributed = YES};
+static const EHForms kForms = {.resultOf = wkResultOf, .attributed = YES};
 
 #define CASE(name) {#name, name, 0, NULL}
 static const EHCase kCases[] = {
@@ -1184,43 +1183,12 @@ static const EHCase kCases[] = {
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 
 int main(int argc, char **argv) {
-    if (argc < 3) { fprintf(stderr, "usage: wk_bridge PORT DIR [CASE...]\n"); return 2; }
-    // spec: engine.m main -- the same, for the same reasons
-    if (!getenv("ENGINE_HOME_SET")) {
-        setenv("ENGINE_HOME_SET", "1", 1);
-        setenv("CFFIXED_USER_HOME", argv[2], 1);
-        setenv("MallocScribble", "1", 1);
-        execv(argv[0], argv);
-        perror("wk_bridge: execv");
-        return 2;
-    }
-    alarm(240);
-    @autoreleasepool {
-        gServer = [[NSString stringWithFormat:@"http://127.0.0.1:%s/", argv[1]] retain];
-        gDirectory = [@(argv[2]) retain];
-        [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        gForms = &kForms;
-        gEngine = gWK = [wkTestEngine() retain];
-        gObserved = [[NSMutableArray alloc] init];
-        [[gWK setup] setObserve:^(NSString *kind, NSDictionary *fields) { [gObserved addObject:@[kind, fields]]; }];
-        for (size_t i = 0; i < sizeof kCases / sizeof kCases[0]; i++) {
-            BOOL wanted = argc == 3;
-            for (int j = 3; j < argc; j++) wanted |= strcmp(argv[j], kCases[i].name) == 0;
-            if (!wanted) continue;
-            gCase = kCases[i].name;
-            gNotRun = NULL;
-            int before = gFailures;
-            [gObserved removeAllObjects];
-            @autoreleasepool {
-                @try { kCases[i].run(); }
-                @catch (NSException *e) { CHECK(NO, @"%@", e); }
-                CHECK([[NSApp windows] count] == 0);
-            }
-            BOOL failed = gFailures > before;
-            const char *why = failed ? gFirstFailure : gNotRun ?: "";
-            printf("CASE wk %s %s%s%s\n", gCase, failed ? "FAIL" : gNotRun ? "NOTRUN" : "PASS", *why ? " " : "", why);
-            fflush(stdout);
+    gObserved = [[NSMutableArray alloc] init];
+    return wkMain(argc, argv, kCases, sizeof kCases / sizeof kCases[0], &kForms, 240, ^{
+        if (!gWK) {
+            gWK = (EHWKEngine *)gEngine;
+            [[gWK setup] setObserve:^(NSString *kind, NSDictionary *fields) { [gObserved addObject:@[kind, fields]]; }];
         }
-    }
-    return gFailures ? 1 : 0;
+        [gObserved removeAllObjects];
+    });
 }

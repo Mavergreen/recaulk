@@ -53,3 +53,44 @@ EHIPCPayload *wkInvokeReplyText(NSNumber *requestId, NSString *text) {
 EHIPCPayload *wkInvokeReply(NSNumber *requestId, id value, NSString *error) {
     return [EHIPCPayload payloadWithWire:json(@{@"requestId": requestId, @"ok": @(!error), @"value": error ?: EHWKCloneText(value)})];
 }
+NSString *wkResultOf(EHIPCPayload *result) { return [EHWKCloneValue([result wire]) description]; }
+
+int wkMain(int argc, char **argv, const EHCase *cases, size_t count, const EHForms *forms, unsigned seconds, void (^before)(void)) {
+    if (argc < 3) { fprintf(stderr, "usage: %s PORT DIR [CASE...]\n", argv[0]); return 2; }
+    // spec: engine.m main -- the same, for the same reasons
+    if (!getenv("ENGINE_HOME_SET")) {
+        setenv("ENGINE_HOME_SET", "1", 1);
+        setenv("CFFIXED_USER_HOME", argv[2], 1);
+        setenv("MallocScribble", "1", 1);
+        execv(argv[0], argv);
+        perror("wkMain: execv");
+        return 2;
+    }
+    alarm(seconds);
+    @autoreleasepool {
+        gServer = [[NSString stringWithFormat:@"http://127.0.0.1:%s/", argv[1]] retain];
+        gDirectory = [@(argv[2]) retain];
+        [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        gForms = forms;
+        gEngine = [wkTestEngine() retain];
+        for (size_t i = 0; i < count; i++) {
+            BOOL wanted = argc == 3;
+            for (int j = 3; j < argc; j++) wanted |= strcmp(argv[j], cases[i].name) == 0;
+            if (!wanted) continue;
+            gCase = cases[i].name;
+            gNotRun = NULL;
+            int failures = gFailures;
+            if (before) before();
+            @autoreleasepool {
+                @try { cases[i].run(); }
+                @catch (NSException *e) { CHECK(NO, @"%@", e); }
+                CHECK([[NSApp windows] count] == 0);
+            }
+            BOOL failed = gFailures > failures;
+            const char *why = failed ? gFirstFailure : gNotRun ?: "";
+            printf("CASE wk %s %s%s%s\n", gCase, failed ? "FAIL" : gNotRun ? "NOTRUN" : "PASS", *why ? " " : "", why);
+            fflush(stdout);
+        }
+    }
+    return gFailures ? 1 : 0;
+}

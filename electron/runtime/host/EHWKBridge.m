@@ -214,6 +214,7 @@ id EHWKCloneValue(NSString *text) {
 @public
     NSString *identity;
     NSURL *url;
+    NSNumber *began;               // its performance.timeOrigin, as the claims gave it
     NSMutableDictionary *tokens;   // world -> token
     NSMutableDictionary *origins;  // token -> what the claim's frame said its origin was
     NSMutableSet *asked;           // the ids of the sync messages that came by prompt
@@ -228,7 +229,7 @@ id EHWKCloneValue(NSString *text) {
     asked = [[NSMutableSet alloc] init];
     return self;
 }
-- (void)dealloc { [identity release]; [url release]; [tokens release]; [origins release]; [asked release]; [super dealloc]; }
+- (void)dealloc { [identity release]; [url release]; [began release]; [tokens release]; [origins release]; [asked release]; [super dealloc]; }
 @end
 
 static NSInteger usualPort(NSString *scheme) {
@@ -343,6 +344,7 @@ static NSDictionary *rulesOf(NSString *kind) {
 }
 
 - (NSString *)documentId { return _current ? _current->identity : nil; }
+- (NSNumber *)timeOrigin { return _current ? _current->began : nil; }
 - (BOOL)hasPreload { return _current && _current->tokens[kPreload]; }
 
 - (void)bury:(EHWKDocument *)document {
@@ -407,6 +409,7 @@ static NSDictionary *rulesOf(NSString *kind) {
         NSLog(@"[host] view %ld: a claim was refused", (long)_viewId);
         return nil;
     }
+    if (!_current->began && [claim[@"o"] isKindOfClass:[NSNumber class]]) _current->began = [claim[@"o"] retain];
     NSString *token = randomHex();
     _current->tokens[world] = token;
     _current->origins[token] = origin;

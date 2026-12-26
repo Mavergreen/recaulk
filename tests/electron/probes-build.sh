@@ -32,7 +32,7 @@ for f in wkprobe probes/suites probes/selection.py probes/judge.py probes/guest-
          probes/baseline/check/suite-inventory.sh probes/baseline/check/expected/checks.tsv \
          probes/baseline/electron-runtime-host probes/baseline/libelectron-trace.dylib \
          probes/baseline/trace-hooks probes/baseline/trace-hooks-bare probes/baseline/trace_hooks.py \
-         probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine probes/unit/wk_bridge probes/unit/host probes/unit/store_identifier \
+         probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine probes/unit/wk_bridge probes/unit/wk_loads probes/unit/host probes/unit/store_identifier \
          probes/unit/run-unit.sh probes/unit/slow_server.py probes/baseline/guest-stage1.sh \
          probes/baseline/stage1.py probes/baseline/bound.py probes/baseline/trace_compare.py \
          probes/baseline/check/expected/varying-lanes.txt probes/baseline/refactored/runtime/js/codec.js \
@@ -68,7 +68,7 @@ for f in electron-webkit-host electron-runtime-host libelectron-trace.dylib; do
 done
 for_mavericks "$OUT/probes/baseline/trace-hooks"
 for_mavericks "$OUT/probes/baseline/trace-hooks-bare"
-for f in download_race window_race main_process engine wk_bridge host store_identifier; do
+for f in download_race window_race main_process engine wk_bridge wk_loads host store_identifier; do
   for_mavericks "$OUT/probes/unit/$f"
 done
 for_mavericks "$OUT/probes/panes/panes.app/Contents/MacOS/panes.dylib"

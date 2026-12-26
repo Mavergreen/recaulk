@@ -1,0 +1,542 @@
+// platform: 10.9 x86_64 with Aqua WebKit -- WKWebViews in no window, with stores that keep nothing
+// spec: electron/runtime/host/EHWKView.m, "Loading" -- which navigation an event is about, whatever came between
+//
+//   usage: wk_loads PORT DIR [CASE...]
+//     PORT  slow_server.py's; DIR  a scratch directory, which is also this program's home
+//     WK_LOADS_SEED=N  other orders for at_random than the usual ones
+//   Prints "CASE wk NAME PASS", or FAIL and why. Exit 0: none failed.
+#import "engine_host.h"
+#import "wk_scripts.h"
+
+#pragma mark - Helpers
+
+// Notes the addresses that events name, and asks onDecide about each request
+@interface Hearer : Host {
+@public
+    NSMutableArray *told;    // "finish 3 ADDRESS"
+    void (^onDecide)(id<EHEngineView> view, NSString *url, BOOL isMainFrame, void (^decision)(EHPolicy));
+}
+@end
+@implementation Hearer
+- (id)init { if ((self = [super init])) told = [[NSMutableArray alloc] init]; return self; }
+- (void)dealloc { [told release]; [onDecide release]; [super dealloc]; }
+- (void)tell:(NSString *)what of:(id<EHEngineView>)view url:(NSString *)url { [told addObject:[NSString stringWithFormat:@"%@ %ld %@", what, (long)[view eventLoadNumber], url]]; }
+- (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url { [self tell:@"commit" of:view url:url]; [super view:view didCommitURL:url]; }
+- (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url { [self tell:@"inPage" of:view url:url]; [super view:view didNavigateInPageToURL:url]; }
+- (void)view:(id<EHEngineView>)view didFinishLoadOfURL:(NSString *)url { [self tell:@"finish" of:view url:url]; [super view:view didFinishLoadOfURL:url]; }
+- (void)view:(id<EHEngineView>)view decideNavigationToURL:(NSString *)url isMainFrame:(BOOL)isMainFrame decision:(void (^)(EHPolicy policy))decision {
+    if (onDecide) onDecide(view, url, isMainFrame, decision); else [super view:view decideNavigationToURL:url isMainFrame:isMainFrame decision:decision];
+}
+@end
+
+static NSArray *endsOf(NSInteger number, NSArray *loads) {
+    return [loads filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *event, NSDictionary *bindings) {
+        return ([event hasPrefix:@"finish "] || [event hasPrefix:@"fail "] || [event hasPrefix:@"inPage "])
+            && [event hasSuffix:[NSString stringWithFormat:@" %ld", (long)number]];
+    }]];
+}
+static BOOL ended(Host *host, NSInteger number) { return [endsOf(number, host->loads) count] > 0; }
+static BOOL wasCancelled(NSError *error) { return [error code] == NSURLErrorCancelled && [[error domain] isEqual:NSURLErrorDomain]; }
+static NSString *otherSite(NSString *path) { return [[gServer stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:@"localhost"] stringByAppendingString:path]; }
+static WKWebView *pageOf(id<EHEngineView> view) { return [[[view view] subviews] firstObject]; }
+static void always(Host *host, EHPolicy policy) {
+    [host->onNavigate release];
+    host->onNavigate = [^(id<EHEngineView> view, void (^decision)(EHPolicy)) { decision(policy); } copy];
+}
+static void asUsual(Host *host) { [host->onNavigate release]; host->onNavigate = nil; }
+static void go(id<EHEngineView> view, NSString *url) {   // the page itself
+    [view evaluate:[NSString stringWithFormat:@"location.href = '%@'; ''", url] inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {}];
+}
+static NSString *htmlFile(NSString *name, NSString *text) {
+    NSString *path = [gDirectory stringByAppendingPathComponent:name];
+    [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:NULL];
+    CHECK([text writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:NULL], @"%@", path);
+    return [[NSURL fileURLWithPath:path] absoluteString];
+}
+
+#pragma mark - One after another
+
+// A step, a reload or the page's own navigation is allowed; then the host loads a page, inside the decision or up to 20 ms later
+static void after_another(void) {
+    enum { BACK, RELOAD, ITS_OWN, KINDS };
+    for (int i = 0; i < 2 * 6 * KINDS; i++) @autoreleasepool {
+        int kind = i % KINDS;
+        BOOL inside = i / KINDS % 2;
+        Host *host = [[Host new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        if (kind == BACK) show(host, view, otherSite(@"page?back"));
+        show(host, view, served(@"page?here"));
+        [host->loads removeAllObjects];
+        NSString *last = served([NSString stringWithFormat:@"page?last%d", i]);
+        __block BOOL asked = NO;
+        host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) {
+            decision(EHPolicyAllow);
+            if (inside && !asked) { asked = YES; [from loadURL:last number:7]; }
+        } copy];
+        if (kind == BACK) [view goBack]; else if (kind == RELOAD) [view reloadIgnoringCache:NO]; else go(view, otherSite(@"page?link"));
+        if (!inside) { letPass(0.004 * (i / KINDS / 2)); [view loadURL:last number:7]; }
+        CHECK(waitFor(^BOOL { return ended(host, 7); }), @"%d, kind %d, inside %d: %@", i, kind, inside, host->loads);
+        letPass(0.1);
+        CHECK([endsOf(7, host->loads) isEqual:@[@"finish 7"]], @"%d, kind %d, inside %d: %@", i, kind, inside, host->loads);
+        CHECK([[view currentURL] isEqual:last] && [value(view, @"location.href") isEqual:last], @"%d: %@", i, [view currentURL]);
+        [view close];
+    }
+}
+
+// Two loads by address, close together: each has its own end, under its own address
+static void two_loads(void) {
+    for (int i = 0; i < 40; i++) @autoreleasepool {
+        Hearer *host = [[Hearer new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        show(host, view, i % 4 < 2 ? otherSite(@"page?shown") : served(@"page?shown"));
+        [host->loads removeAllObjects];
+        [host->told removeAllObjects];
+        NSString *first = served(i % 2 ? @"page?first" : @"page#first"), *last = otherSite(@"page?last");
+        [view loadURL:first number:1];
+        letPass(0.0005 * (i % 40));
+        [view loadURL:last number:2];
+        CHECK(waitFor(^BOOL { return ended(host, 1) && ended(host, 2); }), @"%d: %@", i, host->loads);
+        letPass(0.05);
+        CHECK([endsOf(1, host->loads) count] == 1 && [endsOf(2, host->loads) isEqual:@[@"finish 2"]], @"%d: %@", i, host->loads);
+        CHECK([host->told containsObject:[@"finish 2 " stringByAppendingString:last]], @"%d: %@", i, host->told);
+        for (NSString *each in host->told) if ([each hasPrefix:@"finish 1 "]) CHECK([each hasSuffix:first], @"%d: %@", i, host->told);
+        CHECK([[view currentURL] isEqual:last] && [value(view, @"location.href") isEqual:last], @"%d: %@", i, [view currentURL]);
+        [view close];
+    }
+}
+
+// What a host and a page may do, in any order, and as close together as this Mac is quick. The seed is fixed; how it all meets isn't.
+static void at_random(void) {
+    enum { SEQUENCES = 50 };
+    int listening;
+    NSString *silent = silentURL(&listening), *file = htmlFile(@"random.html", @"<body>f</body>");
+    unsigned seed = getenv("WK_LOADS_SEED") ? (unsigned)atoi(getenv("WK_LOADS_SEED")) : 1;
+    for (int round = 0; round < SEQUENCES; round++) @autoreleasepool {
+        srandom(seed * 1000 + round);
+        Hearer *host = [[Hearer new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        show(host, view, served(@"page?a"));
+        show(host, view, otherSite(@"page?b"));
+        [host->loads removeAllObjects];
+        [host->told removeAllObjects];
+        // each address, and the one that its end names, as WebKit writes it; nil: it can't finish
+        NSArray *pairs = @[@[served(@"page"), served(@"page")], @[otherSite(@"page?o"), otherSite(@"page?o")], @[silent], @[nobodysURL()], @[@"nope"],
+            @[served(@"page#f"), served(@"page#f")], @[served(@"redirect"), served(@"page")], @[file, file], @[@"about:blank", @"about:blank"],
+            @[@"data:text/html,x", @"data:text/html,x"], @[otherSite(@"redirect"), otherSite(@"page")]];
+        NSMutableArray *did = [NSMutableArray array], *named = [NSMutableArray arrayWithObject:@""];
+        NSInteger number = 0;
+        for (long left = 3 + random() % 6; left > 0; left--) {
+            long what = random() % 16;
+            if (what < 9) {
+                NSArray *pair = pairs[random() % [pairs count]];
+                [did addObject:[NSString stringWithFormat:@"%ld=%@", (long)++number, pair[0]]];
+                [named addObject:[pair count] == 2 ? pair[1] : @""];
+                [view loadURL:pair[0] number:number];
+            } else if (what == 9) { [did addObject:@"stop"]; [view stop]; }
+            else if (what == 10) { [did addObject:@"back"]; [view goBack]; }
+            else if (what == 11) { [did addObject:@"forward"]; [view goForward]; }
+            else if (what == 12) { [did addObject:@"reload"]; [view reloadIgnoringCache:NO]; }
+            else if (what == 13) { [did addObject:@"html"]; begin(view, @"html", @"<body>h</body>"); }
+            else if (what == 14) { [did addObject:@"page"]; go(view, random() % 2 ? served(@"page?itself") : otherSite(@"page?itself")); }
+            else { [did addObject:@"fresh"]; [view reloadInFreshPage]; }
+            static const double kWaits[] = {0, 0, 0.003, 0.012, 0.06};
+            double wait = kWaits[random() % 5];
+            if (wait) { [did addObject:[NSString stringWithFormat:@"(%g)", wait]]; letPass(wait); }
+        }
+        NSString *last = otherSite(@"page?last");
+        [named addObject:last];
+        [view loadURL:last number:++number];
+        CHECK(waitFor(^BOOL { return ended(host, number); }), @"%d: %@: %@", round, did, host->loads);
+        letPass(0.1);
+        for (NSInteger each = 1; each <= number; each++) {
+            NSArray *ends = endsOf(each, host->loads);
+            CHECK([ends count] == 1, @"%d, load %ld: %@: %@", round, (long)each, did, host->loads);
+            NSUInteger start = [host->loads indexOfObject:[NSString stringWithFormat:@"start %ld", (long)each]];
+            if (start != NSNotFound && [ends count]) CHECK(start < [host->loads indexOfObject:ends[0]], @"%d, load %ld: %@: %@", round, (long)each, did, host->loads);
+            for (NSString *what in @[@"finish", @"inPage"]) for (NSString *said in host->told)
+                if ([said hasPrefix:[NSString stringWithFormat:@"%@ %ld ", what, (long)each]])
+                    CHECK([said hasSuffix:[@" " stringByAppendingString:named[each]]], @"%d: %@, not %@: %@: %@", round, said, named[each], did, host->told);
+        }
+        CHECK([endsOf(number, host->loads) isEqual:(@[[NSString stringWithFormat:@"finish %ld", (long)number]])], @"%d: %@: %@", round, did, host->loads);
+        CHECK([[view currentURL] isEqual:last] && [value(view, @"location.href") isEqual:last], @"%d: %@: shows %@", round, did, [view currentURL]);
+        [view close];
+    }
+    close(listening);
+}
+
+// A load that is under way, or shown and unfinished, and what may follow it. It has one end, if it is over
+static void replaced(void) {
+    int listening;
+    NSString *silent = silentURL(&listening), *unfinished = [NSString stringWithFormat:@"data:text/html,%%3Cimg%%20src='%@'%%3E", silent];
+    enum { RELOAD, BACK, FRESH, HTML, ANOTHER, STOP, BAD, REFUSED, AFRESH, CLEAR_HISTORY, ITS_OWN, PUSHED, WAYS };
+    for (int way = 0; way < 2 * WAYS; way++) @autoreleasepool {
+        BOOL shown = way >= WAYS;
+        Host *host = [[Host new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        show(host, view, served(@"page?1"));
+        show(host, view, served(@"page"));
+        [host->loads removeAllObjects];
+        [view loadURL:shown ? unfinished : silent number:1];
+        CHECK(waitFor(^BOOL { return [host->loads containsObject:shown ? @"commit 0" : @"start 1"]; }), @"%d: %@", way, host->loads);
+        letPass(0.05);
+        switch (way % WAYS) {
+            case RELOAD: [view reloadIgnoringCache:NO]; break;
+            case BACK: [view goBack]; break;
+            case FRESH: [view reloadInFreshPage]; break;
+            case HTML: begin(view, @"html", @"<body>h</body>"); break;
+            case ANOTHER: [view loadURL:served(@"page#q") number:2]; break;
+            case STOP: [view stop]; break;
+            case BAD: [view loadURL:@"javascript:1" number:2]; break;
+            case REFUSED: always(host, EHPolicyCancel); [view loadURL:served(@"page?no") number:2]; break;
+            case AFRESH: [view reloadIgnoringCache:YES]; break;
+            case CLEAR_HISTORY: [view clearHistory]; break;
+            case ITS_OWN: go(view, served(@"page?itself")); break;
+            case PUSHED: value(view, @"try { history.pushState(1, '', '#pushed') } catch (e) {} ''"); break;
+        }
+        // still loading: what followed didn't replace it, or the page that it shows
+        BOOL goesOn = way % WAYS == BAD || way % WAYS == PUSHED || (shown && way % WAYS == REFUSED);
+        if (!goesOn) CHECK(waitFor(^BOOL { return ended(host, 1); }), @"%d, shown %d: %@", way % WAYS, shown, host->loads);
+        letPass(0.3);
+        CHECK([endsOf(1, host->loads) count] == (goesOn ? 0 : 1), @"%d, shown %d: %@", way % WAYS, shown, host->loads);
+        // The end of a page that is replaced comes before the commit of the next one, which is how browser-window.js tells whose it is
+        NSUInteger commits = [host count:@"commit"], end = [host->loads indexOfObjectIdenticalTo:[endsOf(1, host->loads) lastObject]];
+        if (shown && !goesOn && commits == 4) CHECK(end < [host->loads count] && [[host->loads subarrayWithRange:NSMakeRange(end, [host->loads count] - end)] containsObject:@"commit 0"], @"%d: %@", way % WAYS, host->loads);
+        if (way % WAYS == ANOTHER || way % WAYS == BAD || way % WAYS == REFUSED) CHECK([endsOf(2, host->loads) count] == 1, @"%d, shown %d: %@", way % WAYS, shown, host->loads);
+        [view close];
+    }
+    close(listening);
+}
+
+#pragma mark - The ends themselves
+
+static void spellings(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    htmlFile(@"f.html", @"<body>f</body>");
+    NSString *port = [[gServer componentsSeparatedByString:@":"][2] stringByReplacingOccurrencesOfString:@"/" withString:@""], *at = [@"127.0.0.1:" stringByAppendingString:port];
+    NSArray *urls = @[served(@"a/../page"), served(@"page?a b"), served(@"page?%zz"), served(@"page?\"x\""), served(@"page?'x'"), served(@"page?{x}"), served(@"page?a|b"),
+        served(@"page?\u00e9"), served(@"page%7e"), served(@"./page"), [NSString stringWithFormat:@"HTTP://LOCALHOST:%@/page", port],
+        [NSString stringWithFormat:@"http://user:pw@%@/page", at], [NSString stringWithFormat:@"http://0x7f.1:%@/page", port], [NSString stringWithFormat:@"http:%@/page", at],
+        [NSString stringWithFormat:@"http:\\\\%@\\page", at], [NSString stringWithFormat:@"file://localhost%@/f.html", gDirectory],
+        [NSString stringWithFormat:@"file://%@/./f.html", gDirectory], [NSString stringWithFormat:@"file:%@/f.html", gDirectory],
+        [NSString stringWithFormat:@"FILE://%@/f.html", gDirectory], [NSString stringWithFormat:@"file://%@//f.html?q#h", gDirectory], @"file:///", @"file://", @"file:",
+        @"http:", @"http://", @"http:///", @"mailto:a@b.invalid", @"about:blank#x", @"about:srcdoc", @"about:nonsense", @"data:,x", @"data:text/html,<b>x</b>",
+        @"data:text/plain,a#b", @"data:", @"blob:http://x/y", @"blob:null/x", @"view-source:http://x/", @"tel:1", @"applewebdata://x/"];
+    NSInteger number = 0;
+    for (int refused = 0; refused < 2; refused++) for (NSString *url in urls) @autoreleasepool {
+        asUsual(host);
+        show(host, view, served(@"page"));
+        if (refused) always(host, EHPolicyCancel);
+        [host->loads removeAllObjects];
+        [view loadURL:url number:++number];
+        CHECK(waitFor(^BOOL { return ended(host, number); }), @"refused %d, %@", refused, url);
+        letPass(0.03);
+        CHECK([endsOf(number, host->loads) count] == 1, @"refused %d, %@: %@", refused, url, host->loads);
+        if (refused && [host->failure code] != NSURLErrorBadURL) CHECK(wasCancelled(host->failure), @"%@: %@", url, host->failure);
+    }
+    [view close];
+}
+
+static void answers(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    // A redirect that the host refuses: the load wasn't allowed, so it is cancelled
+    __block int asked = 0;
+    host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) { decision(++asked == 1 ? EHPolicyAllow : EHPolicyCancel); } copy];
+    [host->loads removeAllObjects];
+    [view loadURL:served(@"redirect") number:50];
+    CHECK(waitFor(^BOOL { return ended(host, 50); }));
+    letPass(0.1);
+    CHECK(asked == 2 && [endsOf(50, host->loads) isEqual:@[@"fail 50"]] && wasCancelled(host->failure), @"%d %@ %@", asked, host->loads, host->failure);
+    CHECK([[view currentURL] isEqual:served(@"page")], @"%@", [view currentURL]);
+    asUsual(host);
+    NSInteger number = 0;
+    for (NSString *path in @[@"nocontent", @"resetcontent", @"auth", @"loop", @"empty", @"hangup", @"notmodified", @"refresh"]) {
+        [host->loads removeAllObjects];
+        [view loadURL:served(path) number:++number];
+        CHECK(waitFor(^BOOL { return ended(host, number); }), @"%@: %@", path, host->loads);
+        letPass(0.2);
+        CHECK([endsOf(number, host->loads) count] == 1, @"%@: %@", path, host->loads);
+    }
+    [view close];
+}
+
+// spec: EHEngine.h didNavigateInPageToURL: -- also if the page's own listener changes the address on the way, as routers do
+static void in_page_and_rewritten(void) {
+    for (NSString *kind in @[@"popstate", @"hashchange"]) for (int goes = 0; goes < 2; goes++) {
+        Host *host = [[Host new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        show(host, view, served(@"page"));
+        value(view, [NSString stringWithFormat:@"addEventListener('%@', () => { if (location.hash === '#x') %@; }); ''", kind,
+                     goes ? @"location.href = 'page?gone'" : @"history.replaceState(null, '', '#/x')"]);
+        [host->loads removeAllObjects];
+        [view loadURL:served(@"page#x") number:5];
+        NSString *end = served(goes ? @"page?gone" : @"page#/x");
+        CHECK(waitFor(^BOOL { return ended(host, 5) && [[view currentURL] isEqual:end]; }), @"%@ %d: %@, %@", kind, goes, host->loads, [view currentURL]);
+        letPass(0.2);
+        CHECK([endsOf(5, host->loads) isEqual:@[@"inPage 5"]], @"%@ %d: %@", kind, goes, host->loads);
+        [view close];
+    }
+}
+
+static void steps_not_taken(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, otherSite(@"page?1"));
+    show(host, view, served(@"page?2"));
+    void (^stays)(NSString *) = ^(NSString *how) {
+        letPass(0.4);
+        CHECK([[view currentURL] isEqual:served(@"page?2")] && [[view historyURL] isEqual:served(@"page?2")], @"%@: %@ %@", how, [view currentURL], [view historyURL]);
+    };
+    always(host, EHPolicyCancel);
+    CHECK([view goBack] && [[view historyURL] isEqual:otherSite(@"page?1")], @"%@", [view historyURL]);
+    stays(@"refused");
+    asUsual(host);
+    [view goBack];
+    [view stop];
+    stays(@"stopped at once");
+    __block int starts = 0;
+    host->onStart = [^(id<EHEngineView> from) { starts++; [from stop]; } copy];
+    CHECK([view goBack]);
+    CHECK(waitFor(^BOOL { return starts == 1; }));
+    stays(@"stopped when it had started");
+    [host->onStart release]; host->onStart = nil;
+    [view close];
+}
+
+#pragma mark - The host's answer, and its completions
+
+// The WKNavigation of each request that the engine gives WebKit
+static NSMutableArray *gNavigations;
+static WKNavigation *(*gLoadRequest)(id, SEL, NSURLRequest *);
+static WKNavigation *noteRequest(id self, SEL _cmd, NSURLRequest *request) {
+    WKNavigation *navigation = gLoadRequest(self, _cmd, request);
+    if (navigation) [gNavigations addObject:navigation];
+    return navigation;
+}
+
+// Whatever comes late of a load that was replaced, the next one waits for the host. The late start is made up.
+static void host_decides(void) {
+    gNavigations = [NSMutableArray array];
+    Method method = class_getInstanceMethod([WKWebView class], @selector(loadRequest:));
+    gLoadRequest = (void *)method_setImplementation(method, (IMP)noteRequest);
+    for (int allow = 0; allow < 2; allow++) {
+        Host *host = [[Host new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        WKWebView *page = pageOf(view);
+        show(host, view, served(@"page"));
+        [host->loads removeAllObjects];
+        [gNavigations removeAllObjects];
+        __block int asked = 0;
+        __block void (^held)(EHPolicy) = nil;
+        host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) {
+            asked++;
+            if (asked == 1) { decision(EHPolicyAllow); [from loadURL:served(@"page?second") number:2]; } else held = [decision copy];
+        } copy];
+        [view loadURL:otherSite(@"page?first") number:1];
+        CHECK(waitFor(^BOOL { return held != nil; }));
+        [[page navigationDelegate] webView:page didStartProvisionalNavigation:gNavigations[0]];
+        letPass(0.5);
+        CHECK(asked == 2 && [endsOf(2, host->loads) count] == 0 && [[view currentURL] isEqual:served(@"page")], @"before the host answered: %d %@", asked, host->loads);
+        held(allow);
+        CHECK(waitFor(^BOOL { return ended(host, 2); }));
+        letPass(0.3);
+        CHECK([endsOf(2, host->loads) isEqual:@[allow ? @"finish 2" : @"fail 2"]] && [endsOf(1, host->loads) isEqual:@[@"fail 1"]], @"%@", host->loads);
+        CHECK([[view currentURL] isEqual:served(allow ? @"page?second" : @"page")], @"%@", [view currentURL]);
+        [held release];
+        [view close];
+    }
+    method_setImplementation(method, (IMP)gLoadRequest);
+    gNavigations = nil;
+}
+
+static void frames_are_asked_about(void) {
+    Hearer *host = [[Hearer new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    __block BOOL allow = NO;
+    NSMutableArray *asked = [NSMutableArray array];
+    host->onDecide = [^(id<EHEngineView> from, NSString *url, BOOL isMainFrame, void (^decision)(EHPolicy)) {
+        if (!isMainFrame) [asked addObject:url];
+        decision(isMainFrame || allow);
+    } copy];
+    value(view, @"window.add = () => { const f = document.createElement('iframe'); f.src = 'page?framed'; document.body.append(f); return ''; }; add()");
+    letPass(0.4);
+    CHECK([asked containsObject:served(@"page?framed")], @"%@", asked);
+    CHECK(![value(view, @"frames[0].location.href") isEqual:served(@"page?framed")], @"it was refused");
+    allow = YES;
+    value(view, @"add()");
+    CHECK(waitFor(^BOOL { return [value(view, @"frames[1].location.href") isEqual:served(@"page?framed")]; }));
+    [view close];
+}
+
+// What the host does in a completion that the end of a page brings
+static void loads_from_completions(void) {
+    enum { GONE, GONE_FRESH, FRESH_LOADS, FRESH_FRESH, FRESH_CLOSES, CASES };
+    for (int kind = 0; kind < CASES; kind++) {
+        Host *host = [[Host new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        show(host, view, served(@"page"));
+        [host->loads removeAllObjects];
+        [host->events removeAllObjects];
+        __block int completed = 0;
+        [view evaluate:@"new Promise(() => {})" inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {
+            completed++;
+            if (kind == FRESH_CLOSES) { [view close]; return; }
+            if (kind == GONE_FRESH || kind == FRESH_FRESH) [view reloadInFreshPage];
+            if (kind != FRESH_FRESH) [view loadURL:served(@"page?next") number:9];
+        }];
+        letPass(0.1);
+        WKWebView *page = pageOf(view);
+        if (kind == GONE || kind == GONE_FRESH) [[page navigationDelegate] webViewWebContentProcessDidTerminate:page]; else [view reloadInFreshPage];
+        CHECK(waitFor(^BOOL { return completed == 1; }), @"%d", kind);
+        if (kind == FRESH_CLOSES) CHECK([view closed] && [[[view view] subviews] count] == 0);
+        else {
+            CHECK(waitFor(^BOOL { return kind == FRESH_FRESH ? [host count:@"finish"] > 0 : ended(host, 9); }), @"%d: %@", kind, host->loads);
+            letPass(0.3);
+            if (kind != FRESH_FRESH) CHECK([endsOf(9, host->loads) isEqual:@[@"finish 9"]], @"%d: %@", kind, host->loads);
+            CHECK([[view currentURL] isEqual:served(kind == FRESH_FRESH ? @"page" : @"page?next")], @"%d: %@", kind, [view currentURL]);
+            CHECK([[[view view] subviews] count] == 1, @"%d: %lu pages", kind, (unsigned long)[[[view view] subviews] count]);
+        }
+        CHECK(completed == 1, @"%d: %d", kind, completed);
+        [view close];
+    }
+}
+
+// Before anything is shown, a reload gives up the first load and begins it again. Electron does so at 28.3.3 and 44.12.2: measured, "reload,
+// over no page"
+static void again_before_the_first(void) {
+    for (int way = 0; way < 8; way++) {
+        BOOL fresh = way & 1, started = way & 2, html = way & 4;
+        if (html && started) continue;   // it is shown at once
+        Host *host = [[Host new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        if (html) begin(view, @"html", @"<body>made</body>"); else [view loadURL:served(@"page?first") number:1];
+        if (started) CHECK(waitFor(^BOOL { return [host count:@"start"] == 1; }));
+        if (fresh) [view reloadInFreshPage]; else [view reloadIgnoringCache:NO];
+        CHECK(waitFor(^BOOL { return [host->loads containsObject:@"finish 0"]; }), @"%d: %@", way, host->loads);
+        letPass(0.2);
+        if (!html) CHECK([endsOf(1, host->loads) isEqual:@[@"fail 1"]] && wasCancelled(host->failure), @"%d: %@", way, host->loads);
+        CHECK([host count:@"commit"] == 1 && [value(view, @"document.body.innerText") isEqual:html ? @"made" : @"page"], @"%d: %@", way, host->loads);
+        [view close];
+    }
+}
+
+#pragma mark - What must not outlive its page
+
+static int gFreed;
+@interface Freed : NSObject
+@end
+@implementation Freed
+- (void)dealloc { gFreed++; [super dealloc]; }
+@end
+static void countWhenFreed(id object) {
+    static char key;
+    objc_setAssociatedObject(object, &key, [[Freed new] autorelease], OBJC_ASSOCIATION_RETAIN);
+}
+static int gClosed;
+static void (*gClose)(id, SEL);
+static void noteClose(id self, SEL _cmd) { gClosed++; gClose(self, _cmd); }
+
+// spec: electron/sdk/SPI.md, teardown order -- a page is ended by _close, and nothing keeps it or its view
+static void closed_and_freed(void) {
+    Method method = class_getInstanceMethod([WKWebView class], NSSelectorFromString(@"_close"));
+    gClose = (void *)method_setImplementation(method, (IMP)noteClose);
+    int listening;
+    NSString *silent = silentURL(&listening);
+    enum { SHOWN, LOADING, WAITING, FRESH, NEVER_CLOSED, WAYS };
+    for (int way = 0; way < WAYS; way++) {
+        gClosed = gFreed = 0;
+        @autoreleasepool {
+            Host *host = [[Host new] autorelease];
+            id<EHEngineView> view = viewFor(host, 1, nil);
+            countWhenFreed(view);
+            countWhenFreed(pageOf(view));
+            show(host, view, served(@"page"));
+            if (way == LOADING) { [view loadURL:silent number:1]; CHECK(waitFor(^BOOL { return [host->loads containsObject:@"start 1"]; })); }
+            if (way == WAITING) [view evaluate:@"new Promise(() => {})" inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {}];
+            if (way == FRESH) { [view reloadInFreshPage]; countWhenFreed(pageOf(view)); }
+            if (way != NEVER_CLOSED) {
+                [view close];
+                CHECK(gClosed == (way == FRESH ? 2 : 1), @"%d: %d", way, gClosed);
+            }
+        }
+        int wanted = way == FRESH ? 3 : 2;
+        CHECK(waitFor(^BOOL { return gFreed == wanted; }), @"%d: %d freed", way, gFreed);
+        CHECK(gClosed == wanted - 1, @"%d: %d", way, gClosed);
+    }
+    method_setImplementation(method, (IMP)gClose);
+    close(listening);
+}
+
+static void ended_loads_are_let_go(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    for (int i = 0; i < 20; i++) {
+        if (i % 2) load(host, view, @"html", @"<body>h</body>"); else show(host, view, served([NSString stringWithFormat:@"page?%d", i]));
+        go(view, [NSString stringWithFormat:@"#%d", i]);
+    }
+    letPass(0.2);
+    NSArray *loads = object_getIvar(view, class_getInstanceVariable([(id)view class], "_loads"));
+    CHECK([loads isKindOfClass:[NSArray class]] && [loads count] <= 1, @"%@", loads);   // the page's own last move may be one
+    [view close];
+}
+
+// spec: EHEngine.h evaluate:inFrame: -- in the document that is named, or nowhere
+static void evaluate_in_its_document(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, @"const { ipcRenderer } = require('electron'); ipcRenderer.send('unit', 'here');");
+    __block int ran = 0, refused = 0;
+    for (int i = 0; i < 40; i++) @autoreleasepool {
+        [host->frames removeAllObjects];
+        show(host, view, served(@"page?old"));
+        CHECK(waitFor(^BOOL { return [host->frames count] > 0; }));
+        EHFrameRef *frame = [[[host->frames lastObject] retain] autorelease];
+        __block BOOL done = NO, gave = NO;
+        go(view, @"/page?new");
+        if (i == 39) CHECK(waitFor(^BOOL { return [[view currentURL] hasSuffix:@"new"]; })); else letPass(0.0005 * i);
+        [view evaluate:@"window.ran = location.search; ran" inFrame:frame world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {
+            done = YES;
+            gave = result != nil;
+        }];
+        CHECK(waitFor(^BOOL { return done && [[view currentURL] hasSuffix:@"new"]; }), @"%d", i);
+        letPass(0.02);
+        CHECK([value(view, @"String(window.ran)") isEqual:@"undefined"], @"%d: it ran in the next document, and gave %d", i, gave);
+        if (gave) ran++; else refused++;
+    }
+    printf("  %d ran in time, %d not at all\n", ran, refused);
+    CHECK(refused > 0);
+    EHFrameRef *frame = [host->frames lastObject];
+    __block int gave = 0;
+    [view evaluate:@"'x'" inFrame:frame world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) { gave = result ? 1 : 2; }];
+    CHECK(waitFor(^BOOL { return gave; }) && gave == 1, @"in the document that is shown");
+    [view close];
+}
+
+// spec: EHEngine.h EHFrameRef url -- a message that follows a move in the page at once names the new address
+static void message_after_a_move(void) {
+    Host *host = [[Host new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, @"const { contextBridge, ipcRenderer } = require('electron');\n"
+        "contextBridge.exposeInMainWorld('say', () => ipcRenderer.send('unit', location.href));");
+    show(host, view, served(@"page"));
+    value(view, @"say(); history.pushState(1, '', 'page?pushed'); say(); location.hash = 'x'; say(); ''");
+    CHECK(waitFor(^BOOL { return [host->frames count] == 3; }), @"%@", host->messages);
+    for (NSUInteger i = 1; i < [host->frames count]; i++) CHECK([[host->frames[i] url] isEqual:host->messages[i]], @"%lu: %@ from %@", (unsigned long)i, host->messages[i], [host->frames[i] url]);
+    [view close];
+}
+
+#pragma mark -
+
+static NSString *textOf(EHIPCPayload *message) { return [firstArgument(message, @"unit") description]; }
+static const EHForms kForms = {.textOf = textOf, .resultOf = wkResultOf, .attributed = YES};
+
+#define CASE(name) {#name, name, 0, NULL}
+static const EHCase kCases[] = {
+    CASE(after_another), CASE(two_loads), CASE(replaced), CASE(spellings), CASE(answers), CASE(in_page_and_rewritten), CASE(steps_not_taken),
+    CASE(host_decides), CASE(frames_are_asked_about), CASE(loads_from_completions), CASE(again_before_the_first), CASE(closed_and_freed),
+    CASE(ended_loads_are_let_go), CASE(evaluate_in_its_document), CASE(message_after_a_move), CASE(at_random),
+};
+id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
+
+int main(int argc, char **argv) { return wkMain(argc, argv, kCases, sizeof kCases / sizeof kCases[0], &kForms, 560, nil); }

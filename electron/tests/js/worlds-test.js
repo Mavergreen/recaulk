@@ -789,7 +789,8 @@ inEveryOrder('a prompt carries ASCII without a backslash, and an old encoding ch
 test('the exact text of each message', () => {
   const view = new View({ order: ['private', 'page', 'preload'], sync: () => ({ a: '{"v":1,"root":1,"nodes":[]}' }), preloads: [{ path: '/p', source: TOP }] });
   const claims = view.promptTexts.map((t) => decodeURIComponent(t));
-  assert.deepStrictEqual(claims, [`recaulk:{"k":"claim","s":"${view.secrets.private}"}`, `recaulk:{"k":"claim","s":"${view.secrets.preload}"}`]);
+  assert.deepStrictEqual(claims, [`recaulk:{"k":"claim","s":"${view.secrets.private}","o":1700000000000}`,
+    `recaulk:{"k":"claim","s":"${view.secrets.preload}","o":1700000000000}`]);
   view.preload(`ipc.send('c', 1); ipc.sendToHost('h'); ipc.sendSync('s'); ipc.invoke('i')`);
   const t = view.tokens()[1];
   const one = '{\\"v\\":1,\\"root\\":{\\"r\\":0},\\"nodes\\":[[\\"array\\",1,0,1]]}', none = '{\\"v\\":1,\\"root\\":{\\"r\\":0},\\"nodes\\":[[\\"array\\",0]]}';

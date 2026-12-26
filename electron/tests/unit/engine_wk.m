@@ -335,7 +335,7 @@ static WKNavigation *noteRequest(id self, SEL _cmd, NSURLRequest *request) {
 
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- seen now and then on a busy machine, page only just shown: of two loads, the first to another
 //           site, both allowed, WebKit started the first and dropped the second without a word. So the first must not be allowed
-//           once it is replaced (or stopped), and if it had been and starts, the second is asked for again.
+//           once it is replaced (or stopped), and the second waits until WebKit is done with it.
 void wk_last_load_wins(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);
@@ -372,7 +372,8 @@ void wk_last_load_wins(void) {
         CHECK(![host->loads containsObject:start], @"%d: %@", i, host->loads);
         CHECK([[view currentURL] isEqual:last], @"%d: %@", i, [view currentURL]);
         CHECK(asked == (kind == AT_ONCE || kind == SAME_ADDRESS ? 1 : 2), @"%d: asked %d times", i, asked);
-        CHECK([gNavigations count] == (kind == STARTS_ANYWAY || kind == AT_ONCE ? 3 : 2), @"%d: %lu requests", i, (unsigned long)[gNavigations count]);
+        // The one between is never asked for. A start of the first may have the second asked for once more
+        CHECK([gNavigations count] == 2 || (kind == STARTS_ANYWAY && [gNavigations count] == 3), @"%d: %lu requests", i, (unsigned long)[gNavigations count]);
         [host->onNavigate release]; host->onNavigate = nil;
         if (![[view currentURL] isEqual:last]) break;
     }
@@ -388,7 +389,7 @@ void wk_last_load_wins(void) {
     [view loadURL:[other stringByAppendingString:@"page?first"] number:80];
     CHECK(waitFor(^BOOL { return [endsOf(80, host->loads) count] && [endsOf(81, host->loads) count]; }), @"%@", host->loads);
     letPass(0.3);
-    CHECK([endsOf(80, host->loads) isEqual:(@[@"fail 80"])] && [endsOf(81, host->loads) isEqual:@[@"fail 81"]], @"%@", host->loads);
+    CHECK([endsOf(80, host->loads) isEqual:(@[@"fail 80"])] && [endsOf(81, host->loads) isEqual:@[@"finish 81"]], @"%@", host->loads);
     [host->onNavigate release];
     // One that was allowed, and that an address which can't be loaded replaced, isn't shown
     NSString *replaced = served(@"page?replaced");

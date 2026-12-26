@@ -296,7 +296,7 @@ const worlds = (() => {
 
   // renewed() is called when WebKit has brought a page back from its cache, under a new token.
   function hostChannel(secret, renewed) {
-    const { prompt } = window;
+    const { performance, prompt } = window;
     const { decodeURIComponent, encodeURIComponent } = window;
     const persisted = getter(PageTransitionEvent.prototype, 'persisted');
     let token = null;
@@ -310,7 +310,7 @@ const worlds = (() => {
     }
     function claim() {
       token = id = null;
-      const answer = ask(`{"k":"claim","s":${quote(secret)}}`);
+      const answer = ask(`{"k":"claim","s":${quote(secret)},"o":${performance.timeOrigin}}`);   // o: when this document began
       if (answer !== null) ({ t: token, d: id } = answer);
     }
     // The page can send this window a pageshow of its own making.

@@ -1,5 +1,6 @@
 // What the tests of WKWebView's engine share: an engine with the scripts that the program carries, and its payloads.
 // spec: electron/runtime/host/EHWKEngine.h -- the wire forms
+#import "engine_host.h"
 #import "EHWKEngine.h"
 #import "EHIPCPayload+Wire.h"
 
@@ -15,3 +16,6 @@ EHIPCPayload *wkInvokeReply(NSNumber *requestId, id value, NSString *error);   /
 // The same with clone.js's text as it is, so that nothing here reads it
 EHIPCPayload *wkAnswerText(NSString *text);
 EHIPCPayload *wkInvokeReplyText(NSNumber *requestId, NSString *text);
+NSString *wkResultOf(EHIPCPayload *result);     // EHForms's resultOf
+// The main of a program with cases for this engine alone: PORT DIR [CASE...]. before: runs before each case, when gEngine is there.
+int wkMain(int argc, char **argv, const EHCase *cases, size_t count, const EHForms *forms, unsigned seconds, void (^before)(void));
