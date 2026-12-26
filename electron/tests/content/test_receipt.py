@@ -818,6 +818,34 @@ class Receipt(unittest.TestCase):
             with self.subTest(path):
                 self.refused("paths", r)
 
+    def test_a_directory_is_spelled_in_one_way(self):
+        def holding(*names, preload=None):
+            r = copy.deepcopy(SAMPLE)
+            r["files"]["outputs"] += [{"path": RES + n, "state": "copied", "sha256": SHA, "mode": "0644"} for n in names]
+            r["files"]["outputs"].sort(key=lambda f: f["path"])
+            if preload:
+                r["configurations"]["creations"][0]["values"]["preload"] = {"provenance": "explicit", "value": preload}
+                r["configurations"]["creations"].sort(key=c.canonical)
+            return r
+        for names in (("app.asar/Lib/a.js", "app.asar/lib/b.js"), ("app.asar/lib/a.js", "app.asar/Lib/b.js"),
+                      ("app.asar/x/Lib/y/a.js", "app.asar/x/lib/z/b.js"), ("app.asar/\u00e9/a.js", "app.asar/e\u0301/b.js"),
+                      ("App.asar/a.js",), ("app.asar/Lib/a.js", "app.asar/lib/b.js", "app.asar/Lib/c.js")):
+            with self.subTest(names):
+                self.refused("paths", holding(*names))
+        for names in (("app.asar/lib/a.js", "app.asar/lib/b.js"), ("app.asar/Lib/a.js", "app.asar/x/lib/b.js"),
+                      ("app.asar/Lib/a.js", "app.asar.unpacked/lib/b.js")):
+            with self.subTest(names):
+                p.read_receipt(*packed(holding(*names)))
+        # an original keeps the ASAR's own spelling
+        r = holding("app.asar/lib/a.js", "app.asar/lib/b.js")
+        for f in r["files"]["outputs"]:
+            if f["path"] == RES + "app.asar/lib/b.js":
+                f["original"] = RES + "app.asar/Lib/b.js"
+        p.read_receipt(*packed(r))
+        # platform: HFS+ gives a name back decomposed, and a receipt has it in NFC
+        p.read_receipt(*packed(holding("app.asar/\u00e9/p.js", preload="app.asar/\u00e9/p.js")))
+        self.refused("paths", holding("app.asar/\u00e9/p.js", preload="app.asar/e\u0301/p.js"))
+
     def test_the_class_decides_nothing(self):
         r = copy.deepcopy(SAMPLE)
         r["configurations"]["creations"][0]["class"] = "A3-webview-embedder"

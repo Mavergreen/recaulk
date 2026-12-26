@@ -257,7 +257,12 @@ def _paths(r, content):
     for n in sorted(n for n, f in outputs.items() if f["state"] == "linked"):
         _need(_follow(n, links), "paths", "the link %r leaves Contents, or goes round in a circle" % n)
 
-    spelled = {fold(n)[:i]: "/".join(n.split("/")[:i]) for n in sorted(outputs) for i in range(1, len(n.split("/")) + 1)}
+    spelled = {}
+    for n in sorted(outputs):
+        names, folds = n.split("/"), fold(n)
+        for i in range(1, len(names) + 1):
+            have = spelled.setdefault(folds[:i], "/".join(names[:i]))
+            _need(have == "/".join(names[:i]), "paths", "a directory is spelled %r and %r" % (have, "/".join(names[:i])))
 
     def real(path):
         # platform: a link may spell a name in another letter case than the disk has it, and the runtime gets the disk's
