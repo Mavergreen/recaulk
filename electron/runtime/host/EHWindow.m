@@ -103,96 +103,17 @@ static NSColor *EHEdgeColorOfPage(NSView *page) {
 
 @end
 
-// WebKit1 lays a page out synchronously whenever the view drawing it changes
-// size, so dragging a window edge costs a full reflow per mouse move, which is
-// what makes a live resize crawl. A page view holds the size it has for the
-// length of the drag and takes the size it was last asked for once the drag is
-// over: the window's edges still follow the mouse, the page inside them stays
-// as it was, and the whole gesture costs one reflow.
-@implementation EHPageView {
-    BOOL _frozen;
-    BOOL _settingHeldFrame;
-    NSRect _frameWhenFrozen;
-    NSSize _parentSizeWhenFrozen;
-}
-
-// The frame a frozen page takes instead of the one it was handed: the size it
-// already has, at the position that keeps its top-left corner against the
-// top-left of what it was asked to fill. Cocoa measures from the bottom-left, so
-// a page left where it is would sink as the window grew and hang its content off
-// the bottom edge; a page grows downward from its top, and that is the corner
-// worth holding still.
-- (NSRect)heldFrameWithin:(NSRect)wanted {
-    NSRect held = [self frame];
-    held.origin.x = NSMinX(wanted);
-    held.origin.y = [[self superview] isFlipped] ? NSMinY(wanted)
-                                                : NSMaxY(wanted) - NSHeight(held);
-    return held;
-}
-
-// The size a drag asks for is refused and the move that comes with it is kept.
-// Sizes arriving during a drag mean different things depending on who sends
-// them — autoresizing steps away from the frame the view has now, an NSWindow
-// sizing its content view states a size outright — so none of them are added up;
-// the size the page ends at is worked out once, at the end, from the only thing
-// that is unambiguous, which is how much its parent grew.
-//
-// NSView is free to route a frame through any of these three, or none of them,
-// so all three are answered, and the guard lets the call this one makes back
-// into NSView pass through untouched rather than turning around here.
-- (void)setFrame:(NSRect)frame {
-    if (!_frozen || _settingHeldFrame) { [super setFrame:frame]; return; }
-    _settingHeldFrame = YES;
-    [super setFrame:[self heldFrameWithin:frame]];
-    _settingHeldFrame = NO;
-}
-
-- (void)setFrameSize:(NSSize)size {
-    if (!_frozen || _settingHeldFrame) { [super setFrameSize:size]; return; }
-    NSRect wanted = [self frame];
-    wanted.size = size;
-    [self setFrame:wanted];
-}
-
-- (void)setFrameOrigin:(NSPoint)origin {
-    if (!_frozen || _settingHeldFrame) { [super setFrameOrigin:origin]; return; }
-    NSRect wanted = [self frame];
-    wanted.origin = origin;
-    [self setFrame:wanted];
-}
-
-- (void)setFrozen:(BOOL)frozen {
-    if (_frozen == frozen) return;
-    NSView *parent = [self superview];
-    BOOL parentPaintsGround = [parent isKindOfClass:[EHFullFrameView class]];
-    if (frozen) {
-        // Before the flag, while the page is still the size the window is.
-        if (parentPaintsGround) [(EHFullFrameView *)parent holdGroundOfPage:self];
-        _frozen = YES;
-        _frameWhenFrozen = [self frame];
-        _parentSizeWhenFrozen = parent ? [parent bounds].size : [self frame].size;
-        return;
-    }
-    _frozen = NO;
-    if (parentPaintsGround) [(EHFullFrameView *)parent releaseGround];
-    if (!parent || NSEqualSizes(_parentSizeWhenFrozen, [parent bounds].size)) return;
-    // Back to where the drag found it, because AppKit's autoresizing reads the
-    // frame a view has as the frame it had before the parent grew, and the
-    // corner-holding above has moved it since.
-    [super setFrame:_frameWhenFrozen];
-    // AppKit's own autoresizing, run once for the whole gesture instead of once
-    // per mouse move. The mask and the margins are read the way every skipped
-    // step would have read them, so a page that fills its window and a view
-    // pinned to one of its edges both land where they would have landed.
-    [self resizeWithOldSuperviewSize:_parentSizeWhenFrozen];
-    [self setNeedsDisplay:YES];
-}
-
-@end
-
-// Every page in a window: the window's own, and any view hosted inside it.
+// Every page in a window: the window's own, and any view hosted inside it. A page holds the size it has for the length
+// of a drag, so a view that paints the ground beside it takes the page's colour first, while the page still covers it.
 static void EHSetPagesFrozen(NSView *view, BOOL frozen) {
-    if ([view isKindOfClass:[EHPageView class]]) [(EHPageView *)view setFrozen:frozen];
+    id<EHEngineView> page = [(EHApp *)[NSApp delegate] pageInView:view];
+    if (page && [page isFrozen] != frozen) {
+        NSView *parent = [view superview];
+        EHFullFrameView *ground = [parent isKindOfClass:[EHFullFrameView class]] ? (EHFullFrameView *)parent : nil;
+        if (frozen) [ground holdGroundOfPage:view];
+        else [ground releaseGround];
+        [page setFrozen:frozen];
+    }
     for (NSView *child in [view subviews]) EHSetPagesFrozen(child, frozen);
 }
 
@@ -214,6 +135,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     BOOL _hidesWindowButtons;  // the app draws its own close and minimise
     BOOL _insetWindowButtons;  // the buttons sit further in, as hiddenInset does
     NSView *_cornerClip;       // clips the page to the window's rounded top
+    NSMutableSet *_responsesHeld;   // requestIds whose headers the app is being asked about, before responseStarted
 }
 
 - (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options
@@ -267,6 +189,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
     [configuration setViewId:windowId];
     [configuration setFrame:NSMakeRect(0, 0, width, height)];
+    [configuration setDataStore:[engine dataStoreForPartition:nil]];
     [configuration setWebPreferences:options[@"webPreferences"]];
     [configuration setReportsDragRegions:_hidesTitleBar];
     [configuration setDelegate:self];
@@ -280,9 +203,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     _page = [[engine createViewWithConfiguration:configuration] retain];
     NSView *pageView = [_page view];
     [pageView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-    [(WebView *)pageView setResourceLoadDelegate:self];   // until Task 8 of the stage-1 plan
-    if ((getenv("EH_DASHBOARD_REGIONS") || _hidesTitleBar) &&
-        [pageView respondsToSelector:@selector(_setDashboardBehavior:to:)]) {
+    if (getenv("EH_DASHBOARD_REGIONS") || _hidesTitleBar) {
         // A press that lands on a region the page declared as draggable moves
         // the window instead of reaching the page.
         EHWindow *window = self;
@@ -309,11 +230,14 @@ static BOOL EHReflowsDuringLiveResize(void) {
 }
 
 - (void)dealloc {
+    [_page setDelegate:nil];   // closing it can still report a load that ends, and no event may retain this object now
     [self teardown];
-    [_page release]; [_window release];
+    [_page release]; [_window release]; [_responsesHeld release];
 
     [super dealloc];
 }
+
+- (BOOL)hidesTitleBar { return _hidesTitleBar; }
 
 // Closes the page and cuts every path back into this object.
 - (void)teardown {
@@ -626,153 +550,65 @@ static BOOL EHReflowsDuringLiveResize(void) {
     [_mainProcess emit:@"window.blur" payload:@{@"windowId": @(_windowId)}];
 }
 
-#pragma mark - resource loading
+#pragma mark - webRequest
 
-// WebKit asks about every resource the page loads, which is where the app's
+// The engine asks about every resource the page loads, which is where the app's
 // webRequest listeners get their say. The app side is only consulted when it
-// has a listener whose filter matches, so pages with no listeners load at full
-// speed.
-
-- (BOOL)hidesTitleBar { return _hidesTitleBar; }
-
-// A cancelled request is pointed at an empty document rather than dropped.
-// Returning nil does stop the load, but the frame goes on waiting for a
-// resource that never reports back, so the page never finishes loading.
-- (NSURLRequest *)cancelledRequest {
-    return [NSURLRequest requestWithURL:[NSURL URLWithString:@"data:text/plain,"]];
-}
-
-// A request's kind, named the way webRequest names it.
-- (NSString *)resourceTypeForRequest:(NSURLRequest *)request dataSource:(WebDataSource *)source {
-    if (source && [[source request] isEqual:request]) return @"mainFrame";
-    NSString *accept = [request valueForHTTPHeaderField:@"Accept"] ?: @"";
-    if ([accept rangeOfString:@"text/css"].location != NSNotFound) return @"stylesheet";
-    if ([accept rangeOfString:@"image/"].location != NSNotFound) return @"image";
-    NSString *path = [[[request URL] path] pathExtension];
-    if ([path isEqualToString:@"js"]) return @"script";
-    if ([path isEqualToString:@"css"]) return @"stylesheet";
-    if ([@[@"png", @"jpg", @"jpeg", @"gif", @"svg", @"webp", @"ico"] containsObject:path])
-        return @"image";
-    if ([@[@"woff", @"woff2", @"ttf", @"otf"] containsObject:path]) return @"font";
-    return @"xhr";
-}
-
-- (NSDictionary *)describeRequest:(NSURLRequest *)request
-                       dataSource:(WebDataSource *)source
-                       identifier:(id)identifier {
-    return @{
-        @"windowId": @(_windowId),
-        @"requestId": [NSString stringWithFormat:@"%lu", (unsigned long)[identifier hash]],
-        @"url": [[request URL] absoluteString] ?: @"",
-        @"method": [request HTTPMethod] ?: @"GET",
-        @"resourceType": [self resourceTypeForRequest:request dataSource:source],
-        @"requestHeaders": [request allHTTPHeaderFields] ?: @{},
-    };
-}
-
-// A command that callSync: runs can close the window, or stop or replace the page's load. WebKit still goes on with the
-// request it is given, for a page that has gone; so the answer must then be nil.
-- (BOOL)hasLost:(WebDataSource *)source wasProvisional:(BOOL)provisional {
-    return [_page closed] || (provisional && [[source webFrame] provisionalDataSource] != source);
-}
-
-- (NSURLRequest *)webView:(WebView *)sender
-                 resource:(id)identifier
-          willSendRequest:(NSURLRequest *)request
-         redirectResponse:(NSURLResponse *)redirectResponse
-           fromDataSource:(WebDataSource *)source {
-    // platform: Aqua WebKit 9625.2.8.11.9.3 -- once such a command has ended a redirected load, self and identifier
-    //           were seen freed here
+// has a listener whose filter matches, so a page with no listeners never waits
+// for it. The engine describes each resource all the same.
+- (void)view:(id<EHEngineView>)view decideRequest:(NSURLRequest *)request stage:(NSString *)stage
+     details:(NSDictionary *)details decision:(void (^)(NSURLRequest *request))decision {
     [[self retain] autorelease];
-    [[identifier retain] autorelease];
-    [[source retain] autorelease];
-    BOOL provisional = [[source webFrame] provisionalDataSource] == source;
-    EHApp *app = (EHApp *)[NSApp delegate];
-    NSString *url = [[request URL] absoluteString] ?: @"";
+    EHApp *app = [self listener];
+    NSString *url = details[@"url"];
+    if (![app hasWebRequestListenerFor:stage url:url]) { decision(request); return; }
+    NSDictionary *reply = [app askWebRequest:stage details:[self withWindowId:details]];
+    if ([reply[@"cancel"] boolValue]) { decision(nil); return; }
 
-    if ([app hasWebRequestListenerFor:@"beforeRequest" url:url]) {
-        NSDictionary *reply = [app askWebRequest:@"beforeRequest"
-                                         details:[self describeRequest:request
-                                                            dataSource:source
-                                                            identifier:identifier]];
-        if ([self hasLost:source wasProvisional:provisional]) return nil;
-        if ([reply[@"cancel"] boolValue]) return [self cancelledRequest];
-        NSString *redirect = reply[@"redirectURL"];
-        if ([redirect length] && ![redirect isEqualToString:url]) {
-            NSMutableURLRequest *moved = [[request mutableCopy] autorelease];
-            [moved setURL:[NSURL URLWithString:redirect]];
-            request = moved;
-            url = redirect;
-        }
+    NSString *redirect = reply[@"redirectURL"];
+    if ([stage isEqualToString:@"beforeRequest"] && [redirect length] && ![redirect isEqualToString:url]) {
+        NSMutableURLRequest *moved = [[request mutableCopy] autorelease];
+        [moved setURL:[NSURL URLWithString:redirect]];
+        request = moved;
     }
-
-    if ([app hasWebRequestListenerFor:@"beforeSendHeaders" url:url]) {
-        NSDictionary *reply = [app askWebRequest:@"beforeSendHeaders"
-                                         details:[self describeRequest:request
-                                                            dataSource:source
-                                                            identifier:identifier]];
-        if ([self hasLost:source wasProvisional:provisional]) return nil;
-        if ([reply[@"cancel"] boolValue]) return [self cancelledRequest];
-        NSDictionary *headers = reply[@"requestHeaders"];
-        if ([headers isKindOfClass:[NSDictionary class]]) {
-            NSMutableURLRequest *rewritten = [[request mutableCopy] autorelease];
-            for (NSString *name in [request allHTTPHeaderFields])
-                if (!headers[name]) [rewritten setValue:nil forHTTPHeaderField:name];
-            for (NSString *name in headers)
-                [rewritten setValue:[headers[name] description] forHTTPHeaderField:name];
-            request = rewritten;
-        }
+    NSDictionary *headers = reply[@"requestHeaders"];
+    if ([stage isEqualToString:@"beforeSendHeaders"] && [headers isKindOfClass:[NSDictionary class]]) {
+        NSMutableURLRequest *rewritten = [[request mutableCopy] autorelease];
+        for (NSString *name in [request allHTTPHeaderFields])
+            if (!headers[name]) [rewritten setValue:nil forHTTPHeaderField:name];
+        for (NSString *name in headers)
+            [rewritten setValue:[headers[name] description] forHTTPHeaderField:name];
+        request = rewritten;
     }
-
-    [app noteWebRequest:@"sendHeaders"
-                details:[self describeRequest:request dataSource:source identifier:identifier]];
-    return request;
+    decision(request);
 }
 
-- (void)webView:(WebView *)sender
-       resource:(id)identifier
-didReceiveResponse:(NSURLResponse *)response
- fromDataSource:(WebDataSource *)source {
-    EHApp *app = (EHApp *)[NSApp delegate];
-    NSString *url = [[response URL] absoluteString] ?: @"";
-    if (![app hasWebRequestListenerFor:@"headersReceived" url:url] &&
-        ![app hasWebRequestListenerFor:@"responseStarted" url:url]) return;
-
-    NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ?
-        (NSHTTPURLResponse *)response : nil;
-    NSMutableDictionary *details = [NSMutableDictionary dictionaryWithDictionary:@{
-        @"windowId": @(_windowId),
-        @"requestId": [NSString stringWithFormat:@"%lu", (unsigned long)[identifier hash]],
-        @"url": url,
-        @"statusCode": @(http ? [http statusCode] : 200),
-        @"responseHeaders": http ? ([http allHeaderFields] ?: @{}) : @{},
-        @"resourceType": [self resourceTypeForRequest:[source request] dataSource:source],
-    }];
-    if ([app hasWebRequestListenerFor:@"headersReceived" url:url])
-        [app askWebRequest:@"headersReceived" details:details];
-    [app noteWebRequest:@"responseStarted" details:details];
+- (void)view:(id<EHEngineView>)view request:(NSString *)stage details:(NSDictionary *)details {
+    [[self retain] autorelease];
+    EHApp *app = [self listener];
+    NSString *requestId = details[@"requestId"];
+    if ([stage isEqualToString:@"responseStarted"]) [_responsesHeld removeObject:requestId];
+    // The app is asked about these headers, but its answer changes nothing.
+    if (![stage isEqualToString:@"headersReceived"]) [app noteWebRequest:stage details:[self withWindowId:details]];
+    else if ([app hasWebRequestListenerFor:stage url:details[@"url"]]) {
+        NSDictionary *whole = [self withWindowId:details];
+        if (!_responsesHeld) _responsesHeld = [[NSMutableSet alloc] init];
+        [_responsesHeld addObject:requestId];
+        [app askWebRequest:stage details:whole];
+        // The app can have destroyed this window meanwhile. The engine then says no more of it, but the app has always been
+        // told that this response started, and in the same words. Unless the engine did say so, while the app was asked.
+        if ([view closed] && [_responsesHeld containsObject:requestId]) [app noteWebRequest:@"responseStarted" details:whole];
+        [_responsesHeld removeObject:requestId];
+    }
 }
 
-- (void)webView:(WebView *)sender
-       resource:(id)identifier
-didFinishLoadingFromDataSource:(WebDataSource *)source {
-    [(EHApp *)[NSApp delegate] noteWebRequest:@"completed" details:@{
-        @"windowId": @(_windowId),
-        @"requestId": [NSString stringWithFormat:@"%lu", (unsigned long)[identifier hash]],
-        @"url": [[[source request] URL] absoluteString] ?: @"",
-    }];
-}
+// nil for a page that is not the app's (EHApp's control window): it has no main process, and no listener hears of it.
+- (EHApp *)listener { return _mainProcess ? (EHApp *)[NSApp delegate] : nil; }
 
-- (void)webView:(WebView *)sender
-       resource:(id)identifier
-didFailLoadingWithError:(NSError *)error
- fromDataSource:(WebDataSource *)source {
-    [(EHApp *)[NSApp delegate] noteWebRequest:@"errorOccurred" details:@{
-        @"windowId": @(_windowId),
-        @"requestId": [NSString stringWithFormat:@"%lu", (unsigned long)[identifier hash]],
-        @"url": [[[source request] URL] absoluteString] ?: @"",
-        @"error": [error localizedDescription] ?: @"net::ERR_FAILED",
-    }];
+- (NSDictionary *)withWindowId:(NSDictionary *)details {
+    NSMutableDictionary *whole = [NSMutableDictionary dictionaryWithDictionary:details];
+    whole[@"windowId"] = @(_windowId);
+    return whole;
 }
 
 #pragma mark - hidden title bar
@@ -868,8 +704,9 @@ didFailLoadingWithError:(NSError *)error
 // A File object carries no path, so the paths are captured where they enter:
 // a drop onto the page, and the panel behind a file input. The page is then
 // able to answer webUtils.getPathForFile by name.
-- (void)notePaths:(NSArray *)paths {
-    if (![paths count]) return;
+// done: called once the page knows them.
+- (void)notePaths:(NSArray *)paths then:(void (^)(void))done {
+    if (![paths count]) { done(); return; }
     NSMutableArray *entries = [NSMutableArray array];
     for (NSString *path in paths) {
         NSDictionary *attributes = [[NSFileManager defaultManager]
@@ -885,12 +722,12 @@ didFailLoadingWithError:(NSError *)error
                                                encoding:NSUTF8StringEncoding] autorelease];
     [_page evaluate:[NSString stringWithFormat:
         @"if(window.__electronNoteFilePaths)window.__electronNoteFilePaths(%@)", encoded]
-            inFrame:nil world:EHWorldPreload completion:^(EHIPCPayload *result, NSError *error) { }];
+            inFrame:nil world:EHWorldPreload completion:^(EHIPCPayload *result, NSError *error) { done(); }];
 }
 
 - (void)view:(id<EHEngineView>)view filesEntering:(NSArray *)paths {
     [[self retain] autorelease];
-    [self notePaths:paths];
+    [self notePaths:paths then:^{ }];
 }
 
 - (void)view:(id<EHEngineView>)view chooseFiles:(NSDictionary *)options decision:(void (^)(NSArray *paths))decision {
@@ -902,8 +739,7 @@ didFailLoadingWithError:(NSError *)error
     if ([panel runModal] != NSFileHandlingPanelOKButton) { decision(nil); return; }
     NSMutableArray *paths = [NSMutableArray array];
     for (NSURL *url in [panel URLs]) [paths addObject:[url path]];
-    [self notePaths:paths];
-    decision(paths);
+    [self notePaths:paths then:^{ decision(paths); }];
 }
 
 // Whether a press at this point in the window should move the window rather

@@ -1,11 +1,103 @@
 #import "EHWebKit1View.h"
-#import "EHApp.h"
 #import "EHIPCPayload+Wire.h"
 #import "EHWebKit1Bridge.h"
-#import "EHWindow.h"        // EHPageView, until Task 8 of the stage-1 plan
+#import "EHWebKit1Engine.h"
+#import "EHWebKit1Requests.h"
 #import "WebKitLegacy.h"
 
 typedef void (^EHAnswer)(id answer);
+// Neither may name the view but by its argument: the engine may hold them while the host lets the view go.
+typedef void (^EHQuestion)(id<EHEngineViewDelegate> delegate, EHWebKit1View *view, EHAnswer answer);
+typedef void (^EHAct)(EHWebKit1View *view, id answer);   // answer nil: none came, and view may be nil too
+
+// WebKit1 lays a page out synchronously whenever the view drawing it changes
+// size, so dragging a window edge costs a full reflow per mouse move, which is
+// what makes a live resize crawl. A page view holds the size it has for the
+// length of the drag and takes the size it was last asked for once the drag is
+// over: the window's edges still follow the mouse, the page inside them stays
+// as it was, and the whole gesture costs one reflow.
+@interface EHPageView : WebView
+@property (nonatomic, getter=isFrozen) BOOL frozen;
+@end
+
+@implementation EHPageView {
+    BOOL _frozen;
+    BOOL _settingHeldFrame;
+    NSRect _frameWhenFrozen;
+    NSSize _parentSizeWhenFrozen;
+}
+
+// The frame a frozen page takes instead of the one it was handed: the size it
+// already has, at the position that keeps its top-left corner against the
+// top-left of what it was asked to fill. Cocoa measures from the bottom-left, so
+// a page left where it is would sink as the window grew and hang its content off
+// the bottom edge; a page grows downward from its top, and that is the corner
+// worth holding still.
+- (NSRect)heldFrameWithin:(NSRect)wanted {
+    NSRect held = [self frame];
+    held.origin.x = NSMinX(wanted);
+    held.origin.y = [[self superview] isFlipped] ? NSMinY(wanted)
+                                                : NSMaxY(wanted) - NSHeight(held);
+    return held;
+}
+
+// The size a drag asks for is refused and the move that comes with it is kept.
+// Sizes arriving during a drag mean different things depending on who sends
+// them — autoresizing steps away from the frame the view has now, an NSWindow
+// sizing its content view states a size outright — so none of them are added up;
+// the size the page ends at is worked out once, at the end, from the only thing
+// that is unambiguous, which is how much its parent grew.
+//
+// NSView is free to route a frame through any of these three, or none of them,
+// so all three are answered, and the guard lets the call this one makes back
+// into NSView pass through untouched rather than turning around here.
+- (void)setFrame:(NSRect)frame {
+    if (!_frozen || _settingHeldFrame) { [super setFrame:frame]; return; }
+    _settingHeldFrame = YES;
+    [super setFrame:[self heldFrameWithin:frame]];
+    _settingHeldFrame = NO;
+}
+
+- (void)setFrameSize:(NSSize)size {
+    if (!_frozen || _settingHeldFrame) { [super setFrameSize:size]; return; }
+    NSRect wanted = [self frame];
+    wanted.size = size;
+    [self setFrame:wanted];
+}
+
+- (void)setFrameOrigin:(NSPoint)origin {
+    if (!_frozen || _settingHeldFrame) { [super setFrameOrigin:origin]; return; }
+    NSRect wanted = [self frame];
+    wanted.origin = origin;
+    [self setFrame:wanted];
+}
+
+- (BOOL)isFrozen { return _frozen; }
+
+- (void)setFrozen:(BOOL)frozen {
+    if (_frozen == frozen) return;
+    NSView *parent = [self superview];
+    if (frozen) {
+        _frozen = YES;
+        _frameWhenFrozen = [self frame];
+        _parentSizeWhenFrozen = parent ? [parent bounds].size : [self frame].size;
+        return;
+    }
+    _frozen = NO;
+    if (!parent || NSEqualSizes(_parentSizeWhenFrozen, [parent bounds].size)) return;
+    // Back to where the drag found it, because AppKit's autoresizing reads the
+    // frame a view has as the frame it had before the parent grew, and the
+    // corner-holding above has moved it since.
+    [super setFrame:_frameWhenFrozen];
+    // AppKit's own autoresizing, run once for the whole gesture instead of once
+    // per mouse move. The mask and the margins are read the way every skipped
+    // step would have read them, so a page that fills its window and a view
+    // pinned to one of its edges both land where they would have landed.
+    [self resizeWithOldSuperviewSize:_parentSizeWhenFrozen];
+    [self setNeedsDisplay:YES];
+}
+
+@end
 
 // What a page's own scripts would call its origin, near enough to tell two sites apart. Nothing decides by it.
 static NSString *originOf(NSURL *url) {
@@ -19,9 +111,16 @@ static NSString *originOf(NSURL *url) {
                  : [NSString stringWithFormat:@"%@://%@:%@", scheme, host, port];
 }
 
+static NSError *pageIsGone(void) {
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError
+                           userInfo:@{NSLocalizedDescriptionKey: @"the page is gone"}];
+}
+
 @implementation EHWebKit1View {
     EHPageView *_webView;
     EHBridge *_bridge;
+    EHWebKit1Requests *_requests;
+    EHWebKit1Downloads *_downloads;
     NSString *_documentId;       // nil until the main frame's window object has been made
     NSMutableDictionary *_held;  // number -> EHAnswer: decisions the delegate has yet to give
     NSInteger _nextHeld;
@@ -34,7 +133,7 @@ static NSString *originOf(NSURL *url) {
 @synthesize delegate = _delegate, viewId = _viewId, closed = _closed, preloadScripts = _preloadScripts;
 @synthesize userAgent = _userAgent;
 
-- (id)initWithConfiguration:(EHViewConfiguration *)configuration {
+- (id)initWithConfiguration:(EHViewConfiguration *)configuration downloads:(EHWebKit1Downloads *)downloads {
     if (!(self = [super init])) return nil;
     _viewId = [configuration viewId];
     _delegate = [configuration delegate];
@@ -48,7 +147,11 @@ static NSString *originOf(NSURL *url) {
     [_webView setFrameLoadDelegate:self];
     [_webView setUIDelegate:self];
     [_webView setPolicyDelegate:self];
-    [_webView setDownloadDelegate:[NSApp delegate]];
+    _requests = [[EHWebKit1Requests alloc] init];
+    [_requests setOwner:self];
+    [_webView setResourceLoadDelegate:_requests];
+    _downloads = [downloads retain];
+    [_webView setDownloadDelegate:_downloads];
     [_webView setDrawsBackground:YES];
     // A window with no title bar of its own is moved by dragging whatever the
     // page nominates, and WebKit reports those areas through its Dashboard
@@ -82,8 +185,10 @@ static NSString *originOf(NSURL *url) {
     [_webView setFrameLoadDelegate:nil];
     [_webView setUIDelegate:nil];
     [_webView setPolicyDelegate:nil];
+    [_webView setResourceLoadDelegate:nil];
     [self close];
-    [_bridge release]; [_webView release]; [_documentId release]; [_held release];
+    EHForget(self);   // also what came after an earlier close
+    [_bridge release]; [_requests release]; [_downloads release]; [_webView release]; [_documentId release]; [_held release];
     [_preloadScripts release]; [_userAgent release]; [_dragRegions release]; [_controlRegions release];
     [super dealloc];
 }
@@ -102,8 +207,10 @@ static NSString *originOf(NSURL *url) {
     [_webView setPolicyDelegate:nil];
     [_webView setResourceLoadDelegate:nil];
     [_webView setDownloadDelegate:nil];
+    [_requests setOwner:nil];
     [_webView removeFromSuperview];
     for (EHAnswer answer in [_held allValues]) answer(nil);
+    EHForget(self);
 }
 
 - (NSView *)view { return _webView; }
@@ -151,18 +258,34 @@ static NSString *originOf(NSURL *url) {
                                    url:[url absoluteString] origin:originOf(url) world:EHWorldPage attributed:NO];
 }
 
-// Asks the delegate, and acts once on its answer, whenever that comes. An answer still to come when the question returns
-// is held, for close to give as nil. (act keeps this view alive until then.)
-- (void)ask:(void (^)(id<EHEngineViewDelegate> delegate, EHAnswer answer))question then:(EHAnswer)act {
+- (void)tell:(void (^)(id<EHEngineViewDelegate> delegate, EHWebKit1View *view))event {
+    EHLater(self, ^(EHWebKit1View *view) { event([view heldDelegate], view); }, nil);
+}
+
+// Gives a completion its answer. gone: this view was closed before that could be delivered.
+- (void)finish:(void (^)(BOOL gone))completion {
+    EHLater(_closed ? nil : self, ^(id view) { completion(NO); }, ^{ completion(YES); });
+}
+
+// Asks the delegate, and acts once on its answer, whenever that comes.
+- (void)ask:(EHQuestion)question then:(EHAct)act {
+    EHLater(self, ^(EHWebKit1View *view) { [view askInTurn:question then:act]; }, ^{ act(nil, nil); });
+}
+
+// An answer still to come when the question returns is held, for close to give as nil. (It keeps this view alive until then.)
+- (void)askInTurn:(EHQuestion)question then:(EHAct)act {
     NSNumber *key = @(_nextHeld++);
     __block BOOL answered = NO;
     EHAnswer once = [[^(id answer) {
         if (answered) return;
         answered = YES;
-        act(answer);
+        if (_closed) act(self, answer);
+        else EHAnswerLater(self, ^(EHWebKit1View *view) { act(view, answer); }, ^{ act(nil, nil); });
         [_held removeObjectForKey:key];
     } copy] autorelease];
-    question([self heldDelegate], once);
+    id<EHEngineViewDelegate> delegate = [self heldDelegate];
+    if (!delegate) { once(nil); return; }
+    question(delegate, self, once);
     if (answered) return;
     if (_closed) once(nil);
     else _held[key] = once;
@@ -208,6 +331,104 @@ static NSString *originOf(NSURL *url) {
     [_webView setCustomUserAgent:userAgent];
 }
 
+#pragma mark - History
+
+- (BOOL)goBack { return [_webView goBack]; }
+- (BOOL)goForward { return [_webView goForward]; }
+
+// The app counts entries from the start of the list; the back/forward
+// list counts them relative to where the page is now.
+- (BOOL)goToIndex:(NSInteger)index {
+    WebBackForwardList *list = [_webView backForwardList];
+    WebHistoryItem *item = [list itemAtIndex:(int)(index - [list backListCount])];
+    if (item) [_webView goToBackForwardItem:item];
+    return item != nil;
+}
+
+- (BOOL)canGoBack { return [_webView canGoBack]; }
+- (BOOL)canGoForward { return [_webView canGoForward]; }
+- (NSString *)historyURL { return [[[_webView backForwardList] currentItem] URLString] ?: @""; }
+
+- (void)clearHistory {
+    [_webView setMaintainsBackForwardList:NO];
+    [_webView setMaintainsBackForwardList:YES];
+}
+
+#pragma mark - Zoom, spelling, find and editing
+
+- (double)zoomFactor {
+    return [_webView respondsToSelector:@selector(pageSizeMultiplier)] ? [_webView pageSizeMultiplier]
+                                                                       : [_webView textSizeMultiplier];
+}
+
+- (void)setZoomFactor:(double)zoomFactor {
+    if ([_webView respondsToSelector:@selector(setPageSizeMultiplier:)]) [_webView setPageSizeMultiplier:(float)zoomFactor];
+    else [_webView setTextSizeMultiplier:(float)zoomFactor];
+}
+
+- (BOOL)spellChecking { return [_webView isContinuousSpellCheckingEnabled]; }
+- (void)setSpellChecking:(BOOL)spellChecking { [_webView setContinuousSpellCheckingEnabled:spellChecking]; }
+
+- (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion {
+    [[self retain] autorelease];
+    BOOL found = !_closed && [_webView searchFor:text direction:![options[@"backward"] boolValue]
+                                   caseSensitive:[options[@"matchCase"] boolValue] wrap:YES];
+    [self finish:^(BOOL gone) { completion(found && !gone); }];
+}
+
+// Clearing the selection is how a WebKit1 find is dismissed.
+- (void)stopFind { [self performEditingCommand:@"unselect"]; }
+
+- (void)performEditingCommand:(NSString *)command {
+    if ([command isEqualToString:@"unselect"]) {
+        [_webView stringByEvaluatingJavaScriptFromString:@"window.getSelection().removeAllRanges()"];
+        return;
+    }
+    NSString *action = @{
+        @"copy": @"copy:", @"cut": @"cut:", @"paste": @"paste:",
+        @"selectAll": @"selectAll:", @"delete": @"delete:",
+        @"undo": @"undo:", @"redo": @"redo:", @"selectWord": @"selectWord:"}[command ?: @""];
+    SEL selector = NSSelectorFromString(action ?: @"");
+    if (action && [_webView respondsToSelector:selector]) [_webView performSelector:selector withObject:nil];
+}
+
+#pragma mark - Capture, PDF and print
+
+- (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion {
+    [[self retain] autorelease];
+    if (NSEqualRects(rect, NSZeroRect)) rect = [_webView bounds];
+    NSBitmapImageRep *image = _closed ? nil : [_webView bitmapImageRepForCachingDisplayInRect:rect];
+    if (image) [_webView cacheDisplayInRect:rect toBitmapImageRep:image];
+    [self finish:^(BOOL gone) { completion(gone ? nil : image); }];
+}
+
+// The whole of the page, not just what the view shows; nil once the view is closed
+- (NSView *)documentView {
+    return _closed ? nil : [(WebFrameView *)[[_webView mainFrame] frameView] documentView];
+}
+
+- (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion {
+    [[self retain] autorelease];
+    NSView *document = [self documentView];
+    NSData *pdf = [document dataWithPDFInsideRect:[document bounds]];
+    [self finish:^(BOOL gone) {
+        if (gone || !document) completion(nil, pageIsGone());
+        else completion(pdf, nil);
+    }];
+}
+
+- (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion {
+    [[self retain] autorelease];   // the panel runs the loop, and the host can let go of this view meanwhile
+    NSView *document = [self documentView];
+    BOOL printed = NO;
+    if (document) {
+        NSPrintOperation *operation = [NSPrintOperation printOperationWithView:document];
+        [operation setShowsPrintPanel:showsPanel];
+        printed = [operation runOperation];
+    }
+    [self finish:^(BOOL gone) { completion(printed); }];
+}
+
 #pragma mark - Scripts and messages
 
 - (BOOL)isGone:(EHFrameRef *)frame {
@@ -217,13 +438,14 @@ static NSString *originOf(NSURL *url) {
 // WebKit1 has one world, and evaluates in the main frame.
 - (void)evaluate:(NSString *)script inFrame:(EHFrameRef *)frame world:(EHWorld)world
       completion:(void (^)(EHIPCPayload *result, NSError *error))completion {
-    if ([self isGone:frame]) {
-        completion(nil, [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:@{
-            NSLocalizedDescriptionKey: @"the page is gone"}]);
-        return;
-    }
-    NSString *result = [_webView stringByEvaluatingJavaScriptFromString:script];
-    completion(result ? [EHIPCPayload payloadWithWire:result] : nil, nil);
+    [[self retain] autorelease];   // the script can call the host, which can let go of this view
+    BOOL lost = [self isGone:frame];
+    NSString *result = lost ? nil : [_webView stringByEvaluatingJavaScriptFromString:script];
+    EHIPCPayload *payload = result ? [EHIPCPayload payloadWithWire:result] : nil;
+    [self finish:^(BOOL gone) {
+        if (gone || lost) completion(nil, pageIsGone());
+        else completion(payload, nil);
+    }];
 }
 
 - (void)pushMessage:(EHIPCPayload *)message toFrame:(EHFrameRef *)frame {
@@ -274,7 +496,8 @@ static NSString *originOf(NSURL *url) {
               [self urlForFrame:frame],
               [cookies length] ? cookies : @"(none visible to JS)");
     }
-    [[self heldDelegate] view:self didFinishLoadOfURL:[self currentURL]];
+    NSString *url = [self currentURL];
+    [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didFinishLoadOfURL:url]; }];
 }
 
 - (NSString *)urlForFrame:(WebFrame *)frame {
@@ -285,29 +508,32 @@ static NSString *originOf(NSURL *url) {
 
 - (void)webView:(WebView *)sender didStartProvisionalLoadForFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
-    [[self heldDelegate] viewDidStartLoading:self];
+    [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate viewDidStartLoading:view]; }];
 }
 
 - (void)webView:(WebView *)sender didCommitLoadForFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
-    [[self heldDelegate] view:self didCommitURL:[self urlForFrame:frame]];
+    NSString *url = [self urlForFrame:frame];
+    [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didCommitURL:url]; }];
 }
 
 - (void)webView:(WebView *)sender didChangeLocationWithinPageForFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
-    [[self heldDelegate] view:self didNavigateInPageToURL:[self urlForFrame:frame]];
+    NSString *url = [self urlForFrame:frame];
+    [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didNavigateInPageToURL:url]; }];
 }
 
 - (void)webView:(WebView *)sender willPerformClientRedirectToURL:(NSURL *)url
           delay:(NSTimeInterval)delay fireDate:(NSDate *)date forFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
-    [[self heldDelegate] view:self willRedirectToURL:[url absoluteString] ?: @""];
+    NSString *target = [url absoluteString] ?: @"";
+    [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view willRedirectToURL:target]; }];
 }
 
 - (void)webView:(WebView *)sender didFailLoadWithError:(NSError *)error forFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
-    NSString *failingURL = [[error userInfo] objectForKey:NSURLErrorFailingURLStringErrorKey];
-    [[self heldDelegate] view:self didFailLoadOfURL:failingURL ?: [self urlForFrame:frame] error:error];
+    NSString *url = [[error userInfo] objectForKey:NSURLErrorFailingURLStringErrorKey] ?: [self urlForFrame:frame];
+    [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didFailLoadOfURL:url error:error]; }];
 }
 
 - (void)webView:(WebView *)sender didFailProvisionalLoadWithError:(NSError *)error forFrame:(WebFrame *)frame {
@@ -316,7 +542,7 @@ static NSString *originOf(NSURL *url) {
 
 - (void)webView:(WebView *)sender didReceiveTitle:(NSString *)title forFrame:(WebFrame *)frame {
     if (frame != [sender mainFrame]) return;
-    [[self heldDelegate] view:self didChangeTitle:title ?: @""];
+    [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view didChangeTitle:title ?: @""]; }];
 }
 
 #pragma mark - WebUIDelegate
@@ -324,10 +550,13 @@ static NSString *originOf(NSURL *url) {
 // WebKit1 wants the answer when these return, so a later one is ignored.
 - (BOOL)runDialog:(NSString *)kind text:(NSString *)text {
     __block BOOL accepted = NO, answered = NO;
-    [[self heldDelegate] view:self runDialog:kind text:text ?: @"" decision:^(BOOL given) {
-        if (!answered) accepted = given;
-        answered = YES;
-    }];
+    [[self retain] autorelease];
+    EHAskNow(^{
+        [[self heldDelegate] view:self runDialog:kind text:text ?: @"" decision:^(BOOL given) {
+            if (!answered) accepted = given;
+            answered = YES;
+        }];
+    });
     answered = YES;
     return accepted;
 }
@@ -350,21 +579,27 @@ static NSString *originOf(NSURL *url) {
     NSURL *imageURL = element[@"WebElementImageURL"];
     NSString *selection = [sender stringByEvaluatingJavaScriptFromString:
         @"(window.getSelection && window.getSelection().toString()) || ''"];
-    id<EHEngineViewDelegate> delegate = [self heldDelegate];
-    if (!delegate) return defaultMenuItems;
-    return [delegate view:self menuItemsForContext:@{
+    NSDictionary *context = @{
         @"linkURL": [linkURL absoluteString] ?: @"",
         @"srcURL": [imageURL absoluteString] ?: @"",
         @"selectionText": selection ?: @"",
         @"isEditable": @([[element[@"WebElementIsSelected"] class] isSubclassOfClass:[NSNumber class]]
-                         ? [element[@"WebElementIsSelected"] boolValue] : NO)}
-                 defaults:defaultMenuItems];
+                         ? [element[@"WebElementIsSelected"] boolValue] : NO)};
+    __block NSArray *items = defaultMenuItems;
+    [[self retain] autorelease];
+    EHAskNow(^{
+        id<EHEngineViewDelegate> delegate = [self heldDelegate];
+        if (delegate) items = [delegate view:self menuItemsForContext:context defaults:defaultMenuItems];
+    });
+    return items;
 }
 
 - (void)requestOpen:(NSURL *)url viaLink:(BOOL)viaLink {
     if (!url) return;
-    [[self heldDelegate] view:self openRequested:[EHOpenRequest requestWithURL:[url absoluteString] frameName:nil
-                                                                      features:nil viaLink:viaLink opener:[self sender]]];
+    [[self retain] autorelease];
+    EHOpenRequest *request = [EHOpenRequest requestWithURL:[url absoluteString] frameName:nil features:nil viaLink:viaLink
+                                                    opener:[self sender]];
+    EHAskNow(^{ [[self heldDelegate] view:self openRequested:request]; });
 }
 
 // window.open. The engine makes no child views (EHWebKit1Engine.m), so the page is always given nil.
@@ -382,7 +617,7 @@ static NSString *originOf(NSURL *url) {
         entry[@"sourceURL"] = source;
         message = entry;
     }
-    [[self heldDelegate] view:self console:message];
+    [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view console:message]; }];
 }
 
 - (void)webView:(WebView *)sender addMessageToConsole:(NSDictionary *)message {
@@ -392,7 +627,8 @@ static NSString *originOf(NSURL *url) {
 - (NSUInteger)webView:(WebView *)sender
     dragDestinationActionMaskForDraggingInfo:(id <NSDraggingInfo>)info {
     NSArray *paths = [[info draggingPasteboard] propertyListForType:NSFilenamesPboardType];
-    if ([paths isKindOfClass:[NSArray class]]) [[self heldDelegate] view:self filesEntering:paths];
+    if ([paths isKindOfClass:[NSArray class]])
+        [self tell:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view) { [delegate view:view filesEntering:paths]; }];
     return NSUIntegerMax;   // every drag action stays available
 }
 
@@ -407,9 +643,9 @@ static NSString *originOf(NSURL *url) {
 }
 
 - (void)chooseFilesWithListener:(id)listener allowMultiple:(BOOL)allowMultiple {
-    [self ask:^(id<EHEngineViewDelegate> delegate, EHAnswer answer) {
-        [delegate view:self chooseFiles:@{@"multiple": @(allowMultiple)} decision:^(NSArray *paths) { answer(paths); }];
-    } then:^(NSArray *paths) {
+    [self ask:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view, EHAnswer answer) {
+        [delegate view:view chooseFiles:@{@"multiple": @(allowMultiple)} decision:^(NSArray *paths) { answer(paths); }];
+    } then:^(EHWebKit1View *view, NSArray *paths) {
         if (!paths) {
             if ([listener respondsToSelector:@selector(cancel)]) [listener cancel];
         } else if (allowMultiple && [listener respondsToSelector:@selector(chooseFilenames:)])
@@ -425,8 +661,8 @@ static NSString *originOf(NSURL *url) {
     if ([policy integerValue] == EHPolicyAllow) { [listener use]; return; }
     // Handing a download to WebKit would tie it to this web view, and apps
     // routinely close the window that started it the moment the load reports
-    // failure. The app owning the download lets it outlive the window.
-    if ([policy integerValue] == EHPolicyDownload) [(EHApp *)[NSApp delegate] beginDownloadWithRequest:request];
+    // failure. The engine owning the download lets it outlive the window.
+    if ([policy integerValue] == EHPolicyDownload && request) [_downloads startRequest:request inView:self];
     [listener ignore];
 }
 
@@ -434,10 +670,13 @@ static NSString *originOf(NSURL *url) {
         request:(NSURLRequest *)request frame:(WebFrame *)frame
         decisionListener:(id<WebPolicyDecisionListener>)listener {
     BOOL isMainFrame = frame == [sender mainFrame];
-    [self ask:^(id<EHEngineViewDelegate> delegate, EHAnswer answer) {
-        [delegate view:self decideNavigationToURL:[[request URL] absoluteString] ?: @"" isMainFrame:isMainFrame
+    [self ask:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view, EHAnswer answer) {
+        [delegate view:view decideNavigationToURL:[[request URL] absoluteString] ?: @"" isMainFrame:isMainFrame
               decision:^(EHPolicy policy) { answer(@(policy)); }];
-    } then:^(NSNumber *policy) { [self follow:policy for:request listener:listener]; }];
+    } then:^(EHWebKit1View *view, NSNumber *policy) {
+        if (view) [view follow:policy for:request listener:listener];
+        else [listener ignore];
+    }];
 }
 
 - (void)webView:(WebView *)sender decidePolicyForMIMEType:(NSString *)type
@@ -445,10 +684,13 @@ static NSString *originOf(NSURL *url) {
         decisionListener:(id<WebPolicyDecisionListener>)listener {
     NSURLResponse *response = [[frame provisionalDataSource] response];
     BOOL canShow = [WebView canShowMIMEType:type];
-    [self ask:^(id<EHEngineViewDelegate> delegate, EHAnswer answer) {
-        [delegate view:self decideResponse:response canShow:canShow
+    [self ask:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view, EHAnswer answer) {
+        [delegate view:view decideResponse:response canShow:canShow
               decision:^(EHPolicy policy) { answer(@(policy)); }];
-    } then:^(NSNumber *policy) { [self follow:policy for:request listener:listener]; }];
+    } then:^(EHWebKit1View *view, NSNumber *policy) {
+        if (view) [view follow:policy for:request listener:listener];
+        else [listener ignore];
+    }];
 }
 
 - (void)webView:(WebView *)sender decidePolicyForNewWindowAction:(NSDictionary *)actionInformation
@@ -510,28 +752,13 @@ static NSString *originOf(NSURL *url) {
     return NO;
 }
 
-#pragma mark - Still in the host
+#pragma mark - The window's part
 
-- (BOOL)goBack { EH_NOT_YET(); }
-- (BOOL)goForward { EH_NOT_YET(); }
-- (BOOL)goToIndex:(NSInteger)index { EH_NOT_YET(); }
-- (BOOL)canGoBack { EH_NOT_YET(); }
-- (BOOL)canGoForward { EH_NOT_YET(); }
-- (NSString *)historyURL { EH_NOT_YET(); }
-- (void)clearHistory { EH_NOT_YET(); }
-- (double)zoomFactor { EH_NOT_YET(); }
-- (void)setZoomFactor:(double)zoomFactor { EH_NOT_YET(); }
-- (BOOL)spellChecking { EH_NOT_YET(); }
-- (void)setSpellChecking:(BOOL)spellChecking { EH_NOT_YET(); }
-- (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion { EH_NOT_YET(); }
-- (void)stopFind { EH_NOT_YET(); }
-- (void)performEditingCommand:(NSString *)command { EH_NOT_YET(); }
-- (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion { EH_NOT_YET(); }
-- (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion { EH_NOT_YET(); }
-- (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion { EH_NOT_YET(); }
-- (BOOL)isFrozen { EH_NOT_YET(); }
-- (void)setFrozen:(BOOL)frozen { EH_NOT_YET(); }
+- (BOOL)isFrozen { return [_webView isFrozen]; }
+- (void)setFrozen:(BOOL)frozen { [_webView setFrozen:frozen]; }
 
-- (void)askToUnloadWithCompletion:(void (^)(BOOL mayClose))completion { completion(YES); }
+- (void)askToUnloadWithCompletion:(void (^)(BOOL mayClose))completion {
+    [self finish:^(BOOL gone) { completion(YES); }];
+}
 
 @end

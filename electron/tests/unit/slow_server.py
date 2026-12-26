@@ -1,6 +1,10 @@
 # platform: host-agnostic -- Python 2.7: 10.9's /usr/bin/python runs this in the guest
-# spec: download_race.m, window_race.m -- a loopback server: /redirect goes to /page, a small page, and any other path is
-#       a resumable file whose first part arrives and whose rest never does, so a client always acts in the middle of it
+# spec: download_race.m, window_race.m, engine.m -- a loopback server. By path:
+#         /redirect     goes to /page
+#         /page...      a small page
+#         /closed/NAME  "yes" once a client has hung up on /NAME, else "no"
+#         /NAME         a resumable file. /whole.bin arrives; of any other the first part does and the rest never, so a
+#                       client always acts in the middle of it. A request for a range of either gets all of the range.
 """usage: slow_server.py PORT_FILE SECONDS
 
 Writes its port to PORT_FILE once it listens. Exits after SECONDS, or when the process that started it does.
@@ -18,22 +22,40 @@ except ImportError:
     from socketserver import ThreadingMixIn
 
 # platform: CFNetwork on 10.9 asks where a download goes once it has more than 8 KiB of it
-FIRST = b"x" * 16384
-SIZE = 512 * 1024
+FIRST = 16384
+FILE = b"".join(("%07d\n" % i).encode("ascii") for i in range(64 * 1024))   # each part of it differs
 PAGE = b"<html><body>page</body></html>"
+closed = set()   # the names of files that a client hung up on
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/redirect":
             self.answer(302, {"Location": "/page", "Content-Length": "0"}, b"")
-        elif self.path == "/page":
+        elif self.path.startswith("/page"):
             self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(PAGE))}, PAGE)
+        elif self.path.startswith("/closed/"):
+            body = b"yes" if self.path[len("/closed/"):] in closed else b"no"
+            self.answer(200, {"Content-Type": "text/plain", "Content-Length": str(len(body))}, body)
         else:
-            self.answer(200, {"Content-Type": "application/octet-stream", "Content-Length": str(SIZE),
-                              "Content-Disposition": 'attachment; filename="slow.bin"',
-                              "Accept-Ranges": "bytes", "ETag": '"slow"'}, FIRST)
-            self.connection.recv(1)   # returns when the client hangs up
+            name = self.path.lstrip("/")
+            headers = {"Content-Type": "application/octet-stream", "Content-Length": str(len(FILE)),
+                       "Content-Disposition": 'attachment; filename="%s"' % name,
+                       "Accept-Ranges": "bytes", "ETag": '"%s"' % name}
+            wanted = self.headers.get("Range")   # bytes=N-
+            if wanted:
+                start = int(wanted[len("bytes="):].split("-")[0])
+                headers["Content-Length"] = str(len(FILE) - start)
+                headers["Content-Range"] = "bytes %d-%d/%d" % (start, len(FILE) - 1, len(FILE))
+                self.answer(206, headers, FILE[start:])
+            elif name == "whole.bin":
+                self.answer(200, headers, FILE)
+            else:
+                self.answer(200, headers, FILE[:FIRST])
+                try:
+                    self.connection.recv(1)   # returns when the client hangs up
+                finally:
+                    closed.add(name)
 
     def answer(self, status, headers, body):
         self.send_response(status)

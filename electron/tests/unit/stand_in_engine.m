@@ -1,0 +1,249 @@
+// platform: 10.9 x86_64 -- AppKit only
+#import "stand_in_engine.h"
+
+NSString *standInText(id value) {
+    if (!value || value == [NSNull null]) return @"null";
+    if (CFGetTypeID(value) == CFBooleanGetTypeID()) return [value boolValue] ? @"true" : @"false";
+    if ([value isKindOfClass:[NSString class]]) return [NSString stringWithFormat:@"\"%@\"", value];
+    NSMutableArray *parts = [NSMutableArray array];
+    if ([value isKindOfClass:[NSArray class]] || [value isKindOfClass:[NSSet class]]) {
+        for (id each in value) [parts addObject:standInText(each)];
+        return [NSString stringWithFormat:@"[%@]", [parts componentsJoinedByString:@", "]];
+    }
+    if ([value isKindOfClass:[NSDictionary class]]) {
+        for (id key in [[value allKeys] sortedArrayUsingSelector:@selector(compare:)])
+            [parts addObject:[NSString stringWithFormat:@"%@: %@", key, standInText(value[key])]];
+        return [NSString stringWithFormat:@"{%@}", [parts componentsJoinedByString:@", "]];
+    }
+    return [value description];
+}
+
+static void nextTurn(void (^act)(void)) {
+    NSArray *modes = @[(NSString *)kCFRunLoopCommonModes, EHMainProcessWaitMode];
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), (CFArrayRef)modes, act);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); else act(); }
+
+#define NOTE(...) [_calls addObject:[NSString stringWithFormat:__VA_ARGS__]]
+
+@implementation StandInDownload {
+    NSMutableArray *_calls;
+}
+@synthesize url = _url, delegate = _delegate;
+- (id)initWithURL:(NSString *)url calls:(NSMutableArray *)calls {
+    if (!(self = [super init])) return nil;
+    _url = [url copy];
+    _calls = [calls retain];
+    return self;
+}
+- (void)dealloc { [_calls release]; [_url release]; [super dealloc]; }
+- (void)cancelWithResumeData:(void (^)(NSData *resumeData))completion {
+    NOTE(@"download cancelWithResumeData:");
+    completion(nil);
+}
+@end
+
+@implementation StandInStore
+@synthesize calls = _calls, late = _late, cookies = _cookies, cacheSize = _cacheSize;
+- (void)dealloc { [_calls release]; [_cookies release]; [super dealloc]; }
+- (BOOL)registerScheme:(NSString *)scheme privileges:(NSSet *)privileges {
+    NOTE(@"store registerScheme: %@ privileges: %@", scheme, standInText(privileges));
+    return YES;
+}
+- (void)unregisterScheme:(NSString *)scheme { NOTE(@"store unregisterScheme: %@", scheme); }
+- (BOOL)handlesScheme:(NSString *)scheme { NOTE(@"store handlesScheme: %@", scheme); return NO; }
+- (void)cookiesMatching:(NSDictionary *)filter completion:(void (^)(NSArray *cookies))completion {
+    NOTE(@"store cookiesMatching: %@", standInText(filter));
+    whenDue(_late, ^{ completion(_cookies ?: @[]); });
+}
+- (void)setCookie:(NSDictionary *)details completion:(void (^)(NSString *error))completion {
+    NOTE(@"store setCookie: %@", standInText(details));
+    whenDue(_late, ^{ completion(nil); });
+}
+- (void)removeCookieNamed:(NSString *)name url:(NSString *)url completion:(void (^)(void))completion {
+    NOTE(@"store removeCookieNamed: %@ url: %@", name, url);
+    whenDue(_late, ^{ completion(); });
+}
+- (void)setCookieObserver:(void (^)(NSDictionary *change))observer { NOTE(@"store setCookieObserver: %@", observer ? @"one" : @"nil"); }
+- (void)clearCacheWithCompletion:(void (^)(void))completion {
+    NOTE(@"store clearCache");
+    whenDue(_late, ^{ completion(); });
+}
+- (void)cacheSizeWithCompletion:(void (^)(unsigned long long bytes))completion {
+    NOTE(@"store cacheSize");
+    whenDue(_late, ^{ completion(_cacheSize); });
+}
+- (void)clearCredentialsWithCompletion:(void (^)(void))completion {
+    NOTE(@"store clearCredentials");
+    whenDue(_late, ^{ completion(); });
+}
+- (void)clearData:(NSArray *)types origin:(NSString *)origin completion:(void (^)(void))completion {
+    NOTE(@"store clearData: %@ origin: %@", standInText(types), origin);
+    whenDue(_late, ^{ completion(); });
+}
+- (id<EHEngineDownload>)downloadTo:(NSString *)url {
+    return [[[StandInDownload alloc] initWithURL:url calls:_calls] autorelease];
+}
+- (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request {
+    NOTE(@"store downloadRequest: %@", [[request URL] absoluteString]);
+    return [self downloadTo:[[request URL] absoluteString]];
+}
+- (id<EHEngineDownload>)resumeDownload:(NSData *)resumeData path:(NSString *)path {
+    NOTE(@"store resumeDownload:path: %@", path);
+    return [self downloadTo:@""];
+}
+@end
+
+@implementation StandInView {
+    NSView *_view;
+    BOOL _closed;
+    NSMutableArray *_waiting;   // blocks, each given whether the view closed first
+}
+@synthesize calls = _calls, late = _late, entries = _entries, at = _at, result = _result, found = _found, printed = _printed;
+@synthesize dragsWindow = _dragsWindow, image = _image, pdf = _pdf, delegate = _delegate, viewId = _viewId;
+@synthesize preloadScripts = _preloadScripts, userAgent = _userAgent, zoomFactor = _zoomFactor, spellChecking = _spellChecking;
+@synthesize frozen = _frozen;
+
+#define SAY(format, ...) NOTE(@"view %ld " format, (long)_viewId, ##__VA_ARGS__)
+
+- (id)initWithConfiguration:(EHViewConfiguration *)configuration calls:(NSMutableArray *)calls late:(BOOL)late {
+    if (!(self = [super init])) return nil;
+    _calls = [calls retain];
+    _late = late;
+    _viewId = [configuration viewId];
+    _delegate = [configuration delegate];
+    _preloadScripts = [[configuration preloadScripts] copy];
+    _userAgent = [[configuration userAgent] copy];
+    _view = [[NSView alloc] initWithFrame:[configuration frame]];
+    _waiting = [[NSMutableArray alloc] init];
+    _zoomFactor = 1;
+    return self;
+}
+- (void)dealloc {
+    [self close];
+    [_calls release]; [_entries release]; [_result release]; [_image release]; [_pdf release]; [_preloadScripts release];
+    [_userAgent release]; [_view release]; [_waiting release];
+    [super dealloc];
+}
+
+- (void)finish:(void (^)(BOOL gone))completion {
+    if (!_late || _closed) { completion(_closed); return; }
+    void (^waiting)(BOOL) = [[completion copy] autorelease];
+    [_waiting addObject:waiting];
+    nextTurn(^{
+        if ([_waiting indexOfObjectIdenticalTo:waiting] == NSNotFound) return;   // close has answered it
+        [_waiting removeObjectIdenticalTo:waiting];
+        waiting(NO);
+    });
+}
+- (NSError *)gone:(BOOL)gone {
+    return gone ? [NSError errorWithDomain:@"StandInView" code:1 userInfo:nil] : nil;
+}
+
+- (NSView *)view { return _view; }
+- (BOOL)closed { return _closed; }
+- (void)loadURL:(NSString *)url { SAY(@"loadURL: %@", url); }
+- (void)loadHTML:(NSString *)html baseURL:(NSURL *)base { SAY(@"loadHTML:"); }
+- (void)reloadIgnoringCache:(BOOL)ignoringCache { SAY(@"reloadIgnoringCache: %d", ignoringCache); }
+- (void)stop { SAY(@"stop"); }
+- (void)reloadInFreshPage { SAY(@"reloadInFreshPage"); }
+- (BOOL)moveTo:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)[_entries count]) return NO;
+    _at = index;
+    return YES;
+}
+- (BOOL)goBack { SAY(@"goBack"); return [self moveTo:_at - 1]; }
+- (BOOL)goForward { SAY(@"goForward"); return [self moveTo:_at + 1]; }
+- (BOOL)goToIndex:(NSInteger)index { SAY(@"goToIndex: %ld", (long)index); return [self moveTo:index]; }
+- (void)clearHistory { SAY(@"clearHistory"); }
+- (BOOL)canGoBack { return _at > 0; }
+- (BOOL)canGoForward { return _at + 1 < (NSInteger)[_entries count]; }
+- (NSString *)historyURL { return [_entries count] ? _entries[_at] : @""; }
+- (NSString *)currentURL { return [self historyURL]; }
+- (void)evaluate:(NSString *)script inFrame:(EHFrameRef *)frame world:(EHWorld)world
+      completion:(void (^)(EHIPCPayload *result, NSError *error))completion {
+    SAY(@"evaluate: %@ world: %ld", script, (long)world);
+    [self finish:^(BOOL gone) { completion(gone ? nil : _result, [self gone:gone]); }];
+}
+- (void)pushMessage:(EHIPCPayload *)message toFrame:(EHFrameRef *)frame { SAY(@"pushMessage:"); }
+- (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion {
+    SAY(@"find: %@ options: %@", text, standInText(options));
+    [self finish:^(BOOL gone) { completion(!gone && _found); }];
+}
+- (void)stopFind { SAY(@"stopFind"); }
+- (void)performEditingCommand:(NSString *)command { SAY(@"performEditingCommand: %@", command); }
+- (void)captureRect:(NSRect)rect completion:(void (^)(NSBitmapImageRep *image))completion {
+    SAY(@"captureRect: %@", NSStringFromRect(rect));
+    [self finish:^(BOOL gone) { completion(gone ? nil : _image); }];
+}
+- (void)PDFWithOptions:(NSDictionary *)options completion:(void (^)(NSData *pdf, NSError *error))completion {
+    SAY(@"PDFWithOptions: %@", standInText(options));
+    [self finish:^(BOOL gone) { completion(gone ? nil : _pdf, [self gone:gone]); }];
+}
+- (void)printShowingPanel:(BOOL)showsPanel completion:(void (^)(BOOL printed))completion {
+    SAY(@"printShowingPanel: %d", showsPanel);
+    [self finish:^(BOOL gone) { completion(!gone && _printed); }];
+}
+- (BOOL)pointDragsWindow:(NSPoint)windowPoint { return _dragsWindow; }
+- (void)askToUnloadWithCompletion:(void (^)(BOOL mayClose))completion {
+    SAY(@"askToUnload");
+    [self finish:^(BOOL gone) { completion(YES); }];
+}
+- (void)close {
+    if (_closed) return;
+    _closed = YES;
+    SAY(@"close, delegate %@", _delegate ? @"set" : @"nil");
+    NSArray *waiting = [[_waiting copy] autorelease];
+    [_waiting removeAllObjects];
+    for (void (^each)(BOOL) in waiting) each(YES);
+    [_view removeFromSuperview];
+}
+@end
+
+@implementation StandInEngine
+@synthesize delegate = _delegate, calls = _calls, late = _late, store = _store, lastView = _lastView;
+- (id)initWithCalls:(NSMutableArray *)calls {
+    if (!(self = [super init])) return nil;
+    _calls = [calls retain];
+    _store = [[StandInStore alloc] init];
+    [_store setCalls:calls];
+    return self;
+}
+- (void)dealloc { [_calls release]; [_store release]; [_lastView release]; [super dealloc]; }
+- (void)setLate:(BOOL)late { _late = late; [_store setLate:late]; }
+- (id<EHEngineView>)createViewWithConfiguration:(EHViewConfiguration *)configuration {
+    NOTE(@"engine createView: %ld", (long)[configuration viewId]);
+    [_lastView release];
+    _lastView = [[StandInView alloc] initWithConfiguration:configuration calls:_calls late:_late];
+    return _lastView;
+}
+- (id<EHEngineDataStore>)dataStoreForPartition:(NSString *)partition {
+    NOTE(@"engine dataStoreForPartition: %@", standInText(partition));
+    return _store;
+}
+- (void)completeSchemeRequest:(NSNumber *)requestId with:(NSDictionary *)response {
+    NOTE(@"engine completeSchemeRequest: %@ with: %@", requestId, standInText(response));
+}
+@end
+
+@implementation StandInMainProcess
+@synthesize delegate = _delegate, calls = _calls, late = _late, answer = _answer, syncReply = _syncReply;
+- (void)dealloc { [_calls release]; [_answer release]; [_syncReply release]; [super dealloc]; }
+- (BOOL)startWithEntry:(NSString *)entry environment:(NSDictionary *)environment error:(NSError **)error { return YES; }
+- (void)emit:(NSString *)name payload:(NSDictionary *)payload { NOTE(@"app told %@ %@", name, standInText(payload)); }
+- (id)callSync:(NSString *)method payload:(NSDictionary *)payload timeout:(NSTimeInterval)timeout {
+    NOTE(@"app asked %@ %@ within %g s", method, standInText(payload), timeout);
+    return _answer ? _answer(method, payload) : nil;
+}
+- (void)sendMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame { NOTE(@"app sent a message"); }
+- (void)sendSyncMessage:(EHIPCPayload *)message from:(EHFrameRef *)frame timeout:(NSTimeInterval)timeout
+                  reply:(void (^)(EHIPCPayload *reply))reply {
+    NOTE(@"app sent a synchronous message, %g s", timeout);
+    whenDue(_late, ^{ reply(_syncReply); });
+}
+- (void)stopWithCompletion:(void (^)(int status))completion {
+    NOTE(@"app stop");
+    whenDue(_late, ^{ completion(0); });
+}
+@end

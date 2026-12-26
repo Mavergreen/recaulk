@@ -1,13 +1,7 @@
 // A BrowserWindow: an NSWindow hosting one page, whose events it reports to the app's main process.
 #import "EHEngine.h"
-#import "WebKitLegacy.h"
 
 @protocol EHMainProcess;
-
-// The view EHWebKit1View puts a page in. Here until Task 8 of the stage-1 plan, because EHWindow freezes it.
-@interface EHPageView : WebView
-- (void)setFrozen:(BOOL)frozen;
-@end
 
 @interface EHWindow : NSObject <NSWindowDelegate, EHEngineViewDelegate>
 @property (readonly) NSInteger windowId;
@@ -25,6 +19,8 @@
 // about when several follow each other closely.
 @property (assign) NSInteger loadId;
 - (void)applyOptions:(NSDictionary *)options;
+// #rgb, #rrggbb or #aarrggbb; nil for anything else.
++ (NSColor *)colorFromCSS:(id)value;
 // Electron's backgroundColor: what the app says is behind its page.
 - (void)setDeclaredBackgroundColor:(NSColor *)color;
 // Whether AppKit will let this window enter full screen.
