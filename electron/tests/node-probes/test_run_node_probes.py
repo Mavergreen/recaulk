@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,12 +44,17 @@ class Base(unittest.TestCase):
         os.makedirs(os.path.join(self.dir, "here", "apps", "recaulk-electron"))
         self.addCleanup(setattr, r, "HERE", r.HERE)
         r.HERE = os.path.join(self.dir, "here")
+        self.crashes = os.path.join(self.dir, "crashes")    # no crash report of this machine's, nor one here for it
+        os.mkdir(self.crashes)
+        self.addCleanup(setattr, r, "CRASHES", r.CRASHES)
+        r.CRASHES = [self.crashes]
         self.state = os.path.join(self.dir, "state")
         os.mkdir(self.state)
 
     def probes(self, half="session"):
         probes = r.Probes(half, self.state)
         probes.verifier = v
+        probes.disposable = True    # for tests that replace whatever would run
         self.addCleanup(probes.close)
         return probes
 
@@ -58,6 +64,17 @@ class Base(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             work()
         return out.getvalue().splitlines()
+
+    def app(self, script):
+        """An App whose program is SCRIPT, for which $REPORT and $NOTES are where they go."""
+        probes = self.probes()
+        path = os.path.join(self.dir, "program")
+        with open(path, "w") as out:
+            out.write("#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in --report) REPORT=$2 ;; --notes) NOTES=$2 ;; esac; shift 2; done\n"
+                      + script)
+        os.chmod(path, 0o755)
+        probes.launcher = lambda app="Node Probe": path
+        return r.App(probes, "hello")
 
     def verdict(self, lines, probe):
         return [(kind, words) for name, kind, words in v.judge(lines) if name == probe][0]
@@ -103,6 +120,12 @@ class Reports(Base):
         self.assertEqual(v.control_of({"control": late}, 1000, 3000), [(1950, 2300)])
         with self.assertRaises(r.Missing):
             r.control_of([], zero)
+        # a guest that stood still often before the case leaves no more in the report than the case needs
+        slow = [zero + 100 * n for n in range(600)]
+        self.assertGreater(len(r.control_of(slow, zero)["gaps"]), 590)
+        busy = r.control_of(slow, zero, 35000)
+        self.assertEqual((busy["first"], len(busy["gaps"])), (34000, 259))
+        self.assertEqual(v.control_of({"control": busy}, 35000, 59000), v.control_of({"control": r.control_of(slow, zero)}, 35000, 59000))
 
 
 class Trying(Base):
@@ -197,23 +220,14 @@ class Processes(Base):
         child.stop()
         self.assertFalse(child.alive())
 
-    def app(self, script):
-        """An App whose program is SCRIPT, for which $REPORT and $NOTES are where they go."""
-        probes = self.probes()
-        path = os.path.join(self.dir, "program")
-        with open(path, "w") as out:
-            out.write("#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in --report) REPORT=$2 ;; --notes) NOTES=$2 ;; esac; shift 2; done\n"
-                      + script)
-        os.chmod(path, 0o755)
-        probes.launcher = lambda app="Node Probe": path
-        return r.App(probes, "hello")
-
     def ends(self, script, limit=10):
         why = []
 
         def work():
             try:
-                why.append(self.app(script).reports(limit))
+                app = self.app(script)
+                app.probes.rest = lambda otherwise: min(otherwise, 2)       # no crash report will come
+                why.append(app.reports(limit))
             except r.Missing as error:
                 why.append((type(error).__name__, str(error)))
         self.printed(work)
@@ -227,6 +241,178 @@ class Processes(Base):
                          ("Missing", "not a timeout: it ended with status 71: no WKWebView"))
         self.assertEqual(self.ends("sleep 30", limit=0.3), ("Missing", "no report within 0 s"))
         self.assertEqual(self.ends("echo '[{}]' > $REPORT; sleep 30", limit=0.5), [{}])
+
+
+class Held(Base):
+    """A crashed process that ReportCrash holds is there still, and only its crash report or its state says so."""
+    REPORT = ('printf "Process: Node Probe [%%s]\\n\\nException Type:  EXC_BAD_ACCESS (SIGSEGV)\\n" $$ > %s/one.crash\n')
+
+    def tried(self, script, limit, work=lambda app: app.reports(0.5)):
+        """(the lines printed, the report) of n1 idle, for an app that does SCRIPT."""
+        app = lambda: self.app(script)
+        lines = self.printed(lambda: self.probes_of(app, limit, work))
+        return lines, list(v.read_log(lines)[0].values())[0][0]
+
+    def probes_of(self, app, limit, work):
+        made = []
+
+        def start():
+            made.append(app())
+            return [work(made[0])]
+        # the app belongs to the same Probes that tries it
+        probes = self.probes()
+        self.probes = lambda half="session": probes
+        probes.try_it("n1", ["idle"], limit, start)
+        self.assertFalse(made[0].alive())
+
+    def test_its_report_comes_at_once(self):
+        began = time.time()
+        lines, report = self.tried(self.REPORT % self.crashes + "exec sleep 60", 30, lambda app: app.reports(25))
+        self.assertEqual((report["status"], "signal 11" in report["reason"]), ("crashed", True), report)
+        self.assertLess(time.time() - began, 15)
+        self.assertTrue([line for line in lines if "EXC_BAD_ACCESS" in line])
+
+    def test_its_report_comes_after_the_probe_was_late(self):
+        lines, report = self.tried("sleep 2\n" + self.REPORT % self.crashes + "exec sleep 60", 15)
+        self.assertEqual(report["status"], "crashed", report)
+        self.assertTrue([line for line in lines if "EXC_BAD_ACCESS" in line])
+
+    def test_its_report_never_comes(self):
+        self.addCleanup(setattr, r, "in_crash", r.in_crash)
+        r.in_crash = lambda pid: True
+        lines, report = self.tried("exec sleep 60", 2)
+        self.assertEqual((report["status"], "ReportCrash still holds" in report["reason"]), ("crashed", True), report)
+        self.assertEqual(self.verdict(lines, "n1")[0], "FAIL")
+
+    def test_one_that_hangs_did_not_crash(self):
+        self.assertEqual(self.tried("exec sleep 60", 2)[1]["status"], "timeout")
+
+    def test_a_signal_waits_for_the_report(self):
+        script = "(sleep 1; %s) & kill -SEGV $$" % (self.REPORT % self.crashes).replace("$$ >", "'$$' >").strip()
+        script = script.replace("'$$'", '"$$"')
+        lines, report = self.tried(script, 15)
+        self.assertEqual((report["status"], "by its crash report" in report["reason"]), ("crashed", True), report)
+
+    def test_the_first_tests_name_it(self):
+        probes = self.probes()
+        path = os.path.join(self.dir, "program")
+        with open(path, "w") as out:
+            out.write("#!/bin/sh\n%sexec sleep 60\n" % (self.REPORT % self.crashes))
+        os.chmod(path, 0o755)
+        probes.launcher = lambda app="Node Probe": path
+        probes.snapshot = lambda case: ("/nonexistent", "for a test")
+        kind, words = self.verdict(self.printed(lambda: probes.first("snapshot_garbage")), "first")
+        self.assertEqual(kind, "FAIL")
+        self.assertIn("snapshot_garbage: it crashed: signal 11", words)
+
+    def test_its_state(self):
+        self.addCleanup(setattr, r, "output", r.output)
+        for state, others, held in (("UE", "7 /System/Library/CoreServices/ReportCrash", True), ("UE", "7 /bin/sh", False),
+                                    ("S", "7 /System/Library/CoreServices/ReportCrash", False)):
+            r.output = lambda command, state=state, others=others: state + "\n" if "state=" in command else others + "\n"
+            self.assertEqual(r.in_crash(5), held)
+
+
+class Helpers(Base):
+    def test_one_that_hangs_costs_only_its_own_probe(self):
+        probes, began = self.probes(), time.time()
+        lines = self.printed(lambda: (
+            probes.try_it("n6", ["main:on"], 30, lambda: [{"x": r.output(["/bin/sh", "-c", "echo so far; exec sleep 60"], 0.5)}]),
+            probes.try_it("n6", ["worker:on"], 30, lambda: [bare(t.MAKE["n6"]("worker:on"))])))
+        self.assertLess(time.time() - began, 20)
+        words = self.verdict(lines, "n6")[1]
+        self.assertIn("main:on: it did not finish: timeout, /bin/sh -c", words)
+        self.assertIn("so far", words)
+        self.assertNotIn("worker:on", words)
+        self.assertIn("did not end", r.evidence(["/bin/sleep", "60"], 0.2))
+
+    def test_an_open_that_hangs_is_an_answer(self):
+        """`open` may wait for the daemon; then the app was not started, which is what n7b asks."""
+        probes, hung = self.probes(), []
+        self.addCleanup(setattr, r, "evidence", r.evidence)
+
+        def evidence(command, limit=20):
+            notes = command[command.index("--notes") + 1]
+            if notes.endswith("control"):
+                with open(notes, "w") as out:
+                    out.write("1.0 pid 99999999\n2.0 exiting \n")
+                return ""
+            hung.append(command)
+            return "/usr/bin/open did not end within 20 s"
+        r.evidence = evidence
+        probes.as_node = lambda *arguments, **more: r.Child(probes, "the daemon", ["/bin/sleep", "60"])
+        self.addCleanup(setattr, r, "OPENED", r.OPENED)
+        r.OPENED = 1
+        lines = self.printed(probes.n7b)
+        self.assertEqual(len(hung), 1)
+        report = v.read_log(lines)[0]["n7b", "open"][0]
+        self.assertEqual((report["status"], report["control_started"], report["started"], report["daemon_alive"]),
+                         ("ok", True, False, True))
+
+    def test_nothing_in_the_driver_waits_without_a_limit(self):
+        with open(os.path.join(HERE, "run_node_probes.py"), encoding="utf-8") as source:
+            text = source.read()
+        for call in ("subprocess.call", "check_output", "check_call", "communicate", "process.wait"):
+            self.assertNotIn(call, text)
+
+    def test_what_a_probe_leaves_running_is_stopped(self):
+        probes, left = self.probes(), []
+
+        def work():
+            left.append(r.Child(probes, "sleep", ["/bin/sleep", "60"]))
+            raise r.Missing("for a test")
+        self.printed(lambda: probes.try_it("n6", ["main:on"], 30, work))
+        self.assertFalse(left[0].alive())
+
+    def test_words_beyond_ascii(self):
+        for word in ("caf\u00e9", "caf\u00e9".encode("utf-8"), OSError(2, "caf\u00e9"), r.Missing("caf\u00e9")):
+            self.assertIn("caf\u00e9", r.worded(word))
+            self.assertEqual(self.printed(lambda: r.say(word if not isinstance(word, Exception) else r.worded(word)))[0].count("caf?"), 1)
+
+    @unittest.skipUnless(os.path.exists(PYTHON2), "only 10.9 has the guest's Python 2.7")
+    def test_words_beyond_ascii_in_the_guests_python(self):
+        script = ("# -*- coding: utf-8 -*-\nimport sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1])\n"
+                  "import run_node_probes as r\nr.CRASHES = []\nr.HERE = sys.argv[2]\np = r.Probes('session', sys.argv[3])\n"
+                  "def fail(error):\n    raise error\n"
+                  "for n, error in enumerate([r.Missing(u'caf\\xe9'), r.Missing('caf\\xc3\\xa9'), OSError(2, 'caf\\xc3\\xa9'),"
+                  " r.Crashed(u'caf\\xe9'), r.Crashed('caf\\xc3\\xa9')]):\n"
+                  "    p.try_it('n6', [['main:on', 'main:off', 'worker:on', 'worker:off', 'spawnSync:on'][n]], 9, lambda: fail(error))\n"
+                  "p.close()\n")
+        lines = subprocess.check_output([PYTHON2, "-c", script, HERE, r.HERE, self.state]).decode("utf-8").splitlines()
+        reports, bad = v.read_log(lines)
+        self.assertEqual((len(reports), bad), (5, []))
+        for found in reports.values():
+            self.assertIn("caf\u00e9", found[0]["reason"])
+
+
+class Summary(Base):
+    def test_it_has_what_no_verdict_shows(self):
+        probes = self.probes()
+        lines = self.printed(probes.sums)
+        for words in ("SUMMARY node24's older build: its snapshot was not tried", "SUMMARY n8: it did not come to Keys D",
+                      "SUMMARY crash reports: none"):
+            self.assertTrue([line for line in lines if words in line], words)
+        self.printed(lambda: probes.sum_up("n8", "D read its own"))
+        with open(os.path.join(self.crashes, "one.crash"), "w") as out:
+            out.write("Process: Node Probe [77]\nException Type:  EXC_BAD_ACCESS (SIGSEGV)\n")
+        probes.ran[77] = "Node Probe n1, for n1 real:panel"
+        lines = self.printed(probes.sums)
+        self.assertTrue([line for line in lines if "SUMMARY n8: D read its own" in line])
+        self.assertTrue([line for line in lines if "Node Probe [77], signal 11: Node Probe n1, for n1 real:panel" in line])
+
+    def test_the_older_builds_snapshot_is_named_when_it_crashes(self):
+        probes = self.probes()
+        path = os.path.join(self.dir, "program")
+        with open(path, "w") as out:
+            out.write("#!/bin/sh\nkill -SEGV $$\n")
+        os.chmod(path, 0o755)
+        probes.launcher = lambda app="Node Probe": path
+        open(os.path.join(self.state, "other.blob"), "w").close()
+        probes.rest = lambda otherwise: 0.1         # no crash report will come
+        self.printed(probes.beside_first)
+        said = dict(probes.summary)
+        self.assertIn("IT CRASHED: signal 11", said["node24's older build"])
+        self.assertIn("IT CRASHED", said["Stop, then End, with a busy worker"])
 
 
 class Texts(unittest.TestCase):
@@ -287,12 +473,21 @@ class Plan(Base):
         self.assertLess(r.BUDGET["session"], 3600)
 
     def test_n5_waits_as_long_as_there_is_time(self):
-        for left, wants in ((5000, 420), (900, 230), (100, 90)):
+        for left, wants in ((5000, 420), (900, 210), (100, 90)):
             probes, limits = self.probes(), []
-            probes.budget = r.time.time() + left
+            probes.budget = time.time() + left
             probes.try_it = lambda probe, cases, limit, work: limits.append(limit)
             probes.n5("addon_no_libnode")
-            self.assertLessEqual(abs(limits[0] - 70 - wants), 1)
+            self.assertLessEqual(abs(limits[0] - r.N5_MORE - wants), 1)
+
+    def test_a_marker_from_the_environment_allows_nothing_that_harms(self):
+        probes, ran = self.probes(), []
+        probes.disposable = False
+        probes.beside_first = lambda: ran.append("beside")
+        probes.begin_guest = lambda: None
+        probes.try_it = lambda probe, cases, limit, work: ran.append(probe) or [{"status": "timeout"}]
+        self.printed(lambda: probes.run([]))
+        self.assertEqual(sorted(set(ran)), ["jitter", "n1", "n1b", "n4", "n6", "n7"])
 
     def test_a_kept_machine_is_left_alone(self):
         os.environ.pop("RECAULK_ELECTRON_PROBES", None)

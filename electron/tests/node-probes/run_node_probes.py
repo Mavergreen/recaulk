@@ -13,7 +13,7 @@ budget. STATE is a directory that outlives the restart between the halves: it ha
 What isn't a report is a line that begins with "node-probes:", for whoever reads the log.
 
 Environment: RECAULK_ELECTRON_PROBES must be true and GUEST_MARKER (default /usr/local/sbin/guest-macosx-shutdown) an executable
-that only a mavericks-vm guest has, or nothing runs. NODE_PROBES_BUDGET is the seconds all of a half may take
+that only a mavericks-vm guest has, or nothing runs. Where the default itself is missing, only what is harmless does. NODE_PROBES_BUDGET is the seconds all of a half may take
 (480 before the login, 3400 in the session): whoever kills this program late does not reach the probes, which lead sessions of
 their own.
 NODE_PROBES_KEYCHAIN is the default keychain made for this run. For tests: NODE_PROBES_WINDOWLESS=1 runs what needs no window
@@ -39,8 +39,13 @@ MARK = "ELECTRON-NODE-" + "PROBE "          # in two parts, so that no echo of t
 LINE_MOST = 16000
 MOST_ATTEMPTS = 3
 STILL_MS = 60
+OPENED = 20                                 # seconds for an app that `open` started to say so
+HELPER = 20                                 # seconds for a program that should take one
+GUEST = "/usr/local/sbin/guest-macosx-shutdown"     # what only a mavericks-vm guest has
+HARMLESS = ("jitter", "n1", "n1b", "n4", "n6", "n7")   # without a window, anywhere; probe.m has the same rule for the app
 # seconds. M16 saw over 5 minutes; past 1 the maintainer hears of it anyway, so the least is what a session short of time gives
 N5_WAIT, N5_LEAST = 420, 90
+N5_MORE = 90                                # what an n5 case takes beside its wait
 N5_CASES = ["addon_no_libnode", "addon", "app"]
 BUDGET = {"nobody": 480, "session": 3400}
 SAYS = "run-as-node ok"
@@ -70,8 +75,18 @@ def _clock():
 now = _clock()
 
 
+def worded(value):
+    """VALUE, an exception or a string of either kind, as text: python 2.7 can't mix bytes beyond ASCII with it."""
+    if isinstance(value, Exception):
+        try:
+            value = type(u"")(value)
+        except UnicodeError:
+            value = str(value)
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else value
+
+
 def say(text):
-    for line in text.splitlines() or [""]:
+    for line in worded(text).splitlines() or [""]:
         print("node-probes: %s" % line.encode("ascii", "replace").decode("ascii"))
     sys.stdout.flush()
 
@@ -83,9 +98,11 @@ def rebased(times, zero):
     return [int(math.floor(one - zero)) for one in times]
 
 
-def control_of(times, zero):
-    """CONTROL, from every fire of tick's timer."""
+def control_of(times, zero, start=None):
+    """CONTROL, from every fire of tick's timer, or from the last that is a second before START on: a report has only so much room."""
     fires = rebased(times, zero)
+    if start is not None:
+        fires = fires[max([0] + [n for n, one in enumerate(fires) if one <= start - 1000]):]
     if not fires:
         raise Missing("the control never fired")
     return {"first": fires[0], "last": fires[-1], "fires": len(fires),
@@ -129,7 +146,7 @@ class Printer(object):
             last.write("%d\n" % self.seq)
         report = dict(fields, probe=probe, case=case, status=status, seq=self.seq)
         if reason is not None:
-            report["reason"] = reason[:600]
+            report["reason"] = worded(reason)[:600]
         try:
             line = report_line(report)
         except ValueError as error:         # too long, or not a finite number: the log could not have carried it
@@ -175,9 +192,8 @@ def inconclusive(verifier, reports):
 
 def processes():
     """[(pid, command)...]"""
-    listing = subprocess.Popen(["/bin/ps", "-axo", "pid=,comm="], stdout=subprocess.PIPE).communicate()[0]
     found = []
-    for line in listing.decode("utf-8", "replace").splitlines():
+    for line in output(["/bin/ps", "-axo", "pid=,comm="]).splitlines():
         pid, _, command = line.strip().partition(" ")
         if pid.isdigit():
             found.append((int(pid), command.strip()))
@@ -186,6 +202,12 @@ def processes():
 
 def webkit_children():
     return set(pid for pid, command in processes() if "com.apple.WebKit" in command)
+
+
+def in_crash(pid):
+    """Whether PID is a crashed process that ReportCrash still holds: it is exiting, for as long as that works (plan, M16: `UE`)."""
+    state = output(["/bin/ps", "-o", "state=", "-p", "%d" % pid]).strip()
+    return "E" in state and any(os.path.basename(command) == "ReportCrash" for _, command in processes())
 
 
 def crash_files():
@@ -208,13 +230,17 @@ def crash_of(text):
 
 
 class Crashes(object):
-    """The crash reports that come after this was made."""
+    """The crash reports that come after this was made. One for each half, so that none goes unseen between two probes."""
 
     def __init__(self):
-        self.known, self.found, self.signals = crash_files(), [], {}
+        self.known, self.found, self.signals, self.start = crash_files(), [], {}, 0
+
+    def mark(self):
+        """LOOK then gives those that come from here on."""
+        self.start = len(self.found)
 
     def look(self, seconds=0.0, pid=None):
-        """Those so far. Waits up to SECONDS for one, or for that of PID: a report is written after the crash."""
+        """Those since MARK. Waits up to SECONDS for one, or for that of PID: a report is written after the crash."""
         end = time.time() + seconds
         while True:
             for path in sorted(crash_files() - self.known):
@@ -231,8 +257,8 @@ class Crashes(object):
                 self.signals[crash[0]["pid"]] = crash[1]
                 say("crash report %s" % os.path.basename(path))
                 say("\n".join("| " + line[:200] for line in text.splitlines()[:70]))
-            if (self.found if pid is None else pid in self.signals) or time.time() >= end:
-                return list(self.found)
+            if (self.found[self.start:] if pid is None else pid in self.signals) or time.time() >= end:
+                return self.found[self.start:]
             time.sleep(0.2)
 
 
@@ -243,9 +269,10 @@ def ended(code):
 
 class Child(object):
     """A program in a process group of its own, with its output in files."""
+    stopped = False
 
     def __init__(self, probes, name, command, env=None, closed=(), stdin=None):
-        self.name = name
+        self.name, self.probes = name, probes
         self.out, self.err = (os.path.join(probes.fresh("child"), one) for one in ("out", "err"))
         environment = dict(probes.environment, **(env or {}))
 
@@ -259,6 +286,8 @@ class Child(object):
                                             preexec_fn=alone)
         self.pid = self.process.pid
         self.gone = None
+        probes.children.append(self)
+        probes.ran[self.pid] = "%s, for %s" % (name, probes.doing)
 
     def alive(self):
         if self.gone is None and self.process.poll() is not None:
@@ -272,7 +301,48 @@ class Child(object):
             time.sleep(step)
         return not self.alive()
 
+    def finish(self, seconds, step=0.005, watch=None, grace=None):
+        """Waits up to SECONDS for it to end by itself, or as long as the probe has left. Raises Crashed if a signal ended it, if it
+        has a crash report, or if ReportCrash holds it; or else Missing if it goes on. A late one's crash report is waited for
+        GRACE seconds, or as long as the probe has left."""
+        crashes, seconds = self.probes.crashes, min(seconds, self.probes.rest(seconds))
+        end, look = time.time() + seconds, time.time() + 1
+        while self.alive() and time.time() < end and self.pid not in crashes.signals:
+            if time.time() >= look:
+                look = time.time() + 1
+                crashes.look()
+                if watch:
+                    watch()
+            time.sleep(step)
+        if self.alive():
+            grace = self.probes.rest(0) if grace is None else min(grace, self.probes.rest(grace))
+            end = time.time() + grace
+            while self.alive() and self.pid not in crashes.signals and time.time() < end:
+                crashes.look(1, self.pid)
+        self.check()
+        if self.alive():
+            raise Missing("it did not end within %d s" % seconds)
+
+    def check(self):
+        """Raises Crashed if it has crashed, whether or not it is gone."""
+        crashes = self.probes.crashes
+        crashes.look()
+        killed = not self.alive() and self.process.returncode < 0
+        if killed:
+            crashes.look(min(20, self.probes.rest(20)), self.pid)
+        if self.pid in crashes.signals:
+            by = crashes.signals[self.pid]
+            raise Crashed("signal %s, by its crash report" % (by or "unknown"))
+        if killed:
+            raise Crashed("signal %d; no crash report came" % -self.process.returncode)
+        if self.alive() and in_crash(self.pid):
+            self.probes.held.append(self.pid)
+            raise Crashed("a crashed process that ReportCrash still holds; its report had not come")
+
     def stop(self):
+        if self.stopped:
+            return
+        self.stopped = True
         try:
             os.killpg(self.pid, signal.SIGKILL)
         except OSError:
@@ -326,21 +396,31 @@ class App(Child):
                 return None
             time.sleep(0.02)
 
+    def used_snapshot(self):
+        """What `hello` says of its snapshot, or None."""
+        try:
+            with open(os.path.join(self.directory, "report")) as text:
+                return json.load(text)[0]["snapshot_used"]
+        except (IOError, ValueError, KeyError, IndexError):
+            return None
+
     def reports(self, limit, watch=None):
         """What it wrote, once it has ended by itself with status 0."""
-        end = now() + limit * 1000
-        while self.alive() and now() < end:
-            if watch:
-                watch()
-            time.sleep(0.05 if not watch else 1)
-        late = self.alive()
+        try:
+            self.finish(limit, step=0.05, watch=watch)
+            late = False
+        except Crashed as crash:
+            crash.args = ("%s, %s" % (crash, "after its report" if self.notes("reported") else "before it had reported"),)
+            self.stop()
+            self.complain()
+            raise
+        except Missing:
+            late = True
         self.stop()
         code = self.process.returncode
         failed = self.notes("failed")
         if late or code != 0 or failed:
             self.complain()
-        if not late and code is not None and code < 0:
-            raise Crashed("signal %d %s" % (-code, "after its report" if self.notes("reported") else "before it had reported"))
         try:
             with open(os.path.join(self.directory, "report")) as text:
                 reports = json.load(text)
@@ -408,12 +488,37 @@ def images_of(text):
     return [path for path in re.findall(r"^dyld: loaded: (.*?)\s*$", text, re.M)]
 
 
-def output(command):
+def output(command, limit=HELPER):
+    """What COMMAND writes. Missing if it does not end within LIMIT seconds: no helper may hold up more than its own probe."""
+    with tempfile.TemporaryFile() as out, open(os.devnull) as nothing:
+        try:
+            child = subprocess.Popen(command, stdin=nothing, stdout=out, stderr=subprocess.STDOUT, close_fds=True, preexec_fn=os.setsid)
+        except OSError as error:
+            return "%s: %s" % (command[0], worded(error))
+        end = time.time() + limit
+        while child.poll() is None and time.time() < end:
+            time.sleep(0.01)
+        late = child.poll() is None
+        if late:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            time.sleep(0.2)
+            child.poll()                    # one that not even this ends is left behind
+        out.seek(0)
+        said = out.read().decode("utf-8", "replace")
+    if late:
+        raise Missing("%s did not end within %d s; it wrote: %s" % (" ".join(command[:3]), limit, said[-200:]))
+    return said
+
+
+def evidence(command, limit=HELPER):
+    """OUTPUT for whoever reads the log: that it hung is an answer too."""
     try:
-        child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        return child.communicate()[0].decode("utf-8", "replace")
-    except OSError as error:
-        return "%s: %s" % (command[0], error)
+        return output(command, limit)
+    except Missing as why:
+        return worded(why)
 
 
 def digest(*paths):
@@ -434,6 +539,11 @@ class Probes(object):
         self.budget = time.time() + float(os.environ.get("NODE_PROBES_BUDGET") or BUDGET[half])
         self.scratch = os.path.realpath(tempfile.mkdtemp(prefix="node-probes."))
         self.count = 0
+        self.disposable = os.access(GUEST, os.X_OK)
+        self.crashes, self.deadline, self.doing = Crashes(), None, "nothing"
+        self.children, self.ran, self.held = [], {}, []     # since the probe began; {pid: what}; crashed, without a report yet
+        self.summary = [("node24's older build", "its snapshot was not tried"), ("Stop, then End, with a busy worker", "not tried"),
+                        ("n8", "it did not come to Keys D, whose signature binds its Info.plist")]
         self.environment = dict((name, value) for name, value in os.environ.items() if name in (
             "HOME", "USER", "LOGNAME", "TMPDIR", "SHELL", "__CF_USER_TEXT_ENCODING", "SECURITYSESSIONID", "DYLD_LIBRARY_PATH",
             "NODE_PROBE_PREFIX"))
@@ -462,6 +572,26 @@ class Probes(object):
     def left(self):
         return self.budget - time.time()
 
+    def rest(self, otherwise):
+        """The seconds that the probe under way has left of its limit; OTHERWISE outside of one."""
+        return otherwise if self.deadline is None else max(0, self.deadline - time.time())
+
+    def sum_up(self, what, words):
+        """Said now, and once more at the end, where verify.py's verdict follows."""
+        say("%s: %s" % (what, words))
+        self.summary = [one for one in self.summary if one[0] != what] + [(what, words)]
+
+    def tidy(self):
+        """After every probe, whatever became of it: nothing it started goes on, and new crash reports are printed."""
+        for child in self.children:
+            try:
+                if child.alive():
+                    child.stop()
+            except Exception as error:
+                say("%s: could not be stopped: %s" % (child.name, worded(error)))
+        self.children, self.deadline, self.doing = [], None, "nothing"
+        self.crashes.look()
+
     def as_node(self, arguments, name="run-as-Node", **more):
         env = dict(RUN_AS_NODE, **more.pop("env", {}))
         return Child(self, name, more.pop("before", []) + [self.launcher(more.pop("app", "Node Probe"))] + arguments, env=env, **more)
@@ -474,6 +604,8 @@ class Probes(object):
             cases, attempt = cases
         more = {} if attempt is None else {"attempt": attempt}
         began = time.time()
+        self.deadline, self.doing = began + limit, "%s %s" % (probe, " ".join(cases))
+        self.crashes.mark()
         if self.left() < limit:
             status, reason, fields = "timeout", "not started: it may take %d s, and %d are left" % (limit, self.left()), None
         else:
@@ -483,12 +615,14 @@ class Probes(object):
                 say("%s %s took %d s" % (probe, " ".join(cases), time.time() - began))
                 return printed
             except Crashed as crash:
-                status, reason = "crashed", str(crash)
+                status, reason = "crashed", worded(crash)
                 more = dict(crash.more, **more)
             except Missing as why:
-                status, reason = "timeout", str(why)
+                status, reason = "timeout", worded(why)
             except Exception as error:  # the probe's own fault, which must not take the others with it
-                status, reason = "timeout", "not a timeout: %s: %s" % (type(error).__name__, error)
+                status, reason = "timeout", "not a timeout: %s: %s" % (type(error).__name__, worded(error))
+            finally:
+                self.tidy()
         say("%s %s: %s after %d s: %s" % (probe, " ".join(cases), status, time.time() - began, reason))
         return [self.printed(probe, case, more, status, reason) for case in cases]
 
@@ -503,7 +637,7 @@ class Probes(object):
                 if not inconclusive(self.verifier, printed):
                     return
             except Exception as error:
-                say("%s %s: no telling whether to try again: %s: %s" % (probe, cases, type(error).__name__, error))
+                say("%s %s: no telling whether to try again: %s: %s" % (probe, cases, type(error).__name__, worded(error)))
                 return
             if self.left() < limit:         # a try that did not run would be a worse answer than an inconclusive one
                 say("%s %s: inconclusive, and no time to try again" % (probe, " ".join(cases)))
@@ -520,7 +654,10 @@ class Probes(object):
     def fresh_user(self):
         """Whether nothing has run here before this run: no other run of these probes, and no app with a WebKit view."""
         stamp = os.path.join(self.state, "used." + self.half)
-        used = os.path.exists(stamp) or os.path.isdir(os.path.expanduser("~/Library/WebKit"))
+        webkit = os.path.expanduser("~/Library/WebKit")
+        if os.path.isdir(webkit):           # a new account that has it too would be no fault of the run's: a person must judge
+            self.sum_up("fresh_user is false", "%s holds %s" % (webkit, " ".join(sorted(os.listdir(webkit))) or "nothing"))
+        used = os.path.exists(stamp) or os.path.isdir(webkit)
         with open(stamp, "w") as mark:
             mark.write("used\n")
         return not used
@@ -562,7 +699,7 @@ class Probes(object):
     def first(self, case):
         if case == "closed_fds":
             def work():
-                runs = []
+                runs, late, crashed = [], [], []
                 script = ("const {spawnSync} = require('child_process'); console.log('out'); console.error('err');"
                           "require('fs').readFile(process.execPath, (e) => { if (e) throw e;"
                           "const r = spawnSync('/bin/echo', ['child']); if (String(r.stdout) !== 'child\\n') process.exitCode = 3;"
@@ -573,22 +710,34 @@ class Probes(object):
                             child = App(self, "hello", closed=closed)
                         else:
                             child = self.as_node(["-e", script], closed=closed)
-                        if not child.wait(20):
-                            child.stop()
-                            raise Missing("the %s with %s closed did not end" % (what, closed))
-                        runs.append(dict(child.ended(), closed=closed, program=what))
+                        words = "the %s with %s closed" % (what, closed)
+                        try:                # every one is tried, whatever became of those before
+                            child.finish(20, grace=5)
+                        except Crashed as crash:
+                            crashed.append("%s: %s" % (words, crash))
+                        except Missing as why:
+                            late.append("%s: %s" % (words, why))
+                        else:
+                            runs.append(dict(child.ended(), closed=closed, program=what))
+                        child.stop()
                         if child.process.returncode:
                             child.complain()
+                if crashed:
+                    raise Crashed("; ".join(crashed + late), runs=runs)
+                if late:
+                    raise Missing("; ".join(late))
                 return [{"runs": runs}]
-            limit = 170
+            limit = 230
         elif case == "exit_under_load":
             def work():
                 runs = []
                 for _ in range(20):
                     app = App(self, "exit_under_load", windowless="1")
-                    if not app.wait(15):
-                        app.stop()
-                        raise Missing("run %d of 20 did not end; those before: %s" % (len(runs) + 1, json.dumps(runs)))
+                    try:
+                        app.finish(15)
+                    except Missing as why:
+                        why.args = ("run %d of 20: %s; those before: %s" % (len(runs) + 1, why, json.dumps(runs)),)
+                        raise
                     if app.process.returncode != 24:
                         app.complain()
                     runs.append(app.ended())
@@ -598,24 +747,19 @@ class Probes(object):
             def work():
                 blob, made = self.snapshot(case)
                 app = App(self, "hello", windowless="1", snapshot=blob)
-                if not app.wait(20):
-                    app.stop()
-                    raise Missing("it did not end")
-                app.complain()
-                used = False
                 try:
-                    with open(os.path.join(app.directory, "report")) as text:
-                        used = json.load(text)[0]["snapshot_used"]
-                except (IOError, ValueError, KeyError, IndexError):
-                    pass                    # it ended before it could say, which its status shows
-                return [{"runs": [dict(app.ended(), snapshot_used=used)], "made": made}]
-            limit = 60
+                    app.finish(20)
+                finally:
+                    app.complain()
+                # it may have ended before it could say, which its status shows
+                return [{"runs": [dict(app.ended(), snapshot_used=app.used_snapshot() or False)], "made": made}]
+            limit = 150
         self.try_it("first", [case], limit, work)
 
     def node(self, *arguments):
         child = Child(self, "node", [os.path.join(self.prefix, "bin", "node")] + list(arguments))
-        if not child.wait(60) or child.process.returncode:
-            child.stop()
+        child.finish(60)
+        if child.process.returncode:
             child.complain()
             raise Missing("not a timeout: node24's own node failed")
 
@@ -627,6 +771,8 @@ class Probes(object):
 
     def snapshot(self, case):
         """(a snapshot this Node must not use, how it was made)"""
+        if case == "snapshot_good":
+            return self.good_snapshot(), "by this node24, with the same script"
         path = os.path.join(self.scratch, case + ".blob")
         with open(self.good_snapshot(), "rb") as good:
             blob = good.read()
@@ -644,34 +790,40 @@ class Probes(object):
         return path, "this release's, with the version in it changed"
 
     def beside_first(self):
-        """What run A must also have seen, for which verify.py has no case: plain lines."""
-        try:
-            app = App(self, "hello", windowless="1", snapshot=self.good_snapshot())
-            reports = app.reports(20)
-            say("control: a good snapshot, made the same way, is used: %s" % reports[0]["snapshot_used"])
-        except Missing as why:
-            say("control: a good snapshot: %s" % why)
+        """What run A must also have seen, for which verify.py has no case: plain lines, and in the summary."""
         # Measured 2026-12-25: the snapshots of 24.24.0-mavericks.11 and .15 begin alike, so Node can not tell them apart
         other = os.path.join(self.state, "other.blob")     # guest-node.sh before-login made it with the baseline's node24
-        if os.path.exists(other):
-            app = App(self, "hello", windowless="1", snapshot=other)
-            done = app.wait(20)
-            app.stop()
-            app.complain()
+        what = "node24's older build"
+        if not os.path.exists(other):
+            self.sum_up(what, "its snapshot was not made, so not tried")
+        else:
+            self.beside(what, lambda: App(self, "hello", windowless="1", snapshot=other),
+                        lambda app: "its snapshot: used: %s; it ended with status %s" % (app.used_snapshot(), app.ended()["exit"]))
+
+        def ended(app):
+            stopped = app.notes("stopped")
+            return "it ended with status %s, %s ms after Stop" % (
+                app.ended()["exit"], "?" if not stopped else "%d" % (app.gone - stopped[0]))
+        self.beside("Stop, then End, with a busy worker", lambda: App(self, "live_worker", windowless="1"), ended)
+
+    def beside(self, what, start, answer):
+        """ANSWER of the app that START gives, in the summary; or that it crashed or hung."""
+        if self.left() < 60:
+            return self.sum_up(what, "not tried: no time")
+        self.deadline, self.doing = time.time() + 60, what
+        try:
+            app = start()
             try:
-                with open(os.path.join(app.directory, "report")) as text:
-                    used = json.load(text)[0]["snapshot_used"]
-            except (IOError, ValueError, KeyError, IndexError):
-                used = "no report"
-            say("a snapshot from another build of the same Node: used: %s, %s" % (
-                used, "status %(exit)s, signal %(signal)s" % app.ended() if done else "it did not end in 20 s"))
-        app = App(self, "live_worker", windowless="1")
-        done = app.wait(15)
-        stopped = app.notes("stopped")
-        app.stop()
-        say("Stop, then End, with a worker that is busy: %s, %s ms after Stop" % (
-            "status %(exit)s, signal %(signal)s" % app.ended() if done else "it did not end in 15 s",
-            "?" if not stopped or not done else "%d" % (app.gone - stopped[0])))
+                app.finish(20)
+                self.sum_up(what, answer(app))
+            finally:
+                app.complain()
+        except Crashed as crash:
+            self.sum_up(what, "IT CRASHED: %s" % worded(crash))
+        except Exception as why:
+            self.sum_up(what, "no answer: %s" % worded(why))
+        finally:
+            self.tidy()
 
     # ---- N1 to N2
 
@@ -684,12 +836,12 @@ class Probes(object):
             def work():
                 app = App(self, "idle")
                 return [dict(app.reports(65)[0], zero=int(app.zero))]
-            return self.try_it("n1", [case], 75, work)
+            return self.try_it("n1", [case], 125, work)
 
         def work():
             app = App(self, "n1", kind=kind, **({"planted": "1"} if run == "planted" else {}))
             return [dict(app.reports(45)[0], zero=int(app.zero), program=self.program())]
-        self.repeat("n1", [case], 55, work)
+        self.repeat("n1", [case], 105, work)
 
     def n1b(self):
         def work():
@@ -698,11 +850,11 @@ class Probes(object):
             try:
                 app = App(self, "n1b", zero=zero)
                 idle, busy = app.reports(110)
-                busy["control"] = control_of(tick.fires(), zero)
+                busy["control"] = control_of(tick.fires(), zero, busy["from"])
             finally:
                 tick.stop()
             return [dict(one, zero=int(zero)) for one in (idle, busy)]
-        self.repeat("n1b", ["idle", "busy"], 125, work)
+        self.repeat("n1b", ["idle", "busy"], 170, work)
 
     def n2(self, case):
         state, _, held = case.partition(":")
@@ -714,8 +866,8 @@ class Probes(object):
                 app = App(self, "n2", zero=zero, state=state, **({"held": "1"} if held == "held" else {}))
                 if state == "covered":
                     if not app.until(["ready"], 20):
-                        app.stop()
                         app.complain()
+                        app.check()
                         raise Missing("it was not ready within 20 s")
                     time.sleep(1.5)
                     cover = App(self, "cover", app="Node Cover", without_node="1")
@@ -725,7 +877,7 @@ class Probes(object):
                 tick.stop()
                 if cover:
                     cover.stop()
-        self.repeat("n2", [case], 215, work)
+        self.repeat("n2", [case], 265, work)
 
     # ---- N3 and N4
 
@@ -733,22 +885,25 @@ class Probes(object):
         sent = {"int": signal.SIGINT, "hup": signal.SIGHUP, "term_twice": signal.SIGTERM}
 
         def work():
-            crashes, before = Crashes(), webkit_children()
+            crashes, before = self.crashes, webkit_children()
             app = App(self, "n3", ending=case)
             children, held = set(), False
             asked = app.until(["requested", "ready"], 45)
             children |= webkit_children() - before
             if not asked:
-                app.stop()
                 app.complain()
-                known = {"pids": sorted([app.pid] + list(children)), "crash_reports": crashes.look(5)}
-                if app.process.returncode in (None, -signal.SIGKILL):
+                try:
+                    app.finish(0, grace=20)
+                except Crashed as crash:
+                    crash.more = {"pids": sorted([app.pid] + list(children)), "crash_reports": crashes.look()}
+                    raise
+                except Missing:
                     raise Missing("it never got as far as the ending")
-                raise Crashed("it ended before it was asked to: %s" % json.dumps(app.ended()), **known)
+                raise Crashed("it ended before it was asked to: %s" % json.dumps(app.ended()))
             requested = asked[0]
             if case == "logout":
                 requested = now()
-                said = output([os.path.join(HERE, "bin", "logout"), str(app.pid)]).strip()
+                said = evidence([os.path.join(HERE, "bin", "logout"), str(app.pid)]).strip()
                 if said:
                     say("logout: %s" % said)
             elif case in sent:
@@ -766,7 +921,11 @@ class Probes(object):
             children |= webkit_children() - before
             if not gone:
                 say("n3 %s: hung; its threads:" % case)
-                say(output(["/usr/bin/sample", str(app.pid), "1", "-file", "/dev/stdout"])[:12000])
+                say(evidence(["/usr/bin/sample", str(app.pid), "1", "-file", "/dev/stdout"], 30)[:12000])
+                try:                        # a crash that is still held looks the same to a parent
+                    app.finish(0, grace=20)
+                except Missing as why:
+                    say("n3 %s: %s" % (case, worded(why)))
             app.stop()
             notes = app.notes()
             fields = {"gone_ms": int(waited) if gone else None, "waited_ms": int(waited),
@@ -787,28 +946,33 @@ class Probes(object):
             if app.notes("failed"):
                 app.complain()
             return [fields]
-        self.try_it("n3", [case], 115, work)
+        self.try_it("n3", [case], 190, work)
 
     def n4(self, case):
         def work():
-            crashes, before, children = Crashes(), webkit_children(), set()
+            crashes, before, children = self.crashes, webkit_children(), set()
 
             def watch():
-                children.update(webkit_children() - before)
+                try:
+                    children.update(webkit_children() - before)
+                except Missing as why:
+                    say("n4: %s" % worded(why))
             app = App(self, "n4", **({"without_node": "1"} if case == "without_node" else {}))
             try:
                 report = app.reports(680, watch)[0]
             except Crashed as crash:
-                crash.more = {"pids": sorted([app.pid] + list(children)), "crash_reports": crashes.look(20, app.pid)}
+                crash.more = {"pids": sorted([app.pid] + list(children)), "crash_reports": crashes.look()}
                 raise
+            if not self.windowless and report["pages_loaded"] < 0.9 * report["pages_opened"]:
+                raise Missing("not a timeout: only %(pages_loaded)s of the %(pages_opened)s pages opened were loaded" % report)
             return [dict(report, zero=int(app.zero), pids=sorted([app.pid] + list(children)), crash_reports=crashes.look(3))]
-        self.try_it("n4", [case], 710, work)
+        self.try_it("n4", [case], 740, work)
 
     # ---- N5, last
 
     def n5(self, case):
-        crashes = Crashes()
-        share = self.left() / (len(N5_CASES) - N5_CASES.index(case)) - 70
+        crashes = self.crashes
+        share = self.left() / (len(N5_CASES) - N5_CASES.index(case)) - N5_MORE
         most = int(max(N5_LEAST, min(N5_WAIT, share)))
         if case != "app":
             def work():
@@ -832,6 +996,8 @@ class Probes(object):
                 else:                       # still held, so the kernel has not said yet: ReportCrash may have
                     if crashes.signals.get(child.pid):
                         fields["signal"] = crashes.signals[child.pid]
+                    else:
+                        self.held.append(child.pid)
                     child.stop()
                 return [fields]
         else:
@@ -842,7 +1008,9 @@ class Probes(object):
                 def arguments(name):
                     return ["/usr/bin/open", app, "--args", "--zero", "0", "--case", name, "--report",
                             os.path.join(directory, "report." + name), "--notes", notes + "." + name, "--file", self.file]
-                subprocess.call(arguments("crash"))
+                said = evidence(arguments("crash")).strip()
+                if said:
+                    say("n5 app: open: %s" % said)
                 end = time.time() + 30
                 while time.time() < end and not read_notes(notes + ".crash", "requested"):
                     time.sleep(0.02)
@@ -857,19 +1025,22 @@ class Probes(object):
                     fresh = read_notes(notes + ".hello", "pid")
                     if opened is None and fresh and int(fresh[1]) != pid:
                         opened = fresh[0]
-                    if opened is None and (opener is None or opener.poll() is not None):
-                        opener = subprocess.Popen(arguments("hello"))
+                    if opened is None and (opener is None or not opener.alive()):
+                        opener = Child(self, "open", arguments("hello"))
                     waiting.alive()
                     time.sleep(0.25)
                 waited = now() - at
+                self.ran[pid] = "the app's crash, for n5 app"
                 crashes.look(30, pid)
                 fields = {"waited_ms": int(waited), "open_ms": None if opened is None else int(opened - at),
                           "relaunch_ms": None if waiting.gone is None else int(waiting.gone - at)}
                 if crashes.signals.get(pid):
                     fields["signal"] = crashes.signals[pid]
+                else:
+                    self.held.append(pid)
                 waiting.stop()
                 return [fields]
-        self.try_it("n5", [case], most + 70, work)
+        self.try_it("n5", [case], most + N5_MORE, work)
 
     # ---- N6 to N8
 
@@ -878,7 +1049,7 @@ class Probes(object):
 
         def work():
             return App(self, "n6", who=who, **({"atfork": "1"} if handler == "on" else {})).reports(40)
-        self.try_it("n6", [case], 50, work)
+        self.try_it("n6", [case], 100, work)
 
     def sandbox_log(self, since):
         command = ["/usr/bin/syslog", "-k", "Sender", "sandboxd", "-k", "Time", "ge", "-%ds" % (time.time() - since + 5)]
@@ -890,9 +1061,7 @@ class Probes(object):
             sandbox = [] if case == "nobody" else ["/usr/bin/sandbox-exec", "-p", PROFILE]
             # env sets the variable after sandbox-exec, whose own images would be listed otherwise
             child = self.as_node(["-p", json.dumps(SAYS)], before=sandbox + ["/usr/bin/env", "DYLD_PRINT_LIBRARIES=1"])
-            if not child.wait(30):
-                child.stop()
-                raise Missing("it did not end")
+            child.finish(30)
             pids.append(child.pid)
             images = images_of(child.read("err"))
             if child.process.returncode:
@@ -907,11 +1076,11 @@ class Probes(object):
                 time.sleep(2)
                 listing = output(["/usr/bin/lsappinfo", "list"])
                 fields["listed"] = not child.alive() or lists(listing, child.pid)
+                child.check()
                 if not child.alive():
                     raise Missing("not a timeout: the process that lsappinfo was to list had ended")
                 fields["control_listed"] = bool(finder) and lists(listing, finder[0])
-                child.wait(20)
-                child.stop()
+                child.finish(20)
                 asked = Child(self, "ask", sandbox + [os.path.join(HERE, "bin", "ask")] +
                               (["lookup", DENIED[1]] if self.windowless else ["draw"]))
                 asked.wait(20)
@@ -925,13 +1094,13 @@ class Probes(object):
             for _ in range(20):             # in turn, so that a slow minute is slow for both
                 for times, one in ((starts, self.as_node(["-e", "0"])), (plain, None)):
                     one = one or Child(self, "node", [node, "-e", "0"])
-                    if not one.wait(20, step=0.001) or one.process.returncode:
-                        one.stop()
+                    one.finish(20, step=0.001)
+                    if one.process.returncode:
                         one.complain()
                         raise Missing("not a timeout: a start failed: %s" % json.dumps(one.ended()))
                     times.append(int(one.gone - one.began))
             return [dict(fields, starts_ms=starts, node_starts_ms=plain)]
-        self.try_it("n7", [case], 170, work)
+        self.try_it("n7", [case], 200, work)
 
     def n7b(self):
         def work():
@@ -939,27 +1108,42 @@ class Probes(object):
 
             def started(name):
                 notes = os.path.join(directory, name)
-                subprocess.call(["/usr/bin/open", os.path.join(self.apps, "Node Probe.app"), "--args", "--zero", "0", "--case",
-                                 "hello", "--report", notes + ".report", "--notes", notes, "--file", self.file])
-                end = time.time() + 20
+                said = evidence(["/usr/bin/open", os.path.join(self.apps, "Node Probe.app"), "--args", "--zero", "0", "--case",
+                                 "hello", "--report", notes + ".report", "--notes", notes, "--file", self.file]).strip()
+                if said:                    # one that hangs has not started the app, which the notes show
+                    say("n7b %s: open: %s" % (name, said))
+                end = time.time() + OPENED
                 while time.time() < end and not read_notes(notes, "exiting"):
                     time.sleep(0.05)
                 time.sleep(2)               # LaunchServices hears of its end
-                return read_notes(notes, "pid") is not None
+                pid = read_notes(notes, "pid")
+                if pid and not read_notes(notes, "exiting"):
+                    pid = int(pid[1])
+                    self.ran[pid] = "the app by open, for n7b"
+                    self.crashes.look(5, pid)
+                    if pid in self.crashes.signals or in_crash(pid):
+                        raise Crashed("the app that open started: signal %s" % self.crashes.signals.get(pid, "unknown"))
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                return pid is not None
             control = started("control")
             daemon = self.as_node(["-e", "setInterval(() => {}, 1000)"], name="the daemon")
             time.sleep(2)
+            daemon.check()                  # one that crashed may still be there
             before = daemon.alive()
             got = started("beside")
+            daemon.check()
             after = daemon.alive()
             daemon.stop()
             return [{"control_started": control, "started": got, "daemon_alive": before and after}]
-        self.try_it("n7b", ["open"], 70, work)
+        self.try_it("n7b", ["open"], 140, work)
 
     def n8(self):
         """Both makers' items, made and read before the runtime's bytes change, and read once more after."""
         answers = {"addon": {}, "safestorage": {}}
-        quiet = {"addon": [], "safestorage": []}
+        quiet, said = {"addon": [], "safestorage": []}, []
         stamp = "%d" % os.getpid()
 
         def service(maker, owner):
@@ -969,24 +1153,30 @@ class Probes(object):
             by = "addon" if maker == "addon" else "native"
             got = App(self, "keys", app="Node Keys " + app, by=by, act=act, service=service(maker, owner)).reports(25)[0]
             quiet[maker].append(got["quiet"])
-            say("n8 %s: %s %ss %s's item: %s" % (maker, app, act, owner, got["answer"]))
+            said.append("%s: %s %ss %s's: %s" % (maker, app, act, owner, got["answer"]))
+            say("n8 " + said[-1])
+            if act == "make" and got["answer"] != "made":
+                raise Missing("not a timeout: %s could not make its item: %s" % (app, got["answer"]))
             return got["answer"]
 
         def work():
             library = os.path.join(self.runtime, "probe.dylib")
             before = digest(library)
-            say(output(["/usr/bin/codesign", "-d", "-vvv", self.launcher("Node Keys A")]))
+            say(evidence(["/usr/bin/codesign", "-d", "-vvv", self.launcher("Node Keys A")]))
             for maker in answers:
                 for owner in "AB":
                     keys(maker, owner, "make", owner)
                 answers[maker].update(a_reads_own=keys(maker, "A", "read", "A"), b_reads_a=keys(maker, "B", "read", "A"),
                                       b_reads_own=keys(maker, "B", "read", "B"))
             # for whoever reads the log: were A's failures its signature's, which binds no Info.plist? D's does
+            before_d = len(said)
             try:
                 for app, act, owner in (("D", "make", "D"), ("D", "read", "D"), ("A", "read", "D"), ("D", "read", "A")):
                     keys("safestorage", app, act, owner)
             except Missing as why:
-                say("n8: Keys D: %s" % why)
+                said.append("D: %s%s" % ("IT CRASHED: " if isinstance(why, Crashed) else "no answer: ", worded(why)))
+            self.sum_up("n8", "D's signature binds its Info.plist, A's does not. If A can't read its own item and D can, that is "
+                        "why. A: %s. D: %s" % (answers["safestorage"]["a_reads_own"], "; ".join(said[before_d:])))
             # A new file under the old name, as an update leaves it: the padding of its last page differs
             with open(library, "rb") as old, open(library + ".new", "wb") as new:
                 new.write(old.read() + b"\0another build")
@@ -995,16 +1185,14 @@ class Probes(object):
                 script = ("const k = require(%s), q = k.quiet(); console.log(JSON.stringify({quiet: q, answer: k.read(%s)}))" % (
                     json.dumps(os.path.join(self.runtime, "keychain-addon.node")), json.dumps(service(maker, "A"))))
                 node = self.as_node(["-e", script], app="Node Keys A")
-                if not node.wait(20):
-                    node.stop()
-                    raise Missing("run-as-Node did not answer")
+                node.finish(20)
                 if node.process.returncode:
                     node.complain()
                     raise Missing("not a timeout: run-as-Node ended with %s" % json.dumps(node.ended()))
-                said = json.loads(node.read())
-                quiet[maker].append(said["quiet"])
+                told = json.loads(node.read())
+                quiet[maker].append(told["quiet"])
                 answers[maker].update(
-                    a_reads_after_change=keys(maker, "A", "read", "A"), node_mode_reads_a=said["answer"],
+                    a_reads_after_change=keys(maker, "A", "read", "A"), node_mode_reads_a=told["answer"],
                     copied_launcher_reads_a=keys(maker, "C", "read", "A"), runtime_before=before, runtime_after=digest(library),
                     interaction_off=all(quiet[maker]))
             return [answers["addon"], answers["safestorage"]]
@@ -1019,7 +1207,7 @@ class Probes(object):
         if self.half == "nobody":
             return ([(("jitter",), self.jitter)] + each("n7", ["nobody"], self.n7) + [(("guest",), self.guest)])
         kinds = ["panel", "menu", "resize", "sheet"]
-        return (each("first", ["closed_fds", "snapshot_garbage", "snapshot_other_release", "exit_under_load"], self.first) +
+        return (each("first", ["closed_fds", "snapshot_good", "snapshot_garbage", "snapshot_other_release", "exit_under_load"], self.first) +
                 [(("first", "first:beside"), self.beside_first), (("jitter",), self.jitter)] +
                 each("n1", [run + ":" + kind for run in ("planted", "real") for kind in kinds] + ["idle"], self.n1) +
                 [(("n1b",), self.n1b)] + each("n7", ["session"], self.n7) + [(("n8",), self.n8)] +
@@ -1038,20 +1226,45 @@ class Probes(object):
         if unknown:
             say("no such probe in this half: %s" % " ".join(unknown))
         if not wanted or "guest" in wanted:
-            self.begin_guest()
+            try:
+                self.begin_guest()
+            except Exception as error:
+                self.lane = {}              # its report then lacks the fields, which is INCOMPLETE
+                say("guest: %s: %s" % (type(error).__name__, worded(error)))
         for names, work in plan:
             if not wanted or [name for name in names if name in wanted]:
+                if not self.disposable and (names[0][0] if isinstance(names[0], tuple) else names[0]).partition(":")[0] not in HARMLESS:
+                    say("%s: only in a disposable guest" % names[-1])
+                    continue
                 try:
                     work()
                 except Exception as error:  # what comes before a probe's own report can fail too
-                    say("%s: %s: %s" % (names[-1], type(error).__name__, error))
+                    say("%s: %s: %s" % (names[-1], type(error).__name__, worded(error)))
+
+
+    def sums(self):
+        """The last lines of a half: what no verdict of verify.py shows, all in one place."""
+        while self.held and self.left() > 0:        # ReportCrash took over 5 minutes in M16
+            pid = self.held.pop(0)
+            self.crashes.look(min(300, self.left()), pid)
+        self.crashes.look()
+        say("SUMMARY of the %s half, for a person: verify.py judges none of this" % ("before-login" if self.half == "nobody" else self.half))
+        for what, words in self.summary if self.half == "session" else [one for one in self.summary if one[0].startswith("fresh")]:
+            say("SUMMARY %s: %s" % (what, words))
+        for crash in self.crashes.found:
+            say("SUMMARY crash report: %s [%d], signal %s: %s" % (
+                crash["name"], crash["pid"], self.crashes.signals[crash["pid"]], self.ran.get(crash["pid"], "nothing the driver started")))
+        if not self.crashes.found:
+            say("SUMMARY crash reports: none")
+        if self.half == "session":
+            say("SUMMARY n5: a hold of over 60 s is likely (M16), and then the best verdict is INCOMPLETE run A is MAINTAINER")
 
 
 def main(arguments):
     if len(arguments) < 2 or arguments[0] not in ("before-login", "session"):
         print(__doc__)
         return 2
-    marker = os.environ.get("GUEST_MARKER", "/usr/local/sbin/guest-macosx-shutdown")
+    marker = os.environ.get("GUEST_MARKER", GUEST)
     if not os.access(marker, os.X_OK) or os.environ.get("RECAULK_ELECTRON_PROBES") != "true":
         say("not a disposable guest that was asked for this, so nothing ran")
         return 0
@@ -1063,7 +1276,10 @@ def main(arguments):
         if not probes.windowless and probes.half == "session":
             awake = subprocess.Popen(["/usr/bin/caffeinate", "-dis"])     # a display asleep covers every window
         began = time.time()
-        probes.run(arguments[2:])
+        try:
+            probes.run(arguments[2:])
+        finally:
+            probes.sums()
         say("the %s half took %d s, with %d left of its budget" % (arguments[0], time.time() - began, probes.left()))
     finally:
         if awake:

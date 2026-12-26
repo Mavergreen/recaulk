@@ -7,9 +7,11 @@
 #include <string.h>
 #include <unistd.h>
 #include "clock.h"
+#include "guest.h"
 
 static void crash_now(void) {
     char line[64];
+    only_in_the_guest();
     snprintf(line, sizeof line, "crash %.3f\n", probe_now());
     (void)write(1, line, strlen(line));
     *(volatile int *)16 = 1;
