@@ -651,6 +651,9 @@ inEveryOrder('insertCSS before the document has an element waits for it, in turn
   const source = `${ALL} window.keys = ['a{}', 'b{}', 'c{}'].map((css) => e.webFrame.insertCSS(css)); e.webFrame.removeInsertedCSS(keys[1]); e.contextBridge.exposeInMainWorld('api', { n: 1 });`;
   const view = new View({ order, noRoot: true, preloads: [{ path: '/p', source }] });
   assert.strictEqual(view.page('api.n'), 1, 'the rest of the preload ran');
+  for (const call of [...view.observers]) call();   // a doctype comes first, and is no element
+  assert.strictEqual(view.observers.size, 1);
+  assert.deepStrictEqual(view.logs, []);
   view.addRoot();
   assert.deepStrictEqual(view.styles().map((x) => x[1]), ['a{}', 'c{}']);
   assert.strictEqual(view.observers.size, 0);
@@ -668,6 +671,18 @@ inEveryOrder('insertCSS before the document has an element waits for it, in turn
   refused.addRoot();
   assert.deepStrictEqual(refused.styles(), []);
   assert.strictEqual(refused.logs.filter((l) => l.kind === 'error' && /insertCSS/.test(l.text)).length, 2);
+});
+
+test('what goes on without doing anything is nowhere called full', () => {
+  const script = fs.readFileSync(path.join(__dirname, '../../runtime/js/world-preload.js'), 'utf8');
+  const names = [...script.match(/GOES_ON = new Set\(\[([^\]]*)\]/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.strictEqual(names.length, 12);
+  const { entries } = JSON.parse(fs.readFileSync(path.join(__dirname, '../../content/I1-C0/inventory.json'), 'utf8'));
+  const known = new Map(entries.map((entry) => [entry.id, entry]));
+  // spec: electron/content/generate-inventory.py -- Electron documents neither, so the inventory has no entry to look at
+  const absent = ['webFrame.allowGuestViewElementDefinition', 'webFrame.setName'];
+  assert.deepStrictEqual(names.filter((name) => !known.has(`api:${name}@preload`)).sort(), absent);
+  for (const name of names) for (const id of [`api:${name}@preload`, `api:${name}`]) assert.notStrictEqual((known.get(id) || {}).status, 'full', id);
 });
 
 test('webFrame\'s properties that a main frame knows', () => {
@@ -774,7 +789,8 @@ inEveryOrder('a prompt carries ASCII without a backslash, and an old encoding ch
 test('the exact text of each message', () => {
   const view = new View({ order: ['private', 'page', 'preload'], sync: () => ({ a: '{"v":1,"root":1,"nodes":[]}' }), preloads: [{ path: '/p', source: TOP }] });
   const claims = view.promptTexts.map((t) => decodeURIComponent(t));
-  assert.deepStrictEqual(claims, [`recaulk:{"k":"claim","s":"${view.secrets.private}"}`, `recaulk:{"k":"claim","s":"${view.secrets.preload}"}`]);
+  assert.deepStrictEqual(claims, [`recaulk:{"k":"claim","s":"${view.secrets.private}","o":1700000000000}`,
+    `recaulk:{"k":"claim","s":"${view.secrets.preload}","o":1700000000000}`]);
   view.preload(`ipc.send('c', 1); ipc.sendToHost('h'); ipc.sendSync('s'); ipc.invoke('i')`);
   const t = view.tokens()[1];
   const one = '{\\"v\\":1,\\"root\\":{\\"r\\":0},\\"nodes\\":[[\\"array\\",1,0,1]]}', none = '{\\"v\\":1,\\"root\\":{\\"r\\":0},\\"nodes\\":[[\\"array\\",0]]}';

@@ -39,6 +39,7 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property (readonly) StandInStore *dataStore;        // what it was made with
 @property (readonly) NSDictionary *webPreferences;   // and these
 @property BOOL found, printed, dragsWindow;
+@property BOOL stays;                                // its page prevents its beforeunload
 @property (retain) NSBitmapImageRep *image;
 @property (retain) NSData *pdf;
 @property (copy) NSString *shownDocument;            // documentId; nil, as WebKit1's, until a test sets it

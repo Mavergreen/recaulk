@@ -16,6 +16,7 @@
 - (nullable WKNavigation *)goToBackForwardListItem:(WKBackForwardListItem *)item;
 @property (nullable, nonatomic, readonly, copy) NSString *title;
 @property (nullable, nonatomic, readonly, copy) NSURL *URL;
+@property (nonatomic, readonly, getter=isLoading) BOOL loading;
 @property (nonatomic, readonly) BOOL canGoBack;
 @property (nonatomic, readonly) BOOL canGoForward;
 - (nullable WKNavigation *)goBack;

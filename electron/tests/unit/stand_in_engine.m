@@ -112,7 +112,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 @synthesize calls = _calls, late = _late, entries = _entries, at = _at, result = _result, found = _found, printed = _printed;
 @synthesize dragsWindow = _dragsWindow, image = _image, pdf = _pdf, delegate = _delegate, viewId = _viewId;
 @synthesize preloadScripts = _preloadScripts, userAgent = _userAgent, zoomFactor = _zoomFactor, spellChecking = _spellChecking;
-@synthesize frozen = _frozen, eventLoadNumber = _eventLoadNumber, edgeColor = _edgeColor, dataStore = _dataStore,
+@synthesize frozen = _frozen, eventLoadNumber = _eventLoadNumber, edgeColor = _edgeColor, stays = _stays, dataStore = _dataStore,
     webPreferences = _webPreferences, shownDocument = _shownDocument;
 
 #define SAY(format, ...) NOTE(@"view %ld " format, (long)_viewId, ##__VA_ARGS__)
@@ -267,7 +267,8 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 - (BOOL)pointDragsWindow:(NSPoint)windowPoint { return _dragsWindow; }
 - (void)askToUnloadWithCompletion:(void (^)(BOOL mayClose))completion {
     SAY(@"askToUnload");
-    [self finish:^(BOOL gone) { completion(YES); }];
+    BOOL stays = _stays;
+    [self finish:^(BOOL gone) { completion(gone || !stays); }];
 }
 - (void)close {
     if (_closed) return;

@@ -22,7 +22,10 @@ CL="$(sh build/fetch-clang22.sh)"
 . build/msc.sh
 SDK="$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")"
 set --
-for f in "$R"/host/*.m; do [ "$f" = "$R/host/main.m" ] || set -- "$@" "$f"; done
+# spec: electron/tests/unit/CMakeLists.txt wk_sources -- WKWebView's engine needs electron/sdk, and the engine here is a stand-in
+for f in "$R"/host/*.m; do
+  case "${f##*/}" in main.m|EHWKBridge.m|EHWKEngine.m|EHWKSchemes.m|EHWKStore.m|EHWKView.m) ;; *) set -- "$@" "$f" ;; esac
+done
 for f in Cocoa WebKit Security IOKit Carbon QuartzCore ApplicationServices CoreServices; do set -- "$@" -framework "$f"; done
 "$CL/bin/clang" --no-default-config --target=x86_64-apple-macos10.9 -isysroot "$SDK" -O1 -g -Wall -fblocks \
   "-I$R/content" "-I$R/loader" "-I$R/host" -fuse-ld=lld "--ld-path=$CL/bin/ld64.lld" \

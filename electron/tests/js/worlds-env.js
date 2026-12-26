@@ -137,6 +137,7 @@ function DOM(host, hasHandler) {
   define('window', globalThis, { writable: false, configurable: false });
   define('document', wrap(host.documentImpl), { writable: false, configurable: false });
   Object.defineProperty(globalThis, 'event', { get: () => current, configurable: true });
+  define('performance', { timeOrigin: 1700000000000 });
   define('prompt', function prompt(text) { const r = host.prompt(`${text}`); return r; });
   define('setTimeout', (fn, ms, ...rest) => host.timeout(() => fn(...rest), ms));
   define('clearTimeout', (id) => host.clear(id));

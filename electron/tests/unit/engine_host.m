@@ -210,7 +210,7 @@ NSString *const kUnit =
     "};\n"
     "contextBridge.exposeInMainWorld('unit', unit);\n";
 
-static EHPreloadScript *preloadScript(NSString *source) {
+EHPreloadScript *preloadScript(NSString *source) {
     EHPreloadScript *script = [[[EHPreloadScript alloc] init] autorelease];
     [script setSource:source];
     [script setWorld:EHWorldPreload];
@@ -222,7 +222,7 @@ NSArray *preloads(NSArray *sources) {
     for (NSString *source in sources) [scripts addObject:preloadScript(source)];
     return scripts;
 }
-static id<EHEngineView> viewWith(Host *host, NSInteger viewId, NSArray *scripts) {
+id<EHEngineView> viewWith(Host *host, NSInteger viewId, NSArray *scripts) {
     EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
     [configuration setViewId:viewId];
     [configuration setFrame:NSMakeRect(0, 0, 300, 200)];
@@ -475,9 +475,19 @@ void useCookies(void) {
     CHECK([told[@"cause"] isEqual:@"explicit"] && [told[@"removed"] isEqual:@NO] && [told[@"cookie"][@"value"] isEqual:@"1"],
           @"%@", told);
     set(@{@"url": @"http://unit.invalid/", @"name": @"one", @"value": @"2"});
+    // WebKit1's engine says it in one, WKWebView's as Electron does: the old one goes, the new one comes. EHEngine.h setCookieObserver:
+    waitFor(^BOOL { return [[changes lastObject][@"cookie"][@"value"] isEqual:@"2"]; });
+    BOOL inTwo = [changes count] == 2;
+    if (inTwo) {
+        told = changes[0];
+        CHECK([told[@"cause"] isEqual:@"overwrite"] && [told[@"removed"] isEqual:@YES] && [told[@"cookie"][@"value"] isEqual:@"1"], @"%@", told);
+        [changes removeObjectAtIndex:0];
+    }
     told = change();
-    CHECK([told[@"cause"] isEqual:@"overwrite"] && [told[@"cookie"][@"value"] isEqual:@"2"], @"%@", told);
-    set(@{@"url": @"http://unit.invalid/", @"name": @"two", @"value": @"3", @"expirationDate": @4102444800});
+    CHECK([told[@"cause"] isEqual:inTwo ? @"explicit" : @"overwrite"] && [told[@"removed"] isEqual:@NO] && [told[@"cookie"][@"value"] isEqual:@"2"],
+          @"%@", told);
+    NSNumber *then = @(floor([[NSDate date] timeIntervalSince1970]) + 300 * 86400);   // WebKit keeps none for more than 400 days
+    set(@{@"url": @"http://unit.invalid/", @"name": @"two", @"value": @"3", @"expirationDate": then});
     change();
     set(@{@"value": @"it names no site"});
     CHECK(failure != nil && [changes count] == 0, @"%@", changes);
@@ -487,7 +497,7 @@ void useCookies(void) {
     CHECK([cookiesFor(@{@"domain": @"unit.inv"}) count] == 2);
     NSArray *two = cookiesFor(@{@"url": @"http://unit.invalid/", @"name": @"two"});
     CHECK([two count] == 1 && [two[0][@"domain"] isEqual:@"unit.invalid"] && [two[0][@"path"] isEqual:@"/"]
-          && [two[0][@"session"] isEqual:@NO] && [two[0][@"expirationDate"] isEqual:@4102444800], @"%@", two);
+          && [two[0][@"session"] isEqual:@NO] && [two[0][@"expirationDate"] isEqual:then], @"%@", two);
 
     __block int removed = 0;
     [store removeCookieNamed:@"one" url:@"http://unit.invalid/" completion:^{ removed++; }];

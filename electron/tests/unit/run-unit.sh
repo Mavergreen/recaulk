@@ -4,7 +4,7 @@
 # spec: electron/tests/unit/CMakeLists.txt -- runs the unit programs built there, each with its own scratch directory
 #       and, if it needs one, server. Each is run twice, without RECAULK_ENGINE_DEFER=1 and with it
 #       (EHWebKit1Engine.h); both must pass. host is run once: it has no WebKit1 engine, and does both itself.
-#       engine-wk is the program engine for WKWebView's engine, run once: the switch is WebKit1's.
+#       engine-wk is the program engine for WKWebView's engine, run once, as wk_bridge and wk_loads are: the switch is WebKit1's.
 #       A PASS of engine or engine-wk names the cases that were NOTRUN, all of which engine-cases.txt lists; so it isn't "PASS"
 #       alone, which is what the guest's lanes ask for: "UNIT <name> PASS, 2 NOTRUN: <case> <case>".
 #       Prints "UNIT <name> PASS", "UNIT <name> FAIL <why>" or "UNIT <name> NOTRUN <why>" for each; exits 0 only if all
@@ -23,7 +23,7 @@ trap 'stop_server; rm -rf "${W:?}"' EXIT
 trap 'exit 1' HUP INT TERM
 
 start_server() {   # start_server DIR: sets port, or leaves it empty
-  /usr/bin/python "$S/slow_server.py" "$1/port" 300 & server=$!
+  /usr/bin/python "$S/slow_server.py" "$1/port" 600 & server=$!
   port=; n=0
   while [ -z "$port" ] && [ $n -lt 50 ]; do
     [ ! -s "$1/port" ] || port="$(cat "$1/port")"
@@ -37,13 +37,13 @@ notrun() { echo "UNIT $1 NOTRUN $2"; fail=1; }
 for name in "$@"; do
   program="${name%-wk}"
   [ -x "$bin/$program" ] || { notrun "$name" "no program $bin/$program"; continue; }
-  case "$name" in host|engine-wk) runs=asked ;; *) runs='at-once a-turn-late' ;; esac
+  case "$name" in host|engine-wk|wk_bridge|wk_loads) runs=asked ;; *) runs='at-once a-turn-late' ;; esac
   verdict=PASS
   for run in $runs; do
     d="$W/$name.$run"
     mkdir "$d" "$d/scratch" || { verdict="NOTRUN no scratch directory"; break; }
     case "$name" in
-      download_race|window_race|engine|engine-wk)
+      download_race|window_race|engine|engine-wk|wk_bridge|wk_loads)
         start_server "$d"
         [ -n "$port" ] || { stop_server; verdict="NOTRUN slow_server.py did not start"; break; }
         set -- "$port" "$d/scratch" ;;

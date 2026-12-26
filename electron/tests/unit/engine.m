@@ -76,6 +76,12 @@
     BOTH(replaced_at_its_start) \
     BOTH(messages_after_a_number) \
     BOTH(others_load_while_one_waits) \
+    WK(wk_every_load_ends, "the ends that WebKit doesn't tell of, which this engine makes itself; load_numbers") \
+    WK(wk_loads_end_before_gone, "WebKit's own call says that its page's process has gone") \
+    WK(wk_last_load_wins, "counts what WKWebView is asked, whose race between two loads this is") \
+    WK(wk_redirect_title_agent, "this engine watches WKWebView's properties for them") \
+    WK(wk_steps_in_the_page, "this engine watches WKWebView's address for them") \
+    WK(wk_fresh_page, "only this engine puts another page in its view's place") \
     WEBKIT1(request_stages, "decideRequest: is optional, and webRequest is stage 3's") \
     WEBKIT1(request_cancelled, "decideRequest: is optional, and webRequest is stage 3's") \
     WEBKIT1(request_redirected, "decideRequest: is optional, and webRequest is stage 3's") \
@@ -112,23 +118,25 @@
     BOTH(cache) \
     WEBKIT1(foundations_cache, "looks into Foundation's cache, which only it uses; cache") \
     BOTH(cookies_round_trip) \
+    WK(wk_partitions, "WebKit1 has one session; one_session") \
+    WK(wk_schemes, "WebKit1 takes any scheme, and in a view that is there already; scheme_request") \
+    WK(wk_scheme_answers, "WebKit1 answers through Foundation; scheme_request") \
+    WK(wk_new_scheme_keeps_history, "only this engine must put another page in its view's place for one") \
+    WK(wk_cookies, "WebKit1 has the user's own; cookies_round_trip") \
+    WK(wk_clear_data, "WebKit1 clears only the cookies of one origin") \
+    WK(wk_no_such_call, "what WebKit has no public call for") \
     WEBKIT1(stand_in_cookies, "stands in for Foundation's cookies, which only it uses") \
     WEBKIT1(stand_in_credentials, "stands in for Foundation's credentials, which only it uses")
 
 // The cases that may be NOTRUN: for this reason alone, or not even tried until the host has this file. Any other fails.
 #define NOTRUNS \
     MAY_NOTRUN(WEBKIT1, cookies_round_trip, "not the guest") \
-    NOTRUN_UNTIL(WK, cookies_round_trip, "EHWKSchemes.m") \
-    NOTRUN_UNTIL(WK, cache, "EHWKSchemes.m") \
-    NOTRUN_UNTIL(WK, scheme_request, "EHWKSchemes.m") \
+    MAY_NOTRUN(WK, cache, "a store in memory keeps no cache") \
     NOTRUN_UNTIL(WK, close_inside_open_requested, "EHWKPanels.m") \
     NOTRUN_UNTIL(WK, wk_open_by_script, "EHWKPanels.m") \
     NOTRUN_UNTIL(WK, close_inside_dialog, "EHWKPanels.m") \
-    NOTRUN_UNTIL(WK, choose_files, "EHWKPanels.m") \
-    NOTRUN_UNTIL(WK, file_paths_noted, "EHWKPanels.m") \
     NOTRUN_UNTIL(WK, find_hit_and_miss, "EHWKPanels.m") \
     NOTRUN_UNTIL(WK, capture_size, "EHWKPanels.m") \
-    NOTRUN_UNTIL(WK, edge_color, "EHWKPanels.m") \
     NOTRUN_UNTIL(WK, pdf_header, "EHWKPanels.m") \
     NOTRUN_UNTIL(WK, print_operation, "EHWKPanels.m") \
     NOTRUN_UNTIL(WK, download_events, "EHWKDownload.m") \
@@ -189,6 +197,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     alarm(120);
+    if (gOn == ON_WK) alarm(300);   // it takes 75 to 95 s here, by how busy the Mac is
     time_t begun = time(NULL);
     gDefers = gOn == ON_WEBKIT1 && getenv("RECAULK_ENGINE_DEFER") && strcmp(getenv("RECAULK_ENGINE_DEFER"), "1") == 0;
     @autoreleasepool {

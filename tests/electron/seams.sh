@@ -71,12 +71,16 @@ scan() {   # scan DIR: applies every rule to DIR
   rule "the app's state" 'EHAppStateMake'
   # spec: electron/runtime/host/EHEnvironment.h -- nothing in the host asks the environment, which another app may have set, except
   #       for what a test program delays; and only the test host has switches
+  # spec: electron/runtime/host/EHWKBridge.h EHWKSetup -- what a preload gets as process.env is given to it, in a property
+  only='EHWKBridge.*'
+  allow='s/NSDictionary [*]environment;//; s/environment = _environment,//; s/\[_setup environment\]//'
   rule 'the environment' 'getenv|setenv|putenv|environ|_NSGetEnviron|NSProcessInfo[^;]* environment' 'EHEnvironment.*' 'EHWebKit1Engine.m' 'EHChildMainProcess.m'
+  allow='' only='*'
   rule 'the switches' 'EHSetSwitches' 'EHEnvironment.*' 'main.m'
   # spec: electron/runtime/host/EHAcceptor.h -- the one place where a window is made, after the acceptance
   rule 'the making of a window' 'EHWindow alloc|createViewWithConfiguration *:' 'EHWindow.m' 'EHWebKit1Engine.m' 'EHWK*' 'EHEngine.h' 'EHApp.m'
   # spec: electron/runtime/host/EHIPCPayload+Wire.h -- EHIPCPayload.m implements the wire form
-  rule 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*'
+  rule 'the wire form' 'EHIPCPayload[+]Wire[.]h' 'EHIPCPayload.m' 'EHChildMainProcess.m' 'EHWebKit1*' 'EHWK*'
   # spec: electron/runtime/host/EHEngine.h -- the rest of the host knows its engine only as an id<EHEngine>;
   #       EHApp.m makes it, and names no more of it than that.
   rule 'the WebKit1 engine' 'EHWebKit1|EHBridge' 'EHWebKit1*' 'EHApp.m'
@@ -90,12 +94,15 @@ scan() {   # scan DIR: applies every rule to DIR
   allow=''
   # spec: electron/runtime/host/EHWKImports.h -- a header imported before it makes its classes and constants strong imports
   rule 'a WebKit header' 'WebKit/WK' 'EHWKImports.h'
+  # spec: electron/runtime/host/EHEngine.h -- the same for the other engine, whose maker chooses it by looking WKWebView up
+  rule 'WKWebView' 'WK[A-Z]' 'EHWK*' 'EHEngineChoice.m'
+  rule 'the WKWebView engine' 'EHWK' 'EHWK*' 'EHEngineChoice.m'
   # spec: electron/runtime/host/WebKitLegacy.h -- a message to an object of any type, or its name in a string.
   #       This finds a shared one only where it is sent straight to a page's view. It can't see one sent to that view by way of a variable, a
   #       name put together at run time, or a message that WebKitLegacy.h lacks; the compiler warns of the last, if nothing
   #       else declares it.
   rule 'a WebKit1 message' "($messages)([^A-Za-z0-9_]|\$)|(view\]|([A-Za-z0-9_]*[.])+view)[ ).]*($shared)([^A-Za-z0-9_]|\$)" \
-    'WebKitLegacy.h' 'EHWebKit1*' 'EHProtocol.m'
+    'WebKitLegacy.h' 'EHWebKit1*' 'EHProtocol.m' 'EHWK*'   # WKWebView has many of the same names
   # spec: electron/runtime/host/EHEngine.h -- the rest of the host knows a download only as an
   #       id<EHEngineDownload>, and schemes, cookies, credentials and the cache only by a data store.
   rule 'a WebKit1 download' 'NSURLDownload' 'EHWebKit1Download.*'
@@ -107,7 +114,11 @@ scan() {   # scan DIR: applies every rule to DIR
   # spec: SPI.md "In the core" -- drydock-objc can't read what these do, and refuses all of a core that has one; WebKit1's
   #       files never go into the core
   rule 'what drydock-objc refuses' "NSSelectorFromString *[(] *([^@ ]|@[^\"])|sel_registerName *[(] *[^\" ]|objc_allocateClassPair|class_addProtocol|class_addIvar|class_replaceMethod|method_setImplementation|method_exchangeImplementations|method_getImplementation" 'EHWebKit1*'
+  # spec: electron/runtime/host/EHWKStore.m -- its own store's cookies are NSHTTPCookies; the shared storage stays shut to it
+  allow='s/NSHTTPCookieSecure//g; s/NSHTTPCookie\([^SMA]\)/\1/g'
+  only='EHWKStore.m'
   rule 'the session' 'NSHTTPCookie|NSURLCredentialStorage|NSURLCache([^A-Za-z0-9_]|$)' 'EHWebKit1DataStore.m'
+  allow='' only='*'
 }
 
 found="$(scan "$H")"
@@ -131,6 +142,8 @@ planted EHAcceptance.m "the app's state" 'EHAppState *state = EHAppStateMake(con
 planted EHWindow.m 'the environment' 'const char *url = getenv("EH_START_URL");'
 planted main.m 'the environment' 'setenv("EH_DEFAULT_UA", "x", 1);'
 planted EHApp.m 'the environment' 'id e = [[NSProcessInfo processInfo] environment];'
+planted EHWKBridge.m 'the environment' 'id e = [[NSProcessInfo processInfo] environment];'
+planted EHWKBridge.m 'the environment' 'const char *url = getenv("EH_START_URL");'
 planted EHApp.m 'the switches' 'EHSetSwitches(nil);'
 planted main.m 'the making of a window' '[[EHWindow alloc] init];'
 planted EHApp.m 'the wire form' '#import "EHIPCPayload+Wire.h"'
@@ -145,12 +158,21 @@ planted EHWKImports.h 'WebKit1' '#import <WebKit/WKWebView.h> static WebView *pl
 planted EHWKPlanted.m 'a WebKit header' '#import <WebKit/WKWebView.h>'
 planted main.m 'a WebKit header' '#import<WebKit/WKWebView.h>'
 planted EHProtocol.h 'WebKit1' '@class WebFrame;'
+planted EHApp.m 'WKWebView' 'static WKWebView *planted;'
+planted EHWebKit1View.m 'WKWebView' 'Class c = NSClassFromString(@"WKWebView");'
+planted EHWindow.h 'WKWebView' '@protocol Planted <WKUIDelegate>'
+planted EHApp.m 'the WKWebView engine' '#import "EHWKEngine.h"'
+planted EHWindow.m 'the WKWebView engine' '@class EHWKView;'
+planted main.m 'the WKWebView engine' 'id e = [NSClassFromString(@"EHWKEngine") engineForTests];'
+planted EHWKPlanted.m 'the WebKit1 engine' '#import "EHWebKit1View.h"'
 planted EHApp.m 'WebKit1' 'static WebView *planted;'
 planted EHWindow.h 'WebKit1' '#import "WebKitLegacy.h"'
 planted EHApp.h 'a WebKit1 download' '@interface Planted : NSObject <NSURLDownloadDelegate>'
 planted EHWebKit1DataStore.m 'a WebKit1 download' 'static NSURLDownload *planted;'
 planted EHApp.m 'the scheme handler' '#import "EHProtocol.h"'
 planted EHApp.m 'the session' '[NSHTTPCookieStorage sharedHTTPCookieStorage];'
+planted EHWKStore.m 'the session' '[NSHTTPCookieStorage sharedHTTPCookieStorage];'
+planted EHWKView.m 'the session' 'static NSHTTPCookie *planted;'
 planted EHApp.m 'the inside of the engine' '#import "EHWebKit1View.h"'
 planted EHApp.m 'the inside of the engine' '_engine = [EHWebKit1Engine engine]; [[EHWebKit1View alloc] init];'
 planted EHWindow.m 'WebKit1' 'Class c = NSClassFromString(@"WebInspector");'
@@ -182,10 +204,10 @@ planted EHWindow.m 'a WebKit1 message' '[[self page].view reload];'
 planted EHWindow.m 'a WebKit1 message' 'BOOL can = ((id)_page.view).canGoBack;'
 cp "$H/main.m" "$D/host/main.m"
 scan "$D/host" > "$D/before"
-printf '%s\n' '// EHChannel, a WebView' '/* EHIPCPayload+Wire.h' '   WebFrame */' '@class WKWebView;' >> "$D/host/main.m"
+printf '%s\n' '// EHChannel, a WebView' '/* EHIPCPayload+Wire.h' '   WebFrame, a WKWebView, an EHWKView */' >> "$D/host/main.m"
 printf '%s\n' 'SEL s = NSSelectorFromString(@"x:"); SEL t = sel_registerName("y:");' >> "$D/host/main.m"
 printf '%s\n' 'SEL u = NSSelectorFromString(' '  @"z:");' >> "$D/host/main.m"
-scan "$D/host" | cmp -s "$D/before" - || bad "a comment, WKWebView or a selector spelled out counts as a use"
+scan "$D/host" | cmp -s "$D/before" - || bad "a comment or a selector spelled out counts as a use"
 
 [ "$fail" = 0 ] && echo "seams OK"
 exit $fail

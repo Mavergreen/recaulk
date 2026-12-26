@@ -229,10 +229,21 @@ function build(channel, env) {
   };
   ctx.knownSessions = knownSessions;
 
+  // EHEngine.h setCookieObserver:'s cause, as this release of Electron calls it. Read in shell/browser/api/electron_api_cookies.cc:
+  // v40.0.0 has "explicit" for every new cookie, v41.0.0 the three others. Measured at 28.3.3 and 44.12.2, but for
+  // inserted-no-value-change-overwrite, which is read only (net/cookies/cookie_monster.cc at 146.0.7680.65 and 152.0.7977.169).
+  const SET_CAUSES = { unchanged: 'inserted-no-change-overwrite', 'unchanged-value': 'inserted-no-value-change-overwrite' };
+  function cookieCause(cause, removed) {
+    if (cause === 'overwrite') return cause;      // WebKit1 says so of the new one, too
+    if (removed || !(parseInt(process.versions.electron, 10) >= 41)) return 'explicit';
+    return Object.hasOwn(SET_CAUSES, cause) ? SET_CAUSES[cause] : 'inserted';
+  }
   // Apps listen for cookie changes to detect sign-in.
   channel.on('event:cookies.changed', ({ cookie, cause, removed, partition }) => {
     const session = partition ? partitionSessions.get(partition) : defaultSession;
-    if (session) session.cookies.emit('changed', {}, cookie, cause, !!removed);
+    // In Electron a cookie always has a value, and an app may use it
+    const whole = cookie && cookie.value === undefined ? { ...cookie, value: '' } : cookie;
+    if (session) session.cookies.emit('changed', {}, whole, cookieCause(cause, removed), !!removed);
   });
 
   const app = createApp(ctx);
@@ -391,6 +402,8 @@ function build(channel, env) {
     return true;
   }
 
+  const isHandled = (scheme) => schemeHandlers.has(String(scheme).toLowerCase());
+
   // spec: electron/content/grammar.md "Each scheme's privileges are compared whole" -- the item of a scheme. PRIVILEGES are
   // Electron's, looked for by name as it does. BUILT_IN may lack a scheme that the engine has itself; its item is then one that a
   // receipt doesn't have.
@@ -419,9 +432,11 @@ function build(channel, env) {
     registerStreamProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
     handle: (scheme, handler) => {
       if (!registerScheme(partition, scheme, handler)) throw new Error(`Failed to register protocol: ${scheme}`);
-      return true;
     },
-    unhandle: (scheme) => unregisterScheme(partition, scheme),
+    unhandle: (scheme) => {
+      if (!isHandled(scheme)) throw new Error(`Failed to unhandle protocol: ${scheme}`);
+      unregisterScheme(partition, scheme);
+    },
     interceptFileProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
     interceptStringProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
     interceptBufferProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
@@ -429,12 +444,9 @@ function build(channel, env) {
     interceptStreamProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
     uninterceptProtocol: (scheme) => unregisterScheme(partition, scheme),
     unregisterProtocol: (scheme) => unregisterScheme(partition, scheme),
-    isProtocolRegistered: (scheme) => schemeHandlers.has(String(scheme).toLowerCase()),
-    isProtocolHandled: (url) => {
-      try { return Promise.resolve(schemeHandlers.has(new URL(url).protocol.replace(':', ''))); }
-      catch (err) { return Promise.resolve(false); }
-    },
-    isProtocolIntercepted: (scheme) => schemeHandlers.has(String(scheme).toLowerCase()),
+    isProtocolRegistered: isHandled,
+    isProtocolHandled: isHandled,
+    isProtocolIntercepted: isHandled,
   });
   const protocolModule = createProtocol('');
   defaultSession.protocol = protocolModule;

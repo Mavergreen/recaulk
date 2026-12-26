@@ -295,6 +295,24 @@ const cases = {
     assert.strictEqual(asked, 1);
   },
 
+  // Genuine 28.3.3 and 44.12.2 (run 51949593053, schemes). They weren't asked what the older calls answer, or isProtocolHandled for a
+  // scheme without a handler
+  async 'protocol.handle, unhandle and isProtocolHandled answer as Electron does'() {
+    const host = start();
+    const { protocol } = host.electron;
+    host.answers['protocol.register'] = () => 1;
+    assert.strictEqual(protocol.isProtocolHandled('kept'), false);
+    assert.strictEqual(protocol.handle('kept', () => {}), undefined);
+    assert.strictEqual(protocol.isProtocolHandled('kept'), true);
+    assert.throws(() => protocol.unhandle('none'), { name: 'Error', message: 'Failed to unhandle protocol: none' });
+    assert.deepStrictEqual(host.take('protocol.unregister'), []);
+    assert.strictEqual(protocol.unhandle('kept'), undefined);
+    assert.deepStrictEqual(host.take('protocol.unregister').map((frame) => frame.p.scheme), ['kept']);
+    assert.strictEqual(protocol.isProtocolHandled('kept'), false);
+    assert.throws(() => protocol.unhandle('kept'), /Failed to unhandle protocol: kept/);
+    for (const older of ['unregisterProtocol', 'uninterceptProtocol']) assert.strictEqual(protocol[older]('none'), true, older);
+  },
+
   // spec: electron/runtime/host/EHApp.m partitionOf -- a command that names no partition is about the default session
   async 'each session names itself in its commands, and the default one names none'() {
     const host = start();
@@ -783,10 +801,43 @@ const cases = {
     listen(a, 'a'); listen(a, 'a again');
     listen(session.defaultSession, 'default');
     assert.deepStrictEqual(host.take('cookies.observe').map((frame) => frame.p), [{ partition: 'persist:a' }]);
-    host.emit('cookies.changed', { cookie: 1, cause: 'explicit', partition: 'persist:a' });
-    host.emit('cookies.changed', { cookie: 2, cause: 'overwrite', removed: true });
-    host.emit('cookies.changed', { cookie: 3, cause: 'explicit', partition: 'persist:nobody' });
-    assert.deepStrictEqual(heard, [['a', 1, 'explicit', false], ['a again', 1, 'explicit', false], ['default', 2, 'overwrite', true]]);
+    const [one, two] = [{ name: 'one', value: '1' }, { name: 'two', value: '2' }];
+    host.emit('cookies.changed', { cookie: one, cause: 'explicit', partition: 'persist:a' });
+    host.emit('cookies.changed', { cookie: two, cause: 'overwrite', removed: true });
+    host.emit('cookies.changed', { cookie: one, cause: 'explicit', partition: 'persist:nobody' });
+    assert.deepStrictEqual(heard, [['a', one, 'explicit', false], ['a again', one, 'explicit', false], ['default', two, 'overwrite', true]]);
+  },
+
+  // spec: EHEngine.h setCookieObserver: -- the engine says what happened, and the app hears its own release's name for it. Genuine
+  //       28.3.3 and 44.12.2 (run 51949593053, stores); the boundary, 41.0.0, and what keeps its value and changes otherwise, by reading
+  async 'a cookie\'s change is told in the words of the app\'s release'() {
+    const host = start();
+    const heard = [];
+    host.electron.session.defaultSession.cookies.on('changed', (event, cookie, cause, removed) => heard.push([cookie, cause, removed]));
+    const before = Object.getOwnPropertyDescriptor(process.versions, 'electron');
+    const said = (version, change) => {
+      Object.defineProperty(process.versions, 'electron', { value: version, configurable: true });
+      heard.length = 0;
+      host.emit('cookies.changed', { cookie: { name: 'a', value: '1' }, ...change });
+      assert.strictEqual(heard.length, 1);
+      return heard[0];
+    };
+    try {
+      const old = ['explicit', 'explicit', 'explicit', 'explicit'];
+      const now = ['inserted', 'inserted-no-change-overwrite', 'inserted-no-value-change-overwrite', 'inserted'];
+      for (const [version, names] of [['28.3.3', old], ['40.10.5', old], ['28.0.0-webkit', old], [undefined, old],
+        ['41.0.0', now], ['44.12.2', now], ['100.0.0', now]]) {
+        const causes = ['explicit', 'unchanged', 'unchanged-value', 'constructor'];     // the last is none that an engine may give
+        assert.deepStrictEqual(causes.map((cause) => said(version, { cause })[1]), names, version);
+        for (const [cause, name] of [['explicit', 'explicit'], ['overwrite', 'overwrite'], ['constructor', 'explicit'], [undefined, 'explicit']])
+          assert.deepStrictEqual(said(version, { cause, removed: true }), [{ name: 'a', value: '1' }, name, true]);
+        assert.strictEqual(said(version, { cause: 'overwrite' })[1], 'overwrite');      // WebKit1's
+      }
+      assert.deepStrictEqual(said('44.12.2', { cookie: { name: 'a' }, cause: 'explicit', removed: true }), [{ name: 'a', value: '' }, 'explicit', true]);
+    } finally {
+      delete process.versions.electron;
+      if (before) Object.defineProperty(process.versions, 'electron', before);
+    }
   },
 
   async 'an invoke is answered to the document that asked'() {

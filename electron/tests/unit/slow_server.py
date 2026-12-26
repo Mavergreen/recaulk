@@ -1,7 +1,12 @@
 # platform: host-agnostic -- Python 2.7: 10.9's /usr/bin/python runs this in the guest
-# spec: download_race.m, window_race.m, engine.m -- a loopback server. By path:
-#         /redirect     goes to /page
+# spec: download_race.m, window_race.m, engine.m, wk_bridge.m, wk_loads.m -- a loopback server. By path:
+#         /redirect     goes to /page, and /redirect?ADDRESS there
 #         / or /page... a small page
+#         /sandboxed    a page whose policy gives it an origin of its own, and no prompt()
+#         /strict       a page whose policy forbids eval
+#         /sjis         a page in Shift_JIS, which says U+3042
+#         /nocontent, /resetcontent, /notmodified, /auth, /empty: an answer of that kind; /loop goes to itself; /hangup
+#                       says nothing; /refresh a page with a Refresh header, which goes to /page
 #         /moves/PATH   a page whose script goes to /PATH, or to a place in it if that begins with #
 #         /unfinished   a page with an image that never arrives
 #         /late         a small page, a second later
@@ -29,16 +34,35 @@ except ImportError:
 FIRST = 16384
 FILE = b"".join(("%07d\n" % i).encode("ascii") for i in range(64 * 1024))   # each part of it differs
 PAGE = b"<html><body>page</body></html>"
+PAGES = {
+    "/sandboxed": ({"Content-Type": "text/html", "Content-Security-Policy": "sandbox allow-scripts"}, PAGE),
+    "/strict": ({"Content-Type": "text/html", "Content-Security-Policy": "script-src 'self'"}, PAGE),
+    "/sjis": ({"Content-Type": "text/html; charset=Shift_JIS"}, b"<html><body>\x82\xa0</body></html>"),
+}
+ANSWERS = {   # status, headers, body; the length is added
+    "/nocontent": (204, {}, b""), "/resetcontent": (205, {}, b""), "/notmodified": (304, {}, b""),
+    "/auth": (401, {"WWW-Authenticate": 'Basic realm="unit"', "Content-Type": "text/html"}, PAGE),
+    "/empty": (200, {"Content-Type": "text/html"}, b""), "/loop": (302, {"Location": "/loop"}, b""),
+    "/refresh": (200, {"Content-Type": "text/html", "Refresh": "0; url=/page"}, PAGE),
+}
 closed = set()   # the names of files that a client hung up on
 asked = {}       # times, by path
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/redirect":
-            self.answer(302, {"Location": "/page", "Content-Length": "0"}, b"")
+        if self.path.split("?")[0] == "/redirect":
+            self.answer(302, {"Location": self.path.partition("?")[2] or "/page", "Content-Length": "0"}, b"")
         elif self.path == "/" or self.path.startswith("/page"):
             self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(PAGE))}, PAGE)
+        elif self.path in ANSWERS:
+            status, headers, body = ANSWERS[self.path]
+            self.answer(status, dict(headers, **{"Content-Length": str(len(body))}), body)
+        elif self.path == "/hangup":
+            self.close_connection = True
+        elif self.path in PAGES:
+            headers, body = PAGES[self.path]
+            self.answer(200, dict(headers, **{"Content-Length": str(len(body))}), body)
         elif self.path.startswith("/moves/"):
             to = self.path[len("/moves/"):].replace("%23", "#")
             body = ("<html><script>location = '%s'</script><body>and more</body></html>" % (to if to[0] == "#" else "/" + to)).encode("ascii")
