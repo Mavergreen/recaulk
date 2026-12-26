@@ -14,6 +14,8 @@ set -u
 S="$(cd "$(dirname "$0")" && pwd)"
 bin="$(cd "$1" && pwd)" || exit 2
 shift
+# spec: electron/runtime/host/main.m -- this shell may be a converted app's, whose EH_ variables say what the programs are
+for name in $(env | sed -n 's/^\(EH_[A-Z_]*\)=.*/\1/p'); do unset "$name"; done
 W="$(mktemp -d "${TMPDIR:-/tmp}/electron-unit.XXXXXX")" || exit 2
 server=
 stop_server() { [ -z "$server" ] || { kill "$server"; wait "$server"; } 2>/dev/null; server=; }

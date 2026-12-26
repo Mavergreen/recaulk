@@ -16,7 +16,7 @@ const TREES = {
 };
 
 // The shim reads its debug switches and the user's home from the environment.
-for (const name of ['EH_DEBUG', 'EH_TRACE', 'EH_DEFAULT_UA']) delete process.env[name];
+for (const name of Object.keys(process.env)) if (name.startsWith('EH_')) delete process.env[name];   // this shell's app may be a converted one
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codec-test.'));
 process.env.HOME = home;
 process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }));

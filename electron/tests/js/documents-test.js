@@ -10,7 +10,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '../../runtime');
-for (const name of ['EH_DEBUG', 'EH_TRACE', 'EH_DEFAULT_UA']) delete process.env[name];
+for (const name of Object.keys(process.env)) if (name.startsWith('EH_')) delete process.env[name];   // this shell's app may be a converted one
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'documents-test.'));
 process.env.HOME = home;
 process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }));
@@ -117,6 +117,20 @@ function runApp(main, hears) {
 }
 
 const cases = {
+  // spec: electron/runtime/host/EHChildMainProcess.m hostsOwnNames -- a converted app may be started by another one
+  async 'what the app is told of itself comes from its own host'() {
+    const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+    const boot = read('js/bootstrap.js');
+    const names = new Set([...boot.matchAll(/process\.env\.(EH_\w+)/g)].map((match) => match[1]).filter((name) => name !== 'EH_DEBUG'));
+    const own = /hostsOwnNames[\s\S]*?\n}/.exec(read('host/EHChildMainProcess.m'))[0];
+    const told = /startWithEntry:bootstrapPath environment:@\{([\s\S]*?)\}/.exec(read('host/main.m'))[1];
+    for (const name of names) {
+      assert.ok(own.includes(`@"${name}"`), `${name} can come from another app`);
+      assert.ok(name === 'EH_IPC_FD' || told.includes(`@"${name}"`), `main.m doesn't tell ${name}`);
+    }
+    assert.ok(names.size >= 6 && own.includes('@"EH_DEFAULT_UA"') && own.includes('@"EH_ATTRIBUTED"'));
+  },
+
   // spec: electron/runtime/host/EHMainProcess.h didReceiveCommand: -- the app waits only for what is answered before that returns
   async 'no command that the host may answer late is sent by callSync'() {
     const sync = new Set();

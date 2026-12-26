@@ -36,6 +36,13 @@ static NSError *failure(NSInteger code, NSString *description) {
     return [NSError errorWithDomain:NSPOSIXErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: description}];
 }
 
+// What only the host may tell its app. An app that another converted app started has that one's in its environment, and must
+// see none of it.
+static NSSet *hostsOwnNames(void) {
+    return [NSSet setWithObjects:@"EH_IPC_FD", @"EH_APP_PATH", @"EH_RESOURCE_PATH", @"EH_BUNDLE_PATH", @"EH_DEFAULT_UA",
+        @"EH_APP_NAME", @"EH_APP_VERSION", @"EH_ATTRIBUTED", nil];
+}
+
 @interface EHChildMainProcess () <EHChannelDelegate>
 @end
 
@@ -95,11 +102,15 @@ static NSError *failure(NSInteger code, NSString *description) {
     posix_spawn_file_actions_adddup2(&fileActions, sockets[1], 3);
     posix_spawn_file_actions_addclose(&fileActions, sockets[1]);
 
-    // What the host adds goes after what it inherited, and replaces nothing: of two entries with one name, getenv gives
-    // the inherited one.
-    NSMutableArray *environment = [NSMutableArray array];
-    for (char **entry = environ; *entry; entry++)
-        [environment addObject:[NSString stringWithUTF8String:*entry]];
+    // Of two entries with one name, getenv gives the first. An inherited one crosses as the bytes it is, text or not.
+    NSMutableArray *environment = [NSMutableArray array], *inherited = [NSMutableArray array];
+    NSSet *own = [hostsOwnNames() setByAddingObjectsFromArray:[added allKeys] ?: @[]];
+    for (char **entry = environ; *entry; entry++) {
+        const char *equals = strchr(*entry, '=');
+        NSString *name = equals ? [[[NSString alloc] initWithBytes:*entry length:(NSUInteger)(equals - *entry)
+                                                          encoding:NSUTF8StringEncoding] autorelease] : nil;
+        if (!name || ![own containsObject:name]) [inherited addObject:[NSValue valueWithPointer:*entry]];
+    }
     if ([_insertLibraries count]) {
         [environment addObject:[NSString stringWithFormat:@"DYLD_INSERT_LIBRARIES=%@",
                                 [_insertLibraries componentsJoinedByString:@":"]]];
@@ -111,9 +122,9 @@ static NSError *failure(NSInteger code, NSString *description) {
         [environment addObject:[NSString stringWithFormat:@"%@=%@", name, added[name]]];
 
     const char *spawnArgv[] = {[_nodePath UTF8String], [entry UTF8String], NULL};
-    char **spawnEnvp = (char **)calloc([environment count] + 1, sizeof(char *));
-    for (NSUInteger i = 0; i < [environment count]; i++)
-        spawnEnvp[i] = strdup([environment[i] UTF8String]);
+    char **spawnEnvp = (char **)calloc([inherited count] + [environment count] + 1, sizeof(char *)), **next = spawnEnvp;
+    for (NSValue *entry in inherited) *next++ = strdup([entry pointerValue]);
+    for (NSString *entry in environment) *next++ = strdup([entry UTF8String]);
 
     pid_t nodePid = 0;
     int rc = posix_spawn(&nodePid, [_nodePath UTF8String], &fileActions, NULL,

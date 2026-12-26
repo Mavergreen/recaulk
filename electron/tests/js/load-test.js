@@ -13,6 +13,7 @@
 // DIFFERS. UNVERIFIED, by its source alone: the promise has a handler of Electron's own, so an app that ignores it hears of no
 // unhandled rejection; and a load that becomes a download ends as a stopped one.
 const assert = require('assert');
+for (const name of Object.keys(process.env)) if (name.startsWith('EH_')) delete process.env[name];   // this shell's app may be a converted one
 const { EventEmitter } = require('events');
 const { createBrowserWindow } = require('../../runtime/js/electron/browser-window.js');
 

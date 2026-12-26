@@ -538,9 +538,6 @@ static void spawned_child(void) {
         writeToFile:script atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     setenv("MAIN_PROCESS_TEST", "yes", 1);
     unsetenv("DYLD_INSERT_LIBRARIES");
-    // An inherited EH_ variable is not replaced, and this shell may be a converted app's.
-    for (NSString *name in [[NSProcessInfo processInfo] environment])
-        if ([name hasPrefix:@"EH_"]) unsetenv([name UTF8String]);
     __block NSDictionary *given = nil;
     Host *host = [[Host alloc] init];
     host->answer = [^id(NSString *method, NSDictionary *payload, NSString **error) {
@@ -564,6 +561,51 @@ static void spawned_child(void) {
     CHECK([[error localizedDescription] isEqual:@"failed to spawn node: 2"], @"%@", error);
 }
 
+// spec: electron/runtime/js/bootstrap.js -- it starts the app that EH_APP_PATH names. A program that a converted app starts has
+//       all of that app's EH_ variables, and may be another converted app
+static void spawned_from_another_app(void) {
+    NSString *script = [gDirectory stringByAppendingPathComponent:@"foreign.sh"], *seen = [gDirectory stringByAppendingPathComponent:@"seen"];
+    [[NSString stringWithFormat:@"/usr/bin/env > '%@'\n", seen] writeToFile:script atomically:YES encoding:NSUTF8StringEncoding
+                                                                      error:NULL];
+    const char *const names[] = {"EH_APP_PATH", "EH_RESOURCE_PATH", "EH_BUNDLE_PATH", "EH_DEFAULT_UA", "EH_APP_NAME",
+                                 "EH_APP_VERSION", "EH_IPC_FD", "EH_ATTRIBUTED"};
+    enum { count = sizeof names / sizeof names[0] };
+    char *were[count];
+    for (size_t i = 0; i < count; i++) {
+        const char *was = getenv(names[i]);
+        were[i] = was ? strdup(was) : NULL;
+        setenv(names[i], "another app's", 1);
+    }
+    setenv("EH_APP_PATHS", "kept", 1);
+    setenv("MAIN_PROCESS_TEST", "\xff", 1);        // no text, and still the app's to have
+    Host *host = [[Host alloc] init];
+    EHChildMainProcess *process = [[EHChildMainProcess alloc] initWithNodePath:@"/bin/sh" insertLibraries:nil];
+    [process setDelegate:host];
+    NSError *error = nil;
+    @try {
+        NSDictionary *own = @{@"EH_APP_PATH": @"/a b", @"EH_RESOURCE_PATH": @"/r", @"EH_BUNDLE_PATH": @"/b", @"EH_DEFAULT_UA": @"ua",
+                              @"EH_APP_NAME": @"\u00e9", @"EH_APP_VERSION": @"1"};
+        CHECK([process startWithEntry:script environment:own error:&error], @"%@", error);
+        turn(5, ^BOOL { return host->exits > 0; });
+    } @finally {
+        for (size_t i = 0; i < count; i++) {
+            if (were[i]) setenv(names[i], were[i], 1); else unsetenv(names[i]);
+            free(were[i]);
+        }
+        unsetenv("EH_APP_PATHS");
+        unsetenv("MAIN_PROCESS_TEST");
+    }
+    CHECK(host->exits == 1, @"%d", host->exits);
+    NSData *data = [NSData dataWithContentsOfFile:seen];
+    NSString *text = [[[NSString alloc] initWithData:data ?: [NSData data] encoding:NSISOLatin1StringEncoding] autorelease];
+    NSArray *given = [[text componentsSeparatedByString:@"\n"] filteredArrayUsingPredicate:
+        [NSPredicate predicateWithFormat:@"self MATCHES '(EH_(APP|RESOURCE|BUNDLE|DEFAULT|IPC|ATTR)|MAIN_PROCESS).*'"]];
+    given = [given sortedArrayUsingSelector:@selector(compare:)];
+    NSArray *wanted = [@[@"EH_APP_NAME=\u00c3\u00a9", @"EH_APP_PATH=/a b", @"EH_APP_PATHS=kept", @"EH_APP_VERSION=1", @"EH_BUNDLE_PATH=/b",
+        @"EH_DEFAULT_UA=ua", @"EH_IPC_FD=3", @"EH_RESOURCE_PATH=/r", @"MAIN_PROCESS_TEST=\u00ff"] sortedArrayUsingSelector:@selector(compare:)];
+    CHECK([given isEqual:wanted], @"%@", given);
+}
+
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message), CASE(message_too_long),
@@ -574,7 +616,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(question_that_json_cannot_hold),
     CASE(peer_exit_ends_callsync),
     CASE(stop_completes_once), CASE(release_in_completion),
-    CASE(spawned_child),
+    CASE(spawned_child), CASE(spawned_from_another_app),
 };
 
 int main(int argc, char **argv) {
