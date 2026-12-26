@@ -1,0 +1,27 @@
+{
+  "in_content": false,
+  "launches": {"default-store": 2},
+  "never_unprotected": {"popup-asks-webviewtag": "no app can make a runtime that refuses such a popup open it"},
+  "only_told": {
+    "cross-origin": {"a frame's document": "the two ports of 127.0.0.1 are one site but two origins, and whether webSecurity off opens a frame's document across origins in Electron is not known until it has run"}
+  },
+  "cells": [
+    {"class": "A1-sandboxed", "app": "a1", "kind": "browser-window",
+     "positive": ["bridge", "sync", "session-preload", "default-store"],
+     "negative": ["page-handler", "page-prompt", "page-reach", "subframe", "closed-document", "cross-origin", "permission",
+                  "insecure-content", "partition"]},
+    {"class": "A1-sandboxed", "app": "a1", "kind": "window-open",
+     "positive": ["bridge"],
+     "negative": ["other-partition", "page-reach", "no-address"]},
+    {"class": "A2-no-preload", "app": "a2", "kind": "browser-window",
+     "positive": ["page"],
+     "negative": ["page-reach", "page-handler", "page-prompt", "cross-origin", "permission", "insecure-content", "partition"]},
+    {"class": "A2-no-preload", "app": "a2", "kind": "window-open",
+     "positive": ["page"],
+     "negative": ["other-partition", "page-reach"]},
+    {"class": "A3-webview-embedder", "app": "a3", "kind": "browser-window",
+     "positive": ["bridge", "sync", "session-preload", "default-store"],
+     "negative": ["page-handler", "page-prompt", "page-reach", "subframe", "closed-document", "cross-origin", "permission",
+                  "insecure-content", "partition", "popup-asks-webviewtag"]}
+  ]
+}

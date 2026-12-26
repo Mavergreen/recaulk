@@ -1,0 +1,449 @@
+'use strict';
+// spec: ../test_flows.py -- as much of Electron and of a page as the fixtures' own flows need, on Node's vm, so that a slip
+//       in a fixture is found without an Electron. What it answers was written here: it is no evidence of what Electron or
+//       WebKit does. It protects what the classes promise, as far as each window's preferences ask, so that a flow can be
+//       seen to notice a protection that is gone. For the questions it only has to run
+const { EventEmitter } = require('events');
+const fs = require('fs');
+const http = require('http');
+const https = require('https');
+const Module = require('module');
+const path = require('path');
+const vm = require('vm');
+
+const { fileURLToPath } = require('url');
+
+// spec: ../test_flows.py -- faults to plant, by name: what a runtime could get wrong and a fixture must notice; and what
+//       genuine Electron does otherwise than our design
+const FAULTS = new Set((process.env.STAND_IN_FAULTS || '').split(',').filter(Boolean));
+const VERSION = process.env.STAND_IN_VERSION || '44.12.2';
+const APP = path.resolve(process.argv.slice(2).find((a) => !a.startsWith('-')));
+Object.defineProperty(process.versions, 'electron', { value: VERSION });
+
+let data = null;
+const stores = {};
+const secureHost = (host) => host === '127.0.0.1' || host === 'localhost';
+const cloned = (v) => {
+  try {
+    return structuredClone(v);
+  } catch (e) {
+    throw new Error('An object could not be cloned.');
+  }
+};
+
+// ---- the app's side
+
+const app = Object.assign(new EventEmitter(), {
+  setPath: (_name, to) => { data = to; },
+  whenReady: () => new Promise((resolve) => { setImmediate(resolve); }),
+  quit: () => process.exit(0),
+  exit: (status) => process.exit(status),
+});
+
+const handlers = new Map();
+const ipcMain = Object.assign(new EventEmitter(), {
+  handle(channel, f) {
+    if (handlers.has(channel)) throw new Error(`Attempted to register a second handler for '${channel}'`);
+    handlers.set(channel, f);
+  },
+});
+
+function fromPartition(name) {
+  if (stores[name]) return stores[name];
+  const file = name === '' && data && path.join(data, 'store.json');
+  const kept = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { cookies: {}, local: {}, database: {} };
+  const save = () => { if (file) fs.writeFileSync(file, JSON.stringify(kept)); };
+  const ses = {
+    kept, preloads: [], asks: null, checks: null, verify: null,
+    cookies: { flushStore: async () => save() },
+    flushStorageData: save,
+    ...(parseInt(VERSION, 10) >= 35 ? { registerPreloadScript: ({ filePath }) => { ses.preloads.push(filePath); } }
+      : { setPreloads: (files) => { ses.preloads = files; } }),
+    setPermissionRequestHandler: (f) => { ses.asks = f; },
+    setPermissionCheckHandler: (f) => { ses.checks = f; },
+    setCertificateVerifyProc: (f) => { ses.verify = f; },
+  };
+  stores[name] = ses;
+  return ses;
+}
+const session = { fromPartition, get defaultSession() { return fromPartition(''); } };
+
+// {status, headers, body}, or an exception
+function load(url, ses) {
+  if (url.startsWith('file:')) return Promise.resolve({ status: 200, headers: {}, body: fs.readFileSync(fileURLToPath(url)) });
+  return new Promise((resolve, reject) => {
+    const get = url.startsWith('https:') ? https.get : http.get;
+    get(url, { rejectUnauthorized: !ses.verify, agent: false }, (response) => {
+      const parts = [];
+      response.on('data', (d) => parts.push(d));
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(parts) }));
+    }).on('error', reject);
+  });
+}
+
+// ---- contextBridge's copies: `to` is a realm's own constructors
+
+const REALM = `({ Array, Object, Promise, Error, Uint8Array, wrap: (f) => (...values) => f(...values) })`;
+function copy(value, to, back) {
+  if (typeof value === 'function') return to.wrap((...values) => copy(value(...values.map((v) => copy(v, back, to))), to, back));
+  if (typeof value !== 'object' || value === null) return value;
+  const tag = Object.prototype.toString.call(value).slice(8, -1);
+  if (tag === 'Promise') {
+    return new to.Promise((resolve, reject) => { value.then((v) => resolve(copy(v, to, back)), (e) => reject(copy(e, to, back))); });
+  }
+  if (tag === 'Error') return new to.Error(value.message);
+  if (tag === 'Array') return to.Array.from(value, (v) => copy(v, to, back));
+  if (tag === 'Uint8Array') return new to.Uint8Array(value);
+  if (tag !== 'Object') return value;
+  const made = new to.Object();
+  for (const [k, v] of Object.entries(value)) {
+    if (v !== value) Object.defineProperty(made, k, { value: copy(v, to, back), enumerable: true, configurable: true, writable: true });
+  }
+  return made;
+}
+
+// ---- a document
+
+class Page extends EventEmitter {
+  constructor({ url, prefs, ses, contents, opener = null, parent = null, policy = '' }) {
+    super();
+    Object.assign(this, { url, prefs, ses, contents, opener, parent, isolated: prefs.contextIsolation !== false });
+    this.setMaxListeners(0);
+    this.waiting = new Map();
+    this.window = vm.createContext({}, { codeGeneration: { strings: !policy, wasm: false } });
+    this.realm = vm.runInContext(REALM, this.window);
+    this.document = this.makeDocument();
+    this.fill(this.window);
+    this.frames = [];
+    Object.defineProperty(this.window, 'frames', { get: () => this.frames.map((f) => f.window), configurable: true });
+    this.window.opener = opener;
+    const go = (to) => { contents.loadURL(new URL(to, url).href); };
+    this.window.location = Object.create(null, {
+      href: { get: () => url, set: go }, protocol: { get: () => new URL(url).protocol } });
+    this.ownFill();
+  }
+
+  get origin() { return this.url.startsWith('http') ? new URL(this.url).origin : this.opener || this.parent ? this.url : 'null'; }
+  get secure() { return this.url.startsWith('https:') || secureHost(new URL(this.url).hostname) || this.url.startsWith('file:'); }
+
+  makeDocument() {
+    const page = this;
+    const host = () => new URL(page.url).hostname;
+    const body = { appendChild: (e) => page.append(e), textContent: '' };
+    const document = {
+      title: '', readyState: 'loading', body, head: body, documentElement: { outerHTML: '' }, styleSheets: [], all: undefined,
+      createElement: (tag) => page.element(tag),
+      querySelector: () => page.picked,
+      addEventListener: (name, f) => page.on(name, f),
+      get cookie() { return Object.entries(page.ses.kept.cookies[host()] || {}).map(([k, v]) => `${k}=${v}`).join('; '); },
+      set cookie(text) {
+        const [, k, v] = /^([^=]*)=([^;]*)/.exec(text);
+        (page.ses.kept.cookies[host()] = page.ses.kept.cookies[host()] || {})[k] = v;
+      },
+    };
+    return document;
+  }
+
+  element(tag) {
+    const e = { tag, remove: () => { e.gone = true; }, files: [], sheet: {} };
+    if (tag === 'iframe') {
+      const frame = new Page({ url: 'about:blank', prefs: this.prefs, ses: this.ses, contents: this.contents, parent: this });
+      Object.assign(e, { contentWindow: frame.window });
+    }
+    if (tag === 'canvas') {
+      let drawn = null;
+      e.getContext = () => ({ drawImage: (i) => { drawn = i; }, getImageData: () => {
+        if (drawn.tainted) throw Object.assign(new Error('tainted'), { name: 'SecurityError' });
+        return { data: [0, 0, 0, 0] };
+      } });
+    }
+    if (tag === 'webview' && this.prefs.webviewTag) e[Symbol.toStringTag] = 'WebView';
+    return e;
+  }
+
+  append(e) {
+    if (e.src) this.fetchFor(e);
+    return e;
+  }
+
+  async fetchFor(e) {
+    const url = new URL(e.src, this.url).href;
+    try {
+      if (e.tag !== 'img') this.allowed(url);
+      const got = await load(url, this.ses);
+      const foreign = new URL(url).origin !== this.origin && this.prefs.webSecurity !== false;
+      if (e.tag === 'script') vm.runInContext(got.body.toString(), this.window);
+      if (e.tag === 'iframe') e.contentDocument = foreign ? null : { body: { textContent: got.body.toString() } };
+      e.tainted = foreign;
+      if (e.onload) e.onload();
+    } catch (error) {
+      if (e.onerror) e.onerror(error);
+    }
+  }
+
+  allowed(url) {
+    const to = new URL(url);
+    if (this.url.startsWith('https:') && to.protocol === 'http:' && !secureHost(to.hostname) && !this.prefs.allowRunningInsecureContent) {
+      throw new TypeError('mixed content');
+    }
+  }
+
+  async read(url, { mode } = {}) {
+    const at = new URL(url, this.url).href;
+    this.allowed(at);
+    const got = await load(at, this.ses);
+    const foreign = new URL(at).origin !== this.origin && got.headers['access-control-allow-origin'] !== '*'
+      && this.prefs.webSecurity !== false;
+    if (foreign && mode !== 'no-cors') throw new TypeError('Failed to fetch');
+    return { status: got.status, statusText: '', ok: true, type: 'basic', url: at, headers: [],
+      text: async () => (foreign ? '' : got.body.toString()) };
+  }
+
+  // What the page's window and the preload's both have.
+  fill(window) {
+    const page = this;
+    Object.assign(window, {
+      document: this.document, console, clearTimeout, performance, URL, Blob, File, DOMException, structuredClone,
+      setTimeout: (f, ms) => setTimeout(() => {
+        try {
+          f();
+        } catch (e) {
+          if (!page.emit('error', { message: e.message })) throw e;
+        }
+      }, ms),
+      addEventListener: (name, f) => this.on(name, f),
+      getComputedStyle: () => ({ color: '', marginTop: '' }),
+      isSecureContext: this.secure,
+    });
+    window.window = window;
+    window.self = window;
+    return page;
+  }
+
+  // What only the page's has. The preload's would have most of it too.
+  ownFill() {
+    const page = this;
+    const own = { ...this.ses.kept.local[this.origin] };
+    this.ses.kept.local[this.origin] = own;
+    const later = (request, value) => { request.result = value; setImmediate(() => request.onsuccess && request.onsuccess()); return request; };
+    const database = this.ses.kept.database;
+    const local = () => (page.ses.kept.local[page.origin] = page.ses.kept.local[page.origin] || {});
+    Object.assign(this.window, {
+      origin: this.origin, Notification: { requestPermission: () => this.permission('notifications') },
+      open: (url) => this.contents.opens(this, url || ''),
+      prompt: () => { throw new Error('prompt() is not supported.'); },
+      fetch: (url, options) => this.read(url, options),
+      localStorage: { getItem: (k) => (k in local() ? local()[k] : null), setItem: (k, v) => { local()[k] = v; } },
+      navigator: {
+        permissions: { query: async ({ name }) => ({ state: (page.ses.checks ? page.ses.checks() : FAULTS.has('grants')) ? 'granted' : 'prompt', name }) },
+        geolocation: { getCurrentPosition: (yes, no) => this.permission('geolocation').then((how) => {
+          if (how === 'granted') yes({});
+          else if (page.ses.asks || !FAULTS.has('silent-position')) no({ code: !page.ses.asks && FAULTS.has('no-position') ? 2 : 1 });
+        }) },
+      },
+      indexedDB: { open: () => {
+        const fresh = !database[page.origin];
+        const rows = database[page.origin] = database[page.origin] || {};
+        const request = { result: {
+          createObjectStore() {}, close() {},
+          transaction() {
+            const t = { objectStore: () => ({
+              put: (v, k) => { rows[k] = v; return {}; }, get: (k) => ({ result: rows[k] }) }) };
+            setImmediate(() => t.oncomplete());
+            return t;
+          } } };
+        setImmediate(() => { if (fresh) request.onupgradeneeded(); later(request, request.result); });
+        return request;
+      } },
+    });
+    this.window.Image = function Image() {
+      const image = page.element('img');
+      Object.defineProperty(image, 'src', { set(url) {
+        Object.defineProperty(image, 'src', { value: url });
+        page.fetchFor(image);
+      }, configurable: true });
+      return image;
+    };
+    this.window.XMLHttpRequest = class {
+      open(_method, url) { this.url = url; }
+      send() { page.read(this.url).then(async (r) => { this.responseText = await r.text(); this.onload(); }, () => this.onerror()); }
+    };
+  }
+
+  permission(name) {
+    return new Promise((resolve) => {
+      if (this.ses.asks) this.ses.asks(this.contents, name, (yes) => resolve(yes ? 'granted' : 'denied'));
+      else resolve(FAULTS.has('grants') || FAULTS.has(`grants-${name}`) ? 'granted' : 'denied');
+    });
+  }
+
+  // ---- the preload's side
+
+  renderer() {
+    const event = { sender: null };
+    const ask = (channel, values, returns) => {
+      if (typeof channel !== 'string') throw new TypeError('channel');
+      let value;
+      const main = { sender: this.contents, set returnValue(v) { value = cloned(v); }, get returnValue() { return value; } };
+      ipcMain.emit(channel, main, ...values.map(cloned));
+      return returns ? value : undefined;
+    };
+    this.ipc = Object.assign(new EventEmitter(), {
+      send: (channel, ...values) => ask(channel, values),
+      sendSync: (channel, ...values) => ask(channel, values, true),
+      invoke: (channel, ...values) => new Promise((resolve, reject) => {
+        const sent = values.map(cloned);
+        const number = this.calls = (this.calls || 0) + 1;
+        this.waiting.set(number, { resolve, reject });
+        const deliver = (how, what) => {
+          const page = FAULTS.has('reply-by-number') ? this.contents.page : this;
+          const one = page.waiting.get(number);
+          page.waiting.delete(number);
+          if (one) one[how](what);
+        };
+        (async () => {
+          const f = handlers.get(channel);
+          if (!f) throw new Error(`No handler registered for '${channel}'`);
+          return cloned(await f({ sender: this.contents }, ...sent));
+        })().then((v) => deliver('resolve', v), (e) => deliver('reject', new Error(`Error invoking remote method '${channel}': ${e}`)));
+      }),
+    });
+    this.tell = (channel, ...values) => { this.ipc.emit(channel, event, ...values.map(cloned)); };
+    const expose = (key, value) => {
+      if (!this.isolated) throw new Error('contextBridge API can only be used when contextIsolation is enabled');
+      if (key in this.window) throw new Error(`Cannot bind an API on top of an existing property on the window object`);
+      this.window[key] = copy(value, this.realm, this.preloadRealm);
+    };
+    const webFrame = {
+      executeJavaScript: async (code) => vm.runInContext(code, this.window),
+      executeJavaScriptInIsolatedWorld: async () => 'nothing',
+      insertCSS: () => 'key', removeInsertedCSS() {}, setZoomLevel() {}, setZoomFactor() {}, getZoomLevel: () => 0, getZoomFactor: () => 1,
+    };
+    return { contextBridge: { exposeInMainWorld: expose }, ipcRenderer: this.ipc, webFrame,
+      webUtils: { getPathForFile: () => '' }, crashReporter: { addExtraParameter() {} } };
+  }
+
+  preload(files) {
+    if (!files.length) return;
+    const electron = this.renderer();
+    const world = this.isolated ? this.fill(vm.createContext({})) && this.lastWorld : this.window;
+    this.preloadRealm = vm.runInContext(REALM, world);
+    const modules = { electron, events: require('events'), timers: require('timers'), url: require('url') };
+    const own = { argv: process.argv, pid: process.pid, execPath: process.execPath, type: 'renderer', versions: process.versions, sandboxed: true };
+    for (const file of files) {
+      const text = fs.readFileSync(file, 'utf8');
+      try {
+        vm.runInContext(`(function (require, process, Buffer, global) {${text}\n})`, world, { filename: file })((name) => {
+          if (!(name in modules)) throw new Error(`module not found: ${name}`);
+          return modules[name];
+        }, own, Buffer, world);
+      } catch (e) {
+        this.contents.emit('preload-error', {}, file, e);
+      }
+    }
+  }
+
+  async start(text) {
+    // spec: Electron 44.12.2's electron_sandboxed_renderer_client.cc runs no preload in a document that was never committed
+    const never = this.url === 'about:blank' && parseInt(VERSION, 10) >= 44 && this.prefs.sandbox !== false;
+    if (!never) this.preload(this.preloads());
+    const title = /<title>(.*?)<\/title>/.exec(text);
+    if (title) this.document.title = title[1];
+    for (const [, src] of text.matchAll(/<script src=["'](.*?)["']>/g)) {
+      const got = await load(new URL(src, this.url.startsWith('about:') ? this.parent.url : this.url).href, this.ses);
+      vm.runInContext(got.body.toString(), this.window);
+    }
+    for (const [, how, what] of text.matchAll(/<iframe (src|srcdoc)="(.*?)">/g)) {
+      const inner = how === 'src' ? '' : what.replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+      const url = how === 'src' ? new URL(what, this.url).href : 'about:srcdoc';
+      const frame = new Page({ url, prefs: this.prefs, ses: this.ses, contents: this.contents, parent: this });
+      this.frames.push(frame);
+      await frame.start(inner || (await load(url, this.ses)).body.toString());
+    }
+    this.document.readyState = 'complete';
+    this.emit('DOMContentLoaded');
+    this.emit('load');
+  }
+
+  preloads() {
+    if (this.parent && !this.prefs.nodeIntegrationInSubFrames) return [];
+    return this.ses.preloads.concat(this.prefs.preload || []);
+  }
+}
+// Fills a new world, and remembers it: the page's own fill gives the page back.
+const { fill } = Page.prototype;
+Page.prototype.fill = function filled(window) { this.lastWorld = window; return fill.call(this, window); };
+
+// ---- a window
+
+let contents = 0;
+class Contents extends EventEmitter {
+  constructor(prefs, ses) {
+    super();
+    this.prefs = prefs;
+    this.ses = ses || fromPartition(prefs.partition || '');
+    this.id = contents += 1;
+    this.loading = false;
+    this.debugger = { attach() {}, detach() {}, sendCommand: async (name, { files } = {}) => {
+      if (files) this.page.picked = { files: files.map((f) => new File([fs.readFileSync(f)], path.basename(f))) };
+      return { root: { nodeId: 1 }, nodeId: 2 };
+    } };
+  }
+  leave() {
+    if (this.page) for (const name of ['beforeunload', 'pagehide', 'visibilitychange', 'unload']) this.page.emit(name);
+  }
+  async loadURL(url, opener = null) {
+    this.loading = true;
+    this.leave();
+    const make = (policy) => { this.page = new Page({ url, prefs: this.prefs, ses: this.ses, contents: this, opener, policy }); };
+    // A child's window must be there before its text is.
+    if (opener) make('');
+    const got = url === 'about:blank' ? { headers: {}, body: '' } : await load(url, this.ses);
+    if (!opener) make(got.headers['content-security-policy']);
+    await this.page.start(got.body.toString());
+    this.loading = false;
+    this.emit('dom-ready');
+  }
+  get mainFrame() { return { url: this.page ? this.page.url : '', executeJavaScript: (code) => this.executeJavaScript(code) }; }
+  reload() { this.loadURL(this.page.url); }
+  getURL() { return this.page.url; }
+  isLoading() { return this.loading; }
+  isDestroyed() { return !!this.gone; }
+  send(channel, ...values) { if (this.page.tell) this.page.tell(channel, ...values); }
+  async insertCSS() { return 'key'; }
+  async executeJavaScript(code) { return cloned(await vm.runInContext(code, this.page.window)); }
+  setWindowOpenHandler(f) { this.opensBy = f; }
+  opens(page, url) {
+    const { overrideBrowserWindowOptions: options } = this.opensBy({ url });
+    if (options.webPreferences.webviewTag && !FAULTS.has('webview-popup')) return null;
+    if (!url && FAULTS.has('null-child')) return null;
+    if (!url && FAULTS.has('throwing-child')) throw new Error('no child');
+    let ses = FAULTS.has('child-store') ? this.ses : null;
+    if (options.webPreferences.partition === 'other') {
+      if (FAULTS.has('throwing-other')) throw new Error('no child');
+      if (FAULTS.has('child-database')) ses = { ...this.ses, kept: { cookies: {}, local: {}, database: this.ses.kept.database } };
+    }
+    const win = new BrowserWindow(options, ses);
+    win.webContents.loadURL(url || 'about:blank', page.window);
+    this.emit('did-create-window', win);
+    // Until its page is there a real one has the first empty document: this gives the page's window at once.
+    return win.webContents.page.window;
+  }
+}
+
+class BrowserWindow {
+  constructor({ webPreferences }, ses) {
+    this.webContents = new Contents(webPreferences, ses);
+    app.emit('browser-window-created', {}, this);
+  }
+  loadURL(url) { return this.webContents.loadURL(url); }
+  destroy() { this.webContents.gone = true; }
+  close() { this.webContents.leave(); this.destroy(); }
+  isDestroyed() { return this.webContents.isDestroyed(); }
+}
+
+process.getSystemVersion = () => '0';
+const real = Module._load;
+Module._load = (name, ...rest) => (name === 'electron' ? { app, BrowserWindow, ipcMain, session } : real(name, ...rest));
+const { main } = JSON.parse(fs.readFileSync(path.join(APP, 'package.json'), 'utf8'));
+require(path.join(APP, main));

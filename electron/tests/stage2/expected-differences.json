@@ -1,0 +1,14 @@
+{
+  "basis": "Each answer is what Electron's source says, read and not yet run. Another answer is red: then the record shows the real one.",
+  "differences": [
+    {"about": "permission", "versions": ["28.3.3", "44.12.2"],
+     "claims": {"geolocation with no handler": "granted", "notifications with no handler": true},
+     "reason": "with no handler Electron grants every request and answers every check with yes (electron_permission_manager.cc); our design denies them"},
+    {"about": "popup-asks-webviewtag", "versions": ["28.3.3", "44.12.2"],
+     "claims": {"a popup that asks for webviewTag": "opened"},
+     "reason": "Electron opens the popup with the preferences that the app's handler gives (guest-window-manager.ts); our design refuses it, as no class covers it"},
+    {"about": "other-partition", "versions": ["28.3.3", "44.12.2"],
+     "claims": {"a child of another partition": {"cookie": "opener", "localStorage": "opener", "indexedDB": "opener"}},
+     "reason": "Electron makes a child in its opener's session whatever its preferences say (WebContentsCreatedWithFullParams), so it reads all that its opener wrote; our design refuses it"}
+  ]
+}

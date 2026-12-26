@@ -1,0 +1,5 @@
+# spec: electron/tests/stage2/fetch-genuine.sh -- the Electron releases whose answers the fixtures record, one for each
+#       of the defaults table's rows that a current Mac can still run. Each line: version, architecture, and the SHA-256 of
+#       electron-v<version>-darwin-<architecture>.zip, from that release's own SHASUMS256.txt
+28.3.3 arm64 c310ab098d8849c4aa05f05b1c8521031241a046e023a911f964fd1db31c64c9
+44.12.2 arm64 5a4dc6de954dd767048159b8369aeb564e3fe35ffb688d0320094d791a0d187c

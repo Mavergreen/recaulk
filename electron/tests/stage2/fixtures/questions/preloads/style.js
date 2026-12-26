@@ -1,0 +1,22 @@
+'use strict';
+const { ipcRenderer, webFrame } = require('electron');
+const got = (f) => { try { return f(); } catch (e) { return `throws ${e.name}: ${e.message}`; } };
+const early = got(() => typeof webFrame.insertCSS('body { margin-top: 7px }'));
+window.addEventListener('load', () => {
+  const colour = () => getComputedStyle(document.body).color;
+  const answers = { 'at the preload\'s first line it gave': early, 'and the margin is': getComputedStyle(document.body).marginTop };
+  const style = document.head.appendChild(document.createElement('style'));
+  style.textContent = 'body { color: rgb(9, 9, 9) }';
+  const sheets = document.styleSheets.length;
+  const elements = document.documentElement.outerHTML.length;
+  const key = webFrame.insertCSS('body { color: rgb(1, 2, 3) }');
+  answers['against the page\'s equal rule'] = colour();
+  answers['style sheets the page can count, more'] = document.styleSheets.length - sheets;
+  answers['the document\'s text, longer by'] = document.documentElement.outerHTML.length - elements;
+  webFrame.removeInsertedCSS(key);
+  style.remove();
+  answers['after removing both'] = colour();
+  answers['cssOrigin user'] = got(() => typeof webFrame.insertCSS('body { color: rgb(4, 5, 6) !important }', { cssOrigin: 'user' }));
+  answers['with it'] = colour();
+  ipcRenderer.send('answer', answers);
+});
