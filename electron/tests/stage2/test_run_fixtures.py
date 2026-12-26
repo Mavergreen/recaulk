@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_fixtures as r  # noqa: E402
 
 REQUIRED = {'launches': {'twice': 2}, 'always_unprotected': {'never': 'why'}, 'cells': [
-    {'class': 'A', 'app': 'a1', 'kind': 'browser-window', 'positive': ['yes'], 'negative': ['no']}]}
+    {'class': 'A', 'app': 'a1', 'kind': 'browser-window', 'positive': ['yes'], 'negative': ['no', 'never']}]}
 QUESTIONS = {'app': 'questions', 'questions': [{'name': 'asked', 'fuse_off': ['1.2.3']}, {'name': 'other'}]}
 YES = {'got': 1, 'want': 1}
 NO = {'got': 1, 'want': 2}
@@ -144,7 +144,9 @@ else:
 
     def test_out_of_time(self):
         self.incomplete('say()', 'out of time', budget=0)
+        start = time.monotonic()
         self.incomplete('time.sleep(60)', 'still running after', budget=1)
+        self.assertLess(time.monotonic() - start, 5)
 
     def test_the_directory_is_not_in_the_record(self):
         got = self.fixture("say(notes={'where': args['data'], 'real': os.path.realpath(app)})")
@@ -187,7 +189,7 @@ bad = {'c': {'got': 1, 'want': 2}}
 
     def test_pass(self):
         result, (line, status), _ = self.result('say(claims=bad) if unprotected else say()')
-        self.assertEqual((line, status), ('fixtures 1.2.3: PASS: 5 run, 0 INCOMPLETE, 0 differ, 0 unnoticed', 0))
+        self.assertEqual((line, status), ('fixtures 1.2.3: PASS: 6 run, 0 INCOMPLETE, 0 differ, 0 unnoticed', 0))
         self.assertEqual(result['unprotected']['A']['browser-window-no']['verdict'], 'noticed')
         self.assertEqual(list(result['unprotected']['A']), ['browser-window-no'])
 
@@ -203,7 +205,7 @@ bad = {'c': {'got': 1, 'want': 2}}
         self.assertEqual((status, line.split(': ')[1]), (1, 'FAIL'))
         self.assertIn('differs    A browser-window-yes: c: got 1, want 2', lines)
         _, (line, status), _ = self.result(body, record=True)
-        self.assertEqual((line, status), ('fixtures 1.2.3: RECORDED: 5 run, 0 INCOMPLETE, 1 differ, 0 unnoticed', 0))
+        self.assertEqual((line, status), ('fixtures 1.2.3: RECORDED: 6 run, 0 INCOMPLETE, 1 differ, 0 unnoticed', 0))
 
     def test_one_incomplete_is_enough(self):
         for who in ("name.endswith('yes')", 'unprotected', "name == 'asked'"):
