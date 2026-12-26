@@ -61,6 +61,7 @@ observe -Dwrite=eh_test_write -c "$L/EHObserve.c" -o "$D/EHObserve.o"
 observe "$C"/*.c "$D/embedded.c" "$D/provisional.c" "$L/EHSchema.c" "$D/EHObserve.o" "$T/observe_cli.c" -pthread -o "$D/programs/observe_cli"
 PROGRAMS="$D/programs" python3 -B "$T/run.py" Observations
 
+sh tests/electron/addon.sh
 if [ "$(uname -s)" != Darwin ] || [ "$(uname -r | cut -d. -f1)" != 13 ]; then
   echo 'loader OK, but NOTRUN on this host: the loader itself, which runs on 10.9 only'
   exit 0
