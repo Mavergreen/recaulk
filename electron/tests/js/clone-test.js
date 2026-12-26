@@ -291,10 +291,58 @@ const WEB = `(() => { const native = () => function () {}.bind();
   // An element whose own interface adds nothing, as HTMLSpanElement does.
   const Span = Object.create(Element, { constructor: { value: native() }, [Symbol.toStringTag]: { value: 'HTMLSpanElement', configurable: true } });
   return { element: Object.create(Element), span: Object.create(Span), blob: Object.create(make('Blob', 'size')),
-    exception: Object.setPrototypeOf(new Error('m'), Exception), list: Object.assign(Object.create(make('FileList', 'length')), { 0: 1, 7: () => 1 }),
+    exception: Object.setPrototypeOf(new Error('m'), Exception),
     holder: Object.assign(Object.create(Element), { f() {} }) }; })()`;
 
-// Electron 28.3.3 refuses these and 44.12.2 sends an empty object (the records' "clone"); where that changed is in clone.js.
+// Page objects that answer for items or names by themselves, as the standards shape their interfaces, and two that do not.
+const EXOTIC = `(() => { const native = () => function () {}.bind();
+  const get = (enumerable = true) => ({ get: native(), enumerable, configurable: true });
+  const make = (tag, parent, items) => Object.create(parent, { constructor: { value: native() }, member: get(),
+    [Symbol.toStringTag]: { value: tag, configurable: true },
+    ...(items && { length: get(), [Symbol.iterator]: { value: Array.prototype.values, writable: true, configurable: true } }) });
+  const top = Object.prototype;
+  const NodeList = make('NodeList', top, true), Collection = make('HTMLCollection', top, true), Element = make('HTMLElement', make('Node', top));
+  const made = { NodeList, HTMLCollection: Collection, RadioNodeList: make('RadioNodeList', NodeList),
+    HTMLFormControlsCollection: make('HTMLFormControlsCollection', Collection), HTMLOptionsCollection: make('HTMLOptionsCollection', Collection),
+    HTMLFormElement: make('HTMLFormElement', Element, true), HTMLSelectElement: make('HTMLSelectElement', Element, true),
+    AListThatNoStandardHas: make('AListThatNoStandardHas', top, true) };
+  for (const tag of ['FileList', 'NamedNodeMap', 'CSSStyleDeclaration', 'DOMTokenList', 'DataTransferItemList', 'StyleSheetList', 'DOMRectList'])
+    made[tag] = make(tag, top, true);
+  // These have names only, or guard every access.
+  for (const tag of ['Storage', 'DOMStringMap', 'Window', 'Location']) made[tag] = make(tag, top);
+  for (const tag of ['HTMLObjectElement', 'HTMLEmbedElement']) made[tag] = make(tag, Element);
+  // Not of that kind: a set has an iterator and a size, a text a length.
+  const plain = { set: make('CustomStateSet', top), text: make('CharacterData', make('Node', top)) };
+  Object.defineProperties(plain.set, { size: get(), [Symbol.iterator]: { value: Set.prototype.values, writable: true, configurable: true } });
+  Object.defineProperty(plain.text, 'length', get());
+  return { made, plain }; })()`;
+
+// Measured at 28.3.3 and 44.12.2 (run 51949593053): refused at both are NodeList, HTMLCollection, HTMLFormControlsCollection,
+// NamedNodeMap, FileList, empty or not, Storage and DOMStringMap. The others are by the same rule of V8's: see clone.js.
+function test_a_page_object_with_items_or_names_of_its_own_is_refused() {
+  for (const a of [realm(), realm()]) {
+    const { made, plain } = a.make(EXOTIC);
+    for (const by of [a, HERE]) {                 // HERE: as from a frame, whose Array is not the codec's
+      for (const release of ['30.5.1', '31.0.0', '44.12.2']) {
+        const { encode } = by.clone.forRelease(release);
+        for (const [tag, prototype] of Object.entries(made)) {
+          const it = Object.create(prototype);
+          refused({ encode }, it, `an empty ${tag} at ${release}`);
+          refused({ encode }, { list: [it] }, `a ${tag} inside an object at ${release}`);
+          refused({ encode }, Object.assign(Object.create(prototype), { 0: 1, token: 'private' }), `a ${tag} with something in it at ${release}`);
+        }
+      }
+      const { encode, decode } = by.clone.forRelease('44.12.2');
+      for (const [name, prototype] of Object.entries(plain)) assert.strictEqual(see(decode(encode(Object.create(prototype)))), '{}', name);
+      // A tag is not enough: a program may call its own objects what it likes.
+      const own = a.make("Object.assign(Object.create({ [Symbol.toStringTag]: 'NodeList', length: 1, [Symbol.iterator]: null }), { a: 1 })");
+      assert.strictEqual(see(decode(encode(own))), '{a=1}');
+    }
+  }
+}
+
+// Electron 28.3.3 refuses these and 44.12.2 sends an empty object (the records' "page-objects"). That it changed at 31.0.0
+// is by the source, and unmeasured: see clone.js.
 function test_what_a_page_holds_crosses_as_the_release_has_it() {
   const a = realm();
   const web = a.make(WEB);
@@ -309,33 +357,27 @@ function test_what_a_page_holds_crosses_as_the_release_has_it() {
   }
   for (const release of lenient) {
     const { encode, decode } = a.clone.forRelease(release);
-    const { element, span, blob, exception, list } = web;
+    const { element, span, blob, exception } = web;
     assert.strictEqual(see(decode(encode([element, { span }, blob, exception, element]))), 'Array(5)[0={},1={span={}},2={},3={},4=#1]', release);
-    // V8 writes the properties that a program gave such an object, and not the items of a list. By its source: UNVERIFIED in
-    // Electron, which electron-genuine is to ask.
-    assert.strictEqual(see(decode(encode(list))), '{}', release);
-    assert.strictEqual(see(decode(encode(Object.assign(Object.create(list), { mark: [1] })))), '{mark=Array(1)[0=1]}', release);
+    // V8 writes the properties that a program gave such an object. 0 is one of them here, for an element has no items.
+    assert.strictEqual(see(decode(encode(Object.assign(Object.create(element), { mark: [1], 0: 2 })))), '{0=2,mark=Array(1)[0=1]}', release);
     refused({ encode }, web.holder, `an element with a function of its own at ${release}`);
   }
-  // What a page has stored is never sent, whatever its names. Nor is where WebKit says that an exception was thrown, which can
-  // be a file's path; also of an interface that inherits from DOMException.
+  // Where WebKit says that an exception was thrown stays behind, since it can be a file's path; also for an interface that
+  // inherits from DOMException.
   const { encode: at44 } = a.clone.forRelease('44.12.2');
   const kept = a.make(`(() => { const web = ${WEB}; const native = () => function () {}.bind();
     const make = (tag, parent) => Object.create(parent, { constructor: { value: native() },
       [Symbol.toStringTag]: { value: tag, configurable: true }, member: { get: native(), enumerable: true } });
     const thrown = { line: 1, column: 2, sourceURL: 'file:///private/x.html', mark: 3 };
     const Exception = make('DOMException', Error.prototype);
-    return { storage: Object.assign(Object.create(make('Storage', Object.prototype)), { token: 'private', 0: 'private', f: () => 1 }),
-      // An HTMLCollection of any kind can name its members, as form.elements does, and a framework may have put a function
-      // on one. The kind that no standard has yet is known by what it inherits.
-      collections: [[], ['HTMLFormControlsCollection'], ['HTMLOptionsCollection'], ['HTMLNewCollection', 'HTMLNewerCollection']]
-        .map((kinds) => kinds.reduce((parent, tag) => make(tag, parent), make('HTMLCollection', Object.prototype)))
-        .concat(make('HTMLAllCollection', Object.prototype))
-        .map((parent) => Object.assign(Object.create(parent), { password: Object.assign(web.span, { onset: () => 1 }), 0: 1 })),
-      exception: Object.assign(Object.create(Exception), thrown),
+    return { exception: Object.assign(Object.create(Exception), thrown),
       quota: Object.assign(Object.create(make('QuotaExceededError', Exception)), thrown),
-      element: Object.assign(web.element, { line: 1 }) }; })()`);
-  assert.strictEqual(see(HERE.clone.decode(at44(kept))), '{storage={},collections=Array(5)[0={},1={},2={},3={},4={}],exception={mark=3},quota={mark=3},element={line=1}}');
+      element: Object.assign(web.element, { line: 1 }),
+      // An Event has it of its own, through a getter: false for one that a script made, true for a person's click.
+      events: [true, false].map((is) => Object.defineProperty(Object.create(make('PointerEvent', make('Event', Object.prototype))),
+        'isTrusted', { get: () => is, enumerable: true })) }; })()`);
+  assert.strictEqual(see(HERE.clone.decode(at44(kept))), '{exception={mark=3},quota={mark=3},element={line=1},events=Array(2)[0={isTrusted=true},1={isTrusted=false}]}');
   // The same names of a plain object are its own affair.
   assert.strictEqual(see(HERE.clone.decode(at44({ line: 1, sourceURL: 'x', 0: 2 }))), '{0=2,line=1,sourceURL="x"}');
   // A prototype that lists a member and then denies it.
@@ -716,6 +758,7 @@ function test_typed_arrays_in_a_message() {
 let failed = 0;
 for (const test of [test_arrives_as_structured_clone_leaves_it, test_arrives_in_the_receivers_realm, test_differences_from_structured_clone,
   test_what_cannot_cross_throws_however_deep,
+  test_a_page_object_with_items_or_names_of_its_own_is_refused,
   test_what_a_page_holds_crosses_as_the_release_has_it, test_a_getters_own_error_is_passed_on, test_a_value_that_changes_under_the_encoder,
   test_the_wire_form, test_malformed_text_is_refused_cleanly, test_cut_and_changed_text, test_keys_do_not_reach_a_prototype, test_bounds,
   test_little_text_costs_little, test_built_ins_replaced_after_loading, test_eight_mebibytes, test_typed_arrays_in_a_message]) {
