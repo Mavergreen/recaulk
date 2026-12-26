@@ -68,6 +68,7 @@ static void settle(void) { if (gDefers) turn(0.1, nil); }
     void (^onSync)(id<EHEngineView> view, NSString *wire, void (^reply)(EHIPCPayload *));
     void (^onDialog)(id<EHEngineView> view, void (^decision)(BOOL));
     void (^onOpen)(id<EHEngineView> view);
+    void (^onMenu)(id<EHEngineView> view);
     void (^onNavigate)(id<EHEngineView> view, void (^decision)(EHPolicy));
     EHPolicy forResponse;                         // what decideResponse: is answered
     void (^onChoose)(id<EHEngineView> view, NSDictionary *options, void (^decision)(NSArray *));
@@ -95,7 +96,7 @@ static void settle(void) { if (gDefers) turn(0.1, nil); }
     [events release]; [messages release]; [frames release]; [finishedURL release]; [failedURL release];
     [failure release]; [openURL release]; [files release];
     [onMessage release]; [onStart release];
-    [onFinish release]; [onSync release]; [onDialog release]; [onOpen release]; [onNavigate release];
+    [onFinish release]; [onSync release]; [onDialog release]; [onOpen release]; [onMenu release]; [onNavigate release];
     [onChoose release]; [requests release]; [onRequest release]; [onStage release];
     [super dealloc];
 }
@@ -167,7 +168,11 @@ static void settle(void) { if (gDefers) turn(0.1, nil); }
 }
 - (void)view:(id<EHEngineView>)view decidePermission:(NSString *)permission from:(EHFrameRef *)frame
     decision:(void (^)(BOOL allow))decision { decision(NO); }
-- (NSArray *)view:(id<EHEngineView>)view menuItemsForContext:(NSDictionary *)context defaults:(NSArray *)items { return items; }
+- (NSArray *)view:(id<EHEngineView>)view menuItemsForContext:(NSDictionary *)context defaults:(NSArray *)items {
+    [events addObject:@"menu"];
+    if (onMenu) onMenu(view);
+    return items;
+}
 - (void)view:(id<EHEngineView>)view console:(NSDictionary *)entry { NSLog(@"console: %@", entry); }
 - (void)view:(id<EHEngineView>)view decideRequest:(NSURLRequest *)request stage:(NSString *)stage
      details:(NSDictionary *)details decision:(void (^)(NSURLRequest *request))decision {
@@ -223,6 +228,7 @@ static void settle(void) { if (gDefers) turn(0.1, nil); }
 - (void)webView:(WebView *)sender decidePolicyForNavigationAction:(NSDictionary *)action request:(NSURLRequest *)request
           frame:(WebFrame *)frame decisionListener:(id<WebPolicyDecisionListener>)listener;
 - (WebView *)webView:(WebView *)sender createWebViewWithRequest:(NSURLRequest *)request;
+- (NSArray *)webView:(WebView *)sender contextMenuItemsForElement:(NSDictionary *)element defaultMenuItems:(NSArray *)items;
 @end
 
 static id<EHEngine> gEngine;
@@ -1692,6 +1698,7 @@ static void cookies_round_trip(void) {
 - (void)dealloc { [view release]; [script release]; [completion release]; [super dealloc]; }
 - (NSView *)view { return view; }
 - (void)close {}
+- (void)setDelegate:(id)delegate {}
 - (void)evaluate:(NSString *)source inFrame:(EHFrameRef *)frame world:(EHWorld)world
       completion:(void (^)(EHIPCPayload *result, NSError *error))done {
     script = [source copy];
@@ -1845,10 +1852,10 @@ static void defer_send_then_sync_keeps_order(void) {
     CHECK([view closed] && [answer isEqual:@"{}"] && [host->messages isEqual:@[@"close"]], @"%@ %@", answer, host->messages);
 }
 
-// The other three questions that WebKit wants answered at once
+// The other questions that WebKit wants answered at once
 static void defer_asks_after_what_came_before(void) {
     for (int closes = 0; closes < 2; closes++)
-        for (NSString *what in @[@"dialog", @"open", @"request"]) {
+        for (NSString *what in @[@"dialog", @"open", @"menu", @"request"]) {
             Host *host = [[Host new] autorelease];
             id<EHEngineView> view = viewFor(host, 1, nil);
             load(host, view, @"a", @"");
@@ -1860,6 +1867,7 @@ static void defer_asks_after_what_came_before(void) {
             } copy];
             host->onDialog = [^(id<EHEngineView> from, void (^decision)(BOOL)) { [order addObject:@"asked"]; decision(YES); } copy];
             host->onOpen = [^(id<EHEngineView> from) { [order addObject:@"asked"]; } copy];
+            host->onMenu = [^(id<EHEngineView> from) { [order addObject:@"asked"]; } copy];
             host->onRequest = [^NSURLRequest *(id<EHEngineView> from, NSURLRequest *request, NSString *stage, NSDictionary *details) {
                 if ([stage isEqual:@"beforeRequest"]) [order addObject:@"asked"];
                 return request;
@@ -1871,7 +1879,11 @@ static void defer_asks_after_what_came_before(void) {
                 if ([what isEqual:@"dialog"]) answer = [valueInWebView([view view], @"String(confirm('x'))") retain];
                 else if ([what isEqual:@"open"])
                     [(id)view webView:(WebView *)[view view] createWebViewWithRequest:requestFor(@"http://unit.invalid/new")];
-                else valueInWebView([view view], [NSString stringWithFormat:
+                else if ([what isEqual:@"menu"]) {
+                    NSArray *items = @[@"item"];
+                    NSArray *given = [(id)view webView:(WebView *)[view view] contextMenuItemsForElement:@{} defaultMenuItems:items];
+                    CHECK([given isEqual:items], @"%@", given);
+                } else valueInWebView([view view], [NSString stringWithFormat:
                     @"var x = new XMLHttpRequest(); x.open('GET', '%@', false); try { x.send(); } catch (e) {} ''", served(@"page")]);
             }
             if (closes) CHECK([order isEqual:@[@"message"]], @"%@: %@", what, order);

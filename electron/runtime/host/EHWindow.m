@@ -135,6 +135,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     BOOL _hidesWindowButtons;  // the app draws its own close and minimise
     BOOL _insetWindowButtons;  // the buttons sit further in, as hiddenInset does
     NSView *_cornerClip;       // clips the page to the window's rounded top
+    NSMutableSet *_responsesHeld;   // requestIds whose headers the app is being asked about, before responseStarted
 }
 
 - (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options
@@ -229,8 +230,9 @@ static BOOL EHReflowsDuringLiveResize(void) {
 }
 
 - (void)dealloc {
+    [_page setDelegate:nil];   // closing it can still report a load that ends, and no event may retain this object now
     [self teardown];
-    [_page release]; [_window release];
+    [_page release]; [_window release]; [_responsesHeld release];
 
     [super dealloc];
 }
@@ -584,10 +586,20 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)view:(id<EHEngineView>)view request:(NSString *)stage details:(NSDictionary *)details {
     [[self retain] autorelease];
     EHApp *app = [self listener];
+    NSString *requestId = details[@"requestId"];
+    if ([stage isEqualToString:@"responseStarted"]) [_responsesHeld removeObject:requestId];
     // The app is asked about these headers, but its answer changes nothing.
     if (![stage isEqualToString:@"headersReceived"]) [app noteWebRequest:stage details:[self withWindowId:details]];
-    else if ([app hasWebRequestListenerFor:stage url:details[@"url"]])
-        [app askWebRequest:stage details:[self withWindowId:details]];
+    else if ([app hasWebRequestListenerFor:stage url:details[@"url"]]) {
+        NSDictionary *whole = [self withWindowId:details];
+        if (!_responsesHeld) _responsesHeld = [[NSMutableSet alloc] init];
+        [_responsesHeld addObject:requestId];
+        [app askWebRequest:stage details:whole];
+        // The app can have destroyed this window meanwhile. The engine then says no more of it, but the app has always been
+        // told that this response started, and in the same words. Unless the engine did say so, while the app was asked.
+        if ([view closed] && [_responsesHeld containsObject:requestId]) [app noteWebRequest:@"responseStarted" details:whole];
+        [_responsesHeld removeObject:requestId];
+    }
 }
 
 // nil for a page that is not the app's (EHApp's control window): it has no main process, and no listener hears of it.
