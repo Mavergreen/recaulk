@@ -162,6 +162,10 @@ jobs:
           sh tests/electron/probes-build.sh
           sh tests/electron/probes-verify.sh
 
+      # spec: tests/electron/accept-c.sh -- not at the top level of tests/ either. Here it has AddressSanitizer, which 10.9 lacks
+      - name: The Electron runtime's C acceptance agrees with the interface content's reference
+        run: sh tests/electron/accept-c.sh
+
       # spec: components/aquawebkit/version -- a Renovate bump moves VERSION alone, so each pull request checks that
       #       SHA256 is that release's digest; otherwise the bump would merge green and fail the next probes run. A run
       #       that publishes skips it, since Recaulk ships no byte of the dmg and its host being down must not stop a

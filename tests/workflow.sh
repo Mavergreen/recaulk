@@ -243,6 +243,10 @@ job build | grep -qxF '          (cd "$RUNNER_TEMP/electron-probes" && tar -czf 
 job build | grep -qxF '          sh tests/electron/probes-build.sh' && job build | grep -qxF '          sh tests/electron/probes-verify.sh' \
   && [ "$(job build | steps 'tests/electron/probes-' | grep -c .)" -eq 1 ] && ! job build | steps 'tests/electron/probes-' | grep -qx gated \
   || { echo "the build job must run tests/electron/probes-build.sh and probes-verify.sh on every run"; exit 1; }
+# spec: tests/electron/accept-c.sh -- likewise
+job build | grep -qxF '        run: sh tests/electron/accept-c.sh' && [ "$(job build | steps 'tests/electron/accept-c' | grep -c .)" -eq 1 ] \
+  && ! job build | steps 'tests/electron/accept-c' | grep -qx gated \
+  || { echo "the build job must run tests/electron/accept-c.sh on every run"; exit 1; }
 [ "$(printf '%s\n' "$om" | steps 'electron-probe|MavericksShipyard|shipyard/|apt-get' | grep -vxF '      - name: Install this run'"'"'s pkg on Mac OS X 10.9, run the runtime tests against it and launch the updater' | tr '\n' ' ')" = 'gated gated gated gated ' ] \
   || { echo "on-mavericks: the shipyard install and the probes' download, unpack and fetch run only when asked"; exit 1; }
 printf '%s\n' "$om" | grep -qxF '          name: electron-probes' \
