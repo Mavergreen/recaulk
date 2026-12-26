@@ -102,6 +102,9 @@ run larger fallback "$REPARENT (NSAccessibilityElement is larger than the shim);
 run cxx fallback "$REPARENT (NSAccessibilityElement has C++ or ARC ivars); falling back to the built-in stand-in."
 run conflict conflict 'Recaulk: cannot install the stand-in methods on RecaulkAccessibilityElement; '
 # spec: README.md "Stand-in classes" -- without the shim, dyld refuses the launch
-{ "$(tbin missing)/standin" standin 2> "$err"; } 2>/dev/null && fail "the app launched without the shim"
-grep -q 'libRecaulkAppKit.dylib' "$err" || { cat "$err"; fail "dyld's refusal does not name the shim"; }
+# spec: tests/no-crash-reports.sh -- it refuses with a trap, which leaves a crash report
+if [ -x /usr/local/sbin/guest-macosx-shutdown ]; then
+  { "$(tbin missing)/standin" standin 2> "$err"; } 2>/dev/null && fail "the app launched without the shim"
+  grep -q 'libRecaulkAppKit.dylib' "$err" || { cat "$err"; fail "dyld's refusal does not name the shim"; }
+else echo "SKIP the launch without the shim: dyld's refusal leaves a crash report, so it runs only in the disposable guest"; fi
 echo "objc-accessibility-standin OK"

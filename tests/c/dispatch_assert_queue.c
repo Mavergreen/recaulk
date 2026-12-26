@@ -1,8 +1,10 @@
 #include <dispatch/dispatch.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 extern void assert_queue(dispatch_queue_t) __asm("_dispatch_assert_queue$V2");
 
@@ -28,7 +30,12 @@ static void from_worker_while_main_waits(dispatch_queue_t queue) {
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
 }
 
+/* spec: tests/no-crash-reports.sh -- a trap ends the program with the status sh gives for its signal, and no crash report */
+static void trapped(int sig) { _exit(128 + sig); }
+
 int main(int argc, char **argv) {
+    signal(SIGILL, trapped);
+    signal(SIGTRAP, trapped);
     if (argc != 2) { fprintf(stderr, "usage: %s CASE\n", argv[0]); return 2; }
     const char *c = argv[1];
     q1 = dispatch_queue_create("recaulk.q1", DISPATCH_QUEUE_SERIAL);

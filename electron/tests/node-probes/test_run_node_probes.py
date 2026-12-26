@@ -208,11 +208,13 @@ class Trying(Base):
 
 
 class Processes(Base):
+    # spec: tests/no-crash-reports.sh -- KILL stands for every signal that ends a program, as it leaves no crash report
+
     def test_children(self):
         probes = self.probes()
-        child = r.Child(probes, "sh", ["/bin/sh", "-c", "echo out; kill -ABRT $$"])
+        child = r.Child(probes, "sh", ["/bin/sh", "-c", "echo out; kill -KILL $$"])
         self.assertTrue(child.wait(10))
-        self.assertEqual((child.ended(), child.read()), ({"exit": None, "signal": int(signal.SIGABRT)}, "out\n"))
+        self.assertEqual((child.ended(), child.read()), ({"exit": None, "signal": int(signal.SIGKILL)}, "out\n"))
         child = r.Child(probes, "sh", ["/bin/sh", "-c", "exit 7"], closed=[0, 1, 2])
         self.assertTrue(child.wait(10))
         self.assertEqual(child.ended(), {"exit": 7, "signal": None})
@@ -236,8 +238,8 @@ class Processes(Base):
 
     def test_an_apps_answer(self):
         self.assertEqual(self.ends("echo '[{\"a\": 1}]' > $REPORT"), [{"a": 1}])
-        self.assertEqual(self.ends("kill -SEGV $$")[0], "Crashed")
-        self.assertIn("after its report", self.ends("echo '[]' > $REPORT; echo '1.0 reported ' >> $NOTES; kill -SEGV $$")[1])
+        self.assertEqual(self.ends("kill -KILL $$")[0], "Crashed")
+        self.assertIn("after its report", self.ends("echo '[]' > $REPORT; echo '1.0 reported ' >> $NOTES; kill -KILL $$")[1])
         self.assertEqual(self.ends("echo '1.0 failed no WKWebView' >> $NOTES; exit 71"),
                          ("Missing", "not a timeout: it ended with status 71: no WKWebView"))
         self.assertEqual(self.ends("sleep 30", limit=0.3), ("Missing", "no report within 0 s"))
@@ -289,7 +291,7 @@ class Held(Base):
         self.assertEqual(self.tried("exec sleep 60", 2)[1]["status"], "timeout")
 
     def test_a_signal_waits_for_the_report(self):
-        script = "(sleep 1; %s) & kill -SEGV $$" % (self.REPORT % self.crashes).replace("$$ >", "'$$' >").strip()
+        script = "(sleep 1; %s) & kill -KILL $$" % (self.REPORT % self.crashes).replace("$$ >", "'$$' >").strip()
         script = script.replace("'$$'", '"$$"')
         lines, report = self.tried(script, 15)
         self.assertEqual((report["status"], "by its crash report" in report["reason"]), ("crashed", True), report)
@@ -405,14 +407,14 @@ class Summary(Base):
         probes = self.probes()
         path = os.path.join(self.dir, "program")
         with open(path, "w") as out:
-            out.write("#!/bin/sh\nkill -SEGV $$\n")
+            out.write("#!/bin/sh\nkill -KILL $$\n")
         os.chmod(path, 0o755)
         probes.launcher = lambda app="Node Probe": path
         open(os.path.join(self.state, "other.blob"), "w").close()
         probes.rest = lambda otherwise: 0.1         # no crash report will come
         self.printed(probes.beside_first)
         said = dict(probes.summary)
-        self.assertIn("IT CRASHED: signal 11", said["node24's older build"])
+        self.assertIn("IT CRASHED: signal 9", said["node24's older build"])
         self.assertIn("IT CRASHED", said["Stop, then End, with a busy worker"])
 
 
