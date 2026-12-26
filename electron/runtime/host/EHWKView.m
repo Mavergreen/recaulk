@@ -185,6 +185,8 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     if (_view) [_view prompted:prompt frame:frame answer:handler]; else handler(nil);
 }
 // The page would rather stay. platform: Aqua WebKit 9625.2.8.11.9.3 -- without this method it sends no page a beforeunload
+// Electron asks for a person's touch first where the page is reloaded, loaded anew or goes by itself (read in its source, unmeasured),
+// and lets go of a page without one. WebKit counts each script of ours as a touch, so here such a page may stay.
 - (void)_webView:(WKWebView *)page runBeforeUnloadConfirmPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame
     completionHandler:(void (^)(BOOL))handler {
     handler(_view ? [_view mayUnload] : YES);
@@ -1304,8 +1306,10 @@ static const CGFloat kCornerReach = 48;
 
 - (BOOL)pointDragsWindow:(NSPoint)windowPoint { return NO; }   // no public API tells which parts of a page do
 
-// How long a page may take to leave. A busy one mustn't keep its window open
-static const double kLeaveSeconds = 2;
+// How long a page may take to leave. A busy one mustn't keep its window open.
+// By Chromium's source: 500 ms, for beforeunload alone. Here the empty page's commit counts too; measured on
+// 10.9.5 at load 11 to 18: under 20 ms.
+static const double kLeaveSeconds = 0.5;
 
 // The host closes the view once it is answered YES, and WebKit tells a page of that only when its messages can't reach the app any
 // more. So the page is left first, for an empty one, of which nothing is told. No preload runs there: its claim is refused, as the

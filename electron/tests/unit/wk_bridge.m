@@ -707,7 +707,7 @@ static void page_may_stay_open(void) {
         value(view, @"history.pushState(1, '', 'page?moved')");
         CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?moved")]; }) && [host->loads isEqual:@[@"inPage 0"]], @"%d: %@ %@", loading, [view currentURL], host->loads);
         // The time limit is each asking's own
-        tell(host, view, @"busy", @1300, @"isBusy");
+        tell(host, view, @"busy", @300, @"isBusy");
         [view askToUnloadWithCompletion:answer];
         CHECK(waitFor(^BOOL { return yes + no == 3; }) && yes == 0, @"%d: %d %d", loading, yes, no);
         [view askToUnloadWithCompletion:answer];
@@ -872,7 +872,7 @@ static void stuck_page_still_leaves(void) {
     NSDate *began = [NSDate date];
     [view askToUnloadWithCompletion:answer];
     CHECK(turn(4, ^BOOL { return answers == 2; }), @"%d answers", answers);
-    CHECK(-[began timeIntervalSinceNow] > 1, @"it wasn't stuck");
+    CHECK(-[began timeIntervalSinceNow] > 0.4, @"it wasn't stuck");
     [view close];
     CHECK(answers == 2, @"%d answers", answers);
 }
