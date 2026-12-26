@@ -665,7 +665,10 @@ class Written(unittest.TestCase):
             r = copy.deepcopy(t.SAMPLE)
             r["input"]["bundle"]["identifier"] = good
             p.read_receipt(*t.packed(r))
-        self.assertIn("CFBundleIdentifier", [x for x in p.RECEIPT["rules"] if x["id"] == "written"][0]["says"])
+        rule = [x for x in p.RECEIPT["rules"] if x["id"] == "written"][0]
+        for word in ("CFBundleIdentifier of the type bundle-id", "makes up none", "amendment 14"):
+            self.assertIn(word, rule["says"])
+        self.assertEqual(rule["wrong"], "Conversion refuses, and says why.")
 
     def test_what_is_no_switch(self):
         says = [x for x in p.OBSERVATION["rules"] if x["id"] == "switches"][0]["says"]
