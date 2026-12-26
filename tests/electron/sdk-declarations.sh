@@ -50,16 +50,17 @@ weak=electron/runtime/host/EHWKImports.h
 for h in electron/sdk/include/WebKit/*.h; do
   grep -qxF "#import <WebKit/${h##*/}>" "$weak" || bad "$weak does not import ${h##*/}"
 done
-object() {   # object HEADER_DIR OUT.o
+object() {   # object HEADER_DIR OUT.o [FLAG...]
+  headers="$1"; out="$2"; shift 2
   # shellcheck disable=SC2086
-  "$CC" $CFLAGS -c -fblocks -fno-objc-arc -Wall -Wextra -Werror -I "$1" -isystem electron/sdk/include \
-    electron/tests/sdk/weak_import.m -o "$2"
+  "$CC" $CFLAGS -c -fblocks -fno-objc-arc -Wall -Wextra "$@" -I "$headers" -isystem electron/sdk/include \
+    electron/tests/sdk/weak_import.m -o "$out"
 }
 strong() {   # strong FILE.o: its undefined WebKit symbols that are not weak imports
   "$NM" -m "$1" | grep -E ' (_OBJC_(META)?CLASS_\$_WK|_WK)' | grep '(undefined)' | grep -v ' weak external ' || true
 }
 NM="$(dirname "$CC")/llvm-nm"
-if object electron/runtime/host "$D/weak.o"; then
+if object electron/runtime/host "$D/weak.o" -Werror; then
   [ "$("$NM" -m "$D/weak.o" | grep -cE 'weak external (_OBJC_CLASS_\$_WKWebView|_OBJC_METACLASS_\$_WKWebView|_WKWebsiteDataTypeCookies)$')" = 3 ] \
     || bad "the class, its metaclass and the constant are not all weak imports"
   [ -z "$(strong "$D/weak.o")" ] || bad "not weak imports: $(strong "$D/weak.o")"
@@ -88,9 +89,16 @@ else
 fi
 # spec: electron/runtime/host/EHWKImports.h -- without its pragma nothing is a weak import, and the check above must see that
 mkdir "$D/strong"
-sed '/^#pragma clang attribute/d' "$weak" > "$D/strong/EHWKImports.h"
-if object "$D/strong" "$D/strong.o" 2>/dev/null; then
-  [ -n "$(strong "$D/strong.o")" ] || bad "without its pragma, EHWKImports.h still passes as weak"
+sed -e '/^#pragma clang attribute push/,/apply_to/d' -e '/^#pragma clang attribute pop/d' "$weak" > "$D/strong/EHWKImports.h"
+# platform: without the pragma clang takes the constant's address test as true: it warns, so no -Werror here, and leaves the
+#           constant out of the object, so only the class and its metaclass can be seen as strong
+if object "$D/strong" "$D/strong.o" 2>"$D/strong.err"; then
+  for name in '_OBJC_CLASS_$_WKWebView' '_OBJC_METACLASS_$_WKWebView'; do
+    strong "$D/strong.o" | grep -qF " $name" || bad "without its pragma, EHWKImports.h still passes as weak for $name"
+  done
+else
+  cat "$D/strong.err"
+  bad "the control, EHWKImports.h without its pragma, does not compile, so nothing shows that the check sees a strong import"
 fi
 
 [ "$fail" = 0 ] && echo 'sdk-declarations OK'
