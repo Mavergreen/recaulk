@@ -66,8 +66,9 @@ trap 'exit 0' HUP INT TERM
 # spec: electron/tests/probes/fresh_user.py -- before anything is changed, and never as another user
 if [ -n "$fresh" ]; then
   user="$("$PYTHON" "$HERE/fresh_user.py" name)"
-  # platform: guest-macosx-aqua's sudo -E keeps the caller's HOME, which this user cannot write
-  printf '#!/bin/sh\nexec "%s" env HOME=/Users/%s USER=%s LOGNAME=%s "$@"\n' "$AQUA" "$user" "$user" "$user" > "$D/aqua"
+  # platform: guest-macosx-aqua gets the command's status back in a file of the session's user, mode 0600: of the callers that are
+  #           not that user only root can read it (mavericks-vm 924ce96). Its sudo -E keeps the caller's HOME, which this user cannot write
+  printf '#!/bin/sh\nexec sudo -n -E "%s" env HOME=/Users/%s USER=%s LOGNAME=%s "$@"\n' "$AQUA" "$user" "$user" "$user" > "$D/aqua"
   chmod 755 "$D/aqua"
   AQUA="$D/aqua"
   # spec: electron/tests/probes/test_guest_run.py -- the workspace need not be readable by another user than the guest's own

@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # every stub logs "name args" to $LOG, then does what the guest's command would say
 STUBS = {
-    "sudo": '[ "$1" != -n ] || shift\nexec "$@"',
+    "sudo": 'while :; do case "$1" in -n|-E) shift ;; *) break ;; esac; done\nAS_ROOT=1 exec "$@"',
     "hdiutil": "exit ${HDIUTIL_STATUS:-0}",
     "installer": 'echo "installer: The install was successful."; echo "installer: The install requires restarting now."',
     "security": '''case "$*" in
@@ -28,7 +28,14 @@ esac''',
        echo Enabled > "$STATE"; echo "Token : 4242" >&2 ;;
   -d|"-X 4242") echo Disabled > "$STATE" ;;
 esac''',
-    "guest-macosx-aqua": 'exec "$@"',
+    # as mavericks-vm's at 924ce96: the command's status comes back in a file of the session's user, mode 0600, which root can read and
+    # another user cannot. AQUA_OTHER says that the caller is another user, as the guest's own is to the fresh one
+    "guest-macosx-aqua": '''root="${AS_ROOT:-}"
+unset AS_ROOT
+[ -n "${AQUA_OTHER:-}" ] && [ -z "$root" ] || exec "$@"
+"$@"
+echo "guest-macosx-aqua: the command did not report its exit status" >&2
+exit 1''',
     "defaults": "exit ${DEFAULTS_STATUS:-0}",
 }
 
@@ -420,6 +427,15 @@ class GuestRunTest(unittest.TestCase):
         self.assertIn("electron guest-run: run_panes.py exited 3", out.splitlines())
         self.index(log, "pfctl -f /etc/pf.conf")
         self.assertEqual(len(lanes), 1)
+
+    def test_the_fresh_users_commands_give_back_their_status(self):
+        for facts, want in (("0", 0), ("7", 1)):
+            code, out, log, lanes = self.run_to_status("inputs", "stage2-facts", AQUA_OTHER="1", FACTS_STATUS=facts)
+            self.assertEqual((code, len(lanes)), (want, 1), out)
+            self.assertNotIn("did not report its exit status", out)
+            self.assertEqual("electron guest-run: run_facts.py exited 7" in out.splitlines(), facts == "7", out)
+        code, out, log, lanes = self.run_to_status("inputs", "stage2-facts", AQUA_OTHER="1", NOT_FRESH="1")
+        self.assertEqual((code, lanes), (3, []), out)
 
     def test_the_facts_run_as_the_fresh_user_from_a_copy_it_can_read(self):
         code, out, log, lanes = self.run_to_status("inputs", "stage2-facts")
