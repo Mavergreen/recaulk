@@ -109,9 +109,23 @@ resolve_result(void)
 	CHECK(kp_resolve_result(EIO, "a long reason", w, 2, 0, live, NULL, 0) == EIO);
 }
 
+static void
+names_ok(void)
+{
+	const char *const two[] = { "_one", "_two" }, *const hole[] = { "_one", NULL }, *const empty[] = { "", "_two" };
+	CHECK(kp_names_ok(two, 2));
+	CHECK(!kp_names_ok(hole, 2));
+	CHECK(!kp_names_ok(empty, 2));
+	/* only the first n are the caller's */
+	CHECK(kp_names_ok(hole, 1));
+	CHECK(kp_names_ok(NULL, 0));
+	CHECK(!kp_names_ok(NULL, 1));
+}
+
 int
 main(void)
 {
+	names_ok();
 	live_data();
 	resolve_result();
 	if (failures == 0)

@@ -3,7 +3,8 @@
 #   usage: RECAULK_KEXT_LOAD=1 RECAULK_BUILD=DIR sh tests/guest/kpatch-boot.sh STAGE
 #   Stages, in order; "=>" is a restart by the caller:
 #     arm => boot, newer, cpus1-arm => cpus1, missing-arm => missing
-#   It loads kexts, sets the guest's boot arguments and installs a LaunchDaemon, so it never runs on a Mac anybody uses.
+#   It loads kexts, lists the probes in the guest's /System kext exception list, sets its boot arguments and installs a
+#   LaunchDaemon, so it never runs on a Mac anybody uses.
 # spec: docs/kernel-patch-library.md -- what only a restarted 10.9 can answer, before anything patches a kernel: a
 #       LaunchDaemon's load of a kext pulls the unsigned library in at boot; every CPU is in a rendezvous by then; the
 #       running kernel's header holds slid addresses; a kext loads against the older loaded library while a newer one is
@@ -16,6 +17,7 @@ cd "$(dirname "$0")/../.."
 sudo -n true || { echo "FAIL: loading kexts needs root, and sudo asks for a password"; exit 1; }
 B="$RECAULK_BUILD/test-bin/kpatch-build-test"
 E=/Library/Extensions
+EXCEPTIONS=/System/Library/Extensions/AppleKextExcludeList.kext/Contents/Info.plist
 LIB=dev.mavergreen.recaulk.patch
 PROBE=dev.mavergreen.recaulk.test.kpatch-probe
 D=/Library/LaunchDaemons/$PROBE.plist
@@ -41,10 +43,21 @@ answers() {
   done
 }
 get() { printf '%s\n' "$A" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+# refused_for_library TEXT: a refusal over the library or its version, not (say) the kext's own signature. kextload's
+# words for it are not known for certain, so the whole evidence is printed for a person to read, whatever this says
+refused_for_library() { printf '%s\n' "$1" | grep -qiE 'dependenc|version|compatible'; }
 finish() { [ "$fail" = 0 ] || exit 1; echo "kpatch-boot $1 OK"; exit 0; }
 
 case "${1:-}" in
 arm)
+  # platform: 10.9 loads an unsigned kext from /Library/Extensions only when its id is listed. The library is left out:
+  #           whether it loads unlisted, as another kext's dependency, is one of the questions
+  [ -f "$RECAULK_BUILD/kext_sig_exception.sh" ] || { echo "FAIL: no $RECAULK_BUILD/kext_sig_exception.sh (shipyard's)"; exit 1; }
+  for id in "$PROBE" "${PROBE}2" "${PROBE}3"; do
+    sudo -n sh "$RECAULK_BUILD/kext_sig_exception.sh" add "$EXCEPTIONS" "$id" 9912.31.1 || bad "could not list $id"
+  done
+  ! grep -q "<key>$LIB</key>" "$EXCEPTIONS" || bad "the library is listed, so its loading would answer nothing"
+  sudo -n launchctl stop com.apple.kextd || bad "could not restart kextd, which holds the old list"
   put n RecaulkPatch
   put probe RecaulkPatchProbe
   { echo '<?xml version="1.0" encoding="UTF-8"?>'
@@ -89,10 +102,17 @@ newer)
   else
     bad "a kext that needs any version did not load while a newer library was on disk: $out"
   fi
+  mark="$(sudo -n awk 'END { print NR }' /var/log/system.log)"
   if out="$(sudo -n kextload "$E/RecaulkPatchProbe3.kext" 2>&1)"; then
     bad "a kext that needs 9912.31.2 loaded against 9912.31.1"
   else
     echo "the third probe, which needs the newer library, was refused: $out"
+    sleep 5	# syslogd writes behind the kernel
+    logged="$(sudo -n awk -v m="$mark" 'NR > m' /var/log/system.log | grep -i -e kpatch-probe3 -e RecaulkPatchProbe3 || :)"
+    echo "the log said: $logged"
+    echo "kextutil says: $(sudo -n kextutil -n -t "$E/RecaulkPatchProbe3.kext" 2>&1 || :)"
+    refused_for_library "$out
+$logged" || bad "nothing says the third probe was refused for the library's version"
   fi
   [ "$(version_of $LIB)" = 9912.31.1 ] || bad "the loaded library changed to '$(version_of $LIB)'"
   finish newer ;;
@@ -119,6 +139,8 @@ missing)
   i=0; while [ ! -s "$LOG" ] && [ "$i" -lt 24 ]; do i=$((i + 1)); sleep 5; done
   [ -s "$LOG" ] || bad "the LaunchDaemon's kextload said nothing in two minutes"
   echo "without the library, kextload said: $(sudo -n cat "$LOG" 2>&1)"
+  echo "kextutil says: $(sudo -n kextutil -n -t "$E/RecaulkPatchProbe.kext" 2>&1 || :)"
+  refused_for_library "$(sudo -n cat "$LOG" 2>&1)" || bad "nothing says the probe was refused for want of its library"
   [ -z "$(version_of $PROBE)" ] || bad "the probe loaded without its library"
   [ -z "$(version_of $LIB)" ] || bad "the library is loaded, though it was removed"
   finish missing ;;

@@ -76,11 +76,11 @@ __attribute__((visibility("default"))) int
 kp_resolve(const char *const *names, uint64_t *live, size_t n, struct kp_kernel *k, char *why, size_t whylen)
 {
 	int err;
-	if (n > KP_MAX_NAMES || k == NULL || (n != 0 && (names == NULL || live == NULL))) {
+	if (n > KP_MAX_NAMES || k == NULL || (n != 0 && live == NULL) || !kp_names_ok(names, n)) {
 		for (size_t i = 0; live != NULL && i < n; i++)
 			live[i] = 0;
 		if (why != NULL)
-			snprintf(why, whylen, "at most %d names, and somewhere to put the answers", KP_MAX_NAMES);
+			snprintf(why, whylen, "at most %d names, none NULL or empty, and somewhere to put the answers", KP_MAX_NAMES);
 		return EINVAL;
 	}
 	memset(k, 0, sizeof *k);

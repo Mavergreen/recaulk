@@ -4,6 +4,9 @@
 #define RECAULK_KPATCH_RULES_H
 #include "../kext/core.h"
 
+/* every one of names[0..n) is a name: not NULL, not empty */
+int kp_names_ok(const char *const *names, size_t n);
+
 /* __DATA,__data's address and size, as an in-memory 64-bit Mach header gives them; ESRCH when it names none, or a
    command or section count runs past what holds it */
 int kp_live_data(const void *mh, uint64_t *addr, uint64_t *size);

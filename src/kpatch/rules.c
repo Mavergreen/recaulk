@@ -7,6 +7,17 @@
 extern int snprintf(char *, size_t, const char *, ...);
 
 int
+kp_names_ok(const char *const *names, size_t n)
+{
+	if (n != 0 && names == NULL)
+		return 0;
+	for (size_t i = 0; i < n; i++)
+		if (names[i] == NULL || names[i][0] == '\0')
+			return 0;
+	return 1;
+}
+
+int
 kp_live_data(const void *hdr, uint64_t *addr, uint64_t *size)
 {
 	const struct mach_header_64 *mh = hdr;
