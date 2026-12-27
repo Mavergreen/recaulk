@@ -983,7 +983,7 @@ static void page_may_refuse_to_go(void) {
         CHECK(waitFor(^BOOL { return [host->loads count] > 0; }), @"%d: %@", way, host->heard);
         letPass(0.3);
         CHECK([host->loads isEqual:@[way == LOAD ? @"fail 7" : @"fail 0"]] && [host->failure code] == NSURLErrorCancelled
-              && [[host->failure domain] isEqual:NSURLErrorDomain], @"%d: %@ %@", way, host->loads, host->failure);
+              && [[host->failure domain] isEqual:NSURLErrorDomain] && [[host->failure userInfo][EHStoppedByPageKey] isEqual:@YES], @"%d: %@ %@", way, host->loads, host->failure);
         CHECK([host->failedURL isEqual:way == RELOAD ? page : other], @"%d: %@", way, host->failedURL);
         CHECK([[host on:@"asked"] isEqual:@[page]] && [[host on:@"bye"] count] == 0, @"%d: %@", way, host->heard);
         CHECK([[view currentURL] isEqual:page] && [[view historyURL] isEqual:page], @"%d: %@ %@", way, [view currentURL], [view historyURL]);
@@ -1012,6 +1012,143 @@ static void page_may_refuse_to_go(void) {
     show(host, view, otherSite(@"page?other"));
     CHECK([[host on:@"asked"] count] == 0, @"%@", host->heard);
     [view close];
+}
+
+// spec: EHEngine.h view:pagePreventsUnload: -- the app is asked about a page that would stay, and may take its time
+@interface Asked : Ears {
+@public
+    NSUInteger questions;
+    void (^onPrevent)(id<EHEngineView> view, void (^answer)(BOOL));
+}
+@end
+@implementation Asked
+- (void)dealloc { [onPrevent release]; [super dealloc]; }
+- (void)view:(id<EHEngineView>)view pagePreventsUnload:(void (^)(BOOL leaveAnyway))answer {
+    questions++;
+    CHECK([view eventLoadNumber] == 0);
+    if (onPrevent) onPrevent(view, answer);
+}
+@end
+static Asked *asked(void) {
+    Asked *host = [[Asked new] autorelease];
+    host->answers = [ears()->answers copy];
+    return host;
+}
+static id<EHEngineView> stayingPage(Asked *host, NSString *page) {
+    id<EHEngineView> view = viewOf(host, 1, [kEcho stringByAppendingString:kStays]);
+    show(host, view, page);
+    value(view, @"1");   // as a person's touch
+    [host->heard removeAllObjects];
+    [host->loads removeAllObjects];
+    return view;
+}
+
+static void app_decides_if_it_stays(void) {
+    enum { RELOAD, LOAD, UNNUMBERED, BACK, ITS_OWN, CLOSE, WAYS };
+    // Later than the 500 ms that a page without an answer gets
+    for (int way = 0; way < WAYS; way++) for (int leaves = 0; leaves < 2; leaves++) for (int late = 0; late < 2; late++) @autoreleasepool {
+        Asked *host = asked();
+        NSString *what = [NSString stringWithFormat:@"%d, leaves %d, late %d", way, leaves, late], *other = served(@"page?other"), *page = served(@"page?stays");
+        id<EHEngineView> view = stayingPage(host, page);
+        if (way == BACK) {
+            tell(host, view, @"let", nil, @"lets");
+            show(host, view, page = served(@"page?stays2"));
+            value(view, @"1");
+            other = served(@"page?stays");
+            [host->heard removeAllObjects];
+            [host->loads removeAllObjects];
+        }
+        __block int yes = 0, no = 0;
+        host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) {
+            CHECK([[from currentURL] isEqual:page], @"%@: %@", what, [from currentURL]);
+            answer = [[answer copy] autorelease];
+            void (^both)(void) = ^{ answer(leaves); answer(!leaves); };   // the first counts
+            if (late) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), both); else both();
+        } copy];
+        if (way == RELOAD) [view reloadIgnoringCache:NO];
+        else if (way == LOAD) [view loadURL:other number:7];
+        else if (way == UNNUMBERED) [view loadURL:other];
+        else if (way == BACK) CHECK([view goBack]);
+        else if (way == ITS_OWN) value(view, @"location.href = 'page?other'; ''");
+        else [view askToUnloadWithCompletion:^(BOOL mayClose) { if (mayClose) yes++; else no++; }];
+        CHECK(waitFor(^BOOL { return host->questions == 1; }), @"%@", what);
+        if (late) { letPass(0.6); CHECK([host->loads count] == 0 && yes + no == 0, @"%@: %@ %d %d", what, host->loads, yes, no); }
+        CHECK(waitFor(^BOOL { return way == CLOSE ? yes + no == 1 : leaves ? [[host->loads lastObject] hasPrefix:@"finish"] : [host->loads count] > 0; }), @"%@: %@", what, host->loads);
+        letPass(0.2);
+        CHECK(host->questions == 1 && [[host on:@"asked"] isEqual:@[page]] && [[host on:@"bye"] count] == (leaves ? 1 : 0), @"%@: %lu %@", what, (unsigned long)host->questions, host->heard);
+        if (way == CLOSE) CHECK(yes == leaves && no == !leaves && [host->loads count] == 0, @"%@: %d %d %@", what, yes, no, host->loads);
+        else {
+            NSString *number = way == LOAD ? @"7" : @"0";
+            NSArray *through = @[[@"start " stringByAppendingString:number], @"commit 0", [@"finish " stringByAppendingString:number]];
+            CHECK([host->loads isEqual:leaves ? through : @[[@"fail " stringByAppendingString:number]]], @"%@: %@", what, host->loads);
+            CHECK(leaves || ([host->failure code] == NSURLErrorCancelled && [[host->failure userInfo][EHStoppedByPageKey] isEqual:@YES]), @"%@: %@", what, host->failure);
+        }
+        CHECK([[view currentURL] isEqual:leaves && way != RELOAD && way != CLOSE ? other : page], @"%@: %@", what, [view currentURL]);
+        if (way != CLOSE || !leaves) checkWorks(host, view, what);
+        [view close];
+    }
+}
+
+// While the app thinks, something else ends the matter; its answer then does nothing
+static void app_answers_too_late(void) {
+    enum { LOADS, STOPS, RELOADS, ASKS_TO_CLOSE, CLOSES, CLOSES_INSIDE, ANOTHER_SITE, WAYS };
+    int listening;
+    NSString *silent = silentURL(&listening);
+    for (int way = 0; way < WAYS; way++) @autoreleasepool {
+        Asked *host = asked();
+        NSString *page = served(@"page?stays"), *next = served(@"page?next");
+        id<EHEngineView> view = stayingPage(host, page);
+        __block void (^later)(BOOL) = nil;
+        host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) {
+            if (way == CLOSES_INSIDE) { [from close]; answer(NO); return; }
+            if (later) { answer(YES); return; }
+            later = [answer copy];
+        } copy];
+        __block int yes = 0, no = 0;
+        [view loadURL:served(@"page?other") number:7];
+        CHECK(waitFor(^BOOL { return host->questions == 1; }), @"%d", way);
+        if (way == LOADS) [view loadURL:next number:8];
+        else if (way == STOPS) [view stop];
+        else if (way == RELOADS) [view reloadIgnoringCache:NO];
+        else if (way == ASKS_TO_CLOSE) [view askToUnloadWithCompletion:^(BOOL mayClose) { if (mayClose) yes++; else no++; }];
+        else if (way == CLOSES) [view close];
+        else if (way == ANOTHER_SITE) [view loadURL:otherSite(@"page?away") number:8];   // of which the page isn't asked
+        letPass(0.1);
+        if (later) { later(YES); later(NO); }
+        if (way == LOADS || way == RELOADS || way == ANOTHER_SITE) CHECK(waitFor(^BOOL { return [[host->loads lastObject] hasPrefix:@"finish"]; }), @"%d: %@", way, host->loads);
+        if (way == ASKS_TO_CLOSE) CHECK(waitFor(^BOOL { return yes + no > 0; }) && yes == 1, @"%d %d", yes, no);
+        letPass(0.3);
+        NSArray *wanted = way == LOADS || way == ANOTHER_SITE ? @[@"fail 7", @"start 8", @"commit 0", @"finish 8"] : way == RELOADS ? @[@"fail 7", @"start 0", @"commit 0", @"finish 0"]
+            : way == STOPS ? @[@"fail 7"] : @[];
+        CHECK([host->loads isEqual:wanted], @"%d: %@", way, host->loads);
+        if (way == LOADS || way == STOPS || way == RELOADS) CHECK([host->failure code] == NSURLErrorCancelled && ![host->failure userInfo][EHStoppedByPageKey], @"%d: %@", way, host->failure);
+        CHECK(host->questions == (way == LOADS || way == RELOADS || way == ASKS_TO_CLOSE ? 2 : 1), @"%d: %lu", way, (unsigned long)host->questions);
+        if (way == STOPS) { CHECK([[view currentURL] isEqual:page]); checkWorks(host, view, @"the page that stayed"); }
+        [view close];
+        [later release];
+    }
+    close(listening);
+}
+
+// A page and its frame both ask to stay: the app is asked once
+static void app_is_asked_once_for_all_frames(void) {
+    for (int closes = 0; closes < 2; closes++) for (int leaves = 0; leaves < 2; leaves++) @autoreleasepool {
+        Asked *host = asked();
+        id<EHEngineView> view = stayingPage(host, served(@"page?stays"));
+        value(view, @"window.asked = 0; new Promise((done) => { const f = document.createElement('iframe'); f.src = 'page?in'; f.onload = done; document.body.append(f); })"
+            ".then(() => { frames[0].addEventListener('beforeunload', (e) => { asked++; e.preventDefault(); }); return ''; })");
+        __block int yes = 0, no = 0;
+        host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) { answer(leaves); } copy];
+        for (int times = 1; times < (leaves ? 2 : 3); times++) {   // each time anew
+            [host->loads removeAllObjects];
+            if (closes) [view askToUnloadWithCompletion:^(BOOL mayClose) { if (mayClose) yes++; else no++; }]; else [view loadURL:served(@"page?other") number:7];
+            CHECK(waitFor(^BOOL { return closes ? yes + no == times : [[host->loads lastObject] hasSuffix:@" 7"] && ![[host->loads lastObject] hasPrefix:@"start"]; }));
+            letPass(0.2);
+            CHECK(host->questions == (NSUInteger)times, @"closes %d, leaves %d: %lu", closes, leaves, (unsigned long)host->questions);
+            CHECK(!closes || (leaves ? yes == 1 : no == times), @"%d %d", yes, no);
+        }
+        [view close];
+    }
 }
 
 // A frame that won't go is no load of the page's; but when the page is to go, a frame of it can keep it
@@ -1403,7 +1540,7 @@ static const EHCase kCases[] = {
     CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(addresses_of_its_own), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
     CASE(first_line_sync), CASE(page_has_no_way_in), CASE(frames_do_not_speak_as_the_page), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
     CASE(told_of_a_page_before_it_speaks), CASE(told_of_a_move_before_it_speaks), CASE(addresses_as_they_are),
-    CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
+    CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(app_decides_if_it_stays), CASE(app_answers_too_late), CASE(app_is_asked_once_for_all_frames), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
     CASE(page_may_stay_open), CASE(page_may_refuse_to_go), CASE(frame_may_refuse_to_go), CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),
     CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted),

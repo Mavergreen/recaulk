@@ -72,10 +72,10 @@ The runtime's `WKUIDelegate` has one private method, which WebKit calls and the 
 
 | Selector | Declared in | Implemented by | Evidence |
 |---|---|---|---|
-| `-[WKUIDelegate _webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:]` | `WKUIDelegatePrivate.h` | `EHWKView.m`, `EHWKLink` | `electron/tests/unit/wk_bridge.m`, cases `sync_in_beforeunload`, `page_may_stay_open`, `page_may_refuse_to_go` and `frame_may_refuse_to_go`, on 10.9.5 with 9625.2.8.11.9.3, 2026-12-26. Without the method the first of them found that the page got no `beforeunload`. |
+| `-[WKUIDelegate _webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:]` | `WKUIDelegatePrivate.h` | `EHWKView.m`, `EHWKLink` | `electron/tests/unit/wk_bridge.m`, cases `sync_in_beforeunload`, `page_may_stay_open`, `page_may_refuse_to_go`, `app_decides_if_it_stays` and `frame_may_refuse_to_go`, on 10.9.5 with 9625.2.8.11.9.3, 2026-12-26. Without the method the first of them found that the page got no `beforeunload`. |
 
 - **What is lost if WebKit drops it:** pages no longer get `beforeunload`, and so can't prevent a close or a load. Nothing else depends on it.
-- It shows no dialog. It is called when the page has prevented its `beforeunload`, and answers NO: the page stays.
+- It shows no dialog. It is called when the page has prevented its `beforeunload`, and answers what the app decides, perhaps later; without an answer from the app, NO: the page stays.
 - WebKit sends no `beforeunload` when the page goes to another site, with the method or without it.
 
 ## Private functions the host calls
