@@ -1,0 +1,70 @@
+# spec: docs/kernel-patch-library.md "Tests" -- the kernel patch library's boot questions, on a disposable 10.9.5 guest that
+#       is restarted between stages. It publishes nothing and never lands on main: a push to the scratch branch is one run,
+#       so the maintainer's approval of that push is the approval of the run. The library's lasting guest job goes into
+#       release.yml when the library does.
+name: kpatch-guest
+
+on:
+  push:
+    branches: [scratch/kernel-patch-library]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kpatch-guest
+  cancel-in-progress: false
+
+jobs:
+  boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Build the library's kexts and test programs
+        env:
+          RECAULK_TEST_PHASE: build
+        run: |
+          set -eu
+          export MAVERICKS_BUILD_ROOT="$RUNNER_TEMP/mm-build"
+          sh build/build-lib.sh
+          sh tests/kpatch-stages-test.sh
+          sh tests/kpatch-rules-test.sh
+          sh tests/kpatch-build-test.sh
+          mkdir mm-build
+          (cd "$MAVERICKS_BUILD_ROOT/$(basename "$PWD")" && tar -cf - stage test-bin) | tar -xf - -C mm-build
+          # spec: tests/guest/kpatch-boot.sh -- 10.9 loads an unsigned kext from /Library/Extensions only when it is listed
+          cp "$SHIPYARD_SCRIPTS/kext_sig_exception.sh" mm-build/
+      - name: Boot Mac OS X 10.9.5 and run what needs no restart
+        id: guest
+        uses: Mavergreen/mavericks-vm@v1
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          # spec: docs/kernel-patch-library.md -- the question is whether every CPU has arrived by the time a LaunchDaemon runs
+          cpu: '4'
+          copyback: false
+          debug-on-error: true
+          run: |
+            set -eu
+            pwd -P > ~/kpatch-dir
+            sw_vers
+            sudo -n true
+            [ ! -e /Library/Extensions/RecaulkPatch.kext ] || { echo "the image already has a RecaulkPatch.kext"; exit 1; }
+            RECAULK_BUILD="$PWD/mm-build" sh tests/guest/run-runtime-tests.sh tests/kpatch-rules-test.sh tests/kpatch-build-test.sh
+      # platform: ssh mavericks reaches the guest from steps after the action's
+      - name: The stages, with a restart between them
+        if: ${{ !cancelled() && steps.guest.outcome != 'skipped' }}
+        run: sh tests/guest/kpatch-stages.sh "$RUNNER_TEMP/kpatch-logs"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.guest.outcome != 'skipped' }}
+        with:
+          name: kpatch-logs
+          path: ${{ runner.temp }}/kpatch-logs
