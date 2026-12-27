@@ -748,6 +748,13 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
 int main(int argc, char **argv) {
     leaveNoCrashReport();
     if (argc != 2) { fprintf(stderr, "usage: main_process DIR\n"); return 2; }
+    if (!getenv("MAIN_PROCESS_HOME_SET")) {      // spec: outside.h
+        setenv("MAIN_PROCESS_HOME_SET", "1", 1);
+        setenv("CFFIXED_USER_HOME", argv[1], 1);
+        execv(argv[0], argv);
+        perror("main_process: execv");
+        return 2;
+    }
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGPIPE, SIG_IGN);   // spec: electron/runtime/host/main.m -- so does the host
     alarm(60);

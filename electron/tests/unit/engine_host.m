@@ -5,6 +5,7 @@
 #import "engine_host.h"
 
 NSString *gServer, *gDirectory;
+NSMutableArray *gOutside;
 const char *gCase = "main";
 int gFailures, gChecks;
 char gFirstFailure[200];

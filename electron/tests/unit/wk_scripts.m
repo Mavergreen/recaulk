@@ -1,6 +1,7 @@
 #import <mach-o/getsect.h>
 #import <mach-o/ldsyms.h>
 #import "engine_host.h"
+#import "outside.h"
 #import "wk_scripts.h"
 
 NSString *carried(NSString *section) {
@@ -71,6 +72,8 @@ int wkMain(int argc, char **argv, const EHCase *cases, size_t count, const EHFor
         gServer = [[NSString stringWithFormat:@"http://127.0.0.1:%s/", argv[1]] retain];
         gDirectory = [@(argv[2]) retain];
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        gOutside = [[NSMutableArray alloc] init];
+        if (!standInForOutside(gOutside)) return 2;
         gForms = forms;
         gEngine = [wkTestEngine() retain];
         for (size_t i = 0; i < count; i++) {

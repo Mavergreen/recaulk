@@ -1,12 +1,14 @@
 # spec: outside.py -- what the host uses that isn't stood in for in outside.m, and why that is right. Each name is here because someone
 #       looked at it: add one only with that done. A group begins with its kind and the reason. The names of WKWebView's engine as it is
-#       on electron-s2-wk (9b33835) are here too.
+#       on electron-s2-wk (4bb6d47) are here too.
+#       "Scratch" is safe to say of files: standInForOutside refuses to go on in the user's own home directory.
+#       Two programs have the whole host and no stand-ins, and outside.py doesn't see them: electron-webkit-host and electron-runtime-host,
+#       of electron/tests/baseline/CMakeLists.txt. They have the host's own main.m, and are for the disposable guest only, where
+#       guest-baseline.sh and guest-stage1.sh start them. Never start them on a machine that someone uses.
 program: links the host's files, and calls one C function of them, which gives a store its name
   store_identifier
 program: has the acceptance only, and neither EHApp nor a window
   acceptance_cli
-program: has stand-ins of its own for the panels and print, and is to take outside.h's with the WKWebView engine's tests
-  engine wk_bridge wk_loads wk_panels
 program: main.m, electron-test-host. Its suites are about real windows, so guest-stage1.sh and CI's runner start it, and nothing here does
   main
 function: the language, memory, text, numbers and queues of this process
@@ -61,15 +63,15 @@ function: draws in its own window or view, which is never ordered in
   CGSMainConnectionID CGSSetWindowBackgroundBlurRadius NSRectFillUsingOperation
 function: only asks the system
   AXIsProcessTrusted CFNetworkCopyProxiesForURL CFNetworkCopySystemProxySettings CFPreferencesCopyAppValue CGDisplayCopyDisplayMode
-  CGDisplayCreateImage CGDisplayIsBuiltin CGDisplayModeGetRefreshRate CGDisplayRotation CGEventSourceSecondsSinceLastEventType
+  CGDisplayIsBuiltin CGDisplayModeGetRefreshRate CGDisplayRotation CGEventSourceSecondsSinceLastEventType
   CGGetActiveDisplayList CGWindowListCopyWindowInfo IOPMCopyCPUPowerStatus IOPSCopyPowerSourcesInfo IOPSGetProvidingPowerSourceType
   LSCopyDefaultHandlerForURLScheme LSGetApplicationForURL LSSharedFileListCopySnapshot LSSharedFileListCreate LSSharedFileListItemResolve
   NSHomeDirectory NSSearchPathForDirectoriesInDomains NSTemporaryDirectory
 function: takes a picture of the screen for the app, and keeps it in memory
-  CGWindowListCreateImage
+  CGDisplayCreateImage CGWindowListCreateImage
 function: writes to standard error
   NSLog
-function: outside.py looks at the names that they are given
+function: outside.py looks at each name that they are given, and a name that isn't a literal has a "lookup" here
   NSClassFromString NSSelectorFromString
 class: each message of theirs that acts is stood in for
   NSAlert NSDistributedNotificationCenter NSDocumentController NSHTTPCookieStorage NSMenu NSOpenPanel NSPasteboard NSPrintOperation
@@ -80,19 +82,23 @@ class: loads what a test names, from its own server or scratch directory
   WKSnapshotConfiguration WKUserContentController WKUserScript WKWebView WKWebViewConfiguration WKWebsiteDataStore WebView
 class: files, all below a scratch directory
   NSFileHandle NSFileManager
+class: its cache is on disk, below the scratch home
+  NSURLCache
+class: loads two frameworks of the system's into this process, SecurityInterface and StoreKit
+  NSBundle
 class: the store is asked only whether it takes payments
   SKPaymentQueue
 class: a value, or something of this process alone
-  CAShapeLayer NSAppleEventManager NSArray NSAssertionHandler NSAutoreleasePool NSBitmapImageRep NSBundle NSCharacterSet NSColor
+  CAShapeLayer NSAppleEventManager NSArray NSAssertionHandler NSAutoreleasePool NSBitmapImageRep NSCharacterSet NSColor
   NSCondition NSData NSDate NSDictionary NSError NSEvent NSGraphicsContext NSHTTPCookie NSHTTPURLResponse NSImage NSJSONSerialization
   NSKeyedArchiver NSLocale NSLock NSMenuItem NSMutableArray NSMutableData NSMutableDictionary NSMutableSet NSMutableString
   NSMutableURLRequest NSNotificationCenter NSNull NSNumber NSObject NSOperationQueue NSPredicate NSPrintInfo NSProcessInfo
-  NSPropertyListSerialization NSRunningApplication NSScanner NSScreen NSSet NSString NSThread NSURL NSURLCache NSURLRequest NSUUID
+  NSPropertyListSerialization NSRunningApplication NSScanner NSScreen NSSet NSString NSThread NSURL NSURLRequest NSUUID
   NSUserNotification NSValue NSView
 message: the host defines these too, or a page's view does what they say to its own page
-  cancel: cancelTracking cancelTrackingWithoutAnimation configuration copy: cut: delete: dockMenu download:didFailWithError:
+  cancel: cancelTracking cancelTrackingWithoutAnimation configuration copy: cut: delegate delete: dockMenu download:didFailWithError:
   download:didReceiveResponse: downloadDidBegin: downloadDidFinish: draggingEntered: hitTest: message paste: pasteAsPlainText:
-  performDragOperation: resizeWithOldSuperviewSize: selectAll: selectWord: stopSpeaking: tryToPerform:with:
+  performDragOperation: resizeWithOldSuperviewSize: selectAll: selectWord: setDelegate: stop stopSpeaking: tryToPerform:with:
 message: from the user's own cookies and cache of addresses, only reads; what is removed is the program's cache
   cookies cookiesForURL: currentDiskUsage removeAllCachedResponses sharedCredentialStorage sharedHTTPCookieStorage sharedURLCache
 message: loads what a test names, from its own server or scratch directory
@@ -101,11 +107,17 @@ message: loads what a test names, from its own server or scratch directory
   sessionWithConfiguration:delegate:delegateQueue: setDeletesFileUponFailure: setDestination:allowOverwrite:
 message: files, all below a scratch directory
   attributesOfItemAtPath:error: closeFile fileExistsAtPath: fileExistsAtPath:isDirectory: fileHandleForWritingAtPath: fileSize
-  initWithFileDescriptor: removeItemAtPath:error: seekToEndOfFile
+  removeItemAtPath:error: seekToEndOfFile writeData:
+message: to EHChannel or EHChildMainProcess, with one end of a socket pair that the test made
+  initWithFileDescriptor:
+message: to a page's window object, which gets the host's bridge
+  setValue:forKey:
+message: saves the setting WebContinuousSpellCheckingEnabled, through NSUserDefaults, which is stood in for
+  setContinuousSpellCheckingEnabled:
 message: to the notification centre, which is nil here
   activationType deliverNotification: deliveredNotifications removeDeliveredNotification:
-message: to a status item, which is nil here
-  removeStatusItem: setHighlightMode:
+message: to a status item, which is outside.m's own
+  setHighlightMode:
 message: to a pasteboard, which is the program's own or a page's drag
   URLFromPasteboard: clearContents dataForType: draggingPasteboard propertyListForType: setData:forType: setString:forType: stringForType: types
 message: ends this program, or answers for it
@@ -114,9 +126,11 @@ message: this program's own events
   addLocalMonitorForEventsMatchingMask:handler: currentAppleEvent locationInWindow mouseLocation mouseLocationOutsideOfEventStream
   nextEventMatchingMask: removeMonitor: setEventHandler:andSelector:forEventClass:andEventID: sharedAppleEventManager
 message: to its own window, which is never ordered in
-  center orderOut: performClose: resignKeyWindow zoom:
+  center close orderOut: performClose: resignKeyWindow zoom:
 message: to the menu, which a program without a menu bar doesn't show
   mainMenu setMainMenu: setServicesMenu:
+lookup: performEditingCommand: has a fixed table of editing commands, and each goes to the page's own view
+  EHWebKit1View(action?:@"")
 message: only asks, or makes or changes an object that isn't shown until one of the messages stood in for
   CGImageForProposedRect:context:hints: TIFFRepresentation URLs action activationPolicy add: addButtonWithTitle: addItem: addSubview:
   addSubview:positioned:relativeTo: allowsMultipleSelection alphaComponent alphaValue backgroundColor backingScaleFactor
@@ -128,22 +142,24 @@ message: only asks, or makes or changes an object that isn't shown until one of 
   frameRectForContentRect: getComponents: greenComponent gridColor headerColor highlightColor icon iconForFile: imageRepWithData:
   initWithCGImage: initWithContentRect:styleMask:backing:defer: initWithFrame: initWithItems: initWithSize:
   initWithTitle:action:keyEquivalent: isContinuousSpellCheckingEnabled isDescendantOf: isDocumentEdited isFlipped isHidden isKeyWindow
-  isMiniaturized isMovable isVisible isZoomed itemArray itemAtIndex: keyEquivalent keyWindow layer lockFocus mainScreen mainWindow
-  notificationCenter numberOfComponents openPanel operatingSystemVersionString pixelsHigh pixelsWide printOperationWithView: processInfo
+  isMiniaturized isMovable isVisible isZoomed itemArray itemAtIndex: keyEquivalent keyWindow layer level lockFocus mainScreen mainWindow
+  notificationCenter numberOfComponents numberOfItems openPanel operatingSystemVersionString pixelsHigh pixelsWide printOperationWithView:
+  processInfo protocol
   redComponent remove: removeFromSuperview representationUsingType:properties: representedObject runningApplicationWithProcessIdentifier:
   savePanel screens selectedControlColor selectedTextBackgroundColor selectedTextColor separatorItem setAction: setActionButtonTitle:
   setAlertStyle: setAllowedFileTypes: setAllowsMultipleSelection: setAllowsOtherFileTypes: setAlphaValue: setAutoenablesItems:
   setAutoresizingMask: setBackgroundColor: setCanChooseDirectories: setCanChooseFiles: setCanCreateDirectories: setCollectionBehavior:
   setConfiguration: setContentAspectRatio: setContentMaxSize: setContentMinSize: setContentResizeIncrements: setContentView:
-  setContinuousSpellCheckingEnabled: setDirectoryURL: setDocumentEdited: setDrawsBackground: setEnabled: setFrame: setFrame:display:
+  setDirectoryURL: setDocumentEdited: setDrawsBackground: setEnabled: setFrame: setFrame:display:
   setFrameOrigin: setFrameSize: setHasActionButton: setHasReplyButton: setHasShadow: setHidden: setIcon: setImage: setImageInterpolation:
   setInformativeText: setKeyEquivalent: setKeyEquivalentModifierMask: setLevel: setMenu: setMessage: setMessageText: setMovable:
   setNameFieldLabel: setNameFieldStringValue: setNeedsDisplay: setOpaque: setPrompt: setReleasedWhenClosed: setRepresentedFilename:
   setRepresentedObject: setResolvesAliases: setResponsePlaceholder: setShowsHiddenFiles: setShowsPrintPanel: setShowsSuppressionButton:
-  setShowsTagField: setSize: setSoundName: setSource: setState: setStyleMask: setSubmenu: setSubtitle: setTag: setTemplate: setTitle:
+  setShowsTagField: setSize: setSoundName: setSource: setState: setStyleMask: setSubmenu: setSubtitle: setTag: setTarget: setTemplate:
+  setTitle:
   setToolTip: setTreatsFilePackagesAsDirectories: setUserInfo: setView: setWantsLayer: setWraps: shadowColor sharedDocumentController
   sharedPrintInfo sharedWorkspace showsSuppressionButton size source standardUserDefaults standardWindowButton: state styleMask submenu
-  subviews superview suppressionButton systemStatusBar tag textColor title undoManager unlockFocus view visibleFrame width window
-  windowBackgroundColor windowFrameTextColor windowNumber
+  subviews superview suppressionButton systemStatusBar tag target textColor title type undoManager unlockFocus view visibleFrame width
+  window windowBackgroundColor windowFrameTextColor windowNumber
 message: EHWKSetup's own property, which has the name of one of NSTask's
   setEnvironment:

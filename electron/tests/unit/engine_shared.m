@@ -390,6 +390,9 @@ void zoom_round_trip(void) {
     CHECK([view spellChecking]);
     [view setSpellChecking:NO];
     CHECK(![view spellChecking]);
+    NSArray *saved = [gOutside filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF CONTAINS 'NSUserDefaults set' AND SELF CONTAINS 'Spell'"]];
+    CHECK((gForms->savesSpelling != nil) == ([saved count] > 0), @"%@", gOutside);
+    for (NSString *each in saved) CHECK([each hasSuffix:gForms->savesSpelling], @"%@", each);
     [view close];
 }
 

@@ -5,6 +5,7 @@
 //   usage: host DIR       DIR  a scratch directory, which is also this program's home
 //   Each case runs twice: with an engine that answers at once, and with one that answers a turn later. HOST_SHOW=1 also
 //   prints what each recorded. Exit 0: every case passed, and nothing was shown on the screen.
+#import <dlfcn.h>
 #import <objc/runtime.h>
 #import "EHEnvironment.h"
 #import "EHApp.h"
@@ -58,6 +59,7 @@ static BOOL standInFor(id object, SEL real, SEL fake) {
 }
 
 static StandInEngine *gEngine;
+static NSMutableArray *gOutside;       // spec: outside.h -- the calls that it noted
 
 // spec: this machine may be someone's desktop -- a window that is asked to show itself takes no focus
 // Nor does this program end when the host ends the app
@@ -250,6 +252,99 @@ static void cookie_set(void) {
 }
 
 // spec: electron/runtime/host/EHApp.m applyRole: -- each role's action, key and modifiers, as they have always been
+// Defined in this program, so that calling it reaches nothing else
+static BOOL isOurs(const void *function) {
+    Dl_info its, ours;
+    return dladdr(function, &its) && dladdr(isOurs, &ours) && its.dli_fbase == ours.dli_fbase;
+}
+static BOOL noted(NSString *what) {
+    NSUInteger at = [gOutside indexOfObject:[@"outside " stringByAppendingString:what]];
+    if (at != NSNotFound) [gOutside removeObjectAtIndex:at];
+    return at != NSNotFound;
+}
+static NSInteger sheetWith(int buttons) {
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    for (int i = 0; i < buttons; i++) [alert addButtonWithTitle:@"x"];
+    [alert beginSheetModalForWindow:nil modalDelegate:nil didEndSelector:NULL contextInfo:NULL];
+    return [NSApp runModalForWindow:nil];
+}
+// spec: outside.h -- what stands in answers as the real one does. Each is asked whose it is first: the real one is never called
+static void outside_answers(void) {
+    BOOL ours = isOurs([NSAlert instanceMethodForSelector:@selector(beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:)])
+        && isOurs([NSApp methodForSelector:@selector(runModalForWindow:)]);
+    CHECK(ours);
+    if (ours) CHECK(sheetWith(1) == NSAlertFirstButtonReturn && sheetWith(2) == NSAlertSecondButtonReturn && sheetWith(3) == NSAlertSecondButtonReturn);
+    // Not with a panel of the system's: making one makes a Documents in the home directory that can't be deleted
+    ours = isOurs([NSApp methodForSelector:@selector(beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:)]);
+    CHECK(ours);
+    if (ours) {
+        sheetWith(2);
+        [NSApp beginSheet:nil modalForWindow:nil modalDelegate:nil didEndSelector:NULL contextInfo:NULL];
+        CHECK([NSApp runModalForWindow:nil] == NSFileHandlingPanelCancelButton);
+    }
+
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    ours = isOurs([defaults methodForSelector:@selector(setObject:forKey:)]) && isOurs([defaults methodForSelector:@selector(removeObjectForKey:)]);
+    CHECK(ours);
+    if (ours) {
+        [defaults setBool:YES forKey:@"OutsideTest"];
+        CHECK([defaults boolForKey:@"OutsideTest"] && noted(@"NSUserDefaults setObject:forKey: OutsideTest"), @"%@", gOutside);
+        CHECK(![defaults persistentDomainForName:[[NSProcessInfo processInfo] processName]][@"OutsideTest"]);
+        [defaults removeObjectForKey:@"OutsideTest"];
+        CHECK(![defaults objectForKey:@"OutsideTest"] && noted(@"NSUserDefaults removeObjectForKey: OutsideTest"), @"%@", gOutside);
+    }
+
+    ours = isOurs(SecKeychainAddGenericPassword) && isOurs(SecKeychainFindGenericPassword);
+    CHECK(ours);
+    if (ours) {
+        const char *account = gLate ? "late" : "early";
+        UInt32 length = 0;
+        void *data = NULL;
+        CHECK(SecKeychainAddGenericPassword(NULL, 4, "test", (UInt32)strlen(account), account, 3, "one", NULL) == errSecSuccess);
+        CHECK(SecKeychainAddGenericPassword(NULL, 4, "test", (UInt32)strlen(account), account, 3, "two", NULL) == errSecDuplicateItem);
+        CHECK(SecKeychainFindGenericPassword(NULL, 4, "test", (UInt32)strlen(account), account, &length, &data, NULL) == errSecSuccess
+              && length == 3 && memcmp(data, "one", 3) == 0);
+        if (data) SecKeychainItemFreeContent(NULL, data);
+    }
+
+    // The host makes itself the default only with a bundle identifier, which no test program has: EHApp.m app.setAsDefaultProtocolClient
+    ours = isOurs(LSSetDefaultHandlerForURLScheme);
+    CHECK(ours);
+    if (ours) CHECK(LSSetDefaultHandlerForURLScheme(CFSTR("recaulk-outside-test"), CFSTR("invalid.recaulk")) == noErr
+                    && noted(@"LSSetDefaultHandlerForURLScheme"), @"%@", gOutside);
+
+    for (NSString *name in @[@"NSTextView", @"NSTextField", @"WebView", @"WebHTMLView", @"WKWebView"]) {
+        Class class = NSClassFromString(name);     // WKWebView: only where Aqua WebKit is
+        CHECK(class || [name isEqual:@"WKWebView"], @"%@", name);
+        if (class) CHECK(isOurs([class instanceMethodForSelector:@selector(startSpeaking:)]), @"%@", name);
+    }
+
+    // A view's PDF is a print operation too, and one that reaches nobody's printer
+    NSView *view = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 9, 9)] autorelease];
+    NSPrintOperation *prints = [NSPrintOperation printOperationWithView:view];
+    ours = isOurs([prints methodForSelector:@selector(runOperation)]);
+    CHECK(ours && ![prints isCopyingOperation]);
+    if (ours) CHECK(![prints runOperation] && noted(@"NSConcretePrintOperation runOperation"), @"%@", gOutside);
+    CHECK([[view dataWithPDFInsideRect:[view bounds]] length] > 0 && !noted(@"NSConcretePrintOperation runOperation"), @"%@", gOutside);
+
+    ours = isOurs([[NSStatusBar systemStatusBar] methodForSelector:@selector(statusItemWithLength:)])
+        && isOurs([[NSStatusBar systemStatusBar] methodForSelector:@selector(removeStatusItem:)]);
+    CHECK(ours);
+    if (!ours) return;
+    [gCalls removeAllObjects];
+    command(@"tray.create", @{@"trayId": @1, @"tooltip": @"a"});
+    command(@"tray.setTitle", @{@"trayId": @1, @"title": @"b"});
+    command(@"tray.setContextMenu", @{@"trayId": @1, @"template": @[@{@"label": @"c"}]});
+    NSStatusItem *item = [gApp valueForKey:@"_trays"][@1];
+    CHECK([[item toolTip] isEqual:@"a"] && [[item title] isEqual:@"b"] && [[item menu] numberOfItems] == 1, @"%@", item);
+    [item retain];
+    command(@"tray.destroy", @{@"trayId": @1});
+    CHECK(noted(@"NSSystemStatusBar statusItemWithLength:") && noted(@"NSSystemStatusBar removeStatusItem:"), @"%@", gOutside);
+    CHECK([[gApp valueForKey:@"_trays"] count] == 0);
+    [item release];
+    EXPECT(@"reply null", @"reply null", @"reply null", @"reply null");
+}
+
 static void menu_roles(void) {
     NSDictionary *wanted = @{
         @"quit": @"terminate: q", @"close": @"performClose: w", @"minimize": @"performMiniaturize: m", @"zoom": @"zoom: ",
@@ -1325,6 +1420,66 @@ static void attachment(void) {
     EXPECT(@"download");
 }
 
+// spec: EHEngine.h view:decidePermission: -- the app answers once, whenever it does, and a window that goes takes no for its page
+static void page_asks_permission(void) {
+    StandInView *page = [[view() retain] autorelease];
+    id<EHEngineViewDelegate> delegate = [[(id)[page delegate] retain] autorelease];
+    EHFrameRef *frame = [EHFrameRef frameWithViewId:kWindow documentId:@"d" frameId:@"f" isMainFrame:YES url:@"https://a.invalid/" origin:@"https://a.invalid"
+                                              world:EHWorldPage attributed:YES];
+    void (^ask)(NSString *) = ^(NSString *name) {
+        [delegate view:page decidePermission:@"media" from:frame decision:^(BOOL allow) { [gCalls addObject:[name stringByAppendingString:allow ? @" may" : @" may not"]]; }];
+    };
+    void (^answer)(int, BOOL) = ^(int requestId, BOOL allow) {
+        command(@"window.answerPermission", @{@"windowId": @(kWindow), @"requestId": @(requestId), @"allow": @(allow)});
+    };
+    ask(@"a"); ask(@"b");
+    turn();
+    NSString *said = @"app told window.asksPermission {isMainFrame: true, permission: \"media\", requestId: %d, url: \"https://a.invalid/\", windowId: 5}";
+    EXPECT(([NSString stringWithFormat:said, 1]), ([NSString stringWithFormat:said, 2]));
+    answer(2, YES);
+    EXPECT(@"b may", @"reply null");
+    answer(2, NO); answer(3, YES);
+    EXPECT(@"reply null", @"reply null");
+    command(@"window.destroy", @{@"windowId": @(kWindow)});
+    CHECK([gCalls containsObject:@"a may not"], @"%@", gCalls);
+    [gCalls removeAllObjects];
+    ask(@"c");
+    EXPECT(@"c may not");
+}
+
+// spec: electron/runtime/js/electron/web-request.js -- each session has its own listeners, and its page's requests go to no other's
+static void requests_of_a_session(void) {
+    NSDictionary *details = @{@"requestId": @"1", @"url": @"http://unit.invalid/a"};
+    void (^started)(int) = ^(int windowId) {
+        id page = [[gApp windowWithId:windowId] page];
+        [[page delegate] view:page request:@"completed" details:details];
+    };
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{@"store": @"x"})});
+    command(@"webRequest.setFilters", @{@"stage": @"completed", @"patterns": @[], @"partition": @"x"});
+    [gCalls removeAllObjects];
+    started(kWindow); started(6);
+    EXPECT(@"app told webRequest.event {partition: \"x\", requestId: \"1\", stage: \"completed\", url: \"http://unit.invalid/a\", windowId: 6}");
+    command(@"webRequest.setFilters", @{@"stage": @"completed", @"patterns": @[]});
+    command(@"webRequest.setFilters", @{@"stage": @"completed", @"patterns": [NSNull null], @"partition": @"x"});
+    [gCalls removeAllObjects];
+    started(kWindow); started(6);
+    EXPECT(@"app told webRequest.event {requestId: \"1\", stage: \"completed\", url: \"http://unit.invalid/a\", windowId: 5}");
+
+    // and so is its download
+    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return @{@"savePath": @"/there"}; }];
+    id page = [[gApp windowWithId:6] page];
+    StandInDownload *download = [[[StandInDownload alloc] initWithURL:@"http://unit.invalid/f" calls:gCalls] autorelease];
+    [gApp engine:nil startedDownload:(id)download inView:page];
+    [[download delegate] download:(id)download decideDestinationForName:@"f" decision:^(NSString *path, BOOL overwrite) { }];
+    NSString *asked = nil;
+    for (NSString *each in gCalls) if ([each hasPrefix:@"app asked download.willDownload"]) asked = each;
+    CHECK([asked rangeOfString:@"partition: \"x\""].length > 0, @"%@", gCalls);
+    [gProcess setAnswer:nil];
+    command(@"window.destroy", @{@"windowId": @6});
+    turn();
+    [gCalls removeAllObjects];
+}
+
 // The app hears of the response even if it destroyed the window when asked about the headers, once, and as upstream told it
 static void response_after_destroy(void) {
     NSDictionary *details = @{@"requestId": @"1", @"url": @"http://unit.invalid/a", @"statusCode": @200, @"responseHeaders": @{},
@@ -1541,8 +1696,8 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(may_start), CASE(may_not_start), CASE(preload_form), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_without_a_name), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),
-    CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
-    CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(page_may_keep_its_window), CASE(page_would_stay), CASE(button_only_tells_the_app), CASE(quit_asks_the_app), CASE(quit_of_the_app), CASE(files_entering),
+    CASE(response_after_destroy), CASE(page_asks_permission), CASE(requests_of_a_session), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
+    CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(outside_answers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(page_may_keep_its_window), CASE(page_would_stay), CASE(button_only_tells_the_app), CASE(quit_asks_the_app), CASE(quit_of_the_app), CASE(files_entering),
     CASE(forced_to_show), CASE(shown_once), CASE(closed_once),
     CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(no_download), CASE(paused_in_will_download), CASE(found_in_will_download),
     CASE(script_that_fails), CASE(commands_name_a_session), CASE(window_of_a_session), CASE(session_that_cannot_be_kept_apart), CASE(cookie_changes),
@@ -1591,7 +1746,8 @@ int main(int argc, char **argv) {
         if (!realpath(argv[1], home)) { perror("host: realpath"); return 2; }
         gHome = [@(home) retain];
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        if (!standInForOutside(nil) || !standInFor([[[NSAlert alloc] init] autorelease], @selector(runModal), @selector(standIn_runModal))
+        gOutside = [[NSMutableArray alloc] init];
+        if (!standInForOutside(gOutside) || !standInFor([[[NSAlert alloc] init] autorelease], @selector(runModal), @selector(standIn_runModal))
             || !standInFor([NSWorkspace sharedWorkspace], @selector(openURL:), @selector(standIn_openURL:))
             || !standInFor(NSApp, @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:))
             || !standInFor(NSApp, @selector(terminate:), @selector(standIn_terminate:))

@@ -87,9 +87,6 @@ function createBrowserWindow(ctx) {
       // default one; apps use the difference as a trust signal.
       this.session = session || (partition ? ctx.sessionNamed(partition) : ctx.session);
       this.partition = partition;
-      // Remembered for the process's lifetime: an app may create a short-lived
-      // window, close it, and still expect session events from work it started.
-      if (this.session && ctx.knownSessions) ctx.knownSessions.add(this.session);
       if (switches.debug) {
         console.error(`[main] webContents ${this.id} session: requested=${!!session} ` +
           `isDefault=${this.session === ctx.session} type=${typeof this.session}`);
@@ -480,6 +477,7 @@ function createBrowserWindow(ctx) {
         throw error;
       }
       this.webContents = new WebContents(this, session, made.partition || '');
+      ctx.applySessionSettings(this.webContents);
       windows.set(this.id, this);
       // Apps hang lifecycle registration off these app-level events; without
       // them a window is never registered and everything gated on its load
@@ -1095,6 +1093,10 @@ function createBrowserWindow(ctx) {
       if (w.rendererInitialized) w.noteHeartbeat();     // it stood still while the app decided: that silence isn't the page's
       if (!leaves) w.wanted = null;
       ctx.channel.post('window.answerUnload', { windowId: w.id, requestId, leaves });
+    },
+    'window.asksPermission': (w, { requestId, permission, url, isMainFrame }) => {
+      ctx.decidePermission(w.webContents, permission, { requestingUrl: url, isMainFrame }, (allow) =>
+        ctx.channel.post('window.answerPermission', { windowId: w.id, requestId, allow }));
     },
     'window.closed': (w) => {
       w.leave();

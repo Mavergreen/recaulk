@@ -30,21 +30,24 @@ function fromHeaderArrays(headers) {
   return out;
 }
 
-function createWebRequest(channel) {
-  const listeners = new Map();
+// Gives each session's, by its partition. The host asks and tells of the session of the page whose request it is.
+function createWebRequests(channel) {
+  const sessions = new Map();     // partition -> stage -> its listener and filter
+  const entryOf = ({ stage, partition = '' }) => sessions.get(partition)?.get(stage);
 
-  const setListener = (stage, filter, listener) => {
+  const setListener = (partition, stage, filter, listener) => {
+    const listeners = sessions.get(partition), own = partition ? { partition } : {};
     // Both (filter, listener) and (listener) are allowed, and a null listener
     // removes the one in place.
     if (typeof filter === 'function') { listener = filter; filter = null; }
     if (typeof listener !== 'function') {
       listeners.delete(stage);
-      channel.post('webRequest.setFilters', { stage, patterns: null });
+      channel.post('webRequest.setFilters', { stage, patterns: null, ...own });
       return;
     }
     const urls = (filter && filter.urls) || [];
     listeners.set(stage, { listener, urls });
-    channel.post('webRequest.setFilters', { stage, patterns: urls });
+    channel.post('webRequest.setFilters', { stage, patterns: urls, ...own });
   };
 
   // Details are shaped the way the app expects to receive them.
@@ -74,7 +77,7 @@ function createWebRequest(channel) {
   // A blocking stage: run the listener, wait for its callback, and hand the
   // response back to the host.
   channel.handle('webRequest.dispatch', (payload) => {
-    const entry = listeners.get(payload.stage);
+    const entry = entryOf(payload);
     if (!entry) return {};
     let response = {};
     let answered = false;
@@ -99,7 +102,7 @@ function createWebRequest(channel) {
 
   // An observing stage: nothing to send back.
   channel.on('event:webRequest.event', (payload) => {
-    const entry = listeners.get(payload.stage);
+    const entry = entryOf(payload);
     if (!entry) return;
     try { entry.listener(detailsFor(payload)); }
     catch (err) {
@@ -107,14 +110,17 @@ function createWebRequest(channel) {
     }
   });
 
-  const webRequest = {};
-  const define = (stage) => {
-    const name = `on${stage[0].toUpperCase()}${stage.slice(1)}`;
-    webRequest[name] = (filter, listener) => setListener(stage, filter, listener);
+  return (partition) => {
+    const webRequest = {};
+    sessions.set(partition, new Map());
+    const define = (stage) => {
+      const name = `on${stage[0].toUpperCase()}${stage.slice(1)}`;
+      webRequest[name] = (filter, listener) => setListener(partition, stage, filter, listener);
+    };
+    BLOCKING_STAGES.forEach(define);
+    OBSERVING_STAGES.forEach(define);
+    return webRequest;
   };
-  BLOCKING_STAGES.forEach(define);
-  OBSERVING_STAGES.forEach(define);
-  return webRequest;
 }
 
-module.exports = { createWebRequest };
+module.exports = { createWebRequests };

@@ -116,8 +116,8 @@ static BOOL EHReflowsDuringLiveResize(void) {
     BOOL _insetWindowButtons;  // the buttons sit further in, as hiddenInset does
     NSView *_cornerClip;       // clips the page to the window's rounded top
     NSMutableDictionary *_statuses;     // address without its fragment -> HTTP status, of what was answered since the last page came
-    NSMutableDictionary *_unloads;      // requestId -> the engine's block, of a page that asked to stay
-    NSInteger _unloadsAsked;
+    NSMutableDictionary *_questions;      // requestId -> the engine's block, of a page that asked to stay or for a permission
+    NSInteger _asked;
     NSMutableSet *_responsesHeld;   // requestIds whose headers the app is being asked about, before responseStarted
 }
 
@@ -218,7 +218,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)dealloc {
     [_page setDelegate:nil];   // closing it can still report a load that ends, and no event may retain this object now
     [self teardown];
-    [_page release]; [_window release]; [_responsesHeld release]; [_statuses release]; [_unloads release]; [_partition release]; [_accepted release]; [_ownPreload release];
+    [_page release]; [_window release]; [_responsesHeld release]; [_statuses release]; [_questions release]; [_partition release]; [_accepted release]; [_ownPreload release];
 
     [super dealloc];
 }
@@ -228,7 +228,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 // Closes the page and cuts every path back into this object.
 - (void)teardown {
     _closed = YES;             // also a view, which has no window to say so
-    for (id requestId in [_unloads allKeys]) [self answerUnload:requestId leaves:NO];
+    for (id requestId in [_questions allKeys]) [self answer:requestId with:NO];
     [_page close];
     [_window setDelegate:nil];
     if (_dragMonitor) {
@@ -450,7 +450,11 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
 }
 
 - (void)view:(id<EHEngineView>)view decidePermission:(NSString *)permission from:(EHFrameRef *)frame
-    decision:(void (^)(BOOL allow))decision { decision(NO); }
+    decision:(void (^)(BOOL allow))decision {
+    if (!_mainProcess || _closed) { decision(NO); return; }
+    [_mainProcess emit:@"window.asksPermission" payload:@{@"windowId": @(_windowId), @"requestId": [self keep:decision],
+        @"permission": permission, @"url": [frame url] ?: @"", @"isMainFrame": @([frame isMainFrame])}];
+}
 
 - (NSArray *)view:(id<EHEngineView>)view menuItemsForContext:(NSDictionary *)context defaults:(NSArray *)items {
     [_mainProcess emit:@"window.contextMenu" payload:@{
@@ -472,17 +476,22 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
 // browser-window.js will-prevent-unload. The app takes the time it needs, as for close.
 - (void)view:(id<EHEngineView>)view pagePreventsUnload:(void (^)(BOOL leaveAnyway))answer {
     if (!_mainProcess || _closed) { answer(NO); return; }
-    if (!_unloads) _unloads = [[NSMutableDictionary alloc] init];
-    NSNumber *requestId = @(++_unloadsAsked);
-    _unloads[requestId] = [[answer copy] autorelease];
+    NSNumber *requestId = [self keep:answer];
     [_mainProcess emit:@"window.pagePreventsUnload" payload:@{@"windowId": @(_windowId), @"requestId": requestId}];
 }
 
-- (void)answerUnload:(id)requestId leaves:(BOOL)leaves {
-    void (^answer)(BOOL) = requestId ? [[_unloads[requestId] retain] autorelease] : nil;
+- (NSNumber *)keep:(void (^)(BOOL))answer {
+    if (!_questions) _questions = [[NSMutableDictionary alloc] init];
+    NSNumber *requestId = @(++_asked);
+    _questions[requestId] = [[answer copy] autorelease];
+    return requestId;
+}
+
+- (void)answer:(id)requestId with:(BOOL)yes {
+    void (^answer)(BOOL) = requestId ? [[_questions[requestId] retain] autorelease] : nil;
     if (!answer) return;
-    [_unloads removeObjectForKey:requestId];
-    answer(leaves);
+    [_questions removeObjectForKey:requestId];
+    answer(yes);
 }
 
 // window.close() in the page. The app isn't asked: UNVERIFIED, read in Electron v28.3.3, WebContents::CloseContents
@@ -611,7 +620,7 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
     [[self retain] autorelease];
     EHApp *app = [self listener];
     NSString *url = details[@"url"];
-    if (![app hasWebRequestListenerFor:stage url:url]) { decision(request); return; }
+    if (![app hasWebRequestListenerFor:stage url:url partition:_partition]) { decision(request); return; }
     NSDictionary *reply = [app askWebRequest:stage details:[self withWindowId:details]];
     if ([reply[@"cancel"] boolValue]) { decision(nil); return; }
 
@@ -640,7 +649,7 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
     if ([stage isEqualToString:@"responseStarted"]) [_responsesHeld removeObject:requestId];
     // The app is asked about these headers, but its answer changes nothing.
     if (![stage isEqualToString:@"headersReceived"]) [app noteWebRequest:stage details:[self withWindowId:details]];
-    else if ([app hasWebRequestListenerFor:stage url:details[@"url"]]) {
+    else if ([app hasWebRequestListenerFor:stage url:details[@"url"] partition:_partition]) {
         NSDictionary *whole = [self withWindowId:details];
         if (!_responsesHeld) _responsesHeld = [[NSMutableSet alloc] init];
         [_responsesHeld addObject:requestId];
@@ -658,6 +667,7 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
 - (NSDictionary *)withWindowId:(NSDictionary *)details {
     NSMutableDictionary *whole = [NSMutableDictionary dictionaryWithDictionary:details];
     whole[@"windowId"] = @(_windowId);
+    if ([_partition length]) whole[@"partition"] = _partition;
     return whole;
 }
 

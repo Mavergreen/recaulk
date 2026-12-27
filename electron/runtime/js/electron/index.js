@@ -14,7 +14,7 @@ const { createApp } = require('./app');
 const { createBrowserWindow } = require('./browser-window');
 const { createNet } = require('./net');
 const { createNativeImage } = require('./native-image');
-const { createWebRequest } = require('./web-request');
+const { createWebRequests } = require('./web-request');
 const { MessageChannelMain, MessagePortMain } = require('./message-channel');
 const { createUtilityProcess } = require('./utility-process');
 const { TouchBar } = require('./touch-bar');
@@ -22,7 +22,6 @@ const { TouchBar } = require('./touch-bar');
 function build(channel, env) {
   // The user agent an Electron build of this app would have presented, which
   // the host also sets on every web view it creates.
-  let defaultUserAgent = env.userAgent || '';
   const ctx = {
     channel,
     // The host sets this with an engine that says which document each message is from (EHEngine.h EHFrameRef attributed). Such
@@ -49,9 +48,6 @@ function build(channel, env) {
   };
 
   // --- session ---
-  // WebKit keeps this per web view, so the session-wide setting is remembered
-  // here and applied to every window.
-  let spellCheckingEnabled = true;
   // What a session does in the engine, each command with the partition whose session it is; the default one, '', isn't named.
   // On WebKit1 the engine has one session, and all of these are about that.
   const sessionCommands = (partition) => {
@@ -113,103 +109,119 @@ function build(channel, env) {
       downloadURL: (url) => channel.post('download.start', own({ url: String(url) })),
     };
   };
-  const permissionHandlers = new Set();      // which kinds the app has set, in any session
-  const notePermissionHandler = (kind, handler) => {
-    if (handler) permissionHandlers.add(kind); else permissionHandlers.delete(kind);
+  const permissionHandlers = new Set();      // each kind that the app has set, by session
+  const requestHandlers = new Map();         // partition -> its setPermissionRequestHandler's
+  const downloadPaths = new Map();           // partition -> its setDownloadPath's
+  const webRequestOf = createWebRequests(channel);
+  const initialSettings = new Map();
+  ctx.applySessionSettings = (contents) => initialSettings.get(contents.partition)(contents);
+  // One for each partition. What an app sets in it is its own; only netLog's file is all of theirs.
+  const createSession = (partition) => {
+    const notePermissionHandler = (kind, handler) => {
+      const its = JSON.stringify([kind, partition]);
+      if (handler) permissionHandlers.add(its); else permissionHandlers.delete(its);
+    };
+    let userAgent = env.userAgent || '', spellCheckingEnabled = true;
+    initialSettings.set(partition, (contents) => {
+      if (userAgent !== ctx.userAgent) contents.setUserAgent(userAgent);
+      if (!spellCheckingEnabled)
+        channel.post('window.setSpellChecking', { windowId: contents.id, enabled: false });
+    });
+    const session = Object.assign(new EventEmitter(), {
+      ...sessionCommands(partition),
+      webRequest: webRequestOf(partition),
+      // Records network activity to a file, which is what netLog is for.
+      netLog: {
+        get currentlyLogging() { return !!netLogState.path; },
+        get currentlyLoggingPath() { return netLogState.path || ''; },
+        startLogging(path) {
+          netLogState.path = String(path);
+          netLogState.entries = [];
+          return Promise.resolve();
+        },
+        stopLogging() {
+          const path = netLogState.path;
+          if (!path) return Promise.resolve('');
+          try {
+            require('fs').writeFileSync(path, JSON.stringify(
+              { log: { version: '1.2', entries: netLogState.entries } }, null, 2));
+          } catch (err) { /* the caller still gets the path */ }
+          netLogState.path = null;
+          netLogState.entries = [];
+          return Promise.resolve(path);
+        },
+      },
+      serviceWorkers: Object.assign(new EventEmitter(), {
+        getAllRunning: () => ({}),
+        getFromVersionID: () => null,
+        startWorkerForScope: () => Promise.reject(new Error('service workers are unavailable')),
+      }),
+      setPermissionRequestHandler(handler) {
+        if (handler) requestHandlers.set(partition, handler); else requestHandlers.delete(partition);
+        notePermissionHandler('request', handler);
+      },
+      // The engine asks none of these: EHEngine.h has a call for a request alone
+      setPermissionCheckHandler(handler) { notePermissionHandler('check', handler); },
+      setDevicePermissionHandler(handler) { notePermissionHandler('device', handler); },
+      setBluetoothPairingHandler(handler) { notePermissionHandler('bluetooth', handler); },
+      setDisplayMediaRequestHandler(handler) {
+        compat.record('session.setDisplayMediaRequestHandler');
+        notePermissionHandler('display media', handler);
+      },
+      setUSBProtectedClassesHandler(handler) {
+        compat.record('session.setUSBProtectedClassesHandler');
+        notePermissionHandler('USB classes', handler);
+      },
+      setCertificateVerifyProc: () => {},      // nor this
+      clearHostResolverCache: () => Promise.resolve(),
+      clearCodeCaches: () => Promise.resolve(),
+      flushStorageData: () => {},
+      getStoragePath: () => `${process.env.HOME}/Library/Caches/${env.appName}`,
+      getBlobData: () => Promise.resolve(Buffer.alloc(0)),
+      allowNTLMCredentialsForDomains: () => {},
+      setSSLConfig: () => {},
+      isPersistent: () => true,
+      getSpellCheckerLanguages: () => ['en-US'],
+      setSpellCheckerLanguages: () => {},
+      getSpellCheckerDictionaryDownloadURL: () => '',
+      setSpellCheckerDictionaryDownloadURL: () => {},
+      listWordsInSpellCheckerDictionary: () => Promise.resolve([]),
+      addWordToSpellCheckerDictionary: () => true,
+      removeWordFromSpellCheckerDictionary: () => true,
+      createInterruptedDownload: () => {},
+      forceReloadProxyConfig: () => Promise.resolve(),
+      closeAllConnections: () => Promise.resolve(),
+      fetch: (input, init) => (typeof fetch === 'function'
+        ? fetch(input, init) : Promise.reject(new Error('fetch unavailable'))),
+      getUserAgent: () => userAgent,
+      setUserAgent: (value) => { userAgent = String(value || userAgent); },
+      setSpellCheckerEnabled: (enabled) => {
+        spellCheckingEnabled = !!enabled;
+        // WebKit keeps this per web view
+        for (const window of BrowserWindow.getAllWindows()) if (ctx.partitionOf(window.webContents.session) === partition)
+          channel.post('window.setSpellChecking', { windowId: window.id, enabled: !!enabled });
+      },
+      isSpellCheckerEnabled: () => spellCheckingEnabled,
+      setProxy: () => Promise.resolve(),
+      setDownloadPath: (path) => { downloadPaths.set(partition, path); },
+    });
+    session.setMaxListeners(0);
+    return session;
   };
-  const defaultSession = Object.assign(new EventEmitter(), {
-    ...sessionCommands(''),
-    webRequest: createWebRequest(channel),
-    // Records network activity to a file, which is what netLog is for.
-    netLog: {
-      get currentlyLogging() { return !!netLogState.path; },
-      get currentlyLoggingPath() { return netLogState.path || ''; },
-      startLogging(path) {
-        netLogState.path = String(path);
-        netLogState.entries = [];
-        return Promise.resolve();
-      },
-      stopLogging() {
-        const path = netLogState.path;
-        if (!path) return Promise.resolve('');
-        try {
-          require('fs').writeFileSync(path, JSON.stringify(
-            { log: { version: '1.2', entries: netLogState.entries } }, null, 2));
-        } catch (err) { /* the caller still gets the path */ }
-        netLogState.path = null;
-        netLogState.entries = [];
-        return Promise.resolve(path);
-      },
-    },
-    serviceWorkers: Object.assign(new EventEmitter(), {
-      getAllRunning: () => ({}),
-      getFromVersionID: () => null,
-      startWorkerForScope: () => Promise.reject(new Error('service workers are unavailable')),
-    }),
-    // This engine has no permission prompts: media and geolocation are governed
-    // by the OS, so a request here is granted and the app is told so.
-    setPermissionRequestHandler(handler) {
-      defaultSession.permissionRequestHandler = handler || null;
-      notePermissionHandler('request', handler);
-    },
-    setPermissionCheckHandler(handler) {
-      defaultSession.permissionCheckHandler = handler || null;
-      notePermissionHandler('check', handler);
-    },
-    setDevicePermissionHandler(handler) { notePermissionHandler('device', handler); },
-    setBluetoothPairingHandler(handler) { notePermissionHandler('bluetooth', handler); },
-    // Nothing here ever asks these two
-    setDisplayMediaRequestHandler(handler) {
-      compat.record('session.setDisplayMediaRequestHandler');
-      notePermissionHandler('display media', handler);
-    },
-    setUSBProtectedClassesHandler(handler) {
-      compat.record('session.setUSBProtectedClassesHandler');
-      notePermissionHandler('USB classes', handler);
-    },
-    setCertificateVerifyProc(proc) { defaultSession.certificateVerifyProc = proc || null; },
-    clearHostResolverCache: () => Promise.resolve(),
-    clearCodeCaches: () => Promise.resolve(),
-    flushStorageData: () => {},
-    getStoragePath: () => `${process.env.HOME}/Library/Caches/${env.appName}`,
-    getBlobData: () => Promise.resolve(Buffer.alloc(0)),
-    allowNTLMCredentialsForDomains: () => {},
-    setSSLConfig: () => {},
-    isPersistent: () => true,
-    getSpellCheckerLanguages: () => ['en-US'],
-    setSpellCheckerLanguages: () => {},
-    getSpellCheckerDictionaryDownloadURL: () => '',
-    setSpellCheckerDictionaryDownloadURL: () => {},
-    listWordsInSpellCheckerDictionary: () => Promise.resolve([]),
-    addWordToSpellCheckerDictionary: () => true,
-    removeWordFromSpellCheckerDictionary: () => true,
-    isSpellCheckerEnabled: () => true,
-    createInterruptedDownload: () => {},
-    forceReloadProxyConfig: () => Promise.resolve(),
-    closeAllConnections: () => Promise.resolve(),
-    fetch: (input, init) => (typeof fetch === 'function'
-      ? fetch(input, init) : Promise.reject(new Error('fetch unavailable'))),
-    getUserAgent: () => defaultUserAgent,
-    setUserAgent: (value) => { defaultUserAgent = String(value || defaultUserAgent); },
-    setSpellCheckerEnabled: (enabled) => {
-      spellCheckingEnabled = !!enabled;
-      for (const window of BrowserWindow.getAllWindows())
-        channel.post('window.setSpellChecking', { windowId: window.id, enabled: !!enabled });
-    },
-    isSpellCheckerEnabled: () => spellCheckingEnabled,
-    setProxy: () => Promise.resolve(),
-    setDownloadPath: (path) => { downloadPath = path; },
-  });
-  defaultSession.setMaxListeners(0);
-  let downloadPath = null;
+  const defaultSession = createSession('');
   const guardedSession = compat.guard('session', defaultSession);
   const partitionSessions = new Map();
   const partitions = new WeakMap();        // session -> partition
   const netLogState = { path: null, entries: [] };
-  // Every session object handed to a window, kept even after the window closes.
-  const knownSessions = new Set();
   ctx.session = guardedSession;
   ctx.permissionHandlers = permissionHandlers;
+  // Whether a page may, by its own session's handler, which may take its time; the first answer counts.
+  // spec: electron/content/grammar.md "Handlers" -- with no handler the runtime denies, where Electron approves
+  ctx.decidePermission = (webContents, permission, details, answer) => {
+    const handler = requestHandlers.get(ctx.partitionOf(webContents.session));
+    if (!handler) return answer(false);
+    try { handler(webContents, permission, (granted) => answer(granted === true), details); } catch (error) { asUncaught(error); }
+  };
   // The partition of what an app gives as a session; false if it is none.
   ctx.storeOf = (session) => (session === guardedSession || session === defaultSession ? '' : partitions.get(session) || false);
   ctx.partitionOf = (session) => partitions.get(session) || '';
@@ -220,15 +232,15 @@ function build(channel, env) {
   };
   // The one that a window has, which was accepted with it
   ctx.sessionNamed = (partition) => {
+    if (!partition) return guardedSession;
     if (!partitionSessions.has(partition)) {
-      const session = compat.guard(`session(${partition})`, Object.assign(Object.create(defaultSession),
-        sessionCommands(partition), { protocol: createProtocol(partition) }));
+      const session = compat.guard(`session(${partition})`, Object.assign(createSession(partition),
+        { protocol: createProtocol(partition) }));
       partitionSessions.set(partition, session);
       partitions.set(session, partition);
     }
     return partitionSessions.get(partition);
   };
-  ctx.knownSessions = knownSessions;
 
   // EHEngine.h setCookieObserver:'s cause, as this release of Electron calls it. Read in shell/browser/api/electron_api_cookies.cc:
   // v40.0.0 has "explicit" for every new cookie, v41.0.0 the three others. Measured at 28.3.3 and 44.12.2.
@@ -325,32 +337,15 @@ function build(channel, env) {
       Object.assign(item, { filename: info.filename || item.filename });
     }
     const event = { preventDefault: () => { event.defaultPrevented = true; }, defaultPrevented: false };
-    const webContents = BrowserWindow.getFocusedWindow()?.webContents || null;
-    // The download is not tied to a known session here, and an app may well be
-    // listening on a partition rather than the default one, so every session
-    // this process handed out hears about it.
-    // Apps listen on whichever session object their window was created with, so
-    // the event goes to every session this process has actually handed out.
-    const listeners = new Set([defaultSession, ...partitionSessions.values(), ...knownSessions]);
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (window.webContents && window.webContents.session) listeners.add(window.webContents.session);
-    }
-    if (switches.debug) {
-      const counts = [...listeners].map((target) =>
-        (typeof target.listenerCount === 'function' ? target.listenerCount('will-download') : '?'));
-      const names = (target) => {
-        try { return Object.keys(target._events || {}).join('|') || 'none'; }
-        catch (err) { return 'unreadable'; }
-      };
-      console.error(`[main] will-download: ${info.filename} -> sessions=${
-        listeners.size} listeners=${counts.join(',')} events=[${
-        [...listeners].map(names).join('] [')}]`);
-    }
-    for (const target of listeners) {
-      try { target.emit('will-download', event, item, webContents); }
-      catch (err) { console.error('[main] will-download handler threw:', err && err.message); }
-    }
+    const { partition = '' } = info, session = ctx.sessionNamed(partition);
+    // The host doesn't say whose page it was, only whose session: it is taken for that session's first
+    const webContents = [...windows.values()].map((window) => window.webContents).find((each) => each.session === session) || null;
+    if (switches.debug)
+      console.error(`[main] will-download: ${info.filename} of "${partition}", listeners=${session.listenerCount('will-download')}`);
+    try { session.emit('will-download', event, item, webContents); }
+    catch (err) { console.error('[main] will-download handler threw:', err && err.message); }
     if (event.defaultPrevented || item.cancelled) return { cancelled: true };
+    const downloadPath = downloadPaths.get(partition);
     return { savePath: item.savePath || (downloadPath
       ? `${downloadPath}/${info.filename || 'download'}` : null) };
   });

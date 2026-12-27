@@ -959,6 +959,85 @@ const cases = {
     } finally { global.setInterval = setInterval; }
   },
 
+  // What an app sets in one session is no other's, and what the host asks is answered by the session that it is about
+  async 'each session has its own handlers and settings'() {
+    const host = start({ userAgent: 'Unit' }), { session, BrowserWindow } = host.electron;
+    const windowIn = (webPreferences) => new BrowserWindow({ webPreferences });
+    const x = session.fromPartition('x'), y = session.fromPartition('y'), other = session.defaultSession, heard = [];
+    const inX = windowIn({ partition: 'x' }), inY = windowIn({ partition: 'y' }), inOther = windowIn({});
+
+    const permission = (window, requestId) => {
+      host.emit('window.asksPermission', { windowId: window.id, requestId, permission: 'media', url: 'https://a.example/', isMainFrame: true });
+      return host.take('window.answerPermission').map((frame) => frame.p);
+    };
+    const answered = (window, requestId, allow) => [{ windowId: window.id, requestId, allow }];
+    assert.deepStrictEqual(permission(inX, 1), answered(inX, 1, false));       // no handler: grammar.md "Handlers"
+    x.setPermissionRequestHandler((contents, ...rest) => { heard.push([contents.id, rest[0], rest[2]]); rest[1](true); });
+    assert.deepStrictEqual(permission(inX, 2), answered(inX, 2, true));
+    assert.deepStrictEqual(heard.splice(0), [[inX.webContents.id, 'media', { requestingUrl: 'https://a.example/', isMainFrame: true }]]);
+    for (const window of [inY, inOther]) assert.deepStrictEqual(permission(window, 3), answered(window, 3, false));
+    let later = null;
+    other.setPermissionRequestHandler((contents, kind, callback) => { later = callback; });
+    assert.deepStrictEqual([permission(inOther, 4), permission(inX, 5), permission(inY, 6)], [[], answered(inX, 5, true), answered(inY, 6, false)]);
+    later(true);
+    assert.deepStrictEqual(host.take('window.answerPermission').map((frame) => frame.p), answered(inOther, 4, true));
+    other.setPermissionRequestHandler(null);
+    assert.deepStrictEqual([permission(inX, 7), permission(inOther, 8)], [answered(inX, 7, true), answered(inOther, 8, false)]);
+    x.setPermissionRequestHandler(() => { throw new Error('mine'); });
+    assert.deepStrictEqual(await uncaught(() => assert.deepStrictEqual(permission(inX, 9), [])), ['mine']);
+    // one session's handler counts, whatever another gives up
+    y.setPermissionCheckHandler(() => true); other.setPermissionCheckHandler(null); x.setPermissionRequestHandler(null);
+    createdBy(host);
+    windowIn({});
+    assert.strictEqual(createdBy(host)[0].creation.handlers.permission, true);
+    y.setPermissionCheckHandler(null);
+    windowIn({});
+    assert.strictEqual(createdBy(host)[0].creation.handlers.permission, false);
+
+    heard.length = 0;
+    const filters = () => host.take('webRequest.setFilters').map((frame) => frame.p);
+    const dispatch = (told) => host.channel.handlers.get('webRequest.dispatch')({ stage: 'beforeRequest', url: 'https://a.example/', ...told });
+    x.webRequest.onBeforeRequest({ urls: ['*'] }, (details, callback) => callback({ cancel: true }));
+    assert.deepStrictEqual([dispatch({ partition: 'x' }), dispatch({ partition: 'y' }), dispatch({})], [{ cancel: true }, {}, {}]);
+    other.webRequest.onBeforeRequest((details, callback) => callback({ redirectURL: 'https://b.example/' }));
+    assert.deepStrictEqual([dispatch({ partition: 'x' }), dispatch({})], [{ cancel: true }, { redirectURL: 'https://b.example/' }]);
+    other.webRequest.onBeforeRequest(null);
+    assert.deepStrictEqual([dispatch({ partition: 'x' }), dispatch({})], [{ cancel: true }, {}]);
+    assert.deepStrictEqual(filters(), [{ stage: 'beforeRequest', patterns: ['*'], partition: 'x' }, { stage: 'beforeRequest', patterns: [] },
+      { stage: 'beforeRequest', patterns: null }]);
+    for (const [one, name] of [[x, 'x'], [other, '']]) one.webRequest.onCompleted(() => heard.push(name));
+    host.emit('webRequest.event', { stage: 'completed', partition: 'x' });
+    host.emit('webRequest.event', { stage: 'completed' });
+    host.emit('webRequest.event', { stage: 'completed', partition: 'y' });
+    assert.deepStrictEqual(heard.splice(0), ['x', '']);
+
+    for (const [one, name] of [[x, 'x'], [other, '']]) one.on('will-download', (event, item, contents) => heard.push([name, contents && contents.id]));
+    x.setDownloadPath('/x'); other.setDownloadPath('/other');
+    const paths = [{ partition: 'x' }, { partition: 'y' }, {}].map((told, i) =>
+      host.channel.handlers.get('download.willDownload')({ downloadId: i + 1, filename: 'f', ...told }).savePath);
+    assert.deepStrictEqual([paths, heard.splice(0)], [['/x/f', null, '/other/f'], [['x', inX.webContents.id], ['', inOther.webContents.id]]]);
+
+    x.setUserAgent('X');
+    assert.deepStrictEqual([x, y, other].map((one) => one.getUserAgent()), ['X', 'Unit', 'Unit']);
+    host.take('window.setSpellChecking');
+    x.setSpellCheckerEnabled(false);
+    assert.deepStrictEqual([host.take('window.setSpellChecking').map((frame) => frame.p.windowId), x.isSpellCheckerEnabled(), other.isSpellCheckerEnabled()],
+      [[inX.id], false, true]);
+
+    const nextWindow = windowIn({ session: x }), named = windowIn({ partition: 'x' });
+    windowIn({ partition: 'y' });
+    windowIn({});
+    assert.deepStrictEqual(host.take('window.setUserAgent').map((frame) => frame.p),
+      [nextWindow, named].map(({ id }) => ({ windowId: id, userAgent: 'X' })));
+    assert.deepStrictEqual(host.take('window.setSpellChecking').map((frame) => frame.p),
+      [nextWindow, named].map(({ id }) => ({ windowId: id, enabled: false })));
+    x.setUserAgent('next');
+    assert.deepStrictEqual([inX, nextWindow, named, windowIn({ partition: 'x' })].map((w) => w.webContents.getUserAgent()),
+      ['Unit', 'X', 'X', 'next']);
+    nextWindow.webContents.setUserAgent('override');
+    assert.strictEqual(nextWindow.webContents.getUserAgent(), 'override');
+  },
+
   // spec: EHApp.m tellOfCookiesIn: -- the host tells a session of its changes once the app listens to it
   async 'each session hears of its own cookies'() {
     const host = start();
