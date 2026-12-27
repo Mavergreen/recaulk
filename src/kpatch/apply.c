@@ -80,13 +80,13 @@ kp_stubs_reached(void)
 }
 
 int
-kp_apply_locked(const struct kp_plan *plan, const struct kp_kernel *k, struct kp_record **out, struct kp_result *r)
+kp_apply_locked(const struct kp_plan *plan, const struct kp_kernel *k, uint64_t *h, struct kp_result *r)
 {
 	int err;
 	uint32_t hook = KP_NO_SITE;	/* the first */
 	struct kp_record *rec;
 
-	*out = NULL;
+	*h = 0;
 	if ((err = kp_plan_check(plan, k, r)) != 0 || (err = kp_records_check(plan, r)) != 0)
 		return err;
 	if ((rec = kp_records_add(plan)) == NULL)
@@ -117,7 +117,7 @@ kp_apply_locked(const struct kp_plan *plan, const struct kp_kernel *k, struct kp
 		return err;
 	}
 	kp_reached |= hook != KP_NO_SITE;
-	*out = rec;
+	*h = rec->id;
 	return 0;
 }
 
@@ -141,11 +141,12 @@ kp_drain(struct kp_record *rec, struct kp_result *r)
 }
 
 int
-kp_restore_locked(struct kp_record *rec, struct kp_result *r)
+kp_restore_locked(uint64_t h, struct kp_result *r)
 {
 	int err;
+	struct kp_record *rec = kp_records_find(h);
 
-	if (!kp_records_has(rec))
+	if (rec == NULL)
 		return kp_say(r, KP_REFUSED, KP_NO_SITE, EINVAL, "no such plan is applied");
 	if (rec->leave == KP_NEVER)
 		return kp_say(r, KP_REFUSED, KP_NO_SITE, EINVAL, "the plan never leaves");

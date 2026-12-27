@@ -4,8 +4,8 @@
 #define RECAULK_KPATCH_APPLY_H
 #include "rules.h"
 
-int kp_apply_locked(const struct kp_plan *plan, const struct kp_kernel *k, struct kp_record **rec, struct kp_result *r);
-int kp_restore_locked(struct kp_record *rec, struct kp_result *r);
+int kp_apply_locked(const struct kp_plan *plan, const struct kp_kernel *k, uint64_t *h, struct kp_result *r);
+int kp_restore_locked(uint64_t h, struct kp_result *r);
 int kp_stubs_reached(void);	/* 1 once a stub's address was in the kernel: a thread may come to it at any later time */
 void kp_nap(void);		/* sleeps 10 ms; the caller of this file supplies it */
 #endif

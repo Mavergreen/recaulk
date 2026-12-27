@@ -254,6 +254,7 @@ kp_plan_check(const struct kp_plan *p, const struct kp_kernel *k, struct kp_resu
 
 /* ---- records ---- */
 static struct kp_record kp_table[KP_MAX_RECORDS];
+static uint64_t kp_last_id;
 #define KP_LINE 64ull
 
 static int
@@ -297,6 +298,7 @@ kp_records_add(const struct kp_plan *p)
 	if (rec == NULL)
 		return NULL;
 	memset(rec, 0, sizeof *rec);
+	rec->id = ++kp_last_id;
 	rec->leave = p->leave;
 	rec->nsites = p->nsites;
 	snprintf(rec->owner, sizeof rec->owner, "%s", p->owner);
@@ -337,11 +339,11 @@ kp_records_held(void)
 	return n;
 }
 
-int
-kp_records_has(const struct kp_record *rec)
+struct kp_record *
+kp_records_find(uint64_t id)
 {
 	for (int t = 0; t < KP_MAX_RECORDS; t++)
-		if (rec == &kp_table[t])
-			return kp_table[t].used != 0;
-	return 0;
+		if (kp_table[t].used && kp_table[t].id == id)
+			return &kp_table[t];
+	return NULL;
 }

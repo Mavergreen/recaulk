@@ -130,13 +130,15 @@ __attribute__((visibility("default"))) int
 kp_apply(const struct kp_plan *plan, struct kp_handle **h, struct kp_result *r)
 {
 	int err = 0;
-	struct kp_record *rec = NULL;
+	uint64_t id = 0;
 	if (h != NULL)
 		*h = NULL;
+	if (r != NULL) {
+		memset(r, 0, sizeof *r);	/* KP_REFUSED */
+		r->site = KP_NO_SITE;
+	}
 	if (plan == NULL || h == NULL || r == NULL)
 		return EINVAL;
-	memset(r, 0, sizeof *r);
-	r->site = KP_NO_SITE;
 	lck_mtx_lock(kp_call_lock);
 	if (!kp_self_known) {
 		static const char *const names[1] = { "_thread_exception_return" };
@@ -145,9 +147,9 @@ kp_apply(const struct kp_plan *plan, struct kp_handle **h, struct kp_result *r)
 			err = kp_resolve_locked(NULL, NULL, 0, &kp_self, r->why, sizeof r->why);
 		kp_self_known = err == 0;
 	}
-	err = err != 0 ? EINVAL : kp_apply_locked(plan, &kp_self, &rec, r);	/* unresolved: KP_REFUSED, which is 0 */
+	err = err != 0 ? EINVAL : kp_apply_locked(plan, &kp_self, &id, r);	/* unresolved: KP_REFUSED, which is 0 */
 	lck_mtx_unlock(kp_call_lock);
-	*h = (struct kp_handle *)(void *)rec;
+	*h = (struct kp_handle *)(uintptr_t)id;
 	return err;
 }
 
@@ -159,7 +161,7 @@ kp_restore(struct kp_handle *h, struct kp_result *r)
 		return EINVAL;
 	memset(r, 0, sizeof *r);
 	lck_mtx_lock(kp_call_lock);
-	err = kp_restore_locked((struct kp_record *)(void *)h, r);
+	err = kp_restore_locked((uint64_t)(uintptr_t)h, r);
 	lck_mtx_unlock(kp_call_lock);
 	return err;
 }

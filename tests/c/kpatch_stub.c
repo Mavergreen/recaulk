@@ -277,6 +277,12 @@ pool(void)
 		for (unsigned j = 0; j < i; j++)
 			CHECK(kp_stub_entry(i) != kp_stub_entry(j));
 	CHECK(sizeof(struct kp_stub) == 64 && (uintptr_t)kp_stubs % 64 == 0);
+	/* platform: 10.9's fbt patches a function's push %rbp; mov %rsp, %rbp and its closing pop %rbp (or leave); ret. A probe
+	   there would run in every hooked call */
+	const uint8_t *from = (const uint8_t *)(uintptr_t)kp_stub_entry(0), *at;
+	for (at = from; !(at[0] == 0x0f && at[1] == 0x0b); at++)		/* to the ud2 at its end */
+		CHECK(memcmp(at, "\x55\x48\x89\xe5", 4) != 0 && memcmp(at, "\x5d\xc3", 2) != 0 && memcmp(at, "\xc9\xc3", 2) != 0);
+	CHECK(at - from > 16 * KP_MAX_STUBS);
 	/* the last entry reaches the last stub; then there are none, and a site's own still answers */
 	unsigned n = 0, last = 0, i;
 	while (kp_stub_get(0x4000 + n, (uintptr_t)orig, 0, &i) == 0) {

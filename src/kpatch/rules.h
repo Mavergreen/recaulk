@@ -32,6 +32,7 @@ struct kp_rsite {
 	char name[KP_MAX_NAME];
 };
 struct kp_record {
+	uint64_t id;		/* never 0, never used again: the kext's handle */
 	uint32_t used, leave, nsites;
 	uint32_t draining;	/* the kernel's bytes are back, but a thread may still be in a handler */
 	char owner[KP_MAX_OWNER], name[KP_MAX_NAME];
@@ -43,6 +44,6 @@ struct kp_record {
 int kp_records_check(const struct kp_plan *p, struct kp_result *r);
 struct kp_record *kp_records_add(const struct kp_plan *p);	/* NULL when the table is full */
 void kp_records_drop(struct kp_record *rec);
-int kp_records_has(const struct kp_record *rec);		/* rec is one of the table's, in use; any pointer may be asked about */
+struct kp_record *kp_records_find(uint64_t id);			/* NULL when no record in use has it; any number may be asked about */
 int kp_records_held(void);					/* how many are in use */
 #endif

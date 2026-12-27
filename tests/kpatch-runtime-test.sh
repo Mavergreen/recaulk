@@ -218,10 +218,6 @@ rm -f "$d/load"; wait
 [ ! -s "$d/failures" ] || bad "while the kext came and went, these failed: $(sort "$d/failures" | uniq -c | tr '\n' ' ')"
 echo "kpatch-runtime-test: loaded, hooked and unloaded $i times under load"
 ! unload $LIB || bad "the library unloaded, though a thread may yet come to one of its stubs"
-# platform: fbt patches the usual function prologue, which the stubs do not have; a probe there would run in every hooked call
-probes="$(sudo -n dtrace -l -n 'fbt:dev.mavergreen.recaulk.patch::' 2>&1 || :)"
-! printf '%s\n' "$probes" | grep -i -e kp_stub_entries -e kp_body || bad "fbt has a probe in the stubs"
-echo "kpatch-runtime-test: fbt lists $(printf '%s\n' "$probes" | grep -c recaulk || :) probes in the library"
 
 load never/RecaulkPatchUser || bad "the kext that never leaves did not load: $(cat "$d/load.log")"
 act apply0; is "over a plan left behind" 16 5

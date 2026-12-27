@@ -9,7 +9,10 @@ answers all of them or none.
 
 `kp_apply` writes a kext's whole plan to the kernel, or nothing, while every CPU is stopped. A plan lists each place, the bytes
 that must be there first, and why no thread can be in the middle of them. The library refuses a plan that touches another
-kext's. `kp_restore` puts the kernel's bytes back, so that the kext can unload.
+kext's. `kp_restore` puts the kernel's bytes back, so that the kext can unload. It compares every place first, those a plan only
+checks too, so a plan should not check bytes the kernel changes by itself. A kext may unload in one of three cases: what it added
+runs only with interrupts off, all it wrote are hooks, or what it wrote uses the kernel's own code and data alone. The last is the
+kext's word: the library can check a pointer for it, but not an instruction.
 
 A plan can also hook a call or a function pointer. The hooked place then reaches a stub of the library's, which calls the kext's
 handler. The handler answers: run the kernel's function as usual, return this value instead, or, where the kernel's function

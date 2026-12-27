@@ -74,7 +74,7 @@ plan(uint32_t leave)
 	memset(&r, 0x5a, sizeof r);
 	return p;
 }
-static struct kp_record *const JUNK = (struct kp_record *)(uintptr_t)1;
+static const uint64_t JUNK = 0x123456789;
 
 /* ---- hooks: a call and a pointer to one original, entered through the bytes the library wrote ---- */
 static volatile int entered, hold, handler_runs, original_runs, naps;
@@ -138,7 +138,7 @@ static void *a_thread(void *to) { return (void *)(uintptr_t)through((uintptr_t)t
 static void
 hooks(void)
 {
-	struct kp_record *h, *h2;
+	uint64_t h = 0, h2 = 0;
 	struct kp_plan p;
 	pthread_t t;
 	void *got;
@@ -177,7 +177,7 @@ hooks(void)
 	CHECK(kp_restore_locked(h, &r) == EBUSY && r.state == KP_DRAINING && r.site == 1 && r.why[0] != '\0');
 	CHECK(naps == 500 && stops == 2 && stock() && armed() == 0 && kp_records_held() == 1);
 	CHECK(through(was) == 1 && handler_runs == 1);
-	CHECK(kp_apply_locked(&p, &whole, &h2, &r) == EBUSY && r.state == KP_CLASH && h2 == NULL);
+	CHECK(kp_apply_locked(&p, &whole, &h2, &r) == EBUSY && r.state == KP_CLASH && h2 == 0);
 	TEXT[519] ^= 1;			/* whatever the kernel holds there by now is not this plan's business */
 	naps = 0;
 	CHECK(kp_restore_locked(h, &r) == EBUSY && r.state == KP_DRAINING && naps == 500 && stops == 2);
@@ -256,7 +256,7 @@ hooks(void)
 int
 main(void)
 {
-	struct kp_record *h, *h2;
+	uint64_t h = 0, h2 = 0;
 	struct kp_plan p;
 
 	alarm(60);	/* a thread that never leaves a handler ends the test, not the run */
@@ -265,8 +265,8 @@ main(void)
 	/* applied, then restored, then applied again */
 	for (int i = 0; i < 3; i++) {
 		p = plan(KP_LEAVE_INTRS_OFF);
-		h = NULL;
-		CHECK(kp_apply_locked(&p, &k, &h, &r) == 0 && r.state == KP_APPLIED && h != NULL && stops == 1);
+		h = 0;
+		CHECK(kp_apply_locked(&p, &k, &h, &r) == 0 && r.state == KP_APPLIED && h != 0 && stops == 1);
 		CHECK(memcmp(TEXT + 64, "\1\2\x33\4", 4) == 0 && kp_records_held() == 1);
 		/* the kext's own copy of the plan does not matter any more */
 		uint8_t was[4];
@@ -282,20 +282,20 @@ main(void)
 	p = plan(KP_NEVER);
 	p.abi = 7;
 	h = JUNK;
-	CHECK(kp_apply_locked(&p, &k, &h, &r) == EINVAL && r.state == KP_REFUSED && h == NULL && stops == 0);
+	CHECK(kp_apply_locked(&p, &k, &h, &r) == EINVAL && r.state == KP_REFUSED && h == 0 && stops == 0);
 	p = plan(KP_NEVER);
 	DATA[70] ^= 1;
 	h = JUNK;
-	CHECK(kp_apply_locked(&p, &k, &h, &r) == ESRCH && r.state == KP_DIFFERS && r.site == 1 && h == NULL);
+	CHECK(kp_apply_locked(&p, &k, &h, &r) == ESRCH && r.state == KP_DIFFERS && r.site == 1 && h == 0);
 	CHECK(TEXT[66] == 3 && kp_records_held() == 0);
 	p = plan(KP_NEVER);
 	real_ncpus = 2;
-	CHECK(kp_apply_locked(&p, &k, &h, &r) == EAGAIN && r.state == KP_CPUS && h == NULL && kp_records_held() == 0);
+	CHECK(kp_apply_locked(&p, &k, &h, &r) == EAGAIN && r.state == KP_CPUS && h == 0 && kp_records_held() == 0);
 	real_ncpus = 1;
 	p = plan(KP_NEVER);
 	TEXT[66] = a_new[0];
 	memcpy(DATA + 64, b_new, 8);
-	CHECK(kp_apply_locked(&p, &k, &h, &r) == EALREADY && r.state == KP_HELD && h == NULL && kp_records_held() == 0);
+	CHECK(kp_apply_locked(&p, &k, &h, &r) == EALREADY && r.state == KP_HELD && h == 0 && kp_records_held() == 0);
 
 	/* a plan that never leaves stays, and guards its bytes */
 	p = plan(KP_NEVER);
@@ -307,8 +307,8 @@ main(void)
 	stops = 0;
 	h2 = JUNK;
 	CHECK(kp_apply_locked(&p, &k, &h2, &r) == EBUSY && r.state == KP_CLASH && strcmp(r.why, "clashes with me/two") == 0);
-	CHECK(h2 == NULL && stops == 0);
-	kp_records_drop(h);
+	CHECK(h2 == 0 && stops == 0);
+	kp_records_drop(kp_records_find(h));
 
 	/* restoring: a site someone changed, one they put back, a missing CPU. The plan stands, and a later try can succeed */
 	p = plan(KP_LEAVE_INTRS_OFF);
@@ -339,11 +339,18 @@ main(void)
 		CHECK(kp_restore_locked(h, &r) == 0 && cr0_writes == 4 * text);
 	}
 
-	/* no such handle: none, one already restored, one outside the table or inside a record */
-	CHECK(kp_restore_locked(NULL, &r) == EINVAL && r.state == KP_REFUSED);
+	/* no such handle: none, one already restored, one never given */
+	CHECK(kp_restore_locked(0, &r) == EINVAL && r.state == KP_REFUSED);
 	CHECK(kp_restore_locked(h, &r) == EINVAL && r.state == KP_REFUSED && strstr(r.why, "no such plan") != NULL);
 	CHECK(kp_restore_locked(JUNK, &r) == EINVAL && r.state == KP_REFUSED);
-	CHECK(kp_restore_locked((struct kp_record *)(void *)((char *)h + 8), &r) == EINVAL && r.state == KP_REFUSED);
+	CHECK(kp_restore_locked(h + 1, &r) == EINVAL && r.state == KP_REFUSED);
+
+	/* a handle used up never names the plan that got its place, which may be another kext's */
+	p = plan(KP_LEAVE_INTRS_OFF);
+	h2 = h;
+	CHECK(kp_apply_locked(&p, &k, &h, &r) == 0 && h != h2);
+	CHECK(kp_restore_locked(h2, &r) == EINVAL && r.state == KP_REFUSED && TEXT[66] == a_new[0] && kp_records_held() == 1);
+	CHECK(kp_restore_locked(h, &r) == 0);
 
 	/* no room for a record: refused before anything is written */
 	struct kp_record *all[KP_MAX_RECORDS];
@@ -352,7 +359,7 @@ main(void)
 		all[i] = kp_records_add(&p);
 		all[i]->nsites = 0;
 	}
-	CHECK(kp_apply_locked(&p, &k, &h, &r) == EINVAL && r.state == KP_REFUSED && h == NULL && stops == 0 && TEXT[66] == 3);
+	CHECK(kp_apply_locked(&p, &k, &h, &r) == EINVAL && r.state == KP_REFUSED && h == 0 && stops == 0 && TEXT[66] == 3);
 	for (int i = 0; i < KP_MAX_RECORDS; i++)
 		kp_records_drop(all[i]);
 

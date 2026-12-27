@@ -17,8 +17,8 @@ struct kp_kernel {
 _Static_assert(sizeof(struct kp_kernel) == 56, "kexts compile this in: a changed size is a new interface");
 
 /* Gives live[i], the running address of names[i] (a symbol of /mach_kernel, with its underscore), and k. 0; or an errno,
-   with every live[i] 0 and the reason in why: ESRCH when a name is not in the kernel, EINVAL for more than KP_MAX_NAMES,
-   or for a name that is NULL or empty.
+   with every live[i] 0 and the reason in why: ESRCH when a name is not in the kernel (or its header gives no
+   __DATA,__data), EINVAL for more than KP_MAX_NAMES, or for a name that is NULL or empty.
    It reads /mach_kernel, on a kernel thread of its own, and waits for that. */
 int kp_resolve(const char *const *names, uint64_t *live, size_t n, struct kp_kernel *k, char *why, size_t whylen);
 
@@ -54,7 +54,7 @@ enum {	/* leave: how the kext may unload */
 				   library can check that of a pointer, but not of an instruction */
 };
 enum {	/* state */
-	KP_REFUSED,		/* a bad plan, or one for another kernel */
+	KP_REFUSED,		/* a bad plan, or one for another kernel; or the library cannot take it now: why says so */
 	KP_APPLIED,
 	KP_HELD,		/* every site already holds the replacement; nothing written */
 	KP_CPUS,		/* not every CPU was running; nothing written, try again */
@@ -76,6 +76,8 @@ struct kp_call {
 	uint64_t value;				/* out: what KP_RETURN returns */
 	uint64_t leave_to, leave_arg[3];	/* out: KP_LEAVE's kernel function and its arguments */
 };
+/* KP_RETURN where the original never returns, KP_LEAVE where it does, a leave_to outside the kernel's __TEXT, or any other
+   answer: all are KP_PASS. */
 typedef void (*kp_handler_t)(struct kp_call *);
 
 /* The kernel holds expect[0..len) at addr; replace[0..write_len) goes to addr + write_off, inside those. A hook gives a
@@ -111,7 +113,9 @@ _Static_assert(sizeof(struct kp_plan) == 56 && __builtin_offsetof(struct kp_plan
     && __builtin_offsetof(struct kp_plan, sites) == 40, "kexts compile this in");
 _Static_assert(sizeof(struct kp_result) == 104, "kexts compile this in");
 
-struct kp_handle;
+struct kp_handle;	/* a number, not an address: once restored it names nothing, ever */
+/* The library has room for 32 plans, and for 32 hooked places until the next restart. A place, its original and its flags take
+   one for good, even when the plan is then refused; the same three again take no other. */
 /* One plan, in one stop of every CPU: all of it or none. 0 with KP_APPLIED and *h; otherwise nothing was written, *h is NULL,
    and the errno goes with r->state: EINVAL KP_REFUSED, EALREADY KP_HELD, EAGAIN KP_CPUS, ESRCH KP_DIFFERS, EBUSY KP_CLASH.
    The library keeps its own copy of the plan. Make this the last step of the kext's start that can fail: a kext
@@ -119,7 +123,7 @@ struct kp_handle;
 int kp_apply(const struct kp_plan *plan, struct kp_handle **h, struct kp_result *r);
 /* Puts back the kernel's bytes, all or none. 0 with KP_RESTORED, and h is gone; otherwise the plan stands, h is still good,
    and the kext must refuse to stop: EINVAL KP_REFUSED (a KP_NEVER plan, or no such handle), EAGAIN KP_CPUS, ESRCH
-   KP_DIFFERS (the kernel no longer holds what the plan wrote).
+   KP_DIFFERS (the kernel no longer holds what the plan wrote, or what a KP_CHECK or the bytes around a write should be).
    For a plan with hooks also EBUSY KP_DRAINING: the kernel's bytes are back and no thread will enter the handlers again, but
    after 5 seconds one is still inside. The kext must refuse to stop, keep all its handlers use, and call again later. */
 int kp_restore(struct kp_handle *h, struct kp_result *r);
