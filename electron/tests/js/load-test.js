@@ -527,6 +527,15 @@ const cases = {
       assert.strictEqual(late, 0);
       host('didFailLoad', { loadId: its.id, url: A, ...CANCELLED });
     }
+    for (const leaves of [false, true]) {                             // its end has a number that its start didn't
+      const { host, load, webContents } = begin(), its = load(A);
+      host('didNavigate', { url: A }); host('domReady'); host('didFinishLoad', { loadId: its.id, url: A });
+      if (leaves) host('didStartLoading');                            // and one that is being left tells no more
+      let late = 0;
+      webContents.on('dom-ready', () => late++);
+      await settled();
+      assert.strictEqual(late, leaves ? 0 : 1);
+    }
   },
   async 'a page that stays when it would go itself leaves nothing behind for the next load'() {
     const { window, host, load, events } = page();
