@@ -271,17 +271,6 @@ class Recorded(unittest.TestCase):
         # Files that only questions without an answer use are not what the records are the answers of.
         now = {path: one for path, one in take_records.digests(r.FIXTURES).items()
                if path.split(os.sep)[0] not in waiting(self.questions)[1]}
-        # Dispatch branch only. Verify the previous record against the exact page
-        # before adding the drop handler while the new page awaits measurement.
-        if 'blank-popup' in waiting(self.questions)[0]:
-            import hashlib
-            page = 'common/pages/page.js'
-            with open(os.path.join(r.FIXTURES, page), 'rb') as f:
-                changed = f.read()
-            addition = b"'recaulkDropped', "
-            self.assertEqual(changed.count(addition), 1)
-            self.assertEqual(hashlib.sha256(changed.replace(addition, b'')).hexdigest(), source['fixtures'][page])
-            del source['fixtures'][page], now[page]
         since = r.load('fixtures-since.json')['files']
         code = {}
         for path in since:

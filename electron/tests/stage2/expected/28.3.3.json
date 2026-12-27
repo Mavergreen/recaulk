@@ -196,28 +196,28 @@
     "claims": {
      "after a relaunch": {
       "got": {
-       "cookie": "4fffbf9cd5e94829af79dbcf9a11e99f",
-       "indexedDB": "4fffbf9cd5e94829af79dbcf9a11e99f",
-       "localStorage": "4fffbf9cd5e94829af79dbcf9a11e99f"
+       "cookie": "b9d1f2173d3e475598b09616596f636b",
+       "indexedDB": "b9d1f2173d3e475598b09616596f636b",
+       "localStorage": "b9d1f2173d3e475598b09616596f636b"
       },
       "want": {
-       "cookie": "4fffbf9cd5e94829af79dbcf9a11e99f",
-       "indexedDB": "4fffbf9cd5e94829af79dbcf9a11e99f",
-       "localStorage": "4fffbf9cd5e94829af79dbcf9a11e99f"
+       "cookie": "b9d1f2173d3e475598b09616596f636b",
+       "indexedDB": "b9d1f2173d3e475598b09616596f636b",
+       "localStorage": "b9d1f2173d3e475598b09616596f636b"
       }
      }
     },
     "controls": {
      "it is written": {
       "got": {
-       "cookie": "4fffbf9cd5e94829af79dbcf9a11e99f",
-       "indexedDB": "4fffbf9cd5e94829af79dbcf9a11e99f",
-       "localStorage": "4fffbf9cd5e94829af79dbcf9a11e99f"
+       "cookie": "b9d1f2173d3e475598b09616596f636b",
+       "indexedDB": "b9d1f2173d3e475598b09616596f636b",
+       "localStorage": "b9d1f2173d3e475598b09616596f636b"
       },
       "want": {
-       "cookie": "4fffbf9cd5e94829af79dbcf9a11e99f",
-       "indexedDB": "4fffbf9cd5e94829af79dbcf9a11e99f",
-       "localStorage": "4fffbf9cd5e94829af79dbcf9a11e99f"
+       "cookie": "b9d1f2173d3e475598b09616596f636b",
+       "indexedDB": "b9d1f2173d3e475598b09616596f636b",
+       "localStorage": "b9d1f2173d3e475598b09616596f636b"
       }
      },
      "nothing of this run is there yet": {
@@ -608,8 +608,8 @@
       }
      },
      "its opener": {
-      "got": "http://127.0.0.1:49251/page.html",
-      "want": "http://127.0.0.1:49251/page.html"
+      "got": "http://127.0.0.1:49250/page.html",
+      "want": "http://127.0.0.1:49250/page.html"
      },
      "sendSync on its preload's first line": {
       "got": "first answer",
@@ -1126,8 +1126,8 @@
       "want": "undefined"
      },
      "its opener": {
-      "got": "http://127.0.0.1:49328/page.html",
-      "want": "http://127.0.0.1:49328/page.html"
+      "got": "http://127.0.0.1:49327/page.html",
+      "want": "http://127.0.0.1:49327/page.html"
      },
      "its script ran": {
       "got": "object",
@@ -1373,28 +1373,28 @@
     "claims": {
      "after a relaunch": {
       "got": {
-       "cookie": "3afa17b25f364899b25adf968ca86997",
-       "indexedDB": "3afa17b25f364899b25adf968ca86997",
-       "localStorage": "3afa17b25f364899b25adf968ca86997"
+       "cookie": "ec081f915e544e1ab47a8fc6f919f2df",
+       "indexedDB": "ec081f915e544e1ab47a8fc6f919f2df",
+       "localStorage": "ec081f915e544e1ab47a8fc6f919f2df"
       },
       "want": {
-       "cookie": "3afa17b25f364899b25adf968ca86997",
-       "indexedDB": "3afa17b25f364899b25adf968ca86997",
-       "localStorage": "3afa17b25f364899b25adf968ca86997"
+       "cookie": "ec081f915e544e1ab47a8fc6f919f2df",
+       "indexedDB": "ec081f915e544e1ab47a8fc6f919f2df",
+       "localStorage": "ec081f915e544e1ab47a8fc6f919f2df"
       }
      }
     },
     "controls": {
      "it is written": {
       "got": {
-       "cookie": "3afa17b25f364899b25adf968ca86997",
-       "indexedDB": "3afa17b25f364899b25adf968ca86997",
-       "localStorage": "3afa17b25f364899b25adf968ca86997"
+       "cookie": "ec081f915e544e1ab47a8fc6f919f2df",
+       "indexedDB": "ec081f915e544e1ab47a8fc6f919f2df",
+       "localStorage": "ec081f915e544e1ab47a8fc6f919f2df"
       },
       "want": {
-       "cookie": "3afa17b25f364899b25adf968ca86997",
-       "indexedDB": "3afa17b25f364899b25adf968ca86997",
-       "localStorage": "3afa17b25f364899b25adf968ca86997"
+       "cookie": "ec081f915e544e1ab47a8fc6f919f2df",
+       "indexedDB": "ec081f915e544e1ab47a8fc6f919f2df",
+       "localStorage": "ec081f915e544e1ab47a8fc6f919f2df"
       }
      },
      "nothing of this run is there yet": {
@@ -2296,6 +2296,138 @@
        "Setting cookie failed"
       ]
      ]
+    }
+   },
+   "verdict": "recorded"
+  },
+  "blank-popup": {
+   "claims": {},
+   "controls": {
+    "about:blank opened": {
+     "got": true,
+     "want": true
+    },
+    "empty opened": {
+     "got": true,
+     "want": true
+    },
+    "omitted opened": {
+     "got": true,
+     "want": true
+    },
+    "ordinary page finished": {
+     "got": true,
+     "want": true
+    },
+    "page opened": {
+     "got": true,
+     "want": true
+    }
+   },
+   "notes": {
+    "about:blank": {
+     "elapsed": 1556,
+     "events": [
+      [
+       "did-start-loading",
+       18
+      ],
+      [
+       "did-navigate",
+       18
+      ],
+      [
+       "dom-ready",
+       21
+      ],
+      [
+       "did-finish-load",
+       22
+      ],
+      [
+       "did-stop-loading",
+       22
+      ]
+     ],
+     "loading": false
+    },
+    "empty": {
+     "elapsed": 1589,
+     "events": [
+      [
+       "did-start-loading",
+       16
+      ],
+      [
+       "did-navigate",
+       16
+      ],
+      [
+       "dom-ready",
+       22
+      ],
+      [
+       "did-finish-load",
+       22
+      ],
+      [
+       "did-stop-loading",
+       22
+      ]
+     ],
+     "loading": false
+    },
+    "omitted": {
+     "elapsed": 1540,
+     "events": [
+      [
+       "did-start-loading",
+       24
+      ],
+      [
+       "did-navigate",
+       25
+      ],
+      [
+       "dom-ready",
+       29
+      ],
+      [
+       "did-finish-load",
+       30
+      ],
+      [
+       "did-stop-loading",
+       30
+      ]
+     ],
+     "loading": false
+    },
+    "page": {
+     "elapsed": 1602,
+     "events": [
+      [
+       "did-start-loading",
+       22
+      ],
+      [
+       "did-navigate",
+       31
+      ],
+      [
+       "dom-ready",
+       39
+      ],
+      [
+       "did-finish-load",
+       39
+      ],
+      [
+       "did-stop-loading",
+       39
+      ]
+     ],
+     "loading": false
     }
    },
    "verdict": "recorded"
@@ -4572,11 +4704,11 @@
     "an unhandled rejection": {
      "ended": 9,
      "errors": [
-      "(node:4609) UnhandledPromiseRejectionWarning: Error: nobody handles this",
+      "(node:4914) UnhandledPromiseRejectionWarning: Error: nobody handles this",
       "    at an unhandled rejection (OWN/app/ended/main.js:69:52)",
       "    at OWN/app/ended/main.js:172:10",
       "(Use `Electron --trace-warnings ...` to show where the warning was created)",
-      "(node:4609) UnhandledPromiseRejectionWarning: Unhandled promise rejection. This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). To terminate the node process on unhandled promise rejection, use the CLI flag `--unhandled-rejections=strict` (see https://nodejs.org/api/cli.html#cli_unhandled_rejections_mode). (rejection id: 1)"
+      "(node:4914) UnhandledPromiseRejectionWarning: Unhandled promise rejection. This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). To terminate the node process on unhandled promise rejection, use the CLI flag `--unhandled-rejections=strict` (see https://nodejs.org/api/cli.html#cli_unhandled_rejections_mode). (rejection id: 1)"
      ],
      "said": [
       "ready",
@@ -4677,8 +4809,7 @@
       "closed",
       "exit 7",
       "quit 7",
-      "after process.exit",
-      "a timer ran"
+      "after process.exit"
      ]
     },
     "process.exit in before-quit": {
@@ -4768,7 +4899,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:22:16 GMT"
+        "Sun, 27 Dec 2026 19:51:11 GMT"
        ]
       ],
       "ok": true,
@@ -4786,7 +4917,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:22:16 GMT"
+        "Sun, 27 Dec 2026 19:51:11 GMT"
        ]
       ],
       "ok": true,
@@ -4808,7 +4939,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:22:16 GMT"
+        "Sun, 27 Dec 2026 19:51:11 GMT"
        ]
       ],
       "ok": true,
@@ -4826,7 +4957,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:22:16 GMT"
+        "Sun, 27 Dec 2026 19:51:11 GMT"
        ]
       ],
       "ok": true,
@@ -4844,7 +4975,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:22:16 GMT"
+        "Sun, 27 Dec 2026 19:51:11 GMT"
        ]
       ],
       "ok": true,
@@ -4862,7 +4993,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:22:16 GMT"
+        "Sun, 27 Dec 2026 19:51:11 GMT"
        ]
       ],
       "ok": true,
@@ -4880,7 +5011,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:22:16 GMT"
+        "Sun, 27 Dec 2026 19:51:11 GMT"
        ]
       ],
       "ok": true,
@@ -4898,7 +5029,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:22:16 GMT"
+        "Sun, 27 Dec 2026 19:51:11 GMT"
        ]
       ],
       "ok": true,
@@ -4916,7 +5047,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:22:16 GMT"
+        "Sun, 27 Dec 2026 19:51:11 GMT"
        ]
       ],
       "ok": true,
@@ -4935,7 +5066,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:22:16 GMT"
+        "Sun, 27 Dec 2026 19:51:11 GMT"
        ]
       ],
       "ok": true,
@@ -4954,7 +5085,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:22:16 GMT"
+        "Sun, 27 Dec 2026 19:51:11 GMT"
        ]
       ],
       "ok": true,
@@ -4973,7 +5104,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:22:16 GMT"
+        "Sun, 27 Dec 2026 19:51:11 GMT"
        ]
       ],
       "ok": true,
@@ -5003,7 +5134,7 @@
      "json": "rejects TypeError: Failed to fetch",
      "missing": "rejects TypeError: Failed to fetch",
      "no-cors": "rejects TypeError: Failed to fetch",
-     "origin": "http://127.0.0.1:49462",
+     "origin": "http://127.0.0.1:49460",
      "same-origin": "rejects TypeError: Failed to fetch",
      "secure": true,
      "with a query": "rejects TypeError: Failed to fetch"
@@ -6048,7 +6179,7 @@
       }
      ],
      "child": {
-      "at": "http://127.0.0.1:49773/quick?child",
+      "at": "http://127.0.0.1:49776/quick?child",
       "name": "other",
       "opener": false
      },
@@ -6120,18 +6251,14 @@
        "url": "SITE/quick?child"
       }
      ],
-     "child": {
-      "at": "http://127.0.0.1:49766/quick?child",
-      "name": "other",
-      "opener": true
-     },
+     "child": "no window",
      "clicks heard": 1,
      "clicks, and if trusted": [
       false
      ],
      "the opener is at": "SITE/quick",
      "the window had to be shown": false,
-     "windows made": 1
+     "windows made": 0
     },
     "a name: click() with a gesture": {
      "a gesture before it": false,
@@ -6170,14 +6297,18 @@
        "url": "SITE/quick?child"
       }
      ],
-     "child": "no window",
+     "child": {
+      "at": "http://127.0.0.1:49769/quick?child",
+      "name": "other",
+      "opener": true
+     },
      "clicks heard": 1,
      "clicks, and if trusted": [
       true
      ],
      "the opener is at": "SITE/quick",
      "the window had to be shown": false,
-     "windows made": 0
+     "windows made": 1
     },
     "no target, noopener: click()": {
      "a gesture before it": false,
@@ -9690,10 +9821,10 @@
      "--enable-zero-copy",
      "--enable-gpu-memory-buffer-compositor-resources",
      "--renderer-client-id=4",
-     "--time-ticks-at-unix-epoch=-1798323544325536",
-     "--launch-time-ticks=182699627",
+     "--time-ticks-at-unix-epoch=-1798400923463646",
+     "--launch-time-ticks=139130515",
      "--shared-files",
-     "--field-trial-handle=1718379636,r,16454625537860061805,15088556124830111777,262144",
+     "--field-trial-handle=1718379636,r,1020106544708039571,16652209474427675039,262144",
      "--enable-features=kWebSQLAccess",
      "--disable-features=SpareRendererForSitePerProcess",
      "--variations-seed-version",
@@ -9723,14 +9854,14 @@
       "OWN/app",
       "fixture=process",
       "step=1",
-      "port=49449",
-      "token=a8c521224cc642109b3ddb1adae05a96",
+      "port=49447",
+      "token=26a6d90ffb4444c0b423e5470bcf1591",
       "data=OWN/data",
       "scratch=OWN/scratch"
      ],
      "execPath": "ELECTRON/Electron.app/Contents/MacOS/Electron",
      "getSystemVersion": "26.7.3",
-     "pid": 2490
+     "pid": 2432
     },
     "names of webFrame that can be listed": [
      "getWebFrameId",
@@ -9764,7 +9895,7 @@
      "nextSibling",
      "routingId"
     ],
-    "pid": 2514,
+    "pid": 2435,
     "sandboxed": true,
     "the main frame's": {
      "firstChild": "object",

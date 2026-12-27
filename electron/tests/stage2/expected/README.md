@@ -16,7 +16,20 @@ Each such record names its fuse in `fuse_off` and has the copy's states in `fuse
 
 `stores` at 44.12.2 gave its whole answer and then never ended, in run 51949593053 too: Electron was still running after 40 s, with nothing left to do but quit. Why isn't known. `never_ended` in `questions.json` declares it, and `test_slugs.py` holds the record to that. A question that is cut short before its last line is INCOMPLETE. It is declared as `cut_short`, or goes on awaiting a run: `awaits_a_run`, everywhere or for that record, and then its answer is kept and not believed.
 
-Since run 51949593053 no older answer changed but one: see `endings` below.
+## Blank popups
+
+Run [52160476272](https://github.com/Mavergreen/recaulk/actions/runs/52160476272) recorded
+`questions.blank-popup.notes` with `python3 -B electron/tests/stage2/run_fixtures.py --record` on macOS.
+The opener requested each child separately. The table gives milliseconds from the request to
+`did-finish-load` in this sample. These are observations, not deadlines.
+
+| Electron | URL omitted | Empty string | `about:blank` | HTTP control |
+|---|---:|---:|---:|---:|
+| 28.3.3 | 30 | 22 | 22 | 39 |
+| 44.12.2 | 28 | 20 | 34 | 41 |
+
+Each child reported `did-start-loading`, `did-navigate`, `dom-ready`, `did-finish-load` and
+`did-stop-loading`, in that order. Each had stopped loading by the end of the observation.
 
 ## Not Electron's behaviour
 

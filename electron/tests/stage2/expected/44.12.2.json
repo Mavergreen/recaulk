@@ -196,28 +196,28 @@
     "claims": {
      "after a relaunch": {
       "got": {
-       "cookie": "c7c87097271449ef975d65efd0e6cd52",
-       "indexedDB": "c7c87097271449ef975d65efd0e6cd52",
-       "localStorage": "c7c87097271449ef975d65efd0e6cd52"
+       "cookie": "d54c1d07273c4aad8acd7efd11eeb548",
+       "indexedDB": "d54c1d07273c4aad8acd7efd11eeb548",
+       "localStorage": "d54c1d07273c4aad8acd7efd11eeb548"
       },
       "want": {
-       "cookie": "c7c87097271449ef975d65efd0e6cd52",
-       "indexedDB": "c7c87097271449ef975d65efd0e6cd52",
-       "localStorage": "c7c87097271449ef975d65efd0e6cd52"
+       "cookie": "d54c1d07273c4aad8acd7efd11eeb548",
+       "indexedDB": "d54c1d07273c4aad8acd7efd11eeb548",
+       "localStorage": "d54c1d07273c4aad8acd7efd11eeb548"
       }
      }
     },
     "controls": {
      "it is written": {
       "got": {
-       "cookie": "c7c87097271449ef975d65efd0e6cd52",
-       "indexedDB": "c7c87097271449ef975d65efd0e6cd52",
-       "localStorage": "c7c87097271449ef975d65efd0e6cd52"
+       "cookie": "d54c1d07273c4aad8acd7efd11eeb548",
+       "indexedDB": "d54c1d07273c4aad8acd7efd11eeb548",
+       "localStorage": "d54c1d07273c4aad8acd7efd11eeb548"
       },
       "want": {
-       "cookie": "c7c87097271449ef975d65efd0e6cd52",
-       "indexedDB": "c7c87097271449ef975d65efd0e6cd52",
-       "localStorage": "c7c87097271449ef975d65efd0e6cd52"
+       "cookie": "d54c1d07273c4aad8acd7efd11eeb548",
+       "indexedDB": "d54c1d07273c4aad8acd7efd11eeb548",
+       "localStorage": "d54c1d07273c4aad8acd7efd11eeb548"
       }
      },
      "nothing of this run is there yet": {
@@ -608,8 +608,8 @@
       }
      },
      "its opener": {
-      "got": "http://127.0.0.1:49887/page.html",
-      "want": "http://127.0.0.1:49887/page.html"
+      "got": "http://127.0.0.1:49889/page.html",
+      "want": "http://127.0.0.1:49889/page.html"
      },
      "sendSync on its preload's first line": {
       "got": "first answer",
@@ -1126,8 +1126,8 @@
       "want": "undefined"
      },
      "its opener": {
-      "got": "http://127.0.0.1:49964/page.html",
-      "want": "http://127.0.0.1:49964/page.html"
+      "got": "http://127.0.0.1:49966/page.html",
+      "want": "http://127.0.0.1:49966/page.html"
      },
      "its script ran": {
       "got": "object",
@@ -1373,28 +1373,28 @@
     "claims": {
      "after a relaunch": {
       "got": {
-       "cookie": "936a084268ff4445a162aad003fad28c",
-       "indexedDB": "936a084268ff4445a162aad003fad28c",
-       "localStorage": "936a084268ff4445a162aad003fad28c"
+       "cookie": "5f3acce9c83b465aa3bf9943d8599752",
+       "indexedDB": "5f3acce9c83b465aa3bf9943d8599752",
+       "localStorage": "5f3acce9c83b465aa3bf9943d8599752"
       },
       "want": {
-       "cookie": "936a084268ff4445a162aad003fad28c",
-       "indexedDB": "936a084268ff4445a162aad003fad28c",
-       "localStorage": "936a084268ff4445a162aad003fad28c"
+       "cookie": "5f3acce9c83b465aa3bf9943d8599752",
+       "indexedDB": "5f3acce9c83b465aa3bf9943d8599752",
+       "localStorage": "5f3acce9c83b465aa3bf9943d8599752"
       }
      }
     },
     "controls": {
      "it is written": {
       "got": {
-       "cookie": "936a084268ff4445a162aad003fad28c",
-       "indexedDB": "936a084268ff4445a162aad003fad28c",
-       "localStorage": "936a084268ff4445a162aad003fad28c"
+       "cookie": "5f3acce9c83b465aa3bf9943d8599752",
+       "indexedDB": "5f3acce9c83b465aa3bf9943d8599752",
+       "localStorage": "5f3acce9c83b465aa3bf9943d8599752"
       },
       "want": {
-       "cookie": "936a084268ff4445a162aad003fad28c",
-       "indexedDB": "936a084268ff4445a162aad003fad28c",
-       "localStorage": "936a084268ff4445a162aad003fad28c"
+       "cookie": "5f3acce9c83b465aa3bf9943d8599752",
+       "indexedDB": "5f3acce9c83b465aa3bf9943d8599752",
+       "localStorage": "5f3acce9c83b465aa3bf9943d8599752"
       }
      },
      "nothing of this run is there yet": {
@@ -2300,6 +2300,138 @@
    },
    "verdict": "recorded"
   },
+  "blank-popup": {
+   "claims": {},
+   "controls": {
+    "about:blank opened": {
+     "got": true,
+     "want": true
+    },
+    "empty opened": {
+     "got": true,
+     "want": true
+    },
+    "omitted opened": {
+     "got": true,
+     "want": true
+    },
+    "ordinary page finished": {
+     "got": true,
+     "want": true
+    },
+    "page opened": {
+     "got": true,
+     "want": true
+    }
+   },
+   "notes": {
+    "about:blank": {
+     "elapsed": 1537,
+     "events": [
+      [
+       "did-start-loading",
+       34
+      ],
+      [
+       "did-navigate",
+       34
+      ],
+      [
+       "dom-ready",
+       34
+      ],
+      [
+       "did-finish-load",
+       34
+      ],
+      [
+       "did-stop-loading",
+       34
+      ]
+     ],
+     "loading": false
+    },
+    "empty": {
+     "elapsed": 1526,
+     "events": [
+      [
+       "did-start-loading",
+       20
+      ],
+      [
+       "did-navigate",
+       20
+      ],
+      [
+       "dom-ready",
+       20
+      ],
+      [
+       "did-finish-load",
+       20
+      ],
+      [
+       "did-stop-loading",
+       20
+      ]
+     ],
+     "loading": false
+    },
+    "omitted": {
+     "elapsed": 1535,
+     "events": [
+      [
+       "did-start-loading",
+       28
+      ],
+      [
+       "did-navigate",
+       28
+      ],
+      [
+       "dom-ready",
+       28
+      ],
+      [
+       "did-finish-load",
+       28
+      ],
+      [
+       "did-stop-loading",
+       28
+      ]
+     ],
+     "loading": false
+    },
+    "page": {
+     "elapsed": 1536,
+     "events": [
+      [
+       "did-start-loading",
+       34
+      ],
+      [
+       "did-navigate",
+       39
+      ],
+      [
+       "dom-ready",
+       41
+      ],
+      [
+       "did-finish-load",
+       41
+      ],
+      [
+       "did-stop-loading",
+       41
+      ]
+     ],
+     "loading": false
+    }
+   },
+   "verdict": "recorded"
+  },
   "boxes": {
    "claims": {},
    "controls": {},
@@ -2559,7 +2691,7 @@
       "arrived": "Array/Array{length 4, 0: String/String{holds s, 0: \"s\"}, 1: Number/Number{holds 1}, 2: Boolean/Boolean{holds true}, 3: BigInt/BigInt{holds 3}}"
      },
      "buffer": {
-      "arrived": "Uint8Array/Uint8Array(97,98 at 21328 of 65536 ArrayBuffer(65536))"
+      "arrived": "Uint8Array/Uint8Array(97,98 at 21352 of 65536 ArrayBuffer(65536))"
      },
      "bytesInALargerBuffer": {
       "arrived": "Uint8Array/Uint8Array(0,0,0,0 at 8 of 64 ArrayBuffer(64))"
@@ -2672,7 +2804,7 @@
     },
     "from the app, by sendSync": {
      "buffer": {
-      "arrived": "Uint8Array/Uint8Array(97,98 at 22400 of 65536 ArrayBuffer(65536))"
+      "arrived": "Uint8Array/Uint8Array(97,98 at 22424 of 65536 ArrayBuffer(65536))"
      },
      "function": {
       "arrived": "\"the app got Error: An object could not be cloned.\""
@@ -4632,11 +4764,11 @@
     "an unhandled rejection": {
      "ended": 9,
      "errors": [
-      "(node:10734) UnhandledPromiseRejectionWarning: Error: nobody handles this",
+      "(node:11002) UnhandledPromiseRejectionWarning: Error: nobody handles this",
       "    at an unhandled rejection (OWN/app/ended/main.js:69:52)",
       "    at OWN/app/ended/main.js:172:10",
       "(Use `Electron --trace-warnings ...` to show where the warning was created)",
-      "(node:10734) UnhandledPromiseRejectionWarning: Unhandled promise rejection. This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). To terminate the node process on unhandled promise rejection, use the CLI flag `--unhandled-rejections=strict` (see https://nodejs.org/api/cli.html#cli_unhandled_rejections_mode). (rejection id: 1)"
+      "(node:11002) UnhandledPromiseRejectionWarning: Unhandled promise rejection. This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). To terminate the node process on unhandled promise rejection, use the CLI flag `--unhandled-rejections=strict` (see https://nodejs.org/api/cli.html#cli_unhandled_rejections_mode). (rejection id: 1)"
      ],
      "said": [
       "ready",
@@ -4827,7 +4959,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:25:58 GMT"
+        "Sun, 27 Dec 2026 19:54:49 GMT"
        ]
       ],
       "ok": true,
@@ -4845,7 +4977,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:25:58 GMT"
+        "Sun, 27 Dec 2026 19:54:49 GMT"
        ]
       ],
       "ok": true,
@@ -4867,7 +4999,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:25:58 GMT"
+        "Sun, 27 Dec 2026 19:54:49 GMT"
        ]
       ],
       "ok": true,
@@ -4885,7 +5017,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:25:58 GMT"
+        "Sun, 27 Dec 2026 19:54:49 GMT"
        ]
       ],
       "ok": true,
@@ -4903,7 +5035,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:25:58 GMT"
+        "Sun, 27 Dec 2026 19:54:49 GMT"
        ]
       ],
       "ok": true,
@@ -4921,7 +5053,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:25:58 GMT"
+        "Sun, 27 Dec 2026 19:54:49 GMT"
        ]
       ],
       "ok": true,
@@ -4939,7 +5071,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:25:58 GMT"
+        "Sun, 27 Dec 2026 19:54:49 GMT"
        ]
       ],
       "ok": true,
@@ -4957,7 +5089,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:25:58 GMT"
+        "Sun, 27 Dec 2026 19:54:49 GMT"
        ]
       ],
       "ok": true,
@@ -4975,7 +5107,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:25:58 GMT"
+        "Sun, 27 Dec 2026 19:54:49 GMT"
        ]
       ],
       "ok": true,
@@ -4994,7 +5126,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:25:58 GMT"
+        "Sun, 27 Dec 2026 19:54:49 GMT"
        ]
       ],
       "ok": true,
@@ -5013,7 +5145,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:25:58 GMT"
+        "Sun, 27 Dec 2026 19:54:49 GMT"
        ]
       ],
       "ok": true,
@@ -5032,7 +5164,7 @@
        ],
        [
         "last-modified",
-        "Sat, 26 Dec 2026 22:25:58 GMT"
+        "Sun, 27 Dec 2026 19:54:49 GMT"
        ]
       ],
       "ok": true,
@@ -5062,7 +5194,7 @@
      "json": "rejects TypeError: Failed to fetch",
      "missing": "rejects TypeError: Failed to fetch",
      "no-cors": "rejects TypeError: Failed to fetch",
-     "origin": "http://127.0.0.1:50096",
+     "origin": "http://127.0.0.1:50100",
      "same-origin": "rejects TypeError: Failed to fetch",
      "secure": true,
      "with a query": "rejects TypeError: Failed to fetch"
@@ -9955,13 +10087,13 @@
      "--enable-zero-copy",
      "--enable-gpu-memory-buffer-compositor-resources",
      "--renderer-client-id=4",
-     "--launch-time-ticks=404871999",
+     "--launch-time-ticks=356933278",
      "--shared-files",
-     "--field-trial-handle=1718379636,r,16523785098433483253,2206176300742285434,262144",
+     "--field-trial-handle=1718379636,r,14685471990514596488,8423907887728909180,262144",
      "--enable-features=PdfUseShowSaveFilePicker,ScreenCaptureKitPickerScreen,ScreenCaptureKitStreamPickerSonoma",
      "--disable-features=DropInputEventsWhilePaintHolding,LocalNetworkAccessChecks,ScreenAIOCREnabled,SpareRendererForSitePerProcess,TimeoutHangingVideoCaptureStarts,TraceSiteInstanceGetProcessCreation",
      "--variations-seed-version",
-     "--pseudonymization-salt-handle=1935764596,r,9781710068874924470,8182540651999326789,4",
+     "--pseudonymization-salt-handle=1935764596,r,517691186556409764,9513360877155324374,4",
      "--trace-process-track-uuid=3190708990060038890",
      "--seatbelt-client=53"
     ],
@@ -9989,17 +10121,17 @@
       "OWN/app",
       "fixture=process",
       "step=1",
-      "port=50084",
-      "token=c11aad0f9d3847a49b7bb5da4717d5c8",
+      "port=50087",
+      "token=37cb589640db4cac9eaf9711352c7039",
       "data=OWN/data",
       "scratch=OWN/scratch"
      ],
      "execPath": "ELECTRON/Electron.app/Contents/MacOS/Electron",
      "getSystemVersion": "26.7.3",
-     "pid": 7108
+     "pid": 7334
     },
     "names of webFrame that can be listed": [],
-    "pid": 7111,
+    "pid": 7339,
     "sandboxed": true,
     "the main frame's": {
      "firstChild": "object",
