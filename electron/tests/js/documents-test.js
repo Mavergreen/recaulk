@@ -418,6 +418,25 @@ const cases = {
     assert.deepStrictEqual([asked(), host.take('protocol.unregister')], [[], []]);
   },
 
+  // Regression for Task 10 M2. Preserve binary uploads in both handler interfaces.
+  async 'scheme uploads stay in the originating session'() {
+    const host = start({ attributed: true }), { protocol, session } = host.electron;
+    host.answers['protocol.register'] = () => 1;
+    const seen = [];
+    protocol.registerBufferProtocol('mine', (request, callback) => {
+      seen.push(['legacy', request.uploadData[0].bytes, request.bodyBase64]);
+      callback(Buffer.from('ok'));
+    });
+    session.fromPartition('x').protocol.handle('mine', async (request) => {
+      seen.push(['fetch', Buffer.from(await request.arrayBuffer()), request.bodyBase64]);
+      return { data: 'ok' };
+    });
+    for (const [partition, requestId, bodyBase64] of [['', 1, 'AP8='], ['x', 2, '/wA=']])
+      host.emit('protocol.request', { requestId, scheme: 'mine', url: 'mine://x/', method: 'POST', partition, bodyBase64 });
+    await settle();
+    assert.deepStrictEqual(seen, [['legacy', Buffer.from([0, 255]), undefined], ['fetch', Buffer.from([255, 0]), undefined]]);
+  },
+
   // GENUINE: the same record, H11 of its reading: a name that one session has taken can still be taken in another, and ends in one alone.
   // spec: EHEngine.h startedSchemeRequest: -- "partition", "" for the default session
   async 'a request is answered by its own session, or by nobody'() {
@@ -1042,6 +1061,8 @@ const cases = {
   async 'cookie domains include the domain and its subdomains only'() {
     const host = start();
     const jar = host.electron.session.fromPartition('one').cookies;
+    await assert.rejects(jar.get({ domain: 7 }), TypeError);
+    assert.deepStrictEqual(host.take('cookies.get'), []);
     const entries = ['example.com', '.Example.COM', 'a.example.com', 'badexample.com', 'example.com.evil.net']
       .map((domain) => ({ domain, name: 'n' }));
     for (const domain of ['example.com', '.EXAMPLE.com']) {

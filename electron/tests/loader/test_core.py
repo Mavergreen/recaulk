@@ -171,6 +171,38 @@ class Core(run.Base):
         self.assertEqual([x["kind"] for x in self.written].count("launched"), 1)
         self.assertIn("store of an app", self.calls)
 
+    def test_form_post_to_a_session_scheme(self):
+        self.write("preload.js", "// No page API needed")
+        self.write("main.js", APP % """
+          const { session } = require('electron');
+          const partition = 'form';
+          const preload = require('path').join(__dirname, 'preload.js');
+          let finish;
+          const posted = new Promise(resolve => { finish = resolve; });
+          session.fromPartition(partition).protocol.handle('unit', async request => {
+            if (request.method === 'POST') {
+              report('posted', [Buffer.from(await request.clone().arrayBuffer()).toString('hex')]);
+              report('text', typeof request.text === 'function' ? await request.text() : null);
+              return { url: 'sink://other/landing' };
+            }
+            return { mimeType: 'text/html', data: '<form method="post" action="unit://app/submit"><input name="key" value="a b"></form>' };
+          });
+          session.fromPartition(partition).protocol.handle('sink', async request => {
+            finish([request.method, !!request.uploadData, Object.keys(request.headers)]);
+            return { mimeType: 'text/html', data: 'posted' };
+          });
+          const win = new BrowserWindow({ show: false, webPreferences: { partition, preload } });
+          await win.loadURL('unit://app/index.html');
+          await win.webContents.executeJavaScript('setTimeout(() => document.forms[0].submit(), 0); true');
+          report('redirect', await posted);
+        """)
+        self.receipt = self.of(run.t.PASEO, recorded(partition="form", preload="app.asar/preload.js"))
+        self.write_receipt()
+        self.assertEqual(self.start(), 0, self.said)
+        self.assertEqual(self.reports["redirect"], ["GET", False, []], self.said)
+        self.assertEqual(self.reports["text"], "key=a+b", self.said)
+        self.assertEqual(self.reports["posted"], [b"key=a+b".hex()], self.said)
+
     def test_same_scheme_in_two_sessions(self):
         self.write("preload.js", "// No page API needed")
         self.write("main.js", APP % """

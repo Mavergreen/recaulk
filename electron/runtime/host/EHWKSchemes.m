@@ -80,11 +80,28 @@ static NSInteger gLastRequest;           // the host knows a request by its numb
     id<EHEngineDelegate> delegate = [engine delegate];
     if (!delegate || ![self has:[url scheme]]) { [self fail:task code:NSURLErrorUnsupportedURL why:@"nothing answers for this scheme"]; return; }
     NSURLRequest *request = [task->task request];
+    // As for HTTP destinations, fetch the replacement resource without forwarding the original upload or headers.
+    if (task->hops) {
+        NSMutableURLRequest *replacement = [NSMutableURLRequest requestWithURL:url];
+        if ([[request HTTPMethod] isEqual:@"HEAD"]) [replacement setHTTPMethod:@"HEAD"];
+        request = replacement;
+    }
+    NSData *body = [request HTTPBody];
+    if (!body && ([request HTTPBodyStream] || [[request valueForHTTPHeaderField:@"Content-Length"] longLongValue] > 0)) {
+        NSLog(@"[host] refusing custom scheme upload without a readable body");
+        [self fail:task code:NSURLErrorRequestBodyStreamExhausted why:@"custom scheme upload unavailable"];
+        return;
+    }
     NSNumber *requestId = @(++gLastRequest);
     _waiting[requestId] = task;
-    [delegate engine:engine startedSchemeRequest:@{@"requestId": requestId, @"url": EHWKTextOfURL(url) ?: @"",
+    NSMutableDictionary *details = [@{@"requestId": requestId, @"url": EHWKTextOfURL(url) ?: @"",
         @"method": [request HTTPMethod] ?: @"GET", @"headers": [request allHTTPHeaderFields] ?: @{}, @"scheme": [[url scheme] lowercaseString],
-        @"partition": [_store name]}];
+        @"partition": [_store name]} mutableCopy];
+    if (body) details[@"bodyBase64"] = [body base64EncodedStringWithOptions:0];
+    else if ([[request HTTPMethod] isEqual:@"POST"])
+        NSLog(@"[host] custom scheme request has no readable body. Upload data may be missing.");
+    [delegate engine:engine startedSchemeRequest:details];
+    [details release];
 }
 
 #pragma mark - What the app answers

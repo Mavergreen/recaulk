@@ -56,6 +56,7 @@ function build(channel, env) {
       get: (filter) => {
         // The engine's substring filter can omit mixed-case matches. Apply the domain constraint here.
         const { domain, ...rest } = filter || {};
+        if (domain != null && typeof domain !== 'string') return Promise.reject(new TypeError('Expected a domain string'));
         const pending = channel.call('cookies.get', own(rest));
         if (!domain) return pending;
         const normalize = (value) => value.replace(/^\./, '').toLowerCase();
@@ -454,7 +455,13 @@ function build(channel, env) {
     isProtocolRegistered: (scheme) => !!handlerOf(partition, 'registered', String(scheme)),
     isProtocolIntercepted: (scheme) => !!handlerOf(partition, 'intercepted', String(scheme)),
     handle: (scheme, handler) => {
-      if (!addHandler(partition, kindOf(scheme), scheme, handler)) throw new Error(`Failed to register protocol: ${scheme}`);
+      const handle = (request, callback) => {
+        if (!request.uploadData) return handler(request, callback);
+        const { url, method, headers, uploadData } = request;
+        const posted = new Request(url, { method, headers, body: uploadData[0].bytes });
+        return handler(posted, callback);
+      };
+      if (!addHandler(partition, kindOf(scheme), scheme, handle)) throw new Error(`Failed to register protocol: ${scheme}`);
     },
     unhandle: (scheme) => {
       if (!removeHandler(partition, kindOf(scheme), scheme)) throw new Error(`Failed to unhandle protocol: ${scheme}`);
@@ -501,6 +508,10 @@ function build(channel, env) {
   channel.on('event:protocol.request', async (request) => {
     // The session is its page's. An engine that doesn't say which has the handler that came last, whosever it is
     const { partition } = request, ofIts = (each) => typeof partition !== 'string' || each.partition === partition;
+    if (typeof request.bodyBase64 === 'string') {
+      const { bodyBase64, ...details } = request;
+      request = { ...details, uploadData: [{ bytes: Buffer.from(bodyBase64, 'base64') }] };
+    }
     const name = String(request.scheme || '').toLowerCase();
     const its = (kind) => schemeHandlers.findLast((each) => each.kind === kind && each.name === name && ofIts(each));
     const { handler } = its('intercepted') || its('registered') || {};
