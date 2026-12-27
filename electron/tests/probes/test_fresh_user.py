@@ -133,6 +133,23 @@ esac'''
 
 
 class LookTest(unittest.TestCase):
+    def test_missing_admin_group_and_console_cannot_qualify_a_user(self):
+        from unittest import mock
+        import pwd
+        name = fresh_user.NAME
+        with mock.patch('pwd.getpwuid', return_value=pwd.struct_passwd((name, '*', 502, 20, '', '/Users/' + name, ''))), \
+                mock.patch('os.getgroups', return_value=[]), mock.patch('grp.getgrgid', side_effect=KeyError), \
+                mock.patch('os.stat', side_effect=OSError):
+            report = fresh_user.look()
+        self.assertIsNone(report['admin'])
+        self.assertIsNone(report['console'])
+        report.update(made_by_this_run=True, session='Aqua', console=name, webkit_before=None)
+        self.assertTrue(fresh_user.judge([report]).startswith('INCOMPLETE'))
+        report.update(admin=False, console=None)
+        self.assertTrue(fresh_user.judge([report]).startswith('INCOMPLETE'))
+        report.update(console=name)
+        self.assertTrue(fresh_user.judge([report]).startswith('PASS'))
+
     def test_this_machine_is_told_from_the_guest(self):
         # it only looks; on any machine that is not the guest the user is another
         report = fresh_user.look()
