@@ -79,7 +79,8 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     EHWKKind kind;
     EHWKStage stage;
     NSInteger number;          // the host's; 0: it gave none
-    NSString *url, *written;   // as the host wrote it, and as WebKit does: http://host#x is http://host/#x
+    NSString *url, *written;   // as the host wrote it, and as WebKit does: http://host#x is http://host/#x. Where it has got to
+    NSString *redirect;        // where WebKit last asked to redirect it, which it hasn't told yet
     WKNavigation *(^act)(EHWKPage *page, NSTimeInterval timeout);   // asks WebKit for it
     NSTimeInterval timeout;    // of its request, and of no other's; 0: WebKit has none of ours
     WKNavigation *navigation;
@@ -102,7 +103,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     load->url = [url copy];
     return load;
 }
-- (void)dealloc { [url release]; [written release]; [act release]; [navigation release]; [answer release]; [error release]; [super dealloc]; }
+- (void)dealloc { [url release]; [written release]; [redirect release]; [act release]; [navigation release]; [answer release]; [error release]; [super dealloc]; }
 @end
 
 // What WebKit is given instead of the view: it may keep this, and answer it after the view has gone.
@@ -288,6 +289,8 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     NSMutableArray *_held;          // EHWKAnswers that only the end of the view gives for the host
     NSMutableArray *_loads;         // EHWKLoads that WebKit has, may still bring or is to be given, in the order they were asked for
     NSMutableArray *_untold;        // EHWKLoads that have ended, with their errors, and whose end is told on the next turn
+    WKNavigation *_startedLast;     // whoever's it was, and
+    NSString *_startedURL;          // its address
     NSMutableArray *_dropped;       // WKNavigations of loads that were let go: the last few
     NSMutableArray *_retired;       // blocks: see newPage
     NSUInteger _pages;              // how many WKWebViews there have been
@@ -308,7 +311,6 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     NSString *_documentId;          // of the page that the app was last told of
     BOOL _parsed;                   // the app was told that this one is parsed
     NSMutableArray *_moves;         // blocks: the steps in the page that are told on a later turn
-    BOOL _isMade;                   // what is shown came by loadHTML:, and the history has no entry for it
     BOOL _isChild;                  // of window.open, and WebKit loads it first
     NSSet *_droppedURLs;                // the addresses of what was dropped, plain(), while WebKit may still show one instead of the page
     NSUInteger _drops;              // how many there have been
@@ -355,7 +357,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     [_link setView:nil];
     [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release];
     [_dropped release]; [_retired release]; [_untold release]; [_moves release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_question release]; [_droppedURLs release]; [_early release]; [_documentId release];
-    [_shownURL release]; [_entryURL release]; [_stoppedURL release]; [_html release]; [_base release];
+    [_shownURL release]; [_entryURL release]; [_startedLast release]; [_startedURL release]; [_stoppedURL release]; [_html release]; [_base release];
     [_preloadScripts release]; [_userAgent release]; [_schemes release]; [_moreArguments release];
     [super dealloc];
 }
@@ -873,6 +875,12 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
         answer([url isEqual:kBlank] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
         return;
     }
+    EHWKLoad *started = isMainFrame ? [self provisional] : nil;
+    // platform: Aqua WebKit 9625.2.8.11.9.3 -- it is at the new address already when it asks about a redirect, and at a step's only later
+    if (started && [url isEqual:[self pageURL]]) {
+        [started->redirect release];
+        started->redirect = [url copy];
+    }
     EHWKLoad *load = isMainFrame ? [self loadAskedAbout:action url:url] : nil;
     [[load retain] autorelease];
     if (isMainFrame && (!load || load->over)) {
@@ -965,7 +973,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     for (EHWKLoad *each in _loads)
         if (!each->over && !each->navigation && each->stage == EHWKAllowed && (each->kind == EHWKPages || each->kind == EHWKRestored)) load = each;
     if (!load) {
-        load = [EHWKLoad loadOfKind:EHWKPages url:[self pageURL]];
+        load = [EHWKLoad loadOfKind:EHWKPages url:nil];
         [_loads addObject:load];
     }
     load->navigation = [navigation retain];
@@ -974,10 +982,19 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 
 - (void)started:(WKNavigation *)navigation {
     if (_asked && (!_leave || navigation == _leave)) return;
+    // platform: the same -- only inside this call is WKWebView.URL surely this navigation's address: read in didStartProvisionalLoadForFrameShared
+    NSString *url = [self pageURL];
+    [_startedLast autorelease]; _startedLast = [navigation retain];
+    [_startedURL autorelease]; _startedURL = [url copy];
     _stayed = NO;
     [self setStoppedURL:nil];
     EHWKLoad *load = [self loadOf:navigation], *next = [self next];
     if (!load && !isIn(_dropped, navigation) && (!next || (next->kind == EHWKRestored && next->stage == EHWKAllowed))) load = [self unknown:navigation];
+    if (load) {
+        [load->written release];
+        load->written = [url copy];
+        if (!load->url) load->url = [url copy];
+    }
     if (!load || load->over) {   // it was allowed, and then replaced or stopped
         if (load) load->stage = EHWKStarted;
         if (_asked) return;
@@ -996,9 +1013,12 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 - (void)redirected:(WKNavigation *)navigation {
     EHWKLoad *load = [self loadOf:navigation];
     if (!load || load->over) return;
-    NSString *url = [self pageURL];
+    // Its own question names the address. WKWebView.URL may be that of a step which the page has begun since
+    NSString *url = [[load->redirect retain] autorelease] ?: [self isPagesNext:[self pageURL]] ? load->written : [self pageURL];
+    [load->redirect release]; load->redirect = nil;
+    [url retain];
     [load->written release];
-    load->written = [url copy];
+    load->written = url;
     [self tellOfLoad:0 event:^(id<EHEngineViewDelegate> delegate) { [delegate view:self willRedirectToURL:url]; }];
 }
 
@@ -1014,21 +1034,26 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     if (_question) _question(@(EHWKGone));   // a second line of defence, as another page can come only from another site
     if (_asked) { [self left]; return; }   // whichever it is, the page is no longer shown
     EHWKLoad *load = [self loadOf:navigation], *next = [self next];
+    // platform: Aqua WebKit 9625.2.8.11.9.3 -- WKWebView.URL is now the address of whatever it was asked for last, and the history's current
+    //           entry is one that the page before could still move to. Only what this navigation itself told is the new page's
+    NSString *url = [[(load ? load->written : navigation && navigation == _startedLast ? _startedURL : nil) retain] autorelease];
     if (load && load->over) { [self forget:load]; load = nil; }   // shown all the same, after its end was told
     if (!load) load = [self unknown:navigation];
-    // platform: Aqua WebKit 9625.2.8.11.9.3 -- WKWebView.URL is now the address of whatever it was asked for last. The history's current
-    //           entry is the new page's, but for what loadHTML: gave, which has none
-    NSString *entry = [self currentEntryURL];
-    BOOL again = load->kind == EHWKReload || (load->kind == EHWKPages && [load->written isEqual:_shownURL]);
-    // The same page again, so without an entry again
-    _isMade = load->kind == EHWKMade || (_isMade && again && (entry == _entryURL || [entry isEqual:_entryURL]));
-    NSString *url = (_isMade ? load->written : entry) ?: [self pageURL];
+    if (!url) {
+        NSLog(@"[host] view %ld: a page is shown whose address isn't known", (long)_viewId);
+        url = @"";   // until it speaks for itself
+    }
     if (load->kind >= EHWKReload) [self forgetHTML];
     load->stage = EHWKCommitted;
     [self setShownURL:url];
-    [self setEntryURL:entry];
+    [self setEntryURL:[self currentEntryURL]];
     [_bridge didCommitURL:url];
     NSString *document = [_bridge documentId];
+    if (![url length]) [self afterWebKit:0 do:^(EHWKView *view, NSString *href) {   // it may have no voice
+        if (!href || [view->_shownURL length] || ![document isEqual:[view->_bridge documentId]]) return;
+        [view setShownURL:href];
+        [view->_bridge didMoveToURL:href];
+    }];
     for (EHWKLoad *each in [[_loads copy] autorelease]) if (each != load && each != next) {
         if (each->answer) settle(each, NO);
         [self drop:each];   // WebKit leaves out the end of a load that was shown before this one
@@ -1368,8 +1393,15 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 - (void)prompted:(NSString *)prompt frame:(WKFrameInfo *)frame answer:(void (^)(NSString *))answer {
     NSString *text = _closed ? nil : EHWKPromptText(prompt);
     if (!text) { answer(nil); return; }   // the page's own: no panel, and nothing is said of it
-    NSString *claimed = [_bridge answerPrompt:prompt frame:frame];
-    if (claimed) { answer(claimed); return; }
+    // The empty page that this one is left for has no voice
+    BOOL isLeft = _asked && EHWKTextOfURL([[frame request] URL]) && [EHWKTextOfURL([[frame request] URL]) isEqual:kBlank] && ![_shownURL isEqual:kBlank];
+    NSString *claimed = isLeft ? nil : [_bridge answerPrompt:prompt frame:frame];
+    if (claimed) {
+        // What the page says of itself. A step in it that the app hasn't heard of comes in its turn
+        if (![_moves count] && ![[_bridge url] isEqual:_shownURL]) [self setShownURL:[_bridge url]];
+        answer(claimed);
+        return;
+    }
     EHWKLink *link = _link;
     if (_news) {
         [self holdEarly:^(id told) { EHWKView *view = told ? [link view] : nil; if (view) [view prompted:prompt frame:frame answer:answer]; else answer(nil); }];

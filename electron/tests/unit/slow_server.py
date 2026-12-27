@@ -3,6 +3,7 @@
 #         /redirect     goes to /page, and /redirect?ADDRESS there
 #         / or /page... a small page
 #         /sandboxed    a page whose policy gives it an origin of its own, and no prompt()
+#         /box          the same, but with prompt(), so that it can be heard
 #         /strict       a page whose policy forbids eval
 #         /sjis         a page in Shift_JIS, which says U+3042
 #         /nocontent, /resetcontent, /notmodified, /auth, /empty: an answer of that kind; /loop goes to itself; /hangup
@@ -39,6 +40,7 @@ FILE = b"".join(("%07d\n" % i).encode("ascii") for i in range(64 * 1024))   # ea
 PAGE = b"<html><body>page</body></html>"
 PAGES = {
     "/sandboxed": ({"Content-Type": "text/html", "Content-Security-Policy": "sandbox allow-scripts"}, PAGE),
+    "/box": ({"Content-Type": "text/html", "Content-Security-Policy": "sandbox allow-scripts allow-modals"}, PAGE),
     "/strict": ({"Content-Type": "text/html", "Content-Security-Policy": "script-src 'self'"}, PAGE),
     "/sjis": ({"Content-Type": "text/html; charset=Shift_JIS"}, b"<html><body>\x82\xa0</body></html>"),
 }
@@ -66,8 +68,8 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
         elif self.path == "/hangup":
             self.close_connection = True
-        elif self.path in PAGES:
-            headers, body = PAGES[self.path]
+        elif self.path.split("?")[0] in PAGES:
+            headers, body = PAGES[self.path.split("?")[0]]
             self.answer(200, dict(headers, **{"Content-Length": str(len(body))}), body)
         elif self.path.startswith("/moves/"):
             to = self.path[len("/moves/"):].replace("%23", "#")

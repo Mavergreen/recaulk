@@ -32,8 +32,9 @@ NSString *EHWKSiteOf(NSString *address);       // without what comes after the h
 @property (readonly) WKContentWorld *preloadWorld, *privateWorld;
 @property (copy) NSArray *moreArguments;       // what follows the setup's argv in process.argv: strings
 - (NSArray *)userScriptsForPreloads:(NSArray *)preloads;         // WKUserScript, for EHPreloadScripts
-- (void)didCommitURL:(NSString *)url;          // ends the current document and opens the next
+- (void)didCommitURL:(NSString *)url;          // ends the current document and opens the next. "": its address isn't known
 - (void)didMoveToURL:(NSString *)url;          // the same document, at another address
+@property (readonly) NSString *url;            // the current document's: its own word, once it has claimed
 @property (readonly) NSString *documentId;     // nil: none is shown
 @property (readonly) NSNumber *timeOrigin;     // the current document's performance.timeOrigin; nil: no world has claimed it
 @property (readonly) BOOL hasPreload;          // whether the current document's preload world has claimed it

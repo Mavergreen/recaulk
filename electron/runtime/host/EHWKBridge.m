@@ -213,8 +213,8 @@ id EHWKCloneValue(NSString *text) {
 @interface EHWKDocument : NSObject {
 @public
     NSString *identity;
-    NSString *committed;           // EHWKTextOfURL's, which NSURL may not parse: what it was shown at
-    NSString *url;                 // and where it has gone since. Read it by addressOf() only
+    NSString *committed;           // EHWKTextOfURL's, which NSURL may not parse: what it was shown at. "": not known
+    NSString *url;                 // and where the view heard that it has gone since. Read it by addressOf() only
     NSNumber *began;               // its performance.timeOrigin, as the claims gave it
     NSMutableDictionary *tokens;   // world -> token
     NSMutableDictionary *origins;  // token -> what the claim's frame said its origin was
@@ -298,12 +298,21 @@ static NSString *originClass(NSString *origin) {
     return [host isEqual:@"localhost"] || [host isEqual:@"::1"] || [host hasPrefix:@"127."] ? @"loopback" : @"remote";
 }
 
-// The one place where the address that the app hears of is read. Whatever WebKit or the view took for a document's address, it is never
-// one that this document can't have
-static NSString *addressOf(EHWKDocument *document, NSString *origin) {
-    if (![document->committed length]) return @"";
-    for (NSString *url in @[document->url ?: @"", document->committed])
-        if ([url length] && EHWKMayMove(document->committed, url) && mayBe(origin, url)) return url;
+static BOOL isAbout(NSString *address) { return [address hasPrefix:@"about:"]; }
+
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- the address of the document that speaks, as it is when it speaks: read in WebFrame::info, and the
+//           same as location.href in each of 1141 messages. But an about:blank that its opener has written in stays about:blank here
+static NSString *saidBy(WKFrameInfo *frame) { return EHWKTextOfURL([[frame request] URL]) ?: @""; }
+
+// The one place where the address that the app hears of is read. The document's own word comes first. Whatever the view took for its
+// address is never told if this document can't have it
+static NSString *addressOf(EHWKDocument *document, WKFrameInfo *frame, NSString *origin) {
+    NSString *said = saidBy(frame), *heard = document->url ?: @"";
+    for (NSString *url in isAbout(said) ? @[heard, said] : @[said, heard, document->committed ?: @""]) {
+        if (![url length] || !EHWKMayMove(document->committed, url) || !mayBe(origin, url)) continue;
+        if (isAbout(document->committed) && !isAbout(url) && [origin isEqual:@"null"]) continue;   // it has no opener whose address it could take
+        return url;
+    }
     return [origin isEqual:@"null"] ? @"" : origin;
 }
 
@@ -380,6 +389,7 @@ static NSDictionary *rulesOf(NSString *kind) {
 
 - (NSString *)documentId { return _current ? _current->identity : nil; }
 - (NSNumber *)timeOrigin { return _current ? _current->began : nil; }
+- (NSString *)url { return _current ? _current->url : nil; }
 - (BOOL)hears { return _current && _current->tokens[kPrivate]; }
 - (BOOL)hasPreload { return _current && _current->tokens[kPreload]; }
 
@@ -442,9 +452,19 @@ static NSDictionary *rulesOf(NSString *kind) {
     if (![claim isKindOfClass:[NSDictionary class]] || ![claim[@"k"] isEqual:@"claim"]) return nil;
     NSString *world = [claim[@"s"] isKindOfClass:[NSString class]] ? [[_secrets allKeysForObject:claim[@"s"]] firstObject] : nil;
     NSString *origin = originOfFrame(frame);
-    if (!world || ![frame isMainFrame] || !_current || _current->tokens[world] || ![addressOf(_current, origin) isEqual:_current->url ?: @""]) {
+    NSString *said = saidBy(frame);
+    BOOL fits = mayBe(origin, [said length] ? said : _current ? _current->committed : nil);
+    for (NSString *token in _current ? _current->origins : nil) fits &= [_current->origins[token] isEqual:origin];   // the other world's
+    if (!world || ![frame isMainFrame] || !_current || _current->tokens[world] || !fits) {
         NSLog(@"[host] view %ld: a claim was refused", (long)_viewId);
         return nil;
+    }
+    // What its load told of its address is only an inference
+    if ([said length] && ![said isEqual:_current->url] && !(isAbout(said) && isAbout(_current->committed))) {
+        if ([_current->committed length]) NSLog(@"[host] view %ld: the page isn't at the address that its load had", (long)_viewId);
+        [self didMoveToURL:said];
+        [_current->committed release];
+        _current->committed = [said copy];
     }
     if (!_current->began && [claim[@"o"] isKindOfClass:[NSNumber class]]) _current->began = [claim[@"o"] retain];
     NSString *token = randomHex();
@@ -456,7 +476,7 @@ static NSDictionary *rulesOf(NSString *kind) {
 - (EHFrameRef *)refOfFrame:(WKFrameInfo *)frame {
     BOOL isMain = [frame isMainFrame];
     return [EHFrameRef frameWithViewId:_viewId documentId:isMain ? [self documentId] : nil frameId:isMain ? @"main" : nil isMainFrame:isMain
-                                   url:(isMain && _current ? addressOf(_current, originOfFrame(frame)) : EHWKTextOfURL([[frame request] URL])) ?: @""
+                                   url:(isMain && _current ? addressOf(_current, frame, originOfFrame(frame)) : EHWKTextOfURL([[frame request] URL])) ?: @""
                                 origin:originOfFrame(frame) world:EHWorldPage attributed:YES];
 }
 
@@ -505,7 +525,7 @@ static NSDictionary *rulesOf(NSString *kind) {
     }
     _message = [message retain];
     if (kind) *kind = said;
-    return [EHFrameRef frameWithViewId:_viewId documentId:document->identity frameId:@"main" isMainFrame:YES url:addressOf(document, origin)
+    return [EHFrameRef frameWithViewId:_viewId documentId:document->identity frameId:@"main" isMainFrame:YES url:addressOf(document, frame, origin)
                                 origin:origin world:[its isEqual:kPreload] ? EHWorldPreload : EHWorldPage attributed:YES];
 }
 @end

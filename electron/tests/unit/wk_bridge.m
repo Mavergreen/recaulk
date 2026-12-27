@@ -28,10 +28,11 @@ static NSMutableArray *gObserved;        // @[kind, fields], of this case
 @interface FakeFrame : NSObject
 @property BOOL isMainFrame;
 @property (retain) FakeOrigin *securityOrigin;
+@property (retain) NSURLRequest *request;   // nil: a real one always has it
 @end
 @implementation FakeFrame
-@synthesize isMainFrame = _isMainFrame, securityOrigin = _securityOrigin;
-- (void)dealloc { [_securityOrigin release]; [super dealloc]; }
+@synthesize isMainFrame = _isMainFrame, securityOrigin = _securityOrigin, request = _request;
+- (void)dealloc { [_securityOrigin release]; [_request release]; [super dealloc]; }
 @end
 static WKFrameInfo *frameOf(NSString *protocol, NSString *host, NSInteger port, BOOL isMain) {
     FakeOrigin *origin = [[FakeOrigin new] autorelease];
@@ -42,6 +43,12 @@ static WKFrameInfo *frameOf(NSString *protocol, NSString *host, NSInteger port, 
     [frame setSecurityOrigin:origin];
     [frame setIsMainFrame:isMain];
     return (WKFrameInfo *)frame;
+}
+// protocol "": an origin of its own
+static WKFrameInfo *frameAt(NSString *protocol, NSString *host, NSString *url) {
+    WKFrameInfo *frame = frameOf(protocol, host, 0, YES);
+    [(FakeFrame *)frame setRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:url]]];
+    return frame;
 }
 static WKFrameInfo *appFrame(void) { return frameOf(@"http", @"app.invalid", 0, YES); }
 static NSString *at(NSString *url) { return url; }
@@ -319,6 +326,43 @@ static void addresses_of_its_own(void) {
     [bridge didMoveToURL:at(@"http://trusted.invalid/")];
     EHFrameRef *from = [bridge frameForText:json(@{@"t": token ?: @"", @"k": @"send"}) frame:none world:[bridge preloadWorld] kind:NULL];
     CHECK([[from origin] isEqual:@"null"] && [[from url] isEqual:@"http://old.invalid/a"], @"%@ %@", [from origin], [from url]);
+}
+
+// Each message carries its document's own address. What the load told is only taken where there is none
+static void own_word(void) {
+    const struct { __unsafe_unretained NSString *shown, *protocol, *host, *says, *told; } cases[] = {   // told nil: the claim is refused
+        {@"http://trusted.invalid/", @"", @"", @"about:blank", @"about:blank"}, {@"file:///app.html", @"", @"", @"about:blank", @"about:blank"},
+        {@"http://trusted.invalid/", @"", @"", @"http://evil.invalid/box", @"http://evil.invalid/box"}, {@"http://trusted.invalid/", @"file", @"", @"file:///app.html", @"file:///app.html"},
+        {@"http://app.invalid/a", @"http", @"app.invalid", @"http://app.invalid/b", @"http://app.invalid/b"}, {@"", @"http", @"app.invalid", @"http://app.invalid/b", @"http://app.invalid/b"},
+        {@"", @"", @"", @"about:blank", @"about:blank"}, {@"about:blank", @"http", @"app.invalid", @"http://app.invalid/b", @"http://app.invalid/b"},
+        {@"http://app.invalid/a", @"http", @"evil.invalid", @"http://app.invalid/a", nil}, {@"http://app.invalid/a", @"http", @"app.invalid", @"http://evil.invalid/", nil},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        EHWKBridge *bridge = bridgeAt(cases[i].shown);
+        WKFrameInfo *frame = frameAt(cases[i].protocol, cases[i].host, cases[i].says);
+        NSString *token = claim(bridge, [bridge preloadWorld], frame);
+        CHECK(!token == !cases[i].told, @"%zu", i);
+        if (!token) continue;
+        CHECK([[bridge url] isEqual:cases[i].told] && claim(bridge, [bridge privateWorld], frame), @"%zu: %@", i, [bridge url]);
+        // Whatever the view hears next
+        for (NSString *moved in @[@"http://trusted.invalid/", @"http://app.invalid/x"]) {
+            [bridge didMoveToURL:moved];
+            EHFrameRef *from = [bridge frameForText:json(@{@"t": token, @"k": @"send"}) frame:frame world:[bridge preloadWorld] kind:NULL];
+            CHECK([[from url] isEqual:cases[i].told], @"%zu: %@", i, [from url]);
+        }
+    }
+    // A step that the view hasn't heard of yet; and about:blank, in which its opener has written, and which has the opener's address since
+    EHWKBridge *bridge = bridgeAt(@"http://app.invalid/a");
+    NSString *token = claim(bridge, [bridge preloadWorld], frameAt(@"http", @"app.invalid", @"http://app.invalid/a"));
+    EHFrameRef *from = [bridge frameForText:json(@{@"t": token, @"k": @"send"}) frame:frameAt(@"http", @"app.invalid", @"http://app.invalid/a#x") world:[bridge preloadWorld] kind:NULL];
+    CHECK([[from url] isEqual:@"http://app.invalid/a#x"], @"%@", [from url]);
+    bridge = bridgeAt(@"about:blank");
+    WKFrameInfo *blank = frameAt(@"http", @"app.invalid", @"about:blank");
+    token = claim(bridge, [bridge preloadWorld], blank);
+    [bridge didMoveToURL:@"http://app.invalid/opener"];
+    CHECK([[[bridge refOfFrame:blank] url] isEqual:@"http://app.invalid/opener"], @"%@", [[bridge refOfFrame:blank] url]);
+    // The two worlds of one document have one origin
+    CHECK(!claim(bridge, [bridge privateWorld], frameAt(@"http", @"evil.invalid", @"about:blank")));
 }
 
 static void late_messages(void) {
@@ -1575,7 +1619,7 @@ static const EHForms kForms = {.resultOf = wkResultOf, .attributed = YES};
 
 #define CASE(name) {#name, name, 0, NULL}
 static const EHCase kCases[] = {
-    CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(addresses_of_its_own), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
+    CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(addresses_of_its_own), CASE(own_word), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
     CASE(first_line_sync), CASE(page_has_no_way_in), CASE(frames_do_not_speak_as_the_page), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
     CASE(told_of_a_page_before_it_speaks), CASE(told_of_a_move_before_it_speaks), CASE(addresses_as_they_are),
     CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(app_decides_if_it_stays), CASE(app_hears_first_of_the_page), CASE(app_answers_too_late), CASE(app_is_asked_once_for_all_frames), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),

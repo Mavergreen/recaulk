@@ -5,6 +5,7 @@
 //     PORT  slow_server.py's; DIR  a scratch directory, which is also this program's home
 //     WK_LOADS_SEED=N  other orders for at_random than the usual ones
 //   Prints "CASE wk NAME PASS", or FAIL and why. Exit 0: none failed.
+#import <objc/runtime.h>
 #import "engine_host.h"
 #import "wk_scripts.h"
 
@@ -474,8 +475,47 @@ static void back_to_another_site(void) {
         }
 }
 
+// The page before can still move the history's list when the next one is shown, and the list's current entry is then another page's. Rare by
+// itself (1 of 200 random orders), so here the list says so each time: gListed is what it names
+static NSString *gListed;
+static void the_list_was_moved(void) {
+    Class class = NSClassFromString(@"WKBackForwardListItem");
+    Method method = class_getInstanceMethod(class, @selector(URL));
+    NSURL *(*real)(id, SEL) = (NSURL *(*)(id, SEL))method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^NSURL *(id item) { return gListed ? [NSURL URLWithString:gListed] : real(item, @selector(URL)); }));
+    NSString *file = htmlFile(@"listed.html", @"<body>f</body>"), *trusted = otherSite(@"page?trusted");
+    NSArray *pages = @[served(@"page?a"), served(@"page#f"), served(@"box?a"), @"about:blank", file, @"made", @"reload", @"back", served(@"redirect?/page?r"),
+                       [served(@"redirect?") stringByAppendingString:otherSite(@"page?r")], @"itself", @"itself away"];
+    for (NSString *page in pages) for (NSString *listed in @[trusted, served(@"page?trusted"), @"about:blank", file]) @autoreleasepool {
+        Hearer *host = [[Hearer new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, @"const say = () => require('electron').ipcRenderer.send('unit', location.href); say(); addEventListener('pageshow', (e) => { if (e.persisted) say(); });");
+        show(host, view, served(@"page?first"));
+        show(host, view, served(@"page?own"));
+        NSString *is = page;
+        [host->told removeAllObjects]; [host->messages removeAllObjects]; [host->frames removeAllObjects]; [host->events removeAllObjects];
+        gListed = listed;
+        if ([page isEqual:@"made"]) [view loadHTML:@"<body>m</body>" baseURL:[NSURL URLWithString:is = otherSite(@"page?made")]];
+        else if ([page isEqual:@"reload"]) { is = served(@"page?own"); [view reloadIgnoringCache:NO]; }
+        else if ([page isEqual:@"back"]) { is = served(@"page?first"); [view goBack]; }
+        else if ([page isEqual:@"itself"]) go(view, is = served(@"page?gone"));
+        else if ([page isEqual:@"itself away"]) go(view, [served(@"redirect?") stringByAppendingString:is = otherSite(@"page?gone")]);
+        else [view loadURL:page];
+        if ([page rangeOfString:@"redirect?/"].location != NSNotFound) is = served(@"page?r");
+        else if ([page rangeOfString:@"redirect?"].location != NSNotFound) is = otherSite(@"page?r");
+        CHECK(waitFor(^BOOL { return [host count:@"finish"] > 0; }), @"%@", page);
+        letPass(0.05);
+        CHECK([host->told isEqual:(@[[@"commit 0 " stringByAppendingString:is], [@"finish 0 " stringByAppendingString:is]])], @"%@ with %@ listed: %@", page, listed, host->told);
+        CHECK([[view currentURL] isEqual:is], @"%@ with %@ listed: %@", page, listed, [view currentURL]);
+        CHECK([host->messages count] == 1 && [host->messages[0] isEqual:is] && [[(EHFrameRef *)host->frames[0] url] isEqual:is], @"%@ with %@ listed: %@ as %@", page, listed,
+              host->messages, [(EHFrameRef *)[host->frames lastObject] url]);
+        gListed = nil;
+        [view close];
+    }
+    imp_removeBlock(method_setImplementation(method, (IMP)real));
+}
+
 // Pages that work against the app, and an app that does this and that, in random orders (task-9-review-2-cases.m.txt, rv_identity).
-// No message is told under another site than its page's, none goes to another document, and no two documents have one id
+// No message is told under another address than its page's, none goes to another document, and no two documents have one id
 @interface Spied : Hearer { @public NSMutableArray *said; }   // of each message: what, its document's own mark, its address, documentId, the address told
 @end
 @implementation Spied
@@ -548,7 +588,7 @@ static void hostile_pages(void) {
         CHECK([endsOf(9, host->loads) count] == 1, @"round %d: %@", round, host->loads);
         for (NSArray *each in host->said) {
             messages++;
-            CHECK([EHWKSiteOf(each[2]) isEqual:EHWKSiteOf(each[4])], @"round %d: %@ from %@ as %@: %@", round, each[0], each[2], each[4], did);
+            CHECK([each[2] isEqual:each[4]], @"round %d: %@ from %@ as %@: %@", round, each[0], each[2], each[4], did);
             CHECK(![each[0] hasPrefix:@"MIS"], @"round %d: %@ at %@: %@", round, each[0], each[2], did);
             CHECK(!documents[each[3]] || [documents[each[3]] isEqual:each[1]], @"round %d: two documents, one id: %@", round, did);
             documents[each[3]] = each[1];
@@ -897,7 +937,7 @@ static const EHCase kCases[] = {
     CASE(parsed_once), CASE(moves_on), CASE(after_another), CASE(two_loads), CASE(replaced), CASE(page_goes_elsewhere), CASE(spellings), CASE(answers), CASE(in_page_and_rewritten), CASE(steps_not_taken),
     CASE(host_decides), CASE(frames_are_asked_about), CASE(loads_from_completions), CASE(again_before_the_first), CASE(closed_and_freed),
     CASE(ended_loads_are_let_go), CASE(evaluate_in_its_document), CASE(message_after_a_move),
-    CASE(back_to_another_site), CASE(hostile_pages), CASE(made_page_again), CASE(refused_beside_a_load), CASE(unfinished_before_a_failure), CASE(lost_loads), CASE(at_random),
+    CASE(back_to_another_site), CASE(the_list_was_moved), CASE(hostile_pages), CASE(made_page_again), CASE(refused_beside_a_load), CASE(unfinished_before_a_failure), CASE(lost_loads), CASE(at_random),
 };
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 
