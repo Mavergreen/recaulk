@@ -1283,6 +1283,10 @@ static void joined_text(void) {
     NSMutableSet *worlds = [NSMutableSet set];
     for (WKUserScript *script in scriptsOf(view)) {
         NSString *ours = [script valueForKey:@"source"];
+        if (![[script valueForKey:@"forMainFrameOnly"] boolValue]) {   // EHWKView.m kTellsOfDrops, the only one with no arguments
+            [worlds addObject:[ours hasPrefix:@"addEventListener('drop',"] ? @"drops" : @"not drops"];
+            continue;
+        }
         NSString *same = value(view, [NSString stringWithFormat:@"(() => { const files = %@, ours = %@[0]; const read = (name) => files[name]; %@\n}\n"
             "const start = ours.lastIndexOf('\\n)(') + 3, end = ours.lastIndexOf(');\\n})()'), argument = JSON.parse(ours.slice(start, end));\n"
             "const world = argument.nonce === undefined ? 'private' : argument.secret === undefined ? 'page' : 'preload';\n"
@@ -1290,7 +1294,7 @@ static void joined_text(void) {
             json(files), json(@[ours]), [env substringWithRange:NSMakeRange(from, to - from)]]);
         [worlds addObject:same ?: @"none"];
     }
-    CHECK([worlds isEqual:([NSSet setWithObjects:@"page", @"preload", @"private", nil])], @"%@", worlds);
+    CHECK([worlds isEqual:([NSSet setWithObjects:@"page", @"preload", @"private", @"drops", nil])], @"%@", worlds);
     [view close];
 }
 
