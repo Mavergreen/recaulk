@@ -1614,8 +1614,9 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     if ([method isEqualToString:@"download.start"]) {
         NSURL *url = [NSURL URLWithString:payload[@"url"] ?: @""];
         if (!url) { *error = @"invalid download URL"; return nil; }
-        [self registerDownload:[[self storeOf:partitionOf(payload)] downloadRequest:[NSURLRequest requestWithURL:url]]
-                            of:partitionOf(payload)];
+        id<EHEngineDownload> download = [[self storeOf:partitionOf(payload)] downloadRequest:[NSURLRequest requestWithURL:url]];
+        if (!download) { *error = [NSString stringWithFormat:@"\"%@\" can't be downloaded here", payload[@"url"]]; return nil; }
+        [self registerDownload:download of:partitionOf(payload)];
         return [NSNull null];
     }
     if ([method isEqualToString:@"download.pause"]) {
@@ -2251,7 +2252,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 - (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download inView:(id<EHEngineView>)view {
     NSString *partition = nil;   // that of the window whose page began it
     for (EHWindow *window in [_windows allValues]) if (view && [window page] == view) partition = [window partition];
-    [self registerDownload:download of:partition];
+    if (download) [self registerDownload:download of:partition];
 }
 
 #pragma mark - Downloads
@@ -2261,7 +2262,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     if (!_downloadPartitions) _downloadPartitions = [[NSMutableDictionary alloc] init];
     _downloadPartitions[key] = partition ?: @"";
     _downloadInfo[key] = [NSMutableDictionary dictionaryWithDictionary:@{
-        @"downloadId": key, @"url": [download url], @"receivedBytes": @0,
+        @"downloadId": key, @"url": [download url] ?: @"", @"receivedBytes": @0,
         @"totalBytes": @0, @"state": @"progressing", @"filename": @""}];
     [self followDownload:download as:key];
 }
@@ -2328,16 +2329,13 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     }
     if (!download) {
         // Ask for the part that is missing and add it to the file that is
-        // already there.
-        long long from = [info[@"resumeFrom"] longLongValue];
+        // already there. One that was paused before it had a file begins again,
+        // and the app is asked where it goes.
+        NSString *savePath = [info[@"savePath"] length] ? info[@"savePath"] : nil;
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
             [NSURL URLWithString:info[@"url"] ?: @""]];
-        [request setValue:[NSString stringWithFormat:@"bytes=%lld-", from]
+        if (savePath) [request setValue:[NSString stringWithFormat:@"bytes=%lld-", [info[@"resumeFrom"] longLongValue]]
        forHTTPHeaderField:@"Range"];
-        NSString *partPath = [(info[@"savePath"] ?: @"")
-            stringByAppendingPathExtension:@"part"];
-        info[@"appendTo"] = info[@"savePath"] ?: @"";
-        info[@"partPath"] = partPath;
         download = [[self storeOf:_downloadPartitions[key]] downloadRequest:request];
     }
     if (!download) { reply(@{@"resumed": @NO}, nil); return; }
@@ -2347,6 +2345,10 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     info[@"paused"] = @NO;
     [self updateDownload:key with:@{@"state": @"progressing", @"paused": @NO}];
     reply(@{@"resumed": @YES}, nil);
+        if (download && savePath) {
+            info[@"appendTo"] = savePath;
+            info[@"partPath"] = [savePath stringByAppendingPathExtension:@"part"];
+        }
 }
 
 - (void)updateDownload:(NSNumber *)key with:(NSDictionary *)changes {

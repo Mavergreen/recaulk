@@ -87,6 +87,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
     whenDue(_late, ^{ completion(); });
 }
 - (id<EHEngineDownload>)downloadTo:(NSString *)url {
+    if (_makesNoDownload) return nil;
     [_lastDownload release];
     _lastDownload = [[StandInDownload alloc] initWithURL:url calls:_calls];
     [_lastDownload setLate:_late];

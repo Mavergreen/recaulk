@@ -27,6 +27,7 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @property (readonly) StandInDownload *lastDownload;
 @property (copy) NSString *name;                     // what its calls are written down as: "store", or "store " and its partition
 @property (copy) void (^observer)(NSDictionary *change);
+@property BOOL makesNoDownload;
 @end
 
 @interface StandInView : NSObject <EHEngineView>

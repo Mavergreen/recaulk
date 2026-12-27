@@ -330,6 +330,54 @@ static void paused_in_will_download(void) {
     [gCalls removeAllObjects];
 }
 
+// spec: electron/runtime/host/EHEngine.h downloadRequest: -- an engine that makes none, as WKWebView's until it has its downloads, is
+//       an error for the app, which goes on
+static void no_download(void) {
+    StandInStore *store = [gEngine store];
+    [store setMakesNoDownload:YES];
+    command(@"download.start", @{@"url": @"http://unit.invalid/file"});
+    RECORDED(@"engine dataStoreForPartition: null; store downloadRequest: http://unit.invalid/file; "
+        "reply null error \"http://unit.invalid/file\" can't be downloaded here");
+    [gApp engine:gEngine startedDownload:nil inView:view()];
+    RECORDED(@"");
+
+    // One that was paused stays so
+    [store setMakesNoDownload:NO];
+    startedDownload();
+    command(@"download.pause", @{@"downloadId": @1});
+    turn();
+    [store setMakesNoDownload:YES];
+    [gCalls removeAllObjects];
+    command(@"download.resume", @{@"downloadId": @1});
+    CHECK([[gCalls lastObject] isEqual:@"reply {resumed: false}"], @"%@", gCalls);
+    [store setMakesNoDownload:NO];
+    [gCalls removeAllObjects];
+    command(@"download.resume", @{@"downloadId": @1});
+    CHECK([[gCalls lastObject] isEqual:@"reply {resumed: true}"], @"%@", gCalls);
+
+    // One that was paused before it had a file, by an engine that kept nothing of it, begins again: the app says where it goes
+    StandInDownload *download = [store lastDownload];
+    [download setResumeData:nil];
+    command(@"download.pause", @{@"downloadId": @1});
+    turn();
+    [gCalls removeAllObjects];
+    command(@"download.resume", @{@"downloadId": @1});
+    CHECK([[gCalls lastObject] isEqual:@"reply {resumed: true}"], @"%@", gCalls);
+    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return @{@"savePath": @"/there/new"}; }];
+    __block NSString *path = nil;
+    download = [store lastDownload];
+    [[download delegate] download:download decideDestinationForName:@"new" decision:^(NSString *given, BOOL overwrite) { path = [given copy]; }];
+    CHECK([path isEqual:@"/there/new"], @"%@", path);
+
+    // And an engine that knows no address of it
+    [gCalls removeAllObjects];
+    StandInDownload *nameless = [[[StandInDownload alloc] initWithURL:nil calls:gCalls] autorelease];
+    [gApp engine:gEngine startedDownload:nameless inView:view()];
+    [[nameless delegate] downloadDidBegin:nameless];
+    CHECK([[gCalls lastObject] rangeOfString:@"url: \"\""].length, @"%@", gCalls);
+    [gCalls removeAllObjects];
+}
+
 // spec: electron/runtime/js/electron/browser-window.js findInPage -- called inside will-download: its answer comes after the
 //       handler has returned, and the handler's own waits for nothing
 static void found_in_will_download(void) {
@@ -1305,7 +1353,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
     CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(page_may_keep_its_window), CASE(files_entering),
     CASE(forced_to_show), CASE(shown_once), CASE(closed_once),
-    CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(paused_in_will_download), CASE(found_in_will_download),
+    CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(no_download), CASE(paused_in_will_download), CASE(found_in_will_download),
     CASE(script_that_fails), CASE(commands_name_a_session), CASE(window_of_a_session), CASE(session_that_cannot_be_kept_apart), CASE(cookie_changes),
 };
 
