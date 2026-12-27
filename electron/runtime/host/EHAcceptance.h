@@ -47,7 +47,7 @@ extern NSString *const EHAcceptanceErrorDomain;
 - (BOOL)acceptSwitch:(NSString *)name value:(NSString *)value error:(NSError **)error;
 - (BOOL)acceptArgument:(NSString *)argument error:(NSError **)error;
 
-// What the engine noted, by EHWKSetup's observe. An entry is one that a page named: only an id of the inventory has a line, and none
+// What the engine noted, by EHWKSetup's observe, or the host. An entry is one that a page named: only an id of the inventory has a line, and none
 // whose status is full.
 - (void)note:(NSString *)kind fields:(NSDictionary *)fields;
 

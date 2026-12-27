@@ -224,7 +224,11 @@ class Host(unittest.TestCase):
             self.assertIn("browser http://unit.invalid/new", self.calls, self.said)
             lines = self.popup("", how)
             self.assertNotIn("browser http://unit.invalid/new", self.calls, self.said)
-            self.assertEqual([x["kind"] for x in lines[before:]], ["configuration-created", "configuration-refused"], self.said)
+            # Of window.open, the engine isn't told the window's name; a link has none
+            unknown = [{"kind": "entry-used", "entry": "api:WebContents#setWindowOpenHandler", "status": "unverified"}] if how == "open" else []
+            self.assertEqual([x["kind"] for x in lines[before:]], ["configuration-created"] + [x["kind"] for x in unknown] + ["configuration-refused"], self.said)
+            self.assertEqual([x for x in lines[before:] if x["kind"] == "entry-used"], unknown)
+            self.assertEqual("that isn't known here: setWindowOpenHandler" in self.said, how == "open", self.said)
             self.assertEqual(lines[-1]["creation"], "window-open")
 
     def test_what_a_window_open_handler_gives_is_checked(self):

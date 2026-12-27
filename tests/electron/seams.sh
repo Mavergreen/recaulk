@@ -97,8 +97,9 @@ scan() {   # scan DIR...: applies every rule to what is in them
   rule 'the inside of the engine' 'EHWebKit1|EHBridge' 'EHWebKit1*'
   allow=''
   # spec: electron/runtime/host/WebKitLegacy.h -- a class, protocol, header or module of WebKit's, also in a string
-  #       electron/sdk/include/WebKit's headers, all named WK*, are the other engine's. The core says "WebKit" to a person
-  allow='s/<WebKit\/WK[A-Za-z]*[.]h>//; s/"WebKit", reasonOf//'
+  #       electron/sdk/include/WebKit's headers, all named WK*, are the other engine's. The core says "WebKit" to a person, and
+  #       WebContents is Electron's, in an id of inventory.json
+  allow='s/<WebKit\/WK[A-Za-z]*[.]h>//; s/"WebKit", reasonOf//; s/@"api:WebContents#[A-Za-z]*"//'
   rule 'WebKit1' 'Web[A-Z]' 'WebKitLegacy.h' 'EHWebKit1*' 'EHWebKitVersion.*'
   allow=''
   # spec: electron/runtime/host/EHWKImports.h -- a header imported before it makes its classes and constants strong imports

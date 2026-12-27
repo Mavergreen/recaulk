@@ -30,6 +30,10 @@
 - (BOOL)acceptArgument:(NSString *)argument error:(NSError **)error;
 - (void)finishObservations;
 
+@optional
+// Something for the app's observations: electron/content/schemas/observation-schema.json has the kinds, each with its fields.
+- (void)note:(NSString *)kind fields:(NSDictionary *)fields;
+
 @optional   // only EHTestAcceptor has these. Without them the host refuses by itself
 - (BOOL)goesOnWithout:(NSDictionary *)uncarried;    // what a use was given that JSON can't hold, by name, each with what it is
 - (id)preloadOutsidePayload:(NSString *)path;       // what a creation has for one that isn't in the payload, or isn't there

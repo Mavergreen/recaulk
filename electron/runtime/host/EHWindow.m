@@ -429,6 +429,7 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
 - (id<EHEngineView>)view:(id<EHEngineView>)view openRequested:(EHOpenRequest *)request {
     [[self retain] autorelease];
     NSString *url = [request url];
+    if (![request frameName] && ![request viaLink]) [(EHApp *)[NSApp delegate] windowNameIsUnknown];
     id decision = [_mainProcess callSync:@"window.openRequest" payload:@{@"windowId": @(_windowId), @"url": url,
         @"frameName": [request frameName] ?: @"", @"viaLink": @([request viaLink]), @"features": [request features] ?: @{}} timeout:5.0];
     if (![(EHApp *)[NSApp delegate] window:self mayOpen:request answer:decision]) return nil;

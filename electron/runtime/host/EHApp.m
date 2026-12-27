@@ -60,6 +60,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     BOOL _quitting;                          // the app has ended its part: nobody is asked any more
     BOOL _systemWaits;                       // to hear whether the app quits
     BOOL _nodeReady;
+    BOOL _saidNoWindowName;                  // windowNameIsUnknown, once for a run
 }
 
 - (id)initWithEngine:(id<EHEngine>)engine {
@@ -449,6 +450,14 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
         @"features": [request features] ?: @{}, @"hooks": hooks, @"link": [request viaLink] ? @YES : @NO}} why:&why];
     if (!accepted) NSLog(@"[host] window %ld: its page opens no window: %@", (long)[window windowId], why);
     return accepted != nil;
+}
+
+- (void)windowNameIsUnknown {
+    if (_saidNoWindowName) return;
+    _saidNoWindowName = YES;
+    NSLog(@"[host] a page opens a window. If it gave the window a name, that isn't known here: setWindowOpenHandler gets an empty frameName");
+    if ([_acceptor respondsToSelector:@selector(note:fields:)])
+        [_acceptor note:@"entry-used" fields:@{@"entry": @"api:WebContents#setWindowOpenHandler"}];
 }
 
 // A JSON-encodable result or an EHIPCPayload, or nil with *error set.

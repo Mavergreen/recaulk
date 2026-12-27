@@ -32,6 +32,8 @@
 - (void)closeWindow:(EHWindow *)window;
 // Whether the page of WINDOW may have the window that it asks for, by what the app answered to window.openRequest.
 - (BOOL)window:(EHWindow *)window mayOpen:(EHOpenRequest *)request answer:(id)answer;
+// A page called window.open, and the engine wasn't told whether it named the window. The app gets "" for it, as if it hadn't.
+- (void)windowNameIsUnknown;
 // The page that is drawn in this very view; nil if none is.
 - (id<EHEngineView>)pageInView:(NSView *)view;
 

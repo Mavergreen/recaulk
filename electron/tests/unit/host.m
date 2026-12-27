@@ -1244,6 +1244,26 @@ static void window_open(void) {
     EXPECT(@"app asked window.openRequest {features: {resizable: false, width: 300}, frameName: \"\", url: \"http://unit.invalid/new\", viaLink: false, windowId: 5} within 5 s");
 }
 
+// spec: electron/runtime/host/EHApp.h windowNameIsUnknown -- noted once for a run, before the app is asked; and not for a name that is
+//       known, an empty one too, or for a link
+@interface NotingAcceptor : StandInAcceptor
+@end
+@implementation NotingAcceptor
+- (void)note:(NSString *)kind fields:(NSDictionary *)fields { [gCalls addObject:[NSString stringWithFormat:@"noted %@ %@", kind, standInText(fields)]]; }
+@end
+static void window_open_without_a_name(void) {
+    [gApp setAcceptor:[[[NotingAcceptor alloc] init] autorelease]];
+    int done = 0;
+    for (NSArray *each in @[@[@"mine", @NO], @[@"", @NO], @[[NSNull null], @YES], @[[NSNull null], @NO], @[[NSNull null], @NO]]) {
+        NSString *name = each[0] == [NSNull null] ? nil : each[0];
+        [[view() delegate] view:view() openRequested:[EHOpenRequest requestWithURL:@"http://unit.invalid/new" frameName:name features:nil
+                                                                           viaLink:[each[1] boolValue] opener:nil]];
+        NSString *asked = [NSString stringWithFormat:@"app asked window.openRequest {features: {}, frameName: \"%@\", url: \"http://unit.invalid/new\", viaLink: %@, windowId: 5} within 5 s",
+            name ?: @"", [each[1] boolValue] ? @"true" : @"false"];
+        if (done++ == 3) EXPECT(@"noted entry-used {entry: \"api:WebContents#setWindowOpenHandler\"}", asked); else EXPECT(asked);
+    }
+}
+
 // spec: electron/runtime/host/EHAcceptor.h acceptCreation: `opener` -- and what the opener gave after it was accepted doesn't count
 static void window_open_as_accepted(void) {
     StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
@@ -1508,7 +1528,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_with_a_status), CASE(dom_ready), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(may_start), CASE(may_not_start), CASE(preload_form), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
-    CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),
+    CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_without_a_name), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
     CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(page_may_keep_its_window), CASE(page_would_stay), CASE(button_only_tells_the_app), CASE(quit_asks_the_app), CASE(quit_of_the_app), CASE(files_entering),
     CASE(forced_to_show), CASE(shown_once), CASE(closed_once),
