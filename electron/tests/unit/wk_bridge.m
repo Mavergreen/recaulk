@@ -332,7 +332,8 @@ static void addresses_of_its_own(void) {
 static void own_word(void) {
     const struct { __unsafe_unretained NSString *shown, *protocol, *host, *says, *told; } cases[] = {   // told nil: the claim is refused
         {@"http://trusted.invalid/", @"", @"", @"about:blank", @"about:blank"}, {@"file:///app.html", @"", @"", @"about:blank", @"about:blank"},
-        {@"http://trusted.invalid/", @"", @"", @"http://evil.invalid/box", @"http://evil.invalid/box"}, {@"http://trusted.invalid/", @"file", @"", @"file:///app.html", @"file:///app.html"},
+        {@"http://trusted.invalid/", @"", @"", @"http://evil.invalid/box", @"http://evil.invalid/box"}, {@"http://trusted.invalid/", @"file", @"", @"file:///app.html", nil},
+        {@"http://trusted.invalid/", @"http", @"evil.invalid", @"http://evil.invalid/box", nil},
         {@"http://app.invalid/a", @"http", @"app.invalid", @"http://app.invalid/b", @"http://app.invalid/b"}, {@"", @"http", @"app.invalid", @"http://app.invalid/b", @"http://app.invalid/b"},
         {@"", @"", @"", @"about:blank", @"about:blank"}, {@"about:blank", @"http", @"app.invalid", @"http://app.invalid/b", @"http://app.invalid/b"},
         {@"http://app.invalid/a", @"http", @"evil.invalid", @"http://app.invalid/a", nil}, {@"http://app.invalid/a", @"http", @"app.invalid", @"http://evil.invalid/", nil},
