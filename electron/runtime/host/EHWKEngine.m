@@ -10,7 +10,7 @@
     NSMutableDictionary *_inMemory;   // a partition's name, as the app wrote it -> its store, until the app ends
     NSMutableSet *_said;              // the names of the preferences whose loss the log has
 }
-@synthesize delegate = _delegate, setup = _setup;
+@synthesize delegate = _delegate, setup = _setup, runsWithoutReceipt = _runsWithoutReceipt;
 
 + (EHWKEngine *)engineWithStore:(WKWebsiteDataStore *)native {
     EHWKEngine *engine = [[[self alloc] init] autorelease];
@@ -72,7 +72,7 @@
 }
 
 - (BOOL)takes:(NSDictionary *)preferences for:(NSInteger)viewId in:(id)store {
-    NSString *why = EHWKRefusal(preferences, EHWKProgramSDK());
+    NSString *why = EHWKRefusal(preferences, EHWKProgramSDK(), !_runsWithoutReceipt);
     if (!why && preferences[@"partition"] && ![self isStore:store named:preferences[@"partition"]])
         why = [NSString stringWithFormat:@"webPreferences.partition '%@' isn't the store that the view was given", preferences[@"partition"]];
     if (why) { NSLog(@"[host] view %ld: refused: %@", (long)viewId, why); return NO; }

@@ -450,6 +450,12 @@ class EngineRows(unittest.TestCase):
                     self.assertEqual(rule["kind"], "equals", (each["id"], name))
                     self.assertTrue(self.among(rule["value"], self.ROWS[name][0]), (each["id"], name, rule["value"]))
 
+    def test_what_must_be_stated_is_what_every_class_states(self):
+        stated = re.search(r'kStated = @"([^"]*)"', self.SOURCE).group(1).split()
+        for d in self.loaded("classes.json"):
+            for each in d["classes"]:
+                self.assertEqual(sorted(stated + ["webviewTag"]), sorted(each["preferences"]), each["id"])
+
     def test_electron_s_defaults_are_taken_without_a_word(self):
         classed = {p["name"]: p["class"] for d in self.loaded("preferences.json") for p in d["preferences"]}
         spoken = set()

@@ -39,6 +39,21 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     return [paths isKindOfClass:[NSArray class]] && [paths count] ? paths : nil;
 }
 
+// An address in the one form that all of its spellings have, or nearly: only for comparing
+static NSString *plain(NSString *url) {
+    NSString *site = EHWKSiteOf(url) ?: @"", *rest = [url substringFromIndex:[site length]];
+    site = [site lowercaseString];
+    for (NSString *usual in @[@"http://|:80", @"https://|:443", @"file://|localhost"]) {
+        NSArray *both = [usual componentsSeparatedByString:@"|"];
+        if ([site hasPrefix:both[0]] && [site hasSuffix:both[1]]) site = [site substringToIndex:[site length] - [both[1] length]];
+    }
+    if (![rest hasPrefix:@"/"]) rest = [@"/" stringByAppendingString:rest];
+    return [[site stringByAppendingString:[rest stringByRemovingPercentEncoding] ?: rest] precomposedStringWithCanonicalMapping];
+}
+// platform: read in handleLegacyFilesPromisePasteboard -- a file that was only promised is written into a new directory of this name, and no
+//           page is told where. UNVERIFIED: a real drag of one, for the guest
+static BOOL isPromised(NSString *url) { return [url hasPrefix:@"file:"] && [url rangeOfString:@"KitDropDestination-"].location != NSNotFound; }
+
 #pragma mark - What the view is made of
 
 @class EHWKPage;
@@ -115,7 +130,9 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
 
 @interface EHWKView ()
 - (void)filesEntering:(NSArray *)paths;
-- (void)setDropping:(BOOL)dropping;
+- (void)dropping:(NSPasteboard *)pasteboard;
+- (void)droppedFiles:(BOOL)files;
+- (void)forgetDrop;
 - (void)zoomBy:(double)factor;
 - (void)observed:(NSString *)key;
 - (id<EHEngineViewDelegate>)heldDelegate;
@@ -165,8 +182,10 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
     NSArray *paths = pathsOn([info draggingPasteboard]);
     if (paths) [[_link view] noteFilePaths:paths];
-    [[_link view] setDropping:YES];
-    return [super performDragOperation:info];
+    [[_link view] dropping:[info draggingPasteboard]];
+    BOOL taken = [super performDragOperation:info];
+    [[_link view] droppedFiles:paths != nil];
+    return taken;
 }
 - (void)paste:(id)sender {
     NSArray *paths = pathsOn([NSPasteboard generalPasteboard]);
@@ -247,7 +266,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
-    if ([[message name] isEqual:kDropped]) { [_view setDropping:NO]; return; }
+    if ([[message name] isEqual:kDropped]) { [_view forgetDrop]; return; }
     [_view received:[message body] frame:[message frameInfo] world:[message world]];
 }
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)page change:(NSDictionary *)change context:(void *)context {
@@ -291,7 +310,8 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     NSMutableArray *_moves;         // blocks: the steps in the page that are told on a later turn
     BOOL _isMade;                   // what is shown came by loadHTML:, and the history has no entry for it
     BOOL _isChild;                  // of window.open, and WebKit loads it first
-    BOOL _dropping;                 // something was dropped, and neither has the page been given it nor WebKit tried to show it
+    NSSet *_droppedURLs;                // the addresses of what was dropped, plain(), while WebKit may still show one instead of the page
+    NSUInteger _drops;              // how many there have been
     EHWKAnswer _question;           // whether the page, which asked to stay, does: a Leaving is its answer. nil: the app isn't thinking of it
     BOOL _leaves;                   // the app has let the page go, whatever more of its frames ask to stay
     NSUInteger _limits;             // of the time to leave; only the last one counts
@@ -335,7 +355,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     [self close];
     [_link setView:nil];
     [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release];
-    [_dropped release]; [_retired release]; [_untold release]; [_moves release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_question release]; [_early release]; [_documentId release];
+    [_dropped release]; [_retired release]; [_untold release]; [_moves release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_question release]; [_droppedURLs release]; [_early release]; [_documentId release];
     [_shownURL release]; [_entryURL release]; [_stoppedURL release]; [_html release]; [_base release];
     [_preloadScripts release]; [_userAgent release]; [_schemes release]; [_moreArguments release];
     [super dealloc];
@@ -352,7 +372,8 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
 // child's: they have its secrets
 - (void)makePageWith:(WKWebViewConfiguration *)given {
     _pages++;
-    _clearing = _dropping = NO;
+    _clearing = NO;
+    [self forgetDrop];
     [self setStoppedURL:nil];
     WKWebViewConfiguration *configuration = given ?: [[[WKWebViewConfiguration alloc] init] autorelease];
     if (given) [configuration setUserContentController:[[[WKUserContentController alloc] init] autorelease]];
@@ -406,7 +427,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
 - (void (^)(void))takeOutPage {
     [_loads removeAllObjects];
     [_kept removeAllObjects];   // they hold the view
-    [_question release]; _question = nil;   // it is among the held
+    [_question autorelease]; _question = nil;   // it is among the held
     [_dropped removeAllObjects];
     EHWKPage *page = [_page autorelease];
     EHWKBridge *bridge = [_bridge autorelease];
@@ -840,9 +861,9 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     // spec: webPreferences.navigateOnDragDrop, which is always false -- what is dropped never replaces the page.
     // platform: Aqua WebKit 9625.2.8.11.9.3 -- it shows a link or file that the page doesn't take, for a program built with an old SDK. That
     // load has the page's main frame for its source and no referrer; the host's loads have no source
-    if (_dropping && isMainFrame && [[action sourceFrame] isMainFrame] && [action navigationType] == WKNavigationTypeOther
+    if (([_droppedURLs containsObject:plain(url)] || isPromised(url)) && isMainFrame && [[action sourceFrame] isMainFrame] && [action navigationType] == WKNavigationTypeOther
         && ![[action request] valueForHTTPHeaderField:@"Referer"]) {
-        _dropping = NO;
+        [self forgetDrop];
         answer(WKNavigationActionPolicyCancel);
         return;
     }
@@ -990,6 +1011,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 - (NSString *)currentEntryURL { return EHWKTextOfURL([[[_page backForwardList] currentItem] URL]); }
 
 - (void)committed:(WKNavigation *)navigation {
+    [self forgetDrop];
     if (_question) _question(@(EHWKGone));
     if (_asked) { [self left]; return; }   // whichever it is, the page is no longer shown
     EHWKLoad *load = [self loadOf:navigation], *next = [self next];
@@ -1428,7 +1450,35 @@ static NSString *const kEvaluate =
     }];
 }
 
-- (void)setDropping:(BOOL)dropping { _dropping = dropping; }
+- (void)forgetDrop { [_droppedURLs release]; _droppedURLs = nil; }
+
+// spec: PlatformPasteboard::urlStringSuitableForLoading and DragData::asURL -- what WebKit would show of a drop: a link, a text that is one, or
+//       a single file
+- (void)dropping:(NSPasteboard *)pasteboard {
+    NSMutableSet *addresses = [NSMutableSet set];
+    for (NSString *type in @[NSURLPboardType, NSStringPboardType]) {
+        NSString *text = [type isEqual:NSURLPboardType] ? EHWKTextOfURL([NSURL URLFromPasteboard:pasteboard]) : [pasteboard stringForType:type];
+        if ([[text lowercaseString] hasPrefix:@"http"]) [addresses addObject:plain(text)];
+    }
+    NSArray *paths = pathsOn(pasteboard);
+    if ([paths count] == 1) [addresses addObject:plain([[NSURL fileURLWithPath:paths[0]] absoluteString])];
+    [self forgetDrop];
+    _droppedURLs = [addresses copy];
+    _drops++;
+}
+
+// It has ended once WebKit is done with it. Without a load none comes any more, and what the page does is its own
+// platform: read in WebViewImpl::performDragOperation -- the page is given files only after other programs have been asked for them, which
+//           takes as long as it takes
+static const double kFilesSeconds = 30;
+- (void)droppedFiles:(BOOL)files {
+    NSUInteger drop = _drops;
+    void (^end)(EHWKView *) = ^(EHWKView *view) {
+        [view afterWebKit:0 do:^(EHWKView *same, NSString *href) { if (same->_drops == drop) [same forgetDrop]; }];
+    };
+    if (files) [self after:kFilesSeconds do:end]; else if (!_closed) end(self);
+}
+
 - (void)noteFilePaths:(NSArray *)paths {
     NSMutableArray *entries = [NSMutableArray array];
     for (NSString *path in paths) {

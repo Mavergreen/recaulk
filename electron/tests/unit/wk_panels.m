@@ -802,14 +802,26 @@ static void preferences_had_or_refused(void) {
     CHECK([host->events count] == 0);
 
     CHECK(EHWKProgramSDK() == 0x000A0B00, @"%x", EHWKProgramSDK());
-    CHECK(!EHWKRefusal(usual(), 0x000A0B00) && !EHWKRefusal(nil, 0x000A0900));
-    CHECK([EHWKRefusal(usual(), 0x000A0900) rangeOfString:@"allowRunningInsecureContent can't be false in a program linked with the SDK of 10.9"].location != NSNotFound);
-    CHECK(EHWKRefusal(usual(), 0) != nil);
+    CHECK(!EHWKRefusal(usual(), 0x000A0B00, YES) && !EHWKRefusal(nil, 0x000A0900, NO));
+    CHECK([EHWKRefusal(nil, 0x000A0B00, YES) rangeOfString:@"isn't stated"].location != NSNotFound);
+    for (NSString *name in @[@"allowRunningInsecureContent", @"contextIsolation", @"nodeIntegration", @"nodeIntegrationInSubFrames", @"nodeIntegrationInWorker", @"sandbox", @"webSecurity"]) {
+        NSMutableDictionary *without = [[usual() mutableCopy] autorelease];
+        [without removeObjectForKey:name];
+        NSString *why = EHWKRefusal(without, 0x000A0B00, YES), *wanted = [NSString stringWithFormat:@"webPreferences.%@ isn't stated", name];
+        CHECK([why isEqual:wanted] && !EHWKRefusal(without, 0x000A0B00, NO), @"%@", name);
+    }
+    CHECK([EHWKRefusal(usual(), 0x000A0900, YES) rangeOfString:@"allowRunningInsecureContent can't be false in a program linked with the SDK of 10.9"].location != NSNotFound);
+    CHECK(EHWKRefusal(usual(), 0, YES) != nil);
 
     __block id<EHEngineView> view = nil;
     void (^make)(NSDictionary *) = ^(NSDictionary *preferences) { [view close]; view = [gEngine createViewWithConfiguration:asking(host, preferences)]; };
     CHECK([logOf(^{ make(usual()); }) isEqual:@""] && view);
     CHECK([logOf(^{ make(nil); }) isEqual:@""] && view);
+    [(EHWKEngine *)gEngine setRunsWithoutReceipt:NO];
+    make(usual());
+    CHECK(view != nil);
+    CHECK([logOf(^{ make(nil); }) rangeOfString:@"isn't stated"].location != NSNotFound && !view);
+    [(EHWKEngine *)gEngine setRunsWithoutReceipt:YES];
     NSDictionary *losing = with(with(with(usual(), @"enableWebSQL", @YES), @"webviewTag", @YES), @"minimumFontSize", @9);
     NSString *first = logOf(^{ make(with(losing, @"worldSafeExecuteJavaScript", @NO)); });
     CHECK(view && [[first componentsSeparatedByString:@"has no effect"] count] == 4, @"%@", first);
@@ -905,8 +917,13 @@ static void preferences_as_they_are(void) {
     [view loadHTML:@"<body>secure</body>" baseURL:[NSURL URLWithString:@"https://unit.invalid/"]];
     CHECK(waitFor(^BOOL { return [value(view, @"location.protocol + document.body.textContent") isEqual:@"https:secure"]; }));
     connect(@"mixed");
+    for (NSString *tag in @[@"script", @"iframe", @"img"])
+        value(view, [NSString stringWithFormat:@"(() => { const e = document.createElement('%@'); e.src = '%@'; document.body.append(e); })(); ''", tag, served([@"cached/" stringByAppendingString:tag])]);
+    letPass(2);
     show(host, view, served(@"page"));
     CHECK([asked(@"plain") isEqual:@"2"] && [asked(@"mixed") isEqual:@"1"], @"the page's, and the one that asks");
+    CHECK([asked(@"script") isEqual:@"1"] && [asked(@"iframe") isEqual:@"1"], @"a script or a frame came through");
+    CHECK([asked(@"img") isEqual:@"2"], @"WebKit now stops an image too: a difference less");
     [view close];
 }
 
@@ -941,6 +958,9 @@ static void dropped_things_replace_no_page(void) {
         dropLink(pageOf(view), served(@"page?dropped"));
         dropFile();
     }
+    // However it is written
+    dropLink(pageOf(view), [[served(@"") stringByReplacingOccurrencesOfString:@"http://127.0.0.1" withString:@"HTTP://LocalHost"] stringByAppendingString:@"%70age?%7Edropped"]);
+    dropLink(pageOf(view), [[served(@"") stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:@"LocalHost"] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]]);
     // A page that was busy when it came
     run(view, @"setTimeout(() => { const end = Date.now() + 3000; while (Date.now() < end); }, 200); ''");
     dropLink(pageOf(view), served(@"page?busy"));
@@ -972,6 +992,38 @@ static void a_page_goes_where_it_was_dropped(void) {
         [host->decided removeAllObjects];
         dropLink(pageOf(view), served(@"page?dropped"));
         CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?dropped")]; }) && [host->decided isEqual:@[served(@"page?dropped")]], @"%@: %@", policy, host->decided);
+        [view close];
+    }
+}
+
+// A drop that WebKit takes without a word to our script and without a load. What the page does next is its own, at once and wherever it goes
+static void a_drop_that_ends_in_nothing(void) {
+    NSString *none = [gDirectory stringByAppendingPathComponent:@"one.html"], *other = [gDirectory stringByAppendingPathComponent:@"two.html"];
+    for (NSString *file in @[none, other]) [@"<body>dropped</body>" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    enum { TWO_FILES, TEXT_IN_A_SANDBOX, LINK_IN_A_SANDBOX, FILE_IN_A_SANDBOX, WRITTEN_ANEW, WAYS };
+    for (int way = 0; way < WAYS; way++) @autoreleasepool {
+        Opener *host = opener();
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        show(host, view, served(@"page"));
+        NSString *referrer = @"document.head.innerHTML = '<meta name=referrer content=no-referrer>';";
+        if (way == WRITTEN_ANEW) value(view, [NSString stringWithFormat:@"document.open(); document.write('<html><head></head><body>anew</body></html>'); document.close(); %@"
+            "addEventListener('dragover', (e) => e.preventDefault()); addEventListener('drop', (e) => { e.preventDefault(); window.took = 1; }); ''", referrer]);
+        else if (way >= TEXT_IN_A_SANDBOX) {
+            value(view, [referrer stringByAppendingString:@"document.body.innerHTML = '<iframe sandbox style=\"position:fixed;inset:0;width:100%;height:100%;border:0\" srcdoc=\"<textarea style=\\'position:fixed;inset:0;width:100%;height:100%\\'></textarea>\"></iframe>'; ''"]);
+            CHECK([value(view, @"String(frames.length)") isEqual:@"1"]);
+            letPass(1);   // until it is laid out
+        } else value(view, [referrer stringByAppendingString:@"''"]);
+        [host->decided removeAllObjects];
+        NSString *link = served(@"page?dropped");
+        if (way == TEXT_IN_A_SANDBOX) drop(pageOf(view), @[NSStringPboardType], ^(NSPasteboard *to) { [to setString:@"words" forType:NSStringPboardType]; });
+        else if (way == LINK_IN_A_SANDBOX || way == WRITTEN_ANEW) dropLink(pageOf(view), link);
+        else drop(pageOf(view), @[NSFilenamesPboardType], ^(NSPasteboard *to) {
+            [to setPropertyList:way == TWO_FILES ? @[none, other] : @[none] forType:NSFilenamesPboardType]; });
+        CHECK([host->decided count] == 0 && [[view currentURL] isEqual:served(@"page")], @"%d: %@", way, host->decided);
+        if (way == WRITTEN_ANEW) CHECK([value(view, @"String(window.took)") isEqual:@"1"]);
+        NSString *to = way == LINK_IN_A_SANDBOX || way == WRITTEN_ANEW ? link : served(@"page?own");
+        run(view, [NSString stringWithFormat:@"location = '%@'; ''", to]);
+        CHECK(turn(5, ^BOOL { return [[view currentURL] isEqual:to]; }), @"%d: %@ %@", way, [view currentURL], host->decided);
         [view close];
     }
 }
@@ -1036,7 +1088,7 @@ static const EHCase kCases[] = {
     CASE(capture_what_was_asked), CASE(each_ends_once_on_close), CASE(print_of_a_window), CASE(cancelled_before_it_begins), CASE(paused_while_it_asks),
     CASE(unreadable_resume_data), CASE(resumed_from_another_file), CASE(places_it_cannot_go), CASE(loads_that_become_downloads), CASE(page_begins_downloads), CASE(ended_inside_its_events),
     CASE(preferences_had_or_refused), CASE(preferences_of_a_child), CASE(preferences_applied), CASE(preferences_as_they_are),
-    CASE(dropped_things_replace_no_page), CASE(a_page_goes_where_it_was_dropped), CASE(a_frame_takes_a_drop), CASE(paste_menu_is_put_away),
+    CASE(dropped_things_replace_no_page), CASE(a_page_goes_where_it_was_dropped), CASE(a_drop_that_ends_in_nothing), CASE(a_frame_takes_a_drop), CASE(paste_menu_is_put_away),
 };
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 

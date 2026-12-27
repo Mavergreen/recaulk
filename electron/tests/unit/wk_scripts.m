@@ -56,6 +56,7 @@ static BOOL macIsFull(void) {
 EHWKEngine *wkTestEngine(void) {
     gMacIsFull = macIsFull;
     EHWKEngine *engine = [EHWKEngine engineForTests];
+    [engine setRunsWithoutReceipt:YES];   // most cases state no preferences
     NSError *error = nil;
     CHECK([engine readScripts:wkScripts() error:&error], @"%@", error);
     [[engine setup] setVersions:@{@"electron": @"44.12.2", @"node": @"24.6.0"}];

@@ -32,7 +32,7 @@ static const Row kRows[] = {
     {"javascript", "true", "true", ""},
     {"nativeWindowOpen", "true", "true", ""},
     {"navigateOnDragDrop", "false", "false", ""},
-    {"plugins", "false", "false", ""},
+    {"plugins", "false", "false", ""},   // but navigator.pdfViewerEnabled is true, and names five plugins. UNVERIFIED: that Electron's is false
     {"webaudio", "true", "true", ""},
     {"webgl", "true", "true", ""},
     {"worldSafeExecuteJavaScript", "true false", "true false", ""},   // the result is always a copy
@@ -111,7 +111,12 @@ uint32_t EHWKProgramSDK(void) {
     return 0;
 }
 
-NSString *EHWKRefusal(NSDictionary *preferences, uint32_t sdk) {
+// spec: classes.json -- what every class states, but for webviewTag, which has no effect
+static NSString *const kStated = @"allowRunningInsecureContent contextIsolation nodeIntegration nodeIntegrationInSubFrames nodeIntegrationInWorker sandbox webSecurity";
+
+NSString *EHWKRefusal(NSDictionary *preferences, uint32_t sdk, BOOL stated) {
+    if (stated) for (NSString *name in [kStated componentsSeparatedByString:@" "])
+        if (!preferences[name]) return [NSString stringWithFormat:@"webPreferences.%@ isn't stated", name];
     for (NSString *name in namesOf(preferences)) {
         const Row *row = rowOf(name);
         if (!row) return [NSString stringWithFormat:@"webPreferences.%@ isn't known to this engine", name];
