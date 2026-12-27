@@ -1669,6 +1669,17 @@ const cases = {
     host.emit('window.closed', { windowId: window.id });
     assert.deepStrictEqual(heard, ['close', 'will-prevent-unload', 'destroyed', 'closed']);
   },
+  // A page's process stands still while the app decides, so the silence is the app's own
+  async 'a page that waits for will-prevent-unload is not unresponsive'() {
+    const host = start(), { window } = watched(host);
+    const { now } = Date;
+    host.emit('ipc.rendererAsync', { channel: '__electron_heartbeat', windowId: window.id });
+    try {
+      window.webContents.on('will-prevent-unload', () => { const then = now() + 60000; Date.now = () => then; });
+      host.emit('window.pagePreventsUnload', { windowId: window.id, requestId: 7 });
+      assert.strictEqual(window.lastHeartbeat, Date.now());
+    } finally { Date.now = now; }
+  },
   async 'destroy() gives closed and no close, also from inside close'() {
     const host = start();
     host.electron.app.on('window-all-closed', () => {});

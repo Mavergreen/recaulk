@@ -1092,6 +1092,7 @@ function createBrowserWindow(ctx) {
     // spec: the same run and case, unloads: preventDefault lets the page be left. An app that hasn't answered keeps it
     'window.pagePreventsUnload': (w, { requestId }) => {
       const leaves = !lets(w.webContents, 'will-prevent-unload');
+      if (w.rendererInitialized) w.noteHeartbeat();     // it stood still while the app decided: that silence isn't the page's
       if (!leaves) w.wanted = null;
       ctx.channel.post('window.answerUnload', { windowId: w.id, requestId, leaves });
     },
