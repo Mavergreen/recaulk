@@ -10,7 +10,15 @@ typedef void (^EHWKAnswer)(id answer);
 static NSString *const kHandler = @"recaulk";
 static NSString *const kDropped = @"recaulkDropped";
 // In every frame, in our own world, before any script of the page's: the page itself was given a drop
-static NSString *const kTellsOfDrops = @"addEventListener('drop', (e) => { if (e.isTrusted) webkit.messageHandlers.recaulkDropped.postMessage(0); }, true)";
+static NSString *const kTellsOfDrops = @"addEventListener('drop', (e) => { if (e.isTrusted) {"
+    "globalThis.recaulkDrop = e;"
+    "webkit.messageHandlers.recaulkDropped.postMessage(0);"
+    "const files = e.dataTransfer.files, name = files.length === 1 && files[0].name;"
+    "setTimeout(() => {"
+    "if (name && (e.defaultPrevented || e.target.type === 'file')) webkit.messageHandlers.recaulkDropped.postMessage(name);"
+    "if (globalThis.recaulkDrop === e) globalThis.recaulkDrop = { defaultPrevented: e.defaultPrevented };"
+    "}, 0);"
+    "} }, true)";
 static NSString *const kBlank = @"about:blank";
 
 static NSError *failure(NSInteger code, NSString *text) {
@@ -39,20 +47,12 @@ static NSArray *pathsOn(NSPasteboard *pasteboard) {
     return [paths isKindOfClass:[NSArray class]] && [paths count] ? paths : nil;
 }
 
-// An address in the one form that all of its spellings have, or nearly: only for comparing
-static NSString *plain(NSString *url) {
-    NSString *site = EHWKSiteOf(url) ?: @"", *rest = [url substringFromIndex:[site length]];
-    site = [site lowercaseString];
-    for (NSString *usual in @[@"http://|:80", @"https://|:443", @"file://|localhost"]) {
-        NSArray *both = [usual componentsSeparatedByString:@"|"];
-        if ([site hasPrefix:both[0]] && [site hasSuffix:both[1]]) site = [site substringToIndex:[site length] - [both[1] length]];
-    }
-    if (![rest hasPrefix:@"/"]) rest = [@"/" stringByAppendingString:rest];
-    return [[site stringByAppendingString:[rest stringByRemovingPercentEncoding] ?: rest] precomposedStringWithCanonicalMapping];
-}
 // platform: read in handleLegacyFilesPromisePasteboard -- a file that was only promised is written into a new directory of this name, and no
 //           page is told where. UNVERIFIED: a real drag of one, for the guest
-static BOOL isPromised(NSString *url) { return [url hasPrefix:@"file:"] && [url rangeOfString:@"KitDropDestination-"].location != NSNotFound; }
+static BOOL isPromised(NSString *file) {
+    for (NSString *part in [[file stringByDeletingLastPathComponent] pathComponents]) if ([part hasPrefix:@"KitDropDestination-"]) return YES;
+    return NO;
+}
 
 #pragma mark - What the view is made of
 
@@ -131,8 +131,10 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
 
 @interface EHWKView ()
 - (void)filesEntering:(NSArray *)paths;
-- (void)dropping:(NSPasteboard *)pasteboard;
-- (void)droppedFiles:(BOOL)files;
+- (void)beginDrop;
+- (void)droppedFiles:(NSArray *)files;
+- (void)receivedDropIn:(WKFrameInfo *)frame;
+- (void)tookFileNamed:(NSString *)name;
 - (void)forgetDrop;
 - (void)zoomBy:(double)factor;
 - (void)observed:(NSString *)key;
@@ -183,9 +185,9 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
     NSArray *paths = pathsOn([info draggingPasteboard]);
     if (paths) [[_link view] noteFilePaths:paths];
-    [[_link view] dropping:[info draggingPasteboard]];
+    [[_link view] beginDrop];
     BOOL taken = [super performDragOperation:info];
-    [[_link view] droppedFiles:paths != nil];
+    [[_link view] droppedFiles:taken ? paths : nil];
     return taken;
 }
 - (void)paste:(id)sender {
@@ -267,7 +269,11 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
-    if ([[message name] isEqual:kDropped]) { [_view forgetDrop]; return; }
+    if ([[message name] isEqual:kDropped]) {
+        if ([[message body] isKindOfClass:[NSString class]]) [_view tookFileNamed:[message body]];
+        else [_view receivedDropIn:[message frameInfo]];
+        return;
+    }
     [_view received:[message body] frame:[message frameInfo] world:[message world]];
 }
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)page change:(NSDictionary *)change context:(void *)context {
@@ -313,7 +319,10 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     BOOL _parsed;                   // the app was told that this one is parsed
     NSMutableArray *_moves;         // blocks: the steps in the page that are told on a later turn
     BOOL _isChild;                  // of window.open, and WebKit loads it first
-    NSSet *_droppedURLs;                // the addresses of what was dropped, plain(), while WebKit may still show one instead of the page
+    BOOL _dropping;
+    WKFrameInfo *_dropFrame;
+    NSCountedSet *_fileDrops;      // single files still to come
+    NSString *_currentDropFile;
     NSUInteger _drops;              // how many there have been
     EHWKAnswer _question;           // whether the page, which asked to stay, does: a Leaving is its answer. nil: the app isn't thinking of it
     NSUInteger _limits;             // of the time to leave; only the last one counts
@@ -336,6 +345,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     _untold = [[NSMutableArray alloc] init];
     _early = [[NSMutableArray alloc] init];
     _dropped = [[NSMutableArray alloc] init];
+    _fileDrops = [[NSCountedSet alloc] init];
     _fileBlobs = [[NSMutableArray alloc] init];
     _retired = [[NSMutableArray alloc] init];
     _moves = [[NSMutableArray alloc] init];
@@ -357,8 +367,9 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     _delegate = nil;                // a host that let go without closing has given up its events too
     [self close];
     [_link setView:nil];
+    [_dropFrame release]; [_fileDrops release]; [_currentDropFile release];
     [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release];
-    [_dropped release]; [_fileBlobs release]; [_retired release]; [_untold release]; [_moves release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_question release]; [_droppedURLs release]; [_early release]; [_documentId release];
+    [_dropped release]; [_fileBlobs release]; [_retired release]; [_untold release]; [_moves release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_question release]; [_early release]; [_documentId release];
     [_shownURL release]; [_entryURL release]; [_startedLast release]; [_startedURL release]; [_stoppedURL release]; [_html release]; [_base release];
     [_preloadScripts release]; [_userAgent release]; [_schemes release]; [_moreArguments release];
     [super dealloc];
@@ -377,6 +388,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     _pages++;
     _clearing = NO;
     [self forgetDrop];
+    [_fileDrops removeAllObjects];
     [self setStoppedURL:nil];
     WKWebViewConfiguration *configuration = given ?: [[[WKWebViewConfiguration alloc] init] autorelease];
     if (given) [configuration setUserContentController:[[[WKUserContentController alloc] init] autorelease]];
@@ -856,6 +868,10 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 }
 
 - (void)decideAction:(WKNavigationAction *)action answer:(void (^)(WKNavigationActionPolicy))answer {
+    [self decideAction:action checkedDrop:NO answer:answer];
+}
+
+- (void)decideAction:(WKNavigationAction *)action checkedDrop:(BOOL)checked answer:(void (^)(WKNavigationActionPolicy))answer {
     NSString *url = EHWKTextOfURL([[action request] URL]) ?: @"";
     // <a download>, which Electron begins without asking about a navigation; the app is asked where it goes
     if ([action shouldPerformDownload]) { answer(WKNavigationActionPolicyDownload); return; }
@@ -865,10 +881,28 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     // spec: webPreferences.navigateOnDragDrop, which is always false -- what is dropped never replaces the page.
     // platform: Aqua WebKit 9625.2.8.11.9.3 -- it shows a link or file that the page doesn't take, for a program built with an old SDK. That
     // load has the page's main frame for its source and no referrer; the host's loads have no source
-    if (([_droppedURLs containsObject:plain(url)] || isPromised(url)) && isMainFrame && [[action sourceFrame] isMainFrame] && [action navigationType] == WKNavigationTypeOther
+    NSURL *target = [[action request] URL];
+    NSString *file = [target isFileURL] ? [[target URLByStandardizingPath] path] : nil;
+    BOOL pending = file && [_fileDrops containsObject:file];
+    if (!checked && (_dropping || pending || isPromised(file)) && isMainFrame && [[action sourceFrame] isMainFrame] && [action navigationType] == WKNavigationTypeOther
         && ![[action request] valueForHTTPHeaderField:@"Referer"]) {
-        [self forgetDrop];
-        answer(WKNavigationActionPolicyCancel);
+        if (pending) [_fileDrops removeObject:file];
+        if (!_dropFrame || !_dropping || (pending && ![file isEqual:_currentDropFile])) { answer(WKNavigationActionPolicyCancel); return; }
+        // Capture runs before the page's listeners. Only after dispatch can we distinguish
+        // a page that took the drop and navigated itself from WebKit's default navigation.
+        EHWKLink *link = _link;
+        NSUInteger drop = _drops, pages = _pages;
+        NSString *acceptedFile = pending ? nil : _currentDropFile;
+        EHWKAnswer once = [self hold:^(NSNumber *prevented) {
+            EHWKView *view = [link view];
+            if (view && view->_pages == pages && view->_drops == drop && [prevented boolValue]) {
+                // Navigation may discard the document before its timer can report acceptance.
+                if (acceptedFile) [view->_fileDrops removeObject:acceptedFile];
+                [view decideAction:action checkedDrop:YES answer:answer];
+            } else answer(WKNavigationActionPolicyCancel);
+        }];
+        [_page evaluateJavaScript:@"globalThis.recaulkDrop.defaultPrevented" inFrame:_dropFrame inContentWorld:[_bridge privateWorld]
+                completionHandler:^(id result, NSError *error) { once(error ? nil : result); }];
         return;
     }
     // What a child begins with. The host has allowed it with the child, and an opener writes in it at once
@@ -1507,33 +1541,49 @@ static NSString *const kEvaluate =
     }];
 }
 
-- (void)forgetDrop { [_droppedURLs release]; _droppedURLs = nil; }
+- (void)forgetDrop {
+    _dropping = NO;
+    [_dropFrame release]; _dropFrame = nil;
+    [_currentDropFile release]; _currentDropFile = nil;
+}
 
-// spec: PlatformPasteboard::urlStringSuitableForLoading and DragData::asURL -- what WebKit would show of a drop: a link, a text that is one, or
-//       a single file
-- (void)dropping:(NSPasteboard *)pasteboard {
-    NSMutableSet *addresses = [NSMutableSet set];
-    for (NSString *type in @[NSURLPboardType, NSStringPboardType]) {
-        NSString *text = [type isEqual:NSURLPboardType] ? EHWKTextOfURL([NSURL URLFromPasteboard:pasteboard]) : [pasteboard stringForType:type];
-        if ([[text lowercaseString] hasPrefix:@"http"]) [addresses addObject:plain(text)];
+// A page sees the file name alone. Leave ambiguous deliveries guarded.
+- (void)tookFileNamed:(NSString *)name {
+    NSString *matched = nil;
+    for (NSString *path in _fileDrops) {
+        if (![[path lastPathComponent] isEqual:name]) continue;
+        if (matched) return;
+        matched = path;
     }
-    NSArray *paths = pathsOn(pasteboard);
-    if ([paths count] == 1) [addresses addObject:plain([[NSURL fileURLWithPath:paths[0]] absoluteString])];
+    if (matched) [_fileDrops removeObject:matched];
+}
+
+- (void)receivedDropIn:(WKFrameInfo *)frame {
+    if (!_dropping) return;
+    [_dropFrame release]; _dropFrame = [frame retain];
+}
+
+// The pasteboard spelling need not survive WebKit's URL parser. Refuse ambiguous loads until
+// WebKit answers the work queued behind the drop.
+- (void)beginDrop {
     [self forgetDrop];
-    _droppedURLs = [addresses copy];
+    _dropping = YES;
     _drops++;
 }
 
 // It has ended once WebKit is done with it. Without a load none comes any more, and what the page does is its own
 // platform: read in WebViewImpl::performDragOperation -- the page is given files only after other programs have been asked for them, which
 //           takes as long as it takes
-static const double kFilesSeconds = 30;
-- (void)droppedFiles:(BOOL)files {
+- (void)droppedFiles:(NSArray *)files {
+    if (_closed || !_dropping) return;
     NSUInteger drop = _drops;
-    void (^end)(EHWKView *) = ^(EHWKView *view) {
-        [view afterWebKit:0 do:^(EHWKView *same, NSString *href) { if (same->_drops == drop) [same forgetDrop]; }];
-    };
-    if (files) [self after:kFilesSeconds do:end]; else if (!_closed) end(self);
+    if ([files count] == 1) {
+        _currentDropFile = [[[[NSURL fileURLWithPath:files[0]] URLByStandardizingPath] path] copy];
+        if (_currentDropFile) [_fileDrops addObject:_currentDropFile];
+    }
+    [self afterWebKit:0 do:^(EHWKView *view, NSString *href) {
+        if (view->_drops == drop) [view forgetDrop];
+    }];
 }
 
 - (void)noteFilePaths:(NSArray *)paths {

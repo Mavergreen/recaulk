@@ -975,6 +975,7 @@ static void dropped_things_replace_no_page(void) {
     show(host, view, served(@"page"));
     [host->decided removeAllObjects]; [host->loads removeAllObjects];
     NSString *file = [gDirectory stringByAppendingPathComponent:@"dropped.html"];
+    CHECK([[NSFileManager defaultManager] createDirectoryAtPath:[gDirectory stringByAppendingPathComponent:@"x"] withIntermediateDirectories:YES attributes:nil error:NULL]);
     [@"<body>dropped</body>" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     void (^dropFile)(void) = ^{ drop(pageOf(view), @[NSFilenamesPboardType], ^(NSPasteboard *to) { [to setPropertyList:@[file] forType:NSFilenamesPboardType]; }); };
     for (int i = 0; i < 2; i++) {
@@ -984,6 +985,17 @@ static void dropped_things_replace_no_page(void) {
     // However it is written
     dropLink(pageOf(view), [[served(@"") stringByReplacingOccurrencesOfString:@"http://127.0.0.1" withString:@"HTTP://LocalHost"] stringByAppendingString:@"%70age?%7Edropped"]);
     dropLink(pageOf(view), [[served(@"") stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:@"LocalHost"] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]]);
+    for (NSString *path in @[@"./page", @"a/../page", @"a/%2e%2e/page"]) dropLink(pageOf(view), served(path));
+    drop(pageOf(view), @[NSStringPboardType], ^(NSPasteboard *to) { [to setString:served(@"a/../page") forType:NSStringPboardType]; });
+    for (NSString *hostName in @[@"127.1", @"0x7f.1", @"loc%61lhost", @"@127.0.0.1"])
+        dropLink(pageOf(view), [served(@"page") stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:hostName]);
+    for (NSString *prefix in @[@"http:", @"http:////"])
+        dropLink(pageOf(view), [served(@"page") stringByReplacingOccurrencesOfString:@"http://" withString:prefix]);
+    dropLink(pageOf(view), [served(@"page") stringByReplacingOccurrencesOfString:@"127.0.0.1:" withString:@"127.0.0.1:0"]);
+    for (NSString *name in @[@"./dropped.html", @"x/../dropped.html"])
+        drop(pageOf(view), @[NSFilenamesPboardType], ^(NSPasteboard *to) {
+            [to setPropertyList:@[[gDirectory stringByAppendingPathComponent:name]] forType:NSFilenamesPboardType];
+        });
     // A page that was busy when it came
     run(view, @"setTimeout(() => { const end = Date.now() + 3000; while (Date.now() < end); }, 200); ''");
     dropLink(pageOf(view), served(@"page?busy"));
@@ -1001,6 +1013,45 @@ static void dropped_things_replace_no_page(void) {
     CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?later")]; }), @"%@", [view currentURL]);
     letPass(1);
     CHECK([[view currentURL] isEqual:served(@"page?later")] && ![host->decided containsObject:served(@"page?dropped")], @"%@", host->decided);
+    [view close];
+}
+
+static void an_unhandled_drop(void) {
+    Opener *host = opener();
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    value(view, @"addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', () => window.got = 1); ''");
+    [host->decided removeAllObjects];
+    dropLink(pageOf(view), served(@"page?dropped"));
+    CHECK([host->decided count] == 0 && [value(view, @"String(window.got)") isEqual:@"1"], @"%@", host->decided);
+    [view close];
+}
+
+static void local_navigation_after_files(void) {
+    NSMutableArray *paths = [NSMutableArray array];
+    for (NSString *name in @[@"a.html", @"b.html", @"start.html", @"next.html"]) {
+        NSString *file = [gDirectory stringByAppendingPathComponent:name];
+        CHECK([@"<body>local</body>" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
+        [paths addObject:file];
+    }
+    Opener *host = opener();
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, [[NSURL fileURLWithPath:paths[2]] absoluteString]);
+    drop(pageOf(view), @[NSFilenamesPboardType], ^(NSPasteboard *to) { [to setPropertyList:@[paths[0], paths[1]] forType:NSFilenamesPboardType]; });
+    run(view, @"location = 'next.html'; ''");
+    CHECK(turn(5, ^BOOL { return [[view currentURL] isEqual:[[NSURL fileURLWithPath:paths[3]] absoluteString]]; }), @"%@", [view currentURL]);
+    value(view, @"addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); window.got = e.dataTransfer.files[0].name; }); ''");
+    drop(pageOf(view), @[NSFilenamesPboardType], ^(NSPasteboard *to) { [to setPropertyList:@[paths[0]] forType:NSFilenamesPboardType]; });
+    CHECK([value(view, @"window.got") isEqual:@"a.html"]);
+    run(view, @"location = 'a.html?KitDropDestination-test'; ''");
+    NSString *wanted = [[[NSURL fileURLWithPath:paths[0]] absoluteString] stringByAppendingString:@"?KitDropDestination-test"];
+    CHECK(turn(5, ^BOOL { return [[view currentURL] isEqual:wanted]; }), @"%@", [view currentURL]);
+    // The accepting document may disappear before any of its timers run.
+    value(view, @"addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); location = 'next.html'; }); ''");
+    drop(pageOf(view), @[NSFilenamesPboardType], ^(NSPasteboard *to) { [to setPropertyList:@[paths[1]] forType:NSFilenamesPboardType]; });
+    CHECK(turn(5, ^BOOL { return [[view currentURL] isEqual:[[NSURL fileURLWithPath:paths[3]] absoluteString]]; }), @"%@", [view currentURL]);
+    run(view, @"location = 'b.html'; ''");
+    CHECK(turn(5, ^BOOL { return [[view currentURL] isEqual:[[NSURL fileURLWithPath:paths[1]] absoluteString]]; }), @"%@", [view currentURL]);
     [view close];
 }
 
@@ -1111,6 +1162,7 @@ static const EHCase kCases[] = {
     CASE(capture_what_was_asked), CASE(each_ends_once_on_close), CASE(print_of_a_window), CASE(cancelled_before_it_begins), CASE(paused_while_it_asks),
     CASE(unreadable_resume_data), CASE(resumed_from_another_file), CASE(places_it_cannot_go), CASE(loads_that_become_downloads), CASE(page_begins_downloads), CASE(ended_inside_its_events),
     CASE(preferences_had_or_refused), CASE(preferences_of_a_child), CASE(preferences_applied), CASE(preferences_as_they_are),
+    CASE(an_unhandled_drop), CASE(local_navigation_after_files),
     CASE(dropped_things_replace_no_page), CASE(a_page_goes_where_it_was_dropped), CASE(a_drop_that_ends_in_nothing), CASE(a_frame_takes_a_drop), CASE(paste_menu_is_put_away),
 };
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
