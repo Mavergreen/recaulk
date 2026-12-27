@@ -15,6 +15,7 @@
 #import "EHChildMainProcess.h"
 #import "EHEngine.h"
 #import "EHIPCPayload+Wire.h"
+#import "outside.h"
 
 // spec: CMakeLists.txt -- electron/upstream's EHChannel, compiled under these names
 #define EHChannel UpstreamChannel
@@ -743,6 +744,7 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGPIPE, SIG_IGN);   // spec: electron/runtime/host/main.m -- so does the host
     alarm(60);
+    @autoreleasepool { if (!standInForOutside(nil)) return 2; }
     for (size_t i = 0; i < sizeof kCases / sizeof kCases[0]; i++) {
         @autoreleasepool {
             gDirectory = @(argv[1]);

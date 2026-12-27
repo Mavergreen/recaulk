@@ -51,7 +51,7 @@ class Host(unittest.TestCase):
     def run_app(self, body, *creations, **k):
         """What the app reported, by name; the calls to stand-ins; and the events written."""
         self.write(self.app, "index.js", APP % body)
-        how, alerts, shows = k.pop("how", None), k.pop("alerts", 0), k.pop("shows", False)
+        how, alerts, outside = k.pop("how", None), k.pop("alerts", 0), k.pop("outside", False)
         if how is None:
             how = os.path.join(self.home, "receipt.json")
             app = dict(t.t.no_app(t.t.PASEO), **k)
@@ -63,8 +63,8 @@ class Host(unittest.TestCase):
         self.said = done.stdout + done.stderr
         self.assertEqual(done.returncode, 0, self.said)
         self.calls = re.findall(r"^CALL (.*)$", done.stdout, re.M)
-        # AppKit itself activates, here a stand-in, as the program starts
-        self.assertEqual(shows, any(c == "front" or c.startswith("shown ") for c in self.calls), self.said)
+        self.calls = [c for c in self.calls if c != "outside NSUserNotificationCenter defaultUserNotificationCenter"]    # each start asks for it
+        self.assertEqual(outside, any(c.startswith("outside ") for c in self.calls), self.said)
         self.alerts = [c[len("alert "):] for c in self.calls if c.startswith("alert ")]
         self.assertEqual(len(self.alerts), alerts, self.said)
         self.reports = dict(json.loads(x) for x in re.findall(r"^REPORT (.*)$", done.stdout, re.M))
@@ -168,25 +168,35 @@ class Host(unittest.TestCase):
         """)
         self.assertEqual(self.reports, {"the end": ["closed", "before-quit", "will-quit"]}, self.said)
 
-    def test_nothing_is_shown(self):
-        """The program's stand-ins, by the host's own ways to show something."""
+    def test_nothing_gets_outside(self):
+        """The stand-ins of outside.m, by the host's own ways to show, start or change something."""
         self.run_app("""
-          const { dialog, shell, Tray, Menu, Notification } = require('electron');
+          const { dialog, shell, clipboard, safeStorage, globalShortcut, powerSaveBlocker, ShareMenu } = require('electron');
           const window = new BrowserWindow(page()), save = inApp('x');
           report('sheet', dialog.showMessageBoxSync(window, { message: 'a', buttons: ['one', 'two', 'three'] }));
-          report('panels', [dialog.showOpenDialogSync(window, {}), dialog.showOpenDialogSync({}), dialog.showSaveDialogSync(window, { defaultPath: save })]);
+          dialog.showOpenDialogSync(window, {}); dialog.showOpenDialogSync({}); dialog.showSaveDialogSync(window, { defaultPath: save });
           window.minimize(); window.moveTop(); window.setFullScreen(true); window.flashFrame(true); shell.beep(); shell.showItemInFolder(save);
-          app.dock.bounce(); app.dock.setBadge('1'); app.showAboutPanel(); window.show();
+          app.dock.bounce(); app.dock.setBadge('1'); app.showAboutPanel(); window.show(); app.hide(); app.addRecentDocument(save);
           window.webContents.print({ silent: true });
+          new ShareMenu({ texts: ['a'] }).popup({ window });
+          report('secret', safeStorage.decryptString(safeStorage.encryptString('a secret')));
+          app.relaunch(); app.setLoginItemSettings({ openAtLogin: true });
+          globalShortcut.register('Cmd+Shift+F11', () => {}); powerSaveBlocker.start('prevent-display-sleep');
+          clipboard.writeText('acceptance'); report('clipboard', clipboard.readText());
+          app.dock.downloadFinished(save); await session.defaultSession.clearAuthCache();
           await wait(300);
-        """, shows=True)
-        said = set(self.calls)
+        """, outside=True)
+        said = {c[len("outside "):] for c in self.calls if c.startswith("outside ")}
         for each in ("NSAlert beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:", "NSOpenPanel beginSheetModalForWindow:completionHandler:",
-                     "NSOpenPanel runModal", "NSSavePanel beginSheetModalForWindow:completionHandler:", "NSApplication runModalForWindow:",
-                     "NSApplication requestUserAttention:", "NSApplication orderFrontStandardAboutPanel:", "NSDockTile setBadgeLabel:"):
-            self.assertIn("shown " + each, said, self.said)
-        self.assertTrue(any(re.match(r"shown \w+ miniaturize:$", c) for c in said) and {"beep", "front"} <= said, self.said)
-        self.assertEqual(self.reports["sheet"], 1, self.said)
+                     "NSOpenPanel runModal", "NSSavePanel beginSheetModalForWindow:completionHandler:", "NSBeep", "SecKeychainFindGenericPassword",
+                     "SecKeychainAddGenericPassword", "LSSharedFileListInsertItemURL", "RegisterEventHotKey",
+                     "IOPMAssertionCreateWithName", "NSTask launchedTaskWithLaunchPath:arguments:", "NSDockTile setBadgeLabel:",
+                     "NSSharingServicePicker showRelativeToRect:ofView:preferredEdge:", "NSDocumentController noteNewRecentDocumentURL:",
+                     "NSWorkspace selectFile:inFileViewerRootedAtPath:"):
+            self.assertIn(each, said, self.said)
+        for each in ("runModalForWindow:", "requestUserAttention:", "orderFrontStandardAboutPanel:", "hide:", "miniaturize:", "makeKeyAndOrderFront:"):
+            self.assertTrue(any(c.endswith(" " + each) for c in said), (each, self.said))
+        self.assertEqual(self.reports, {"sheet": 1, "secret": "a secret", "clipboard": "acceptance"}, self.said)
 
     def popup(self, handler, how, *creations):
         return self.run_app("""

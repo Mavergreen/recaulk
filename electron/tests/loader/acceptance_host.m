@@ -4,10 +4,12 @@
 //   usage: acceptance_host NODE BOOTSTRAP RESOURCES APP BUNDLE-ID RECEIPT|none|test
 //          none: no acceptor. test: EHTestAcceptor, by this choice, as main.m has it
 //   A page that the app sends to test:open or test:link opens a window or a link, and at test:preloads it says what its preloads
-//   are. At test:press a person closes its window, and at test:quit the app, by the menu. The page that it sends to test:ask asks it, by sendSync, before the host does anything more. Standard output has "CALL ..." for each call to a stand-in, and what the app prints.
+//   are. At test:press a person closes its window, and at test:quit the app, by the menu. The page that it sends to test:ask asks it, by
+//   sendSync, before the host does anything more. Standard output has "CALL ..." for each call to a stand-in, and what the app prints.
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import <signal.h>
+#import "../unit/outside.h"
 #import "../unit/stand_in.h"
 #import "../unit/stand_in_engine.h"
 #import "EHAcceptance.h"
@@ -24,14 +26,12 @@ static NSUInteger gSaid;
 static StandInEngine *gEngine;
 static EHApp *gApp;
 
-// spec: this machine may be someone's desktop -- no dialog, no window, no focus, and nothing opens in the user's browser
+// Beside those of outside.h: what a dialog says, and what would open in the browser. AppKit itself activates as the program starts.
 @interface NSObject (AcceptanceHost)
 + (id<EHEngine>)standIn_engine;
 - (NSInteger)standIn_runModal;
 - (BOOL)standIn_openURL:(NSURL *)url;
 - (void)standIn_activateIgnoringOtherApps:(BOOL)flag;
-- (void)standIn_makeKeyAndOrderFront:(id)sender;
-- (void)standIn_orderFrontRegardless;
 @end
 @implementation NSObject (AcceptanceHost)
 + (id<EHEngine>)standIn_engine { return gEngine; }
@@ -41,8 +41,6 @@ static EHApp *gApp;
 }
 - (BOOL)standIn_openURL:(NSURL *)url { [gCalls addObject:[@"browser " stringByAppendingString:[url absoluteString]]]; return YES; }
 - (void)standIn_activateIgnoringOtherApps:(BOOL)flag { [gCalls addObject:@"activate"]; }
-- (void)standIn_makeKeyAndOrderFront:(id)sender { [gCalls addObject:@"front"]; }
-- (void)standIn_orderFrontRegardless { [gCalls addObject:@"front"]; }
 @end
 // The stand-in is OWNER's own method first, so that no other class gets the real one by it. Asking calls neither.
 static BOOL standInHere(Class owner, SEL real, SEL fake) {
@@ -51,51 +49,6 @@ static BOOL standInHere(Class owner, SEL real, SEL fake) {
     if (!its || !class_addMethod(owner, fake, wanted, method_getTypeEncoding(mine))) return NO;
     method_exchangeImplementations(its, class_getInstanceMethod(owner, fake));
     return class_getMethodImplementation(owner, real) == wanted;
-}
-
-// All else of AppKit's that the host, or a mistake in a test, could show with. Each does nothing but say so, as "shown CLASS SELECTOR",
-// and a completion or modal delegate never hears. A modal session ends at once, with the second button.
-static NSInteger shows(id self, SEL command) {
-    [gCalls addObject:[NSString stringWithFormat:@"shown %@ %@", NSStringFromClass([self class]), NSStringFromSelector(command)]];
-    return command == @selector(runModalForWindow:) ? NSAlertSecondButtonReturn : 0;
-}
-static void (*gOrder)(id, SEL, NSWindowOrderingMode, NSInteger);
-static void orders(id self, SEL command, NSWindowOrderingMode place, NSInteger other) {
-    if (place == NSWindowOut) gOrder(self, command, place, other); else shows(self, command);
-}
-void NSBeep(void) { [gCalls addObject:@"beep"]; }
-static BOOL showsNothing(void) {
-    static const struct { const char *owner, *selectors[12]; } all[] = {
-        {"NSAlert", {"beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:", "beginSheetModalForWindow:completionHandler:"}},
-        {"NSSavePanel", {"runModal", "beginSheetModalForWindow:completionHandler:", "beginWithCompletionHandler:"}},
-        {"NSOpenPanel", {"runModal", "beginSheetModalForWindow:completionHandler:", "beginWithCompletionHandler:"}},
-        {"SFCertificateTrustPanel", {"runModalForTrust:message:", "beginSheetForWindow:modalDelegate:didEndSelector:contextInfo:trust:message:"}},
-        {"NSApplication", {"runModalForWindow:", "beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:", "requestUserAttention:",
-            "orderFrontStandardAboutPanel:", "orderFrontStandardAboutPanelWithOptions:", "setActivationPolicy:", "unhide:", "unhideAllApplications:",
-            "setApplicationIconImage:"}},
-        {"NSWindow", {"orderFront:", "orderBack:", "beginSheet:completionHandler:", "beginCriticalSheet:completionHandler:", "toggleFullScreen:",
-            "miniaturize:", "deminiaturize:"}},
-        {"NSPrintOperation", {"runOperation", "runOperationModalForWindow:delegate:didRunSelector:contextInfo:"}},
-        {"NSMenu", {"popUpMenuPositioningItem:atLocation:inView:"}},
-        {"NSWorkspace", {"openFile:", "selectFile:inFileViewerRootedAtPath:", "activateFileViewerSelectingURLs:", "launchApplication:"}},
-        {"NSDockTile", {"setBadgeLabel:"}},
-        {"NSStatusBar", {"statusItemWithLength:"}},
-        {"NSUserNotificationCenter", {"deliverNotification:", "scheduleNotification:"}},
-    };
-    [[NSBundle bundleWithPath:@"/System/Library/Frameworks/SecurityInterface.framework"] load];
-    for (size_t i = 0; i < sizeof all / sizeof *all; i++) for (const char *const *name = all[i].selectors; name < all[i].selectors + 12 && *name; name++) {
-        Class owner = objc_getClass(all[i].owner);
-        SEL selector = sel_registerName(*name);
-        Method real = class_getInstanceMethod(owner, selector);
-        if (real) class_replaceMethod(owner, selector, (IMP)shows, method_getTypeEncoding(real));
-        if (!real || class_getMethodImplementation(owner, selector) != (IMP)shows) {
-            fprintf(stderr, "acceptance_host: no stand-in for -[%s %s]\n", all[i].owner, *name);
-            return NO;
-        }
-    }
-    Method order = class_getInstanceMethod([NSWindow class], @selector(orderWindow:relativeTo:));
-    gOrder = (void (*)(id, SEL, NSWindowOrderingMode, NSInteger))method_setImplementation(order, (IMP)orders);
-    return class_getMethodImplementation([NSWindow class], @selector(orderWindow:relativeTo:)) == (IMP)orders;
 }
 
 static void sayCalls(void) {
@@ -183,18 +136,16 @@ int main(int argc, char **argv) {
         EHTakeEnvironment();
         NSSetUncaughtExceptionHandler(raised);
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        if (!standInHere([NSAlert class], @selector(runModal), @selector(standIn_runModal))
+        gCalls = [[NSMutableArray alloc] init];
+        if (!standInForOutside(gCalls) || !standInHere([NSAlert class], @selector(runModal), @selector(standIn_runModal))
             || !standInHere([NSWorkspace class], @selector(openURL:), @selector(standIn_openURL:))
             || !standInHere([NSApplication class], @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:))
-            || !standInHere([NSWindow class], @selector(makeKeyAndOrderFront:), @selector(standIn_makeKeyAndOrderFront:))
-            || !standInHere([NSWindow class], @selector(orderFrontRegardless), @selector(standIn_orderFrontRegardless))
-            || !standIn([EHWebKit1Engine class], @selector(engine), @selector(standIn_engine)) || !showsNothing()) {
+            || !standIn([EHWebKit1Engine class], @selector(engine), @selector(standIn_engine))) {
             fprintf(stderr, "acceptance_host: a stand-in is not in place\n");
             return 2;
         }
         method_exchangeImplementations(class_getInstanceMethod([StandInView class], @selector(loadURL:number:)),
                                        class_getInstanceMethod([StandInView class], @selector(asking_loadURL:number:)));
-        gCalls = [[NSMutableArray alloc] init];
         gEngine = [[StandInEngine alloc] initWithCalls:gCalls];
         [gEngine setKeepsApart:YES];
         atexit(sayCalls);

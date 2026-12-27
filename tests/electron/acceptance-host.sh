@@ -30,7 +30,7 @@ for f in Cocoa WebKit Security IOKit Carbon QuartzCore ApplicationServices CoreS
 "$CL/bin/clang" --no-default-config --target=x86_64-apple-macos10.9 -isysroot "$SDK" -O1 -g -Wall -fblocks \
   "-I$R/content" "-I$R/loader" "-I$R/host" -fuse-ld=lld "--ld-path=$CL/bin/ld64.lld" \
   "$R"/content/*.c "$D/content.c" "$D/names.c" "$D/schema.c" "$R/loader/EHObserve.c" \
-  electron/tests/unit/stand_in_engine.m "$T/acceptance_host.m" "$@" -o "$D/acceptance_host"
+  electron/tests/unit/stand_in_engine.m electron/tests/unit/outside.m "$T/acceptance_host.m" "$@" -o "$D/acceptance_host"
 
 if [ "$(uname -s)" != Darwin ] || [ "$(uname -r | cut -d. -f1)" != 13 ]; then
   echo 'acceptance-host: built, but NOTRUN on this host: it runs on 10.9 only'

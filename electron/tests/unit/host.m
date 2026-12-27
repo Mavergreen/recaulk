@@ -11,6 +11,7 @@
 #import "EHTestAcceptor.h"
 #import "EHWebKit1Engine.h"
 #import "EHWindow.h"
+#import "outside.h"
 #import "stand_in.h"
 #import "stand_in_engine.h"
 
@@ -30,7 +31,7 @@ static NSString *gHome;
 static NSMutableArray *gCalls;   // everyone's
 static NSInteger gClicked;
 
-// spec: this machine may be someone's desktop -- no dialog, and nothing opens in the user's browser
+// Beside those of outside.h: what a dialog says, and what would open in the browser
 @interface NSAlert (Host)
 - (NSInteger)standIn_runModal;
 @end
@@ -1451,7 +1452,7 @@ int main(int argc, char **argv) {
         if (!realpath(argv[1], home)) { perror("host: realpath"); return 2; }
         gHome = [@(home) retain];
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        if (!standInFor([[[NSAlert alloc] init] autorelease], @selector(runModal), @selector(standIn_runModal))
+        if (!standInForOutside(nil) || !standInFor([[[NSAlert alloc] init] autorelease], @selector(runModal), @selector(standIn_runModal))
             || !standInFor([NSWorkspace sharedWorkspace], @selector(openURL:), @selector(standIn_openURL:))
             || !standInFor(NSApp, @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:))
             || !standInFor(NSApp, @selector(terminate:), @selector(standIn_terminate:))

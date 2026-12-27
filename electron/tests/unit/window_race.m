@@ -18,6 +18,7 @@
 #import "EHWindow.h"
 #import "WebKitLegacy.h"
 #import "fake_node.h"
+#import "outside.h"
 
 enum { kChildSeconds = 30, kWindow = 7, kNoWindow = 99 };
 typedef enum { kDestroy, kLoad, kStop } Command;
@@ -94,9 +95,10 @@ static int runCase(int number, const char *port, NSString *directory) {
     alarm(kChildSeconds);
     [NSURLCache setSharedURLCache:[[[NSURLCache alloc] initWithMemoryCapacity:0 diskCapacity:0
         diskPath:[directory stringByAppendingPathComponent:@"cache"]] autorelease]];
+    [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    if (!standInForOutside(nil)) return 2;
     method_exchangeImplementations(class_getInstanceMethod([NSWorkspace class], @selector(openURL:)),
                                    class_getInstanceMethod([NSWorkspace class], @selector(race_openURL:)));
-    [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
     // platform: WebKit's standard preferences save themselves to the user's defaults unless told not to
     [[WebPreferences standardPreferences] setAutosaves:NO];
     [[WebPreferences standardPreferences] setPrivateBrowsingEnabled:YES];

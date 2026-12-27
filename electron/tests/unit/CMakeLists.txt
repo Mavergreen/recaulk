@@ -11,7 +11,7 @@ set(wk_sources "${host}/EHWKBridge.m" "${host}/EHWKEngine.m" "${host}/EHWKScheme
     "${host}/EHWKView.m")
 list(REMOVE_ITEM host_sources ${wk_sources})
 foreach(program download_race window_race main_process engine wk_bridge wk_loads host store_identifier)
-  add_executable(${program} ${program}.m fake_node.m ${host_sources} $<TARGET_OBJECTS:content>)
+  add_executable(${program} ${program}.m outside.m fake_node.m ${host_sources} $<TARGET_OBJECTS:content>)
   target_include_directories(${program} PRIVATE "${host}" ${content_includes})
   target_compile_options(${program} PRIVATE -fblocks)
   foreach(f Cocoa WebKit Security IOKit Carbon QuartzCore ApplicationServices CoreServices)
