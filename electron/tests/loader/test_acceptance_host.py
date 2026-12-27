@@ -37,6 +37,8 @@ class Host(unittest.TestCase):
     def setUp(self):
         self.home = os.path.realpath(tempfile.mkdtemp(prefix="ah."))
         self.addCleanup(shutil.rmtree, self.home)
+        # A panel makes a Documents there that nobody may delete; cleanups run last to first
+        self.addCleanup(subprocess.run, ["/bin/chmod", "-RN", self.home], check=True)
         self.resources = os.path.join(self.home, "Test.app", "Contents", "Resources")
         self.app = os.path.join(self.resources, "app.asar")
         os.makedirs(self.app)
@@ -49,7 +51,7 @@ class Host(unittest.TestCase):
     def run_app(self, body, *creations, **k):
         """What the app reported, by name; the calls to stand-ins; and the events written."""
         self.write(self.app, "index.js", APP % body)
-        how, alerts = k.pop("how", None), k.pop("alerts", 0)
+        how, alerts, shows = k.pop("how", None), k.pop("alerts", 0), k.pop("shows", False)
         if how is None:
             how = os.path.join(self.home, "receipt.json")
             app = dict(t.t.no_app(t.t.PASEO), **k)
@@ -61,7 +63,8 @@ class Host(unittest.TestCase):
         self.said = done.stdout + done.stderr
         self.assertEqual(done.returncode, 0, self.said)
         self.calls = re.findall(r"^CALL (.*)$", done.stdout, re.M)
-        self.assertNotIn("front", self.calls, self.said)       # AppKit itself activates, here a stand-in, as the program starts
+        # AppKit itself activates, here a stand-in, as the program starts
+        self.assertEqual(shows, any(c == "front" or c.startswith("shown ") for c in self.calls), self.said)
         self.alerts = [c[len("alert "):] for c in self.calls if c.startswith("alert ")]
         self.assertEqual(len(self.alerts), alerts, self.said)
         self.reports = dict(json.loads(x) for x in re.findall(r"^REPORT (.*)$", done.stdout, re.M))
@@ -164,6 +167,26 @@ class Host(unittest.TestCase):
           await wait(20000);
         """)
         self.assertEqual(self.reports, {"the end": ["closed", "before-quit", "will-quit"]}, self.said)
+
+    def test_nothing_is_shown(self):
+        """The program's stand-ins, by the host's own ways to show something."""
+        self.run_app("""
+          const { dialog, shell, Tray, Menu, Notification } = require('electron');
+          const window = new BrowserWindow(page()), save = inApp('x');
+          report('sheet', dialog.showMessageBoxSync(window, { message: 'a', buttons: ['one', 'two', 'three'] }));
+          report('panels', [dialog.showOpenDialogSync(window, {}), dialog.showOpenDialogSync({}), dialog.showSaveDialogSync(window, { defaultPath: save })]);
+          window.minimize(); window.moveTop(); window.setFullScreen(true); window.flashFrame(true); shell.beep(); shell.showItemInFolder(save);
+          app.dock.bounce(); app.dock.setBadge('1'); app.showAboutPanel(); window.show();
+          window.webContents.print({ silent: true });
+          await wait(300);
+        """, shows=True)
+        said = set(self.calls)
+        for each in ("NSAlert beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:", "NSOpenPanel beginSheetModalForWindow:completionHandler:",
+                     "NSOpenPanel runModal", "NSSavePanel beginSheetModalForWindow:completionHandler:", "NSApplication runModalForWindow:",
+                     "NSApplication requestUserAttention:", "NSApplication orderFrontStandardAboutPanel:", "NSDockTile setBadgeLabel:"):
+            self.assertIn("shown " + each, said, self.said)
+        self.assertTrue(any(re.match(r"shown \w+ miniaturize:$", c) for c in said) and {"beep", "front"} <= said, self.said)
+        self.assertEqual(self.reports["sheet"], 1, self.said)
 
     def popup(self, handler, how, *creations):
         return self.run_app("""
