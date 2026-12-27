@@ -248,7 +248,7 @@ static void blank_finishes(void) {
         letPass(0.1);
         CHECK([child->finishedURL isEqual:served(@"page?next")] && [[gChild currentURL] isEqual:child->finishedURL],
               @"%@, %@", child->finishedURL, child->events);
-        CHECK([child count:@"fail"] == 0 && [child count:@"finish"] <= 2, @"%@", child->events);
+        CHECK([child count:@"fail"] == 0 && [child count:@"finish"] == 2 && [child count:@"commit"] == 2, @"%@", child->events);
         endBoth(view);
     }
     for (NSString *call in @[@"open()", @"open('')", @"open('about:blank')"]) @autoreleasepool {

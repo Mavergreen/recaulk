@@ -1100,10 +1100,10 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     //           entry is one that the page before could still move to. Only what this navigation itself told is the new page's
     NSString *url = [[(load ? load->written : navigation && navigation == _startedLast ? _startedURL : nil) retain] autorelease];
     if (load && load->over) { [self forget:load]; load = nil; }   // shown all the same, after its end was told
-    if (!navigation && !_shownURL && [[self pageURL] isEqual:kBlank]) {
+    if (!navigation && !_shownURL) {
         for (EHWKLoad *each in _loads) if (each->blankChild && !each->over && each->stage == EHWKStarted) {
             load = each;
-            url = kBlank;
+            url = [[each->url retain] autorelease];   // pageURL can already name a replacement
             break;
         }
     }
