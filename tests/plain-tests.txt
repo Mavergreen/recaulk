@@ -49,6 +49,7 @@ tests/kpatch-apply-test.sh
 tests/kpatch-park-test.sh
 tests/kpatch-rules-test.sh
 tests/kpatch-stages-test.sh
+tests/kpatch-stub-test.sh
 tests/kqueue-close-race.sh
 tests/ksec-values.sh
 tests/launchservices-bundle-urls-test.sh
