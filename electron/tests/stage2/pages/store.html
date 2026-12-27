@@ -1,0 +1,59 @@
+<!doctype html><meta charset="utf-8"><title>store</title>
+<!-- p1.m: write(TAG) puts it in each kind of storage, and read() says what each holds: a tag, "absent", "unavailable", or "error: " and why. -->
+<script>
+const within = (promise) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error('no answer in 3 s')), 3000))]);
+const asPromise = (request) => new Promise((done, no) => { request.onsuccess = () => done(request.result); request.onerror = () => no(request.error); });
+async function database(mode, act) {
+  const opening = indexedDB.open('stage2', 1);
+  opening.onupgradeneeded = () => opening.result.createObjectStore('kv');
+  const db = await asPromise(opening);
+  try {
+    const transaction = db.transaction('kv', mode);
+    const ended = new Promise((done, no) => { transaction.oncomplete = done; transaction.onabort = () => no(transaction.error); });
+    const answer = await asPromise(act(transaction.objectStore('kv')));
+    await ended;
+    return answer;
+  } finally { db.close(); }
+}
+const SCOPE = '/worker/';
+const kinds = {
+  cookie: {
+    write(tag) { document.cookie = `stage2=${encodeURIComponent(tag)}; max-age=86400; path=/`; },
+    read() { const found = /(?:^|; )stage2=([^;]*)/.exec(document.cookie); return found && decodeURIComponent(found[1]); },
+  },
+  local_storage: {
+    write(tag) { localStorage.setItem('stage2', tag); },
+    read: () => localStorage.getItem('stage2'),
+  },
+  indexed_db: {
+    write: (tag) => database('readwrite', (all) => all.put(tag, 'tag')),
+    read: () => database('readonly', (all) => all.get('tag')),
+  },
+  caches: {
+    there: () => 'caches' in self,
+    async write(tag) { await (await caches.open('stage2')).put('/tag', new Response(tag)); },
+    async read() { const found = await (await caches.open('stage2')).match('/tag'); return found && found.text(); },
+  },
+  service_worker: {
+    there: () => 'serviceWorker' in navigator,
+    async write(tag) {
+      const { installing } = await navigator.serviceWorker.register(`/worker.js?tag=${encodeURIComponent(tag)}`, { scope: SCOPE });
+      if (installing) await new Promise((done) => { installing.onstatechange = () => { if (installing.state === 'activated') done(); }; });
+    },
+    async read() {
+      const found = await navigator.serviceWorker.getRegistration(SCOPE);
+      return found && found.active && new URL(found.active.scriptURL).searchParams.get('tag');
+    },
+  },
+};
+async function each(act) {
+  const said = {};
+  for (const [name, kind] of Object.entries(kinds)) {
+    if (kind.there && !kind.there()) { said[name] = 'unavailable'; continue; }
+    try { said[name] = (await within(act(kind))) || 'absent'; } catch (e) { said[name] = `error: ${e.name}: ${e.message}`; }
+  }
+  return said;
+}
+const write = (tag) => each(async (kind) => { await kind.write(tag); return 'written'; });
+const read = () => each(async (kind) => kind.read());
+</script>

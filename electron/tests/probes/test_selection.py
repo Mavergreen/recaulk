@@ -1,6 +1,7 @@
 # platform: host-agnostic -- python3; GUEST_PYTHON also runs what the guest runs under its own python 2.7
 # spec: electron/tests/probes/selection.py, judge.py, guest-lanes.sh, guest-prepare.sh -- one file selects, a name nobody knows
 #       changes nothing, and what was selected and not judged to pass fails the job
+import importlib
 import json
 import os
 import re
@@ -12,11 +13,15 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PANES = os.path.join(HERE, os.pardir, "panes")
+STAGE2 = os.path.join(HERE, os.pardir, "stage2")
 sys.path[:0] = [HERE, PANES]
 import selection  # noqa: E402
 import test_verify as probes  # noqa: E402
 import test_verify_panes as panes  # noqa: E402
 import run_panes  # noqa: E402
+import fresh_user  # noqa: E402
+sys.path.insert(1, os.path.join(HERE, os.pardir, "stage2"))
+import run_facts  # noqa: E402
 
 PYTHON = os.environ.get("GUEST_PYTHON", sys.executable)
 NODE_VERIFY = """import sys
@@ -55,6 +60,23 @@ def pane_lines(leave=(), **change):
     return FILTERED + [line for name, one in made.items() if name not in leave for line in panes.vp.pieces(one)] + AFTER_PANES
 
 
+def facts_test():
+    """Stage 2's test_verify, by its whole name: the probes have one too."""
+    around = [STAGE2, os.path.join(HERE, os.pardir, os.pardir, os.pardir)]
+    sys.path[:0] = around
+    try:
+        return importlib.import_module("electron.tests.stage2.test_verify")
+    finally:
+        for one in around:
+            sys.path.remove(one)
+
+
+def fact_lines(**change):
+    """The lane's lines and a report for every run of rows.RUNS, each a good one but for those CHANGE names."""
+    facts = facts_test()
+    return [facts.lines([])[0]] + FILTERED + [facts.rows.gaps_line(facts.rows.GAPS)] + [l for one in facts.reports(**change) for l in facts.rows.pieces(one)] + facts.lines([])[-1:]
+
+
 def unfiltered(lines):
     """LINES of a run whose packet filter was off."""
     off = json.loads(json.dumps(probes.LANE))
@@ -77,11 +99,14 @@ class Case(unittest.TestCase):
         # as build/build-electron-probes.sh lays it out
         self.probes = os.path.join(self.dir, "probes")
         os.makedirs(os.path.join(self.probes, "panes"))
-        for name in ("selection.py", "judge.py", "guest-lanes.sh", "guest-prepare.sh", "verify.py"):
+        for name in ("selection.py", "judge.py", "guest-lanes.sh", "guest-prepare.sh", "verify.py", "fresh_user.py"):
             if os.path.exists(os.path.join(HERE, name)):
                 shutil.copy(os.path.join(HERE, name), self.probes)
         for name in ("verify_panes.py", "run_panes.py"):
             shutil.copy(os.path.join(PANES, name), os.path.join(self.probes, "panes"))
+        os.mkdir(os.path.join(self.probes, "stage2"))
+        for name in ("verify.py", "rows.py", "allowed-gaps.json"):
+            shutil.copy(os.path.join(STAGE2, name), os.path.join(self.probes, "stage2"))
         shutil.copy(os.path.join(HERE, "..", "..", "..", "components", "aquawebkit", "version"),
                     os.path.join(self.probes, "aquawebkit-version"))
         expected = os.path.join(self.probes, "baseline", "check", "expected")
@@ -122,7 +147,7 @@ class SelectionTest(Case):
     def said(self, *names):
         code, out, err = self.plan(*names)
         self.assertEqual(code, 0, err)
-        script = out + '\necho "$selected|$selected_by|$probes|$baseline|$stage1|$panes|$node"'
+        script = out + '\necho "$selected|$selected_by|$probes|$baseline|$stage1|$panes|$node|$stage2|$fresh"'
         return self.run_it("sh", "-c", script)[1].rstrip("\n").split("|")
 
     ALL = "selftest session bridge-world context-bridge sync-path storage storage-named storage-identified sandbox"
@@ -140,13 +165,21 @@ class SelectionTest(Case):
                            ("session selftest session panes", ["selftest session", "", "", ALL_PANES, ""])):
             self.select(text)
             got = self.said()
-            self.assertEqual(got[1:], ["the file suites"] + want, text)
+            self.assertEqual(got[1:], ["the file suites"] + want + ["", ""], text)
         self.select("panes")
-        self.assertEqual(self.said("stage0"), ["stage0", "its arguments", self.ALL, "1", "", "", ""])
+        self.assertEqual(self.said("stage0"), ["stage0", "its arguments", self.ALL, "1", "", "", "", "", ""])
+        self.assertEqual(self.said("stage2-facts"), ["stage2-facts", "its arguments", "", "", "", "", "", "1800", "1"])
+
+    def test_what_needs_the_fresh_user_shares_no_run_with_what_does_not(self):
+        self.node_programs()
+        for other in ("stage0", "panes", "node", "session"):
+            code, out, err = self.plan(other, "stage2-facts")
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("error: stage2-facts runs as the fresh user, and cannot share a run with %s" % other, err)
 
     def test_what_it_refuses(self):
         self.node_programs()
-        for text, why in (("stage0 pains", "error: no suite is named pains; there are: stage0 stage1-before stage1-final panes node selftest session\n"),
+        for text, why in (("stage0 pains", "error: no suite is named pains; there are: stage0 stage1-before stage1-final panes node stage2-facts selftest session\n"),
                           # no verdict of theirs can be PASS without session's report, or stage 0's
                           ("sandbox", "error: no suite is named sandbox"), ("baseline", "error: no suite is named baseline"),
                           ("stage1-final panes", "error: stage1-final panes may take 7200 s, and the job has room for 6300"),
@@ -172,12 +205,35 @@ class SelectionTest(Case):
             self.assertEqual((code, out), (2, ""))
             self.assertIn("error: node is selected and its programs are not in this build: no ", err)
 
+    def stage2_programs(self):
+        for name in ("facts-a.app/Contents/MacOS/facts.dylib", "facts-b.app/Contents/MacOS/facts.dylib", "poster", "js/world-preload.js"):
+            path = os.path.join(self.probes, "stage2", *name.split("/"))
+            if not os.path.isdir(os.path.dirname(path)):
+                os.makedirs(os.path.dirname(path))
+            open(path, "w").close()
+            yield name
+
+    def test_the_job_stops_when_the_build_lacks_stage_2s_programs(self):
+        self.select("stage2-facts")
+        output = PYTHON, os.path.join(self.probes, "selection.py"), "output"
+        for _ in self.stage2_programs():
+            pass
+        self.assertEqual(self.run_it(*output)[0], 0)
+        for name in self.stage2_programs():
+            os.unlink(os.path.join(self.probes, "stage2", *name.split("/")))
+            code, out, err = self.run_it(*output)
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("error: stage2-facts is selected and its programs are not in this build: no ", err)
+            self.assertIn(name, err)
+            list(self.stage2_programs())
+
     def test_what_the_job_is_told(self):
         self.node_programs()
-        for text, node in (("stage0\npanes", "false"), ("panes node", "true")):
+        list(self.stage2_programs())
+        for text, node, fresh in (("stage0\npanes", "false", "false"), ("panes node", "true", "false"), ("stage2-facts", "false", "true")):
             self.select(text)
             code, out, err = self.run_it(PYTHON, os.path.join(self.probes, "selection.py"), "output")
-            self.assertEqual((code, out), (0, "names=%s\nnode=%s\n" % (" ".join(text.split()), node)), err)
+            self.assertEqual((code, out), (0, "names=%s\nnode=%s\nfresh=%s\n" % (" ".join(text.split()), node, fresh)), err)
         self.select("nodes")
         self.assertEqual(self.run_it(PYTHON, os.path.join(self.probes, "selection.py"), "output")[:2], (2, ""))
 
@@ -244,6 +300,11 @@ class TimeTest(unittest.TestCase):
         budget = self.number(r'BUDGET="\$\{STAGE1_BUDGET:-(\d+)\}"', "baseline", "guest-stage1.sh")
         self.assertLessEqual(sum(limits.values()) + (8 + 5 + 5) * 127, budget)
 
+    def test_the_facts_are_ended_at_the_seconds_counted_for_them(self):
+        self.assertEqual(selection.STAGE2, run_facts.LANE)
+        self.assertGreaterEqual(selection.STAGE2, run_facts.whole(run_facts.rows.RUNS))
+        self.assertIn('"$HERE/baseline/bound.py" "$stage2" "$PYTHON" "$HERE/stage2/run_facts.py"', self.source("probes", "guest-run.sh"))
+
     def test_the_panes_get_what_the_others_leave_and_never_more_than_they_can_use(self):
         for names, want in ((["panes"], selection.PANES), (["panes", "session"], selection.PANES),
                             (["stage0", "panes"], selection.ROOM - selection.PROBES - selection.SUITES), (["stage0"], 0)):
@@ -272,7 +333,7 @@ class LanesTest(Case):
         found = [l[len("electron judge: "):] for l in out.splitlines() if l.startswith("electron judge: ")]
         # the verdicts are the end of the log
         self.assertEqual(out.splitlines()[-len(found):], ["electron judge: " + l for l in found])
-        self.assertEqual(code, 0 if found[-1] == "PASS" else 1, out)
+        self.assertEqual(code, 0 if found[-1].split(" (")[0] in ("PASS", "PASS WITH GAPS") else 1, out)
         return found
 
     def test_each_selection_passes_on_its_own_verifier(self):
@@ -289,6 +350,48 @@ class LanesTest(Case):
         self.assertEqual(found[0], "stage0: PASS")
         self.assertTrue(found[1].startswith("stage1-before: PASS (stage1-before: "), found)
         self.assertEqual(found[2:], ["panes: PASS", "node: PASS", "PASS"])
+
+    def test_the_facts_need_their_verdict_their_filter_and_the_fresh_user(self):
+        fresh = dict(RECAULK_FRESH_LANE="true")
+        self.select("stage2-facts")
+        self.assertEqual(self.lanes("stage2-facts", fact_lines(), **fresh)[0], "stage2-facts: PASS")
+        self.assertEqual(self.lanes("stage2-facts", fact_lines(), **fresh)[-1], "PASS")
+        self.assertIn("fresh-user: PASS freshprobe, uid 791, standard, made by this run and logged in to Aqua",
+                      self.lanes("stage2-facts", fact_lines(), **fresh))
+        found = self.lanes("stage2-facts", fact_lines(f9=None), **fresh)
+        self.assertEqual((found[0], found[-1]), ("stage2-facts: INCOMPLETE F9", "INCOMPLETE"))
+        # an allowed gap is told to the very end, and is no pass of anything else
+        gaps = fact_lines(f15=facts_test().never_began("popup"))
+        self.assertEqual([line for line in self.lanes("stage2-facts", gaps, **fresh) if "GAPS" in line],
+                         ["stage2-facts: PASS WITH GAPS (F15: popup never began)", "PASS WITH GAPS (F15: popup never began)"])
+        self.assertEqual(self.lanes("stage2-facts", gaps[1:], **fresh)[-1], "INCOMPLETE")
+        self.assertEqual(self.lanes("stage2-facts", unfiltered(gaps), **fresh)[-1], "FAIL")
+        self.assertEqual(self.lanes("stage2-facts", gaps, status=1, **fresh)[-1], "FAIL")
+        # a gap is on the list the log ran with, and on the one beside the verifier
+        without = [line for line in gaps if not line.startswith(facts_test().rows.GAPS_MARK)]
+        self.assertEqual(self.lanes("stage2-facts", without, **fresh)[-1], "INCOMPLETE")
+        os.unlink(os.path.join(self.probes, "stage2", "allowed-gaps.json"))
+        self.assertEqual(self.lanes("stage2-facts", gaps, **fresh)[-1], "INCOMPLETE")
+        found = self.lanes("stage2-facts", fact_lines()[1:], **fresh)
+        self.assertIn("fresh-user: INCOMPLETE no report", found)
+        self.assertEqual(found[-1], "INCOMPLETE")
+        found = self.lanes("stage2-facts", fact_lines()[:-1], **fresh)
+        self.assertIn("network filter: INCOMPLETE no report: pf_after_stage2-facts", found)
+        self.assertEqual(found[-1], "INCOMPLETE")
+        self.assertEqual(self.lanes("stage2-facts", unfiltered(fact_lines()), **fresh)[-1], "FAIL")
+        said = "electron guest-run: stopped before the lanes: fresh-user: INCOMPLETE the console is vagrant's"
+        why = "stage2-facts: INCOMPLETE stopped before the lanes: fresh-user: INCOMPLETE the console is vagrant's"
+        self.assertEqual(self.lanes("stage2-facts", [said], status=3, **fresh), [why, "fresh-user: INCOMPLETE no report", "INCOMPLETE"])
+
+    def test_what_needs_the_fresh_user_waits_for_the_step_that_logs_it_in(self):
+        self.write(os.path.join("probes", "guest-run.sh"), "#!/bin/sh\necho ran\n")
+        self.select("stage2-facts")
+        code, out, _ = self.run_it("sh", os.path.join(self.probes, "guest-lanes.sh"), "inputs")
+        self.assertEqual((code, out), (0, "electron guest-lanes: stage2-facts runs as the fresh user, once the job has logged that in: nothing ran\n"))
+        # and what does not need it never runs there
+        self.select("stage0")
+        code, out, _ = self.run_it("sh", os.path.join(self.probes, "guest-lanes.sh"), "inputs", RECAULK_FRESH_LANE="true")
+        self.assertEqual((code, out), (1, "electron guest-lanes: stage0 does not run as the fresh user: nothing ran\n"))
 
     def test_a_missing_verdict_is_never_a_pass(self):
         self.node_programs()

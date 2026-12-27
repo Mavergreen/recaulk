@@ -6,7 +6,7 @@
 
 LOG is a run's log: guest-lanes.sh's in the guest, with N guest-run.sh's exit status, or the job's, fetched. Prints what the
 verifiers of the selections print, then, last, "electron judge: NAME: VERDICT" for each and "electron judge: PASS|FAIL|
-INCOMPLETE". Exits 0 only on PASS. No selection passes with the network filter off, but for selection.py's UNFILTERED.
+INCOMPLETE", or "PASS WITH GAPS (...)" where stage 2's verifier says so. Exits 0 only on those two passes. No selection passes with the network filter off, but for selection.py's UNFILTERED.
 """
 import io
 import os
@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
 import selection  # noqa: E402
+import fresh_user  # noqa: E402
 
 SELECTED = re.compile(r"electron guest-run: suites selected: ([a-z0-9 -]+) \(")
 STOPPED = re.compile(r"electron guest-run: (stopped before the lanes: .*)")
@@ -104,8 +105,8 @@ def filter_verdict(log, names):
     """PASS if the network filter was on whenever guest-run.sh looked: around the probes, and after each other part of NAMES."""
     reports, _ = selection.verify.read_reports(log)
     held = [name for name in names if name not in selection.UNFILTERED]
-    parts = (["suites"] if [name for name in held if name.startswith("stage")] else []) + [
-        name for name in ("panes", "node") if name in held]
+    parts = (["suites"] if [name for name in held if name.startswith(("stage0", "stage1-"))] else []) + [
+        name for name in ("panes", "node", "stage2-facts") if name in held]
     for mode, dumps in [("lane", ("pf_before", "pf_after"))] + [("lane-" + part, ("pf_after_" + part,)) for part in parts]:
         found = reports.get(mode, [])
         if len(found) != 1:
@@ -115,6 +116,10 @@ def filter_verdict(log, names):
             if wrong:
                 return wrong
     return "PASS"
+
+
+def fresh_verdict(log):
+    return fresh_user.judge(selection.verify.read_reports(log)[0].get("fresh-user", []))
 
 
 def main(arguments):
@@ -129,10 +134,12 @@ def main(arguments):
     if why and status in ("3", None):
         for name in names:
             say("%s: INCOMPLETE %s" % (name, why))
+        if set(names) & set(selection.FRESH):
+            say("fresh-user: %s" % fresh_verdict(log))
         say("INCOMPLETE")
         return 1
     verdicts, told = [], []
-    probes = [name for name in names if name not in ("panes", "node")]
+    probes = [name for name in names if name not in ("panes", "node", "stage2-facts")]
     if probes:
         status, lines = run(os.path.join(HERE, "verify.py"), log)
         for name in probes:
@@ -153,6 +160,18 @@ def main(arguments):
         if status and verdict.startswith("PASS"):
             verdict = "INCOMPLETE its verifier said PASS and exited %d" % status
         verdicts.append(("node", verdict))
+    if "stage2-facts" in names:
+        status, lines = run(os.path.join(selection.stage2_directory(), "verify.py"), log)
+        verdict = line_of("stage2-facts", status, lines[-1:])
+        if status and verdict.startswith("PASS"):
+            verdict = "INCOMPLETE its verifier said PASS and exited %d" % status
+        verdicts.append(("stage2-facts", verdict))
+    if set(names) & set(selection.FRESH):
+        fresh = fresh_verdict(log)
+        if not fresh.startswith("PASS"):
+            verdicts = [(name, "INCOMPLETE it did not run as the fresh user" if verdict.startswith("PASS") and
+                         name in selection.FRESH else verdict) for name, verdict in verdicts]
+        verdicts.append(("fresh-user", fresh))
     if [name for name in names if name not in selection.UNFILTERED]:
         filtered = filter_verdict(log, names)
         if filtered != "PASS":
@@ -167,7 +186,9 @@ def main(arguments):
         say(line)
     kinds = [verdict.split()[0] for _, verdict in verdicts]
     final = "FAIL" if "FAIL" in kinds else "PASS" if kinds == ["PASS"] * len(kinds) else "INCOMPLETE"
-    say(final)
+    # spec: electron/tests/stage2/allowed-gaps.json -- what its verifier may leave unmeasured is told to the end
+    gaps = [verdict for name, verdict in verdicts if name == "stage2-facts" and verdict.startswith("PASS WITH GAPS (")]
+    say(gaps[0] if final == "PASS" and gaps else final)
     return 0 if final == "PASS" else 1
 
 

@@ -8,3 +8,6 @@ CACERTS_SHA256=e5c5978940c0511dea06a1521768dcfa94a8e3291d557bac2c18b1228318bdbe
 # the Mavergreen/nodejs-24 release the upstream suites' baseline was measured with, and its bin/node
 NODE24_TAG=24.24.0-mavericks.6
 NODE24_NODE_SHA256=cdf808c7c310be2acabbd7936bc37d44666f6dcb570f079f48d5bdfd24fa106d
+# the Mavergreen/mavericks-vm commit whose scripts/guest-aqua.sh gives the fresh user its login (guest-fresh-user.sh)
+GUEST_AQUA_COMMIT=924ce96c872918546370247dd42eb6c8fbe57d07
+GUEST_AQUA_SHA256=f406a833a16d1ed66a14f5cb5e38ab9b8f16bb73668819f9e1b90c0eb9395dd9
