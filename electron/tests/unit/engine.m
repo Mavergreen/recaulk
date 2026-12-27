@@ -8,6 +8,7 @@
 //   Exit 0: every case for this engine passed, or was NOTRUN as NOTRUNS has it, and no window was ever made. Exit 3: this engine can't be
 //   tested here, and the last line says "NOTRUN" and why.
 #import "engine_host.h"
+#import "faults.h"
 #import "leftovers.h"
 #import "stand_in.h"
 
@@ -185,6 +186,7 @@ static const NotRun *mayNotRun(const char *name) {
 }
 
 int main(int argc, char **argv) {
+    leaveNoCrashReport();
     gOn = argc != 4 ? 0 : strcmp(argv[1], "webkit1") == 0 ? ON_WEBKIT1 : strcmp(argv[1], "wk") == 0 ? ON_WK : 0;
     if (!gOn) { fprintf(stderr, "usage: engine webkit1|wk PORT DIR\n"); return 2; }
     // platform: CFFIXED_USER_HOME moves NSHomeDirectory() on 10.9, and is read early; MallocScribble overwrites freed memory

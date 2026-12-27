@@ -6,6 +6,7 @@
 //     WK_LOADS_SEED=N  other orders for at_random than the usual ones
 //   Prints "CASE wk NAME PASS", or FAIL and why. Exit 0: none failed.
 #import "engine_host.h"
+#import "faults.h"
 #import "wk_scripts.h"
 
 #pragma mark - Helpers
@@ -584,4 +585,7 @@ static const EHCase kCases[] = {
 };
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 
-int main(int argc, char **argv) { return wkMain(argc, argv, kCases, sizeof kCases / sizeof kCases[0], &kForms, 560, nil); }
+int main(int argc, char **argv) {
+    leaveNoCrashReport();
+    return wkMain(argc, argv, kCases, sizeof kCases / sizeof kCases[0], &kForms, 560, nil);
+}

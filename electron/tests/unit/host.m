@@ -10,6 +10,7 @@
 #import "EHApp.h"
 #import "EHTestAcceptor.h"
 #import "EHWindow.h"
+#import "faults.h"
 #import "stand_in_engine.h"
 
 enum { kWindow = 5 };
@@ -1420,3 +1421,4 @@ int main(int argc, char **argv) {
     }
     return gFailures ? 1 : 0;
 }
+    leaveNoCrashReport();

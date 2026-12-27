@@ -8,6 +8,7 @@
 #import <float.h>
 #import <signal.h>
 #import "engine_host.h"
+#import "faults.h"
 #import "stand_in.h"
 #import "wk_scripts.h"
 
@@ -1371,6 +1372,7 @@ static const EHCase kCases[] = {
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 
 int main(int argc, char **argv) {
+    leaveNoCrashReport();
     gObserved = [[NSMutableArray alloc] init];
     return wkMain(argc, argv, kCases, sizeof kCases / sizeof kCases[0], &kForms, 240, ^{
         if (!gWK) {

@@ -20,6 +20,7 @@
 #import "EHChildMainProcess.h"
 #import "EHWebKit1Engine.h"
 #import "fake_node.h"
+#import "faults.h"
 #import "leftovers.h"
 
 enum { kRounds = 25, kChildSeconds = 30 };
@@ -150,6 +151,7 @@ static int runCase(const char *port) {
 }
 
 int main(int argc, char **argv) {
+    leaveNoCrashReport();
     @autoreleasepool {
         if (argc == 5 && strcmp(argv[1], "--case") == 0) {
             gCase = (Case)atoi(argv[2]);

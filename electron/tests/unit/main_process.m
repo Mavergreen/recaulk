@@ -20,6 +20,7 @@
 #define EHChannel UpstreamChannel
 #define EHChannelDelegate UpstreamChannelDelegate
 #import "../../upstream/runtime/host/EHChannel.h"
+#import "faults.h"
 #undef EHChannel
 #undef EHChannelDelegate
 
@@ -744,6 +745,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
 };
 
 int main(int argc, char **argv) {
+    leaveNoCrashReport();
     if (argc != 2) { fprintf(stderr, "usage: main_process DIR\n"); return 2; }
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGPIPE, SIG_IGN);   // spec: electron/runtime/host/main.m -- so does the host

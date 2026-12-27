@@ -5,6 +5,7 @@
 //     DIR  a scratch directory, not used
 //   Exit 0: every case passed.
 #import "EHWKDataStore.h"
+#import "faults.h"
 
 static int gFailures;
 #define CHECK(condition, ...) do { if (!(condition)) { \
@@ -136,6 +137,7 @@ static void refused(void) {
 }
 
 int main(int argc, char **argv) {
+    leaveNoCrashReport();
     (void)argv;
     if (argc != 2) { fprintf(stderr, "usage: store_identifier DIR\n"); return 2; }
     setvbuf(stdout, NULL, _IOLBF, 0);

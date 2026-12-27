@@ -19,6 +19,7 @@
 #import "EHWindow.h"
 #import "WebKitLegacy.h"
 #import "fake_node.h"
+#import "faults.h"
 
 enum { kChildSeconds = 30, kWindow = 7, kNoWindow = 99 };
 typedef enum { kDestroy, kLoad, kStop } Command;
@@ -190,6 +191,7 @@ static int runCase(int number, const char *port, NSString *directory) {
 }
 
 int main(int argc, char **argv) {
+    leaveNoCrashReport();
     @autoreleasepool {
         if (argc == 5 && strcmp(argv[1], "--case") == 0 && atoi(argv[2]) < kCaseCount)
             return runCase(atoi(argv[2]), argv[3], @(argv[4]));
