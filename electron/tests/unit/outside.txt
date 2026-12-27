@@ -90,7 +90,7 @@ class: the store is asked only whether it takes payments
   SKPaymentQueue
 class: a value, or something of this process alone
   CAShapeLayer NSAppleEventManager NSArray NSAssertionHandler NSAutoreleasePool NSBitmapImageRep NSCharacterSet NSColor
-  NSCondition NSData NSDate NSDictionary NSError NSEvent NSGraphicsContext NSHTTPCookie NSHTTPURLResponse NSImage NSJSONSerialization
+  NSCondition NSCountedSet NSData NSDate NSDictionary NSError NSEvent NSGraphicsContext NSHTTPCookie NSHTTPURLResponse NSImage NSJSONSerialization
   NSKeyedArchiver NSLocale NSLock NSMenuItem NSMutableArray NSMutableData NSMutableDictionary NSMutableSet NSMutableString
   NSMutableURLRequest NSNotificationCenter NSNull NSNumber NSObject NSOperationQueue NSPredicate NSPrintInfo NSProcessInfo
   NSPropertyListSerialization NSRunningApplication NSScanner NSScreen NSSet NSString NSThread NSURL NSURLRequest NSUUID

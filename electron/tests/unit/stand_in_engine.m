@@ -286,7 +286,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 @implementation StandInEngine {
     NSMutableDictionary *_stores;
 }
-@synthesize keepsApart = _keepsApart, refused = _refused, makesNone = _makesNone, delegate = _delegate, calls = _calls, late = _late, store = _store, lastView = _lastView;
+@synthesize reportsParsing = _reportsParsing, keepsApart = _keepsApart, refused = _refused, makesNone = _makesNone, delegate = _delegate, calls = _calls, late = _late, store = _store, lastView = _lastView;
 - (id)initWithCalls:(NSMutableArray *)calls {
     if (!(self = [super init])) return nil;
     _calls = [calls retain];

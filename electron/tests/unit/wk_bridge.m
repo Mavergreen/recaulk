@@ -29,10 +29,11 @@ static NSMutableArray *gObserved;        // @[kind, fields], of this case
 @interface FakeFrame : NSObject
 @property BOOL isMainFrame;
 @property (retain) FakeOrigin *securityOrigin;
+@property (retain) NSURLRequest *request;   // nil: a real one always has it
 @end
 @implementation FakeFrame
-@synthesize isMainFrame = _isMainFrame, securityOrigin = _securityOrigin;
-- (void)dealloc { [_securityOrigin release]; [super dealloc]; }
+@synthesize isMainFrame = _isMainFrame, securityOrigin = _securityOrigin, request = _request;
+- (void)dealloc { [_securityOrigin release]; [_request release]; [super dealloc]; }
 @end
 static WKFrameInfo *frameOf(NSString *protocol, NSString *host, NSInteger port, BOOL isMain) {
     FakeOrigin *origin = [[FakeOrigin new] autorelease];
@@ -43,6 +44,12 @@ static WKFrameInfo *frameOf(NSString *protocol, NSString *host, NSInteger port, 
     [frame setSecurityOrigin:origin];
     [frame setIsMainFrame:isMain];
     return (WKFrameInfo *)frame;
+}
+// protocol "": an origin of its own
+static WKFrameInfo *frameAt(NSString *protocol, NSString *host, NSString *url) {
+    WKFrameInfo *frame = frameOf(protocol, host, 0, YES);
+    [(FakeFrame *)frame setRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:url]]];
+    return frame;
 }
 static WKFrameInfo *appFrame(void) { return frameOf(@"http", @"app.invalid", 0, YES); }
 static NSString *at(NSString *url) { return url; }
@@ -284,6 +291,89 @@ static void origins(void) {
         CHECK(!!token == cases[i].allowed, @"%@ as %@://%@:%ld", cases[i].url, cases[i].protocol, cases[i].host, (long)cases[i].port);
         if (token) CHECK(say(bridge, token, @"send", [bridge preloadWorld], frame) && say(bridge, token, @"sync", nil, frame), @"%@", cases[i].url);
     }
+}
+
+// Whatever the view tells the bridge, no message has an address that its document can't have
+static void addresses_of_its_own(void) {
+    WKFrameInfo *frame = frameOf(@"http", @"old.invalid", 0, YES);
+    const struct { __unsafe_unretained NSString *moved, *told; } cases[] = {
+        {@"http://old.invalid/b#c", @"http://old.invalid/b#c"}, {@"http://trusted.invalid/", @"http://old.invalid/a"}, {@"https://old.invalid/a", @"http://old.invalid/a"},
+        {@"http://old.invalid:81/a", @"http://old.invalid/a"}, {@"file:///a", @"http://old.invalid/a"}, {@"", @"http://old.invalid/a"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        EHWKBridge *bridge = bridgeAt(@"http://old.invalid/a");
+        NSString *token = claim(bridge, [bridge preloadWorld], frame);
+        [bridge didMoveToURL:at(cases[i].moved)];
+        for (NSString *kind in @[@"send", @"invoke", @"sync"]) {
+            BOOL sync = [kind isEqual:@"sync"];
+            EHFrameRef *from = [bridge frameForText:json(@{@"t": token, @"k": kind, @"id": @1}) frame:frame world:sync ? nil : [bridge preloadWorld] kind:NULL];
+            CHECK([[from url] isEqual:cases[i].told] && [[from origin] isEqual:@"http://old.invalid"], @"%@ after %@: %@", kind, cases[i].moved, [from url]);
+        }
+        CHECK([[[bridge refOfFrame:frame] url] isEqual:cases[i].told], @"%@: %@", cases[i].moved, [[bridge refOfFrame:frame] url]);
+        [bridge didCommitURL:at(@"http://trusted.invalid/")];
+        CHECK([[[bridge frameForText:json(@{@"t": token, @"k": @"send"}) frame:frame world:[bridge preloadWorld] kind:NULL] url] isEqual:cases[i].told], @"late, %@", cases[i].moved);
+    }
+    const struct { __unsafe_unretained NSString *from, *to; BOOL may; } moves[] = {
+        {@"about:blank", @"http://opener.invalid/", YES}, {@"about:blank", @"about:blank#x", YES}, {@"data:text/html,x", @"data:text/html,x#y", YES},
+        {@"data:text/html,x", @"data:text/html,z", NO}, {@"blob:http://a.invalid/1", @"blob:http://a.invalid/1#y", YES}, {@"blob:http://a.invalid/1", @"http://a.invalid/", NO},
+        {@"file:///a", @"file:///b?c", YES}, {@"file:///a", @"http://a.invalid/", NO}, {@"http://a.invalid", @"http://a.invalid/#x", YES},
+        {@"http://a.invalid/", @"about:blank", NO}, {@"http://a.invalid/?q=a|b", @"http://a.invalid/?q=é", YES}, {@"app://host/a", @"app://other/a", NO},
+    };
+    for (size_t i = 0; i < sizeof moves / sizeof moves[0]; i++) CHECK(EHWKMayMove(moves[i].from, moves[i].to) == moves[i].may, @"%@ to %@", moves[i].from, moves[i].to);
+    // A sandboxed page has no origin that could tell
+    EHWKBridge *bridge = bridgeAt(@"http://old.invalid/a");
+    WKFrameInfo *none = frameOf(@"", @"", 0, YES);
+    NSString *token = claim(bridge, [bridge preloadWorld], none);
+    [bridge didMoveToURL:at(@"http://trusted.invalid/")];
+    EHFrameRef *from = [bridge frameForText:json(@{@"t": token ?: @"", @"k": @"send"}) frame:none world:[bridge preloadWorld] kind:NULL];
+    CHECK([[from origin] isEqual:@"null"] && [[from url] isEqual:@"http://old.invalid/a"], @"%@ %@", [from origin], [from url]);
+}
+
+// Each message carries its document's own address. What the load told is only taken where there is none
+static void own_word(void) {
+    const struct { __unsafe_unretained NSString *shown, *protocol, *host, *says, *told; } cases[] = {   // told nil: the claim is refused
+        {@"http://trusted.invalid/", @"", @"", @"about:blank", @"about:blank"}, {@"file:///app.html", @"", @"", @"about:blank", @"about:blank"},
+        {@"http://trusted.invalid/", @"", @"", @"http://evil.invalid/box", @"http://evil.invalid/box"}, {@"http://trusted.invalid/", @"file", @"", @"file:///app.html", nil},
+        {@"http://trusted.invalid/", @"http", @"evil.invalid", @"http://evil.invalid/box", nil},
+        {@"http://app.invalid/a", @"http", @"app.invalid", @"http://app.invalid/b", @"http://app.invalid/b"}, {@"", @"http", @"app.invalid", @"http://app.invalid/b", @"http://app.invalid/b"},
+        {@"", @"", @"", @"about:blank", @"about:blank"}, {@"about:blank", @"http", @"app.invalid", @"http://app.invalid/b", @"http://app.invalid/b"},
+        {@"http://app.invalid/a", @"http", @"evil.invalid", @"http://app.invalid/a", nil}, {@"http://app.invalid/a", @"http", @"app.invalid", @"http://evil.invalid/", nil},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        EHWKBridge *bridge = bridgeAt(cases[i].shown);
+        WKFrameInfo *frame = frameAt(cases[i].protocol, cases[i].host, cases[i].says);
+        NSString *token = claim(bridge, [bridge preloadWorld], frame);
+        CHECK(!token == !cases[i].told, @"%zu", i);
+        if (!token) continue;
+        CHECK([[bridge url] isEqual:cases[i].told] && claim(bridge, [bridge privateWorld], frame), @"%zu: %@", i, [bridge url]);
+        // Whatever the view hears next
+        for (NSString *moved in @[@"http://trusted.invalid/", @"http://app.invalid/x"]) {
+            [bridge didMoveToURL:moved];
+            EHFrameRef *from = [bridge frameForText:json(@{@"t": token, @"k": @"send"}) frame:frame world:[bridge preloadWorld] kind:NULL];
+            CHECK([[from url] isEqual:cases[i].told], @"%zu: %@", i, [from url]);
+        }
+    }
+    // A step that the view hasn't heard of yet; and about:blank, in which its opener has written, and which has the opener's address since
+    EHWKBridge *bridge = bridgeAt(@"http://app.invalid/a");
+    NSString *token = claim(bridge, [bridge preloadWorld], frameAt(@"http", @"app.invalid", @"http://app.invalid/a"));
+    EHFrameRef *from = [bridge frameForText:json(@{@"t": token, @"k": @"send"}) frame:frameAt(@"http", @"app.invalid", @"http://app.invalid/a#x") world:[bridge preloadWorld] kind:NULL];
+    CHECK([[from url] isEqual:@"http://app.invalid/a#x"], @"%@", [from url]);
+    bridge = bridgeAt(@"about:blank");
+    WKFrameInfo *blank = frameAt(@"http", @"app.invalid", @"about:blank");
+    token = claim(bridge, [bridge preloadWorld], blank);
+    [bridge didMoveToURL:@"http://app.invalid/opener"];
+    CHECK([[[bridge refOfFrame:blank] url] isEqual:@"http://app.invalid/opener"], @"%@", [[bridge refOfFrame:blank] url]);
+    // A file: page's blob: address doesn't say whose it is
+    for (int known = 0; known < 2; known++) {
+        bridge = bridgeAt(@"blob:null/1-2");
+        [bridge setFileBlobs:@[known ? @"blob:null/1-2" : @"blob:null/3-4"]];
+        CHECK(!!claim(bridge, [bridge preloadWorld], frameAt(@"file", @"", @"blob:null/1-2#x")) == known, @"%d", known);
+        CHECK(!claim(bridge, [bridge privateWorld], frameAt(@"http", @"evil.invalid", @"blob:null/1-2")));
+    }
+    // The two worlds of one document have one origin
+    bridge = bridgeAt(@"about:blank");
+    claim(bridge, [bridge preloadWorld], blank);
+    CHECK(!claim(bridge, [bridge privateWorld], frameAt(@"http", @"evil.invalid", @"about:blank")));
 }
 
 static void late_messages(void) {
@@ -948,7 +1038,7 @@ static void page_may_refuse_to_go(void) {
         CHECK(waitFor(^BOOL { return [host->loads count] > 0; }), @"%d: %@", way, host->heard);
         letPass(0.3);
         CHECK([host->loads isEqual:@[way == LOAD ? @"fail 7" : @"fail 0"]] && [host->failure code] == NSURLErrorCancelled
-              && [[host->failure domain] isEqual:NSURLErrorDomain], @"%d: %@ %@", way, host->loads, host->failure);
+              && [[host->failure domain] isEqual:NSURLErrorDomain] && [[host->failure userInfo][EHStoppedByPageKey] isEqual:@YES], @"%d: %@ %@", way, host->loads, host->failure);
         CHECK([host->failedURL isEqual:way == RELOAD ? page : other], @"%d: %@", way, host->failedURL);
         CHECK([[host on:@"asked"] isEqual:@[page]] && [[host on:@"bye"] count] == 0, @"%d: %@", way, host->heard);
         CHECK([[view currentURL] isEqual:page] && [[view historyURL] isEqual:page], @"%d: %@ %@", way, [view currentURL], [view historyURL]);
@@ -977,6 +1067,181 @@ static void page_may_refuse_to_go(void) {
     show(host, view, otherSite(@"page?other"));
     CHECK([[host on:@"asked"] count] == 0, @"%@", host->heard);
     [view close];
+}
+
+// spec: EHEngine.h view:pagePreventsUnload: -- the app is asked about a page that would stay, and may take its time
+@interface Asked : Ears {
+@public
+    NSUInteger questions;
+    void (^onPrevent)(id<EHEngineView> view, void (^answer)(BOOL));
+}
+@end
+@implementation Asked
+- (void)dealloc { [onPrevent release]; [super dealloc]; }
+- (void)view:(id<EHEngineView>)view pagePreventsUnload:(void (^)(BOOL leaveAnyway))answer {
+    questions++;
+    CHECK([view eventLoadNumber] == 0);
+    if (onPrevent) onPrevent(view, answer);
+}
+@end
+static Asked *asked(void) {
+    Asked *host = [[Asked new] autorelease];
+    host->answers = [ears()->answers copy];
+    return host;
+}
+static id<EHEngineView> stayingPage(Asked *host, NSString *page) {
+    id<EHEngineView> view = viewOf(host, 1, [kEcho stringByAppendingString:kStays]);
+    show(host, view, page);
+    value(view, @"1");   // as a person's touch
+    [host->heard removeAllObjects];
+    [host->loads removeAllObjects];
+    return view;
+}
+
+static void app_decides_if_it_stays(void) {
+    enum { RELOAD, LOAD, UNNUMBERED, BACK, ITS_OWN, CLOSE, WAYS };
+    // Later than the 500 ms that a page without an answer gets
+    for (int way = 0; way < WAYS; way++) for (int leaves = 0; leaves < 2; leaves++) for (int late = 0; late < 2; late++) @autoreleasepool {
+        Asked *host = asked();
+        NSString *what = [NSString stringWithFormat:@"%d, leaves %d, late %d", way, leaves, late], *other = served(@"page?other"), *page = served(@"page?stays");
+        id<EHEngineView> view = stayingPage(host, page);
+        if (way == BACK) {
+            tell(host, view, @"let", nil, @"lets");
+            show(host, view, page = served(@"page?stays2"));
+            value(view, @"1");
+            other = served(@"page?stays");
+            [host->heard removeAllObjects];
+            [host->loads removeAllObjects];
+        }
+        __block int yes = 0, no = 0;
+        host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) {
+            CHECK(host->questions > 1 || [[from currentURL] isEqual:page], @"%@: %@", what, [from currentURL]);
+            answer = [[answer copy] autorelease];
+            void (^both)(void) = ^{ answer(leaves); answer(!leaves); };   // the first counts
+            if (late) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), both); else both();
+        } copy];
+        if (way == RELOAD) [view reloadIgnoringCache:NO];
+        else if (way == LOAD) [view loadURL:other number:7];
+        else if (way == UNNUMBERED) [view loadURL:other];
+        else if (way == BACK) CHECK([view goBack]);
+        else if (way == ITS_OWN) value(view, @"location.href = 'page?other'; ''");
+        else [view askToUnloadWithCompletion:^(BOOL mayClose) { if (mayClose) yes++; else no++; }];
+        CHECK(waitFor(^BOOL { return host->questions == 1; }), @"%@", what);
+        if (late) { letPass(0.6); CHECK([host->loads count] == 0 && yes + no == 0, @"%@: %@ %d %d", what, host->loads, yes, no); }
+        CHECK(waitFor(^BOOL { return way == CLOSE ? yes + no == 1 : leaves ? [[host->loads lastObject] hasPrefix:@"finish"] : [host->loads count] > 0; }), @"%@: %@", what, host->loads);
+        letPass(0.2);
+        CHECK(host->questions == 1 && [[host on:@"asked"] isEqual:@[page]] && [[host on:@"bye"] count] == (leaves ? 1 : 0), @"%@: %lu %@", what, (unsigned long)host->questions, host->heard);
+        if (way == CLOSE) CHECK(yes == leaves && no == !leaves && [host->loads count] == 0, @"%@: %d %d %@", what, yes, no, host->loads);
+        else {
+            NSString *number = way == LOAD ? @"7" : @"0";
+            NSArray *through = @[[@"start " stringByAppendingString:number], @"commit 0", [@"finish " stringByAppendingString:number]];
+            CHECK([host->loads isEqual:leaves ? through : @[[@"fail " stringByAppendingString:number]]], @"%@: %@", what, host->loads);
+            CHECK(leaves || ([host->failure code] == NSURLErrorCancelled && [[host->failure userInfo][EHStoppedByPageKey] isEqual:@YES]), @"%@: %@", what, host->failure);
+        }
+        CHECK([[view currentURL] isEqual:leaves && way != RELOAD && way != CLOSE ? other : page], @"%@: %@", what, [view currentURL]);
+        if (way != CLOSE || !leaves) checkWorks(host, view, what);
+        if (way != CLOSE && way != BACK && leaves) {   // that was for one page only. The one gone back to was let go before
+            [host->loads removeAllObjects];
+            [view loadURL:served(@"page?third") number:8];
+            CHECK(waitFor(^BOOL { return [[host->loads lastObject] isEqual:@"finish 8"]; }) && host->questions == 2, @"%@: %lu", what, (unsigned long)host->questions);
+        }
+        [view close];
+    }
+}
+
+// What the page did first is told first; and a page that is let go has no longer than any other to leave
+static void app_hears_first_of_the_page(void) {
+    Asked *host = asked();
+    id<EHEngineView> view = stayingPage(host, served(@"page?stays"));
+    value(view, @"addEventListener('pagehide', () => { const end = Date.now() + 5000; while (Date.now() < end); }); ''");
+    for (int i = 0; i < 10; i++) {
+        [host->loads removeAllObjects];
+        [host->onPrevent release];
+        host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) { CHECK([host->loads isEqual:@[@"inPage 0"]], @"%d: %@", i, host->loads); answer(NO); } copy];
+        value(view, [NSString stringWithFormat:@"history.pushState(1, '', 'page?moved%d'); location.href = 'page?other'; ''", i]);
+        CHECK(waitFor(^BOOL { return [[host->loads lastObject] isEqual:@"fail 0"]; }) && host->questions == i + 1u, @"%d: %@", i, host->loads);
+        // While the host loads something WebKit doesn't say where the page goes. Then the app hears of it once the page has stayed
+        [host->loads removeAllObjects];
+        [host->onPrevent release];
+        host->onPrevent = nil;
+        host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) { answer(NO); } copy];
+        host->questions = i;
+        NSString *inside = served([NSString stringWithFormat:@"page?inside%d", i]);
+        tell(host, view, @"move", inside, @"moves");
+        [view loadURL:served(@"page?other") number:7];
+        CHECK(waitFor(^BOOL { return [host->loads count] == 2; }) && [host->loads isEqual:(@[@"fail 7", @"inPage 0"])], @"%d: %@", i, host->loads);
+        CHECK([[view currentURL] isEqual:inside], @"%d: %@", i, [view currentURL]);
+        letPass(0.05);
+        CHECK([host->loads count] == 2 && host->questions == i + 1u, @"%d: %@", i, host->loads);
+    }
+    [host->onPrevent release];
+    host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) { answer(YES); } copy];
+    __block int yes = 0;
+    [view askToUnloadWithCompletion:^(BOOL mayClose) { yes += mayClose; }];
+    CHECK(turn(3, ^BOOL { return yes == 1; }));
+    [view close];
+}
+
+// While the app thinks, something else ends the matter; its answer then does nothing
+static void app_answers_too_late(void) {
+    enum { LOADS, STOPS, RELOADS, ASKS_TO_CLOSE, CLOSES, CLOSES_INSIDE, ANOTHER_SITE, WAYS };
+    int listening;
+    NSString *silent = silentURL(&listening);
+    for (int way = 0; way < WAYS; way++) @autoreleasepool {
+        Asked *host = asked();
+        NSString *page = served(@"page?stays"), *next = served(@"page?next");
+        id<EHEngineView> view = stayingPage(host, page);
+        __block void (^later)(BOOL) = nil;
+        host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) {
+            if (way == CLOSES_INSIDE) { [from close]; answer(NO); return; }
+            if (later) { answer(YES); return; }
+            later = [answer copy];
+        } copy];
+        __block int yes = 0, no = 0;
+        [view loadURL:served(@"page?other") number:7];
+        CHECK(waitFor(^BOOL { return host->questions == 1; }), @"%d", way);
+        if (way == LOADS) [view loadURL:next number:8];
+        else if (way == STOPS) [view stop];
+        else if (way == RELOADS) [view reloadIgnoringCache:NO];
+        else if (way == ASKS_TO_CLOSE) [view askToUnloadWithCompletion:^(BOOL mayClose) { if (mayClose) yes++; else no++; }];
+        else if (way == CLOSES) [view close];
+        else if (way == ANOTHER_SITE) [view loadURL:otherSite(@"page?away") number:8];   // of which the page isn't asked
+        if (way == LOADS || way == RELOADS || way == ANOTHER_SITE) CHECK(waitFor(^BOOL { return [[host->loads lastObject] hasPrefix:@"finish"]; }), @"%d: %@", way, host->loads);
+        if (way == ASKS_TO_CLOSE) CHECK(waitFor(^BOOL { return yes + no > 0; }) && yes == 1, @"%d %d", yes, no);
+        letPass(0.3);
+        if (later) { later(YES); later(NO); }
+        letPass(0.3);
+        NSArray *wanted = way == LOADS || way == ANOTHER_SITE ? @[@"fail 7", @"start 8", @"commit 0", @"finish 8"] : way == RELOADS ? @[@"fail 7", @"start 0", @"commit 0", @"finish 0"]
+            : way == STOPS ? @[@"fail 7"] : @[];
+        CHECK([host->loads isEqual:wanted], @"%d: %@", way, host->loads);
+        if (way == LOADS || way == STOPS || way == RELOADS) CHECK([host->failure code] == NSURLErrorCancelled && ![host->failure userInfo][EHStoppedByPageKey], @"%d: %@", way, host->failure);
+        CHECK(host->questions == (way == LOADS || way == RELOADS || way == ASKS_TO_CLOSE ? 2 : 1), @"%d: %lu", way, (unsigned long)host->questions);
+        if (way == STOPS) { CHECK([[view currentURL] isEqual:page]); checkWorks(host, view, @"the page that stayed"); }
+        [view close];
+        [later release];
+    }
+    close(listening);
+}
+
+// A page and its frame both ask to stay: the app is asked once
+static void app_is_asked_once_for_all_frames(void) {
+    for (int closes = 0; closes < 2; closes++) for (int leaves = 0; leaves < 2; leaves++) @autoreleasepool {
+        Asked *host = asked();
+        id<EHEngineView> view = stayingPage(host, served(@"page?stays"));
+        value(view, @"window.asked = 0; new Promise((done) => { const f = document.createElement('iframe'); f.src = 'page?in'; f.onload = done; document.body.append(f); })"
+            ".then(() => { frames[0].addEventListener('beforeunload', (e) => { asked++; e.preventDefault(); }); return ''; })");
+        __block int yes = 0, no = 0;
+        host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) { answer(leaves); } copy];
+        for (int times = 1; times < (leaves ? 2 : 3); times++) {   // each time anew
+            [host->loads removeAllObjects];
+            if (closes) [view askToUnloadWithCompletion:^(BOOL mayClose) { if (mayClose) yes++; else no++; }]; else [view loadURL:served(@"page?other") number:7];
+            CHECK(waitFor(^BOOL { return closes ? yes + no == times : [[host->loads lastObject] hasSuffix:@" 7"] && ![[host->loads lastObject] hasPrefix:@"start"]; }));
+            letPass(0.2);
+            CHECK(host->questions == (NSUInteger)times, @"closes %d, leaves %d: %lu", closes, leaves, (unsigned long)host->questions);
+            CHECK(!closes || (leaves ? yes == 1 : no == times), @"%d %d", yes, no);
+        }
+        [view close];
+    }
 }
 
 // A frame that won't go is no load of the page's; but when the page is to go, a frame of it can keep it
@@ -1248,6 +1513,10 @@ static void joined_text(void) {
     NSMutableSet *worlds = [NSMutableSet set];
     for (WKUserScript *script in scriptsOf(view)) {
         NSString *ours = [script valueForKey:@"source"];
+        if (![[script valueForKey:@"forMainFrameOnly"] boolValue]) {   // EHWKView.m kTellsOfDrops, the only one with no arguments
+            [worlds addObject:[ours hasPrefix:@"addEventListener('drop',"] ? @"drops" : @"not drops"];
+            continue;
+        }
         NSString *same = value(view, [NSString stringWithFormat:@"(() => { const files = %@, ours = %@[0]; const read = (name) => files[name]; %@\n}\n"
             "const start = ours.lastIndexOf('\\n)(') + 3, end = ours.lastIndexOf(');\\n})()'), argument = JSON.parse(ours.slice(start, end));\n"
             "const world = argument.nonce === undefined ? 'private' : argument.secret === undefined ? 'page' : 'preload';\n"
@@ -1255,7 +1524,7 @@ static void joined_text(void) {
             json(files), json(@[ours]), [env substringWithRange:NSMakeRange(from, to - from)]]);
         [worlds addObject:same ?: @"none"];
     }
-    CHECK([worlds isEqual:([NSSet setWithObjects:@"page", @"preload", @"private", nil])], @"%@", worlds);
+    CHECK([worlds isEqual:([NSSet setWithObjects:@"page", @"preload", @"private", @"drops", nil])], @"%@", worlds);
     [view close];
 }
 
@@ -1361,10 +1630,10 @@ static const EHForms kForms = {.resultOf = wkResultOf, .attributed = YES};
 
 #define CASE(name) {#name, name, 0, NULL}
 static const EHCase kCases[] = {
-    CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
+    CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(addresses_of_its_own), CASE(own_word), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
     CASE(first_line_sync), CASE(page_has_no_way_in), CASE(frames_do_not_speak_as_the_page), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
     CASE(told_of_a_page_before_it_speaks), CASE(told_of_a_move_before_it_speaks), CASE(addresses_as_they_are),
-    CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
+    CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(app_decides_if_it_stays), CASE(app_hears_first_of_the_page), CASE(app_answers_too_late), CASE(app_is_asked_once_for_all_frames), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
     CASE(page_may_stay_open), CASE(page_may_refuse_to_go), CASE(frame_may_refuse_to_go), CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),
     CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted),

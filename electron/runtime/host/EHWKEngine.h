@@ -17,5 +17,8 @@
 // Its stores keep nothing. It has no scripts until readScripts:error: has given it some, and makes no view without them.
 + (EHWKEngine *)engineForTests;
 - (BOOL)readScripts:(NSString *)directory error:(NSError **)error;
+// NO: a view whose configuration leaves out one of the preferences that every class of the content's states is refused. YES: the host has no
+// receipt, and says that it will have such views all the same
+@property BOOL runsWithoutReceipt;
 @property (readonly) EHWKSetup *setup;         // whoever makes the engine fills it in, before the first view
 @end

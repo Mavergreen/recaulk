@@ -50,7 +50,8 @@ static NSInteger gLastRequest;           // the host knows a request by its numb
 - (BOOL)has:(NSString *)scheme { return scheme && [_names containsObject:[scheme lowercaseString]]; }
 
 - (NSSet *)addTo:(WKWebViewConfiguration *)configuration {
-    for (NSString *name in _names) [configuration setURLSchemeHandler:self forURLScheme:name];
+    for (NSString *name in _names)
+        if (![configuration urlSchemeHandlerForURLScheme:name]) [configuration setURLSchemeHandler:self forURLScheme:name];   // a child's has its opener's
     return [self names];
 }
 
@@ -82,7 +83,8 @@ static NSInteger gLastRequest;           // the host knows a request by its numb
     NSNumber *requestId = @(++gLastRequest);
     _waiting[requestId] = task;
     [delegate engine:engine startedSchemeRequest:@{@"requestId": requestId, @"url": EHWKTextOfURL(url) ?: @"",
-        @"method": [request HTTPMethod] ?: @"GET", @"headers": [request allHTTPHeaderFields] ?: @{}, @"scheme": [[url scheme] lowercaseString]}];
+        @"method": [request HTTPMethod] ?: @"GET", @"headers": [request allHTTPHeaderFields] ?: @{}, @"scheme": [[url scheme] lowercaseString],
+        @"partition": [_store name]}];
 }
 
 #pragma mark - What the app answers

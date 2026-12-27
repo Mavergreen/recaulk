@@ -28,7 +28,7 @@ window.checks = {
   },
 
   // WebKit lists no handler, so these are tried by name. test_slugs.py holds them against the runtime's own.
-  handlerNames: ['recaulk', 'electron', 'ipc', 'bridge'],
+  handlerNames: ['recaulk', 'recaulkDropped', 'electron', 'ipc', 'bridge'],
 
   handlers(from) {
     const kit = (from || window).webkit;

@@ -1,7 +1,7 @@
 # The engine tests' cases, in engine.m's order: a name, then "both", or the one engine that it is for and why. Where another case
 # has the same purpose on the other engine, that is named last. "host": it runs with either engine, and tests the host, not that.
-# Then the cases that may be NOTRUN on an engine: any other that is, fails. Each has the only reason it may give, or "until" and
-# the host's file that it waits for. tests/electron/engine-cases.sh holds engine.m to this, and ends the wait with that file.
+# Then the cases that may be NOTRUN on an engine: any other that is, fails. Each has the only reason it may give.
+# tests/electron/engine-cases.sh holds engine.m to this.
 windowless_page wk measures that a page runs and is drawn in no window, or no other case can run
 windowless_pdf wk measures that a page in no window gives a PDF
 commit_before_claim wk measures the order that the engine's claims rest on
@@ -88,6 +88,7 @@ download_cancelled_while_deciding both
 download_cancel_then_resume both
 download_resumed webkit1 its server is a class in this program, to keep the user's cookies out of it; wk_download_resumed
 wk_download_resumed wk another process fetches, so it needs a real server; download_resumed
+wk_downloads_leave_nothing wk counts the files of the process that fetches; WebKit1 fetches in this one
 download_without_delegate both
 response_download both
 download_survives_close both
@@ -109,6 +110,7 @@ foundations_cache webkit1 looks into Foundation's cache, which only it uses; cac
 cookies_round_trip both
 wk_partitions wk WebKit1 has one session; one_session
 wk_schemes wk WebKit1 takes any scheme, and in a view that is there already; scheme_request
+wk_schemes_by_store wk WebKit1 has one session
 wk_scheme_answers wk WebKit1 answers through Foundation; scheme_request
 wk_new_scheme_keeps_history wk only this engine must put another page in its view's place for one
 wk_cookies wk WebKit1 has the user's own; cookies_round_trip
@@ -118,21 +120,3 @@ stand_in_cookies webkit1 stands in for Foundation's cookies, which only it uses
 stand_in_credentials webkit1 stands in for Foundation's credentials, which only it uses
 notrun webkit1 cookies_round_trip not the guest
 notrun wk cache a store in memory keeps no cache
-notrun wk close_inside_open_requested until EHWKPanels.m
-notrun wk wk_open_by_script until EHWKPanels.m
-notrun wk close_inside_dialog until EHWKPanels.m
-notrun wk find_hit_and_miss until EHWKPanels.m
-notrun wk capture_size until EHWKPanels.m
-notrun wk pdf_header until EHWKPanels.m
-notrun wk print_operation until EHWKPanels.m
-notrun wk download_events until EHWKDownload.m
-notrun wk wk_download_decided_late until EHWKDownload.m
-notrun wk download_overwrites_only_if_told until EHWKDownload.m
-notrun wk download_nil_path_cancels until EHWKDownload.m
-notrun wk download_cancelled_unanswered until EHWKDownload.m
-notrun wk download_cancelled_while_deciding until EHWKDownload.m
-notrun wk download_cancel_then_resume until EHWKDownload.m
-notrun wk wk_download_resumed until EHWKDownload.m
-notrun wk download_without_delegate until EHWKDownload.m
-notrun wk response_download until EHWKDownload.m
-notrun wk download_survives_close until EHWKDownload.m

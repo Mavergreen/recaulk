@@ -227,7 +227,7 @@ class TimeTest(unittest.TestCase):
         self.assertIn("[ $n -lt 50 ]; do", self.source("unit", "run-unit.sh"))
         server, = re.findall(r"\n +([a-z_|-]+)\)\n +start_server", self.source("unit", "run-unit.sh"))
         self.assertEqual(re.findall(r'case "\$name" in ([a-z_|-]+)\) runs=asked ;; \*\) runs=\'at-once a-turn-late\'', self.source("unit", "run-unit.sh")),
-                         ["host|engine-wk|wk_bridge|wk_loads"])
+                         ["host|engine-wk|wk_bridge|wk_loads|wk_panels"])
         for name, limit in limits.items():
             source = self.source("unit", name.replace("-wk", "") + ".m")
             alarm = r"\n    if \(gOn == ON_WK\) alarm\((\w+)\);" if name.endswith("-wk") else r"\n    alarm\((\w+)\);"

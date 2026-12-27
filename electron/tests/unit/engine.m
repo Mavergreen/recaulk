@@ -101,6 +101,7 @@
     BOTH(download_cancel_then_resume) \
     WEBKIT1(download_resumed, "its server is a class in this program, to keep the user's cookies out of it; wk_download_resumed") \
     WK(wk_download_resumed, "another process fetches, so it needs a real server; download_resumed") \
+    WK(wk_downloads_leave_nothing, "counts the files of the process that fetches; WebKit1 fetches in this one") \
     BOTH(download_without_delegate) \
     BOTH(response_download) \
     BOTH(download_survives_close) \
@@ -122,6 +123,7 @@
     BOTH(cookies_round_trip) \
     WK(wk_partitions, "WebKit1 has one session; one_session") \
     WK(wk_schemes, "WebKit1 takes any scheme, and in a view that is there already; scheme_request") \
+WK(wk_schemes_by_store, "WebKit1 has one session") \
     WK(wk_scheme_answers, "WebKit1 answers through Foundation; scheme_request") \
     WK(wk_new_scheme_keeps_history, "only this engine must put another page in its view's place for one") \
     WK(wk_cookies, "WebKit1 has the user's own; cookies_round_trip") \
@@ -130,28 +132,10 @@
     WEBKIT1(stand_in_cookies, "stands in for Foundation's cookies, which only it uses") \
     WEBKIT1(stand_in_credentials, "stands in for Foundation's credentials, which only it uses")
 
-// The cases that may be NOTRUN: for this reason alone, or not even tried until the host has this file. Any other fails.
+// The cases that may be NOTRUN: for this reason alone. Any other fails.
 #define NOTRUNS \
     MAY_NOTRUN(WEBKIT1, cookies_round_trip, "not the guest") \
-    MAY_NOTRUN(WK, cache, "a store in memory keeps no cache") \
-    NOTRUN_UNTIL(WK, close_inside_open_requested, "EHWKPanels.m") \
-    NOTRUN_UNTIL(WK, wk_open_by_script, "EHWKPanels.m") \
-    NOTRUN_UNTIL(WK, close_inside_dialog, "EHWKPanels.m") \
-    NOTRUN_UNTIL(WK, find_hit_and_miss, "EHWKPanels.m") \
-    NOTRUN_UNTIL(WK, capture_size, "EHWKPanels.m") \
-    NOTRUN_UNTIL(WK, pdf_header, "EHWKPanels.m") \
-    NOTRUN_UNTIL(WK, print_operation, "EHWKPanels.m") \
-    NOTRUN_UNTIL(WK, download_events, "EHWKDownload.m") \
-    NOTRUN_UNTIL(WK, wk_download_decided_late, "EHWKDownload.m") \
-    NOTRUN_UNTIL(WK, download_overwrites_only_if_told, "EHWKDownload.m") \
-    NOTRUN_UNTIL(WK, download_nil_path_cancels, "EHWKDownload.m") \
-    NOTRUN_UNTIL(WK, download_cancelled_unanswered, "EHWKDownload.m") \
-    NOTRUN_UNTIL(WK, download_cancelled_while_deciding, "EHWKDownload.m") \
-    NOTRUN_UNTIL(WK, download_cancel_then_resume, "EHWKDownload.m") \
-    NOTRUN_UNTIL(WK, wk_download_resumed, "EHWKDownload.m") \
-    NOTRUN_UNTIL(WK, download_without_delegate, "EHWKDownload.m") \
-    NOTRUN_UNTIL(WK, response_download, "EHWKDownload.m") \
-    NOTRUN_UNTIL(WK, download_survives_close, "EHWKDownload.m")
+    MAY_NOTRUN(WK, cache, "a store in memory keeps no cache")
 
 #define BOTH(name) void name(void);
 #define HOST(name, why) void name(void);
@@ -171,9 +155,8 @@ CASES
 #define WK_ALONE(name, why) {#name, name, ON_WK | NEEDS_NO_ENGINE, why},
 static const EHCase kCases[] = { CASES };
 
-typedef struct { const char *name; unsigned engine; const char *why; BOOL waits; } NotRun;
-#define MAY_NOTRUN(engine, name, why) {#name, ON_##engine, why, NO},
-#define NOTRUN_UNTIL(engine, name, file) {#name, ON_##engine, "until " file, YES},
+typedef struct { const char *name; unsigned engine; const char *why; } NotRun;
+#define MAY_NOTRUN(engine, name, why) {#name, ON_##engine, why},
 static const NotRun kNotRuns[] = { NOTRUNS };
 
 static unsigned gOn;   // the engine asked for
@@ -229,7 +212,6 @@ int main(int argc, char **argv) {
             const char *result = "PASS", *why = "";
             if (!(each->engines & gOn)) { result = "SKIP"; why = each->why; }
             else if (gNoPass && !(each->engines & NEEDS_NO_ENGINE)) { result = "NOTRUN"; why = gNoPass; }
-            else if (listed && listed->waits) { result = "NOTRUN"; why = listed->why; }
             else @autoreleasepool {
                 @try { each->run(); }
                 @catch (NSException *e) { CHECK(NO, @"%@", e); }

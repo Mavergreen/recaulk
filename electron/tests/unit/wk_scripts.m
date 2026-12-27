@@ -22,8 +22,42 @@ NSString *wkScripts(void) {
     return directory;
 }
 
+// Task 9's review -- a load that never ends is the engine's fault, unless a plain WKWebView can't load the same now and launchd said in the last
+// minute that it has no more files (0x18, EMFILE)
+static BOOL macIsFull(void) {
+    WKWebViewConfiguration *configuration = [[[WKWebViewConfiguration alloc] init] autorelease];
+    [configuration setWebsiteDataStore:[WKWebsiteDataStore nonPersistentDataStore]];
+    WKWebView *plain = [[[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100) configuration:configuration] autorelease];
+    [plain loadRequest:requestFor(served(@"page"))];
+    NSDate *began = [NSDate date];
+    BOOL loads = turn(30, ^BOOL { return ![plain isLoading]; });
+    [plain _close];
+    printf("  a plain WKWebView: %s after %.1f s\n", loads ? "shown" : "nothing", -[began timeIntervalSinceNow]);
+    if (loads) return NO;
+    NSString *log = [[[NSString alloc] initWithData:[NSData dataWithContentsOfFile:@"/var/log/system.log" options:NSDataReadingMappedIfSafe error:NULL] encoding:NSISOLatin1StringEncoding] autorelease];
+    NSDateFormatter *minutes = [[[NSDateFormatter alloc] init] autorelease];
+    [minutes setLocale:[[[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"] autorelease]];
+    [minutes setDateFormat:@"MMM d HH:mm"];
+    NSArray *now = @[[minutes stringFromDate:[NSDate date]], [minutes stringFromDate:[NSDate dateWithTimeIntervalSinceNow:-60]], [minutes stringFromDate:[NSDate dateWithTimeIntervalSinceNow:-120]]];
+    for (NSString *line in [[log componentsSeparatedByString:@"\n"] reverseObjectEnumerator]) {
+        if (![line length]) continue;
+        NSString *plainer = [line stringByReplacingOccurrencesOfString:@"  " withString:@" "];   // "Dec  6"
+        BOOL recent = NO;
+        for (NSString *minute in now) recent |= [plainer hasPrefix:minute];
+        if (!recent && [line hasPrefix:@"\t"]) continue;
+        if (!recent) return NO;
+        if ([line rangeOfString:@"launchd"].location != NSNotFound && [line rangeOfString:@"0x18"].location != NSNotFound) {
+            printf("  %s\n", [line UTF8String]);
+            return YES;
+        }
+    }
+    return NO;
+}
+
 EHWKEngine *wkTestEngine(void) {
+    gMacIsFull = macIsFull;
     EHWKEngine *engine = [EHWKEngine engineForTests];
+    [engine setRunsWithoutReceipt:YES];   // most cases state no preferences
     NSError *error = nil;
     CHECK([engine readScripts:wkScripts() error:&error], @"%@", error);
     [[engine setup] setVersions:@{@"electron": @"44.12.2", @"node": @"24.6.0"}];

@@ -116,10 +116,10 @@ planted 'engine_host.m knows one engine' engine_host.m '$s/$/ static EHWebKit1Vi
 planted 'engine_shared.m waits for turns' engine_shared.m 's/letPass(0.3);/turn(0.3, nil);/'
 planted "only engine.m's table has: app_goes_first host" engine-cases.txt 's/^app_goes_first host .*/app_goes_first both/'
 planted "only engine.m's table has: notrun webkit1 cookies_round_trip" engine-cases.txt '/^notrun webkit1 cookies_round_trip /d'
-planted 'only engine-cases.txt has: notrun wk find_hit_and_miss' engine.m '/^    NOTRUN_UNTIL(WK, find_hit_and_miss,/d'
+planted 'only engine-cases.txt has: notrun wk cache' engine.m '/^    MAY_NOTRUN(WK, cache,/d'
 planted 'not a case of that engine, listed twice, or no reason: notrun wk one_session' engine.m \
-  's/^    NOTRUN_UNTIL(WK, find_hit_and_miss,/    NOTRUN_UNTIL(WK, one_session,/'
-planted 'listed twice, or no reason: notrun wk capture_size' engine.m 's/^    NOTRUN_UNTIL(WK, find_hit_and_miss,/    NOTRUN_UNTIL(WK, capture_size,/'
+  's/^    MAY_NOTRUN(WK, cache,/    MAY_NOTRUN(WK, one_session,/'
+planted 'listed twice, or no reason: notrun webkit1 cookies_round_trip' engine.m 's/^    MAY_NOTRUN(WK, cache,/    MAY_NOTRUN(WEBKIT1, cookies_round_trip,/'
 mkdir "$D/host"
 : > "$D/host/EHWKPlanted.m"
 sed 's/"EHWK[A-Za-z]*[.]m")/"EHWKPlanted.m")/' "$U/engine.m" > "$D/unit/engine.m"
@@ -136,7 +136,7 @@ sed 's/^STAGE1_NOTRUN = {"engine-wk": "/&find_hit_and_miss /' "$VERIFY" > "$D/ve
 [ -n "$(always "$D/verify" "$U")" ] || bad "the verifier may let a case be NOTRUN that has to run"
 
 # spec: tests/electron/engine-cases.sh --none-waits -- a table with one that waits, and one with none
-sed 's/^    MAY_NOTRUN(WK, cache, .*") /    NOTRUN_UNTIL(WK, cache, "EHWKPlanted.m") /' "$U/engine.m" > "$D/unit/engine.m"
+sed 's/^    MAY_NOTRUN(WK, cache, .*")/    NOTRUN_UNTIL(WK, cache, "EHWKPlanted.m")/' "$U/engine.m" > "$D/unit/engine.m"
 none_waits "$D/unit" | grep -Fx 'cache does not run on wk: it waits for EHWKPlanted.m' > /dev/null || bad "a core can ship with a case that waits"
 sed '/^    NOTRUN_UNTIL(/d' "$U/engine.m" > "$D/unit/engine.m"
 [ -z "$(none_waits "$D/unit")" ] || bad "a core can't ship though nothing waits: $(none_waits "$D/unit")"

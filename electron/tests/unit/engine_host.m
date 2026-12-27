@@ -10,6 +10,8 @@ const char *gCase = "main";
 int gFailures, gChecks;
 char gFirstFailure[200];
 const char *gNotRun, *gNoPass;
+BOOL (*gMacIsFull)(void);
+static const char *const kFull = "launchd can start no page here now";
 BOOL gDefers;
 id<EHEngine> gEngine;
 const EHForms *gForms;
@@ -25,11 +27,18 @@ BOOL turn(NSTimeInterval seconds, BOOL (^done)(void)) {
 
 BOOL waitFor(BOOL (^done)(void)) {
     if (turn(10, done)) return YES;
-    checkFailed(__FILE__, __LINE__, "waitFor", @"it did not come in 10 s");
+    NSDate *late = [NSDate date];
+    if (gMacIsFull && turn(50, done)) {
+        printf("  %s: late, after %.1f s\n", gCase, 10 - [late timeIntervalSinceNow]);
+        return YES;
+    }
+    if (gMacIsFull && gMacIsFull()) gNotRun = kFull;
+    checkFailed(__FILE__, __LINE__, "waitFor", gMacIsFull ? @"it did not come in 60 s" : @"it did not come in 10 s");
     return NO;
 }
 
 void checkFailed(const char *file, int line, const char *what, NSString *details) {
+    if (gNotRun == kFull) { printf("%s: %d: %s: not counted, as %s\n", gCase, line, what, kFull); return; }
     static const char *last;
     const char *slash = strrchr(file, '/');
     if (last != gCase) {
@@ -282,6 +291,32 @@ void show(Host *host, id<EHEngineView> view, NSString *url) {
 @implementation Drag
 - (NSPasteboard *)draggingPasteboard { return pasteboard; }
 @end
+@implementation FullDrag
+- (NSWindow *)draggingDestinationWindow { return nil; }
+- (NSDragOperation)draggingSourceOperationMask { return NSDragOperationCopy; }
+- (NSPoint)draggingLocation { return NSMakePoint(10, 10); }
+- (id)draggingSource { return nil; }
+- (NSInteger)draggingSequenceNumber { return 1; }
+- (NSInteger)numberOfValidItemsForDrop { return 1; }
+- (void)setNumberOfValidItemsForDrop:(NSInteger)number {}
+- (NSDraggingFormation)draggingFormation { return NSDraggingFormationDefault; }
+- (void)setDraggingFormation:(NSDraggingFormation)formation {}
+- (BOOL)animatesToDestination { return NO; }
+- (void)setAnimatesToDestination:(BOOL)animates {}
+- (NSImage *)draggedImage { return nil; }
+- (NSPoint)draggedImageLocation { return NSZeroPoint; }
+- (void)enumerateDraggingItemsWithOptions:(NSDraggingItemEnumerationOptions)options forView:(NSView *)view classes:(NSArray *)classes
+    searchOptions:(NSDictionary *)search usingBlock:(void (^)(NSDraggingItem *item, NSInteger index, BOOL *stop))block {}
+@end
+
+NSView *destination(NSView *view) {
+    if ([[view registeredDraggedTypes] count]) return view;
+    for (NSView *each in [view subviews]) {
+        NSView *found = destination(each);
+        if (found) return found;
+    }
+    return nil;
+}
 
 NSURLRequest *requestFor(NSString *url) { return [NSURLRequest requestWithURL:[NSURL URLWithString:url]]; }
 

@@ -1,5 +1,6 @@
 #import <arpa/inet.h>
 #import "EHWKStore.h"
+#import "EHWKDownload.h"
 #import "EHWKEngine.h"
 
 @class EHWKWipe;
@@ -89,12 +90,14 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
     BOOL _reading, _changed;        // one for WebKit's news is under way; and the cookies have changed since it was asked for
     NSMutableArray *_turns;         // what is to be done with the cookies, in the app's order: the first is under way
     NSMutableArray *_wipes;         // EHWKWipes under way
+    WKWebView *_loader;             // starts the downloads that no page began. It shows nothing, and loads nothing
 }
-@synthesize native = _native, engine = _engine, schemes = _schemes;
+@synthesize name = _name, native = _native, engine = _engine, schemes = _schemes;
 
 + (EHWKStore *)storeWithNative:(WKWebsiteDataStore *)native {
     EHWKStore *store = [[[self alloc] init] autorelease];
     store->_native = [native retain];
+    store->_name = @"";
     store->_schemes = [[EHWKSchemes alloc] init];
     [store->_schemes setStore:store];
     store->_wipes = [[NSMutableArray alloc] init];
@@ -104,7 +107,8 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
 - (void)dealloc {
     if (_observer) [[_native httpCookieStore] removeObserver:self];
     [_schemes setStore:nil];
-    [_native release]; [_schemes release]; [_observer release]; [_known release]; [_wipes release]; [_turns release];
+    [_loader _close];
+    [_loader release]; [_native release]; [_name release]; [_schemes release]; [_observer release]; [_known release]; [_wipes release]; [_turns release];
     [super dealloc];
 }
 
@@ -188,6 +192,11 @@ static NSString *forSubdomains(NSString *domain) {
         : [@"." stringByAppendingString:domain];
 }
 
+static NSArray *keyOf(NSHTTPCookie *cookie) { return @[[cookie name] ?: @"", [[cookie domain] lowercaseString] ?: @"", [cookie path] ?: @"/"]; }
+
+// spec: genuine Electron 28.3.3 and 44.12.2 (run 52016099374, app-cookies) -- what it rejects with; one that has ended is no exception
+static NSString *const kBehindHTTPOnly = @"The cookie would have overwritten an HttpOnly cookie, and was not allowed to do so";
+
 - (void)setCookie:(NSDictionary *)details completion:(void (^)(NSString *error))completion {
     NSMutableDictionary *properties = [NSMutableDictionary dictionary];
     properties[NSHTTPCookieName] = details[@"name"] ?: @"";
@@ -201,8 +210,15 @@ static NSString *forSubdomains(NSString *domain) {
     if (!cookie) { completion(@"not a cookie"); return; }
     [self inTurn:^(void (^next)(void)) {
         NSUInteger round = _round;
-        [[_native httpCookieStore] setCookie:cookie completionHandler:^{
-            [self tellOfSetting:cookie since:round then:^{ next(); completion(nil); }];
+        [self readCookies:^(NSArray *cookies) {
+            if (![cookie isHTTPOnly]) for (NSHTTPCookie *each in cookies) if ([each isHTTPOnly] && [keyOf(each) isEqual:keyOf(cookie)]) {
+                next();
+                completion(kBehindHTTPOnly);
+                return;
+            }
+            [[_native httpCookieStore] setCookie:cookie completionHandler:^{
+                [self tellOfSetting:cookie removing:nil since:round then:^{ next(); completion(nil); }];
+            }];
         }];
     }];
 }
@@ -212,11 +228,13 @@ static NSString *forSubdomains(NSString *domain) {
         NSUInteger round = _round;
         [self readCookies:^(NSArray *cookies) {
             dispatch_group_t all = dispatch_group_create();
+            NSMutableSet *gone = [NSMutableSet set];
             for (NSHTTPCookie *cookie in cookies) if (test(cookie)) {
+                [gone addObject:keyOf(cookie)];
                 dispatch_group_enter(all);
                 [[_native httpCookieStore] deleteCookie:cookie completionHandler:^{ dispatch_group_leave(all); }];
             }
-            dispatch_group_notify(all, dispatch_get_main_queue(), ^{ [self tellOfSetting:nil since:round then:^{ next(); completion(); }]; });
+            dispatch_group_notify(all, dispatch_get_main_queue(), ^{ [self tellOfSetting:nil removing:gone since:round then:^{ next(); completion(); }]; });
             dispatch_release(all);
         }];
     }];
@@ -253,7 +271,7 @@ static NSString *forSubdomains(NSString *domain) {
     _reading = YES;
     [self inTurn:^(void (^next)(void)) {   // or it might tell of a command's change before the command does
         if (round == _round) _changed = NO;
-        [self tellOfSetting:nil since:round then:^{
+        [self tellOfSetting:nil removing:nil since:round then:^{
             next();
             if (round != _round) return;
             _reading = NO;
@@ -263,19 +281,20 @@ static NSString *forSubdomains(NSString *domain) {
 }
 
 // Nothing, if the observer has changed since the command was given: what it did may be in what the new one starts from
-- (void)tellOfSetting:(NSHTTPCookie *)cookie since:(NSUInteger)round then:(void (^)(void))act {   // nil: of whatever has changed
+// cookie, gone: what the command set, and the keys of what it removed. nil: of whatever has changed
+- (void)tellOfSetting:(NSHTTPCookie *)cookie removing:(NSSet *)gone since:(NSUInteger)round then:(void (^)(void))act {
     if (!_observer) { act(); return; }
     [self readCookies:^(NSArray *cookies) {
-        if (round == _round) [self compareWith:cookies set:cookie];
+        if (round == _round) [self compareWith:cookies set:cookie removed:gone];
         act();
     }];
 }
 
-static NSArray *keyOf(NSHTTPCookie *cookie) { return @[[cookie name] ?: @"", [[cookie domain] lowercaseString] ?: @"", [cookie path] ?: @"/"]; }
-
 // spec: net/cookies/cookie_monster.cc at 152.0.7977.169, by reading -- a cookie that takes another's place first removes that, as
 //       "overwrite"; genuine Electron does so at 28.3.3 and 44.12.2 (run 51949593053, stores). sameSite isn't in this: 10.9 has none
-- (void)compareWith:(NSArray *)cookies set:(NSHTTPCookie *)cookie {
+// Without a command, pages and servers can only set one that has ended already in its place: "expired-overwrite", as when the app does that
+// (run 52016099374, app-cookies and page-cookies). One whose own time has passed by then may have gone either way: "expired"
+- (void)compareWith:(NSArray *)cookies set:(NSHTTPCookie *)cookie removed:(NSSet *)gone {
     void (^observer)(NSDictionary *) = [[_observer retain] autorelease];
     NSDictionary *before = [_known autorelease];
     NSMutableDictionary *now = [NSMutableDictionary dictionary];
@@ -286,7 +305,12 @@ static NSArray *keyOf(NSHTTPCookie *cookie) { return @[[cookie name] ?: @"", [[c
     // Not kept, or changed again already: then it is a change like any other
     if (set && ![now[set][@"value"] isEqual:[cookie value]]) set = nil;
     NSMutableArray *changes = [NSMutableArray array];
-    for (NSArray *key in before) if (!now[key]) [changes addObject:@{@"cookie": before[key], @"cause": @"explicit", @"removed": @YES}];
+    double time = [[NSDate date] timeIntervalSince1970];
+    for (NSArray *key in before) if (!now[key]) {
+        NSNumber *end = before[key][@"expirationDate"];
+        NSString *cause = [gone containsObject:key] ? @"explicit" : end && [end doubleValue] <= time ? @"expired" : @"expired-overwrite";
+        [changes addObject:@{@"cookie": before[key], @"cause": cause, @"removed": @YES}];
+    }
     for (NSArray *key in now) {
         NSDictionary *is = now[key], *was = before[key];
         if ([is isEqual:was] && ![key isEqual:set]) continue;
@@ -326,7 +350,18 @@ static NSArray *keyOf(NSHTTPCookie *cookie) { return @[[cookie name] ?: @"", [[c
     for (NSString *type in [types count] ? types : [kinds allKeys]) if (kinds[type]) [wanted addObject:type];
     if (![wanted count]) { completion(); return; }
     if (![origin length]) {
-        [self removeTypes:[NSSet setWithArray:[kinds objectsForKeys:wanted notFoundMarker:[NSNull null]]] completion:completion];
+        void (^clear)(void (^)(void)) = ^(void (^then)(void)) {
+            [self removeTypes:[NSSet setWithArray:[kinds objectsForKeys:wanted notFoundMarker:[NSNull null]]] completion:then];
+        };
+        if (![wanted containsObject:@"cookies"]) { clear(completion); return; }
+        [self inTurn:^(void (^next)(void)) {   // a command like any other: the cookies go by the app's order
+            NSUInteger round = _round;
+            [self readCookies:^(NSArray *cookies) {
+                NSMutableSet *gone = [NSMutableSet set];
+                for (NSHTTPCookie *cookie in cookies) [gone addObject:keyOf(cookie)];
+                clear(^{ [self tellOfSetting:nil removing:gone since:round then:^{ next(); completion(); }]; });
+            }];
+        }];
         return;
     }
     NSURL *url = [NSURL URLWithString:origin];
@@ -346,6 +381,24 @@ static NSArray *keyOf(NSHTTPCookie *cookie) { return @[[cookie name] ?: @"", [[c
 }
 - (void)wipeEnded:(EHWKWipe *)wipe { [_wipes removeObjectIdenticalTo:wipe]; }
 
-- (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request { return nil; }
-- (id<EHEngineDownload>)resumeDownload:(NSData *)resumeData path:(NSString *)path { return nil; }
+#pragma mark - Downloads
+
+- (WKWebView *)loader {
+    if (_loader) return _loader;
+    WKWebViewConfiguration *configuration = [[[WKWebViewConfiguration alloc] init] autorelease];
+    [configuration setWebsiteDataStore:_native];
+    return _loader = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:configuration];
+}
+
+- (id<EHEngineDownload>)downloadRequest:(NSURLRequest *)request {
+    return [EHWKDownload downloadOfURL:EHWKTextOfURL([request URL]) ?: @"" had:0 by:^(EHWKTakeNative take) {
+        [[self loader] startDownloadUsingRequest:request completionHandler:take];
+    }];
+}
+
+- (id<EHEngineDownload>)resumeDownload:(NSData *)resumeData path:(NSString *)path {
+    return [EHWKDownload downloadOfURL:EHWKResumeURL(resumeData) had:EHWKResumeOffset(resumeData) by:^(EHWKTakeNative take) {
+        [[self loader] resumeDownloadFromResumeData:EHWKResumeData(resumeData, path) completionHandler:take];
+    }];
+}
 @end

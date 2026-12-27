@@ -213,7 +213,8 @@ id EHWKCloneValue(NSString *text) {
 @interface EHWKDocument : NSObject {
 @public
     NSString *identity;
-    NSString *url;                 // EHWKTextOfURL's, which NSURL may not parse
+    NSString *committed;           // EHWKTextOfURL's, which NSURL may not parse: what it was shown at. "": not known
+    NSString *url;                 // and where the view heard that it has gone since. Read it by addressOf() only
     NSNumber *began;               // its performance.timeOrigin, as the claims gave it
     NSMutableDictionary *tokens;   // world -> token
     NSMutableDictionary *origins;  // token -> what the claim's frame said its origin was
@@ -229,7 +230,7 @@ id EHWKCloneValue(NSString *text) {
     asked = [[NSMutableSet alloc] init];
     return self;
 }
-- (void)dealloc { [identity release]; [url release]; [began release]; [tokens release]; [origins release]; [asked release]; [super dealloc]; }
+- (void)dealloc { [identity release]; [url release]; [committed release]; [began release]; [tokens release]; [origins release]; [asked release]; [super dealloc]; }
 @end
 
 NSString *EHWKTextOfURL(NSURL *url) {
@@ -248,6 +249,13 @@ NSString *EHWKSiteOf(NSString *address) {
     return rest.location == NSNotFound ? address : [address substringToIndex:rest.location];
 }
 
+// about:blank may take its opener's address. No other document can leave its site, and one that has none (data:, blob:) goes to a fragment only
+BOOL EHWKMayMove(NSString *from, NSString *to) {
+    if (![from length] || [from hasPrefix:@"about:"]) return YES;
+    NSString *(^bare)(NSString *) = ^(NSString *address) { return [[EHWKSiteOf(address ?: @"") componentsSeparatedByString:@"#"] firstObject]; };
+    return [bare(from) isEqual:bare(to)];
+}
+
 static NSInteger usualPort(NSString *scheme) {
     static NSDictionary *ports;
     if (!ports) ports = [@{@"http": @80, @"ws": @80, @"https": @443, @"wss": @443, @"ftp": @21} retain];
@@ -263,20 +271,21 @@ static NSString *originText(NSString *scheme, NSString *host, NSInteger port) {
                                              : [NSString stringWithFormat:@"%@://%@", scheme, host ?: @""];
 }
 
-static NSString *originOfFrame(WKFrameInfo *frame) {
+NSString *EHWKOriginOfFrame(WKFrameInfo *frame) {
     WKSecurityOrigin *origin = [frame securityOrigin];
     return originText([origin protocol], [origin host], [origin port]);
 }
 
-// Whether a document at this address may have this origin
-static BOOL mayBe(NSString *origin, NSString *address) {
+// Whether a document at this address may have this origin. fileBlobs: see EHWKBridge.h
+static BOOL mayBe(NSString *origin, NSString *address, NSArray *fileBlobs) {
     if ([origin isEqual:@"null"]) return YES;   // as in a sandboxed page
     NSURL *url = address ? [NSURL URLWithString:EHWKSiteOf(address)] : nil;
     NSString *scheme = [[url scheme] lowercaseString];
     if (![address length] || [scheme isEqual:@"about"]) return YES;   // it has its opener's
     if ([scheme isEqual:@"blob"]) {
+        if ([origin isEqual:@"file://"]) return [fileBlobs containsObject:[[address componentsSeparatedByString:@"#"] firstObject]];
         NSString *inside = [address substringFromIndex:[@"blob:" length]];
-        return [[[NSURL URLWithString:inside] scheme] length] && mayBe(origin, inside);
+        return [[[NSURL URLWithString:inside] scheme] length] && mayBe(origin, inside, nil);
     }
     return [origin isEqual:originText(scheme, [url host], [[url port] integerValue])];
 }
@@ -290,6 +299,24 @@ static NSString *originClass(NSString *origin) {
     return [host isEqual:@"localhost"] || [host isEqual:@"::1"] || [host hasPrefix:@"127."] ? @"loopback" : @"remote";
 }
 
+static BOOL isAbout(NSString *address) { return [address hasPrefix:@"about:"]; }
+
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- the address of the document that speaks, as it is when it speaks: read in WebFrame::info, and the
+//           same as location.href in each of 1141 messages. But an about:blank that its opener has written in stays about:blank here
+static NSString *saidBy(WKFrameInfo *frame) { return EHWKTextOfURL([[frame request] URL]) ?: @""; }
+
+// The one place where the address that the app hears of is read. The document's own word comes first. Whatever the view took for its
+// address is never told if this document can't have it
+static NSString *addressOf(EHWKDocument *document, WKFrameInfo *frame, NSString *origin, NSArray *fileBlobs) {
+    NSString *said = saidBy(frame), *heard = document->url ?: @"";
+    for (NSString *url in isAbout(said) ? @[heard, said] : @[said, heard, document->committed ?: @""]) {
+        if (![url length] || !EHWKMayMove(document->committed, url) || !mayBe(origin, url, fileBlobs)) continue;
+        if (isAbout(document->committed) && !isAbout(url) && [origin isEqual:@"null"]) continue;   // it has no opener whose address it could take
+        return url;
+    }
+    return [origin isEqual:@"null"] ? @"" : origin;
+}
+
 static NSString *const kPreload = @"preload", *const kPrivate = @"private";
 
 // How each kind may come. late: also from the document that was ended last
@@ -300,7 +327,8 @@ static NSDictionary *rulesOf(NSString *kind) {
         @"invoke": @{@"world": kPreload, @"by": @"post"}, @"to-host": @{@"world": kPreload, @"by": @"post"},
         @"preload-error": @{@"world": kPreload, @"by": @"post"}, @"unavailable": @{@"world": kPreload, @"by": @"post"},
         @"zoom": @{@"world": kPreload, @"by": @"either"}, @"sync": @{@"world": kPreload, @"by": @"prompt"},
-        @"beat": @{@"world": kPrivate, @"by": @"post"}, @"audio": @{@"world": kPrivate, @"by": @"post"}} retain];
+        @"beat": @{@"world": kPrivate, @"by": @"post"}, @"audio": @{@"world": kPrivate, @"by": @"post"},
+        @"parsed": @{@"world": kPrivate, @"by": @"post"}} retain];
     return [kind isKindOfClass:[NSString class]] ? rules[kind] : nil;
 }
 
@@ -313,7 +341,7 @@ static NSDictionary *rulesOf(NSString *kind) {
     NSMutableArray *_dead;           // @[token, origin], of the documents before those
     NSMutableArray *_held;
 }
-@synthesize preloadWorld = _preloadWorld, privateWorld = _privateWorld, message = _message;
+@synthesize moreArguments = _moreArguments, fileBlobs = _fileBlobs, preloadWorld = _preloadWorld, privateWorld = _privateWorld, message = _message;
 
 - (id)initWithSetup:(EHWKSetup *)setup viewId:(NSInteger)viewId {
     if (!(self = [super init])) return nil;
@@ -331,7 +359,7 @@ static NSDictionary *rulesOf(NSString *kind) {
 - (void)dealloc {
     [self expire];
     [_setup release]; [_nonce release]; [_secrets release]; [_preloadWorld release]; [_privateWorld release]; [_dead release];
-    [_held release]; [_message release];
+    [_held release]; [_message release]; [_moreArguments release]; [_fileBlobs release];
     [super dealloc];
 }
 
@@ -352,7 +380,7 @@ static NSDictionary *rulesOf(NSString *kind) {
         [scripts addObject:[self script:[_setup textForWorld:@"page" argument:@{@"nonce": _nonce}] world:[WKContentWorld pageWorld]]];
         NSMutableDictionary *argument = [NSMutableDictionary dictionaryWithDictionary:@{
             @"secret": _secrets[kPreload], @"nonce": _nonce, @"viewId": @(_viewId), @"surface": [_setup surface],
-            @"versions": [_setup versions] ?: @{}, @"argv": [_setup argv] ?: @[], @"env": [_setup environment] ?: @{}, @"preloads": sources}];
+            @"versions": [_setup versions] ?: @{}, @"argv": [[_setup argv] ?: @[] arrayByAddingObjectsFromArray:_moreArguments ?: @[]], @"env": [_setup environment] ?: @{}, @"preloads": sources}];
         if ([_setup systemVersion]) argument[@"systemVersion"] = [_setup systemVersion];
         [scripts addObject:[self script:[_setup textForWorld:kPreload argument:argument] world:_preloadWorld]];
     }
@@ -362,6 +390,8 @@ static NSDictionary *rulesOf(NSString *kind) {
 
 - (NSString *)documentId { return _current ? _current->identity : nil; }
 - (NSNumber *)timeOrigin { return _current ? _current->began : nil; }
+- (NSString *)url { return _current ? _current->url : nil; }
+- (BOOL)hears { return _current && _current->tokens[kPrivate]; }
 - (BOOL)hasPreload { return _current && _current->tokens[kPreload]; }
 
 - (void)bury:(EHWKDocument *)document {
@@ -379,6 +409,7 @@ static NSDictionary *rulesOf(NSString *kind) {
     [_ended release];
     _ended = _current;
     _current = [[EHWKDocument alloc] init];
+    _current->committed = [url copy];
     _current->url = [url copy];
     [self completeHeld];
 }
@@ -421,16 +452,34 @@ static NSDictionary *rulesOf(NSString *kind) {
     NSDictionary *claim = text ? jsonValue(text) : nil;
     if (![claim isKindOfClass:[NSDictionary class]] || ![claim[@"k"] isEqual:@"claim"]) return nil;
     NSString *world = [claim[@"s"] isKindOfClass:[NSString class]] ? [[_secrets allKeysForObject:claim[@"s"]] firstObject] : nil;
-    NSString *origin = originOfFrame(frame);
-    if (!world || ![frame isMainFrame] || !_current || _current->tokens[world] || !mayBe(origin, _current->url)) {
-        NSLog(@"[host] view %ld: a claim was refused", (long)_viewId);
+    NSString *origin = EHWKOriginOfFrame(frame);
+    NSString *said = saidBy(frame);
+    BOOL fitsFrame = ![said length] || mayBe(origin, said, _fileBlobs);
+    BOOL fits = _current && mayBe(origin, _current->committed, _fileBlobs) && fitsFrame;
+    for (NSString *token in _current ? _current->origins : nil) fits &= [_current->origins[token] isEqual:origin];   // the other world's
+    if (!world || ![frame isMainFrame] || !_current || _current->tokens[world] || !fits) {
+        NSLog(@"[host] view %ld: a claim was refused%@", (long)_viewId, !fitsFrame && [origin isEqual:@"file://"] && [said hasPrefix:@"blob:"] ? @": no file: page led to this blob: address" : @"");
         return nil;
+    }
+    // What its load told of its address is only an inference
+    if ([said length] && ![said isEqual:_current->url] && !(isAbout(said) && isAbout(_current->committed))) {
+        if ([_current->committed length]) NSLog(@"[host] view %ld: the page isn't at the address that its load had", (long)_viewId);
+        [self didMoveToURL:said];
+        [_current->committed release];
+        _current->committed = [said copy];
     }
     if (!_current->began && [claim[@"o"] isKindOfClass:[NSNumber class]]) _current->began = [claim[@"o"] retain];
     NSString *token = randomHex();
     _current->tokens[world] = token;
     _current->origins[token] = origin;
     return EHWKPromptAnswer(@{@"t": token, @"d": _current->identity});
+}
+
+- (EHFrameRef *)refOfFrame:(WKFrameInfo *)frame {
+    BOOL isMain = [frame isMainFrame];
+    return [EHFrameRef frameWithViewId:_viewId documentId:isMain ? [self documentId] : nil frameId:isMain ? @"main" : nil isMainFrame:isMain
+                                   url:(isMain && _current ? addressOf(_current, frame, EHWKOriginOfFrame(frame), _fileBlobs) : EHWKTextOfURL([[frame request] URL])) ?: @""
+                                origin:EHWKOriginOfFrame(frame) world:EHWorldPage attributed:YES];
 }
 
 - (EHFrameRef *)refuse:(NSString *)kind token:(NSString *)token {
@@ -467,7 +516,7 @@ static NSDictionary *rulesOf(NSString *kind) {
     WKContentWorld *handler = [its isEqual:kPreload] ? _preloadWorld : _privateWorld;
     BOOL allowedWay = [rules[@"by"] isEqual:@"either"] || [rules[@"by"] isEqual:world ? @"post" : @"prompt"];
     if (![its isEqual:rules[@"world"]] || !allowedWay || (world && ![world isEqual:handler]) || ![frame isMainFrame]
-        || ![originOfFrame(frame) isEqual:origin]) return [self refuse:said token:nil];
+        || ![EHWKOriginOfFrame(frame) isEqual:origin]) return [self refuse:said token:nil];
 
     if ([said isEqual:@"sync"] && message[@"id"]) [document->asked addObject:message[@"id"]];
     if ([said isEqual:@"sync-unanswered"]) {
@@ -478,7 +527,7 @@ static NSDictionary *rulesOf(NSString *kind) {
     }
     _message = [message retain];
     if (kind) *kind = said;
-    return [EHFrameRef frameWithViewId:_viewId documentId:document->identity frameId:@"main" isMainFrame:YES url:document->url
+    return [EHFrameRef frameWithViewId:_viewId documentId:document->identity frameId:@"main" isMainFrame:YES url:addressOf(document, frame, origin, _fileBlobs)
                                 origin:origin world:[its isEqual:kPreload] ? EHWorldPreload : EHWorldPage attributed:YES];
 }
 @end

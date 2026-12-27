@@ -171,6 +171,34 @@ class Core(run.Base):
         self.assertEqual([x["kind"] for x in self.written].count("launched"), 1)
         self.assertIn("store of an app", self.calls)
 
+    def test_same_scheme_in_two_sessions(self):
+        self.write("preload.js", "// No page API needed")
+        self.write("main.js", APP % """
+          const { session } = require('electron');
+          const names = ['first', 'second'];
+          for (const name of names) {
+            const protocol = session.fromPartition(name).protocol;
+            session.fromPartition(name).setUserAgent('Session/' + name);
+            protocol.handle('unit', async () => ({ mimeType: 'text/html', data: '<body>' + name + '</body>' }));
+          }
+          const preload = require('path').join(__dirname, 'preload.js');
+          const windows = names.map(partition => new BrowserWindow({ show: false, webPreferences: { partition, preload } }));
+          const read = async (window) => {
+            await window.loadURL('unit://app/index.html');
+            return window.webContents.executeJavaScript('document.body.textContent');
+          };
+          report('pages', await Promise.all(windows.map(read)));
+          report('agents', await Promise.all(windows.map(w => w.webContents.executeJavaScript('navigator.userAgent'))));
+          session.fromPartition('second').protocol.unhandle('unit');
+          report('remaining', await read(windows[0]));
+        """)
+        self.receipt = self.of(run.t.PASEO, *(recorded(partition=name, preload="app.asar/preload.js") for name in ("first", "second")))
+        self.write_receipt()
+        self.assertEqual(self.start(), 0, self.said)
+        self.assertEqual(self.reports.get("pages"), ["first", "second"], self.said)
+        self.assertEqual(self.reports.get("agents"), ["Session/first", "Session/second"], self.said)
+        self.assertEqual(self.reports.get("remaining"), "first", self.said)
+
     def test_a_window_whose_preload_and_page_talk_to_the_app(self):
         """The preload is the app's own text alone: WebKit1's renderer.js, which would come before it, is in no core."""
         self.write("preload.js", """

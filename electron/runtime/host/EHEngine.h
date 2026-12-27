@@ -40,9 +40,13 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // A page's wish for a new view. Valid only during openRequested:.
 @interface EHOpenRequest : NSObject                  // made by the engine, which keeps the native configuration private
 @property (readonly) NSString *url, *frameName;     // frameName and features: nil when the engine isn't told
-@property (readonly) NSDictionary *features;
+@property (readonly) NSDictionary *features;        // of "x", "y", "width", "height", "menubar", "toolbar", "status" and "resizable",
+                                                    // NSNumbers, those that the page gave. Not told: that it gave any other
 @property (readonly) BOOL viaLink;                  // YES: a link or form with a target. NO: window.open
 @property (readonly) EHFrameRef *opener;
+// The address that the new page would be sent as its referrer, after the page's policy, which the engine isn't told; "" for none, nil
+// when it can't tell
+@property (copy) NSString *referrer;                // set by the engine
 + (EHOpenRequest *)requestWithURL:(NSString *)url frameName:(NSString *)frameName features:(NSDictionary *)features
     viaLink:(BOOL)viaLink opener:(EHFrameRef *)opener;   // for an engine
 @end
@@ -65,8 +69,12 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @property (retain) EHOpenRequest *openRequest;      // only for a window.open child, which the engine then loads itself
 @end
 
+// In the userInfo of didFailLoadOfURL:error:'s NSURLErrorCancelled: @YES if the page that was there asked to stay, and so ended the load
+extern NSString *const EHStoppedByPageKey;
+
 @protocol EHEngine <NSObject>
 @property (assign) id<EHEngineDelegate> delegate;
+@property (readonly) BOOL reportsParsing;           // whether its views send viewDOMDidLoad:
 // nil for a window.open child whose data store isn't its opener's
 - (id<EHEngineView>)createViewWithConfiguration:(EHViewConfiguration *)configuration;
 // partition: nil and @"" both mean the default session. One partition always gives the same object; nil if it can't be kept
@@ -164,12 +172,15 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // "value", "domain" and "path", strings; "secure", "httpOnly" and "session", NSNumbers; "expirationDate", in seconds, if it
 // has one.
 - (void)cookiesMatching:(NSDictionary *)filter completion:(void (^)(NSArray *cookies))completion;
-// details: as a cookie has them, and "url", whose host is the domain if none is given
+// details: as a cookie has them, and "url", whose host is the domain if none is given. error: Electron's words, for the promise to
+// reject with; nothing has changed then
 - (void)setCookie:(NSDictionary *)details completion:(void (^)(NSString *error))completion;
 - (void)removeCookieNamed:(NSString *)name url:(NSString *)url completion:(void (^)(void))completion;
 // change: "cookie"; "removed", an NSNumber; "cause", what happened, which index.js turns into the names that the app's release has:
-// "explicit" or "overwrite", or for a cookie that is set again "unchanged", or "unchanged-value" if something else of it did. One
-// that was removed has its value where the engine knows it, and may lack it (WebKit1). nil: stop.
+// "explicit" or "overwrite", or for a cookie that is set again "unchanged", or "unchanged-value" if something else of it did. A removed
+// one: "explicit" by the app's command, "overwrite" before the one that takes its place, "expired-overwrite" if that one had ended
+// already, "expired" if its own time came (WKWebView tells of that at the next change). It has its value where the engine knows it,
+// and may lack it (WebKit1). nil: stop.
 - (void)setCookieObserver:(void (^)(NSDictionary *change))observer;
 - (void)clearCacheWithCompletion:(void (^)(void))completion;
 - (void)cacheSizeWithCompletion:(void (^)(unsigned long long bytes))completion;

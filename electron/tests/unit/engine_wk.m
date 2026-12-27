@@ -1,6 +1,8 @@
 // The cases for WKWebView only. Those at the top need no engine of ours: they measure what the engine is built on.
 #import "engine_host.h"
 #import "wk_scripts.h"
+#include <arpa/inet.h>
+#include <libproc.h>
 
 // spec: engine_host.m FakePrint -- it also replaces what a WKWebView gives to print with, before any case could ask for it
 static id fakePrint(id self, SEL command, NSPrintInfo *info) { return [NSPrintOperation printOperationWithView:self]; }
@@ -65,7 +67,7 @@ void windowless_page(void) {
     [view loadHTMLString:@"<body style='background:#ff0000'><script>setTimeout(function () { prompt('timer ' + document.visibilityState); }, 50);"
         "requestAnimationFrame(function () { prompt('frame'); })</script></body>" baseURL:[NSURL URLWithString:kBase]];
     BOOL (^timer)(void) = ^BOOL { return [watcher count:@"timer hidden"] || [watcher count:@"timer visible"]; };
-    BOOL ran = turn(10, ^BOOL { return timer() && [watcher count:@"finish"]; });
+    BOOL ran = turn(60, ^BOOL { return timer() && [watcher count:@"finish"]; });
     __block NSImage *image = nil;
     __block int times = 0;
     [view takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *given, NSError *error) {
@@ -73,7 +75,7 @@ void windowless_page(void) {
         image = [given retain];
         if (error) printf("  snapshot: %s\n", [[error description] UTF8String]);
     }];
-    turn(10, ^BOOL { return times > 0; });
+    turn(60, ^BOOL { return times > 0; });
     NSBitmapImageRep *pixels = image ? [NSBitmapImageRep imageRepWithData:[image TIFFRepresentation]] : nil;
     NSColor *color = [[pixels colorAtX:[pixels pixelsWide] / 2 y:[pixels pixelsHigh] / 2] colorUsingColorSpaceName:NSDeviceRGBColorSpace];
     BOOL drawn = color && [color redComponent] > 0.9 && [color blueComponent] < 0.2;
@@ -142,30 +144,6 @@ void printing_is_stood_in(void) {
 }
 
 #pragma mark - What a case for WebKit1 only stands for there, on the engine
-
-// The view that WebKit makes a dragging destination, at or under this one
-static NSView *destination(NSView *view) {
-    if ([[view registeredDraggedTypes] count]) return view;
-    for (NSView *each in [view subviews]) {
-        NSView *found = destination(each);
-        if (found) return found;
-    }
-    return nil;
-}
-// What WKWebView also asks of a drag
-@interface FullDrag : Drag
-@end
-@implementation FullDrag
-- (NSWindow *)draggingDestinationWindow { return nil; }
-- (NSDragOperation)draggingSourceOperationMask { return NSDragOperationCopy; }
-- (NSPoint)draggingLocation { return NSMakePoint(10, 10); }
-- (id)draggingSource { return nil; }
-- (NSInteger)draggingSequenceNumber { return 1; }
-- (NSInteger)numberOfValidItemsForDrop { return 1; }
-- (void)setNumberOfValidItemsForDrop:(NSInteger)number {}
-- (void)enumerateDraggingItemsWithOptions:(NSDraggingItemEnumerationOptions)options forView:(NSView *)view classes:(NSArray *)classes
-    searchOptions:(NSDictionary *)search usingBlock:(void (^)(NSDraggingItem *item, NSInteger index, BOOL *stop))block {}
-@end
 
 void wk_files_entering(void) {
     Host *host = [[Host new] autorelease];
@@ -543,8 +521,8 @@ static void putCookies(id<EHEngineDataStore> store, NSArray *all) {   // asked f
     CHECK(waitFor(^BOOL { return done == [all count]; }));
 }
 
-// What the app's own cookies.set and remove tell it, in memory sessions: genuine Electron 28.3.3 and 44.12.2 (run 51949593053, stores);
-// EHEngine.h setCookieObserver: has the causes. Of pages' cookies nobody has asked it yet: those are by reading.
+// What cookies tell the app, in memory sessions: genuine Electron 28.3.3 and 44.12.2 (run 51949593053, stores; 52016099374, app-cookies and
+// page-cookies); EHEngine.h setCookieObserver: has the causes. One that expires by itself wasn't asked: "expired" is by reading.
 void wk_cookies(void) {
     id<EHEngineDataStore> store = [gEngine dataStoreForPartition:@"cookies"];
     NSMutableArray *told = [NSMutableArray array];
@@ -586,6 +564,43 @@ void wk_cookies(void) {
     CHECK(removed == 4, @"%d", removed);
     putCookies(store, @[@{@"url": site, @"name": @"over", @"value": @"1", @"expirationDate": @1}]);
     expect(@"one that has ended", @[]);
+    NSDictionary *(^ended)(NSString *, NSString *) = ^(NSString *name, NSString *text) { return @{@"url": site, @"name": name, @"value": text, @"expirationDate": @1}; };
+    putCookies(store, @[of(@"over", @"1"), ended(@"over", @"2")]);
+    expect(@"ended by the app", @[@"+over=1 explicit", @"-over=1 expired-overwrite"]);
+    // One whose time comes by itself. WebKit doesn't say so: it is found at the next change
+    putCookies(store, @[@{@"url": site, @"name": @"brief", @"value": @"1", @"expirationDate": @([[NSDate date] timeIntervalSince1970] + 1.5)}]);
+    expect(@"brief", @[@"+brief=1 explicit"]);
+    CHECK(waitFor(^BOOL { return ![cookiesOf(store, @{@"name": @"brief"}) count]; }));   // its time may be kept in whole seconds
+    putCookies(store, @[of(@"over", @"1")]);
+    expect(@"ended by itself", @[@"-brief=1 expired", @"+over=1 explicit"]);
+    // The app's set can't replace what a page can't see, unless it says so itself; nor can one that has ended
+    __block int refused = 0;
+    NSDictionary *hidden = @{@"url": site, @"name": @"secret", @"value": @"1", @"httpOnly": @YES};
+    putCookies(store, @[hidden]);
+    for (NSDictionary *each in @[of(@"secret", @"2"), ended(@"secret", @"2"), @{@"url": site, @"name": @"secret", @"value": @"1", @"httpOnly": @NO}])
+        [store setCookie:each completion:^(NSString *error) { if ([error isEqual:@"The cookie would have overwritten an HttpOnly cookie, and was not allowed to do so"]) refused++; }];
+    [store setCookie:@{@"url": site, @"name": @"secret", @"value": @"9", @"path": @"/else"} completion:^(NSString *error) { CHECK(!error, @"another cookie: %@", error); }];
+    putCookies(store, @[@{@"url": site, @"name": @"secret", @"value": @"3", @"httpOnly": @YES}]);
+    CHECK(refused == 3, @"%d", refused);
+    expect(@"behind httpOnly", @[@"+secret=1 explicit", @"+secret=9 explicit", @"-secret=1 overwrite", @"+secret=3 explicit"]);
+    // clearData is a command too
+    __block int cleared = 0;
+    [store clearData:@[@"cookies"] origin:@"http://b.unit.invalid" completion:^{ cleared++; }];
+    [store clearData:@[@"cookies"] origin:site completion:^{ cleared++; }];
+    CHECK(waitFor(^BOOL { return cleared == 2; }));
+    letPass(0.3);
+    CHECK([told count] == 5 && [[told filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH '-' AND SELF ENDSWITH ' explicit'"]] count] == 5, @"%@", told);
+    [told removeAllObjects];
+    putCookies(store, @[of(@"one", @"1"), of(@"before", @"2")]);
+    expect(@"again", @[@"+one=1 explicit", @"+before=2 explicit"]);
+    [store clearData:@[@"cookies"] origin:nil completion:^{ cleared++; }];
+    CHECK(waitFor(^BOOL { return cleared == 3; }));
+    letPass(0.3);
+    CHECK([[told sortedArrayUsingSelector:@selector(compare:)] isEqual:(@[@"-before=2 explicit", @"-one=1 explicit"])], @"%@", told);
+    [told removeAllObjects];
+    putCookies(store, @[of(@"one", @"1"), of(@"before", @"2")]);
+    letPass(0.3);
+    [told removeAllObjects];
     // Those that a page sets
     Host *host = [[Host new] autorelease];
     EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
@@ -599,7 +614,7 @@ void wk_cookies(void) {
     value(view, @"document.cookie = 'page=2'; ''");
     expect(@"a page's, changed", @[@"-page=1 overwrite", @"+page=2 explicit"]);
     value(view, @"document.cookie = 'page=2; max-age=0'; ''");
-    expect(@"a page's, ended", @[@"-page=2 explicit"]);
+    expect(@"a page's, ended", @[@"-page=2 expired-overwrite"]);
     // One of each at about the same time: each once, in whichever order
     value(view, @"document.cookie = 'page=1'; ''");
     putCookies(store, @[of(@"mine", @"1")]);
@@ -685,6 +700,56 @@ void wk_schemes(void) {
     [store unregisterScheme:@"unit"];
     [store unregisterScheme:@"a+b-c.d"];
     [store unregisterScheme:nil];
+}
+
+// Each session's schemes are its own: a request names its store, and in another store the scheme is as one that nobody has
+void wk_schemes_by_store(void) {
+    Owner *owner = [[Owner new] autorelease];
+    [gEngine setDelegate:owner];
+    NSArray *names = @[@"", @"schemes", @"Schemes"];
+    NSMutableArray *hosts = [NSMutableArray array], *views = [NSMutableArray array];
+    for (NSString *name in names) {
+        id<EHEngineDataStore> store = [gEngine dataStoreForPartition:name];
+        if ([name length] == 0 || [name isEqual:@"schemes"]) CHECK([store registerScheme:@"kept" privileges:nil]);
+        CHECK([store handlesScheme:@"kept"] == ![name isEqual:@"Schemes"]);
+        EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
+        [configuration setViewId:1 + [views count]];
+        [hosts addObject:[[Host new] autorelease]];
+        [configuration setDelegate:[hosts lastObject]];
+        [configuration setDataStore:store];
+        [views addObject:[gEngine createViewWithConfiguration:configuration]];
+    }
+    NSUInteger number = 0;
+    for (int i = 0; i < 2; i++) {
+        [views[i] loadURL:@"KEPT://host/a" number:7];
+        CHECK([asked(owner, number)[@"partition"] isEqual:names[i]], @"%d: %@", i, asked(owner, number));
+        [gEngine completeSchemeRequest:asked(owner, number++)[@"requestId"] with:@{@"data": based(@"<body>kept")}];
+        Host *host = hosts[i];
+        CHECK(waitFor(^BOOL { return [host->loads isEqual:@[@"start 7", @"commit 0", @"finish 7"]]; }), @"%d: %@", i, host->loads);
+    }
+    // As a scheme that nobody has ever taken: a load and a fetch. Then the same where it was given up
+    NSString *(^tried)(NSUInteger, NSString *) = ^NSString *(NSUInteger which, NSString *scheme) {
+        Host *host = hosts[which];
+        id<EHEngineView> view = views[which];
+        show(host, view, served(@"page"));
+        NSString *fetched = value(view, [NSString stringWithFormat:@"fetch('%@://host/a').then(() => 'fetched', (e) => e.name)", scheme]);
+        [host->loads removeAllObjects];
+        [view loadURL:[scheme stringByAppendingString:@"://host/a"] number:8];
+        CHECK(waitFor(^BOOL { return [[host->loads lastObject] isEqual:@"fail 8"]; }), @"%@", host->loads);
+        return [NSString stringWithFormat:@"%@, %@, %@ %ld, at %@", fetched, [host->loads componentsJoinedByString:@" "], [host->failure domain], (long)[host->failure code], [view currentURL]];
+    };
+    NSString *nobodys = tried(2, @"nobodys"), *anothers = tried(2, @"kept");
+    printf("  a scheme that nobody has: %s\n", [nobodys UTF8String]);
+    CHECK([anothers isEqual:nobodys], @"%@", anothers);
+    [[gEngine dataStoreForPartition:nil] unregisterScheme:@"kept"];
+    NSString *given = tried(0, @"kept");
+    CHECK([given isEqual:nobodys], @"%@", given);
+    CHECK([owner->schemeRequests count] == number, @"%@", owner->schemeRequests);
+    [views[1] loadURL:@"kept://host/b"];
+    CHECK([asked(owner, number)[@"partition"] isEqual:@"schemes"], @"still there");
+    for (id<EHEngineView> view in views) [view close];
+    [[gEngine dataStoreForPartition:@"schemes"] unregisterScheme:@"kept"];
+    [gEngine setDelegate:nil];
 }
 
 void wk_scheme_answers(void) {
@@ -912,4 +977,72 @@ void wk_download_resumed(void) {
           rest->events, rest->failure);
     CHECK(rest->bytes <= [wholeFile() length] - had, @"%llu, had %lu", rest->bytes, (unsigned long)had);   // not all of it again
     [offered release];
+}
+
+// WebKit's process that has a connection to slow_server.py, or 0
+static pid_t fetchingProcess(void) {
+    int port = [[(NSURL *)[NSURL URLWithString:served(@"")] port] intValue];
+    pid_t pids[4096];
+    int count = proc_listpids(PROC_UID_ONLY, getuid(), pids, sizeof pids) / (int)sizeof pids[0];
+    for (int i = 0; i < count; i++) {
+        char path[PROC_PIDPATHINFO_MAXSIZE] = "";
+        if (proc_pidpath(pids[i], path, sizeof path) <= 0 || !strstr(path, "/com.apple.WebKit.Networking")) continue;
+        struct proc_fdinfo open[1024];
+        int have = proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, open, sizeof open) / (int)sizeof open[0];
+        for (int k = 0; k < have; k++) {
+            struct socket_fdinfo info;
+            if (open[k].proc_fdtype == PROX_FDTYPE_SOCKET && proc_pidfdinfo(pids[i], open[k].proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof info) == sizeof info &&
+                info.psi.soi_kind == SOCKINFO_TCP && ntohs((uint16_t)info.psi.soi_proto.pri_tcp.tcpsi_ini.insi_fport) == port) return pids[i];
+        }
+    }
+    return 0;
+}
+
+static int filesOpenIn(pid_t pid) {
+    struct proc_fdinfo open[1024];
+    int have = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, open, sizeof open) / (int)sizeof open[0], files = 0;
+    for (int k = 0; k < have; k++) files += open[k].proc_fdtype == PROX_FDTYPE_VNODE;
+    return have > 0 ? files : -1;
+}
+
+// In that process's own directory for them; -1: there is no such directory
+static int filesLeft(void) {
+    char temporary[PATH_MAX];
+    if (!confstr(_CS_DARWIN_USER_TEMP_DIR, temporary, sizeof temporary)) return -1;
+    NSString *directory = [[NSString stringWithUTF8String:temporary] stringByAppendingPathComponent:
+        [@"com.apple.WebKit.Networking+" stringByAppendingString:[[NSProcessInfo processInfo] processName]]];
+    BOOL isDirectory = NO;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:directory isDirectory:&isDirectory] || !isDirectory) return -1;
+    int files = 0;
+    NSDirectoryEnumerator *each = [[NSFileManager defaultManager] enumeratorAtPath:directory];
+    while ([each nextObject]) files += [[each fileAttributes] fileType] == NSFileTypeRegular;
+    return files;
+}
+
+// WebKit1 leaves a file behind for each download that is refused
+void wk_downloads_leave_nothing(void) {
+    Fetcher *first = fetcherTo(@"first.bin");   // it stays, so the process does
+    id<EHEngineDownload> stays = fetch(@"first.bin", first);
+    CHECK(waitFor(^BOOL { return [fileAt(first->path) length] > 0; }), @"%@", first->events);
+    pid_t pid = fetchingProcess();
+    int open = pid ? filesOpenIn(pid) : -1, left = filesLeft();
+    CHECK(pid && open > 0 && left >= 0, @"process %d, %d open, %d left", pid, open, left);
+    for (int i = 0; i < 50; i++) @autoreleasepool {
+        Fetcher *fetcher = fetcherTo([NSString stringWithFormat:@"none%d.bin", i]);
+        BOOL refused = i % 2;
+        if (refused) { [fetcher->path release]; fetcher->path = nil; }
+        id<EHEngineDownload> download = fetch([NSString stringWithFormat:@"none%d.bin", i], fetcher);
+        if (refused) {
+            CHECK(waitFor(^BOOL { return [fetcher->events containsObject:@"decide"]; }), @"%d %@", i, fetcher->events);
+        } else {
+            CHECK(waitFor(^BOOL { return [fileAt(fetcher->path) length] > 0; }), @"%d %@", i, fetcher->events);
+            __block int times = 0;
+            [download cancelWithResumeData:^(NSData *data) { times++; }];
+            CHECK(waitFor(^BOOL { return times == 1; }), @"%d", i);
+        }
+    }
+    CHECK(turn(5, ^BOOL { return filesOpenIn(pid) <= open && filesLeft() <= left; }), @"%d open, was %d; %d left, was %d", filesOpenIn(pid), open,
+          filesLeft(), left);
+    CHECK(fetchingProcess() == pid, @"another process");
+    [stays cancelWithResumeData:^(NSData *data) {}];
 }

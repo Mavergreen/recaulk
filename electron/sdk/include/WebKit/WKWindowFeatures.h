@@ -3,6 +3,8 @@
 #pragma clang assume_nonnull begin
 @interface WKWindowFeatures : NSObject
 @property (nullable, nonatomic, readonly) NSNumber *menuBarVisibility;
+@property (nullable, nonatomic, readonly) NSNumber *statusBarVisibility;
+@property (nullable, nonatomic, readonly) NSNumber *toolbarsVisibility;
 @property (nullable, nonatomic, readonly) NSNumber *allowsResizing;
 @property (nullable, nonatomic, readonly) NSNumber *x;
 @property (nullable, nonatomic, readonly) NSNumber *y;

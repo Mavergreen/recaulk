@@ -1,13 +1,15 @@
 # platform: host-agnostic -- Python 2.7: 10.9's /usr/bin/python runs this in the guest
-# spec: download_race.m, window_race.m, engine.m, wk_bridge.m, wk_loads.m -- a loopback server. By path:
+# spec: download_race.m, window_race.m, engine.m, wk_bridge.m, wk_loads.m, wk_panels.m -- a loopback server. By path:
 #         /redirect     goes to /page, and /redirect?ADDRESS there
 #         / or /page... a small page
 #         /sandboxed    a page whose policy gives it an origin of its own, and no prompt()
+#         /box          the same, but with prompt(), so that it can be heard
 #         /strict       a page whose policy forbids eval
 #         /sjis         a page in Shift_JIS, which says U+3042
 #         /nocontent, /resetcontent, /notmodified, /auth, /empty: an answer of that kind; /loop goes to itself; /hangup
-#                       says nothing; /refresh a page with a Refresh header, which goes to /page
+#                       says nothing, and /latehang a second later; /refresh a page with a Refresh header, which goes to /page
 #         /moves/PATH   a page whose script goes to /PATH, or to a place in it if that begins with #
+#         /html?TEXT    a page of that text, percent-encoded
 #         /unfinished   a page with an image that never arrives
 #         /late         a small page, a second later
 #         /cached/NAME  how many times it was asked for, which a cache may keep
@@ -26,9 +28,11 @@ import time
 try:
     from BaseHTTPServer import BaseHTTPRequestHandler, HTTPServer
     from SocketServer import ThreadingMixIn
+    from urllib import unquote
 except ImportError:
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from socketserver import ThreadingMixIn
+    from urllib.parse import unquote
 
 # platform: CFNetwork on 10.9 asks where a download goes once it has more than 8 KiB of it
 FIRST = 16384
@@ -36,6 +40,7 @@ FILE = b"".join(("%07d\n" % i).encode("ascii") for i in range(64 * 1024))   # ea
 PAGE = b"<html><body>page</body></html>"
 PAGES = {
     "/sandboxed": ({"Content-Type": "text/html", "Content-Security-Policy": "sandbox allow-scripts"}, PAGE),
+    "/box": ({"Content-Type": "text/html", "Content-Security-Policy": "sandbox allow-scripts allow-modals"}, PAGE),
     "/strict": ({"Content-Type": "text/html", "Content-Security-Policy": "script-src 'self'"}, PAGE),
     "/sjis": ({"Content-Type": "text/html; charset=Shift_JIS"}, b"<html><body>\x82\xa0</body></html>"),
 }
@@ -58,14 +63,24 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path in ANSWERS:
             status, headers, body = ANSWERS[self.path]
             self.answer(status, dict(headers, **{"Content-Length": str(len(body))}), body)
+        elif self.path == "/latehang":
+            time.sleep(1)
+            self.close_connection = True
+        elif self.path == "/hold-until-closed":
+            # No headers or body before the client cancels this provisional load.
+            self.connection.recv(1)
+            self.close_connection = True
         elif self.path == "/hangup":
             self.close_connection = True
-        elif self.path in PAGES:
-            headers, body = PAGES[self.path]
+        elif self.path.split("?")[0] in PAGES:
+            headers, body = PAGES[self.path.split("?")[0]]
             self.answer(200, dict(headers, **{"Content-Length": str(len(body))}), body)
         elif self.path.startswith("/moves/"):
             to = self.path[len("/moves/"):].replace("%23", "#")
             body = ("<html><script>location = '%s'</script><body>and more</body></html>" % (to if to[0] == "#" else "/" + to)).encode("ascii")
+            self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(body))}, body)
+        elif self.path.startswith("/html?"):
+            body = unquote(self.path.partition("?")[2]).encode("ascii")
             self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(body))}, body)
         elif self.path == "/unfinished":
             body = b"<html><body><img src='/never.bin'></body></html>"
