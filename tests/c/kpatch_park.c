@@ -124,10 +124,10 @@ reset(unsigned ncpus, unsigned here)
 	present = here;
 	rendezvous = cr0_writes = serialized = spins = wp_stuck = 0;
 	on_serialize = NULL;
-	ops[0] = (struct kp_op){ text, OLD, NEW1, 8, 3, 1, 0 };
-	ops[1] = (struct kp_op){ data + 64, OLD, NEW8, 8, 0, 8, 1 };
-	ops[2] = (struct kp_op){ text + 128, OLD, NEW4, 8, 4, 4, 0 };
-	ops[3] = (struct kp_op){ text + 192, OLD, NULL, 8, 0, 0, 0 };
+	ops[0] = (struct kp_op){ text, OLD, NEW1, 8, 3, 1, 0, NULL, NULL };
+	ops[1] = (struct kp_op){ data + 64, OLD, NEW8, 8, 0, 8, 1, NULL, NULL };
+	ops[2] = (struct kp_op){ text + 128, OLD, NEW4, 8, 4, 4, 0, NULL, NULL };
+	ops[3] = (struct kp_op){ text + 192, OLD, NULL, 8, 0, 0, 0, NULL, NULL };
 	memset(&r, 0x5a, sizeof r);
 	alarm(10);			/* a CPU left spinning is a hang */
 }
@@ -157,10 +157,10 @@ writes(void)
 	}
 	/* neither a power of two nor inside one line */
 	reset(4, 4);
-	ops[0] = (struct kp_op){ text + 60, OLD, NEW3, 8, 2, 3, 0 };
+	ops[0] = (struct kp_op){ text + 60, OLD, NEW3, 8, 2, 3, 0, NULL, NULL };
 	CHECK(kp_park_write(ops, 1, &r) == 0 && memcmp(text + 60, "\1\2\x61\x62\x63\6\7\10", 8) == 0);
 	reset(4, 4);
-	ops[0] = (struct kp_op){ text + 60, OLD, NEW8, 8, 0, 8, 0 };
+	ops[0] = (struct kp_op){ text + 60, OLD, NEW8, 8, 0, 8, 0, NULL, NULL };
 	CHECK(kp_park_write(ops, 1, &r) == 0 && memcmp(text + 60, NEW8, 8) == 0);
 	/* a pointer alone leaves CR0 alone, and so does a check of text beside it */
 	reset(4, 4);

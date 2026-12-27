@@ -1,4 +1,4 @@
-/* spec: tests/kpatch-runtime-test.sh -- the two plans kpatch-user applies: fixes the 13F1911 kernel can take and give back at
+/* spec: tests/kpatch-runtime-test.sh -- the first two of the plans kpatch-user applies: fixes the 13F1911 kernel can take and give back at
    any moment, each complete in itself. user.c compiles them in, and tests/c/kpatch_insn.c checks their instructions.
    From Ringbuoy's src/kfix/user_attach_trigger.c and kqueue_scan_restart.c; the second is Wowfunhappy's with krackers' help,
    https://gist.github.com/Wowfunhappy/8212f5bea4c601ac9a6297789f232321, which Wowfunhappy declared CC-0. */
@@ -24,3 +24,13 @@
 #define RESULT_OLD 0x45, 0x31, 0xe4, 0x49, 0x8b, 0xb5
 #define RESULT_OFF 0
 #define RESULT_NEW 0x41, 0xb4, 0x09
+
+/* platform: 13F1911 -- _socketpair's first call of _socreate, at +0x44, which every socketpair(2) makes, holding nothing: from
+   the lea before it to the mov %eax, %ebx after. user.c fills in the call's displacement */
+#define PAIR_FROM_SOCKETPAIR 0x40
+#define PAIR_OLD 0x48, 0x8d, 0x75, 0xb8, 0xe8, 0, 0, 0, 0, 0x89, 0xc3
+#define PAIR_OFF 5
+/* platform: 13F1911 -- _execsw is { function, name } for each kind of program; a script's exec tries [1], fat binaries, then
+   [2], interpreter scripts */
+#define EXECSW_FAT 16
+#define EXECSW_SCRIPT 32

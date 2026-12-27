@@ -26,12 +26,14 @@ int kp_plan_check(const struct kp_plan *p, const struct kp_kernel *k, struct kp_
 struct kp_rsite {
 	uint32_t kind, span, flags, len, write_off, write_len;
 	uint64_t addr, original;
+	uint32_t stub;						/* a hook's */
 	kp_handler_t handler;
-	uint8_t expect[KP_MAX_LEN], replace[KP_MAX_LEN];	/* replace: 0 for a hook, whose bytes the library makes */
+	uint8_t expect[KP_MAX_LEN], replace[KP_MAX_LEN];	/* replace: a hook's are filled in by apply.c */
 	char name[KP_MAX_NAME];
 };
 struct kp_record {
 	uint32_t used, leave, nsites;
+	uint32_t draining;	/* the kernel's bytes are back, but a thread may still be in a handler */
 	char owner[KP_MAX_OWNER], name[KP_MAX_NAME];
 	struct kp_rsite sites[KP_MAX_SITES];
 };

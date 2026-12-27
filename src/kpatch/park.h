@@ -10,6 +10,8 @@ struct kp_op {
 	const uint8_t *expect, *src;
 	uint32_t len, write_off, write_len;
 	uint32_t is_data;		/* a writable page: CR0.WP is left alone for it */
+	kp_handler_t volatile *arm;	/* not NULL: gets handler once every site is written, before any CPU leaves */
+	kp_handler_t handler;
 };
 /* the most CPUs it has room for */
 #define KP_MAX_CPUS 64

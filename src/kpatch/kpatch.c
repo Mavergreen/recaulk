@@ -3,6 +3,8 @@
 #include <sys/types.h>
 #include <sys/errno.h>
 #include <sys/vnode.h>
+#include <sys/param.h>
+#include <sys/proc.h>
 #include <string.h>
 #include <kern/debug.h>
 #include <kern/locks.h>
@@ -14,6 +16,7 @@
 #include "kpatch_kext.h"
 #include "rules.h"
 #include "apply.h"
+#include "stub.h"
 
 extern int printf(const char *, ...);
 extern int snprintf(char *, size_t, const char *, ...);
@@ -136,7 +139,10 @@ kp_apply(const struct kp_plan *plan, struct kp_handle **h, struct kp_result *r)
 	r->site = KP_NO_SITE;
 	lck_mtx_lock(kp_call_lock);
 	if (!kp_self_known) {
-		err = kp_resolve_locked(NULL, NULL, 0, &kp_self, r->why, sizeof r->why);
+		static const char *const names[1] = { "_thread_exception_return" };
+		err = kp_resolve_locked(names, &kp_leave_env.exception_return, 1, &kp_self, r->why, sizeof r->why);
+		if (err == ESRCH)	/* only a hook whose original never returns needs it: apply.c refuses that one */
+			err = kp_resolve_locked(NULL, NULL, 0, &kp_self, r->why, sizeof r->why);
 		kp_self_known = err == 0;
 	}
 	err = err != 0 ? EINVAL : kp_apply_locked(plan, &kp_self, &rec, r);	/* unresolved: KP_REFUSED, which is 0 */
@@ -156,6 +162,13 @@ kp_restore(struct kp_handle *h, struct kp_result *r)
 	err = kp_restore_locked((struct kp_record *)(void *)h, r);
 	lck_mtx_unlock(kp_call_lock);
 	return err;
+}
+
+void
+kp_nap(void)
+{
+	struct timespec ts = { 0, 10 * 1000 * 1000 };
+	(void)msleep(&kp_self, NULL, PWAIT, "kpdrain", &ts);
 }
 
 int
@@ -180,9 +193,9 @@ kp_stop(void)
 {
 	int held;
 	lck_mtx_lock(kp_call_lock);
-	held = kp_records_held();
+	held = kp_records_held() != 0 || kp_stubs_reached();	/* a thread may yet come to a stub, from a site read long ago */
 	lck_mtx_unlock(kp_call_lock);
-	if (held != 0)
+	if (held)
 		return EBUSY;
 	/* the resolver thread wakes its caller while it still runs this kext's code (the unlock, its return); give it time
 	   to leave before the kext's memory goes */

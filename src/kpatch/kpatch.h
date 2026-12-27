@@ -119,6 +119,8 @@ struct kp_handle;
 int kp_apply(const struct kp_plan *plan, struct kp_handle **h, struct kp_result *r);
 /* Puts back the kernel's bytes, all or none. 0 with KP_RESTORED, and h is gone; otherwise the plan stands, h is still good,
    and the kext must refuse to stop: EINVAL KP_REFUSED (a KP_NEVER plan, or no such handle), EAGAIN KP_CPUS, ESRCH
-   KP_DIFFERS (the kernel no longer holds what the plan wrote). */
+   KP_DIFFERS (the kernel no longer holds what the plan wrote).
+   For a plan with hooks also EBUSY KP_DRAINING: the kernel's bytes are back and no thread will enter the handlers again, but
+   after 5 seconds one is still inside. The kext must refuse to stop, keep all its handlers use, and call again later. */
 int kp_restore(struct kp_handle *h, struct kp_result *r);
 #endif

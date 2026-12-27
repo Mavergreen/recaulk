@@ -118,6 +118,11 @@ kp_compare_and_write(struct kp_park *p)
 	for (i = 0; i < p->n; i++)
 		if (!kp_holds(&p->ops[i], 1))
 			panic("RecaulkPatch: the write at %p did not take, so the kernel's text is unknown", (void *)p->ops[i].dst);
+	/* together, and only now: a handler live before a refused write could be entered by a thread late at its stub, and its
+	   kext would be unloaded under it */
+	for (i = 0; i < p->n; i++)
+		if (p->ops[i].arm != NULL)
+			__atomic_store_n(p->ops[i].arm, p->ops[i].handler, __ATOMIC_SEQ_CST);
 	return KP_APPLIED;
 }
 

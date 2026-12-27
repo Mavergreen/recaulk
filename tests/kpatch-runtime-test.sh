@@ -3,7 +3,8 @@
 # spec: docs/kernel-patch-library.md -- on a running 13F1911: a plan of one site and one of two are applied, seen in the
 #       kernel's bytes and in what the kernel does, and restored, 100 times under load; a kext unloads once its plans are
 #       restored, and stays, working, when a changed byte refuses that; the library unloads only when nobody uses it; a
-#       clash names the owner; and the rules a product keeps, kept and broken. It changes the running kernel, and ends with a kext
+#       clash names the owner; hooks count, answer, end a process and drain, and a kext with hooks unloads 100 times under load;
+#       and the rules a product keeps, kept and broken. It takes minutes, so give it a bound of 900 s. It changes the running kernel, and ends with a kext
 #       and a plan nothing can remove, so its guest is thrown away. The ordinary guest run passes over it, by line 2.
 set -eu
 cd "$(dirname "$0")/.."
@@ -32,7 +33,8 @@ if compiling; then
   done
   build user2 "$O/src2" RecaulkPatchUser2
   "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror tests/c/kpatch_trigger.c -o "$(tbin trigger)"
-  check_loads "$(tbin trigger)"
+  "$CC" $FLAGS -arch x86_64 -Wall -Wextra -Werror tests/c/kpatch_pair.c -o "$(tbin pair)"
+  check_loads "$(tbin trigger)" "$(tbin pair)"
 fi
 runtime_half
 [ "${RECAULK_KEXT_LOAD:-}" = 1 ] || { echo "kpatch-runtime-test: patches the kernel, so runs only where RECAULK_KEXT_LOAD=1 (a disposable guest)"; exit 77; }
@@ -151,6 +153,76 @@ echo "kpatch-runtime-test: $i rounds under load, $retries retries for a missing 
 ! loaded $ID || bad "the kext that failed after applying is still loaded"
 does "a plan left behind" 1
 ! unload $LIB || bad "the library unloaded, and forgot a plan the kernel still holds"
+
+# hooks: a call every socketpair(2) makes, and the pointers every script's exec goes through. Only now, since once a hook has
+# been in the kernel the library stays until a restart, whatever else it holds
+printf '#!/bin/sh\nexit 5\n' > "$d/script"; chmod +x "$d/script"
+script() { _rc=0; "$d/script" || _rc=$?; [ "$_rc" = 5 ]; }
+# as WORD [THREADS]: the process that marks itself for WORD, then calls socketpair
+as() { sudo -n env PAIR_SYSCTL="$S" "$(tbin pair)" "$@"; }
+works() { "$(tbin pair)" || bad "$1: a socketpair failed"; script || bad "$1: a script did not run"; }
+hooked() { [ "$(word hooked)" = "$2" ] || bad "$1: want hooked=$2, got: $A"; }
+load user/RecaulkPatchUser || { echo "FAIL: the kext did not load for its hooks: $(cat "$d/load.log")"; exit 1; }
+now; hooked "before the hooks" 0
+act apply2; is "three hooks applied" 0 1; hooked "three hooks applied" 1
+works "hooked"; now
+[ "$(word pairs)" -ge 200 ] || bad "200 socketpairs were not all counted: $A"
+[ "$(word scripts)" -ge 1 ] && [ "$(word fats)" -ge "$(word scripts)" ] || bad "a script's exec was not counted by both hooks: $A"
+out="$(as return)" || bad "the process marked for an answer failed"
+[ "$out" = 55 ] || bad "a handler's answer, ENOBUFS (55), did not become socketpair's: '$out'"
+act go
+
+# a thread kept inside a handler: the bytes go back at once, the kext stays; it leaves once the thread has
+before="$(word pairs)"
+as hold > "$d/held" & held=$!
+i=0; while now; [ "$(word pairs)" = "$before" ] && [ "$i" -lt 50 ]; do i=$((i + 1)); sleep 0.1; done
+t0="$(date +%s)"
+act restore2; is "a thread in a handler" 16 7; hooked "a thread in a handler" 0
+t="$(( $(date +%s) - t0 ))"; [ "$t" -ge 4 ] && [ "$t" -le 20 ] || bad "the wait for it took $t s, not about 5"
+works "a thread in a handler"
+act apply2; is "applied again while draining" 16 5
+! unload $ID || bad "the kext unloaded with a thread in its handler"
+if loaded $ID; then act go; fi
+rc=0; wait "$held" || rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$d/held")" = 0 ] || bad "the thread that was held did not get its socketpair: exit $rc, '$(cat "$d/held")'"
+unload $ID || bad "the kext would not unload once the thread was out: $(cat "$d/unload.log")"
+works "drained and unloaded"
+
+# leaving through exit1 instead of returning, from a process of one thread and of eight
+load user/RecaulkPatchUser || bad "the kext did not load again: $(cat "$d/load.log")"
+act apply3; is "a site that may be left" 0 1
+for n in 1 8; do
+  rc=0; out="$(as leave "$n")" || rc=$?
+  [ "$rc" = 7 ] && [ -z "$out" ] || bad "a process of $n threads that its handler ends: want exit 7, got $rc '$out'"
+done
+act go
+sleep 1
+! ps -axo command | grep -v grep | grep -q 'pair leave' || bad "a process its handler ended is still there: $(ps -axo pid,stat,command | grep 'pair leave' | grep -v grep)"
+works "after the processes that left"
+unload $ID || bad "the kext would not unload after them: $(cat "$d/unload.log")"
+
+# loaded, hooked and unloaded 100 times, while scripts run and sockets are made
+: > "$d/load"; : > "$d/failures"
+for i in 1 2; do
+  ( while [ -e "$d/load" ]; do script || echo script; done >> "$d/failures" ) &
+  ( while [ -e "$d/load" ]; do "$(tbin pair)" || echo pair; done >> "$d/failures" ) &
+done
+i=0; r0="$fail"
+while [ "$i" -lt 100 ] && [ "$fail" = "$r0" ]; do
+  i=$((i + 1))
+  load user/RecaulkPatchUser || { bad "load $i under load: $(cat "$d/load.log")"; break; }
+  act apply2; is "load $i" 0 1; hooked "load $i" 1
+  unload $ID || bad "unload $i under load: $(cat "$d/unload.log")"
+done
+rm -f "$d/load"; wait
+[ ! -s "$d/failures" ] || bad "while the kext came and went, these failed: $(sort "$d/failures" | uniq -c | tr '\n' ' ')"
+echo "kpatch-runtime-test: loaded, hooked and unloaded $i times under load"
+! unload $LIB || bad "the library unloaded, though a thread may yet come to one of its stubs"
+# platform: fbt patches the usual function prologue, which the stubs do not have; a probe there would run in every hooked call
+probes="$(sudo -n dtrace -l -n 'fbt:dev.mavergreen.recaulk.patch::' 2>&1 || :)"
+! printf '%s\n' "$probes" | grep -i -e kp_stub_entries -e kp_body || bad "fbt has a probe in the stubs"
+echo "kpatch-runtime-test: fbt lists $(printf '%s\n' "$probes" | grep -c recaulk || :) probes in the library"
+
 load never/RecaulkPatchUser || bad "the kext that never leaves did not load: $(cat "$d/load.log")"
 act apply0; is "over a plan left behind" 16 5
 [ "${A#*why=}" = "clashes with kpatch-user/attach" ] || bad "a clash with a plan left behind does not name its owner: $A"

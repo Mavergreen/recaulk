@@ -32,7 +32,7 @@ kp_kmod_stop(kmod_info_t *ki, void *data)
 	(void)data;
 	/* a kext that went away without restoring its plan leaves the record of what the kernel holds; keep it until restart */
 	if (kp_stop() != 0) {
-		printf(KP_LOG "not stopping: a plan is still applied\n");
+		printf(KP_LOG "not stopping: a plan is applied, or a hook was, so the kernel may still come here\n");
 		return KERN_FAILURE;
 	}
 	return KERN_SUCCESS;
