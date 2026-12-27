@@ -567,6 +567,8 @@ class Contents extends EventEmitter {
     this.emit('did-navigate', {}, url);
     await this.page.start(got.body.toString());
     this.emit('dom-ready');
+    if (opener && !FAULTS.has('silent-finish') && !(url === 'about:blank' && FAULTS.has('silent-blank')))
+      this.emit('did-finish-load');
     if (!FAULTS.has('late-stop')) this.loading = false;
     else setTimeout(() => { this.loading = false; this.emit('did-stop-loading', {}, url); }, 80);
   }
@@ -645,6 +647,7 @@ class BrowserWindow extends EventEmitter {
   constructor({ webPreferences = {} }, ses) {
     super();
     this.webContents = new Contents(webPreferences, ses);
+    app.emit('web-contents-created', {}, this.webContents);
     app.emit('browser-window-created', {}, this);
   }
   loadURL(url) { return this.webContents.loadURL(url); }

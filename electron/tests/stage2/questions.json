@@ -23,6 +23,7 @@
      "asks": "Whether each preference that a page can show looks, left out, as it does when given as the content's table has its default."},
     {"name": "defaults-insecure-content", "app": "more",
      "asks": "Whether an https: page may run an http: script, by default and without webSecurity."},
+    {"name": "blank-popup", "app": "blank", "awaits_a_run": true, "asks": "Which load events reach a new window with no address, an empty address or about:blank, and when, beside a local page?"},
     {"name": "popups", "app": "more",
      "asks": "What a popup or a link's window has, for what its opener has, its page asks and the app's handler gives; and whose session."},
     {"name": "guests", "app": "more",

@@ -31,7 +31,7 @@ class Flows(unittest.TestCase):
     def test_all(self):
         result = self.run_as()
         found = r.verdicts(result)
-        self.assertEqual({v: found.count(v) for v in set(found)}, {'holds': 42, 'noticed': 30, 'recorded': 42},
+        self.assertEqual({v: found.count(v) for v in set(found)}, {'holds': 42, 'noticed': 30, 'recorded': 43},
                          self.why(result, 'holds', 'noticed'))
         self.assertEqual({n: r.went_wrong(x) for n, x in result['questions'].items() if r.went_wrong(x)}, {})
         # Here, where everything can be taken out, a claim that is only told of Electron has to be noticed too.
@@ -103,6 +103,16 @@ class Flows(unittest.TestCase):
         record = self.run_as(only='questions/' + name, faults=faults)['questions'][name]
         self.assertEqual(record['verdict'], 'recorded', record)
         return record
+
+    def test_blank_popup_timing(self):
+        notes = self.question('blank-popup', '')['notes']
+        for name in ('omitted', 'empty', 'about:blank', 'page'):
+            self.assertIn('did-finish-load', [event[0] for event in notes[name]['events']])
+        notes = self.question('blank-popup', 'silent-blank')['notes']
+        self.assertNotIn('did-finish-load', [event[0] for event in notes['omitted']['events']])
+        self.assertIn('did-finish-load', [event[0] for event in notes['page']['events']])
+        failed = self.run_as(only='questions/blank-popup', faults='silent-finish')['questions']['blank-popup']
+        self.assertEqual(failed['verdict'], 'INCOMPLETE')
 
     def test_the_end_of_a_first_page_is_not_in_a_case(self):
         # The stand-in says of which address its did-stop-loading is.
