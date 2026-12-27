@@ -92,11 +92,12 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
     NSMutableArray *_wipes;         // EHWKWipes under way
     WKWebView *_loader;             // starts the downloads that no page began. It shows nothing, and loads nothing
 }
-@synthesize native = _native, engine = _engine, schemes = _schemes;
+@synthesize name = _name, native = _native, engine = _engine, schemes = _schemes;
 
 + (EHWKStore *)storeWithNative:(WKWebsiteDataStore *)native {
     EHWKStore *store = [[[self alloc] init] autorelease];
     store->_native = [native retain];
+    store->_name = @"";
     store->_schemes = [[EHWKSchemes alloc] init];
     [store->_schemes setStore:store];
     store->_wipes = [[NSMutableArray alloc] init];
@@ -107,7 +108,7 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
     if (_observer) [[_native httpCookieStore] removeObserver:self];
     [_schemes setStore:nil];
     [_loader _close];
-    [_loader release]; [_native release]; [_schemes release]; [_observer release]; [_known release]; [_wipes release]; [_turns release];
+    [_loader release]; [_native release]; [_name release]; [_schemes release]; [_observer release]; [_known release]; [_wipes release]; [_turns release];
     [super dealloc];
 }
 

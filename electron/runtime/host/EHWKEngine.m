@@ -111,6 +111,7 @@
     if (store) return store;
     store = [EHWKStore storeWithNative:[WKWebsiteDataStore nonPersistentDataStore]];
     [store setEngine:self];
+    [store setName:partition];
     return _inMemory[partition] = store;
 }
 

@@ -83,7 +83,8 @@ static NSInteger gLastRequest;           // the host knows a request by its numb
     NSNumber *requestId = @(++gLastRequest);
     _waiting[requestId] = task;
     [delegate engine:engine startedSchemeRequest:@{@"requestId": requestId, @"url": EHWKTextOfURL(url) ?: @"",
-        @"method": [request HTTPMethod] ?: @"GET", @"headers": [request allHTTPHeaderFields] ?: @{}, @"scheme": [[url scheme] lowercaseString]}];
+        @"method": [request HTTPMethod] ?: @"GET", @"headers": [request allHTTPHeaderFields] ?: @{}, @"scheme": [[url scheme] lowercaseString],
+        @"partition": [_store name]}];
 }
 
 #pragma mark - What the app answers

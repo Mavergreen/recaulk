@@ -109,6 +109,7 @@ foundations_cache webkit1 looks into Foundation's cache, which only it uses; cac
 cookies_round_trip both
 wk_partitions wk WebKit1 has one session; one_session
 wk_schemes wk WebKit1 takes any scheme, and in a view that is there already; scheme_request
+wk_schemes_by_store wk WebKit1 has one session
 wk_scheme_answers wk WebKit1 answers through Foundation; scheme_request
 wk_new_scheme_keeps_history wk only this engine must put another page in its view's place for one
 wk_cookies wk WebKit1 has the user's own; cookies_round_trip

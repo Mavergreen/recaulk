@@ -120,6 +120,7 @@
     BOTH(cookies_round_trip) \
     WK(wk_partitions, "WebKit1 has one session; one_session") \
     WK(wk_schemes, "WebKit1 takes any scheme, and in a view that is there already; scheme_request") \
+WK(wk_schemes_by_store, "WebKit1 has one session") \
     WK(wk_scheme_answers, "WebKit1 answers through Foundation; scheme_request") \
     WK(wk_new_scheme_keeps_history, "only this engine must put another page in its view's place for one") \
     WK(wk_cookies, "WebKit1 has the user's own; cookies_round_trip") \

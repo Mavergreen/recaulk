@@ -702,6 +702,56 @@ void wk_schemes(void) {
     [store unregisterScheme:nil];
 }
 
+// Each session's schemes are its own: a request names its store, and in another store the scheme is as one that nobody has
+void wk_schemes_by_store(void) {
+    Owner *owner = [[Owner new] autorelease];
+    [gEngine setDelegate:owner];
+    NSArray *names = @[@"", @"schemes", @"Schemes"];
+    NSMutableArray *hosts = [NSMutableArray array], *views = [NSMutableArray array];
+    for (NSString *name in names) {
+        id<EHEngineDataStore> store = [gEngine dataStoreForPartition:name];
+        if ([name length] == 0 || [name isEqual:@"schemes"]) CHECK([store registerScheme:@"kept" privileges:nil]);
+        CHECK([store handlesScheme:@"kept"] == ![name isEqual:@"Schemes"]);
+        EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
+        [configuration setViewId:1 + [views count]];
+        [hosts addObject:[[Host new] autorelease]];
+        [configuration setDelegate:[hosts lastObject]];
+        [configuration setDataStore:store];
+        [views addObject:[gEngine createViewWithConfiguration:configuration]];
+    }
+    NSUInteger number = 0;
+    for (int i = 0; i < 2; i++) {
+        [views[i] loadURL:@"KEPT://host/a" number:7];
+        CHECK([asked(owner, number)[@"partition"] isEqual:names[i]], @"%d: %@", i, asked(owner, number));
+        [gEngine completeSchemeRequest:asked(owner, number++)[@"requestId"] with:@{@"data": based(@"<body>kept")}];
+        Host *host = hosts[i];
+        CHECK(waitFor(^BOOL { return [host->loads isEqual:@[@"start 7", @"commit 0", @"finish 7"]]; }), @"%d: %@", i, host->loads);
+    }
+    // As a scheme that nobody has ever taken: a load and a fetch. Then the same where it was given up
+    NSString *(^tried)(NSUInteger, NSString *) = ^NSString *(NSUInteger which, NSString *scheme) {
+        Host *host = hosts[which];
+        id<EHEngineView> view = views[which];
+        show(host, view, served(@"page"));
+        NSString *fetched = value(view, [NSString stringWithFormat:@"fetch('%@://host/a').then(() => 'fetched', (e) => e.name)", scheme]);
+        [host->loads removeAllObjects];
+        [view loadURL:[scheme stringByAppendingString:@"://host/a"] number:8];
+        CHECK(waitFor(^BOOL { return [[host->loads lastObject] isEqual:@"fail 8"]; }), @"%@", host->loads);
+        return [NSString stringWithFormat:@"%@, %@, %@ %ld, at %@", fetched, [host->loads componentsJoinedByString:@" "], [host->failure domain], (long)[host->failure code], [view currentURL]];
+    };
+    NSString *nobodys = tried(2, @"nobodys"), *anothers = tried(2, @"kept");
+    printf("  a scheme that nobody has: %s\n", [nobodys UTF8String]);
+    CHECK([anothers isEqual:nobodys], @"%@", anothers);
+    [[gEngine dataStoreForPartition:nil] unregisterScheme:@"kept"];
+    NSString *given = tried(0, @"kept");
+    CHECK([given isEqual:nobodys], @"%@", given);
+    CHECK([owner->schemeRequests count] == number, @"%@", owner->schemeRequests);
+    [views[1] loadURL:@"kept://host/b"];
+    CHECK([asked(owner, number)[@"partition"] isEqual:@"schemes"], @"still there");
+    for (id<EHEngineView> view in views) [view close];
+    [[gEngine dataStoreForPartition:@"schemes"] unregisterScheme:@"kept"];
+    [gEngine setDelegate:nil];
+}
+
 void wk_scheme_answers(void) {
     Owner *owner = [[Owner new] autorelease];
     [gEngine setDelegate:owner];
