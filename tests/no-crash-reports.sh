@@ -23,12 +23,14 @@ found="$(find tests electron/tests -type f \( -name '*.sh' -o -name '*.py' -o -n
 [ -z "$found" ] || { echo "FAIL: these leave a crash report on a Mac:"; printf '%s\n' "$found"; exit 1; }
 # spec: electron/tests/unit/faults.h -- first in main; or a program whose output is read by another catches them in its own way
 catches() {
-  awk '/^int main\(/ { inside = 1; next } inside { exit !($0 ~ /^ *leaveNoCrashReport\(\);/) } END { if (!inside) exit 1 }' "$1" && return 0
+  awk '/^int main\(/ { inside = 1; next } inside { caught = ($0 ~ /^ *leaveNoCrashReport\(\);/); exit } END { exit !caught }' "$1" && return 0
   grep -qE '\{[^}]*SIGSEGV[^}]*SIGABRT[^}]*\}' "$1" && grep -q 'NSSetUncaughtExceptionHandler(' "$1"
 }
 tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
 printf 'int main(void) {\n    alarm(1);\n    leaveNoCrashReport();\n' > "$tmp"
 ! catches "$tmp" || { echo 'FAIL: the control that catches its faults too late is not seen'; exit 1; }
+printf 'int main(void) { return 0; }\n' > "$tmp"
+! catches "$tmp" || { echo 'FAIL: a one-line main without a fault handler was accepted'; exit 1; }
 printf 'int main(void) {\n    leaveNoCrashReport();\n    alarm(1);\n' > "$tmp"
 catches "$tmp" || { echo 'FAIL: the control that catches its faults is not known'; exit 1; }
 programs="$(find electron/tests/unit electron/tests/loader -type f -name '*.m' -exec grep -lE '(^|[^A-Za-z_])main\(' {} +)"
