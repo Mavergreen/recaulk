@@ -49,7 +49,9 @@ enum {	/* span: why no thread can resume, or return, inside the bytes written */
 enum {	/* leave: how the kext may unload */
 	KP_NEVER,
 	KP_LEAVE_INTRS_OFF,	/* all it added runs with interrupts off, from the patched instruction to the return */
-	KP_LEAVE_STUBS		/* every write is a hook, and the library's stubs count who is inside */
+	KP_LEAVE_STUBS,		/* every write is a hook, and the library's stubs count who is inside */
+	KP_LEAVE_KERNEL_ONLY	/* no hooks, and what it wrote uses only the kernel's own code and data, never the kext's; the
+				   library can check that of a pointer, but not of an instruction */
 };
 enum {	/* state */
 	KP_REFUSED,		/* a bad plan, or one for another kernel */

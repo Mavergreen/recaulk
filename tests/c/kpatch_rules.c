@@ -188,7 +188,7 @@ plan_check(void)
 	SPOIL(P, "abi", memset(&t.p, 0, sizeof t.p));
 	SPOIL(P, "abi", t.p.abi = 0);
 	SPOIL(P, "abi", t.p.abi = 2);
-	SPOIL(P, "leave", t.p.leave = 3);
+	SPOIL(P, "leave", t.p.leave = KP_LEAVE_KERNEL_ONLY + 1);
 	SPOIL(P, "owner", t.p.owner = NULL);
 	SPOIL(P, "owner", t.p.owner = "");
 	SPOIL(P, "owner", t.p.owner = "0123456789012345678901234567890x");
@@ -296,6 +296,19 @@ plan_check(void)
 	SPOIL(S_TEXT, "interrupts", t.p.leave = KP_LEAVE_INTRS_OFF);
 	SPOIL(1, "interrupts", t.p.leave = KP_LEAVE_INTRS_OFF; t.s[S_TEXT].span = KP_INTRS_OFF);
 	GOOD(t.p.leave = KP_LEAVE_INTRS_OFF; t.s[S_TEXT].span = KP_INTRS_OFF; t.s[1] = t.s[S_LOOK]; t.p.nsites = 2);
+	/* nothing of the kext's is left behind, so far as the library can see: no hook, and no pointer out of the kernel */
+#define PLAIN(value) uint64_t to = (value); t.p.leave = KP_LEAVE_KERNEL_ONLY; t.p.nsites = 2; \
+	t.s[S_PTR].replace = (const uint8_t *)&to
+	GOOD(PLAIN(FN));
+	GOOD(PLAIN(TEXT + 0x500000 - 1));
+	GOOD(PLAIN(DATA + 0x59fe0));
+	GOOD(PLAIN(0));
+	SPOIL(S_PTR, "outside the kernel", PLAIN(TEXT + 0x500000));
+	SPOIL(S_PTR, "outside the kernel", PLAIN(DATA + 0x59fe1));
+	SPOIL(S_PTR, "outside the kernel", PLAIN(1));
+	GOOD(PLAIN(1); t.p.leave = KP_NEVER);
+	SPOIL(S_TEXT, "hook", t.p.leave = KP_LEAVE_KERNEL_ONLY; t.p.sites = &t.s[S_CALL]; t.p.nsites = 1);
+	SPOIL(S_TEXT, "never", PAD; t.p.leave = KP_LEAVE_KERNEL_ONLY);
 
 	/* sites of one plan: a write over what another checks would make its later comparison false; one line is fine */
 	SPOIL(1, "site 0", t.s[1] = t.s[0]);

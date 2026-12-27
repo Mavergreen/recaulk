@@ -187,6 +187,14 @@ kp_site_check(const struct kp_site *s, const struct kp_kernel *k, uint32_t leave
 	if (kp_is_hook(s->kind) && !kp_within(s->original, 1, k->text, k->text_size))
 		return "original is outside the kernel's __TEXT";
 
+	if (leave == KP_LEAVE_KERNEL_ONLY && kp_is_hook(s->kind))
+		return "KP_LEAVE_KERNEL_ONLY, but the write is a hook";
+	if (leave == KP_LEAVE_KERNEL_ONLY && s->kind == KP_DATA_PTR) {
+		uint64_t to;
+		memcpy(&to, s->replace, sizeof to);
+		if (to != 0 && !kp_within(to, 1, k->text, k->text_size) && !kp_within(to, 1, k->data, k->data_size))
+			return "KP_LEAVE_KERNEL_ONLY, but the new pointer goes outside the kernel";
+	}
 	if (leave == KP_LEAVE_STUBS && !kp_is_hook(s->kind))
 		return "KP_LEAVE_STUBS, but the write is not a hook";
 	if (leave == KP_LEAVE_INTRS_OFF && s->span != KP_INTRS_OFF)
@@ -211,7 +219,7 @@ kp_plan_check(const struct kp_plan *p, const struct kp_kernel *k, struct kp_resu
 	/* first, since nothing after it can be believed of another layout */
 	if (p->abi != KP_ABI)
 		return kp_refuse(r, KP_NO_SITE, "an abi this library does not know");
-	if (p->leave > KP_LEAVE_STUBS)
+	if (p->leave > KP_LEAVE_KERNEL_ONLY)
 		return kp_refuse(r, KP_NO_SITE, "no such way to leave");
 	if (!kp_text_ok(p->owner, KP_MAX_OWNER))
 		return kp_refuse(r, KP_NO_SITE, "the owner is missing or too long");
