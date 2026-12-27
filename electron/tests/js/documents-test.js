@@ -510,9 +510,25 @@ const cases = {
     assert.deepStrictEqual(sorted(await use(session.fromPath('/p'), { session: session.fromPath('/p') })), wanted('path:/p'));
   },
 
+  async 'session options cannot select another store'() {
+    const host = start();
+    const { defaultSession } = host.electron.session;
+    const options = Object.freeze({ partition: 'persist:other', name: 'n' });
+    for (const [method, pending] of [['cookies.get', defaultSession.cookies.get(options)],
+      ['cookies.set', defaultSession.cookies.set(options)], ['session.clearStorageData', defaultSession.clearStorageData(options)]]) {
+      const [frame] = host.take(method);
+      assert.deepStrictEqual(frame.p, { name: 'n' });
+      host.answer(frame, []);
+      await pending;
+    }
+  },
+
   async 'a window has the session of its partition'() {
     const { session, BrowserWindow } = start().electron;
     const of = (webPreferences) => new BrowserWindow({ webPreferences }).webContents.session;
+    assert.strictEqual(session.fromPartition('persist:'), session.defaultSession);
+    assert.strictEqual(of({ partition: 'persist:' }), session.defaultSession);
+    assert.notStrictEqual(session.fromPartition('persist:A'), session.fromPartition('persist:a'));
     assert.strictEqual(of({ partition: 'persist:a' }), session.fromPartition('persist:a'));
     assert.strictEqual(of({ partition: 'x', session: session.fromPartition('persist:a') }), session.fromPartition('persist:a'));
     assert.strictEqual(of({}), session.defaultSession);

@@ -7,16 +7,20 @@
 
 @implementation EHWKEngine {
     EHWKStore *_defaultStore;
-    NSMutableDictionary *_inMemory;   // a partition's name, as the app wrote it -> its store, until the app ends
+    NSMutableDictionary *_sessions;   // a partition's name, as the app wrote it -> its store, until the app ends
+    NSString *_bundleId;              // nil only on the engine whose stores are all in memory
+    NSMutableDictionary *_identified; // store UUID -> first session using it
     NSMutableSet *_said;              // the names of the preferences whose loss the log has
 }
 @synthesize delegate = _delegate, setup = _setup, runsWithoutReceipt = _runsWithoutReceipt;
 
 + (EHWKEngine *)engineWithStore:(WKWebsiteDataStore *)native {
+    if (!native) return nil;
     EHWKEngine *engine = [[[self alloc] init] autorelease];
     engine->_defaultStore = [[EHWKStore storeWithNative:native] retain];
     [engine->_defaultStore setEngine:engine];
-    engine->_inMemory = [[NSMutableDictionary alloc] init];
+    engine->_sessions = [[NSMutableDictionary alloc] init];
+    engine->_identified = [[NSMutableDictionary alloc] init];
     engine->_said = [[NSMutableSet alloc] init];
     [[NSNotificationCenter defaultCenter] addObserver:engine selector:@selector(menuOpens:) name:NSMenuDidBeginTrackingNotification object:nil];
     return engine;
@@ -30,18 +34,25 @@
         return nil;
     }
     EHWKEngine *engine = [self engineWithStore:[WKWebsiteDataStore dataStoreForIdentifier:identifier]];
+    if (!engine) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError
+            userInfo:@{NSLocalizedDescriptionKey: @"the app's default website data store could not be opened"}];
+        return nil;
+    }
+    engine->_bundleId = [bundleId copy];
     return [engine readScripts:directory error:error] ? engine : nil;
 }
 
 + (EHWKEngine *)engineForTests { return [self engineWithStore:[WKWebsiteDataStore nonPersistentDataStore]]; }
 
 - (BOOL)reportsParsing { return YES; }
-- (NSArray *)stores { return [[_inMemory allValues] arrayByAddingObject:_defaultStore]; }
+- (NSArray *)stores { return [[_sessions allValues] arrayByAddingObject:_defaultStore]; }
 
 - (void)dealloc {
     for (EHWKStore *store in [self stores]) [store setEngine:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [_defaultStore release]; [_inMemory release]; [_said release]; [_setup release];
+    [_identified release]; [_bundleId release];
+    [_defaultStore release]; [_sessions release]; [_said release]; [_setup release];
     [super dealloc];
 }
 
@@ -68,7 +79,8 @@
 // Whether the store is the one that the accepted preferences name; the app would otherwise share what it keeps apart
 - (BOOL)isStore:(id)store named:(id)partition {
     NSString *name = [partition isKindOfClass:[NSString class]] ? partition : @"", *form = nil;
-    return store == (EHPartitionForm(name, &form) == EHPartitionStored ? ([form length] ? nil : _defaultStore) : _inMemory[name]);
+    if (EHPartitionForm(name, &form) == EHPartitionStored && ![form length]) return store == _defaultStore;
+    return store == _sessions[name];
 }
 
 - (BOOL)takes:(NSDictionary *)preferences for:(NSInteger)viewId in:(id)store {
@@ -104,15 +116,32 @@
 }
 
 - (id<EHEngineDataStore>)dataStoreForPartition:(NSString *)partition {
-    NSString *form = nil;
-    if (EHPartitionForm(partition, &form) == EHPartitionStored)
-        return [form length] ? nil : _defaultStore;   // Task 16: whether two apps' stored partitions stay apart isn't measured
-    EHWKStore *store = _inMemory[partition];
+    if (![partition length]) return _defaultStore;
+    EHWKStore *store = _sessions[partition];
     if (store) return store;
-    store = [EHWKStore storeWithNative:[WKWebsiteDataStore nonPersistentDataStore]];
+
+    NSString *form = nil;
+    if (EHPartitionForm(partition, &form) == EHPartitionStored) {
+        if (![form length]) return _defaultStore;
+        NSUUID *identifier = EHStoreIdentifier(_bundleId ?: @"dev.mavergreen.recaulk.test", form);
+        if (!identifier) return nil;
+        EHWKStore *first = _identified[identifier];
+        if (first) store = [EHWKStore storeSharingDataWith:first];
+        else {
+            WKWebsiteDataStore *native = _bundleId ? [WKWebsiteDataStore dataStoreForIdentifier:identifier]
+                                                  : [WKWebsiteDataStore nonPersistentDataStore];
+            if (!native) return nil;
+            store = [EHWKStore storeWithNative:native];
+            _identified[identifier] = store;
+        }
+    } else {
+        WKWebsiteDataStore *native = [WKWebsiteDataStore nonPersistentDataStore];
+        if (!native) return nil;
+        store = [EHWKStore storeWithNative:native];
+    }
     [store setEngine:self];
     [store setName:partition];
-    return _inMemory[partition] = store;
+    return _sessions[partition] = store;
 }
 
 - (void)completeSchemeRequest:(NSNumber *)requestId with:(NSDictionary *)response {

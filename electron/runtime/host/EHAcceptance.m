@@ -14,10 +14,10 @@ NSString *const EHAcceptanceErrorDomain = @"EHAcceptance";
 enum { WhySize = 1000, SecondsToFinish = 2 };
 static const char Switches[] = "switches", SessionPreloads[] = "session_preloads", Partition[] = "partition";
 
-// The maintainer's decision, 2026-12-26: no persistent partition, until the guest has measured that two of an app's are kept
-// apart AND the maintainer agrees to lift this. This function is the one place to do so. An enforced class that allows
-// `persist` doesn't.
-static BOOL isHeldBack(const char *partition) { return !strncmp(partition, "persist:", strlen("persist:")); }
+// C0 has no class with measured persistent storage. Keep the receipt's constraint even for standalone sessions.
+static BOOL isHeldBack(const EHAppState *state, const char *partition, const char *classId) {
+    return !strncmp(partition, "persist:", 8) && !EHAllowsPersistentPartition(state, classId);
+}
 static NSString *const HeldBack = @"A partition whose name starts with persist: isn't available in this converted app";
 
 // NO, with the error. DESCRIPTION is for the app, WHY is the C library's or the host's.
@@ -315,7 +315,7 @@ static BOOL isInside(const char *resources, const char *path) {
     const EHJSON *names = EHAcceptNames(_state);
     const char *partition = EHJSONString(EHJSONMember(effective, Partition)), *kind = EHJSONString(EHJSONMember(asked, "kind"));
     NSDictionary *preferences = partition ? objectOf(effective) : nil;
-    if (preferences && isHeldBack(partition)) {
+    if (preferences && isHeldBack(_state, partition, class)) {
         EHJSON *held = EHJSONParse("[\"partition\"]", strlen("[\"partition\"]"), 0, NULL, 0);
         if (held) [self write:(EHEvent){.kind = "configuration-refused", .reason = "no-class"} creation:@(kind) class:nil preferences:held];
         EHJSONFree(held);
@@ -436,7 +436,7 @@ static BOOL isInside(const char *resources, const char *path) {
     if (!isHere(error)) return NO;
     const char *name = textOf(partition);
     if (!name) return unreadable(error, @"The partition's name");
-    return !isHeldBack(name) || [self failEntry:"cap:partition-persist" description:HeldBack error:error];
+    return !isHeldBack(_state, name, NULL) || [self failEntry:"cap:partition-persist" description:HeldBack error:error];
 }
 
 - (BOOL)acceptSessionPathWithError:(NSError **)error {

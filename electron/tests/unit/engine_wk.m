@@ -19,12 +19,15 @@ static NSString *textOf(EHIPCPayload *message) { return [firstArgument(message, 
 static NSString *resultOf(EHIPCPayload *result) { return [EHWKCloneValue([result wire]) description]; }
 static EHIPCPayload *pushed(NSString *text) { return wkEvent(@"unit", @[text]); }
 static EHIPCPayload *replied(NSString *text) { return wkAnswer(text); }
-// Only run C asks for this. Other cases keep their in-memory store, including on the guest.
-static void needsKeptStore(void (*use)(void)) {
+// Only the disposable run C guest may open an identified store.
+static BOOL disposableGuest(void) {
     const char *guest = getenv("RECAULK_DISPOSABLE_GUEST");
     const char *asked = getenv("RECAULK_ELECTRON_PROBES");
-    if (!guest || strcmp(guest, "1") || !asked || strcmp(asked, "true") ||
-        access("/usr/local/sbin/guest-macosx-shutdown", X_OK) != 0) {
+    return guest && !strcmp(guest, "1") && asked && !strcmp(asked, "true") &&
+        access("/usr/local/sbin/guest-macosx-shutdown", X_OK) == 0;
+}
+static void needsKeptStore(void (*use)(void)) {
+    if (!disposableGuest()) {
         gNotRun = "a store in memory keeps no cache";
         return;
     }
@@ -498,34 +501,51 @@ void wk_fresh_page(void) {
 
 #pragma mark - Stores, cookies and schemes
 
-void wk_partitions(void) {
+static void checkPartitions(void) {
     id<EHEngineDataStore> usual = [gEngine dataStoreForPartition:nil];
     for (NSString *name in @[@"", @"persist:"]) CHECK([gEngine dataStoreForPartition:name] == usual, @"%@", name);
-    for (NSString *name in @[@"persist:main", @"persist:Main", @"persist: "]) CHECK(![gEngine dataStoreForPartition:name], @"%@", name);
+    // The genuine stores fixture found separate sessions backed by the same cookie store for case variants.
+    EHWKStore *lower = (EHWKStore *)[gEngine dataStoreForPartition:@"persist:main"];
+    EHWKStore *upper = (EHWKStore *)[gEngine dataStoreForPartition:@"persist:Main"];
+    CHECK(lower && upper && lower != upper && [lower native] && [lower native] == [upper native]);
+    CHECK([upper registerScheme:@"mine" privileges:nil] && ![lower handlesScheme:@"mine"]);
+    [upper unregisterScheme:@"mine"];
+    CHECK([lower native] != [(EHWKStore *)usual native]);
+    CHECK(![gEngine dataStoreForPartition:@"persist:bad\0name"]);
     NSMutableArray *stores = [NSMutableArray arrayWithObject:usual];
-    for (NSString *name in @[@"main", @"Main", @"Persist:main", @"\u00e9", @"e\u0301"]) {
+    for (NSString *name in @[@"persist:main", @"persist:Main", @"persist: ", @"main", @"Main", @"Persist:main", @"\u00e9", @"e\u0301"]) {
         id<EHEngineDataStore> store = [gEngine dataStoreForPartition:name];
         CHECK(store && [gEngine dataStoreForPartition:[NSMutableString stringWithString:name]] == store, @"%@", name);
         CHECK(store && [stores indexOfObjectIdenticalTo:store] == NSNotFound, @"%@ shares a store", name);
         if (store) [stores addObject:store];
     }
-    // What one keeps, and the schemes that it takes, no other has
-    id<EHEngineDataStore> one = [gEngine dataStoreForPartition:@"main"], other = [gEngine dataStoreForPartition:@"Main"];
-    CHECK([one registerScheme:@"apart" privileges:nil] && ![other handlesScheme:@"apart"] && ![usual handlesScheme:@"apart"]);
-    [one unregisterScheme:@"apart"];
-    for (int first = 1; first >= 0; first--) {
-        Host *host = [[Host new] autorelease];
-        EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
-        [configuration setViewId:first + 1];
-        [configuration setDelegate:host];
-        [configuration setDataStore:first ? one : other];
-        id<EHEngineView> view = [gEngine createViewWithConfiguration:configuration];
-        show(host, view, served(@"page"));
-        if (first) value(view, @"localStorage.setItem('kept', 'yes'); document.cookie = 'kept=yes'; ''");
-        CHECK([value(view, @"localStorage.getItem('kept') + ' ' + document.cookie") isEqual:first ? @"yes kept=yes" : @"null "], @"%d: %@", first,
-              value(view, @"localStorage.getItem('kept') + ' ' + document.cookie"));
-        [view close];
+    for (NSArray *names in @[@[@"main", @"Main"], @[@"persist:main", @"persist:other"]]) {
+        // What one keeps, and the schemes that it takes, no other has
+        id<EHEngineDataStore> one = [gEngine dataStoreForPartition:names[0]], other = [gEngine dataStoreForPartition:names[1]];
+        CHECK(one && other && one != other);
+        if (!one || !other || one == other) continue;
+        CHECK([one registerScheme:@"apart" privileges:nil] && ![other handlesScheme:@"apart"] && ![usual handlesScheme:@"apart"]);
+        [one unregisterScheme:@"apart"];
+        for (int first = 1; first >= 0; first--) {
+            Host *host = [[Host new] autorelease];
+            EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
+            [configuration setViewId:first + 1];
+            [configuration setDelegate:host];
+            [configuration setDataStore:first ? one : other];
+            [configuration setWebPreferences:@{@"partition": names[first ? 0 : 1]}];
+            id<EHEngineView> view = [gEngine createViewWithConfiguration:configuration];
+            show(host, view, served(@"page"));
+            if (first) value(view, @"localStorage.setItem('kept', 'yes'); document.cookie = 'kept=yes'; ''");
+            CHECK([value(view, @"localStorage.getItem('kept') + ' ' + document.cookie") isEqual:first ? @"yes kept=yes" : @"null "], @"%d: %@", first,
+                  value(view, @"localStorage.getItem('kept') + ' ' + document.cookie"));
+            [view close];
+        }
     }
+}
+
+void wk_partitions(void) {
+    checkPartitions();
+    if (disposableGuest()) needsKeptStore(checkPartitions);
 }
 
 static NSArray *cookiesOf(id<EHEngineDataStore> store, NSDictionary *filter) {   // "name=value", in order
@@ -563,6 +583,25 @@ void wk_cookies(void) {
     putCookies(store, @[of(@"before", @"0")]);
     [store setCookieObserver:hear];
     expect(@"what was there already", @[]);
+    // Both spellings see the same changes, in order, even when a removal races the next set.
+    id<EHEngineDataStore> first = [gEngine dataStoreForPartition:@"persist:Jar"];
+    id<EHEngineDataStore> second = [gEngine dataStoreForPartition:@"persist:jar"];
+    NSMutableArray *copy = [NSMutableArray array];
+    [first setCookieObserver:^(NSDictionary *change) { [copy addObject:change]; }];
+    [second setCookieObserver:hear];
+    putCookies(first, @[of(@"shared", @"1")]);
+    [second removeCookieNamed:@"shared" url:site completion:^{}];
+    [first setCookie:of(@"shared", @"2") completion:^(NSString *error) { CHECK(!error); }];
+    CHECK([cookiesOf(second, @{}) isEqual:@[@"shared=2"]]);
+    expect(@"case aliases", @[@"+shared=1 explicit", @"-shared=1 explicit", @"+shared=2 explicit"]);
+    CHECK([copy count] == 3);
+    [first setCookieObserver:nil];
+    __block BOOL aliasCleared = NO;
+    [second clearData:@[@"cookies"] origin:nil completion:^{ aliasCleared = YES; }];
+    CHECK(waitFor(^BOOL { return aliasCleared; }) && ![cookiesOf(first, @{}) count]);
+    expect(@"clear an alias", @[@"-shared=2 explicit"]);
+    CHECK([copy count] == 3);
+    [second setCookieObserver:nil];
     // Changes in one turn: WebKit says once that something has changed
     putCookies(store, @[of(@"one", @"1"), of(@"before", @"2")]);
     expect(@"two", @[@"+one=1 explicit", @"-before=0 overwrite", @"+before=2 explicit"]);
@@ -948,7 +987,7 @@ void wk_clear_data(void) {
 }
 
 void wk_no_such_call(void) {
-    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:@"persist:credentials"];
     NSMutableArray *noted = [NSMutableArray array];
     EHWKSetup *setup = [(EHWKEngine *)gEngine setup];
     void (^before)(NSString *, NSDictionary *) = [[[setup observe] retain] autorelease];

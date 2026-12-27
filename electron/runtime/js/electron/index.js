@@ -51,7 +51,12 @@ function build(channel, env) {
   // What a session does in the engine, each command with the partition whose session it is; the default one, '', isn't named.
   // On WebKit1 the engine has one session, and all of these are about that.
   const sessionCommands = (partition) => {
-    const own = (payload) => (partition ? { ...payload, partition } : payload || {});
+    const own = (payload) => {
+      const command = { ...payload };
+      if (partition) command.partition = partition;
+      else delete command.partition;
+      return command;
+    };
     const cookies = Object.assign(new EventEmitter(), {
       get: (filter) => {
         // The engine's substring filter can omit mixed-case matches. Apply the domain constraint here.
@@ -244,7 +249,7 @@ function build(channel, env) {
   };
   // The one that a window has, which was accepted with it
   ctx.sessionNamed = (partition) => {
-    if (!partition) return guardedSession;
+    if (!partition || partition === 'persist:') return guardedSession;
     if (!partitionSessions.has(partition)) {
       const session = compat.guard(`session(${partition})`, Object.assign(createSession(partition),
         { protocol: createProtocol(partition) }));

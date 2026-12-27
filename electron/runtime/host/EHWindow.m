@@ -127,7 +127,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     NSString *partition = preferences[@"partition"];
     id<EHEngineDataStore> store = [engine dataStoreForPartition:[partition length] ? partition : nil];
     if (!store) { [self release]; return nil; }
-    _partition = [partition ?: @"" copy];
+    _partition = [([partition isEqual:@"persist:"] ? @"" : partition ?: @"") copy];
     _windowId = windowId;
     _mainProcess = mainProcess;
 

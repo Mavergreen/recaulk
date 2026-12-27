@@ -84,6 +84,9 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
 #pragma mark -
 
 @implementation EHWKStore {
+    BOOL _warnedAboutCredentials;
+    EHWKStore *_owner;              // the first spelling of a stored name coordinates cookie access
+    NSMutableDictionary *_listeners; // exact session name -> change handler, on the owner
     void (^_observer)(NSDictionary *change);
     NSDictionary *_known;           // key -> the cookies as the observer last knew them; nil: they haven't been read for it yet
     NSUInteger _round;              // of the last reading for it; what an earlier one gives is dropped
@@ -104,7 +107,15 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
     store->_turns = [[NSMutableArray alloc] init];
     return store;
 }
++ (EHWKStore *)storeSharingDataWith:(EHWKStore *)first {
+    EHWKStore *store = [self storeWithNative:[first native]];
+    store->_owner = [first retain];
+    return store;
+}
 - (void)dealloc {
+    if (_owner) [self setCookieObserver:nil];
+    [_owner release];
+    [_listeners release];
     if (_observer) [[_native httpCookieStore] removeObserver:self];
     [_schemes setStore:nil];
     [_loader _close];
@@ -171,6 +182,7 @@ static NSDictionary *described(NSHTTPCookie *cookie) {
 }
 
 - (void)cookiesMatching:(NSDictionary *)filter completion:(void (^)(NSArray *cookies))completion {
+    if (_owner) { [_owner cookiesMatching:filter completion:completion]; return; }
     NSString *address = [filter[@"url"] length] ? filter[@"url"] : nil, *name = filter[@"name"], *domain = filter[@"domain"];
     NSURL *url = address ? [NSURL URLWithString:address] : nil;
     [self inTurn:^(void (^next)(void)) {
@@ -198,6 +210,7 @@ static NSArray *keyOf(NSHTTPCookie *cookie) { return @[[cookie name] ?: @"", [[c
 static NSString *const kBehindHTTPOnly = @"The cookie would have overwritten an HttpOnly cookie, and was not allowed to do so";
 
 - (void)setCookie:(NSDictionary *)details completion:(void (^)(NSString *error))completion {
+    if (_owner) { [_owner setCookie:details completion:completion]; return; }
     NSMutableDictionary *properties = [NSMutableDictionary dictionary];
     properties[NSHTTPCookieName] = details[@"name"] ?: @"";
     properties[NSHTTPCookieValue] = details[@"value"] ?: @"";
@@ -241,6 +254,7 @@ static NSString *const kBehindHTTPOnly = @"The cookie would have overwritten an 
 }
 
 - (void)removeCookieNamed:(NSString *)name url:(NSString *)url completion:(void (^)(void))completion {
+    if (_owner) { [_owner removeCookieNamed:name url:url completion:completion]; return; }
     NSURL *address = [NSURL URLWithString:url ?: @""];
     [self removeCookiesPassing:^BOOL(NSHTTPCookie *cookie) { return [[cookie name] isEqual:name] && isSentTo(cookie, address); } completion:completion];
 }
@@ -251,6 +265,22 @@ static NSString *const kBehindHTTPOnly = @"The cookie would have overwritten an 
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- it says only that something has changed, once for two changes in one turn, and nothing
 //           when a cookie expires; an expired one is found missing at the next change
 - (void)setCookieObserver:(void (^)(NSDictionary *change))observer {
+    EHWKStore *owner = _owner ?: self;
+    if (!owner->_listeners && observer) owner->_listeners = [[NSMutableDictionary alloc] init];
+    NSMutableDictionary *listeners = owner->_listeners;
+    if (observer) listeners[_name] = [[observer copy] autorelease];
+    else [listeners removeObjectForKey:_name];
+    if (!![listeners count] == !!owner->_observer) return;
+    if (![listeners count]) [owner watchCookies:nil];
+    else [owner watchCookies:^(NSDictionary *change) {
+        NSDictionary *snapshot = [[listeners copy] autorelease];
+        for (NSString *name in snapshot) {
+            void (^hear)(NSDictionary *) = snapshot[name];
+            if (listeners[name] == hear) hear(change);
+        }
+    }];
+}
+- (void)watchCookies:(void (^)(NSDictionary *change))observer {
     if (!!observer != !!_observer) {
         if (observer) [[_native httpCookieStore] addObserver:self];
         else [[_native httpCookieStore] removeObserver:self];
@@ -331,17 +361,23 @@ static NSString *const kBehindHTTPOnly = @"The cookie would have overwritten an 
     [self removeTypes:[NSSet setWithArray:@[WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]] completion:completion];
 }
 
-// No public call gives either: the first says 0, and the second leaves what WebKit remembers until the app ends
+// The public API gives no cache size.
 - (void)cacheSizeWithCompletion:(void (^)(unsigned long long bytes))completion {
     [[_engine setup] noteEntry:@"api:Session#getCacheSize"];
     completion(0);
 }
 - (void)clearCredentialsWithCompletion:(void (^)(void))completion {
+    // P1 in tests/electron/stage2.md. Clearing all website data still left this store's own credentials.
+    if (!_warnedAboutCredentials) {
+        _warnedAboutCredentials = YES;
+        NSLog(@"[host] session.clearAuthCache is partial. This session may still use saved HTTP credentials.");
+    }
     [[_engine setup] noteEntry:@"api:Session#clearAuthCache"];
     completion();
 }
 
 - (void)clearData:(NSArray *)types origin:(NSString *)origin completion:(void (^)(void))completion {
+    if (_owner) { [_owner clearData:types origin:origin completion:completion]; return; }
     NSDictionary *kinds = @{   // Electron's name -> WebKit's. shadercache has none
         @"cookies": WKWebsiteDataTypeCookies, @"localstorage": WKWebsiteDataTypeLocalStorage, @"indexdb": WKWebsiteDataTypeIndexedDBDatabases,
         @"websql": WKWebsiteDataTypeWebSQLDatabases, @"serviceworkers": WKWebsiteDataTypeServiceWorkerRegistrations,

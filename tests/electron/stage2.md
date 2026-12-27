@@ -108,8 +108,33 @@ from Electron.
 | F9–F13 | Page eval was blocked while isolated scripts ran. A file page displayed another image but could not fetch another file, a partial result where Electron permits it. Download progress ran on the main thread. Notifications were denied. Document replacement reinjected scripts without a commit. |
 | F14–F16 | Encoded text survived both Japanese encodings. The synchronous call ended fullscreen and pointer lock but left the tested popup menu open. The sandboxed page could not claim the bridge. |
 
+## Local compatibility decisions
+
+On 2026-12-27 the maintainer approved identified stores for the kinds P1
+measured, with **partial credential clearing**. The runtime warns that
+`session.clearAuthCache()` may leave HTTP credentials in use. Its existing
+`entry-used` observation identifies the API. C0 retains its original inventory
+and refuses named persistent partitions. A future class must explicitly list
+`persist` and pass its fixtures before an app can use this feature.
+
+The `stores` answers from the genuine Electron command above agree for
+28.3.3 and 44.12.2. Bare `persist:` returned the default session.
+`persist:Name` and `persist:name` returned distinct sessions, yet both
+read the cookie written through the first spelling. The composed and
+decomposed Unicode names did not share that cookie. Session handlers
+therefore use exact names while identified stores use the existing ASCII
+case folding. Receipt matching still uses the exact requested partition
+or the name of the supplied session, including `""` for the default session.
+
+The maintainer also approved documenting closing `sendSync` as **partial**
+in future classes only where delivery is verified. F2 measured the post to
+the host. The full converted app must still demonstrate delivery to its
+handler. The missing beforeunload case carries no delivery guarantee.
+
 ## Acceptance
 
-Run C is UNVERIFIED. The fixture table is not an enforcement claim.
+Run C is UNVERIFIED. The local engine tests use memory only. P1 measured
+WebKit directly. Relaunch, clearing and concurrent instances through
+the converted runtime still need a disposable guest. The fixture table is not an enforcement claim.
 Only guest observations can establish persistent storage isolation, real
 drops, page-process recovery, or the complete launcher-to-page path.

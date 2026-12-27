@@ -120,6 +120,7 @@ static StandInView *view(void) { return [gEngine lastView]; }
 - (void)dealloc { [_preferences release]; [super dealloc]; }
 @end
 @interface StandInAcceptor : NSObject <EHAcceptor>
+@property BOOL allowPartition;
 @property (copy) NSDictionary *effective;            // nil: it refuses
 @end
 @implementation StandInAcceptor {
@@ -158,7 +159,7 @@ static StandInView *view(void) { return [gEngine lastView]; }
 #define ASKED(...) return [self asked:[NSString stringWithFormat:__VA_ARGS__] error:error]
 - (BOOL)acceptUse:(NSString *)name item:(id)item error:(NSError **)error { ASKED(@"use %@ %@", name, item); }
 - (BOOL)acceptSessionPreload:(NSString *)path type:(NSString *)type error:(NSError **)error { ASKED(@"session preload %@ %@", path, type); }
-- (BOOL)acceptPartition:(NSString *)partition error:(NSError **)error { ASKED(@"partition %@", partition); }
+- (BOOL)acceptPartition:(NSString *)partition error:(NSError **)error { if (self.allowPartition) return YES; ASKED(@"partition %@", partition); }
 - (BOOL)acceptSessionPathWithError:(NSError **)error { ASKED(@"path"); }
 - (BOOL)acceptSwitch:(NSString *)name value:(NSString *)value error:(NSError **)error { ASKED(@"switch %@ %@", name, value); }
 - (BOOL)acceptArgument:(NSString *)argument error:(NSError **)error { ASKED(@"argument %@", argument); }
@@ -602,6 +603,9 @@ static void window_of_a_session(void) {
 static void session_that_cannot_be_kept_apart(void) {
     [gEngine setKeepsApart:YES];
     [gEngine setRefused:@"persist:no"];
+    command(@"app.accept", @{@"what": @"partition", @"name": @"persist:no"});
+    CHECK([[gCalls lastObject] hasPrefix:@"reply {refused: "] && [[gCalls lastObject] rangeOfString:@"persist:no"].length, @"%@", gCalls);
+    [gCalls removeAllObjects];
     StandInView *before = view();
     command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{@"store": @"persist:no"})});
     CHECK([[gCalls lastObject] hasPrefix:@"reply {refused: "] && [[gCalls lastObject] rangeOfString:@"persist:no"].length, @"%@", gCalls);
@@ -788,7 +792,9 @@ static void uses(void) {
         for (NSArray *one in each) {
             if (!accepts && ([one[1] hasPrefix:@"switch"] || [one[1] hasPrefix:@"argument"])) continue;      // refused_for_good
             command(@"app.accept", one[0]);
-            EXPECT(one[1], accepts ? @"reply {}" : [NSString stringWithFormat:@"reply {refused: \"%@\"}", one[1]]);
+            if (accepts && [one[0][@"what"] isEqual:@"partition"])
+                EXPECT(one[1], @"engine dataStoreForPartition: \"persist:a\"", @"reply {}");
+            else EXPECT(one[1], accepts ? @"reply {}" : [NSString stringWithFormat:@"reply {refused: \"%@\"}", one[1]]);
         }
     }
     command(@"app.accept", @{@"what": @"another"});
@@ -954,6 +960,10 @@ static void session_preloads(void) {
     StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
     [gApp setAcceptor:acceptor];
     [gCalls removeAllObjects];
+    command(@"cookies.get", @{@"partition": @"persist:a"});
+    CHECK(named(@"partition persist:a") && !named(@"engine dataStoreForPartition:") && !named(@"store persist:a "), @"%@", gCalls);
+    [gCalls removeAllObjects];
+    acceptor.allowPartition = YES;   // refuse only the preload
     command(@"session.setPreloads", @{@"partition": @"persist:a", @"scripts": @[@{@"path": paths[1], @"type": @"frame"}]});
     NSString *again = [NSString stringWithFormat:@"session preload %@ frame", paths[1]];
     CHECK([[NSCountedSet setWithArray:gCalls] countForObject:again] == 2, @"%@", gCalls);

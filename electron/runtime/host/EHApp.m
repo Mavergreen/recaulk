@@ -199,6 +199,14 @@ static NSString *refusal(NSString *partition) {
 - (void)mainProcess:(id<EHMainProcess>)process didReceiveCommand:(NSString *)method
             payload:(NSDictionary *)payload reply:(EHReply)reply {
     NSString *partition = partitionOf(payload);
+    // A command can arrive without an earlier session.fromPartition. Check before opening any named store.
+    if ([partition hasPrefix:@"persist:"]) {
+        NSError *error = nil;
+        if (![_acceptor acceptPartition:partition error:&error]) {
+            reply(nil, [error localizedDescription] ?: refusal(partition));
+            return;
+        }
+    }
     // Never another session's store in its place
     if ([partition length] && ![self storeOf:partition]) {
         reply(nil, refusal(partition));
@@ -401,7 +409,13 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     NSString *what = payload[@"what"], *why = [self refusalOf:payload[@"uncarried"] in:what];
     BOOL accepted = NO, endsTheApp = [what isEqual:@"switch"] || [what isEqual:@"argument"];
     if (why) accepted = NO;
-    else if ([what isEqual:@"partition"]) accepted = [_acceptor acceptPartition:payload[@"name"] error:&error];
+    else if ([what isEqual:@"partition"]) {
+        NSString *name = payload[@"name"];
+        accepted = [_acceptor acceptPartition:name error:&error];
+        // The app caches a session on success. Open it now, before its first fire-and-forget command.
+        if (accepted && [name isKindOfClass:[NSString class]] && [name hasPrefix:@"persist:"] && ![self storeOf:name])
+            return refusedBecause(refusal(name));
+    }
     else if ([what isEqual:@"path"]) accepted = [_acceptor acceptSessionPathWithError:&error];
     else if ([what isEqual:@"use"]) accepted = [_acceptor acceptUse:payload[@"name"] item:payload[@"item"] error:&error];
     else if ([what isEqual:@"sessionPreload"]) accepted = [_acceptor acceptSessionPreload:payload[@"path"] type:payload[@"type"] error:&error];

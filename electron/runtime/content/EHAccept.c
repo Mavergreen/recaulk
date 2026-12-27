@@ -566,6 +566,16 @@ int EHAcceptAppUse(EHAppState *app, const char *name, const EHJSON *item, char *
     return EHJSONIs(recorded, 1) || (sessions && recorded == UNREAD) || EHRefused(why, size, "the receipt does not record %s", name);
 }
 
+int EHAllowsPersistentPartition(const EHAppState *app, const char *classId) {
+    size_t at = 0;
+    for (const EHJSON *class = EHJSONFirst(app->classes); class; class = EHJSONNext(class), at++) {
+        if (!app->done.classes[at] || (classId && !is(text(class, "id"), classId))) continue;
+        const EHJSON *constraint = field(class, "partition");
+        if (is(text(constraint, "kind"), "partition") && EHHas(field(constraint, "allowed"), "persist")) return 1;
+    }
+    return 0;
+}
+
 static int allows(EHAppState *app, const char *name, size_t length, const char *value, char *why, size_t size) {
     int used = 0;
     size_t at = 0;

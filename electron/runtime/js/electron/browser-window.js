@@ -476,7 +476,7 @@ function createBrowserWindow(ctx) {
         ctx.channel.post('window.destroy', { windowId: this.id });     // one that was made after all, if its answer was late
         throw error;
       }
-      this.webContents = new WebContents(this, session, made.partition || '');
+      this.webContents = new WebContents(this, session, made.partition === 'persist:' ? '' : made.partition || '');
       ctx.applySessionSettings(this.webContents);
       windows.set(this.id, this);
       // Apps hang lifecycle registration off these app-level events; without

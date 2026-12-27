@@ -11,6 +11,10 @@ EHAppState *EHAppStateMake(const EHContent *content, const EHReceipt *receipt); 
 void EHAppStateFree(EHAppState *app);
 const EHReceipt *EHAppStateReceipt(const EHAppState *app);
 
+// Named storage requires an explicit persist constraint in the chosen class, or for a standalone
+// session (NULL classId), in an enforced class used by this app.
+int EHAllowsPersistentPartition(const EHAppState *app, const char *classId);
+
 // Each returns 1, or 0 with a reason that names the preference, switch, scheme or record.
 //
 // CREATION has exactly these keys:

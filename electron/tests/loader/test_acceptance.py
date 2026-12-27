@@ -445,16 +445,24 @@ class Acceptance(unittest.TestCase):
             self.no("partition", partition=x)
         self.assertEqual(len(self.lines()), 3)
 
-    def test_no_class_lifts_persist_by_itself(self):
+    def test_named_stores_need_a_class_allowing_persist(self):
         def change(d):
             for x in d["classes.json"]["classes"]:
                 x["partition"]["allowed"] = ["default", "memory", "persist"]
-        self.begin(recorded(partition="persist:x"), directory=self.with_content(change))
+        directory = self.with_content(change)
+        self.begin(recorded(partition="persist:"), directory=directory)
+        self.yes("partition", partition="persist:")
+        self.assertEqual(self.accept(asked(explicit={"partition": "persist:"}))["preferences"]["partition"], "persist:")
+        # Grammar rule 5. A session object carries its own name, even when two spellings share storage.
+        self.refuse(asked(store=""))
+        previous = self.lines()
+        self.begin(recorded(partition=""), directory=directory)
+        self.assertEqual(self.accept(asked(store=""))["preferences"]["partition"], "")
+        self.begin(recorded(partition="persist:x"), directory=directory)
+        self.yes("partition", partition="persist:x")
         for x in (asked(store="persist:x"), asked(explicit={"partition": "persist:x"})):
-            self.assertTrue(self.ask("direct", creation=x)["ok"])
-            self.refuse(x, "persist:")
-        self.no("partition", "persist:", partition="persist:x")
-        self.assertEqual(self.lines(), [refused("partition")] * 2 + [error("cap:partition-persist")])
+            self.assertEqual(self.accept(x)["preferences"]["partition"], "persist:x")
+        self.assertEqual(self.lines(), previous)
 
     # -- uses
 
