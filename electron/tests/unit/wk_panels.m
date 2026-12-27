@@ -214,6 +214,29 @@ static void child_and_opener(void) {
     endBoth(view);
 }
 
+// Until its page comes, a child is a blank document in which its opener writes: it must not pass for the page
+static void child_on_its_way(void) {
+    NSString *other = [gServer stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:@"localhost"];
+    for (NSString *site in @[gServer, other]) @autoreleasepool {
+        Opener *host = opener(), *child = opener();
+        id<EHEngineView> view = openingView(host, child);
+        NSString *late = [site stringByAppendingString:@"late"];
+        value(view, [NSString stringWithFormat:@"window.w = open('%@'); w.document.body.textContent = 'not the page'; w.open('about:blank'); ''", late]);
+        EHFrameRef *from = [child->asked lastObject][@"opener"];
+        CHECK([[from url] isEqual:@"about:blank"] && [[from origin] isEqual:[gServer substringToIndex:[gServer length] - 1]],
+              @"%@ %@", [from url], [from origin]);
+        CHECK(![child count:@"commit"] && [[gChild currentURL] isEqual:@"about:blank"], @"%@", [gChild currentURL]);
+        BOOL early = NO;
+        for (int i = 0; i < 1000 && ![child count:@"commit"]; i++) {
+            early = early || ![[gChild currentURL] isEqual:@"about:blank"];
+            letPass(0.01);
+        }
+        CHECK(!early && [child count:@"commit"] == 1, @"%@: %@", site, child->events);
+        CHECK([[gChild currentURL] isEqual:late], @"%@", [gChild currentURL]);
+        endBoth(view);
+    }
+}
+
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- it runs a new WKWebView's own scripts in the blank document that such a child begins with
 static void blank_child(void) {
     for (NSString *call in @[@"open()", @"open('about:blank')", @"open('about:blank', 'n', 'width=100,height=100')"]) @autoreleasepool {
@@ -1083,7 +1106,7 @@ static const EHForms kForms = {.textOf = textOf, .resultOf = wkResultOf, .reply 
 
 #define CASE(name) {#name, name, 0, NULL}
 static const EHCase kCases[] = {
-    CASE(open_tells_the_host), CASE(no_child_no_view), CASE(child_and_opener), CASE(blank_child), CASE(child_refused), CASE(close_while_opening),
+    CASE(open_tells_the_host), CASE(no_child_no_view), CASE(child_and_opener), CASE(child_on_its_way), CASE(blank_child), CASE(child_refused), CASE(close_while_opening),
     CASE(child_with_schemes), CASE(child_written_in_early), CASE(dialogs_answered_late), CASE(permissions), CASE(notifications_denied),
     CASE(capture_what_was_asked), CASE(each_ends_once_on_close), CASE(print_of_a_window), CASE(cancelled_before_it_begins), CASE(paused_while_it_asks),
     CASE(unreadable_resume_data), CASE(resumed_from_another_file), CASE(places_it_cannot_go), CASE(loads_that_become_downloads), CASE(page_begins_downloads), CASE(ended_inside_its_events),

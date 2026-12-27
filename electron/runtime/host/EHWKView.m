@@ -1025,13 +1025,17 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 
 - (void)redirected:(WKNavigation *)navigation {
     EHWKLoad *load = [self loadOf:navigation];
-    if (!load || load->over) return;
+    // If the load is forgotten before commit, its original address is no longer a safe fallback.
+    if (navigation == _startedLast) { [_startedURL release]; _startedURL = nil; }
+    if (!load) return;
+    if (load->over) { [load->written release]; load->written = nil; return; }
     // Its own question names the address. WKWebView.URL may be that of a step which the page has begun since
     NSString *url = [[load->redirect retain] autorelease] ?: [self isPagesNext:[self pageURL]] ? load->written : [self pageURL];
     [load->redirect release]; load->redirect = nil;
     [url retain];
     [load->written release];
     load->written = url;
+    if (navigation == _startedLast) _startedURL = [url copy];
     [self tellOfLoad:0 event:^(id<EHEngineViewDelegate> delegate) { [delegate view:self willRedirectToURL:url]; }];
 }
 
@@ -1227,8 +1231,10 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
         if (load->kind == EHWKPages && load->stage < EHWKStarted && [url isEqual:load->written] && ![self isInPage:url]) return YES;
     return NO;
 }
+- (BOOL)hasInitialChildDocument { return _isChild && !_shownURL && _pages == 1; }
 - (NSString *)currentURL {
     if (_closed || _asked || (_shownURL && ([self isURLOfStopped] || [self isLoadingAnother] || [self isPagesNext:[self pageURL]] || !EHWKMayMove(_shownURL, [self pageURL])))) return _shownURL ?: @"";
+    if ([self hasInitialChildDocument]) return kBlank;   // its opener may write there, whatever is on its way
     EHWKLoad *next = _shownURL ? nil : [self next];
     return next && next->stage == EHWKWaits ? next->url : [self pageURL];
 }
@@ -1569,10 +1575,17 @@ static const double kFilesSeconds = 30;
     else once(nil);
 }
 
+- (EHFrameRef *)frameRef:(WKFrameInfo *)frame {
+    if ([frame isMainFrame] && [self hasInitialChildDocument])
+        return [EHFrameRef frameWithViewId:_viewId documentId:nil frameId:@"main" isMainFrame:YES
+                                       url:kBlank origin:EHWKOriginOfFrame(frame) world:EHWorldPage attributed:YES];
+    return [_bridge refOfFrame:frame];
+}
+
 - (void)decidePermission:(NSString *)permission frame:(WKFrameInfo *)frame answer:(void (^)(WKPermissionDecision))answer {
     EHWKAnswer once = [self hold:^(NSNumber *allow) { answer([allow boolValue] ? WKPermissionDecisionGrant : WKPermissionDecisionDeny); }];
     id<EHEngineViewDelegate> delegate = [self heldDelegate];
-    if (delegate) [delegate view:self decidePermission:permission from:[_bridge refOfFrame:frame] decision:^(BOOL allow) { once(@(allow)); }];
+    if (delegate) [delegate view:self decidePermission:permission from:[self frameRef:frame] decision:^(BOOL allow) { once(@(allow)); }];
     else once(nil);
 }
 
@@ -1589,7 +1602,7 @@ static const double kFilesSeconds = 30;
     // No public API gives the frame's name
     EHWKOpenRequest *request = (EHWKOpenRequest *)[EHWKOpenRequest requestWithURL:[url length] ? url : kBlank frameName:nil features:EHWKFeatures(features)
         viaLink:type == WKNavigationTypeLinkActivated || type == WKNavigationTypeFormSubmitted || type == WKNavigationTypeFormResubmitted
-         opener:[_bridge refOfFrame:[action sourceFrame]]];
+         opener:[self frameRef:[action sourceFrame]]];
     // platform: Aqua WebKit 9625.2.8.11.9.3 -- its policy has been applied. None at all is also what noreferrer and the policy no-referrer give
     [request setReferrer:[[action request] valueForHTTPHeaderField:@"Referer"] ?: @""];
     [request setConfiguration:configuration];
