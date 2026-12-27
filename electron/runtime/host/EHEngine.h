@@ -172,12 +172,15 @@ extern NSString *const EHStoppedByPageKey;
 // "value", "domain" and "path", strings; "secure", "httpOnly" and "session", NSNumbers; "expirationDate", in seconds, if it
 // has one.
 - (void)cookiesMatching:(NSDictionary *)filter completion:(void (^)(NSArray *cookies))completion;
-// details: as a cookie has them, and "url", whose host is the domain if none is given
+// details: as a cookie has them, and "url", whose host is the domain if none is given. error: Electron's words, for the promise to
+// reject with; nothing has changed then
 - (void)setCookie:(NSDictionary *)details completion:(void (^)(NSString *error))completion;
 - (void)removeCookieNamed:(NSString *)name url:(NSString *)url completion:(void (^)(void))completion;
 // change: "cookie"; "removed", an NSNumber; "cause", what happened, which index.js turns into the names that the app's release has:
-// "explicit" or "overwrite", or for a cookie that is set again "unchanged", or "unchanged-value" if something else of it did. One
-// that was removed has its value where the engine knows it, and may lack it (WebKit1). nil: stop.
+// "explicit" or "overwrite", or for a cookie that is set again "unchanged", or "unchanged-value" if something else of it did. A removed
+// one: "explicit" by the app's command, "overwrite" before the one that takes its place, "expired-overwrite" if that one had ended
+// already, "expired" if its own time came (WKWebView tells of that at the next change). It has its value where the engine knows it,
+// and may lack it (WebKit1). nil: stop.
 - (void)setCookieObserver:(void (^)(NSDictionary *change))observer;
 - (void)clearCacheWithCompletion:(void (^)(void))completion;
 - (void)cacheSizeWithCompletion:(void (^)(unsigned long long bytes))completion;

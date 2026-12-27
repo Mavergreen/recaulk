@@ -521,8 +521,8 @@ static void putCookies(id<EHEngineDataStore> store, NSArray *all) {   // asked f
     CHECK(waitFor(^BOOL { return done == [all count]; }));
 }
 
-// What the app's own cookies.set and remove tell it, in memory sessions: genuine Electron 28.3.3 and 44.12.2 (run 51949593053, stores);
-// EHEngine.h setCookieObserver: has the causes. Of pages' cookies nobody has asked it yet: those are by reading.
+// What cookies tell the app, in memory sessions: genuine Electron 28.3.3 and 44.12.2 (run 51949593053, stores; 52016099374, app-cookies and
+// page-cookies); EHEngine.h setCookieObserver: has the causes. One that expires by itself wasn't asked: "expired" is by reading.
 void wk_cookies(void) {
     id<EHEngineDataStore> store = [gEngine dataStoreForPartition:@"cookies"];
     NSMutableArray *told = [NSMutableArray array];
@@ -564,6 +564,43 @@ void wk_cookies(void) {
     CHECK(removed == 4, @"%d", removed);
     putCookies(store, @[@{@"url": site, @"name": @"over", @"value": @"1", @"expirationDate": @1}]);
     expect(@"one that has ended", @[]);
+    NSDictionary *(^ended)(NSString *, NSString *) = ^(NSString *name, NSString *text) { return @{@"url": site, @"name": name, @"value": text, @"expirationDate": @1}; };
+    putCookies(store, @[of(@"over", @"1"), ended(@"over", @"2")]);
+    expect(@"ended by the app", @[@"+over=1 explicit", @"-over=1 expired-overwrite"]);
+    // One whose time comes by itself. WebKit doesn't say so: it is found at the next change
+    putCookies(store, @[@{@"url": site, @"name": @"brief", @"value": @"1", @"expirationDate": @([[NSDate date] timeIntervalSince1970] + 1.5)}]);
+    expect(@"brief", @[@"+brief=1 explicit"]);
+    CHECK(waitFor(^BOOL { return ![cookiesOf(store, @{@"name": @"brief"}) count]; }));   // its time may be kept in whole seconds
+    putCookies(store, @[of(@"over", @"1")]);
+    expect(@"ended by itself", @[@"-brief=1 expired", @"+over=1 explicit"]);
+    // The app's set can't replace what a page can't see, unless it says so itself; nor can one that has ended
+    __block int refused = 0;
+    NSDictionary *hidden = @{@"url": site, @"name": @"secret", @"value": @"1", @"httpOnly": @YES};
+    putCookies(store, @[hidden]);
+    for (NSDictionary *each in @[of(@"secret", @"2"), ended(@"secret", @"2"), @{@"url": site, @"name": @"secret", @"value": @"1", @"httpOnly": @NO}])
+        [store setCookie:each completion:^(NSString *error) { if ([error isEqual:@"The cookie would have overwritten an HttpOnly cookie, and was not allowed to do so"]) refused++; }];
+    [store setCookie:@{@"url": site, @"name": @"secret", @"value": @"9", @"path": @"/else"} completion:^(NSString *error) { CHECK(!error, @"another cookie: %@", error); }];
+    putCookies(store, @[@{@"url": site, @"name": @"secret", @"value": @"3", @"httpOnly": @YES}]);
+    CHECK(refused == 3, @"%d", refused);
+    expect(@"behind httpOnly", @[@"+secret=1 explicit", @"+secret=9 explicit", @"-secret=1 overwrite", @"+secret=3 explicit"]);
+    // clearData is a command too
+    __block int cleared = 0;
+    [store clearData:@[@"cookies"] origin:@"http://b.unit.invalid" completion:^{ cleared++; }];
+    [store clearData:@[@"cookies"] origin:site completion:^{ cleared++; }];
+    CHECK(waitFor(^BOOL { return cleared == 2; }));
+    letPass(0.3);
+    CHECK([told count] == 5 && [[told filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH '-' AND SELF ENDSWITH ' explicit'"]] count] == 5, @"%@", told);
+    [told removeAllObjects];
+    putCookies(store, @[of(@"one", @"1"), of(@"before", @"2")]);
+    expect(@"again", @[@"+one=1 explicit", @"+before=2 explicit"]);
+    [store clearData:@[@"cookies"] origin:nil completion:^{ cleared++; }];
+    CHECK(waitFor(^BOOL { return cleared == 3; }));
+    letPass(0.3);
+    CHECK([[told sortedArrayUsingSelector:@selector(compare:)] isEqual:(@[@"-before=2 explicit", @"-one=1 explicit"])], @"%@", told);
+    [told removeAllObjects];
+    putCookies(store, @[of(@"one", @"1"), of(@"before", @"2")]);
+    letPass(0.3);
+    [told removeAllObjects];
     // Those that a page sets
     Host *host = [[Host new] autorelease];
     EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
@@ -577,7 +614,7 @@ void wk_cookies(void) {
     value(view, @"document.cookie = 'page=2'; ''");
     expect(@"a page's, changed", @[@"-page=1 overwrite", @"+page=2 explicit"]);
     value(view, @"document.cookie = 'page=2; max-age=0'; ''");
-    expect(@"a page's, ended", @[@"-page=2 explicit"]);
+    expect(@"a page's, ended", @[@"-page=2 expired-overwrite"]);
     // One of each at about the same time: each once, in whichever order
     value(view, @"document.cookie = 'page=1'; ''");
     putCookies(store, @[of(@"mine", @"1")]);
