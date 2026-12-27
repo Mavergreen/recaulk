@@ -47,7 +47,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 @implementation StandInStore
 @synthesize calls = _calls, late = _late, cookies = _cookies, cacheSize = _cacheSize, lastDownload = _lastDownload, name = _name, observer = _observer;
 #define TELL(format, ...) NOTE(@"%@ " format, _name ?: @"store", ##__VA_ARGS__)
-- (void)dealloc { [_calls release]; [_cookies release]; [_lastDownload release]; [_name release]; [_observer release]; [super dealloc]; }
+- (void)dealloc { [_calls release]; [_cookies release]; [_lastDownload release]; [_name release]; [_observer release]; [_cookieError release]; [super dealloc]; }
 - (BOOL)registerScheme:(NSString *)scheme privileges:(NSSet *)privileges {
     TELL(@"registerScheme: %@ privileges: %@", scheme, standInText(privileges));
     return YES;
@@ -60,7 +60,7 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 }
 - (void)setCookie:(NSDictionary *)details completion:(void (^)(NSString *error))completion {
     TELL(@"setCookie: %@", standInText(details));
-    whenDue(_late, ^{ completion(nil); });
+    whenDue(_late, ^{ completion(_cookieError); });
 }
 - (void)removeCookieNamed:(NSString *)name url:(NSString *)url completion:(void (^)(void))completion {
     TELL(@"removeCookieNamed: %@ url: %@", name, url);

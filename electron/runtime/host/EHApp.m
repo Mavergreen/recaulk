@@ -284,7 +284,7 @@ static NSString *refusal(NSString *partition) {
         return YES;
     }
     if ([method isEqualToString:@"cookies.set"]) {
-        [[self storeOf:partitionOf(payload)] setCookie:payload completion:^(NSString *failure) { reply(@(failure == nil), nil); }];
+        [[self storeOf:partitionOf(payload)] setCookie:payload completion:^(NSString *failure) { reply(failure ? nil : [NSNull null], failure); }];
         return YES;
     }
     if ([method isEqualToString:@"cookies.remove"]) {

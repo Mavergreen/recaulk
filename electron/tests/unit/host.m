@@ -237,6 +237,18 @@ static void clear_auth_cache(void) {
     } else EXPECT(@"engine dataStoreForPartition: null", @"store clearCredentials", @"reply null");
 }
 
+// As in Electron: nothing for a cookie that is set, and the engine's reason for one that isn't
+static void cookie_set(void) {
+    command(@"cookies.set", @{@"url": @"http://unit.invalid/", @"name": @"n"});
+    turn();
+    CHECK([[gCalls lastObject] isEqual:@"reply null"], @"%@", gCalls);
+    [[gEngine store] setCookieError:@"no such cookie"];
+    command(@"cookies.set", @{@"url": @"http://unit.invalid/", @"name": @"n"});
+    turn();
+    CHECK([[gCalls lastObject] isEqual:@"reply null error no such cookie"], @"%@", gCalls);
+    [gCalls removeAllObjects];
+}
+
 // spec: electron/runtime/host/EHApp.m applyRole: -- each role's action, key and modifiers, as they have always been
 static void menu_roles(void) {
     NSDictionary *wanted = @{
@@ -1525,7 +1537,7 @@ static void ground_beside_a_held_page(void) {
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
-    CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_with_a_status), CASE(dom_ready), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
+    CASE(clear_auth_cache), CASE(cookie_set), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_with_a_status), CASE(dom_ready), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(may_start), CASE(may_not_start), CASE(preload_form), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_without_a_name), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),

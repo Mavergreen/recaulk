@@ -58,7 +58,7 @@ function build(channel, env) {
     const own = (payload) => (partition ? { ...payload, partition } : payload || {});
     const cookies = Object.assign(new EventEmitter(), {
       get: (filter) => channel.call('cookies.get', own(filter)),
-      set: (details) => channel.call('cookies.set', own(details)),
+      set: (details) => channel.call('cookies.set', own(details)).then(() => {}),
       remove: (url, name) => channel.call('cookies.remove', own({ url, name })),
       flushStore: () => channel.call('cookies.flushStore', own()),
     });

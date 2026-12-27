@@ -977,6 +977,15 @@ const cases = {
     assert.deepStrictEqual(heard, [['a', one, 'explicit', false], ['a again', one, 'explicit', false], ['default', two, 'overwrite', true]]);
   },
 
+  // As Electron: set gives nothing, or rejects with the engine's reason
+  async 'cookies.set rejects for a cookie that is not set'() {
+    const host = start();
+    const { cookies } = host.electron.session.defaultSession;
+    const said = (tell) => { const set = cookies.set({ url: 'http://a', name: 'n' }); tell(host.take('cookies.set')[0]); return set; };
+    assert.strictEqual(await said((frame) => host.answer(frame, null)), undefined);
+    await assert.rejects(said((frame) => host.fail(frame, 'no such cookie')), /no such cookie/);
+  },
+
   // spec: EHEngine.h setCookieObserver: -- the engine says what happened, and the app hears its own release's name for it. Genuine
   //       28.3.3 and 44.12.2 (run 51949593053, stores); the boundary, 41.0.0, and what keeps its value and changes otherwise, by reading
   async 'a cookie\'s change is told in the words of the app\'s release'() {
