@@ -1060,7 +1060,7 @@ static void app_decides_if_it_stays(void) {
         }
         __block int yes = 0, no = 0;
         host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) {
-            CHECK([[from currentURL] isEqual:page], @"%@: %@", what, [from currentURL]);
+            CHECK(host->questions > 1 || [[from currentURL] isEqual:page], @"%@: %@", what, [from currentURL]);
             answer = [[answer copy] autorelease];
             void (^both)(void) = ^{ answer(leaves); answer(!leaves); };   // the first counts
             if (late) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), both); else both();
@@ -1085,8 +1085,46 @@ static void app_decides_if_it_stays(void) {
         }
         CHECK([[view currentURL] isEqual:leaves && way != RELOAD && way != CLOSE ? other : page], @"%@: %@", what, [view currentURL]);
         if (way != CLOSE || !leaves) checkWorks(host, view, what);
+        if (way != CLOSE && way != BACK && leaves) {   // that was for one page only. The one gone back to was let go before
+            [host->loads removeAllObjects];
+            [view loadURL:served(@"page?third") number:8];
+            CHECK(waitFor(^BOOL { return [[host->loads lastObject] isEqual:@"finish 8"]; }) && host->questions == 2, @"%@: %lu", what, (unsigned long)host->questions);
+        }
         [view close];
     }
+}
+
+// What the page did first is told first; and a page that is let go has no longer than any other to leave
+static void app_hears_first_of_the_page(void) {
+    Asked *host = asked();
+    id<EHEngineView> view = stayingPage(host, served(@"page?stays"));
+    value(view, @"addEventListener('pagehide', () => { const end = Date.now() + 5000; while (Date.now() < end); }); ''");
+    for (int i = 0; i < 10; i++) {
+        [host->loads removeAllObjects];
+        [host->onPrevent release];
+        host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) { CHECK([host->loads isEqual:@[@"inPage 0"]], @"%d: %@", i, host->loads); answer(NO); } copy];
+        value(view, [NSString stringWithFormat:@"history.pushState(1, '', 'page?moved%d'); location.href = 'page?other'; ''", i]);
+        CHECK(waitFor(^BOOL { return [[host->loads lastObject] isEqual:@"fail 0"]; }) && host->questions == i + 1u, @"%d: %@", i, host->loads);
+        // While the host loads something WebKit doesn't say where the page goes. Then the app hears of it once the page has stayed
+        [host->loads removeAllObjects];
+        [host->onPrevent release];
+        host->onPrevent = nil;
+        host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) { answer(NO); } copy];
+        host->questions = i;
+        NSString *inside = served([NSString stringWithFormat:@"page?inside%d", i]);
+        tell(host, view, @"move", inside, @"moves");
+        [view loadURL:served(@"page?other") number:7];
+        CHECK(waitFor(^BOOL { return [host->loads count] == 2; }) && [host->loads isEqual:(@[@"fail 7", @"inPage 0"])], @"%d: %@", i, host->loads);
+        CHECK([[view currentURL] isEqual:inside], @"%d: %@", i, [view currentURL]);
+        letPass(0.05);
+        CHECK([host->loads count] == 2 && host->questions == i + 1u, @"%d: %@", i, host->loads);
+    }
+    [host->onPrevent release];
+    host->onPrevent = [^(id<EHEngineView> from, void (^answer)(BOOL)) { answer(YES); } copy];
+    __block int yes = 0;
+    [view askToUnloadWithCompletion:^(BOOL mayClose) { yes += mayClose; }];
+    CHECK(turn(3, ^BOOL { return yes == 1; }));
+    [view close];
 }
 
 // While the app thinks, something else ends the matter; its answer then does nothing
@@ -1540,7 +1578,7 @@ static const EHCase kCases[] = {
     CASE(claims), CASE(tokens_and_worlds), CASE(origins), CASE(addresses_of_its_own), CASE(late_messages), CASE(unanswered_sync_counts_once), CASE(held_blocks), CASE(clone_text),
     CASE(first_line_sync), CASE(page_has_no_way_in), CASE(frames_do_not_speak_as_the_page), CASE(real_origins), CASE(document_that_never_claims), CASE(changes_in_a_document),
     CASE(told_of_a_page_before_it_speaks), CASE(told_of_a_move_before_it_speaks), CASE(addresses_as_they_are),
-    CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(app_decides_if_it_stays), CASE(app_answers_too_late), CASE(app_is_asked_once_for_all_frames), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
+    CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(app_decides_if_it_stays), CASE(app_hears_first_of_the_page), CASE(app_answers_too_late), CASE(app_is_asked_once_for_all_frames), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
     CASE(page_may_stay_open), CASE(page_may_refuse_to_go), CASE(frame_may_refuse_to_go), CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),
     CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted),

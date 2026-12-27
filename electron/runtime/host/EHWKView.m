@@ -1620,6 +1620,11 @@ static const double kLeaveSeconds = 0.5;
         if (byItself) [self end:load error:stoppedByPage()];
         [self drop:load];
     } else [self noteStopped];
+    // Where the page has gone meanwhile. platform: the same -- URL was the address of the load
+    NSString *document = [_bridge documentId];
+    [self afterWebKit:0 do:^(EHWKView *view, NSString *href) {
+        if (href && ![view provisional] && [document isEqual:[view->_bridge documentId]] && ![href isEqual:view->_shownURL]) [view movedToURL:href number:0];
+    }];
     if (untold || number || !byItself) return;
     [self later:^(EHWKView *view) {
         [view tellOfLoad:0 event:^(id<EHEngineViewDelegate> delegate) { [delegate view:view didFailLoadOfURL:url error:stoppedByPage()]; }];
