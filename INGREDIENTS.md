@@ -59,6 +59,7 @@ clang22 builds Recaulk on every host, so the Linux build and a native build on 1
 - self-upstream-exclude:electron/sdk/**: stage-0 draft of the SPI the runtime uses; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:electron/content/**: stage-0 draft of the interface grammar; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:electron/launcher/**: the launcher converted apps will carry; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
+- sdk-pin:*/electron-launcher: states SDK 10.11 with minimum 10.9, though the pinned 10.9 SDK builds it, because WebKit reads the main program's SDK and lets an https page reach http servers below 10.11; `tests/electron-launcher.sh` holds it to exactly those two. Revisit before `I = 1` freezes its bytes
 - self-upstream-exclude:electron/runtime-support/**: parts the Electron runtime will be built from; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:build/build-electron-launcher.sh: builds the Electron launcher; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact
 - self-upstream-exclude:build/build-electron-probes.sh: builds the stage-0 probes; nothing Recaulk installs. Revisit when stage 5 ships the interface artifact

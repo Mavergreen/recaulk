@@ -95,9 +95,38 @@ V="$(cat components/clang22/version)"
 bytes_as_reviewed "$L" "$V" "$(uname -s)" || fail=1
 awk '$1 == "cmd" { print $2 }' "$D/load" > "$D/load-commands.txt"
 exactly load-commands.txt "the load commands are not the reviewed ones"
-awk '$1 == "cmd" { v = ($2 == "LC_VERSION_MIN_MACOSX") } v && ($1 == "version" || $1 == "sdk") { print $1, $2 }' "$D/load" > "$D/version"
-[ "$(cat "$D/version")" = "version 10.9
-sdk 10.9" ] || bad "it is not for 10.9 with the 10.9 SDK: $(cat "$D/version")"
+# spec: electron/launcher/README.md "What it states" -- states BINARY: its minimum and SDK, as the load command has them
+states() {
+  "$CL/bin/llvm-otool" -l "$1" |
+    awk '$1 == "cmd" { v = ($2 ~ /VERSION/) } v && ($1 == "version" || $1 == "sdk" || $1 == "minos") { print $1, $2 }' | xargs
+}
+STATES='version 10.9 sdk 10.11'
+[ "$(states "$L")" = "$STATES" ] || bad "it states $(states "$L"), not $STATES"
+for other in 10.9,10.9 10.9,10.12 10.10,10.11; do
+  "$PY" - "$L" "$D/other" "$other" <<'EOF'
+import struct, sys
+data = bytearray(open(sys.argv[1], "rb").read())
+at = 32
+while struct.unpack_from("<I", data, at)[0] != 0x24:    # LC_VERSION_MIN_MACOSX
+    at += struct.unpack_from("<I", data, at + 4)[0]
+for i, version in enumerate(sys.argv[3].split(",")):
+    major, minor = version.split(".")
+    struct.pack_into("<I", data, at + 8 + 4 * i, int(major) << 16 | int(minor) << 8)
+open(sys.argv[2], "wb").write(data)
+EOF
+  [ "$(states "$D/other")" != "$STATES" ] || bad "a launcher that states $other passes"
+done
+# spec: INGREDIENTS.md "Conformance deviations" sdk-pin -- the compat guard passes it by its declared name alone
+guard() {
+  mkdir -p "$D/guarded"
+  cp "$L" "$D/guarded/$1"
+  LIPO="$CL/bin/llvm-lipo" OTOOL="$CL/bin/llvm-otool" NM="$CL/bin/llvm-nm" STRINGS="$CL/bin/llvm-strings" MAVERICKS_ALLOW_ARCHS=x86_64 \
+    MAVERICKS_DEVIATIONS_ROOT="$ROOT" sh "$SHIPYARD_SCRIPTS/assert_binary_compatible.sh" "$D/guarded/$1" > "$D/guard" 2>&1
+}
+guard electron-launcher || bad "the compat guard refuses it: $(cat "$D/guard")"
+grep -q 'excused from sdk-pin: states SDK 10.11' "$D/guard" || bad "the compat guard doesn't name the deviation: $(cat "$D/guard")"
+! guard another-program || bad "the deviation covers more than the launcher"
+grep -q 'sdk' "$D/guard" || bad "the compat guard refuses another name for another reason: $(cat "$D/guard")"
 [ "$(awk '$1 == "cmd" { d = ($2 ~ /DYLIB/) } d && $1 == "name" { print $2 }' "$D/load")" = /usr/lib/libSystem.B.dylib ] ||
   bad "it links more than libSystem"
 "$CL/bin/llvm-nm" -u --just-symbol-name "$L" | sort > "$D/undefined-symbols.txt"
