@@ -10,7 +10,7 @@ const fs = require('fs');
 const { Channel } = require('./channel');
 const switches = require('./switches');
 const compat = require('./compat');
-const { askUse } = require('./electron/ask-host');
+const { askHost, askUse } = require('./electron/ask-host');
 const exit = process.exit.bind(process);      // the app may put another in its place
 
 // spec: electron/runtime/host/EHMainProcess.h startWithEntry: values -- as this script's one argument, which the app doesn't get to see
@@ -52,8 +52,9 @@ const electron = require('./electron').build(channel, env);
 // Present as Electron so the app's own feature detection behaves.
 process.type = 'browser';
 process.resourcesPath = env.resourcePath;
-process.versions.electron = '28.0.0-webkit';
-process.versions.chrome = '120.0.0.0';
+process.versions.electron = env.electron || '28.0.0-webkit';
+process.versions.chrome = env.chrome || '120.0.0.0';
+if (env.argv) process.argv = env.argv;
 process.defaultApp = false;
 
 // Electron augments `process` beyond Node's; apps feature-detect against these.
@@ -135,12 +136,23 @@ process.on('unhandledRejection', (reason) => {
 process.on('exit', () => compat.flush());
 
 function resolveEntry() {
+  if (env.entry) return env.entry;
   const pkgPath = path.join(env.appPath, 'package.json');
   if (fs.existsSync(pkgPath)) {
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
     return path.join(env.appPath, pkg.main || 'index.js');
   }
   return path.join(env.appPath, 'index.js');
+}
+
+// spec: electron/runtime/host/EHApp.h willStart -- no code of the app's before the host has said yes
+// platform: node24 is built without a snapshot and without a code cache, and has a code cache only from <prefix>/lib/node/startup.blob
+//           (measured at 24.24.0-mavericks.11: true with that file, false without it, all else the same)
+if (env.asksToStart) {
+  try { askHost(channel, 'app.start', { snapshot: process.features.cached_builtins === true }); } catch (err) {
+    console.error(`[main] the app isn't started: ${err.message}`);
+    exit(78);
+  }
 }
 
 const entry = resolveEntry();

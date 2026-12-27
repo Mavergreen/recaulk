@@ -717,6 +717,52 @@ static void refused_switch(void) {
                      @"This switch isn't available in this converted app because of: value, which is cut", YES);
 }
 
+// spec: electron/runtime/host/EHApp.h willStart -- asked once, before any of the app's code, and told of a snapshot only what Node says
+static void may_start(void) {
+    for (id said in @[@YES, @NO, [NSNull null], @"true", @7]) {
+        __block int asked = 0;
+        __block BOOL told = NO;
+        [gApp setWillStart:^NSString *(BOOL snapshot) { asked++; told = snapshot; return nil; }];
+        command(@"app.start", @{@"snapshot": said});
+        EXPECT(@"reply {}");
+        CHECK(asked == 1 && told == [said isEqual:@YES], @"%@: %d", said, told);
+        CHECK(![gApp willStart]);
+    }
+    __block BOOL told = YES;
+    [gApp setWillStart:^NSString *(BOOL snapshot) { told = snapshot; return nil; }];
+    command(@"app.start", @{});
+    EXPECT(@"reply {}");
+    CHECK(!told);
+}
+
+// Each ends the app, and says why: the host refuses, nobody expected it, or the process is gone without having asked
+static void may_not_start(void) {
+    [gApp setAcceptor:nil];
+    for (int way = 0; way < 3; way++) {
+        EHApp *before = gApp;
+        gApp = [[[EHApp alloc] initWithEngine:gEngine] autorelease];
+        [NSApp setDelegate:gApp];
+        [gProcess setDelegate:gApp];
+        [gApp setMainProcess:gProcess];
+        NSString *why = @[@"it's not to", @"The host didn't expect the app to start.", @"Its Node ended before the app began."][way];
+        if (way != 1) [gApp setWillStart:^NSString *(BOOL snapshot) { return why; }];
+        command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{})});
+        EXPECT(@"reply {refused: \"Nothing can be created now\"}");
+        if (way == 2) [gApp mainProcess:gProcess didExitWithStatus:0];
+        else command(@"app.start", @{@"snapshot": @YES});
+        NSString *reply = [NSString stringWithFormat:@"reply {refused: \"%@\"}", why];
+        if (way == 2) EXPECT(); else EXPECT(reply);
+        if (way < 2) command(@"app.start", @{});
+        if (way < 2) EXPECT(reply);
+        turn();
+        turn();
+        EXPECT(@"app stop", @"alert \"This app can’t go on.\" []", @"terminate");
+        [NSApp setDelegate:before];
+        [gProcess setDelegate:before];
+        gApp = before;
+    }
+}
+
 // spec: electron/runtime/host/EHApp.h preloadForm -- without it, an engine gets each script by itself, as the app wrote it
 static void preload_form(void) {
     [gEngine setKeepsApart:YES];
@@ -1348,7 +1394,7 @@ static void ground_beside_a_held_page(void) {
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
     CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
-    CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(preload_form), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
+    CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(may_start), CASE(may_not_start), CASE(preload_form), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
@@ -1384,6 +1430,7 @@ static void runCase(void (*run)(void)) {
 }
 
 int main(int argc, char **argv) {
+    leaveNoCrashReport();
     if (argc != 2) { fprintf(stderr, "usage: host DIR\n"); return 2; }
     // platform: CFFIXED_USER_HOME moves NSHomeDirectory() on 10.9, and is read early; MallocScribble overwrites freed memory
     if (!getenv("HOST_HOME_SET")) {
@@ -1421,4 +1468,3 @@ int main(int argc, char **argv) {
     }
     return gFailures ? 1 : 0;
 }
-    leaveNoCrashReport();

@@ -23,6 +23,7 @@ const { askUse } = require(path.join(ROOT, 'js/electron/ask-host.js'));
 const accepts = {
   'window.create': ({ windowId, creation: { store, explicit } }) => ({ windowId, partition: store || (store === null && explicit.partition) || '' }),
   'app.accept': () => ({}),
+  'app.start': () => ({}),
   'process.accept': () => ({}),
 };
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve)); };
@@ -94,13 +95,14 @@ function wired() {
 let apps = 0;
 let sentByLastApp = [], saidByLastApp = '';
 // asksFirst(frame): what the host asks the app before it answers that frame, if anything
-function runApp(main, hears, environment = {}, asksFirst = () => null) {
+// also: more of what the host tells it. answers: how the host answers, by method
+function runApp(main, hears, environment = {}, asksFirst = () => null, also = {}, answers = accepts) {
   sentByLastApp = [];
   const appPath = path.join(home, `app${++apps}`);
   fs.mkdirSync(appPath);
   fs.writeFileSync(path.join(appPath, 'index.js'),
     `const report = (value) => console.log('REPORT ' + JSON.stringify(value));\n(${main})(require('electron'), report);\n`);
-  const told = { appPath, resourcePath: home, bundlePath: home, appName: 'Unit', userAgent: 'UnitAgent', attributed: true, ipcFd: 3 };
+  const told = { appPath, resourcePath: home, bundlePath: home, appName: 'Unit', userAgent: 'UnitAgent', attributed: true, ipcFd: 3, ...also };
   const child = spawn(process.execPath, [path.join(ROOT, 'js/bootstrap.js'), JSON.stringify(told)], {
     stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
     env: { ...process.env, HOME: home, ...environment },
@@ -118,7 +120,7 @@ function runApp(main, hears, environment = {}, asksFirst = () => null) {
       sentByLastApp.push(frame);
       const question = asksFirst(frame);
       if (question) write(question);
-      if (accepts[frame.m]) write({ t: 'res', id: frame.id, ok: true, r: accepts[frame.m](frame.p) });
+      if (answers[frame.m]) write({ t: 'res', id: frame.id, ok: true, r: answers[frame.m](frame.p) });
       hears(frame, write, child);
     }
   });
@@ -133,7 +135,7 @@ function runApp(main, hears, environment = {}, asksFirst = () => null) {
       saidByLastApp = said;
       if (report) end(resolve, JSON.parse(report[1]));
     });
-    child.on('exit', () => end(reject, new Error(`it exited: ${said}`)));
+    child.on('exit', (code) => end(reject, new Error(`it exited: ${code}: ${said}`)));
   });
 }
 
@@ -165,6 +167,33 @@ const cases = {
     for (const name of ['appPath', 'resourcePath', 'bundlePath', 'appName', 'appVersion', 'userAgent', 'debug', 'trace']) {
       assert.ok(told.includes(`@"${name}"`), `main.m doesn't tell ${name}`);
     }
+  },
+
+  // spec: electron/runtime/host/EHApp.h willStart -- the host writes that the app was launched when it answers, so the app's code
+  //       can't be before that; and what it says of the snapshot is Node's own word
+  async 'the app begins when the host has said yes, and is told the versions of its receipt'() {
+    const events = [];
+    const also = { asksToStart: true, electron: '44.12.2', chrome: '152.0.1.2', argv: ['/the app/MacOS/It', '--one'] };
+    const report = await runApp((_, report) => { report([process.versions.electron, process.versions.chrome, process.argv]); },
+      (frame) => { events.push(frame.m); }, {}, () => null, also);
+    assert.deepStrictEqual(report, ['44.12.2', '152.0.1.2', ['/the app/MacOS/It', '--one']]);
+    const asked = sentByLastApp.find((frame) => frame.m === 'app.start');
+    assert.deepStrictEqual(asked.p, { snapshot: process.features.cached_builtins });
+    assert.strictEqual(typeof process.features.cached_builtins, 'boolean');
+  },
+  async 'no code of the app runs when the host refuses, says nothing, or is gone'() {
+    const main = (_, report) => { report('it ran'); };
+    const also = { asksToStart: true };
+    const refuses = { ...accepts, 'app.start': () => ({ refused: 'not this one' }) };
+    await assert.rejects(runApp(main, () => {}, {}, () => null, also, refuses), /^Error: it exited: 78: .*isn't started: not this one/s);
+    await assert.rejects(runApp(main, () => {}, {}, () => null, also, { ...accepts, 'app.start': () => null }), /it exited: 78: .*there is no answer/s);
+    await assert.rejects(runApp(main, (frame, write, child) => { if (frame.m === 'app.start') child.stdio[3].destroy(); }, {}, () => null, also,
+      { ...accepts, 'app.start': undefined }), /it exited: 78: /);
+  },
+  async 'the entry is the one that the host found'() {
+    const other = path.join(home, 'other.js');
+    fs.writeFileSync(other, `console.log('REPORT "the other"');`);
+    assert.strictEqual(await runApp((_, report) => { report('index.js'); }, () => {}, {}, () => null, { entry: other }), 'the other');
   },
 
   // spec: electron/runtime/host/EHMainProcess.h didReceiveCommand: -- the app waits only for what is answered before that returns

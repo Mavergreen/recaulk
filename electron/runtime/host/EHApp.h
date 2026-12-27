@@ -18,6 +18,10 @@
 // made into. nil: the engine gets the app's as they are.
 @property (copy) NSString *rendererRuntimeSource;
 @property (copy) NSString *(^preloadForm)(NSString *script);
+// Asked once, when the app's process is about to load the app's main script, if that process asks at all (bootstrap.js asksToStart).
+// nil: it may. Anything else is why not, and ends the app. So does a process that ends before it has asked. snapshot: whether its
+// Node says that it began from its startup snapshot.
+@property (copy) NSString *(^willStart)(BOOL snapshot);
 @property (copy) NSString *userAgent;               // every page's, unless the app sets another
 @property (retain) NSMenu *dockMenu;
 - (id)initWithEngine:(id<EHEngine>)engine;          // which makes every window's page

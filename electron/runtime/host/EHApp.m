@@ -86,7 +86,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release]; [_pausing release]; [_downloadPartitions release];
     [_windows release]; [_engine release]; [_pendingURLs release]; [_mainProcess release]; [_resourcePath release]; [_acceptor release]; [_processes release]; [_sessionPreloads release]; [_refusal release];
-    [_rendererRuntimeSource release]; [_preloadForm release]; [_userAgent release];
+    [_rendererRuntimeSource release]; [_preloadForm release]; [_willStart release]; [_userAgent release];
     [super dealloc];
 }
 
@@ -142,6 +142,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
 - (void)mainProcess:(id<EHMainProcess>)process didExitWithStatus:(int)status {
     if (_refusal) return;            // as in app.quit
+    if (_willStart) { [self endBecause:@"Its Node ended before the app began."]; return; }
     NSLog(@"[host] node process disconnected; terminating");
     _quitting = YES;
     [NSApp terminate:nil];
@@ -447,6 +448,13 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
         _quitting = YES;
         [NSApp terminate:nil];
         return [NSNull null];
+    }
+    if ([method isEqualToString:@"app.start"]) {
+        NSString *(^willStart)(BOOL) = [[_willStart retain] autorelease];
+        [self setWillStart:nil];
+        NSString *why = _refusal ?: willStart ? willStart([payload[@"snapshot"] isEqual:@YES]) : @"The host didn't expect the app to start.";
+        if (why && !_refusal) [self endBecause:why];
+        return why ? refusedBecause(why) : @{};
     }
     if ([method isEqualToString:@"app.accept"]) return [self answerToUse:payload];
     if ([method isEqualToString:@"session.setPreloads"]) {
@@ -2337,6 +2345,10 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
         if (savePath) [request setValue:[NSString stringWithFormat:@"bytes=%lld-", [info[@"resumeFrom"] longLongValue]]
        forHTTPHeaderField:@"Range"];
         download = [[self storeOf:_downloadPartitions[key]] downloadRequest:request];
+        if (download && savePath) {
+            info[@"appendTo"] = savePath;
+            info[@"partPath"] = [savePath stringByAppendingPathExtension:@"part"];
+        }
     }
     if (!download) { reply(@{@"resumed": @NO}, nil); return; }
 
@@ -2345,10 +2357,6 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     info[@"paused"] = @NO;
     [self updateDownload:key with:@{@"state": @"progressing", @"paused": @NO}];
     reply(@{@"resumed": @YES}, nil);
-        if (download && savePath) {
-            info[@"appendTo"] = savePath;
-            info[@"partPath"] = [savePath stringByAppendingPathExtension:@"part"];
-        }
 }
 
 - (void)updateDownload:(NSNumber *)key with:(NSDictionary *)changes {
