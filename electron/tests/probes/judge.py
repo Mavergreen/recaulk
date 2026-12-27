@@ -106,7 +106,7 @@ def filter_verdict(log, names):
     reports, _ = selection.verify.read_reports(log)
     held = [name for name in names if name not in selection.UNFILTERED]
     parts = (["suites"] if [name for name in held if name.startswith(("stage0", "stage1-"))] else []) + [
-        name for name in ("panes", "node", "stage2-facts") if name in held]
+        name for name in ("panes", "node", "stage2-facts", "stage2-final", "webkit1-suites") if name in held]
     for mode, dumps in [("lane", ("pf_before", "pf_after"))] + [("lane-" + part, ("pf_after_" + part,)) for part in parts]:
         found = reports.get(mode, [])
         if len(found) != 1:
@@ -139,7 +139,7 @@ def main(arguments):
         say("INCOMPLETE")
         return 1
     verdicts, told = [], []
-    probes = [name for name in names if name not in ("panes", "node", "stage2-facts")]
+    probes = [name for name in names if name not in ("panes", "node", "stage2-facts", "stage2-final", "webkit1-suites")]
     if probes:
         status, lines = run(os.path.join(HERE, "verify.py"), log)
         for name in probes:
@@ -160,6 +160,22 @@ def main(arguments):
         if status and verdict.startswith("PASS"):
             verdict = "INCOMPLETE its verifier said PASS and exited %d" % status
         verdicts.append(("node", verdict))
+    if "stage2-final" in names:
+        status, lines = run(os.path.join(selection.stage2_directory(), "verify_final.py"), log)
+        verdict = line_of("stage2-final", status, lines[-1:])
+        if status and verdict.startswith("PASS"):
+            verdict = "INCOMPLETE verifier exited %d" % status
+        verdicts.append(("stage2-final", verdict))
+    if "webkit1-suites" in names:
+        reports, bad = selection.verify.read_reports(log)
+        verdict = selection.verify.judge_webkit1(reports.get("webkit1-suites", []))
+        if reports.get("trace-hooks"):
+            verdict = "FAIL trace hooks"
+        elif verdict == "PASS" and reports.get("webkit1-done") != [{"mode": "webkit1-done", "exit": 0}]:
+            verdict = "INCOMPLETE no clean exit"
+        elif bad and verdict == "PASS":
+            verdict = "INCOMPLETE malformed reports"
+        verdicts.append(("webkit1-suites", verdict))
     if "stage2-facts" in names:
         status, lines = run(os.path.join(selection.stage2_directory(), "verify.py"), log)
         verdict = line_of("stage2-facts", status, lines[-1:])
@@ -188,6 +204,7 @@ def main(arguments):
     final = "FAIL" if "FAIL" in kinds else "PASS" if kinds == ["PASS"] * len(kinds) else "INCOMPLETE"
     # spec: electron/tests/stage2/allowed-gaps.json -- what its verifier may leave unmeasured is told to the end
     gaps = [verdict for name, verdict in verdicts if name == "stage2-facts" and verdict.startswith("PASS WITH GAPS (")]
+    gaps.extend(verdict for name, verdict in verdicts if name == "stage2-final" and verdict.startswith("PASS WITH BLOCKS ("))
     say(gaps[0] if final == "PASS" and gaps else final)
     return 0 if final == "PASS" else 1
 

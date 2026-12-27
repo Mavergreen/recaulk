@@ -428,6 +428,18 @@ class GuestRunTest(unittest.TestCase):
         self.index(log, "pfctl -f /etc/pf.conf")
         self.assertEqual(len(lanes), 1)
 
+    def test_acceptance_lane_order(self):
+        for directory, name in (("stage2", "stage2"), ("baseline", "webkit1-suites")):
+            self.write(os.path.join(self.probes, directory, "guest-" + name + ".sh"),
+                       '#!/bin/sh\necho "acceptance ' + name + '" >> "$LOG"\n')
+        code, out, log, lanes = self.run_to_status("inputs", "stage2-final", "webkit1-suites")
+        self.assertEqual((code, len(lanes)), (0, 1), out)
+        self.assertLess(self.index(log, "pfctl -E"), self.index(log, "acceptance stage2"))
+        self.assertLess(self.index(log, "acceptance stage2"), self.index(log, "acceptance webkit1-suites"))
+        self.assertLess(self.index(log, "acceptance webkit1-suites"), self.index(log, "pfctl -f /etc/pf.conf"))
+        for name in ("stage2-final", "webkit1-suites"):
+            self.assertEqual(len(self.after(out, name)), 1)
+
     def test_the_fresh_users_commands_give_back_their_status(self):
         for facts, want in (("0", 0), ("7", 1)):
             code, out, log, lanes = self.run_to_status("inputs", "stage2-facts", AQUA_OTHER="1", FACTS_STATUS=facts)

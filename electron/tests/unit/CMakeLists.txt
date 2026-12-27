@@ -22,7 +22,7 @@ endforeach()
 
 target_sources(host PRIVATE stand_in_engine.m)
 target_sources(engine PRIVATE engine_host.m engine_shared.m engine_webkit1.m engine_wk.m)
-target_sources(wk_bridge PRIVATE engine_host.m)
+target_sources(wk_bridge PRIVATE engine_host.m ../probes/report.m)
 target_sources(wk_loads PRIVATE engine_host.m)
 target_sources(wk_panels PRIVATE engine_host.m)
 # The scripts that the engines give a page. The programs carry them, since they also run where this tree isn't

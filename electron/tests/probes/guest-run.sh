@@ -115,7 +115,7 @@ fi
 # spec: electron/tests/baseline/guest-baseline.sh -- what the suites need is installed before the network is filtered
 # spec: electron/tests/panes/run_panes.py -- P0's TLS server is the Node that prepare installs, and node compares with it
 # spec: electron/tests/stage2/run_facts.py -- and P6's https page
-[ -z "$baseline$panes$node$stage2" ] || suites prepare "$INPUTS" "$D/baseline-prepared"
+[ -z "$baseline$panes$node$stage2$final$webkit1" ] || suites prepare "$INPUTS" "$D/baseline-prepared"
 
 # spec: .superpowers/specs/2026-12-24-electron-runtime-design.md "Stages" -- a default keychain of the run's own,
 #       in the Aqua session, whose securityd is the one the probes reach
@@ -279,4 +279,16 @@ if [ -n "$stage2" ]; then
   filter_after stage2-facts
   say "the windows after the facts:"
   dialogs --list
+fi
+
+# Keep the upstream suite's WebKit1 and keychain activity after the clean-user measurements.
+if [ -n "$final" ]; then
+  "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" PYTHON="$PYTHON" \
+    sh "$HERE/stage2/guest-stage2.sh" || { say "guest-stage2.sh exited $?"; failed=1; }
+  filter_after stage2-final
+fi
+if [ -n "$webkit1" ]; then
+  GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" \
+    sh "$HERE/baseline/guest-webkit1-suites.sh" "$D/baseline-prepared" || { say "guest-webkit1-suites.sh exited $?"; failed=1; }
+  filter_after webkit1-suites
 fi

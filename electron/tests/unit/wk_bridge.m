@@ -8,6 +8,7 @@
 #import <float.h>
 #import <signal.h>
 #import "engine_host.h"
+#import "../probes/report.h"
 #import "faults.h"
 #import "stand_in.h"
 #import "wk_scripts.h"
@@ -1642,6 +1643,10 @@ id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 
 int main(int argc, char **argv) {
     leaveNoCrashReport();
+    @autoreleasepool {
+        NSData *data = [NSJSONSerialization dataWithJSONObject:loadedWebKit() options:0 error:NULL];
+        if (data) printf("BRIDGE-WEBKIT %.*s\n", (int)[data length], (const char *)[data bytes]);
+    }
     gObserved = [[NSMutableArray alloc] init];
     return wkMain(argc, argv, kCases, sizeof kCases / sizeof kCases[0], &kForms, 240, ^{
         if (!gWK) {

@@ -33,6 +33,8 @@ for f in wkprobe probes/suites probes/selection.py probes/judge.py probes/guest-
          probes/baseline/electron-test-host probes/baseline/libelectron-trace.dylib \
          probes/baseline/trace-hooks probes/baseline/trace-hooks-bare probes/baseline/trace_hooks.py \
          probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine probes/unit/wk_bridge probes/unit/wk_loads probes/unit/wk_panels probes/unit/host probes/unit/store_identifier \
+         probes/baseline/guest-webkit1-suites.sh probes/unit/engine-cases.txt probes/stage2/guest-stage2.sh \
+         probes/stage2/run_final.py probes/stage2/verify_final.py probes/stage2/allowed-blocks.json \
          probes/unit/run-unit.sh probes/unit/slow_server.py probes/baseline/guest-stage1.sh \
          probes/baseline/stage1.py probes/baseline/bound.py probes/baseline/trace_compare.py \
          probes/baseline/check/expected/varying-lanes.txt probes/baseline/refactored/runtime/js/codec.js \

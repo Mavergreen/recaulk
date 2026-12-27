@@ -9,4 +9,5 @@ status=0
 BASELINE_BUDGET=$limit "${PYTHON:-/usr/bin/python}" "$HERE/bound.py" "$limit" \
   sh "$HERE/guest-baseline.sh" webkit1-suites "$1" || status=$?
 if [ "$status" = 124 ]; then echo "webkit1-suites: INCOMPLETE exceeded $limit seconds"; fi
+echo "ELECTRON-PROBE {\"mode\":\"webkit1-done\",\"exit\":$status}"
 exit "$status"

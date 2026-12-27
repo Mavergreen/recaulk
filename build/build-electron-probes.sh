@@ -98,7 +98,13 @@ mkdir -p "$OUT/probes/unit"
 for f in download_race window_race main_process engine wk_bridge wk_loads wk_panels host store_identifier; do
   cp "$B/unit/$f" "$OUT/probes/unit/"
 done
-cp "$U/run-unit.sh" "$U/slow_server.py" "$OUT/probes/unit/"
+cp "$U/run-unit.sh" "$U/slow_server.py" "$U/engine-cases.txt" "$OUT/probes/unit/"
+A="$ROOT/electron/tests/stage2"
+for file in guest-stage2.sh run_final.py verify_final.py final_cells.py final_units.py final_verdict.py \
+            genuine.pins bridge-cases.json allowed-blocks.json required-slugs.json expected-differences.json; do
+  cp "$A/$file" "$OUT/probes/stage2/"
+done
+if [ -d "$A/expected" ]; then cp -R "$A/expected" "$OUT/probes/stage2/expected"; fi
 
 for app in a b; do
   contents="$OUT/wkprobe-$app.app/Contents"

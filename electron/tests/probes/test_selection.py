@@ -170,6 +170,15 @@ class SelectionTest(Case):
         self.assertEqual(self.said("stage0"), ["stage0", "its arguments", self.ALL, "1", "", "", "", "", ""])
         self.assertEqual(self.said("stage2-facts"), ["stage2-facts", "its arguments", "", "", "", "", "", "1800", "1"])
 
+    def test_acceptance_bounds(self):
+        names = ("stage2-final", "webkit1-suites")
+        code, out, err = self.plan(*names)
+        self.assertEqual((code, err), (0, ""))
+        for entry in ("final='4500'", "webkit1='1500'", "fresh='1'"):
+            self.assertIn(entry, out)
+        for extra in ("panes", "node", "stage2-facts"):
+            self.assertEqual(self.plan(*(names + (extra,)))[0], 2)
+
     def test_what_needs_the_fresh_user_shares_no_run_with_what_does_not(self):
         self.node_programs()
         for other in ("stage0", "panes", "node", "session"):
@@ -179,7 +188,7 @@ class SelectionTest(Case):
 
     def test_what_it_refuses(self):
         self.node_programs()
-        for text, why in (("stage0 pains", "error: no suite is named pains; there are: stage0 stage1-before stage1-final panes node stage2-facts selftest session\n"),
+        for text, why in (("stage0 pains", "error: no suite is named pains; there are: stage0 stage1-before stage1-final panes node stage2-facts stage2-final webkit1-suites selftest session\n"),
                           # no verdict of theirs can be PASS without session's report, or stage 0's
                           ("sandbox", "error: no suite is named sandbox"), ("baseline", "error: no suite is named baseline"),
                           ("stage1-final panes", "error: stage1-final panes may take 7200 s, and the job has room for 6300"),
@@ -258,6 +267,8 @@ class TimeTest(unittest.TestCase):
         return int(found[0])
 
     def test_each_is_its_scripts_own(self):
+        self.assertEqual(selection.FINAL, self.number(r"limit=(\d+)", "stage2", "guest-stage2.sh"))
+        self.assertEqual(selection.WEBKIT1, self.number(r"limit=(\d+)", "baseline", "guest-webkit1-suites.sh"))
         watchdog = self.number(r'WATCHDOG="\$\{PROBE_WATCHDOG:-(\d+)\}"', "probes", "run-probes.sh")
         alone = [mode for mode in selection.verify.RULES if not mode.startswith("storage")]
         storage = len(selection.verify.RULES) - len(alone)
@@ -333,7 +344,7 @@ class LanesTest(Case):
         found = [l[len("electron judge: "):] for l in out.splitlines() if l.startswith("electron judge: ")]
         # the verdicts are the end of the log
         self.assertEqual(out.splitlines()[-len(found):], ["electron judge: " + l for l in found])
-        self.assertEqual(code, 0 if found[-1].split(" (")[0] in ("PASS", "PASS WITH GAPS") else 1, out)
+        self.assertEqual(code, 0 if found[-1].split(" (")[0] in ("PASS", "PASS WITH GAPS", "PASS WITH BLOCKS") else 1, out)
         return found
 
     def test_each_selection_passes_on_its_own_verifier(self):
@@ -350,6 +361,28 @@ class LanesTest(Case):
         self.assertEqual(found[0], "stage0: PASS")
         self.assertTrue(found[1].startswith("stage1-before: PASS (stage1-before: "), found)
         self.assertEqual(found[2:], ["panes: PASS", "node: PASS", "PASS"])
+
+    def test_acceptance_lanes(self):
+        names = "stage2-final webkit1-suites"
+        self.select(names)
+        check = os.path.join(self.probes, "baseline", "check", "expected")
+        os.makedirs(check, exist_ok=True)
+        shutil.copy(os.path.join(HERE, "../../../tests/electron/expected/checks.tsv"), check)
+        self.write("probes/stage2/verify_final.py", 'print("stage2-final: PASS WITH BLOCKS (cap:node-keychain: signing)")')
+        lines = [facts_test().lines([])[0]] + FILTERED
+        for name in names.split():
+            lines.append("ELECTRON-PROBE " + json.dumps({"mode": "lane-" + name, "pf_after_" + name: probes.LANE["pf_before"]}))
+        run = probes.baseline(1, {"11-web-contents\ta failed load reports the failure": "FAIL"}, mode="webkit1-suites", exit=1)
+        def last(log):
+            return self.lanes(names, log, RECAULK_FRESH_LANE="true")[-1]
+        self.assertEqual(last(lines), "INCOMPLETE")
+        lines.append("ELECTRON-PROBE " + json.dumps(run))
+        self.assertEqual(last(lines), "INCOMPLETE")
+        lines.append('ELECTRON-PROBE {"mode":"webkit1-done","exit":0}')
+        self.assertEqual(last(lines), "PASS WITH BLOCKS (cap:node-keychain: signing)")
+        self.assertEqual(last(lines[1:]), "INCOMPLETE")
+        self.assertEqual(last(unfiltered(lines)), "FAIL")
+        self.assertEqual(last(lines + [lines[-1]]), "INCOMPLETE")
 
     def test_the_facts_need_their_verdict_their_filter_and_the_fresh_user(self):
         fresh = dict(RECAULK_FRESH_LANE="true")

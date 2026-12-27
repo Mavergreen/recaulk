@@ -17,8 +17,13 @@ class Acceptance(unittest.TestCase):
         units.setUp()
         fixture = test_final_cells.Cells('test_complete')
         fixture.setUp()
-        self.data = (units.table, [fixture.cell], {'44.12.2': fixture.genuine}, fixture.known)
-        self.reports = dict((name, 'PASS') for name in verify.CHECKS)
+        self.data = (units.table, [fixture.cell], {'44.12.2': fixture.genuine}, fixture.known,
+                     ['page_process_dies', 'back_to_a_kept_page', 'claims'])
+        self.reports = dict(verify.CHECKS)
+        self.reports.update(completed=True, webkit={'version': verify.probes.AQUA_WEBKIT,
+                            'mapped_current_version': verify.probes.AQUA_WEBKIT_MAPPED,
+                            'path': verify.probes.WEBKIT_FRAMEWORK + 'Versions/A/WebKit'})
+        units.units['wk_bridge'][0:0] = ['CASE wk page_process_dies PASS', 'CASE wk back_to_a_kept_page PASS']
         self.reports.update({'blocks': {'cap:node-keychain': 'signing'}, 'units': units.units,
                              'fixtures': {'A1': fixture.answers}})
 
@@ -28,6 +33,47 @@ class Acceptance(unittest.TestCase):
 
     def verdict(self, lines=None):
         return verify.judge(self.lines() if lines is None else lines, *self.data)[-1]
+
+    def test_summary_cannot_hide_a_missing_page_case(self):
+        del self.reports['units']['wk_bridge'][0]
+        self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+
+    def test_driver_records_failed_exits_without_stopping_other_units(self):
+        import run_final
+        calls = []
+
+        def run(name):
+            calls.append(name)
+            return (7 if name == 'host' else 0), self.reports['units'][name]
+
+        self.reports['units'] = run_final.collect(run)
+        self.assertEqual(tuple(calls), verify.final_units.PROGRAMS)
+        self.assertEqual(self.verdict(), 'stage2-final: FAIL')
+
+    def test_a_standalone_log_needs_filter_and_user(self):
+        self.assertEqual(verify.conditions(os.devnull), [('fresh-user', 'INCOMPLETE'), ('network filter', 'INCOMPLETE')])
+
+    def test_summary_is_not_a_measurement(self):
+        self.reports['closed-views'] = 'PASS'
+        self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+
+    def test_all_bridge_cases_required(self):
+        self.reports['units']['wk_bridge'] = [line for line in self.reports['units']['wk_bridge']
+                                              if 'claims' not in line]
+        self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+
+    def test_wrong_version_and_unfinished_run(self):
+        self.reports['webkit'] = {'version': 'other'}
+        self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+        self.setUp()
+        self.reports.pop('completed', None)
+        self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+
+    def test_inventory_tracks_every_case(self):
+        import re
+        with open(os.path.join(verify.HERE, '../unit/wk_bridge.m')) as source:
+            cases = source.read().split('static const EHCase kCases[] = {')[1].split('};')[0]
+        self.assertEqual(verify.load('bridge-cases.json'), re.findall(r'CASE\((\w+)\)', cases))
 
     def test_complete(self):
         self.assertEqual(self.verdict(), 'stage2-final: PASS')

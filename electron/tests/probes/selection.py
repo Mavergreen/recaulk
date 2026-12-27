@@ -39,12 +39,14 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
 import verify  # noqa: E402
 
-STAGES = ("stage0", "stage1-before", "stage1-final", "panes", "node", "stage2-facts")
+STAGES = ("stage0", "stage1-before", "stage1-final", "panes", "node", "stage2-facts", "stage2-final", "webkit1-suites")
 MODES = ("selftest", "session")
 # spec: electron/tests/probes/judge.py -- the selections that may pass with the network filter off. None says so today
 UNFILTERED = ()
 # spec: electron/tests/probes/guest-fresh-user.sh -- the selections that run as the fresh user, and as no other
-FRESH = ("stage2-facts",)
+FRESH = ("stage2-facts", "stage2-final", "webkit1-suites")
+FINAL = 4500
+WEBKIT1 = 1500
 # spec: .github/workflows/release.yml on-mavericks -- its 120 minutes, less 15 for what is not counted below: 620 s in G1 (run
 #       51867871824), which are the boot, the install, the runtime tests, and what guest-run.sh installs
 ROOM = 6300
@@ -107,9 +109,12 @@ def plan(names, by):
     if fresh and fresh != names:
         raise Refused("%s runs as the fresh user, and cannot share a run with %s" % (
             " ".join(fresh), " ".join(name for name in names if name not in FRESH)))
+    if "stage2-facts" in fresh and len(fresh) > 1:
+        raise Refused("stage2-facts requires its own clean user")
     whole = "stage0" in names or bool(stage1)
     found = {"names": names, "by": by, "stage1": "".join(stage1), "panes": "panes" in names, "node": "node" in names,
              "stage2": STAGE2 if "stage2-facts" in names else 0, "fresh": bool(fresh),
+             "final": FINAL if "stage2-final" in names else 0, "webkit1": WEBKIT1 if "webkit1-suites" in names else 0,
              "probes": [mode for mode in verify.RULES if whole or mode in names], "baseline": whole}
     if found["node"]:
         for program in ("guest-node.sh", "verify.py"):
@@ -117,7 +122,7 @@ def plan(names, by):
                 raise Refused("node is selected and its programs are not in this build: no %s" %
                               os.path.join(node_directory(), program))
     seconds = ((PROBES if found["probes"] else 0) + (STAGE1 if stage1 else SUITES if found["baseline"] else 0) +
-               (sum(BOUNDS.values()) if found["node"] else 0) + found["stage2"])
+               (sum(BOUNDS.values()) if found["node"] else 0) + found["stage2"] + found["final"] + found["webkit1"])
     least = seconds + (PANES_LEAST if found["panes"] else 0)
     if least > ROOM:
         raise Refused("%s may take %d s, and the job has room for %d" % (" ".join(names), least, ROOM))
@@ -145,6 +150,7 @@ def main(arguments):
     for name, text in (("selected", " ".join(found["names"])), ("selected_by", found["by"]),
                        ("probes", " ".join(found["probes"])), ("baseline", flag(found["baseline"])),
                        ("stage1", found["stage1"]), ("panes", str(found["panes"] or "")), ("node", flag(found["node"])),
+                       ("final", str(found["final"] or "")), ("webkit1", str(found["webkit1"] or "")),
                        ("stage2", str(found["stage2"] or "")), ("fresh", flag(found["fresh"]))):
         print("%s='%s'" % (name, text))
     return 0

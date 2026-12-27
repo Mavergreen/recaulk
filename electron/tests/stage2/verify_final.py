@@ -13,10 +13,22 @@ sys.path.insert(0, HERE)
 import final_cells
 import final_units
 import final_verdict
+sys.path.insert(0, os.path.join(HERE, '..', 'probes'))
+sys.path.insert(0, os.path.join(HERE, '..'))
+import verify as probes
+import judge as lanes
 
 MARK = 'STAGE2-FINAL '
-CHECKS = ('loader', 'bad-receipts', 'cross-app-forward', 'cross-app-reverse', 'relaunch', 'compatibility-bump',
-          'cap:node-keychain', 'page-process-dies', 'back-to-kept-page', 'closed-views')
+CHECKS = {
+    'loader': {'launcher': True, 'started': True},
+    'bad-receipts': {'missing': 'refused', 'invalid': 'refused', 'started': False},
+    'cross-app-forward': {'own-cookie': True, 'own-storage': True, 'other-cookie': False, 'other-storage': False},
+    'cross-app-reverse': {'own-cookie': True, 'own-storage': True, 'other-cookie': False, 'other-storage': False},
+    'relaunch': {'cookie': True, 'storage': True},
+    'compatibility-bump': {'cookie': True, 'storage': True},
+    'cap:node-keychain': {'own': True, 'other': False},
+    'closed-views': {'closed': 100, 'control-open': 10, 'remaining': 0},
+}
 try:
     STRING = basestring
 except NameError:
@@ -39,7 +51,7 @@ def read(lines):
             name, number, part = line.split(MARK, 1)[1].rstrip('\r\n').split(' ', 2)
             n, count = map(int, number.split('/'))
             group = pieces.setdefault(name, {})
-            if (name not in CHECKS + ('units', 'fixtures', 'blocks') or not part.endswith('|')
+            if (name not in tuple(CHECKS) + ('units', 'fixtures', 'blocks', 'completed', 'webkit') or not part.endswith('|')
                     or not 1 <= n <= count or n in group or count != counts.setdefault(name, count)):
                 valid = False
                 continue
@@ -57,16 +69,46 @@ def read(lines):
     return found, valid
 
 
-def judge(lines, table, cells, references, known):
+def measurement(name, result):
+    if name == 'cap:node-keychain' and result == 'BLOCKED signing':
+        return result
+    if result == 'FAIL':
+        return 'FAIL'
+    if not isinstance(result, dict) or set(result) != set(CHECKS[name]):
+        return 'INCOMPLETE'
+    try:
+        return 'PASS' if final_cells.same(result, CHECKS[name]) else 'FAIL'
+    except ValueError:
+        return 'INCOMPLETE'
+
+
+def conditions(path):
+    return [('fresh-user', lanes.fresh_verdict(path).split()[0]),
+            ('network filter', lanes.filter_verdict(path, ['stage2-final']).split()[0])]
+
+
+def judge(lines, table, cells, references, known, bridge, environment=()):
     data, valid = read(lines)
-    rows = []
+    rows = list(environment)
     units = data.get('units')
     complete = isinstance(units, dict) and all(isinstance(v, list) and all(isinstance(s, STRING) for s in v)
                                                for v in units.values())
     rows.append(('units', final_units.judge(units if complete else {}, table)))
-    for name in CHECKS:
-        status = data.get(name)
-        rows.append((name, status if isinstance(status, STRING) and '\n' not in status and '\r' not in status else 'INCOMPLETE'))
+    for case in ('page_process_dies', 'back_to_a_kept_page'):
+        observed = [line.split()[3:4] for line in units.get('wk_bridge', [])
+                    if line.split()[:3] == ['CASE', 'wk', case]] if complete else []
+        rows.append((case, 'PASS' if observed == [['PASS']] else 'INCOMPLETE'))
+    observed = [line.split()[2] for line in units.get('wk_bridge', [])
+                if len(line.split()) >= 4 and line.split()[:2] == ['CASE', 'wk']] if complete else []
+    rows.append(('bridge inventory', 'PASS' if bridge and observed == bridge else 'INCOMPLETE'))
+    try:
+        pinned = probes.pinned_webkit(data.get('webkit'))
+    except (KeyError, TypeError, AttributeError):
+        pinned = False
+    rows.append(('WebKit', 'PASS' if pinned else 'INCOMPLETE'))
+    rows.append(('completed', 'PASS' if data.get('completed') is True else 'INCOMPLETE'))
+    for name in sorted(CHECKS):
+        rows.append((name, measurement(name, data.get(name))))
     fixtures = data.get('fixtures')
     for version in sorted(references):
         genuine = references[version]
@@ -99,7 +141,7 @@ def main(path):
     with io.open(os.path.join(HERE, '../unit/engine-cases.txt'), encoding='utf-8') as inventory:
         table = list(inventory)
     with io.open(path, encoding='utf-8', errors='replace') as log:
-        results = judge(log, table, load('required-slugs.json')['cells'], references, load('expected-differences.json'))
+        results = judge(log, table, load('required-slugs.json')['cells'], references, load('expected-differences.json'), load('bridge-cases.json'), conditions(path))
     for line in results:
         print(line.encode('ascii', 'backslashreplace').decode('ascii'))
     return 0 if results[-1].startswith('stage2-final: PASS') else 1
