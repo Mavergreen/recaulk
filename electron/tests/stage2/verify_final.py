@@ -27,7 +27,7 @@ CHECKS = {
     'relaunch': {'cookie': True, 'storage': True},
     'compatibility-bump': {'cookie': True, 'storage': True},
     'cap:node-keychain': {'own': True, 'other': False},
-    'closed-views': {'closed': 100, 'control-open': 10, 'remaining': 0},
+    'closed-views': None,
 }
 try:
     STRING = basestring
@@ -74,6 +74,15 @@ def measurement(name, result):
         return result
     if result == 'FAIL':
         return 'FAIL'
+    if name == 'closed-views':
+        fields = ('made', 'start', 'most', 'end', 'during', 'loaded')
+        if not isinstance(result, dict) or any(type(result.get(k)) is not int or result[k] < 0 for k in fields):
+            return 'INCOMPLETE'
+        if result['made'] != 100 or result['most'] <= result['start']:
+            return 'INCOMPLETE'
+        if result['loaded'] != 10 or result['during'] - result['end'] != 10:
+            return 'INCOMPLETE'
+        return 'FAIL' if result['end'] > result['start'] else 'PASS'
     if not isinstance(result, dict) or set(result) != set(CHECKS[name]):
         return 'INCOMPLETE'
     try:

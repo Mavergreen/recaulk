@@ -38,6 +38,8 @@ def unit(name):
         for line in lines:
             if line.strip().startswith('BRIDGE-WEBKIT '):
                 emit('webkit', json.loads(line.strip().split(' ', 1)[1]))
+            if line.strip().startswith('BRIDGE-CLOSED '):
+                emit('closed-views', json.loads(line.strip().split(' ', 1)[1]))
     return child.returncode, lines
 
 

@@ -20,6 +20,7 @@ class Acceptance(unittest.TestCase):
         self.data = (units.table, [fixture.cell], {'44.12.2': fixture.genuine}, fixture.known,
                      ['page_process_dies', 'back_to_a_kept_page', 'claims'])
         self.reports = dict(verify.CHECKS)
+        self.reports['closed-views'] = dict(made=100, start=3, most=4, end=3, during=13, loaded=10)
         self.reports.update(completed=True, webkit={'version': verify.probes.AQUA_WEBKIT,
                             'mapped_current_version': verify.probes.AQUA_WEBKIT_MAPPED,
                             'path': verify.probes.WEBKIT_FRAMEWORK + 'Versions/A/WebKit'})
@@ -52,6 +53,16 @@ class Acceptance(unittest.TestCase):
 
     def test_a_standalone_log_needs_filter_and_user(self):
         self.assertEqual(verify.conditions(os.devnull), [('fresh-user', 'INCOMPLETE'), ('network filter', 'INCOMPLETE')])
+
+    def test_leak_observations(self):
+        for field, value, want in [('made', 99, 'INCOMPLETE'), ('most', 3, 'INCOMPLETE'), ('during', 12, 'INCOMPLETE'),
+                                  ('loaded', 9, 'INCOMPLETE'), ('end', -1, 'INCOMPLETE'), ('most', True, 'INCOMPLETE')]:
+            saved = self.reports['closed-views']
+            self.reports['closed-views'] = dict(saved, **{field: value})
+            self.assertEqual(self.verdict(), 'stage2-final: ' + want, field)
+            self.reports['closed-views'] = saved
+        self.reports['closed-views'].update(end=4, during=14)
+        self.assertEqual(self.verdict(), 'stage2-final: FAIL')
 
     def test_summary_is_not_a_measurement(self):
         self.reports['closed-views'] = 'PASS'

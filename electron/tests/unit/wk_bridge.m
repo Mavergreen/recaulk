@@ -6,6 +6,7 @@
 //     RECAULK_DISPOSABLE_GUEST=1 lets a case kill a page's process, and one use the general pasteboard.
 //   Prints "CASE wk NAME PASS", FAIL or NOTRUN and why. Exit 0: none failed.
 #import <float.h>
+#import <libproc.h>
 #import <signal.h>
 #import "engine_host.h"
 #import "../probes/report.h"
@@ -1627,6 +1628,65 @@ static void pasted_files_are_noted(void) {
 
 #pragma mark -
 
+// Run C repeats the process count of stage2/facts.m through the engine. A shared machine
+// has other WebKit clients, so the comparison only makes sense in the disposable guest.
+static int webProcesses(void) {
+    static pid_t pids[8192];
+    int bytes = proc_listpids(PROC_ALL_PIDS, 0, pids, sizeof pids);
+    if (bytes <= 0 || bytes >= (int)sizeof pids) return -1;
+    int found = 0;
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    for (int i = 0; i < bytes / (int)sizeof pids[0]; i++)
+        if (pids[i] && proc_pidpath(pids[i], path, sizeof path) > 0 && strstr(path, "/com.apple.WebKit.WebContent.xpc/")) found++;
+    return found;
+}
+
+static int stableCount(void) {
+    int previous = -1, same = 0;
+    for (int i = 0; i < 80; i++) {
+        int now = webProcesses();
+        if (now < 0) return -1;
+        if (now != previous) { previous = now; same = 0; }
+        else if (++same == 12) return now;
+        letPass(0.25);
+    }
+    return -1;
+}
+
+static void closed_views(void) {
+    if (!isGuest()) return;
+    int made = 0, loaded = 0, start = stableCount(), most = start;
+    for (int n = 0; n < 100; n++) @autoreleasepool {
+        Ears *host = ears();
+        id<EHEngineView> view = viewOf(host, 1000 + n, @"");
+        show(host, view, served(@"page"));
+        int current = webProcesses();
+        if (current > most) most = current;
+        [view close];
+        if ([host count:@"finish"] == 1 && [view closed]) made++;
+        else break;
+    }
+    int end = stableCount();
+    if (end > start) {
+        for (int i = 0; i < 80 && webProcesses() > start; i++) letPass(0.25);
+        end = stableCount();
+    }
+    NSMutableArray *held = [NSMutableArray array];
+    for (int n = 0; n < 10; n++) {
+        Ears *host = ears();
+        id<EHEngineView> view = viewOf(host, 2000 + n, @"");
+        if (!view) break;
+        [held addObject:view];
+        show(host, view, served(@"page"));
+        if ([host count:@"finish"] == 1 && ![view closed]) loaded++;
+    }
+    int during = stableCount();
+    for (id<EHEngineView> view in held) [view close];
+    printf("BRIDGE-CLOSED {\"made\":%d,\"start\":%d,\"most\":%d,\"end\":%d,\"during\":%d,\"loaded\":%d}\n",
+           made, start, most, end, during, loaded);
+    CHECK(made == 100 && loaded == 10);
+}
+
 static const EHForms kForms = {.resultOf = wkResultOf, .attributed = YES};
 
 #define CASE(name) {#name, name, 0, NULL}
@@ -1637,7 +1697,7 @@ static const EHCase kCases[] = {
     CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(app_decides_if_it_stays), CASE(app_hears_first_of_the_page), CASE(app_answers_too_late), CASE(app_is_asked_once_for_all_frames), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
     CASE(page_may_stay_open), CASE(page_may_refuse_to_go), CASE(frame_may_refuse_to_go), CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),
-    CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted),
+    CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted), CASE(closed_views),
 };
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 
@@ -1648,7 +1708,7 @@ int main(int argc, char **argv) {
         if (data) printf("BRIDGE-WEBKIT %.*s\n", (int)[data length], (const char *)[data bytes]);
     }
     gObserved = [[NSMutableArray alloc] init];
-    return wkMain(argc, argv, kCases, sizeof kCases / sizeof kCases[0], &kForms, 240, ^{
+    return wkMain(argc, argv, kCases, sizeof kCases / sizeof kCases[0], &kForms, getenv("RECAULK_DISPOSABLE_GUEST") ? 570 : 240, ^{
         if (!gWK) {
             gWK = (EHWKEngine *)gEngine;
             [[gWK setup] setObserve:^(NSString *kind, NSDictionary *fields) { [gObserved addObject:@[kind, fields]]; }];
