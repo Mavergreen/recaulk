@@ -3,6 +3,7 @@
 #ifndef RECAULK_KPATCH_H
 #define RECAULK_KPATCH_H
 #include <sys/types.h>
+#include <stdint.h>
 
 #define KP_MAX_NAMES 64
 

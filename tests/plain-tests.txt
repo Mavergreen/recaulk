@@ -45,6 +45,7 @@ tests/getsegmentdata-test.sh
 tests/half-float-own-builtins.sh
 tests/internal-names-hidden.sh
 tests/kext-core-test.sh
+tests/kpatch-park-test.sh
 tests/kpatch-rules-test.sh
 tests/kpatch-stages-test.sh
 tests/kqueue-close-race.sh
