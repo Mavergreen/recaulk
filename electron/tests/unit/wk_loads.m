@@ -593,14 +593,7 @@ static NSURL *urlOf(WKWebView *page, SEL selector) { return gURL ?: gRealURL(pag
     if (redirects++) return;
     if (!next) { [view stop]; return; }
     [view loadURL:next number:2];
-    WKWebView *page = pageOf(view);
-    [page willChangeValueForKey:@"URL"];
-    gURL = [NSURL URLWithString:url];
-    [page didChangeValueForKey:@"URL"];
-    turn(0.05, ^BOOL { return NO; });
-    [page willChangeValueForKey:@"URL"];
-    gURL = nil;
-    [page didChangeValueForKey:@"URL"];
+    gURL = [[NSURL URLWithString:url] retain];   // until WebKit asks about the next
 }
 @end
 static void given_up_after_a_redirect(void) {
@@ -612,6 +605,10 @@ static void given_up_after_a_redirect(void) {
         host->next = stops ? nil : [served(@"page?second") copy];
         id<EHEngineView> view = viewFor(host, 1, kSpies);
         show(host, view, own);
+        host->onDecide = [^(id<EHEngineView> from, NSString *url, BOOL isMainFrame, void (^decision)(EHPolicy)) {
+            if ([url isEqual:served(@"page?second")]) { [gURL release]; gURL = nil; }
+            decision(EHPolicyAllow);
+        } copy];
         [host->told removeAllObjects]; [host->said removeAllObjects];
         if (busy) [view evaluate:@"setInterval(() => { const end = Date.now() + 30; while (Date.now() < end); }, 1); ''" inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {}];
         [view loadURL:[served(@"redirect?") stringByAppendingString:otherSite(@"page?trusted")] number:1];
