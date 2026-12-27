@@ -1,0 +1,1 @@
+Recaulk now has RecaulkPatch.kext, a library for kernel extensions that change the running 10.9.5 kernel; nothing loads it unless such an extension needs it.

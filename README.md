@@ -1276,6 +1276,10 @@ is shipyard's `build-kext.sh`, which Ringbuoy shares. Two builds are byte-identi
 
 The fixes for the 10.9.5 kernel's own bugs are a separate product, [Ringbuoy](https://github.com/Mavergreen/ringbuoy).
 
+A second kext, `RecaulkPatch.kext`, is a library for kexts that change the running kernel. It stops every CPU, checks the bytes,
+writes all of a kext's changes or none, and can put them back. Nothing loads it by itself.
+[docs/kernel-patch-library.md](docs/kernel-patch-library.md) says how it works and what a kext that uses it must do.
+
 ## Licences
 
 Recaulk's own code is under the ISC licence in `LICENSE`. Some MacPorts members of `librecaulk.a` are
