@@ -269,10 +269,12 @@ static void outside_answers(void) {
         && isOurs([NSApp methodForSelector:@selector(runModalForWindow:)]);
     CHECK(ours);
     if (ours) CHECK(sheetWith(1) == NSAlertFirstButtonReturn && sheetWith(2) == NSAlertSecondButtonReturn && sheetWith(3) == NSAlertSecondButtonReturn);
-    ours = isOurs([NSOpenPanel instanceMethodForSelector:@selector(beginSheetModalForWindow:completionHandler:)]);
+    // Not with a panel of the system's: making one makes a Documents in the home directory that can't be deleted
+    ours = isOurs([NSApp methodForSelector:@selector(beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:)]);
     CHECK(ours);
     if (ours) {
-        [[NSOpenPanel openPanel] beginSheetModalForWindow:nil completionHandler:^(NSInteger result) { }];
+        sheetWith(2);
+        [NSApp beginSheet:nil modalForWindow:nil modalDelegate:nil didEndSelector:NULL contextInfo:NULL];
         CHECK([NSApp runModalForWindow:nil] == NSFileHandlingPanelCancelButton);
     }
 
