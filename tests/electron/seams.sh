@@ -102,6 +102,8 @@ scan() {   # scan DIR...: applies every rule to what is in them
   allow='s/<WebKit\/WK[A-Za-z]*[.]h>//; s/"WebKit", reasonOf//; s/@"api:WebContents#[A-Za-z]*"//'
   rule 'WebKit1' 'Web[A-Z]' 'WebKitLegacy.h' 'EHWebKit1*' 'EHWebKitVersion.*'
   allow=''
+  # spec: electron/runtime/host/EHWKEngine.h on electron-s2-wk -- for the engine's own tests: with it a view needs no accepted preferences
+  rule 'a run without a receipt' '[A-Za-z]*unsWithoutReceipt' 'EHWKEngine.*'
   # spec: electron/runtime/host/EHWKImports.h -- a header imported before it makes its classes and constants strong imports
   rule 'a WebKit header' 'WebKit/WK' 'EHWKImports.h'
   # spec: electron/runtime/host/EHEngine.h -- the same for the other engine, whose maker chooses it by looking WKWebView up
@@ -142,6 +144,8 @@ planted() {   # planted FILE WHAT TEXT: TEXT, added to FILE (or alone in it, if 
   scan "$D/host" | grep -qF "$1 may not name $2" || bad "a use planted in $1 is not found: $3"
   rm "$D/host/$1"
 }
+planted EHCore.m 'a run without a receipt' '[engine setRunsWithoutReceipt:YES];'
+planted EHEngineChoice.m 'a run without a receipt' 'engine.runsWithoutReceipt = YES;'
 planted main.m 'the fd 3 channel' 'static EHChannel *planted;'
 planted EHWindow.m 'the fd 3 channel' '/* a comment */ @class EHChannel;'
 planted Planted.mm 'the fd 3 channel' '@class EHChannel;'
