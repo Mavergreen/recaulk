@@ -26,7 +26,8 @@
 - (id<EHEngineView>)pageInView:(NSView *)view;
 
 // webRequest support, for each window to consult about its page's requests.
-- (BOOL)hasWebRequestListenerFor:(NSString *)stage url:(NSString *)url;
+// partition: that of the session whose page it is; nil or "" is the default one
+- (BOOL)hasWebRequestListenerFor:(NSString *)stage url:(NSString *)url partition:(NSString *)partition;
 - (NSDictionary *)askWebRequest:(NSString *)stage details:(NSDictionary *)details;
 - (void)noteWebRequest:(NSString *)stage details:(NSDictionary *)details;
 

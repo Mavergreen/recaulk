@@ -44,7 +44,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     NSMutableDictionary *_powerBlockers;     // blockerId -> IOPMAssertionID
     NSInteger _nextBlockerId;
     NSMutableDictionary *_trays;             // trayId -> NSStatusItem
-    NSMutableDictionary *_webRequestFilters;  // stage -> URL patterns
+    NSMutableDictionary *_webRequestFilters;  // partition -> stage -> URL patterns
     NSMutableDictionary *_downloadResumeData; // downloadId -> engine resume blob
     NSMutableDictionary *_downloadPartitions; // downloadId -> its session's partition
     NSMutableArray *_cookieStores;           // of [store, [partition]]: whose changes the app hears of, and for which sessions
@@ -543,7 +543,11 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.answerUnload"]) {
-        [[self windowForPayload:payload] answerUnload:payload[@"requestId"] leaves:[payload[@"leaves"] boolValue]];
+        [[self windowForPayload:payload] answer:payload[@"requestId"] with:[payload[@"leaves"] boolValue]];
+        return [NSNull null];
+    }
+    if ([method isEqualToString:@"window.answerPermission"]) {
+        [[self windowForPayload:payload] answer:payload[@"requestId"] with:[payload[@"allow"] boolValue]];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.destroy"]) {   // as in Electron, the page isn't asked and isn't told
@@ -1251,8 +1255,10 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
         if (!_webRequestFilters) _webRequestFilters = [[NSMutableDictionary alloc] init];
         NSString *stage = payload[@"stage"] ?: @"";
         NSArray *patterns = payload[@"patterns"];
-        if ([patterns isKindOfClass:[NSArray class]]) _webRequestFilters[stage] = patterns;
-        else [_webRequestFilters removeObjectForKey:stage];
+        NSMutableDictionary *its = _webRequestFilters[partitionOf(payload)] ?: [NSMutableDictionary dictionary];
+        _webRequestFilters[partitionOf(payload)] = its;
+        if ([patterns isKindOfClass:[NSArray class]]) its[stage] = patterns;
+        else [its removeObjectForKey:stage];
         return @{};
     }
 
@@ -2219,8 +2225,8 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     return YES;
 }
 
-- (BOOL)hasWebRequestListenerFor:(NSString *)stage url:(NSString *)url {
-    NSArray *patterns = _webRequestFilters[stage];
+- (BOOL)hasWebRequestListenerFor:(NSString *)stage url:(NSString *)url partition:(NSString *)partition {
+    NSArray *patterns = _webRequestFilters[partition ?: @""][stage];
     if (!patterns) return NO;
     if (![patterns count]) return YES;          // no filter means every URL
     for (NSString *pattern in patterns)
@@ -2236,7 +2242,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 }
 
 - (void)noteWebRequest:(NSString *)stage details:(NSDictionary *)details {
-    if (![self hasWebRequestListenerFor:stage url:details[@"url"] ?: @""]) return;
+    if (![self hasWebRequestListenerFor:stage url:details[@"url"] ?: @"" partition:partitionOf(details)]) return;
     NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:details];
     payload[@"stage"] = stage;
     [_mainProcess emit:@"webRequest.event" payload:payload];
@@ -2441,7 +2447,9 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     // happens at all).
     NSMutableDictionary *info = _downloadInfo[key];
     info[@"filename"] = filename ?: @"";
-    id answer = [_mainProcess callSync:@"download.willDownload" payload:info timeout:10.0];
+    NSMutableDictionary *asked = [NSMutableDictionary dictionaryWithDictionary:info];
+    if ([_downloadPartitions[key] length]) asked[@"partition"] = _downloadPartitions[key];
+    id answer = [_mainProcess callSync:@"download.willDownload" payload:asked timeout:10.0];
     if (_downloads[key] != download || _pausing[key]) { decision(nil, NO); return; }   // cancelled or paused meanwhile
     if ([answer isKindOfClass:[NSDictionary class]]) {
         if ([answer[@"cancelled"] boolValue]) {

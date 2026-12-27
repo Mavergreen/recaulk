@@ -1282,6 +1282,66 @@ static void attachment(void) {
     EXPECT(@"download");
 }
 
+// spec: EHEngine.h view:decidePermission: -- the app answers once, whenever it does, and a window that goes takes no for its page
+static void page_asks_permission(void) {
+    StandInView *page = [[view() retain] autorelease];
+    id<EHEngineViewDelegate> delegate = [[(id)[page delegate] retain] autorelease];
+    EHFrameRef *frame = [EHFrameRef frameWithViewId:kWindow documentId:@"d" frameId:@"f" isMainFrame:YES url:@"https://a.invalid/" origin:@"https://a.invalid"
+                                              world:EHWorldPage attributed:YES];
+    void (^ask)(NSString *) = ^(NSString *name) {
+        [delegate view:page decidePermission:@"media" from:frame decision:^(BOOL allow) { [gCalls addObject:[name stringByAppendingString:allow ? @" may" : @" may not"]]; }];
+    };
+    void (^answer)(int, BOOL) = ^(int requestId, BOOL allow) {
+        command(@"window.answerPermission", @{@"windowId": @(kWindow), @"requestId": @(requestId), @"allow": @(allow)});
+    };
+    ask(@"a"); ask(@"b");
+    turn();
+    NSString *said = @"app told window.asksPermission {isMainFrame: true, permission: \"media\", requestId: %d, url: \"https://a.invalid/\", windowId: 5}";
+    EXPECT(([NSString stringWithFormat:said, 1]), ([NSString stringWithFormat:said, 2]));
+    answer(2, YES);
+    EXPECT(@"b may", @"reply null");
+    answer(2, NO); answer(3, YES);
+    EXPECT(@"reply null", @"reply null");
+    command(@"window.destroy", @{@"windowId": @(kWindow)});
+    CHECK([gCalls containsObject:@"a may not"], @"%@", gCalls);
+    [gCalls removeAllObjects];
+    ask(@"c");
+    EXPECT(@"c may not");
+}
+
+// spec: electron/runtime/js/electron/web-request.js -- each session has its own listeners, and its page's requests go to no other's
+static void requests_of_a_session(void) {
+    NSDictionary *details = @{@"requestId": @"1", @"url": @"http://unit.invalid/a"};
+    void (^started)(int) = ^(int windowId) {
+        id page = [[gApp windowWithId:windowId] page];
+        [[page delegate] view:page request:@"completed" details:details];
+    };
+    command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{@"store": @"x"})});
+    command(@"webRequest.setFilters", @{@"stage": @"completed", @"patterns": @[], @"partition": @"x"});
+    [gCalls removeAllObjects];
+    started(kWindow); started(6);
+    EXPECT(@"app told webRequest.event {partition: \"x\", requestId: \"1\", stage: \"completed\", url: \"http://unit.invalid/a\", windowId: 6}");
+    command(@"webRequest.setFilters", @{@"stage": @"completed", @"patterns": @[]});
+    command(@"webRequest.setFilters", @{@"stage": @"completed", @"patterns": [NSNull null], @"partition": @"x"});
+    [gCalls removeAllObjects];
+    started(kWindow); started(6);
+    EXPECT(@"app told webRequest.event {requestId: \"1\", stage: \"completed\", url: \"http://unit.invalid/a\", windowId: 5}");
+
+    // and so is its download
+    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return @{@"savePath": @"/there"}; }];
+    id page = [[gApp windowWithId:6] page];
+    StandInDownload *download = [[[StandInDownload alloc] initWithURL:@"http://unit.invalid/f" calls:gCalls] autorelease];
+    [gApp engine:nil startedDownload:(id)download inView:page];
+    [[download delegate] download:(id)download decideDestinationForName:@"f" decision:^(NSString *path, BOOL overwrite) { }];
+    NSString *asked = nil;
+    for (NSString *each in gCalls) if ([each hasPrefix:@"app asked download.willDownload"]) asked = each;
+    CHECK([asked rangeOfString:@"partition: \"x\""].length > 0, @"%@", gCalls);
+    [gProcess setAnswer:nil];
+    command(@"window.destroy", @{@"windowId": @6});
+    turn();
+    [gCalls removeAllObjects];
+}
+
 // The app hears of the response even if it destroyed the window when asked about the headers, once, and as upstream told it
 static void response_after_destroy(void) {
     NSDictionary *details = @{@"requestId": @"1", @"url": @"http://unit.invalid/a", @"statusCode": @200, @"responseHeaders": @{},
@@ -1498,7 +1558,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),
-    CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
+    CASE(response_after_destroy), CASE(page_asks_permission), CASE(requests_of_a_session), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
     CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(outside_answers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(page_may_keep_its_window), CASE(page_would_stay), CASE(button_only_tells_the_app), CASE(quit_asks_the_app), CASE(quit_of_the_app), CASE(files_entering),
     CASE(forced_to_show), CASE(shown_once), CASE(closed_once),
     CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(paused_in_will_download), CASE(found_in_will_download),
