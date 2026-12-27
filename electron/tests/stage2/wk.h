@@ -62,9 +62,9 @@
 - (id)goBack;
 - (void)setUIDelegate:(id)delegate;
 - (void)setNavigationDelegate:(id)delegate;
-- (void)evaluateJavaScript:(NSString *)script inFrame:(id)frame inContentWorld:(id)world completionHandler:(void (^)(id result, NSError *error))handler;
+- (void)evaluateJavaScript:(NSString *)script inFrame:(id)frame inContentWorld:(id)world completionHandler:(void (^)(id result, NSError *error))handler __attribute__((nonnull(3)));
 - (void)callAsyncJavaScript:(NSString *)body arguments:(NSDictionary *)arguments inFrame:(id)frame inContentWorld:(id)world
-          completionHandler:(void (^)(id result, NSError *error))handler;
+          completionHandler:(void (^)(id result, NSError *error))handler __attribute__((nonnull(4)));
 - (void)takeSnapshotWithConfiguration:(id)configuration completionHandler:(void (^)(NSImage *image, NSError *error))handler;
 - (void)createPDFWithConfiguration:(id)configuration completionHandler:(void (^)(NSData *data, NSError *error))handler;
 - (id)interactionState;

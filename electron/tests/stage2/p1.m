@@ -38,7 +38,7 @@ static NSString *askWithout(FactsHost *host, NSString *tag) {
         return [NSURLCredential credentialWithUser:[tag stringByReplacingOccurrencesOfString:@":" withString:@"-"] password:@"stage2"
                                        persistence:NSURLCredentialPersistenceForSession];
     } copy];
-    NSString *said = [host in:nil wait:@"try { const r = await fetch('/auth'); return r.ok ? await r.text() : 'absent'; } catch { return 'absent'; }"];
+    NSString *said = [host in:factsWorld(nil) wait:@"try { const r = await fetch('/auth'); return r.ok ? await r.text() : 'absent'; } catch { return 'absent'; }"];
     return ![said isKindOfClass:[NSString class]] ? @"error: no answer" : [said stringByReplacingOccurrencesOfString:@"-" withString:@":"];
 }
 
@@ -46,10 +46,10 @@ static NSDictionary *visit(int n, NSString *tag) {
     FactsHost *host = [[[FactsHost alloc] initWithStore:store(n)] autorelease];
     if (![host load:factsURL(factsA, @"/store.html")]) factsFinish(@"incomplete", @"the page did not load");
     if (tag) {
-        [host in:nil wait:[NSString stringWithFormat:@"await write('%@'); return 1", tag]];
+        [host in:factsWorld(nil) wait:[NSString stringWithFormat:@"await write('%@'); return 1", tag]];
         askWithout(host, tag);
     }
-    NSDictionary *said = factsParsed([host in:nil wait:@"return JSON.stringify(await read())"]);
+    NSDictionary *said = factsParsed([host in:factsWorld(nil) wait:@"return JSON.stringify(await read())"]);
     if (![said isKindOfClass:[NSDictionary class]]) factsFinish(@"incomplete", @"a store's page did not answer");
     NSMutableDictionary *found = [NSMutableDictionary dictionaryWithDictionary:said];
     [host close];

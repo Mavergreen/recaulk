@@ -52,8 +52,8 @@ static void f1(void) {
         factsCheck(@"loads", loads);
 
         int refused = bridge->refused;
-        NSArray *answer = factsParsed([host in:nil run:@"JSON.stringify([prompt('recaulk:' + encodeURIComponent('{\"k\":\"claim\",\"s\":\"a guess\"}'))])"]);
-        factsCheck(@"page_refused", @{@"reached": @(bridge->refused == refused + 1), @"answer": [answer count] ? [answer objectAtIndex:0] : @"no answer",
+        NSArray *answer = factsParsed([host in:factsWorld(nil) run:@"JSON.stringify([prompt('recaulk:' + encodeURIComponent('{\"k\":\"claim\",\"s\":\"a guess\"}'))])"]);
+        factsCheck(@"page_refused", @{@"reached": factsBool(bridge->refused == refused + 1), @"answer": [answer count] ? [answer objectAtIndex:0] : @"no answer",
                                       @"preload_same_document": @([bridge->claimed containsObject:@"preload"])});
 
         int persisted[2] = {0, 0};
@@ -66,7 +66,7 @@ static void f1(void) {
             [host->view goBack];
             [host settled:finishes + 1];
             factsUntil(2, ^BOOL { return [bridge->claimed count] == 2; });
-            if (!yes([host in:nil run:@"window.kept"])) continue;
+            if (!yes([host in:factsWorld(nil) run:@"window.kept"])) continue;
             persisted[cross]++;
             if (cross && before && [host process] != before) restoredCrossed++;
             add(restored, [[host->order copy] autorelease]);
@@ -102,7 +102,7 @@ static NSString *const CLOSING =
 static NSDictionary *cellOf(NSString *name, NSDictionary *kept, NSDictionary *answered, NSDictionary *posts) {
     NSString *how = [answered objectForKey:name] ? @"answered" : [kept objectForKey:name], *post = [posts objectForKey:name];
     if (!how && post) how = @"threw";
-    return @{@"sent": @(how != nil), @"prompt": how ? how : @"not called", @"post": post ? post : @"never"};
+    return @{@"sent": factsBool(how != nil), @"prompt": how ? how : @"not called", @"post": post ? post : @"never"};
 }
 static void f2(void) {
     NSArray *events = @[@"beforeunload", @"visibilitychange", @"pagehide", @"unload"];
@@ -127,7 +127,7 @@ static void f2(void) {
         else if ([leg isEqual:@"navigate-other"]) {
             pid_t before = [host process];
             [host load:factsURL(factsB, PLAIN)];
-            factsCheck(@"crossed", @(before && [host process] != before));
+            factsCheck(@"crossed", factsBool(before && [host process] != before));
         }
         else if ([leg isEqual:@"reload"]) {
             int finishes = host->finishes;
@@ -137,7 +137,7 @@ static void f2(void) {
         factsSpin(1.5);
         FactsHost *reader = [[FactsHost alloc] initWithStore:store];
         if (![reader load:factsURL(factsA, PLAIN)]) factsFinish(@"incomplete", [leg stringByAppendingString:@": its records could not be read"]);
-        NSDictionary *kept = factsParsed([reader in:nil run:@"JSON.stringify(Object.assign({}, localStorage))"]);
+        NSDictionary *kept = factsParsed([reader in:factsWorld(nil) run:@"JSON.stringify(Object.assign({}, localStorage))"]);
         if (!loaded && ![kept objectForKey:@"armed"]) factsFinish(@"incomplete", [leg stringByAppendingString:@": the preload did not listen"]);
         if (loaded) {
             factsCheck(@"loaded", cellOf(@"loaded", kept, answered, posts));
@@ -203,7 +203,7 @@ static void f4(void) {
         BOOL loaded = [host load:factsURL(factsA, @"/drawn.html")];
         __block double ticks = 0;
         // a timer that WebKit slows for a hidden page fires each second
-        factsUntil(7, ^BOOL { return (ticks = count([host in:nil run:@"window.ticks"])) >= 5; });
+        factsUntil(7, ^BOOL { return (ticks = count([host in:factsWorld(nil) run:@"window.ticks"])) >= 5; });
         __block id snapshot = nil, pdf = nil;
         [host->view takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image, NSError *error) {
             NSBitmapImageRep *picture = image ? [NSBitmapImageRep imageRepWithData:[image TIFFRepresentation]] : nil;
@@ -241,7 +241,7 @@ static void f5(void) {
     FactsHost *host = [[FactsHost alloc] initWithStore:nil];
     FactsBridge *bridge = [[FactsBridge alloc] initWithHost:host preload:whoIs(@"parent") privateFirst:NO];
     if (![host load:factsURL(factsA, PLAIN)]) factsFinish(@"incomplete", @"the page did not load");
-    BOOL bridged = [[host in:nil run:@"window.who"] isEqual:@"parent"];
+    BOOL bridged = [[host in:factsWorld(nil) run:@"window.who"] isEqual:@"parent"];
     factsCheck(@"started", [bridge explain]);
     __block FactsHost *child = nil;
     __block FactsBridge *childs = nil;
@@ -254,24 +254,24 @@ static void f5(void) {
         return [child make];
     } copy];
     NSUInteger claims = [bridge->tokens count];
-    [host in:nil run:@"window.marker = 'opener'; window.child = window.open('/plain.html?child'); 1"];
+    [host in:factsWorld(nil) run:@"window.marker = 'opener'; window.child = window.open('/plain.html?child'); 1"];
     if (!child) factsFinish(@"incomplete", @"window.open did not reach the host");
     [child settled:1];
     factsUntil(2, ^BOOL { return [childs->claimed count] == 2; });
     factsCheck(@"child", @{@"opener_bridge": @(bridged),
-                           @"own_bridge": @([[child in:nil run:@"window.who"] isEqual:@"child"]),
-                           @"own_secret": @([childs->claimed count] == 2 && !childs->refused && [bridge->tokens count] == claims),
-                           @"opener": @([[child in:nil run:@"window.opener && window.opener.marker"] isEqual:@"opener"])});
+                           @"own_bridge": @([[child in:factsWorld(nil) run:@"window.who"] isEqual:@"child"]),
+                           @"own_secret": factsBool([childs->claimed count] == 2 && !childs->refused && [bridge->tokens count] == claims),
+                           @"opener": @([[child in:factsWorld(nil) run:@"window.opener && window.opener.marker"] isEqual:@"opener"])});
     [childs explain];
 
     child = nil;
-    [host in:nil run:@"window.blank = window.open(''); 1"];
+    [host in:factsWorld(nil) run:@"window.blank = window.open(''); 1"];
     if (!child) factsFinish(@"incomplete", @"window.open('') did not reach the host");
     factsSpin(1);
-    factsCheck(@"blank", @{@"scripts_ran": @([childs->tokens count] > 0 || yes([child in:preloadWorld() run:@"'__recaulk' in window"]))});
+    factsCheck(@"blank", @{@"scripts_ran": factsBool([childs->tokens count] > 0 || yes([child in:preloadWorld() run:@"'__recaulk' in window"]))});
 
     allowed = asked = NO;
-    id isNull = [host in:nil run:@"window.open('/plain.html?denied') === null"];
+    id isNull = [host in:factsWorld(nil) run:@"window.open('/plain.html?denied') === null"];
     factsCheck(@"denied", @{@"asked": @(asked), @"null": @(yes(isNull))});
 
     // in a view of its own, and last, since a call that breaks its page must not take the rest along
@@ -280,7 +280,7 @@ static void f5(void) {
     BOOL there = [asker load:factsURL(factsA, PLAIN)];
     NSDictionary *early = !there ? nil : factsParsed([asker in:preloadWorld() run:@"JSON.stringify(window.early)"]);
     factsCheck(@"early", @{@"root": factsOrNull([early objectForKey:@"root"]), @"zoom": factsOrNull([early objectForKey:@"zoom"]),
-                           @"css": factsOrNull([early objectForKey:@"css"]), @"style": factsOrNull(!early ? nil : factsParsed([asker in:nil run:STYLED]))});
+                           @"css": factsOrNull([early objectForKey:@"css"]), @"style": factsOrNull(!early ? nil : factsParsed([asker in:factsWorld(nil) run:STYLED]))});
 }
 
 // ---- F6: does a path pushed in -performDragOperation:, before WebKit has the drop, reach the page before its drop event? A second
@@ -483,18 +483,18 @@ static void f7(void) {
 // ---- F8: is a page left and gone back to the one that was left, with its script state? Control: a reload, which must be neither.
 
 static NSDictionary *keptState(FactsHost *host) {
-    return @{@"persisted": @(yes([host in:nil run:@"window.kept"])), @"state_kept": @([[host in:nil run:@"window.state"] isEqual:@"set"])};
+    return @{@"persisted": @(yes([host in:factsWorld(nil) run:@"window.kept"])), @"state_kept": @([[host in:factsWorld(nil) run:@"window.state"] isEqual:@"set"])};
 }
 static void f8(void) {
     FactsHost *host = plainHost(@"/kept.html");
-    [host in:nil run:@"window.state = 'set'"];
+    [host in:factsWorld(nil) run:@"window.state = 'set'"];
     if (![host load:factsURL(factsA, PLAIN)]) factsFinish(@"incomplete", @"the second page did not load");
     int finishes = host->finishes;
     [host->view goBack];
     [host settled:finishes + 1];
     factsSpin(0.5);
     factsCheck(@"back", keptState(host));
-    [host in:nil run:@"window.state = 'set'"];
+    [host in:factsWorld(nil) run:@"window.state = 'set'"];
     finishes = host->finishes;
     [host->view reload];
     [host settled:finishes + 1];
@@ -512,13 +512,13 @@ static NSString *evalIn(FactsHost *host, id world) {
 }
 static void f9(void) {
     FactsHost *host = plainHost(@"/plain.html?csp=script-src%20'self'");
-    factsCheck(@"page", evalIn(host, nil));
+    factsCheck(@"page", evalIn(host, factsWorld(nil)));
     factsCheck(@"worlds", @{@"preload": evalIn(host, preloadWorld()), @"private": evalIn(host, factsWorld(@"recaulk-private"))});
     FactsHost *none = [[FactsHost alloc] initWithStore:nil];
     [none preload:@"window.began = true; window.string = 'blocked'; new Function(\"window.string = 'ran'\")();" world:preloadWorld() everyFrame:NO];
     if (![none load:factsURL(factsA, @"/plain.html?csp=script-src%20'none'")]) factsFinish(@"incomplete", @"the page with script-src 'none' did not load");
     factsCheck(@"string_preload", yes([none in:preloadWorld() run:@"window.began"]) ? [none in:preloadWorld() run:@"window.string"] : @"blocked");
-    factsCheck(@"without_policy", evalIn(plainHost(PLAIN), nil));
+    factsCheck(@"without_policy", evalIn(plainHost(PLAIN), factsWorld(nil)));
 }
 
 // ---- F10: with read access to /, does a file: page show an image from another directory, and does its fetch read a file there? Control:
@@ -531,7 +531,7 @@ static NSString *const REACH =
     @"return JSON.stringify({ image, fetch: fetched });";
 static NSDictionary *reach(FactsHost *host, NSString *image, NSString *text) {
     NSString *body = [NSString stringWithFormat:@"const IMAGE = '%@', TEXT = '%@';\n%@", image, text, REACH];
-    NSDictionary *found = factsParsed([host in:nil wait:body]);
+    NSDictionary *found = factsParsed([host in:factsWorld(nil) wait:body]);
     if (![found isKindOfClass:[NSDictionary class]]) factsFinish(@"incomplete", @"a page could not say what it reached");
     return found;
 }
@@ -593,7 +593,7 @@ static void f11(void) {
     NSProgress *progress = [host->download progress];
     [progress removeObserver:host forKeyPath:@"completedUnitCount"];
     factsCheck(@"progress", @{@"steps": @(host->steps), @"completed": @([progress completedUnitCount]), @"total": @([progress totalUnitCount]),
-                              @"main_thread": @(host->offMain == 0)});
+                              @"main_thread": factsBool(host->offMain == 0)});
     NSDictionary *file = [[NSFileManager defaultManager] attributesOfItemAtPath:host->path error:NULL];
     factsCheck(@"file", @{@"bytes": @([file fileSize]), @"served": @(served)});
 }
@@ -635,10 +635,10 @@ static NSString *place(FactsHost *host) {
         else [NSApp stopModalWithCode:NSAlertSecondButtonReturn];
     });
     dispatch_resume(look);
-    [host in:nil run:PLACE];
+    [host in:factsWorld(nil) run:PLACE];
     __block NSString *found = nil;
     factsUntil(9, ^BOOL {
-        found = [[host in:nil run:@"window.place"] retain];
+        found = [[host in:factsWorld(nil) run:@"window.place"] retain];
         return prompted || [found length];
     });
     over = YES;
@@ -653,7 +653,7 @@ static void f12(void) {
     denies->decision = 2;
     NSString *denied = place(denies);
     factsCheck(@"handler_denies", @{@"asked": @(denies->asked), @"geolocation": denied});
-    id notifications = [plainHost(PLAIN) in:nil wait:@"return typeof Notification === 'undefined' ? 'absent' : await Notification.requestPermission();"];
+    id notifications = [plainHost(PLAIN) in:factsWorld(nil) wait:@"return typeof Notification === 'undefined' ? 'absent' : await Notification.requestPermission();"];
     if (!notifications) factsFinish(@"incomplete", @"Notification.requestPermission() did not answer");
     factsCheck(@"notifications", notifications);
     // last, because the system may put a question of its own on the screen
@@ -672,7 +672,7 @@ static void f13(void) {
     NSMutableDictionary *same = [NSMutableDictionary dictionary];
     for (NSArray *one in @[@[@"pushState", @"history.pushState({}, '', '/plain.html?pushed'), 1"], @[@"fragment", @"location.hash = 'here', 1"]]) {
         int before = host->commits;
-        [host in:nil run:[one objectAtIndex:1]];
+        [host in:factsWorld(nil) run:[one objectAtIndex:1]];
         factsSpin(0.7);
         [same setObject:@(host->commits - before) forKey:[one objectAtIndex:0]];
     }
@@ -680,12 +680,12 @@ static void f13(void) {
     int before = host->commits;
     double injected = count([host in:preloadWorld() run:@"window.injected"]);
     [host in:preloadWorld() run:@"window.before = document.before = true"];
-    [host in:nil run:@"document.open(); document.write('<p>written</p>'); document.close(); 1"];
+    [host in:factsWorld(nil) run:@"document.open(); document.write('<p>written</p>'); document.close(); 1"];
     factsSpin(0.7);
     BOOL sameWindow = yes([host in:preloadWorld() run:@"window.before === true"]);
     factsCheck(@"document_open", @{@"commits": @(host->commits - before), @"same_window": @(sameWindow),
                                    @"same_document": @(yes([host in:preloadWorld() run:@"document.before === true"])),
-                                   @"injected_again": @(count([host in:preloadWorld() run:@"window.injected"]) > (sameWindow ? injected : 0))});
+                                   @"injected_again": factsBool(count([host in:preloadWorld() run:@"window.injected"]) > (sameWindow ? injected : 0))});
     before = host->commits;
     [host in:preloadWorld() run:@"window.old = true"];
     [host load:factsURL(factsA, @"/plain.html?next")];
@@ -730,10 +730,10 @@ static void f14(void) {
             factsCheck(name, @{@"to_host": @(toHost), @"to_page": @(toPage)});
             continue;
         }
-        factsCheck(name, @{@"character_set": said([host in:nil run:@"document.characterSet"]), @"to_host": @(toHost), @"to_page": @(toPage)});
-        [host in:nil run:[NSString stringWithFormat:@"prompt('stage2:raw' + %@), 1", HARD_JS]];
+        factsCheck(name, @{@"character_set": said([host in:factsWorld(nil) run:@"document.characterSet"]), @"to_host": @(toHost), @"to_page": @(toPage)});
+        [host in:factsWorld(nil) run:[NSString stringWithFormat:@"prompt('stage2:raw' + %@), 1", HARD_JS]];
         [raw setObject:!plain ? @"not seen" : [plain isEqual:HARD] ? @"unchanged" : @"changed" forKey:name];
-        NSString *came = [host in:nil run:[NSString stringWithFormat:@"((text) => text === null ? 'null' : text === %@ ? 'unchanged' : 'changed')"
+        NSString *came = [host in:factsWorld(nil) run:[NSString stringWithFormat:@"((text) => text === null ? 'null' : text === %@ ? 'unchanged' : 'changed')"
                                                                      @"(prompt('stage2:back'))", HARD_JS]];
         [back setObject:said(came) forKey:name];
     }
@@ -771,7 +771,7 @@ static NSDictionary *popup(FactsHost *host) {
         menu = [[note object] retain];
         later(1, ^{
             without = open;
-            [host->view evaluateJavaScript:CALL inFrame:nil inContentWorld:nil completionHandler:^(id result, NSError *error) {}];
+            [host->view evaluateJavaScript:CALL inFrame:nil inContentWorld:factsWorld(nil) completionHandler:^(id result, NSError *error) {}];
             later(1, ^{
                 after = open;
                 [menu cancelTracking];
@@ -783,7 +783,7 @@ static NSDictionary *popup(FactsHost *host) {
         if ([note object] == menu) open = NO;
     }];
     // UnifiedWebPreferences.yaml -- a select's showPicker() is off by default there, so the click is what is likely to open it
-    [host->view evaluateJavaScript:@"document.querySelector('select').showPicker(), 1" inFrame:nil inContentWorld:nil
+    [host->view evaluateJavaScript:@"document.querySelector('select').showPicker(), 1" inFrame:nil inContentWorld:factsWorld(nil)
                  completionHandler:^(id result, NSError *error) {}];
     if (!factsUntil(3, ^BOOL { return began; })) {
         [tried addObject:@"click"];
@@ -804,10 +804,10 @@ static void f15(void) {
         [host show];
         if (![host load:factsURL(factsA, @"/states.html")]) factsFinish(@"incomplete", @"the page did not load");
         factsSpin(0.5);
-        if (!called) factsCheck(@"call", @(called = yes([host in:nil run:@"prompt('stage2:call') === 'answered'"])));
-        BOOL (^there)(void) = ^BOOL { return yes([host in:nil run:[one objectAtIndex:2]]); };
+        if (!called) factsCheck(@"call", @(called = yes([host in:factsWorld(nil) run:@"prompt('stage2:call') === 'answered'"])));
+        BOOL (^there)(void) = ^BOOL { return yes([host in:factsWorld(nil) run:[one objectAtIndex:2]]); };
         NSMutableArray *tried = [NSMutableArray arrayWithObject:@"script"];
-        [host in:nil run:[one objectAtIndex:4]];
+        [host in:factsWorld(nil) run:[one objectAtIndex:4]];
         BOOL began = factsUntil(3, there), without = NO, after = NO;
         if (!began) {
             [tried addObject:@"click"];
@@ -817,10 +817,10 @@ static void f15(void) {
         if (began) {
             factsSpin(1);
             without = there();
-            [host in:nil run:CALL];
+            [host in:factsWorld(nil) run:CALL];
             factsSpin(1);
             after = there();
-            [host in:nil run:[one objectAtIndex:3]];
+            [host in:factsWorld(nil) run:[one objectAtIndex:3]];
             factsSpin(1.5);
         }
         factsCheck([one objectAtIndex:0], @{@"began": @(began), @"tried": tried, @"without_call": @(without), @"after_call": @(after)});
@@ -848,7 +848,7 @@ static void f16(void) {
         if ([seen count] != 2) factsFinish(@"incomplete", @"a page could not say what it claimed");
         id claim = [seen objectAtIndex:0];
         NSMutableDictionary *found = [NSMutableDictionary dictionaryWithDictionary:@{
-            @"claim": claim == [NSNull null] ? @"null" : [claim isEqual:@"a token"] ? @"answered" : @"not made", @"commit": @(host->commits == before + 1)}];
+            @"claim": claim == [NSNull null] ? @"null" : [claim isEqual:@"a token"] ? @"answered" : @"not made", @"commit": factsBool(host->commits == before + 1)}];
         if ([[one objectAtIndex:0] isEqual:@"sandboxed"]) [found setObject:@([[seen objectAtIndex:1] isEqual:@"null"]) forKey:@"header"];
         factsCheck([one objectAtIndex:0], found);
     }
