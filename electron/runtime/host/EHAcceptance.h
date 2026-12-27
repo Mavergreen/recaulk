@@ -47,6 +47,10 @@ extern NSString *const EHAcceptanceErrorDomain;
 - (BOOL)acceptSwitch:(NSString *)name value:(NSString *)value error:(NSError **)error;
 - (BOOL)acceptArgument:(NSString *)argument error:(NSError **)error;
 
+// What the engine noted, by EHWKSetup's observe. An entry is one that a page named: only an id of the inventory has a line, and none
+// whose status is full.
+- (void)note:(NSString *)kind fields:(NSDictionary *)fields;
+
 // The lines are written on a queue of their own, because writing one may wait. Before the app ends, this waits for those that
 // are left, for 2 seconds at most each time that it is called. After that they may be lost, and the last one torn.
 - (void)finishObservations;

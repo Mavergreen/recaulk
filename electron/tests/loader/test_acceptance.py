@@ -565,5 +565,24 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(self.lines(), [record("switches")] * 3)
 
 
+    # -- what the engine noted
+
+    def test_what_the_engine_noted_is_written(self):
+        """An entry comes from the app's own world, so it may be any word; and each kind has its own fields."""
+        self.begin()
+        for kind, fields in (("entry-used", {"entry": "api:app.quit"}), ("entry-used", {"entry": "api:app.focus"}),
+                             ("late-message-refused", {"count": 1, "message": "send", "origin": "remote"}),
+                             ("sync-unanswered", {"count": 2, "origin": "file"})):
+            self.ask("note", kind=kind, fields=fields)
+        self.assertEqual(self.lines(), [{"kind": "entry-used", "entry": "api:app.quit", "status": "unavailable"},
+                                        {"kind": "entry-used", "entry": "api:app.focus", "status": "unverified"},
+                                        {"kind": "late-message-refused", "count": 1, "message": "send", "origin": "remote"},
+                                        {"kind": "sync-unanswered", "count": 2, "origin": "file"}])
+        for kind, fields in (("entry-used", {"entry": "api:app.getVersion"}), ("entry-used", {"entry": "api:nothing"}), ("entry-used", {"entry": 7}), ("entry-used", {"entry": "<nul>"}),
+                             ("entry-used", {}), ("configuration-created", {"creation": "browser-window"}), ("launched", {}), (None, {})):
+            self.ask("note", kind=kind, fields=fields)
+        self.ask("note", kind="sync-unanswered", fields={"count": 1, "origin": "file"}, thread=True)     # not where the engine tells it
+        self.assertEqual(len(self.lines()), 4)
+
 if __name__ == "__main__":
     unittest.main()

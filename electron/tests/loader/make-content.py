@@ -1,7 +1,7 @@
 # platform: host-agnostic -- python3 and its standard library
 # spec: electron/content/schemas/requirements-schema.json, presentations -- C = 0 presents nothing, so it refuses every app.
-#       This makes a C = 1 for the loader's test library alone: it presents Electron, enforces every class, has withdrawn an entry, and says less of
-#       api:app.quit. loader.sh checks that the shipped library has the committed content
+#       This makes a C = 1 for the loader's test library alone: it presents Electron, enforces every class, has withdrawn an entry, says less of
+#       api:app.quit and all of api:app.getVersion. loader.sh checks that the shipped library has the committed content
 #   usage: python3 make-content.py DIRECTORY
 import os
 import sys
@@ -21,6 +21,7 @@ def change(d):
         for side in ("negative", "positive"):
             x["fixtures"][side] = ["%s#%s-%s" % (TEST.split("#")[0], k, side) for k in sorted(x["creations"])]
     [e.update(status="unavailable") for e in d["inventory.json"]["entries"] if e["id"] == "api:app.quit"]
+    [e.update(status="full", tests=[TEST]) for e in d["inventory.json"]["entries"] if e["id"] == "api:app.getVersion"]
     node = d["requirements.json"]["node"]
     node.append(dict(node[0], floor="26.1.0-mavericks.1", modules=147, napi=11))
     d["requirements.json"]["presentations"] = [{"chrome": None, "electron": [["9.4.4", None]], "reason": "loader-test-presentation", "test": TEST}]

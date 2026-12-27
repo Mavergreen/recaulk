@@ -142,6 +142,7 @@ static NSDictionary *one(NSDictionary *r) {
     else if ([op isEqualToString:@"path"]) ok = [acceptance acceptSessionPathWithError:&error];
     else if ([op isEqualToString:@"switch"]) ok = [acceptance acceptSwitch:given(r, @"name") value:given(r, @"value") error:&error];
     else if ([op isEqualToString:@"argument"]) ok = [acceptance acceptArgument:given(r, @"argument") error:&error];
+    else if ([op isEqualToString:@"note"]) [acceptance note:r[@"kind"] fields:r[@"fields"]];
     else if ([op isEqualToString:@"block"]) pthread_mutex_lock(&gate);
     else if ([op isEqualToString:@"unblock"]) pthread_mutex_unlock(&gate);
     else if ([op isEqualToString:@"finish"]) {

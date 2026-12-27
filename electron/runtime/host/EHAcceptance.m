@@ -461,6 +461,33 @@ static BOOL isInside(const char *resources, const char *path) {
            [self refuseRecord:Switches description:[NSString stringWithFormat:@"The command-line argument %@ isn't available in this converted app", argument] why:why error:error];
 }
 
+- (void)note:(NSString *)kind fields:(NSDictionary *)fields {
+    if (!isHere(NULL)) return;
+    static const char *const kinds[] = {"entry-used", "late-message-refused", "sync-unanswered"};
+    EHEvent event = {.count = [fields[@"count"] integerValue]};
+    for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) if ([kind isEqual:@(kinds[i])]) event.kind = kinds[i];
+    if (!event.kind) return;
+    if ([kind isEqual:@"entry-used"]) {
+        const EHContent *content = EHContentBuiltIn();
+        const char *asked = textOf(fields[@"entry"]);
+        const EHJSON *entry = asked ? EHContentEntry(content, asked) : NULL;
+        if (!entry) return;
+        event.entry = EHJSONString(EHJSONMember(entry, "id"));
+        event.status = EHContentStatus(content, event.entry, EHReceiptVersion(_start->receipt));
+        if (event.status && !strcmp(event.status, "full")) return;
+    }
+    const EHRun *run = &_start->run;
+    NSString *message = fields[@"message"], *origin = fields[@"origin"];
+    dispatch_group_async(_lines, _writer, ^{
+        @autoreleasepool {
+            EHEvent line = event;
+            line.message = [message UTF8String];
+            line.origin = [origin UTF8String];
+            EHObserveEvent(run, &line);
+        }
+    });
+}
+
 - (void)finishObservations { dispatch_group_wait(_lines, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(SecondsToFinish * NSEC_PER_SEC))); }
 
 @end
