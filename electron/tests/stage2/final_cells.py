@@ -1,7 +1,9 @@
 # platform: Python 2.7 in the guest, Python 3 on the runner
 # spec: run_fixtures.py judge and expectation -- take expectations only from the
 # recorded reference and the reviewed differences. A guest supplies observations.
+import copy
 import json
+import re
 
 
 def same(left, right):
@@ -12,6 +14,33 @@ def matches(claim, value):
     if 'one_of' in claim:
         return any(same(value, option) for option in claim['one_of'])
     return same(value, claim['want'])
+
+
+def for_launch(slug, reference, actual):
+    """Use only the driver's fresh inputs, never the app's suggested expectations."""
+    if slug not in ('browser-window-default-store', 'window-open-bridge', 'window-open-page'):
+        return reference
+    adjusted = copy.deepcopy(reference)
+    if slug == 'browser-window-default-store':
+        token = actual['inputs']['token']
+        control = adjusted['controls']['it is written']
+        claim = adjusted['claims']['after a relaunch']
+        old = control['want']['cookie']
+        if not all(re.match(r'^[0-9a-f]{32}\Z', value) for value in (old, token)):
+            raise ValueError('invalid store token')
+        for item in (control, claim):
+            for field in ('want', 'got'):
+                if item[field] != dict.fromkeys(('cookie', 'localStorage', 'indexedDB'), old):
+                    raise ValueError('inconsistent recorded storage')
+                item[field] = dict.fromkeys(item[field], token)
+    else:
+        port = actual['inputs']['port']
+        opener = adjusted['claims']['its opener']
+        if (type(port) is not int or port < 1 or port > 65535 or opener['got'] != opener['want']
+                or not re.match(r'^http://127[.]0[.]0[.]1:[0-9]+/page[.]html\Z', opener['want'])):
+            raise ValueError('invalid opener')
+        opener['got'] = opener['want'] = 'http://127.0.0.1:%d/page.html' % port
+    return adjusted
 
 
 def fixture(reference, actual, difference, negative):
@@ -51,7 +80,8 @@ def judge(cell, genuine, answers, known):
         for about in cell[sign]:
             slug = cell['kind'] + '-' + about
             try:
-                result = fixture(source[slug], answers[slug], differences.get(about, {}), sign == 'negative')
+                reference = for_launch(slug, source[slug], answers[slug])
+                result = fixture(reference, answers[slug], differences.get(about, {}), sign == 'negative')
             except (KeyError, TypeError, ValueError, AttributeError):
                 result = 'INCOMPLETE'
             if result == 'FAIL':

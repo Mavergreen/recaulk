@@ -91,6 +91,15 @@ def measurement(name, result):
         return 'INCOMPLETE'
 
 
+def unique_stores(cells, fixtures):
+    try:
+        tokens = [fixtures[cell['class']]['browser-window-default-store']['inputs']['token']
+                  for cell in cells if cell['kind'] == 'browser-window' and 'default-store' in cell['positive']]
+        return len(tokens) == len(set(tokens))
+    except (KeyError, TypeError):
+        return False
+
+
 def conditions(path):
     return [('fresh-user', lanes.fresh_verdict(path).split()[0]),
             ('network filter', lanes.filter_verdict(path, ['stage2-final']).split()[0])]
@@ -119,6 +128,7 @@ def judge(lines, table, cells, references, known, bridge, environment=()):
     for name in sorted(CHECKS):
         rows.append((name, measurement(name, data.get(name))))
     fixtures = data.get('fixtures')
+    rows.append(('distinct storage tokens', 'PASS' if unique_stores(cells, fixtures) else 'INCOMPLETE'))
     for version in sorted(references):
         genuine = references[version]
         if not isinstance(genuine, dict) or genuine.get('electron') != version:

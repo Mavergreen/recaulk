@@ -3,6 +3,7 @@
 #import "wk_scripts.h"
 #include <arpa/inet.h>
 #include <libproc.h>
+#include <unistd.h>
 
 // spec: engine_host.m FakePrint -- it also replaces what a WKWebView gives to print with, before any case could ask for it
 static id fakePrint(id self, SEL command, NSPrintInfo *info) { return [NSPrintOperation printOperationWithView:self]; }
@@ -18,7 +19,27 @@ static NSString *textOf(EHIPCPayload *message) { return [firstArgument(message, 
 static NSString *resultOf(EHIPCPayload *result) { return [EHWKCloneValue([result wire]) description]; }
 static EHIPCPayload *pushed(NSString *text) { return wkEvent(@"unit", @[text]); }
 static EHIPCPayload *replied(NSString *text) { return wkAnswer(text); }
-static void needsKeptStore(void (*use)(void)) { gNotRun = "a store in memory keeps no cache"; }
+// Only run C asks for this. Other cases keep their in-memory store, including on the guest.
+static void needsKeptStore(void (*use)(void)) {
+    const char *guest = getenv("RECAULK_DISPOSABLE_GUEST");
+    const char *asked = getenv("RECAULK_ELECTRON_PROBES");
+    if (!guest || strcmp(guest, "1") || !asked || strcmp(asked, "true") ||
+        access("/usr/local/sbin/guest-macosx-shutdown", X_OK) != 0) {
+        gNotRun = "a store in memory keeps no cache";
+        return;
+    }
+    NSError *error = nil;
+    EHWKEngine *kept = [EHWKEngine engineWithBundleIdentifier:@"dev.mavergreen.recaulk.probe.cache"
+                                                    scripts:wkScripts() error:&error];
+    CHECK(kept != nil, @"%@", error);
+    if (!kept) return;
+    [kept setRunsWithoutReceipt:YES];
+    [[kept setup] setVersions:[[(EHWKEngine *)gEngine setup] versions]];
+    [[kept setup] setSystemVersion:[[(EHWKEngine *)gEngine setup] systemVersion]];
+    id<EHEngine> previous = gEngine;
+    @try { gEngine = kept; use(); }
+    @finally { gEngine = previous; }
+}
 static void useAsItIs(void (*use)(void)) { use(); }   // its store is in memory, and no one else's
 const EHForms kWKForms = {.withCookies = useAsItIs, .withCache = needsKeptStore, .textOf = textOf, .resultOf = resultOf, .push = pushed, .reply = replied, .attributed = YES};
 

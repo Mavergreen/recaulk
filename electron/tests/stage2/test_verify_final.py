@@ -54,6 +54,14 @@ class Acceptance(unittest.TestCase):
     def test_a_standalone_log_needs_filter_and_user(self):
         self.assertEqual(verify.conditions(os.devnull), [('fresh-user', 'INCOMPLETE'), ('network filter', 'INCOMPLETE')])
 
+    def test_store_inputs_cannot_be_reused(self):
+        token = 'a' * 32
+        stores = {name: {'browser-window-default-store': {'inputs': {'token': token}}} for name in ('A1', 'A3')}
+        cells = [{'class': name, 'positive': ['default-store'], 'kind': 'browser-window'} for name in stores]
+        self.assertFalse(verify.unique_stores(cells, stores))
+        stores['A3']['browser-window-default-store']['inputs']['token'] = 'b' * 32
+        self.assertTrue(verify.unique_stores(cells, stores))
+
     def test_leak_observations(self):
         for field, value, want in [('made', 99, 'INCOMPLETE'), ('most', 3, 'INCOMPLETE'), ('during', 12, 'INCOMPLETE'),
                                   ('loaded', 9, 'INCOMPLETE'), ('end', -1, 'INCOMPLETE'), ('most', True, 'INCOMPLETE')]:

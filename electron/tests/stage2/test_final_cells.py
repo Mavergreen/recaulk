@@ -1,6 +1,7 @@
 # platform: host-agnostic -- synthetic fixture records
 # spec: required-slugs.json and expected-differences.json
 import copy
+import json
 import os
 import sys
 import unittest
@@ -62,6 +63,40 @@ class Cells(unittest.TestCase):
         self.genuine['whole'] = True
         self.permission['claims'] = None
         self.assertEqual(self.verdict(), 'INCOMPLETE')
+
+
+class RecordedInputs(unittest.TestCase):
+    def test_new_launch_values_across_both_versions(self):
+        def read(name):
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name)) as f:
+                return json.load(f)
+
+        known = read('expected-differences.json')
+        a, b = (read('expected/%s.json' % version) for version in ('28.3.3', '44.12.2'))
+        for cell in read('required-slugs.json')['cells']:
+            answers = copy.deepcopy(a['fixtures'][cell['class']])
+            for slug, answer in answers.items():
+                for claim in answer['claims'].values():
+                    claim['got'] = claim['want'] if 'want' in claim else claim['one_of'][0]
+                if slug == 'browser-window-default-store':
+                    answer['inputs'] = {'token': answer['controls']['it is written']['got']['cookie']}
+                elif slug in ('window-open-bridge', 'window-open-page'):
+                    answer['inputs'] = {'port': int(answer['claims']['its opener']['got'].split(':')[-1].split('/')[0])}
+            for reference in (a, b):
+                self.assertEqual(final_cells.judge(cell, reference, answers, known), 'PASS', cell)
+            for slug, answer in answers.items():
+                if 'inputs' not in answer or not slug.startswith(cell['kind'] + '-'):
+                    continue
+                original = copy.deepcopy(answer)
+                claim = answer['claims']
+                if 'token' in answer['inputs']:
+                    claim['after a relaunch']['got']['cookie'] = 'another app'
+                else:
+                    claim['its opener']['got'] = 'http://127.0.0.1:1/page.html'
+                self.assertEqual(final_cells.judge(cell, a, answers, known), 'FAIL ' + slug)
+                answers[slug] = original
+                del original['inputs']
+                self.assertTrue(final_cells.judge(cell, a, answers, known).startswith('INCOMPLETE'))
 
 
 if __name__ == '__main__':
