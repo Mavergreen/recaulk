@@ -32,7 +32,7 @@ def judge(found):
         doubts = [words for held, words in (
             (one["user"] == NAME, "the probes ran as %s" % one["user"]),
             (one["made_by_this_run"] is True, "%s was not made by this run" % one["user"]),
-            (one["admin"] is False, "%s is an administrator" % one["user"]),
+            (one["admin"] is False, "unknown admin status" if one["admin"] is None else "%s is an administrator" % one["user"]),
             (type(one["uid"]) is int and one["uid"] > 500, "the uid is %s" % one["uid"]),
             (one["home"] == "/Users/%s" % NAME, "the home is %s" % one["home"]),
             (one["session"] == "Aqua", "the session is %s" % one["session"]),
@@ -59,9 +59,18 @@ def look():
         session = subprocess.Popen(["/bin/launchctl", "managername"], stdout=subprocess.PIPE).communicate()[0].decode("ascii", "replace").strip()
     except OSError as error:
         session = "unknown: %s" % error
+    # A build host can lack both. Only an explicit False and the expected console owner qualify.
+    try:
+        admin = ADMIN in os.getgroups() or me.pw_gid == ADMIN or me.pw_name in grp.getgrgid(ADMIN).gr_mem
+    except (KeyError, EnvironmentError):
+        admin = None
+    try:
+        console = pwd.getpwuid(os.stat("/dev/console").st_uid).pw_name
+    except (KeyError, EnvironmentError):
+        console = None
     return {"mode": "fresh-user", "user": me.pw_name, "uid": me.pw_uid, "home": me.pw_dir, "made_by_this_run": made_it,
-            "admin": ADMIN in os.getgroups() or me.pw_gid == ADMIN or me.pw_name in grp.getgrgid(ADMIN).gr_mem,
-            "console": pwd.getpwuid(os.stat("/dev/console").st_uid).pw_name, "session": session,
+            "admin": admin,
+            "console": console, "session": session,
             "webkit_before": sorted(os.listdir(kept)) if os.path.isdir(kept) else None}
 
 
