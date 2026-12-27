@@ -484,6 +484,7 @@ async function test_codec_is_the_only_encoder() {
   assert.deepStrictEqual(wrong, []);
 }
 
+process.exitCode = 1;           // until it is through: Node ends with 0 when a case waits for what never comes
 (async () => {
   let failed = 0;
   for (const test of [test_same_bytes_and_results_as_upstream, test_the_harness_delivers,

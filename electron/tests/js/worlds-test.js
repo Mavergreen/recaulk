@@ -1053,6 +1053,7 @@ test('the private world beats and tells when the page is heard, and only that', 
   assert.deepStrictEqual(view.refused, []);
 });
 
+process.exitCode = 1;           // until it is through: Node ends with 0 when a case waits for what never comes
 (async () => {
   let failed = 0;
   const only = process.argv[2];

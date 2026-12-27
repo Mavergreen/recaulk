@@ -761,11 +761,13 @@ const cases = {
   },
 };
 
+process.exitCode = 1;           // until it is through: Node ends with 0 when a case waits for what never comes
 (async () => {
   let failed = 0;
   for (const [name, run] of Object.entries(cases)) {
     try { await run(); } catch (error) { failed++; console.error(`FAIL: ${name}: ${error.stack}`); }
   }
   if (failed) process.exit(1);
+  process.exitCode = 0;
   console.log(`load OK (${Object.keys(cases).length} cases)`);
 })();

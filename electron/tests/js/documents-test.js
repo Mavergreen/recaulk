@@ -1905,6 +1905,7 @@ const cases = {
   },
 };
 
+process.exitCode = 1;           // until it is through: Node ends with 0 when a case waits for what never comes
 (async () => {
   let failed = 0;
   for (const [name, run] of Object.entries(cases)) {
