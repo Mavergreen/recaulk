@@ -41,5 +41,6 @@ struct kp_record {
 int kp_records_check(const struct kp_plan *p, struct kp_result *r);
 struct kp_record *kp_records_add(const struct kp_plan *p);	/* NULL when the table is full */
 void kp_records_drop(struct kp_record *rec);
+int kp_records_has(const struct kp_record *rec);		/* rec is one of the table's, in use; any pointer may be asked about */
 int kp_records_held(void);					/* how many are in use */
 #endif

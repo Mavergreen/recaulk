@@ -28,7 +28,7 @@ if compiling; then
   # platform: mach_header_64 filetype 0xb is MH_KEXT_BUNDLE
   "$OTOOL" -hv "$bin" | grep -q 'KEXTBUNDLE' || bad "the binary is not MH_KEXT_BUNDLE"
   "$NM" -m "$bin" | awk '/ external / && !/private external/ && !/undefined/ { print $NF }' | LC_ALL=C sort -u > "$O/got"
-  printf '%s\n' _kmod_info _kp_resolve > "$O/want"
+  printf '%s\n' _kmod_info _kp_apply _kp_resolve _kp_restore > "$O/want"
   cmp -s "$O/want" "$O/got" || bad "its exports differ (< missing, > extra): $(diff "$O/want" "$O/got" | grep '^[<>]' | tr '\n' ' ')"
   for f in Contents/Info.plist "Contents/MacOS/$N"; do
     cmp -s "$K/$f" "$O/again/deeper/$N.kext/$f" || bad "$f differs between two builds"

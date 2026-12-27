@@ -328,3 +328,12 @@ kp_records_held(void)
 		n += kp_table[t].used != 0;
 	return n;
 }
+
+int
+kp_records_has(const struct kp_record *rec)
+{
+	for (int t = 0; t < KP_MAX_RECORDS; t++)
+		if (rec == &kp_table[t])
+			return kp_table[t].used != 0;
+	return 0;
+}

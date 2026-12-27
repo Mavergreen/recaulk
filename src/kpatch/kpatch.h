@@ -108,4 +108,15 @@ _Static_assert(sizeof(struct kp_site) == 80 && __builtin_offsetof(struct kp_site
 _Static_assert(sizeof(struct kp_plan) == 56 && __builtin_offsetof(struct kp_plan, uuid) == 24
     && __builtin_offsetof(struct kp_plan, sites) == 40, "kexts compile this in");
 _Static_assert(sizeof(struct kp_result) == 104, "kexts compile this in");
+
+struct kp_handle;
+/* One plan, in one stop of every CPU: all of it or none. 0 with KP_APPLIED and *h; otherwise nothing was written, *h is NULL,
+   and the errno goes with r->state: EINVAL KP_REFUSED, EALREADY KP_HELD, EAGAIN KP_CPUS, ESRCH KP_DIFFERS, EBUSY KP_CLASH.
+   The library keeps its own copy of the plan. Make this the last step of the kext's start that can fail: a kext
+   whose start fails is unloaded without its stop, and the kernel would jump into its freed memory. */
+int kp_apply(const struct kp_plan *plan, struct kp_handle **h, struct kp_result *r);
+/* Puts back the kernel's bytes, all or none. 0 with KP_RESTORED, and h is gone; otherwise the plan stands, h is still good,
+   and the kext must refuse to stop: EINVAL KP_REFUSED (a KP_NEVER plan, or no such handle), EAGAIN KP_CPUS, ESRCH
+   KP_DIFFERS (the kernel no longer holds what the plan wrote). */
+int kp_restore(struct kp_handle *h, struct kp_result *r);
 #endif

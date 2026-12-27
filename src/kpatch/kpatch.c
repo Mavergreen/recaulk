@@ -13,6 +13,7 @@
 #include "kpatch.h"
 #include "kpatch_kext.h"
 #include "rules.h"
+#include "apply.h"
 
 extern int printf(const char *, ...);
 extern int snprintf(char *, size_t, const char *, ...);
@@ -72,19 +73,11 @@ kp_run_resolver(void)
 	return kp_res.err;
 }
 
-__attribute__((visibility("default"))) int
-kp_resolve(const char *const *names, uint64_t *live, size_t n, struct kp_kernel *k, char *why, size_t whylen)
+static int
+kp_resolve_locked(const char *const *names, uint64_t *live, size_t n, struct kp_kernel *k, char *why, size_t whylen)
 {
 	int err;
-	if (n > KP_MAX_NAMES || k == NULL || (n != 0 && live == NULL) || !kp_names_ok(names, n)) {
-		for (size_t i = 0; live != NULL && i < n; i++)
-			live[i] = 0;
-		if (why != NULL)
-			snprintf(why, whylen, "at most %d names, none NULL or empty, and somewhere to put the answers", KP_MAX_NAMES);
-		return EINVAL;
-	}
 	memset(k, 0, sizeof *k);
-	lck_mtx_lock(kp_call_lock);
 	memset(&kp_res, 0, sizeof kp_res);	/* found is 0 for every name, whatever fails first */
 	for (size_t i = 0; i < n; i++)
 		kp_res.want[i].name = names[i];
@@ -106,7 +99,61 @@ kp_resolve(const char *const *names, uint64_t *live, size_t n, struct kp_kernel 
 			k->text_size = kp_res.k.text_vmsize;
 		}
 	}
-	err = kp_resolve_result(err, kp_res.why, kp_res.want, n, kp_res.slide, live, why, whylen);
+	return kp_resolve_result(err, kp_res.why, kp_res.want, n, kp_res.slide, live, why, whylen);
+}
+
+__attribute__((visibility("default"))) int
+kp_resolve(const char *const *names, uint64_t *live, size_t n, struct kp_kernel *k, char *why, size_t whylen)
+{
+	int err;
+	if (n > KP_MAX_NAMES || k == NULL || (n != 0 && live == NULL) || !kp_names_ok(names, n)) {
+		for (size_t i = 0; live != NULL && i < n; i++)
+			live[i] = 0;
+		if (why != NULL)
+			snprintf(why, whylen, "at most %d names, none NULL or empty, and somewhere to put the answers", KP_MAX_NAMES);
+		return EINVAL;
+	}
+	lck_mtx_lock(kp_call_lock);
+	err = kp_resolve_locked(names, live, n, k, why, whylen);
+	lck_mtx_unlock(kp_call_lock);
+	return err;
+}
+
+/* The running kernel as the library itself found it, once: no caller's word is taken for it. Under kp_call_lock. */
+static struct kp_kernel kp_self;
+static int kp_self_known;
+
+__attribute__((visibility("default"))) int
+kp_apply(const struct kp_plan *plan, struct kp_handle **h, struct kp_result *r)
+{
+	int err = 0;
+	struct kp_record *rec = NULL;
+	if (h != NULL)
+		*h = NULL;
+	if (plan == NULL || h == NULL || r == NULL)
+		return EINVAL;
+	memset(r, 0, sizeof *r);
+	r->site = KP_NO_SITE;
+	lck_mtx_lock(kp_call_lock);
+	if (!kp_self_known) {
+		err = kp_resolve_locked(NULL, NULL, 0, &kp_self, r->why, sizeof r->why);
+		kp_self_known = err == 0;
+	}
+	err = err != 0 ? EINVAL : kp_apply_locked(plan, &kp_self, &rec, r);	/* unresolved: KP_REFUSED, which is 0 */
+	lck_mtx_unlock(kp_call_lock);
+	*h = (struct kp_handle *)(void *)rec;
+	return err;
+}
+
+__attribute__((visibility("default"))) int
+kp_restore(struct kp_handle *h, struct kp_result *r)
+{
+	int err;
+	if (r == NULL)
+		return EINVAL;
+	memset(r, 0, sizeof *r);
+	lck_mtx_lock(kp_call_lock);
+	err = kp_restore_locked((struct kp_record *)(void *)h, r);
 	lck_mtx_unlock(kp_call_lock);
 	return err;
 }
@@ -128,13 +175,20 @@ kp_start(void)
 	return ENOMEM;
 }
 
-void
+int
 kp_stop(void)
 {
+	int held;
+	lck_mtx_lock(kp_call_lock);
+	held = kp_records_held();
+	lck_mtx_unlock(kp_call_lock);
+	if (held != 0)
+		return EBUSY;
 	/* the resolver thread wakes its caller while it still runs this kext's code (the unlock, its return); give it time
 	   to leave before the kext's memory goes */
 	delay(100 * 1000);
 	lck_mtx_free(kp_call_lock, kp_grp);
 	lck_mtx_free(kp_done_lock, kp_grp);
 	lck_grp_free(kp_grp);
+	return 0;
 }
