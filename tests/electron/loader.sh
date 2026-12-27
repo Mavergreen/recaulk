@@ -37,10 +37,11 @@ runtime() { # OUT CONTENT, then what else differs between the shipped build and 
 }
 runtime "$D/shipped/runtime.dylib" "$D/embedded.c" "$L/EHDialog.c"
 # spec: electron/tests/loader/make-content.py -- the shipped loader has the committed content, which presents nothing
-grep -aqF "$(cat electron/content/I1-C0/requirements.json)" "$D/shipped/runtime.dylib" || bad "the shipped loader has not the committed requirements.json"
-if grep -aq loader-test-presentation "$D/shipped/runtime.dylib"; then bad "the shipped loader has the test's content"; fi
+# platform: in a UTF-8 locale grep misses text that is on a line with other bytes than that
+LC_ALL=C grep -aqF "$(cat electron/content/I1-C0/requirements.json)" "$D/shipped/runtime.dylib" || bad "the shipped loader has not the committed requirements.json"
+if LC_ALL=C grep -aq loader-test-presentation "$D/shipped/runtime.dylib"; then bad "the shipped loader has the test's content"; fi
 # spec: README.md "Licences" -- the notice of the HFS+ tables stays with them
-grep -aq 'contains Covered Code from hfs/hfscommon/Unicode/UCStringCompareData.h' "$D/shipped/runtime.dylib" || bad "the loader has no APSL notice of the HFS+ tables"
+LC_ALL=C grep -aq 'contains Covered Code from hfs/hfscommon/Unicode/UCStringCompareData.h' "$D/shipped/runtime.dylib" || bad "the loader has no APSL notice of the HFS+ tables"
 
 "$CL/bin/llvm-otool" -l "$D/shipped/runtime.dylib" > "$D/load"
 loads="$(awk '$1 == "cmd" { dylib = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") } dylib && $1 == "name" { print $2 }' "$D/load" | sort | xargs)"
