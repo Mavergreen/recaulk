@@ -994,6 +994,19 @@ const cases = {
     x.setSpellCheckerEnabled(false);
     assert.deepStrictEqual([host.take('window.setSpellChecking').map((frame) => frame.p.windowId), x.isSpellCheckerEnabled(), other.isSpellCheckerEnabled()],
       [[inX.id], false, true]);
+
+    const nextWindow = windowIn({ session: x }), named = windowIn({ partition: 'x' });
+    windowIn({ partition: 'y' });
+    windowIn({});
+    assert.deepStrictEqual(host.take('window.setUserAgent').map((frame) => frame.p),
+      [nextWindow, named].map(({ id }) => ({ windowId: id, userAgent: 'X' })));
+    assert.deepStrictEqual(host.take('window.setSpellChecking').map((frame) => frame.p),
+      [nextWindow, named].map(({ id }) => ({ windowId: id, enabled: false })));
+    x.setUserAgent('next');
+    assert.deepStrictEqual([inX, nextWindow, named, windowIn({ partition: 'x' })].map((w) => w.webContents.getUserAgent()),
+      ['Unit', 'X', 'X', 'next']);
+    nextWindow.webContents.setUserAgent('override');
+    assert.strictEqual(nextWindow.webContents.getUserAgent(), 'override');
   },
 
   // spec: EHApp.m tellOfCookiesIn: -- the host tells a session of its changes once the app listens to it

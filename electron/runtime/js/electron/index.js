@@ -113,6 +113,8 @@ function build(channel, env) {
   const requestHandlers = new Map();         // partition -> its setPermissionRequestHandler's
   const downloadPaths = new Map();           // partition -> its setDownloadPath's
   const webRequestOf = createWebRequests(channel);
+  const initialSettings = new Map();
+  ctx.applySessionSettings = (contents) => initialSettings.get(contents.partition)(contents);
   // One for each partition. What an app sets in it is its own; only netLog's file is all of theirs.
   const createSession = (partition) => {
     const notePermissionHandler = (kind, handler) => {
@@ -120,6 +122,11 @@ function build(channel, env) {
       if (handler) permissionHandlers.add(its); else permissionHandlers.delete(its);
     };
     let userAgent = env.userAgent || '', spellCheckingEnabled = true;
+    initialSettings.set(partition, (contents) => {
+      if (userAgent !== ctx.userAgent) contents.setUserAgent(userAgent);
+      if (!spellCheckingEnabled)
+        channel.post('window.setSpellChecking', { windowId: contents.id, enabled: false });
+    });
     const session = Object.assign(new EventEmitter(), {
       ...sessionCommands(partition),
       webRequest: webRequestOf(partition),
@@ -181,7 +188,6 @@ function build(channel, env) {
       listWordsInSpellCheckerDictionary: () => Promise.resolve([]),
       addWordToSpellCheckerDictionary: () => true,
       removeWordFromSpellCheckerDictionary: () => true,
-      isSpellCheckerEnabled: () => true,
       createInterruptedDownload: () => {},
       forceReloadProxyConfig: () => Promise.resolve(),
       closeAllConnections: () => Promise.resolve(),

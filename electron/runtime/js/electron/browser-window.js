@@ -477,6 +477,7 @@ function createBrowserWindow(ctx) {
         throw error;
       }
       this.webContents = new WebContents(this, session, made.partition || '');
+      ctx.applySessionSettings(this.webContents);
       windows.set(this.id, this);
       // Apps hang lifecycle registration off these app-level events; without
       // them a window is never registered and everything gated on its load
