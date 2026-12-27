@@ -1151,10 +1151,10 @@ static void app_answers_too_late(void) {
         else if (way == ASKS_TO_CLOSE) [view askToUnloadWithCompletion:^(BOOL mayClose) { if (mayClose) yes++; else no++; }];
         else if (way == CLOSES) [view close];
         else if (way == ANOTHER_SITE) [view loadURL:otherSite(@"page?away") number:8];   // of which the page isn't asked
-        letPass(0.1);
-        if (later) { later(YES); later(NO); }
         if (way == LOADS || way == RELOADS || way == ANOTHER_SITE) CHECK(waitFor(^BOOL { return [[host->loads lastObject] hasPrefix:@"finish"]; }), @"%d: %@", way, host->loads);
         if (way == ASKS_TO_CLOSE) CHECK(waitFor(^BOOL { return yes + no > 0; }) && yes == 1, @"%d %d", yes, no);
+        letPass(0.3);
+        if (later) { later(YES); later(NO); }
         letPass(0.3);
         NSArray *wanted = way == LOADS || way == ANOTHER_SITE ? @[@"fail 7", @"start 8", @"commit 0", @"finish 8"] : way == RELOADS ? @[@"fail 7", @"start 0", @"commit 0", @"finish 0"]
             : way == STOPS ? @[@"fail 7"] : @[];

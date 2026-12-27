@@ -313,7 +313,6 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     NSSet *_droppedURLs;                // the addresses of what was dropped, plain(), while WebKit may still show one instead of the page
     NSUInteger _drops;              // how many there have been
     EHWKAnswer _question;           // whether the page, which asked to stay, does: a Leaving is its answer. nil: the app isn't thinking of it
-    BOOL _leaves;                   // the app has let the page go, whatever more of its frames ask to stay
     NSUInteger _limits;             // of the time to leave; only the last one counts
     BOOL _stayed;                   // since the last start of a load, one was prevented by the page's beforeunload
     double _zoomFactor;
@@ -1003,7 +1002,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     [self tellOfLoad:0 event:^(id<EHEngineViewDelegate> delegate) { [delegate view:self willRedirectToURL:url]; }];
 }
 
-- (void)setAllowed:(NSString *)url { _leaves = NO; [_allowed autorelease]; _allowed = [url copy]; }
+- (void)setAllowed:(NSString *)url { [_allowed autorelease]; _allowed = [url copy]; }
 - (void)setShownURL:(NSString *)url { [_shownURL autorelease]; _shownURL = [url copy]; }
 - (void)setEntryURL:(NSString *)url { [_entryURL autorelease]; _entryURL = [url copy]; }
 - (void)setStoppedURL:(NSString *)url { [_stoppedURL autorelease]; _stoppedURL = [url copy]; }
@@ -1012,7 +1011,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 
 - (void)committed:(WKNavigation *)navigation {
     [self forgetDrop];
-    if (_question) _question(@(EHWKGone));
+    if (_question) _question(@(EHWKGone));   // a second line of defence, as another page can come only from another site
     if (_asked) { [self left]; return; }   // whichever it is, the page is no longer shown
     EHWKLoad *load = [self loadOf:navigation], *next = [self next];
     if (load && load->over) { [self forget:load]; load = nil; }   // shown all the same, after its end was told
@@ -1625,8 +1624,9 @@ static const double kLeaveSeconds = 0.5;
 }
 
 // The page has prevented its beforeunload, and waits, with its whole process, until WebKit is answered
+// platform: read in FrameLoader::dispatchBeforeUnloadEvent -- it asks once for each navigation, however many frames would stay
 - (void)mayUnload:(void (^)(BOOL))answer {
-    if (_closed || _leaves || (_asked && !_leave)) { answer(YES); return; }
+    if (_closed || (_asked && !_leave)) { answer(YES); return; }
     if (!_allowed) { answer(NO); return; }   // only a frame of the page was to go
     if (![_delegate respondsToSelector:@selector(view:pagePreventsUnload:)]) { [self pageStays:YES]; answer(NO); return; }
     if (_question) _question(@(EHWKReplaced));   // a second line of defence: a page can't ask while it waits
@@ -1638,7 +1638,6 @@ static const double kLeaveSeconds = 0.5;
         if (view) {
             [view->_question autorelease];
             view->_question = nil;
-            if (how == EHWKLeaves) view->_leaves = YES;
             if (how == EHWKLeaves && view->_leave) [view limitLeave];
             if (how == EHWKStays || how == EHWKReplaced) [view pageStays:how == EHWKStays];
         }
@@ -1649,7 +1648,7 @@ static const double kLeaveSeconds = 0.5;
         id<EHEngineViewDelegate> delegate = view->_question == once ? [view heldDelegate] : nil;
         if (delegate) [delegate view:view pagePreventsUnload:^(BOOL leaveAnyway) { once(@(leaveAnyway ? EHWKLeaves : EHWKStays)); }];
     };
-    // The app hears first what the page said and did before
+    // The app hears first what the page said and did before. A second line of defence: in every test WebKit asked later
     if (_news) [self holdEarly:^(id told) { EHWKView *view = told ? [link view] : nil; if (view) ask(view); }]; else ask(self);
 }
 
