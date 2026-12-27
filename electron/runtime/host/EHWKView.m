@@ -1489,6 +1489,8 @@ static NSString *const kEvaluate =
     EHWKOpenRequest *request = (EHWKOpenRequest *)[EHWKOpenRequest requestWithURL:[url length] ? url : kBlank frameName:nil features:EHWKFeatures(features)
         viaLink:type == WKNavigationTypeLinkActivated || type == WKNavigationTypeFormSubmitted || type == WKNavigationTypeFormResubmitted
          opener:[_bridge refOfFrame:[action sourceFrame]]];
+    // platform: Aqua WebKit 9625.2.8.11.9.3 -- its policy has been applied. None at all is also what noreferrer and the policy no-referrer give
+    [request setReferrer:[[action request] valueForHTTPHeaderField:@"Referer"] ?: @""];
     [request setConfiguration:configuration];
     [request setStore:_store];
     id<EHEngineView> given = [delegate view:self openRequested:request];

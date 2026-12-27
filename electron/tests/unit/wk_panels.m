@@ -35,7 +35,7 @@
 - (void)dealloc { [asked release]; [decided release]; [permissions release]; [onOpenRequest release]; [onPermission release]; [super dealloc]; }
 - (id<EHEngineView>)view:(id<EHEngineView>)view openRequested:(EHOpenRequest *)request {
     [super view:view openRequested:request];
-    [asked addObject:@{@"url": [request url], @"name": [request frameName] ?: [NSNull null], @"features": [request features], @"link": @([request viaLink]),
+    [asked addObject:@{@"url": [request url], @"name": [request frameName] ?: [NSNull null], @"features": [request features], @"referrer": [request referrer] ?: [NSNull null], @"link": @([request viaLink]),
                        @"opener": [request opener]}];
     return onOpenRequest ? onOpenRequest(view, request) : nil;
 }
@@ -110,6 +110,32 @@ static void open_tells_the_host(void) {
     CHECK(waitFor(^BOOL { return [host->asked count] == 5; }) && [last()[@"link"] boolValue] && [last()[@"url"] isEqual:served(@"page?link")], @"%@", last());
     value(view, @"(() => { const f = document.createElement('form'); f.action = '/page'; f.target = '_blank'; document.body.append(f); f.submit(); })(); ''");
     CHECK(waitFor(^BOOL { return [host->asked count] == 6; }) && [last()[@"link"] boolValue], @"%@", last());
+
+    // What tells a popup from a tab, as far as WebKit says. `popup`, `location` and `scrollbars` it keeps to itself
+    struct { NSString *text; NSDictionary *has; } given[] = {
+        {@"popup", @{}}, {@"popup=0", @{}}, {@"location=no,scrollbars=no", @{}}, {@"toolbar", @{@"toolbar": @YES}},
+        {@"menubar=no,toolbar=no,status=no,resizable=no", @{@"menubar": @NO, @"toolbar": @NO, @"status": @NO, @"resizable": @NO}},
+        {@"menubar=yes,status=yes,resizable=yes", @{@"menubar": @YES, @"status": @YES, @"resizable": @YES}},
+    };
+    for (size_t i = 0; i < sizeof given / sizeof given[0]; i++) {
+        CHECK([value(view, [NSString stringWithFormat:@"String(open('/page?a', '', '%@'))", given[i].text]) isEqual:@"null"]);
+        CHECK([last()[@"features"] isEqual:given[i].has], @"%@: %@", given[i].text, last());
+    }
+    // The referrer that the new page would have, after the policy
+    NSString *here = served(@"page"), *site = served(@""), *away = [site stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:@"localhost"];
+    struct { NSString *script, *referrer; } sent[] = {
+        {@"open('/page?a')", here}, {[NSString stringWithFormat:@"open('%@')", away], site}, {@"open('/page?a', '', 'noreferrer')", @""},
+        {[NSString stringWithFormat:kClick, @"{ href: '/page?link', target: '_blank' }"], here},
+        {[NSString stringWithFormat:kClick, @"{ href: '/page?link', target: '_blank', rel: 'noreferrer' }"], @""},
+        {[NSString stringWithFormat:kClick, @"{ href: '/page?link', target: '_blank', referrerPolicy: 'origin' }"], site},
+        {@"document.head.append(Object.assign(document.createElement('meta'), { name: 'referrer', content: 'no-referrer' })); open('/page?a')", @""},
+    };
+    for (size_t i = 0; i < sizeof sent / sizeof sent[0]; i++) {
+        NSUInteger before = [host->asked count];
+        value(view, [sent[i].script stringByAppendingString:@"; ''"]);
+        CHECK(waitFor(^BOOL { return [host->asked count] == before + 1; }), @"%@", sent[i].script);
+        CHECK([last()[@"referrer"] isEqual:sent[i].referrer], @"%@: %@", sent[i].script, last());
+    }
 
     // What the page did just before is told first
     [host->events removeAllObjects];

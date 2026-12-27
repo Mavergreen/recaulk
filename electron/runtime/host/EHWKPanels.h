@@ -11,7 +11,7 @@
 @property (retain) EHWKView *made;                            // the child; one at most
 @end
 
-NSDictionary *EHWKFeatures(WKWindowFeatures *features);      // "x", "y", "width", "height", "menubar" and "resizable": those that were given
+NSDictionary *EHWKFeatures(WKWindowFeatures *features);      // spec: EHEngine.h EHOpenRequest
 
 void EHWKFind(WKWebView *page, NSString *text, NSDictionary *options, void (^completion)(BOOL found));
 // rect: from the top left, as Electron's. pixels: the colours that were drawn, in the colour space they were drawn in

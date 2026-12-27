@@ -13,6 +13,8 @@ NSDictionary *EHWKFeatures(WKWindowFeatures *features) {
     if ([features width]) given[@"width"] = [features width];
     if ([features height]) given[@"height"] = [features height];
     if ([features menuBarVisibility]) given[@"menubar"] = [features menuBarVisibility];
+    if ([features statusBarVisibility]) given[@"status"] = [features statusBarVisibility];
+    if ([features toolbarsVisibility]) given[@"toolbar"] = [features toolbarsVisibility];
     if ([features allowsResizing]) given[@"resizable"] = [features allowsResizing];
     return given;
 }
