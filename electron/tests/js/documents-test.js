@@ -1038,6 +1038,22 @@ const cases = {
     assert.strictEqual(nextWindow.webContents.getUserAgent(), 'override');
   },
 
+  // Regression for Task 10 M1. Require whole labels even when the engine matches substrings.
+  async 'cookie domains include the domain and its subdomains only'() {
+    const host = start();
+    const jar = host.electron.session.fromPartition('one').cookies;
+    const entries = ['example.com', '.Example.COM', 'a.example.com', 'badexample.com', 'example.com.evil.net']
+      .map((domain) => ({ domain, name: 'n' }));
+    for (const domain of ['example.com', '.EXAMPLE.com']) {
+      const filter = Object.freeze({ domain, name: 'n' });
+      const pending = jar.get(filter);
+      const [frame] = host.take('cookies.get');
+      host.answer(frame, entries);
+      assert.deepStrictEqual(await pending, entries.slice(0, 3));
+      assert.deepStrictEqual(frame.p, { name: 'n', partition: 'one' });
+    }
+  },
+
   // spec: EHApp.m tellOfCookiesIn: -- the host tells a session of its changes once the app listens to it
   async 'each session hears of its own cookies'() {
     const host = start();

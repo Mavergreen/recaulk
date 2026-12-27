@@ -53,7 +53,18 @@ function build(channel, env) {
   const sessionCommands = (partition) => {
     const own = (payload) => (partition ? { ...payload, partition } : payload || {});
     const cookies = Object.assign(new EventEmitter(), {
-      get: (filter) => channel.call('cookies.get', own(filter)),
+      get: (filter) => {
+        // The engine's substring filter can omit mixed-case matches. Apply the domain constraint here.
+        const { domain, ...rest } = filter || {};
+        const pending = channel.call('cookies.get', own(rest));
+        if (!domain) return pending;
+        const normalize = (value) => value.replace(/^\./, '').toLowerCase();
+        const wanted = normalize(domain);
+        return pending.then((entries) => entries.filter((entry) => {
+          const actual = normalize(entry.domain);
+          return actual === wanted || actual.endsWith('.' + wanted);
+        }));
+      },
       set: (details) => channel.call('cookies.set', own(details)).then(() => {}),
       remove: (url, name) => channel.call('cookies.remove', own({ url, name })),
       flushStore: () => channel.call('cookies.flushStore', own()),
