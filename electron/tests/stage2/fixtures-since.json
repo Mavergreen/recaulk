@@ -1,0 +1,4 @@
+{
+ "about": "Fixtures that changed after the run of expected/source.json, where its answers stand all the same: only code changed that leaves never_said in an answer whenever it runs, and no record has that. test_slugs.py holds them to both digests. The next run empties this.",
+ "files": {}
+}
