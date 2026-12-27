@@ -37,6 +37,7 @@ NSString *EHWKSiteOf(NSString *address);       // without what comes after the h
 @property (readonly) NSString *documentId;     // nil: none is shown
 @property (readonly) NSNumber *timeOrigin;     // the current document's performance.timeOrigin; nil: no world has claimed it
 @property (readonly) BOOL hasPreload;          // whether the current document's preload world has claimed it
+@property (readonly) BOOL hears;               // whether its private world has: it tells what the page does
 - (NSString *)answerPrompt:(NSString *)text frame:(WKFrameInfo *)frame;   // a claim; nil: not ours, or refused
 // Who sent this message, and its kind; nil: refuse it. world nil: it came by prompt, and the token says which. text is a
 // posted message, or what EHWKPromptText gives of a prompt.

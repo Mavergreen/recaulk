@@ -281,6 +281,7 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     NSUInteger _news;               // how many times something that the app must hear before any message is still to be told
     NSMutableArray *_early;         // EHWKAnswers: the messages that came meanwhile, in order
     NSString *_documentId;          // of the page that the app was last told of
+    BOOL _parsed;                   // the app was told that this one is parsed
     NSMutableArray *_moves;         // blocks: the steps in the page that are told on a later turn
     BOOL _isMade;                   // what is shown came by loadHTML:, and the history has no entry for it
     BOOL _isChild;                  // of window.open, and WebKit loads it first
@@ -1006,9 +1007,18 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     if ([document isEqual:[_bridge documentId]]) [self tellOfLoad:0 event:^(id<EHEngineViewDelegate> delegate) {
         [_documentId release];
         _documentId = [document copy];
+        _parsed = NO;
         [delegate view:self didCommitURL:url];
     }];
     [self newsTold];
+}
+
+- (void)parsed {
+    if (_parsed || !_documentId || ![_documentId isEqual:[_bridge documentId]]) return;
+    _parsed = YES;
+    [self tellOfLoad:0 event:^(id<EHEngineViewDelegate> delegate) {
+        if ([delegate respondsToSelector:@selector(viewDOMDidLoad:)]) [delegate viewDOMDidLoad:self];
+    }];
 }
 
 - (void)finished:(WKNavigation *)navigation {
@@ -1016,6 +1026,8 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     if (!load || load->over) return;
     load->over = YES;
     [self forget:load];
+    // A sandboxed document can't be heard, so the end stands for it, unless the page is on its way to another
+    if (![_bridge hears] && ![self isLoadingAnother] && ![self isPagesNext:[self pageURL]]) [self parsed];
     NSString *url = [self currentURL];
     [self tellOfLoad:load->number event:^(id<EHEngineViewDelegate> delegate) { [delegate view:self didFinishLoadOfURL:url]; }];
 }
@@ -1298,6 +1310,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
             [_setup noteEntry:[NSString stringWithFormat:@"api:%@@preload", name]];
         return;
     }
+    if ([kind isEqual:@"parsed"]) { [self parsed]; return; }
     id<EHEngineViewDelegate> delegate = [self heldDelegate];
     if ([kind isEqual:@"preload-error"]) {
         NSArray *both = EHWKCloneValue(message[@"a"]);

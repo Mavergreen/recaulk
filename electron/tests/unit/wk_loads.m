@@ -29,6 +29,13 @@
 }
 @end
 
+// Told that a document has been parsed: "dom", among the loads
+@interface Reader : Host
+@end
+@implementation Reader
+- (void)viewDOMDidLoad:(id<EHEngineView>)view { [loads addObject:@"dom"]; }
+@end
+
 static NSArray *endsOf(NSInteger number, NSArray *loads) {
     return [loads filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *event, NSDictionary *bindings) {
         return ([event hasPrefix:@"finish "] || [event hasPrefix:@"fail "] || [event hasPrefix:@"inPage "])
@@ -81,6 +88,96 @@ static void after_another(void) {
         CHECK([[view currentURL] isEqual:last] && [value(view, @"location.href") isEqual:last], @"%d: %@", i, [view currentURL]);
         [view close];
     }
+}
+
+// A page of this text, which is ASCII
+static NSString *made(NSString *html) {
+    return served([@"html?" stringByAppendingString:[html stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet alphanumericCharacterSet]]]);
+}
+
+// spec: EHEngine.h viewDOMDidLoad: -- genuine Electron's dom-ready, but for the page that moves on at once
+static void parsed_once(void) {
+    CHECK([gEngine reportsParsing]);
+    int listening;
+    NSString *silent = silentURL(&listening);
+    NSString *waits = [NSString stringWithFormat:@"<script src='%@'></script>", silent];
+    NSArray *usual = @[@"start 1", @"commit 0", @"dom", @"finish 1"];
+    NSString *(^filled)(NSString *) = ^(NSString *html) { return [NSString stringWithFormat:html, silent]; };
+    NSDictionary *pages = @{
+        served(@"page"): usual, served(@"strict"): usual, served(@"empty"): usual, served(@"cached/dom"): usual, @"about:blank": usual, @"data:text/html,x": usual,
+        served(@"sandboxed"): usual,   // none of our scripts is heard there
+        htmlFile(@"parsed.html", @"<body>f</body>"): usual,
+        made(filled(@"<img src='%@'>")): @[@"start 1", @"commit 0", @"dom"],
+        made(filled(@"<iframe src='%@'></iframe>")): @[@"start 1", @"commit 0", @"dom"],
+        made(waits): @[@"start 1", @"commit 0"],
+        // What the page says of itself isn't believed, and what it stops is heard all the same
+        made([@"<script>for (const to of [document, window]) to.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }))</script>" stringByAppendingString:waits]): @[@"start 1", @"commit 0"],
+        made(@"<script>addEventListener('DOMContentLoaded', (e) => { e.stopImmediatePropagation(); }, true)</script>"): usual,
+        made(@"<script>onload = () => { document.open(); document.write('<p>again'); document.close(); }</script>"): usual,
+    };
+    for (NSString *url in pages) @autoreleasepool {
+        Reader *host = [[Reader new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        [view loadURL:url number:1];
+        CHECK(waitFor(^BOOL { return [host->loads count] >= [pages[url] count]; }), @"%@: %@", url, host->loads);
+        letPass(0.4);
+        CHECK([host->loads isEqual:pages[url]], @"%@: %@", url, host->loads);
+        [view close];
+    }
+    close(listening);
+    // Again for each document that takes its place, one that comes back out of WebKit's cache too
+    Reader *host = [[Reader new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    void (^expect)(NSString *, void (^)(void)) = ^(NSString *what, void (^act)(void)) {
+        [host->loads removeAllObjects];
+        act();
+        CHECK(waitFor(^BOOL { return [[host->loads lastObject] hasPrefix:@"finish"]; }), @"%@: %@", what, host->loads);
+        letPass(0.2);
+        CHECK([host->loads isEqual:(@[@"start 0", @"commit 0", @"dom", @"finish 0"])], @"%@: %@", what, host->loads);
+    };
+    expect(@"html", ^{ begin(view, @"html", @"<body>h</body>"); });
+    expect(@"first", ^{ [view loadURL:served(@"page?first")]; });
+    expect(@"second", ^{ [view loadURL:served(@"page?second")]; });
+    expect(@"back", ^{ [view goBack]; });
+    expect(@"reload", ^{ [view reloadIgnoringCache:NO]; });
+    expect(@"by itself", ^{ go(view, otherSite(@"page")); });
+    [view close];
+    // Many, for the order of what comes by two ways
+    for (int i = 0; i < 40; i++) @autoreleasepool {
+        Reader *one = [[Reader new] autorelease];
+        id<EHEngineView> each = viewFor(one, 1, nil);
+        [each loadURL:served(@"page") number:1];
+        CHECK(waitFor(^BOOL { return ended(one, 1); }));
+        CHECK([one->loads isEqual:usual], @"%d: %@", i, one->loads);
+        [each close];
+    }
+}
+
+// A page that still waits for something moves on: where the engine can't do as genuine Electron 28.3.3 and 44.12.2 (run 52016099374,
+// moves-on), whose promise resolves if the page's end comes before the next one's start. This holds what WebKit does, not what is right
+static void moves_on(void) {
+    int listening;
+    NSString *silent = silentURL(&listening), *next = served(@"page?next");
+    NSString *later = [NSString stringWithFormat:@"<script>setTimeout(() => { location = '%@'; }, 300)</script>", next];
+    NSArray *finished = @[@"start 1", @"commit 0", @"dom", @"finish 1", @"start 0"];
+    struct { const char *what; NSString *html; NSArray *loads; } pages[] = {
+        {"an image: as Electron", [NSString stringWithFormat:@"%@<img src='%@'>", later, silent], @[@"start 1", @"commit 0", @"dom", @"start 0", @"fail 1"]},
+        {"an async script: as Electron", [NSString stringWithFormat:@"%@<script async src='%@'></script>", later, silent], @[@"start 1", @"commit 0", @"dom", @"start 0", @"fail 1"]},
+        {"a frame: Electron's rejects", [NSString stringWithFormat:@"%@<iframe src='%@'></iframe>", later, silent], finished},
+        {"a script: Electron's resolves", [NSString stringWithFormat:@"%@<script src='%@'></script>", later, silent], @[@"start 1", @"commit 0", @"start 0", @"fail 1"]},
+        {"an XHR, at once: Electron's resolves", [NSString stringWithFormat:@"<script>const x = new XMLHttpRequest(); x.open('GET', '/late'); x.send(); location = '%@'</script>", next],
+            @[@"start 1", @"commit 0", @"dom", @"start 0", @"fail 1"]},
+        {"nothing, at once: Electron's isn't told of dom-ready", [NSString stringWithFormat:@"<script>location = '%@'</script>", next], finished},
+    };
+    for (size_t i = 0; i < sizeof pages / sizeof pages[0]; i++) @autoreleasepool {
+        Reader *host = [[Reader new] autorelease];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        [view loadURL:made(pages[i].html) number:1];
+        CHECK(waitFor(^BOOL { return [[host->loads lastObject] isEqual:@"finish 0"]; }), @"%s: %@", pages[i].what, host->loads);
+        CHECK([host->loads isEqual:[pages[i].loads arrayByAddingObjectsFromArray:(@[@"commit 0", @"dom", @"finish 0"])]], @"%s: %@", pages[i].what, host->loads);
+        [view close];
+    }
+    close(listening);
 }
 
 // Two loads by address, close together: each has its own end, under its own address
@@ -797,7 +894,7 @@ static const EHForms kForms = {.textOf = textOf, .resultOf = wkResultOf, .attrib
 
 #define CASE(name) {#name, name, 0, NULL}
 static const EHCase kCases[] = {
-    CASE(after_another), CASE(two_loads), CASE(replaced), CASE(page_goes_elsewhere), CASE(spellings), CASE(answers), CASE(in_page_and_rewritten), CASE(steps_not_taken),
+    CASE(parsed_once), CASE(moves_on), CASE(after_another), CASE(two_loads), CASE(replaced), CASE(page_goes_elsewhere), CASE(spellings), CASE(answers), CASE(in_page_and_rewritten), CASE(steps_not_taken),
     CASE(host_decides), CASE(frames_are_asked_about), CASE(loads_from_completions), CASE(again_before_the_first), CASE(closed_and_freed),
     CASE(ended_loads_are_let_go), CASE(evaluate_in_its_document), CASE(message_after_a_move),
     CASE(back_to_another_site), CASE(hostile_pages), CASE(made_page_again), CASE(refused_beside_a_load), CASE(unfinished_before_a_failure), CASE(lost_loads), CASE(at_random),

@@ -8,6 +8,7 @@
 #         /nocontent, /resetcontent, /notmodified, /auth, /empty: an answer of that kind; /loop goes to itself; /hangup
 #                       says nothing, and /latehang a second later; /refresh a page with a Refresh header, which goes to /page
 #         /moves/PATH   a page whose script goes to /PATH, or to a place in it if that begins with #
+#         /html?TEXT    a page of that text, percent-encoded
 #         /unfinished   a page with an image that never arrives
 #         /late         a small page, a second later
 #         /cached/NAME  how many times it was asked for, which a cache may keep
@@ -26,9 +27,11 @@ import time
 try:
     from BaseHTTPServer import BaseHTTPRequestHandler, HTTPServer
     from SocketServer import ThreadingMixIn
+    from urllib import unquote
 except ImportError:
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from socketserver import ThreadingMixIn
+    from urllib.parse import unquote
 
 # platform: CFNetwork on 10.9 asks where a download goes once it has more than 8 KiB of it
 FIRST = 16384
@@ -69,6 +72,9 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/moves/"):
             to = self.path[len("/moves/"):].replace("%23", "#")
             body = ("<html><script>location = '%s'</script><body>and more</body></html>" % (to if to[0] == "#" else "/" + to)).encode("ascii")
+            self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(body))}, body)
+        elif self.path.startswith("/html?"):
+            body = unquote(self.path.partition("?")[2]).encode("ascii")
             self.answer(200, {"Content-Type": "text/html", "Content-Length": str(len(body))}, body)
         elif self.path == "/unfinished":
             body = b"<html><body><img src='/never.bin'></body></html>"

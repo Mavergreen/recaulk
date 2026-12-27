@@ -317,7 +317,8 @@ static NSDictionary *rulesOf(NSString *kind) {
         @"invoke": @{@"world": kPreload, @"by": @"post"}, @"to-host": @{@"world": kPreload, @"by": @"post"},
         @"preload-error": @{@"world": kPreload, @"by": @"post"}, @"unavailable": @{@"world": kPreload, @"by": @"post"},
         @"zoom": @{@"world": kPreload, @"by": @"either"}, @"sync": @{@"world": kPreload, @"by": @"prompt"},
-        @"beat": @{@"world": kPrivate, @"by": @"post"}, @"audio": @{@"world": kPrivate, @"by": @"post"}} retain];
+        @"beat": @{@"world": kPrivate, @"by": @"post"}, @"audio": @{@"world": kPrivate, @"by": @"post"},
+        @"parsed": @{@"world": kPrivate, @"by": @"post"}} retain];
     return [kind isKindOfClass:[NSString class]] ? rules[kind] : nil;
 }
 
@@ -379,6 +380,7 @@ static NSDictionary *rulesOf(NSString *kind) {
 
 - (NSString *)documentId { return _current ? _current->identity : nil; }
 - (NSNumber *)timeOrigin { return _current ? _current->began : nil; }
+- (BOOL)hears { return _current && _current->tokens[kPrivate]; }
 - (BOOL)hasPreload { return _current && _current->tokens[kPreload]; }
 
 - (void)bury:(EHWKDocument *)document {

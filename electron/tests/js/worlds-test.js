@@ -1053,6 +1053,23 @@ test('the private world beats and tells when the page is heard, and only that', 
   assert.deepStrictEqual(view.refused, []);
 });
 
+test('the private world tells once that its document is parsed, and again under a new token', () => {
+  const view = new View({ order: ['private'] });
+  const parsed = () => view.of('parsed').length;
+  view.page(`for (const to of [document, window]) to.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }))`);
+  assert.strictEqual(parsed(), 0, 'the page said so');
+  view.restore();
+  assert.strictEqual(parsed(), 0, 'it is not parsed yet');
+  view.trusted('Event', 'DOMContentLoaded', view.documentImpl);
+  assert.strictEqual(parsed(), 1);
+  view.documentOpen(); view.inject();
+  view.trusted('Event', 'DOMContentLoaded', view.documentImpl);
+  assert.strictEqual(parsed(), 1, 'written anew');
+  view.restore();
+  assert.strictEqual(parsed(), 2, 'back out of the cache');
+  assert.deepStrictEqual(view.refused, []);
+});
+
 (async () => {
   let failed = 0;
   const only = process.argv[2];

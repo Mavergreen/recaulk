@@ -1,4 +1,4 @@
-// Our own world, which neither the page nor the app can see: a heartbeat, and whether the page can be heard. Run as
+// Our own world, which neither the page nor the app can see: a heartbeat, that the page has been parsed, and whether it can be heard. Run as
 // world-common.js says, with {secret}. It has no Electron API and takes nothing from the host.
 function ({ secret }) {
   const MARK = '__recaulk';
@@ -8,6 +8,7 @@ function ({ secret }) {
   for (const name of ['paused', 'ended', 'muted', 'volume']) read[name] = getter(HTMLMediaElement.prototype, name);
   const playing = new Set();
   let told = false;
+  let parsed = false;
 
   const audible = (element) => !read.paused(element) && !read.ended(element) && !read.muted(element) && read.volume(element) > 0;
   function tell() {
@@ -22,11 +23,19 @@ function ({ secret }) {
     try { if (audible(target)) playing.add(target); } catch { return; }      // not a media element
     tell();
   }
+  const tellParsed = () => { if (parsed && host.connected()) host.post('parsed'); };
+  // The page can send an event of its own making
+  function onParsed(event) {
+    if (!event.isTrusted || parsed) return;
+    parsed = true;
+    tellParsed();
+  }
   function hear() {
+    listen(window, 'DOMContentLoaded', onParsed, true);
     for (const name of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) listen(document, name, onMedia, true);
   }
 
-  const host = hostChannel(secret, () => { told = false; tell(); });
+  const host = hostChannel(secret, () => { told = false; tellParsed(); tell(); });
   Object.defineProperty(window, MARK, { value: Object.freeze({ again() { host.again(); hear(); } }) });
   hear();
   // The main process calls a page that stops sending this unresponsive.
