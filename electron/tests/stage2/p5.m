@@ -117,11 +117,12 @@ static NSDictionary *twins(FactsHost *host, FactsFrames *seen) {
     };
     if (!told) [found setObject:@NO forKey:@"told_by_asking"];
     BOOL came = replay();
-    if (seen->twinTried) [found setObject:@(seen->twinAccepted > 0) forKey:@"replay_accepted"];
+    if (seen->twinTried) [found setObject:factsBool(seen->twinAccepted > 0) forKey:@"replay_accepted"];
     if (!came) return found;
-    [found setObject:@(told && [seen told:@"twin_two"]) forKey:@"told_by_asking"];
+    [found setObject:factsBool(told && [seen told:@"twin_two"]) forKey:@"told_by_asking"];
 
-    NSString *old = [seen->mine objectForKey:@"twin_one"];
+    // Navigation replaces the dictionary entry before the comparison below.
+    NSString *old = [[[seen->mine objectForKey:@"twin_one"] copy] autorelease];
     inFrame(host, one, factsWorld(nil), @"location.href = '/frame.html?left', 1");
     if (!factsUntil(4, ^BOOL { return ![[seen->mine objectForKey:@"twin_one"] isEqual:old] && [seen->asked objectForKey:@"twin_one"]; })) return found;
     if (![seen told:@"twin_one"]) [found setObject:@NO forKey:@"told_after_leaving"];
@@ -178,7 +179,7 @@ static void p5(void) {
     FactsFrames *only = nil;
     FactsHost *main = framed(NO, &only);
     BOOL inMain = [only->frames objectForKey:@"main"] != nil;
-    double frames = [[main in:nil run:@"1 + window.length"] doubleValue];
+    double frames = [[main in:factsWorld(nil) run:@"1 + window.length"] doubleValue];
     factsCheck(@"main_only", @{@"main": @(inMain), @"others": @([only->frames count] - (inMain ? 1 : 0)), @"frames": @(frames)});
 }
 

@@ -23,7 +23,7 @@
 static NSDictionary *asked(FactsHost *host, NSString *origin) {
     NSString *socket = [factsA stringByReplacingOccurrencesOfString:@"http:" withString:@"ws:"];
     BOOL loaded = [host load:factsURL(origin, [NSString stringWithFormat:@"/scheme.html?ws=%@/ws", socket])];
-    NSDictionary *found = loaded ? factsParsed([host in:nil wait:@"return JSON.stringify(await asked)"]) : nil;
+    NSDictionary *found = loaded ? factsParsed([host in:factsWorld(nil) wait:@"return JSON.stringify(await asked)"]) : nil;
     if (loaded && !found) factsFinish(@"incomplete", [origin stringByAppendingString:@": the page did not answer"]);
     NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:found ? found : @{}];
     [all setObject:@(loaded) forKey:@"loaded"];
@@ -54,9 +54,9 @@ static void p6(void) {
 
     // from a page of another origin in the same session
     if (![host load:factsURL(factsA, @"/plain.html")]) factsFinish(@"incomplete", @"the other origin's page did not load");
-    factsCheck(@"foreign", factsParsed([host in:nil wait:READ]));
+    factsCheck(@"foreign", factsParsed([host in:factsWorld(nil) wait:READ]));
     if (![host load:factsURL(SCHEME, @"/plain.html")]) factsFinish(@"incomplete", @"the scheme's own page did not load");
-    factsCheck(@"own", factsParsed([host in:nil wait:READ]));
+    factsCheck(@"own", factsParsed([host in:factsWorld(nil) wait:READ]));
 
     FactsHost *other = [[FactsHost alloc] initWithStore:nil];
     factsCheck(@"other_session", @{@"loaded": @([other load:factsURL(SCHEME, @"/plain.html")])});

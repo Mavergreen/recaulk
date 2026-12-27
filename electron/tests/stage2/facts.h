@@ -15,6 +15,9 @@ double factsNow(void);  // milliseconds, monotonic
 extern NSString *factsA, *factsB, *factsHTTPS, *factsState, *factsHelper;  // the origins, the driver's directory, and poster.m's program
 NSURL *factsURL(NSString *origin, NSString *path);
 
+// C comparisons produce int. The verifier distinguishes JSON booleans from counts.
+static inline NSNumber *factsBool(BOOL value) { return [NSNumber numberWithBool:value]; }
+
 // The numbers a report holds are whole: a JSON true is no number.
 int factsWebContents(void);  // how many web processes this machine runs
 
@@ -45,8 +48,8 @@ int factsWebContents(void);  // how many web processes this machine runs
 - (void)show;                        // puts it in a window, in front
 - (BOOL)load:(NSURL *)url;           // whether it finished within 10 s
 - (BOOL)settled:(int)finished;       // whether FINISHED loads have, within 10 s
-- (id)in:(id)world run:(NSString *)script;       // its completion value, or nil after 5 s or an error
-- (id)in:(id)world wait:(NSString *)body;        // a function's body, whose promise is waited for, 10 s at most
+- (id)in:(id)world run:(NSString *)script __attribute__((nonnull(1))); // its completion value, or nil after 5 s or an error
+- (id)in:(id)world wait:(NSString *)body __attribute__((nonnull(1))); // a function's body, whose promise is waited for, 10 s at most
 - (void)close;
 - (pid_t)process;                    // its web process, or 0 when WebKit does not say
 @end
