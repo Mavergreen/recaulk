@@ -86,6 +86,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     WKNavigation *navigation;
     void (^answer)(WKNavigationActionPolicy);   // WebKit's, while the host decides
     int asks, times;           // how often WebKit has asked about it, and been given it
+    BOOL blankChild;           // the initial blank child document, when WebKit gave it no navigation object
     BOOL over;                 // it has its end. WebKit may still ask about it, or start it: it must not
     BOOL mayGo;                // the host has allowed its first request
     BOOL refused;              // but not a later one, or it was stopped here
@@ -318,6 +319,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     NSString *_documentId;          // of the page that the app was last told of
     BOOL _parsed;                   // the app was told that this one is parsed
     NSMutableArray *_moves;         // blocks: the steps in the page that are told on a later turn
+    BOOL _expectsBlankChild;
     BOOL _isChild;                  // of window.open, and WebKit loads it first
     BOOL _dropping;
     WKFrameInfo *_dropFrame;
@@ -358,6 +360,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     _preloadScripts = [[configuration preloadScripts] copy];
     EHWKOpenRequest *request = (EHWKOpenRequest *)[configuration openRequest];
     _isChild = request != nil;
+    _expectsBlankChild = [[request url] isEqual:kBlank];
     [self makePageWith:[request configuration]];
     [self warnOfNoSurface];
     return self;
@@ -1036,6 +1039,14 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     _stayed = NO;
     [self setStoppedURL:nil];
     EHWKLoad *load = [self loadOf:navigation], *next = [self next];
+    // wk_panels blank_finishes on Aqua WebKit: start, commit and finish all carried nil.
+    // Give only that first start its own load. A pending replacement must keep its own decision.
+    if (_expectsBlankChild && !navigation && !_shownURL) {
+        load = [EHWKLoad loadOfKind:EHWKPages url:kBlank];
+        load->blankChild = YES;
+        [_loads addObject:load];
+    }
+    _expectsBlankChild = NO;
     if (!load && !isIn(_dropped, navigation) && (!next || (next->kind == EHWKRestored && next->stage == EHWKAllowed))) load = [self unknown:navigation];
     if (load) {
         [load->written release];
@@ -1053,7 +1064,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     }
     load->stage = EHWKStarted;
     for (EHWKLoad *each in [[_loads copy] autorelease])   // the page went somewhere else after all
-        if (each != load && each->kind == EHWKPages && each->stage == EHWKAllowed) [self forget:each];
+        if (!load->blankChild && each != load && each->kind == EHWKPages && each->stage == EHWKAllowed) [self forget:each];
     [self tellOfLoad:load->number event:^(id<EHEngineViewDelegate> delegate) { [delegate viewDidStartLoading:self]; }];
 }
 
@@ -1089,6 +1100,13 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     //           entry is one that the page before could still move to. Only what this navigation itself told is the new page's
     NSString *url = [[(load ? load->written : navigation && navigation == _startedLast ? _startedURL : nil) retain] autorelease];
     if (load && load->over) { [self forget:load]; load = nil; }   // shown all the same, after its end was told
+    if (!navigation && !_shownURL && [[self pageURL] isEqual:kBlank]) {
+        for (EHWKLoad *each in _loads) if (each->blankChild && !each->over && each->stage == EHWKStarted) {
+            load = each;
+            url = kBlank;
+            break;
+        }
+    }
     if (!load) load = [self unknown:navigation];
     if (!url) {
         NSLog(@"[host] view %ld: a page is shown whose address isn't known", (long)_viewId);
@@ -1106,6 +1124,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
         [view->_bridge didMoveToURL:href];
     }];
     for (EHWKLoad *each in [[_loads copy] autorelease]) if (each != load && each != next) {
+        if (load->blankChild && each->kind == EHWKPages && each->stage < EHWKStarted) continue;
         if (each->answer) settle(each, NO);
         [self drop:each];   // WebKit leaves out the end of a load that was shown before this one
     }
@@ -1132,6 +1151,8 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 
 - (void)finished:(WKNavigation *)navigation {
     EHWKLoad *load = [[[self loadOf:navigation] retain] autorelease];
+    if (!navigation) for (EHWKLoad *each in _loads)
+        if (each->blankChild && each->stage == EHWKCommitted) { load = [[each retain] autorelease]; break; }
     if (!load || load->over) return;
     load->over = YES;
     [self forget:load];

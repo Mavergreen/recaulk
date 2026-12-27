@@ -238,6 +238,32 @@ static void child_on_its_way(void) {
     }
 }
 
+// Genuine run 52160476272, blank-popup. The child must finish without document.write or another navigation.
+static void blank_finishes(void) {
+    @autoreleasepool {
+        Opener *host = opener(), *child = opener();
+        id<EHEngineView> view = openingView(host, child);
+        value(view, @"window.w = open(); w.location = '/page?next'; ''");
+        CHECK(waitFor(^BOOL { return [child->finishedURL isEqual:served(@"page?next")]; }), @"%@", child->events);
+        letPass(0.1);
+        CHECK([child->finishedURL isEqual:served(@"page?next")] && [[gChild currentURL] isEqual:child->finishedURL],
+              @"%@, %@", child->finishedURL, child->events);
+        CHECK([child count:@"fail"] == 0 && [child count:@"finish"] <= 2, @"%@", child->events);
+        endBoth(view);
+    }
+    for (NSString *call in @[@"open()", @"open('')", @"open('about:blank')"]) @autoreleasepool {
+        Opener *host = opener(), *child = opener();
+        id<EHEngineView> view = openingView(host, child);
+        value(view, [NSString stringWithFormat:@"window.w = %@; ''", call]);
+        CHECK(turn(1.5, ^BOOL { return [child count:@"finish"] > 0; }), @"%@: %@", call, child->events);
+        CHECK([child->finishedURL isEqual:@"about:blank"], @"%@: %@", call, child->finishedURL);
+        value(view, @"w.location.href = '/page?next'; ''");
+        CHECK(waitFor(^BOOL { return [child->finishedURL isEqual:served(@"page?next")]; }), @"%@", child->events);
+        CHECK([child count:@"finish"] == 2 && [child count:@"commit"] == 2, @"%@: %@", call, child->events);
+        endBoth(view);
+    }
+}
+
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- it runs a new WKWebView's own scripts in the blank document that such a child begins with
 static void blank_child(void) {
     for (NSString *call in @[@"open()", @"open('about:blank')", @"open('about:blank', 'n', 'width=100,height=100')"]) @autoreleasepool {
@@ -1158,7 +1184,7 @@ static const EHForms kForms = {.textOf = textOf, .resultOf = wkResultOf, .reply 
 
 #define CASE(name) {#name, name, 0, NULL}
 static const EHCase kCases[] = {
-    CASE(open_tells_the_host), CASE(no_child_no_view), CASE(child_and_opener), CASE(child_on_its_way), CASE(blank_child), CASE(child_refused), CASE(close_while_opening),
+    CASE(open_tells_the_host), CASE(no_child_no_view), CASE(child_and_opener), CASE(child_on_its_way), CASE(blank_finishes), CASE(blank_child), CASE(child_refused), CASE(close_while_opening),
     CASE(child_with_schemes), CASE(child_written_in_early), CASE(dialogs_answered_late), CASE(permissions), CASE(notifications_denied),
     CASE(capture_what_was_asked), CASE(each_ends_once_on_close), CASE(print_of_a_window), CASE(cancelled_before_it_begins), CASE(paused_while_it_asks),
     CASE(unreadable_resume_data), CASE(resumed_from_another_file), CASE(places_it_cannot_go), CASE(loads_that_become_downloads), CASE(page_begins_downloads), CASE(ended_inside_its_events),
