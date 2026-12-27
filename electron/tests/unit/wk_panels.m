@@ -926,6 +926,12 @@ static void dropped_things_replace_no_page(void) {
     dropLink(pageOf(view), served(@"page?dropped"));
     run(view, @"location = '/page?own'; ''");
     CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?own")]; }));
+    // One that goes by itself before WebKit gets to the drop: that move is its own, and the drop still replaces nothing
+    run(view, @"setTimeout(() => { const end = Date.now() + 3000; while (Date.now() < end); location = '/page?later'; }, 200); ''");
+    dropLink(pageOf(view), served(@"page?dropped"));
+    CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?later")]; }), @"%@", [view currentURL]);
+    letPass(1);
+    CHECK([[view currentURL] isEqual:served(@"page?later")] && ![host->decided containsObject:served(@"page?dropped")], @"%@", host->decided);
     [view close];
 }
 
