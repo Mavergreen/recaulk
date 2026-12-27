@@ -3,6 +3,7 @@
 #           removes the test app's data from the home directory; POSIX sh and /usr/bin/python 2.7
 # spec: electron/tests/probes/verify.py judge_baseline -- runs the upstream suites five times, one line per run
 #   usage: guest-baseline.sh prepare INPUTS STATE
+#          guest-baseline.sh webkit1-suites STATE (the test host, WebKit1, once)
 #          guest-baseline.sh run STATE
 #          guest-baseline.sh passes STATE SET COUNT ATTEMPTS HOST ROOT OUT [NAME=VALUE...]
 #          guest-baseline.sh downloads STATE COUNT HOST ROOT OUT
@@ -36,11 +37,12 @@
 set -u
 say() { echo "electron guest-baseline: $*"; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
-usage() { say "usage: guest-baseline.sh prepare INPUTS STATE | run STATE | passes ... | downloads ... (see its head)"; exit 0; }
+usage() { say "usage: guest-baseline.sh prepare INPUTS STATE | run STATE | webkit1-suites STATE | passes ... | downloads ... (see its head)"; exit 0; }
 host= root= out=
 case "$#:${1:-}" in
   3:prepare) phase=prepare state=$3; INPUTS="$(cd "$2" 2>/dev/null && pwd)" || usage ;;
-  2:run) phase=run state=$2 host="$HERE/electron-webkit-host" root="$HERE/upstream" ;;
+  2:webkit1-suites) phase=run state=$2 host="$HERE/electron-test-host" root="$HERE/refactored" mode=webkit1-suites numbers=1 ;;
+  2:run) mode=baseline numbers="1 2 3 4 5" phase=run state=$2 host="$HERE/electron-webkit-host" root="$HERE/upstream" ;;
   6:downloads) phase=downloads state=$2 set=downloads count=$3 attempts=$3 host=$4 root=$5 out=$6
                shift 6; set -- API_TEST_SUITES=14-downloads ;;
   [89]:passes|1[0-9]:passes) phase=passes state=$2 set=$3 count=$4 attempts=$5 host=$6 root=$7 out=$8; shift 8 ;;
@@ -49,6 +51,7 @@ esac
 # spec: electron/tests/probes/test_guest_stage1.py -- passes and downloads left only what goes in the app's environment
 extra="$*"
 [ "$phase" != prepare ] && [ "$phase" != run ] || extra=
+[ "${mode:-}" != webkit1-suites ] || extra=RECAULK_ENGINE=webkit1
 AQUA="${GUEST_AQUA:-/usr/local/bin/guest-macosx-aqua}"
 MARKER="${GUEST_MARKER:-/usr/local/sbin/guest-macosx-shutdown}"
 PYTHON="${PYTHON:-/usr/bin/python}"
@@ -106,7 +109,7 @@ trap 'exit 0' HUP INT TERM
 
 incomplete() {
   if [ "$phase" = run ]; then
-    printf 'ELECTRON-PROBE {"mode": "baseline", "run": %s, "status": "incomplete", "reason": "%s"}\n' "$1" "$2"
+    printf 'ELECTRON-PROBE {"mode": "%s", "run": %s, "status": "incomplete", "reason": "%s"}\n' "$mode" "$1" "$2"
     return
   fi
   number=$1 reason=$2
@@ -118,7 +121,7 @@ incomplete() {
 prepared="$(cat "$state" 2>/dev/null)"
 if [ "$prepared" != ok ]; then
   if [ "$phase" = run ]; then
-    for n in 1 2 3 4 5; do incomplete "$n" "${prepared:-the baseline was not prepared}"; done
+    for n in $numbers; do incomplete "$n" "${prepared:-the baseline was not prepared}"; done
   else
     incomplete 0 "${prepared:-the baseline was not prepared}"
   fi
@@ -282,7 +285,7 @@ room() {
 one() {
   n=$1 ok= crashed=
   if [ "$phase" = run ]; then
-    label="run $n" prefix="baseline run $n" identity="{\"mode\": \"baseline\", \"run\": $n}"
+    label="run $n" prefix="$mode run $n" identity="{\"mode\": \"$mode\", \"run\": $n}"
   else
     label="$set pass $n" prefix="stage1 $set pass $n"
     identity="{\"mode\": \"stage1\", \"part\": \"pass\", \"set\": \"$set\", \"attempt\": $n}"
@@ -398,7 +401,7 @@ one() {
 
 stop=
 if [ "$phase" = run ]; then
-  for number in 1 2 3 4 5; do
+  for number in $numbers; do
     if room; then one "$number"; else incomplete "$number" "$stop"; fi
   done
   forget

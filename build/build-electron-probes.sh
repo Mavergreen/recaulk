@@ -70,7 +70,7 @@ cp "$B/electron-webkit-host" "$B/electron-test-host" "$B/libelectron-trace.dylib
   "$ROOT/electron/tests/trace/trace_hooks.py" "$H/"
 cp -R "$ROOT/electron/upstream/runtime/js" "$H/upstream/runtime/js"
 cp -R "$ROOT/electron/upstream/tests/app" "$H/upstream/tests/app"
-for f in assemble.sh guest-baseline.sh guest-stage1.sh stage1.py bound.py; do
+for f in assemble.sh guest-baseline.sh guest-webkit1-suites.sh guest-stage1.sh stage1.py bound.py; do
   cp "$ROOT/electron/tests/baseline/$f" "$H/"
 done
 cp "$ROOT/electron/tests/trace/trace_compare.py" "$S/pins" "$H/"

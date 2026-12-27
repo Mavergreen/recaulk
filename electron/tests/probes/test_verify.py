@@ -373,6 +373,16 @@ class VerifyTest(unittest.TestCase):
         _, out = self.verify([ALIVE, session(), bridge(), context(), sync(), storage(), sandbox()] + alternatives() + runs, toy=False)
         return [l for l in out if l.startswith("baseline: ")][0], out
 
+    def test_webkit1_record(self):
+        from electron.tests.probes import verify
+        known = "11-web-contents\ta failed load reports the failure"
+        one = baseline(1, {known: "FAIL"}, mode="webkit1-suites", exit=1)
+        self.assertEqual(verify.judge_webkit1([one]), "PASS")
+        for incomplete in ([], [one, one], [baseline(1, {known: None})], [baseline(2)]):
+            self.assertTrue(verify.judge_webkit1(incomplete).startswith("INCOMPLETE"))
+        for wrong in ({}, {known: "FAIL", CHECKS[0]: "FAIL"}):
+            self.assertTrue(verify.judge_webkit1([baseline(1, wrong, mode="webkit1-suites")]).startswith("FAIL"))
+
     def test_baseline_classifies_stable_known_flaky(self):
         self.assertEqual(len(CHECKS), 241)
         known, flaky = CHECKS[0], CHECKS[1]

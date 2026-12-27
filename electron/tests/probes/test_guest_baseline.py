@@ -144,6 +144,21 @@ class Fixture(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "check-suite.sh needs node")
 class GuestBaselineTest(Fixture):
+    def test_webkit1_once(self):
+        self.phase("prepare", self.inputs, self.state)
+        shutil.copytree(os.path.join(self.here, 'upstream'), os.path.join(self.here, 'refactored'))
+        self.write(os.path.join(self.here, 'electron-test-host'),
+                   '#!/bin/sh\necho "host test $RECAULK_ENGINE" >> "%s"\ncat "%s"\nexit 1\n' %
+                   (self.log, os.path.join(self.dir, 'report')))
+        shutil.copy(os.path.join(BASELINE, 'guest-webkit1-suites.sh'), self.here)
+        out = subprocess.check_output(['sh', os.path.join(self.here, 'guest-webkit1-suites.sh'), self.state],
+                                      env=self.env, universal_newlines=True)
+        self.assertEqual([line for line in self.log_lines() if line.startswith("host ")], ["host test webkit1"], out)
+        reports = [json.loads(line.split(" ", 1)[1]) for line in out.splitlines() if line.startswith("ELECTRON-PROBE ")]
+        self.assertEqual(len(reports), 1)
+        self.assertEqual(reports[0]["mode"], "webkit1-suites")
+        self.assertEqual(len(reports[0]["checks"]), 241)
+
     def test_five_judged_runs_each_on_a_fresh_keychain(self):
         out, log, reports = self.run_guest()
         self.assertEqual([(r["run"], r["status"], r.get("exit")) for r in reports],

@@ -592,6 +592,20 @@ STAGE1_NOTRUN = {"engine-wk": "cache"}
 STAGE1_PARTS = ("lane", "pass", "varying", "compare", "details", "unit", "downloads", "raw", "end")
 
 
+def judge_webkit1(found):
+    """Exactly one complete report, with precisely the reviewed failure."""
+    if len(found) != 1 or found[0].get("mode") != "webkit1-suites" or found[0].get("run") != 1:
+        return "INCOMPLETE expected one WebKit1 run"
+    one = found[0]
+    reason = unfinished_run(one, expected_checks())
+    if reason:
+        return "INCOMPLETE " + reason
+    failed = set(name for name, check in one["checks"].items() if check["value"] == "FAIL")
+    if failed != KNOWN_FAILING:
+        return "FAIL changed checks: " + ", ".join(sorted(failed ^ KNOWN_FAILING))
+    return "PASS"
+
+
 def judge_stage1(found):
     """The verdict on a stage-1 lane's lines. The guest judges with this too, under python 2.7. A crash in a before
     pass or in the downloads loop is the unmodified host's, which has one: it is told, and fails nothing."""
