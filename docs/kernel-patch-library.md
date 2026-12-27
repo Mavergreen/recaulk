@@ -20,5 +20,8 @@ kernel.
 - `tests/kpatch-park-test.sh`, `tests/kpatch-apply-test.sh`: the write itself, and a plan applied and restored, on memory of the
   test's own.
 - `tests/kpatch-build-test.sh`: the bundle, its exports and imports; on 10.9, that the kernel's linker takes it.
+- `tests/kpatch-insn-test.sh`: the test kext's plans never leave a thread inside an instruction, applied or restored.
+- `tests/kpatch-runtime-test.sh`: on a disposable 10.9.5 guest of its own, a kext that patches the kernel, puts it back and unloads,
+  under load, and the rules such a kext keeps. The ordinary guest run passes over it.
 - `tests/guest/kpatch-boot.sh`: on a disposable 10.9.5 guest restarted between its stages, that a LaunchDaemon's kext pulls the
   library in at boot, and what happens when the library is newer, older or missing.
