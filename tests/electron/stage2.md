@@ -81,6 +81,33 @@ P5 also used a dictionary value after navigation
 could replace it. Whether correcting those defects resolves the crashes is
 UNVERIFIED. The original verdicts stand until a new run.
 
+### Facts after the probe fixes
+
+[Run 52170335420](https://github.com/Mavergreen/recaulk/actions/runs/52170335420)
+used `ac7fdaba15095fac777e559a4e2a7faab7f7b0b0` on `electron-s2-probes`.
+The six probe files match `79f9ff1`. With that probe checkout, the commands
+below returned `stage2-facts: FAIL P6 (stops Task 17)` and `fresh-user: PASS`.
+
+```sh
+gh api --allow-escape-sequences repos/Mavergreen/recaulk/actions/jobs/161331174990/logs > facts.log
+python3 -B electron/tests/probes/judge.py facts.log
+```
+
+All F1–F16 rows, P1, P5 and Leak passed on Aqua WebKit 9625.2.8.11.9.3.
+No probe crashed. A passing observation row can still show a difference
+from Electron.
+
+| Check | Evidence and consequence |
+|---|---|
+| P6 | The cookie set through `document.cookie` was absent on readback for `eapp://bundle`. HTTP and HTTPS returned it. The foreign page could not read the resource and another session could not load it. Scheme privileges stay refused. This blocks Paseo’s required scheme. |
+| P1 | Cookies, local storage, IndexedDB, caches, service workers and HTTP credentials passed separation and relaunch checks. Public clearing left the store’s own credentials behind. Credential clearing is partial. |
+| P5 | Address and origin alone accepted a token from an identical sibling frame. Asking the sending frame distinguished the two, including after navigation. The pane failures still block A4. |
+| F1, F3, Leak | Both claim orders over 100 loads, 12 same-site restores, 1,000 ordered message pairs and zero remaining web processes after closing 100 views. No cross-site restore was observed. |
+| F2 | Every sent closing post arrived. Cross-site visibility change and page hide arrived after the next commit. Closing prompts returned null. The loaded control got an answer. No beforeunload send was observed on any path, and neither navigation sent unload. Saving from those absent events remains UNVERIFIED. |
+| F4–F8 | Windowless operation and child controls passed. A blank child ran script. All 50 drops arrived within 25 ms of entry. Immediate paths succeeded 10/10 and late paths 0/3. History round-tripped and a restored page kept its script state. |
+| F9–F13 | Page eval was blocked while isolated scripts ran. A file page displayed another image but could not fetch another file, a partial result where Electron permits it. Download progress ran on the main thread. Notifications were denied. Document replacement reinjected scripts without a commit. |
+| F14–F16 | Encoded text survived both Japanese encodings. The synchronous call ended fullscreen and pointer lock but left the tested popup menu open. The sandboxed page could not claim the bridge. |
+
 ## Acceptance
 
 Run C is UNVERIFIED. The fixture table is not an enforcement claim.
