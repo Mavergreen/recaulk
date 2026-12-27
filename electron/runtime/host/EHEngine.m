@@ -2,6 +2,8 @@
 
 static BOOL same(NSString *a, NSString *b) { return a == b || [a isEqualToString:b]; }
 
+NSString *const EHStoppedByPageKey = @"EHStoppedByPage";
+
 @implementation EHFrameRef
 
 + (EHFrameRef *)frameWithViewId:(NSInteger)viewId documentId:(NSString *)documentId frameId:(NSString *)frameId
@@ -54,7 +56,7 @@ static BOOL same(NSString *a, NSString *b) { return a == b || [a isEqualToString
 }
 
 - (void)dealloc {
-    [_url release]; [_frameName release]; [_features release]; [_opener release];
+    [_url release]; [_frameName release]; [_features release]; [_opener release]; [_referrer release];
     [super dealloc];
 }
 

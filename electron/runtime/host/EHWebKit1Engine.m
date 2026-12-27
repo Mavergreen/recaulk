@@ -132,6 +132,7 @@ void EHAskNow(id owner, void (^question)(void)) {
 @synthesize delegate = _delegate;
 
 + (id<EHEngine>)engine { return [[[self alloc] init] autorelease]; }
+- (BOOL)reportsParsing { return NO; }
 
 - (id)init {
     if (!(self = [super init])) return nil;

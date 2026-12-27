@@ -51,6 +51,7 @@ NSString *standInText(id value);   // one line, a dictionary's keys sorted, a bo
 @end
 
 @interface StandInEngine : NSObject <EHEngine>
+@property BOOL reportsParsing;               // NO at first, as WebKit1's
 - (id)initWithCalls:(NSMutableArray *)calls;
 @property (readonly) NSMutableArray *calls;
 @property (nonatomic) BOOL late;                     // also of the store, and of each view it makes from now on

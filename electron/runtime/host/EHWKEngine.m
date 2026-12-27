@@ -35,6 +35,7 @@
 
 + (EHWKEngine *)engineForTests { return [self engineWithStore:[WKWebsiteDataStore nonPersistentDataStore]]; }
 
+- (BOOL)reportsParsing { return NO; }
 - (NSArray *)stores { return [[_inMemory allValues] arrayByAddingObject:_defaultStore]; }
 
 - (void)dealloc {

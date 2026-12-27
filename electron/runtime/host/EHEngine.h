@@ -40,9 +40,13 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 // A page's wish for a new view. Valid only during openRequested:.
 @interface EHOpenRequest : NSObject                  // made by the engine, which keeps the native configuration private
 @property (readonly) NSString *url, *frameName;     // frameName and features: nil when the engine isn't told
-@property (readonly) NSDictionary *features;
+@property (readonly) NSDictionary *features;        // of "x", "y", "width", "height", "menubar", "toolbar", "status" and "resizable",
+                                                    // NSNumbers, those that the page gave. Not told: that it gave any other
 @property (readonly) BOOL viaLink;                  // YES: a link or form with a target. NO: window.open
 @property (readonly) EHFrameRef *opener;
+// The address that the new page would be sent as its referrer, after the page's policy, which the engine isn't told; "" for none, nil
+// when it can't tell
+@property (copy) NSString *referrer;                // set by the engine
 + (EHOpenRequest *)requestWithURL:(NSString *)url frameName:(NSString *)frameName features:(NSDictionary *)features
     viaLink:(BOOL)viaLink opener:(EHFrameRef *)opener;   // for an engine
 @end
@@ -65,8 +69,12 @@ typedef NS_ENUM(NSInteger, EHPolicy) { EHPolicyCancel = 0, EHPolicyAllow = 1, EH
 @property (retain) EHOpenRequest *openRequest;      // only for a window.open child, which the engine then loads itself
 @end
 
+// In the userInfo of didFailLoadOfURL:error:'s NSURLErrorCancelled: @YES if the page that was there asked to stay, and so ended the load
+extern NSString *const EHStoppedByPageKey;
+
 @protocol EHEngine <NSObject>
 @property (assign) id<EHEngineDelegate> delegate;
+@property (readonly) BOOL reportsParsing;           // whether its views send viewDOMDidLoad:
 // nil for a window.open child whose data store isn't its opener's
 - (id<EHEngineView>)createViewWithConfiguration:(EHViewConfiguration *)configuration;
 // partition: nil and @"" both mean the default session. One partition always gives the same object; nil if it can't be kept
