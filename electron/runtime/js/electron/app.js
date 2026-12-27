@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const compat = require('../compat');
 const { askUse } = require('./ask-host');
+const { lets } = require('./listeners');
 
 function ensureDir(dir) {
   try { fs.mkdirSync(dir, { recursive: true }); } catch (err) { /* best effort */ }
@@ -53,7 +54,51 @@ function createApp(ctx) {
     readyResolve();
     app.emit('ready', {}, {});
   });
-  ctx.channel.on('event:app.beforeQuit', () => app.emit('before-quit', {}));
+
+  // spec: Electron 28.3.3 and 44.12.2 (run 52016099374, endings): before-quit, each window's close and closed, will-quit, quit. Any of
+  //       them but the last can call it off, and so can a page. Read in v28.3.3's browser.cc and window_list.cc: the last window
+  //       comes first, and the others are still asked once one has refused.
+  let quitting = false, asking = false, ending = false;      // ending: will-quit is asked, or was the last to be
+  let asked = new Set();                    // the windows that this quit waits for
+  const openWindows = () => [...ctx.windows.values()].filter((window) => !window.isView);
+  const stay = () => {
+    quitting = false;
+    ctx.channel.post('app.stays', {});      // the system may be waiting to hear (EHApp.m applicationShouldTerminate:)
+  };
+  const end = () => {
+    if (ending) return;
+    ending = true;
+    ctx.finishDestroyed();
+    if (!lets(app, 'will-quit')) { ending = false; stay(); return; }
+    lets(app, 'quit', 0);
+    ctx.channel.post('app.quit', {});
+  };
+  const quit = () => {
+    if (quitting || asking) return;
+    asking = true;
+    quitting = lets(app, 'before-quit');
+    asking = false;
+    if (!quitting) { stay(); return; }
+    const open = openWindows().reverse();
+    asked = new Set(open);
+    if (!open.length) end();
+    for (const window of open) window.close();
+  };
+  ctx.windowStays = () => { if (quitting) stay(); };
+  ctx.channel.on('event:app.beforeQuit', quit);        // a person or the system asks for it
+  // spec: the same run and case: the last window has closed, not for a quit, and an app that doesn't listen quits. How, is read in both
+  //       releases' lib/browser/init.ts: by a listener of Electron's own, so removeAllListeners keeps the app running.
+  app.on('window-all-closed', () => { if (app.listenerCount('window-all-closed') === 1) quit(); });
+  // A window that was made meanwhile isn't asked by this quit, as in Electron. There the quit then stays under way until that window
+  // closes, and a later one does nothing (read in both releases' browser.cc); here it is over, since the system may be waiting.
+  ctx.windowClosed = (window) => {
+    asked.delete(window);
+    if (ending) return;
+    const open = openWindows().length > 0;
+    if (!open && quitting) end();
+    else if (!open) lets(app, 'window-all-closed');
+    else if (quitting && !asked.size) stay();
+  };
   // Electron delivers custom-scheme launches through open-url; apps use it to
   // complete a browser-based sign-in handoff.
   ctx.channel.on('event:app.openUrl', ({ url }) => {
@@ -64,7 +109,7 @@ function createApp(ctx) {
   Object.assign(app, {
     whenReady: () => readyPromise,
     isReady: () => readyResolved,
-    quit: () => ctx.channel.post('app.quit', {}),
+    quit,
     exit: (code = 0) => { ctx.channel.post('app.quit', {}); process.exit(code); },
     // Starts the bundle again once this process has gone; the app still has
     // to quit itself, as it does anywhere else.

@@ -37,6 +37,8 @@ class Host(unittest.TestCase):
     def setUp(self):
         self.home = os.path.realpath(tempfile.mkdtemp(prefix="ah."))
         self.addCleanup(shutil.rmtree, self.home)
+        # A panel makes a Documents there that nobody may delete; cleanups run last to first
+        self.addCleanup(subprocess.run, ["/bin/chmod", "-RN", self.home], check=True)
         self.resources = os.path.join(self.home, "Test.app", "Contents", "Resources")
         self.app = os.path.join(self.resources, "app.asar")
         os.makedirs(self.app)
@@ -49,7 +51,7 @@ class Host(unittest.TestCase):
     def run_app(self, body, *creations, **k):
         """What the app reported, by name; the calls to stand-ins; and the events written."""
         self.write(self.app, "index.js", APP % body)
-        how, alerts, env = k.pop("how", None), k.pop("alerts", 0), k.pop("env", {})
+        how, alerts, env, outside = k.pop("how", None), k.pop("alerts", 0), k.pop("env", {}), k.pop("outside", False)
         if how is None:
             how = os.path.join(self.home, "receipt.json")
             app = dict(t.t.no_app(t.t.PASEO), **k)
@@ -61,7 +63,8 @@ class Host(unittest.TestCase):
         self.said = done.stdout + done.stderr
         self.assertEqual(done.returncode, 0, self.said)
         self.calls = re.findall(r"^CALL (.*)$", done.stdout, re.M)
-        self.assertNotIn("front", self.calls, self.said)       # AppKit itself activates, here a stand-in, as the program starts
+        self.calls = [c for c in self.calls if c != "outside NSUserNotificationCenter defaultUserNotificationCenter"]    # each start asks for it
+        self.assertEqual(outside, any(c.startswith("outside ") for c in self.calls), self.said)
         self.alerts = [c[len("alert "):] for c in self.calls if c.startswith("alert ")]
         self.assertEqual(len(self.alerts), alerts, self.said)
         self.reports = dict(json.loads(x) for x in re.findall(r"^REPORT (.*)$", done.stdout, re.M))
@@ -137,6 +140,75 @@ class Host(unittest.TestCase):
         self.assertEqual(len(self.made()), 7)
         self.assertEqual(sorted(x["kind"] for x in lines), ["configuration-created"] * 7 + ["configuration-refused"], self.said)
         self.assertLess(time.time() - began, 10)
+
+    def test_the_app_can_keep_what_a_person_closes(self):
+        """The button and the menu's Quit through AppKit, and close() and quit(), in the order of genuine Electron's endings."""
+        self.run_app("""
+          const heard = [], first = new BrowserWindow(page()), second = new BrowserWindow(page());
+          let keeps = true;
+          const hear = (from, name, as) => from.on(name, (event) => { heard.push(as); if (keeps && event && event.preventDefault) event.preventDefault(); });
+          for (const [window, n] of [[first, 1], [second, 2]]) {
+            for (const name of ['close', 'closed']) hear(window, name, name + n);
+            hear(window.webContents, 'destroyed', 'destroyed' + n);
+          }
+          for (const name of ['before-quit', 'will-quit', 'quit']) hear(app, name, name);
+          const after = async (name, act) => { act(); await wait(150); report(name, [heard.splice(0), BrowserWindow.getAllWindows().length]); };
+          const person = (what) => first.loadURL('test:' + what).catch(() => {});
+          await after('close', () => second.close());
+          await after('press', () => person('press'));
+          await after('quit', () => app.quit());
+          await after('menu', () => person('quit'));
+          keeps = false;
+          await after('close, let', () => second.close());
+          app.on('quit', () => report('the end', heard));
+          person('quit');
+          await wait(20000);
+        """)
+        order = ["before-quit", "close1", "destroyed1", "closed1", "will-quit", "quit"]
+        self.assertEqual(self.reports, {"close": [["close2"], 2], "press": [["close1"], 2], "quit": [["before-quit"], 2],
+                                        "menu": [["before-quit"], 2], "close, let": [["close2", "destroyed2", "closed2"], 1],
+                                        "the end": order}, self.said)
+
+    def test_the_last_window_that_a_person_closes_ends_the_app(self):
+        self.run_app("""
+          const heard = [], window = new BrowserWindow(page());
+          for (const name of ['before-quit', 'will-quit']) app.on(name, () => heard.push(name));
+          window.on('closed', () => heard.push('closed'));
+          app.on('quit', () => report('the end', heard));
+          window.loadURL('test:press').catch(() => {});
+          await wait(20000);
+        """)
+        self.assertEqual(self.reports, {"the end": ["closed", "before-quit", "will-quit"]}, self.said)
+
+    def test_nothing_gets_outside(self):
+        """The stand-ins of outside.m, by the host's own ways to show, start or change something."""
+        self.run_app("""
+          const { dialog, shell, clipboard, safeStorage, globalShortcut, powerSaveBlocker, ShareMenu } = require('electron');
+          const window = new BrowserWindow(page()), save = inApp('x');
+          report('sheet', dialog.showMessageBoxSync(window, { message: 'a', buttons: ['one', 'two', 'three'] }));
+          dialog.showOpenDialogSync(window, {}); dialog.showOpenDialogSync({}); dialog.showSaveDialogSync(window, { defaultPath: save });
+          window.minimize(); window.moveTop(); window.setFullScreen(true); window.flashFrame(true); shell.beep(); shell.showItemInFolder(save);
+          app.dock.bounce(); app.dock.setBadge('1'); app.showAboutPanel(); window.show(); app.hide(); app.addRecentDocument(save);
+          window.webContents.print({ silent: true });
+          new ShareMenu({ texts: ['a'] }).popup({ window });
+          report('secret', safeStorage.decryptString(safeStorage.encryptString('a secret')));
+          app.relaunch(); app.setLoginItemSettings({ openAtLogin: true });
+          globalShortcut.register('Cmd+Shift+F11', () => {}); powerSaveBlocker.start('prevent-display-sleep');
+          clipboard.writeText('acceptance'); report('clipboard', clipboard.readText());
+          app.dock.downloadFinished(save); await session.defaultSession.clearAuthCache();
+          await wait(300);
+        """, outside=True)
+        said = {c[len("outside "):] for c in self.calls if c.startswith("outside ")}
+        for each in ("NSAlert beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:", "NSOpenPanel beginSheetModalForWindow:completionHandler:",
+                     "NSOpenPanel runModal", "NSSavePanel beginSheetModalForWindow:completionHandler:", "NSBeep", "SecKeychainFindGenericPassword",
+                     "SecKeychainAddGenericPassword", "LSSharedFileListInsertItemURL", "RegisterEventHotKey",
+                     "IOPMAssertionCreateWithName", "NSTask launchedTaskWithLaunchPath:arguments:", "NSDockTile setBadgeLabel:",
+                     "NSSharingServicePicker showRelativeToRect:ofView:preferredEdge:", "NSDocumentController noteNewRecentDocumentURL:",
+                     "NSWorkspace selectFile:inFileViewerRootedAtPath:"):
+            self.assertIn(each, said, self.said)
+        for each in ("runModalForWindow:", "requestUserAttention:", "orderFrontStandardAboutPanel:", "hide:", "miniaturize:", "makeKeyAndOrderFront:"):
+            self.assertTrue(any(c.endswith(" " + each) for c in said), (each, self.said))
+        self.assertEqual(self.reports, {"sheet": 1, "secret": "a secret", "clipboard": "acceptance"}, self.said)
 
     def popup(self, handler, how, *creations):
         return self.run_app("""

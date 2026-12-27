@@ -107,7 +107,6 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 @implementation EHWindow {
     BOOL _showWhenReady;
-    BOOL _waitsForPage;        // its button was pressed, and its page hasn't left yet
     BOOL _closed;              // the window has closed, whoever closed it
     BOOL _startsFullScreen;    // the app asked for fullscreen: true
     NSInteger _hostWindowId;   // non-zero when this is a view inside a window
@@ -116,6 +115,9 @@ static BOOL EHReflowsDuringLiveResize(void) {
     BOOL _hidesWindowButtons;  // the app draws its own close and minimise
     BOOL _insetWindowButtons;  // the buttons sit further in, as hiddenInset does
     NSView *_cornerClip;       // clips the page to the window's rounded top
+    NSMutableDictionary *_statuses;     // address without its fragment -> HTTP status, of what was answered since the last page came
+    NSMutableDictionary *_unloads;      // requestId -> the engine's block, of a page that asked to stay
+    NSInteger _unloadsAsked;
     NSMutableSet *_responsesHeld;   // requestIds whose headers the app is being asked about, before responseStarted
 }
 
@@ -216,7 +218,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 - (void)dealloc {
     [_page setDelegate:nil];   // closing it can still report a load that ends, and no event may retain this object now
     [self teardown];
-    [_page release]; [_window release]; [_responsesHeld release]; [_partition release]; [_accepted release]; [_ownPreload release];
+    [_page release]; [_window release]; [_responsesHeld release]; [_statuses release]; [_unloads release]; [_partition release]; [_accepted release]; [_ownPreload release];
 
     [super dealloc];
 }
@@ -225,6 +227,8 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 // Closes the page and cuts every path back into this object.
 - (void)teardown {
+    _closed = YES;             // also a view, which has no window to say so
+    for (id requestId in [_unloads allKeys]) [self answerUnload:requestId leaves:NO];
     [_page close];
     [_window setDelegate:nil];
     if (_dragMonitor) {
@@ -338,11 +342,24 @@ static BOOL EHReflowsDuringLiveResize(void) {
         ? @{@"windowId": @(_windowId), @"loadId": @(loadId)} : @{@"windowId": @(_windowId)}];
 }
 
-- (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url {
-    NSString *document = [view documentId];
-    [_mainProcess emit:@"window.didNavigate" payload:document
-        ? @{@"windowId": @(_windowId), @"documentId": document, @"url": url} : @{@"windowId": @(_windowId), @"url": url}];
+static NSString *withoutFragment(NSString *url) { return [url componentsSeparatedByString:@"#"][0]; }
+// It can be a frame's too, which the engine doesn't say. Only a page that adds frames for ever reaches the limit.
+- (void)noteStatusOf:(NSHTTPURLResponse *)response {
+    if (![response URL]) return;
+    if (!_statuses || [_statuses count] >= 64) { [_statuses release]; _statuses = [[NSMutableDictionary alloc] init]; }
+    _statuses[withoutFragment([[response URL] absoluteString])] = @([response statusCode]);
 }
+
+- (void)view:(id<EHEngineView>)view didCommitURL:(NSString *)url {
+    NSMutableDictionary *told = [NSMutableDictionary dictionaryWithDictionary:@{@"windowId": @(_windowId), @"url": url}];
+    if ([view documentId]) told[@"documentId"] = [view documentId];
+    NSNumber *status = _statuses[withoutFragment(url)];
+    if (status) told[@"status"] = status;
+    [_statuses removeAllObjects];
+    [_mainProcess emit:@"window.didNavigate" payload:told];
+}
+
+- (void)viewDOMDidLoad:(id<EHEngineView>)view { [_mainProcess emit:@"window.domReady" payload:@{@"windowId": @(_windowId)}]; }
 
 - (void)view:(id<EHEngineView>)view didNavigateInPageToURL:(NSString *)url {
     NSInteger loadId = [view eventLoadNumber];
@@ -399,6 +416,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
         NSString *disposition = [[(NSHTTPURLResponse *)response allHeaderFields]
                                  objectForKey:@"Content-Disposition"];
         attachment = [[disposition lowercaseString] hasPrefix:@"attachment"];
+        [self noteStatusOf:(NSHTTPURLResponse *)response];
     }
     if (EHSwitch("EH_DEBUG"))
         NSLog(@"[host] MIME policy: %@ canShow=%d attachment=%d",
@@ -412,7 +430,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     [[self retain] autorelease];
     NSString *url = [request url];
     id decision = [_mainProcess callSync:@"window.openRequest" payload:@{@"windowId": @(_windowId), @"url": url,
-        @"frameName": [request frameName] ?: @""} timeout:5.0];
+        @"frameName": [request frameName] ?: @"", @"viaLink": @([request viaLink]), @"features": [request features] ?: @{}} timeout:5.0];
     if (![(EHApp *)[NSApp delegate] window:self mayOpen:request answer:decision]) return nil;
     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:url]];
     return nil;
@@ -450,11 +468,31 @@ static BOOL EHReflowsDuringLiveResize(void) {
           entry[@"message"] ?: entry);
 }
 
+// browser-window.js will-prevent-unload. The app takes the time it needs, as for close.
+- (void)view:(id<EHEngineView>)view pagePreventsUnload:(void (^)(BOOL leaveAnyway))answer {
+    if (!_mainProcess || _closed) { answer(NO); return; }
+    if (!_unloads) _unloads = [[NSMutableDictionary alloc] init];
+    NSNumber *requestId = @(++_unloadsAsked);
+    _unloads[requestId] = [[answer copy] autorelease];
+    [_mainProcess emit:@"window.pagePreventsUnload" payload:@{@"windowId": @(_windowId), @"requestId": requestId}];
+}
+
+- (void)answerUnload:(id)requestId leaves:(BOOL)leaves {
+    void (^answer)(BOOL) = requestId ? [[_unloads[requestId] retain] autorelease] : nil;
+    if (!answer) return;
+    [_unloads removeObjectForKey:requestId];
+    answer(leaves);
+}
+
+// window.close() in the page. The app isn't asked: UNVERIFIED, read in Electron v28.3.3, WebContents::CloseContents
 - (void)viewWantsToClose:(id<EHEngineView>)view { [self closeAfterPage]; }
 
 - (void)closeAfterPage {
     [[self retain] autorelease];
-    void (^leave)(BOOL) = ^(BOOL mayClose) { if (mayClose) [(EHApp *)[NSApp delegate] closeWindow:self]; };
+    void (^leave)(BOOL) = ^(BOOL mayClose) {
+        if (mayClose) [(EHApp *)[NSApp delegate] closeWindow:self];
+        else [_mainProcess emit:@"window.stays" payload:@{@"windowId": @(_windowId)}];
+    };
     if (_page) [_page askToUnloadWithCompletion:leave]; else leave(YES);
 }
 
@@ -478,23 +516,14 @@ static BOOL EHReflowsDuringLiveResize(void) {
     [_window orderOut:nil];
 }
 
+// The button and Cmd-W. The app hears `close` first, and may keep the window or ask to close it, on its own time: browser-window.js
+// close, which then sends window.close. Until it does the window stays, also if the app never answers.
 - (BOOL)windowShouldClose:(id)sender {
-    if (_waitsForPage) return NO;
     [_mainProcess emit:@"window.close" payload:@{@"windowId": @(_windowId)}];
-    if (!_page) return YES;
-    // An engine that answers at once leaves the closing to AppKit. After a later answer it is the host's.
-    __block BOOL inside = YES, now = NO;
-    _waitsForPage = YES;
-    [_page askToUnloadWithCompletion:^(BOOL mayClose) {
-        _waitsForPage = NO;
-        if (inside) now = mayClose;
-        else if (mayClose) [(EHApp *)[NSApp delegate] closeWindow:self];
-    }];
-    inside = NO;
-    return now;
+    return !_mainProcess;
 }
 
-// Closed by its button, the window is still in the app's table and its page goes on, but a load that ends must not show it.
+// Its page can still end a load inside closeWindow:, which must not show it.
 - (void)windowWillClose:(NSNotification *)notification {
     _closed = YES;
     [_mainProcess emit:@"window.closed" payload:@{@"windowId": @(_windowId)}];

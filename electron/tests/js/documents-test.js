@@ -139,6 +139,25 @@ function runApp(main, hears, environment = {}, asksFirst = () => null, also = {}
   });
 }
 
+// A window, and what it and its page tell of its end
+function watched(host, heard = [], prefix = '') {
+  const window = new host.electron.BrowserWindow();
+  for (const name of ['close', 'closed']) window.on(name, () => heard.push(prefix + name));
+  window.webContents.on('destroyed', () => heard.push(`${prefix}destroyed`));
+  return { window, heard };
+}
+// The messages of what reaches the app's uncaughtException while act runs, and soon after
+async function uncaught(act) {
+  const before = process.listeners('uncaughtException'), errors = [];
+  process.removeAllListeners('uncaughtException');
+  process.on('uncaughtException', (error) => errors.push(error.message));
+  try { act(); await settle(); } finally {
+    process.removeAllListeners('uncaughtException');
+    for (const each of before) process.on('uncaughtException', each);
+  }
+  return errors;
+}
+
 const cases = {
   // spec: electron/runtime/host/EHMainProcess.h startWithEntry: -- by an argument, which the app doesn't see. main.m clears the EH_*
   //       variables, and here they are of another app that started this one
@@ -317,6 +336,7 @@ const cases = {
 
     // The handler that was there stays
     let asked = 0;
+    protocol.unhandle('mine');
     protocol.handle('mine', () => { asked++; return { data: 'x' }; });
     host.answers['protocol.register'] = () => 0;
     assert.strictEqual(protocol.registerStringProtocol('mine', () => { asked = -9; }), false);
@@ -340,7 +360,101 @@ const cases = {
     assert.deepStrictEqual(host.take('protocol.unregister').map((frame) => frame.p.scheme), ['kept']);
     assert.strictEqual(protocol.isProtocolHandled('kept'), false);
     assert.throws(() => protocol.unhandle('kept'), /Failed to unhandle protocol: kept/);
-    for (const older of ['unregisterProtocol', 'uninterceptProtocol']) assert.strictEqual(protocol[older]('none'), true, older);
+  },
+  // GENUINE: 28.3.3 and 44.12.2 alike, run 52016099374, `handlers`; its names are the record's
+  async 'what was registered and what was intercepted are apart'() {
+    const calls = ['isProtocolHandled', 'isProtocolIntercepted', 'isProtocolRegistered', 'unhandle', 'uninterceptProtocol', 'unregisterProtocol'];
+    const by = {
+      'by handle': ['kept', 'handle', [true, false, true, undefined, false, true]],
+      'by handle, of http': ['http', 'handle', [true, true, false, undefined, true, false]],
+      'by interceptStringProtocol': ['http', 'interceptStringProtocol', [true, true, false, undefined, true, false]],
+      'by registerStringProtocol': ['kept', 'registerStringProtocol', [true, false, true, undefined, false, true]],
+      // By the source and the reviewer's reading of it, not asked: the scheme decides, not how it was added
+      'by interceptStringProtocol, of kept': ['kept', 'interceptStringProtocol', [false, true, false, 'throws', true, false]],
+      'by registerStringProtocol, of http': ['http', 'registerStringProtocol', [false, false, true, 'throws', false, true]],
+    };
+    for (const [name, [scheme, add, gives]] of Object.entries(by)) for (const [i, call] of calls.entries()) {
+      const host = start(), { protocol } = host.electron;
+      host.answers['protocol.register'] = () => 1;
+      const handled = () => protocol.isProtocolRegistered(scheme) || protocol.isProtocolIntercepted(scheme);
+      const tries = () => { try { return protocol[call](scheme); } catch (error) { assert.strictEqual(error.message, `Failed to unhandle protocol: ${scheme}`); return 'throws'; } };
+      assert.strictEqual(protocol[add](scheme, () => {}), add === 'handle' ? undefined : true);
+      const removes = i > 2 && (gives[i] === true || gives[i] === undefined);
+      assert.strictEqual(tries(), gives[i], `${name}: ${call}`);
+      assert.strictEqual(handled(), !removes, `${name}: ${call}, then`);
+      assert.deepStrictEqual(host.take('protocol.unregister').map((frame) => frame.p.scheme), removes ? [scheme] : []);
+      assert.strictEqual(tries(), i < 3 ? gives[i] : call === 'unhandle' ? 'throws' : false, `${name}: ${call}, and once more`);
+    }
+    const host = start(), { protocol, session } = host.electron;
+    host.answers['protocol.register'] = () => 1;
+    protocol.handle('kept', () => {});
+    for (const other of ['', 'KEPT', 'file', 'http', 'kept:', 'kept://host/', 'none']) assert.strictEqual(protocol.isProtocolHandled(other), false, other);
+    // Another session's name is its own
+    const { protocol: others } = session.fromPartition('x');
+    assert.strictEqual(others.isProtocolHandled('kept'), false);
+    others.handle('kept', () => {});
+    protocol.unhandle('kept');
+    assert.strictEqual(others.isProtocolHandled('kept'), true);
+  },
+  async 'the engine has a scheme for as long as it has a handler of either kind, and never a name that no address has'() {
+    const host = start(), { protocol } = host.electron, heard = [];
+    host.answers['protocol.register'] = () => 1;
+    const asked = () => host.asked.splice(0).filter(([method]) => method === 'protocol.register').map(([, payload]) => payload.scheme);
+    const answers = (name) => (request, callback) => { heard.push(name); callback({ data: name }); };
+    const request = async () => { host.emit('protocol.request', { requestId: 1, scheme: 'mine', url: 'mine://x' }); await settle(); return heard.splice(0); };
+    protocol.registerStringProtocol('mine', answers('registered'));
+    assert.strictEqual(protocol.registerStringProtocol('mine', answers('second')), false);
+    assert.throws(() => protocol.handle('mine', () => {}), { message: 'Failed to register protocol: mine' });
+    protocol.interceptStringProtocol('mine', answers('intercepted'));
+    assert.deepStrictEqual([asked(), await request()], [['mine'], ['intercepted']]);
+    protocol.uninterceptProtocol('mine');
+    assert.deepStrictEqual([host.take('protocol.unregister'), await request()], [[], ['registered']]);
+    protocol.unregisterProtocol('mine');
+    assert.deepStrictEqual([host.take('protocol.unregister').length, await request()], [1, []]);
+    for (const name of ['MINE', 'mine:']) {
+      assert.strictEqual(protocol.registerStringProtocol(name, answers(name)), true);
+      assert.strictEqual(protocol.unregisterProtocol(name), true);
+    }
+    assert.deepStrictEqual([asked(), host.take('protocol.unregister')], [[], []]);
+  },
+
+  // GENUINE: the same record, H11 of its reading: a name that one session has taken can still be taken in another, and ends in one alone.
+  // spec: EHEngine.h startedSchemeRequest: -- "partition", "" for the default session
+  async 'a request is answered by its own session, or by nobody'() {
+    const host = start({ attributed: true }), { protocol, session } = host.electron;
+    host.answers['protocol.register'] = () => 1;
+    const x = session.fromPartition('x').protocol, answers = (name) => (request, callback) => callback({ data: name });
+    const request = async (partition) => {
+      host.emit('protocol.request', { requestId: 7, scheme: 'mine', url: 'mine://x', ...(partition === undefined ? {} : { partition }) });
+      await settle();
+      const [{ p: { requestId, data, error } }] = host.take('protocol.respond');
+      assert.strictEqual(requestId, 7);
+      return data === undefined ? error : Buffer.from(data, 'base64').toString();
+    };
+    const NOBODY = 'no handler registered for mine:', ended = () => host.take('protocol.unregister').map((frame) => frame.p.partition);
+    protocol.registerStringProtocol('mine', answers('default'));
+    assert.deepStrictEqual([await request(''), await request('x'), await request('y')], ['default', NOBODY, NOBODY]);
+    x.registerStringProtocol('mine', answers('x'));
+    assert.deepStrictEqual([await request(''), await request('x'), await request('y')], ['default', 'x', NOBODY]);
+    protocol.interceptStringProtocol('mine', answers('default, intercepted'));
+    assert.deepStrictEqual([await request(''), await request('x'), await request()], ['default, intercepted', 'x', 'default, intercepted']);
+    protocol.uninterceptProtocol('mine');
+    assert.strictEqual(await request(), 'x');                 // of an engine that doesn't say: the latest
+    x.unregisterProtocol('mine');
+    assert.deepStrictEqual([await request(''), await request('x'), ended()], ['default', NOBODY, ['x']]);
+  },
+  // spec: electron/runtime/host/EHWebKit1Engine.m dataStoreForPartition: -- one store, whose schemes are every session's
+  async 'an engine whose sessions share a scheme keeps it until the last of them ends it'() {
+    const host = start(), { protocol, session } = host.electron, x = session.fromPartition('x').protocol;
+    host.answers['protocol.register'] = () => 1;
+    for (const [first, second] of [[protocol, x], [x, protocol]]) {
+      for (const each of [first, second]) each.handle('kept', () => {});
+      first.unhandle('kept');
+      assert.deepStrictEqual([host.take('protocol.unregister'), second.isProtocolHandled('kept')], [[], true]);
+      first.handle('kept', () => {});
+      first.unhandle('kept'); second.unhandle('kept');
+      assert.strictEqual(host.take('protocol.unregister').length, 1);
+    }
   },
 
   // spec: electron/runtime/host/EHApp.m partitionOf -- a command that names no partition is about the default session
@@ -464,9 +578,12 @@ const cases = {
     hook({ explicit: { nodeIntegration: true }, uncarried: { sandbox: 'a Date' }, preload: '/p.js', store: 'x' }));
     const denied = { action: 'deny' };
     assert.deepStrictEqual(answers({ action: 'deny', overrideBrowserWindowOptions: {} }), denied);
-    webContents.setWindowOpenHandler(() => { throw new Error('mine'); });
-    assert.deepStrictEqual(asked(), denied);
-    assert.deepStrictEqual(answers({ action: 'allow', get overrideBrowserWindowOptions() { throw new Error('mine'); } }), denied);
+    // Genuine, run 52016099374, open-throws: no window, and the app's uncaughtException hears of it
+    const mine = () => { throw new Error('mine'); };
+    webContents.setWindowOpenHandler(mine);
+    assert.deepStrictEqual(await uncaught(() => assert.deepStrictEqual(asked(), denied)), ['mine']);
+    const strangest = { action: 'allow', get overrideBrowserWindowOptions() { return mine(); } };
+    assert.deepStrictEqual(await uncaught(() => assert.deepStrictEqual(answers(strangest), denied)), ['mine']);
     // spec: Electron v28.3.3 and v44.12.2, lib/browser/api/web-contents.ts _callWindowOpenHandler, read
     const mustBe = 'The window open handler response must be an object';
     const noAction = `${mustBe} with an 'action' property of 'allow' or 'deny'.`;
@@ -487,7 +604,16 @@ const cases = {
       let given = null;
       webContents.setWindowOpenHandler((details) => { given = details; return { action: 'deny' }; });
       host.channel.handlers.get('window.openRequest')({ windowId: id, url: 'http://unit.invalid/', frameName: target });
-      assert.deepStrictEqual(given, { url: 'http://unit.invalid/', frameName, features: '', disposition: 'new-window' });
+      assert.deepStrictEqual(given, { url: 'http://unit.invalid/', frameName, features: '', disposition: 'foreground-tab',
+        referrer: { url: '', policy: 'strict-origin-when-cross-origin' } });
+    }
+    // Genuine: a link (link-clicks), and window.open with `popup` (popups). The rest is by Chromium's create_window.cc, read
+    for (const [viaLink, features, disposition] of [[true, {}, 'foreground-tab'], [false, {}, 'foreground-tab'], [false, { width: 300 }, 'new-window'],
+      [false, { resizable: true }, 'new-window'], [true, { width: 300 }, 'foreground-tab']]) {
+      let given = null;
+      webContents.setWindowOpenHandler((details) => { given = details; return { action: 'deny' }; });
+      host.channel.handlers.get('window.openRequest')({ windowId: id, url: 'http://unit.invalid/', viaLink, features });
+      assert.strictEqual(given.disposition, disposition, JSON.stringify([viaLink, features]));
     }
     BrowserWindow.fromId(id).destroy();
     assert.deepStrictEqual(asked(), denied);
@@ -502,6 +628,7 @@ const cases = {
     host.answers['protocol.register'] = () => 1;
     const privileged = (scheme) => {
       protocol.registerStringProtocol(scheme, () => {});
+      protocol.unregisterProtocol(scheme);
       return host.asked.filter(([method]) => method === 'protocol.register').pop()[1].privileged;
     };
     // What it asks; and what must be as before if it is refused
@@ -1482,6 +1609,273 @@ const cases = {
     assert.strictEqual(pathOf('a.txt', 3, 1700000070000), '/y/a.txt');
     note(['/z/a.txt', 3, 1700000070000]);
     assert.throws(() => pathOf('a.txt', 3, 1700000070000), /cannot tell which file a.txt is, of 2/);
+  },
+
+  // GENUINE: Electron 28.3.3 and 44.12.2 alike, run 52016099374. `unloads`: close, the page's beforeunload, destroyed, closed.
+  // `endings`: "app.quit, with a window" and "app.quit, and a window refuses". The host is the stand-in: what it is sent is what it
+  // would do, and its events are EHWindow.m's.
+  async "a window's close is asked of the app first, whoever asks for it, and the page only if the app lets it"() {
+    for (const person of [false, true]) {
+      const host = start(), { window, heard } = watched(host);
+      const ask = () => (person ? host.emit('window.close', { windowId: window.id }) : window.close());
+      const sent = () => host.take('window.close').map((frame) => frame.p);
+      const keep = (event) => { event.preventDefault(); assert.strictEqual(event.defaultPrevented, true); window.hide(); };
+      window.on('close', keep);
+      ask();
+      assert.deepStrictEqual([sent(), heard.splice(0), window.isDestroyed()], [[], ['close'], false]);
+      window.removeListener('close', keep);
+      ask();                                                           // the page is asked, and stays
+      assert.deepStrictEqual([sent(), heard.splice(0)], [[{ windowId: window.id }], ['close']]);
+      host.emit('window.stays', { windowId: window.id });
+      assert.strictEqual(window.isDestroyed(), false);
+      ask();
+      host.emit('window.closed', { windowId: window.id });
+      host.emit('window.closed', { windowId: window.id });
+      assert.deepStrictEqual([sent().length, heard.splice(0)], [1, ['close', 'destroyed', 'closed']]);
+      ask(); window.destroy();
+      await settle();
+      assert.deepStrictEqual([sent(), heard, host.take('window.destroy')], [[], [], []]);
+    }
+  },
+  // GENUINE: the same run, `unloads`: "after a gesture, and the app has no listener", "... listens", "... lets it go", for close, reload,
+  // loadURL and the page's own move. The engine asks for all four in one way, and then goes on or not by the answer
+  async 'a page that would stay is left if the app prevents that'() {
+    const host = start(), { window, heard } = watched(host), { webContents } = window;
+    let next = 0;
+    const answered = () => {
+      host.emit('window.pagePreventsUnload', { windowId: window.id, requestId: ++next });
+      const [{ requestId, windowId, leaves }, ...more] = host.take('window.answerUnload').map((frame) => frame.p);
+      assert.deepStrictEqual([requestId, windowId, more], [next, window.id, []]);
+      return leaves;
+    };
+    assert.strictEqual(answered(), false);                     // no listener
+    webContents.on('will-prevent-unload', () => heard.push('will-prevent-unload'));
+    assert.deepStrictEqual([answered(), heard.splice(0)], [false, ['will-prevent-unload']]);
+    webContents.once('will-prevent-unload', () => { throw new Error('mine'); });
+    assert.deepStrictEqual(await uncaught(() => assert.strictEqual(answered(), false)), ['mine']);
+    webContents.on('will-prevent-unload', (event) => event.preventDefault());
+    heard.length = 0;
+    window.close();
+    assert.strictEqual(answered(), true);
+    host.emit('window.closed', { windowId: window.id });
+    assert.deepStrictEqual(heard, ['close', 'will-prevent-unload', 'destroyed', 'closed']);
+  },
+  async 'destroy() gives closed and no close, also from inside close'() {
+    const host = start();
+    host.electron.app.on('window-all-closed', () => {});
+    for (const inside of [false, true]) {
+      const { window, heard } = watched(host);
+      if (inside) { window.on('close', () => window.destroy()); window.close(); } else window.destroy();
+      assert.deepStrictEqual(heard, [...(inside ? ['close'] : []), 'closed']);
+      assert.strictEqual(window.isDestroyed() && window.webContents.isDestroyed(), true);
+      host.emit('window.closed', { windowId: window.id });       // the host's own, of the command
+      await settle();
+      assert.deepStrictEqual(heard.slice(-2), ['closed', 'destroyed']);
+      assert.deepStrictEqual([host.take('window.close').length, host.take('window.destroy').length], [0, 1]);
+    }
+  },
+  // By reading: the exception is its uncaughtException, and nobody has prevented anything
+  async 'a listener that throws keeps no window, and the app hears of its error'() {
+    const host = start(), { window, heard } = watched(host);
+    const errors = await uncaught(() => {
+      window.on('close', () => { throw new Error('mine'); });
+      window.close();
+      window.webContents.on('destroyed', () => { throw new Error('its'); });
+      host.emit('window.closed', { windowId: window.id });
+    });
+    assert.deepStrictEqual([errors, heard], [['mine', 'its'], ['close', 'destroyed', 'closed']]);
+    assert.strictEqual(host.take('window.close').length, 1);
+  },
+  async 'app.quit asks before-quit, each window, will-quit, and then ends'() {
+    for (const person of [false, true]) {
+      const host = start(), { app, BrowserView } = host.electron, all = [];
+      const first = watched(host, all, '1 '), second = watched(host, all, '2 ');
+      new BrowserView();
+      for (const name of ['before-quit', 'will-quit', 'quit']) app.on(name, (event, ...rest) => all.push([name, ...rest].join(' ')));
+      const quit = () => (person ? host.emit('app.beforeQuit') : app.quit());
+      quit();
+      assert.deepStrictEqual(all.splice(0), ['before-quit', '2 close', '1 close']);
+      quit();                                                          // it is under way
+      host.emit('window.closed', { windowId: second.window.id });
+      assert.deepStrictEqual([all.splice(0), host.take('app.quit').length], [['2 destroyed', '2 closed'], 0]);
+      host.emit('window.closed', { windowId: first.window.id });
+      assert.deepStrictEqual(all, ['1 destroyed', '1 closed', 'will-quit', 'quit 0']);
+      assert.deepStrictEqual([host.take('app.quit').length, host.take('app.stays').length], [1, 0]);
+      quit();
+      assert.deepStrictEqual([all.length, host.sent.filter((frame) => /^app/.test(frame.m))], [4, []]);
+    }
+    for (const view of [false, true]) {                  // and with no window; a view is none
+      const host = start(), { app, BrowserView } = host.electron;
+      if (view) new BrowserView();
+      app.quit();
+      assert.strictEqual(host.take('app.quit').length, 1);
+    }
+  },
+  async 'any of them can call the quit off, and it can be asked for again'() {
+    for (const who of ['before-quit', 'close', 'the page', 'will-quit']) {
+      const host = start(), { app } = host.electron, all = [];
+      const first = watched(host, all, '1 '), second = watched(host, all, '2 ');
+      const refuses = (event) => event.preventDefault();
+      app.on('window-all-closed', () => all.push('all closed'));
+      const by = who === 'close' ? second.window : app;
+      if (who !== 'the page') by.once(who, refuses);
+      app.quit();
+      if (who === 'the page') host.emit('window.stays', { windowId: second.window.id });
+      if (who === 'will-quit') for (const { window } of [first, second]) host.emit('window.closed', { windowId: window.id });
+      assert.deepStrictEqual([host.take('app.quit').length, host.take('app.stays').length], [0, 1], who);
+      if (who === 'close') assert.deepStrictEqual(all, ['2 close', '1 close']);
+      if (who !== 'will-quit') {
+        host.emit('window.closed', { windowId: first.window.id });
+        assert.ok(!all.includes('all closed'));
+        host.emit('window.closed', { windowId: second.window.id });   // closing the rest later doesn't quit
+      }
+      assert.strictEqual(all.filter((each) => each === 'all closed').length, who === 'will-quit' ? 0 : 1, who);
+      assert.strictEqual(host.take('app.quit').length, 0, who);
+      app.quit();
+      assert.strictEqual(host.take('app.quit').length, 1, who);
+    }
+    // Neither a window nor its page that stays while nobody quits is told of; nor does a listener that asks again go round for ever
+    const host = start(), { app } = host.electron, { window } = watched(host);
+    window.once('close', (event) => event.preventDefault());
+    window.close();
+    host.emit('window.stays', { windowId: window.id });
+    assert.deepStrictEqual(host.take('app.stays'), []);
+    let asked = 0;
+    app.on('before-quit', () => { asked++; app.quit(); });
+    app.on('quit', () => new host.electron.BrowserWindow().destroy());      // so late, it ends nothing again
+    window.on('close', () => window.destroy());
+    app.quit();
+    assert.deepStrictEqual([asked, host.take('app.quit').length, host.take('app.stays').length], [1, 1, 0]);
+  },
+
+  // DIFFERS, on purpose. By Electron's browser.cc (read, both releases) such a quit stays under way for good: a later one returns at
+  // once, until the new window closes. Here the system may be waiting for an answer.
+  async 'a quit is over once the windows that it asked are gone, though there are others'() {
+    for (const person of [false, true]) for (const where of ['close', 'closed']) {
+      const host = start(), { app, BrowserWindow } = host.electron, all = [];
+      for (const name of ['before-quit', 'will-quit', 'quit', 'window-all-closed']) app.on(name, () => all.push(name));
+      const quit = () => (person ? host.emit('app.beforeQuit') : app.quit());
+      const told = () => [host.take('app.quit').length, host.take('app.stays').length];
+      let made = 0;
+      const again = (window) => window.on(where, () => { if (made++ < 50) again(watched(host, all).window); });     // each time
+      const asked = () => host.take('window.close').map((frame) => frame.p.windowId);
+      again(watched(host, all).window);
+      const other = watched(host).window;
+      for (let time = 1; time <= 3; time++) {
+        const before = BrowserWindow.getAllWindows().map((window) => window.id);
+        quit();
+        assert.deepStrictEqual(asked(), [...before].reverse());                  // those that are open, and each once
+        quit();                                                                  // it is under way still
+        assert.deepStrictEqual([asked(), told()], [[], [0, 0]]);
+        for (const windowId of before) host.emit('window.closed', { windowId });
+        assert.deepStrictEqual([told(), made, BrowserWindow.getAllWindows().length], [[0, 1], time, 1], `${where}, ${time}`);
+        assert.ok(other.isDestroyed() && !all.includes('will-quit') && !all.includes('window-all-closed'));
+      }
+      made = 50;                                                                 // no more of them, and it ends
+      quit();
+      for (const windowId of asked()) host.emit('window.closed', { windowId });
+      assert.deepStrictEqual([told(), all.slice(-2)], [[1, 0], ['will-quit', 'quit']]);
+    }
+    for (const person of [false, true]) for (const where of ['before-quit', 'will-quit']) for (const keeps of [false, true]) {
+      const host = start(), { app, BrowserWindow } = host.electron;
+      const told = () => [host.take('app.quit').length, host.take('app.stays').length];
+      app.once(where, (event) => { watched(host); if (keeps) event.preventDefault(); });
+      if (person) host.emit('app.beforeQuit'); else app.quit();
+      const windows = BrowserWindow.getAllWindows();
+      assert.strictEqual(windows.length, 1);
+      if (keeps) assert.deepStrictEqual(told(), [0, 1]);
+      else if (where === 'will-quit') assert.deepStrictEqual(told(), [1, 0]);    // so late, as in Electron, it goes with the app
+      else assert.deepStrictEqual([told(), host.take('window.close').length], [[0, 0], 1]);   // it is asked like any other
+      if (keeps) app.quit();
+      if (!keeps && where === 'will-quit') continue;
+      host.emit('window.closed', { windowId: windows[0].id });
+      assert.deepStrictEqual(told(), [1, 0]);
+    }
+  },
+  async 'windows that come and go inside will-quit or quit neither end the app twice nor call it off'() {
+    for (const where of ['will-quit', 'quit']) for (const stay of [false, true]) {
+      const host = start(), { app, BrowserWindow } = host.electron;
+      let times = 0;
+      app.on(where, () => { times++; if (stay) new BrowserWindow(); new BrowserWindow().destroy(); });
+      app.quit();
+      assert.deepStrictEqual([times, host.take('app.quit').length, host.take('app.stays').length], [1, 1, 0], where);
+    }
+  },
+  // By the source, native_window.cc NotifyWindowCloseButtonClicked and browser.cc Quit, read at both releases: the inner request is one
+  // of its own, which nobody prevented, so the window closes; and the outer one, prevented, calls the quit off
+  async 'a close listener that closes or quits, and then prevents, keeps nothing'() {
+    for (const inner of ['close', 'quit']) {
+      const host = start(), { app } = host.electron, { window, heard } = watched(host);
+      app.on('window-all-closed', () => heard.push('window-all-closed'));
+      window.once('close', (event) => { if (inner === 'quit') app.quit(); else window.close(); event.preventDefault(); });
+      window.close();
+      assert.deepStrictEqual([heard, host.take('window.close').length, host.take('app.stays').length], [['close', 'close'], 1, inner === 'quit' ? 1 : 0]);
+      host.emit('window.closed', { windowId: window.id });
+      assert.deepStrictEqual([heard.slice(2), host.take('app.quit').length], [['destroyed', 'closed', 'window-all-closed'], 0]);
+    }
+  },
+  // GENUINE: 28.3.3 and 44.12.2 alike, run 52016099374, `endings`: "the last window closes", "the last window closes, and somebody
+  // listens", "nothing left to do". What isn't there is by the source: init.ts and window_list.cc
+  async 'the last window that closes ends an app that does not listen for it'() {
+    const ENDS = ['before-quit', 'will-quit', 'quit'], STAYS = ['window-all-closed'];
+    const begin = () => {
+      const host = start(), { app } = host.electron, all = [];
+      for (const name of ENDS) app.on(name, () => all.push(name));
+      const listen = () => app.on('window-all-closed', () => all.push('window-all-closed'));
+      return { host, app, all, listen, quits: () => host.take('app.quit').length };
+    };
+    for (const listens of [false, true]) for (const by of ['a person', 'destroy()']) {
+      const { host, all, listen, quits } = begin();
+      if (listens) listen();
+      const first = watched(host, all), second = watched(host, all);
+      const { BrowserView } = host.electron;
+      new BrowserView();                                               // a view is no window
+      const ends = ({ window }) => (by === 'destroy()' ? window.destroy() : host.emit('window.closed', { windowId: window.id }));
+      const destroyed = by === 'destroy()', gone = destroyed ? ['closed'] : ['destroyed', 'closed'];
+      ends(first);
+      await settle();
+      assert.deepStrictEqual([all.splice(0), quits()], [destroyed ? ['closed', 'destroyed'] : gone, 0]);
+      ends(second);
+      const [before, ...rest] = ENDS;                  // `destroyed` comes a turn after destroy(), but not after the app's end
+      const then = listens ? STAYS : [before, ...(destroyed ? ['destroyed'] : []), ...rest];
+      assert.deepStrictEqual([all.splice(0), quits()], [[...gone, ...then], listens ? 0 : 1], by);
+      await settle();
+      assert.deepStrictEqual(all.splice(0), listens && destroyed ? ['destroyed'] : []);
+      if (!listens) continue;
+      ends(watched(host));                                             // and each time that there is none again
+      assert.deepStrictEqual([all.splice(0), quits()], [STAYS, 0]);
+    }
+    {
+      const { host, app, all, quits } = begin();                        // one that never had a window, and one that has a view only
+      host.emit('app.ready');
+      new host.electron.BrowserView().destroy();
+      await settle();
+      assert.deepStrictEqual([all, quits()], [[], 0]);
+      new host.electron.BrowserWindow();
+      app.quit();                                                       // the quit goes on by itself
+      app.on('window-all-closed', () => all.push('window-all-closed'));
+      host.emit('window.closed', { windowId: host.electron.BrowserWindow.getAllWindows().find((window) => !window.isView).id });
+      assert.deepStrictEqual([all, quits()], [ENDS, 1]);
+    }
+    for (const where of ['window-all-closed', 'closed']) {             // a window is made in the listener
+      const { host, app, all, listen, quits } = begin(), { window } = watched(host);
+      let made;
+      const makes = () => { made = made || watched(host).window; };
+      if (where === 'closed') window.on('closed', makes); else app.on('window-all-closed', makes);
+      host.emit('window.closed', { windowId: window.id });
+      assert.deepStrictEqual([all, quits(), made.isDestroyed()], [[], 0, false], where);
+      listen();
+      host.emit('window.closed', { windowId: made.id });
+      assert.deepStrictEqual([all, quits()], [STAYS, 0], where);
+    }
+    {
+      const { host, app, all, quits } = begin();                        // called off, it runs on without a window
+      app.once('before-quit', (event) => event.preventDefault());
+      watched(host).window.destroy();
+      assert.deepStrictEqual([all.splice(0), quits()], [['before-quit'], 0]);
+      app.once('window-all-closed', () => { throw new Error('mine'); });
+      assert.deepStrictEqual([await uncaught(() => watched(host).window.destroy()), all, quits()], [['mine'], [], 0]);
+    }
   },
 
   // spec: electron/runtime/host/EHChannel.m nextCommand -- it leaves these queued while the host waits for the app

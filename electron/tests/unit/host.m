@@ -11,6 +11,7 @@
 #import "EHTestAcceptor.h"
 #import "EHWindow.h"
 #import "faults.h"
+#import "outside.h"
 #import "stand_in_engine.h"
 
 enum { kWindow = 5 };
@@ -29,7 +30,7 @@ static NSString *gHome;
 static NSMutableArray *gCalls;   // everyone's
 static NSInteger gClicked;
 
-// spec: this machine may be someone's desktop -- no dialog, and nothing opens in the user's browser
+// Beside those of outside.h: what a dialog says, and what would open in the browser
 @interface NSAlert (Host)
 - (NSInteger)standIn_runModal;
 @end
@@ -63,10 +64,19 @@ static StandInEngine *gEngine;
 @interface NSApplication (Host)
 - (void)standIn_terminate:(id)sender;
 - (void)standIn_activateIgnoringOtherApps:(BOOL)flag;
+- (void)standIn_replyToApplicationShouldTerminate:(BOOL)quits;
 @end
 @implementation NSApplication (Host)
 - (void)standIn_terminate:(id)sender { [gCalls addObject:@"terminate"]; }
 - (void)standIn_activateIgnoringOtherApps:(BOOL)flag { [gCalls addObject:@"activate"]; }
+- (void)standIn_replyToApplicationShouldTerminate:(BOOL)quits { [gCalls addObject:quits ? @"it quits" : @"it stays"]; }
+@end
+static NSAppleEventDescriptor *gEvent;     // that the system has sent, and is being handled
+@interface NSAppleEventManager (Host)
+- (NSAppleEventDescriptor *)standIn_currentAppleEvent;
+@end
+@implementation NSAppleEventManager (Host)
+- (NSAppleEventDescriptor *)standIn_currentAppleEvent { return gEvent; }
 @end
 
 // What stands in for a window that would show itself. Closed, it tells its EHWindow so, as AppKit does.
@@ -551,6 +561,28 @@ static void did_navigate(void) {
     EXPECT(@"app told window.didNavigate {documentId: \"d1\", url: \"http://unit.invalid/\", windowId: 5}");
 }
 
+static void answers(NSString *url, NSInteger status) {
+    NSHTTPURLResponse *response = [[[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:url] statusCode:status HTTPVersion:@"HTTP/1.1"
+        headerFields:@{}] autorelease];
+    [[view() delegate] view:view() decideResponse:response canShow:YES decision:^(EHPolicy policy) {}];
+}
+// The page's own answer, which a frame's can come after: only an address tells them apart
+static void did_navigate_with_a_status(void) {
+    answers(@"http://unit.invalid/gone", 404);
+    answers(@"http://unit.invalid/frame", 200);
+    [[view() delegate] view:view() didCommitURL:@"http://unit.invalid/gone#part"];
+    EXPECT(@"app told window.didNavigate {status: 404, url: \"http://unit.invalid/gone#part\", windowId: 5}");
+    [[view() delegate] view:view() didCommitURL:@"http://unit.invalid/gone"];         // from the page cache, say: nobody answered
+    EXPECT(@"app told window.didNavigate {url: \"http://unit.invalid/gone\", windowId: 5}");
+}
+
+// spec: EHEngine.h viewDOMDidLoad: -- of the document that is shown, so it needs no more
+static void dom_ready(void) {
+    CHECK([[view() delegate] respondsToSelector:@selector(viewDOMDidLoad:)]);
+    [[view() delegate] viewDOMDidLoad:view()];
+    EXPECT(@"app told window.domReady {windowId: 5}");
+}
+
 static void did_navigate_in_page(void) {
     [[view() delegate] view:view() didNavigateInPageToURL:@"http://unit.invalid/#there"];
     EXPECT(@"app told window.didNavigateInPage {url: \"http://unit.invalid/#there\", windowId: 5}");
@@ -688,7 +720,7 @@ static void refused_for_good(NSDictionary *use, NSString *asked, NSString *why, 
         [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return @{@"action": @"allow", @"hooks": @{}}; }];
         open_requested(NO);                                  // nor may a page that is there open one
         [gProcess setAnswer:nil];
-        EXPECT(@"app asked window.openRequest {frameName: \"\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s");
+        EXPECT(@"app asked window.openRequest {features: {}, frameName: \"\", url: \"http://unit.invalid/new\", viaLink: false, windowId: 5} within 5 s");
         if (exits) [gApp mainProcess:gProcess didExitWithStatus:1];
         else command(@"app.quit", @{});
         if (exits) EXPECT(); else EXPECT(@"reply null");
@@ -1004,64 +1036,138 @@ static void page_wants_to_close(void) {
     }
 }
 
+// spec: electron/runtime/js/electron/browser-window.js close -- the app may keep its window, so the button only tells it
+static void button_only_tells_the_app(void) {
+    shownWindow();
+    EHWindow *window = [gApp windowWithId:kWindow];
+    for (int press = 0; press < 2; press++) {
+        CHECK(![window windowShouldClose:nil]);
+        turn();
+        EXPECT(@"app told window.close {windowId: 5}");
+        CHECK([gApp windowWithId:kWindow] == window);
+    }
+}
+
 // spec: EHEngine.h askToUnloadWithCompletion: -- the page is told that it is left before the window closes, and first of all;
 //       for destroy(), as in Electron, it isn't. The app hears no more of a window that it destroyed meanwhile.
 static void close_lets_the_page_leave(void) {
-    enum { COMMAND, PAGE, BUTTON, DESTROY, DESTROYED_MEANWHILE, WAYS };
+    enum { COMMAND, PAGE, DESTROY, DESTROYED_MEANWHILE, WAYS };
     for (int way = 0; way < WAYS; way++) {
         command(@"window.create", @{@"windowId": @(kWindow), @"options": options(), @"creation": creation(@{})});
         Shown *shown = shownWindow();
         EHWindow *window = [[shown->owner retain] autorelease];
         [gCalls removeAllObjects];
-        BOOL now = YES;
         if (way == COMMAND || way == DESTROYED_MEANWHILE) command(@"window.close", @{@"windowId": @(kWindow)});
         else if (way == PAGE) [window viewWantsToClose:view()];
-        else if (way == BUTTON) now = [window windowShouldClose:nil];
         else command(@"window.destroy", @{@"windowId": @(kWindow)});
         BOOL asks = way != DESTROY;
         CHECK([gCalls containsObject:@"view 5 askToUnload"] == asks, @"%d: %@", way, gCalls);
-        CHECK(now == !(gLate && way == BUTTON), @"%d", way);
-        if (gLate && asks) {
-            CHECK([gApp windowWithId:kWindow] == window && ![gCalls containsObject:@"close"], @"%d: %@", way, gCalls);
-            if (way == BUTTON) CHECK(![window windowShouldClose:nil], @"pressed again");
-        }
+        if (gLate && asks) CHECK([gApp windowWithId:kWindow] == window && ![gCalls containsObject:@"close"], @"%d: %@", way, gCalls);
         if (way == DESTROYED_MEANWHILE) command(@"window.destroy", @{@"windowId": @(kWindow)});
         turn();
-        if (way == BUTTON && !gLate) [window windowWillClose:nil];   // as AppKit then does
-        NSUInteger closed = 0, closing = 0;
+        NSUInteger closed = 0;
         for (NSString *each in gCalls) {
             closed += [each isEqual:@"app told window.closed {windowId: 5}"];
-            closing += [each isEqual:@"app told window.close {windowId: 5}"];
+            CHECK(![each hasPrefix:@"app told window.close {"] && ![each hasPrefix:@"app told window.stays"], @"%d: %@", way, gCalls);
         }
-        CHECK(closed == 1 && closing == (way == BUTTON), @"%d: %@", way, gCalls);
-        CHECK(way == BUTTON && !gLate ? YES : ![gApp windowWithId:kWindow], @"%d", way);
+        CHECK(closed == 1, @"%d: %@", way, gCalls);
+        CHECK(![gApp windowWithId:kWindow], @"%d", way);
         if (asks) CHECK([gCalls indexOfObject:@"view 5 askToUnload"] < [gCalls indexOfObject:@"app told window.closed {windowId: 5}"], @"%d: %@", way, gCalls);
         [gCalls removeAllObjects];
     }
 }
 
-// spec: EHEngine.h askToUnloadWithCompletion: -- NO: the window stays open, and can be closed later
+// spec: EHEngine.h askToUnloadWithCompletion: -- NO: the window stays open, the app hears that, and it can be closed later
 static void page_may_keep_its_window(void) {
-    enum { COMMAND, PAGE, BUTTON, WAYS };
-    for (int way = 0; way < WAYS; way++) {
+    for (int byPage = 0; byPage < 2; byPage++) {
         command(@"window.create", @{@"windowId": @(kWindow), @"options": options(), @"creation": creation(@{})});
         EHWindow *window = [[shownWindow()->owner retain] autorelease];
         for (int stays = 1; stays >= 0; stays--) {
             [(StandInView *)view() setStays:stays];
             [gCalls removeAllObjects];
-            BOOL now = NO;
-            if (way == COMMAND) command(@"window.close", @{@"windowId": @(kWindow)});
-            else if (way == PAGE) [window viewWantsToClose:view()];
-            else now = [window windowShouldClose:nil];
+            if (byPage) [window viewWantsToClose:view()];
+            else command(@"window.close", @{@"windowId": @(kWindow)});
             turn();
-            CHECK([gCalls containsObject:@"view 5 askToUnload"], @"%d %d: %@", way, stays, gCalls);
-            CHECK(now == (way == BUTTON && !stays && !gLate), @"%d %d", way, stays);
-            if (now) continue;   // AppKit closes it
-            CHECK(([gApp windowWithId:kWindow] == window) == stays, @"%d %d", way, stays);
-            CHECK([gCalls containsObject:@"app told window.closed {windowId: 5}"] == !stays && [gCalls containsObject:@"close"] == !stays, @"%d %d: %@", way, stays, gCalls);
+            CHECK([gCalls containsObject:@"view 5 askToUnload"], @"%d %d: %@", byPage, stays, gCalls);
+            CHECK(([gApp windowWithId:kWindow] == window) == stays, @"%d %d", byPage, stays);
+            CHECK([gCalls containsObject:@"app told window.stays {windowId: 5}"] == stays, @"%d %d: %@", byPage, stays, gCalls);
+            CHECK([gCalls containsObject:@"app told window.closed {windowId: 5}"] == !stays && [gCalls containsObject:@"close"] == !stays, @"%d %d: %@", byPage, stays, gCalls);
         }
         [gCalls removeAllObjects];
     }
+}
+
+// spec: EHEngine.h view:pagePreventsUnload: -- answered once, whenever the app does, and at the latest as the window goes
+static void page_would_stay(void) {
+    StandInView *page = [[view() retain] autorelease];
+    id<EHEngineViewDelegate> delegate = [[(id)[page delegate] retain] autorelease];      // it is asked after its window has gone
+    CHECK([delegate respondsToSelector:@selector(view:pagePreventsUnload:)]);
+    void (^ask)(NSString *) = ^(NSString *name) {
+        [delegate view:page pagePreventsUnload:^(BOOL leaves) { [gCalls addObject:[name stringByAppendingString:leaves ? @" leaves" : @" stays"]]; }];
+    };
+    void (^answer)(int, BOOL) = ^(int requestId, BOOL leaves) {
+        command(@"window.answerUnload", @{@"windowId": @(kWindow), @"requestId": @(requestId), @"leaves": @(leaves)});
+    };
+    ask(@"a"); ask(@"b");
+    turn();
+    EXPECT(@"app told window.pagePreventsUnload {requestId: 1, windowId: 5}", @"app told window.pagePreventsUnload {requestId: 2, windowId: 5}");
+    answer(2, YES);
+    EXPECT(@"b leaves", @"reply null");
+    answer(2, NO); answer(3, YES);
+    EXPECT(@"reply null", @"reply null");
+    answer(1, NO);
+    EXPECT(@"a stays", @"reply null");
+    ask(@"c");
+    [gCalls removeAllObjects];
+    command(@"window.destroy", @{@"windowId": @(kWindow)});
+    turn();
+    CHECK([[gCalls filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'c '"]] isEqual:@[@"c stays"]], @"%@", gCalls);
+    CHECK(![gCalls containsObject:@"app told window.stays {windowId: 5}"], @"%@", gCalls);
+    [gCalls removeAllObjects];
+    ask(@"d");                                       // the page can still ask as it goes
+    EXPECT(@"d stays");
+}
+
+// spec: electron/runtime/js/electron/app.js quit -- the app decides, on its own time. A logout waits to hear it, and must not be
+//       told of a cancellation that the app hasn't made
+static void quit_asks_the_app(void) {
+    NSString *asked = @"app told app.beforeQuit {}";
+    CHECK([gApp applicationShouldTerminate:NSApp] == NSTerminateNow, @"the app hasn't begun");
+    EXPECT();
+    [gApp setValue:@YES forKey:@"nodeReady"];
+    NSAppleEventDescriptor *(^event)(AEEventClass, AEEventID) = ^(AEEventClass kind, AEEventID its) {
+        return [NSAppleEventDescriptor appleEventWithEventClass:kind eventID:its targetDescriptor:nil returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    };
+    for (NSAppleEventDescriptor *other in @[[NSNull null], event(kInternetEventClass, kAEGetURL), event(kCoreEventClass, kAEReopenApplication)]) {
+        gEvent = other == (id)[NSNull null] ? nil : other;
+        CHECK([gApp applicationShouldTerminate:NSApp] == NSTerminateCancel);
+        EXPECT(asked);
+        command(@"app.stays", @{});
+        EXPECT(@"reply null");
+    }
+    gEvent = event(kCoreEventClass, kAEQuitApplication);
+    for (int time = 0; time < 2; time++) {
+        CHECK([gApp applicationShouldTerminate:NSApp] == NSTerminateLater);
+        EXPECT(asked);
+        command(@"app.stays", @{});
+        EXPECT(@"it stays", @"reply null");
+        command(@"app.stays", @{});             // of a quit of the app's own: nobody waits
+        EXPECT(@"reply null");
+    }
+    CHECK([gApp applicationShouldTerminate:NSApp] == NSTerminateLater);
+    EXPECT(asked);
+    command(@"app.quit", @{});
+    EXPECT(@"it quits", @"reply null");
+    gEvent = nil;
+    CHECK([gApp applicationShouldTerminate:NSApp] == NSTerminateNow);
+    EXPECT();
+}
+static void quit_of_the_app(void) {
+    [gApp setValue:@YES forKey:@"nodeReady"];
+    command(@"app.quit", @{});
+    EXPECT(@"terminate", @"reply null");
+    CHECK([gApp applicationShouldTerminate:NSApp] == NSTerminateNow);
+    EXPECT();
 }
 
 // spec: EHEngine.h noteFilePaths: -- before filesEntering: returns, as the drop can come in the same turn
@@ -1095,7 +1201,7 @@ static void open_requested_as(BOOL viaLink, NSString *name) {
 static void open_requested(BOOL viaLink) { open_requested_as(viaLink, nil); }
 // spec: electron/runtime/host/EHWindow.m view:openRequested: -- the app decides on both
 static void window_or_link(BOOL viaLink) {
-    NSString *asked = @"app asked window.openRequest {frameName: \"\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
+    NSString *asked = [NSString stringWithFormat:@"app asked window.openRequest {features: {}, frameName: \"\", url: \"http://unit.invalid/new\", viaLink: %@, windowId: 5} within 5 s", viaLink ? @"true" : @"false"];
     // No answer: the app has allowed nothing
     for (id answer in @[[NSNull null], @{@"action": @"deny"}, @{}, @{@"action": @"allow", @"hooks": @{}}]) {
         [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return answer == [NSNull null] ? nil : answer; }];
@@ -1108,7 +1214,7 @@ static void window_or_link(BOOL viaLink) {
 // What the host can't read, or whose opener nobody accepted, it doesn't let open
 static void window_open_refused_by_the_host(void) {
     __block NSDictionary *hooks = @{};
-    NSString *asked = @"app asked window.openRequest {frameName: \"\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
+    NSString *asked = @"app asked window.openRequest {features: {}, frameName: \"\", url: \"http://unit.invalid/new\", viaLink: false, windowId: 5} within 5 s";
     [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) { return @{@"action": @"allow", @"hooks": hooks}; }];
     NSDictionary *whole = @{@"explicit": @{}, @"store": [NSNull null], @"preload": [NSNull null], @"uncarried": @{}};
     for (id unread in @[[NSNull null], @"x", @{}, @{@"explicit": @[]}]) {
@@ -1128,9 +1234,15 @@ static void link_with_a_target(void) {
     window_or_link(YES);
     [gProcess setAnswer:nil];
     open_requested_as(YES, @"mine");
-    EXPECT(@"app asked window.openRequest {frameName: \"mine\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s");
+    EXPECT(@"app asked window.openRequest {features: {}, frameName: \"mine\", url: \"http://unit.invalid/new\", viaLink: true, windowId: 5} within 5 s");
 }
-static void window_open(void) { window_or_link(NO); }
+static void window_open(void) {
+    window_or_link(NO);
+    [gProcess setAnswer:nil];
+    [[view() delegate] view:view() openRequested:[EHOpenRequest requestWithURL:@"http://unit.invalid/new" frameName:nil
+        features:@{@"width": @300, @"resizable": @NO} viaLink:NO opener:nil]];
+    EXPECT(@"app asked window.openRequest {features: {resizable: false, width: 300}, frameName: \"\", url: \"http://unit.invalid/new\", viaLink: false, windowId: 5} within 5 s");
+}
 
 // spec: electron/runtime/host/EHAcceptor.h acceptCreation: `opener` -- and what the opener gave after it was accepted doesn't count
 static void window_open_as_accepted(void) {
@@ -1145,7 +1257,7 @@ static void window_open_as_accepted(void) {
         return @{@"action": @"allow", @"handlers": creation(@{})[@"handlers"], @"hooks": @{@"setWindowOpenHandler":
             @{@"explicit": @{@"nodeIntegration": @YES}, @"store": @"persist:a", @"preload": preload, @"uncarried": uncarried}}};
     }];
-    NSString *asked = @"app asked window.openRequest {frameName: \"\", url: \"http://unit.invalid/new\", windowId: 5} within 5 s";
+    NSString *asked = @"app asked window.openRequest {features: {}, frameName: \"\", url: \"http://unit.invalid/new\", viaLink: false, windowId: 5} within 5 s";
     NSString *accept = [NSString stringWithFormat:@"accept {decided: [], explicit: {}, %@, kind: \"window-open\", opener: {creation: "
         "\"the opener's\", features: {}, "
         "hooks: {setWindowOpenHandler: {explicit: {nodeIntegration: true}, preload: \"app/child.js\", store: \"persist:a\"}}, link: false}, "
@@ -1158,7 +1270,7 @@ static void window_open_as_accepted(void) {
     EXPECT(asked, accept);
     [acceptor setEffective:@{@"partition": @""}];
     open_requested(YES);
-    EXPECT(asked, [accept stringByReplacingOccurrencesOfString:@"link: false" withString:@"link: true"], @"browser http://unit.invalid/new");
+    EXPECT([asked stringByReplacingOccurrencesOfString:@"viaLink: false" withString:@"viaLink: true"], [accept stringByReplacingOccurrencesOfString:@"link: false" withString:@"link: true"], @"browser http://unit.invalid/new");
     uncarried = @{@"sandbox": @"a Date"};
     open_requested(NO);
     EXPECT(asked, [accept stringByReplacingOccurrencesOfString:@"store: \"persist:a\"" withString:
@@ -1393,12 +1505,12 @@ static void ground_beside_a_held_page(void) {
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
-    CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
+    CASE(clear_auth_cache), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_with_a_status), CASE(dom_ready), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(may_start), CASE(may_not_start), CASE(preload_form), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
     CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),
     CASE(response_after_destroy), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
-    CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(page_may_keep_its_window), CASE(files_entering),
+    CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(page_may_keep_its_window), CASE(page_would_stay), CASE(button_only_tells_the_app), CASE(quit_asks_the_app), CASE(quit_of_the_app), CASE(files_entering),
     CASE(forced_to_show), CASE(shown_once), CASE(closed_once),
     CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(no_download), CASE(paused_in_will_download), CASE(found_in_will_download),
     CASE(script_that_fails), CASE(commands_name_a_session), CASE(window_of_a_session), CASE(session_that_cannot_be_kept_apart), CASE(cookie_changes),
@@ -1447,10 +1559,12 @@ int main(int argc, char **argv) {
         if (!realpath(argv[1], home)) { perror("host: realpath"); return 2; }
         gHome = [@(home) retain];
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        if (!standInFor([[[NSAlert alloc] init] autorelease], @selector(runModal), @selector(standIn_runModal))
+        if (!standInForOutside(nil) || !standInFor([[[NSAlert alloc] init] autorelease], @selector(runModal), @selector(standIn_runModal))
             || !standInFor([NSWorkspace sharedWorkspace], @selector(openURL:), @selector(standIn_openURL:))
             || !standInFor(NSApp, @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:))
-            || !standInFor(NSApp, @selector(terminate:), @selector(standIn_terminate:))) {
+            || !standInFor(NSApp, @selector(terminate:), @selector(standIn_terminate:))
+            || !standInFor(NSApp, @selector(replyToApplicationShouldTerminate:), @selector(standIn_replyToApplicationShouldTerminate:))
+            || !standInFor([NSAppleEventManager sharedAppleEventManager], @selector(currentAppleEvent), @selector(standIn_currentAppleEvent))) {
             fprintf(stderr, "host: a stand-in is not in place\n");
             return 2;
         }

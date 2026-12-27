@@ -1,10 +1,12 @@
 'use strict';
 const { EventEmitter } = require('events');
+const { STATUS_CODES } = require('http');
 const codec = require('../codec');
 const compat = require('../compat');
 const switches = require('../switches');
 const { askHost } = require('./ask-host');
 const { preferencesOf } = require('./creation');
+const { lets } = require('./listeners');
 
 // EH_TRACE logs every shim method an app calls, so a startup that stalls
 // silently can be traced to its last successful call.
@@ -31,6 +33,12 @@ function loadError(name, number, url) {
   return Object.assign(new Error(`${name} (${number}) loading '${String(url).slice(0, 2048)}'`),
     { errno: number, code: name, url });
 }
+// spec: Electron electron_api_web_contents.cc RunBeforeUnloadDialog -- whether a loadURL that the page's beforeunload stops is told as
+// aborted: 44.12.2 does and 28.3.3 doesn't, measured in run 52016099374; since v39.2.4, by reading it and v39.2.3
+function tellsOfStaying() {
+  const [major, minor, patch] = String(process.versions.electron).split('.').map((part) => parseInt(part, 10));
+  return major > 39 || (major === 39 && (minor > 2 || (minor === 2 && patch >= 4)));
+}
 // The engine's code (NSURLError) for a load that was stopped, refused or replaced, WebKit's for one that became a download, and
 // what Electron calls a server that isn't there. Other failures keep the engine's code and words.
 const CANCELLED = new Set([-999, 102]);
@@ -47,6 +55,11 @@ const withoutFragment = (url) => {
 
 function createBrowserWindow(ctx) {
   const windows = new Map();
+  // The pages of destroyed windows that haven't told of their own end yet. The app's end doesn't come before it: this process may be
+  // gone a turn later.
+  const untold = new Set();
+  const tellDestroyed = (webContents) => { if (untold.delete(webContents)) lets(webContents, 'destroyed'); };
+  ctx.finishDestroyed = () => { for (const each of untold) tellDestroyed(each); };
   // A number for each subframe that has sent something
   const subframes = new Map();
   function subframeNumber(frameId) {
@@ -55,6 +68,8 @@ function createBrowserWindow(ctx) {
   }
   let nextWindowId = 1;
   let nextInsertedCSSKey = 1;
+  // Whether this engine tells of a parsed document (EHEngine.h viewDOMDidLoad:). Only its first one shows that it does.
+  let tellsOfParsing = false;
   // How long a loaded page may go without a heartbeat before it counts as
   // stopped. Long enough that ordinary heavy work never trips it.
   const UNRESPONSIVE_AFTER = 30000;
@@ -238,7 +253,7 @@ function createBrowserWindow(ctx) {
       this.window.leaveDocument();
       if (answer.url) {
         this.window.currentURL = answer.url;
-        this.emit('did-navigate', {}, answer.url, 200, '');
+        this.emit('did-navigate', {}, answer.url, 200, 'OK');
       }
       return true;
     }
@@ -375,7 +390,9 @@ function createBrowserWindow(ctx) {
       // Load events fire once. Apps that subscribe through a lazily-subscribed
       // stream can attach after the load already finished, and would then wait
       // forever, so a late subscriber is replayed the completed load.
-      if (this.window.loadFinished && this.window.replays && REPLAYED_LOAD_EVENTS.has(event)) {
+      const { loadFinished, replays, document, provisional } = this.window;
+      const over = event === 'dom-ready' ? !!document && document.parsed && !provisional : loadFinished;
+      if (over && replays && REPLAYED_LOAD_EVENTS.has(event)) {
         setImmediate(() => { try { listener.call(this, {}); } catch (err) { /* app handler */ } });
       }
       return result;
@@ -395,7 +412,7 @@ function createBrowserWindow(ctx) {
     'did-navigate', 'did-navigate-in-page', 'did-frame-navigate', 'did-start-loading',
     'did-stop-loading', 'did-frame-finish-load', 'destroyed', 'crashed',
     'render-process-gone', 'ipc-message', 'console-message', 'before-input-event',
-    'context-menu', 'preload-error', 'unresponsive', 'responsive', 'close',
+    'context-menu', 'preload-error', 'unresponsive', 'responsive', 'close', 'will-prevent-unload',
     'enter-html-full-screen', 'leave-html-full-screen', 'found-in-page',
     'did-create-window', 'media-started-playing', 'media-paused', 'cursor-changed',
     'select-bluetooth-device', 'certificate-error', 'login', 'zoom-changed',
@@ -427,7 +444,7 @@ function createBrowserWindow(ctx) {
       this.documentFinished = false;   // the same of the page that is there, which a load replaces only when its own has come
       this.documentURL = '';           // that page's
       this.replays = false;            // whether what the app asked for last is that page, so that a late listener may hear of it
-      this.document = null;            // that page's load: {loadId, finished, ended, left}. ended: the engine has told its end;
+      this.document = null;            // that page's load: {loadId, parsed, finished, ended, left}. ended: the engine has told its end;
                                        // left: the app has stopped or reloaded it, so what ends it isn't its own script
       this.provisional = null;         // the load that has started, and whose page or end hasn't come: {loadId}
       this.starts = 0;                 // how many such, of which only the last can still get a page
@@ -451,7 +468,8 @@ function createBrowserWindow(ctx) {
         height: options.height || 600,
       };
       const { said, session } = preferencesOf(options.webPreferences, ctx.storeOf);
-      const creation = { kind: as === browserView || as === webContentsView ? as.kind : 'browser-window', handlers: handlersNow(), ...said };
+      this.isView = as === browserView || as === webContentsView;
+      const creation = { kind: this.isView ? as.kind : 'browser-window', handlers: handlersNow(), ...said };
       const wireOptions = serializeOptions(options);
       if (switches.debug)
         console.error('[main] window.create options: ' + JSON.stringify(wireOptions));
@@ -544,13 +562,21 @@ function createBrowserWindow(ctx) {
       this.reloading = this.documentURL ? {} : null;
       if (this.pendingLoad) this.settleLoad(loadError('ERR_ABORTED', -3, this.documentURL || this.pendingLoad.url));
     }
+    // spec: Electron 28.3.3 and 44.12.2 (run 52016099374, moves-on): once, and only for a document whose parsing ended
+    parsed() {
+      const { document } = this;
+      if (!document || document.parsed) return;
+      document.parsed = true;
+      if (this.endsPendingLoad(document) || !this.pendingLoad) this.replays = true;
+      this.webContents.emit('dom-ready');
+    }
     // The page that is there is done, as far as the app can tell.
     finishDocument() {
       this.document.finished = this.documentFinished = this.loadFinished = this.replays = true;
       this.documentURL = this.currentURL;
       const { webContents } = this;
       if (this.endsPendingLoad(this.document)) this.settleLoad();
-      webContents.emit('dom-ready');
+      if (!tellsOfParsing) this.parsed();
       webContents.emit('did-frame-finish-load', {}, true);
       webContents.emit('did-finish-load');
       this.emit('did-finish-load-internal');
@@ -590,10 +616,30 @@ function createBrowserWindow(ctx) {
     show() { ctx.channel.post('window.show', { windowId: this.id }); this.emit('show'); }
     showInactive() { this.show(); }
     hide() { ctx.channel.post('window.hide', { windowId: this.id }); this.emit('hide'); }
-    close() { ctx.channel.post('window.close', { windowId: this.id }); }
+    // The app is asked first, and the page only if the app lets it (EHWindow.m closeAfterPage). A listener that closes again and then
+    // prevents has let it by the inner one, as in Electron (read, native_window.cc NotifyWindowCloseButtonClicked).
+    // spec: Electron 28.3.3 and 44.12.2 (run 52016099374, unloads): close, then the page's beforeunload, destroyed, closed
+    close() {
+      if (this.destroyed) return;
+      const closes = lets(this, 'close');
+      if (this.destroyed) return;      // by a listener
+      if (closes) ctx.channel.post('window.close', { windowId: this.id });
+      else ctx.windowStays();
+    }
+    // Neither the app nor the page is asked. The page's end is told a turn later here: UNVERIFIED, read in v28.3.3's and v44.12.2's
+    // electron_api_browser_window.cc, whose ~BrowserWindow comes after the event and only then destroys the page
     destroy() {
-      this.destroyed = true;
+      if (this.destroyed) return;
       ctx.channel.post('window.destroy', { windowId: this.id });
+      this.leave();
+      untold.add(this.webContents);
+      setImmediate(tellDestroyed, this.webContents);
+      lets(this, 'closed');
+      if (!this.isView) ctx.windowClosed(this);
+    }
+    leave() {
+      this.destroyed = true;
+      clearInterval(this.heartbeatWatch);
       windows.delete(this.id);
       this.abandonLoad();
     }
@@ -873,13 +919,17 @@ function createBrowserWindow(ctx) {
     };
   }
 
+  // Whether the beforeunload of the page that is there ended a numbered load. The engine doesn't say so (EHEngine.h): it is taken for that
+  // if the load never started, and nobody stopped or replaced it. Another load that is refused before its start looks the same.
+  const stoppedByPage = (started, url) => !started && !/^javascript:/i.test(url);
+
   // Host events are routed to the matching window instance.
   const routes = {
     'window.didFinishLoad': (w, p) => {
       const { loadId } = p;
       // Only the load the promise was made for settles it; a load that came
       // before can still be finishing while a newer one is under way.
-      if (!w.document || w.document.loadId !== loadId) w.document = { loadId };
+      if (!w.document || w.document.loadId !== loadId) w.document = { loadId, parsed: !!w.document && !w.document.ended && w.document.parsed };
       if (w.provisional && (w.provisional.loadId === loadId || loadId === undefined)) w.provisional = null;
       if (p.url) w.currentURL = p.url;
       if (switches.debug) {
@@ -902,9 +952,12 @@ function createBrowserWindow(ctx) {
       w.provisional = null;
       w.starts = 0;
       w.webContents.documentCame(p.documentId, p.url);
-      w.webContents.emit('did-navigate', {}, p.url, 200, '');
-      w.webContents.emit('did-frame-navigate', {}, p.url, 200, '', true, 0);
+      // The status is the server's where it is known; its text is that status's usual one, since the engine doesn't tell the server's
+      const { status = 200 } = p, text = STATUS_CODES[status] || '';
+      w.webContents.emit('did-frame-navigate', {}, p.url, status, text, true, 0);
+      w.webContents.emit('did-navigate', {}, p.url, status, text);
     },
+    'window.domReady': (w) => { tellsOfParsing = true; w.parsed(); },
     'window.didNavigateInPage': (w, p) => {
       w.currentURL = p.url;
       w.documentURL = p.url;
@@ -976,7 +1029,8 @@ function createBrowserWindow(ctx) {
       if (document && !document.ended && document.loadId === loadId && (cancelled || !w.provisional)) {
         document.ended = true;
         // Its own script or link moves on before it was finished: WebKit1 ends one that has nothing outstanding as finished
-        // (engine_webkit1.m page_goes_elsewhere). UNVERIFIED: that Electron rejects here is by its source.
+        // (engine_webkit1.m page_goes_elsewhere). Electron rejects for an image, an async script or a frame, and resolves for an
+        // ordinary script or an XHR (run 52016099374, moves-on); which it is the engine doesn't tell.
         const next = !document.left && (document.next || w.wanted);
         if (cancelled) {
           settle(next ? loadError('ERR_ABORTED', -3, next) : loadError('', -3, url));
@@ -991,6 +1045,7 @@ function createBrowserWindow(ctx) {
         return;
       }
 
+      const started = !!w.provisional && w.provisional.loadId === loadId;
       // One whose page never came: of two in a row the end can be the first one's
       if (w.starts > 1 && !loadId) w.starts--;
       else if (w.provisional && (w.provisional.loadId === loadId || loadId === undefined)) { w.provisional = null; w.starts = 0; }
@@ -1004,10 +1059,12 @@ function createBrowserWindow(ctx) {
         } else if (its && w.documentURL && !w.stopped) {
           const load = w.pendingLoad;
           load.cut = true;
+          const stays = stoppedByPage(started, url) && tellsOfStaying();
           setTimeout(() => {
             if (w.pendingLoad !== load) return;
-            settle(loadError('ERR_FAILED', -2, url));
+            settle(stays ? loadError('ERR_ABORTED', -3, url) : loadError('ERR_FAILED', -2, url));
             backToDocument();
+            if (stays) tell(-3, 'ERR_ABORTED', url);
             if (!w.provisional) w.loadFinished = w.documentFinished;
             w.stopLoading();
           }, CUT_LOAD_WAITS);
@@ -1030,13 +1087,19 @@ function createBrowserWindow(ctx) {
       w.emit('page-title-updated', {}, p.title);
       w.webContents.emit('page-title-updated', {}, p.title);
     },
-    'window.close': (w) => w.emit('close', {}),
+    'window.close': (w) => w.close(),        // a person asks for it
+    'window.stays': () => ctx.windowStays(),     // its page does
+    // spec: the same run and case, unloads: preventDefault lets the page be left. An app that hasn't answered keeps it
+    'window.pagePreventsUnload': (w, { requestId }) => {
+      const leaves = !lets(w.webContents, 'will-prevent-unload');
+      if (!leaves) w.wanted = null;
+      ctx.channel.post('window.answerUnload', { windowId: w.id, requestId, leaves });
+    },
     'window.closed': (w) => {
-      w.destroyed = true;
-      if (w.heartbeatWatch) clearInterval(w.heartbeatWatch);
-      w.abandonLoad();
-      windows.delete(w.id);
-      w.emit('closed');
+      w.leave();
+      lets(w.webContents, 'destroyed');
+      lets(w, 'closed');
+      if (!w.isView) ctx.windowClosed(w);
     },
     'window.focus': (w) => w.emit('focus'),
     'window.enterFullScreen': (w) => {

@@ -9,6 +9,7 @@ const compat = require('../compat');
 const switches = require('../switches');
 const { askUse } = require('./ask-host');
 const { preferencesOf } = require('./creation');
+const { asUncaught } = require('./listeners');
 const { createApp } = require('./app');
 const { createBrowserWindow } = require('./browser-window');
 const { createNet } = require('./net');
@@ -230,8 +231,7 @@ function build(channel, env) {
   ctx.knownSessions = knownSessions;
 
   // EHEngine.h setCookieObserver:'s cause, as this release of Electron calls it. Read in shell/browser/api/electron_api_cookies.cc:
-  // v40.0.0 has "explicit" for every new cookie, v41.0.0 the three others. Measured at 28.3.3 and 44.12.2, but for
-  // inserted-no-value-change-overwrite, which is read only (net/cookies/cookie_monster.cc at 146.0.7680.65 and 152.0.7977.169).
+  // v40.0.0 has "explicit" for every new cookie, v41.0.0 the three others. Measured at 28.3.3 and 44.12.2.
   const SET_CAUSES = { unchanged: 'inserted-no-change-overwrite', 'unchanged-value': 'inserted-no-value-change-overwrite' };
   function cookieCause(cause, removed) {
     if (cause === 'overwrite') return cause;      // WebKit1 says so of the new one, too
@@ -249,6 +249,7 @@ function build(channel, env) {
   const app = createApp(ctx);
   ctx.app = app;
   const { BrowserWindow, BrowserView, WebContentsView, windows, handlersNow } = createBrowserWindow(ctx);
+  ctx.windows = windows;
 
   // --- downloads ---
   const downloads = new Map();
@@ -380,29 +381,42 @@ function build(channel, env) {
   // --- custom URL schemes ---
   // Registered schemes are served by an NSURLProtocol in the host, which asks
   // the handler registered here for each request.
-  const schemeHandlers = new Map();
+  // spec: Electron 28.3.3 and 44.12.2 (run 52016099374, handlers): a session registers a scheme or intercepts it, and what is said or
+  //       ended of the one leaves the other alone. A name is only itself, whatever its case. UNVERIFIED, read in v28.3.3's
+  //       protocol_registry.cc: a second handler of a kind is refused, and the first stays.
+  let schemeHandlers = [];             // of {partition, kind, name, handler}: kind is 'registered' or 'intercepted'
   const privilegedSchemes = new Set();
+  const handlerOf = (partition, kind, name) =>
+    schemeHandlers.find((each) => each.partition === partition && each.kind === kind && each.name === name);
+  // The engine is asked for a scheme once, whatever its kind; and not for a name that no address has, as they are in lower case
+  const concernsEngine = (partition, name) => /^[a-z][a-z0-9+.-]*$/.test(name)
+    && !['registered', 'intercepted'].some((kind) => handlerOf(partition, kind, name));
 
-  // The handlers are the app's, whichever session it gave them to: a request doesn't say which session its page is in.
-  function registerScheme(partition, scheme, handler) {
-    const name = String(scheme).toLowerCase();
-    const before = schemeHandlers.get(name);
-    schemeHandlers.set(name, handler);     // first: a page may ask as soon as the engine has it
-    if (channel.callSync('protocol.register', {
+  function addHandler(partition, kind, scheme, handler) {
+    const name = String(scheme);
+    if (handlerOf(partition, kind, name)) return false;
+    const asks = concernsEngine(partition, name), added = { partition, kind, name, handler };
+    schemeHandlers.push(added);          // first: a page may ask as soon as the engine has it
+    if (!asks || channel.callSync('protocol.register', {
       scheme: name, privileged: privilegedSchemes.has(name), partition: partition || undefined,
     })) return true;
-    if (before) schemeHandlers.set(name, before); else schemeHandlers.delete(name);
+    schemeHandlers = schemeHandlers.filter((each) => each !== added);
     return false;
   }
 
-  function unregisterScheme(partition, scheme) {
-    const name = String(scheme).toLowerCase();
-    schemeHandlers.delete(name);
-    channel.post('protocol.unregister', { scheme: name, partition: partition || undefined });
+  function removeHandler(partition, kind, scheme) {
+    const name = String(scheme), its = handlerOf(partition, kind, name);
+    if (!its) return false;
+    schemeHandlers = schemeHandlers.filter((each) => each !== its);
+    if (!concernsEngine(partition, name)) return true;
+    // An engine whose frames aren't attributed is WebKit1, and there all sessions have one table of schemes (EHProtocol.m)
+    if (ctx.attributed || !schemeHandlers.some((each) => each.name === name)) channel.post('protocol.unregister', { scheme: name, partition: partition || undefined });
     return true;
   }
 
-  const isHandled = (scheme) => schemeHandlers.has(String(scheme).toLowerCase());
+  // spec: Electron v28.3.3, lib/browser/api/protocol.ts isBuiltInScheme, read, and as measured there: the kind that handle, unhandle and
+  //       isProtocolHandled are about
+  const kindOf = (scheme) => (['http', 'https', 'file'].includes(String(scheme)) ? 'intercepted' : 'registered');
 
   // spec: electron/content/grammar.md "Each scheme's privileges are compared whole" -- the item of a scheme. PRIVILEGES are
   // Electron's, looked for by name as it does. BUILT_IN may lack a scheme that the engine has itself; its item is then one that a
@@ -425,28 +439,21 @@ function build(channel, env) {
       for (const { name } of all) privilegedSchemes.add(name);
     },
     // Each variant differs only in what the handler is allowed to hand back.
-    registerFileProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    registerStringProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    registerBufferProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    registerHttpProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    registerStreamProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
+    ...Object.fromEntries(['File', 'String', 'Buffer', 'Http', 'Stream'].flatMap((what) => [
+      [`register${what}Protocol`, (scheme, handler) => addHandler(partition, 'registered', scheme, handler)],
+      [`intercept${what}Protocol`, (scheme, handler) => addHandler(partition, 'intercepted', scheme, handler)],
+    ])),
+    unregisterProtocol: (scheme) => removeHandler(partition, 'registered', scheme),
+    uninterceptProtocol: (scheme) => removeHandler(partition, 'intercepted', scheme),
+    isProtocolRegistered: (scheme) => !!handlerOf(partition, 'registered', String(scheme)),
+    isProtocolIntercepted: (scheme) => !!handlerOf(partition, 'intercepted', String(scheme)),
     handle: (scheme, handler) => {
-      if (!registerScheme(partition, scheme, handler)) throw new Error(`Failed to register protocol: ${scheme}`);
+      if (!addHandler(partition, kindOf(scheme), scheme, handler)) throw new Error(`Failed to register protocol: ${scheme}`);
     },
     unhandle: (scheme) => {
-      if (!isHandled(scheme)) throw new Error(`Failed to unhandle protocol: ${scheme}`);
-      unregisterScheme(partition, scheme);
+      if (!removeHandler(partition, kindOf(scheme), scheme)) throw new Error(`Failed to unhandle protocol: ${scheme}`);
     },
-    interceptFileProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    interceptStringProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    interceptBufferProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    interceptHttpProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    interceptStreamProtocol: (scheme, handler) => registerScheme(partition, scheme, handler),
-    uninterceptProtocol: (scheme) => unregisterScheme(partition, scheme),
-    unregisterProtocol: (scheme) => unregisterScheme(partition, scheme),
-    isProtocolRegistered: isHandled,
-    isProtocolHandled: isHandled,
-    isProtocolIntercepted: isHandled,
+    isProtocolHandled: (scheme) => !!handlerOf(partition, kindOf(scheme), String(scheme)),
   });
   const protocolModule = createProtocol('');
   defaultSession.protocol = protocolModule;
@@ -486,7 +493,11 @@ function build(channel, env) {
   }
 
   channel.on('event:protocol.request', async (request) => {
-    const handler = schemeHandlers.get(String(request.scheme || '').toLowerCase());
+    // The session is its page's. An engine that doesn't say which has the handler that came last, whosever it is
+    const { partition } = request, ofIts = (each) => typeof partition !== 'string' || each.partition === partition;
+    const name = String(request.scheme || '').toLowerCase();
+    const its = (kind) => schemeHandlers.findLast((each) => each.kind === kind && each.name === name && ofIts(each));
+    const { handler } = its('intercepted') || its('registered') || {};
     let response = { error: `no handler registered for ${request.scheme}:` };
     if (handler) {
       try { response = await resolveProtocolResult(handler, request); }
@@ -497,7 +508,6 @@ function build(channel, env) {
 
   // The host asks before it opens a URL the page requested, so an app's
   // window-open handler gets its say. hooks: what each of the app's gave for the new window's page, which the host may refuse.
-  // UNVERIFIED: what Electron does when the handler throws. Here there is no window, as the app has allowed none.
   // spec: Electron v28.3.3 and v44.12.2, lib/browser/api/web-contents.ts _callWindowOpenHandler, read -- what allows nothing, and
   //       its words for that
   const whyNoWindow = (decision) => {
@@ -506,21 +516,31 @@ function build(channel, env) {
     if (decision === null) return `${mustBe}, but was instead null.`;
     return ['allow', 'deny'].includes(decision.action) ? null : `${mustBe} with an 'action' property of 'allow' or 'deny'.`;
   };
-  channel.handle('window.openRequest', ({ windowId, url, frameName = '' }) => {
+  // The engine doesn't tell it, and an app may read its fields: an empty address is what a page that sends none has
+  const referrerOf = () => ({ url: '', policy: 'strict-origin-when-cross-origin' });
+  // spec: Chromium 120.0.6099.291, create_window.cc GetWindowFeaturesFromString, read -- any feature but noopener and noreferrer makes a
+  //       popup, unless the page asks for every bar, or for popup=0. The engine tells of sizes, places, menubar and resizable only, so
+  //       those two, and `popup` alone, are taken for the other.
+  const asksForPopup = ({ features = {} }) => Object.keys(features).length > 0;
+  channel.handle('window.openRequest', (request) => {
+    const { windowId, url, frameName = '', viaLink = false } = request;
     const window = windows.get(windowId);
     if (!window) return { action: 'deny' };
     const handler = window.webContents.windowOpenHandler;
     const handlers = handlersNow();
     if (!handler) return { action: 'allow', handlers, hooks: {} };
     try {
-      const decision = handler({ url, frameName: /^_blank$/i.test(frameName) ? '' : frameName, features: '', disposition: 'new-window' });
+      const decision = handler({
+        url, frameName: /^_blank$/i.test(frameName) ? '' : frameName, features: '',
+        disposition: !viaLink && asksForPopup(request) ? 'new-window' : 'foreground-tab', referrer: referrerOf(request),
+      });
       const why = whyNoWindow(decision);
       if (why) console.error(why);
       if (why || decision.action === 'deny') return { action: 'deny' };
       const { webPreferences } = decision.overrideBrowserWindowOptions || {};
       return { action: 'allow', handlers, hooks: { setWindowOpenHandler: preferencesOf(webPreferences, ctx.storeOf).said } };
     } catch (err) {
-      console.error('[main] window open handler threw, so no window opens:', err && err.message);
+      asUncaught(err);
       return { action: 'deny' };
     }
   });

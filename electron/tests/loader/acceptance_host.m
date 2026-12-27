@@ -5,10 +5,12 @@
 //          none: no acceptor. test: EHTestAcceptor, by this choice, as main.m has it
 //   With ENGINE_MAKES_NONE in the environment the engine makes no view, as one does that can't apply what was accepted.
 //   A page that the app sends to test:open or test:link opens a window or a link, and at test:preloads it says what its preloads
-//   are. The page that it sends to test:ask asks it, by sendSync, before the host does anything more. Standard output has "CALL ..." for each call to a stand-in, and what the app prints.
+//   are. At test:press a person closes its window, and at test:quit the app, by the menu. The page that it sends to test:ask asks it, by
+//   sendSync, before the host does anything more. Standard output has "CALL ..." for each call to a stand-in, and what the app prints.
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import <signal.h>
+#import "../unit/outside.h"
 #import "../unit/stand_in_engine.h"
 #import "EHAcceptance.h"
 #import "EHApp.h"
@@ -23,13 +25,11 @@ static NSUInteger gSaid;
 static StandInEngine *gEngine;
 static EHApp *gApp;
 
-// spec: this machine may be someone's desktop -- no dialog, no window, no focus, and nothing opens in the user's browser
+// Beside those of outside.h: what a dialog says, and what would open in the browser. AppKit itself activates as the program starts.
 @interface NSObject (AcceptanceHost)
 - (NSInteger)standIn_runModal;
 - (BOOL)standIn_openURL:(NSURL *)url;
 - (void)standIn_activateIgnoringOtherApps:(BOOL)flag;
-- (void)standIn_makeKeyAndOrderFront:(id)sender;
-- (void)standIn_orderFrontRegardless;
 @end
 @implementation NSObject (AcceptanceHost)
 - (NSInteger)standIn_runModal {
@@ -38,8 +38,6 @@ static EHApp *gApp;
 }
 - (BOOL)standIn_openURL:(NSURL *)url { [gCalls addObject:[@"browser " stringByAppendingString:[url absoluteString]]]; return YES; }
 - (void)standIn_activateIgnoringOtherApps:(BOOL)flag { [gCalls addObject:@"activate"]; }
-- (void)standIn_makeKeyAndOrderFront:(id)sender { [gCalls addObject:@"front"]; }
-- (void)standIn_orderFrontRegardless { [gCalls addObject:@"front"]; }
 @end
 // The stand-in is OWNER's own method first, so that no other class gets the real one by it. Asking calls neither.
 static BOOL standInHere(Class owner, SEL real, SEL fake) {
@@ -71,6 +69,8 @@ static void serve(NSString *call) {
                 [gCalls addObject:[NSString stringWithFormat:@"preload %ld %@", (long)viewId, [[each source] substringWithRange:[mark range]]]];
         return;
     }
+    if ([words[3] isEqual:@"test:press"]) { [[[gApp windowWithId:viewId] window] performClose:nil]; return; }
+    if ([words[3] isEqual:@"test:quit"]) { [NSApp terminate:nil]; return; }
     if ([words[3] isEqual:@"test:ask"]) return;       // asking_loadURL:number:
     EHFrameRef *opener = [EHFrameRef frameWithViewId:viewId documentId:nil frameId:nil isMainFrame:NO url:@"" origin:@"" world:EHWorldPage attributed:NO];
     [[page delegate] view:page openRequested:[EHOpenRequest requestWithURL:@"http://unit.invalid/new" frameName:nil features:nil
@@ -133,17 +133,15 @@ int main(int argc, char **argv) {
         EHTakeEnvironment();
         NSSetUncaughtExceptionHandler(raised);
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        if (!standInHere([NSAlert class], @selector(runModal), @selector(standIn_runModal))
+        gCalls = [[NSMutableArray alloc] init];
+        if (!standInForOutside(gCalls) || !standInHere([NSAlert class], @selector(runModal), @selector(standIn_runModal))
             || !standInHere([NSWorkspace class], @selector(openURL:), @selector(standIn_openURL:))
-            || !standInHere([NSApplication class], @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:))
-            || !standInHere([NSWindow class], @selector(makeKeyAndOrderFront:), @selector(standIn_makeKeyAndOrderFront:))
-            || !standInHere([NSWindow class], @selector(orderFrontRegardless), @selector(standIn_orderFrontRegardless))) {
+            || !standInHere([NSApplication class], @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:))) {
             fprintf(stderr, "acceptance_host: a stand-in is not in place\n");
             return 2;
         }
         method_exchangeImplementations(class_getInstanceMethod([StandInView class], @selector(loadURL:number:)),
                                        class_getInstanceMethod([StandInView class], @selector(asking_loadURL:number:)));
-        gCalls = [[NSMutableArray alloc] init];
         gEngine = [[StandInEngine alloc] initWithCalls:gCalls];
         [gEngine setKeepsApart:YES];
         [gEngine setMakesNone:getenv("ENGINE_MAKES_NONE") != NULL];

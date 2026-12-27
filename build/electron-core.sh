@@ -6,7 +6,7 @@
 #          --ship                  for an app to use. It fails while a case of the engine's tests waits for something that isn't
 #                                  built yet (tests/electron/engine-cases.sh). Without it nothing may get this core
 #          --test DIR              for tests/electron/core-build.sh: with DIR/content.c for the content, the dialog that is a file,
-#                                  electron/tests/loader/core_stand_ins.m, and libnode in prefixes/ beside the core
+#                                  electron/tests/loader/core_stand_ins.m and unit/outside.m, and libnode in prefixes/ beside the core
 #          OUTDIR/core.dylib       x86_64, with its local symbols, and beside it core.dylib.dSYM, of that very image
 #          OUTDIR/js/              the scripts that it and Node read, beside it as they are when installed
 #          RELEASE                 Recaulk's
@@ -44,7 +44,7 @@ for f in EHAddon EHImage EHNodeFacts EHObserve EHRefusal; do set -- "$@" "$R/loa
 T="$ROOT/electron/tests/loader"
 if [ -n "$test" ]; then
   cp "$test/content.c" "$D/embedded.c"
-  set -- "$@" "$T/dialog.c" "$T/core_stand_ins.m"
+  set -- "$@" "$T/dialog.c" "$T/core_stand_ins.m" "$ROOT/electron/tests/unit/outside.m"
   prefixes=@loader_path/prefixes
 else
   set -- "$@" "$R/loader/EHDialog.c"

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#import "../unit/outside.h"
 #import "EHWKImports.h"
 
 // spec: electron/content/schemas/requirements-schema.json, rule bound -- a name that the core takes from libnode, so that the test
@@ -26,10 +27,6 @@ static void note(NSString *what) {
 - (BOOL)standIn_openURL:(NSURL *)url;
 - (void)standIn_activateIgnoringOtherApps:(BOOL)flag;
 - (BOOL)standIn_setActivationPolicy:(NSInteger)policy;
-- (void)standIn_makeKeyAndOrderFront:(id)sender;
-- (void)standIn_orderFront:(id)sender;
-- (void)standIn_orderFrontRegardless;
-- (void)standIn_orderWindow:(NSInteger)place relativeTo:(NSInteger)other;
 + (id)standIn_dataStoreForIdentifier:(NSUUID *)identifier;
 + (id)standIn_defaultDataStore;
 @end
@@ -41,10 +38,6 @@ static void note(NSString *what) {
 - (BOOL)standIn_openURL:(NSURL *)url { note([@"browser " stringByAppendingString:[url absoluteString] ?: @""]); return YES; }
 - (void)standIn_activateIgnoringOtherApps:(BOOL)flag { note(@"activate"); }
 - (BOOL)standIn_setActivationPolicy:(NSInteger)policy { note([NSString stringWithFormat:@"policy %ld", (long)policy]); return YES; }
-- (void)standIn_makeKeyAndOrderFront:(id)sender { note(@"front"); }
-- (void)standIn_orderFront:(id)sender { note(@"front"); }
-- (void)standIn_orderFrontRegardless { note(@"front"); }
-- (void)standIn_orderWindow:(NSInteger)place relativeTo:(NSInteger)other { if (place != NSWindowOut) note(@"front"); }
 + (id)standIn_dataStoreForIdentifier:(NSUUID *)identifier { note(@"store of an app"); return [WKWebsiteDataStore nonPersistentDataStore]; }
 + (id)standIn_defaultDataStore { note(@"default store"); return [WKWebsiteDataStore nonPersistentDataStore]; }
 @end
@@ -69,15 +62,11 @@ __attribute__((constructor)) static void standIn(void) {
     alarm(40);
     @autoreleasepool {
         Class object = [NSObject class], store = [WKWebsiteDataStore class];
-        BOOL all = getenv("LOADER_TEST_CALLS")
+        BOOL all = getenv("LOADER_TEST_CALLS") && standInForOutside(nil)        // these come after it, and win
             && standInHere([NSAlert class], @selector(runModal), @selector(standIn_runModal), object)
             && standInHere([NSWorkspace class], @selector(openURL:), @selector(standIn_openURL:), object)
             && standInHere([NSApplication class], @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:), object)
             && standInHere([NSApplication class], @selector(setActivationPolicy:), @selector(standIn_setActivationPolicy:), object)
-            && standInHere([NSWindow class], @selector(makeKeyAndOrderFront:), @selector(standIn_makeKeyAndOrderFront:), object)
-            && standInHere([NSWindow class], @selector(orderFront:), @selector(standIn_orderFront:), object)
-            && standInHere([NSWindow class], @selector(orderFrontRegardless), @selector(standIn_orderFrontRegardless), object)
-            && standInHere([NSWindow class], @selector(orderWindow:relativeTo:), @selector(standIn_orderWindow:relativeTo:), object)
             && (!store || (standInHere(object_getClass(store), @selector(dataStoreForIdentifier:), @selector(standIn_dataStoreForIdentifier:), object_getClass(object))
                 && standInHere(object_getClass(store), @selector(defaultDataStore), @selector(standIn_defaultDataStore), object_getClass(object))));
         if (!all) {

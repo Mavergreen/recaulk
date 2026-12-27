@@ -22,6 +22,7 @@
 #import "fake_node.h"
 #import "faults.h"
 #import "leftovers.h"
+#import "outside.h"
 
 enum { kRounds = 25, kChildSeconds = 30 };
 
@@ -119,6 +120,7 @@ static int runCase(const char *port) {
     signal(SIGPIPE, SIG_IGN);
     alarm(kChildSeconds);
     gBegun = time(NULL);
+    if (!standInForOutside(nil)) return 2;
     method_exchangeImplementations(class_getClassMethod([NSURLRequest class], @selector(requestWithURL:)),
                                    class_getClassMethod([NSURLRequest class], @selector(race_requestWithURL:)));
     [NSURLCache setSharedURLCache:[[[NSURLCache alloc] initWithMemoryCapacity:0 diskCapacity:0

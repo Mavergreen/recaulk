@@ -81,7 +81,8 @@ class Core(run.Base):
         self.dialogs, self.calls = lines(self.shown), lines(self.called)
         self.reports = dict(json.loads(x) for x in re.findall(r"^REPORT (.*)$", r.stdout, re.M))
         self.written = [json.loads(x)["event"] for x in lines(self.file)]
-        self.assertNotIn("front", self.calls, self.said)
+        shown = re.findall(r"outside (?!NSUserNotificationCenter defaultUserNotificationCenter)\S+ .*", self.said)       # each start asks for that
+        self.assertEqual(shown, [], self.said)
         return r.returncode
 
     def refuses(self, *why, **how):
