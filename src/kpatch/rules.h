@@ -3,6 +3,7 @@
 #ifndef RECAULK_KPATCH_RULES_H
 #define RECAULK_KPATCH_RULES_H
 #include "../kext/core.h"
+#include "kpatch.h"
 
 /* every one of names[0..n) is a name: not NULL, not empty */
 int kp_names_ok(const char *const *names, size_t n);
@@ -15,4 +16,30 @@ int kp_live_data(const void *mh, uint64_t *addr, uint64_t *size);
    Every want[i].found must have been 0 before the resolver ran. */
 int kp_resolve_result(int err, const char *rwhy, const struct rk_sym *want, size_t n, uint64_t slide, uint64_t *live,
     char *why, size_t whylen);
+
+/* 0; or EINVAL with r->state KP_REFUSED, r->site the first bad site (KP_NO_SITE for the plan itself) and r->why. It reads
+   only the plan, never the kernel. */
+int kp_plan_check(const struct kp_plan *p, const struct kp_kernel *k, struct kp_result *r);
+
+/* ---- records: every applied plan, copied whole, since its kext's memory can go away. The caller holds the lock. ---- */
+#define KP_MAX_RECORDS 32
+struct kp_rsite {
+	uint32_t kind, span, flags, len, write_off, write_len;
+	uint64_t addr, original;
+	kp_handler_t handler;
+	uint8_t expect[KP_MAX_LEN], replace[KP_MAX_LEN];	/* replace: 0 for a hook, whose bytes the library makes */
+	char name[KP_MAX_NAME];
+};
+struct kp_record {
+	uint32_t used, leave, nsites;
+	char owner[KP_MAX_OWNER], name[KP_MAX_NAME];
+	struct kp_rsite sites[KP_MAX_SITES];
+};
+/* both take a plan kp_plan_check has passed */
+/* 0; or EBUSY with KP_CLASH, the site, and "clashes with OWNER/NAME": a write may not touch bytes another plan checked or
+   wrote, nor share a 64-byte line with another's write */
+int kp_records_check(const struct kp_plan *p, struct kp_result *r);
+struct kp_record *kp_records_add(const struct kp_plan *p);	/* NULL when the table is full */
+void kp_records_drop(struct kp_record *rec);
+int kp_records_held(void);					/* how many are in use */
 #endif
