@@ -99,6 +99,7 @@ exception_return(void)
 	longjmp(back, 1);
 }
 static void comes_back(void) {}
+static void stopped(int sig) { (void)sig; _exit(43); }	/* handled, so that no crash report is written */
 
 /* ---- */
 static int
@@ -240,11 +241,12 @@ answers(void)
 	fflush(NULL);
 	pid_t p = fork();
 	if (p == 0) {
+		signal(SIGILL, stopped);
 		enter();
 		_exit(0);
 	}
 	int st = 0;
-	CHECK(p > 0 && waitpid(p, &st, 0) == p && WIFSIGNALED(st) && WTERMSIG(st) == SIGILL);
+	CHECK(p > 0 && waitpid(p, &st, 0) == p && WIFEXITED(st) && WEXITSTATUS(st) == 43);
 	kp_stub_clear(plain);
 	kp_stub_clear(flagged);
 }
@@ -312,12 +314,16 @@ static void *
 through(void *arg)
 {
 	uint64_t mine[2] = { 0, 0 };
+	unsigned n = 0;
 	(void)arg;
 	while (!stop) {
 		uint64_t v = ((uint64_t (*)(void))(uintptr_t)drain_entry)();
 		if (v != 1 && v != 1003)
 			_exit(3);
 		mine[v == 1003]++;
+		/* with more threads than CPUs, the one that takes the handler away must get its turn */
+		if ((++n & 63) == 0)
+			sched_yield();
 	}
 	__atomic_fetch_add(&went_by, mine[0], __ATOMIC_SEQ_CST);
 	__atomic_fetch_add(&ran, mine[1], __ATOMIC_SEQ_CST);
