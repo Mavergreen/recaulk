@@ -579,7 +579,11 @@ static NSString *const kSpies = @"const { ipcRenderer: ipc, contextBridge } = re
     "say('hello'); ask(); invoke(); contextBridge.exposeInMainWorld('spy', { say, ask });\n"
     "setInterval(() => say('tick'), 3); setInterval(ask, 11); setInterval(invoke, 7);\n"
     "for (const e of ['pagehide', 'pageshow', 'visibilitychange', 'popstate', 'hashchange']) addEventListener(e, () => say(e));";
-// The app's load has been redirected when it asks for another, which waits until the first is stopped. WKWebView.URL is the first one's until then
+// The app's load has been redirected when it asks for another, which waits until the first is stopped. WKWebView.URL is the first one's until then,
+// and now and then a little longer (once in 1040 random orders): gURL makes that sure
+static NSURL *gURL;
+static NSURL *(*gRealURL)(id, SEL);
+static NSURL *urlOf(WKWebView *page, SEL selector) { return gURL ?: gRealURL(page, selector); }
 @interface Changer : Spied { @public NSString *next; int redirects; }
 @end
 @implementation Changer
@@ -587,10 +591,21 @@ static NSString *const kSpies = @"const { ipcRenderer: ipc, contextBridge } = re
 - (void)view:(id<EHEngineView>)view willRedirectToURL:(NSString *)url {
     [super view:view willRedirectToURL:url];
     if (redirects++) return;
-    if (next) [view loadURL:next number:2]; else [view stop];
+    if (!next) { [view stop]; return; }
+    [view loadURL:next number:2];
+    WKWebView *page = pageOf(view);
+    [page willChangeValueForKey:@"URL"];
+    gURL = [NSURL URLWithString:url];
+    [page didChangeValueForKey:@"URL"];
+    turn(0.05, ^BOOL { return NO; });
+    [page willChangeValueForKey:@"URL"];
+    gURL = nil;
+    [page didChangeValueForKey:@"URL"];
 }
 @end
 static void given_up_after_a_redirect(void) {
+    Method method = class_getInstanceMethod([WKWebView class], @selector(URL));
+    gRealURL = (void *)method_setImplementation(method, (IMP)urlOf);
     for (int stops = 0; stops < 2; stops++) for (int busy = 0; busy < 2; busy++) for (int i = 0; i < 10; i++) @autoreleasepool {
         NSString *own = i & 1 ? otherSite(@"page?own") : otherSite(@"box?own");   // from another site, so another process may have the load
         Changer *host = [[Changer new] autorelease];
@@ -620,6 +635,7 @@ static void given_up_after_a_redirect(void) {
     letPass(0.2);
     CHECK([[view currentURL] isEqual:served(@"page?mine")] && [host->told isEqual:(@[[@"inPage 0 " stringByAppendingString:served(@"page?mine")]])], @"%@ %@", [view currentURL], host->told);
     [view close];
+    method_setImplementation(method, (IMP)gRealURL);
 }
 
 static void hostile_pages(void) {
