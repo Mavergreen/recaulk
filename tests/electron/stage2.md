@@ -1,0 +1,88 @@
+# Electron Stage 2 measurements
+
+## Genuine Electron
+
+[Run 52160476272](https://github.com/Mavergreen/recaulk/actions/runs/52160476272)
+ran the fixtures at `96c25003aa386f8f0a5b27e956a8aeb0ad1ec62b`.
+The macOS job ran `python3 -B electron/tests/stage2/run_fixtures.py --record`
+with Electron 28.3.3 and 44.12.2 and repeated the fuse checks on 44.12.2.
+The recorded inputs and output digests are in
+[expected/source.json](../../electron/tests/stage2/expected/source.json).
+
+`questions.blank-popup.notes` shows one `did-finish-load` each for no argument,
+an empty string and `about:blank`. Times from the request in milliseconds were
+30, 22 and 22 on 28.3.3 and 28, 20 and 34 on 44.12.2. Both HTTP controls
+finished. These are single samples. Electron 44 answered the stores question
+but was still running at its 40-second exit limit.
+
+On the development Mac, `wk_panels PORT DIR blank_finishes` originally saw
+start and commit without finish in 1.5 seconds. Logging the three WebKit
+delegate callbacks in a diagnostic build showed a nil navigation object
+on each. The regression now requires the first blank document and the
+following HTTP navigation to finish separately. It also checks immediate
+replacement of the blank document. Timing parity is UNVERIFIED.
+
+## Probe dispatches
+
+The first two jobs stopped on Linux. Neither produced guest observations.
+The evidence below comes from `gh run view RUN --repo Mavergreen/recaulk --log-failed`.
+
+| Run | Failure | Correction |
+|---|---|---|
+| [52158800497](https://github.com/Mavergreen/recaulk/actions/runs/52158800497) | `test_it_always_exits_0` got 2 with an unwritable log | `36dbea9` applies the existing subshell fix from `33d23ba` |
+| [52158926334](https://github.com/Mavergreen/recaulk/actions/runs/52158926334) | `test_this_machine_is_told_from_the_guest` raised `KeyError` for group 80 | `98b2ca0` reports unknown admin or console status when lookup fails. Neither qualifies a guest. |
+
+## Mavericks guest results
+
+The corrected [panes run](https://github.com/Mavergreen/recaulk/actions/runs/52162265453)
+at `36dbea9` and [facts run](https://github.com/Mavergreen/recaulk/actions/runs/52162293945)
+at `98b2ca0` both reached Aqua WebKit 9625.2.8.11.9.3. Both jobs failed.
+For each checkout, retrieve the job log with
+`gh api --allow-escape-sequences repos/Mavergreen/recaulk/actions/jobs/JOB/logs` and run
+`python3 -B electron/tests/probes/judge.py LOG` on the guest output.
+Job IDs were `161305351921` and `161305810660`, respectively.
+
+### Panes
+
+The judge reported `overlay: FAIL`. Both plain and SPI lost the release of a
+held press (P2b) and sent Tab traversal keys to the app instead of the guest
+(P4). P3 was inconclusive. The alternate layer configuration raised an
+unrecognized selector exception for
+`+[CATransaction setDefaultDisableRunLoopObserverCommits:]`.
+
+P0 was INCONCLUSIVE in all three variants. The HTTP and HTTPS pages stayed
+at `about: false`. Only the plain variant recorded a hit for the simulated
+HTTPS page’s loopback script. No variant recorded a request for the HTTP
+control.
+The guest log names the non-loopback address 10.0.2.15. The packet filter's
+block count rose from 11 to 191 across the entire panes run. The log does
+not attribute those packets to P0. Why the control failed is UNVERIFIED.
+No mixed-content setting or enforcement class follows from this run.
+
+### Facts
+
+The judge reported `stage2-facts: INCOMPLETE`. The fresh user check passed.
+
+| Check | Observation |
+|---|---|
+| F3 | 1,000 message pairs in order. The reversed control detected the first mismatch. |
+| F6 | All 50 posted drags entered and dropped within 11 ms of entry. The view found 10 of 10 immediate paths and 0 of 3 late paths. |
+| F7 | History passed. Unreadable state left zero entries without an error. |
+| Leak | 100 views closed, zero web processes left, 0.5 MB total growth. The open control counted 10. |
+| F1 | 55 Chpg and 45 Cphg loads before signal 11. Restoration and page refusal remain UNVERIFIED. |
+| F2, F4, F5, F8–F10, F12–F15, P1, P5, P6 | Signal 11. P5 recorded 13 attempts with zero accepted before losing the twins and main-frame controls. |
+| F11, F16 | The judge rejected numeric `1` for `main_thread` and `commit`. Neither row passed. |
+
+The log contains no stack trace for these signals. The probes passed nil
+as the page world to WebKit. With nonnull annotations, compiling the old
+`facts.m` with Clang 22 and `-Werror -fsyntax-only` reported 31 errors.
+The same check passed after supplying the world explicitly.
+P5 also used a dictionary value after navigation
+could replace it. Whether correcting those defects resolves the crashes is
+UNVERIFIED. The original verdicts stand until a new run.
+
+## Acceptance
+
+Run C is UNVERIFIED. The fixture table is not an enforcement claim.
+Only guest observations can establish persistent storage isolation, real
+drops, page-process recovery, or the complete launcher-to-page path.
