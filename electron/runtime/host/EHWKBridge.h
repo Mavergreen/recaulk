@@ -30,6 +30,7 @@ NSString *EHWKSiteOf(NSString *address);       // without what comes after the h
 @interface EHWKBridge : NSObject               // one for each WKWebView
 - (id)initWithSetup:(EHWKSetup *)setup viewId:(NSInteger)viewId;
 @property (readonly) WKContentWorld *preloadWorld, *privateWorld;
+@property (copy) NSArray *moreArguments;       // what follows the setup's argv in process.argv: strings
 - (NSArray *)userScriptsForPreloads:(NSArray *)preloads;         // WKUserScript, for EHPreloadScripts
 - (void)didCommitURL:(NSString *)url;          // ends the current document and opens the next
 - (void)didMoveToURL:(NSString *)url;          // the same document, at another address

@@ -1,12 +1,14 @@
 #import "EHWKEngine.h"
 #import "EHWKDataStore.h"
 #import "EHWKPanels.h"
+#import "EHWKPreferences.h"
 #import "EHWKStore.h"
 #import "EHWKView.h"
 
 @implementation EHWKEngine {
     EHWKStore *_defaultStore;
     NSMutableDictionary *_inMemory;   // a partition's name, as the app wrote it -> its store, until the app ends
+    NSMutableSet *_said;              // the names of the preferences whose loss the log has
 }
 @synthesize delegate = _delegate, setup = _setup;
 
@@ -15,6 +17,8 @@
     engine->_defaultStore = [[EHWKStore storeWithNative:native] retain];
     [engine->_defaultStore setEngine:engine];
     engine->_inMemory = [[NSMutableDictionary alloc] init];
+    engine->_said = [[NSMutableSet alloc] init];
+    [[NSNotificationCenter defaultCenter] addObserver:engine selector:@selector(menuOpens:) name:NSMenuDidBeginTrackingNotification object:nil];
     return engine;
 }
 
@@ -35,7 +39,8 @@
 
 - (void)dealloc {
     for (EHWKStore *store in [self stores]) [store setEngine:nil];
-    [_defaultStore release]; [_inMemory release]; [_setup release];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [_defaultStore release]; [_inMemory release]; [_said release]; [_setup release];
     [super dealloc];
 }
 
@@ -47,9 +52,38 @@
     return YES;
 }
 
+// Any page can have WebKit ask the user with a menu of one item, "Paste", by document.execCommand('paste') or navigator.clipboard's reads, and
+// the page waits for the answer. In Electron the first does nothing without a permission, so here the menu is put away at once and the page is
+// told no. platform: read in WebViewImpl::requestDOMPasteAccess, whose item goes to the menu's own delegate as no other menu's does.
+// UNVERIFIED: that a menu can be put away as it opens, and what of it is seen, is for the guest
+- (void)menuOpens:(NSNotification *)told {
+    NSMenu *menu = [told object];
+    NSMenuItem *item = [menu numberOfItems] == 1 ? [menu itemAtIndex:0] : nil;
+    if (![item target] || [item target] != (id)[menu delegate] || ![[menu title] length] || ![[item title] isEqual:[menu title]]) return;
+    [menu cancelTrackingWithoutAnimation];
+    [menu performSelector:@selector(cancelTrackingWithoutAnimation) withObject:nil afterDelay:0 inModes:@[NSEventTrackingRunLoopMode, NSRunLoopCommonModes]];
+}
+
+// Whether the store is the one that the accepted preferences name; the app would otherwise share what it keeps apart
+- (BOOL)isStore:(id)store named:(id)partition {
+    NSString *name = [partition isKindOfClass:[NSString class]] ? partition : @"", *form = nil;
+    return store == (EHPartitionForm(name, &form) == EHPartitionStored ? ([form length] ? nil : _defaultStore) : _inMemory[name]);
+}
+
+- (BOOL)takes:(NSDictionary *)preferences for:(NSInteger)viewId in:(id)store {
+    NSString *why = EHWKRefusal(preferences, EHWKProgramSDK());
+    if (!why && preferences[@"partition"] && ![self isStore:store named:preferences[@"partition"]])
+        why = [NSString stringWithFormat:@"webPreferences.partition '%@' isn't the store that the view was given", preferences[@"partition"]];
+    if (why) { NSLog(@"[host] view %ld: refused: %@", (long)viewId, why); return NO; }
+    NSDictionary *lost = EHWKWithoutEffect(preferences);
+    for (NSString *name in lost) if (![_said containsObject:name]) { [_said addObject:name]; NSLog(@"[host] %@", lost[name]); }
+    return YES;
+}
+
 - (id<EHEngineView>)createViewWithConfiguration:(EHViewConfiguration *)configuration {
     id<EHEngineDataStore> store = [configuration dataStore] ?: _defaultStore;
     if (!_setup || ![(id)store isKindOfClass:[EHWKStore class]]) return nil;
+    if (![self takes:[configuration webPreferences] for:[configuration viewId] in:store]) return nil;
     EHWKOpenRequest *request = (EHWKOpenRequest *)[configuration openRequest];
     if (request && ![self mayMake:configuration for:request in:store]) return nil;
     EHWKView *view = [[[EHWKView alloc] initWithConfiguration:configuration setup:_setup store:(EHWKStore *)store] autorelease];

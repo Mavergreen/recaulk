@@ -86,6 +86,9 @@ void letPass(NSTimeInterval seconds);    // so that what must not come could
 // A drag over the page, with a pasteboard of its own
 @interface Drag : NSObject { @public NSPasteboard *pasteboard; }
 @end
+// What WKWebView also asks of a drag
+@interface FullDrag : Drag
+@end
 
 // platform: +[NSPrintOperation printOperationWithView:] gives a private subclass with a runOperation of its own, so only
 //           replacing the operation itself keeps a print panel off the screen, and a job out of the printer
@@ -151,3 +154,4 @@ id<EHEngineDownload> fetch(NSString *name, Fetcher *fetcher);
 NSData *wholeFile(void);
 NSData *fileAt(NSString *path);
 void useCookies(void);
+NSView *destination(NSView *view);        // the first at or under this one that takes a drag

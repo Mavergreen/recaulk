@@ -1,15 +1,19 @@
 // platform: 10.9 x86_64 with Aqua WebKit -- WKWebViews in no window, with stores that keep nothing. No panel is shown and nothing is
 //           printed: the delegate answers, and FakePrint stands in for the print
-// spec: electron/runtime/host/EHWKPanels.h, EHWKDownload.h -- what a page asks for beside itself, and what the shared cases don't ask
+// spec: electron/runtime/host/EHWKPanels.h, EHWKDownload.h, EHWKPreferences.h -- what a page asks for beside itself, what it is given and
+//       refused, and what the shared cases don't ask
 //
 //   usage: wk_panels PORT DIR [CASE...]
 //     PORT  slow_server.py's; DIR  a scratch directory, which is also this program's home
 //   Prints "CASE wk NAME PASS", FAIL or NOTRUN and why. Exit 0: none failed.
+#import <fcntl.h>
 #import <objc/message.h>
 #import "engine_host.h"
 #import "wk_scripts.h"
 #import "EHWKDownload.h"
+#import "EHWKEngine.h"
 #import "EHWKPanels.h"
+#import "EHWKPreferences.h"
 
 #pragma mark - Helpers
 
@@ -724,6 +728,269 @@ static void ended_inside_its_events(void) {
     }
 }
 
+#pragma mark - Preferences
+
+static EHViewConfiguration *asking(Host *host, NSDictionary *preferences) {
+    EHViewConfiguration *configuration = childOf(nil, host, 1, @[preloadScript(kSays)]);
+    [configuration setWebPreferences:preferences];
+    return configuration;
+}
+static NSDictionary *with(NSDictionary *preferences, NSString *name, id value) {
+    NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:preferences];
+    all[name] = value;
+    return all;
+}
+// What a class of the content's asks for, and Electron's defaults beside it, as 28.3.3 has them
+static NSDictionary *usual(void) {
+    return @{@"allowRunningInsecureContent": @NO, @"contextIsolation": @YES, @"nodeIntegration": @NO, @"nodeIntegrationInSubFrames": @NO,
+             @"nodeIntegrationInWorker": @NO, @"sandbox": @YES, @"webSecurity": @YES, @"webviewTag": @NO, @"partition": [NSNull null], @"preload": @"app/p.js",
+             @"images": @YES, @"javascript": @YES, @"webgl": @YES, @"plugins": @NO, @"experimentalFeatures": @NO, @"navigateOnDragDrop": @NO,
+             @"enableBlinkFeatures": [NSNull null], @"defaultFontSize": @16, @"zoomFactor": @1, @"additionalArguments": [NSNull null], @"spellcheck": @YES};
+}
+static NSString *logOf(void (^doing)(void)) {   // what NSLog wrote meanwhile
+    NSString *path = [gDirectory stringByAppendingPathComponent:@"log"];
+    fflush(stderr);
+    int kept = dup(2), file = open([path fileSystemRepresentation], O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    dup2(file, 2); close(file);
+    doing();
+    fflush(stderr);
+    dup2(kept, 2); close(kept);
+    return [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+}
+
+// spec: EHWKPreferences.h -- each value is had, refused by name, or logged once
+static void preferences_had_or_refused(void) {
+    Opener *host = opener();
+    NSArray *refused = @[@[@"contextIsolation", @NO], @[@"sandbox", @NO], @[@"webSecurity", @NO], @[@"nodeIntegration", @YES], @[@"nodeIntegrationInWorker", @YES],
+        @[@"nodeIntegrationInSubFrames", @YES], @[@"allowRunningInsecureContent", @YES], @[@"enableRemoteModule", @YES], @[@"javascript", @NO], @[@"images", @NO],
+        @[@"webgl", @NO], @[@"webaudio", @NO], @[@"plugins", @YES], @[@"experimentalFeatures", @YES], @[@"navigateOnDragDrop", @YES], @[@"nativeWindowOpen", @NO],
+        @[@"enableBlinkFeatures", @"X"], @[@"disableBlinkFeatures", @"X"], @[@"affinity", @"x"], @[@"enableDeprecatedPaste", @YES],
+        // Not what it says: a number, a word, nothing
+        @[@"contextIsolation", @1], @[@"contextIsolation", @"true"], @[@"sandbox", [NSNull null]],
+        @[@"session", @{}], @[@"partition", @"another"], @[@"commandLineSwitches", @"--x"], @[@"inventedToday", [NSNull null]]];
+    for (NSArray *each in refused) {
+        __block id made = nil;
+        NSString *log = logOf(^{ made = [gEngine createViewWithConfiguration:asking(host, with(usual(), each[0], each[1]))]; });
+        CHECK(!made && [log rangeOfString:[@"webPreferences." stringByAppendingString:each[0]]].location != NSNotFound, @"%@: %@", each, log);
+    }
+    CHECK([host->events count] == 0);
+
+    CHECK(EHWKProgramSDK() == 0x000A0B00, @"%x", EHWKProgramSDK());
+    CHECK(!EHWKRefusal(usual(), 0x000A0B00) && !EHWKRefusal(nil, 0x000A0900));
+    CHECK([EHWKRefusal(usual(), 0x000A0900) rangeOfString:@"allowRunningInsecureContent can't be false in a program linked with the SDK of 10.9"].location != NSNotFound);
+    CHECK(EHWKRefusal(usual(), 0) != nil);
+
+    __block id<EHEngineView> view = nil;
+    void (^make)(NSDictionary *) = ^(NSDictionary *preferences) { [view close]; view = [gEngine createViewWithConfiguration:asking(host, preferences)]; };
+    CHECK([logOf(^{ make(usual()); }) isEqual:@""] && view);
+    CHECK([logOf(^{ make(nil); }) isEqual:@""] && view);
+    NSDictionary *losing = with(with(with(usual(), @"enableWebSQL", @YES), @"webviewTag", @YES), @"minimumFontSize", @9);
+    NSString *first = logOf(^{ make(with(losing, @"worldSafeExecuteJavaScript", @NO)); });
+    CHECK(view && [[first componentsSeparatedByString:@"has no effect"] count] == 4, @"%@", first);
+    for (NSString *name in @[@"enableWebSQL", @"webviewTag", @"minimumFontSize"]) CHECK([first rangeOfString:name].location != NSNotFound, @"%@: %@", name, first);
+    CHECK([logOf(^{ make(losing); }) isEqual:@""] && view, @"the app was told already");
+    [view close];
+
+    // The store that the preferences name is the view's
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:@"apart"];
+    EHViewConfiguration *configuration = asking(host, with(usual(), @"partition", @"apart"));
+    CHECK(![gEngine createViewWithConfiguration:configuration], @"it would have used the default store");
+    [configuration setDataStore:store];
+    view = [gEngine createViewWithConfiguration:configuration];
+    CHECK(view != nil);
+    [view close];
+    [configuration setWebPreferences:usual()];
+    CHECK(![gEngine createViewWithConfiguration:configuration], @"the default was named");
+}
+
+// A child is refused as any view is, and window.open then gives null
+static void preferences_of_a_child(void) {
+    Opener *host = opener();
+    Host *child = [[Host new] autorelease];
+    __block NSDictionary *its = with(usual(), @"sandbox", @NO);
+    host->onOpenRequest = [^id<EHEngineView>(id<EHEngineView> view, EHOpenRequest *request) {
+        EHViewConfiguration *configuration = childOf(request, child, 2, nil);
+        [configuration setWebPreferences:its];
+        keepChild([gEngine createViewWithConfiguration:configuration]);
+        return gChild;
+    } copy];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    CHECK([value(view, @"String(open('/page?child'))") isEqual:@"null"] && !gChild);
+    its = with(usual(), @"zoomFactor", @2);
+    CHECK([value(view, @"String(open('/page?child'))") isEqual:@"[object Window]"] && [gChild zoomFactor] == 2 && [view zoomFactor] == 1);
+    endBoth(view);
+}
+
+static void preferences_applied(void) {
+    Opener *host = opener();
+    [[(EHWKEngine *)gEngine setup] setArgv:@[@"/app"]];
+    id<EHEngineView> view = [gEngine createViewWithConfiguration:asking(host, with(with(usual(), @"zoomFactor", @1.5), @"additionalArguments", @[@"--window=7", @"b"]))];
+    [view setPreloadScripts:@[preloadScript(@"require('electron').ipcRenderer.send('unit', process.argv.join())")]];
+    for (int i = 0; i < 2; i++) {   // and in a page put in its place
+        if (i) [view reloadInFreshPage];
+        else [view loadURL:served(@"page") number:1];
+        CHECK(waitFor(^BOOL { return [host->messages count] == i + 1; }) && [[host->messages lastObject] isEqual:@"/app,--window=7,b"], @"%@", host->messages);
+        CHECK(waitFor(^BOOL { return [host count:@"finish"] == i + 1; }) && [value(view, @"String(innerWidth)") isEqual:@"200"], @"%@", value(view, @"String(innerWidth)"));
+    }
+    [view close];
+    [[(EHWKEngine *)gEngine setup] setArgv:nil];
+    view = [gEngine createViewWithConfiguration:asking(host, with(usual(), @"zoomFactor", @-1))];
+    CHECK([view zoomFactor] == 1);
+    [view close];
+}
+
+static NSString *settled(id<EHEngineView> view, NSString *body) {
+    value(view, [NSString stringWithFormat:@"window.done = null; (async () => { %@ })().then((x) => { done = String(x); }, (e) => { done = 'rejects ' + e; }); ''", body]);
+    waitFor(^BOOL { return ![value(view, @"String(done)") isEqual:@"null"]; });
+    return value(view, @"String(done)");
+}
+
+// What EHWKPreferences.m says that every page has
+static void preferences_as_they_are(void) {
+    Opener *host = opener();
+    id<EHEngineView> view = [gEngine createViewWithConfiguration:asking(host, usual())];
+    show(host, view, served(@"page"));
+    NSDictionary *facts = @{
+        @"typeof require + typeof process + typeof module + typeof Buffer": @"undefinedundefinedundefinedundefined",   // nodeIntegration, sandbox
+        @"typeof ipcRenderer + typeof contextBridge + typeof say": @"undefinedundefinedfunction",                       // contextIsolation
+        @"typeof document.createElement('webview').loadURL": @"undefined",                                              // webviewTag
+        @"typeof openDatabase": @"undefined", @"typeof AudioContext": @"function",                                      // enableWebSQL, webaudio
+        @"String(document.createElement('canvas').getContext('webgl'))": @"[object WebGLRenderingContext]",
+        @"document.characterSet": @"windows-1252", @"getComputedStyle(document.body).fontSize": @"16px",
+        @"(() => { const e = document.createElement('pre'); document.body.append(e); return getComputedStyle(e).fontSize; })()": @"13px",
+        @"(() => { const e = document.createElement('p'); e.style.fontSize = '1px'; document.body.append(e); return getComputedStyle(e).fontSize; })()": @"1px",
+        @"(() => { const e = document.createElement('textarea'); document.body.append(e); return getComputedStyle(e).resize; })()": @"both"};
+    for (NSString *script in facts) CHECK([value(view, script) isEqual:facts[script]], @"%@: %@", script, value(view, script));
+    CHECK([settled(view, @"return await new Promise((ok) => { const w = new Worker(URL.createObjectURL(new Blob(['postMessage(typeof require + typeof process)']))); w.onmessage = (e) => ok(e.data); w.onerror = ok; })") isEqual:@"undefinedundefined"]);
+    CHECK([settled(view, @"return await new Promise((ok) => { const f = document.createElement('iframe'); f.onload = () => ok(typeof f.contentWindow.require + typeof f.contentWindow.process + typeof f.contentWindow.say); f.src = '/page?f'; document.body.append(f); })") isEqual:@"undefinedundefinedundefined"]);
+    CHECK([settled(view, @"return await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i.width); i.onerror = () => ok('none'); i.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'; })") isEqual:@"1"]);
+    // webSecurity: another origin's answer, which came, can't be read
+    NSString *foreign = [served(@"cached/foreign") stringByReplacingOccurrencesOfString:@"127.0.0.1" withString:@"localhost"];
+    NSString *both = settled(view, [NSString stringWithFormat:@"return (await fetch('%@', { mode: 'no-cors' })).type + await fetch('%@').then(() => ' read', () => ' unread')", foreign, foreign]);
+    CHECK([both isEqual:@"opaque unread"], @"%@", both);
+    // allowRunningInsecureContent. The server counts what reaches it, by address; a WebSocket has no exception for this Mac's own
+    NSString *(^asked)(NSString *) = ^(NSString *name) { return settled(view, [NSString stringWithFormat:@"return await (await fetch('/cached/%@')).text()", name]); };
+    void (^connect)(NSString *) = ^(NSString *name) {
+        settled(view, [NSString stringWithFormat:@"return await new Promise((ok) => { const s = new WebSocket('%@'); s.onerror = s.onopen = ok; })",
+                       [served([@"cached/" stringByAppendingString:name]) stringByReplacingOccurrencesOfString:@"http:" withString:@"ws:"]]);
+    };
+    connect(@"plain");
+    [view loadHTML:@"<body>secure</body>" baseURL:[NSURL URLWithString:@"https://unit.invalid/"]];
+    CHECK(waitFor(^BOOL { return [value(view, @"location.protocol + document.body.textContent") isEqual:@"https:secure"]; }));
+    connect(@"mixed");
+    show(host, view, served(@"page"));
+    CHECK([asked(@"plain") isEqual:@"2"] && [asked(@"mixed") isEqual:@"1"], @"the page's, and the one that asks");
+    [view close];
+}
+
+#pragma mark - What a page can do to the user
+
+static void drop(WKWebView *page, NSArray *types, void (^fill)(NSPasteboard *)) {
+    FullDrag *drag = [[FullDrag new] autorelease];
+    drag->pasteboard = [NSPasteboard pasteboardWithUniqueName];
+    [drag->pasteboard declareTypes:types owner:nil];
+    fill(drag->pasteboard);
+    [page draggingEntered:(id)drag];
+    CHECK(waitFor(^BOOL { letPass(0.1); return [page draggingUpdated:(id)drag] != NSDragOperationNone; }));
+    CHECK([page prepareForDragOperation:(id)drag] && [page performDragOperation:(id)drag]);
+    [page concludeDragOperation:(id)drag];
+    letPass(1);
+    [drag->pasteboard releaseGlobally];
+}
+static void dropLink(WKWebView *page, NSString *url) {
+    drop(page, @[NSURLPboardType, NSStringPboardType], ^(NSPasteboard *to) { [[NSURL URLWithString:url] writeToPasteboard:to]; [to setString:url forType:NSStringPboardType]; });
+}
+
+// spec: webPreferences.navigateOnDragDrop false
+static void dropped_things_replace_no_page(void) {
+    Opener *host = opener();
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    [host->decided removeAllObjects]; [host->loads removeAllObjects];
+    NSString *file = [gDirectory stringByAppendingPathComponent:@"dropped.html"];
+    [@"<body>dropped</body>" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    void (^dropFile)(void) = ^{ drop(pageOf(view), @[NSFilenamesPboardType], ^(NSPasteboard *to) { [to setPropertyList:@[file] forType:NSFilenamesPboardType]; }); };
+    for (int i = 0; i < 2; i++) {
+        dropLink(pageOf(view), served(@"page?dropped"));
+        dropFile();
+    }
+    // A page that was busy when it came
+    run(view, @"setTimeout(() => { const end = Date.now() + 3000; while (Date.now() < end); }, 200); ''");
+    dropLink(pageOf(view), served(@"page?busy"));
+    letPass(3);
+    CHECK([host->decided count] == 0 && [host->loads count] == 0 && [[view currentURL] isEqual:served(@"page")] && [value(view, @"location.href") isEqual:served(@"page")],
+          @"%@ %@ %@", host->decided, host->loads, [view currentURL]);
+    // The app's next load, and the page's, go as ever
+    show(host, view, served(@"page?next"));
+    dropLink(pageOf(view), served(@"page?dropped"));
+    run(view, @"location = '/page?own'; ''");
+    CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?own")]; }));
+    [view close];
+}
+
+// A page that takes what is dropped, and goes there by itself, still may, with a referrer or without
+static void a_page_goes_where_it_was_dropped(void) {
+    for (NSString *policy in @[@"unsafe-url", @"no-referrer"]) @autoreleasepool {
+        Opener *host = opener();
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        show(host, view, served(@"page"));
+        value(view, [NSString stringWithFormat:@"document.head.innerHTML = '<meta name=referrer content=%@>'; addEventListener('dragover', (e) => e.preventDefault());"
+            "addEventListener('drop', (e) => { e.preventDefault(); e.stopImmediatePropagation(); location = e.dataTransfer.getData('text/uri-list'); }, true); ''", policy]);
+        [host->decided removeAllObjects];
+        dropLink(pageOf(view), served(@"page?dropped"));
+        CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?dropped")]; }) && [host->decided isEqual:@[served(@"page?dropped")]], @"%@: %@", policy, host->decided);
+        [view close];
+    }
+}
+
+// The same where a frame of the page took it: what the page does next is its own
+static void a_frame_takes_a_drop(void) {
+    Opener *host = opener();
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page"));
+    value(view, @"document.head.innerHTML = '<meta name=referrer content=no-referrer>'; document.body.innerHTML = '<iframe style=\"position:fixed;inset:0;width:100%;height:100%;border:0\"></iframe>';"
+        "document.querySelector('iframe').srcdoc = '<script>addEventListener(\"dragover\", (e) => e.preventDefault()); addEventListener(\"drop\", (e) => { e.preventDefault(); parent.took = true; });</' + 'script>'; ''");
+    CHECK(waitFor(^BOOL { return [value(view, @"document.querySelector('iframe').contentDocument.URL + document.querySelector('iframe').contentDocument.readyState") isEqual:@"about:srcdoccomplete"]; }));
+    letPass(0.5);   // until it is laid out
+    dropLink(pageOf(view), served(@"page?dropped"));
+    CHECK(waitFor(^BOOL { return [value(view, @"String(window.took)") isEqual:@"true"]; }));
+    run(view, @"location = '/page?own'; ''");
+    CHECK(waitFor(^BOOL { return [[view currentURL] isEqual:served(@"page?own")]; }), @"%@", host->decided);
+    [view close];
+}
+
+// Counts instead of being put away; it is never shown
+@interface StandInMenu : NSMenu { @public int putAway; }
+@end
+@implementation StandInMenu
+- (void)cancelTrackingWithoutAnimation { putAway++; }
+@end
+@interface MenuOwner : NSObject <NSMenuDelegate>
+@end
+@implementation MenuOwner
+- (void)take {}
+@end
+// A stand-in: the real menu would be on the screen, and is for the guest. Shaped as WebViewImpl::requestDOMPasteAccess makes it
+static void paste_menu_is_put_away(void) {
+    MenuOwner *owner = [[MenuOwner new] autorelease], *other = [[MenuOwner new] autorelease];
+    int (^opened)(NSString *, NSArray *, id, id) = ^(NSString *title, NSArray *items, id target, id delegate) {
+        StandInMenu *menu = [[[StandInMenu alloc] initWithTitle:title] autorelease];
+        for (NSString *item in items) [[menu addItemWithTitle:item action:@selector(take) keyEquivalent:@""] setTarget:target];
+        [menu setDelegate:delegate];
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSMenuDidBeginTrackingNotification object:menu];
+        letPass(0.1);
+        return menu->putAway;
+    };
+    CHECK(opened(@"Paste", @[@"Paste"], owner, owner) == 2, @"at once, and once more when it is up");
+    CHECK(opened(@"", @[@"Paste"], owner, owner) == 0, @"a context menu has no title");
+    CHECK(opened(@"Edit", @[@"Paste"], owner, owner) == 0);
+    CHECK(opened(@"Paste", @[@"Paste", @"Copy"], owner, owner) == 0);
+    CHECK(opened(@"Paste", @[@"Paste"], other, owner) == 0);
+    CHECK(opened(@"Paste", @[@"Paste"], nil, nil) == 0, @"an app's own menu");
+    CHECK(opened(@"Paste", @[], nil, owner) == 0);
+}
+
 #pragma mark -
 
 static NSString *textOf(EHIPCPayload *message) { return [firstArgument(message, @"unit") description]; }
@@ -736,6 +1003,8 @@ static const EHCase kCases[] = {
     CASE(child_with_schemes), CASE(child_written_in_early), CASE(dialogs_answered_late), CASE(permissions), CASE(notifications_denied),
     CASE(capture_what_was_asked), CASE(each_ends_once_on_close), CASE(print_of_a_window), CASE(cancelled_before_it_begins), CASE(paused_while_it_asks),
     CASE(unreadable_resume_data), CASE(resumed_from_another_file), CASE(places_it_cannot_go), CASE(loads_that_become_downloads), CASE(page_begins_downloads), CASE(ended_inside_its_events),
+    CASE(preferences_had_or_refused), CASE(preferences_of_a_child), CASE(preferences_applied), CASE(preferences_as_they_are),
+    CASE(dropped_things_replace_no_page), CASE(a_page_goes_where_it_was_dropped), CASE(a_frame_takes_a_drop), CASE(paste_menu_is_put_away),
 };
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 

@@ -2,11 +2,15 @@
 #import "EHWKView.h"
 #import "EHWKDownload.h"
 #import "EHWKPanels.h"
+#import "EHWKPreferences.h"
 #import "EHIPCPayload+Wire.h"
 
 typedef void (^EHWKAnswer)(id answer);
 
 static NSString *const kHandler = @"recaulk";
+static NSString *const kDropped = @"recaulkDropped";
+// In every frame, in our own world, before any script of the page's: the page itself was given a drop
+static NSString *const kTellsOfDrops = @"addEventListener('drop', (e) => { if (e.isTrusted) webkit.messageHandlers.recaulkDropped.postMessage(0); }, true)";
 static NSString *const kBlank = @"about:blank";
 
 static NSError *failure(NSInteger code, NSString *text) {
@@ -105,6 +109,7 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
 
 @interface EHWKView ()
 - (void)filesEntering:(NSArray *)paths;
+- (void)setDropping:(BOOL)dropping;
 - (void)zoomBy:(double)factor;
 - (void)observed:(NSString *)key;
 - (id<EHEngineViewDelegate>)heldDelegate;
@@ -154,6 +159,7 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
     NSArray *paths = pathsOn([info draggingPasteboard]);
     if (paths) [[_link view] noteFilePaths:paths];
+    [[_link view] setDropping:YES];
     return [super performDragOperation:info];
 }
 - (void)paste:(id)sender {
@@ -235,6 +241,7 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    if ([[message name] isEqual:kDropped]) { [_view setDropping:NO]; return; }
     [_view received:[message body] frame:[message frameInfo] world:[message world]];
 }
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)page change:(NSDictionary *)change context:(void *)context {
@@ -277,8 +284,10 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     NSMutableArray *_moves;         // blocks: the steps in the page that are told on a later turn
     BOOL _isMade;                   // what is shown came by loadHTML:, and the history has no entry for it
     BOOL _isChild;                  // of window.open, and WebKit loads it first
+    BOOL _dropping;                 // something was dropped, and neither has the page been given it nor WebKit tried to show it
     BOOL _stayed;                   // since the last start of a load, one was prevented by the page's beforeunload
     double _zoomFactor;
+    NSArray *_moreArguments;        // webPreferences.additionalArguments
 }
 @synthesize delegate = _delegate, viewId = _viewId, closed = _closed, preloadScripts = _preloadScripts, userAgent = _userAgent;
 @synthesize eventLoadNumber = _eventLoadNumber, spellChecking = _spellChecking;
@@ -297,7 +306,8 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     _dropped = [[NSMutableArray alloc] init];
     _retired = [[NSMutableArray alloc] init];
     _moves = [[NSMutableArray alloc] init];
-    _zoomFactor = 1;
+    _zoomFactor = [EHWKZoomOf([configuration webPreferences]) ?: @1 doubleValue];
+    _moreArguments = [EHWKArgumentsOf([configuration webPreferences]) copy];
     _link = [[EHWKLink alloc] init];
     [_link setView:self];
     _container = [[EHWKContainer alloc] initWithFrame:[configuration frame]];
@@ -317,7 +327,7 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release];
     [_dropped release]; [_retired release]; [_untold release]; [_moves release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_early release]; [_documentId release];
     [_shownURL release]; [_entryURL release]; [_stoppedURL release]; [_html release]; [_base release];
-    [_preloadScripts release]; [_userAgent release]; [_schemes release];
+    [_preloadScripts release]; [_userAgent release]; [_schemes release]; [_moreArguments release];
     [super dealloc];
 }
 
@@ -332,7 +342,7 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
 // child's: they have its secrets
 - (void)makePageWith:(WKWebViewConfiguration *)given {
     _pages++;
-    _clearing = NO;
+    _clearing = _dropping = NO;
     [self setStoppedURL:nil];
     WKWebViewConfiguration *configuration = given ?: [[[WKWebViewConfiguration alloc] init] autorelease];
     if (given) [configuration setUserContentController:[[[WKUserContentController alloc] init] autorelease]];
@@ -341,10 +351,12 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     _schemes = [[[_store schemes] addTo:configuration] retain];
     [[configuration preferences] setJavaScriptCanOpenWindowsAutomatically:YES];
     _bridge = [[EHWKBridge alloc] initWithSetup:_setup viewId:_viewId];
+    [_bridge setMoreArguments:_moreArguments];
     _controller = [[configuration userContentController] retain];
     // Never in the page's own world
     [_controller addScriptMessageHandler:_link contentWorld:[_bridge preloadWorld] name:kHandler];
     [_controller addScriptMessageHandler:_link contentWorld:[_bridge privateWorld] name:kHandler];
+    [_controller addScriptMessageHandler:_link contentWorld:[_bridge privateWorld] name:kDropped];
     _page = [[EHWKPage alloc] initWithFrame:[_container bounds] configuration:configuration];
     [_page setLink:_link];
     [self injectScripts];
@@ -361,6 +373,8 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
 - (void)injectScripts {
     [_controller removeAllUserScripts];
     for (WKUserScript *script in [_bridge userScriptsForPreloads:_preloadScripts]) [_controller addUserScript:script];
+    [_controller addUserScript:[[[WKUserScript alloc] initWithSource:kTellsOfDrops injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO
+        inContentWorld:[_bridge privateWorld]] autorelease]];
 }
 
 - (void)setPreloadScripts:(NSArray *)scripts {
@@ -394,6 +408,7 @@ typedef NS_ENUM(NSInteger, EHWKStage) {
     WKUserContentController *controller = [_controller autorelease];
     [controller removeScriptMessageHandlerForName:kHandler contentWorld:[bridge preloadWorld]];
     [controller removeScriptMessageHandlerForName:kHandler contentWorld:[bridge privateWorld]];
+    [controller removeScriptMessageHandlerForName:kDropped contentWorld:[bridge privateWorld]];
     [controller removeAllUserScripts];
     _page = nil;
     _bridge = nil;
@@ -810,6 +825,15 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     // No target: a new window, whose request the host is asked about by itself
     if (![action targetFrame]) { answer(WKNavigationActionPolicyAllow); return; }
     BOOL isMainFrame = [[action targetFrame] isMainFrame];
+    // spec: webPreferences.navigateOnDragDrop, which is always false -- what is dropped never replaces the page.
+    // platform: Aqua WebKit 9625.2.8.11.9.3 -- it shows a link or file that the page doesn't take, for a program built with an old SDK. That
+    // load has the page's main frame for its source and no referrer; the host's loads have no source
+    if (_dropping && isMainFrame && [[action sourceFrame] isMainFrame] && [action navigationType] == WKNavigationTypeOther
+        && ![[action request] valueForHTTPHeaderField:@"Referer"]) {
+        _dropping = NO;
+        answer(WKNavigationActionPolicyCancel);
+        return;
+    }
     // What a child begins with. The host has allowed it with the child, and an opener writes in it at once
     if (_isChild && isMainFrame && !_shownURL && [url isEqual:kBlank]) { answer(WKNavigationActionPolicyAllow); return; }
     if (_asked && isMainFrame) {
@@ -1378,6 +1402,7 @@ static NSString *const kEvaluate =
     }];
 }
 
+- (void)setDropping:(BOOL)dropping { _dropping = dropping; }
 - (void)noteFilePaths:(NSArray *)paths {
     NSMutableArray *entries = [NSMutableArray array];
     for (NSString *path in paths) {

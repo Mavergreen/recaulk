@@ -289,6 +289,32 @@ void show(Host *host, id<EHEngineView> view, NSString *url) {
 @implementation Drag
 - (NSPasteboard *)draggingPasteboard { return pasteboard; }
 @end
+@implementation FullDrag
+- (NSWindow *)draggingDestinationWindow { return nil; }
+- (NSDragOperation)draggingSourceOperationMask { return NSDragOperationCopy; }
+- (NSPoint)draggingLocation { return NSMakePoint(10, 10); }
+- (id)draggingSource { return nil; }
+- (NSInteger)draggingSequenceNumber { return 1; }
+- (NSInteger)numberOfValidItemsForDrop { return 1; }
+- (void)setNumberOfValidItemsForDrop:(NSInteger)number {}
+- (NSDraggingFormation)draggingFormation { return NSDraggingFormationDefault; }
+- (void)setDraggingFormation:(NSDraggingFormation)formation {}
+- (BOOL)animatesToDestination { return NO; }
+- (void)setAnimatesToDestination:(BOOL)animates {}
+- (NSImage *)draggedImage { return nil; }
+- (NSPoint)draggedImageLocation { return NSZeroPoint; }
+- (void)enumerateDraggingItemsWithOptions:(NSDraggingItemEnumerationOptions)options forView:(NSView *)view classes:(NSArray *)classes
+    searchOptions:(NSDictionary *)search usingBlock:(void (^)(NSDraggingItem *item, NSInteger index, BOOL *stop))block {}
+@end
+
+NSView *destination(NSView *view) {
+    if ([[view registeredDraggedTypes] count]) return view;
+    for (NSView *each in [view subviews]) {
+        NSView *found = destination(each);
+        if (found) return found;
+    }
+    return nil;
+}
 
 NSURLRequest *requestFor(NSString *url) { return [NSURLRequest requestWithURL:[NSURL URLWithString:url]]; }
 

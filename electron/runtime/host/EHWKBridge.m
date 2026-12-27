@@ -330,7 +330,7 @@ static NSDictionary *rulesOf(NSString *kind) {
     NSMutableArray *_dead;           // @[token, origin], of the documents before those
     NSMutableArray *_held;
 }
-@synthesize preloadWorld = _preloadWorld, privateWorld = _privateWorld, message = _message;
+@synthesize moreArguments = _moreArguments, preloadWorld = _preloadWorld, privateWorld = _privateWorld, message = _message;
 
 - (id)initWithSetup:(EHWKSetup *)setup viewId:(NSInteger)viewId {
     if (!(self = [super init])) return nil;
@@ -348,7 +348,7 @@ static NSDictionary *rulesOf(NSString *kind) {
 - (void)dealloc {
     [self expire];
     [_setup release]; [_nonce release]; [_secrets release]; [_preloadWorld release]; [_privateWorld release]; [_dead release];
-    [_held release]; [_message release];
+    [_held release]; [_message release]; [_moreArguments release];
     [super dealloc];
 }
 
@@ -369,7 +369,7 @@ static NSDictionary *rulesOf(NSString *kind) {
         [scripts addObject:[self script:[_setup textForWorld:@"page" argument:@{@"nonce": _nonce}] world:[WKContentWorld pageWorld]]];
         NSMutableDictionary *argument = [NSMutableDictionary dictionaryWithDictionary:@{
             @"secret": _secrets[kPreload], @"nonce": _nonce, @"viewId": @(_viewId), @"surface": [_setup surface],
-            @"versions": [_setup versions] ?: @{}, @"argv": [_setup argv] ?: @[], @"env": [_setup environment] ?: @{}, @"preloads": sources}];
+            @"versions": [_setup versions] ?: @{}, @"argv": [[_setup argv] ?: @[] arrayByAddingObjectsFromArray:_moreArguments ?: @[]], @"env": [_setup environment] ?: @{}, @"preloads": sources}];
         if ([_setup systemVersion]) argument[@"systemVersion"] = [_setup systemVersion];
         [scripts addObject:[self script:[_setup textForWorld:kPreload argument:argument] world:_preloadWorld]];
     }

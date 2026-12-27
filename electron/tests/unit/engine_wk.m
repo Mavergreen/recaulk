@@ -145,30 +145,6 @@ void printing_is_stood_in(void) {
 
 #pragma mark - What a case for WebKit1 only stands for there, on the engine
 
-// The view that WebKit makes a dragging destination, at or under this one
-static NSView *destination(NSView *view) {
-    if ([[view registeredDraggedTypes] count]) return view;
-    for (NSView *each in [view subviews]) {
-        NSView *found = destination(each);
-        if (found) return found;
-    }
-    return nil;
-}
-// What WKWebView also asks of a drag
-@interface FullDrag : Drag
-@end
-@implementation FullDrag
-- (NSWindow *)draggingDestinationWindow { return nil; }
-- (NSDragOperation)draggingSourceOperationMask { return NSDragOperationCopy; }
-- (NSPoint)draggingLocation { return NSMakePoint(10, 10); }
-- (id)draggingSource { return nil; }
-- (NSInteger)draggingSequenceNumber { return 1; }
-- (NSInteger)numberOfValidItemsForDrop { return 1; }
-- (void)setNumberOfValidItemsForDrop:(NSInteger)number {}
-- (void)enumerateDraggingItemsWithOptions:(NSDraggingItemEnumerationOptions)options forView:(NSView *)view classes:(NSArray *)classes
-    searchOptions:(NSDictionary *)search usingBlock:(void (^)(NSDraggingItem *item, NSInteger index, BOOL *stop))block {}
-@end
-
 void wk_files_entering(void) {
     Host *host = [[Host new] autorelease];
     id<EHEngineView> view = viewFor(host, 1, nil);

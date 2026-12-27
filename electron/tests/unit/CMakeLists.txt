@@ -7,7 +7,7 @@ file(GLOB host_sources "${host}/*.m")
 list(REMOVE_ITEM host_sources "${host}/main.m")
 # WKWebView's engine, which only its own tests make. It links WebKit as core.dylib will: electron/runtime/host/EHWKImports.h
 set(wk_sources "${host}/EHWKBridge.m" "${host}/EHWKDownload.m" "${host}/EHWKEngine.m" "${host}/EHWKPanels.m"
-    "${host}/EHWKSchemes.m" "${host}/EHWKStore.m" "${host}/EHWKView.m")
+    "${host}/EHWKPreferences.m" "${host}/EHWKSchemes.m" "${host}/EHWKStore.m" "${host}/EHWKView.m")
 list(REMOVE_ITEM host_sources ${wk_sources})
 foreach(program download_race window_race main_process engine wk_bridge wk_loads wk_panels host store_identifier)
   add_executable(${program} ${program}.m fake_node.m ${host_sources})
@@ -40,7 +40,9 @@ endforeach()
 set(worlds_env "${CMAKE_CURRENT_SOURCE_DIR}/../js/worlds-env.js")
 list(APPEND carried "${worlds_env}")
 target_link_libraries(wk_bridge PRIVATE "-Wl,-sectcreate,__SCRIPTS,__env,${worlds_env}")
+# spec: electron/runtime/host/EHWKPreferences.h EHWKRefusal -- the SDK that the launcher must name too; nothing of it is used
 foreach(program engine wk_bridge wk_loads wk_panels)
+  target_link_libraries(${program} PRIVATE "-Wl,-platform_version,macos,10.9,10.11")
   target_sources(${program} PRIVATE wk_scripts.m ${wk_sources})
   target_include_directories(${program} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/include")
   target_link_libraries(${program} PRIVATE "-weak_library ${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/WebKit.tbd")
