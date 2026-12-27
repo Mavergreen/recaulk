@@ -50,6 +50,22 @@ out="$(phase 25.0.0)" || bad "phase_default_is_build_off_10_9: exited non-zero: 
 case "$out" in *"its runtime half runs on the 10.9 guest"*) ;; *) bad "phase_default_is_build_off_10_9: no build-phase message: $out" ;; esac
 case "$out" in *ran*) bad "phase_default_is_build_off_10_9: ran the runtime half: $out" ;; esac
 
+# spec: tests/helpers/built.sh (runtime_half) -- a check that failed in the build half fails it, off 10.9 too
+cat > "$F/tests/build-fails.sh" <<'EOF'
+#!/bin/sh
+# platform: macOS-only -- a fake; it has no phase mark, so the runner below never lists it
+set -eu
+cd "$(dirname "$0")/.."
+. tests/helpers/built.sh
+fail=0
+if compiling; then echo "FAIL: a check"; fail=1; fi
+runtime_half
+exit $fail
+EOF
+out="$(cd "$F" && env RECAULK_BUILD="$BT" RECAULK_FAKE_UNAME_R=25.0.0 SDK=/nonexistent CL=/nonexistent sh tests/build-fails.sh 2>&1)" \
+  && bad "failed_build_half_fails: passed: $out"
+case "$out" in *"FAIL: a check"*) ;; *) bad "failed_build_half_fails: it failed for another reason: $out" ;; esac
+
 # spec: README.md "Tests" -- natively on 10.9 (Darwin 13) one run does both halves
 rm -rf "$BT/test-bin"
 out="$(phase 13.4.0)" || bad "phase_default_is_both_on_10_9: exited non-zero: $out"

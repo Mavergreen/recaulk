@@ -117,9 +117,11 @@ check_loads() {
   return $_cl_rc
 }
 
-# spec: README.md "Tests" -- runtime_half: the build half ends here; what follows runs on 10.9
+# spec: README.md "Tests" -- runtime_half: the build half ends here, failing if a check in it set fail; what follows
+#       runs on 10.9
 runtime_half() {
   if [ "$RECAULK_TEST_PHASE" = build ]; then
+    [ "${fail:-0}" = 0 ] || exit 1
     echo "$(basename "$0"): built; its runtime half runs on the 10.9 guest"
     exit 0
   fi
