@@ -3,6 +3,7 @@
 //       would show on the screen or leave this program
 //   usage: acceptance_host NODE BOOTSTRAP RESOURCES APP BUNDLE-ID RECEIPT|none|test
 //          none: no acceptor. test: EHTestAcceptor, by this choice, as main.m has it
+//   With ENGINE_MAKES_NONE in the environment the engine makes no view, as one does that can't apply what was accepted.
 //   A page that the app sends to test:open or test:link opens a window or a link, and at test:preloads it says what its preloads
 //   are. The page that it sends to test:ask asks it, by sendSync, before the host does anything more. Standard output has "CALL ..." for each call to a stand-in, and what the app prints.
 #import <Cocoa/Cocoa.h>
@@ -145,6 +146,7 @@ int main(int argc, char **argv) {
         gCalls = [[NSMutableArray alloc] init];
         gEngine = [[StandInEngine alloc] initWithCalls:gCalls];
         [gEngine setKeepsApart:YES];
+        [gEngine setMakesNone:getenv("ENGINE_MAKES_NONE") != NULL];
         atexit(sayCalls);
         gApp = [[EHApp alloc] initWithEngine:gEngine];
         [gApp setResourcePath:@(argv[3])];

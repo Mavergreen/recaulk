@@ -49,14 +49,14 @@ class Host(unittest.TestCase):
     def run_app(self, body, *creations, **k):
         """What the app reported, by name; the calls to stand-ins; and the events written."""
         self.write(self.app, "index.js", APP % body)
-        how, alerts = k.pop("how", None), k.pop("alerts", 0)
+        how, alerts, env = k.pop("how", None), k.pop("alerts", 0), k.pop("env", {})
         if how is None:
             how = os.path.join(self.home, "receipt.json")
             app = dict(t.t.no_app(t.t.PASEO), **k)
             r = t.receipts.whole(t.t.PASEO, {n: t.receipts.record(v) for n, v in app.items()}, creations or [WINDOW], content=1)
             self.write(self.home, "receipt.json", t.p.c.canonical(r).decode("utf-8"))
         done = subprocess.run([os.path.join(t.PROGRAMS, "acceptance_host"), os.environ["NODE"], BOOTSTRAP, self.resources, self.app, ID, how],
-                              env={"HOME": self.home, "CFFIXED_USER_HOME": self.home, "PATH": "/usr/bin:/bin", "TMPDIR": self.home},
+                              env=dict({"HOME": self.home, "CFFIXED_USER_HOME": self.home, "PATH": "/usr/bin:/bin", "TMPDIR": self.home}, **env),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
         self.said = done.stdout + done.stderr
         self.assertEqual(done.returncode, 0, self.said)
@@ -103,6 +103,18 @@ class Host(unittest.TestCase):
         self.assertEqual(lines[:3], [refused("allowRunningInsecureContent", "webSecurity", creation=k) for k in KINDS])
         self.assertEqual([(x["kind"], x["creation"]) for x in lines[3:]], [("configuration-refused", "utility-process")])
         self.assertEqual(self.made(), [])
+
+    def test_what_the_engine_does_not_make(self):
+        """The class accepts it, and the engine then refuses the view: the app gets that as an error, and no line says it was created."""
+        lines = self.run_app("""
+          tried('browser-window', () => new BrowserWindow(page()));
+          tried('browser-view', () => new BrowserView(page()));
+          tried('web-contents-view', () => new WebContentsView(page()));
+          report('windows', BrowserWindow.getAllWindows().length);
+        """, *[of_kind(k) for k in KINDS], env={"ENGINE_MAKES_NONE": "1"})
+        self.assertEqual(self.reports, dict({k: "This %s can't be made" % k for k in KINDS}, windows=0), self.said)
+        self.assertEqual(lines, [], self.said)
+        self.assertEqual(len(self.made()), 3, self.said)       # each was asked for
 
     def test_a_page_asks_while_the_app_waits_for_the_host(self):
         """The page's question is there before each answer, and its listener asks the host too."""
