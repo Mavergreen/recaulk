@@ -291,6 +291,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     NSMutableArray *_untold;        // EHWKLoads that have ended, with their errors, and whose end is told on the next turn
     WKNavigation *_startedLast;     // whoever's it was, and
     NSString *_startedURL;          // its address
+    NSMutableArray *_fileBlobs;     // the blob: addresses that a file: page has led to: the last few
     NSMutableArray *_dropped;       // WKNavigations of loads that were let go: the last few
     NSMutableArray *_retired;       // blocks: see newPage
     NSUInteger _pages;              // how many WKWebViews there have been
@@ -335,6 +336,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     _untold = [[NSMutableArray alloc] init];
     _early = [[NSMutableArray alloc] init];
     _dropped = [[NSMutableArray alloc] init];
+    _fileBlobs = [[NSMutableArray alloc] init];
     _retired = [[NSMutableArray alloc] init];
     _moves = [[NSMutableArray alloc] init];
     _zoomFactor = [EHWKZoomOf([configuration webPreferences]) ?: @1 doubleValue];
@@ -356,7 +358,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     [self close];
     [_link setView:nil];
     [_setup release]; [_store release]; [_link release]; [_container release]; [_held release]; [_loads release];
-    [_dropped release]; [_retired release]; [_untold release]; [_moves release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_question release]; [_droppedURLs release]; [_early release]; [_documentId release];
+    [_dropped release]; [_fileBlobs release]; [_retired release]; [_untold release]; [_moves release]; [_asked release]; [_leave release]; [_kept release]; [_allowed release]; [_question release]; [_droppedURLs release]; [_early release]; [_documentId release];
     [_shownURL release]; [_entryURL release]; [_startedLast release]; [_startedURL release]; [_stoppedURL release]; [_html release]; [_base release];
     [_preloadScripts release]; [_userAgent release]; [_schemes release]; [_moreArguments release];
     [super dealloc];
@@ -384,6 +386,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     [[configuration preferences] setJavaScriptCanOpenWindowsAutomatically:YES];
     _bridge = [[EHWKBridge alloc] initWithSetup:_setup viewId:_viewId];
     [_bridge setMoreArguments:_moreArguments];
+    [_bridge setFileBlobs:_fileBlobs];
     _controller = [[configuration userContentController] retain];
     // Never in the page's own world
     [_controller addScriptMessageHandler:_link contentWorld:[_bridge preloadWorld] name:kHandler];
@@ -809,7 +812,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
         [_dropped addObject:load->navigation];
         if ([_dropped count] > 8) [_dropped removeObjectAtIndex:0];
     }
-    if (load->stage < EHWKStarted) [self noteStopped];
+    if (load->stage < EHWKCommitted) [self noteStopped];
 }
 
 - (void)tellEnds {
@@ -881,6 +884,7 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
         [started->redirect release];
         started->redirect = [url copy];
     }
+    if (isMainFrame) [self noteBlob:url of:action];
     EHWKLoad *load = isMainFrame ? [self loadAskedAbout:action url:url] : nil;
     [[load retain] autorelease];
     if (isMainFrame && (!load || load->over)) {
@@ -920,6 +924,15 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     id<EHEngineViewDelegate> delegate = [self heldDelegate];
     if (!delegate) { once(@(EHPolicyCancel)); return; }
     [delegate view:self decideNavigationToURL:url isMainFrame:isMainFrame decision:^(EHPolicy policy) { once(@(policy)); }];
+}
+
+// A blob: address made by a file: page names no maker: blob:null/ and a random part, as one made by a page without an origin does. So what a
+// file: page itself leads to is remembered, for when it is shown again
+- (void)noteBlob:(NSString *)url of:(WKNavigationAction *)action {
+    NSString *bare = withoutFragment(url);
+    if (![bare hasPrefix:@"blob:null/"] || ![EHWKOriginOfFrame([action sourceFrame]) isEqual:@"file://"] || [_fileBlobs containsObject:bare]) return;
+    [_fileBlobs addObject:bare];
+    if ([_fileBlobs count] > 64) [_fileBlobs removeObjectAtIndex:0];
 }
 
 - (void)load:(EHWKLoad *)load mayGo:(BOOL)allow to:(NSString *)url {
@@ -1197,9 +1210,10 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     return nil;
 }
 
-// platform: Aqua WebKit 9625.2.8.11.9.3 -- URL is the address of a load that has only been asked for, if there is one
+// platform: Aqua WebKit 9625.2.8.11.9.3 -- URL is the address of a load that has only been asked for, if there is one. While one waits, that
+//           of the load which it waits for
 - (BOOL)isLoadingAnother {
-    for (EHWKLoad *load in _loads) if (load->stage == EHWKStarted || (load->kind != EHWKPages && !load->late && load->stage != EHWKWaits && load->stage < EHWKStarted)) return YES;
+    for (EHWKLoad *load in _loads) if (load->stage == EHWKStarted || (load->kind != EHWKPages && !load->late && load->stage < EHWKStarted)) return YES;
     return NO;
 }
 - (NSString *)pageURL { return EHWKTextOfURL([_page URL]) ?: @""; }
@@ -1251,9 +1265,15 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     }
     // platform: Aqua WebKit 9625.2.8.11.9.3 -- URL also changes when a load is asked for, and back when it fails; and for a
     //           load that the page began, just before that is told of. What is left is a step in the page.
+    NSString *document = [_bridge documentId];
+    if (!_asked && ![self provisional] && [self next] && [self next]->stage == EHWKWaits) {   // only the page can say whether it has moved
+        [self afterWebKit:0 do:^(EHWKView *view, NSString *href) {
+            if (href && [document isEqual:[view->_bridge documentId]] && ![href isEqual:view->_shownURL]) [view movedToURL:href number:0];
+        }];
+        return;
+    }
     NSString *url = EHWKTextOfURL([_page URL]);
     if (_asking || _asked || [self isURLOfStopped] || [self isLoadingAnother] || !url || [url isEqual:_shownURL] || [self isPagesNext:url]) return;
-    NSString *document = [_bridge documentId];
     _news++;
     [_moves addObject:[[^(EHWKView *view) {
         if (![view provisional] && [document isEqual:[view->_bridge documentId]] && ![url isEqual:view->_shownURL]) [view movedToURL:url number:0];

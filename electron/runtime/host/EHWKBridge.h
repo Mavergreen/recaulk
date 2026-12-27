@@ -7,6 +7,7 @@
 // The address as the page has it. absoluteString writes ?q=a%7Cb for ?q=a|b, and %5B for [, though the NSURL still has the bytes as they were
 NSString *EHWKTextOfURL(NSURL *url);
 BOOL EHWKMayMove(NSString *from, NSString *to);   // whether a document at one address may go to the other and stay the same document
+NSString *EHWKOriginOfFrame(WKFrameInfo *frame);   // "null": it has none that can be written
 NSString *EHWKSiteOf(NSString *address);       // without what comes after the host, which NSURL may not parse; all of data:... or about:...
 
 // What an engine's views share: the scripts' texts, and what an app's preloads are told of the app.
@@ -31,6 +32,7 @@ NSString *EHWKSiteOf(NSString *address);       // without what comes after the h
 - (id)initWithSetup:(EHWKSetup *)setup viewId:(NSInteger)viewId;
 @property (readonly) WKContentWorld *preloadWorld, *privateWorld;
 @property (copy) NSArray *moreArguments;       // what follows the setup's argv in process.argv: strings
+@property (retain) NSArray *fileBlobs;         // the blob: addresses, without a fragment, that a document with the origin file:// may have
 - (NSArray *)userScriptsForPreloads:(NSArray *)preloads;         // WKUserScript, for EHPreloadScripts
 - (void)didCommitURL:(NSString *)url;          // ends the current document and opens the next. "": its address isn't known
 - (void)didMoveToURL:(NSString *)url;          // the same document, at another address

@@ -361,7 +361,16 @@ static void own_word(void) {
     token = claim(bridge, [bridge preloadWorld], blank);
     [bridge didMoveToURL:@"http://app.invalid/opener"];
     CHECK([[[bridge refOfFrame:blank] url] isEqual:@"http://app.invalid/opener"], @"%@", [[bridge refOfFrame:blank] url]);
+    // A file: page's blob: address doesn't say whose it is
+    for (int known = 0; known < 2; known++) {
+        bridge = bridgeAt(@"blob:null/1-2");
+        [bridge setFileBlobs:@[known ? @"blob:null/1-2" : @"blob:null/3-4"]];
+        CHECK(!!claim(bridge, [bridge preloadWorld], frameAt(@"file", @"", @"blob:null/1-2#x")) == known, @"%d", known);
+        CHECK(!claim(bridge, [bridge privateWorld], frameAt(@"http", @"evil.invalid", @"blob:null/1-2")));
+    }
     // The two worlds of one document have one origin
+    bridge = bridgeAt(@"about:blank");
+    claim(bridge, [bridge preloadWorld], blank);
     CHECK(!claim(bridge, [bridge privateWorld], frameAt(@"http", @"evil.invalid", @"about:blank")));
 }
 

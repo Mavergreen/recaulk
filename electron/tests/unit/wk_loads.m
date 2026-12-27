@@ -514,6 +514,40 @@ static void the_list_was_moved(void) {
     imp_removeBlock(method_setImplementation(method, (IMP)real));
 }
 
+// What a file: page makes and goes to is its own, and stays so when it is shown again. The app can't say whose such an address is
+static void blob_of_a_file(void) {
+    static NSString *const makes = @"location.href = URL.createObjectURL(new Blob(['<body>made'], { type: 'text/html' })) + '#x'";
+    Hearer *host = [[Hearer new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, @"const say = () => require('electron').ipcRenderer.send('unit', location.href); say(); addEventListener('pageshow', (e) => { if (e.persisted) say(); });");
+    NSString *file = htmlFile(@"app.html", @"<body>app</body>");
+    BOOL (^spoke)(NSString *) = ^BOOL(NSString *url) {
+        NSUInteger last = [host->messages count] - 1;
+        return [host->messages count] && [host->messages[last] isEqual:url] && [[(EHFrameRef *)host->frames[last] url] isEqual:url] && [[(EHFrameRef *)host->frames[last] origin] isEqual:@"file://"];
+    };
+    show(host, view, file);
+    [view evaluate:[makes stringByAppendingString:@"; ''"] inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {}];
+    CHECK(waitFor(^BOOL { return [[view currentURL] hasPrefix:@"blob:null/"] && spoke([view currentURL]); }), @"%@: %@", [view currentURL], host->messages);
+    NSString *blob = [view currentURL];
+    CHECK([blob hasSuffix:@"#x"], @"%@", blob);
+    [host->messages removeAllObjects]; [host->frames removeAllObjects];
+    [view reloadIgnoringCache:NO];
+    CHECK(waitFor(^BOOL { return spoke(blob); }), @"reloaded: %@", host->messages);
+    show(host, view, served(@"page"));
+    [host->messages removeAllObjects]; [host->frames removeAllObjects];
+    [view goBack];
+    CHECK(waitFor(^BOOL { return spoke(blob); }), @"back: %@", host->messages);
+    // Another view's app names it: there is no page that it comes from
+    Hearer *other = [[Hearer new] autorelease];
+    id<EHEngineView> stranger = viewFor(other, 2, @"require('electron').ipcRenderer.send('unit', location.href);");
+    [stranger loadURL:blob number:1];
+    CHECK(waitFor(^BOOL { return ended(other, 1); }));
+    letPass(0.2);
+    CHECK([other->messages count] == 0, @"%@ %@", other->loads, other->messages);
+    printf("  the address, loaded by another view's app: %s\n", [[other->loads componentsJoinedByString:@", "] UTF8String]);
+    [stranger close];
+    [view close];
+}
+
 // Pages that work against the app, and an app that does this and that, in random orders (task-9-review-2-cases.m.txt, rv_identity).
 // No message is told under another address than its page's, none goes to another document, and no two documents have one id
 @interface Spied : Hearer { @public NSMutableArray *said; }   // of each message: what, its document's own mark, its address, documentId, the address told
@@ -545,6 +579,49 @@ static NSString *const kSpies = @"const { ipcRenderer: ipc, contextBridge } = re
     "say('hello'); ask(); invoke(); contextBridge.exposeInMainWorld('spy', { say, ask });\n"
     "setInterval(() => say('tick'), 3); setInterval(ask, 11); setInterval(invoke, 7);\n"
     "for (const e of ['pagehide', 'pageshow', 'visibilitychange', 'popstate', 'hashchange']) addEventListener(e, () => say(e));";
+// The app's load has been redirected when it asks for another, which waits until the first is stopped. WKWebView.URL is the first one's until then
+@interface Changer : Spied { @public NSString *next; int redirects; }
+@end
+@implementation Changer
+- (void)dealloc { [next release]; [super dealloc]; }
+- (void)view:(id<EHEngineView>)view willRedirectToURL:(NSString *)url {
+    [super view:view willRedirectToURL:url];
+    if (redirects++) return;
+    if (next) [view loadURL:next number:2]; else [view stop];
+}
+@end
+static void given_up_after_a_redirect(void) {
+    for (int stops = 0; stops < 2; stops++) for (int busy = 0; busy < 2; busy++) for (int i = 0; i < 10; i++) @autoreleasepool {
+        NSString *own = i & 1 ? otherSite(@"page?own") : otherSite(@"box?own");   // from another site, so another process may have the load
+        Changer *host = [[Changer new] autorelease];
+        host->next = stops ? nil : [served(@"page?second") copy];
+        id<EHEngineView> view = viewFor(host, 1, kSpies);
+        show(host, view, own);
+        [host->told removeAllObjects]; [host->said removeAllObjects];
+        if (busy) [view evaluate:@"setInterval(() => { const end = Date.now() + 30; while (Date.now() < end); }, 1); ''" inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {}];
+        [view loadURL:[served(@"redirect?") stringByAppendingString:otherSite(@"page?trusted")] number:1];
+        CHECK(waitFor(^BOOL { return ended(host, stops ? 1 : 2) && host->redirects; }), @"%d %d: %@", stops, busy, host->loads);
+        letPass(0.1);
+        for (NSString *each in host->told) CHECK(![each hasPrefix:@"inPage"], @"%d %d: %@", stops, busy, host->told);
+        for (NSArray *each in host->said) CHECK([each[2] isEqual:each[4]], @"%d %d: %@ as %@", stops, busy, each[2], each[4]);
+        CHECK([[view currentURL] isEqual:stops ? own : served(@"page?second")], @"%@", [view currentURL]);
+        [view close];
+    }
+    // A step that the page takes while a load waits is told all the same
+    Hearer *host = [[Hearer new] autorelease];
+    id<EHEngineView> view = viewFor(host, 1, nil);
+    show(host, view, served(@"page?own"));
+    [host->told removeAllObjects];
+    [view evaluate:@"setTimeout(() => { const end = Date.now() + 400; while (Date.now() < end); history.pushState(1, '', '/page?mine') }, 50); ''" inFrame:nil world:EHWorldPage completion:^(EHIPCPayload *result, NSError *error) {}];
+    [view loadURL:served(@"never.html") number:1];
+    letPass(0.15);
+    [view loadURL:served(@"hangup") number:2];
+    CHECK(waitFor(^BOOL { return ended(host, 2); }), @"%@", host->loads);
+    letPass(0.2);
+    CHECK([[view currentURL] isEqual:served(@"page?mine")] && [host->told isEqual:(@[[@"inPage 0 " stringByAppendingString:served(@"page?mine")]])], @"%@ %@", [view currentURL], host->told);
+    [view close];
+}
+
 static void hostile_pages(void) {
     enum { SEQUENCES = 40 };
     NSString *other = otherSite(@"page?trusted");
@@ -937,7 +1014,7 @@ static const EHCase kCases[] = {
     CASE(parsed_once), CASE(moves_on), CASE(after_another), CASE(two_loads), CASE(replaced), CASE(page_goes_elsewhere), CASE(spellings), CASE(answers), CASE(in_page_and_rewritten), CASE(steps_not_taken),
     CASE(host_decides), CASE(frames_are_asked_about), CASE(loads_from_completions), CASE(again_before_the_first), CASE(closed_and_freed),
     CASE(ended_loads_are_let_go), CASE(evaluate_in_its_document), CASE(message_after_a_move),
-    CASE(back_to_another_site), CASE(the_list_was_moved), CASE(hostile_pages), CASE(made_page_again), CASE(refused_beside_a_load), CASE(unfinished_before_a_failure), CASE(lost_loads), CASE(at_random),
+    CASE(back_to_another_site), CASE(the_list_was_moved), CASE(given_up_after_a_redirect), CASE(blob_of_a_file), CASE(hostile_pages), CASE(made_page_again), CASE(refused_beside_a_load), CASE(unfinished_before_a_failure), CASE(lost_loads), CASE(at_random),
 };
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 
