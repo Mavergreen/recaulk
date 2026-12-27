@@ -23,7 +23,7 @@ compile() {   # compile SOURCE OBJECT
 }
 check() {     # check UNIT-DIR OBJECT...
   unit=$1; shift
-  python3 -B "$U/outside.py" "$CL/bin/llvm-nm" "$SDK" "$unit/outside.txt" "$D/outside.o" "$H" "$@"
+  python3 -B "$U/outside.py" "$CL/bin/llvm-nm" "$SDK" "$unit/outside.txt" "$D/outside.o" "${sources:-$H}" "$@"
 }
 
 mkdir "$D/host" "$D/planted" "$D/unit"
@@ -55,19 +55,32 @@ void planted(NSWindow *window, NSURL *url) {
     [NSApp presentError:nil];
     [@"" writeToURL:url atomically:YES encoding:4 error:NULL];
     [[NSFileManager defaultManager] trashItemAtURL:url resultingItemURL:NULL error:NULL];
+    [NSKeyedArchiver archiveRootObject:@"" toFile:@""];
+    [url setResourceValue:@"" forKey:NSURLLabelNumberKey error:NULL];
+    [[NSUserDefaults standardUserDefaults] setValue:@"" forKeyPath:@"a.b"];
+    NSString *joined = @"b", *quote = '"' == 34 ? @"" : nil;   // NSSelectorFromString(comment)
+    [NSApp performSelector:NSSelectorFromString([@"a" stringByAppendingString:joined])];
+    [NSApp performSelector:NSSelectorFromString(@"orderFront" @"ColorPanel:") withObject:quote];
+    [NSApp performSelector:NSSelectorFromString(@"orderFrontFontPanel:")];
+    SEL (*finds)(NSString *) = NSSelectorFromString;
+    [NSApp performSelector:finds(@"a")];
 }
 END
 compile "$D/planted.m" "$D/planted/planted.o"
-found="$(check "$U" "$@" "$D/planted/planted.o")" && bad "nothing planted was found"
+found="$(sources=$D; check "$U" "$@" "$D/planted/planted.o")" && bad "nothing planted was found"
 for wanted in 'function system' 'function SecItemDelete' 'class NSSound' 'message play' \
   'message setDesktopImageURL:forScreen:options:error:' 'message launch' 'message presentError:' \
-  'message writeToURL:atomically:encoding:error:' 'message trashItemAtURL:resultingItemURL:error:'; do
+  'message writeToURL:atomically:encoding:error:' 'message trashItemAtURL:resultingItemURL:error:' \
+  'message archiveRootObject:toFile:' 'message setResourceValue:forKey:error:' 'message setValue:forKeyPath:' \
+  'message orderFrontFontPanel:' 'lookup planted([@"a"stringByAppendingString:joined])' \
+  'lookup planted(@"orderFront"@"ColorPanel:")' 'lookup planted;'; do
   printf '%s\n' "$found" | grep -qxF "$wanted: planted" || bad "not found: $wanted"
 done
+[ "$(printf '%s\n' "$found" | grep -c '^lookup ')" = 3 ] || bad "a comment was taken for a lookup"
 
 # A stand-in taken away, a program without them, and a name that is in both
 planted() {   # planted WANTED FILE SED-SCRIPT
-  cp "$U/outside.m" "$U/outside.txt" "$U/host.m" "$D/unit/"
+  cp "$U/outside.m" "$U/outside.txt" "$U/host.m" "$U/wk_scripts.m" "$U/wk_loads.m" "$D/unit/"
   sed "$3" "$U/$2" > "$D/unit/$2"
   ! cmp -s "$U/$2" "$D/unit/$2" || bad "this changes nothing in $2: $3"
   found="$(check "$D/unit" "$D"/host/*.o)" && bad "nothing was found in $2: $3"
@@ -75,7 +88,13 @@ planted() {   # planted WANTED FILE SED-SCRIPT
 }
 planted 'message showRelativeToRect:ofView:preferredEdge:: ' outside.m 's/"showRelativeToRect:ofView:preferredEdge:"//'
 planted 'message runModal: ' outside.m 's/"runModal", *//'
-planted 'program host: ' host.m 's/standInForOutside(nil)/YES/'
+planted 'program host: ' host.m 's/standInForOutside(gOutside)/YES/'
+planted 'program host: ' host.m 's|standInForOutside(gOutside)|YES /* standInForOutside(gOutside) */|'
+planted 'program host: ' host.m 's|if (!standInForOutside(gOutside) .*|if (0 // standInForOutside(gOutside)|'
+planted 'program wk_loads: ' wk_scripts.m 's/standInForOutside(gOutside)/YES/'
+planted 'lookup EHWebKit1View(action?:@""): ' outside.txt 's/^  EHWebKit1View(.*//'
+planted 'message writeData:: ' outside.txt 's/ writeData:$//'
+planted 'message startSpeaking:: ' outside.m 's/{"\*", {"startSpeaking:"}},//'
 planted 'function NSLog: ' outside.txt 's/^  NSLog$//'
 planted 'message openURL:: it is stood in for' outside.txt '$s/$/ openURL:/'
 

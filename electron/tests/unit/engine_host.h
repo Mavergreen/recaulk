@@ -23,6 +23,7 @@ typedef struct {
     void (*poke)(id<EHEngineView> closed);       // has the page of a closed view do what the host would hear of; NULL: it can't
     void (*withCookies)(void (*use)(void));      // calls it, if the engine's own cookies may be used here
     void (*withCache)(void (*use)(void));        // calls it, with a cache that keeps what pages fetch
+    NSString *savesSpelling;                     // the setting that setSpellChecking: saves, which a stand-in has here; nil: none
     BOOL attributed;                             // EHFrameRef's
 } EHForms;
 extern const EHForms kWebKit1Forms, kWKForms;
@@ -31,6 +32,7 @@ extern const EHForms *gForms;            // the tested engine's
 BOOL prepareWebKit1(BOOL drawing);
 
 extern NSString *gServer, *gDirectory;   // slow_server.py's address, and this program's own directory
+extern NSMutableArray *gOutside;         // spec: outside.h -- the calls that it noted
 extern const char *gCase;
 extern int gFailures, gChecks;           // gChecks: how many CHECKs were made
 extern char gFirstFailure[];             // of this case

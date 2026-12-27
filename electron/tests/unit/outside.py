@@ -5,7 +5,8 @@
 #       Looked at: each C function, each class, and each message that AppKit's headers have, or those of Foundation's that ACTS
 #       names. Not looked at: a message that a class of Foundation's that isn't in ACTS has too (setObject:forKey:), so whoever lists
 #       a class in outside.txt has to think of those; and WebKit's, which are about a page, and a page is a test's own.
-#       Each test program that links the host has to call standInForOutside too.
+#       Each test program that links the host has to call standInForOutside too, itself or by a function of another file here that does.
+#       A name that is looked up at run time has to be a literal, or outside.txt has its "lookup".
 #   usage: outside.py NM SDK OUTSIDE.txt OUTSIDE.o SOURCES OBJECT...     prints "KIND NAME: WHERE" for each that is in neither
 #          NM: llvm-nm. SOURCES: the directory of the host's sources, for the names that are looked up at run time
 import glob
@@ -18,6 +19,9 @@ import sys
 ACTS = """NSAppleEventManager NSAppleScript NSConnection NSDistributedNotificationCenter NSFileHandle NSFileManager
  NSHTTPCookieStorage NSProcessInfo NSTask NSURLCache NSURLConnection NSURLCredentialStorage NSURLDownload NSURLSession
  NSUbiquitousKeyValueStore NSUserDefaults NSUserNotification NSUserScriptTask NSXPCConnection""".split()
+# What acts, though a class that only holds a value has it too
+ACTS_ANYWHERE = """archiveRootObject:toFile: setResourceValue:forKey:error: setResourceValues:error: setValue:forKey: setValue:forKeyPath:
+ setValuesForKeysWithDictionary: writeData:""".split()
 FRAMEWORKS = "/System/Library/Frameworks/%s.framework/Headers/%s.h"
 
 
@@ -63,6 +67,18 @@ def messages(name):
     return found
 
 
+def code(name):
+    """A source without its comments."""
+    with open(name) as f:
+        return re.sub(r'("(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])+\')|//[^\n]*|/\*.*?\*/', lambda m: m.group(1) or " ", f.read(), flags=re.S)
+
+
+def classes(header):
+    """Those that it declares, and not the ones that it only adds to."""
+    with open(header, encoding="latin-1") as f:
+        return set(re.findall(r"^\s*@interface\s+(\w+)\s*(?:<[^>]*>\s*)?:", f.read(), re.M))
+
+
 def declared(headers):
     found = set()
     for name in headers:
@@ -81,12 +97,12 @@ def declared(headers):
 
 def reasons(name):
     """outside.txt's names by kind."""
-    kinds = {"program": set(), "function": set(), "class": set(), "message": set()}
+    kinds = {"program": set(), "function": set(), "class": set(), "message": set(), "lookup": set()}
     kind = None
     with open(name) as f:
         for line in f:
             line = line.split("#")[0].rstrip()
-            head = re.match(r"(program|function|class|message): (.{10,})$", line)
+            head = re.match(r"(program|function|class|message|lookup): (.{10,})$", line)
             if head:
                 kind = head.group(1)
             elif line and (not line.startswith("  ") or not kind):
@@ -101,24 +117,29 @@ def main(nm, sdk, excused, stands_in, sources, *objects):
     defined = set()
     for each in objects:
         defined |= symbols(nm, each, "--defined-only")
-    fakes = {"program": set(), "function": {s[1:] for s in symbols(nm, stands_in, "--defined-only")}, "class": set(), "message": set()}
+    fakes = {"program": set(), "function": {s[1:] for s in symbols(nm, stands_in, "--defined-only")}, "class": set(), "message": set(), "lookup": set()}
     with open(os.path.join(os.path.dirname(excused), "outside.m")) as f:
         table = re.search(r"kStandIns\[\] = \{(.*?)\n\};", f.read(), re.S).group(1)
-    fakes["message"] = set(re.findall(r'"([\w:]+)"', re.sub(r'\{"\+?\w+", \{', "", table)))
+    fakes["message"] = set(re.findall(r'"([\w:]+)"', re.sub(r'\{"(?:\+?\w+|\*)", \{', "", table)))
     foundation = {h for h in glob.glob(sdk + FRAMEWORKS % ("Foundation", "*"))}
     acting = {sdk + FRAMEWORKS % ("Foundation", c) for c in ACTS}
     missing = [h for h in acting if h not in foundation]
     appkit = glob.glob(sdk + FRAMEWORKS % ("AppKit", "*"))
     if missing or len(appkit) < 100:
         raise ValueError("headers of this SDK: %s, %d of AppKit" % (missing, len(appkit)))
-    plain = declared(foundation - acting)
-    candidates = (declared(appkit) | declared(acting)) - plain | {m for m in plain if m.startswith("writeTo")}
+    # A header of a class that the host never names hides nothing: NSURLHandle's writeData: isn't what is sent here
+    named = {s[len("_OBJC_CLASS_$_"):] for each in objects for s in symbols(nm, each, "-u") if s.startswith("_OBJC_CLASS_$_")}
+    plain = declared(h for h in foundation - acting if not classes(h) or classes(h) & named)
+    candidates = (declared(appkit) | declared(acting)) - plain | {m for m in plain if m.startswith("writeTo")} | set(ACTS_ANYWHERE)
     used = {}
     here = os.path.dirname(excused)
-    for each in glob.glob(os.path.join(here, "*.m")) + glob.glob(os.path.join(here, "../loader/*.m")):
-        with open(each) as f:
-            text = f.read()
-        if re.search(r"^int main\(", text, re.M) and "standInForOutside(" not in text:
+    texts = {each: code(each) for each in glob.glob(os.path.join(here, "*.m")) + glob.glob(os.path.join(here, "../loader/*.m"))}
+    takers = {"standInForOutside"}
+    for text in texts.values():
+        takers |= {name for name, body in re.findall(r"^(?!static)\w[^\n;=]*?\b(\w+)\([^\n;]*\) \{\n(.*?)^\}", text, re.M | re.S)
+                   if name != "main" and re.search(r"\bstandInForOutside\(", body)}
+    for each, text in texts.items():
+        if re.search(r"^int main\(", text, re.M) and not re.search(r"\b(%s)\(" % "|".join(takers), text):
             used[("program", os.path.basename(each)[:-2])] = {"it has no standInForOutside"}
     for each in objects:
         where = os.path.basename(each)[:-2]
@@ -132,11 +153,18 @@ def main(nm, sdk, excused, stands_in, sources, *objects):
             used.setdefault(("message", name), set()).add(where)
         source = os.path.join(sources, where + ".m")
         if os.path.exists(source):
-            with open(source) as f:
-                for kind, name in re.findall(r'NS(Class|Selector)FromString\(\s*@"([^"]+)"', f.read()):
-                    kind = "class" if kind == "Class" else "message"
-                    if kind == "class" or name in candidates:
-                        used.setdefault((kind, name), set()).add(where)
+            text = code(source)
+            for kind, name in re.findall(r'\bNS(Class|Selector)FromString\(\s*@"([^"]+)"\s*\)', text):
+                kind = "class" if kind == "Class" else "message"
+                if kind == "class" or name in candidates:
+                    used.setdefault((kind, name), set()).add(where)
+            for rest in re.findall(r'\bNS(?:Class|Selector)FromString\b(?!\(\s*@"[^"]+"\s*\))([^\n]*)', text):
+                depth, end = 0, 0
+                for end, c in enumerate(rest):
+                    depth += (c == "(") - (c == ")")
+                    if depth == 0:
+                        break
+                used.setdefault(("lookup", where + re.sub(r"\s", "", rest[:end + 1])), set()).add(where)
     bad = ["%s %s: %s" % (kind, name, " ".join(sorted(where))) for (kind, name), where in used.items()
            if name not in fakes[kind] and name not in excuse[kind]]
     for kind in excuse:

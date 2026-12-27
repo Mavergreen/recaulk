@@ -171,8 +171,10 @@ class Host(unittest.TestCase):
     def test_nothing_gets_outside(self):
         """The stand-ins of outside.m, by the host's own ways to show, start or change something."""
         self.run_app("""
-          const { dialog, shell, clipboard, safeStorage, globalShortcut, powerSaveBlocker, ShareMenu } = require('electron');
+          const { dialog, shell, clipboard, safeStorage, globalShortcut, powerSaveBlocker, ShareMenu, Tray } = require('electron');
           const window = new BrowserWindow(page()), save = inApp('x');
+          const tray = new Tray(save); tray.setTitle('t'); tray.destroy();
+          report('one button', dialog.showMessageBoxSync(window, { message: 'a', buttons: ['one'] }));
           report('sheet', dialog.showMessageBoxSync(window, { message: 'a', buttons: ['one', 'two', 'three'] }));
           dialog.showOpenDialogSync(window, {}); dialog.showOpenDialogSync({}); dialog.showSaveDialogSync(window, { defaultPath: save });
           window.minimize(); window.moveTop(); window.setFullScreen(true); window.flashFrame(true); shell.beep(); shell.showItemInFolder(save);
@@ -192,11 +194,17 @@ class Host(unittest.TestCase):
                      "SecKeychainAddGenericPassword", "LSSharedFileListInsertItemURL", "RegisterEventHotKey",
                      "IOPMAssertionCreateWithName", "NSTask launchedTaskWithLaunchPath:arguments:", "NSDockTile setBadgeLabel:",
                      "NSSharingServicePicker showRelativeToRect:ofView:preferredEdge:", "NSDocumentController noteNewRecentDocumentURL:",
-                     "NSWorkspace selectFile:inFileViewerRootedAtPath:"):
+                     "NSWorkspace selectFile:inFileViewerRootedAtPath:", "NSSystemStatusBar statusItemWithLength:", "NSSystemStatusBar removeStatusItem:"):
             self.assertIn(each, said, self.said)
         for each in ("runModalForWindow:", "requestUserAttention:", "orderFrontStandardAboutPanel:", "hide:", "miniaturize:", "makeKeyAndOrderFront:"):
             self.assertTrue(any(c.endswith(" " + each) for c in said), (each, self.said))
-        self.assertEqual(self.reports, {"sheet": 1, "secret": "a secret", "clipboard": "acceptance"}, self.said)
+        self.assertEqual(self.reports, {"one button": 0, "sheet": 1, "secret": "a secret", "clipboard": "acceptance"}, self.said)
+
+    def test_it_does_not_start_in_the_users_own_home(self):
+        done = subprocess.run([os.path.join(t.PROGRAMS, "acceptance_host"), "/none", "/none", self.resources, self.app, ID, "none"],
+                              env={"HOME": self.home, "PATH": "/usr/bin:/bin", "TMPDIR": self.home}, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
+        self.assertEqual((done.returncode, "the user's own home directory" in done.stderr), (2, True), done.stderr)
 
     def popup(self, handler, how, *creations):
         return self.run_app("""

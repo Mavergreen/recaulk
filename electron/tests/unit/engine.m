@@ -9,6 +9,7 @@
 //   tested here, and the last line says "NOTRUN" and why.
 #import "engine_host.h"
 #import "leftovers.h"
+#import "outside.h"
 #import "stand_in.h"
 
 // spec: engine-cases.txt -- it lists the same cases, and tests/electron/engine-cases.sh reads this table: one case a line
@@ -201,17 +202,16 @@ int main(int argc, char **argv) {
     time_t begun = time(NULL);
     gDefers = gOn == ON_WEBKIT1 && getenv("RECAULK_ENGINE_DEFER") && strcmp(getenv("RECAULK_ENGINE_DEFER"), "1") == 0;
     @autoreleasepool {
-        if (!standIn([NSPrintOperation class], @selector(printOperationWithView:), @selector(standIn_printOperationWithView:))
-            || !standIn([NSOpenPanel class], @selector(openPanel), @selector(standIn_openPanel))) {
-            fprintf(stderr, "engine: a stand-in is not in place\n");
-            return 2;
-        }
         gServer = [[NSString stringWithFormat:@"http://127.0.0.1:%s/", argv[2]] retain];
         gDirectory = [@(argv[3]) retain];
         [NSURLCache setSharedURLCache:[[[NSURLCache alloc] initWithMemoryCapacity:0 diskCapacity:0
             diskPath:[gDirectory stringByAppendingPathComponent:@"cache"]] autorelease]];
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        if (!prepareWebKit1(gOn == ON_WEBKIT1)) {   // for either engine: EHApp, which some cases make, has WebKit1's
+        gOutside = [[NSMutableArray alloc] init];
+        if (!standInForOutside(gOutside)
+            || !standIn([NSPrintOperation class], @selector(printOperationWithView:), @selector(standIn_printOperationWithView:))
+            || !standIn([NSOpenPanel class], @selector(openPanel), @selector(standIn_openPanel))
+            || !prepareWebKit1(gOn == ON_WEBKIT1)) {   // for either engine: EHApp, which some cases make, has WebKit1's
             fprintf(stderr, "engine: a stand-in is not in place\n");
             return 2;
         }

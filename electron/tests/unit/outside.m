@@ -5,6 +5,7 @@
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import <Security/Security.h>
 #import <objc/runtime.h>
+#import <pwd.h>
 #import "outside.h"
 
 static NSMutableArray *gNoted;
@@ -35,8 +36,10 @@ OSStatus SecKeychainFindGenericPassword(CFTypeRef keychains, UInt32 serviceLengt
 OSStatus SecKeychainAddGenericPassword(SecKeychainRef keychain, UInt32 serviceLength, const char *service, UInt32 accountLength, const char *account,
                                        UInt32 length, const void *data, SecKeychainItemRef *item) {
     note(@"SecKeychainAddGenericPassword");
+    NSString *name = itemOf(serviceLength, service, accountLength, account);
     if (!gKeychain) gKeychain = [[NSMutableDictionary alloc] init];
-    gKeychain[itemOf(serviceLength, service, accountLength, account)] = [NSData dataWithBytes:data length:length];
+    if (gKeychain[name]) return errSecDuplicateItem;
+    gKeychain[name] = [NSData dataWithBytes:data length:length];
     if (item) *item = NULL;
     return errSecSuccess;
 }
@@ -67,7 +70,8 @@ IOReturn IOPMAssertionRelease(IOPMAssertionID assertion) { note(@"IOPMAssertionR
 
 #pragma mark - Messages
 
-// outside.py reads this table. A class's name starts with + if the message is to the class itself.
+// outside.py reads this table. A class's name starts with + if the message is to the class itself; * is each class that has its own,
+// for what goes to whichever view a person is in.
 static const struct { const char *owner, *selectors[16]; } kStandIns[] = {
     {"NSAlert", {"runModal", "beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:", "beginSheetModalForWindow:completionHandler:"}},
     {"NSSavePanel", {"runModal", "beginSheetModalForWindow:completionHandler:", "beginWithCompletionHandler:"}},
@@ -84,9 +88,9 @@ static const struct { const char *owner, *selectors[16]; } kStandIns[] = {
     {"NSMenu", {"popUpMenuPositioningItem:atLocation:inView:"}},
     {"NSSharingServicePicker", {"showRelativeToRect:ofView:preferredEdge:"}},
     {"NSSharingService", {"performWithItems:"}},
-    {"NSStatusBar", {"statusItemWithLength:"}},
+    {"NSStatusBar", {"statusItemWithLength:", "removeStatusItem:"}},
     {"NSDockTile", {"setBadgeLabel:"}},
-    {"NSTextView", {"startSpeaking:"}},
+    {"*", {"startSpeaking:"}},
     {"NSWorkspace", {"openURL:", "openFile:", "selectFile:inFileViewerRootedAtPath:", "activateFileViewerSelectingURLs:", "launchApplication:",
         "performFileOperation:source:destination:files:tag:"}},
     {"NSDocumentController", {"noteNewRecentDocumentURL:", "clearRecentDocuments:"}},
@@ -100,12 +104,46 @@ static const struct { const char *owner, *selectors[16]; } kStandIns[] = {
     {"+NSPasteboard", {"generalPasteboard", "pasteboardWithName:"}},
 };
 
+static NSInteger gSheet;     // what ends the session of the sheet that was begun last
 static NSInteger nothing(id self, SEL command) {
-    if (![self isKindOfClass:[NSUserDefaults class]])            // AppKit has values of its own to save
-        note([NSString stringWithFormat:@"%@ %@", NSStringFromClass([self class]), NSStringFromSelector(command)]);
-    BOOL asks = command == @selector(runModalForWindow:) || (command == @selector(runModal) && [self isKindOfClass:[NSAlert class]]);
-    return asks ? NSAlertSecondButtonReturn : 0;
+    note([NSString stringWithFormat:@"%@ %@", NSStringFromClass([self class]), NSStringFromSelector(command)]);
+    NSInteger answer = 0;        // a panel's Cancel
+    if ([self isKindOfClass:[NSAlert class]]) answer = [[self buttons] count] > 1 ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn;
+    if (command == @selector(runModal)) return answer;
+    if (command == @selector(runModalForWindow:)) { answer = gSheet; gSheet = 0; return answer; }
+    if ([NSStringFromSelector(command) hasPrefix:@"beginSheet"]) gSheet = answer;
+    return 0;
 }
+// spec: NSUserDefaults -- a program's arguments come before its settings, and are never saved
+static void setDefault(id self, SEL command, id value, NSString *key) {
+    note([NSString stringWithFormat:@"NSUserDefaults %@ %@", NSStringFromSelector(command), key]);
+    @synchronized ([NSUserDefaults class]) {
+        NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:[self volatileDomainForName:NSArgumentDomain]];
+        if (value) all[key] = value; else [all removeObjectForKey:key];
+        [self removeVolatileDomainForName:NSArgumentDomain];
+        [self setVolatileDomain:all forName:NSArgumentDomain];
+    }
+}
+static void removeDefault(id self, SEL command, NSString *key) { setDefault(self, command, nil, key); }
+
+// What the host asks of a status item, and no more: anything else raises
+@interface OutsideStatusItem : NSObject
+@property (retain) NSString *title, *toolTip;
+@property (retain) NSImage *image;
+@property (retain) NSMenu *menu;
+@property (assign) id target;
+@property (assign) SEL action;
+@property (assign) BOOL highlightMode;
+@end
+@implementation OutsideStatusItem
+@synthesize title = _title, toolTip = _toolTip, image = _image, menu = _menu, target = _target, action = _action, highlightMode = _highlightMode;
+- (void)dealloc { [_title release]; [_toolTip release]; [_image release]; [_menu release]; [super dealloc]; }
+@end
+static id statusItem(id self, SEL command, CGFloat length) { nothing(self, command); return [[[OutsideStatusItem alloc] init] autorelease]; }
+
+// platform: AppKit draws dataWithPDFInsideRect: as a print operation of its own, which copies into memory and shows nothing
+static BOOL (*gRun)(id, SEL);
+static BOOL run(id self, SEL command) { return [self isCopyingOperation] ? gRun(self, command) : (nothing(self, command), NO); }
 static void (*gOrder)(id, SEL, NSWindowOrderingMode, NSInteger);
 static void order(id self, SEL command, NSWindowOrderingMode place, NSInteger other) {
     if (place == NSWindowOut) gOrder(self, command, place, other); else nothing(self, command);
@@ -120,47 +158,66 @@ static NSPasteboard *named(id self, SEL command, NSString *name) {
 static NSPasteboard *general(id self, SEL command) { return named(self, command, NSGeneralPboard); }
 
 static IMP fakeOf(SEL selector) {
+    if (selector == @selector(runOperation)) return (IMP)run;
     if (selector == @selector(orderWindow:relativeTo:)) return (IMP)order;
+    if (selector == @selector(setObject:forKey:)) return (IMP)setDefault;
+    if (selector == @selector(removeObjectForKey:)) return (IMP)removeDefault;
+    if (selector == @selector(statusItemWithLength:)) return (IMP)statusItem;
     if (selector == @selector(pasteboardWithName:)) return (IMP)named;
     if (selector == @selector(generalPasteboard)) return (IMP)general;
     return (IMP)nothing;
 }
 
-// Also in each class below it that has its own, such as AppKit's private ones, but not in this program's
+// Also in each class below it that has its own, such as AppKit's private ones, but not in this program's. owner Nil: in any class.
 static BOOL standInAt(Class owner, SEL selector, Class *all, unsigned count, BOOL ofClass) {
     IMP fake = fakeOf(selector);
-    Method real = class_getInstanceMethod(owner, selector);
-    if (!real) return NO;
+    if (owner && !class_getInstanceMethod(owner, selector)) return NO;
+    BOOL any = NO;
     const char *program = class_getImageName(objc_getClass("EHApp"));
     for (unsigned i = 0; i < count; i++) {
         Class each = ofClass ? object_getClass(all[i]) : all[i], above = each;
         while (above && above != owner) above = class_getSuperclass(above);
         const char *image = class_getImageName(all[i]);
-        if (!above || (each != owner && image && program && strcmp(image, program) == 0)) continue;
+        if (above != owner || (each != owner && image && program && strcmp(image, program) == 0)) continue;
         unsigned methods = 0;
         Method *its = class_copyMethodList(each, &methods);
         BOOL has = each == owner;
         for (unsigned m = 0; m < methods; m++) has = has || method_getName(its[m]) == selector;
         free(its);
-        if (has) class_replaceMethod(each, selector, fake, method_getTypeEncoding(real));
+        if (!has) continue;
+        class_replaceMethod(each, selector, fake, method_getTypeEncoding(class_getInstanceMethod(each, selector)));
+        any = YES;
     }
-    return class_getMethodImplementation(owner, selector) == fake;
+    return any && (!owner || class_getMethodImplementation(owner, selector) == fake);
+}
+
+// platform: CFFIXED_USER_HOME moves NSHomeDirectory() on 10.9, and HOME alone doesn't
+static BOOL hasScratchHome(void) {
+    struct passwd *user = getpwuid(getuid());
+    char its[PATH_MAX], theirs[PATH_MAX];
+    return user && realpath(user->pw_dir, theirs) && realpath([NSHomeDirectory() fileSystemRepresentation], its) && strcmp(its, theirs) != 0;
 }
 
 BOOL standInForOutside(NSMutableArray *calls) {
+    if (!hasScratchHome()) {
+        fprintf(stderr, "no stand-in for the user's own home directory: set CFFIXED_USER_HOME\n");
+        return NO;
+    }
     gNoted = [calls retain];
     [[NSBundle bundleWithPath:@"/System/Library/Frameworks/SecurityInterface.framework"] load];
     gOrder = (void *)class_getMethodImplementation([NSWindow class], @selector(orderWindow:relativeTo:));
+    Class prints = object_getClass([NSPrintOperation printOperationWithView:[[[NSView alloc] init] autorelease]]);
+    gRun = (void *)class_getMethodImplementation(prints, @selector(runOperation));
     gNamed = (void *)class_getMethodImplementation(object_getClass([NSPasteboard class]), @selector(pasteboardWithName:));
     unsigned count = 0;
     Class *all = objc_copyClassList(&count);
     BOOL whole = YES;
     for (size_t i = 0; i < sizeof kStandIns / sizeof *kStandIns; i++) {
         const char *name = kStandIns[i].owner;
-        BOOL ofClass = *name == '+';
-        Class owner = objc_getClass(name + ofClass);
+        BOOL ofClass = *name == '+', any = *name == '*';
+        Class owner = any ? Nil : objc_getClass(name + ofClass);
         for (const char *const *selector = kStandIns[i].selectors; *selector; selector++) {
-            if (owner && standInAt(ofClass ? object_getClass(owner) : owner, sel_registerName(*selector), all, count, ofClass)) continue;
+            if ((owner || any) && standInAt(ofClass ? object_getClass(owner) : owner, sel_registerName(*selector), all, count, ofClass)) continue;
             fprintf(stderr, "no stand-in for %s %s\n", name, *selector);
             whole = NO;
         }
