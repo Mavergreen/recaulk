@@ -277,9 +277,30 @@ class ServersTest(unittest.TestCase):
             release.wait(3)
             return [(None, None, None, "", ("127.0.0.1", port))]
         try:
-            self.assertIsNone(pane_server.control_name(delayed, timeout=0.01))
+            from contextlib import redirect_stderr
+            from io import StringIO
+            with redirect_stderr(StringIO()) as log:
+                self.assertIsNone(pane_server.control_name(delayed, timeout=0.01))
+            self.assertIn("timed out after 0.01 s", log.getvalue())
         finally:
             release.set()
+
+    def test_resolver_evidence(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        import pane_server
+
+        def lookup(host, port):
+            if answers is None:
+                raise pane_server.socket.gaierror(8, "missing")
+            return [(None, None, None, "", (ip, port)) for ip in answers]
+
+        for answers, message in ((None, "lookup failed (8)"), ([], "no addresses"),
+                                 (["::1", "127.0.0.1"], "addresses 127.0.0.1, ::1"),
+                                 (["127.0.0.1"], "addresses 127.0.0.1")):
+            with redirect_stderr(StringIO()) as log:
+                pane_server.control_name(lookup)
+            self.assertIn("p0.recaulk.test " + message, log.getvalue())
 
     def test_loopback_name(self):
         import pane_server

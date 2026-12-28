@@ -84,7 +84,7 @@ control hit. The separate Python requests cannot satisfy the control.
 The overlay failed again on held presses and Tab traversal. No class
 can claim mixed-content enforcement from these results.
 
-### Loopback control for the next P0 measurement
+### Loopback control for P0
 
 The driver binds every pane server to IPv4 loopback. During the panes
 lane only, the disposable 10.9.5 guest adds a tagged mapping for
@@ -101,8 +101,26 @@ served and simulated HTTPS pages must report secure contexts and
 use the same target as their corresponding plain comparison. An
 incomplete comparison cannot establish that a setting blocked a load.
 
-Mavericks name resolution and WebKit's classification of the named
-origin remain UNVERIFIED. This change enables no production classes.
+[Run 52278708094](https://github.com/Mavergreen/recaulk/actions/runs/52278708094)
+tested `6d767cd` on the disposable guest. To replay the result at that commit, run
+
+```sh
+gh api --allow-escape-sequences repos/Mavergreen/recaulk/actions/jobs/161685607184/logs > panes.log
+grep -E 'ELECTRON-PROBE .*"mode": "lane"|panes: origins' panes.log
+python3 -B electron/tests/probes/judge.py panes.log
+```
+
+The lane report at 11:21:36.010 UTC preceded the origins line at
+11:21:39.570. Only the numeric loopback server started, on port 52277.
+Both named HTTP and HTTPS origins were null. None of plain, plist or
+SPI reached the WebKit control. All three were INCONCLUSIVE. The
+overlay failed on held presses and Tab traversal.
+
+The interval includes setup. It cannot distinguish a three-second
+timeout from a lookup error or an unexpected address. The log also
+does not confirm the hosts entry was added. The local driver now
+reports setup and resolver outcomes separately. The cause and WebKit's
+classification of the origin remain UNVERIFIED. No class is enabled.
 
 ### Facts
 

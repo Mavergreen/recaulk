@@ -297,7 +297,13 @@ if [ -n "$panes" ]; then
   if [ "$MARKER" = /usr/local/sbin/guest-macosx-shutdown ] && [ "$(/usr/bin/sw_vers -productVersion)" = 10.9.5 ]; then
     # Arm the exit trap before the write, including cancellation during setup.
     alias_id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-    pane_alias add || say "could not add p0.recaulk.test"
+    if pane_alias add; then
+      say "added p0.recaulk.test"
+    else
+      say "could not add p0.recaulk.test"
+    fi
+  else
+    say "skipped p0.recaulk.test (requires the disposable 10.9.5 guest)"
   fi
   "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" PANES_BUDGET="$panes" "$PYTHON" "$HERE/panes/run_panes.py" ||
     { say "run_panes.py exited $?"; failed=1; }
