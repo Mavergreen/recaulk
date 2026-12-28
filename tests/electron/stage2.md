@@ -59,6 +59,31 @@ block count rose from 11 to 191 across the entire panes run. The log does
 not attribute those packets to P0. Why the control failed is UNVERIFIED.
 No mixed-content setting or enforcement class follows from this run.
 
+### P0 direct HTTP diagnostic
+
+[Run 52214647246](https://github.com/Mavergreen/recaulk/actions/runs/52214647246/job/161475505402)
+used `8f195c3`. After all pane probes finished, the Python client asked
+both guest HTTP servers for the same HTML. Running
+`grep -F 'panes: P0 HTTP control' LOG` on job `161475505402` gave
+
+```text
+panes: P0 HTTP control loop: page matched
+panes: P0 HTTP control http: timeout: timed out
+```
+
+The loopback server was at `127.0.0.1:52073`. The guest's own
+`10.0.2.15:52074` timed out with a one-second socket timeout.
+This reproduces a retrieval failure outside WebKit. It does not
+locate the timeout within the request or establish why it happened.
+The packet filter was enabled. Its block count rose from 12 to 162
+across the entire panes run, without attribution to any request.
+
+Replaying `python3 -B electron/tests/probes/judge.py LOG` at that commit
+gave P0 INCONCLUSIVE for plain, plist and SPI. None recorded an HTTP
+control hit. The separate Python requests cannot satisfy the control.
+The overlay failed again on held presses and Tab traversal. No class
+can claim mixed-content enforcement from these results.
+
 ### Facts
 
 The judge reported `stage2-facts: INCOMPLETE`. The fresh user check passed.
@@ -249,13 +274,3 @@ The supported popup option overrides are show, width, height and title.
 Web preferences are checked separately. The WebKit1 test host retains
 its external-browser path. Actual WebKit child navigation, opener
 visibility and the first preload message remain UNVERIFIED in Run C.
-
-### Diagnosing the P0 control
-
-When the plain HTTP page failed to load, the pane driver now uses spare
-time after the last scheduled probe to retrieve the same HTML directly
-from the two HTTP origins. The log identifies the loopback server as
-`loop` and the server on the guest's other address as `http`. A match
-only establishes that the Python client received the expected page at
-that later time. These requests are outside WebKit's evidence and have
-no effect on its verdict. Results on the guest are UNVERIFIED.
