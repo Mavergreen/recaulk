@@ -220,6 +220,42 @@ The app reported its counts at `will-quit`. With the fallback
 all three tests failed with empty save lists. These local observations
 do not establish delivery in a converted app on the guest.
 
+### Which closing events reached the app
+
+A scratch copy of the core tests used the recorded
+`fixtures/questions/preloads/closing.js` unchanged. It tagged the first
+document via the `way` handler and compared the frame of each `closing`
+message with that document's frame. Running
+`python3 -B measure-closing.py -k messages_reach` four times with the
+test loader gave the same results each time. The diagnostic used hidden
+file pages. The genuine fixture used HTTP pages.
+
+| Action | Local app received | Electron 28.3.3 and 44.12.2 received |
+|---|---|---|
+| Same-site navigation or window close | beforeunload, pagehide, visibilitychange | All four |
+| Reload | beforeunload, pagehide, visibilitychange, unload | All four |
+| Destroy | None | None |
+
+Every local call observed by the app also produced a report from the
+preload that the call threw. An absent event carries no delivery guarantee.
+Inspect the recorded Electron replies from the repository root with
+
+```sh
+python3 - <<'PY'
+import json
+for version in ('28.3.3', '44.12.2'):
+    with open('electron/tests/stage2/expected/' + version + '.json') as source:
+        notes = json.load(source)['questions']['closing']['notes']
+    for action, result in notes.items():
+        print(version, action, result['the page was answered, and could still send'])
+PY
+```
+
+Both versions returned `answer to` followed by the event name for each
+of the four events on navigation, reload and close.
+
+### File reads
+
 To compare file reads with the recorded Electron run above, run
 
 ```sh
