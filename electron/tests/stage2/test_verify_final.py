@@ -42,6 +42,37 @@ class Acceptance(unittest.TestCase):
     def verdict(self, lines=None):
         return verify.judge(self.lines() if lines is None else lines, *self.data)[-1]
 
+    def test_bad_marker_preserves_other_markers_and_unit_failures(self):
+        import run_final
+        for bad in ('BRIDGE-CLOSED {', 'BRIDGE-CLOSED', 'BRIDGE-CLOSED NaN'):
+            markers = [bad, 'BRIDGE-WEBKIT ' + json.dumps(self.reports['webkit']),
+                       'BRIDGE-CLOSED ' + json.dumps(self.reports['closed-views'])]
+            for lines in (markers, markers[::-1]):
+                signals = list(run_final.bridge_reports(lines))
+                self.assertIn(('webkit', self.reports['webkit']), signals)
+                self.assertIn(('closed-views', None), signals)
+                extra = [line for name, value in signals for line in verify.report(name, value)]
+                other = [line for line in self.lines() if 'FINAL webkit ' not in line and
+                         'FINAL closed-views ' not in line]
+                self.assertEqual(self.verdict(other + extra), 'stage2-final: INCOMPLETE')
+                self.reports['units']['host'].append('UNIT host FAIL')
+                self.assertEqual(self.verdict(self.lines() + extra), 'stage2-final: FAIL')
+                self.reports['units']['host'].pop()
+
+    def test_malformed_unit_does_not_erase_independent_verdicts(self):
+        units = self.reports['units']
+        units['host'] = None
+        self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+        units['wk_bridge'][0] = 'CASE wk page_process_dies FAIL'
+        units['wk_bridge'][1] = 'CASE wk back_to_a_kept_page NOTRUN'
+        for extra in ([], [None]):
+            units['wk_bridge'].extend(extra)
+            rows = verify.judge(self.lines(), *self.data)
+            self.assertIn('page_process_dies: FAIL', rows)
+            self.assertIn('back_to_a_kept_page: INCOMPLETE', rows)
+            self.assertIn('pasted_files_are_noted: PASS', rows)
+            self.assertEqual(rows[-1], 'stage2-final: FAIL')
+
     def test_summary_cannot_hide_a_missing_page_case(self):
         del self.reports['units']['wk_bridge'][0]
         self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
@@ -96,6 +127,28 @@ class Acceptance(unittest.TestCase):
         stores['A3']['browser-window-default-store']['inputs']['token'] = 'b' * 32
         self.assertTrue(verify.unique_stores(cells, {'44': stores}))
         self.assertFalse(verify.unique_stores(cells, {'44': stores, '28': stores}))
+
+    def test_conflicting_fields_are_incomplete(self):
+        import run_final
+        conflict = '{"end":4,"end":3,"made":100,"start":3,"most":4,"during":13,"loaded":10}'
+        self.assertEqual(list(run_final.bridge_reports(['BRIDGE-CLOSED ' + conflict])), [('closed-views', None)])
+        lines = [line if 'FINAL closed-views ' not in line else
+                 'STAGE2-FINAL closed-views 1/1 ' + conflict + '|' for line in self.lines()]
+        self.assertEqual(self.verdict(lines), 'stage2-final: INCOMPLETE')
+
+    def test_duplicate_cannot_hide_a_measured_failure(self):
+        import run_final
+        leak = dict(self.reports['closed-views'], end=4, during=14)
+        markers = ['BRIDGE-CLOSED ' + json.dumps(leak), 'BRIDGE-CLOSED {']
+        for lines in (markers, markers[::-1]):
+            signals = list(run_final.bridge_reports(lines))
+            self.assertIn(('closed-views', leak), signals)
+        for name, value in (('closed-views', leak), ('units', {'host': ['UNIT host FAIL']})):
+            extra = verify.report(name, value)
+            self.assertEqual(self.verdict(self.lines() + extra), 'stage2-final: FAIL')
+            self.assertEqual(self.verdict(extra + self.lines()), 'stage2-final: FAIL')
+        self.reports['fixtures']['44.12.2']['A1']['browser-window-bridge']['claims']['answer']['got'] = False
+        self.assertEqual(self.verdict(self.lines() * 2), 'stage2-final: FAIL')
 
     def test_leak_observations(self):
         for field, value, want in [('made', 99, 'INCOMPLETE'), ('most', 3, 'INCOMPLETE'), ('during', 12, 'INCOMPLETE'),
@@ -164,6 +217,14 @@ class Acceptance(unittest.TestCase):
             rows['a'][field] = saved
         del rows['b']
         self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+
+    def test_complete_failure_survives_fragment_order_and_identical_repeat(self):
+        self.reports['units']['host'].extend(['x' * 5000, 'UNIT host FAIL'])
+        units = [line for line in self.lines() if 'FINAL units ' in line]
+        rest = [line for line in self.lines() if 'FINAL units ' not in line]
+        for fragments in (units[::-1], units[:2] + units[1:], units + units):
+            self.assertEqual(self.verdict(rest + fragments), 'stage2-final: FAIL')
+        self.assertEqual(self.verdict(rest + units[1:]), 'stage2-final: INCOMPLETE')
 
     def test_each_fragment_exactly_once(self):
         lines = self.lines()

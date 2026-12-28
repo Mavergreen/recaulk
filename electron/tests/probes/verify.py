@@ -594,16 +594,28 @@ STAGE1_PARTS = ("lane", "pass", "varying", "compare", "details", "unit", "downlo
 
 def judge_webkit1(found):
     """Exactly one complete report, with precisely the reviewed failure."""
-    if len(found) != 1 or found[0].get("mode") != "webkit1-suites" or found[0].get("run") != 1:
+    expected = set(expected_checks())
+    changed = set()
+    runs = [one for one in found if isinstance(one, dict) and one.get("mode") == "webkit1-suites"
+            and one.get("run") == 1]
+    for one in runs:
+        checks = one.get("checks")
+        if not isinstance(checks, dict):
+            continue
+        for name, check in checks.items():
+            value = check.get("value") if isinstance(check, dict) else None
+            if name in expected or name.endswith("\t" + THREW):
+                wanted = "FAIL" if name in KNOWN_FAILING else "PASS"
+                if value in ("PASS", "FAIL") and value != wanted:
+                    changed.add(name)
+    if changed:
+        return "FAIL changed checks: " + ", ".join(sorted(changed))
+    if len(found) != 1 or len(runs) != 1:
         return "INCOMPLETE expected one WebKit1 run"
-    one = found[0]
-    reason = unfinished_run(one, expected_checks())
-    if reason:
-        return "INCOMPLETE " + reason
-    failed = set(name for name, check in one["checks"].items() if check["value"] == "FAIL")
-    if failed != KNOWN_FAILING:
-        return "FAIL changed checks: " + ", ".join(sorted(failed ^ KNOWN_FAILING))
-    return "PASS"
+    if not KNOWN_FAILING <= expected:
+        return "INCOMPLETE reviewed failure missing from manifest"
+    reason = unfinished_run(runs[0], expected)
+    return "INCOMPLETE " + reason if reason is not None else "PASS"
 
 
 def judge_stage1(found):

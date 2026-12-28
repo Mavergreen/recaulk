@@ -51,12 +51,25 @@ def unit(name):
     for line in lines:
         print(line.encode('ascii', 'backslashreplace').decode('ascii'))
     if name == 'wk_bridge':
-        for line in lines:
-            if line.strip().startswith('BRIDGE-WEBKIT '):
-                emit('webkit', json.loads(line.strip().split(' ', 1)[1]))
-            if line.strip().startswith('BRIDGE-CLOSED '):
-                emit('closed-views', json.loads(line.strip().split(' ', 1)[1]))
+        for name, value in bridge_reports(lines):
+            emit(name, value)
     return child.returncode, lines
+
+
+def bridge_reports(lines):
+    # Forward every marker separately. The verifier retains failures beside duplicates.
+    markers = {'BRIDGE-WEBKIT': 'webkit', 'BRIDGE-CLOSED': 'closed-views'}
+    for line in lines:
+        parts = line.split(None, 1)
+        if not parts or parts[0] not in markers:
+            continue
+        value = None
+        if len(parts) == 2:
+            try:
+                value = verify.decode(parts[1])
+            except (ValueError, RuntimeError, OverflowError):
+                pass
+        yield markers[parts[0]], value
 
 
 def emit(name, value):

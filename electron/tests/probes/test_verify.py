@@ -383,6 +383,26 @@ class VerifyTest(unittest.TestCase):
         for wrong in ({}, {known: "FAIL", CHECKS[0]: "FAIL"}):
             self.assertTrue(verify.judge_webkit1([baseline(1, wrong, mode="webkit1-suites")]).startswith("FAIL"))
 
+    def test_webkit1_missing_check_does_not_hide_changed_answers(self):
+        from electron.tests.probes import verify
+        known = next(iter(verify.KNOWN_FAILING))
+        for changes, verdict in (({known: None}, "INCOMPLETE"),
+                                 ({known: None, CHECKS[0]: "FAIL"}, "FAIL"),
+                                 ({CHECKS[0]: None, known: "PASS"}, "FAIL"),
+                                 ({CHECKS[0]: None, known: "FAIL"}, "INCOMPLETE")):
+            one = baseline(1, changes, mode="webkit1-suites")
+            self.assertTrue(verify.judge_webkit1([one]).startswith(verdict))
+
+    def test_webkit1_duplicate_and_empty_timeout(self):
+        from electron.tests.probes import verify
+        known = next(iter(verify.KNOWN_FAILING))
+        good = baseline(1, {known: "FAIL"}, mode="webkit1-suites")
+        wrong = baseline(1, {}, mode="webkit1-suites")
+        timeout = dict(good, status="timeout", reason="", checks={})
+        self.assertTrue(verify.judge_webkit1([timeout]).startswith("INCOMPLETE"))
+        for reports in ([good, wrong], [wrong, good], [timeout, wrong]):
+            self.assertTrue(verify.judge_webkit1(reports).startswith("FAIL"))
+
     def test_baseline_classifies_stable_known_flaky(self):
         self.assertEqual(len(CHECKS), 241)
         known, flaky = CHECKS[0], CHECKS[1]
