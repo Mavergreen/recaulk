@@ -379,6 +379,113 @@ class VerdictTest(unittest.TestCase):
             ran["settled"] = 0
             self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
 
+    def blank_frames(self):
+        candidate, reference = p0(), p0(secure=ALL, variant="plain")
+        target = "http://localhost.:4321"
+        parts = ["script", "frame", "loopback", "image", "fetch", "xhr"]
+        for report in (candidate, reference):
+            report["requestLogComplete"] = True
+            report["checks"]["control"]["ran"]["origin"] = target
+            for leg in ("control", "served", "simulated"):
+                row = report["checks"][leg]
+                row["sampleMs"] = 8500.5
+                ran = row["ran"]
+                ran.update(target=target, launched=parts, setupError=None, startedMs=10, observedMs=8100,
+                           domReady=True, parserTail=True, readyState="complete")
+                positive = report is reference or leg == "control"
+                events = {"fetch": "response" if positive else "error", "xhr": "loadend"}
+                ran["timing"] = {k: {"event": events.get(k, "load" if positive else "error"), "ms": 5} for k in parts}
+                if positive:
+                    for k in parts:
+                        ran[k] = True
+                        report["hits"].append(dict(origin="loop" if k == "loopback" else "http",
+                                                   path="/p0/%s?leg=%s" % (vp.P0_FILES[k], leg)))
+                else:
+                    ran["settled"] = 5
+                    ran["timing"]["frame"] = None
+                    ran["frameStatus"] = dict(connected=True, parentLoaded=True, documentURL="about:blank",
+                                              readyState="complete", entries=0, src=target + "/p0/frame.html?leg=" + leg)
+        return candidate, reference
+
+    def test_completed_blank_frame_does_not_invent_a_callback(self):
+        candidate, reference = self.blank_frames()
+        for variant in ("plist", "spi"):
+            candidate["variant"] = variant
+            self.assertKind("PASS", candidate, "blank frame", reports=[reference])
+            self.assertEqual(candidate["checks"]["served"]["ran"]["settled"], 5)
+            self.assertIsNone(candidate["checks"]["served"]["ran"]["timing"]["frame"])
+        candidate["variant"] = "plain"
+        self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+
+    def test_blank_frame_requires_full_observation(self):
+        for leg in ("served", "simulated"):
+            candidate, reference = self.blank_frames()
+            row = candidate["checks"][leg]
+            ran = row["ran"]
+            for obj, changes in [(row, dict(sampleMs=7999)),
+                                 (ran, dict(readyState="interactive", observedMs=7999, settled=4,
+                                            setupError={}, parserTail=False, domReady=False)),
+                                 (ran["frameStatus"], dict(connected=False, parentLoaded=False, documentURL="",
+                                                           readyState="loading", entries=1, src="about:blank")),
+                                 (ran["timing"], dict(frame={}, xhr=None))]:
+                for key, bad in changes.items():
+                    old = obj.pop(key)
+                    self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+                    obj[key] = bad
+                    self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+                    obj[key] = old
+            ran["frameStatus"]["entries"] = False
+            self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+            candidate["hits"].append(dict(origin="http", path="/p0/frame.html?leg=" + leg))
+            self.assertKind("FAIL", candidate, reports=[reference])
+
+    def test_lost_page_reports_distinguish_replay_from_secure_frame(self):
+        for variant, leg, expected in (("plain", "httpReplay", "INCONCLUSIVE"),
+                                       ("plist", "httpReplay", "FAIL"), ("spi", "served", "FAIL")):
+            report = dict(p0(variant=variant, hits=["/p0/frame.html?leg=" + leg]), checks={}, requestLogComplete=True)
+            self.assertKind(expected, report)
+            del report["requestLogComplete"]
+            self.assertKind(expected, report)
+        replay = dict(p0(variant="plain", hits=["/p0/frame.html?leg=httpReplay"]), requestLogComplete=True)
+        replay["checks"]["control"]["ran"]["settled"] = 0
+        self.assertKind("INCONCLUSIVE", replay)
+
+    def test_secure_frame_request_outweighs_lost_data(self):
+        for missing in ("control", "served", "reference", "request"):
+            candidate, reference = self.blank_frames()
+            if missing == "reference":
+                del reference["checks"]["served"]
+            elif missing == "request":
+                candidate["hits"].append({})
+            else:
+                del candidate["checks"][missing]
+            candidate["hits"].append(dict(origin="http", path="/p0/frame.html?leg=simulated"))
+            self.assertKind("FAIL", candidate, reports=[reference])
+
+    def test_blank_frame_rejects_mismatched_reference(self):
+        for field, value in (("origin", "https://127.0.0.1:99"), ("target", "http://localhost.:1234")):
+            candidate, reference = self.blank_frames()
+            reference["checks"]["served"]["ran"][field] = value
+            self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+        candidate, reference = self.blank_frames()
+        candidate["hits"].append(dict(origin="http", path="/p0/frame.html"))
+        self.assertKind("FAIL", candidate, reports=[reference])
+
+    def test_blank_frame_requires_request_logs_and_positive_controls(self):
+        for plain, leg in ((False, "control"), (True, "control"), (True, "served"), (True, "simulated")):
+            candidate, reference = self.blank_frames()
+            report = reference if plain else candidate
+            ran = report["checks"][leg]["ran"]
+            for obj, key, bad in [(report, "requestLogComplete", False), (ran, "frame", False),
+                                  (ran["timing"]["frame"], "event", "error")]:
+                old = obj.pop(key)
+                self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+                obj[key] = bad
+                self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+                obj[key] = old
+            report["hits"].remove(dict(origin="http", path="/p0/frame.html?leg=" + leg))
+            self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+
     def test_p0_dotted_localhost_needs_an_insecure_page_and_matching_plain(self):
         for host in ("localhost.", "localhost", "localhost..", "localhost.example", "127.0.0.1"):
             candidate, reference = p0(), p0(secure=ALL, variant="plain")

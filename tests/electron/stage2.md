@@ -356,9 +356,33 @@ two seconds. Closing the connection without a response left a completed
 parent and blank frame, but the server recorded the request. That
 request is a failure even if the child stays blank.
 
-The local `judge_p0` replay gave FAIL for plain and INCONCLUSIVE for
-plist. These observations do not explain the older guest stalls or
-authorize enforcement.
+Before the completion rule changed, the local `judge_p0` replay gave
+FAIL for plain and INCONCLUSIVE for plist. The revised rule accepts a
+missing frame callback only on a secure plist or spi page targeting
+the dotted localhost control. The host and page must each observe at
+least eight seconds. All six operations must start, five other callbacks
+must arrive, and the page must finish parsing and fire its load event.
+The connected frame must retain the expected URL and show a complete
+`about:blank` document with zero resource timing entries.
+
+The request logs for both variants must be intact. Each HTTP control
+and the matching plain HTTPS page must load all six resources, with
+both a frame load callback and a server record for the frame. A frame
+request from a secure page fails even when the page report is lost.
+Only plain can replay the stalled HTTP control. The verifier records
+the blank frame separately and leaves the callback count at five.
+
+Replaying the same samples with the local diagnostic driver gave
+`plain FAIL` and `plist PASS` on both Python versions.
+
+```sh
+/usr/bin/python2.7 -B "$L/measure.py" "$L/loop-aeqrq7cz"
+python3 -B "$L/measure.py" "$L/loop-aeqrq7cz"
+```
+
+This comparison covers the page evidence only. The guest verdict,
+the spi variant and the cause of the older stalls remain UNVERIFIED.
+Enforcement stays off.
 
 ### Facts
 

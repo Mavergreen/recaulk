@@ -207,7 +207,8 @@ class RunPanesTest(unittest.TestCase):
             self.assertFalse(any(": PASS" in line for line in lines))
 
     def test_requests_are_reported_with_p0(self):
-        reports, _ = self.drive(["p0:plain", "p0:spi"], {"p0:plain": "fetch"})
+        reports, _ = self.drive(["p0:plain", "p0:spi"], {"p0:plain": "fetch"}, PANES_NODE="/nonexistent")
+        self.assertIs(reports["p0:plain"]["requestLogComplete"], True)
         self.assertEqual([{"origin": "http", "path": "/p0/script.js?leg=served"}], reports["p0:plain"]["hits"])
         self.assertEqual([], reports["p0:spi"]["hits"])
 
@@ -260,6 +261,14 @@ run_panes.main(sys.argv[1:])
 
 
 class ReportTest(unittest.TestCase):
+    def test_request_log_preserves_hits_beside_lost_records(self):
+        hit = {"origin": "http", "path": "/p0/frame.html?leg=served"}
+        entry = (json.dumps(hit) + "\n").encode("ascii")
+        self.assertEqual(run_panes.request_log([entry]), ([hit], True))
+        for bad in (b"{", b"null\n", b"{}\n", b"\xff\n", b'{"origin":"loop","path":5}\n'):
+            self.assertEqual(run_panes.request_log([bad, entry]), ([hit], False))
+        self.assertEqual(run_panes.request_log([entry.rstrip()]), ([hit], False))
+
     def test_a_short_write_then_a_full_pipe_retries_only_the_suffix(self):
         import errno
         from unittest.mock import patch
