@@ -1,0 +1,124 @@
+# platform: Python 2.7 in the disposable guest, Python 3 on the runner
+# spec: run_fixtures.py launches. Only the verifier reads the genuine answers.
+from __future__ import print_function
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+import final_loader as loader
+
+
+def answer(code, lines, version, slug, step):
+    found = [line for line in lines if line.startswith('{"fixture"')]
+    if code or len(found) != 1:
+        raise ValueError('exit %d, %d answers' % (code, len(found)))
+    row = json.loads(found[0])
+    if (row.get('fixture') != slug or type(row.get('step')) is not int or row['step'] != step
+            or row.get('electron') != version or row.get('error', True) is not None
+            or not all(isinstance(row.get(key), dict) for key in ('claims', 'controls', 'notes'))):
+        raise ValueError('invalid answer for step %d: %s' % (step, str(row.get('error'))[:240]))
+    return row
+
+
+def free_port():
+    sock = socket.socket()
+    try:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+    finally:
+        sock.close()
+
+
+def one(start, version, cell, slug, launches, end, clock):
+    home = tempfile.mkdtemp(prefix='stage2-cell.')
+    try:
+        inputs = dict(token=uuid.uuid4().hex, port=free_port())
+        result = dict(inputs=inputs, claims={}, controls={})
+        for step in range(1, launches + 1):
+            limit = min(40, int(end - clock()))
+            if limit <= 0:
+                raise ValueError('fixture deadline reached')
+            code, lines = start(home, version, cell, slug, step, inputs, limit)
+            row = answer(code, lines, version, slug, step)
+            if slug in ('window-open-bridge', 'window-open-page'):
+                # checks.js uses serve() here, ignoring the requested port. Take only
+                # the server's bound port from page(site), never from the page's reply.
+                site = row['claims']['its opener']['want']
+                match = re.match(r'^http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})/page[.]html\Z', site)
+                if not match or int(match.group(1)) > 65535:
+                    raise ValueError('invalid fixture server origin')
+                inputs['port'] = int(match.group(1))
+            for group in ('claims', 'controls'):
+                for name, item in row[group].items():
+                    if name in result[group] or not isinstance(item, dict) or 'got' not in item:
+                        raise ValueError('duplicate or missing observation: ' + name)
+                    result[group][name] = {'got': item['got']}
+        return result
+    finally:
+        shutil.rmtree(home)
+
+
+def collect(table, versions, start):
+    end = time.time() + 900
+    answers = {}
+    for version in versions:
+        groups = answers.setdefault(version, {})
+        for cell in table['cells']:
+            group = groups.setdefault(cell['class'], {})
+            for name in cell['positive'] + cell['negative']:
+                slug = cell['kind'] + '-' + name
+                try:
+                    group[slug] = one(start, version, cell, slug, table['launches'].get(name, 1), end, time.time)
+                except (EnvironmentError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
+                    print('fixture unavailable', version, cell['class'], slug, error, file=sys.stderr)
+                if time.time() >= end:
+                    return answers
+    return answers
+
+
+def configured(events, cell):
+    made = [(event['creation'], event['class']) for event in events if event['kind'] == 'configuration-created']
+    return (('browser-window', cell['class']) in made and (cell['kind'], cell['class']) in made)
+
+
+def start(home, version, cell, slug, step, inputs, limit):
+    loader.check_location()
+    name = cell['class'] + '.app'
+    bundle = os.path.join(home, name)
+    data, scratch = [os.path.join(home, key) for key in ('data', 'scratch')]
+    if step == 1:
+        shutil.copytree(os.path.join(loader.HERE, 'loader', 'cells', version, name), bundle)
+        loader.install_runtime(home, 'recaulk-electron')
+        os.mkdir(data)
+        os.mkdir(scratch)
+        if slug.endswith('-insecure-content'):
+            with open(os.devnull, 'w') as null:
+                subprocess.check_call(['/usr/bin/openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+                                       '-days', '2', '-subj', '/CN=127.0.0.1', '-keyout', 'key.pem',
+                                       '-out', 'cert.pem'], cwd=scratch, stdout=null, stderr=null)
+    log = os.path.join(home, 'Library', 'Logs', 'dev.mavergreen.test.cells.' + cell['app'],
+                       'drydock-electron', 'observations.jsonl')
+    calls = os.path.join(home, 'calls')
+    for path in (log, calls):
+        if os.path.exists(path):
+            os.remove(path)
+    words = ['fixture=' + slug, 'step=%d' % step, 'port=%d' % inputs['port'], 'token=' + inputs['token'],
+             'data=' + data, 'scratch=' + scratch]
+    stores = slug == 'browser-window-default-store'
+    with tempfile.TemporaryFile() as output:
+        code, _ = loader.invoke(bundle, stores=stores, arguments=words, stdout=output, limit=limit)
+        output.seek(0)
+        lines = output.read().decode('utf-8').splitlines()
+    if stores and 'guest identified stores' not in loader.lines(calls):
+        raise ValueError('missing guest store control')
+    events = [json.loads(line)['event'] for line in loader.lines(log)]
+    if [event['kind'] for event in events].count('launched') != 1 or not configured(events, cell):
+        raise ValueError('missing launch or configuration for ' + cell['class'])
+    return code, lines

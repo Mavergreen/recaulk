@@ -34,7 +34,7 @@ for f in wkprobe probes/suites probes/selection.py probes/judge.py probes/guest-
          probes/baseline/trace-hooks probes/baseline/trace-hooks-bare probes/baseline/trace_hooks.py \
          probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine probes/unit/wk_bridge probes/unit/wk_loads probes/unit/wk_panels probes/unit/host probes/unit/store_identifier \
          probes/baseline/guest-webkit1-suites.sh probes/unit/engine-cases.txt probes/stage2/guest-stage2.sh \
-         probes/stage2/launcher probes/stage2/launcher.sha256 probes/stage2/final_loader.py probes/stage2/final_apps.py probes/stage2/run_final.py probes/stage2/verify_final.py probes/stage2/final_stores.py probes/stage2/fact_server.py probes/stage2/pages/store.html probes/stage2/pages/worker.js probes/stage2/allowed-blocks.json \
+         probes/stage2/launcher probes/stage2/launcher.sha256 probes/stage2/final_loader.py probes/stage2/final_fixtures.py probes/stage2/final_apps.py probes/stage2/run_final.py probes/stage2/verify_final.py probes/stage2/final_stores.py probes/stage2/fact_server.py probes/stage2/pages/store.html probes/stage2/pages/worker.js probes/stage2/allowed-blocks.json \
          probes/unit/run-unit.sh probes/unit/slow_server.py probes/baseline/guest-stage1.sh \
          probes/baseline/stage1.py probes/baseline/bound.py probes/baseline/trace_compare.py \
          probes/baseline/check/expected/varying-lanes.txt probes/baseline/refactored/runtime/js/codec.js \
@@ -111,6 +111,7 @@ with open(sys.argv[1]) as f:
   }
   check_fixture_paths "$node/bin/node" '/usr/local/mavergreen/openssl35/lib @executable_path/../../libcxx22/lib @executable_path/../lib'
   check_fixture_paths "$node/lib/libnode.137.dylib" '/usr/local/mavergreen/openssl35/lib @loader_path/../../libcxx22/lib'
+  python3 -B tests/electron/check-cells.py "$fixture" "$OUT/probes/stage2/launcher" || bad "invalid converted fixture"
   contents="$fixture/Some.app/Contents"
   cmp -s "$OUT/probes/stage2/launcher" "$contents/MacOS/z" || bad "fixture launcher differs"
   for f in Info.plist Resources/app.asar/main.js Resources/drydock-electron/receipt.json Resources/drydock-electron/receipt.json.sha256; do
@@ -128,6 +129,7 @@ with open(sys.argv[1]) as f:
       b="$fixture/$lib/$image.dylib"
       for_mavericks "$b"
       LC_ALL=C grep -aq loader-test-presentation "$b" || bad "no test content in $image"
+      LC_ALL=C grep -aqF 'recaulk:electron/tests/stage2/fixtures/a1/main.js#browser-window-bridge' "$b" || bad "no cell fixtures in $image"
       if "$CL/bin/llvm-nm" -u "$b" | grep -q CFUserNotification; then bad "fixture can display a dialog"; fi
     done
   done

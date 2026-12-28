@@ -32,7 +32,7 @@ class Acceptance(unittest.TestCase):
                             'path': verify.probes.WEBKIT_FRAMEWORK + 'Versions/A/WebKit'})
         units.units['wk_bridge'][0:0] = ['CASE wk page_process_dies PASS', 'CASE wk back_to_a_kept_page PASS']
         self.reports.update({'blocks': {'cap:node-keychain': 'signing'}, 'units': units.units,
-                             'fixtures': {'A1': fixture.answers}})
+                             'fixtures': {'44.12.2': {'A1': fixture.answers}}})
 
     def lines(self):
         return ['runner  ' + line + '\n' for name, value in self.reports.items()
@@ -83,13 +83,18 @@ class Acceptance(unittest.TestCase):
     def test_a_standalone_log_needs_filter_and_user(self):
         self.assertEqual(verify.conditions(os.devnull), [('fresh-user', 'INCOMPLETE'), ('network filter', 'INCOMPLETE')])
 
+    def test_each_version_needs_its_own_answers(self):
+        self.data[2]['28.3.3'] = dict(self.data[2]['44.12.2'], electron='28.3.3')
+        self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+
     def test_store_inputs_cannot_be_reused(self):
         token = 'a' * 32
         stores = {name: {'browser-window-default-store': {'inputs': {'token': token}}} for name in ('A1', 'A3')}
         cells = [{'class': name, 'positive': ['default-store'], 'kind': 'browser-window'} for name in stores]
-        self.assertFalse(verify.unique_stores(cells, stores))
+        self.assertFalse(verify.unique_stores(cells, {'44': stores}))
         stores['A3']['browser-window-default-store']['inputs']['token'] = 'b' * 32
-        self.assertTrue(verify.unique_stores(cells, stores))
+        self.assertTrue(verify.unique_stores(cells, {'44': stores}))
+        self.assertFalse(verify.unique_stores(cells, {'44': stores, '28': stores}))
 
     def test_leak_observations(self):
         for field, value, want in [('made', 99, 'INCOMPLETE'), ('most', 3, 'INCOMPLETE'), ('during', 12, 'INCOMPLETE'),
@@ -132,7 +137,18 @@ class Acceptance(unittest.TestCase):
     def test_complete(self):
         self.assertEqual(self.verdict(), 'stage2-final: PASS')
         self.reports['cap:node-keychain'] = 'BLOCKED signing'
+        self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+        rows = {who: dict(sha256=self.reports['cross-app'][who + '-write']['sha256'],
+                          exit=1, diagnostic='code object is not signed at all') for who in ('a', 'b')}
+        self.reports['cap:node-keychain'] = {'signatures': rows}
         self.assertEqual(self.verdict(), 'stage2-final: PASS WITH BLOCKS (cap:node-keychain: signing)')
+        for field, wrong in [('exit', True), ('diagnostic', 'error'), ('sha256', 'a' * 64)]:
+            saved = rows['a'][field]
+            rows['a'][field] = wrong
+            self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+            rows['a'][field] = saved
+        del rows['b']
+        self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
 
     def test_each_fragment_exactly_once(self):
         lines = self.lines()
@@ -146,7 +162,7 @@ class Acceptance(unittest.TestCase):
 
     def test_failure_beside_gap(self):
         del self.reports['blocks']
-        self.reports['fixtures']['A1']['browser-window-bridge']['claims']['answer']['got'] = False
+        self.reports['fixtures']['44.12.2']['A1']['browser-window-bridge']['claims']['answer']['got'] = False
         self.assertEqual(self.verdict(), 'stage2-final: FAIL')
 
     def test_malformed(self):

@@ -69,9 +69,9 @@ def read(lines):
     return found, valid
 
 
-def measurement(name, result):
-    if name == 'cap:node-keychain' and result == 'BLOCKED signing':
-        return result
+def measurement(name, result, apps=None):
+    if name == 'cap:node-keychain' and isinstance(result, dict) and set(result) == {'signatures'}:
+        return 'BLOCKED signing' if final_apps.unsigned(result['signatures'], apps) else 'INCOMPLETE'
     if result == 'FAIL':
         return 'FAIL'
     if name in final_apps.ROWS:
@@ -99,10 +99,11 @@ def measurement(name, result):
 
 def unique_stores(cells, fixtures):
     try:
-        tokens = [fixtures[cell['class']]['browser-window-default-store']['inputs']['token']
-                  for cell in cells if cell['kind'] == 'browser-window' and 'default-store' in cell['positive']]
+        tokens = [group[cell['class']]['browser-window-default-store']['inputs']['token']
+                  for group in fixtures.values() for cell in cells
+                  if cell['kind'] == 'browser-window' and 'default-store' in cell['positive']]
         return len(tokens) == len(set(tokens))
-    except (KeyError, TypeError):
+    except (KeyError, TypeError, AttributeError):
         return False
 
 
@@ -134,16 +135,18 @@ def judge(lines, table, cells, references, known, bridge, environment=()):
     for name in final_apps.ROWS:
         rows.append((name, measurement(name, data.get('cross-app'))))
     for name in sorted(set(CHECKS) - {'cross-app'}):
-        rows.append((name, measurement(name, data.get(name))))
+        rows.append((name, measurement(name, data.get(name), data.get('cross-app'))))
     rows.append(('bad-receipts', measurement('bad-receipts', data.get('loader'))))
     fixtures = data.get('fixtures')
-    rows.append(('distinct storage tokens', 'PASS' if unique_stores(cells, fixtures) else 'INCOMPLETE'))
+    rows.append(('distinct storage tokens', 'PASS' if (isinstance(fixtures, dict) and set(fixtures) == set(references)
+                                                       and unique_stores(cells, fixtures)) else 'INCOMPLETE'))
     for version in sorted(references):
+        group = fixtures.get(version) if isinstance(fixtures, dict) else None
         genuine = references[version]
         if not isinstance(genuine, dict) or genuine.get('electron') != version:
             genuine = {}
         for cell in cells:
-            answers = fixtures.get(cell['class']) if isinstance(fixtures, dict) else None
+            answers = group.get(cell['class']) if isinstance(group, dict) else None
             name = '%s/%s/%s' % (version, cell['class'], cell['kind'])
             rows.append((name, final_cells.judge(cell, genuine, answers, known)))
     listed = data.get('blocks') if valid and cells and references else None
@@ -157,11 +160,14 @@ def load(name):
         return json.load(handle)
 
 
-def main(path):
+def versions():
     with io.open(os.path.join(HERE, 'genuine.pins'), encoding='utf-8') as pins:
-        versions = [line.split()[0] for line in pins if line.strip() and not line.startswith('#')]
+        return [line.split()[0] for line in pins if line.strip() and not line.startswith('#')]
+
+
+def main(path):
     references = {}
-    for version in versions:
+    for version in versions():
         try:
             references[version] = load('expected/%s.json' % version)
         except (EnvironmentError, ValueError):

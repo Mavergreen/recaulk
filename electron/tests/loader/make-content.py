@@ -13,13 +13,18 @@ import variant  # noqa: E402
 TEST = "recaulk:electron/tests/loader/run.py#loader"
 
 
-def change(d, revision=1):
+def change(d, revision=1, cells=False):
     for x in d.values():
         if "content" in x:
             x["content"] = revision
-    for x in d["classes.json"]["classes"]:      # without a fixture of each kind, no class takes anything
-        for side in ("negative", "positive"):
-            x["fixtures"][side] = ["%s#%s-%s" % (TEST.split("#")[0], k, side) for k in sorted(x["creations"])]
+    if cells:
+        sys.path.insert(0, os.path.join(HERE, "..", "stage2"))
+        import test_slugs
+        d["classes.json"] = test_slugs.filled(test_slugs.r.load("required-slugs.json"), d["classes.json"])
+    else:
+        for x in d["classes.json"]["classes"]:      # without a fixture of each kind, no class takes anything
+            for side in ("negative", "positive"):
+                x["fixtures"][side] = ["%s#%s-%s" % (TEST.split("#")[0], k, side) for k in sorted(x["creations"])]
     [e.update(status="unavailable") for e in d["inventory.json"]["entries"] if e["id"] == "api:app.quit"]
     [e.update(status="full", tests=[TEST]) for e in d["inventory.json"]["entries"] if e["id"] == "api:app.getVersion"]
     node = d["requirements.json"]["node"]
@@ -30,5 +35,5 @@ def change(d, revision=1):
 
 
 if __name__ == "__main__":
-    revision = 2 if sys.argv[2:] == ['--revision-2'] else 1
-    variant.write(variant.validated(lambda d: change(d, revision)), sys.argv[1])
+    revision = 2 if '--revision-2' in sys.argv[2:] else 1
+    variant.write(variant.validated(lambda d: change(d, revision, '--cells' in sys.argv[2:])), sys.argv[1])

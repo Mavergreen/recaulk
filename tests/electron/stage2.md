@@ -209,3 +209,28 @@ Ordinary core tests continue to use memory.
 
 Guest results remain UNVERIFIED. These checks do not measure Keychain
 isolation or enable any compatibility class in production.
+
+### Converted fixture apps
+
+The acceptance build stages the same fixture sources as the genuine
+recordings in six bundles. Each has a synthetic receipt for one class
+and one pinned Electron version. Only the guest test libraries use the
+fixture references. Each version runs 42 checks in five class and
+creation-kind combinations, with two additional storage relaunches.
+
+The driver checks the app's version, slug and step and requires host
+observations of the requested class and creation kind. A storage pair
+shares a home, port and token. Popup fixtures choose their own port.
+The driver takes that number from the fixture server's page URL and
+checks the page's answer separately. Missing observations leave the
+corresponding check incomplete.
+
+The signing exception requires the unsigned diagnostic and exit status
+for both launchers, matched to the hashes observed at launch. On the
+build Mac, `/usr/bin/codesign -dv` on each storage app's Contents/MacOS/z
+exited 1 with `code object is not signed at all`. The guest diagnostic
+is UNVERIFIED. This exception leaves Keychain isolation unverified.
+
+Guest execution remains UNVERIFIED. The insecure-content check needs
+a working HTTPS control. The current session implementation ignores
+setCertificateVerifyProc. P0 also remains inconclusive.

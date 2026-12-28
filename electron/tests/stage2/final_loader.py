@@ -111,7 +111,7 @@ def install_runtime(home, source):
     os.symlink(PREFIX, os.path.join(runtime, 'prefixes'))
 
 
-def invoke(bundle, stores=False):
+def invoke(bundle, stores=False, arguments=(), stdout=None, limit=60):
     check_location()
     home = os.path.dirname(bundle)
     exe = os.path.join(bundle, 'Contents', 'MacOS', 'z')
@@ -128,7 +128,7 @@ def invoke(bundle, stores=False):
         env.update(LOADER_TEST_GUEST_STORES='1', RECAULK_DISPOSABLE_GUEST='1',
                    RECAULK_ELECTRON_PROBES=os.environ.get('RECAULK_ELECTRON_PROBES', ''))
     bound = os.path.join(HERE, '../baseline/bound.py')
-    status = subprocess.call([sys.executable, bound, '60', exe], cwd='/', env=env)
+    status = subprocess.call([sys.executable, bound, str(limit), exe] + list(arguments), cwd='/', env=env, stdout=stdout)
     return status, digest
 
 

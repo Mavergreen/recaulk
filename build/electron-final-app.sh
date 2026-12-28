@@ -16,7 +16,7 @@ build_runtime() {
   runtime="$D/loader/$1"
   shift
   mkdir -p "$work/test" "$runtime"
-  python3 -B electron/tests/loader/make-content.py "$work/content" "$@"
+  python3 -B electron/tests/loader/make-content.py "$work/content" --cells "$@"
   python3 -B electron/runtime/content/embed-content.py "$work/content" "$work/test/content.c"
   sh build/electron-core.sh --test "$work/test" "$work/programs" 20261226.1 "$D/deps"
   sh build/electron-test-loader.sh "$work" "$runtime/runtime.dylib"

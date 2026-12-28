@@ -1,10 +1,12 @@
 # platform: Python 2.7 in the disposable guest, Python 3 on the runner
 # spec: tests/electron/stage2.md. Both bundles use the same origin and home.
 from __future__ import print_function
+import hashlib
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -12,6 +14,36 @@ import final_loader
 
 ROWS = ('cross-app-forward', 'cross-app-reverse', 'relaunch', 'compatibility-bump')
 IDS = {'a': 'dev.mavergreen.test.store.a', 'b': 'dev.mavergreen.test.store.b'}
+
+
+def signatures():
+    rows = {}
+    for who in IDS:
+        exe = os.path.join(final_loader.HERE, 'loader', who + '.app', 'Contents', 'MacOS', 'z')
+        with open(exe, 'rb') as binary:
+            digest = hashlib.sha256(binary.read()).hexdigest()
+        child = subprocess.Popen(['/usr/bin/codesign', '-dv', exe], env=dict(os.environ, LC_ALL='C'),
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        text = child.communicate()[0].decode('utf-8', 'replace').strip()
+        prefix = exe + ': '
+        if text.startswith(prefix):
+            rows[who] = dict(sha256=digest, exit=child.returncode, diagnostic=text[len(prefix):])
+    return {'signatures': rows}
+
+
+def unsigned(rows, apps):
+    try:
+        if not isinstance(rows, dict) or set(rows) != set(IDS):
+            return False
+        for who, row in rows.items():
+            if (type(row['exit']) is not int or row['exit'] != 1
+                    or row['diagnostic'] != 'code object is not signed at all'
+                    or row['sha256'] not in final_loader.reviewed()
+                    or row['sha256'] != apps[who + '-write']['sha256']):
+                return False
+        return True
+    except (KeyError, TypeError):
+        return False
 
 
 def hex_value(text, size):

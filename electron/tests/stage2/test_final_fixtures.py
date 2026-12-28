@@ -1,0 +1,86 @@
+# platform: Python 2.7 and 3. Synthetic app output only.
+# spec: final_fixtures.py -- bind every step to the requested app, version and configuration.
+import json
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import final_fixtures as driver
+import verify_final as verify
+
+
+class Fixtures(unittest.TestCase):
+    def setUp(self):
+        self.table = verify.load('required-slugs.json')
+        self.cell = self.table['cells'][0]
+        self.version = '44.12.2'
+        self.slug = 'browser-window-default-store'
+        self.calls = []
+        self.change = lambda row: None
+
+    def start(self, home, version, cell, slug, step, inputs, limit):
+        self.calls.append((home, version, cell['class'], slug, step, dict(inputs), limit))
+        row = dict(fixture=slug, step=step, electron=version, claims={}, controls={}, notes={}, error=None)
+        row['controls' if step == 1 else 'claims']['value'] = dict(got=step, want='ignore')
+        self.change(row)
+        return 0, ['noise', '{"fixture":' + json.dumps(slug) + ',' + json.dumps(row)[1:]]
+
+    def run_one(self):
+        return driver.one(self.start, self.version, self.cell, self.slug, 2, 100, lambda: 1)
+
+    def test_relaunch(self):
+        data = self.run_one()
+        self.assertEqual(data['claims'], {'value': {'got': 2}})
+        self.assertEqual(data['controls'], {'value': {'got': 1}})
+        a, b = self.calls
+        self.assertEqual(a[:4], b[:4])
+        self.assertEqual(a[5], b[5])
+        self.assertEqual(a[5], data['inputs'])
+        self.assertFalse(os.path.exists(a[0]))
+
+    def test_bad_answers(self):
+        for field, value in [('step', True), ('fixture', 'other'), ('electron', '28.3.3'),
+                             ('error', 'failed'), ('controls', {'value': {'got': 1}}), ('notes', None)]:
+            self.change = lambda row: row.update({field: value})
+            self.assertRaises(ValueError, self.run_one)
+        for code, lines in [(0, []), (124, ['{}']), (0, ['{"fixture":1}'] * 2)]:
+            self.assertRaises(ValueError, driver.answer, code, lines, self.version, self.slug, 1)
+
+    def test_popup_origin_is_the_fixture_servers_port(self):
+        def change(row):
+            # site.port comes from server.address(), independent of the page's answer.
+            row['claims']['its opener'] = dict(got='http://127.0.0.1:1/page.html', want=origin[0])
+        self.change = change
+        origin = ['http://127.0.0.1:7890/page.html']
+        args = (self.start, self.version, self.table['cells'][1], 'window-open-bridge', 1, 100, lambda: 1)
+        data = driver.one(*args)
+        self.assertEqual(data['inputs']['port'], 7890)
+        self.assertEqual(data['claims']['its opener'], {'got': 'http://127.0.0.1:1/page.html'})
+        origin[0] = 'http://somewhere:7890/page.html'
+        self.assertRaises(ValueError, driver.one, *args)
+
+    def test_timeout(self):
+        self.assertRaises(ValueError, driver.one, self.start, self.version, self.cell, self.slug, 2, 1, lambda: 1)
+        self.assertFalse(self.calls)
+
+    def test_all_launches(self):
+        def change(row):
+            if row['fixture'] in ('window-open-bridge', 'window-open-page'):
+                row['claims']['its opener'] = dict(got=None, want='http://127.0.0.1:3456/page.html')
+        self.change = change
+        answers = driver.collect(self.table, verify.versions(), self.start)
+        self.assertEqual(len(self.calls), 88)
+        self.assertEqual(len(set(row[5]['token'] for row in self.calls)), 84)
+        self.assertEqual(sorted(answers), ['28.3.3', '44.12.2'])
+        self.assertEqual(len(answers[self.version][self.cell['class']]), 17)
+
+    def test_root_and_child(self):
+        cell = self.table['cells'][1]
+        root = dict(kind='configuration-created', creation='browser-window', **{'class': cell['class']})
+        child = dict(root, creation='window-open')
+        self.assertTrue(driver.configured([root, child], cell))
+        self.assertFalse(driver.configured([root], cell))
+        self.assertFalse(driver.configured([child], cell))
+        child['class'] = 'A2-no-preload'
+        self.assertFalse(driver.configured([root, child], cell))

@@ -101,7 +101,7 @@ for f in download_race window_race main_process engine wk_bridge wk_loads wk_pan
 done
 cp "$U/run-unit.sh" "$U/slow_server.py" "$U/engine-cases.txt" "$OUT/probes/unit/"
 A="$ROOT/electron/tests/stage2"
-for file in guest-stage2.sh run_final.py verify_final.py final_cells.py final_units.py final_loader.py final_apps.py final_stores.py final_verdict.py \
+for file in guest-stage2.sh run_final.py verify_final.py final_cells.py final_fixtures.py final_units.py final_loader.py final_apps.py final_stores.py final_verdict.py \
             genuine.pins bridge-cases.json allowed-blocks.json required-slugs.json expected-differences.json; do
   cp "$A/$file" "$OUT/probes/stage2/"
 done

@@ -12,6 +12,7 @@ import time
 import shutil
 
 import verify_final as verify
+import final_fixtures
 
 ROOT = os.path.dirname(verify.HERE)
 LIMITS = {'download_race': 265, 'window_race': 685, 'main_process': 125,
@@ -143,6 +144,11 @@ def main():
     except (IOError, OSError, ValueError) as error:
         print('launcher fixture unavailable', error, file=sys.stderr)
     storage_checks()
+    try:
+        emit('cap:node-keychain', verify.final_apps.signatures())
+    except EnvironmentError as error:
+        print('signature check unavailable', error, file=sys.stderr)
+    emit('fixtures', final_fixtures.collect(verify.load('required-slugs.json'), verify.versions(), final_fixtures.start))
 
 
 if __name__ == '__main__':
