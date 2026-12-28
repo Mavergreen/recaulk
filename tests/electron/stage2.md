@@ -4,7 +4,7 @@
 
 [Run 52160476272](https://github.com/Mavergreen/recaulk/actions/runs/52160476272)
 ran the fixtures at `96c25003aa386f8f0a5b27e956a8aeb0ad1ec62b`.
-The macOS job ran `python3 -B electron/tests/stage2/run_fixtures.py --record`
+The macOS job ran `python3 -B "$RUN" --record`
 with Electron 28.3.3 and 44.12.2 and repeated the fuse checks on 44.12.2.
 The recorded inputs and output digests are in
 [expected/source.json](../../electron/tests/stage2/expected/source.json).

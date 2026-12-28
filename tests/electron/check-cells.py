@@ -7,17 +7,16 @@ from pathlib import Path
 tests = Path(__file__).resolve().parents[2] / 'electron' / 'tests'
 sys.path[:0] = [str(tests.parent / 'content'), str(tests / 'stage2'), str(tests / 'content')]
 import receiptlib as p
-import run_fixtures
-import test_slugs
+import fixture_files
 import variant
 
 loader, launcher = map(Path, sys.argv[1:])
-required = run_fixtures.load('required-slugs.json')
+required = fixture_files.load('required-slugs.json')
 files = variant.BASE.copy()
-files['classes.json'] = test_slugs.filled(required, files['classes.json'])
+files['classes.json'] = fixture_files.filled(required, files['classes.json'])
 content = p.Content(files)
 for version in ('28.3.3', '44.12.2'):
-    versions = run_fixtures.load('expected/%s.json' % version)['questions']['process']['notes']['versions']
+    versions = fixture_files.load('expected/%s.json' % version)['questions']['process']['notes']['versions']
     for name, app in [('A1-sandboxed', 'a1'), ('A2-no-preload', 'a2'), ('A3-webview-embedder', 'a3')]:
         contents = loader / 'cells' / version / (name + '.app') / 'Contents'
         assert contents.is_dir(), contents
@@ -25,10 +24,16 @@ for version in ('28.3.3', '44.12.2'):
         identifier = 'dev.mavergreen.test.cells.' + app
         assert plistlib.loads((contents / 'Info.plist').read_bytes())['CFBundleIdentifier'] == identifier
         payload = contents / 'Resources/app.asar'
+        sources = {}
         for tree in ('common', app):
-            for source in (tests / 'stage2/fixtures' / tree).rglob('*'):
+            folder = tests / 'stage2/fixtures' / tree
+            for source in folder.rglob('*'):
                 if source.is_file():
-                    assert (payload / source.relative_to(tests / 'stage2/fixtures' / tree)).read_bytes() == source.read_bytes(), source
+                    sources[source.relative_to(folder)] = source
+        packaged = {path.relative_to(payload) for path in payload.rglob('*') if path.is_file()}
+        assert packaged == set(sources), (payload, packaged ^ set(sources))
+        for relative, source in sources.items():
+            assert (payload / relative).read_bytes() == source.read_bytes(), source
         path = contents / 'Resources/drydock-electron'
         r = p.read_receipt((path / 'receipt.json').read_bytes(), (path / 'receipt.json.sha256').read_bytes(), content)
         p.check_configurations(r, content)

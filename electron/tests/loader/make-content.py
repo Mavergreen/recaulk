@@ -19,8 +19,8 @@ def change(d, revision=1, cells=False):
             x["content"] = revision
     if cells:
         sys.path.insert(0, os.path.join(HERE, "..", "stage2"))
-        import test_slugs
-        d["classes.json"] = test_slugs.filled(test_slugs.r.load("required-slugs.json"), d["classes.json"])
+        import fixture_files
+        d["classes.json"] = fixture_files.filled(fixture_files.load("required-slugs.json"), d["classes.json"])
     else:
         for x in d["classes.json"]["classes"]:      # without a fixture of each kind, no class takes anything
             for side in ("negative", "positive"):

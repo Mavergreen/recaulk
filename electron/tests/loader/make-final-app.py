@@ -11,7 +11,7 @@ import run
 from test_acceptance import A1, A2, A3, WINDOW, recorded
 
 sys.path.insert(0, os.path.join(run.TESTS, 'stage2'))
-import run_fixtures
+import fixture_files
 
 
 out, launcher = sys.argv[1:]
@@ -81,7 +81,7 @@ def cell_receipt(version, cls, identifier):
     r = run.receipts.whole(version, {k: record(v) for k, v in app.items()}, creations)
     r['input']['bundle'].update(identifier=identifier, executable='z', version='1.0.0')
     # Synthetic inputs, with the original engine versions from the recorded process question.
-    versions = run_fixtures.load('expected/%s.json' % version)['questions']['process']['notes']['versions']
+    versions = fixture_files.load('expected/%s.json' % version)['questions']['process']['notes']['versions']
     r['input'].update(archives=[], slices=[])
     r['input']['electron']['evidence'][0]['text'] = 'CFBundleVersion ' + version
     r['input']['electron']['node'] = versions['node']
@@ -97,7 +97,7 @@ def cell_receipt(version, cls, identifier):
     return r
 
 
-apps = {cell['class']: cell['app'] for cell in run_fixtures.load('required-slugs.json')['cells']}
+apps = {cell['class']: cell['app'] for cell in fixture_files.load('required-slugs.json')['cells']}
 for version in ('28.3.3', '44.12.2'):
     for cls, who in apps.items():
         fixture.app = os.path.join(out, 'cells', version, cls + '.app')
@@ -107,6 +107,6 @@ for version in ('28.3.3', '44.12.2'):
         shutil.copy(launcher, os.path.join(mac, 'z'))
         identifier = 'dev.mavergreen.test.cells.' + who
         fixture.write_info(CFBundleIdentifier=identifier, LSBackgroundOnly=True)
-        run_fixtures.stage(who, os.path.join(fixture.resources, 'app.asar'))
+        fixture_files.stage(who, os.path.join(fixture.resources, 'app.asar'))
         fixture.receipt = cell_receipt(version, cls, identifier)
         fixture.write_receipt()

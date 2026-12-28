@@ -19,17 +19,9 @@ import run_fixtures as r  # noqa: E402
 import table_answers  # noqa: E402
 import take_records  # noqa: E402
 
-SOURCE = 'recaulk:electron/tests/stage2/fixtures/%s/main.js#%s'
+from fixture_files import SOURCE, filled, references  # noqa: E402
+
 APPS = ('a1', 'a2', 'a3')
-
-
-def references(required):
-    """{class: {'negative': [...], 'positive': [...]}}, as classes.json has them."""
-    found = {}
-    for cls, app, slug, negative, _about in r.slugs(required):
-        both = found.setdefault(cls, {'negative': [], 'positive': []})
-        both['negative' if negative else 'positive'].append(SOURCE % (app, slug))
-    return {cls: {side: sorted(refs) for side, refs in both.items()} for cls, both in found.items()}
 
 
 def problems(required, classes):
@@ -41,13 +33,6 @@ def problems(required, classes):
             found += ['%s lacks the %s %s' % (x['id'], side, t) for t in sorted(wanted - has)]
             found += ['%s has the %s %s, which is not required' % (x['id'], side, t) for t in sorted(has - wanted)]
     return found + ['no class %s' % cls for cls in sorted(set(want) - {x['id'] for x in classes['classes']})]
-
-
-def filled(required, classes):
-    classes = copy.deepcopy(classes)
-    for x in classes['classes']:
-        x['fixtures'] = references(required).get(x['id'], x['fixtures'])
-    return classes
 
 
 class Slugs(unittest.TestCase):
