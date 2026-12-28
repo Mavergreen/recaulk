@@ -106,7 +106,7 @@ def storage_launches(folder, start):
     return evidence
 
 
-def named_stores():
+def storage_checks():
     import fact_server
     server = fact_server.Server(('127.0.0.1', 0), fact_server.Handler)
     server.pages = os.path.join(verify.HERE, 'pages')
@@ -120,7 +120,11 @@ def named_stores():
             env.pop('ENGINE_HOME_SET', None)
             return subprocess.Popen([os.path.join(ROOT, 'unit', 'engine'), 'wk',
                                      str(server.server_port), folder, phase], env=env)
-        return storage_launches(folder, start)
+        emit('named-stores', storage_launches(folder, start))
+        try:
+            emit('cross-app', verify.final_apps.measure(server.server_port))
+        except (IOError, OSError, ValueError) as error:
+            print('cross-app fixture unavailable', error, file=sys.stderr)
     finally:
         server.shutdown()
         server.server_close()
@@ -138,7 +142,7 @@ def main():
         emit('loader', verify.final_loader.measure())
     except (IOError, OSError, ValueError) as error:
         print('launcher fixture unavailable', error, file=sys.stderr)
-    emit('named-stores', named_stores())
+    storage_checks()
 
 
 if __name__ == '__main__':

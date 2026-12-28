@@ -13,10 +13,10 @@ import variant  # noqa: E402
 TEST = "recaulk:electron/tests/loader/run.py#loader"
 
 
-def change(d):
+def change(d, revision=1):
     for x in d.values():
         if "content" in x:
-            x["content"] = 1
+            x["content"] = revision
     for x in d["classes.json"]["classes"]:      # without a fixture of each kind, no class takes anything
         for side in ("negative", "positive"):
             x["fixtures"][side] = ["%s#%s-%s" % (TEST.split("#")[0], k, side) for k in sorted(x["creations"])]
@@ -30,4 +30,5 @@ def change(d):
 
 
 if __name__ == "__main__":
-    variant.write(variant.validated(change), sys.argv[1])
+    revision = 2 if sys.argv[2:] == ['--revision-2'] else 1
+    variant.write(variant.validated(lambda d: change(d, revision)), sys.argv[1])

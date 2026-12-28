@@ -34,7 +34,7 @@ for f in wkprobe probes/suites probes/selection.py probes/judge.py probes/guest-
          probes/baseline/trace-hooks probes/baseline/trace-hooks-bare probes/baseline/trace_hooks.py \
          probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine probes/unit/wk_bridge probes/unit/wk_loads probes/unit/wk_panels probes/unit/host probes/unit/store_identifier \
          probes/baseline/guest-webkit1-suites.sh probes/unit/engine-cases.txt probes/stage2/guest-stage2.sh \
-         probes/stage2/launcher probes/stage2/launcher.sha256 probes/stage2/final_loader.py probes/stage2/run_final.py probes/stage2/verify_final.py probes/stage2/final_stores.py probes/stage2/fact_server.py probes/stage2/pages/store.html probes/stage2/pages/worker.js probes/stage2/allowed-blocks.json \
+         probes/stage2/launcher probes/stage2/launcher.sha256 probes/stage2/final_loader.py probes/stage2/final_apps.py probes/stage2/run_final.py probes/stage2/verify_final.py probes/stage2/final_stores.py probes/stage2/fact_server.py probes/stage2/pages/store.html probes/stage2/pages/worker.js probes/stage2/allowed-blocks.json \
          probes/unit/run-unit.sh probes/unit/slow_server.py probes/baseline/guest-stage1.sh \
          probes/baseline/stage1.py probes/baseline/bound.py probes/baseline/trace_compare.py \
          probes/baseline/check/expected/varying-lanes.txt probes/baseline/refactored/runtime/js/codec.js \
@@ -58,7 +58,8 @@ for_mavericks() {
   [ "$floor" = 10.9 ] || bad "$name's LC_VERSION_MIN_MACOSX is '$floor', not 10.9"
   awk '$1 == "cmd" { dylib = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") } dylib && $1 == "name" { print $2 }' "$D/load" > "$D/dylibs"
   foreign="$(grep -v -e '^/usr/lib/' -e '^/System/Library/Frameworks/' "$D/dylibs" || :)"
-  if [ "$1" = "$OUT/probes/stage2/loader/recaulk-electron/core.dylib" ]; then
+  if [ "$1" = "$OUT/probes/stage2/loader/recaulk-electron/core.dylib" ] ||
+     [ "$1" = "$OUT/probes/stage2/loader/revision-2/core.dylib" ]; then
     # spec: tests/electron/core-build.sh -- exactly these two libraries before the system frameworks
     [ "$(head -2 "$D/dylibs" | xargs)" = '@rpath/libnode.137.dylib @rpath/libc++.1.dylib' ] || bad "wrong core dependencies"
     foreign=$(sed 1,2d "$D/dylibs" | grep -v -e '^/usr/lib/' -e '^/System/Library/Frameworks/' || :)
@@ -110,17 +111,28 @@ with open(sys.argv[1]) as f:
   }
   check_fixture_paths "$node/bin/node" '/usr/local/mavergreen/openssl35/lib @executable_path/../../libcxx22/lib @executable_path/../lib'
   check_fixture_paths "$node/lib/libnode.137.dylib" '/usr/local/mavergreen/openssl35/lib @loader_path/../../libcxx22/lib'
-  check_fixture_paths "$fixture/recaulk-electron/core.dylib" '@loader_path/prefixes/node24/lib @loader_path/prefixes/libcxx22/lib'
   contents="$fixture/Some.app/Contents"
   cmp -s "$OUT/probes/stage2/launcher" "$contents/MacOS/z" || bad "fixture launcher differs"
   for f in Info.plist Resources/app.asar/main.js Resources/drydock-electron/receipt.json Resources/drydock-electron/receipt.json.sha256; do
     [ -s "$contents/$f" ] || bad "launcher fixture lacks $f"
   done
+  for app in a b; do
+    contents="$fixture/$app.app/Contents"
+    cmp -s "$OUT/probes/stage2/launcher" "$contents/MacOS/z" || bad "wrong launcher for $app"
+    grep -Fq "<string>dev.mavergreen.test.store.$app</string>" "$contents/Info.plist" || bad "wrong bundle id for $app"
+    cmp -s electron/tests/loader/store-app.js "$contents/Resources/app.asar/main.js" || bad "wrong storage program for $app"
+  done
+  for lib in recaulk-electron revision-2; do
+    check_fixture_paths "$fixture/$lib/core.dylib" '@loader_path/prefixes/node24/lib @loader_path/prefixes/libcxx22/lib'
+    for image in runtime core; do
+      b="$fixture/$lib/$image.dylib"
+      for_mavericks "$b"
+      LC_ALL=C grep -aq loader-test-presentation "$b" || bad "no test content in $image"
+      if "$CL/bin/llvm-nm" -u "$b" | grep -q CFUserNotification; then bad "fixture can display a dialog"; fi
+    done
+  done
   for image in runtime core; do
-    b="$fixture/recaulk-electron/$image.dylib"
-    for_mavericks "$b"
-    LC_ALL=C grep -aq loader-test-presentation "$b" || bad "no test content in $image"
-    if "$CL/bin/llvm-nm" -u "$b" | grep -q CFUserNotification; then bad "fixture can display a dialog"; fi
+    if cmp -s "$fixture/recaulk-electron/$image.dylib" "$fixture/revision-2/$image.dylib"; then bad "unchanged $image across revisions"; fi
   done
 elif [ -e "$fixture" ]; then
   bad "launcher fixture outside stage2-final"

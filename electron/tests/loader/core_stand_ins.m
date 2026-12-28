@@ -4,6 +4,8 @@
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #include <signal.h>
+#include <pwd.h>
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -62,12 +64,22 @@ __attribute__((constructor)) static void standIn(void) {
     alarm(40);
     @autoreleasepool {
         Class object = [NSObject class], store = [WKWebsiteDataStore class];
+        // The guest fixture alone needs the engine's identified stores. Ordinary core tests always use memory.
+        BOOL keep = getenv("LOADER_TEST_GUEST_STORES") != NULL;
+        if (keep) {
+            struct passwd *account = getpwuid(getuid());
+            if (!getenv("LOADER_TEST_CALLS") || !account || strcmp(account->pw_name, "freshprobe")
+                || !getenv("RECAULK_ELECTRON_PROBES") || strcmp(getenv("RECAULK_ELECTRON_PROBES"), "true")
+                || !getenv("RECAULK_DISPOSABLE_GUEST") || strcmp(getenv("RECAULK_DISPOSABLE_GUEST"), "1")
+                || access("/usr/local/sbin/guest-macosx-shutdown", X_OK)) _exit(73);
+            note(@"guest identified stores");
+        }
         BOOL all = getenv("LOADER_TEST_CALLS") && standInForOutside(nil)        // these come after it, and win
             && standInHere([NSAlert class], @selector(runModal), @selector(standIn_runModal), object)
             && standInHere([NSWorkspace class], @selector(openURL:), @selector(standIn_openURL:), object)
             && standInHere([NSApplication class], @selector(activateIgnoringOtherApps:), @selector(standIn_activateIgnoringOtherApps:), object)
             && standInHere([NSApplication class], @selector(setActivationPolicy:), @selector(standIn_setActivationPolicy:), object)
-            && (!store || (standInHere(object_getClass(store), @selector(dataStoreForIdentifier:), @selector(standIn_dataStoreForIdentifier:), object_getClass(object))
+            && (!store || ((keep || standInHere(object_getClass(store), @selector(dataStoreForIdentifier:), @selector(standIn_dataStoreForIdentifier:), object_getClass(object)))
                 && standInHere(object_getClass(store), @selector(defaultDataStore), @selector(standIn_defaultDataStore), object_getClass(object))));
         if (!all) {
             fprintf(stderr, "core: a stand-in is not in place\n");

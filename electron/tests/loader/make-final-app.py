@@ -6,7 +6,7 @@ import shutil
 import sys
 
 import run
-from test_acceptance import WINDOW
+from test_acceptance import WINDOW, recorded
 
 out, launcher = sys.argv[1:]
 fixture = run.Loader()
@@ -30,3 +30,15 @@ app.whenReady().then(() => {
   app.quit();
 });
 """)
+
+for who in ('a', 'b'):
+    fixture.app = os.path.join(out, who + '.app')
+    shutil.copytree(os.path.join(out, 'Some.app'), fixture.app)
+    fixture.resources = os.path.join(fixture.app, 'Contents', 'Resources')
+    fixture.write_info(CFBundleIdentifier='dev.mavergreen.test.store.' + who, LSBackgroundOnly=True)
+    fixture.receipt = fixture.of(run.t.PASEO, recorded(preload='app.asar/preload.js'))
+    fixture.write_receipt()
+    payload = os.path.join(fixture.resources, 'app.asar')
+    shutil.copy(os.path.join(os.path.dirname(__file__), 'store-app.js'), os.path.join(payload, 'main.js'))
+    with open(os.path.join(payload, 'preload.js'), 'w') as f:
+        f.write("'use strict';\n")

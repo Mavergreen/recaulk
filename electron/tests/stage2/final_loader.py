@@ -105,23 +105,38 @@ def events(records):
     return result
 
 
-def start(bundle):
+def install_runtime(home, source):
+    runtime = os.path.join(home, 'recaulk-electron')
+    shutil.copytree(os.path.join(HERE, 'loader', source), runtime)
+    os.symlink(PREFIX, os.path.join(runtime, 'prefixes'))
+
+
+def invoke(bundle, stores=False):
+    check_location()
     home = os.path.dirname(bundle)
     exe = os.path.join(bundle, 'Contents', 'MacOS', 'z')
     with open(exe, 'rb') as binary:
         digest = hashlib.sha256(binary.read()).hexdigest()
     if digest not in reviewed():
         raise ValueError('unreviewed launcher')
-    runtime = os.path.join(home, 'recaulk-electron')
-    shutil.copytree(os.path.join(HERE, 'loader', 'recaulk-electron'), runtime)
-    os.symlink(PREFIX, os.path.join(runtime, 'prefixes'))
     dialog = os.path.join(home, 'dialog')
     env = dict(HOME=home, CFFIXED_USER_HOME=home, TMPDIR=home, PATH='/usr/bin:/bin',
                LOADER_TEST_PREFIXES=PREFIX, LOADER_TEST_DIALOG=dialog,
                LOADER_TEST_CALLS=os.path.join(home, 'calls'),
                LOADER_TEST_WEBKIT='/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist')
+    if stores:
+        env.update(LOADER_TEST_GUEST_STORES='1', RECAULK_DISPOSABLE_GUEST='1',
+                   RECAULK_ELECTRON_PROBES=os.environ.get('RECAULK_ELECTRON_PROBES', ''))
     bound = os.path.join(HERE, '../baseline/bound.py')
     status = subprocess.call([sys.executable, bound, '60', exe], cwd='/', env=env)
+    return status, digest
+
+
+def start(bundle):
+    home = os.path.dirname(bundle)
+    install_runtime(home, 'recaulk-electron')
+    status, digest = invoke(bundle)
+    dialog = os.path.join(home, 'dialog')
     markers = os.path.join(bundle, 'Contents', 'Resources', 'app.asar', 'markers')
     log = os.path.join(home, 'Library', 'Logs', 'dev.mavergreen.test.loader',
                        'drydock-electron', 'observations.jsonl')
@@ -135,7 +150,7 @@ def start(bundle):
     return row
 
 
-def measure():
+def check_location():
     # The installed runtime always wins. Never launch an unrelated copy.
     try:
         os.lstat(INSTALLED)
@@ -144,4 +159,8 @@ def measure():
             raise
     else:
         raise ValueError('installed runtime would shadow the fixture')
+
+
+def measure():
+    check_location()
     return launches(os.path.join(HERE, 'loader', 'Some.app'), start)

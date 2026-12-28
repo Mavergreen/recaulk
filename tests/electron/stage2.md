@@ -190,3 +190,22 @@ its digest must give the corresponding refusal and exit 78. Seeing the
 app start in either case fails the check, even if another attempt is
 incomplete. The immutable launcher and file layout are under test here.
 Production C=0 still refuses every app. Guest execution is UNVERIFIED.
+
+### Cross-app storage
+
+Run C also builds two test apps with different bundle identifiers.
+They share a home, a loopback origin and the same frozen launcher.
+Each writes a random value to its own cookie and local-storage key.
+The fixture checks both keys on every launch, including the second
+app's initial write. Both apps relaunch before and after replacing
+the test runtime with one built from test content revision 2.
+
+The verifier requires the same observed origin, stable receipts,
+a launch observation naming each content revision and successful
+write controls. An observed leak fails the affected direction even
+when a later launch is missing. Real identified stores require the
+disposable guest marker, both guest flags and the fresh probe account.
+Ordinary core tests continue to use memory.
+
+Guest results remain UNVERIFIED. These checks do not measure Keychain
+isolation or enable any compatibility class in production.

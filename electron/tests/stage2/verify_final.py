@@ -14,6 +14,7 @@ import final_cells
 import final_units
 import final_stores
 import final_loader
+import final_apps
 import final_verdict
 sys.path.insert(0, os.path.join(HERE, '..', 'probes'))
 sys.path.insert(0, os.path.join(HERE, '..'))
@@ -23,10 +24,7 @@ import judge as lanes
 MARK = 'STAGE2-FINAL '
 CHECKS = {
     'loader': None,
-    'cross-app-forward': {'own-cookie': True, 'own-storage': True, 'other-cookie': False, 'other-storage': False},
-    'cross-app-reverse': {'own-cookie': True, 'own-storage': True, 'other-cookie': False, 'other-storage': False},
-    'relaunch': {'cookie': True, 'storage': True},
-    'compatibility-bump': {'cookie': True, 'storage': True},
+    'cross-app': None,
     'cap:node-keychain': {'own': True, 'other': False},
     'closed-views': None,
     'named-stores': None,
@@ -76,6 +74,8 @@ def measurement(name, result):
         return result
     if result == 'FAIL':
         return 'FAIL'
+    if name in final_apps.ROWS:
+        return final_apps.judge(name, result)
     if name in ('loader', 'bad-receipts'):
         return final_loader.judge(result, name == 'bad-receipts')
     if name == 'named-stores':
@@ -131,7 +131,9 @@ def judge(lines, table, cells, references, known, bridge, environment=()):
         pinned = False
     rows.append(('WebKit', 'PASS' if pinned else 'INCOMPLETE'))
     rows.append(('completed', 'PASS' if data.get('completed') is True else 'INCOMPLETE'))
-    for name in sorted(CHECKS):
+    for name in final_apps.ROWS:
+        rows.append((name, measurement(name, data.get('cross-app'))))
+    for name in sorted(set(CHECKS) - {'cross-app'}):
         rows.append((name, measurement(name, data.get(name))))
     rows.append(('bad-receipts', measurement('bad-receipts', data.get('loader'))))
     fixtures = data.get('fixtures')
