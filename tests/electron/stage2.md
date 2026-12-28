@@ -925,9 +925,17 @@ build Mac, `/usr/bin/codesign -dv` on each storage app's Contents/MacOS/z
 exited 1 with `code object is not signed at all`. The guest diagnostic
 is UNVERIFIED. This exception leaves Keychain isolation unverified.
 
-Guest execution remains UNVERIFIED. The insecure-content check needs
-a working HTTPS control. The current session implementation ignores
-setCertificateVerifyProc. P0 also remains inconclusive.
+The converted fixture remains UNVERIFIED. P0 passed with the plist
+setting in 52398222534. The converted app has two separate controls
+to establish. Its session ignores `setCertificateVerifyProc`. In a
+windowless SDK 10.11 comparison on 10.9.5, running the P0 page with
+the plist setting and default certificate handling (`sh compile-default.sh`
+then `python3 -Bu default-trust.py` in the local windowless experiment)
+gave `NSURLErrorDomain -1202` and `plist served NO PAGE`. The HTTP
+control loaded six resources. The fixture also needs HTTP from its
+machine's non-loopback address, where the earlier direct retrieval
+timed out in 52214647246. Neither result establishes how the converted
+app behaves in the guest.
 
 ### Local fixture checks on 2026-12-28
 
