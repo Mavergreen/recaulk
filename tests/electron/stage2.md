@@ -144,3 +144,31 @@ Relaunch, clearing and concurrent instances through
 the converted runtime still need a disposable guest. The fixture table is not an enforcement claim.
 Only guest observations can establish persistent storage isolation, real
 drops, page-process recovery, or the complete launcher-to-page path.
+
+## Objective-C compatibility
+
+The strict check remains open. On 2026-12-27 the pinned Drydock 0.16.0
+printed usage without an overlay option for `drydock-objc analyze --help`.
+A local development build identified as `drydock-0.8.1-objc-src-ab4f2e5599cb6f2c`
+could read the Aqua WebKit 9625.2.8.11.9.3 overlay. These diagnostic runs
+used `drydock-objc analyze --mode strict --artifact IMAGE --root TREE
+--references REF --overlay OVERLAY --report REPORT`. The core additionally
+used `--dsym core.dylib.dSYM --dependency-map MAP` with the two pinned
+libraries and their dependencies staged under the installation prefixes.
+No source build evidence or exceptions were supplied.
+
+| Image | Exit | Findings |
+| --- | --- | --- |
+| Loader built with I1-C0, SHA-256 `5a25fa0efe7b3f9e345fdaf3918851a5baecea78f5ce8c303c5cdf8a9ed2991f` | 0 | None |
+| Stage 2 core, SHA-256 `88974b6ff1b7147209b5142ec0ec10842174283104cca6d5e03a9a58935fcede` | 1 | 3,065 supported, 3,632 unresolved, one private selector |
+
+The private call was `[super paste:sender]` in `-[EHWKPage paste:]`.
+The override registers file paths before WebKit handles the paste.
+The analyzer left the `_close` calls unresolved. The count of private
+calls can change as receiver types become known.
+
+No additional exception is approved. File paste remains UNVERIFIED.
+The disposable guest case `pasted_files_are_noted` covers the editing
+command. The application menu also needs a test with a focused window.
+Repeat strict analysis with the pinned tool once it supports the overlay,
+with matching build evidence and the final installation layout.

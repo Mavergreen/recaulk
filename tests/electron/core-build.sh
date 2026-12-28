@@ -66,7 +66,7 @@ sed 's|//.*||' electron/runtime/core/EHCore.m > "$D/core.m"
 for name in setRendererRuntimeSource setPreloadForm emit:; do
   ! grep -q "$name" "$D/core.m" || bad "the core has $name"
 done
-echo 'core-build: BLOCKED: drydock-objc data -- whether each message the core sends is there on 10.9 and in Aqua WebKit is not checked'
+echo 'core-build: BLOCKED: drydock-objc strict compatibility is not checked by this build (see tests/electron/stage2.md)'
 
 # spec: tests/electron/core-build.sh within -- each of its names is seen where it is
 cat > "$D/planted.m" <<'EOF'

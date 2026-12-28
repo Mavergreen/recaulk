@@ -60,6 +60,44 @@ class Stores(unittest.TestCase):
         finally:
             shutil.rmtree(folder)
 
+    def test_holder_never_ready(self):
+        import run_final
+        folder = tempfile.mkdtemp()
+        phases = []
+
+        class Child(object):
+            def __init__(self, phase):
+                phases.append(phase)
+                self.phase = phase
+                if phase == 'seed':
+                    with open(os.path.join(folder, phase), 'w') as f:
+                        json.dump(sample()['seed'], f)
+
+            def poll(self):
+                return None
+
+            def wait(self):
+                return 0 if self.phase == 'seed' else 2
+
+        previous = run_final.time
+        ticks = iter((0, 46))
+
+        class Clock(object):
+            @staticmethod
+            def time():
+                return next(ticks)
+
+        try:
+            run_final.time = Clock()
+            got = run_final.storage_launches(folder, Child)
+            self.assertEqual(phases, ['seed', 'hold'])
+            self.assertTrue(os.path.exists(os.path.join(folder, 'resume')))
+            self.assertEqual(got, {'seed': sample()['seed']})
+            self.assertEqual(stores.judge(got), 'INCOMPLETE')
+        finally:
+            run_final.time = previous
+            shutil.rmtree(folder)
+
     def test_observations(self):
         self.assertEqual(stores.judge(sample()), 'PASS')
         for phase in sample():
